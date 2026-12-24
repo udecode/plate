@@ -1,10 +1,11 @@
-import type {
-  Editor,
-  NodeKey,
-  Path,
-  Point,
-  Range,
-  Selection,
+import {
+  CommentsPort,
+  type Editor,
+  type NodeKey,
+  type Path,
+  type Point,
+  type Range,
+  type Selection,
 } from '../../core';
 import {
   addCommentOnEditor,
@@ -47,19 +48,9 @@ export const commentsAttachment = (
   editor: Editor,
   id: string
 ): CommentAttachment | null => {
-  const entry = editor.kit?.pluginsByKey?.get('comments');
-  if (entry) {
-    const access = editor._resolvePlugin('comments', entry.handle);
-    const fn = (
-      access.api as
-        | {
-            readonly attachment?: (
-              targetId: string
-            ) => CommentAttachment | null;
-          }
-        | undefined
-    )?.attachment;
-    if (typeof fn === 'function') return fn(id);
+  const port = editor.getPort(CommentsPort);
+  if (typeof port?.attachment === 'function') {
+    return (port.attachment(editor, id) as CommentAttachment | null) ?? null;
   }
   return getCommentsEditorRuntime(editor).attachment(id);
 };

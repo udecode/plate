@@ -12,16 +12,13 @@ import {
   selectionGet,
   selectionSet,
   toggleBasicMark,
+  hasPlugin,
+  pluginShortcuts,
 } from 'platejs';
 import {
   type BoldPlugin,
-  type CodePlugin,
-  type HighlightPlugin,
-  type ItalicPlugin,
   type KbdPlugin,
   type ScriptPlugin,
-  type StrikethroughPlugin,
-  type UnderlinePlugin,
   useEditor,
   useEditorReadOnly,
   useOptionalEditor,
@@ -32,14 +29,7 @@ import * as React from 'react';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
-type BooleanMarkPlugin =
-  | typeof BoldPlugin
-  | typeof CodePlugin
-  | typeof HighlightPlugin
-  | typeof ItalicPlugin
-  | typeof KbdPlugin
-  | typeof StrikethroughPlugin
-  | typeof UnderlinePlugin;
+type BooleanMarkPlugin = typeof BoldPlugin | typeof KbdPlugin;
 
 const SCRIPT_SHORTCUTS = {
   sub: 'subscript',
@@ -74,19 +64,18 @@ function MountedMarkToolbarButton({
 }: React.ComponentProps<typeof MarkToolbarButton>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const portal = editor.plugin(plugin);
-  const disabled = props.disabled || readOnly || !portal.installed;
+  const disabled = props.disabled || readOnly || !hasPlugin(editor, plugin);
   const shortcutName = value === undefined ? 'toggle' : SCRIPT_SHORTCUTS[value];
   const shortcutProps = useShortcutProps(
     props,
-    disabled ? undefined : portal.shortcuts[shortcutName]?.keys
+    disabled ? undefined : pluginShortcuts(editor, plugin)[shortcutName]?.keys
   );
   const pressed = useEditorSelector(
     (innerEditor) => {
-      if (!innerEditor.plugin(plugin).installed) return false;
+      if (!hasPlugin(innerEditor, plugin)) return false;
       if (value !== undefined) return scriptIsActive(innerEditor, value);
-      if (plugin.name === 'kbd') return kbdIsActive(innerEditor);
-      return isBasicMarkActive(innerEditor, plugin.name);
+      if (plugin.key === 'kbd') return kbdIsActive(innerEditor);
+      return isBasicMarkActive(innerEditor, plugin.key);
     },
     { dependsOn: ['document', 'selection', 'marks'] }
   );
@@ -100,7 +89,7 @@ function MountedMarkToolbarButton({
       onClick={(event) => {
         props.onClick?.(event);
         if (event.defaultPrevented) return;
-        if (editor.state.readOnly || !editor.plugin(plugin).installed) {
+        if (editor.state.readOnly || !hasPlugin(editor, plugin)) {
           return;
         }
         if (!selectionGet(editor)) {
@@ -114,10 +103,10 @@ function MountedMarkToolbarButton({
         }
         if (value !== undefined) {
           scriptToggle(editor, value);
-        } else if (plugin.name === 'kbd') {
+        } else if (plugin.key === 'kbd') {
           kbdToggle(editor);
         } else {
-          toggleBasicMark(editor, plugin.name);
+          toggleBasicMark(editor, plugin.key);
         }
 
         focusEditor(editor);

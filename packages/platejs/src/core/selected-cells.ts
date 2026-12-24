@@ -1,4 +1,5 @@
 import { pathCompare } from './clone';
+import { words } from './render-values';
 import {
   type Descendant,
   isElementNode,
@@ -70,19 +71,17 @@ export function rectanglePaths({
 
 export const TABLE_CELL_TYPES =
   /*#__PURE__*/
-  (() =>
-    new Set(
-      'tableCell tableHeader tableHeaderCell table-cell table-header td th'.split(
-        ' '
-      )
-    ))();
+  words('tableCell tableHeader tableHeaderCell table-cell table-header td th');
 
 export const TABLE_ROW_TYPES =
   /*#__PURE__*/
-  (() => new Set(['table-row', 'tableRow', 'tr']))();
+  words('table-row tableRow tr');
+
 export const TABLE_BOUNDARY_TYPES =
   /*#__PURE__*/
-  (() => new Set(['table', ...TABLE_ROW_TYPES, ...TABLE_CELL_TYPES]))();
+  words(
+    'table table-row tableRow tr tableCell tableHeader tableHeaderCell table-cell table-header td th'
+  );
 
 export function selectedCells(
   selection: Selection | null,

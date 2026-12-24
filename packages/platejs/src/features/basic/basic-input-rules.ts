@@ -28,6 +28,7 @@ import {
   nodesReplaceChildren,
   nodesSet,
 } from '../../core';
+import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import {
   defineInputRule,
   escapeRegExpLiteral,
@@ -58,14 +59,14 @@ function canReplaceAt(editor: Editor, path: Path, root?: string) {
     return (
       parent &&
       isElementNode(parent) &&
-      !editor.kit.schema.nodes.get(parent.type)?.contentPrefix?.[
+      !editor.state.schema.nodes.get(parent.type)?.contentPrefix?.[
         path.at(-1) ?? 0
       ]
     );
   }
   return (
     (root && root !== 'main') ||
-    !editor.kit.schema.rootConstraint?.prefix[path[0]]
+    !editor.state.schema.rootConstraint?.prefix[path[0]]
   );
 }
 
@@ -339,11 +340,19 @@ export const HorizontalRuleRules =
         }
         const blockPath = point.path.slice(0, -1);
         const [parentPath, blockIdx] = parentAndIndex(blockPath);
-        const fallback = (
-          editor.kit.schemaConfig?.root as {
-            default?: { properties?: { locked?: boolean }; type: string };
-          }
+        const schemaRootDefault = (
+          EDITOR_INTERNALS.get(editor)?.getSchemaConfig?.()?.root as
+            | {
+                readonly default?: {
+                  readonly properties?: { readonly locked?: boolean };
+                  readonly type: string;
+                };
+              }
+            | undefined
         )?.default;
+        const fallback =
+          editor.state.schema.rootConstraint?.remainderDefault ??
+          schemaRootDefault;
         const variant = full.startsWith('—') ? '-' : full[0];
         const block =
           ctx?.getBlockEntry()?.[0] ?? nodeGet(editor, blockPath, point.root);
@@ -351,7 +360,8 @@ export const HorizontalRuleRules =
           (!parentPath.length &&
             fallback &&
             (fallback.properties?.locked ||
-              editor.kit.schema.getElementBehavior(fallback.type).readOnly)) ||
+              editor.state.schema.getElementBehavior(fallback.type)
+                .readOnly)) ||
           (Array.isArray(_opts?.variants) &&
             !_opts.variants.includes(variant)) ||
           !block ||
@@ -497,7 +507,7 @@ export const CodeBlockRules =
                 : undefined;
             return block &&
               props &&
-              ctx.editor.kit.schema.canInsert('root', 'codeBlock')
+              ctx.editor.state.schema.canInsert('root', 'codeBlock')
               ? { path: block[1], props, range: ctx.getBlockStartRange() }
               : undefined;
           },
@@ -526,7 +536,7 @@ export const CodeBlockRules =
               )) {
                 if (
                   root === point.root &&
-                  editor.kit.schema.findForbiddenContentRootType?.(
+                  editor.state.schema.findForbiddenContentRootType?.(
                     node.type,
                     slot,
                     [{ children: [{ text: '' }], type: 'codeBlock' }]

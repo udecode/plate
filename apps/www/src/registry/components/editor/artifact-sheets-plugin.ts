@@ -2,9 +2,15 @@ import {
   definePlugin,
   defineRecordSet,
   type EditorJsonValue,
-  type EditorStateRecordsApi,
-  type EditorTransactionRecordsApi,
   property,
+  type Reader,
+  recordDelete,
+  recordEntries,
+  recordGet,
+  recordPatch,
+  recordSet,
+  schemaContribution,
+  type Transaction,
   type Value,
 } from 'platejs';
 import {
@@ -53,9 +59,17 @@ export const sheetDatabaseRecordSet = defineRecordSet(
 );
 
 /** Headless plugin owning the synced Sheets database record set; shared by the client editor and the room server. */
-export const BaseSheetDatabasePlugin = definePlugin('sheetDatabase', {
-  schema: {
-    records: { [SHEET_DATABASE_RECORD_SET]: sheetDatabaseRecordSet },
+export const BaseSheetDatabasePlugin = definePlugin({
+  key: 'sheetDatabase',
+  build() {
+    return [
+      schemaContribution(
+        {
+          records: { [SHEET_DATABASE_RECORD_SET]: sheetDatabaseRecordSet },
+        },
+        'sheetDatabase'
+      ),
+    ];
   },
 });
 
@@ -69,12 +83,12 @@ export type SheetDatabaseState = {
   snapshot: DatabaseSnapshot;
 };
 
-export type SheetRecordsTx = { records: EditorTransactionRecordsApi };
+export type SheetRecordsTx = Transaction;
 /** Any editor (React or headless) that can run a records transaction. */
 export type SheetRecordsEditor = {
   update(run: (tx: SheetRecordsTx) => void): unknown;
 };
-type SheetRecordsView = { read: { records: EditorStateRecordsApi } };
+type SheetRecordsView = Reader;
 
 const rowRecordId = (databaseId: string, rowId: string) =>
   `${databaseId}:${rowId}`;
@@ -591,10 +605,12 @@ const parseTemplates = (
 
 /** Read one synced Sheets database from a record reader (client editor, server view, or transaction). */
 export function readSheetDatabase(
-  records: Pick<EditorStateRecordsApi, 'entries' | 'get'>,
+  records: Reader,
   databaseId = DEFAULT_SHEET_DATABASE_ID
 ): SheetDatabaseState | null {
-  const meta = records.get(sheetDatabaseRecordSet, databaseId);
+  const meta = recordGet(records, sheetDatabaseRecordSet, databaseId) as
+    | Record<string, any>
+    | undefined;
   if (meta?.kind !== 'meta') return null;
   const parsedProperties = parseDatabaseProperties(meta.properties);
   const views = parseViews(meta.views).sort((a, b) => a.position - b.position);
@@ -602,9 +618,9 @@ export function readSheetDatabase(
   const properties = parsedProperties.value;
 
   const notes: Record<string, string> = {};
-  const rows = records
-    .entries(sheetDatabaseRecordSet)
-    .flatMap(([id, record]) => {
+  const rows = recordEntries(records, sheetDatabaseRecordSet)
+    .flatMap(([id, rawRecord]) => {
+      const record = rawRecord as Record<string, any>;
       const prefix = `${databaseId}:`;
       if (record.kind !== 'row' || !id.startsWith(prefix)) return [];
       const rowId = id.slice(prefix.length);
@@ -644,7 +660,7 @@ export function readSheetDatabase(
 export const readSheetDatabaseFromEditor = (
   host: SheetRecordsView,
   databaseId = DEFAULT_SHEET_DATABASE_ID
-) => readSheetDatabase(host.read.records, databaseId);
+) => readSheetDatabase(host, databaseId);
 
 const toJson = (value: unknown): EditorJsonValue => {
   if (
@@ -689,9 +705,9 @@ export function writeSheetDatabaseState(
   }));
 
   const upsert = (id: string, next: Record<string, EditorJsonValue>) => {
-    const current = tx.records.get(sheetDatabaseRecordSet, id);
+    const current = recordGet(tx, sheetDatabaseRecordSet, id);
     if (!current) {
-      tx.records.put(SHEET_DATABASE_RECORD_SET, id, next);
+      recordSet(tx, SHEET_DATABASE_RECORD_SET, id, next);
       return;
     }
     const currentFields: Readonly<Record<string, unknown>> = current;
@@ -701,12 +717,12 @@ export function writeSheetDatabaseState(
       )
     );
     if (Object.keys(set).length > 0) {
-      tx.records.patch(SHEET_DATABASE_RECORD_SET, id, { set });
+      recordPatch(tx, SHEET_DATABASE_RECORD_SET, id, { set });
     }
   };
 
   const now = Date.now();
-  const meta = tx.records.get(sheetDatabaseRecordSet, databaseId);
+  const meta = recordGet(tx, sheetDatabaseRecordSet, databaseId);
   upsert(databaseId, {
     createdAt: meta?.createdAt ?? now,
     databaseId,
@@ -735,13 +751,14 @@ export function writeSheetDatabaseState(
     });
   });
 
-  for (const [id, record] of tx.records.entries(sheetDatabaseRecordSet)) {
+  for (const [id, rawRecord] of recordEntries(tx, sheetDatabaseRecordSet)) {
+    const record = rawRecord as Record<string, any>;
     if (
       record.kind === 'row' &&
       record.databaseId === databaseId &&
       !keep.has(id)
     ) {
-      tx.records.drop(sheetDatabaseRecordSet, id);
+      recordDelete(tx, sheetDatabaseRecordSet, id);
     }
   }
 
@@ -846,7 +863,7 @@ export function applySheetDatabaseAgentUpdate(
   input: SheetDatabaseAgentUpdateInput
 ): SheetDatabaseAgentUpdateResult | null {
   const state = readSheetDatabase(
-    tx.records,
+    tx,
     input.databaseId ?? DEFAULT_SHEET_DATABASE_ID
   );
   if (!state) return null;

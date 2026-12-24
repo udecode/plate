@@ -1,10 +1,13 @@
 import {
+  type CodecEntry,
   definePlugin,
+  docxRule,
   type ElementOf,
+  htmlRule,
+  markdownRule,
+  plainTextRule,
   property,
-  txLocate,
-  blocksInsert,
-  nodesBlock,
+  schemaContribution,
 } from 'platejs';
 
 export const WEB_BOOKMARK_TYPE = 'web_bookmark';
@@ -88,56 +91,46 @@ const HTML_ATTRIBUTES = {
  * stores `url`/`image`/`favicon` rather than media fields (`src`, `poster`),
  * so it never loads as embedded media.
  */
-export const BaseWebBookmarkPlugin = definePlugin('webBookmark', {
-  schema: {
-    element: {
-      blockContent: true,
-      properties: {
-        description: property.string(),
-        favicon: property.string({ validate: isSafeUrl, validationVersion: 1 }),
-        image: property.string({ validate: isSafeUrl, validationVersion: 1 }),
-        siteName: property.string(),
-        title: property.string(),
-        url: property.string({ validate: isSafeUrl, validationVersion: 1 }),
-      },
-      type: WEB_BOOKMARK_TYPE,
-      void: 'block',
-    },
-  },
-  update: ({ tx }) => ({
-    /** Inserts a bookmark after the selected block, or an empty one to fill in. */
-    insert: txLocate(
-      false,
-      (
-        props: WebBookmarkProps = {},
-        options: Readonly<{ select?: boolean }> = {}
-      ): boolean => {
-        const block = nodesBlock(tx);
-
-        if (!block) return false;
-
-        const inserted = blocksInsert(
-          tx,
-          {
-            ...sanitizeWebBookmarkProps(props),
-            children: [{ text: '' }],
+export const BaseWebBookmarkPlugin = definePlugin<{
+  readonly component?: unknown;
+  readonly type?: string;
+  readonly [key: string]: unknown;
+}>({
+  key: 'webBookmark',
+  options: { type: WEB_BOOKMARK_TYPE },
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            blockContent: true,
+            properties: {
+              description: property.string(),
+              favicon: property.string({
+                validate: isSafeUrl,
+                validationVersion: 1,
+              }),
+              image: property.string({
+                validate: isSafeUrl,
+                validationVersion: 1,
+              }),
+              siteName: property.string(),
+              title: property.string(),
+              url: property.string({
+                validate: isSafeUrl,
+                validationVersion: 1,
+              }),
+            },
             type: WEB_BOOKMARK_TYPE,
+            void: 'block',
           },
-          {
-            after: block[1],
-            replaceEmpty: true,
-            select: options.select ?? true,
-          }
-        );
-
-        return inserted !== undefined;
-      }
-    ),
-  }),
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      docx: {
-        encode: ({ node }) => {
+        },
+        'webBookmark'
+      ),
+      docxRule(WEB_BOOKMARK_TYPE, {
+        encode: ({
+          node,
+        }: Readonly<{ node: Readonly<{ title?: string; url?: string }> }>) => {
           const url = sanitizeBookmarkUrl(node.url);
 
           return {
@@ -153,9 +146,15 @@ export const BaseWebBookmarkPlugin = definePlugin('webBookmark', {
             kind: 'paragraph',
           };
         },
-      },
-      html: {
-        decode: ({ element, preserve }) => {
+      } as unknown as CodecEntry),
+      htmlRule(WEB_BOOKMARK_TYPE, {
+        decode: ({
+          element,
+          preserve,
+        }: Readonly<{
+          element: Readonly<{ getAttribute: (name: string) => string | null }>;
+          preserve: (...attrs: string[]) => void;
+        }>) => {
           preserve(
             'data-web-bookmark',
             'href',
@@ -174,7 +173,15 @@ export const BaseWebBookmarkPlugin = definePlugin('webBookmark', {
             children: [{ text: '' }],
           };
         },
-        encode: ({ content, node, preserve }) => {
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: Readonly<{
+          content: unknown;
+          node: Readonly<Record<string, unknown>>;
+          preserve: (...keys: string[]) => void;
+        }>) => {
           preserve(
             'url',
             'title',
@@ -202,30 +209,43 @@ export const BaseWebBookmarkPlugin = definePlugin('webBookmark', {
         },
         match: [{ attributes: { 'data-web-bookmark': true }, tag: 'a' }],
         priority: 28,
-      },
-      markdown: {
-        decode: ({ readTagAttributes }) => {
+      } as unknown as CodecEntry),
+      markdownRule(WEB_BOOKMARK_TYPE, {
+        decode: ({
+          readTagAttributes,
+        }: Readonly<{
+          readTagAttributes: () => {
+            readonly attributes: Readonly<Record<string, unknown>>;
+            readonly properties: Readonly<Record<string, unknown>>;
+          };
+        }>) => {
           const { attributes, properties } = readTagAttributes();
 
           return {
             ...sanitizeWebBookmarkProps({ ...attributes, ...properties }),
             children: [{ text: '' }],
-            type,
+            type: WEB_BOOKMARK_TYPE,
           };
         },
-        encode: ({ encodeNodeAttributes }) => ({
+        encode: ({
+          encodeNodeAttributes,
+        }: Readonly<{
+          encodeNodeAttributes: () => unknown;
+        }>) => ({
           attributes: encodeNodeAttributes(),
           children: [],
-          name: type,
+          name: WEB_BOOKMARK_TYPE,
           type: 'mdxJsxFlowElement',
         }),
         priority: 0,
-        tag: type,
-      },
-      plainText: {
-        encode: ({ node }) => sanitizeBookmarkUrl(node.url) ?? '',
-      },
-    }),
+        tag: WEB_BOOKMARK_TYPE,
+      } as unknown as CodecEntry),
+      plainTextRule(WEB_BOOKMARK_TYPE, {
+        encode: ({ node }: Readonly<{ node: Readonly<{ url?: string }> }>) =>
+          sanitizeBookmarkUrl(node.url) ?? '',
+      } as unknown as CodecEntry),
+    ];
+  },
 });
 
 export type WebBookmarkElement = ElementOf<typeof BaseWebBookmarkPlugin>;

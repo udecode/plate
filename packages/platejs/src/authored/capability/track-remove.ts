@@ -9,7 +9,6 @@ import {
   type Point,
   pointsEnd,
   textDeleteBackward,
-  type Transaction,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import {
@@ -233,7 +232,7 @@ export const applyInlineRemoveNodes = (
       (isElementNode(curNode) &&
         !isVoidElementLike(getHostEditor(ctx.session), curNode))
     ) {
-      const schema = getHostEditor(ctx.session)?.kit.schema;
+      const schema = getHostEditor(ctx.session)?.state.schema;
       const prefix =
         parent && isElementNode(parent)
           ? schema?.element(parent.type)?.contentPrefix
@@ -322,7 +321,7 @@ export const applyInlineRemoveNodes = (
             !isVoidElementLike(edInst, el) &&
             !isTableElement(el) &&
             el.children.every(
-              (c) => isElementNode(c) && !edInst?.kit.schema.isInline(c.type)
+              (c) => isElementNode(c) && !edInst?.state.schema.isInline(c.type)
             )
           );
         let hasStruckContainer = false;
@@ -451,7 +450,8 @@ export const backspaceAtReviewedBoundary = (
   point: Point,
   root: string | undefined,
   proposing: boolean,
-  opts: Parameters<Transaction['text']['deleteBackward']>[0]
+  opts: Record<string, unknown> | undefined,
+  onDeleteBackward?: () => void
 ): boolean => {
   if (point.offset !== 0 || point.path.at(-1) !== 0) return false;
   const doc = ctx.tx.getValue();
@@ -491,7 +491,8 @@ export const backspaceAtReviewedBoundary = (
     const end = findLastNonStruckTextPoint(ctx, doc, previousPath, root);
     if (!end || end.offset === 0) return true;
     ctx.origSetSelection(makeCollapsedTextSel(end, root));
-    textDeleteBackward(ctx.tx, opts as any);
+    if (onDeleteBackward) onDeleteBackward();
+    else textDeleteBackward(ctx.tx, opts);
     return true;
   }
   if (

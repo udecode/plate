@@ -1,7 +1,13 @@
 'use client';
 
 import { Link } from 'lucide-react';
-import { focusEditor, isEditorFocused, nodesSome, selectionGet } from 'platejs';
+import {
+  focusEditor,
+  isEditorFocused,
+  nodesSome,
+  selectionGet,
+  pluginShortcuts,
+} from 'platejs';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -16,7 +22,6 @@ export function LinkToolbarButton({
 }: React.ComponentProps<typeof ToolbarButton>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const portal = editor.plugin(linkPlugin);
   // A bare LinkPlugin has no link form to open.
   const canTrigger = hasLinkForm(editor);
   const pressed = useEditorSelector(
@@ -29,7 +34,7 @@ export function LinkToolbarButton({
   const buttonProps = { tooltip: 'Link', ...props };
   const shortcutProps = useShortcutProps(
     buttonProps,
-    canTrigger ? portal.shortcuts.trigger?.keys : undefined
+    canTrigger ? pluginShortcuts(editor, linkPlugin).trigger?.keys : undefined
   );
 
   if (!canTrigger) return null;

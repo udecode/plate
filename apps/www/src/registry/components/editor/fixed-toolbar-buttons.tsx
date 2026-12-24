@@ -13,7 +13,7 @@ import {
   SuperscriptIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { isEditorViewing } from 'platejs';
+import { isEditorViewing, provide, slotFacet } from 'platejs';
 import {
   BaseAudioPlugin,
   BaseFilePlugin,
@@ -241,13 +241,20 @@ export function FixedToolbarButtons({
   );
 }
 
-export const FixedToolbarPlugin = definePlugin('fixedToolbar', {
-  slots: {
-    beforeContainer: () => (
-      <FixedToolbar>
-        <FixedToolbarButtons />
-      </FixedToolbar>
-    ),
+export const FixedToolbarPlugin = definePlugin({
+  key: 'fixedToolbar',
+  build() {
+    return [
+      provide(slotFacet, {
+        component: () => (
+          <FixedToolbar>
+            <FixedToolbarButtons />
+          </FixedToolbar>
+        ),
+        name: 'beforeContainer',
+        pluginKey: 'fixedToolbar',
+      }),
+    ];
   },
 });
 

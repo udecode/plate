@@ -10,18 +10,24 @@ import {
 import {
   type CodeHighlightLowlight,
   type CodeHighlightPluginState,
-  createEditorView,
+  createView,
   type Decoration,
   definePlugin,
+  type Descendant,
   type EditorDocumentValue,
   type ElementNode,
   type InitialValue,
+  type Path,
   type PluginReference,
-  type Value,
   nodeAt,
   nodeText,
   childrenGet,
   valueGet,
+  decorationFacet,
+  injectFacet,
+  provide,
+  getPluginStore,
+  hasPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -2496,20 +2502,19 @@ const useCodeHighlightState = (
   editor: Editor
 ): CodeHighlightPluginState | null => {
   const subscribe = React.useCallback(
-    (onChange: () => void) => {
-      const highlight = editor.plugin(CodeHighlightPlugin);
-
-      return highlight.installed
-        ? highlight.store.subscribe(onChange)
-        : subscribeNothing();
-    },
+    (onChange: () => void) =>
+      hasPlugin(editor, CodeHighlightPlugin)
+        ? getPluginStore(editor, CodeHighlightPlugin).subscribe(onChange)
+        : subscribeNothing(),
     [editor]
   );
-  const read = () => {
-    const highlight = editor.plugin(CodeHighlightPlugin);
-
-    return highlight.installed ? highlight.store.get() : null;
-  };
+  const read = () =>
+    hasPlugin(editor, CodeHighlightPlugin)
+      ? getPluginStore<CodeHighlightPluginState>(
+          editor,
+          CodeHighlightPlugin
+        ).get()
+      : null;
 
   return React.useSyncExternalStore(subscribe, read, read);
 };
@@ -3031,9 +3036,7 @@ const createSplitDiffHighlight = () => {
   // Unpaired Split blocks and unchanged Unified blocks return `undefined`,
   // keeping Plite's own code rendering.
   const wrapDiffCode: RenderNodeWrapper = ({ editor, element, renderPath }) => {
-    const authored = editor.plugin(AuthoredPlugin);
-
-    if (!comparison || !authored.installed) return undefined;
+    if (!comparison || !hasPlugin(editor, AuthoredPlugin)) return undefined;
 
     const { preview } = authoredView(editor);
     const pane = paneOfPreview(preview);
@@ -3092,141 +3095,181 @@ const createSplitDiffHighlight = () => {
 
   return {
     plugin: toReactPlugin(
-      definePlugin('splitDiffHighlight', {
-        decorate: {
-          static: false,
-          read: ({ editor, entry: [node, path] }) => {
-            const authored = editor.plugin(AuthoredPlugin);
+      definePlugin({
+        key: 'splitDiffHighlight',
+        build() {
+          return [
+            provide(decorationFacet, {
+              decorate: {
+                static: false,
+                read: ({
+                  editor,
+                  entry: [node, path],
+                }: {
+                  editor: Editor;
+                  entry: readonly [Descendant, Path];
+                }) =>
+                  'text' in node && hasPlugin(editor, AuthoredPlugin)
+                    ? (paintOf(
+                        authoredView(editor).preview,
+                        childrenGet(editor)
+                      )?.paint.texts.get(path.join(',')) ?? [])
+                    : [],
+              },
+              pluginKey: 'splitDiffHighlight',
+            }),
+            provide(injectFacet, {
+              inject: {
+                isElement: true,
+                nodeProps: {
+                  transformProps: ({
+                    editor,
+                    element,
+                    path,
+                    props,
+                  }: {
+                    editor: Editor;
+                    element: any;
+                    path: Path;
+                    props: any;
+                  }) => {
+                    if (!element || !hasPlugin(editor, AuthoredPlugin)) {
+                      return props;
+                    }
 
-            return 'text' in node && authored.installed
-              ? (paintOf(
-                  authoredView(editor).preview,
-                  childrenGet(editor)
-                )?.paint.texts.get(path.join(',')) ?? [])
-              : [];
-          },
-        },
-        inject: {
-          isElement: true,
-          nodeProps: {
-            transformProps: ({ editor, element, path, props }) => {
-              const authored = editor.plugin(AuthoredPlugin);
-              if (!element || !authored.installed) return props;
-
-              const { preview } = authoredView(editor);
-              const painted = paintOf(preview, childrenGet(editor));
-              const codeLayout = codeLayoutOf(
-                painted?.pane ?? null,
-                path,
-                element
-              );
-              const unifiedCode =
-                preview === undefined
-                  ? unifiedCodeLayoutOf(
-                      (node) => authoredReviewOf(editor, node),
+                    const { preview } = authoredView(editor);
+                    const painted = paintOf(preview, childrenGet(editor));
+                    const codeLayout = codeLayoutOf(
+                      painted?.pane ?? null,
                       path,
                       element
-                    )
-                  : undefined;
-              const baseDiffProps = {
-                ...props,
-                ...(codeLayout
-                  ? {
-                      'data-diff-code-split': String(codeLayout.pairIndex),
-                      'data-diff-code-split-wrap': 'true',
+                    );
+                    const unifiedCode =
+                      preview === undefined
+                        ? unifiedCodeLayoutOf(
+                            (node) => authoredReviewOf(editor, node),
+                            path,
+                            element
+                          )
+                        : undefined;
+                    const baseDiffProps = {
+                      ...props,
+                      ...(codeLayout
+                        ? {
+                            'data-diff-code-split': String(
+                              codeLayout.pairIndex
+                            ),
+                            'data-diff-code-split-wrap': 'true',
+                          }
+                        : {}),
+                      ...(unifiedCode
+                        ? { 'data-diff-code-unified': 'true' }
+                        : {}),
+                      'data-diff-view': 'true',
+                    };
+
+                    if (painted) {
+                      const block = painted.paint.blocks.get(
+                        path?.join(',') ?? ''
+                      );
+                      if (!block) return baseDiffProps;
+
+                      const changeKind: DiffChangeKind =
+                        block.kind === 'insert'
+                          ? 'insert'
+                          : block.kind === 'delete'
+                            ? 'delete'
+                            : 'edit';
+                      const summary =
+                        changeKind === 'edit'
+                          ? (effectSummaries.get(block.effectId) ?? null)
+                          : null;
+
+                      return {
+                        ...baseDiffProps,
+                        'data-diff-block-kind': block.kind,
+                        'data-diff-change-badge': formatChangeBadge(
+                          changeKind,
+                          summary
+                        ),
+                        'data-diff-change-kind': changeKind,
+                        ...(summary
+                          ? { 'data-diff-change-summary': summary }
+                          : {}),
+                        'data-diff-effect-id': block.effectId,
+                        'data-diff-hunk-id': block.hunkId,
+                        'data-diff-side': painted.pane,
+                      };
                     }
-                  : {}),
-                ...(unifiedCode ? { 'data-diff-code-unified': 'true' } : {}),
-                'data-diff-view': 'true',
-              };
 
-              if (painted) {
-                const block = painted.paint.blocks.get(path?.join(',') ?? '');
-                if (!block) return baseDiffProps;
+                    if (preview !== undefined) return baseDiffProps;
 
-                const changeKind: DiffChangeKind =
-                  block.kind === 'insert'
-                    ? 'insert'
-                    : block.kind === 'delete'
-                      ? 'delete'
-                      : 'edit';
-                const summary =
-                  changeKind === 'edit'
-                    ? (effectSummaries.get(block.effectId) ?? null)
-                    : null;
+                    const review = authoredReviewOf(editor, element);
+                    if (review.marks.length === 0) return baseDiffProps;
 
-                return {
-                  ...baseDiffProps,
-                  'data-diff-block-kind': block.kind,
-                  'data-diff-change-badge': formatChangeBadge(
-                    changeKind,
-                    summary
-                  ),
-                  'data-diff-change-kind': changeKind,
-                  ...(summary ? { 'data-diff-change-summary': summary } : {}),
-                  'data-diff-effect-id': block.effectId,
-                  'data-diff-hunk-id': block.hunkId,
-                  'data-diff-side': painted.pane,
-                };
-              }
+                    const changeKind: DiffChangeKind = review.marks.some(
+                      (mark) => mark.kind === 'insert'
+                    )
+                      ? 'insert'
+                      : review.marks.some((mark) => mark.kind === 'delete')
+                        ? 'delete'
+                        : 'edit';
+                    let summary: string | null = null;
 
-              if (preview !== undefined) return baseDiffProps;
+                    if (changeKind === 'edit') {
+                      const keys = new Set<string>(
+                        Object.keys(review.accepted)
+                      );
+                      for (const mark of review.marks) {
+                        if (
+                          mark.kind === 'format' &&
+                          'key' in mark &&
+                          typeof mark.key === 'string'
+                        ) {
+                          keys.add(mark.key);
+                        }
+                      }
 
-              const review = authoredReviewOf(editor, element);
-              if (review.marks.length === 0) return baseDiffProps;
+                      if (keys.size > 0) {
+                        const beforeRecord: Record<string, unknown> = {};
+                        const afterRecord: Record<string, unknown> = {};
+                        const elementRecord = element as Record<
+                          string,
+                          unknown
+                        >;
 
-              const changeKind: DiffChangeKind = review.marks.some(
-                (mark) => mark.kind === 'insert'
-              )
-                ? 'insert'
-                : review.marks.some((mark) => mark.kind === 'delete')
-                  ? 'delete'
-                  : 'edit';
-              let summary: string | null = null;
+                        for (const key of keys) {
+                          beforeRecord[key] = review.accepted[key];
+                          afterRecord[key] = elementRecord[key];
+                        }
+                        summary = summarizeBlockPropertyDiff(
+                          beforeRecord,
+                          afterRecord
+                        );
+                      }
 
-              if (changeKind === 'edit') {
-                const keys = new Set<string>(Object.keys(review.accepted));
-                for (const mark of review.marks) {
-                  if (
-                    mark.kind === 'format' &&
-                    'key' in mark &&
-                    typeof mark.key === 'string'
-                  ) {
-                    keys.add(mark.key);
-                  }
-                }
+                      if (!summary && typeof element.id === 'string') {
+                        summary = nodeSummaries.get(element.id) ?? null;
+                      }
+                    }
 
-                if (keys.size > 0) {
-                  const beforeRecord: Record<string, unknown> = {};
-                  const afterRecord: Record<string, unknown> = {};
-                  const elementRecord = element as Record<string, unknown>;
-
-                  for (const key of keys) {
-                    beforeRecord[key] = review.accepted[key];
-                    afterRecord[key] = elementRecord[key];
-                  }
-                  summary = summarizeBlockPropertyDiff(
-                    beforeRecord,
-                    afterRecord
-                  );
-                }
-
-                if (!summary && typeof element.id === 'string') {
-                  summary = nodeSummaries.get(element.id) ?? null;
-                }
-              }
-
-              return {
-                ...baseDiffProps,
-                'data-diff-change-badge': formatChangeBadge(
-                  changeKind,
-                  summary
-                ),
-                'data-diff-change-kind': changeKind,
-                ...(summary ? { 'data-diff-change-summary': summary } : {}),
-              };
-            },
-          },
+                    return {
+                      ...baseDiffProps,
+                      'data-diff-change-badge': formatChangeBadge(
+                        changeKind,
+                        summary
+                      ),
+                      'data-diff-change-kind': changeKind,
+                      ...(summary
+                        ? { 'data-diff-change-summary': summary }
+                        : {}),
+                    };
+                  },
+                },
+              },
+              pluginKey: 'splitDiffHighlight',
+            }),
+          ];
         },
       }),
       { slots: { wrapNodeChildren: wrapDiffCode } }
@@ -4670,14 +4713,14 @@ function SplitDiffView({
     // `plugins` is an erased list, but every preview editor installs
     // `AuthoredPlugin` (`resolvedPlugins` adds it), and only an applied or
     // unchanged import reaches here.
-    const reviewed = editor as Editor<Value, readonly [typeof AuthoredPlugin]>;
+    const reviewed = editor;
 
     return {
-      after: createEditorView(reviewed, {
+      after: createView(reviewed, {
         authored: { preview: 'proposed' },
         readOnly: true,
       }),
-      before: createEditorView(reviewed, {
+      before: createView(reviewed, {
         authored: { preview: 'accepted' },
         readOnly: true,
       }),
@@ -4993,7 +5036,9 @@ export function DocumentDiff({
 
   const resolvedPlugins = React.useMemo(
     () =>
-      stablePlugins.some(({ name }) => name === AuthoredPlugin.name)
+      stablePlugins.some(
+        (p) => (p as { readonly key?: string }).key === AuthoredPlugin.key
+      )
         ? stablePlugins
         : [...stablePlugins, AuthoredPlugin],
     [stablePlugins]
@@ -5078,9 +5123,9 @@ export function DocumentDiff({
           userId,
         });
 
-        let authored = previewEditor.plugin(AuthoredPlugin);
+        let authoredInstalled = hasPlugin(previewEditor, AuthoredPlugin);
 
-        if (!providedComparison && authored.installed) {
+        if (!providedComparison && authoredInstalled) {
           if (authoredChanges(previewEditor, { limit: 1 }).items.length > 0) {
             authoredDecide(previewEditor, { action: 'reject', all: true });
           }
@@ -5098,14 +5143,14 @@ export function DocumentDiff({
               ...(schema ? { schema } : {}),
               userId,
             });
-            authored = previewEditor.plugin(AuthoredPlugin);
+            authoredInstalled = hasPlugin(previewEditor, AuthoredPlugin);
           }
         }
 
         const comparison =
           providedComparison ??
           (await compare({
-            after: authored.installed
+            after: authoredInstalled
               ? projectAcceptedDocument(previewEditor, after)
               : unwrapDocumentValue(after),
             before: valueGet(previewEditor),
@@ -5124,7 +5169,7 @@ export function DocumentDiff({
         // `<EditorContent>` shows only the primary root, so a change in a
         // named root would be invisible inline.
         const imported =
-          authored.installed && !touchesNamedRoot(comparison)
+          authoredInstalled && !touchesNamedRoot(comparison)
             ? authoredProposeComparison(previewEditor, { comparison })
             : null;
         const inline =

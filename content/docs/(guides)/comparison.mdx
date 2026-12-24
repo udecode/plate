@@ -32,7 +32,7 @@ Once the renderer tries to own write boundaries, selection authority, canonical 
 
 Plate keeps the plain JSON document model (nested JSON nodes, paths, points, ranges, and an application-owned schema) and replaces the runtime around it in one MIT `platejs` package:
 
-- **Explicit read and write boundaries:** Reads go through `editor.read`, capability checks through `editor.can`, and mutations through grouped `editor.update` transactions. Each commit emits one canonical root-aware `DocumentChange`.
+- **Explicit read and write boundaries:** Reads go through standalone query helpers (`valueGet`, `nodesGet`, `selectionGet`) or `editor.read(fn)`, capability checks through `editor.can(fn)`, and mutations through `editor.update(fn)` transactions. Each commit emits one canonical root-aware `DocumentChange`.
 - **One document value for rich surfaces:** A document holds primary `children`, optional named extra `roots` (headers, footers, sidebars), versioned `meta`, and keyed CRDT `records`. History, sync, and persistence share that one truth.
 - **Separated overlays:** Transient visual decorations and durable id-bearing anchors (`editor.anchor`) share stable node identities and change facts, but keep separate owners and storage.
 - **Framework-free DOM:** `platejs/dom` mounts and reconciles editors directly in the browser DOM with `mountEditor`.

@@ -1,26 +1,34 @@
 import {
-  type ElementNode,
-  type Path,
-  type Descendant,
-  isElementNode,
-  getPlainText,
-  isTextNode,
-  type Editor,
-  definePlugin as _defineCorePlugin,
-  type Commit,
-  type Transaction,
-  pathCompare,
   childrenGet,
+  type Commit,
+  commitListener,
+  definePlugin,
+  type Descendant,
+  domElementSpecFacet,
+  type Editor,
+  type ElementNode,
   focusEditor,
-  resolveDOMNode,
+  getPlainText,
+  injectFacet,
   isEditorViewing,
+  isElementNode,
+  isTextNode,
+  lifecycleFacet,
   nodeGet,
+  nodeSchema,
   nodesBlocks,
   nodesGet,
+  nodesSet,
+  type Path,
+  pathCompare,
+  pluginElementType,
+  pluginOptions,
+  provide,
+  resolveDOMNode,
   scrollEditorIntoView,
   selectionGet,
+  type Transaction,
   valueGet,
-  nodesSet,
 } from '../../core';
 import {
   isTransactionTarget,
@@ -193,39 +201,25 @@ function resolveBookmarkTargetTypes(
   editor: Editor,
   options?: Record<string, unknown>
 ): ReadonlySet<string> {
-  const entry = editor.kit.pluginsByKey.get('bookmark');
-  const specRec = entry?.handle.spec as
-    | {
-        readonly inject?: { readonly targetPlugins?: readonly unknown[] };
-        readonly targetPlugins?: readonly unknown[];
-      }
-    | undefined;
+  const installedOpts = pluginOptions<{
+    readonly targetPlugins?: readonly unknown[];
+  }>(editor, 'bookmark');
   const rawTargets =
     (options?.targetPlugins as readonly unknown[] | undefined) ??
-    (entry?.options?.targetPlugins as readonly unknown[] | undefined) ??
-    specRec?.targetPlugins ??
-    specRec?.inject?.targetPlugins;
+    installedOpts?.targetPlugins;
   const out = new Set<string>();
   if (Array.isArray(rawTargets) && rawTargets.length > 0) {
     for (const t of rawTargets) {
       if (typeof t === 'string') {
         out.add(t);
       } else if (t && typeof t === 'object') {
-        const rec = t as Record<string, unknown>;
-        const handleRec =
-          rec.handle && typeof rec.handle === 'object'
-            ? (rec.handle as Record<string, unknown>)
-            : rec;
-        const spec = handleRec.spec as Record<string, unknown> | undefined;
-        const node = spec?.node as { readonly type?: string } | undefined;
+        const rec = t as { readonly key?: string; readonly type?: string };
         const typeName =
-          typeof node?.type === 'string'
-            ? node.type
-            : typeof handleRec.key === 'string'
-              ? handleRec.key
-              : typeof rec.key === 'string'
-                ? rec.key
-                : undefined;
+          typeof rec.type === 'string'
+            ? rec.type
+            : typeof rec.key === 'string'
+              ? (pluginElementType(editor, rec.key) ?? rec.key)
+              : undefined;
         if (typeName) out.add(typeName);
       }
     }
@@ -250,7 +244,7 @@ const lastBookmarkSelections =
 
 function getBookmarkSelectionKey(editor: Editor): object {
   let cur: { readonly editor?: unknown; readonly getSession?: () => object } =
-    editor as { readonly editor?: unknown; readonly getSession?: () => object };
+    editor;
   while (cur.editor && typeof cur.editor === 'object' && cur.editor !== cur) {
     cur = cur.editor;
   }
@@ -609,170 +603,148 @@ export function bookmarkSet(
 /** Core plugin managing named document bookmarks and anchor navigation. */
 export const BaseBookmarkPlugin =
   /*#__PURE__*/
-  _defineCorePlugin({
-    activate: ({ editor }) => {
-      const sel = selectionGet(editor as Editor);
-      if (sel) {
-        lastBookmarkSelections.set(
-          getBookmarkSelectionKey(editor as Editor),
-          sel
-        );
-      }
-    },
-    api: ({ editor }) => ({
-      atSelection: (): BookmarkEntry | null => bookmarkAtSelection(editor),
-      canSet: (opts?: { readonly at?: unknown }): boolean =>
-        bookmarkCanSet(editor, opts),
-      current: (opts?: { readonly at?: unknown }): BookmarkEntry | undefined =>
-        bookmarkCurrent(editor, opts),
-      find: (
-        targetSlug: string,
-        opts?: { readonly root?: string }
-      ): BookmarkEntry | undefined => bookmarkFind(editor, targetSlug, opts),
-      jump: (targetSlug: string, opts?: { readonly root?: string }): boolean =>
-        bookmarkJump(editor, targetSlug, opts),
-      list: (opts?: { readonly root?: string }): readonly BookmarkEntry[] =>
-        bookmarkList(editor, opts),
-      resolve: (slug: string): BookmarkEntry | null =>
-        bookmarkResolve(editor, slug),
-    }),
-    dom: {
-      element: (el) => {
-        const slug = isValidBookmarkSlug(el.bookmark)
-          ? el.bookmark
-          : typeof el.slug === 'string'
-            ? (normalizeBookmarkSlug(el.slug) ?? '')
-            : '';
-        return {
-          attrs: { 'data-bookmark': slug, ...(slug ? { id: slug } : {}) },
-          tag: 'span',
-          void: true,
-        };
-      },
-    },
-    inject: {
-      isBlock: true,
-      nodeProps: {
-        nodeKey: 'bookmark',
-        transformProps: ({
-          nodeValue,
-          props,
-        }: {
-          readonly nodeValue?: unknown;
-          readonly props?: Record<string, unknown>;
-        }) =>
-          isValidBookmarkSlug(nodeValue)
-            ? { ...props, 'data-bookmark': nodeValue }
-            : (props ?? {}),
-      },
+  definePlugin({
+    build: ({ options }) => {
+      const targetPlugins = Array.isArray(options.targetPlugins)
+        ? options.targetPlugins
+            .map((t) =>
+              typeof t === 'string'
+                ? t
+                : t &&
+                    typeof t === 'object' &&
+                    typeof (t as { readonly key?: unknown }).key === 'string'
+                  ? (t as { readonly key: string }).key
+                  : ''
+            )
+            .filter(Boolean)
+        : ['paragraph', 'heading'];
+      return [
+        nodeSchema({ inline: true, type: 'bookmark', void: true }, 'bookmark'),
+        provide(domElementSpecFacet, {
+          renderer: (el) => {
+            const slug = isValidBookmarkSlug(el.bookmark)
+              ? el.bookmark
+              : typeof el.slug === 'string'
+                ? (normalizeBookmarkSlug(el.slug) ?? '')
+                : '';
+            return {
+              attrs: { 'data-bookmark': slug, ...(slug ? { id: slug } : {}) },
+              tag: 'span',
+              void: true,
+            };
+          },
+          type: 'bookmark',
+        }),
+        provide(injectFacet, {
+          inject: {
+            isBlock: true,
+            nodeProps: {
+              nodeKey: 'bookmark',
+              transformProps: ({
+                nodeValue,
+                props,
+              }: {
+                readonly nodeValue?: unknown;
+                readonly props?: Record<string, unknown>;
+              }) =>
+                isValidBookmarkSlug(nodeValue)
+                  ? { ...props, 'data-bookmark': nodeValue }
+                  : (props ?? {}),
+            },
+          },
+          options,
+          pluginKey: 'bookmark',
+          targetPlugins,
+        }),
+        provide(lifecycleFacet, {
+          key: 'bookmark',
+          mount: ({ editor }) => {
+            const sel = selectionGet(editor);
+            if (sel) {
+              lastBookmarkSelections.set(getBookmarkSelectionKey(editor), sel);
+            }
+          },
+        }),
+        provide(
+          commitListener,
+          ({
+            commit,
+            editor,
+          }: {
+            readonly commit: Commit;
+            readonly editor: Editor;
+          }) => {
+            const key = getBookmarkSelectionKey(editor);
+            const liveSel =
+              commit.selectionAfter ??
+              selectionGet(editor) ??
+              commit.selectionBefore;
+            if (liveSel) {
+              lastBookmarkSelections.set(key, liveSel);
+            }
+            if (
+              !commit.docChanged ||
+              commit.meta.origin === 'bookmark:dedupe-split' ||
+              commit.meta.origin === 'history:undo' ||
+              commit.meta.origin === 'history:redo' ||
+              commit.tags.includes('historic') ||
+              commit.tags.includes('collaboration')
+            ) {
+              return;
+            }
+            const canCreateDuplicate = commit.steps.some(
+              (step) =>
+                step.kind !== 'spliceText' &&
+                step.kind !== 'setLeafMarks' &&
+                step.kind !== 'setSelection'
+            );
+            if (!canCreateDuplicate) return;
+
+            const roots = new Set<string | undefined>();
+            for (const step of commit.steps) {
+              if (step.kind === 'moveNode') {
+                roots.add(step.toRoot);
+              } else if ('root' in step) {
+                roots.add(step.root);
+              } else {
+                roots.add(undefined);
+              }
+            }
+            const dupPaths: Array<{
+              readonly path: Path;
+              readonly root?: string;
+            }> = [];
+            for (const root of roots) {
+              const seen = new Set<string>();
+              for (const entry of collectBookmarkEntries(
+                childrenGet(editor, root),
+                root
+              )) {
+                const slug = entry.slug.toLowerCase();
+                if (seen.has(slug)) dupPaths.push({ path: entry.path, root });
+                seen.add(slug);
+              }
+            }
+            if (dupPaths.length > 0) {
+              editor.tx(
+                (tx: Transaction) => {
+                  for (const item of dupPaths) {
+                    nodesSet(
+                      tx,
+                      { bookmark: undefined },
+                      { at: item.path, root: item.root }
+                    );
+                  }
+                },
+                { origin: 'bookmark:dedupe-split', save: false }
+              );
+            }
+          }
+        ),
+      ];
     },
     key: 'bookmark',
-    node: { inline: true, type: 'bookmark', void: true },
-    on: {
-      commit: ({
-        commit,
-        editor,
-      }: {
-        readonly commit: Commit;
-        readonly editor: Editor;
-      }) => {
-        const key = getBookmarkSelectionKey(editor);
-        const liveSel =
-          commit.selectionAfter ??
-          selectionGet(editor) ??
-          commit.selectionBefore;
-        if (liveSel) {
-          lastBookmarkSelections.set(key, liveSel);
-        }
-        if (
-          !commit.docChanged ||
-          commit.meta.origin === 'bookmark:dedupe-split' ||
-          commit.meta.origin === 'history:undo' ||
-          commit.meta.origin === 'history:redo' ||
-          commit.tags.includes('historic') ||
-          commit.tags.includes('collaboration')
-        ) {
-          return;
-        }
-        const canCreateDuplicate = commit.steps.some(
-          (step) =>
-            step.kind !== 'spliceText' &&
-            step.kind !== 'setLeafMarks' &&
-            step.kind !== 'setSelection'
-        );
-        if (!canCreateDuplicate) return;
-
-        const roots = new Set<string | undefined>();
-        for (const step of commit.steps) {
-          if (step.kind === 'moveNode') {
-            roots.add(step.toRoot);
-          } else if ('root' in step) {
-            roots.add(step.root);
-          } else {
-            roots.add(undefined);
-          }
-        }
-        const dupPaths: Array<{ readonly path: Path; readonly root?: string }> =
-          [];
-        for (const root of roots) {
-          const seen = new Set<string>();
-          for (const entry of collectBookmarkEntries(
-            childrenGet(editor, root),
-            root
-          )) {
-            const slug = entry.slug.toLowerCase();
-            if (seen.has(slug)) dupPaths.push({ path: entry.path, root });
-            seen.add(slug);
-          }
-        }
-        if (dupPaths.length > 0) {
-          editor.tx(
-            (tx: Transaction) => {
-              for (const item of dupPaths) {
-                nodesSet(
-                  tx,
-                  { bookmark: undefined },
-                  { at: item.path, root: item.root }
-                );
-              }
-            },
-            { origin: 'bookmark:dedupe-split', save: false }
-          );
-        }
-      },
-    },
-    read: ({ editor }) => ({
-      atSelection: (): BookmarkEntry | null => bookmarkAtSelection(editor),
-      canSet: (opts?: { readonly at?: unknown }): boolean =>
-        bookmarkCanSet(editor, opts),
-      current: (opts?: { readonly at?: unknown }): BookmarkEntry | undefined =>
-        bookmarkCurrent(editor, opts),
-      find: (
-        targetSlug: string,
-        opts?: { readonly root?: string }
-      ): BookmarkEntry | undefined => bookmarkFind(editor, targetSlug, opts),
-      list: (opts?: { readonly root?: string }): readonly BookmarkEntry[] =>
-        bookmarkList(editor, opts),
-      resolve: (slug: string): BookmarkEntry | null =>
-        bookmarkResolve(editor, slug),
-    }),
-    targetPlugins: ['paragraph', 'heading'],
-    update: (ctx) => {
-      const tx = ctx.tx as Transaction;
-      return {
-        jump: (
-          targetSlug: string,
-          opts?: { readonly root?: string }
-        ): boolean => bookmarkJump(tx, targetSlug, opts),
-        remove: (targetArg?: string | { readonly at?: unknown }): boolean =>
-          bookmarkRemove(tx, targetArg),
-        rename: (
-          from: string,
-          to: string,
-          opts?: { readonly root?: string }
-        ): boolean => bookmarkRename(tx, from, to, opts),
-        set: (slug: string, opts?: { readonly at?: unknown }): boolean =>
-          bookmarkSet(tx, slug, opts),
-      };
+    options: {
+      targetPlugins: ['paragraph', 'heading'] as readonly unknown[],
     },
   });

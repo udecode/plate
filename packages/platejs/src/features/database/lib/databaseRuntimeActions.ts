@@ -1,5 +1,10 @@
 import type { Editor } from '../../../core';
-import { canRedo, historyPending, historySnapshot } from '../../../core';
+import {
+  canRedo,
+  hasPlugin,
+  historyPending,
+  historySnapshot,
+} from '../../../core';
 import { HistoryPlugin } from '../../../history';
 import type { DatabaseEdit, DatabaseWriteStep } from './BaseDatabasePlugin';
 import type { DatabaseAutoUpdateController } from './databaseAutoUpdate';
@@ -568,7 +573,7 @@ export function createDatabaseRuntimeEdit(
         )
       );
 
-    if (!editor.plugin(HistoryPlugin).installed) {
+    if (!hasPlugin(editor, HistoryPlugin)) {
       void runSave().catch((error: unknown) => {
         queue.notifyWriteError(error);
       });

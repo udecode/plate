@@ -8,22 +8,26 @@ import React, {
 } from 'react';
 
 import {
-  type CompiledKit,
+  type CompiledPlugins,
+  type CompiledSchema,
+  componentFacet,
   type Descendant,
   DOMHostPort,
   type Editor,
   type ElementNode,
+  facet,
+  isEditorFocused,
   isElementNode,
   isTextNode,
+  nodeGet,
   type NodeKey,
+  nodeKey as plateNodeKey,
   type Path,
   pathEquals,
   pathStartsWith,
-  subscribeEditorViewState,
-  isEditorFocused,
-  nodeGet,
-  nodeKey as plateNodeKey,
+  renderStaticFacet,
   selectionGet,
+  subscribeEditorViewState,
 } from '../../../core';
 import type { WidgetHoleInfo } from '../../../dom';
 import {
@@ -180,7 +184,7 @@ function adaptRegistryComponent(
     const trackPath =
       !voidOnly &&
       node.children.every(isTextNode) &&
-      !editor.kit.schema.isVoid(node.type) &&
+      !editor.state.schema.isVoid(node.type) &&
       node.type !== 'codeBlock';
     const path = useLiveNodePath(
       editor,
@@ -347,12 +351,14 @@ function hasMatchingNodeWrapper(
   return false;
 }
 
-function mergeKitComponentsIntoWidgetMap(
-  kit: CompiledKit,
+function mergePluginComponentsIntoWidgetMap(
+  plugins: CompiledPlugins,
   merged: Map<string, BoundWidgetConfig<any>>
 ): void {
-  if (!kit.components?.size) return;
-  for (const [type, rawComp] of kit.components) {
+  const components = plugins.getFacet(componentFacet);
+  if (!components.size) return;
+  const renderStaticByType = plugins.getFacet(renderStaticFacet);
+  for (const [type, rawComp] of components) {
     if (
       merged.has(type) ||
       !isValidReactComponent(rawComp) ||
@@ -360,14 +366,14 @@ function mergeKitComponentsIntoWidgetMap(
     ) {
       continue;
     }
-    const kitStatic = kit.renderStaticByType.get(type);
+    const staticEntry = renderStaticByType.get(type);
     merged.set(type, {
       component: adaptRegistryComponent(rawComp),
       eager: true,
-      ...(kitStatic
+      ...(staticEntry
         ? {
             renderStatic: (el: ElementNode, childrenHtml: string) =>
-              kitStatic.render(el, childrenHtml, kitStatic.options),
+              staticEntry.render(el, childrenHtml, staticEntry.options),
           }
         : {}),
     });
@@ -471,15 +477,16 @@ function detachTableHoleIfMounted(
 }
 
 function mergeComponentsIntoWidgetMap(
-  kit: CompiledKit,
+  plugins: CompiledPlugins,
+  schema: CompiledSchema,
   merged: Map<string, BoundWidgetConfig<any>>,
   components: Readonly<Record<string, React.ComponentType<any>>> | undefined
 ): void {
-  mergeKitComponentsIntoWidgetMap(kit, merged);
+  mergePluginComponentsIntoWidgetMap(plugins, merged);
   if (!components) return;
   for (const [type, comp] of Object.entries(components)) {
     merged.set(type, {
-      component: kit.schema.isVoid(type)
+      component: schema.isVoid(type)
         ? adaptVoidComponent(comp)
         : adaptRegistryComponent(comp, true),
       eager: true,
@@ -488,12 +495,12 @@ function mergeComponentsIntoWidgetMap(
 }
 
 function resolveFallbackWidget(
-  activeKit: CompiledKit,
+  activePlugins: CompiledPlugins,
   type: string,
   needsRegistry: boolean,
   hasRenderPlaceholder: boolean
 ): React.ComponentType<WidgetComponentProps<any>> | null {
-  const raw = activeKit.components?.get(type);
+  const raw = activePlugins.getFacet(componentFacet).get(type);
   if (isValidReactComponent(raw)) return adaptRegistryComponent(raw);
   return needsRegistry || hasRenderPlaceholder ? DefaultPromotedWidget : null;
 }
@@ -530,7 +537,7 @@ function hasRegistryComponent(
 ): boolean {
   return Boolean(
     (hasUnknown && isUnknownPreservedElement(editor, el)) ||
-    isValidReactComponent(editor.kit.components?.get(el.type))
+    isValidReactComponent(facet(editor, componentFacet).get(el.type))
   );
 }
 

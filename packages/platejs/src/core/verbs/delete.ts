@@ -1,6 +1,7 @@
 import { pathCompare } from '../clone';
 import { collectNodeText } from '../node-query';
 import { asObject, isNumber, isObj, isString } from '../plugin-utils';
+import { nodesBlock } from '../queries/nodes';
 import { isInline } from '../repair';
 import {
   getTxScope,
@@ -26,7 +27,12 @@ import {
   orderRangePoints,
   removeAndSettleInline,
 } from '../tx-delete';
-import { deleteRawText, getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  deleteRawText,
+  getTxDraft,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import {
   findEdgeTextPoint,
   getDefaultBlockType,
@@ -207,7 +213,7 @@ export const adjacentVoidBlock = (
   backward = true
 ) => {
   if (pt.path.length < 2) return null;
-  const block = draft.txHandle.nodes.block({ at: pt, root });
+  const block = nodesBlock(draft.txHandle, { at: pt, root });
   if (!block) return null;
   const blockPath = mintRawPath(block[1]);
   const [parent, index] = rawParentAndIndex(blockPath);
@@ -264,13 +270,14 @@ const deleteTextCommand = (
     return;
   }
   const opts = asObject(pathOrOpts);
-  const at = directional ? undefined : opts?.at;
+  const at = opts?.at;
   const implicit = at === undefined;
-  const resolved = directional
-    ? normalizeRoot(
-        draft.curSel?.kind === 'text' ? draft.curSel.root : undefined
-      )
-    : resolveTxTarget(draft, explicitRootOf(opts), at);
+  const resolved =
+    directional && implicit
+      ? normalizeRoot(
+          draft.curSel?.kind === 'text' ? draft.curSel.root : undefined
+        )
+      : resolveTxTarget(draft, explicitRootOf(opts), at);
   if (resolved === INVALID_ROOT) return;
   if (
     directional &&
@@ -307,7 +314,7 @@ const deleteTextCommand = (
       (!isNumber(rawDist) || !Number.isFinite(rawDist) || rawDist < 2);
     if (implicit && singleChar) {
       if (directional) {
-        const block = draft.txHandle.nodes.block({
+        const block = nodesBlock(draft.txHandle, {
           at: range.anchor,
           root: resolved,
         });
@@ -396,15 +403,14 @@ export const textDelete = (
   ) {
     return;
   }
-  if (isTxIntercepted(draft, textDelete)) {
-    draft.txHandle.text.delete(
-      rawOpts,
-      offset,
-      length,
-      resolveScopeRoot(tx, root)
-    );
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, textDelete, [
+    draft.txHandle,
+    rawOpts,
+    offset,
+    length,
+    resolveScopeRoot(tx, root),
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   deleteTextCommand(draft, rawOpts, offset, length, resolveScopeRoot(tx, root));
 };
 
@@ -445,11 +451,11 @@ const dirDelete = (reverse: boolean) => {
     const rawOpts = scope
       ? resolveScopeOpts(tx, opts as Record<string, unknown> | undefined)
       : opts;
-    if (isTxIntercepted(draft, fn)) {
-      if (reverse) draft.txHandle.text.deleteBackward(rawOpts);
-      else draft.txHandle.text.deleteForward(rawOpts);
-      return;
-    }
+    const intercepted = runVerbInterceptor(draft, fn, [
+      draft.txHandle,
+      rawOpts,
+    ]);
+    if (intercepted !== NOT_INTERCEPTED) return;
     deleteTextCommand(
       draft,
       { ...rawOpts, reverse },

@@ -10,15 +10,15 @@ import React, {
 import {
   type Commit,
   type Editor,
+  facet,
   getEditableElement,
+  getPluginStore,
   type PluginHandle,
   sameValue,
   selectionGet,
+  slotFacet,
 } from '../core';
-import {
-  bindPluginViewState,
-  getEditorRuntimePluginSlots,
-} from '../core/editor-plugins';
+import { getOrInit } from '../core/plugin-utils';
 import { EDITOR_PRESENTATIONS } from '../core/presentation-bindings';
 import { isValidReactComponent, subscribeSet } from './plate-view-shared';
 
@@ -81,7 +81,6 @@ export function createEditorPresentationStore(
   source?: Editor | null
 ): EditorPresentationStore {
   const standalone = new Set<EditorPresentationStandaloneEntry>();
-  const viewStateByRoot = new Map<string, object>();
   const nestedByRoot = new Map<string, Set<{ readonly editor: Editor }>>();
   const listeners = new Set<() => void>();
   const interacted = new Map<string, Editor>();
@@ -158,10 +157,8 @@ export function createEditorPresentationStore(
     registerNested(editor, root) {
       const k = normRoot(root);
       NESTED_EDITORS.set(editor, (NESTED_EDITORS.get(editor) ?? 0) + 1);
-      let views = nestedByRoot.get(k);
-      if (!views) nestedByRoot.set(k, (views = new Set()));
       const entry = { editor };
-      views.add(entry);
+      getOrInit(nestedByRoot, k, () => new Set()).add(entry);
       notify();
       let active = true;
       return () => {
@@ -188,11 +185,6 @@ export function createEditorPresentationStore(
         order: orderSeq,
         root: k,
       };
-      if (!pickPrimary(k)) {
-        const owner = viewStateByRoot.get(k) ?? {};
-        viewStateByRoot.set(k, owner);
-        bindPluginViewState(editor, owner);
-      }
       standalone.add(entry);
       notify();
       return {
@@ -274,7 +266,7 @@ export const getEditorPresentation = (
 export function collectPluginSlotComponents(
   editor: Editor | null | undefined,
   slotName: string,
-  rtReplacesKit = false
+  _rtReplacesKit = false
 ): ReadonlyArray<
   Readonly<{
     readonly component: React.ComponentType<any>;
@@ -282,7 +274,6 @@ export function collectPluginSlotComponents(
   }>
 > {
   if (!editor) return [];
-  const { kit } = editor;
   const out: Array<{
     readonly component: React.ComponentType<any>;
     readonly key: string;
@@ -293,40 +284,10 @@ export function collectPluginSlotComponents(
     seen.add(comp);
     out.push({ component: comp, key });
   };
-  const fromKit = kit.slots?.get(slotName) ?? [];
-  if (rtReplacesKit) {
-    const handled = new Set<string>();
-    for (const e of kit.pluginsOrdered) {
-      handled.add(e.key);
-      const rt = getEditorRuntimePluginSlots(editor, e);
-      if (rt && Object.hasOwn(rt, slotName)) {
-        push(rt[slotName], `slot-${slotName}-${e.key}`);
-      } else {
-        let n = 0;
-        for (const it of fromKit) {
-          if (it.pluginKey === e.key) {
-            push(it.component, `slot-${slotName}-${e.key}${n ? `-${n}` : ''}`);
-            n += 1;
-          }
-        }
-      }
-    }
-    fromKit.forEach((it, i) => {
-      if (!handled.has(it.pluginKey)) {
-        push(it.component, `slot-${slotName}-${it.pluginKey}-${i}`);
-      }
-    });
-    return out;
-  }
-  fromKit.forEach((it, i) =>
+  const items = facet(editor, slotFacet).get(slotName) ?? [];
+  items.forEach((it, i) =>
     push(it.component, `slot-${slotName}-${it.pluginKey}-${i}`)
   );
-  for (const e of kit.pluginsOrdered) {
-    push(
-      getEditorRuntimePluginSlots(editor, e)?.[slotName],
-      `slot-rt-${slotName}-${e.key}`
-    );
-  }
   return out;
 }
 
@@ -345,18 +306,19 @@ export function subscribeReactCommits(
   matches: CommitGroup['matches'],
   notify: (commit: Commit) => void
 ) {
-  let ch = channels.get(editor);
-  if (!ch) {
+  const ch = getOrInit(channels, editor, () => {
     const groups = new Map<string, CommitGroup>();
     const stop = editor.subscribe((commit) => {
       for (const g of [...groups.values()]) {
         if (g.matches(commit)) for (const fn of [...g.listeners]) fn(commit);
       }
     });
-    channels.set(editor, (ch = { groups, stop }));
-  }
-  const group = ch.groups.get(key) ?? { listeners: new Set(), matches };
-  ch.groups.set(key, group);
+    return { groups, stop };
+  });
+  const group = getOrInit(ch.groups, key, () => ({
+    listeners: new Set(),
+    matches,
+  }));
   group.listeners.add(notify);
   return () => {
     group.listeners.delete(notify);
@@ -376,7 +338,7 @@ export function useEditorKit(editor: Editor | null | undefined) {
         : () => {},
     [editor]
   );
-  const snap = () => editor?.kit ?? null;
+  const snap = () => editor?.state.plugins ?? null;
   return useSyncExternalStore(subscribe, snap, snap);
 }
 
@@ -392,27 +354,27 @@ export function useEditor(): Editor {
 
 export const useOptionalEditor = (): Editor | null => useContext(EditorContext);
 
-type AnyHandle = PluginHandle<any, any, any, any, any, any>;
-type HandleSnap<T extends AnyHandle> = ReturnType<
-  ReturnType<T['of']>['state']['snapshot']
->;
+type AnyHandle = PluginHandle<any> | { readonly key: string };
 
 /** Subscribes to reactive state or a selected slice from a plugin on the active editor. */
-export function usePluginState<THandle extends AnyHandle>(
-  handle: THandle
-): HandleSnap<THandle>;
-export function usePluginState<THandle extends AnyHandle, TSelected>(
-  handle: THandle,
-  selector: (state: HandleSnap<THandle>) => TSelected,
+export function usePluginState<TState = Record<string, unknown>>(
+  handle: AnyHandle
+): TState;
+export function usePluginState<
+  TState = Record<string, unknown>,
+  TSelected = TState,
+>(
+  handle: AnyHandle,
+  selector: (state: TState) => TSelected,
   isEqual?: (a: TSelected, b: TSelected) => boolean,
   explicitEditor?: Editor
 ): TSelected;
 export function usePluginState<
-  THandle extends AnyHandle,
-  TSelected = HandleSnap<THandle>,
+  TState = Record<string, unknown>,
+  TSelected = TState,
 >(
-  handle: THandle,
-  selector?: (state: HandleSnap<THandle>) => TSelected,
+  handle: AnyHandle,
+  selector?: (state: TState) => TSelected,
   isEqual: (a: TSelected, b: TSelected) => boolean = sameValue,
   explicitEditor?: Editor
 ): TSelected {
@@ -423,18 +385,21 @@ export function usePluginState<
       'usePluginState() must be called inside <Plate editor={...}>'
     );
   }
-  const plugin = useMemo(() => editor.use(handle), [editor, handle]);
+  const store = useMemo(
+    () => getPluginStore<Record<string, unknown>>(editor, handle),
+    [editor, handle]
+  );
   const cacheRef = useRef<
     readonly [boolean, unknown, unknown, unknown, TSelected]
-  >([false, plugin.state, null, selector ?? null, undefined as TSelected]);
+  >([false, store, null, selector ?? null, undefined as TSelected]);
   const subscribe = useCallback(
     (fn: () => void) => {
       // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- useSyncExternalStore subscribe callback returns cleanup unsubscribing both listeners
-      let unsubState = plugin.state.subscribe(fn);
+      let unsubState = store.subscribe(fn);
       const unsubEd = editor.subscribe((c) => {
         if (c.sessionSwapped) {
           unsubState();
-          unsubState = plugin.state.subscribe(fn);
+          unsubState = store.subscribe(fn);
           fn();
         }
       });
@@ -443,24 +408,24 @@ export function usePluginState<
         unsubEd();
       };
     },
-    [editor, plugin.state]
+    [editor, store]
   );
   const getSnapshot = () => {
-    const snap = plugin.state.snapshot() as HandleSnap<THandle>;
+    const snap = store.snapshot() as TState;
     const [has, key, prevSnap, sel, val] = cacheRef.current;
     if (
       has &&
-      key === plugin.state &&
+      key === store &&
       prevSnap === snap &&
       sel === (selector ?? null)
     ) {
       return val;
     }
     const next = (selector ? selector(snap) : snap) as TSelected;
-    if (has && key === plugin.state && isEqual(val, next)) {
+    if (has && key === store && isEqual(val, next)) {
       return val;
     }
-    cacheRef.current = [true, plugin.state, snap, selector ?? null, next];
+    cacheRef.current = [true, store, snap, selector ?? null, next];
     return next;
   };
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

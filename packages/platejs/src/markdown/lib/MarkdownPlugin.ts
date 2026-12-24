@@ -1,7 +1,8 @@
 import type { Options as RemarkStringifyOptions } from 'remark-stringify';
 
 import {
-  ContentSlice,
+  type ContentSlice,
+  dataTransferFormatFacet,
   definePlugin,
   type Descendant,
   type DocumentValue,
@@ -9,8 +10,15 @@ import {
   EditorMarkdownApiPort,
   type EditorMarkdownPortApi,
   type ElementNode,
+  formatFacet,
+  getPluginStore,
   isElementNode,
   isTextNode,
+  lifecycleFacet,
+  nodeGet,
+  type PluginDataTransferFormatDeclaration,
+  pluginStoreFacet,
+  provide,
   valueGet,
 } from '../../core';
 import { getRawSession } from '../../core/commit-pipeline';
@@ -161,10 +169,9 @@ export type MarkdownApi<V extends Value = Value> = Readonly<{
 const isLiveEditorLike = (value: unknown): value is Editor =>
   typeof value === 'object' &&
   value !== null &&
-  'read' in value &&
-  typeof (value as { readonly read?: { readonly value?: unknown } }).read
-    ?.value === 'function' &&
-  'kit' in value;
+  'state' in value &&
+  typeof (value as { readonly update?: unknown }).update === 'function' &&
+  typeof (value as { readonly subscribe?: unknown }).subscribe === 'function';
 
 const shouldParseMarkdown = (
   data: string,
@@ -475,7 +482,7 @@ const parseMarkdownDataTransferSlice = (
     }
   }
 
-  return ContentSlice.closed(nextContent);
+  return { content: nextContent, openEnd: 0, openStart: 0 };
 };
 
 const PLAIN_TEXT_CODE_BLOCK_TYPES = new Set([
@@ -491,32 +498,25 @@ const isSelectionInsidePlainTextElement = (
   editor: unknown,
   state: unknown
 ): boolean => {
-  const readHost =
-    editor &&
-    typeof editor === 'object' &&
-    'read' in editor &&
-    (editor as { readonly read?: unknown }).read &&
-    typeof (editor as { readonly read?: unknown }).read === 'object'
-      ? (editor as { readonly read: Record<string, unknown> }).read
-      : state && typeof state === 'object'
-        ? (state as Record<string, unknown>)
-        : null;
-  if (!readHost) return false;
+  const liveEditor = isLiveEditorLike(editor) ? editor : null;
+  const stateObj =
+    state && typeof state === 'object'
+      ? (state as Record<string, unknown>)
+      : null;
 
-  const rawSel =
-    typeof readHost.selection === 'function'
-      ? (readHost.selection as () => unknown)()
-      : readHost.selection &&
-          typeof readHost.selection === 'object' &&
-          typeof (readHost.selection as { readonly value?: unknown }).value ===
-            'function'
-        ? (readHost.selection as { readonly value: () => unknown }).value()
-        : null;
+  const rawSel = liveEditor
+    ? liveEditor.state.selection
+    : stateObj
+      ? typeof stateObj.selection === 'function'
+        ? (stateObj.selection as () => unknown)()
+        : stateObj.selection
+      : null;
   if (!rawSel || typeof rawSel !== 'object') return false;
 
+  const rawSchema = liveEditor ? liveEditor.state.schema : stateObj?.schema;
   const schema =
-    readHost.schema && typeof readHost.schema === 'object'
-      ? (readHost.schema as {
+    rawSchema && typeof rawSchema === 'object'
+      ? (rawSchema as {
           readonly element?: (type: string) => unknown;
           readonly getElementSlicePolicy?: (
             input: ElementNode | string
@@ -528,17 +528,14 @@ const isSelectionInsidePlainTextElement = (
     path: readonly number[],
     root: string | undefined
   ): unknown => {
-    if (typeof readHost.node === 'function') {
-      return (readHost.node as (p: readonly number[], r?: string) => unknown)(
+    if (liveEditor) return nodeGet(liveEditor, path, root);
+    if (stateObj && typeof stateObj.node === 'function') {
+      return (stateObj.node as (p: readonly number[], r?: string) => unknown)(
         path,
         root
       );
     }
-    const nodesHelper = readHost.nodes as
-      | { readonly get?: (p: readonly number[], r?: string) => unknown }
-      | undefined;
-    const entry = nodesHelper?.get?.(path, root);
-    return Array.isArray(entry) ? entry[0] : entry;
+    return undefined;
   };
 
   const isPlainTextPath = (
@@ -880,7 +877,11 @@ export function createMarkdownStream<V extends Value = Value>(
   );
 }
 
-const defaultMarkdownPluginOptions: MarkdownPluginOptions = {};
+const defaultMarkdownPluginOptions: MarkdownPluginOptions = {
+  plainMarks: undefined,
+  remarkPlugins: undefined,
+  remarkStringifyOptions: undefined,
+};
 
 const markdownDataTransferFormats = Object.freeze([
   {
@@ -1070,7 +1071,7 @@ const createMarkdownApi = (
         () => state.get(),
         () =>
           sortedOwnerKeys.map((k) =>
-            readPluginRuntimeState(editor, editor.kit, k)
+            readPluginRuntimeState(editor, editor.state.plugins, k)
           ),
         options
       );
@@ -1082,99 +1083,106 @@ const createMarkdownApi = (
   return out;
 };
 
+const buildInitialMarkdownState = (
+  options?: MarkdownPluginOptions
+): MarkdownPluginState => {
+  const rawPlugins =
+    options?.initialState?.remarkPlugins ?? options?.remarkPlugins ?? [];
+  const frozenPlugins = Object.freeze(
+    rawPlugins.map((entry) =>
+      Array.isArray(entry)
+        ? Object.freeze([...entry])
+        : entry && typeof entry === 'object'
+          ? Object.freeze(Object.assign({}, entry))
+          : entry
+    )
+  ) as readonly MarkdownSyncPluggable[];
+  const rawPlainMarks =
+    options?.initialState?.plainMarks ?? options?.plainMarks ?? null;
+  const rawStringify =
+    options?.initialState?.remarkStringifyOptions ??
+    options?.remarkStringifyOptions ??
+    null;
+  return {
+    plainMarks: rawPlainMarks ? Object.freeze([...rawPlainMarks]) : null,
+    remarkPlugins: frozenPlugins,
+    remarkStringifyOptions: rawStringify
+      ? Object.freeze({ ...rawStringify })
+      : null,
+  };
+};
+
 /** Editor plugin providing Markdown parse, serialize, clipboard, streaming, and mdast APIs. */
-export const MarkdownPlugin = definePlugin({
-  ...({
-    dataTransferFormats: markdownDataTransferFormats,
-  } as unknown as Record<string, never>),
-  activate: (ctx) => {
-    const editor = ctx.editor as Editor;
-    const state = ctx.state as {
-      readonly get: () => MarkdownPluginState;
-      readonly set: <K extends keyof MarkdownPluginState>(
-        key: K,
-        value: MarkdownPluginState[K]
-      ) => void;
-    };
-    const cur = state.get();
-    if (
-      Array.isArray(cur.remarkPlugins) &&
-      (!Object.isFrozen(cur.remarkPlugins) ||
-        cur.remarkPlugins.some(
-          (entry: MarkdownSyncPluggable) =>
-            Array.isArray(entry) && !Object.isFrozen(entry)
-        ))
-    ) {
-      state.set(
-        'remarkPlugins',
-        Object.freeze(
-          cur.remarkPlugins.map((entry: MarkdownSyncPluggable) =>
-            Array.isArray(entry)
-              ? Object.freeze([...entry])
-              : entry && typeof entry === 'object'
-                ? Object.freeze(Object.assign({}, entry))
-                : entry
-          )
-        ) as readonly MarkdownSyncPluggable[]
-      );
-    }
-    buildEditorRuntime(editor, () => state.get());
-    const mdApi = createMarkdownApi(editor, state) as unknown as
-      | EditorMarkdownPortApi
-      | undefined;
-    const rawSession = getRawSession(editor) as
-      | import('../../core').InternalSession
-      | undefined;
-    if (mdApi && rawSession) {
-      rawSession.registerPort(EditorMarkdownApiPort, mdApi);
-      if (typeof ctx.onCleanup === 'function') {
-        ctx.onCleanup(() => {
-          rawSession.unregisterPort(EditorMarkdownApiPort, mdApi);
-        });
-      }
-    }
-  },
-  api: (ctx): MarkdownApi => {
-    const { editor, state } = ctx;
-    const { api } = ctx as { readonly api?: unknown };
-    return createMarkdownApi(editor, state, api);
-  },
-  formats: {
-    markdown: {
-      deserialize: (input) =>
-        typeof input === 'string' ? deserializeMarkdown(input) : [],
-      serialize: (node) =>
-        serializeMarkdown(
-          Array.isArray(node) ? (node as Descendant[]) : [node as Descendant]
-        ),
-    },
-  },
+export const MarkdownPlugin = definePlugin<MarkdownPluginOptions>({
+  build: ({ options }) => [
+    ...markdownDataTransferFormats.map((format) =>
+      provide(
+        dataTransferFormatFacet,
+        format as PluginDataTransferFormatDeclaration
+      )
+    ),
+    provide(formatFacet, {
+      codec: {
+        deserialize: (input: unknown) =>
+          typeof input === 'string' ? deserializeMarkdown(input) : [],
+        serialize: (node: unknown) =>
+          serializeMarkdown(
+            Array.isArray(node) ? (node as Descendant[]) : [node as Descendant]
+          ),
+      },
+      format: 'markdown',
+      key: 'markdown',
+    }),
+    provide(pluginStoreFacet, {
+      initialState: () =>
+        buildInitialMarkdownState(options) as unknown as Readonly<
+          Record<string, unknown>
+        >,
+      key: 'markdown',
+    }),
+    provide(lifecycleFacet, {
+      key: 'markdown',
+      mount: ({ editor }) => {
+        const state = getPluginStore<MarkdownPluginState>(editor, 'markdown');
+        const cur = state.get();
+        if (
+          Array.isArray(cur.remarkPlugins) &&
+          (!Object.isFrozen(cur.remarkPlugins) ||
+            cur.remarkPlugins.some(
+              (entry: MarkdownSyncPluggable) =>
+                Array.isArray(entry) && !Object.isFrozen(entry)
+            ))
+        ) {
+          state.set(
+            'remarkPlugins',
+            Object.freeze(
+              cur.remarkPlugins.map((entry: MarkdownSyncPluggable) =>
+                Array.isArray(entry)
+                  ? Object.freeze([...entry])
+                  : entry && typeof entry === 'object'
+                    ? Object.freeze(Object.assign({}, entry))
+                    : entry
+              )
+            ) as readonly MarkdownSyncPluggable[]
+          );
+        }
+        buildEditorRuntime(editor, () => state.get());
+        const mdApi = createMarkdownApi(editor, state) as unknown as
+          | EditorMarkdownPortApi
+          | undefined;
+        const rawSession = getRawSession(editor) as
+          | import('../../core').InternalSession
+          | undefined;
+        if (mdApi && rawSession) {
+          rawSession.registerPort(EditorMarkdownApiPort, mdApi);
+          return () => {
+            rawSession.unregisterPort(EditorMarkdownApiPort, mdApi);
+          };
+        }
+        return undefined;
+      },
+    }),
+  ],
   key: 'markdown',
   options: defaultMarkdownPluginOptions,
-  stateFields: (options?: MarkdownPluginOptions): MarkdownPluginState => {
-    const rawPlugins =
-      options?.initialState?.remarkPlugins ?? options?.remarkPlugins ?? [];
-    const frozenPlugins = Object.freeze(
-      rawPlugins.map((entry) =>
-        Array.isArray(entry)
-          ? Object.freeze([...entry])
-          : entry && typeof entry === 'object'
-            ? Object.freeze(Object.assign({}, entry))
-            : entry
-      )
-    ) as readonly MarkdownSyncPluggable[];
-    const rawPlainMarks =
-      options?.initialState?.plainMarks ?? options?.plainMarks ?? null;
-    const rawStringify =
-      options?.initialState?.remarkStringifyOptions ??
-      options?.remarkStringifyOptions ??
-      null;
-    return {
-      plainMarks: rawPlainMarks ? Object.freeze([...rawPlainMarks]) : null,
-      remarkPlugins: frozenPlugins,
-      remarkStringifyOptions: rawStringify
-        ? Object.freeze({ ...rawStringify })
-        : null,
-    };
-  },
 });

@@ -1,4 +1,6 @@
+import { getOrInit } from '../core/plugin-utils';
 import { elOf, getAttr, hasAttr, isIdleEl } from './dom-tree';
+import { FORM_CONTROL_TAGS } from './editing-host';
 import { readShadowAwareSelectionPoints } from './foreign-surface';
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
@@ -187,10 +189,7 @@ const isValidOffset = (node: Node, off: number) =>
   off <=
     ('data' in node ? (node as CharacterData).length : node.childNodes.length);
 
-/** Tag names of native form controls whose focus must not be stolen by editor selection sync. */
-export const FORM_CONTROL_TAGS =
-  /*#__PURE__*/
-  new Set(['INPUT', 'SELECT', 'TEXTAREA']);
+export { FORM_CONTROL_TAGS };
 
 /** Returns whether node lives inside an editor-owned block void widget content container. */
 export function isOwnedBlockVoidContentNode(
@@ -317,13 +316,12 @@ export function restoreUnlockedInlineVoids(
   if (!unlocked?.size) return;
   const collapsed = !anchorNode || !focusNode || anchorNode === focusNode;
   for (const el of unlocked) {
-    if (!el.isConnected) {
-      unlocked.delete(el);
-    } else if (
+    if (
+      !el.isConnected ||
       collapsed ||
       (!el.contains(anchorNode) && !el.contains(focusNode))
     ) {
-      el.setAttribute('contenteditable', 'false');
+      if (el.isConnected) el.setAttribute('contenteditable', 'false');
       unlocked.delete(el);
     }
   }
@@ -344,11 +342,9 @@ export function adjustVirtualHideSuppress(
 }
 
 /** Reads the last recorded visual soft-wrap caret side (`assoc`) for a selection tree. */
-export function getRecordedSelectionAssoc(
+export const getRecordedSelectionAssoc = (
   tree: Document | ShadowRoot
-): -1 | 1 | undefined {
-  return LAST_SELECTION_ASSOC.get(tree);
-}
+): -1 | 1 | undefined => LAST_SELECTION_ASSOC.get(tree);
 
 /** Safely writes anchor and focus endpoints to an editable host's DOM Selection. */
 export function writeEditableDOMSelection(
@@ -461,8 +457,7 @@ export function writeEditableDOMSelection(
           ':scope > [data-widget-portal="true"][contenteditable="false"]'
         )
       ) {
-        let set = UNLOCKED_INLINE_VOIDS.get(editable);
-        if (!set) UNLOCKED_INLINE_VOIDS.set(editable, (set = new Set()));
+        const set = getOrInit(UNLOCKED_INLINE_VOIDS, editable, () => new Set());
         for (const el of [host, content]) {
           if (getAttr(el, 'contenteditable') === 'false') {
             el.removeAttribute('contenteditable');

@@ -20,10 +20,7 @@ description: 配置 Plate 插件的键盘快捷键。
 
 显式 `target` 必须指向存在的方法。自定义 `handler` 自己负责分发，因此不能同时设置 `target`。
 
-请在被链接的方法之后声明无 `handler` 的快捷键。TypeScript 根据当前插件描述符已经
-携带的能力进行验证，所以 constructor 中的 `update` 或 `api` 贡献应位于
-`.extend({ shortcuts })` 之前。这个真实类型依赖正是示例使用后续阶段的原因。
-自定义处理函数不需要同名方法。
+直接在 `build()` 中通过 `keymap(...)` 声明快捷键，绑定独立命令或接收 `{ editor, event }` 的处理函数。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -35,62 +32,69 @@ description: 配置 Plate 插件的键盘快捷键。
 
 与 `mod` 一起绑定的单个数字，会匹配该数字在美式键盘布局下的按键，无论 Shift 或键盘布局让它输出什么字符。所以在 Windows 上，Shift 让该键报告 `)` 时 `mod+shift+0` 仍会触发；在法语键盘上，该键报告 `&` 时 `mod+1` 也会触发。在 Windows 和 Linux 上 `mod` 是 Control，加上 `alt` 的绑定只在该键输出这个数字时匹配。Windows 把 Control 加 Alt 当作 AltGr，而 AltGr 在许多布局上会输出字符。要按按键位置绑定、不管它输出什么字符，就写它的 code，例如 `mod+alt+digit1`。
 
-## 链接更新方法
+## 快捷键更新处理
 
-快捷键名称与插件 update method 名称相同时，可以直接链接：
+在 `build()` 中使用 `keymap` 注册快捷键，并在处理函数中调用 `editor.update(...)`：
 
 ```tsx title="plugins/signature-plugin.tsx" showLineNumbers
-import { definePlugin } from 'platejs/react';
-import { textInsert } from 'platejs';
+import { definePlugin, keymap, textInsert } from 'platejs';
 
-export const SignaturePlugin = definePlugin('signature', {
-  update: ({ tx }) => ({
-    insertSignature: () => {
-      textInsert(tx, ' - EditorRoot');
-    },
-  }),
-})
-  .extend({
-    shortcuts: {
+export const SignaturePlugin = definePlugin({
+  key: 'signature',
+  build: () => [
+    keymap('signature', {
       insertSignature: {
+        handler: ({ editor }) => {
+          editor.update((tx) => {
+            textInsert(tx, ' - Signed');
+          });
+          return true;
+        },
         keys: 'mod+shift+s',
       },
-    },
-  });
+    }),
+  ],
+});
 ```
 
-按下 `Mod+Shift+S` 会运行 `editor.update((tx) => tx.signature.insertSignature())`。
+按下 `Mod+Shift+S` 会在 `editor.update(...)` 中执行 `insertSignature` 处理函数。
 
 ## 链接 API 方法
 
 只有同名 API 方法存在时，Plate 自动使用 API 路径：
 
 ```tsx title="plugins/inspect-plugin.tsx" showLineNumbers
-import { DebugPlugin, textString, debugInfo } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import {
+  type Editor,
+  debugInfo,
+  definePlugin,
+  keymap,
+  textString,
+} from 'platejs';
 
-export const InspectPlugin = definePlugin('inspect', {
-  api: ({ editor }) => ({
-    logText: () => {
-      debugInfo(editor, 'Editor text', undefined, textString(editor, []));
-    },
-  }),
-})
-  .extend({
-    shortcuts: {
+export const logEditorText = (editor: Editor) => {
+  debugInfo(editor, 'Editor text', undefined, textString(editor, []));
+};
+
+export const InspectPlugin = definePlugin({
+  key: 'inspect',
+  build: () => [
+    keymap('inspect', {
       logText: {
+        handler: ({ editor }) => {
+          logEditorText(editor);
+        },
         keys: 'mod+alt+l',
       },
-    },
-  });
+    }),
+  ],
+});
 ```
 
-按下 `Mod+Alt+L` 会调用 `editor.plugin(InspectPlugin).api.logText()`。
+按下 `Mod+Alt+L` 会调用 `logEditorText(editor)`。
 
-<Callout type="info" title="消除同名方法歧义">
-  Update method 和 API method 同名时，设置 `target: 'update'` 或
-  `target: 'api'`。新增第二个同名方法时，Plate 不会静默切换路由。通过
-  `editor.plugin(Plugin).api` 调用插件 API。
+<Callout type="info" title="复用独立辅助函数">
+  导出独立的辅助函数（例如 `logEditorText(editor)`），并在 `keymap` 处理函数和工具栏按钮中直接调用。
 </Callout>
 
 ## 自定义处理函数
@@ -98,11 +102,10 @@ export const InspectPlugin = definePlugin('inspect', {
 需要键盘事件、自定义分支或不适合作为插件方法的行为时，使用 `handler`。不要同时设置 `target`。
 
 ```tsx title="plugins/draft-plugin.tsx" showLineNumbers
-import { DebugPlugin, textString, debugInfo } from 'platejs';
+import { DebugPlugin, textString, debugInfo, keymap } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const DraftPlugin = definePlugin('draft', {
-  shortcuts: {
+export const DraftPlugin = definePlugin({ key: 'draft', build() { return [keymap('draft', {
     saveDraft: {
       keys: 'mod+s',
       handler: ({ editor }) => {
@@ -115,8 +118,7 @@ export const DraftPlugin = definePlugin('draft', {
         return true;
       },
     },
-  },
-});
+  })]; } });
 ```
 
 | 处理函数返回 | 行为 |
@@ -128,26 +130,26 @@ Plate 在 keydown 时运行快捷键。在插件的 `on.keyDown` 处理函数中
 
 ## 让浏览器处理按键
 
-已处理的快捷键总会阻止浏览器自身的行为，而第一个匹配且处理函数不返回 `false` 的快捷键会接管该按键。所以每个绑定该按键的插件都必须放行。要在每次按键时都保留浏览器的行为，把这些快捷键都设为 `null`。只想在某些位置保留时，用 `extend` 包装每个插件的处理函数，并在那里返回 `false`。
+已处理的快捷键总会阻止浏览器自身的行为，而第一个匹配且处理函数不返回 `false` 的快捷键会接管该按键。所以每个绑定该按键的插件都必须放行。要在每次按键时都保留浏览器的行为，通过 `.configure({ shortcuts: { tab: null } })` 禁用该快捷键。只想在某些位置保留时，覆写快捷键处理函数并在交还浏览器时返回 `false`：
 
 ```tsx title="plugins/indent-plugin.tsx" showLineNumbers
+import { indentIncrease, nodesBlock } from 'platejs';
 import { IndentPlugin } from 'platejs/react';
-import { nodesBlock } from 'platejs';
 
-export const AppIndentPlugin = IndentPlugin.extend(({ plugin }) => ({
+export const AppIndentPlugin = IndentPlugin.configure({
   shortcuts: {
     tab: {
       keys: 'tab',
-      handler: (context) => {
-        const block = nodesBlock(context.editor);
+      handler: ({ editor }) => {
+        const block = nodesBlock(editor);
 
         if (block?.[1][0] === 0) return false;
 
-        return plugin.shortcuts.tab?.handler?.(context);
+        return indentIncrease(editor);
       },
     },
   },
-}));
+});
 ```
 
 当 `IndentPlugin` 是唯一绑定 Tab 的插件时，在第一个块中按 Tab 交给浏览器处理，在其他块中按 Tab 会缩进该块。其他插件也绑定 Tab，例如 `ListPlugin`、`TablePlugin` 和 `CodeBlockPlugin`，安装它们时请用同样的方式包装它们的 Tab 快捷键。链接到插件方法的快捷键没有可包装的处理函数，它的包装函数直接调用该方法。快捷键不能同时保留 `target` 和 `handler`，所以当它声明了 `target` 时（例如 `CopilotPlugin` 的 `accept`），把它设为 `null`，再用新名称声明包装快捷键。
@@ -184,17 +186,20 @@ export const AppItalicPlugin = ItalicPlugin.configure({
 
 ## 在界面中显示快捷键
 
-从 `editor.plugin(plugin).shortcuts` 读取插件的按键，不要再写一遍，这样重新绑定的快捷键会更新标签，删除的快捷键不再显示。
+从 `pluginShortcuts(editor, plugin)` 读取插件的按键，不要再写一遍，这样重新绑定的快捷键会更新标签，删除的快捷键不再显示。
 
 在复制的 Plate UI 组件中，将解析出的按键传给 `@/hooks/use-shortcut-props` 中的 `useShortcutProps`。它会自动计算 `aria-keyshortcuts`，格式化 Apple 修饰符符号（`⇧⌘X`）或 `Ctrl+...` 标签，并在挂载后把快捷键附加到提示文本中：
 
 ```tsx title="components/clear-formatting-button.tsx" showLineNumbers
 'use client';
 
+import { hasPlugin, pluginShortcuts } from 'platejs';
 import {
   FormattingPlugin,
   useEditor,
-  useEditorReadOnly, formattingClear } from 'platejs/react';
+  useEditorReadOnly,
+  formattingClear,
+} from 'platejs/react';
 
 import { useShortcutProps } from '@/hooks/use-shortcut-props';
 import { ToolbarButton } from '@/components/editor/toolbar';
@@ -202,12 +207,11 @@ import { ToolbarButton } from '@/components/editor/toolbar';
 export function ClearFormattingButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const formatting = editor.plugin(FormattingPlugin);
-  const disabled = readOnly || !formatting.installed;
+  const disabled = readOnly || !hasPlugin(editor, FormattingPlugin);
   const tooltipProps = { tooltip: 'Clear formatting' };
   const shortcutProps = useShortcutProps(
     tooltipProps,
-    disabled ? undefined : formatting.shortcuts.clear?.keys
+    disabled ? undefined : pluginShortcuts(editor, FormattingPlugin).clear?.keys
   );
 
   return (
@@ -228,14 +232,14 @@ export function ClearFormattingButton() {
 ```tsx title="components/bold-button.tsx" showLineNumbers
 'use client';
 
+import { hasPlugin, pluginShortcuts } from 'platejs';
 import { ariaKeyShortcuts, isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
 import { BoldPlugin, useEditor, boldToggle } from 'platejs/react';
 import * as React from 'react';
 
 export function BoldButton() {
   const editor = useEditor();
-  const bold = editor.plugin(BoldPlugin);
-  const keys = bold.installed ? bold.shortcuts.toggle?.keys : undefined;
+  const keys = hasPlugin(editor, BoldPlugin) ? pluginShortcuts(editor, BoldPlugin).toggle?.keys : undefined;
   const [platform, setPlatform] = React.useState<'apple' | 'other'>();
 
   React.useEffect(() => {
@@ -249,7 +253,7 @@ export function BoldButton() {
     <button
       type="button"
       aria-keyshortcuts={shortcuts}
-      disabled={!bold.installed}
+      disabled={!hasPlugin(editor, BoldPlugin)}
       title={shortcuts ? `Bold (${shortcuts})` : 'Bold'}
       onClick={() => boldToggle(editor)}
       onKeyDown={(event) => {
@@ -272,21 +276,17 @@ export function BoldButton() {
 一个插件可以声明多个命名快捷键。每个名称应与要调用的方法一致。
 
 ```tsx title="plugins/review-plugin.tsx" showLineNumbers
-import { definePlugin } from 'platejs/react';
-import { textInsert } from 'platejs';
+import { definePlugin, keymap } from 'platejs';
 
-export const ReviewPlugin = definePlugin('review', {
-  update: ({ tx }) => ({
-    accept: () => textInsert(tx, 'Accepted'),
-    reject: () => textInsert(tx, 'Rejected'),
-  }),
-})
-  .extend({
-    shortcuts: {
-      accept: { keys: 'mod+alt+a' },
-      reject: { keys: 'mod+alt+r' },
-    },
-  });
+export const ReviewPlugin = definePlugin({
+  key: 'review',
+  build: () => [
+    keymap('review', {
+      accept: { handler: () => true, keys: 'mod+alt+a' },
+      reject: { handler: () => true, keys: 'mod+alt+r' },
+    }),
+  ],
+});
 ```
 
 编译后的标识分别是 `review.accept` 和 `review.reject`。
@@ -296,11 +296,10 @@ export const ReviewPlugin = definePlugin('review', {
 快捷键优先级默认为 `0`。多个处理函数使用相同按键时，可以为需要优先执行的快捷键设置更高的 `priority`。
 
 ```tsx title="plugins/priority-plugin.tsx" showLineNumbers
-import { DebugPlugin, debugInfo } from 'platejs';
+import { DebugPlugin, debugInfo, keymap } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const PriorityPlugin = definePlugin('commandMenu', {
-  shortcuts: {
+export const PriorityPlugin = definePlugin({ key: 'commandMenu', build() { return [keymap('commandMenu', {
     openCommandMenu: {
       keys: 'mod+k',
       priority: 200,
@@ -310,8 +309,7 @@ export const PriorityPlugin = definePlugin('commandMenu', {
         return true;
       },
     },
-  },
-});
+  })]; } });
 ```
 
 Plate 按快捷键优先级、插件应用顺序、声明顺序排列编译表。第一个已处理的路径胜出。
@@ -323,11 +321,10 @@ Plate 按快捷键优先级、插件应用顺序、声明顺序排列编译表�
 不属于任何功能插件的编辑器级命令放在一个小的应用插件中。
 
 ```tsx title="editor.ts" showLineNumbers
-import { DebugPlugin, textString, debugInfo } from 'platejs';
+import { DebugPlugin, textString, debugInfo, keymap } from 'platejs';
 import { createEditor, definePlugin } from 'platejs/react';
 
-const WordCountPlugin = definePlugin('wordCount', {
-  shortcuts: {
+const WordCountPlugin = definePlugin({ key: 'wordCount', build() { return [keymap('wordCount', {
     reportWordCount: {
       keys: 'mod+shift+c',
       handler: ({ editor }) => {
@@ -341,8 +338,7 @@ const WordCountPlugin = definePlugin('wordCount', {
         return true;
       },
     },
-  },
-});
+  })]; } });
 
 export const editor = createEditor({ plugins: [WordCountPlugin] });
 ```

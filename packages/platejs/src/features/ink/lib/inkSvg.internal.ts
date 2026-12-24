@@ -1,4 +1,5 @@
 import {
+  type CompiledSchema,
   isElementNode,
   isTextNode,
   rangeEnd,
@@ -149,7 +150,7 @@ const escapeRegex = (value: string) =>
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
 const collectInlineVoidLabels = (
-  schema: Editor['read']['schema'],
+  schema: CompiledSchema,
   block: Descendant
 ): ReadonlyMap<number, string> => {
   const labels = new Map<number, string>();

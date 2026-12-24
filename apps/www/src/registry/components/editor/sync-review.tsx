@@ -12,7 +12,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
-import { valueGet } from 'platejs';
+import { valueGet, hasPlugin } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useEditorSelector, useOptionalEditor } from 'platejs/react';
 import type {
@@ -449,7 +449,7 @@ export function SyncReview({
   const isSuggestAccess = status.access === 'suggest';
   const runtimeEditor = resolvedEditor ?? null;
   const suggestionsInstalled =
-    runtimeEditor !== null && runtimeEditor.plugin(AuthoredPlugin).installed;
+    runtimeEditor !== null && hasPlugin(runtimeEditor, AuthoredPlugin);
 
   if (!syncApi || (kept.length === 0 && !isStopped)) return null;
 

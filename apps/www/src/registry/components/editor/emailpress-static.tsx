@@ -1,3 +1,4 @@
+import { provide, slotFacet } from 'platejs';
 import {
   type BentoCardStyle,
   isBentoCardStyle,
@@ -183,10 +184,11 @@ export function CtaButtonElementStatic(
  */
 export const EmailPressStaticKit = [
   BaseEmailPressAudiencePlugin,
-  BaseBentoCardPlugin.configure({
-    slots: {
-      wrapNodeChildren: BentoCardStaticWrapper,
-    },
+  BaseBentoCardPlugin,
+  provide(slotFacet, {
+    component: BentoCardStaticWrapper,
+    name: 'wrapNodeChildren',
+    pluginKey: BaseBentoCardPlugin.key,
   }),
   BasePaywallPlugin.configure({
     component: PaywallElementStatic,

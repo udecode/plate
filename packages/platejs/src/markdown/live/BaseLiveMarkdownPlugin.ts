@@ -1,18 +1,28 @@
 import {
   blockAt,
+  decorationFacet,
   definePlugin,
+  Delete,
   type Descendant,
   type Editor,
   getEditorReadOnlyState,
   getEditorViewingState,
+  getPluginViewStore,
+  hasPlugin,
+  InsertBreak,
   isEditorComposing,
   isElementNode,
   isTextNode,
+  keymap,
+  lifecycleFacet,
   type NodeKey,
   nodeKey,
   nodesPath,
   nodeText,
+  override,
   type Path,
+  pluginStoreFacet,
+  provide,
   selectionGet,
   setEditorViewing,
   type StateStore,
@@ -25,6 +35,7 @@ import type {
   ReplaceDecoration,
   WidgetDecoration,
 } from '../../core/public-types';
+import { resolveEditorFromTarget } from '../../core/tx-internal';
 import {
   handleLiveMarkdownBackspace,
   handleLiveMarkdownInsertBreak,
@@ -61,21 +72,26 @@ type PointerGuardState = {
   flushPending: Set<() => void>;
 };
 
-const EMPTY_DECORATIONS: readonly Decoration[] = Object.freeze([]);
+const EMPTY_DECORATIONS: readonly Decoration[] =
+  /*#__PURE__*/
+  Object.freeze([]);
 const MAX_KEYED_DIRTY_BLOCKS = 64;
-const OWNED_VIEWING = new WeakMap<Editor, boolean>();
-const EXPLICIT_MODE_EDITORS = new WeakSet<Editor>();
-const POINTER_GUARDS = new WeakMap<Editor, PointerGuardState>();
+const OWNED_VIEWING =
+  /*#__PURE__*/
+  new WeakMap<Editor, boolean>();
+const EXPLICIT_MODE_EDITORS =
+  /*#__PURE__*/
+  new WeakSet<Editor>();
+const POINTER_GUARDS =
+  /*#__PURE__*/
+  new WeakMap<Editor, PointerGuardState>();
 
 const getViewStore = (
   editor: Editor
-): StateStore<LiveMarkdownViewState> | undefined => {
-  const entry = editor.kit.pluginsByKey.get('live_markdown');
-  if (!entry) return undefined;
-  return editor.plugin(entry.handle).viewStore as
-    | StateStore<LiveMarkdownViewState>
-    | undefined;
-};
+): StateStore<LiveMarkdownViewState> | undefined =>
+  hasPlugin(editor, 'live_markdown')
+    ? getPluginViewStore<LiveMarkdownViewState>(editor, 'live_markdown')
+    : undefined;
 
 const parentViewOf = (editor: Editor): Editor | undefined => {
   const parent = (editor as { readonly editor?: Editor }).editor;
@@ -500,225 +516,6 @@ const defaultLiveMarkdownOptions: LiveMarkdownOptions = {
   },
 };
 
-const CoreLiveMarkdownPlugin = definePlugin({
-  activate: ({ editor, options, viewStore }) => {
-    const ed = editor as Editor;
-    const vs = viewStore as StateStore<LiveMarkdownViewState> | undefined;
-    const configuredDefault = (options as LiveMarkdownOptions | undefined)
-      ?.defaultMode;
-    const initialMode = EXPLICIT_MODE_EDITORS.has(ed)
-      ? liveMarkdownGetMode(ed)
-      : (configuredDefault ?? vs?.get('mode') ?? 'live');
-    if (vs && vs.get('mode') !== initialMode) {
-      vs.set({ mode: initialMode });
-    }
-    if (parentViewOf(ed)) {
-      syncLiveMarkdownReadMode(ed, initialMode);
-    }
-    const stopView = vs?.subscribe(() => {
-      if (parentViewOf(ed)) {
-        syncLiveMarkdownReadMode(ed, liveMarkdownGetMode(ed));
-      }
-    });
-    const stopReadLock = parentViewOf(ed)
-      ? observeLiveMarkdownReadLock(ed)
-      : undefined;
-    return () => {
-      stopView?.();
-      stopReadLock?.();
-      if (OWNED_VIEWING.get(ed)) {
-        OWNED_VIEWING.set(ed, false);
-        if (!getEditorReadOnlyState(ed)) {
-          setEditorViewing(ed, false);
-        }
-      }
-    };
-  },
-  api: ({ editor }) => ({
-    getMode: (): LiveMarkdownMode => liveMarkdownGetMode(editor),
-    setMode: (mode: LiveMarkdownMode): LiveMarkdownMode =>
-      liveMarkdownSetMode(editor, mode),
-  }),
-  commands: ({ editor }) => ({
-    setMode: (mode: LiveMarkdownMode): LiveMarkdownMode =>
-      liveMarkdownSetMode(editor, mode),
-  }),
-  decorate: {
-    observe: ({
-      editor,
-      refresh,
-    }: {
-      readonly editor: Editor;
-      readonly refresh: (opts?: unknown) => void;
-    }) => {
-      let prevKeys = activeSelectionBlockKeys(editor);
-      const initSel = selectionGet(editor);
-      let prevWasLarge = Boolean(
-        initSel?.kind === 'text' &&
-        Math.abs(initSel.focus.path[0] - initSel.anchor.path[0]) >
-          MAX_KEYED_DIRTY_BLOCKS
-      );
-      let prevSelKey = '';
-      let deferredKeys: Set<NodeKey> | 'all' | null = null;
-
-      const selectionSignature = (): string => {
-        const sel = selectionGet(editor);
-        if (!sel || sel.kind !== 'text') return '';
-        return `${sel.anchor.path.join('.')}:${sel.anchor.offset}-${sel.focus.path.join('.')}:${sel.focus.offset}`;
-      };
-      prevSelKey = selectionSignature();
-
-      const flushRefresh = (target: Set<NodeKey> | 'all') => {
-        if (target === 'all') {
-          refresh({ nodeKeys: 'all' });
-          return;
-        }
-        if (target.size > MAX_KEYED_DIRTY_BLOCKS) {
-          refresh({ nodeKeys: 'all' });
-          return;
-        }
-        if (target.size > 0) {
-          refresh({ nodeKeys: [...target] });
-        }
-      };
-
-      const flushDeferred = () => {
-        if (!deferredKeys) return;
-        const next = deferredKeys;
-        deferredKeys = null;
-        flushRefresh(next);
-      };
-
-      const enqueueDirty = (dirty: Set<NodeKey> | 'all') => {
-        if (isPointerDragging(editor) || isEditorComposing(editor)) {
-          if (dirty === 'all' || deferredKeys === 'all') {
-            deferredKeys = 'all';
-          } else {
-            deferredKeys ??= new Set();
-            for (const k of dirty) deferredKeys.add(k);
-          }
-          scheduleAfterPointerDrag(editor, flushDeferred);
-          return;
-        }
-        flushRefresh(dirty);
-      };
-
-      const stopCommit = editor.subscribe((commit) => {
-        const mode = liveMarkdownGetMode(editor);
-        const options = resolveOptions(editor);
-        const dirty = new Set<NodeKey>();
-        let forceAll = false;
-
-        let commitIndices: readonly number[] | null = null;
-        if (commit.docChanged) {
-          if (!isEditorComposing(editor)) {
-            COMPOSING_REVEAL_CACHE.get(editor)?.clear();
-          }
-          commitIndices = commitChangedBlockIndices(commit);
-          const [scanCache] = ensureDocScanCache(
-            editor,
-            undefined,
-            options,
-            commitIndices
-          );
-          const changedIndices = [...scanCache.pendingDirtyIndices];
-          scanCache.pendingDirtyIndices.clear();
-          if (changedIndices.length > MAX_KEYED_DIRTY_BLOCKS) {
-            forceAll = true;
-          } else {
-            for (const idx of changedIndices) {
-              const blk = blockAt(editor, idx);
-              const k = blk ? nodeKey(editor, blk) : null;
-              if (k !== null) dirty.add(k);
-            }
-          }
-        }
-
-        const nextSelKey = selectionSignature();
-        if (nextSelKey !== prevSelKey) {
-          prevSelKey = nextSelKey;
-          if (!isEditorComposing(editor)) {
-            COMPOSING_REVEAL_CACHE.get(editor)?.clear();
-          }
-          const nextKeys = activeSelectionBlockKeys(editor);
-          const sel = selectionGet(editor);
-          const spansLarge = Boolean(
-            sel?.kind === 'text' &&
-            Math.abs(sel.focus.path[0] - sel.anchor.path[0]) >
-              MAX_KEYED_DIRTY_BLOCKS
-          );
-          if (mode === 'live' && options.reveal !== 'always') {
-            if (spansLarge || prevWasLarge) {
-              forceAll = true;
-            } else {
-              for (const k of prevKeys) {
-                if (nodesPath(editor, k)) dirty.add(k);
-              }
-              for (const k of nextKeys) dirty.add(k);
-            }
-          }
-          prevWasLarge = spansLarge;
-          prevKeys = nextKeys;
-        }
-
-        if (commit.docChanged && commitIndices && !forceAll && dirty.size > 0) {
-          for (const idx of commitIndices) {
-            const blk = blockAt(editor, idx);
-            const bk = blk ? nodeKey(editor, blk) : null;
-            if (bk !== null) dirty.delete(bk);
-          }
-        }
-
-        if (forceAll) {
-          enqueueDirty('all');
-        } else if (dirty.size > 0) {
-          enqueueDirty(dirty);
-        }
-      });
-
-      const stopView = subscribeLiveMarkdownMode(editor, () => {
-        prevKeys = activeSelectionBlockKeys(editor);
-        deferredKeys = null;
-        refresh({ nodeKeys: 'all' });
-      });
-
-      return () => {
-        stopCommit();
-        stopView?.();
-        POINTER_GUARDS.get(editor)?.flushPending.delete(flushDeferred);
-      };
-    },
-    read: ({
-      editor,
-      entry,
-      static: isStatic,
-    }: {
-      readonly editor: Editor;
-      readonly entry: readonly [Descendant, Path];
-      readonly static?: boolean;
-    }) => readBlockDecorations(editor, entry, Boolean(isStatic)),
-    static: true,
-  },
-  initialViewState: (opts?: LiveMarkdownOptions): LiveMarkdownViewState => ({
-    mode: opts?.defaultMode ?? 'live',
-  }),
-  key: 'live_markdown',
-  options: defaultLiveMarkdownOptions,
-  shortcuts: {
-    indent: {
-      handler: ({ editor }) =>
-        handleLiveMarkdownTab(editor, false, liveMarkdownGetMode),
-      keys: 'tab',
-    },
-    outdent: {
-      handler: ({ editor }) =>
-        handleLiveMarkdownTab(editor, true, liveMarkdownGetMode),
-      keys: 'shift+tab',
-    },
-  },
-  stateFields: (): LiveMarkdownViewState => ({ mode: 'live' }),
-});
-
 /**
  * Headless Bear 2 / Obsidian-style live Markdown preview plugin.
  *
@@ -726,17 +523,251 @@ const CoreLiveMarkdownPlugin = definePlugin({
  * decorations that hide syntax delimiters when the caret leaves a token and
  * reveal them on caret entry without mutating the document.
  */
-export const BaseLiveMarkdownPlugin = CoreLiveMarkdownPlugin.extend(() => ({
-  commands: ({ around }) => [
-    around('insertBreak', ({ editor, next, tx }) =>
-      handleLiveMarkdownInsertBreak(editor, tx, liveMarkdownGetMode)
-        ? true
-        : next()
-    ),
-    around('delete', ({ editor, input, next, tx }) =>
-      handleLiveMarkdownBackspace(editor, tx, input, liveMarkdownGetMode)
-        ? true
-        : next()
-    ),
-  ],
-}));
+export const BaseLiveMarkdownPlugin =
+  /*#__PURE__*/
+  definePlugin({
+    build: ({ options }) => [
+      provide(pluginStoreFacet, {
+        initialState: (): LiveMarkdownViewState => ({ mode: 'live' }),
+        initialViewState: (
+          opts?: LiveMarkdownOptions
+        ): LiveMarkdownViewState => ({
+          mode: opts?.defaultMode ?? options.defaultMode ?? 'live',
+        }),
+        key: 'live_markdown',
+      }),
+      provide(lifecycleFacet, {
+        key: 'live_markdown',
+        mount: ({ editor }) => {
+          const vs = getPluginViewStore<LiveMarkdownViewState>(
+            editor,
+            'live_markdown'
+          );
+          const initialMode = EXPLICIT_MODE_EDITORS.has(editor)
+            ? liveMarkdownGetMode(editor)
+            : (options.defaultMode ?? vs.get('mode') ?? 'live');
+          if (vs.get('mode') !== initialMode) {
+            vs.set({ mode: initialMode });
+          }
+          if (parentViewOf(editor)) {
+            syncLiveMarkdownReadMode(editor, initialMode);
+          }
+          const stopView = vs.subscribe(() => {
+            if (parentViewOf(editor)) {
+              syncLiveMarkdownReadMode(editor, liveMarkdownGetMode(editor));
+            }
+          });
+          const stopReadLock = parentViewOf(editor)
+            ? observeLiveMarkdownReadLock(editor)
+            : undefined;
+          return () => {
+            stopView();
+            stopReadLock?.();
+            if (OWNED_VIEWING.get(editor)) {
+              OWNED_VIEWING.set(editor, false);
+              if (!getEditorReadOnlyState(editor)) {
+                setEditorViewing(editor, false);
+              }
+            }
+          };
+        },
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            editor,
+            refresh,
+          }: {
+            readonly editor: Editor;
+            readonly refresh: (opts?: unknown) => void;
+          }) => {
+            let prevKeys = activeSelectionBlockKeys(editor);
+            const initSel = selectionGet(editor);
+            let prevWasLarge = Boolean(
+              initSel?.kind === 'text' &&
+              Math.abs(initSel.focus.path[0] - initSel.anchor.path[0]) >
+                MAX_KEYED_DIRTY_BLOCKS
+            );
+            let prevSelKey = '';
+            let deferredKeys: Set<NodeKey> | 'all' | null = null;
+
+            const selectionSignature = (): string => {
+              const sel = selectionGet(editor);
+              if (!sel || sel.kind !== 'text') return '';
+              return `${sel.anchor.path.join('.')}:${sel.anchor.offset}-${sel.focus.path.join('.')}:${sel.focus.offset}`;
+            };
+            prevSelKey = selectionSignature();
+
+            const flushRefresh = (target: Set<NodeKey> | 'all') => {
+              if (target === 'all') {
+                refresh({ nodeKeys: 'all' });
+                return;
+              }
+              if (target.size > MAX_KEYED_DIRTY_BLOCKS) {
+                refresh({ nodeKeys: 'all' });
+                return;
+              }
+              if (target.size > 0) {
+                refresh({ nodeKeys: [...target] });
+              }
+            };
+
+            const flushDeferred = () => {
+              if (!deferredKeys) return;
+              const next = deferredKeys;
+              deferredKeys = null;
+              flushRefresh(next);
+            };
+
+            const enqueueDirty = (dirty: Set<NodeKey> | 'all') => {
+              if (isPointerDragging(editor) || isEditorComposing(editor)) {
+                if (dirty === 'all' || deferredKeys === 'all') {
+                  deferredKeys = 'all';
+                } else {
+                  deferredKeys ??= new Set();
+                  for (const k of dirty) deferredKeys.add(k);
+                }
+                scheduleAfterPointerDrag(editor, flushDeferred);
+                return;
+              }
+              flushRefresh(dirty);
+            };
+
+            const stopCommit = editor.subscribe((commit) => {
+              const mode = liveMarkdownGetMode(editor);
+              const resolvedOptions = resolveOptions(editor);
+              const dirty = new Set<NodeKey>();
+              let forceAll = false;
+
+              let commitIndices: readonly number[] | null = null;
+              if (commit.docChanged) {
+                if (!isEditorComposing(editor)) {
+                  COMPOSING_REVEAL_CACHE.get(editor)?.clear();
+                }
+                commitIndices = commitChangedBlockIndices(commit);
+                const [scanCache] = ensureDocScanCache(
+                  editor,
+                  undefined,
+                  resolvedOptions,
+                  commitIndices
+                );
+                const changedIndices = [...scanCache.pendingDirtyIndices];
+                scanCache.pendingDirtyIndices.clear();
+                if (changedIndices.length > MAX_KEYED_DIRTY_BLOCKS) {
+                  forceAll = true;
+                } else {
+                  for (const idx of changedIndices) {
+                    const blk = blockAt(editor, idx);
+                    const k = blk ? nodeKey(editor, blk) : null;
+                    if (k !== null) dirty.add(k);
+                  }
+                }
+              }
+
+              const nextSelKey = selectionSignature();
+              if (nextSelKey !== prevSelKey) {
+                prevSelKey = nextSelKey;
+                if (!isEditorComposing(editor)) {
+                  COMPOSING_REVEAL_CACHE.get(editor)?.clear();
+                }
+                const nextKeys = activeSelectionBlockKeys(editor);
+                const sel = selectionGet(editor);
+                const spansLarge = Boolean(
+                  sel?.kind === 'text' &&
+                  Math.abs(sel.focus.path[0] - sel.anchor.path[0]) >
+                    MAX_KEYED_DIRTY_BLOCKS
+                );
+                if (mode === 'live' && resolvedOptions.reveal !== 'always') {
+                  if (spansLarge || prevWasLarge) {
+                    forceAll = true;
+                  } else {
+                    for (const k of prevKeys) {
+                      if (nodesPath(editor, k)) dirty.add(k);
+                    }
+                    for (const k of nextKeys) dirty.add(k);
+                  }
+                }
+                prevWasLarge = spansLarge;
+                prevKeys = nextKeys;
+              }
+
+              if (
+                commit.docChanged &&
+                commitIndices &&
+                !forceAll &&
+                dirty.size > 0
+              ) {
+                for (const idx of commitIndices) {
+                  const blk = blockAt(editor, idx);
+                  const bk = blk ? nodeKey(editor, blk) : null;
+                  if (bk !== null) dirty.delete(bk);
+                }
+              }
+
+              if (forceAll) {
+                enqueueDirty('all');
+              } else if (dirty.size > 0) {
+                enqueueDirty(dirty);
+              }
+            });
+
+            const stopView = subscribeLiveMarkdownMode(editor, () => {
+              prevKeys = activeSelectionBlockKeys(editor);
+              deferredKeys = null;
+              refresh({ nodeKeys: 'all' });
+            });
+
+            return () => {
+              stopCommit();
+              stopView?.();
+              POINTER_GUARDS.get(editor)?.flushPending.delete(flushDeferred);
+            };
+          },
+          read: ({
+            editor,
+            entry,
+            static: isStatic,
+          }: {
+            readonly editor: Editor;
+            readonly entry: readonly [Descendant, Path];
+            readonly static?: boolean;
+          }) => readBlockDecorations(editor, entry, Boolean(isStatic)),
+          static: true,
+        },
+        pluginKey: 'live_markdown',
+      }),
+      keymap('live_markdown', {
+        indent: {
+          handler: ({ editor }) =>
+            handleLiveMarkdownTab(editor, false, liveMarkdownGetMode),
+          keys: 'tab',
+        },
+        outdent: {
+          handler: ({ editor }) =>
+            handleLiveMarkdownTab(editor, true, liveMarkdownGetMode),
+          keys: 'shift+tab',
+        },
+      }),
+      override(InsertBreak, ({ next, tx }) =>
+        handleLiveMarkdownInsertBreak(
+          resolveEditorFromTarget(tx),
+          tx,
+          liveMarkdownGetMode
+        )
+          ? true
+          : next()
+      ),
+      override(Delete, ({ input, next, tx }) =>
+        handleLiveMarkdownBackspace(
+          resolveEditorFromTarget(tx),
+          tx,
+          input,
+          liveMarkdownGetMode
+        )
+          ? true
+          : next()
+      ),
+    ],
+    key: 'live_markdown',
+    options: defaultLiveMarkdownOptions,
+  });

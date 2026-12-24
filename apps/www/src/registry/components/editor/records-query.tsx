@@ -23,7 +23,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { nodesSet } from 'platejs';
+import { nodesSet, getPluginStore } from 'platejs';
 import {
   type BasesViewType,
   evaluateBasesQuery,
@@ -456,8 +456,9 @@ export function RecordsQueryElement(
       updater: (prev: readonly WorkspaceRecord[]) => readonly WorkspaceRecord[]
     ) => {
       if (readOnly) return;
-      const { store } = editor.plugin(RecordsQueryPlugin);
-      const current = store.get('records') ?? EMPTY_RECORDS;
+      const store = getPluginStore(editor, RecordsQueryPlugin);
+      const current = (store.get('records') ??
+        EMPTY_RECORDS) as typeof EMPTY_RECORDS;
       const next = updater(current);
       if (next === current) return;
       store.set({ records: next });
@@ -501,8 +502,9 @@ export function RecordsQueryElement(
 
   const createCalendarRecord = React.useCallback(
     (draft: CalendarRecordCreateDraft): string => {
-      const { store } = editor.plugin(RecordsQueryPlugin);
-      const current = store.get('records') ?? EMPTY_RECORDS;
+      const store = getPluginStore(editor, RecordsQueryPlugin);
+      const current = (store.get('records') ??
+        EMPTY_RECORDS) as typeof EMPTY_RECORDS;
       const folder = current[0]?.file.folder ?? '';
       const slugBase =
         draft.title
@@ -615,7 +617,8 @@ export function RecordsQueryElement(
   const viewRows = result.projectionRows ?? result.rows;
   const calendarRows = React.useMemo(() => {
     if (result.view.type !== 'calendar') return viewRows;
-    const byId = new Map(records.map((record) => [record.id, record]));
+    const typedRecords = records as typeof EMPTY_RECORDS;
+    const byId = new Map(typedRecords.map((record) => [record.id, record]));
     return viewRows.map((row) => {
       const sourceRecord = byId.get(row.id);
       if (!sourceRecord) return row;

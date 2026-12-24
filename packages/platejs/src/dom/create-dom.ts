@@ -1,11 +1,13 @@
 import {
-  applyKitInjectsToSpec,
-  type CompiledKit,
+  applyInjectsToSpec,
+  type CompiledPlugins,
   type CompiledSchema,
   defaultElementSpec,
   type Descendant,
+  domElementSpecFacet,
   type DOMElementSpecHint,
   type Editor,
+  editOnlyFacet,
   type ElementNode,
   INLINE_CONTENT_TAGS,
   isElementNode,
@@ -13,8 +15,8 @@ import {
   type NodeKey,
   nodeKey,
   type Path,
-  type TextNode,
   sanitizeTag,
+  type TextNode,
   VALID_ALIGNS,
   VOID_TAGS,
 } from '../core';
@@ -59,7 +61,7 @@ export function resolveTile(
   node: ElementNode,
   path: Path,
   domSpec: DOMSpec | undefined,
-  kit: CompiledKit | undefined,
+  plugins: CompiledPlugins | undefined,
   schema: CompiledSchema | undefined,
   widgets: WidgetHoleHooks | undefined,
   insideInline: boolean,
@@ -71,15 +73,23 @@ export function resolveTile(
   const fallback = inline || insideInline ? 'span' : 'div';
   const base =
     domSpec?.element?.(node, path) ??
-    (readOnly && editOnly(kit?.pluginsByKey.get(type), 'render')
+    (readOnly && editOnly(plugins?.getFacet(editOnlyFacet), type, 'render')
       ? undefined
-      : kit?.domElementSpecs.get(type)?.(node, path)) ??
+      : plugins?.getFacet(domElementSpecFacet).get(type)?.(node, path)) ??
     defaultElementSpec(node, {
       includeEditorAttrs: true,
       insideInline,
       schema,
     });
-  let spec = applyKitInjectsToSpec(base, node, path, kit, editor, readOnly);
+  let spec = applyInjectsToSpec(
+    base,
+    node,
+    path,
+    plugins,
+    schema,
+    editor,
+    readOnly
+  );
   if (type === 'paragraph' || type === 'p') {
     const className = withClass('editor-paragraph', spec.className);
     if (className !== spec.className) spec = { ...spec, className };
@@ -204,14 +214,18 @@ export function createBlockElement(
   widgetHooks?: WidgetHoleHooks,
   getKey?: (node: Descendant) => NodeKey,
   compiledSchema?: CompiledSchema,
-  kit?: CompiledKit,
+  plugins?: CompiledPlugins,
   rootPath: Path = blockIndex === undefined ? [] : [blockIndex],
   readOnly = false,
   rootInline = false,
   editor?: unknown,
   patch?: BlockPatch
 ): EditorDomElement {
-  const schema = compiledSchema ?? kit?.schema;
+  const schema =
+    compiledSchema ??
+    (editor && typeof editor === 'object' && 'state' in editor
+      ? (editor as Editor).state.schema
+      : undefined);
   const resolveKey =
     getKey ??
     (editor && typeof editor === 'object' && '~state' in editor
@@ -230,12 +244,13 @@ export function createBlockElement(
       path,
       domSpec,
       sole,
-      kit,
+      plugins,
       trailing,
       inline,
       resolveKey,
       editor,
-      readOnly
+      readOnly,
+      schema
     );
   if (isTextNode(root)) {
     return hydrateNewBlockElement(
@@ -246,7 +261,8 @@ export function createBlockElement(
     );
   }
   const mk = (t: string) => doc.createElement(t);
-  const plainDom = canRenderPlainText(domSpec, kit);
+  const plainDom = canRenderPlainText(domSpec, plugins);
+  const domElementSpecs = plugins?.getFacet(domElementSpecFacet);
   const ios = isIOSBrowser(doc);
   const build = (
     node: ElementNode,
@@ -260,7 +276,7 @@ export function createBlockElement(
       node,
       path,
       domSpec,
-      kit,
+      plugins,
       schema,
       widgetHooks,
       insideInline,
@@ -366,7 +382,7 @@ export function createBlockElement(
             (/^(paragraph|p|h[1-6]|code_block|blockquote|li|ol|ul)$/.test(
               node.type
             ) ||
-              kit?.domElementSpecs.has(node.type)) &&
+              domElementSpecs?.has(node.type)) &&
             /^(p|div|h[1-6]|pre|blockquote|li|ol|ul)$/.test(hostTag) &&
             kids.every(
               (k) => isTextNode(k) && k.text && isPlainTextLeaf(k, true)

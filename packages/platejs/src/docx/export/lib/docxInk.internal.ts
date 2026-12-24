@@ -1,4 +1,10 @@
-import { type Descendant, type Editor, isElementNode } from '../../../core';
+import {
+  contributionFacet,
+  type Descendant,
+  type Editor,
+  facet,
+  isElementNode,
+} from '../../../core';
 import type { EditorDocumentValue } from '../../internal/plateAdapter.internal';
 import type { CompiledBlock } from './compileAstTypes';
 
@@ -19,15 +25,13 @@ const MAX_DOCX_INK_WIDTH_PX = 560;
 export const collectDocxInkPassages = (
   editor: Editor
 ): readonly DocxInkPassage[] => {
-  const inkEntry = editor.kit.pluginsByKey.get('ink');
-  const inkPortal = inkEntry && editor.plugin(inkEntry.handle);
-  const exportPassages = (
-    inkPortal?.installed ? Reflect.get(inkPortal, 'read') : undefined
-  )?.documentPassagesExport as (() => readonly DocxInkPassage[]) | undefined;
+  const exportPassages = facet(editor, contributionFacet).find(
+    (c) => c.id === 'ink.documentPassagesExport'
+  )?.value as ((ed: Editor) => readonly DocxInkPassage[]) | undefined;
 
-  if (!exportPassages) return [];
+  if (typeof exportPassages !== 'function') return [];
 
-  return exportPassages().filter(
+  return exportPassages(editor).filter(
     (passage) =>
       passage.pngBytes.length > 0 && passage.width > 0 && passage.height > 0
   );

@@ -1,13 +1,14 @@
 import {
+  type Editor,
   getNodeAtDoc,
+  hasPlugin,
   isElementNode,
   isTextNode,
-  type Editor,
-  type Transaction,
-  type Point,
-  type TextNode,
-  textInsertAt,
   nodesInsert,
+  type Point,
+  textInsertAt,
+  type TextNode,
+  type Transaction,
 } from '../../core';
 
 export function findInlineLinkEndExit(
@@ -17,10 +18,7 @@ export function findInlineLinkEndExit(
   root: string | undefined,
   isSchemaInline: (type: string) => boolean
 ) {
-  if (
-    !editor.kit.pluginsByKey.has('link') &&
-    !editor.kit.pluginsByKey.has('a')
-  ) {
+  if (!hasPlugin(editor, 'link') && !hasPlugin(editor, 'a')) {
     return null;
   }
   if (pt.path.length < 3) return null;

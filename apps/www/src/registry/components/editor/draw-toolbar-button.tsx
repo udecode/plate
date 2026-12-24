@@ -7,7 +7,12 @@ import {
   PenToolIcon,
   ZapIcon,
 } from 'lucide-react';
-import { type Editor, getEditorRuntimeOwner } from 'platejs';
+import {
+  type Editor,
+  getEditorRuntimeOwner,
+  getPluginViewStore,
+  hasPlugin,
+} from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import type { InkBrush, InkBrushStyle, InkTool } from 'platejs/ink';
 import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/ink/react';
@@ -218,7 +223,7 @@ export function useInkBrushPrefs(): InkBrushPrefs {
   const getSnapshot = React.useCallback(() => brushEntry(owner).prefs, [owner]);
 
   React.useEffect(() => {
-    const tools = editor.plugin(InkPlugin).viewStore;
+    const tools = getPluginViewStore(editor, InkPlugin);
     const current = tools.get('tool');
 
     if (current) rememberTool(editor, current);
@@ -244,7 +249,7 @@ const KIND_ICONS = {
 export function DrawToolbarButton() {
   const editor = useEditor();
 
-  if (!editor.plugin(InkPlugin).installed) return null;
+  if (!hasPlugin(editor, InkPlugin)) return null;
 
   return <DrawToolbarButtonInner />;
 }
@@ -257,10 +262,9 @@ function DrawToolbarButtonInner() {
   const disabled = useEditorSelector(
     (current) => {
       if (current.state.readOnly) return true;
-
-      const authored = current.plugin(AuthoredPlugin);
-
-      return authored.installed && 'preview' in authoredView(current);
+      return (
+        hasPlugin(current, AuthoredPlugin) && 'preview' in authoredView(current)
+      );
     },
     { dependsOn: ['readOnly', 'authored'] }
   );

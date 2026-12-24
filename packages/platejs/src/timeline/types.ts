@@ -1,5 +1,4 @@
-import type { Editor } from '../core';
-import type { EditorJsonValue } from '../core/tree-api';
+import type { Editor, EditorJsonValue } from '../core';
 
 type EditorRuntimeCarrier = Editor;
 type PropertyJsonDescriptor<T = EditorJsonValue, _O = unknown> = Readonly<{

@@ -75,6 +75,9 @@ await saveDocument(JSON.stringify(documentValue));
 Pass the saved document value back as `initialValue` when the editor is created.
 
 ```tsx
+import { definePlugin } from "platejs";
+import { useCreateEditor } from "platejs/react";
+
 const saved = localStorage.getItem("editor.document");
 const initialValue = saved
   ? JSON.parse(saved)
@@ -83,7 +86,7 @@ const initialValue = saved
     };
 
 const editor = useCreateEditor({
-  plugins: [definePlugin("documentState", { stateFields: [documentTitle] })],
+  plugins: [definePlugin({ key: "documentState", build: () => [] })],
   initialValue,
 });
 ```
@@ -146,7 +149,9 @@ const documentTitle = defineStateField({
 Read and write state fields through the editor.
 
 ```tsx
-const title = editor.read((state) => fieldGet(state, documentTitle));
+import { fieldGet } from "platejs";
+
+const title = fieldGet(editor, documentTitle);
 
 editor.update((tx) => {
   tx.setField(documentTitle, "Q3 Launch Brief");

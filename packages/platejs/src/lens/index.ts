@@ -1,4 +1,5 @@
 import {
+  capabilityFacet,
   type CapabilitySlot,
   type CommitAdmission,
   type CommitDraft,
@@ -12,6 +13,7 @@ import {
   isElementNode,
   isSafeObjectKey,
   isTextNode,
+  provide,
   type ReadView,
   type TextNode,
 } from '../core';
@@ -25,7 +27,6 @@ import {
 } from '../core/clone';
 import { wrapProjectedTransaction } from '../core/scope-projection';
 import { projectSelectionForLens } from '../core/scope-selection';
-import { StandardSurfacesPlugin } from '../core/standard-surfaces';
 import {
   isTrustedEditorInit,
   isTrustedRemoteActive,
@@ -920,9 +921,7 @@ function createLens<TPrepared>(
   };
 
   const plugin = definePlugin({
-    projectTransaction: wrapProjectedTransaction,
-    dependencies: [StandardSurfacesPlugin],
-    capabilities: [capability],
+    build: () => [provide(capabilityFacet, capability)],
     key: `lens:${lensName}:${uid}`,
   });
 
@@ -947,6 +946,7 @@ function createLens<TPrepared>(
     blockParent,
     prepareInsert,
     capability,
+    capabilityId: capability.id,
     checkWrite,
     createLensError: (message: string, code?: string) =>
       new EditorLensError(message, code),
@@ -954,6 +954,8 @@ function createLens<TPrepared>(
     name: lensName,
     plugin,
     project: projectNodes,
+    projectSelection: projectSelectionForLens,
+    projectTransaction: wrapProjectedTransaction,
     projectValue,
     readOnly: isReadOnly,
     ...(definition.scopeTags ? { scopeTags: definition.scopeTags } : {}),

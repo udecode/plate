@@ -8,6 +8,8 @@ import {
   isElementNode,
   nodesAbove,
   nodesPath,
+  getPluginStore,
+  hasPlugin,
 } from 'platejs';
 import { CodeHighlightPlugin } from 'platejs/react';
 import * as React from 'react';
@@ -66,15 +68,15 @@ export function CodeBlockElement({
   );
 
   React.useEffect(() => {
-    const highlight = props.editor.plugin(CodeHighlightPlugin);
-
-    if (!highlight.installed) return undefined;
+    if (!hasPlugin(props.editor, CodeHighlightPlugin)) return undefined;
 
     let cancelled = false;
 
     const ensureLanguageLoaded = () => {
-      const { defaultLanguage, lowlight: currentLowlight } =
-        highlight.store.get();
+      const { defaultLanguage, lowlight: currentLowlight } = getPluginStore(
+        props.editor,
+        CodeHighlightPlugin
+      ).get();
       const language = props.element.language || defaultLanguage;
 
       if (
@@ -92,17 +94,23 @@ export function CodeBlockElement({
       void loadCodeBlockLanguage(currentLowlight, language).then(() => {
         if (cancelled || !currentLowlight.registered(language)) return;
 
-        const latest = highlight.store.get().lowlight;
+        const latest = getPluginStore(props.editor, CodeHighlightPlugin).get()
+          .lowlight;
 
         if (!latest || readRegister(latest) !== currentRegister) return;
 
-        highlight.store.set({ lowlight: cloneLowlightReference(latest) });
+        getPluginStore(props.editor, CodeHighlightPlugin).set({
+          lowlight: cloneLowlightReference(latest),
+        });
       });
     };
 
     ensureLanguageLoaded();
 
-    const unsubscribe = highlight.store.subscribe(ensureLanguageLoaded);
+    const unsubscribe = getPluginStore(
+      props.editor,
+      CodeHighlightPlugin
+    ).subscribe(ensureLanguageLoaded);
 
     return () => {
       cancelled = true;

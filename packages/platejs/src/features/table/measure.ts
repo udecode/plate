@@ -1,11 +1,9 @@
 import {
   type Editor,
   type ElementNode,
-  isElementNode,
   type Path,
   resolveDOMNode,
 } from '../../core';
-import { isTableRowNode, TableMap } from './table-map';
 
 export function computeEqualTableColumnWidths(
   columnCount: number,
@@ -164,39 +162,4 @@ export function measureDomTableWidthsFromEditor(
   } | null;
   if (!tableEl) return null;
   return measureDomColumnWidths(tableEl, columnCount);
-}
-
-export function resolveLogicalColForAstCell(
-  table: ElementNode,
-  physRow: number,
-  physCol: number
-): number {
-  const map = TableMap.get(table);
-  let logicalRow = 0;
-  let ordCursor = 0;
-  for (let r = 0; r < table.children.length; r += 1) {
-    const row = table.children[r];
-    if (!isElementNode(row) || !isTableRowNode(row)) continue;
-    while (ordCursor < map.cellCount && map.cellRows[ordCursor] < logicalRow) {
-      ordCursor += 1;
-    }
-    let elemIdx = 0;
-    for (let c = 0; c < row.children.length; c += 1) {
-      const child = row.children[c];
-      if (!isElementNode(child)) continue;
-      if (r === physRow && c === physCol) {
-        if (
-          ordCursor + elemIdx < map.cellCount &&
-          map.cellRows[ordCursor + elemIdx] === logicalRow
-        ) {
-          return map.cellCols[ordCursor + elemIdx];
-        }
-        return physCol;
-      }
-      elemIdx += 1;
-    }
-    ordCursor += elemIdx;
-    logicalRow += 1;
-  }
-  return physCol;
 }

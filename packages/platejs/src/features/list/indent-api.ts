@@ -1,4 +1,9 @@
-import type { Editor, Transaction } from '../../core';
+import {
+  type Editor,
+  getPluginStore,
+  pluginOptions,
+  type Transaction,
+} from '../../core';
 import { runBlockUpdate } from '../basic/block-utils';
 import {
   createIndentTxActions,
@@ -9,14 +14,12 @@ import {
 export type { IndentChangeOptions, ParagraphIndentInput };
 
 const resolveIndentPluginOptions = (editor: Editor): unknown => {
-  const entry = editor.kit.pluginsByKey.get('indent');
-  const opts = entry?.options;
+  const opts = pluginOptions<Record<string, unknown>>(editor, 'indent');
   const initialState = opts?.initialState;
-  const storeState = entry
-    ? (editor._resolvePlugin('indent', entry.handle).state.get() as
-        | Record<string, unknown>
-        | undefined)
-    : undefined;
+  const storeState = getPluginStore<Record<string, unknown>>(
+    editor,
+    'indent'
+  ).get();
   const baseOpts =
     opts && typeof opts === 'object'
       ? { ...opts, initialState: undefined }

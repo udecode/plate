@@ -16,6 +16,7 @@ import {
   isElementNode,
   nodesById,
   resolveDOMNode,
+  hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredGroups, authoredView } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
@@ -377,15 +378,18 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
     proposeLabel: string,
     directLabel: string
   ) => {
-    const authored = editor.plugin(AuthoredPlugin);
     const prev = new Set(
-      authored.installed ? authoredGroups(editor).map((g) => g.id) : []
+      hasPlugin(editor, AuthoredPlugin)
+        ? authoredGroups(editor).map((g) => g.id)
+        : []
     );
 
     if (!run()) return false;
-    const view = authored.installed ? authoredView(editor) : null;
+    const view = hasPlugin(editor, AuthoredPlugin)
+      ? authoredView(editor)
+      : null;
 
-    if (authored.installed) {
+    if (hasPlugin(editor, AuthoredPlugin)) {
       const groups = authoredGroups(editor);
       const created = groups.find((g) => !prev.has(g.id)) ?? groups.at(-1);
 

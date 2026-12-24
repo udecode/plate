@@ -1,7 +1,9 @@
 import {
+  capabilityFacet,
   type Descendant,
   type DocumentValue,
   type Editor,
+  facet,
   getPlainText,
   getProjectedNodeOrigin,
   type InternalSession,
@@ -457,14 +459,6 @@ function collectViewLensesAndSkipIds(editor: Editor) {
   const skipCapIds = new Set<symbol>([AUTHORED_CAPABILITY_ID]);
   for (const lens of viewLenses) {
     if (lens.capabilityId) skipCapIds.add(lens.capabilityId);
-    const caps = lens.plugin?.spec?.capabilities;
-    if (Array.isArray(caps)) {
-      for (const c of caps) skipCapIds.add(c.id);
-    } else if (typeof caps === 'function') {
-      for (const c of caps(lens.plugin?.defaultOptions ?? {})) {
-        skipCapIds.add(c.id);
-      }
-    }
   }
   return { controls, skipCapIds, viewLenses };
 }
@@ -483,7 +477,7 @@ export function runNonAuthoredCapsAndViewLenses(
   let out = runReadProjectionCaps(
     rawSession,
     inputView,
-    editor.kit.capabilities,
+    facet(editor, capabilityFacet),
     skipCapIds
   );
   for (const lens of viewLenses) {

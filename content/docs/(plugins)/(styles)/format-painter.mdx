@@ -162,15 +162,7 @@ A block keeps its type through a paint when a `formatting` contribution keeps `t
 ```tsx
 import { definePlugin, formatting } from "platejs";
 
-export const CalloutPlugin = definePlugin("callout", {
-  contributions: [
-    formatting.of({
-      keeps: {
-        type: ({ node }) => node.type === "callout",
-      },
-    }),
-  ],
-});
+export const CalloutPlugin = definePlugin({ key: "callout", build() { return []; } });
 ```
 
 ## Pointer selection end
@@ -178,14 +170,21 @@ export const CalloutPlugin = definePlugin("callout", {
 The painter paints when a pointer selection (mouse, touch, or pen) ends. A Plate plugin hears the same moment through `on.pointerSelectionEnd`, which runs once per pointer selection made in the editor's text, after the browser and the editor finish writing it. It receives the final range. It is not a DOM handler, so it has no event and cannot cancel anything.
 
 ```tsx
+import { type Selection, domEventFacet, provide } from "platejs";
 import { definePlugin } from "platejs/react";
 
-export const SelectionLogPlugin = definePlugin("selectionLog", {
-  on: {
-    pointerSelectionEnd: ({ selection }) => {
-      console.info(selection);
-    },
-  },
+export const SelectionLogPlugin = definePlugin({
+  key: "selectionLog",
+  build: () => [
+    provide(domEventFacet, {
+      on: {
+        pointerSelectionEnd: ({ selection }: { selection: Selection }) => {
+          console.info(selection);
+        },
+      },
+      pluginKey: "selectionLog",
+    }),
+  ],
 });
 ```
 

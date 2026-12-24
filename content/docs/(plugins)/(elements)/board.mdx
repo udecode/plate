@@ -532,7 +532,7 @@ const plugins = [
 ];
 ```
 
-`tx.plugin(BaseCardPlugin).insert({ status: 'doing', x: 0, y: 0 }, { board })` adds a card. HTML serialize refuses a board that holds your own shape, so persist the Plate value for such a board.
+`boardShapeInsert(tx, { status: 'doing', x: 0, y: 0 }, { board })` adds a card. HTML serialize refuses a board that holds your own shape, so persist the Plate value for such a board.
 
 ## Value shape
 
@@ -711,14 +711,14 @@ The image shape, `boardImage`: an object block that holds at most one `image` el
 
 ### Plugin methods and DOM attributes
 
-Call mutators on `tx.plugin(BaseBoardPlugin)` inside `editor.update(...)`, and readers (`shapes(board)`, `shape(id)`, `arrowEnds(id)`, `strokePath(id)`, `slice(ids)`) on `tx.plugin(BaseBoardPlugin)` or `editor.read.board`:
+Call standalone mutators from `platejs/board` inside `editor.update(...)` (or directly on `editor`), and readers (`boardShapes(editor, board)`, `boardShape(editor, id)`, `boardArrowEnds(editor, id)`, `boardStrokePath(editor, id)`, `boardSlice(editor, ids)`):
 
 | Surface | Use |
 | --- | --- |
-| `tx.plugin(BaseBoardPlugin).insert(props?, options?)` | Adds an empty board at `options.at` or after the selected block and returns its key. |
-| `tx.plugin(BaseBoardNotePlugin).insert(props, { board })` | Inserts a shape on top of `board` (same pattern for each shape plugin) and returns its id. |
-| `move(ids, delta)` / `resize(id, box)` / `restack(ids, dir)` | Moves shapes (updating frame membership), sets stored place/size (min edge `8`, sets `autoSize: false` on free text), or reorders paint stack (`'front'`, `'back'`, `'forward'`, `'backward'`). |
-| `remove(ids)` / `removeFrame(id)` / `insertCopy(slice, opts)` | Removes shapes (frames with children), ungroups a frame, or pastes copied shapes with fresh ids. |
+| `boardInsert(target, props?, options?)` | Adds an empty board at `options.at` or after the selected block and returns its key. |
+| `boardNoteInsert(target, props, { board })` | Inserts a shape on top of `board` (same pattern for each shape helper such as `boardGeoInsert`, `boardTextInsert`, `boardArrowInsert`) and returns its id. |
+| `boardMove(target, ids, delta)` / `boardResize(target, id, box)` / `boardRestack(target, ids, dir)` | Moves shapes (updating frame membership), sets stored place/size (min edge `8`, sets `autoSize: false` on free text), or reorders paint stack (`'front'`, `'back'`, `'forward'`, `'backward'`). |
+| `boardRemove(target, ids)` / `boardRemoveFrame(target, id)` / `boardInsertCopy(target, slice, opts)` | Removes shapes (frames with children), ungroups a frame, or pastes copied shapes with fresh ids. |
 | `useBoardView(selector)` / `useBoardActions()` | Inside `BoardSurface` `toolbar`, read `tool`, `toolLocked`, `camera`, `nextStyle`, `selectedShapes`, `styles`, `writable`, `takesPictureFiles`; call `setTool`, `setToolLocked`, `setStyle`, `fit`, `zoomIn`, `zoomOut`, `resetZoom`, `removeFrame`, `focus`, `upload`, `exportPicture`. |
 | `data-board-text` / `data-board-dock` | `data-board-text` marks the static note/free-text block inside `board-static.tsx` so `exportPicture` measures grown boxes; `data-board-dock` marks a `"left"` or `"right"` docked toolbar element so `fit` and caret auto-pan clear it. |
 | `BoardArrowPath`, `BoardArrowhead`, `BoardArrowLabel` | Render arrow geometry inside an arrow's `BoardShape` (in a 1x1 visible-overflow `<svg>` with `pointer-events: none` and `pointerEvents="stroke"` on the hit path). |

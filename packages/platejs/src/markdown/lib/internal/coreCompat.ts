@@ -1,10 +1,10 @@
 import {
-  type AnyPlugin,
   type Descendant,
   type Editor,
   type EditorDocumentRecords,
   EditorSchemaValidationError,
   type ElementNode,
+  type Plugin,
   sameValue,
   type SchemaIdentityConfig,
   type TextNode,
@@ -14,7 +14,7 @@ export { EditorSchemaValidationError };
 export type { Descendant, Editor, ElementNode, SchemaIdentityConfig, TextNode };
 
 export type MarkdownPluginReference =
-  | AnyPlugin
+  | Plugin
   | readonly MarkdownPluginReference[];
 
 export type Value = readonly Descendant[];

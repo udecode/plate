@@ -1,39 +1,26 @@
-import type { Editor, Location, Transaction } from '../../core';
-import { pathCompare, pathEquals, pathIsAncestor } from '../../core/clone';
-import { getSurfaceRuntime } from '../../core/commit-pipeline';
+import {
+  blocksInsert,
+  type ElementNode,
+  isElementNode,
+  type Location,
+  type NodeKey,
+  nodesBlock,
+  nodesBlocks,
+  type Path,
+  type Transaction,
+} from '../../core';
+import { pathEquals } from '../../core/clone';
 import { resolveSelectionRoot } from '../../core/selection-root';
 import { getNodeAtDoc } from '../../core/steps';
 import {
-  getTxDraft,
   isTransactionTarget,
   resolveEditorFromTarget,
   runBlockUpdate,
 } from '../../core/tx-internal';
-import {
-  type Descendant,
-  type ElementNode,
-  isElementNode,
-  type NodeKey,
-  type Path,
-} from '../../core/types';
 
 export { isTransactionTarget, resolveEditorFromTarget, runBlockUpdate };
 
 export type BlockEntry = readonly [ElementNode, Path];
-
-export function runCommandWithMiddleware<T>(
-  target: Editor | Transaction,
-  cmdName: string,
-  input: unknown,
-  baseFn: (resolvedInput: unknown) => T
-): T {
-  const editor = resolveEditorFromTarget(target);
-  const rt = getSurfaceRuntime(editor);
-  if (rt?.runWithCommandMiddleware) {
-    return rt.runWithCommandMiddleware(cmdName, input, baseFn);
-  }
-  return baseFn(input);
-}
 
 export interface BlockUpsertOptions {
   readonly after?: Location | NodeKey;
@@ -55,12 +42,9 @@ export function upsertBlockInTx(
   node: ElementNode,
   opts?: BlockUpsertOptions
 ): boolean {
-  const s = getTxDraft(tx).params.kit.surfaces.editor;
-  if (!s?.blocksInsert) return false;
-  const cur =
-    !opts?.after && !opts?.before && !opts?.at ? s.nodesBlock?.(tx) : 0;
+  const cur = !opts?.after && !opts?.before && !opts?.at ? nodesBlock(tx) : 0;
   return (
-    s.blocksInsert(tx, node, {
+    blocksInsert(tx, node, {
       ...(cur ? { after: cur[1] } : {}),
       replaceEmpty: true,
       ...opts,
@@ -73,42 +57,7 @@ export function selectedBlocks(tx: Transaction, at?: Path, root?: string) {
   const target = at ?? sel;
   if (!target) return [];
   const r = root ?? resolveSelectionRoot(sel);
-  const readBlocks = getTxDraft(tx).params.kit.surfaces.editor?.nodesBlocks;
-  if (readBlocks) {
-    return readBlocks(tx, { at: target, mode: 'lowest', root: r });
-  }
-  const spans: Array<readonly [Path, Path]> = at
-    ? [[at, at]]
-    : sel?.kind === 'node'
-      ? sel.paths.map((p) => [p, p])
-      : sel?.kind === 'text'
-        ? [
-            pathCompare(sel.anchor.path, sel.focus.path) <= 0
-              ? [sel.anchor.path, sel.focus.path]
-              : [sel.focus.path, sel.anchor.path],
-          ]
-        : [];
-  const out: BlockEntry[] = [];
-  const walk = (nodes: readonly Descendant[], prefix: Path): boolean => {
-    const before = out.length;
-    nodes.forEach((n, i) => {
-      if (!isElementNode(n) || tx.schema.isInline(n.type)) return;
-      const p = [...prefix, i];
-      if (
-        spans.some(
-          ([a, b]) =>
-            (pathCompare(p, a) >= 0 || pathIsAncestor(p, a)) &&
-            (pathCompare(p, b) <= 0 || pathIsAncestor(b, p))
-        ) &&
-        !walk(n.children, p)
-      ) {
-        out.push([n, p]);
-      }
-    });
-    return out.length > before;
-  };
-  if (spans.length) walk(tx.children(r), []);
-  return out;
+  return nodesBlocks(tx, { at: target, mode: 'lowest', root: r });
 }
 
 export function blockRuns(blocks: BlockEntry[]) {

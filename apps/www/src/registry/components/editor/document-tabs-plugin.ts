@@ -16,6 +16,8 @@ import {
   rootsDelete,
   rootsReplace,
   valueGet,
+  hasPlugin,
+  schemaContribution,
 } from 'platejs';
 import {
   canReparentTab,
@@ -60,37 +62,45 @@ const isTabId = (value: unknown): value is string =>
  * closed-schema `'doc-tabs'` root. `blockContent: false` prevents manifest
  * nodes from entering `'main'` or `'tab:*'` content roots.
  */
-export const BaseDocumentTabMainPlugin = definePlugin('documentTabMain', {
-  schema: {
-    element: {
-      blockContent: false,
-      properties: {
-        iconEmoji: property.string(),
-        layout: property.string({
-          default: 'pageless',
-          validate: isLayoutMode,
-          validationVersion: 1,
-        }),
-        pageMargins: property.number({
-          validate: isPageMargins,
-          validationVersion: 1,
-        }),
-        pagePreset: property.string({
-          validate: isPagePreset,
-          validationVersion: 1,
-        }),
-        tabId: property.string({
-          required: true,
-          validate: (value): value is 'main' => value === 'main',
-          validationVersion: 1,
-        }),
-        title: property.string({
-          required: true,
-        }),
-      },
-      type: DOCUMENT_TAB_MAIN_ELEMENT_TYPE,
-      void: 'block',
-    },
+export const BaseDocumentTabMainPlugin = definePlugin({
+  key: 'documentTabMain',
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            blockContent: false,
+            properties: {
+              iconEmoji: property.string(),
+              layout: property.string({
+                default: 'pageless',
+                validate: isLayoutMode,
+                validationVersion: 1,
+              }),
+              pageMargins: property.number({
+                validate: isPageMargins,
+                validationVersion: 1,
+              }),
+              pagePreset: property.string({
+                validate: isPagePreset,
+                validationVersion: 1,
+              }),
+              tabId: property.string({
+                required: true,
+                validate: (value): value is 'main' => value === 'main',
+                validationVersion: 1,
+              }),
+              title: property.string({
+                required: true,
+              }),
+            },
+            type: DOCUMENT_TAB_MAIN_ELEMENT_TYPE,
+            void: 'block',
+          },
+        },
+        'documentTabMain'
+      ),
+    ];
   },
 });
 
@@ -99,59 +109,67 @@ export const BaseDocumentTabMainPlugin = definePlugin('documentTabMain', {
  * inside the closed-schema `'doc-tabs'` named root. Each element exclusively
  * owns one `content` root (`tab:<tabId>`) validated against normal block content.
  */
-export const BaseDocumentTabPlugin = definePlugin('documentTab', {
-  dependencies: [BaseParagraphPlugin, BaseDocumentTabMainPlugin],
-  schema: ({ plugins }) => ({
-    element: {
-      blockContent: false,
-      contentRoots: {
-        [DOCUMENT_TAB_CONTENT_SLOT]: {
-          content: plugins.blockContent({
-            default: BaseParagraphPlugin,
-            min: 1,
-          }),
-          ownership: 'exclusive',
-        },
-      },
-      properties: {
-        iconEmoji: property.string(),
-        layout: property.string({
-          default: 'pageless',
-          validate: isLayoutMode,
-          validationVersion: 1,
+export const BaseDocumentTabPlugin = definePlugin({
+  key: 'documentTab',
+  requires: [BaseParagraphPlugin, BaseDocumentTabMainPlugin],
+  build() {
+    return [
+      schemaContribution(
+        ({ plugins }: { plugins: any }) => ({
+          element: {
+            blockContent: false,
+            contentRoots: {
+              [DOCUMENT_TAB_CONTENT_SLOT]: {
+                content: plugins.blockContent({
+                  default: BaseParagraphPlugin,
+                  min: 1,
+                }),
+                ownership: 'exclusive',
+              },
+            },
+            properties: {
+              iconEmoji: property.string(),
+              layout: property.string({
+                default: 'pageless',
+                validate: isLayoutMode,
+                validationVersion: 1,
+              }),
+              pageMargins: property.number({
+                validate: isPageMargins,
+                validationVersion: 1,
+              }),
+              pagePreset: property.string({
+                validate: isPagePreset,
+                validationVersion: 1,
+              }),
+              parentTabId: property.string({
+                validate: isTabId,
+                validationVersion: 1,
+              }),
+              tabId: property.string({
+                required: true,
+                validate: (value): value is string =>
+                  isValidDocumentTabId(value) && value !== 'main',
+                validationVersion: 1,
+              }),
+              title: property.string({
+                required: true,
+              }),
+            },
+            type: DOCUMENT_TAB_ELEMENT_TYPE,
+            void: 'block',
+          },
+          roots: {
+            [DOCUMENT_TABS_MANIFEST_ROOT]: schema.content.types(
+              [DOCUMENT_TAB_MAIN_ELEMENT_TYPE, DOCUMENT_TAB_ELEMENT_TYPE],
+              { min: 0 }
+            ),
+          },
         }),
-        pageMargins: property.number({
-          validate: isPageMargins,
-          validationVersion: 1,
-        }),
-        pagePreset: property.string({
-          validate: isPagePreset,
-          validationVersion: 1,
-        }),
-        parentTabId: property.string({
-          validate: isTabId,
-          validationVersion: 1,
-        }),
-        tabId: property.string({
-          required: true,
-          validate: (value): value is string =>
-            isValidDocumentTabId(value) && value !== 'main',
-          validationVersion: 1,
-        }),
-        title: property.string({
-          required: true,
-        }),
-      },
-      type: DOCUMENT_TAB_ELEMENT_TYPE,
-      void: 'block',
-    },
-    roots: {
-      [DOCUMENT_TABS_MANIFEST_ROOT]: schema.content.types(
-        [DOCUMENT_TAB_MAIN_ELEMENT_TYPE, DOCUMENT_TAB_ELEMENT_TYPE],
-        { min: 0 }
+        'documentTab'
       ),
-    },
-  }),
+    ];
+  },
 });
 
 /** Server-safe base kit enabling multi-root Document Tabs in any Plate editor. */
@@ -241,7 +259,7 @@ function writeManifestRoot(
   tx: EditorUpdateTransaction,
   entries: readonly DocumentTabManifestElement[]
 ): void {
-  const existing = tx.value().roots?.[DOCUMENT_TABS_MANIFEST_ROOT];
+  const existing = tx.getValue().roots?.[DOCUMENT_TABS_MANIFEST_ROOT];
   const manifestNodes: Value = entries.map((entry) => ({ ...entry }));
   if (existing === undefined) {
     rootsCreate(tx, DOCUMENT_TABS_MANIFEST_ROOT, manifestNodes);
@@ -300,7 +318,7 @@ export function createDocumentTab(
   const doc = valueGet(editor);
   const existingRootNames = new Set<string>(Object.keys(doc.roots ?? {}));
   const extraRoots: Record<string, Value> = {};
-  const hasHeading = editor.plugin(BaseHeadingPlugin).installed;
+  const hasHeading = hasPlugin(editor, BaseHeadingPlugin);
   const initialChildren: Value =
     options?.children && options.children.length > 0
       ? cloneNodesForDuplicate(
@@ -351,7 +369,7 @@ export function createDocumentTab(
     for (const [extraRootName, extraRootNodes] of Object.entries(extraRoots)) {
       rootsCreate(tx, extraRootName, extraRootNodes);
     }
-    const manifest = readManifestFromDocument(tx.value());
+    const manifest = readManifestFromDocument(tx.getValue());
     manifest.push(newEntry);
     writeManifestRoot(tx, manifest);
     rootsCreate(tx, rootKey, initialChildren);
@@ -377,12 +395,12 @@ export function deleteDocumentTab(editor: Editor, tabId: string): boolean {
     );
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.value()).filter(
+    const manifest = readManifestFromDocument(tx.getValue()).filter(
       (entry) => !removeIds.has(entry.tabId)
     );
     writeManifestRoot(tx, manifest);
     for (const rootKey of removeRoots) {
-      if (tx.value().roots?.[rootKey] !== undefined) {
+      if (tx.getValue().roots?.[rootKey] !== undefined) {
         rootsDelete(tx, rootKey);
       }
     }
@@ -403,7 +421,7 @@ export function renameDocumentTab(
   const nextTitle = sanitizeTabTitle(title, existingTab.title);
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.value()).map((entry) =>
+    const manifest = readManifestFromDocument(tx.getValue()).map((entry) =>
       entry.tabId === tabId ? { ...entry, title: nextTitle } : entry
     );
     writeManifestRoot(tx, manifest);
@@ -423,7 +441,7 @@ export function setDocumentTabIcon(
   const cleaned = iconEmoji?.trim().slice(0, 16) || undefined;
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.value()).map((entry) => {
+    const manifest = readManifestFromDocument(tx.getValue()).map((entry) => {
       if (entry.tabId !== tabId) return entry;
       const { iconEmoji: _prev, ...rest } = entry;
 
@@ -446,7 +464,7 @@ export function setDocumentTabLayout(
   if (!extracted.byId.has(tabId)) return false;
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.value()).map((entry) => {
+    const manifest = readManifestFromDocument(tx.getValue()).map((entry) => {
       if (entry.tabId !== tabId) return entry;
 
       return {
@@ -479,7 +497,7 @@ export function moveDocumentTab(
   if (!canReparentTab(extracted, tabId, target.parentTabId)) return false;
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.value());
+    const manifest = readManifestFromDocument(tx.getValue());
     const currentIdx = manifest.findIndex((entry) => entry.tabId === tabId);
     if (currentIdx === -1) return;
 
@@ -594,7 +612,7 @@ export function splitDocumentIntoTabs(
   }
 
   editor.update((tx) => {
-    const existingRoots = tx.value().roots ?? {};
+    const existingRoots = tx.getValue().roots ?? {};
     for (const rootName of Object.keys(existingRoots)) {
       if (rootName.startsWith('tab:')) {
         rootsDelete(tx, rootName);

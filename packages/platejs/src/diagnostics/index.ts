@@ -1,17 +1,22 @@
 import {
   type Commit,
+  commitListener,
+  decorationFacet,
   definePlugin,
   type Descendant,
   type Editor,
   type EditorJsonValue,
   type ElementNode,
+  historyWithoutMerging,
   isElementNode,
   isTextNode,
+  lifecycleFacet,
   type NodeKey,
   type Path,
   pathCompare,
   pathEquals,
   type Point,
+  provide,
   type Range,
   type Transaction,
   childrenGet,
@@ -21,6 +26,8 @@ import {
   textDeleteAt,
   textInsertAt,
 } from '../core';
+
+const DIAGNOSTICS_CONTROLLERS = new WeakMap<Editor, DiagnosticsController>();
 
 /** Simple path-bound diagnostic returned by stateless node rules. */
 export interface DocumentDiagnostic {
@@ -922,7 +929,7 @@ function collectDiagnosticBlocks(
   root?: string
 ): CollectedDiagnosticBlock[] {
   const out: CollectedDiagnosticBlock[] = [];
-  const schema = editor.kit?.schema;
+  const { schema } = editor.state;
   const isInlineEl = (node: ElementNode): boolean =>
     Boolean(schema?.isInline(node.type));
   const isVoidEl = (node: ElementNode): boolean =>
@@ -1108,80 +1115,9 @@ function resolveDiagnosticFromEditor(
   const fromStore = options?.store?.get(diagnosticOrId);
   if (fromStore) return fromStore;
 
-  const pluginAccessor = (
-    editor as unknown as {
-      readonly plugin?: (handle: unknown) => {
-        readonly api?: Record<string, unknown>;
-        readonly installed?: boolean;
-      };
-    }
-  ).plugin;
-  const resolvePluginByKey = (key: string) => {
-    if (typeof pluginAccessor !== 'function') return undefined;
-    const entry = editor.kit?.pluginsByKey?.get(key);
-    if (entry?.handle) {
-      return pluginAccessor.call(editor, entry.handle);
-    }
-    return undefined;
-  };
-  if (typeof pluginAccessor === 'function') {
-    const diagPlugin = resolvePluginByKey('diagnostics');
-    if (diagPlugin?.installed) {
-      const storeGetter = diagPlugin.api?.store as
-        | (() => DiagnosticStore)
-        | undefined;
-      const found = storeGetter?.()?.get(diagnosticOrId);
-      if (found) return found;
-    }
-    const lintPlugin = resolvePluginByKey('lint');
-    if (lintPlugin?.installed) {
-      const findingsFn = lintPlugin.api?.findings as
-        | (() => ReadonlyArray<{
-            readonly fixes: ReadonlyArray<{
-              readonly label?: string;
-              readonly text: string;
-            }>;
-            readonly id: string;
-            readonly message: string;
-            readonly ruleId: string;
-            readonly severity: DiagnosticSeverity;
-            readonly text?: string;
-          }>)
-        | undefined;
-      const rangeFn = lintPlugin.api?.range as
-        | ((id: string) => Range | null)
-        | undefined;
-      const finding = findingsFn?.()?.find((f) => f.id === diagnosticOrId);
-      const range = finding ? rangeFn?.(diagnosticOrId) : null;
-      if (finding && range) {
-        const actions: DiagnosticAction[] = finding.fixes.map((fix, idx) =>
-          Object.freeze({
-            edit: Object.freeze({
-              kind: 'replace-text' as const,
-              text: fix.text,
-            }),
-            id: `${finding.id}:fix:${idx}`,
-            isPreferred: idx === 0,
-            kind: 'quickfix' as const,
-            title: fix.label ?? fix.text,
-          })
-        );
-        return Object.freeze({
-          actions: Object.freeze(actions),
-          code: finding.ruleId,
-          docId: editor.id ?? 'default',
-          hasLazyActions: false,
-          id: finding.id,
-          ...(finding.text !== undefined ? { matchedText: finding.text } : {}),
-          message: finding.message,
-          owner: 'lint',
-          range,
-          severity: finding.severity,
-          target: Object.freeze({ kind: 'range' as const, range }),
-        });
-      }
-    }
-  }
+  const foundFromController =
+    DIAGNOSTICS_CONTROLLERS.get(editor)?.store.get(diagnosticOrId);
+  if (foundFromController) return foundFromController;
   return undefined;
 }
 
@@ -1345,11 +1281,7 @@ export function applyDiagnosticAction(
         { merge: false }
       );
     };
-    if (typeof editor.update?.history?.withoutMerging === 'function') {
-      editor.update.history.withoutMerging(run);
-    } else {
-      run();
-    }
+    historyWithoutMerging(editor, run);
     return ok && committed !== null
       ? { actionId: action.id, diagnosticId: diagnostic.id, status: 'applied' }
       : {
@@ -1387,11 +1319,7 @@ export function applyDiagnosticAction(
         { merge: false }
       );
     };
-    if (typeof editor.update?.history?.withoutMerging === 'function') {
-      editor.update.history.withoutMerging(run);
-    } else {
-      run();
-    }
+    historyWithoutMerging(editor, run);
     if (committed !== null) {
       return {
         actionId: action.id,
@@ -1601,11 +1529,7 @@ export function applyDiagnosticActions(
       );
     };
 
-    if (typeof editor.update?.history?.withoutMerging === 'function') {
-      editor.update.history.withoutMerging(runBatchTx);
-    } else {
-      runBatchTx();
-    }
+    historyWithoutMerging(editor, runBatchTx);
 
     for (const plan of [...nonOverlappingRangePlans, ...customPlans]) {
       if (declinedInTx.has(plan.index)) {
@@ -2447,53 +2371,43 @@ export function createDiagnosticsPlugin(
     return src;
   };
   return definePlugin({
-    api: ({ editor }) => {
-      const controller = getController(editor);
-      return {
-        at: () => controller.at(),
-        clear: () => controller.clear(),
-        clearDismissals: () => controller.clearDismissals(),
-        diagnostics: () => controller.diagnostics(),
-        dismiss: (id: string) => controller.dismiss(id),
-        docId: () => controller.docId(),
-        range: (id: string) => controller.range(id),
-        run: (analyzers?: readonly DiagnosticAnalyzer[]) =>
-          controller.run(analyzers),
-        state: () => controller.state(),
-        store: () => controller.store,
-        subscribeState: (listener: () => void) =>
-          controller.subscribeState(listener),
-      };
-    },
-    decorate: {
-      observe: ({
-        editor,
-        refresh,
-      }: {
-        readonly editor: Editor;
-        readonly refresh: () => void;
-      }) => getDecorationSource(editor).observe({ editor, refresh }),
-      read: ({
-        editor,
-        entry,
-      }: {
-        readonly editor: Editor;
-        readonly entry: readonly [Descendant, Path];
-      }) => getDecorationSource(editor).read({ editor, entry }),
-      static: false,
-    },
+    build: () => [
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            editor,
+            refresh,
+          }: {
+            readonly editor: Editor;
+            readonly refresh: () => void;
+          }) => getDecorationSource(editor).observe({ editor, refresh }),
+          read: ({
+            editor,
+            entry,
+          }: {
+            readonly editor: Editor;
+            readonly entry: readonly [Descendant, Path];
+          }) => getDecorationSource(editor).read({ editor, entry }),
+          static: false,
+        },
+        pluginKey: 'diagnostics',
+      }),
+      provide(lifecycleFacet, {
+        key: 'diagnostics',
+        mount: ({ editor }) => {
+          const ctrl = getController(editor);
+          DIAGNOSTICS_CONTROLLERS.set(editor, ctrl);
+          ctrl.getDiagnostics();
+          return () => ctrl.dispose();
+        },
+      }),
+      provide(commitListener, ({ commit, editor }) => {
+        const ctrl = getController(editor);
+        DIAGNOSTICS_CONTROLLERS.set(editor, ctrl);
+        ctrl.handleCommit(commit);
+      }),
+    ],
     key: 'diagnostics',
-    on: {
-      commit: ({
-        commit,
-        editor,
-      }: {
-        readonly commit: Commit;
-        readonly editor: Editor;
-      }) => {
-        getController(editor).handleCommit(commit);
-      },
-    },
   });
 }
 

@@ -1,6 +1,6 @@
 ---
 title: Element
-description: "Inspect and match element nodes, schema behavior, and void rendering with ElementApi."
+description: "Inspect and match element nodes, schema behavior, and void rendering with flat element helpers."
 ---
 
 `ElementNode` objects are containers whose children are other elements or `TextNode` leaves.
@@ -59,35 +59,28 @@ Marks on a markable void's text child can control its visible style. The schema'
 
 ## Static methods
 
+Import flat element helpers directly from `platejs`.
+
 ### Retrieval methods
 
-#### `ElementApi.matches(element: ElementNode, props: Partial<ElementNode>) => boolean`
+#### `elementMatches(element: ElementNode, props: Partial<ElementNode>) => boolean`
 
 Check if an element matches a set of `props`. Note: This checks custom properties, but it does not ensure that any children are equivalent.
 
 ### Check methods
 
-#### `ElementApi.isAncestor(value: unknown) => value is ElementNode`
-
-Check if a value implements the `ElementNode` interface.
-
-#### `ElementApi.isElement(value: unknown) => value is ElementNode`
+#### `isElementNode(value: unknown) => value is ElementNode`
 
 Check if a `value` implements the `ElementNode` interface.
 
-#### `ElementApi.isElementList(value: unknown) => value is ElementNode[]`
+#### `isElementList(value: unknown) => value is readonly ElementNode[]`
 
 Check if a `value` is an array of `ElementNode` objects.
 
-#### `ElementApi.isElementProps(props: unknown) => props is Partial<ElementNode>`
+#### `isElementType<TType extends string>(value: unknown, type: TType) => value is ElementNode & { readonly type: TType }`
 
-Check if a value is an object that can be used as partial `ElementNode` props.
-
-#### `ElementApi.isElementType(value: unknown, elementVal: string, elementKey?: string) => value is ElementNode`
-
-Check if a value implements the `ElementNode` interface and has `elementKey` with
-the selected value. The default key is `type`.
+Check if a value implements the `ElementNode` interface and has `type` equal to the given element type string.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['ElementApi', 'ElementNode', 'ElementEntry']} />
+<ApiReference entrypoint="platejs" symbols={['isElementNode', 'isElementList', 'isElementType', 'elementMatches', 'ElementNode', 'NodeEntry']} />

@@ -11,7 +11,7 @@ import {
 import {
   type ElementNode,
   type Path,
-  createEditorView,
+  createView,
   isElementNode,
   rangeIsExpanded,
   rangeStart,
@@ -23,6 +23,8 @@ import {
   selectionNodeEntries,
   textString,
   focusEditor,
+  getPluginStore,
+  hasPlugin,
 } from 'platejs';
 import {
   type AIContextRecordProvider,
@@ -205,11 +207,10 @@ const isSelecting = (editor: Editor) => {
   );
 };
 
-const selectedTableCells = (editor: Editor) => {
-  const table = editor.plugin(BaseTablePlugin);
-
-  return table.installed ? (tableSelection(editor)?.cells ?? []) : [];
-};
+const selectedTableCells = (editor: Editor) =>
+  hasPlugin(editor, BaseTablePlugin)
+    ? (tableSelection(editor)?.cells ?? [])
+    : [];
 
 const blockRefOf = (editor: Editor, node: ElementNode) =>
   typeof node.id === 'string' ? node.id : String(editor.key(node) ?? '');
@@ -265,7 +266,7 @@ const resolveIntent = (
     return requested;
   }
   if (
-    editor.plugin(AuthoredPlugin).installed &&
+    hasPlugin(editor, AuthoredPlugin) &&
     selectedTableCells(editor).length > 1
   ) {
     return 'table';
@@ -323,7 +324,7 @@ const buildInlineRequest = (
 
   try {
     if (intent === 'comment') {
-      if (!editor.plugin(CommentsPlugin).installed) {
+      if (!hasPlugin(editor, CommentsPlugin)) {
         return { error: 'AI comments need the comments plugin.', ok: false };
       }
 
@@ -346,7 +347,7 @@ const buildInlineRequest = (
       const tableCells: BlockRef[] = [];
 
       if (view) {
-        selectedTableCells(view as Editor).forEach(([cell, path], index) => {
+        selectedTableCells(view).forEach(([cell, path], index) => {
           const ref = `c${index + 1}`;
           const cellRef = { path, ref };
 
@@ -517,10 +518,10 @@ const flushRunPreview = (run: InlineAIRun) => {
 
     return;
   }
-
-  const ai = run.editor.plugin(AIPlugin);
-
-  if (ai.installed && ai.store.get('status') === 'streaming') {
+  if (
+    hasPlugin(run.editor, AIPlugin) &&
+    getPluginStore(run.editor, AIPlugin).get('status') === 'streaming'
+  ) {
     aiSet(run.editor, run.text, run.sessionId ?? undefined);
   }
 };
@@ -565,7 +566,7 @@ const createComment = (
   const { signal } = run.comments;
   const root =
     selectionRoot(range) ?? rangeStart(range).root ?? current.state.root;
-  const commentView = createEditorView(current, {
+  const commentView = createView(current, {
     authorId: aiUser.id,
     ...(root !== undefined ? { root } : {}),
   });
@@ -673,7 +674,7 @@ export function useInlineAIChat(): InlineAIChat {
               }
               if (
                 owner.intent !== 'ask' &&
-                owner.editor.plugin(AIPlugin).store.get('status') !==
+                getPluginStore(owner.editor, AIPlugin).get('status') !==
                   'streaming'
               ) {
                 return;
@@ -735,9 +736,6 @@ export function useInlineAIChat(): InlineAIChat {
 
       clearPreviewTimer(run);
       run.finished = true;
-
-      const ai = run.editor.plugin(AIPlugin);
-
       if (run.intent === 'ask') {
         const answer = run.text.trim();
 
@@ -763,7 +761,9 @@ export function useInlineAIChat(): InlineAIChat {
       if (run.intent === 'table') {
         // Each cell already landed as a suggestion. Finishing would treat the
         // empty text stream as the edit and withdraw them.
-        if (ai.store.get('status') === 'streaming') {
+        if (
+          getPluginStore(run.editor, AIPlugin).get('status') === 'streaming'
+        ) {
           aiSetError(run.editor, 'The AI did not update any cell.');
         }
 
@@ -833,10 +833,10 @@ export function useInlineAIChat(): InlineAIChat {
     if (isBusy(chatRef.current.status)) {
       stopChatSafely(chatRef.current);
     }
-
-    const ai = editorRef.current.plugin(AIPlugin);
-
-    if (ai.installed && ai.store.get('status') === 'streaming') {
+    if (
+      hasPlugin(editorRef.current, AIPlugin) &&
+      getPluginStore(editorRef.current, AIPlugin).get('status') === 'streaming'
+    ) {
       aiStop(editorRef.current, run?.sessionId ?? undefined);
     }
   }, [readOnly]);
@@ -869,11 +869,10 @@ export function useInlineAIChat(): InlineAIChat {
         if (mountedEditorRef.current === retiredEditor) return;
 
         const targetEditor = retiredRun?.editor ?? retiredEditor;
-        const ai = targetEditor.plugin(AIPlugin);
-
         if (
-          ai.installed &&
-          (ai.store.get('status') !== 'idle' || ai.store.get('open'))
+          hasPlugin(targetEditor, AIPlugin) &&
+          (getPluginStore(targetEditor, AIPlugin).get('status') !== 'idle' ||
+            getPluginStore(targetEditor, AIPlugin).get('open'))
         ) {
           aiReset(targetEditor);
         }
@@ -892,9 +891,11 @@ export function useInlineAIChat(): InlineAIChat {
   ) => {
     const text = prompt.trim();
     const targetEditor = options.editor ?? editor;
-    const ai = targetEditor.plugin(AIPlugin);
-
-    if (!text || !ai.installed || targetEditor.state.readOnly) {
+    if (
+      !text ||
+      !hasPlugin(targetEditor, AIPlugin) ||
+      targetEditor.state.readOnly
+    ) {
       return false;
     }
 
@@ -904,7 +905,7 @@ export function useInlineAIChat(): InlineAIChat {
     let requestedIntent = options.intent;
     let isFollowUp = false;
 
-    if (ai.store.get('status') === 'reviewing') {
+    if (getPluginStore(targetEditor, AIPlugin).get('status') === 'reviewing') {
       // A follow-up while reviewing refines the draft. Read it before discard
       // restores the selection the draft was anchored to.
       if (
@@ -1046,9 +1047,12 @@ export function useInlineAIChat(): InlineAIChat {
     }
 
     const targetEditor = run?.editor ?? editor;
-    const ai = targetEditor.plugin(AIPlugin);
-
-    if (!ai.installed || ai.store.get('status') !== 'streaming') return;
+    if (
+      !hasPlugin(targetEditor, AIPlugin) ||
+      getPluginStore(targetEditor, AIPlugin).get('status') !== 'streaming'
+    ) {
+      return;
+    }
 
     if (run && (run.intent === 'edit' || run.intent === 'generate')) {
       aiSet(targetEditor, run.text, run.sessionId ?? undefined);
@@ -1090,10 +1094,9 @@ export function useInlineAIChat(): InlineAIChat {
       const answer = ask?.status === 'done' ? ask.answer : '';
 
       if (!answer || run?.intent !== 'ask') return false;
-
-      const ai = run.editor.plugin(AIPlugin);
-
-      if (!ai.installed || run.editor.state.readOnly) return false;
+      if (!hasPlugin(run.editor, AIPlugin) || run.editor.state.readOnly) {
+        return false;
+      }
 
       // A draft session lands the answer the way a generated draft lands: it
       // drops what model output may not carry and anchors below the selection.
@@ -1140,10 +1143,10 @@ export function useInlineAIChat(): InlineAIChat {
       const run = runRef.current;
 
       if (!run) return false;
-
-      const ai = run.editor.plugin(AIPlugin);
-
-      if (ai.installed && ai.store.get('status') === 'reviewing') {
+      if (
+        hasPlugin(run.editor, AIPlugin) &&
+        getPluginStore(run.editor, AIPlugin).get('status') === 'reviewing'
+      ) {
         const discarded = aiDiscard(run.editor);
 
         if (discarded.status === 'refused') {

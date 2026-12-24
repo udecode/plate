@@ -34,7 +34,7 @@ const children = [
 ];
 ```
 
-Use `[]` for the root itself. Passing `[]` to `tx.selection.set` selects the
+Use `[]` for the root itself. Passing `[]` to `selectionSet(tx, [])` selects the
 entire current root.
 
 ```ts
@@ -95,7 +95,7 @@ const path = nodesPath(editor, calloutElement);
 `Location` remains `Path | Point | Range`. Live nodes, node keys, and element
 ID targets are accepted at the public editor read and update boundary, while
 pure location utilities such as `path*`, `point*`, and `range*` helpers operate
-on structural locations. Destination fields such as `tx.nodes.move({ to })`
+on structural locations. Destination fields such as `nodesMove(tx, { to })`
 require explicit paths.
 
 ## Point
@@ -176,8 +176,9 @@ serialization, and DOM projection.
 `state.selection.value()` when you need the full `EditorSelection | null`.
 
 ```ts
-const range = editor.read((state) => selectionGet(state));
-const fullSelection = editor.read((state) => selectionGet(state));
+import { selectionGet } from 'platejs';
+
+const selection = selectionGet(editor);
 ```
 
 ```ts
@@ -200,9 +201,11 @@ editor.update((tx) => {
 Use read helpers for common editor-derived points and ranges.
 
 ```ts
-const start = editor.read((state) => pointsStart(state, [0]));
-const end = editor.read((state) => pointsEnd(state, [0]));
-const blockRange = editor.read((state) => rangesGet(state, [0]));
+import { pointsEnd, pointsStart, rangesGet } from 'platejs';
+
+const start = pointsStart(editor, [0]);
+const end = pointsEnd(editor, [0]);
+const blockRange = rangesGet(editor, [0]);
 ```
 
 See [Selection](/docs/selection) for selection kinds and focus behavior, and
@@ -229,23 +232,20 @@ const range = anchor.resolve();
 anchor.release();
 ```
 
-Use `tx.anchor` when the mapped location belongs only to one update or detached
-transaction builder. It supports paths, points, and ranges and expires when the
-callback ends.
+Use `editor.anchor` inside an update when a mapped location should stay tracked across mutations and be released when done.
 
 ```ts
-editor.update((tx) => {
-  const target = tx.anchor(range, {
-    association: 'inward',
-    deletion: 'nearest',
-  });
+const target = editor.anchor(range);
 
+editor.update((tx) => {
   nodesUnwrap(tx);
 
   const mapped = target.resolve();
 
   if (mapped) selectionSet(tx, mapped);
 });
+
+target.release();
 ```
 
 See [Anchor API](/docs/api/anchor) for the two handle contracts.

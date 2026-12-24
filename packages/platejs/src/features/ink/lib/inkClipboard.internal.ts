@@ -1,7 +1,5 @@
 import {
   type Descendant,
-  type Editor,
-  type EditorRead,
   type Reader,
   isElementNode,
   isNodeSelection,
@@ -290,11 +288,11 @@ const adaptBlockForCopiedSlice = (
 };
 
 export const collectSelectedInkBlocks = (
-  editor: Editor | EditorRead,
+  editor: Reader,
   sliceContent: readonly Descendant[],
   explicitAt?: unknown
 ): InkSelectedClipboardBlock[] => {
-  const reader = editor as Reader;
+  const reader = editor;
   const schema = schemaGet(reader);
   const at = explicitAt ?? selectionGet(reader);
   const rangeMetaById = new Map<

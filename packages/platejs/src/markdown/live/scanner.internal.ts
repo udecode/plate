@@ -12,6 +12,7 @@ import {
   type Path,
   pathCompare,
   pathEquals,
+  pluginOptions,
   sanitizeUrl,
   selectionGet,
 } from '../../core';
@@ -209,9 +210,7 @@ function lookaheadHash(nextFirst: string): string {
 }
 
 export const resolveOptions = (editor: Editor): ResolvedOptions => {
-  const raw = editor.kit.pluginsByKey.get('live_markdown')?.options as
-    | LiveMarkdownOptions
-    | undefined;
+  const raw = pluginOptions<LiveMarkdownOptions>(editor, 'live_markdown');
   const defaultMode: LiveMarkdownMode = raw?.defaultMode ?? 'live';
   const reveal: LiveMarkdownReveal = raw?.reveal ?? 'token';
   const syntax: ResolvedSyntax = {

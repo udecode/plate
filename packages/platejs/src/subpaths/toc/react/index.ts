@@ -12,11 +12,13 @@ import {
   type Descendant,
   type Editor,
   getPlainText,
+  getPluginStore,
+  hasPlugin,
   isElementNode,
   type NodeKey,
   type Path,
+  pluginOptions,
   type Range,
-  type RootScope,
   selectionRoot,
   childrenGet,
   nodeKey as plateNodeKey,
@@ -189,9 +191,14 @@ export type TocNavigationOptions = Readonly<{
   topOffset?: number;
 }>;
 
+type RootScopeLike = Readonly<{
+  readonly children: () => readonly Descendant[];
+  readonly name?: string;
+}>;
+
 /** Options for `useTocActiveHeading`. */
 export type TocActiveHeadingOptions = Readonly<{
-  editor?: Editor | RootScope;
+  editor?: Editor | RootScopeLike;
   enabled?: boolean;
   flashAttributes?: Readonly<Record<string, unknown>> | null;
   scrollContainer?: HTMLElement | RefObject<HTMLElement | null> | null;
@@ -228,27 +235,26 @@ function TocFoldPlaceholderHost({
   readonly editor: Editor;
   readonly region: FoldRegionInfo;
 }): ReactNode {
-  const toc = editor.plugin(BaseTocPlugin);
+  const tocStore = getPluginStore<
+    Readonly<{
+      readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
+    }>
+  >(editor, BaseTocPlugin);
   useSyncExternalStore(
-    toc.state.subscribe,
-    toc.state.snapshot,
-    toc.state.snapshot
+    tocStore.subscribe,
+    tocStore.snapshot,
+    tocStore.snapshot
   );
-  const fromState = toc.installed
-    ? ((
-        toc.state.get() as Readonly<{
-          readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
-        }>
-      ).renderFoldPlaceholder ?? null)
+  const installed = hasPlugin(editor, BaseTocPlugin);
+  const fromState = installed
+    ? (tocStore.get().renderFoldPlaceholder ?? null)
     : null;
-  const fromOptions = toc.installed
-    ? ((
-        toc.options as Readonly<{
-          readonly initialState?: Readonly<{
-            readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
-          }>;
-        }>
-      ).initialState?.renderFoldPlaceholder ?? null)
+  const fromOptions = installed
+    ? (pluginOptions<{
+        readonly initialState?: Readonly<{
+          readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
+        }>;
+      }>(editor, BaseTocPlugin)?.initialState?.renderFoldPlaceholder ?? null)
     : null;
   const renderPlaceholder = fromState ?? fromOptions;
   return renderPlaceholder ? renderPlaceholder(region, controller) : null;
@@ -282,16 +288,12 @@ function SharedOutline({
   return children;
 }
 
-const ReactTocBase = BaseTocPlugin.extend({
-  api: ({ editor }) => {
-    const getHeadings = (): readonly Heading[] =>
-      collectTocHeadings(editor, childrenGet(editor));
-    return {
-      getHeadings,
-      headings: getHeadings,
-    };
-  },
-  slots: { runtimeDecorators: runtimeDecoratorOps },
+/** Typed plugin handle for the React table-of-contents plugin. */
+export type TocReactPluginHandle =
+  ReactPluginHandle<TocReactPluginConfigOptions>;
+
+/** React plugin for document outlines, heading folding, and section hoisting. */
+export const TocPlugin: TocReactPluginHandle = toReactPlugin(BaseTocPlugin, {
   decorate: {
     observe: ({
       editor,
@@ -300,7 +302,7 @@ const ReactTocBase = BaseTocPlugin.extend({
       readonly editor: Editor;
       readonly refresh: (opts?: unknown) => void;
     }) => {
-      if (!editor.kit.pluginsByKey.has('toc')) return () => {};
+      if (!hasPlugin(editor, 'toc')) return () => {};
       const foldCtrl = tocFoldController(editor);
 
       const unsubFold = foldCtrl.subscribe(() => {
@@ -310,20 +312,14 @@ const ReactTocBase = BaseTocPlugin.extend({
       // Auto-unfold collapsed heading sections when Find activates a match inside them.
       let unsubFind: (() => void) | undefined;
       try {
-        const findEntry = editor.kit.pluginsByKey.get('find');
-        const findPlugin = findEntry
-          ? (editor.plugin(findEntry.handle) as {
-              readonly installed?: boolean;
-              readonly state?: {
-                readonly get: (k: string) => unknown;
-                readonly subscribe: (fn: () => void) => () => void;
-              };
-            })
-          : null;
-        if (findPlugin?.installed && findPlugin.state) {
+        if (hasPlugin(editor, 'find')) {
+          const findStore = getPluginStore<Record<string, unknown>>(
+            editor,
+            'find'
+          );
           let lastMatchKey = '';
           const revealActiveFindMatch = () => {
-            const match = findPlugin.state?.get('activeMatch') as
+            const match = findStore.get('activeMatch') as
               | Readonly<{ id?: string; range?: Range }>
               | null
               | undefined;
@@ -355,7 +351,7 @@ const ReactTocBase = BaseTocPlugin.extend({
             }
           };
           revealActiveFindMatch();
-          unsubFind = findPlugin.state.subscribe(revealActiveFindMatch);
+          unsubFind = findStore.subscribe(revealActiveFindMatch);
         }
       } catch {
         // Find plugin not installed.
@@ -375,7 +371,7 @@ const ReactTocBase = BaseTocPlugin.extend({
     }) => {
       if (entry[1].length !== 1) return EMPTY_DECORATIONS;
 
-      if (!editor.kit.pluginsByKey.has('toc')) return EMPTY_DECORATIONS;
+      if (!hasPlugin(editor, 'toc')) return EMPTY_DECORATIONS;
       const snap = tocFoldSnapshot(editor);
       if (!snap || snap.collapsedIntervals.length === 0) {
         return EMPTY_DECORATIONS;
@@ -426,44 +422,16 @@ const ReactTocBase = BaseTocPlugin.extend({
     },
     static: false,
   },
-  read: ({ editor }) => {
-    const getHeadings = (): readonly Heading[] =>
-      collectTocHeadings(editor, childrenGet(editor));
-    return {
-      getHeadings,
-      headings: getHeadings,
-    };
-  },
-});
+  slots: { runtimeDecorators: runtimeDecoratorOps },
+}) as unknown as TocReactPluginHandle;
 
-/** Typed plugin handle for the React table-of-contents plugin. */
-export type TocReactPluginHandle = Omit<
-  ReactPluginHandle<typeof ReactTocBase>,
-  'configure'
-> & {
-  readonly __nodeType?: (typeof ReactTocBase)['__nodeType'];
-  readonly base: typeof ReactTocBase;
-  readonly configure: (
-    config: TocReactPluginConfigOptions
-  ) => ReturnType<ReactPluginHandle<typeof ReactTocBase>['configure']>;
-  readonly defaultOptions: (typeof ReactTocBase)['defaultOptions'];
-  readonly extend: ReactPluginHandle<typeof ReactTocBase>['extend'];
-  readonly key: (typeof ReactTocBase)['key'];
-  readonly name: (typeof ReactTocBase)['key'];
-  readonly of: (typeof ReactTocBase)['of'];
-  readonly spec: (typeof ReactTocBase)['spec'];
-};
-
-/** React plugin for document outlines, heading folding, and section hoisting. */
-export const TocPlugin: TocReactPluginHandle = toReactPlugin(ReactTocBase);
-
-function isFullEditor(target: Editor | RootScope): target is Editor {
-  return 'read' in target;
+function isFullEditor(target: Editor | RootScopeLike): target is Editor {
+  return '~state' in target;
 }
 
 /** Scrolls to and focuses a target heading in the editor. */
 export function navigateToTocHeading(
-  editor: Editor | RootScope,
+  editor: Editor | RootScopeLike,
   target: Heading | NodeKey | string,
   options?: TocNavigationOptions
 ): boolean {
@@ -472,7 +440,7 @@ export function navigateToTocHeading(
     typeof target === 'object' && target !== null ? target.key : target;
 
   let revealed = false;
-  if (editor.kit.pluginsByKey.has('toc')) {
+  if (hasPlugin(editor, 'toc')) {
     if (tocFoldController(editor).reveal(key)) {
       revealed = true;
     }
@@ -498,10 +466,7 @@ export function navigateToTocHeading(
   const entry = nodesGet(editor, key);
   if (!entry) return false;
 
-  if (
-    editor.kit.pluginsByKey.has('details') &&
-    detailsReveal(editor, entry[1])
-  ) {
+  if (hasPlugin(editor, 'details') && detailsReveal(editor, entry[1])) {
     revealed = true;
   }
 
@@ -529,19 +494,19 @@ export function navigateToTocHeading(
         scrollMode: 'always',
       });
     }
-    if (options?.flashAttributes !== null) {
-      const nav = editor.plugin(NavigationFeedbackPlugin);
-      if (nav.installed) {
-        navigationFeedbackFlashTarget(editor, {
-          ...(options?.flashAttributes !== undefined
-            ? {
-                attributes: options.flashAttributes,
-              }
-            : {}),
-          key,
-          path: liveEntry[1],
-        });
-      }
+    if (
+      options?.flashAttributes !== null &&
+      hasPlugin(editor, NavigationFeedbackPlugin)
+    ) {
+      navigationFeedbackFlashTarget(editor, {
+        ...(options?.flashAttributes !== undefined
+          ? {
+              attributes: options.flashAttributes,
+            }
+          : {}),
+        key,
+        path: liveEntry[1],
+      });
     }
   };
 
@@ -555,7 +520,7 @@ export function navigateToTocHeading(
 
 /** Subscribes to the ordered list of headings in the editor or root scope. */
 export function useTocHeadings(
-  editor?: Editor | RootScope
+  editor?: Editor | RootScopeLike
 ): readonly Heading[] {
   const contextEditor = useOptionalEditor();
   const rootScope = editor && !isFullEditor(editor) ? editor : null;
@@ -566,8 +531,7 @@ export function useTocHeadings(
       const target = resolvedEditor ?? ed;
       const blocks = rootScope ? rootScope.children() : childrenGet(target);
       const all = collectTocHeadings(target, blocks, rootScope?.name);
-      const toc = target.plugin(BaseTocPlugin);
-      if (!toc.installed || rootScope) return all;
+      if (!hasPlugin(target, BaseTocPlugin) || rootScope) return all;
       const byKey = new Map(all.map((h) => [h.key, h]));
       const customHeadings = tocHeadings(target);
       return customHeadings.flatMap(
@@ -664,7 +628,7 @@ export function useTocActiveHeading(
 /** Subscribes to the current heading fold state snapshot. */
 export function useTocFoldSnapshot(): FoldSnapshot | null {
   const editor = useEditor();
-  const installed = editor.kit.pluginsByKey.has('toc');
+  const installed = hasPlugin(editor, 'toc');
 
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
@@ -694,7 +658,7 @@ export function useTocHeadingPage(
   const introspector = usePaginationLayoutIntrospector(editableRef);
   const fromPagination = usePaginationBlockLocation(key, editableRef);
   if (!key) return null;
-  if (editor.kit.pluginsByKey.has('toc')) {
+  if (hasPlugin(editor, 'toc')) {
     const resolved = introspector
       ? tocPageOfHeading(editor, key, introspector)
       : tocPageOfHeading(editor, key);
@@ -719,7 +683,7 @@ export function useTocHeadingPage(
 /** Subscribes to the active section hoist state. */
 export function useTocHoistState(): HoistState | null {
   const editor = useEditor();
-  const installed = editor.kit.pluginsByKey.has('toc');
+  const installed = hasPlugin(editor, 'toc');
 
   const subscribe = useCallback(
     (onStoreChange: () => void) =>

@@ -1,6 +1,6 @@
 import { tableCommands } from 'platejs/table';
 import {
-  createEditorView,
+  createView,
   type Value,
   nodesInsert,
   nodesSet,
@@ -22,13 +22,13 @@ import { EditorKit } from '@/registry/components/editor/plugins';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
 import { authoredPropose } from 'platejs/authored';
 
-const docxPluginNames = new Set<string>(DocxKit.map((plugin) => plugin.name));
+const docxPluginKeys = new Set<string>(DocxKit.map((plugin) => plugin.key));
 
 export const DocxImportKit = [
   ...EditorKit.filter(
     (plugin) =>
-      plugin.name !== FixedToolbarPlugin.name &&
-      !docxPluginNames.has(plugin.name)
+      plugin.key !== FixedToolbarPlugin.key &&
+      !(plugin.key && docxPluginKeys.has(plugin.key))
   ),
   ...DiscussionKit,
   ...DocxKit,
@@ -154,8 +154,8 @@ export const createDocxDemoEditor = () => {
 
   // Fixed change ids keep SSR and hydration identical; skip() leaves undo to the reviewer.
   const authored = { intent: 'propose' } as const;
-  const elena = createEditorView(editor, { authorId: 'elena', authored });
-  const marcus = createEditorView(editor, { authorId: 'marcus', authored });
+  const elena = createView(editor, { authorId: 'elena', authored });
+  const marcus = createView(editor, { authorId: 'marcus', authored });
   const from = PAYMENT.indexOf('forty-five (45)');
 
   elena.update((tx) => {

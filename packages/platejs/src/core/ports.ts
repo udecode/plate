@@ -76,10 +76,8 @@ export interface CapabilityInstance<TState, TApi = unknown> {
   readonly state: TState;
 }
 
-/** Ordered bitmask-gated session capability slot attached to an editor kit. */
+/** Ordered bitmask-gated session capability slot attached to an editor. */
 export interface CapabilitySlot<TState = unknown, TApi = unknown> {
-  readonly projectTransaction?: import('./commit-pipeline').ProjectedTxWrapper;
-  readonly surfaces?: ReadonlyArray<import('./surfaces').Surface>;
   readonly createSessionState: (
     host: SessionHost
   ) => CapabilityInstance<TState, TApi>;

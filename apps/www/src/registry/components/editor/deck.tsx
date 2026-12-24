@@ -12,12 +12,13 @@ import {
   BaseStrikethroughPlugin,
   BaseUnderlinePlugin,
   createEditor,
-  createEditorView,
+  createView,
   isElementList,
   isElementNode,
   isTextNode,
   nodesInsert,
   nodesReplaceChildren,
+  hasPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -1708,9 +1709,7 @@ export function hasPendingDeckLayoutProposal(
   editor: Editor,
   changeId = DECK_LAYOUT_CHANGE_ID
 ): boolean {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return false;
+  if (!hasPlugin(editor, AuthoredPlugin)) return false;
 
   return Boolean(authoredChange(editor, changeId));
 }
@@ -1747,7 +1746,7 @@ export function applyDeckLayoutPlan(
   const requestedMode = options.mode ?? 'propose';
   const changeId = options.changeId ?? DECK_LAYOUT_CHANGE_ID;
   const authorId = options.authorId ?? DECK_LAYOUT_AUTHOR_ID;
-  const authoredInstalled = editor.plugin(AuthoredPlugin).installed;
+  const authoredInstalled = hasPlugin(editor, AuthoredPlugin);
   const effectiveMode: DeckLayoutApplyMode =
     requestedMode === 'propose' && !authoredInstalled
       ? 'insert'
@@ -1756,7 +1755,7 @@ export function applyDeckLayoutPlan(
   if (effectiveMode === 'propose') {
     const existing = authoredChange(editor, changeId);
 
-    createEditorView(editor, { authorId }).update((tx) => {
+    createView(editor, { authorId }).update((tx) => {
       tx.history.newBatch();
 
       if (existing) {
@@ -1770,7 +1769,7 @@ export function applyDeckLayoutPlan(
         },
       });
 
-      const insertStart = tx.value().children.length;
+      const insertStart = tx.getValue().children.length;
 
       for (let idx = 0; idx < blocks.length; idx += 1) {
         nodesInsert(tx, blocks[idx], {
@@ -1795,7 +1794,7 @@ export function applyDeckLayoutPlan(
       return;
     }
 
-    const insertStart = tx.value().children.length;
+    const insertStart = tx.getValue().children.length;
 
     for (let idx = 0; idx < blocks.length; idx += 1) {
       nodesInsert(tx, blocks[idx], {
@@ -1818,9 +1817,7 @@ export function decideDeckLayoutProposal(
   action: 'accept' | 'reject',
   changeId = DECK_LAYOUT_CHANGE_ID
 ): boolean {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return false;
+  if (!hasPlugin(editor, AuthoredPlugin)) return false;
 
   const existing = authoredChange(editor, changeId);
 
@@ -1839,9 +1836,7 @@ export function decideAllPendingDeckProposals(
   editor: Editor,
   action: 'accept' | 'reject'
 ): number {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return 0;
+  if (!hasPlugin(editor, AuthoredPlugin)) return 0;
 
   const pending = authoredChanges(editor).items;
 

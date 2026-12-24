@@ -1,16 +1,20 @@
 import {
   blocksInsert,
+  capabilityFacet,
+  type CodecEntry,
   definePlugin,
   type Editor,
   type ElementNode,
   escapeHtmlAttr,
   escapeHtmlText,
-  pluginNodeType,
+  markdownRule,
+  nodeSchema,
+  pluginStoreFacet,
+  provide,
+  renderStaticFacet,
   type SessionHost,
   type TextNode,
   type Transaction,
-  recordGet,
-  recordsGet,
 } from '../../core';
 import { registerCollabHistory } from '../../history/rebase';
 import { buildDatabaseExportTable } from './lib/databaseCalc';
@@ -207,7 +211,7 @@ type DatabaseRowTemplate = {
   name: string;
 };
 
-export type DatabaseRow = {
+type DatabaseRow = {
   canOpen: boolean;
   cells: Cells;
   createdAt: Date;
@@ -383,7 +387,6 @@ export type BaseDatabasePluginState = {
 export interface BaseDatabasePluginOptions {
   readonly component?: unknown;
   readonly initialState?: Partial<BaseDatabasePluginState>;
-  readonly slots?: Readonly<Record<string, unknown>>;
   readonly [key: string]: unknown;
 }
 
@@ -428,113 +431,85 @@ const DATABASE_HISTORY_CAPABILITY_ID =
   Symbol.for('platejs.database.history');
 
 /** Headless database block plugin owning the `database` void block schema and state. */
-export const BaseDatabasePlugin = definePlugin({
-  __nodeType: pluginNodeType<DatabaseElementNode>(),
-  capabilities: [
-    {
+export const BaseDatabasePlugin = definePlugin<BaseDatabasePluginOptions>({
+  build: ({ options }) => [
+    provide(capabilityFacet, {
       createSessionState: (host: SessionHost) => {
         registerCollabHistory(host);
         return { state: null };
       },
       hookMask: 0,
       id: DATABASE_HISTORY_CAPABILITY_ID,
-    },
-  ],
-  api: ({ editor }) => {
-    const ed = editor;
-    return {
-      getRow: (tableId: string, rowId: string) =>
-        recordGet(ed, `db:${tableId}`, rowId) as DatabaseRow | undefined,
-      listRows: (tableId: string): DatabaseRow[] => {
-        const recs = recordsGet(ed);
-        const colKey = `db:${tableId}`;
-        const col = Object.hasOwn(recs, colKey) ? recs[colKey] : {};
-        return Object.values(col) as DatabaseRow[];
-      },
-    };
-  },
-  commands: ({ editor }) => {
-    const ed = editor;
-    return {
-      deleteRow: (tableId: string, rowId: string) => {
-        ed.tx((tx) => {
-          tx.deleteRecord(`db:${tableId}`, rowId);
-        });
-      },
-      upsertRow: (
-        tableId: string,
-        rowId: string,
-        cells: Readonly<Record<string, unknown>>
-      ) => {
-        ed.tx((tx) => {
-          tx.setRecord(`db:${tableId}`, rowId, {
-            cells,
-            id: rowId,
-          });
-        });
-      },
-    };
-  },
-  formats: ({ schema }) => ({
-    markdown: [
-      { tag: (schema as { type: string }).type },
+    }),
+    nodeSchema(
       {
-        encode: ({
-          node,
-          pluginState,
-          preserve,
-        }: {
-          node: DatabaseElementNode;
-          pluginState: BaseDatabasePluginState;
-          preserve: (...keys: string[]) => void;
-        }) => {
-          const snapshots = pluginState.exportSnapshots;
-          if (!snapshots || !Object.hasOwn(snapshots, node.databaseId)) {
-            return undefined;
-          }
-          const table = buildDatabaseExportTable(
-            snapshots[node.databaseId],
-            node.viewId
-          );
-          preserve('databaseId', 'viewId');
-          return [
-            {
-              children: [{ type: 'text', value: table.title }],
-              depth: 3,
-              type: 'heading',
-            },
-            {
-              children: [table.columns, ...table.rows].map((row) => ({
-                children: row.map((value) => ({
-                  children: [{ type: 'text', value }],
-                  type: 'tableCell',
-                })),
-                type: 'tableRow',
-              })),
-              type: 'table',
-            },
-          ];
+        properties: {
+          databaseId: { kind: 'string' },
+          viewId: { kind: 'string' },
         },
-        priority: 10,
+        type: 'database',
+        void: true,
       },
-    ],
-  }),
+      'database'
+    ),
+    markdownRule('database', {
+      tag: 'database',
+    } as unknown as CodecEntry),
+    markdownRule('database', {
+      encode: ({
+        node,
+        pluginState,
+        preserve,
+      }: {
+        node: DatabaseElementNode;
+        pluginState: BaseDatabasePluginState;
+        preserve: (...keys: string[]) => void;
+      }) => {
+        const snapshots = pluginState.exportSnapshots;
+        if (!snapshots || !Object.hasOwn(snapshots, node.databaseId)) {
+          return undefined;
+        }
+        const table = buildDatabaseExportTable(
+          snapshots[node.databaseId],
+          node.viewId
+        );
+        preserve('databaseId', 'viewId');
+        return [
+          {
+            children: [{ type: 'text', value: table.title }],
+            depth: 3,
+            type: 'heading',
+          },
+          {
+            children: [table.columns, ...table.rows].map((row) => ({
+              children: row.map((value) => ({
+                children: [{ type: 'text', value }],
+                type: 'tableCell',
+              })),
+              type: 'tableRow',
+            })),
+            type: 'table',
+          },
+        ];
+      },
+      priority: 10,
+    } as unknown as CodecEntry),
+    provide(renderStaticFacet, {
+      options,
+      render: (node) => renderDatabaseStatic(node),
+      type: 'database',
+    }),
+    provide(pluginStoreFacet, {
+      initialState: (): BaseDatabasePluginState => ({
+        aiAutofill: null,
+        exportBaseUrl: null,
+        exportSnapshots: null,
+      }),
+      key: 'database',
+    }),
+  ],
   key: 'database',
-  node: {
-    properties: {
-      databaseId: { kind: 'string' },
-      viewId: { kind: 'string' },
-    },
-    type: 'database',
-    void: true,
-  },
   options: defaultDatabaseOptions,
-  renderStatic: (node) => renderDatabaseStatic(node),
-  stateFields: (): BaseDatabasePluginState => ({
-    aiAutofill: null,
-    exportBaseUrl: null,
-    exportSnapshots: null,
-  }),
 });
 
 export { BaseDatabasePlugin as DatabasePlugin };

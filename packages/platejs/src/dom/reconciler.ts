@@ -2,7 +2,7 @@ import {
   type ChunkDiffSpan,
   type ChunkedList,
   type Commit,
-  type CompiledKit,
+  type CompiledPlugins,
   type CompiledSchema,
   chunkedGet,
   chunkedToArray,
@@ -11,6 +11,7 @@ import {
   diffChunkedListSpans,
   type Editor,
   type ElementNode,
+  injectFacet,
   isElementNode,
   isProtectedEditorAttr,
   isTextNode,
@@ -83,15 +84,16 @@ const KIT_INJECT_PATH = 1;
 const KIT_INJECT_SIBLINGS = 2;
 const KIT_INJECT_FLAGS =
   /*#__PURE__*/
-  new WeakMap<CompiledKit, number>();
+  new WeakMap<CompiledPlugins, number>();
 
-/** Returns cached bitmask flags indicating whether kit injects depend on node path or sibling order. */
-export function kitInjectFlags(kit: CompiledKit | undefined): number {
-  if (!kit?.injects.length) return 0;
-  let flags = KIT_INJECT_FLAGS.get(kit);
+/** Returns cached bitmask flags indicating whether plugin injects depend on node path or sibling order. */
+export function kitInjectFlags(plugins: CompiledPlugins | undefined): number {
+  const injects = plugins?.getFacet(injectFacet);
+  if (!plugins || !injects?.length) return 0;
+  let flags = KIT_INJECT_FLAGS.get(plugins);
   if (flags === undefined) {
     flags = 0;
-    for (const { inject } of kit.injects) {
+    for (const { inject } of injects) {
       const { dependsOnPath, nodeProps } = inject as {
         dependsOnPath?: boolean;
         nodeProps?: { dependsOnPath?: boolean; dependsOnSiblings?: boolean };
@@ -99,7 +101,7 @@ export function kitInjectFlags(kit: CompiledKit | undefined): number {
       if (dependsOnPath || nodeProps?.dependsOnPath) flags |= KIT_INJECT_PATH;
       if (nodeProps?.dependsOnSiblings) flags |= KIT_INJECT_SIBLINGS;
     }
-    KIT_INJECT_FLAGS.set(kit, flags);
+    KIT_INJECT_FLAGS.set(plugins, flags);
   }
   return flags;
 }
@@ -430,9 +432,8 @@ function scanDirectChildren(
       } else if (typeof target !== 'number') {
         target.push(child);
       } else {
-        const hit = seen === target;
+        if (seen === target) return child;
         seen += 1;
-        if (hit) return child;
       }
     }
     return null;
@@ -1046,7 +1047,7 @@ export function createDomReconcilerCore(
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   getSchema: () => CompiledSchema | undefined = () => undefined,
-  getKit: () => CompiledKit | undefined = () => undefined,
+  getPlugins: () => CompiledPlugins | undefined = () => undefined,
   isReadOnly: () => boolean = () => false,
   editor?: Editor
 ): DomReconcilerCore {
@@ -1111,7 +1112,7 @@ export function createDomReconcilerCore(
       widgetHooks,
       resolveKey,
       getSchema(),
-      getKit(),
+      getPlugins(),
       path,
       isReadOnly(),
       insideInline ?? false,
@@ -1130,8 +1131,8 @@ export function createDomReconcilerCore(
     top,
     insideInline
   ) => {
-    const kit = getKit();
-    const refresh = Boolean(force || kitInjectFlags(kit) & KIT_INJECT_PATH);
+    const plugins = getPlugins();
+    const refresh = Boolean(force || kitInjectFlags(plugins) & KIT_INJECT_PATH);
     if (top) domEl.__edBlockIdx = path[0];
     if (node === oldNode && !refresh) return domEl;
     const first = isElementNode(node) ? node.children[0] : null;
@@ -1146,7 +1147,7 @@ export function createDomReconcilerCore(
       isPlainTextLeaf(first) &&
       domEl.childNodes.length === 1 &&
       domEl.firstChild === domEl.__edTextNode &&
-      canRenderPlainText(domSpec, kit) &&
+      canRenderPlainText(domSpec, plugins) &&
       sameBlockProps(node, oldNode) &&
       domEl.__edKey === resolveKey(node)
     ) {
@@ -1239,7 +1240,7 @@ export function createLinearSlotView(
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   getSchema?: () => CompiledSchema | undefined,
-  getKit?: () => CompiledKit | undefined,
+  getPlugins?: () => CompiledPlugins | undefined,
   isReadOnly?: () => boolean,
   editor?: Editor,
   options?: Pick<
@@ -1262,7 +1263,7 @@ export function createLinearSlotView(
     domSpec,
     widgetHooks,
     getSchema,
-    getKit,
+    getPlugins,
     isReadOnly,
     editor
   );
@@ -1390,7 +1391,7 @@ export function createLinearSlotView(
     chunks?: ChunkedList<Descendant> | null
   ) => {
     const widgets = hasActiveWidgets() && resolveKey;
-    const curKit = getKit?.();
+    const curKit = getPlugins?.();
     const curSchema = getSchema?.();
     const curRo = isReadOnly?.() ?? false;
     const adopt = (
@@ -1405,7 +1406,7 @@ export function createLinearSlotView(
         return false;
       }
       const tile =
-        curKit?.injects.length || domSpec?.element || widgets
+        curKit?.getFacet(injectFacet).length || domSpec?.element || widgets
           ? resolveTile(
               node,
               path,
@@ -1510,7 +1511,8 @@ export function createLinearSlotView(
     const bulkStart =
       kids.length !== oldCount
         ? 0
-        : kitInjectFlags(getKit?.()) & KIT_INJECT_PATH && spans.some(resized)
+        : kitInjectFlags(getPlugins?.()) & KIT_INJECT_PATH &&
+            spans.some(resized)
           ? spans[0].prevStart
           : -1;
     if (spacer || bulkStart >= 0) {
@@ -1688,7 +1690,7 @@ export function reconcileCommitToDOM(
       deferComposingBlock
     ) ?? false;
   if (track) track.spans = spans;
-  if (kitInjectFlags(editor.kit) & KIT_INJECT_SIBLINGS) {
+  if (kitInjectFlags(editor.state.plugins) & KIT_INJECT_SIBLINGS) {
     for (const i of new Set(
       spans.flatMap((s) => [s.nextStart - 1, s.nextEnd])
     )) {

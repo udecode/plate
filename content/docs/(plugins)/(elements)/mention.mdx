@@ -196,7 +196,7 @@ Exports with a fixed `@` prefix (`@${label ?? ref}`). DOCX export carries instal
 | `MentionInsertOptions` | `platejs/mention` | Extends `NodeInsertOptions` with `trailingSpace?: boolean`. |
 | `MentionDefinition`, `MentionElement` | `platejs/mention` | Derived definition and element types for `BaseMentionPlugin`. |
 | `MentionPlugin` | `platejs/mention` | React mention plugin. |
-| `editor.plugin(MentionPlugin).update.insert({ ref, label? }, options?)` | `BaseMentionPlugin` update | Inserts the mention node at the current selection (or `options.at`), optionally adding a trailing space at block end when `options.trailingSpace` is `true`. |
+| `mentionInsert(target, { ref, label? }, options?)` | `platejs/mention` | Inserts the mention node at the current selection (or `options.at`), optionally adding a trailing space at block end when `options.trailingSpace` is `true`. |
 | `useCombobox` | `platejs/react` | Opens the popup on a typed `@` and completes the query. |
 | `inline-combobox` | Copied registry UI | Handles the listbox and keyboard navigation for the mention popup, and exports the `rankOptions` that orders its items. |
 

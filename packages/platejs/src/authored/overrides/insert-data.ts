@@ -1,8 +1,9 @@
 import {
   AuthoredPolicyPort,
+  type CommandOverrideHandler,
   type Descendant,
-  type Editor,
   getNodeAtDoc,
+  type InsertDataInput,
   isElementNode,
   isTextNode,
   pathEquals,
@@ -13,6 +14,7 @@ import {
   textInsertAt,
 } from '../../core';
 import { isPlainTextPaste } from '../../core/transfer-formats';
+import { resolveEditorFromTarget } from '../../core/tx-internal';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 import type { AuthoredApi } from '../contracts';
 import {
@@ -27,18 +29,11 @@ import {
   PORT_PASTE_STATE,
 } from '../paste';
 
-export function createInsertDataMiddleware(
-  editor: Editor,
-  around?: (
-    cmd: any,
-    fn: (ctx: {
-      readonly input: any;
-      readonly next: ((...args: any[]) => any) & {
-        readonly after: (...args: any[]) => any;
-      };
-    }) => any
-  ) => any
-) {
+export const authoredInsertDataOverride: CommandOverrideHandler<
+  InsertDataInput,
+  boolean
+> = ({ input, next: runNext, tx: outerTx }) => {
+  const editor = resolveEditorFromTarget(outerTx);
   const getPort = () =>
     editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
   const insertDecodedFragment = (
@@ -221,8 +216,8 @@ export function createInsertDataMiddleware(
           merge: false,
           origin: 'clipboard:paste',
         },
-        (tx) => {
-          tx.run(ReplaceSlice, { slice });
+        (innerTx) => {
+          innerTx.run(ReplaceSlice, { slice });
         }
       );
       return true;
@@ -231,48 +226,40 @@ export function createInsertDataMiddleware(
     }
   };
 
-  const insertDataMiddleware = around?.(
-    'insertData',
-    ({ input, next: runNext }) => {
-      const port = getPort();
-      const tracker = port ? PORT_PASTE_STATE.get(port) : undefined;
-      const dt = input as
-        | { readonly getData?: (type: string) => string }
-        | undefined;
-      const html =
-        typeof dt?.getData === 'function' ? dt.getData('text/html') : '';
-      if (
-        !isPlainTextPaste(dt) &&
-        isSuggestingNow() &&
-        html &&
-        html.includes('data-editor-fragment=')
-      ) {
-        const decoded = decodeEditorFragmentHtml(html);
-        if (decoded) {
-          const handled =
-            decoded.roots !== undefined
-              ? replaceDecodedSlice(decoded, tracker)
-              : insertDecodedFragment(decoded.content, tracker);
-          if (handled) {
-            return true;
-          }
-        }
-      }
-      if (!tracker) return runNext();
-      tracker.active += 1;
-      if (html) tracker.pendingHtml += 1;
-      try {
-        return runNext();
-      } finally {
-        tracker.active = Math.max(0, tracker.active - 1);
-        if (html) {
-          setTimeout(() => {
-            tracker.pendingHtml = Math.max(0, tracker.pendingHtml - 1);
-          }, 250);
-        }
+  const port = getPort();
+  const tracker = port ? PORT_PASTE_STATE.get(port) : undefined;
+  const dt = input as
+    | { readonly getData?: (type: string) => string }
+    | undefined;
+  const html = typeof dt?.getData === 'function' ? dt.getData('text/html') : '';
+  if (
+    !isPlainTextPaste(dt) &&
+    isSuggestingNow() &&
+    html &&
+    html.includes('data-editor-fragment=')
+  ) {
+    const decoded = decodeEditorFragmentHtml(html);
+    if (decoded) {
+      const handled =
+        decoded.roots !== undefined
+          ? replaceDecodedSlice(decoded, tracker)
+          : insertDecodedFragment(decoded.content, tracker);
+      if (handled) {
+        return true;
       }
     }
-  );
-
-  return insertDataMiddleware;
-}
+  }
+  if (!tracker) return runNext();
+  tracker.active += 1;
+  if (html) tracker.pendingHtml += 1;
+  try {
+    return runNext();
+  } finally {
+    tracker.active = Math.max(0, tracker.active - 1);
+    if (html) {
+      setTimeout(() => {
+        tracker.pendingHtml = Math.max(0, tracker.pendingHtml - 1);
+      }, 250);
+    }
+  }
+};

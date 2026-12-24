@@ -1,4 +1,5 @@
 import { pathIsAncestor, pathStartsWith } from '../clone';
+import { nodesBlocks } from '../queries/nodes';
 import {
   getTxScope,
   HIDDEN_VIEW_SEL,
@@ -11,7 +12,12 @@ import {
 } from '../scope-coords';
 import { normalizeRoot } from '../step-validate';
 import { INVALID_ROOT } from '../tx-delete';
-import { getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  getTxDraft,
+  isTxIntercepted,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import {
   findEdgeTextPoint,
   getNode,
@@ -71,10 +77,11 @@ export const nodesMerge = (
     }
     effectiveOpts = scope.toRawOpts(opts);
   }
-  if (isTxIntercepted(draft, nodesMerge)) {
-    draft.txHandle.nodes.merge(effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, nodesMerge, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const targetRoot = resolveTxTarget(
     draft,
@@ -134,10 +141,11 @@ export const nodesMove = (
       };
     }
   }
-  if (isTxIntercepted(draft, nodesMove)) {
-    draft.txHandle.nodes.move(effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, nodesMove, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   if (!effectiveOpts?.at || !effectiveOpts?.to) return;
   const fromRoot = normalizeRoot(effectiveOpts.fromRoot ?? effectiveOpts.root);
   const toRoot = normalizeRoot(effectiveOpts.toRoot ?? effectiveOpts.root);
@@ -188,10 +196,11 @@ export const nodesRemove = (
   const draft = getTxDraft(tx);
   const effectiveOpts = resolveVerbOpts(tx, draft, opts);
   if (effectiveOpts === HIDDEN_VIEW_SEL) return;
-  if (isTxIntercepted(draft, nodesRemove)) {
-    draft.txHandle.nodes.remove(effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, nodesRemove, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const removeMany = (paths: readonly Path[], targetRoot?: string) => {
     const normTarget = normalizeRoot(targetRoot);
@@ -242,7 +251,7 @@ export const nodesRemove = (
   }
   if (rawAt === undefined && draft.curSel?.kind === 'text') {
     const targetRoot = normalizeRoot(draft.curSel.root ?? effectiveOpts?.root);
-    const blocks = rawTx.nodes.blocks({
+    const blocks = nodesBlocks(rawTx, {
       at: draft.curSel,
       mode: 'lowest',
       ...optRoot(targetRoot),

@@ -426,8 +426,9 @@ export const createInkPlacer = ({
   };
 
   const entryOf = (mark: InkMark) =>
-    view.read((state) =>
-      readInkIndexedMark({ copy: read.copy, editor: view, state }, mark)
+    readInkIndexedMark(
+      { copy: read.copy, editor: view, state: view.state },
+      mark
     );
 
   const inkBlock = (key: NodeKey): ResolvedBlock | undefined => {

@@ -3,6 +3,7 @@ import type * as React from 'react';
 import {
   getEditableElement,
   getEditorRootElement,
+  hasPlugin,
   redo,
   undo,
 } from '../../../core';
@@ -646,7 +647,7 @@ export const handleInkKeyDown = ({
         (event.ctrlKey && !event.shiftKey && key === 'y'));
 
     if (isUndo || isRedo) {
-      if (isReadOnly || !editor.kit?.pluginsByKey?.has(HistoryPlugin.key)) {
+      if (isReadOnly || !hasPlugin(editor, HistoryPlugin)) {
         return false;
       }
       // native-override: route active Draw undo and redo to editor history while the editable is DOM-frozen

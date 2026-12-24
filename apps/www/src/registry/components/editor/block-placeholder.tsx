@@ -8,7 +8,17 @@ export const BlockPlaceholderKit = [
     initialState: {
       className:
         'relative before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
-      placeholder: ({ editor, node, path, type }) => {
+      placeholder: ({
+        editor,
+        node,
+        path,
+        type,
+      }: {
+        editor: any;
+        node: any;
+        path: readonly number[];
+        type: string;
+      }) => {
         if (
           path.length > 1 &&
           nodesAbove(editor, {

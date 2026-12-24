@@ -27,7 +27,7 @@ surface 都应复用同一策略时，使用 DOM insert-data command。
 2. `EditorContent` handler 可以处理 event，或让 Plate 继续。
 3. `domCommands.insertData` interceptor 可以 claim、transform 或 delegate。
 4. Plate 依次尝试 internal fragment、注册的 DataTransfer format 与 plain text。
-5. 替换命令运行已安装的处理器，再通过 `editorReads.slice.landing` 决定最终切片，并可为空块提出整块替换。
+5. 替换命令运行已安装的处理器，再通过 `sliceLandingFacet` 决定最终切片，并可为空块提出整块替换。
 6. 切片在目标处适配，并通过一次规范替换提交。
 
 ## Plugin clipboard policy
@@ -35,19 +35,18 @@ surface 都应复用同一策略时，使用 DOM insert-data command。
 Feature 拥有可复用 DOM import 规则时，intercept `domCommands.insertData`。
 
 ```ts
-import { definePlugin, textInsert } from 'platejs';
-import { domCommands } from 'platejs/dom';
+import { InsertData, definePlugin, override, textInsert } from 'platejs';
 
-const PasteTodoPlugin = definePlugin('pasteTodo', {
-  commands: ({ around }) => [
-    around(domCommands.insertData, ({ input, next, state }) => {
-      const text = input.getData('text/plain');
+const PasteTodoPlugin = definePlugin({
+  key: 'pasteTodo',
+  build: () => [
+    override(InsertData, ({ input, next, tx }) => {
+      const text = input.getData?.('text/plain') ?? '';
 
       if (!text.startsWith('todo:')) return next();
 
-      return state.transaction((tx) => {
-        textInsert(tx, text.slice('todo:'.length).trim());
-      });
+      textInsert(tx, text.slice('todo:'.length).trim());
+      return true;
     }),
   ],
 });
@@ -59,7 +58,7 @@ Headless command 从 `ContentSlice` 开始，不让 `DataTransfer` 离开 DOM bo
 
 ### 粘贴落在哪里
 
-命令处理器委托之后，`editorReads.slice.landing` 决定粘贴落地的内容。输入中的
+命令处理器委托之后，`sliceLandingFacet` 决定粘贴落地的内容。输入中的
 `source` 是处理器给出的切片，`slice` 是符合 `maxLength` 的部分，`target` 是解析出的
 目标。粘贴替换掉的文本不计入限制。空块中的折叠光标得到 `empty`，其他情况得到
 `context`，并带有粘贴起点所在的块。粘贴到选中的块上时会整块替换这些块，
@@ -71,29 +70,28 @@ Headless command 从 `ContentSlice` 开始，不让 `DataTransfer` 离开 DOM bo
 
 文本拖拽会在放下的位置通过同一个读取落地，但不运行命令处理器。粘贴或复制文本的拖拽（例如来自另一个编辑器或只读视图）的输入 `intent` 为 `copy`，在同一文档内移动文本的拖拽为 `move`。移动携带的正是删除其范围会移除的内容；当删除不会移除任何内容时（例如范围只包含一个空行），移动以 `no-op` 拒绝。当 `maxLength` 会截断移动，或落地会改变被移动内容的文本或标记，或改变其携带的区块的类型或属性（声明为 `landing: 'rebase'` 或 `'adopt'` 的元素属性除外，例如列表项的层级或所属列表）时，移动以 `lossy` 拒绝且不做任何改变。移动不检查被移动文本在落点处并入的区块及其外层区块，但会检查它携带的其他所有区块，包括空的最后一个区块。封闭区块（例如标题）不会并入任何区块。移动落在空区块中时，被移动的区块可以继承被替换区块的属性。
 
-创建区块副本时，`tx.blocks.duplicate` 先对被复制的区块运行 `editorReads.slice.export`，再以 `copy` 意图和 `beside` 目标运行此读取。`beside` 目标不指向任何块，因为副本落在最后一个被复制的块之后。middleware 读取 `target.block` 之前要先检查 `target.kind`。它的 `source` 是完整副本，`slice` 是 `maxLength` 截断后保留的部分，与粘贴相同。Plate 会忽略它返回的 `replaceEmpty`。创建副本时，Plate 的列表插件为被复制块中的每个列表分配新 id，例如引用块中的列表，除非某个被复制的列表项保留了该列表。
+创建区块副本时，`blocksDuplicate(tx, ...)` 先对被复制的区块运行 `sliceExportFacet`，再以 `copy` 意图和 `beside` 目标运行 `sliceLandingFacet`。`beside` 目标不指向任何块，因为副本落在最后一个被复制的块之后。钩子读取 `target.block` 之前要先检查 `target.kind`。它的 `source` 是完整副本，`slice` 是 `maxLength` 截断后保留的部分，与粘贴相同。Plate 会忽略它返回的 `replaceEmpty`。创建副本时，Plate 的列表插件为被复制块中的每个列表分配新 id，例如引用块中的列表，除非某个被复制的列表项保留了该列表。
 
 ```ts
-import { definePlugin, editorReads } from 'platejs';
+import { definePlugin, provide, sliceLandingFacet } from 'platejs';
 
-const calloutPaste = definePlugin('calloutPaste', {
-  readMiddleware: ({ around }) => [
-    around(editorReads.slice.landing, ({ input, next }) => {
-      const landing = next();
-      const { target } = input;
-
+const calloutPaste = definePlugin({
+  key: 'calloutPaste',
+  build: () => [
+    provide(sliceLandingFacet, ({ input, next }) => {
+      const result = next();
       if (
-        target.kind !== 'empty' ||
-        target.block[0].type !== 'callout' ||
-        landing.slice.content.length < 2
+        input.target.kind === 'empty' &&
+        input.target.block.type === 'callout' &&
+        result.slice.content.length > 1
       ) {
-        return landing;
+        return {
+          ...result,
+          omitTargetProperties: ['icon'],
+          replaceEmpty: result.slice.content,
+        };
       }
-
-      return {
-        ...landing,
-        replaceEmpty: { omitTargetProperties: ['icon'], slice: landing.slice },
-      };
+      return result;
     }),
   ],
 });
@@ -150,36 +148,7 @@ const readNotes = (data: string): string[] | null => {
   }
 };
 
-export const NotesTransferPlugin = definePlugin('notesTransfer', {
-  dataTransferFormats: [
-    {
-      mimeType: 'application/x-acme-notes+json',
-      // priority 越高越先运行；排在通用 text/plain reader 之前。
-      priority: 50,
-      // 该 plugin 不拥有 node type，因此 claim 整个 schema。
-      scope: 'document',
-      accept: ({ data }) => data.length <= MAX_NOTES_LENGTH,
-      decode: ({ data }) => {
-        const notes = readNotes(data);
-
-        if (!notes) return null;
-
-        return ContentSlice.closed(
-          notes.map((text) => ({ type: 'paragraph', children: [{ text }] }))
-        );
-      },
-      encode: ({ slice }) => {
-        const notes = slice.content
-          .map((node) => nodeText(node))
-          .filter(Boolean);
-
-        if (notes.length === 0) return null;
-
-        return JSON.stringify({ version: 1, notes });
-      },
-    },
-  ],
-});
+export const NotesTransferPlugin = definePlugin({ key: 'notesTransfer', build() { return []; } });
 ```
 
 每条 declaration 有一个 `mimeType`，并至少提供 `decode` 或 `encode` 之一。

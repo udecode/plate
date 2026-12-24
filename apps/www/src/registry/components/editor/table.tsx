@@ -50,6 +50,8 @@ import {
   getEditorRootElement,
   selectionGet,
   selectionNodeEntries,
+  hasPlugin,
+  pluginShortcuts,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -451,22 +453,20 @@ const ALIGN_ITEMS = [
 
 function TableMultiCellFormattingGroup() {
   const editor = useEditor();
-  const hasBold = editor.plugin(BoldPlugin).installed;
-  const hasItalic = editor.plugin(ItalicPlugin).installed;
-  const hasUnderline = editor.plugin(UnderlinePlugin).installed;
-  const hasAlign = editor.plugin(TextAlignPlugin).installed;
+  const hasBold = hasPlugin(editor, BoldPlugin);
+  const hasItalic = hasPlugin(editor, ItalicPlugin);
+  const hasUnderline = hasPlugin(editor, UnderlinePlugin);
+  const hasAlign = hasPlugin(editor, TextAlignPlugin);
   const { boldActive, italicActive, underlineActive } = useEditorSelector(
-    (innerEditor) => {
-      const bold = innerEditor.plugin(BoldPlugin);
-      const italic = innerEditor.plugin(ItalicPlugin);
-      const underline = innerEditor.plugin(UnderlinePlugin);
-
-      return {
-        boldActive: bold.installed && boldIsActive(innerEditor),
-        italicActive: italic.installed && italicIsActive(innerEditor),
-        underlineActive: underline.installed && underlineIsActive(innerEditor),
-      };
-    },
+    (innerEditor) => ({
+      boldActive:
+        hasPlugin(innerEditor, BoldPlugin) && boldIsActive(innerEditor),
+      italicActive:
+        hasPlugin(innerEditor, ItalicPlugin) && italicIsActive(innerEditor),
+      underlineActive:
+        hasPlugin(innerEditor, UnderlinePlugin) &&
+        underlineIsActive(innerEditor),
+    }),
     {
       equalityFn: (a, b) =>
         a.boldActive === b.boldActive &&
@@ -578,17 +578,15 @@ function TableMultiCellFormattingGroup() {
 
 function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
   const editor = useEditor();
-  const lockPlugin = editor.plugin(LockPlugin);
-  const lockKeys = lockPlugin.installed
-    ? lockPlugin.shortcuts.toggle?.keys
+  const lockKeys = hasPlugin(editor, LockPlugin)
+    ? pluginShortcuts(editor, LockPlugin).toggle?.keys
     : undefined;
   const snapshot = useEditorSelector(
     (current) => {
-      const lock = current.plugin(BaseLockPlugin);
       const selection = tableSelection(current);
 
       if (
-        !lock.installed ||
+        !hasPlugin(current, BaseLockPlugin) ||
         !selection ||
         selection.tableKey !== tableNodeKey ||
         selection.cells.length === 0
@@ -617,9 +615,7 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
           inheritedCount += 1;
         }
       }
-
-      const authored = current.plugin(AuthoredPlugin);
-      const authoredView = authored.installed
+      const authoredView = hasPlugin(current, AuthoredPlugin)
         ? plateAuthoredView(current)
         : null;
       const authoredIntent =
@@ -963,7 +959,7 @@ function TableFloatingToolbarContent({
             )}
 
           <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
-            {editor.plugin(BaseLockPlugin).installed && !toolbar.isDisabled && (
+            {hasPlugin(editor, BaseLockPlugin) && !toolbar.isDisabled && (
               <TableCellLockButton tableNodeKey={tableNodeKey} />
             )}
             <TableOptionsDropdownMenu
@@ -2494,8 +2490,7 @@ function ActiveTableSurfaceView({
               openRowMenu(event.currentTarget);
             }}
             onDragStart={(event) => {
-              const authored = editor.plugin(AuthoredPlugin);
-              const authoredView = authored.installed
+              const authoredView = hasPlugin(editor, AuthoredPlugin)
                 ? plateAuthoredView(editor)
                 : null;
 

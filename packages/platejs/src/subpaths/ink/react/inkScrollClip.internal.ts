@@ -741,7 +741,7 @@ export const containerOwnsMarkedBlock = (
   }
 
   for (const blockId of byBlock.keys()) {
-    const hit = view.read((state) => nodesById(state, blockId));
+    const hit = nodesById(view, blockId);
 
     if (!hit) continue;
 

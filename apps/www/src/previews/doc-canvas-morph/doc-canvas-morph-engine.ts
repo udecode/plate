@@ -1,5 +1,5 @@
 import {
-  createEditorView,
+  createView,
   type Editor,
   type EditorDocumentValue,
   type ElementNode,
@@ -11,10 +11,12 @@ import {
   nodesMove,
   nodesSet,
   recordGet,
+  recordSet,
   rootsReplace,
   textDelete,
   textInsert,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import { diffWords, pointAtOffset, spansToHunks } from 'platejs/ai/artifacts';
 import {
@@ -576,13 +578,9 @@ export const createSeededDocCanvasMorphValue = (): EditorDocumentValue => ({
   roots: { [MORPH_BOARD_ROOT]: buildBoardShapes(SEEDS).shapes },
 });
 
-const isDel = (ed: Editor, n: unknown) => {
-  const a = ed.plugin(AuthoredPlugin);
-  return (
-    a.installed &&
-    authoredReviewOf(ed, n).marks.some((m) => m.kind === 'delete')
-  );
-};
+const isDel = (ed: Editor, n: unknown) =>
+  hasPlugin(ed, AuthoredPlugin) &&
+  authoredReviewOf(ed, n).marks.some((m) => m.kind === 'delete');
 const visText = (ed: Editor, n: ElementNode) =>
   [...nodeTexts(n)].filter(([l]) => !isDel(ed, l));
 const titleOf = (ed: Editor, n: ElementNode) => {
@@ -830,8 +828,7 @@ export const foldSpatialEditsIntoDoc = (
   if (summary.quoteDelta) {
     diffs.push(['spec-intro', describeQuote(summary.quoteDelta.after)]);
   }
-  const auth = editor.plugin(AuthoredPlugin);
-  const stale = auth.installed
+  const stale = hasPlugin(editor, AuthoredPlugin)
     ? diffs.flatMap(([id]) => {
         const e = nodesById(editor, id);
         return e
@@ -843,7 +840,7 @@ export const foldSpatialEditsIntoDoc = (
       })
     : [];
   let liveBlock: 'inserted' | 'none' | 'updated' = 'none';
-  createEditorView(editor, { authorId: MORPH_AGENT_ID }).update((tx) => {
+  createView(editor, { authorId: MORPH_AGENT_ID }).update((tx) => {
     tx.history.newBatch();
     if (stale.length > 0) {
       authoredDecide(tx, { action: 'reject', changes: stale });
@@ -872,7 +869,7 @@ export const foldSpatialEditsIntoDoc = (
       }
     }
     for (const m of summary.moves) {
-      const kids = tx.value().children;
+      const kids = valueGet(tx).children;
       const [from, end] = [topIdx(kids, m.itemId), laneEnd(kids, m.toLane)];
       if (from !== -1 && end !== -1) {
         nodesMove(tx, { at: [from], to: [from < end ? end - 1 : end] });
@@ -882,7 +879,7 @@ export const foldSpatialEditsIntoDoc = (
       const id = `${NOTE_PREFIX}${n.shapeId}`;
       const end = nodesById(tx, id)
         ? -1
-        : laneEnd(tx.value().children, n.laneId);
+        : laneEnd(valueGet(tx).children, n.laneId);
       if (end !== -1) nodesInsert(tx, itemPara(id, n.text), { at: [end] });
     }
     if (embed) {
@@ -894,7 +891,7 @@ export const foldSpatialEditsIntoDoc = (
         nodesSet(tx, { spec: embed, stateVersion: ver + 1 }, { at: live.path });
         liveBlock = 'updated';
       } else {
-        const kids = tx.value().children;
+        const kids = valueGet(tx).children;
         const at =
           topIdx(kids, 'spec-intro') + 1 ||
           topIdx(kids, 'spec-title') + 1 ||
@@ -912,7 +909,7 @@ export const foldSpatialEditsIntoDoc = (
           },
           { at: [at] }
         );
-        tx.records.put(liveBlockDocStateSet, MORPH_LIVE_BLOCK_ID, { $v: 1 });
+        recordSet(tx, liveBlockDocStateSet, MORPH_LIVE_BLOCK_ID, { $v: 1 });
         liveBlock = 'inserted';
       }
     }
@@ -938,9 +935,8 @@ export const readMorphSnapshot = (
   promoteItemId = 'spec-proration'
 ) => {
   const board = readBoard(editor);
-  const auth = editor.plugin(AuthoredPlugin);
   const hasChange = (id: string) => {
-    const e = auth.installed ? nodesById(editor, id) : null;
+    const e = hasPlugin(editor, AuthoredPlugin) ? nodesById(editor, id) : null;
     return Boolean(
       e && authoredChanges(editor, { at: e.path }).items.length > 0
     );

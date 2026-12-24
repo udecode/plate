@@ -7,7 +7,7 @@ import {
   SquareIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { focusEditor } from 'platejs';
+import { focusEditor, hasPlugin } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
   BaseInkPlugin,
@@ -65,10 +65,7 @@ const sameStringArray = (a: readonly string[], b: readonly string[]) =>
 export function InkSwitchToolbarButton() {
   const editor = useEditor();
 
-  if (
-    !editor.plugin(InkPlugin).installed ||
-    !editor.plugin(BaseInkPlugin).installed
-  ) {
+  if (!hasPlugin(editor, InkPlugin) || !hasPlugin(editor, BaseInkPlugin)) {
     return null;
   }
 
@@ -106,10 +103,9 @@ function InkSwitchToolbarButtonInner() {
   const readOnly = useEditorSelector(
     (current) => {
       if (current.state.readOnly) return true;
-
-      const authored = current.plugin(AuthoredPlugin);
-
-      return authored.installed && 'preview' in authoredView(current);
+      return (
+        hasPlugin(current, AuthoredPlugin) && 'preview' in authoredView(current)
+      );
     },
     { dependsOn: ['readOnly', 'authored'] }
   );

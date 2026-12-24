@@ -183,7 +183,7 @@ CopilotPlugin.configure({
 import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
 import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
-import { nodesBlock } from 'platejs';
+import { nodesBlock, hasPlugin } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
@@ -195,7 +195,7 @@ CopilotPlugin.configure({
       const result = markdownSerialize(editor, {
         document: { children: [contextEntry[0]] },
         lossPolicy: 'allow',
-        ...(editor.plugin(AuthoredPlugin).installed
+        ...(hasPlugin(editor, AuthoredPlugin)
           ? { projection: 'proposed' as const }
           : {}),
       });
@@ -340,15 +340,13 @@ CopilotPlugin.configure({
 控制何时自动触发补全：
 
 ```tsx
-import { BaseParagraphPlugin, nodesBlock, selectionIsAtBlockEnd, selectionIsCollapsed, textString } from 'platejs';
+import { BaseParagraphPlugin, nodesBlock, selectionIsAtBlockEnd, selectionIsCollapsed, textString, pluginElementType } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
     triggerQuery: ({ editor }) => {
       const block = nodesBlock(editor);
-      const paragraph = editor.plugin(BaseParagraphPlugin);
-
-      if (!block || block[0].type !== paragraph.schema.type) return false;
+      if (!block || block[0].type !== pluginElementType(editor, BaseParagraphPlugin)) return false;
 
       return (
         selectionIsCollapsed(editor) &&
@@ -471,8 +469,7 @@ export function watchPromotions(editor: Editor) {
 import {
   createSpeculativeDecorationSource,
   definePlugin,
-  type SpeculativeLaneSnapshot,
-} from 'platejs';
+  type SpeculativeLaneSnapshot, decorationFacet, provide } from 'platejs';
 import { useSpeculativeLane, useSpeculativeLanes } from 'platejs/react';
 
 const dictationDecoration = createSpeculativeDecorationSource<
@@ -491,15 +488,13 @@ const dictationDecoration = createSpeculativeDecorationSource<
   ),
 });
 
-export const DictationOverlayPlugin = definePlugin('dictation-overlay', {
-  decorate: {
+export const DictationOverlayPlugin = definePlugin({ key: 'dictation-overlay', build() { return [provide(decorationFacet, { decorate: {
     observe: ({ editor, refresh }) =>
       dictationDecoration.observe?.({ editor, refresh }) ?? (() => {}),
     read: ({ editor, entry }) =>
       dictationDecoration.read({ editor, entry }),
     static: false,
-  },
-});
+  }, pluginKey: 'dictation-overlay' })]; } });
 
 export function DictationStatusBar() {
   const lanes = useSpeculativeLanes();

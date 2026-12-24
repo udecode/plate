@@ -15,9 +15,11 @@ export const LEAF_MARK_TAGS =
     highlight: 'mark',
   });
 
+const firstKeys = (pairs: ReadonlyArray<readonly [string, string]>) =>
+  new Set(pairs.map(([k]) => k));
 const SIMPLE_LEAF_MARK_KEYS =
   /*#__PURE__*/
-  new Set(LEAF_MARK_TAGS.map(([k]) => k));
+  firstKeys(LEAF_MARK_TAGS);
 
 export function isPlainTextLeaf(
   leaf: Readonly<Record<string, unknown>>,

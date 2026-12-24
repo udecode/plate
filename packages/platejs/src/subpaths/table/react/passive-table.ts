@@ -2,6 +2,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import {
   type Editor,
+  hasPlugin,
   isElementNode,
   type NodeKey,
   childrenGet,
@@ -297,7 +298,7 @@ export function bindPassiveTableElement(
   }
 
   try {
-    if (!editor.kit?.pluginsByKey?.has('table')) return;
+    if (!hasPlugin(editor, 'table')) return;
     const rawDefaultWidth = resolveTableConfig(editor).defaultTableWidth;
     const defaultTableWidth =
       typeof rawDefaultWidth === 'number' ? rawDefaultWidth : null;

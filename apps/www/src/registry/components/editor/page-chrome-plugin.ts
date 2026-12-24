@@ -2,8 +2,9 @@ import {
   BaseBookmarkPlugin as PlateBaseBookmarkPlugin,
   BasePageFlowPlugin as PlateBasePageFlowPlugin,
   BaseParagraphPlugin,
+  type CodecEntry,
   PLUGINS,
-  createEditorView,
+  createView,
   type DocxBlock,
   type DocxImportInline,
   type DocxInline,
@@ -11,11 +12,22 @@ import {
   type EditorDocumentValue,
   type Path,
   type RootKey,
+  childrenGet,
   defineIndex,
   definePlugin,
+  docxRule,
   fieldGet,
+  htmlRule,
+  injectFacet,
+  lifecycleFacet,
+  markdownRule,
+  nodesByType,
+  plainTextRule,
   property,
+  provide,
+  rootsGet,
   schema,
+  schemaContribution,
   selectionRoot as plateSelectionRoot,
   nodesInsert,
   nodesSet,
@@ -287,94 +299,111 @@ const stripCaptionPrefix = (
  * from top-level `sectionBreak` blocks for live layout, print, and DOCX export,
  * so the node itself emits no extra DOCX paragraph content.
  */
-export const BaseSectionBreakPlugin = definePlugin(
-  PAGE_CHROME_SECTION_BREAK_TYPE,
-  {
-    schema: {
-      element: {
-        properties: {
-          breakType: property.enum(SECTION_BREAK_TYPES),
-          differentFirstPage: property.boolean(),
-          footerRoots: property.json({
-            validate: isStoryRoots,
-            validationVersion: 1,
-          }),
-          headerRoots: property.json({
-            validate: isStoryRoots,
-            validationVersion: 1,
-          }),
-          lineNumbers: property.json({
-            validate: isLineNumbersConfig,
-            validationVersion: 1,
-          }),
-          margins: property.json({
-            validate: isPageMargins,
-            validationVersion: 1,
-          }),
-          orientation: property.enum(['landscape', 'portrait']),
-          pageNumbering: property.json({
-            validate: isPageNumbering,
-            validationVersion: 1,
-          }),
-          preset: property.enum(['a4', 'letter']),
-        },
-        void: 'block',
-      },
-    },
-    formats: ({ defineFormats }) =>
-      defineFormats({
-        docx: { encode: () => null },
-        html: {
-          decode: ({ element, preserve }) => {
-            const raw = element.getAttribute(HTML_SECTION_BREAK_ATTR);
-            if (raw === null) return undefined;
-            let parsed: unknown;
-            try {
-              parsed = JSON.parse(raw || '{}');
-            } catch {
-              return undefined;
-            }
-            preserve(HTML_SECTION_BREAK_ATTR);
-            return {
-              children: [{ text: '' }],
-              ...readSectionBreakProps(parsed),
-            };
-          },
-          encode: ({ content, node }) => ({
-            attributes: {
-              [HTML_SECTION_BREAK_ATTR]: JSON.stringify(
-                readSectionBreakProps(node)
-              ),
-            },
-            children: content,
-            tag: 'div',
-          }),
-          match: [{ attributes: { [HTML_SECTION_BREAK_ATTR]: true } }],
-          priority: 31,
-        },
-        markdown: { tag: PAGE_CHROME_SECTION_BREAK_TYPE },
-      }),
-  }
-).extend(() => ({
-  activate: ({ afterPublish, editor }) => {
-    const clearLegacySections = () => {
+export const BaseSectionBreakPlugin = definePlugin({
+  key: PAGE_CHROME_SECTION_BREAK_TYPE,
+  build: () => {
+    const clearLegacySections = (editor: Editor) => {
       const field = tryReadPaginationPage(editor);
       if (!field.installed || !field.value?.sections?.length) return;
       if (!hasSectionBreak(valueGet(editor).children)) return;
 
       try {
         editor.update({ history: 'skip' }, (tx) => {
-          if (!hasSectionBreak(tx.value().children)) return;
+          if (!hasSectionBreak(tx.getValue().children)) return;
           clearBakedSectionsIfInstalled(tx);
         });
       } catch {
         // Opening sync or read-only views leave legacy baked sections untouched until writable.
       }
     };
-    clearLegacySections();
-    afterPublish(clearLegacySections);
+
+    return [
+      schemaContribution(
+        {
+          element: {
+            properties: {
+              breakType: property.enum(SECTION_BREAK_TYPES),
+              differentFirstPage: property.boolean(),
+              footerRoots: property.json({
+                validate: isStoryRoots,
+                validationVersion: 1,
+              }),
+              headerRoots: property.json({
+                validate: isStoryRoots,
+                validationVersion: 1,
+              }),
+              lineNumbers: property.json({
+                validate: isLineNumbersConfig,
+                validationVersion: 1,
+              }),
+              margins: property.json({
+                validate: isPageMargins,
+                validationVersion: 1,
+              }),
+              orientation: property.enum(['landscape', 'portrait']),
+              pageNumbering: property.json({
+                validate: isPageNumbering,
+                validationVersion: 1,
+              }),
+              preset: property.enum(['a4', 'letter']),
+            },
+            void: 'block',
+          },
+        },
+        PAGE_CHROME_SECTION_BREAK_TYPE
+      ),
+      docxRule(PAGE_CHROME_SECTION_BREAK_TYPE, {
+        encode: () => null,
+      }),
+      htmlRule(PAGE_CHROME_SECTION_BREAK_TYPE, {
+        decode: ({
+          element,
+          preserve,
+        }: Readonly<{
+          element: Readonly<{ getAttribute: (name: string) => string | null }>;
+          preserve: (...attrs: string[]) => void;
+        }>) => {
+          const raw = element.getAttribute(HTML_SECTION_BREAK_ATTR);
+          if (raw === null) return undefined;
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(raw || '{}');
+          } catch {
+            return undefined;
+          }
+          preserve(HTML_SECTION_BREAK_ATTR);
+          return {
+            children: [{ text: '' }],
+            ...readSectionBreakProps(parsed),
+          };
+        },
+        encode: ({
+          content,
+          node,
+        }: Readonly<{ content: unknown; node: unknown }>) => ({
+          attributes: {
+            [HTML_SECTION_BREAK_ATTR]: JSON.stringify(
+              readSectionBreakProps(node)
+            ),
+          },
+          children: content,
+          tag: 'div',
+        }),
+        match: [{ attributes: { [HTML_SECTION_BREAK_ATTR]: true } }],
+        priority: 31,
+      } as unknown as CodecEntry),
+      markdownRule(PAGE_CHROME_SECTION_BREAK_TYPE, {
+        tag: PAGE_CHROME_SECTION_BREAK_TYPE,
+      } as unknown as CodecEntry),
+      provide(lifecycleFacet, {
+        afterPublish: ({ editor }) => clearLegacySections(editor),
+        mount: ({ editor }) => {
+          clearLegacySections(editor);
+        },
+      }),
+    ];
   },
-}));
+});
 
 /**
  * Word-style paragraph flow controls on every block. Re-exports Plate's
@@ -409,16 +438,28 @@ export const transformPageChromeBookmarkProps = ({
  * Extends Plate's first-party `BaseBookmarkPlugin` so page-chrome keeps `id`
  * anchors while preserving `read`/`update` bookmark commands and HTML/DOCX codecs.
  */
-export const BaseBookmarkPlugin = PlateBaseBookmarkPlugin.extend({
-  inject: {
-    isBlock: true,
-    nodeProps: {
-      nodeKey: 'bookmark',
-      transformProps: transformPageChromeBookmarkProps,
-    },
-  },
-  render: { readsDocument: true },
-  targetPlugins: [...PAGE_CHROME_BOOKMARK_TARGET_PLUGINS],
+export const BaseBookmarkPlugin = definePlugin({
+  key: 'pageChromeBookmark',
+  requires: [
+    PlateBaseBookmarkPlugin.configure({
+      targetPlugins: [...PAGE_CHROME_BOOKMARK_TARGET_PLUGINS],
+    }),
+  ],
+  build: () => [
+    provide(injectFacet, {
+      inject: {
+        isBlock: true,
+        nodeProps: {
+          nodeKey: 'bookmark',
+          transformProps: transformPageChromeBookmarkProps,
+        },
+      },
+      pluginKey: PlateBaseBookmarkPlugin.key,
+      targetPlugins: PAGE_CHROME_BOOKMARK_TARGET_PLUGINS.map((targetPlugin) =>
+        typeof targetPlugin === 'string' ? targetPlugin : targetPlugin.key
+      ),
+    }),
+  ],
 });
 
 /**
@@ -426,75 +467,111 @@ export const BaseBookmarkPlugin = PlateBaseBookmarkPlugin.extend({
  * `SEQ` field inside a bookmarked paragraph so Word renumbers and REF fields
  * resolve; import reverses it.
  */
-export const BaseInlineCaptionPlugin = definePlugin(
-  PAGE_CHROME_INLINE_CAPTION_TYPE,
-  {
-    render: { readsDocument: true },
-    schema: {
-      element: {
-        ...schema.element.textBlock(),
-        properties: {
-          captionKind: property.enum(INLINE_CAPTION_KINDS, { required: true }),
+export const BaseInlineCaptionPlugin = definePlugin({
+  key: PAGE_CHROME_INLINE_CAPTION_TYPE,
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          ...schema.element.textBlock(),
+          properties: {
+            captionKind: property.enum(INLINE_CAPTION_KINDS, {
+              required: true,
+            }),
+          },
         },
       },
-    },
-    formats: ({ defineFormats, schema: { type } }) =>
-      defineFormats({
-        docx: {
-          decode: ({ decodeInlines, node }) => {
-            const parsed = stripCaptionPrefix(node.children);
-            if (!parsed) return undefined;
-            const bookmark = node.props?.bookmark;
-            const children = decodeInlines(parsed.rest);
-            return {
-              ...(isValidBookmarkSlug(bookmark) ? { bookmark } : {}),
-              captionKind: parsed.kind,
-              children: children.length > 0 ? children : [{ text: '' }],
-              type,
-            };
-          },
-          encode: ({ document, encodeInlines, node, path, root }) => {
-            const kind = isInlineCaptionKind(node.captionKind)
-              ? node.captionKind
-              : 'figure';
-            const number = getCaptionNumber(rootChildren(document, root), path);
-            const block: DocxBlock = {
-              children: [
-                { kind: 'text', text: `${getCaptionSeqCategory(kind)} ` },
-                {
-                  instruction: buildCaptionSeqInstruction(kind),
-                  kind: 'wordField',
-                  text: String(number),
-                },
-                { kind: 'text', text: ': ' },
-                ...encodeInlines(node.children),
-              ],
-              kind: 'paragraph',
-              namedBookmark: getCaptionBookmark(node, kind, number),
-            };
-            return block;
-          },
-          node: 'paragraph',
-        },
-        html: {
-          decode: ({ element, preserve }) => {
-            const kind = element.getAttribute(HTML_CAPTION_ATTR);
-            if (!isInlineCaptionKind(kind)) return undefined;
-            preserve(HTML_CAPTION_ATTR);
-            return { captionKind: kind };
-          },
-          encode: ({ content, node }) => ({
-            attributes: { [HTML_CAPTION_ATTR]: node.captionKind },
-            children: content,
-            tag: 'p',
-          }),
-          match: [{ attributes: { [HTML_CAPTION_ATTR]: true }, tag: 'p' }],
-          priority: 32,
-        },
-        markdown: { tag: PAGE_CHROME_INLINE_CAPTION_TYPE },
+      PAGE_CHROME_INLINE_CAPTION_TYPE
+    ),
+    docxRule(PAGE_CHROME_INLINE_CAPTION_TYPE, {
+      decode: ({
+        decodeInlines,
+        node,
+      }: Readonly<{
+        decodeInlines: (inlines: readonly DocxImportInline[]) => unknown[];
+        node: Readonly<{
+          children: readonly DocxImportInline[];
+          props?: Readonly<{ bookmark?: unknown }>;
+        }>;
+      }>) => {
+        const parsed = stripCaptionPrefix(node.children);
+        if (!parsed) return undefined;
+        const bookmark = node.props?.bookmark;
+        const children = decodeInlines(parsed.rest);
+        return {
+          ...(isValidBookmarkSlug(bookmark) ? { bookmark } : {}),
+          captionKind: parsed.kind,
+          children: children.length > 0 ? children : [{ text: '' }],
+          type: PAGE_CHROME_INLINE_CAPTION_TYPE,
+        };
+      },
+      encode: ({
+        document,
+        encodeInlines,
+        node,
+        path,
+        root,
+      }: Readonly<{
+        document: EditorDocumentValue;
+        encodeInlines: (children: unknown) => readonly DocxInline[];
+        node: PageChromeNodeLike;
+        path: Path;
+        root?: RootKey;
+      }>) => {
+        const kind = isInlineCaptionKind(node.captionKind)
+          ? node.captionKind
+          : 'figure';
+        const number = getCaptionNumber(
+          rootChildren(document, root ?? 'main'),
+          path
+        );
+        const block: DocxBlock = {
+          children: [
+            { kind: 'text', text: `${getCaptionSeqCategory(kind)} ` },
+            {
+              instruction: buildCaptionSeqInstruction(kind),
+              kind: 'wordField',
+              text: String(number),
+            },
+            { kind: 'text', text: ': ' },
+            ...encodeInlines(node.children),
+          ],
+          kind: 'paragraph',
+          namedBookmark: getCaptionBookmark(node, kind, number),
+        };
+        return block;
+      },
+      node: 'paragraph',
+    } as unknown as CodecEntry),
+    htmlRule(PAGE_CHROME_INLINE_CAPTION_TYPE, {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{ getAttribute: (name: string) => string | null }>;
+        preserve: (...attrs: string[]) => void;
+      }>) => {
+        const kind = element.getAttribute(HTML_CAPTION_ATTR);
+        if (!isInlineCaptionKind(kind)) return undefined;
+        preserve(HTML_CAPTION_ATTR);
+        return { captionKind: kind };
+      },
+      encode: ({
+        content,
+        node,
+      }: Readonly<{ content: unknown; node: PageChromeNodeLike }>) => ({
+        attributes: { [HTML_CAPTION_ATTR]: node.captionKind },
+        children: content,
+        tag: 'p',
       }),
-  }
-);
+      match: [{ attributes: { [HTML_CAPTION_ATTR]: true }, tag: 'p' }],
+      priority: 32,
+    } as unknown as CodecEntry),
+    markdownRule(PAGE_CHROME_INLINE_CAPTION_TYPE, {
+      tag: PAGE_CHROME_INLINE_CAPTION_TYPE,
+    } as unknown as CodecEntry),
+  ],
+});
 
 const crossRefFallback = (
   index: PageChromeDocumentIndex,
@@ -507,88 +584,122 @@ const crossRefFallback = (
  * `REF`/`PAGEREF` field with the resolved label as its cached result; other
  * Word fields fall through to the field plugin on import.
  */
-export const BaseCrossRefPlugin = definePlugin(PAGE_CHROME_CROSS_REF_TYPE, {
-  render: { readsDocument: true },
-  schema: {
-    element: {
-      properties: {
-        format: property.enum(CROSS_REF_FORMATS),
-        label: property.string(),
-        targetId: property.string({
-          required: true,
-          validate: isValidBookmarkSlug,
-          validationVersion: 1,
-        }),
-      },
-      void: 'markable-inline',
-    },
-  },
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      docx: {
-        decode: ({ node }) => {
-          const parsed = parseCrossRefInstruction(node.instruction);
-          if (!parsed) return undefined;
-          return {
-            children: [{ text: '' }],
-            format: parsed.format,
-            ...(node.text ? { label: node.text } : {}),
-            targetId: parsed.targetId,
-            type,
-          };
-        },
-        encode: ({ document, node }): DocxInline => {
-          const format = node.format ?? 'label-and-number';
-          const bookmarked = readPageChromeIndex(rootChildren(document, 'main'))
-            .bookmarksById[node.targetId];
-          return {
-            instruction: buildCrossRefInstruction(node.targetId, format),
-            kind: 'wordField',
-            // PAGEREF's cached result is the bare page number.
-            text: bookmarked
-              ? formatCrossRefLabel(bookmarked, format).replace(/^p\. /, '')
-              : (node.label ?? UNRESOLVED_CROSS_REF_LABEL),
-          };
-        },
-        node: 'wordField',
-      },
-      html: {
-        decode: ({ element, preserve }) => {
-          const targetId = element.getAttribute(HTML_CROSS_REF_ATTR);
-          if (!isValidBookmarkSlug(targetId)) return undefined;
-          preserve(HTML_CROSS_REF_ATTR);
-          const format = pickEnum(
-            CROSS_REF_FORMATS,
-            element.getAttribute(HTML_CROSS_REF_FORMAT_ATTR)
-          );
-          if (format) preserve(HTML_CROSS_REF_FORMAT_ATTR);
-          const label = element.textContent?.trim();
-          return {
-            children: [{ text: '' }],
-            ...(format ? { format } : {}),
-            ...(label ? { label } : {}),
-            targetId,
-          };
-        },
-        encode: ({ content, node }) => ({
-          attributes: {
-            [HTML_CROSS_REF_ATTR]: node.targetId,
-            ...(node.format
-              ? { [HTML_CROSS_REF_FORMAT_ATTR]: node.format }
-              : {}),
-            href: `#${String(node.targetId)}`,
+export const BaseCrossRefPlugin = definePlugin({
+  key: PAGE_CHROME_CROSS_REF_TYPE,
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            format: property.enum(CROSS_REF_FORMATS),
+            label: property.string(),
+            targetId: property.string({
+              required: true,
+              validate: isValidBookmarkSlug,
+              validationVersion: 1,
+            }),
           },
-          children: [content, { text: String(node.label ?? node.targetId) }],
-          tag: 'a',
-        }),
-        match: [{ attributes: { [HTML_CROSS_REF_ATTR]: true }, tag: 'a' }],
-        priority: 33,
+          void: 'markable-inline',
+        },
       },
-      markdown: { tag: PAGE_CHROME_CROSS_REF_TYPE },
-      plainText: {
-        encode: ({ node }) => node.label ?? node.targetId,
+      PAGE_CHROME_CROSS_REF_TYPE
+    ),
+    docxRule(PAGE_CHROME_CROSS_REF_TYPE, {
+      decode: ({
+        node,
+      }: Readonly<{
+        node: Readonly<{ instruction: string; text?: string }>;
+      }>) => {
+        const parsed = parseCrossRefInstruction(node.instruction);
+        if (!parsed) return undefined;
+        return {
+          children: [{ text: '' }],
+          format: parsed.format,
+          ...(node.text ? { label: node.text } : {}),
+          targetId: parsed.targetId,
+          type: PAGE_CHROME_CROSS_REF_TYPE,
+        };
       },
-    }),
+      encode: ({
+        document,
+        node,
+      }: Readonly<{
+        document: EditorDocumentValue;
+        node: Readonly<{
+          format?: CrossRefFormat;
+          label?: string;
+          targetId: string;
+        }>;
+      }>): DocxInline => {
+        const format = node.format ?? 'label-and-number';
+        const bookmarked = readPageChromeIndex(rootChildren(document, 'main'))
+          .bookmarksById[node.targetId];
+        return {
+          instruction: buildCrossRefInstruction(node.targetId, format),
+          kind: 'wordField',
+          // PAGEREF's cached result is the bare page number.
+          text: bookmarked
+            ? formatCrossRefLabel(bookmarked, format).replace(/^p\. /, '')
+            : (node.label ?? UNRESOLVED_CROSS_REF_LABEL),
+        };
+      },
+      node: 'wordField',
+    } as unknown as CodecEntry),
+    htmlRule(PAGE_CHROME_CROSS_REF_TYPE, {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{
+          getAttribute: (name: string) => string | null;
+          textContent?: string | null;
+        }>;
+        preserve: (...attrs: string[]) => void;
+      }>) => {
+        const targetId = element.getAttribute(HTML_CROSS_REF_ATTR);
+        if (!isValidBookmarkSlug(targetId)) return undefined;
+        preserve(HTML_CROSS_REF_ATTR);
+        const format = pickEnum(
+          CROSS_REF_FORMATS,
+          element.getAttribute(HTML_CROSS_REF_FORMAT_ATTR)
+        );
+        if (format) preserve(HTML_CROSS_REF_FORMAT_ATTR);
+        const label = element.textContent?.trim();
+        return {
+          children: [{ text: '' }],
+          ...(format ? { format } : {}),
+          ...(label ? { label } : {}),
+          targetId,
+        };
+      },
+      encode: ({
+        content,
+        node,
+      }: Readonly<{
+        content: unknown;
+        node: Readonly<{ format?: string; label?: string; targetId: string }>;
+      }>) => ({
+        attributes: {
+          [HTML_CROSS_REF_ATTR]: node.targetId,
+          ...(node.format ? { [HTML_CROSS_REF_FORMAT_ATTR]: node.format } : {}),
+          href: `#${node.targetId}`,
+        },
+        children: [content, { text: node.label ?? node.targetId }],
+        tag: 'a',
+      }),
+      match: [{ attributes: { [HTML_CROSS_REF_ATTR]: true }, tag: 'a' }],
+      priority: 33,
+    } as unknown as CodecEntry),
+    markdownRule(PAGE_CHROME_CROSS_REF_TYPE, {
+      tag: PAGE_CHROME_CROSS_REF_TYPE,
+    } as unknown as CodecEntry),
+    plainTextRule(PAGE_CHROME_CROSS_REF_TYPE, {
+      encode: ({
+        node,
+      }: Readonly<{ node: Readonly<{ label?: string; targetId: string }> }>) =>
+        node.label ?? node.targetId,
+    } as unknown as CodecEntry),
+  ],
 });
 
 /**
@@ -596,103 +707,130 @@ export const BaseCrossRefPlugin = definePlugin(PAGE_CHROME_CROSS_REF_TYPE, {
  * `TOC \c "<Category>"` table of figures; an all-kinds list has no Word
  * equivalent and exports as linked paragraphs.
  */
-export const BaseTableOfCaptionsPlugin = definePlugin(
-  PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE,
-  {
-    render: { readsDocument: true },
-    schema: {
-      element: {
-        properties: {
-          captionKind: property.enum(TABLE_OF_CAPTIONS_KINDS),
-          title: property.string(),
+export const BaseTableOfCaptionsPlugin = definePlugin({
+  key: PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE,
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            captionKind: property.enum(TABLE_OF_CAPTIONS_KINDS),
+            title: property.string(),
+          },
+          void: 'block',
         },
-        void: 'block',
       },
-    },
-    formats: ({ defineFormats, schema: { type } }) =>
-      defineFormats({
-        docx: {
-          decode: ({ node }) => {
-            if (!node.captionCategory) return undefined;
-            const kind = parseCaptionSeqCategory(node.captionCategory);
-            if (!kind) return undefined;
-            return { captionKind: kind, children: [{ text: '' }], type };
-          },
-          encode: ({ document, node, report }): DocxBlock => {
-            const kind = node.captionKind ?? 'all';
-            const captions = readPageChromeIndex(
-              rootChildren(document, 'main')
-            ).captions.filter(
-              (caption) => kind === 'all' || caption.captionKind === kind
-            );
-            const children: DocxBlock[] =
-              captions.length === 0
-                ? [
+      PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE
+    ),
+    docxRule(PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE, {
+      decode: ({
+        node,
+      }: Readonly<{ node: Readonly<{ captionCategory?: string }> }>) => {
+        if (!node.captionCategory) return undefined;
+        const kind = parseCaptionSeqCategory(node.captionCategory);
+        if (!kind) return undefined;
+        return {
+          captionKind: kind,
+          children: [{ text: '' }],
+          type: PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE,
+        };
+      },
+      encode: ({
+        document,
+        node,
+        report,
+      }: Readonly<{
+        document: EditorDocumentValue;
+        node: Readonly<{ captionKind?: 'all' | InlineCaptionKind }>;
+        report: (diagnostic: Readonly<Record<string, unknown>>) => void;
+      }>): DocxBlock => {
+        const kind = node.captionKind ?? 'all';
+        const captions = readPageChromeIndex(
+          rootChildren(document, 'main')
+        ).captions.filter(
+          (caption) => kind === 'all' || caption.captionKind === kind
+        );
+        const children: DocxBlock[] =
+          captions.length === 0
+            ? [
+                {
+                  children: [
                     {
-                      children: [
-                        {
-                          kind: 'text',
-                          placeholder: 'toc',
-                          text: 'No captions',
-                        },
-                      ],
-                      kind: 'paragraph',
+                      kind: 'text',
+                      placeholder: 'toc',
+                      text: 'No captions',
                     },
-                  ]
-                : captions.map((caption) => ({
-                    children: [
-                      {
-                        children: [{ kind: 'text', text: caption.fullLabel }],
-                        kind: 'link',
-                        url: `#${caption.bookmark}`,
-                      },
-                    ],
-                    kind: 'paragraph',
-                  }));
-            if (kind === 'all') {
-              report({
-                action: 'replaced',
-                code: 'lossy-content',
-                impact: 'lossy',
-                message:
-                  'Word lists one caption category per table of figures; this list exports as linked paragraphs.',
-              });
-              return { children, kind: 'group' };
-            }
-            return {
-              captionCategory: getCaptionSeqCategory(kind),
-              children,
-              kind: 'toc',
-            };
-          },
-          node: 'toc',
+                  ],
+                  kind: 'paragraph',
+                },
+              ]
+            : captions.map((caption) => ({
+                children: [
+                  {
+                    children: [{ kind: 'text', text: caption.fullLabel }],
+                    kind: 'link',
+                    url: `#${caption.bookmark}`,
+                  },
+                ],
+                kind: 'paragraph',
+              }));
+        if (kind === 'all') {
+          report({
+            action: 'replaced',
+            code: 'lossy-content',
+            impact: 'lossy',
+            message:
+              'Word lists one caption category per table of figures; this list exports as linked paragraphs.',
+          });
+          return { children, kind: 'group' };
+        }
+        return {
+          captionCategory: getCaptionSeqCategory(kind),
+          children,
+          kind: 'toc',
+        };
+      },
+      node: 'toc',
+    } as unknown as CodecEntry),
+    htmlRule(PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE, {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{ getAttribute: (name: string) => string | null }>;
+        preserve: (...attrs: string[]) => void;
+      }>) => {
+        const kind = pickEnum(
+          TABLE_OF_CAPTIONS_KINDS,
+          element.getAttribute(HTML_TABLE_OF_CAPTIONS_ATTR)
+        );
+        if (!kind) return undefined;
+        preserve(HTML_TABLE_OF_CAPTIONS_ATTR);
+        return { captionKind: kind, children: [{ text: '' }] };
+      },
+      encode: ({
+        content,
+        node,
+      }: Readonly<{
+        content: unknown;
+        node: Readonly<{ captionKind?: string }>;
+      }>) => ({
+        attributes: {
+          [HTML_TABLE_OF_CAPTIONS_ATTR]: node.captionKind ?? 'all',
         },
-        html: {
-          decode: ({ element, preserve }) => {
-            const kind = pickEnum(
-              TABLE_OF_CAPTIONS_KINDS,
-              element.getAttribute(HTML_TABLE_OF_CAPTIONS_ATTR)
-            );
-            if (!kind) return undefined;
-            preserve(HTML_TABLE_OF_CAPTIONS_ATTR);
-            return { captionKind: kind, children: [{ text: '' }] };
-          },
-          encode: ({ content, node }) => ({
-            attributes: {
-              [HTML_TABLE_OF_CAPTIONS_ATTR]: node.captionKind ?? 'all',
-            },
-            children: content,
-            tag: 'nav',
-          }),
-          match: [
-            { attributes: { [HTML_TABLE_OF_CAPTIONS_ATTR]: true }, tag: 'nav' },
-          ],
-          priority: 34,
-        },
-        markdown: { tag: PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE },
+        children: content,
+        tag: 'nav',
       }),
-  }
-);
+      match: [
+        { attributes: { [HTML_TABLE_OF_CAPTIONS_ATTR]: true }, tag: 'nav' },
+      ],
+      priority: 34,
+    } as unknown as CodecEntry),
+    markdownRule(PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE, {
+      tag: PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE,
+    } as unknown as CodecEntry),
+  ],
+});
 
 export const BasePageChromeKit = [
   BaseSectionBreakPlugin,
@@ -779,8 +917,8 @@ const targetEditorForRoot = (editor: Editor, root: string): Editor => {
   const current = editor.state.root ?? 'main';
   if (current === root) return editor;
   return root === 'main'
-    ? createEditorView(editor, { root: undefined })
-    : createEditorView(editor, { root });
+    ? createView(editor, { root: undefined })
+    : createView(editor, { root });
 };
 
 /**
@@ -800,7 +938,7 @@ export function refreshPageChrome(
   }
 
   targetEditorForRoot(editor, targetRoot).update((tx) => {
-    const doc = tx.value();
+    const doc = tx.getValue();
     const children = readRootChildren(doc, targetRoot);
     const index = readPageChromeIndex(children);
     const taken = new Set<string>();
@@ -849,7 +987,7 @@ export function refreshPageChrome(
     };
     walk(children, []);
 
-    const mainHasBreaks = hasSectionBreak(tx.value().children);
+    const mainHasBreaks = hasSectionBreak(tx.getValue().children);
     const field = tryReadPaginationPage(tx);
     if (!field.installed) return;
 
@@ -880,7 +1018,7 @@ export function insertSectionBreak(
   }
 
   targetEditorForRoot(editor, targetRoot).update((tx) => {
-    const doc = tx.value();
+    const doc = tx.getValue();
     const children = readRootChildren(doc, targetRoot);
     const hadMainBreaks = targetRoot === 'main' && hasSectionBreak(children);
     const selection = tx.selection();
@@ -888,7 +1026,7 @@ export function insertSectionBreak(
       ? (plateSelectionRoot(selection) ?? 'main')
       : null;
     const at =
-      selection && selectionRoot === targetRoot
+      selection?.kind === 'text' && selectionRoot === targetRoot
         ? [Math.min(children.length, (selection.anchor.path[0] ?? 0) + 1)]
         : [children.length];
 
@@ -924,7 +1062,7 @@ export function updateSectionBreak(
   }
 
   targetEditorForRoot(editor, targetRoot).update((tx) => {
-    const doc = tx.value();
+    const doc = tx.getValue();
     const children = readRootChildren(doc, targetRoot);
     const targetNode = children[at[0]];
     if (targetNode?.type !== PAGE_CHROME_SECTION_BREAK_TYPE) return;
@@ -1048,7 +1186,7 @@ export function applyPageNumberSettings(
     if (!field.installed) return;
     const current =
       field.value ?? options.fallbackPage ?? DEFAULT_PAGE_SETTINGS;
-    const roots = tx.value().roots ?? {};
+    const roots = tx.getValue().roots ?? {};
     const existingTarget = roots[targetRootKey] as
       | readonly PageChromeNodeLike[]
       | undefined;
@@ -1183,14 +1321,15 @@ export function removePageNumbers(editor: Editor, fallbackPage?: PageSettings) {
   editor.update((tx) => {
     const field = tryReadPaginationPage(tx);
     const current = field.value ?? fallbackPage ?? DEFAULT_PAGE_SETTINGS;
-    const roots = tx.value().roots ?? {};
+    const roots = tx.getValue().roots ?? {};
 
     for (const [key, nodes] of Object.entries(roots)) {
+      const typedNodes = nodes as readonly PageChromeNodeLike[];
       if (
         (key.startsWith('header:') || key.startsWith('footer:')) &&
-        hasPageNumberField(nodes)
+        hasPageNumberField(typedNodes)
       ) {
-        rootsReplace(tx, key, stripPageNumberFieldsFromNodes(nodes));
+        rootsReplace(tx, key, stripPageNumberFieldsFromNodes(typedNodes));
       }
     }
 
@@ -1212,7 +1351,7 @@ export function removeStoryArea(
   editor.update((tx) => {
     const field = tryReadPaginationPage(tx);
     const current = field.value ?? fallbackPage ?? DEFAULT_PAGE_SETTINGS;
-    const doc = tx.value();
+    const doc = tx.getValue();
     const roots = doc.roots ?? {};
     const keysToClear = new Set<string>();
     const collectMap = (
@@ -1258,7 +1397,7 @@ export function removeStoryArea(
     }
 
     for (const bodyRoot of bodyRoots) {
-      const nodes = readRootChildren(tx.value(), bodyRoot);
+      const nodes = readRootChildren(tx.getValue(), bodyRoot);
       if (bodyRoot === 'main') {
         for (let i = 0; i < nodes.length; i += 1) {
           const node = nodes[i];
@@ -1395,7 +1534,8 @@ export const pageChromeSectionBreaksIndex = defineIndex<
   readonly PageChromeSectionBreakEntry[]
 >('page-chrome:section-breaks', {
   compute: (ctx, rootKey) => {
-    const matched = ctx.nodes.byType(
+    const matched = nodesByType(
+      ctx,
       PAGE_CHROME_SECTION_BREAK_TYPE,
       rootKey === 'main' ? { paths: true } : { paths: true, root: rootKey }
     );
@@ -1444,9 +1584,11 @@ export const pageChromeStoryRootIndex = defineIndex<
 >('page-chrome:story-root', {
   compute: (ctx, rootKey) => {
     if (!rootKey) return undefined;
-    if (!ctx.roots().some((entry) => entry.root === rootKey)) return undefined;
+    if (!rootsGet(ctx).some((entry) => entry.root === rootKey)) {
+      return undefined;
+    }
 
-    return ctx.nodes.children(rootKey);
+    return childrenGet(ctx, rootKey);
   },
   keyed: true,
 });
@@ -1461,13 +1603,13 @@ export const pageChromePrintRootsIndex = defineIndex<
   compute: (ctx, encodedKeys) => {
     if (!encodedKeys) return EMPTY_PRINT_ROOTS;
 
-    const available = new Set(ctx.roots().map((entry) => entry.root));
+    const available = new Set(rootsGet(ctx).map((entry) => entry.root));
     const out: Record<string, readonly PageChromeNodeLike[]> = {};
     let count = 0;
 
     for (const key of encodedKeys.split('\0')) {
       if (!key || !available.has(key)) continue;
-      out[key] = ctx.nodes.children(key);
+      out[key] = childrenGet(ctx, key);
       count += 1;
     }
 

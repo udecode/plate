@@ -122,7 +122,7 @@ historyRecord(editor, titleEffect, { after: "Roadmap", before: previous });
 
 会话注册规则：
 
-- **动态准入与 LIFO 叠加：** `register` 会直接在该编辑器或 lens 作用域内准入此会话效果，无需声明插件的 `effectTypes`；多次挂载按 LIFO 顺序叠加并返回幂等的清理函数。根编辑器上的注册同时作为未覆盖该效果的 `passthrough` lens 视图的回退所有者。
+- **动态准入与 LIFO 叠加：** `historyRegister` 会直接在该编辑器或 lens 作用域内准入此会话效果，无需单独的插件 facet 声明；多次挂载按 LIFO 顺序叠加并返回幂等的清理函数。根编辑器上的注册同时作为未覆盖该效果的 `passthrough` lens 视图的回退所有者。
 - **回放前同步 `flush()`：** 在 `undo()`、`redo()`、`revert()` 开始且检查栈顶之前，History 会同步执行调用作用域上所有已注册的 `flush()` 回调，确保防抖中的输入先落入栈顶。组件也可以单独注册仅含 `flush` 的所有者（`register(effect, { flush })`）。
 - **`skipped` 与 `blocked` 的边界：** `HistorySettlement` 仅包含 `"applied" | "blocked" | "empty" | "failed"`。当外部状态已过期、被删除或发生分叉时，回放所有者返回 `{ status: "skipped", reason?, cascade? }`，由 History 丢弃该步骤并级联到下一条记录（`cascade: false` 仅丢弃不级联），使 `undo()`/`redo()` 结算为下一条记录的结果或 `{ status: "empty" }`。若已记录步骤的 `replay` 所有者随后被卸载，未注册回退会返回 `{ status: "skipped", reason: "history-owner-unregistered" }` 并执行相同的丢弃与级联。仅在真正的拒绝或冲突（如 HTTP 409、只读视图或守卫拒绝）时返回 `{ status: "blocked", reason }`，使该步骤停留在栈顶。
 - **会话生命周期与序列化：** 实时会话步骤仅属于当前会话且绝不与其他批次合并。`History.toJSON` 仅剥离 `history: "session"` 效果并丢弃纯效果的会话批次；通过 `options.update` 记录的伴随文档变更会保留在序列化结果中，并在恢复时作为普通文档批次还原。
@@ -178,9 +178,7 @@ const previewReplacement = defineStateField<string | null>({
   key: "local.preview.replacement",
 });
 
-const PreviewPlugin = definePlugin("preview", {
-  stateFields: [previewReplacement],
-});
+const PreviewPlugin = definePlugin({ key: "preview", build() { return []; } });
 
 editor.update((tx) => {
   tx.setField(previewReplacement, null);

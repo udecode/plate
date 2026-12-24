@@ -106,28 +106,54 @@ export const resolveRemoteCursorStyle = (
 };
 
 /** Creates native sync collaboration with copied selection, caret, and label UI. */
-export const CollaborationPlugin = SyncReactPlugin.map(({ api, editor }) => ({
-  decorate: {
-    attributes: ({ decoration }) => {
-      const peerAttr = decoration.attributes?.['data-remote-peer'];
-      const peer = typeof peerAttr === 'string' ? peerAttr : decoration.key;
-      const cursor = api.remoteCursor(peer);
+export const CollaborationPlugin = SyncReactPlugin.map(
+  ({
+    api,
+    editor,
+  }: {
+    readonly api: {
+      readonly remoteCursor: (peer: string) =>
+        | {
+            readonly actor?: string;
+            readonly meta?: Readonly<Record<string, unknown>>;
+          }
+        | null
+        | undefined;
+    };
+    readonly editor: CursorEditor;
+  }) => ({
+    decorate: {
+      attributes: ({
+        decoration,
+      }: {
+        readonly decoration: {
+          readonly attributes?: Readonly<Record<string, unknown>>;
+          readonly key: string;
+        };
+      }) => {
+        const peerAttr = decoration.attributes?.['data-remote-peer'];
+        const peer = typeof peerAttr === 'string' ? peerAttr : decoration.key;
+        const cursor = api.remoteCursor(peer);
 
-      return {
-        style: {
-          backgroundColor: resolveRemoteCursorStyle(cursor?.actor ?? peer, {
-            isAI: resolveAIStatus(cursor?.meta).isAI,
-          }).selectionBackground,
-        },
-      };
+        return {
+          style: {
+            backgroundColor: resolveRemoteCursorStyle(cursor?.actor ?? peer, {
+              isAI: resolveAIStatus(cursor?.meta).isAI,
+            }).selectionBackground,
+          },
+        };
+      },
     },
-  },
-  slots: {
-    afterEditable: ({ editableRef }) => (
-      <RemoteCursorOverlay editableRef={editableRef} editor={editor} />
-    ),
-  },
-}));
+    slots: {
+      afterEditable: ({ editableRef }: EditableSiblingProps) => (
+        <RemoteCursorOverlay
+          editableRef={editableRef}
+          editor={editor ?? undefined}
+        />
+      ),
+    },
+  })
+);
 
 const LABEL_INSET = 4;
 

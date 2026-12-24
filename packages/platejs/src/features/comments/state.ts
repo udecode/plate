@@ -1,12 +1,13 @@
 import {
   type Editor,
+  hasPlugin,
   isSafeObjectKey,
   type NodeKey,
-  sameValue,
-  SyncPolicyPort,
   nodeKey,
   recordGet,
   recordsGet,
+  sameValue,
+  SyncPolicyPort,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -294,13 +295,25 @@ export function reanchorStoredAnchor(
 
 export function seedInitialComments(ctx: CommentsApiContext): void {
   // Seed initialComments into local session store without mutating DocumentValue.
+  const storedState =
+    ctx.state && typeof ctx.state.get === 'function'
+      ? (ctx.state.get() as
+          | {
+              readonly initialComments?: unknown;
+              readonly mutate?: unknown;
+              readonly storage?: unknown;
+            }
+          | undefined)
+      : undefined;
   const initialComments =
     ctx.resolvedOptions.initialComments ??
     ctx.resolvedOptions.initialState?.initialComments ??
+    storedState?.initialComments ??
     null;
   const hasSharedThreads =
     (ctx.resolvedOptions.storage ??
-      ctx.resolvedOptions.initialState?.storage) === 'crdt' &&
+      ctx.resolvedOptions.initialState?.storage ??
+      storedState?.storage) === 'crdt' &&
     recordsGet(ctx.rootEd).comments !== undefined;
   if (
     hasSharedThreads ||
@@ -370,7 +383,7 @@ export function listThreads(ctx: CommentsApiContext): CommentThread[] {
   const st = getSessionState(ctx);
   if (
     EDITOR_INTERNALS.get(ctx.rootEd)?.isDestroyed() ||
-    !ctx.rootEd.kit.pluginsByKey.has('comments')
+    !hasPlugin(ctx.rootEd, 'comments')
   ) {
     return [];
   }
@@ -397,7 +410,7 @@ export function getStoredThread(
   if (
     !id ||
     EDITOR_INTERNALS.get(ctx.rootEd)?.isDestroyed() ||
-    !ctx.rootEd.kit.pluginsByKey.has('comments')
+    !hasPlugin(ctx.rootEd, 'comments')
   ) {
     return undefined;
   }
@@ -615,17 +628,39 @@ export function notifyAll(ctx: CommentsApiContext, opts?: NotifyScope): void {
 export function getExternalMutator(
   ctx: CommentsApiContext
 ): ExternalCommentMutator | undefined {
+  const storedState =
+    ctx.state && typeof ctx.state.get === 'function'
+      ? (ctx.state.get() as
+          | {
+              readonly initialComments?: unknown;
+              readonly mutate?: unknown;
+              readonly storage?: unknown;
+            }
+          | undefined)
+      : undefined;
   const fn =
     ctx.resolvedOptions.mutate ??
     ctx.resolvedOptions.onMutate ??
-    ctx.resolvedOptions.initialState?.mutate;
-  return typeof fn === 'function' ? fn : undefined;
+    ctx.resolvedOptions.initialState?.mutate ??
+    storedState?.mutate;
+  return typeof fn === 'function' ? (fn as ExternalCommentMutator) : undefined;
 }
 
 export function isCrdtStorage(ctx: CommentsApiContext): boolean {
+  const storedState =
+    ctx.state && typeof ctx.state.get === 'function'
+      ? (ctx.state.get() as
+          | {
+              readonly initialComments?: unknown;
+              readonly mutate?: unknown;
+              readonly storage?: unknown;
+            }
+          | undefined)
+      : undefined;
   return (
     (ctx.resolvedOptions.storage ??
-      ctx.resolvedOptions.initialState?.storage) === 'crdt'
+      ctx.resolvedOptions.initialState?.storage ??
+      storedState?.storage) === 'crdt'
   );
 }
 

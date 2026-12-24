@@ -402,7 +402,7 @@ trademarks) that don't belong to any feature package. Use
 The helper takes a `patterns` array and builds a single `insertText` rule. Each pattern has a `match` (what you type) and a `format` (what you end up with).
 
 ```tsx showLineNumbers
-import { createTextSubstitutionInputRule, definePlugin } from 'platejs';
+import { createTextSubstitutionInputRule, definePlugin, inputRuleFacet, provide } from 'platejs';
 
 const arrowsRule = createTextSubstitutionInputRule({
   patterns: [
@@ -413,9 +413,7 @@ const arrowsRule = createTextSubstitutionInputRule({
   ],
 });
 
-export const ArrowsShortcutsPlugin = definePlugin('arrowsShortcuts', {
-  inputRules: [arrowsRule],
-});
+export const ArrowsShortcutsPlugin = definePlugin({ key: 'arrowsShortcuts', build() { return [provide(inputRuleFacet, arrowsRule)]; } });
 ```
 
 A few details worth knowing:
@@ -433,7 +431,7 @@ quotes and the degree sign. None of them runs inside a code block, since
 no input rule runs there. Copy it into your app and edit the patterns.
 
 ```tsx showLineNumbers title="autoformat.tsx"
-import { createTextSubstitutionInputRule, definePlugin } from 'platejs';
+import { createTextSubstitutionInputRule, definePlugin, inputRuleFacet, provide } from 'platejs';
 
 const legalRule = createTextSubstitutionInputRule({
   patterns: [
@@ -450,9 +448,7 @@ const smartQuotesRule = createTextSubstitutionInputRule({
   ],
 });
 
-const AutoformatShortcutsPlugin = definePlugin('autoformatShortcuts', {
-  inputRules: [legalRule, smartQuotesRule],
-});
+const AutoformatShortcutsPlugin = definePlugin({ key: 'autoformatShortcuts', build() { return [provide(inputRuleFacet, legalRule), provide(inputRuleFacet, smartQuotesRule)]; } });
 
 export const AutoformatKit = [AutoformatShortcutsPlugin];
 ```
@@ -590,18 +586,24 @@ To keep rules out of another literal element or mark, contribute it to
 `inputRuleVeto`:
 
 ```tsx showLineNumbers
-import { inputRuleVeto, schema } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import {
+  definePlugin,
+  inputRuleVeto,
+  schema,
+  schemaContribution,
+} from 'platejs';
 
-export const LiteralPlugin = definePlugin('literal', {
-  schema: { element: schema.element.textBlock() },
-}).extend((context) => ({
-  contributions: [inputRuleVeto.of({ element: context.schema.type })],
-}));
+export const LiteralPlugin = definePlugin({
+  key: 'literal',
+  build: () => [
+    schemaContribution({ element: schema.element.textBlock() }, 'literal'),
+    inputRuleVeto.of({ element: 'literal' }),
+  ],
+});
 ```
 
-`context.schema.type` is the installed element type and `context.schema.key` is
-the installed mark key, so the veto still applies when an app renames either.
+Pass the element type string or mark key to `inputRuleVeto.of(...)` (or read
+`pluginElementType(editor, Plugin)` when matching dynamically).
 
 ### Targets
 
@@ -631,7 +633,7 @@ Matching cannot mutate the editor.
 | ----- | ------- |
 | `editor` | A read-only editor projection with `read`, `key` and read-only plugin portals; `editor.key(node)` returns a node's stable key, as the full editor's `editor.key` does |
 | `isCollapsed` | Whether the selection is collapsed |
-| `plugin` | The descriptor that owns the rule; use `editor.plugin(plugin).schema` for persisted identity. |
+| `plugin` | The plugin that owns the rule; use `pluginElementType(editor, plugin)` for persisted identity. |
 | `getBlockEntry()` | The current block's `NodeEntry`, or `undefined` |
 | `getBlockStartRange()` | The range from block start to current selection |
 | `getBlockStartText()` | The text from block start to current selection |
@@ -849,18 +851,30 @@ function createBlockFenceInputRule<TMatch>(config: {
 ```
 
 ```ts
-import { BaseCodeBlockPlugin, nodesReplace } from 'platejs';
-import { createBlockFenceInputRule } from 'platejs';
+import {
+  BaseCodeBlockPlugin,
+  createBlockFenceInputRule,
+  nodesReplace,
+  pluginElementType,
+} from 'platejs';
 
 createBlockFenceInputRule({
+  block: BaseCodeBlockPlugin,
   fence: '```',
   on: 'match',
-  enabled: ({ editor }) => editor.plugin(BaseCodeBlockPlugin).installed,
-  apply: ({ decline, editor, tx }, match) => {
-    if (!nodesReplace(tx, {
-        type: editor.plugin(BaseCodeBlockPlugin).schema.type,
+  apply: ({ editor, tx }, match) => {
+    const at =
+      match && typeof match === 'object' && 'path' in match
+        ? (match as { path: readonly number[] }).path
+        : undefined;
+    nodesReplace(
+      tx,
+      {
+        type: pluginElementType(editor, BaseCodeBlockPlugin),
         children: [{ text: '' }],
-      }, { at: match.path })) return decline();
+      },
+      at ? { at } : undefined
+    );
   },
 });
 ```

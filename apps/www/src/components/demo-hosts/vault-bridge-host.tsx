@@ -7,7 +7,7 @@ import {
   PlusIcon,
   SearchIcon,
 } from 'lucide-react';
-import { recordGet } from 'platejs';
+import { recordGet, recordPatch } from 'platejs';
 import { createEditor, EditorRoot } from 'platejs/react';
 import {
   createPlateDocProjection,
@@ -168,7 +168,7 @@ function WorkspaceQueryPanel() {
   };
 
   const patch = (id: string, set: Partial<Omit<DeliverableRow, 'id'>>) =>
-    editor?.update((tx) => tx.records.patch(deliverableRecords, id, { set }));
+    editor?.update((tx) => recordPatch(tx, deliverableRecords, id, { set }));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">

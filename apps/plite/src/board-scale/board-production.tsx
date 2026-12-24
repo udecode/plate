@@ -1,6 +1,6 @@
 'use client';
 
-import { nodesGet, nodeKey } from 'platejs';
+import { nodesGet, nodeKey, hasPlugin } from 'platejs';
 import { BaseBoardPlugin, boardShapes } from 'platejs/board';
 import {
   BoardArrowhead,
@@ -643,13 +643,13 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     const mounted = useEditor();
 
     React.useLayoutEffect(() => {
-      const board = editor.read((state) => nodeKey(state, props.element));
+      const board = nodeKey(editor, props.element);
       if (board === null) return undefined;
       const onKey = (event: KeyboardEvent) => {
         if (typeof event.key !== 'string' || event.key.length !== 1) return;
         plantWork.viewScans += 1;
         stats.geometryScans += 1;
-        if (mounted.plugin(BaseBoardPlugin).installed) {
+        if (hasPlugin(mounted, BaseBoardPlugin)) {
           boardShapes(mounted, board);
         }
       };
@@ -796,11 +796,12 @@ export const createProductionRenderer = (config: ProductionConfig) => {
   const resolvedTypes = BOARD_TYPES;
   const plugins = plateBoardPlugins('composed', [
     BoardPlugin.configure({
-      component: (plant === 'render'
-        ? TickingBoard
-        : plant === 'view-scan'
-          ? ScanningBoard
-          : Board) as never,
+      component:
+        plant === 'render'
+          ? TickingBoard
+          : plant === 'view-scan'
+            ? ScanningBoard
+            : Board,
       targetPlugins: [
         BoardNotePlugin,
         BoardTextPlugin,
@@ -811,17 +812,17 @@ export const createProductionRenderer = (config: ProductionConfig) => {
       ],
     }),
     BoardNotePlugin.configure({
-      component: NoteShape as never,
+      component: NoteShape,
       targetPlugins: NOTE_TARGETS,
     }),
     BoardTextPlugin.configure({
-      component: ShapeComponent as never,
+      component: ShapeComponent,
       targetPlugins: NOTE_TARGETS,
     }),
-    BoardGeoPlugin.configure({ component: ShapeComponent as never }),
-    BoardArrowPlugin.configure({ component: ArrowShape as never }),
-    BoardFramePlugin.configure({ component: FrameShape as never }),
-    BoardStrokePlugin.configure({ component: ShapeComponent as never }),
+    BoardGeoPlugin.configure({ component: ShapeComponent }),
+    BoardArrowPlugin.configure({ component: ArrowShape }),
+    BoardFramePlugin.configure({ component: FrameShape }),
+    BoardStrokePlugin.configure({ component: ShapeComponent }),
   ]);
 
   return {

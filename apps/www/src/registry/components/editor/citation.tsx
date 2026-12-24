@@ -26,6 +26,13 @@ import {
   scrollEditorIntoView,
   selectionSet,
   textInsert,
+  valueGet,
+  decorationFacet,
+  domEventFacet,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
+  hasPlugin,
 } from 'platejs';
 import {
   type BibliographyEntry,
@@ -100,7 +107,7 @@ import {
 } from './citation-plugin';
 
 const citationDocumentIndex = defineIndex('citation.document', {
-  compute: (ctx) => ctx.value() as CitationDocumentLike,
+  compute: (ctx) => valueGet(ctx) as CitationDocumentLike,
 });
 
 const CITATION_TARGET_CLASS = cn(
@@ -347,60 +354,92 @@ function paintGroundingMark(
  * Paints `CitationWorkspaceProvider` grounding findings on the claims they
  * judge. Marks are view state and never enter the document or undo history.
  */
-export const CitationGroundingPlugin = definePlugin('citationGrounding', {
-  initialState: {
-    marks: EMPTY_MARKS,
-    onInspect: null as ((key: string) => void) | null,
-  },
-  decorate: {
-    observe: ({ editor: view, refresh }): (() => void) =>
-      view
-        .plugin(CitationGroundingPlugin)
-        .store.subscribe((state, previous) => {
-          if (state.marks !== previous.marks) refresh({ nodeKeys: 'all' });
-        }),
-    read: ({
-      editor: view,
-      entry: [node, path],
-      store,
-    }): readonly ReactDecoration[] => {
-      const marks = store.get('marks');
+export const CitationGroundingPlugin = definePlugin({
+  key: 'citationGrounding',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'citationGrounding',
+        initialState: {
+          marks: EMPTY_MARKS,
+          onInspect: null as ((key: string) => void) | null,
+        },
+      }),
+      provide(domEventFacet, {
+        on: {
+          click: ({ editor, event }: { editor: Editor; event: MouseEvent }) => {
+            const figure =
+              event.target instanceof Element
+                ? event.target.closest<HTMLElement>('[data-grounding-figure]')
+                : null;
+            const key = figure?.dataset.groundingFigure;
 
-      if (marks.length === 0 || !isTextNode(node)) return EMPTY_DECORATIONS;
+            if (key) {
+              getPluginStore(editor, CitationGroundingPlugin).get(
+                'onInspect'
+              )?.(key);
+            }
+          },
+        },
+        pluginKey: 'citationGrounding',
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            editor: view,
+            refresh,
+          }: {
+            editor: Editor;
+            refresh: (opts?: { nodeKeys?: 'all' | readonly string[] }) => void;
+          }): (() => void) =>
+            getPluginStore(view, CitationGroundingPlugin).subscribe(
+              (state, previous) => {
+                if (state.marks !== previous.marks) {
+                  refresh({ nodeKeys: 'all' });
+                }
+              }
+            ),
+          read: ({
+            editor: view,
+            entry: [node, path],
+            store,
+          }: {
+            editor: Editor;
+            entry: readonly [any, Path];
+            store: any;
+          }): readonly ReactDecoration[] => {
+            const marks = store.get('marks') as readonly GroundingMark[];
 
-      const blockPath = pathParent(path);
-      const root = view.state.root ?? 'main';
-      const blockMarks = marks.filter(
-        ({ finding }) =>
-          finding.root === root &&
-          pathEquals(pathParent(finding.path), blockPath)
-      );
-      const block =
-        blockMarks.length > 0 ? nodesGet(view, blockPath)?.[0] : undefined;
+            if (marks.length === 0 || !isTextNode(node)) {
+              return EMPTY_DECORATIONS;
+            }
 
-      if (!isElementNode(block)) return EMPTY_DECORATIONS;
+            const blockPath = pathParent(path);
+            const root = view.state.root ?? 'main';
+            const blockMarks = marks.filter(
+              ({ finding }) =>
+                finding.root === root &&
+                pathEquals(pathParent(finding.path), blockPath)
+            );
+            const block =
+              blockMarks.length > 0
+                ? nodesGet(view, blockPath)?.[0]
+                : undefined;
 
-      return blockMarks
-        .flatMap((mark) => paintGroundingMark(mark, block))
-        .filter(
-          ({ range }) =>
-            range !== undefined && pathEquals(range.anchor.path, path)
-        );
-    },
-    static: false,
-  },
-  on: {
-    click: ({ editor, event }: { editor: Editor; event: MouseEvent }) => {
-      const figure =
-        event.target instanceof Element
-          ? event.target.closest<HTMLElement>('[data-grounding-figure]')
-          : null;
-      const key = figure?.dataset.groundingFigure;
+            if (!isElementNode(block)) return EMPTY_DECORATIONS;
 
-      if (key) {
-        editor.plugin(CitationGroundingPlugin).store.get('onInspect')?.(key);
-      }
-    },
+            return blockMarks
+              .flatMap((mark) => paintGroundingMark(mark, block))
+              .filter(
+                ({ range }) =>
+                  range !== undefined && pathEquals(range.anchor.path, path)
+              );
+          },
+          static: false,
+        },
+        pluginKey: 'citationGrounding',
+      }),
+    ];
   },
 });
 
@@ -663,9 +702,7 @@ export function CitationWorkspaceProvider({
   const inspectedKey = inspection?.key ?? null;
 
   React.useLayoutEffect(() => {
-    const plugin = editor.plugin(CitationGroundingPlugin);
-
-    if (!plugin.installed) return;
+    if (!hasPlugin(editor, CitationGroundingPlugin)) return;
 
     const findings = (grounding?.findings ?? []).filter(
       (finding) => finding.kind === 'reference' && finding.path.length > 0
@@ -678,15 +715,17 @@ export function CitationWorkspaceProvider({
         ? [{ finding, highlighted }]
         : [];
     });
-    const painted = plugin.store.get('marks');
+    const painted = getPluginStore(editor, CitationGroundingPlugin).get(
+      'marks'
+    );
 
-    plugin.store.set({
+    getPluginStore(editor, CitationGroundingPlugin).set({
       marks:
         marks.length === painted.length &&
         marks.every((mark, position) => isSameMark(mark, painted[position]))
           ? painted
           : marks,
-      onInspect: (key) => {
+      onInspect: (key: string) => {
         const finding = findings.find((item) => getFindingKey(item) === key);
 
         if (finding) inspectFinding(finding);
@@ -1383,11 +1422,9 @@ export function TufteSidenoteLayout({
 
   const definitions = useEditorSelector(
     () => {
-      const fn = editor.plugin(FootnotePlugin);
-      if (!fn.installed) {
+      if (!hasPlugin(editor, FootnotePlugin)) {
         return [] as Array<{ locked: boolean; ref: string; text: string }>;
       }
-      const lock = editor.plugin(BaseLockPlugin);
       const defs = footnoteDefinitions(editor);
       const seen = new Set<string>();
       const out: Array<{ locked: boolean; ref: string; text: string }> = [];
@@ -1396,7 +1433,9 @@ export function TufteSidenoteLayout({
         if (!ref || seen.has(ref)) continue;
         seen.add(ref);
         const text = extractPlainText(node).trim();
-        const locked = Boolean(lock.installed && isLocked(editor, defPath));
+        const locked = Boolean(
+          hasPlugin(editor, BaseLockPlugin) && isLocked(editor, defPath)
+        );
         out.push({ locked, ref, text });
       }
       return out;
@@ -1518,8 +1557,7 @@ export function TufteSidenoteLayout({
                       className="rounded px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                       onClick={() => {
                         setEditingRef(null);
-                        const fn = editor.plugin(FootnotePlugin);
-                        if (fn.installed) {
+                        if (hasPlugin(editor, FootnotePlugin)) {
                           footnoteFocusReference(editor, {
                             index: 0,
                             ref: def.ref,
@@ -1538,8 +1576,7 @@ export function TufteSidenoteLayout({
                         onClick={() => {
                           if (isEditing) {
                             setEditingRef(null);
-                            const fn = editor.plugin(FootnotePlugin);
-                            if (fn.installed) {
+                            if (hasPlugin(editor, FootnotePlugin)) {
                               footnoteFocusReference(editor, {
                                 index: 0,
                                 ref: def.ref,
@@ -1561,8 +1598,7 @@ export function TufteSidenoteLayout({
                     onExit={() => {
                       setEditingRef(null);
                       requestAnimationFrame(() => {
-                        const fn = editor.plugin(FootnotePlugin);
-                        if (fn.installed) {
+                        if (hasPlugin(editor, FootnotePlugin)) {
                           footnoteFocusReference(editor, {
                             index: 0,
                             ref: def.ref,

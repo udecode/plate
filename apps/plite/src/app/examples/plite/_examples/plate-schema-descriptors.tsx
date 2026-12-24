@@ -1,14 +1,23 @@
 'use client';
 
 import {
+  type CodecEntry,
   HtmlPlugin,
   ContentSlice,
+  dataTransferFormatFacet,
+  htmlRule,
   property,
   schema,
   childrenGet,
   htmlParseSlice,
   insertClipboardData,
   valueReplace,
+  componentFacet,
+  getPluginStore,
+  pluginElementType,
+  pluginStoreFacet,
+  provide,
+  schemaContribution,
 } from 'platejs';
 import { writeDataTransferFragment } from 'platejs/dom';
 import { MarkdownPlugin } from 'platejs/markdown';
@@ -43,12 +52,13 @@ type CodecProofPluginState = {
 const parseCodecProofPayload = (data: string): CodecProofPayload =>
   JSON.parse(data) as CodecProofPayload;
 
-const CodecProofFallbackPlugin = definePlugin('codecProofFallback', {
-  dataTransferFormats: [
-    {
+const CodecProofFallbackPlugin = definePlugin({
+  key: 'codecProofFallback',
+  build: () => [
+    provide(dataTransferFormatFacet, {
       mimeType: CODEC_PROOF_FORMAT,
       scope: 'document',
-      decode: ({ data }: { readonly data: string }) => {
+      decode: ({ data }) => {
         const { kind } = parseCodecProofPayload(data);
 
         if (kind !== 'delegate' && kind !== 'throw') return null;
@@ -60,7 +70,7 @@ const CodecProofFallbackPlugin = definePlugin('codecProofFallback', {
           },
         ]);
       },
-    },
+    }),
   ],
 });
 
@@ -68,26 +78,22 @@ const codecProofInitialState: CodecProofPluginState = {
   label: 'initial',
 };
 
-const CodecProofPlugin = definePlugin('codecProof', {
-  initialState: codecProofInitialState,
-  dataTransferFormats: [
-    {
+const CodecProofPlugin = definePlugin({
+  key: 'codecProof',
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: 'codecProof',
+      initialState: codecProofInitialState,
+    }),
+    provide(dataTransferFormatFacet, {
       mimeType: CODEC_PROOF_FORMAT,
       priority: 20,
       scope: 'document',
-      decode: ({
-        data,
-        pluginState,
-        registry,
-      }: {
-        readonly data: string;
-        readonly pluginState: CodecProofPluginState;
-        readonly registry: {
-          readonly type: (plugin: unknown) => string | undefined;
-        };
-      }) => {
+      decode: ({ data, editor, pluginState, registry }) => {
         const { kind } = parseCodecProofPayload(data);
-        const { label } = pluginState;
+        const { label } =
+          (pluginState as CodecProofPluginState | undefined) ??
+          getPluginStore<CodecProofPluginState>(editor, 'codecProof').get();
 
         if (kind === 'delegate') return null;
         if (kind === 'throw') {
@@ -129,53 +135,74 @@ const CodecProofPlugin = definePlugin('codecProof', {
           },
         ]);
       },
-      encode: ({
-        pluginState,
-        slice,
-      }: {
-        readonly pluginState: CodecProofPluginState;
-        readonly slice: unknown;
-      }) =>
-        JSON.stringify({
-          label: pluginState.label,
+      encode: ({ editor, pluginState, slice }) => {
+        const state =
+          (pluginState as CodecProofPluginState | undefined) ??
+          getPluginStore<CodecProofPluginState>(editor, 'codecProof').get();
+
+        return JSON.stringify({
+          label: state.label,
           slice,
-        }),
-    },
+        });
+      },
+    }),
   ],
 });
 
-const AdvancedMarkPlugin = definePlugin('schemaAdvanced', {
-  schema: {
-    mark: {
-      inclusive: false,
-      property: property.string(),
-      split: 'preserve',
-      typeChange: 'preserve-if-allowed',
-    },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        decode: ({ element }) =>
+const AdvancedMarkPlugin = definePlugin({
+  key: 'schemaAdvanced',
+  build: () => [
+    schemaContribution(
+      {
+        mark: {
+          inclusive: false,
+          property: property.string(),
+          split: 'preserve',
+          typeChange: 'preserve-if-allowed',
+        },
+      },
+      'schemaAdvanced'
+    ),
+    htmlRule(
+      'schemaAdvanced',
+      {
+        decode: ({ element }: { readonly element: Element }) =>
           element.getAttribute('data-schema-advanced') ?? undefined,
-        encode: ({ value }) => ({
+        encode: ({ value }: { readonly value: string }) => ({
           attributes: { 'data-schema-advanced': value },
           tag: 'mark',
         }),
         match: [{ attributes: { 'data-schema-advanced': true } }],
-      },
+      } as unknown as CodecEntry,
+      true
+    ),
+    provide(componentFacet, {
+      component: 'mark',
+      pluginKey: 'schemaAdvanced',
+      type: 'schemaAdvanced',
     }),
-
-  component: 'mark',
+  ],
 });
 
-const ApplicationSectionPlugin = definePlugin('applicationSection', {
-  schema: {
-    element: {
-      content: schema.content.element(ParagraphPlugin, { min: 1 }),
-    },
+const ApplicationSectionPlugin = definePlugin({
+  key: 'applicationSection',
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            content: schema.content.element(ParagraphPlugin, { min: 1 }),
+          },
+        },
+        'applicationSection'
+      ),
+      provide(componentFacet, {
+        component: 'section',
+        pluginKey: 'applicationSection',
+        type: 'applicationSection',
+      }),
+    ];
   },
-  component: 'section',
 });
 
 const ApplicationRootSchema = {
@@ -190,7 +217,7 @@ const PlateSchemaDescriptorControls = () => {
     JSON.stringify(childrenGet(innerEditor))
   );
   const advancedMark = editor.state.schema.property({
-    key: editor.plugin(AdvancedMarkPlugin).schema.key,
+    key: AdvancedMarkPlugin.key,
     placement: 'text',
   });
   const insertCodecProof = (kind: CodecProofPayload['kind']) => {
@@ -250,7 +277,7 @@ const PlateSchemaDescriptorControls = () => {
               {
                 children: [{ text: 'a link' }],
                 target: '_self',
-                type: editor.plugin(LinkPlugin).schema.type,
+                type: pluginElementType(editor, LinkPlugin),
                 url: 'https://example.com/docs',
               },
             ],
@@ -295,14 +322,14 @@ const PlateSchemaDescriptorControls = () => {
           {
             children: [{ text: 'const codec = true;\n' }],
             language: 'typescript',
-            type: editor.plugin(CodeBlockPlugin).schema.type,
+            type: pluginElementType(editor, CodeBlockPlugin),
           },
           {
             alt: 'Plate codec image',
             children: [{ text: 'Image caption' }],
             naturalHeight: 180,
             naturalWidth: 320,
-            type: editor.plugin(ImagePlugin).schema.type,
+            type: pluginElementType(editor, ImagePlugin),
             url: 'https://example.com/plate-codec.png',
             width: '50%',
           },
@@ -310,7 +337,7 @@ const PlateSchemaDescriptorControls = () => {
             children: [{ text: 'Media caption' }],
             provider: 'youtube',
             sourceUrl: 'https://www.youtube.com/watch?v=M7lc1UVf-VE',
-            type: editor.plugin(MediaEmbedPlugin).schema.type,
+            type: pluginElementType(editor, MediaEmbedPlugin),
             url: 'https://www.youtube.com/embed/M7lc1UVf-VE',
             width: 480,
           },
@@ -325,7 +352,7 @@ const PlateSchemaDescriptorControls = () => {
         children: [
           {
             children: [{ text: 'left  right' }],
-            type: editor.plugin(CodeBlockPlugin).schema.type,
+            type: pluginElementType(editor, CodeBlockPlugin),
           },
         ],
         selection: {
@@ -452,7 +479,9 @@ const PlateSchemaDescriptorControls = () => {
         <button
           className="rounded border px-3 py-1"
           onClick={() => {
-            editor.plugin(CodecProofPlugin).store.set({ label: 'replacement' });
+            getPluginStore(editor, CodecProofPlugin).set({
+              label: 'replacement',
+            });
             setCodecLabel('replacement');
           }}
           type="button"
@@ -553,7 +582,7 @@ const PlateSchemaDescriptorsExample = () => {
     plugins: [
       HtmlPlugin,
       ParagraphPlugin.configure({
-        component: 'article',
+        component: 'article' as any,
       }),
       BoldPlugin,
       FontSizePlugin,

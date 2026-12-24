@@ -1,6 +1,7 @@
 import { pathCompare } from '../clone';
 import type { Editor } from '../editor-types';
 import { isNumber, isObj, isString } from '../plugin-utils';
+import { nodesBlocks, nodesGet } from '../queries/nodes';
 import {
   getTxScope,
   HIDDEN_VIEW_SEL,
@@ -15,7 +16,11 @@ import { explicitRootOf } from '../selection-root';
 import { normalizeRoot } from '../step-validate';
 import { getNodeAtDoc } from '../steps';
 import { INVALID_ROOT, isRangeLike } from '../tx-delete';
-import { getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  getTxDraft,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import {
   getDefaultBlockType,
   getNode,
@@ -92,9 +97,11 @@ export const blocksDuplicate = (
       effectiveOpts = { ...effectiveOpts, at: scopedBlockTarget };
     }
   }
-  if (isTxIntercepted(draft, blocksDuplicate)) {
-    return draft.txHandle.blocks.duplicate(effectiveOpts);
-  }
+  const intercepted = runVerbInterceptor(draft, blocksDuplicate, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return intercepted as Path | false;
   const rawTx = draft.txHandle;
   const src = effectiveOpts?.at ?? draft.curSel;
   let root = normalizeRoot(effectiveOpts?.root ?? explicitRootOf(src));
@@ -203,9 +210,12 @@ export const blocksInsert = (
       return false;
     }
   }
-  if (isTxIntercepted(draft, blocksInsert)) {
-    return draft.txHandle.blocks.insert(inputNodes, effectiveOpts);
-  }
+  const intercepted = runVerbInterceptor(draft, blocksInsert, [
+    draft.txHandle,
+    inputNodes,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return intercepted as Path | false;
   const rawTx = draft.txHandle;
   const list = Array.isArray(inputNodes) ? inputNodes : [inputNodes];
   if (!list.length) return false;
@@ -316,9 +326,11 @@ export const blocksReset = (
   const draft = getTxDraft(tx);
   const effectiveOpts = resolveVerbOpts(tx, draft, opts);
   if (effectiveOpts === HIDDEN_VIEW_SEL) return false;
-  if (isTxIntercepted(draft, blocksReset)) {
-    return draft.txHandle.blocks.reset(effectiveOpts);
-  }
+  const intercepted = runVerbInterceptor(draft, blocksReset, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return Boolean(intercepted);
   const rawTx = draft.txHandle;
   let root = normalizeRoot(
     effectiveOpts?.root ??
@@ -332,7 +344,7 @@ export const blocksReset = (
     const seen = new Set<string>();
     matched = [];
     for (const path of selection.paths) {
-      for (const entry of rawTx.nodes.blocks({
+      for (const entry of nodesBlocks(rawTx, {
         at: path,
         mode: 'lowest',
         root,
@@ -350,7 +362,7 @@ export const blocksReset = (
       if (!loc) return false;
       ({ path: at, root } = loc);
     }
-    matched = rawTx.nodes.blocks({
+    matched = nodesBlocks(rawTx, {
       at: at as NodeLocation,
       mode: 'lowest',
       root,
@@ -424,9 +436,12 @@ export const blocksSet = (
   const draft = getTxDraft(tx);
   const effectiveOpts = resolveVerbOpts(tx, draft, opts);
   if (effectiveOpts === HIDDEN_VIEW_SEL) return false;
-  if (isTxIntercepted(draft, blocksSet)) {
-    return draft.txHandle.blocks.set(props, effectiveOpts);
-  }
+  const intercepted = runVerbInterceptor(draft, blocksSet, [
+    draft.txHandle,
+    props,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return Boolean(intercepted);
   const rawTx = draft.txHandle;
   const root = normalizeRoot(
     effectiveOpts?.root ?? explicitRootOf(draft.curSel)
@@ -435,7 +450,7 @@ export const blocksSet = (
   const direct = Array.isArray(at)
     ? at
     : isString(at)
-      ? rawTx.nodes.get(at, { root })?.[1]
+      ? nodesGet(rawTx, at, root)?.[1]
       : undefined;
   if (direct) {
     if (effectiveOpts?.match) {
@@ -453,14 +468,12 @@ export const blocksSet = (
     sel?.kind === 'node'
       ? sel.paths
       : isRangeLike(sel)
-        ? rawTx.nodes
-            .blocks({
-              at: sel,
-              match: effectiveOpts?.match as any,
-              mode: 'lowest',
-              root,
-            })
-            .map(([, p]) => p)
+        ? nodesBlocks(rawTx, {
+            at: sel,
+            match: effectiveOpts?.match as any,
+            mode: 'lowest',
+            root,
+          }).map(([, p]) => p)
         : [];
   if (!targets.length) return false;
   for (const p of targets) rawTx.setNodeProps(p, props, root);

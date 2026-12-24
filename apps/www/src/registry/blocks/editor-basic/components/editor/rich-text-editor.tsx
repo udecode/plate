@@ -8,7 +8,13 @@ import {
   StrikethroughIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { HtmlPlugin, TrailingBlockPlugin, type Value } from 'platejs';
+import {
+  HtmlPlugin,
+  provide,
+  slotFacet,
+  TrailingBlockPlugin,
+  type Value,
+} from 'platejs';
 import {
   BoldPlugin,
   CodePlugin,
@@ -93,8 +99,17 @@ const BasicEditorKit = [
   ...ExitBreakKit,
   HtmlPlugin,
   TrailingBlockPlugin,
-  definePlugin('basicFloatingToolbar', {
-    slots: { caret: BasicFloatingToolbar },
+  definePlugin({
+    key: 'basicFloatingToolbar',
+    build() {
+      return [
+        provide(slotFacet, {
+          component: BasicFloatingToolbar,
+          name: 'caret',
+          pluginKey: 'basicFloatingToolbar',
+        }),
+      ];
+    },
   }),
 ] as const;
 

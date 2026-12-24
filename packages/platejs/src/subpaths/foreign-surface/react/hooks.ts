@@ -10,41 +10,50 @@ import {
 import {
   canRedo,
   canUndo,
+  childrenGet,
+  type Descendant,
   type Editor as CoreEditor,
   focusEditor,
   getEditableElement,
+  getNodeAtDoc,
   hasHistory,
   isElementNode,
   isTextNode,
-  nodeGet,
   nodeKey,
   type NodeKey,
-  nodesEntries,
-  nodesGet,
-  nodesPath,
   type Path,
+  pathCompare,
   pathEquals,
   type Point,
-  pointsAfter,
-  pointsBefore,
   redo,
   type Selection,
   undo,
+  valueGet,
 } from '../../../core';
-import { clearDOMSelection, isComposingKeyEvent } from '../../../dom';
+import {
+  clearDOMSelection,
+  getMountedViewsForEditor,
+  isComposingKeyEvent,
+} from '../../../dom';
 import { historyKey } from '../../../dom/input/android';
 import {
   registerClosedShadowRoot,
   usesAppleDOMHotkeys,
 } from '../../../dom/platform';
 import {
+  initW,
+  LAST_BY_ROOT,
+  LAST_FOCUS,
+  MOUNTED_HANDLE_BY_EDITABLE,
+  setLastFocusedModelEditor,
+  unwrapParentEditor,
+} from '../../../dom/roots/state';
+import {
   type ElementContextValue,
-  recordFocusedRootEditable,
   saveRootSelection,
   useOptionalEditor as useCoreOptionalEditor,
   ElementContext,
 } from '../../../react';
-import { writeSelectionToMountedEditable } from '../../../react/plate-view-lazy-shared';
 import {
   setLastFocusedEditor,
   useLatestRef,
@@ -95,26 +104,33 @@ const FOREIGN_KEY_DIRS: Readonly<Record<string, string>> = {
 
 const SHADOW_EVALUATED_EVENTS = new WeakSet<Event>();
 
+const findPathByPredicate = (
+  nodes: readonly Descendant[],
+  pred: (node: Descendant, path: Path) => boolean,
+  pre: Path = []
+): Path | null => {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    const p = [...pre, i];
+    if (pred(n, p)) return p;
+    if (isElementNode(n)) {
+      const hit = findPathByPredicate(n.children, pred, p);
+      if (hit) return hit;
+    }
+  }
+  return null;
+};
+
 export function resolveNodeKeyPath(
   editor: CoreEditor,
   rawKey: string | NodeKey | null | undefined
 ): Path | null {
   if (rawKey === null || rawKey === undefined) return null;
-  try {
-    const direct = nodesPath(editor, rawKey);
-    if (direct && direct.length > 0) return direct;
-  } catch {
-    // fall through to linear key match
-  }
   const keyStr = String(rawKey);
-  for (const [node, path] of nodesEntries(editor)) {
-    if (path.length === 0) continue;
+  return findPathByPredicate(childrenGet(editor), (node) => {
     const k = nodeKey(editor, node);
-    if (k !== null && k !== undefined && String(k) === keyStr) {
-      return path;
-    }
-  }
-  return null;
+    return k !== null && k !== undefined && String(k) === keyStr;
+  });
 }
 
 export function resolveHostBlockPath(
@@ -129,10 +145,15 @@ export function resolveHostBlockPath(
       return explicitAt.length > 0 ? (explicitAt as Path) : null;
     }
     if (isElementNode(explicitAt) || isTextNode(explicitAt)) {
-      return nodesPath(editor, explicitAt) ?? null;
+      return findPathByPredicate(childrenGet(editor), (n) => n === explicitAt);
     }
-    const hit = nodesGet(editor, explicitAt as any)?.[1];
-    if (hit && hit.length > 0) return hit;
+    if (typeof explicitAt === 'string' || typeof explicitAt === 'number') {
+      const byKey = resolveNodeKeyPath(
+        editor,
+        typeof explicitAt === 'number' ? String(explicitAt) : explicitAt
+      );
+      if (byKey) return byKey;
+    }
   }
   if (elementCtx) {
     const byKey = resolveNodeKeyPath(editor, elementCtx.nodeKey);
@@ -158,9 +179,10 @@ export function resolveHostBlockPath(
 }
 
 function isPathInsideVoid(editor: CoreEditor, path: Path): Path | null {
+  const doc = valueGet(editor);
   for (let len = 1; len <= path.length; len += 1) {
     const ancPath = path.slice(0, len);
-    const node = nodeGet(editor, ancPath);
+    const node = getNodeAtDoc(doc, ancPath);
     if (node && isElementNode(node) && editor.state.schema.isVoid(node)) {
       return ancPath;
     }
@@ -168,17 +190,43 @@ function isPathInsideVoid(editor: CoreEditor, path: Path): Path | null {
   return null;
 }
 
+function findAdjacentLeaf(
+  nodes: readonly Descendant[],
+  target: Path,
+  direction: 'backward' | 'forward'
+): Point | null {
+  let prev: Point | null = null;
+  let next: Point | null = null;
+  const walk = (list: readonly Descendant[], pre: Path): void => {
+    for (let i = 0; i < list.length && !next; i += 1) {
+      const n = list[i];
+      const p = [...pre, i];
+      if (isTextNode(n)) {
+        const cmp = pathCompare(p, target);
+        const inside =
+          p.length >= target.length &&
+          target.every((seg, idx) => p[idx] === seg);
+        if (inside) continue;
+        if (cmp < 0) prev = { offset: n.text.length, path: p };
+        else if (cmp > 0) next = { offset: 0, path: p };
+      } else if (isElementNode(n)) {
+        walk(n.children, p);
+      }
+    }
+  };
+  walk(nodes, []);
+  return direction === 'backward' ? prev : next;
+}
+
 export function findAdjacentEditableExitPoint(
   editor: CoreEditor,
   path: Path,
   direction: 'backward' | 'forward'
 ): Point | null {
+  const kids = childrenGet(editor);
   let cursor = path;
   for (let step = 0; step < 64; step += 1) {
-    const point =
-      direction === 'backward'
-        ? pointsBefore(editor, cursor)
-        : pointsAfter(editor, cursor);
+    const point = findAdjacentLeaf(kids, cursor, direction);
     if (!point) return null;
     const voidPath = isPathInsideVoid(editor, point.path);
     if (!voidPath) return point;
@@ -201,7 +249,18 @@ export function focusEditableWithSelection(
   if (editable && typeof editable.focus === 'function') {
     editable.focus({ preventScroll: true });
     setLastFocusedEditor(editor);
-    recordFocusedRootEditable(editor, rootKey, editable);
+    const model = unwrapParentEditor(editor);
+    const rec = { editable, rootKey };
+    LAST_FOCUS.set(model, rec);
+    if (model !== editor) LAST_FOCUS.set(editor, rec);
+    initW(LAST_BY_ROOT, model, () => new Map()).set(rootKey, editable);
+    if (rootKey === 'main') {
+      Object.assign(model, { __focusedContentRootCopy: null });
+      if (model !== editor) {
+        Object.assign(editor, { __focusedContentRootCopy: null });
+      }
+    }
+    setLastFocusedModelEditor(model, editable.ownerDocument);
     if (nextSel?.kind === 'node') {
       try {
         clearDOMSelection(editable.ownerDocument.getSelection());
@@ -221,7 +280,19 @@ export function focusEditableWithSelection(
     );
     saveRootSelection(editor, rootKey, nextSel);
     if (editable && nextSel.kind === 'text') {
-      writeSelectionToMountedEditable(editor, rootKey, editable, nextSel);
+      const h = MOUNTED_HANDLE_BY_EDITABLE.get(editable);
+      if (typeof h?.syncSelectionToDOM === 'function') {
+        h.syncSelectionToDOM(undefined, true, nextSel);
+      } else {
+        const mv = getMountedViewsForEditor(editor).find(
+          (v) => v.editable === editable
+        );
+        (
+          mv?.syncSelectionToDOM as
+            | ((t?: undefined, f?: boolean) => void)
+            | undefined
+        )?.(undefined, true);
+      }
     }
   }
 }

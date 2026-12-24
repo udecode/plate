@@ -9,6 +9,7 @@ import {
   focusEditor,
   nodesParent,
   textString,
+  hasPlugin,
 } from 'platejs';
 import {
   createPageFootnotesLens,
@@ -132,11 +133,8 @@ const focusFootnoteControl = (editor: Editor, path?: Path) => {
   }
 };
 
-const isPathLocked = (editor: Editor, path?: Path) => {
-  const lock = editor.plugin(BaseLockPlugin);
-
-  return Boolean(path && lock.installed && isLocked(editor, path));
-};
+const isPathLocked = (editor: Editor, path?: Path) =>
+  Boolean(path && hasPlugin(editor, BaseLockPlugin) && isLocked(editor, path));
 
 const getDefinitionPreviewText = (entry?: readonly [ElementNode, Path]) =>
   entry

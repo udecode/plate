@@ -29,10 +29,10 @@ import { isElementNode, isTextNode } from './types';
 
 const DEFAULT_INLINE_TYPES =
   /*#__PURE__*/
-  (() => words('a comment date inline_equation link mention span'))();
+  words('a comment date inline_equation link mention span');
 const DEFAULT_VOID_TYPES =
   /*#__PURE__*/
-  (() => words('hr image img'))();
+  words('hr image img');
 
 export const INVALID_ROOT =
   /*#__PURE__*/

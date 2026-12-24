@@ -7,6 +7,8 @@ import {
   nodesAbove,
   nodesBlocks,
   selectionNodeEntries,
+  hasPlugin,
+  pluginElementType,
 } from 'platejs';
 import { BaseDetailsPlugin, detailsToggle } from 'platejs/details';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
@@ -21,9 +23,7 @@ export function DetailsToolbarButton(
   const readOnly = useEditorReadOnly();
   const { disabled, pressed } = useEditorSelector(
     (innerEditor) => {
-      const details = innerEditor.plugin(BaseDetailsPlugin);
-
-      if (!details.installed) {
+      if (!hasPlugin(innerEditor, BaseDetailsPlugin)) {
         return { disabled: true, pressed: false };
       }
 
@@ -35,7 +35,7 @@ export function DetailsToolbarButton(
                 isElementNode(node) && innerEditor.state.schema.isBlock(node)
             )
           : nodesBlocks(innerEditor);
-      const detailsType = details.schema.type;
+      const detailsType = pluginElementType(innerEditor, BaseDetailsPlugin);
       const isActive =
         targetBlocks.length > 0 &&
         targetBlocks.every(

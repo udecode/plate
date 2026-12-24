@@ -3,7 +3,7 @@ title: 编辑器方法
 description: 探索可用于与Plate编辑器交互及自定义的各种方法。
 ---
 
-Plate 编辑器提供四个主要方法组：`editor.read` 用于读取状态，`editor.api` 用于 DOM 与插件服务，`editor.can` 用于无副作用的预检，以及 `editor.update` 用于修改编辑器状态。
+Plate 编辑器结合独立扁平查询/DOM/插件辅助函数、只读回调 `editor.read(fn)`、无副作用预检 `editor.can(fn)` 与事务写入 `editor.update(fn)` 操作编辑器状态。
 
 ## 访问编辑器
 
@@ -143,7 +143,7 @@ editor.update((tx) => {
 
 ## 插件方法
 
-将插件描述符传给 `editor.plugin(plugin)`，即可打开它的类型化 portal。该 portal 包含插件拥有的 API、一次性 update 命令、name 和实时 store。
+使用 `platejs` 导出的独立查询和更新函数与插件交互，并通过 `hasPlugin`、`pluginElementType`、`pluginOptions` 和 `getPluginStore` 读取已安装插件的元数据与状态。
 
 ```ts title="html-methods.ts" showLineNumbers
 import { boldToggle } from 'platejs/react';
@@ -153,21 +153,22 @@ boldToggle(editor);
 
 | 方法 | 用途 |
 | --- | --- |
-| `editor.plugin(plugin)` | 类型安全地读取 descriptor 字段以及 scoped API、reads、updates 和 store。 |
-| `editor.plugin(plugin).name` | 读取已安装插件的能力身份。 |
-| `editor.plugin(ElementPlugin).schema.type` | 读取解析后的持久化元素类型。 |
-| `editor.plugin(BoldPlugin).schema.key` | 读取解析后的持久化属性键。 |
-| `editor.plugin(plugin).inject.nodeProps` | 读取 compiled injected node props。 |
+| `hasPlugin(editor, plugin)` | 检查插件是否已安装并启用。 |
+| `pluginElementType(editor, plugin)` | 读取解析后的持久化元素类型。 |
+| `pluginOptions(editor, plugin)` | 读取已安装插件合并后的选项对象。 |
+| `getPluginStore(editor, plugin)` | 读取或更新插件的编辑器级响应式 store。 |
+| `facet(editor, MyFacet)` | 读取某个 facet 收集到的组合值。 |
 
-运行时 name portal 会擦除具体类型，适用于动态 name 或接受任意同名已安装 descriptor 的 family-agnostic 插件槽。如果对应插件可选，先检查 `.installed`；插件不存在时，其他字段会抛出错误。
+### 已解析的插件元数据
 
-### 已解析的 descriptor 字段
-
-通过插件描述符直接读取已解析字段：
+通过独立查询函数读取已安装插件的选项和元素类型：
 
 ```ts
-const codeBlockPlugin = editor.plugin(CodeBlockPlugin);
-const component = codeBlockPlugin.component;
+import { pluginElementType, pluginOptions } from 'platejs';
+import { CodeBlockPlugin } from 'platejs/react';
+
+const codeBlockType = pluginElementType(editor, CodeBlockPlugin);
+const codeBlockOptions = pluginOptions(editor, CodeBlockPlugin);
 ```
 
 ### Plugin name
@@ -175,9 +176,9 @@ const component = codeBlockPlugin.component;
 获取插件身份：
 
 ```ts
-import { BaseParagraphPlugin } from 'platejs';
+import { BaseParagraphPlugin, pluginElementType } from 'platejs';
 
-const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
+const paragraphType = pluginElementType(editor, BaseParagraphPlugin);
 ```
 
 ## 插件 Store
@@ -187,7 +188,9 @@ const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
 读取插件的 state 字段或命名 selector：
 
 ```ts
-const open = editor.plugin(PanelPlugin).store.get('open');
+import { getPluginStore } from 'platejs';
+
+const open = getPluginStore(editor, PanelPlugin).get('open');
 ```
 
 使用 `usePluginStore` 订阅变化。
@@ -197,7 +200,9 @@ const open = editor.plugin(PanelPlugin).store.get('open');
 读取插件的完整 state：
 
 ```ts
-const linkState = editor.plugin(LinkPlugin).store.get();
+import { getPluginStore } from 'platejs';
+
+const linkState = getPluginStore(editor, LinkPlugin).get();
 ```
 
 ### `store.set(partial)`
@@ -205,7 +210,9 @@ const linkState = editor.plugin(LinkPlugin).store.get();
 合并插件 state 字段：
 
 ```ts
-editor.plugin(PanelPlugin).store.set({ open: true });
+import { getPluginStore } from 'platejs';
+
+getPluginStore(editor, PanelPlugin).set({ open: true });
 ```
 
 ### `store.set(recipe)`
@@ -213,7 +220,9 @@ editor.plugin(PanelPlugin).store.set({ open: true });
 通过 draft 更新 state：
 
 ```ts
-editor.plugin(PanelPlugin).store.set((draft) => {
+import { getPluginStore } from 'platejs';
+
+getPluginStore(editor, PanelPlugin).set((draft) => {
   draft.open = !draft.open;
 });
 ```

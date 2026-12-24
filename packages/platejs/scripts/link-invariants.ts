@@ -27,6 +27,7 @@ import {
   valueGet,
   linkParseDraft,
   linkUpsert,
+  schemaContribution,
 } from 'platejs';
 import { exportDocx } from 'platejs/docx';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
@@ -124,12 +125,20 @@ const FLOOR_SCHEMES = [
 
 const AUTHORED_DELETE_MARK = [{ id: 's1', kind: 'delete' }];
 
-const StrictHeadingPlugin = definePlugin('strictHeading', {
-  schema: {
-    element: {
-      blockContent: true,
-      content: schema.content.text({ default: 'text', min: 1 }),
-    },
+const StrictHeadingPlugin = definePlugin({
+  key: 'strictHeading',
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            blockContent: true,
+            content: schema.content.text({ default: 'text', min: 1 }),
+          },
+        },
+        'strictHeading'
+      ),
+    ];
   },
 });
 

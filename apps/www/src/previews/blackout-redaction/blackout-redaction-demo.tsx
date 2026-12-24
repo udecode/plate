@@ -15,7 +15,11 @@ import {
 import {
   createEditor,
   type Decoration,
+  type Descendant,
   definePlugin,
+  type Editor as PlateEditor,
+  type Path,
+  type StateStore,
   type Value,
   isTextNode,
   nodeAt,
@@ -23,6 +27,10 @@ import {
   findEventRange,
   selectionGet,
   valueGet,
+  decorationFacet,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
 } from 'platejs';
 import { inkCopy, inkMarks } from 'platejs/ink';
 import {
@@ -228,63 +236,101 @@ function BlackoutInkLayer(props: { children: React.ReactNode }) {
   );
 }
 
-const BlackoutScanHighlightPlugin = definePlugin('blackoutScanHighlight', {
-  decorate: {
-    observe: ({ refresh, store }) =>
-      store.subscribe(() => refresh({ nodeKeys: 'all' })),
-    read: ({ editor, entry: [node, path], store }) => {
-      if (!isTextNode(node) || !store.get('visible') || node[REDACTION_MARK]) {
-        return [];
-      }
-      const block =
-        path.length >= 2 ? valueGet(editor).children[path[0]] : null;
-      if (!block || !('id' in block) || typeof block.id !== 'string') return [];
+const BlackoutScanHighlightPlugin = definePlugin({
+  key: 'blackoutScanHighlight',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'blackoutScanHighlight',
+        initialState: (): {
+          activeId: string | null;
+          spans: readonly SensitiveSpan[];
+          visible: boolean;
+        } => ({ activeId: null, spans: [], visible: false }),
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            refresh,
+            store,
+          }: {
+            refresh: (opts: { nodeKeys: 'all' }) => void;
+            store: StateStore<{
+              activeId: string | null;
+              spans: readonly SensitiveSpan[];
+              visible: boolean;
+            }>;
+          }) => store.subscribe(() => refresh({ nodeKeys: 'all' })),
+          read: ({
+            editor,
+            entry: [node, path],
+            store,
+          }: {
+            editor: PlateEditor;
+            entry: readonly [Descendant, Path];
+            store: StateStore<{
+              activeId: string | null;
+              spans: readonly SensitiveSpan[];
+              visible: boolean;
+            }>;
+          }) => {
+            if (
+              !isTextNode(node) ||
+              !store.get('visible') ||
+              node[REDACTION_MARK]
+            ) {
+              return [];
+            }
+            const block =
+              path.length >= 2 ? valueGet(editor).children[path[0]] : null;
+            if (!block || !('id' in block) || typeof block.id !== 'string') {
+              return [];
+            }
 
-      const blockSpans = store
-        .get('spans')
-        .filter((span: SensitiveSpan) => span.blockId === block.id);
-      if (blockSpans.length === 0) return [];
+            const blockSpans = store
+              .get('spans')
+              .filter((span: SensitiveSpan) => span.blockId === block.id);
+            if (blockSpans.length === 0) return [];
 
-      let leafStart = 0;
-      for (const [leaf] of nodeTexts(block)) {
-        if (leaf === node) break;
-        leafStart += leaf.text.length;
-      }
-      const leafEnd = leafStart + node.text.length;
-      const activeId = store.get('activeId');
-      const decorations: Decoration[] = [];
+            let leafStart = 0;
+            for (const [leaf] of nodeTexts(block)) {
+              if (leaf === node) break;
+              leafStart += leaf.text.length;
+            }
+            const leafEnd = leafStart + node.text.length;
+            const activeId = store.get('activeId');
+            const decorations: Decoration[] = [];
 
-      for (const span of blockSpans) {
-        const start = Math.max(leafStart, span.start) - leafStart;
-        const end = Math.min(leafEnd, span.end) - leafStart;
-        if (end <= start) continue;
+            for (const span of blockSpans) {
+              const start = Math.max(leafStart, span.start) - leafStart;
+              const end = Math.min(leafEnd, span.end) - leafStart;
+              if (end <= start) continue;
 
-        const risk = HIGH_RISK_KINDS.has(span.kind) ? 'high' : 'standard';
-        const active = activeId === span.id;
-        const [baseClass, activeClass] = HIGHLIGHT_CLASSES[risk];
-        decorations.push({
-          attributes: {
-            className: cn(baseClass, active && activeClass),
-            'data-blackout-active': active ? '' : undefined,
-            'data-blackout-risk': risk,
+              const risk = HIGH_RISK_KINDS.has(span.kind) ? 'high' : 'standard';
+              const active = activeId === span.id;
+              const [baseClass, activeClass] = HIGHLIGHT_CLASSES[risk];
+              decorations.push({
+                attributes: {
+                  className: cn(baseClass, active && activeClass),
+                  'data-blackout-active': active ? '' : undefined,
+                  'data-blackout-risk': risk,
+                },
+                key: `${span.id}:${path.join(',')}:${start}-${end}`,
+                range: {
+                  anchor: { offset: start, path },
+                  focus: { offset: end, path },
+                },
+              });
+            }
+
+            return decorations;
           },
-          key: `${span.id}:${path.join(',')}:${start}-${end}`,
-          range: {
-            anchor: { offset: start, path },
-            focus: { offset: end, path },
-          },
-        });
-      }
-
-      return decorations;
-    },
-    static: false,
+          static: false,
+        },
+        pluginKey: 'blackoutScanHighlight',
+      }),
+    ];
   },
-  initialState: (): {
-    activeId: string | null;
-    spans: readonly SensitiveSpan[];
-    visible: boolean;
-  } => ({ activeId: null, spans: [], visible: false }),
 });
 
 const BLACKOUT_KIT = [
@@ -661,7 +707,7 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
   }, [editor]);
 
   React.useEffect(() => {
-    editor.plugin(BlackoutScanHighlightPlugin).store.set({
+    getPluginStore(editor, BlackoutScanHighlightPlugin).set({
       activeId: hoveredSpanId,
       spans: active,
       visible: showingScan,

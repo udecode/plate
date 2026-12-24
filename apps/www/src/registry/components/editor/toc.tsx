@@ -3,7 +3,7 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { ChevronRight, Maximize2 } from 'lucide-react';
-import { isElementNode, nodesGet } from 'platejs';
+import { isElementNode, nodesGet, hasPlugin } from 'platejs';
 import {
   type EditorElementProps,
   EditorElement,
@@ -135,9 +135,7 @@ const SIDEBAR_FLASH_ATTRIBUTES = Object.freeze({
 const readHeadingOutlineEntries = (
   editor: ReturnType<typeof useEditor>
 ): readonly HeadingOutlineEntry[] => {
-  const toc = editor.plugin(BaseTocPlugin);
-
-  if (!toc.installed) return [];
+  if (!hasPlugin(editor, BaseTocPlugin)) return [];
 
   return tocHeadings(editor).map((item) => {
     const entry = nodesGet(editor, item.key);

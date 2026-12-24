@@ -1,32 +1,34 @@
 import {
+  blockAt,
+  blockCount,
+  childrenGet,
   type Descendant,
+  DetailsPolicyPort,
   type Editor,
   type ElementNode,
   getNodeAt,
+  hasPlugin,
   isElementNode,
   isTextNode,
+  nodeGet,
   type NodeKey,
+  nodeKey,
+  nodesGet,
+  nodesInsert,
+  nodesMove,
+  nodesPath,
+  nodesReplaceChildren,
+  nodesSet,
   type Path,
   pathCompare,
   pathEquals,
   pathIsAncestor,
   pathStartsWith,
   type Selection,
-  blockCount,
-  childrenGet,
-  nodeGet,
-  nodeKey,
-  nodesGet,
-  nodesPath,
   transferCheck,
   transferCopy,
   transferMove,
   transferNodes,
-  blockAt,
-  nodesInsert,
-  nodesMove,
-  nodesSet,
-  nodesReplaceChildren,
 } from '../../../core';
 import { getRawSession } from '../../../core/commit-pipeline';
 import {
@@ -135,12 +137,6 @@ interface BandHit {
   readonly edge: 'after' | 'before';
   readonly line: number;
   readonly width: number;
-}
-interface DetailsPluginLike {
-  readonly api?: {
-    readonly isOpen?: (key: NodeKey | string) => boolean;
-    readonly setOpen?: (key: NodeKey | string, open: boolean) => void;
-  };
 }
 
 let dragListIdSeq = 0;
@@ -336,14 +332,14 @@ function syncDroppedListIds(
 
 const isVoidBlockNode = (editor: Editor, node: Descendant) =>
   isElementNode(node) &&
-  !editor.kit.schema.isInline(node.type) &&
-  (editor.kit.schema.isVoid(node.type) || VOID_BLOCK_TYPES.has(node.type));
+  !editor.state.schema.isInline(node.type) &&
+  (editor.state.schema.isVoid(node.type) || VOID_BLOCK_TYPES.has(node.type));
 
 const isBlockElement = (
   editor: Editor,
   node: Descendant
 ): node is ElementNode =>
-  isElementNode(node) && !editor.kit.schema.isInline(node.type);
+  isElementNode(node) && !editor.state.schema.isInline(node.type);
 
 const holdsBlockChildren = (editor: Editor, node: ElementNode) =>
   !isVoidBlockNode(editor, node) &&
@@ -382,9 +378,8 @@ function resolveColumnGroupType(
   editor: Editor,
   root: string | undefined
 ): 'columnGroup' | 'column_group' | null {
-  const nodes = editor.kit?.schema?.nodes;
-  const plugins = editor.kit?.pluginsByKey;
-  const has = (k: string) => Boolean(nodes?.has(k) || plugins?.has(k));
+  const { nodes } = editor.state.schema;
+  const has = (k: string) => Boolean(nodes?.has(k) || hasPlugin(editor, k));
   if (!has('columnGroup') && !has('column_group') && !has('column')) {
     return null;
   }
@@ -399,20 +394,6 @@ function resolveColumnGroupType(
   return nodes?.has('column_group') ? 'column_group' : 'columnGroup';
 }
 
-function readDetailsApi(editor: Editor) {
-  const entry = editor.kit?.pluginsByKey?.get('details');
-  if (!entry) return null;
-  try {
-    return (
-      (
-        editor.plugin as (h: unknown) => DetailsPluginLike | null | undefined
-      ).call(editor, entry.handle)?.api ?? null
-    );
-  } catch {
-    return null;
-  }
-}
-
 function isClosedDetails(
   editor: Editor,
   node: ElementNode,
@@ -420,9 +401,9 @@ function isClosedDetails(
   host: HTMLElement | null
 ): boolean {
   if (node.type !== 'details') return false;
-  const api = readDetailsApi(editor);
-  if (key !== null && typeof api?.isOpen === 'function') {
-    return !api.isOpen(key);
+  const policy = editor.getPort(DetailsPolicyPort);
+  if (key !== null && typeof policy?.isOpen === 'function') {
+    return !policy.isOpen(editor, key);
   }
   if (!host) return false;
   if (host.tagName === 'DETAILS') return !host.hasAttribute('open');
@@ -449,9 +430,11 @@ function openClosedDetails(
   key: NodeKey,
   host: HTMLElement | null
 ): void {
-  const setOpen = readDetailsApi(editor)?.setOpen;
-  if (typeof setOpen === 'function') {
-    setOpen(key, true);
+  const policy = editor.getPort(DetailsPolicyPort) as
+    | { readonly setOpen?: (key: NodeKey, open: boolean) => void }
+    | undefined;
+  if (typeof policy?.setOpen === 'function') {
+    policy.setOpen(key, true);
     return;
   }
   if (!host) return;
@@ -1230,7 +1213,7 @@ function allowsPayloadInParent(
         TABLE_ROW_TYPES.has(parentNode.type) ||
         COLUMN_GROUP_TYPES.has(parentNode.type) ||
         (parentNode.type === 'column' && containsColumnTypes(item)) ||
-        !editor.kit.schema.allowsElementType(parentNode.type, t))
+        !editor.state.schema.allowsElementType(parentNode.type, t))
     ) {
       return false;
     }

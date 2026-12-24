@@ -8,7 +8,7 @@ import {
 import { EMPTY_CHILDREN, unwrapProjectionOrigin } from './commit-pipeline';
 import { findEdgeTextPointIn, walkNodeEntries } from './node-query';
 import type { InternalSession } from './session';
-import type { Range } from './tree-api';
+import type { Range } from './tree';
 import { readRootSafe } from './tx-utils';
 import {
   type Descendant,

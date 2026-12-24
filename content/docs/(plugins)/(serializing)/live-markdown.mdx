@@ -176,14 +176,13 @@ Mode lives in each view's `viewStore` (`LiveMarkdownViewState`). Calling `liveMa
 
 ## API Reference
 
-In the reference below, `liveMarkdown` is `editor.plugin(LiveMarkdownPlugin)` or `editor.plugin(BaseLiveMarkdownPlugin)`.
+Import standalone helpers from `platejs/markdown` alongside `LiveMarkdownPlugin` (`platejs/markdown/react`) or `BaseLiveMarkdownPlugin` (`platejs/markdown`).
 
 | Method | Result | Purpose |
 | --- | --- | --- |
 | `liveMarkdownGetMode(editor)` | `LiveMarkdownMode` | Read the active view-local mode (`'live' \| 'source' \| 'read'`). |
 | `liveMarkdownSetMode(editor, mode)` | `LiveMarkdownMode` | Set the active view-local mode and synchronize view read-only state for `'read'`. |
-| `liveMarkdown.api.getMode()` | `LiveMarkdownMode` | Plugin API alias for `liveMarkdownGetMode`. |
-| `liveMarkdown.api.setMode(mode)` | `LiveMarkdownMode` | Plugin API alias for `liveMarkdownSetMode`. |
+| `subscribeLiveMarkdownMode(editor, listener)` | `() => void` | Subscribe to view-local mode changes. |
 
 ## Exports
 

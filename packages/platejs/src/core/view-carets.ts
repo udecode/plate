@@ -92,7 +92,7 @@ function canonicalView(view: Editor): Editor {
 function unwrapRootEditor(view: Editor): Editor {
   let cur = canonicalView(view) as Editor & { readonly editor?: Editor };
   while (cur.editor && cur.editor !== cur) {
-    cur = canonicalView(cur.editor) as Editor & { readonly editor?: Editor };
+    cur = canonicalView(cur.editor);
   }
   return cur;
 }

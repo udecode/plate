@@ -18,23 +18,8 @@ import { normalizeSelectionInput, optRoot } from './tx-utils';
 import type { Point, Selection } from './types';
 
 export function isNonEditableElement(draft: TxDraft, type: string) {
-  const { pluginsOrdered, schema } = draft.params.kit;
-  const b = schema.getElementBehavior?.(type);
-  if (b && (!b.selectable || b.readOnly || b.void)) return true;
-  return pluginsOrdered.some((e) => {
-    const els = (
-      e.handle.spec.schema as
-        | {
-            elements?: Record<
-              string,
-              { readOnly?: boolean; selectable?: boolean }
-            >;
-          }
-        | undefined
-    )?.elements;
-    const spec = els && Object.hasOwn(els, type) ? els[type] : undefined;
-    return spec?.selectable === false || spec?.readOnly === true;
-  });
+  const b = draft.activeSchema.getElementBehavior?.(type);
+  return Boolean(b && (!b.selectable || b.readOnly || b.void));
 }
 
 export const getSelectionRoot = (
@@ -60,7 +45,7 @@ const getSelectionMember = (sel: Selection | null): number | null => {
   return s !== undefined && slots.every((x) => x === s) ? s : null;
 };
 
-export const settleSetRootSelection = (
+const settleSetRootSelection = (
   draft: TxDraft,
   next: Selection | null,
   prev: Selection | null
@@ -156,10 +141,7 @@ export const setSelection = (draft: TxDraft, selection: Selection | null) => {
     input = anchor && focus ? { anchor, focus, kind: 'text' } : null;
   }
   const normalized = normalizeSelectionInput(input);
-  const settle =
-    draft.params.kit.surfaces.editor?.settleSetRootSelection ??
-    settleSetRootSelection;
-  const next = settle(draft, normalized, prev);
+  const next = settleSetRootSelection(draft, normalized, prev);
   draft.curStoredMarks = null;
   pushStep(draft, { kind: 'setSelection', next, prev });
 };

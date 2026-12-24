@@ -2,10 +2,12 @@ import {
   applyStep,
   AuthoredPolicyPort,
   type AuthoredPolicyPortApi,
+  capabilityFacet,
   type CapabilitySlot,
   cloneValue,
   type Commit,
   type CompiledSchema,
+  definePlugin,
   type Descendant,
   type DocumentValue,
   type Editor,
@@ -31,6 +33,7 @@ import {
   mapSelection,
   pathEquals,
   pathIsAncestor,
+  provide,
   sameValue,
   type Selection,
   selectionGet,
@@ -1355,7 +1358,7 @@ function historyCapability(
                   readonly getSchema?: () => CompiledSchema | undefined;
                 }
               ).getSchema?.() ??
-              (host.getEditor?.() as Editor | undefined)?.kit?.schema;
+              (host.getEditor?.() as Editor | undefined)?.state.schema;
             suppressCrossRootRestore = !referencesTextRoot(
               host.getValue(),
               hostSchema,
@@ -2056,8 +2059,12 @@ function historyCapability(
             ) {
               return false;
             }
-            const records = (host.getEditor?.() as Editor | undefined)?.kit
-              .schemaConfig?.records;
+            const hostEditor = host.getEditor?.() as Editor | undefined;
+            const records = (
+              hostEditor
+                ? EDITOR_INTERNALS.get(hostEditor)?.getSchemaConfig?.()
+                : undefined
+            )?.records;
             if (!isPlainRecord(records)) return true;
             const collection = records[step.collection];
             return (
@@ -2259,17 +2266,36 @@ export function registerCollabHistory(host: SessionHost) {
 /** Rebase local history across concurrent edits and replay persisted effects. */
 export const CollabHistoryPlugin =
   /*#__PURE__*/
-  PlateHistoryPlugin.extend({
-    capabilities: [
-      {
-        createSessionState: (host: SessionHost) => {
-          registerCollabHistory(host);
-          return { state: null };
-        },
-        hookMask: 0,
-        id: HistoryRuntimePort.id,
-      },
-    ],
+  definePlugin<HistoryOptions>({
+    build: ({ options }) => {
+      const historyPatch: HistoryOptions = {
+        ...(options.initialState !== undefined
+          ? { initialState: options.initialState }
+          : {}),
+        ...(options.maxDepth !== undefined
+          ? { maxDepth: options.maxDepth }
+          : {}),
+        ...(options.mergeWindowMs !== undefined
+          ? { mergeWindowMs: options.mergeWindowMs }
+          : {}),
+      };
+      return [
+        ...(Object.keys(historyPatch).length
+          ? [PlateHistoryPlugin.configure(historyPatch)]
+          : []),
+        provide(capabilityFacet, {
+          createSessionState: (host: SessionHost) => {
+            registerCollabHistory(host);
+            return { state: null };
+          },
+          hookMask: 0,
+          id: HistoryRuntimePort.id,
+        }),
+      ];
+    },
+    key: 'collabHistory',
+    options: { maxDepth: undefined, mergeWindowMs: undefined },
+    requires: [PlateHistoryPlugin],
   });
 
 /** Runtime history interface extending the replay port with stack inspection and listeners. */

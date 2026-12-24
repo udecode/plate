@@ -1,7 +1,7 @@
 import {
   type ChunkedList,
   chunkedGet,
-  type CompiledKit,
+  type CompiledPlugins,
   type CompiledSchema,
   type Descendant,
   isElementNode,
@@ -68,8 +68,9 @@ export function createToroidalSlotView(
     readonly editor?: import('../../../core').Editor;
     readonly estimatedBlockSize?: number;
     readonly isReadOnly?: () => boolean;
-    readonly kit?: () => CompiledKit;
+    readonly kit?: () => CompiledPlugins;
     readonly overscan?: number;
+    readonly plugins?: () => CompiledPlugins;
     readonly schema?: CompiledSchema;
     readonly viewportHeightPx?: number;
   }
@@ -98,8 +99,8 @@ export function createToroidalSlotView(
     editable,
     domSpec,
     widgetHooks,
-    () => options?.kit?.()?.schema ?? options?.schema,
-    () => options?.kit?.(),
+    () => options?.editor?.state.schema ?? options?.schema,
+    () => options?.plugins?.() ?? options?.kit?.(),
     isReadOnly,
     options?.editor
   );
@@ -527,7 +528,7 @@ export function createToroidalSlotView(
       removeHolesInSubtree(slot.blockEl, false);
       slot.blockEl.remove();
     }
-    const activeKit = options?.kit?.();
+    const activeKit = options?.plugins?.() ?? options?.kit?.();
     const blockEl = createBlockElement(
       doc,
       node,
@@ -535,7 +536,7 @@ export function createToroidalSlotView(
       domSpec,
       widgetHooks,
       lastResolveKey,
-      activeKit?.schema ?? options?.schema,
+      options?.editor?.state.schema ?? options?.schema,
       activeKit,
       [blockIndex],
       isReadOnly(),
@@ -1316,7 +1317,10 @@ export function createToroidalSlotView(
       const firstShift = spans.find(
         (s) => s.prevEnd - s.prevStart !== s.nextEnd - s.nextStart
       );
-      if (firstShift && kitInjectFlags(options?.kit?.()) & 1) {
+      if (
+        firstShift &&
+        kitInjectFlags(options?.plugins?.() ?? options?.kit?.()) & 1
+      ) {
         const minShift = firstShift.nextEnd;
         for (const [idx, slot] of blockToSlot) {
           if (

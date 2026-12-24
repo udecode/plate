@@ -9,6 +9,7 @@ import {
   rootsCreate,
   rootsFork,
   InsertNodes,
+  schemaContribution,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -115,34 +116,42 @@ const SyncedBlocksExample = () => {
 };
 
 const syncedBlocks = (nextCopyId: () => string) =>
-  definePlugin('syncedBlocks', {
-    schema: {
-      elements: {
-        'synced-block': {
-          content: schema.content.text({ default: 'text', min: 1 }),
-          contentRoots: {
-            body: {
-              content: schema.content.not(schema.content.text(), {
-                default: { type: 'paragraph' },
-                min: 1,
-              }),
-              ownership: 'shared',
-            },
-          },
-        },
-      },
-      properties: [
-        schema.elementProperty(
-          'copyId',
-          property.string({ generate: nextCopyId }),
+  definePlugin({
+    key: 'syncedBlocks',
+    build() {
+      return [
+        schemaContribution(
           {
-            copy: 'drop',
-            role: 'metadata',
-            target: target.types(['synced-block']),
-            typeChange: 'preserve-if-allowed',
-          }
+            elements: {
+              'synced-block': {
+                content: schema.content.text({ default: 'text', min: 1 }),
+                contentRoots: {
+                  body: {
+                    content: schema.content.not(schema.content.text(), {
+                      default: { type: 'paragraph' },
+                      min: 1,
+                    }),
+                    ownership: 'shared',
+                  },
+                },
+              },
+            },
+            properties: [
+              schema.elementProperty(
+                'copyId',
+                property.string({ generate: nextCopyId }),
+                {
+                  copy: 'drop',
+                  role: 'metadata',
+                  target: target.types(['synced-block']),
+                  typeChange: 'preserve-if-allowed',
+                }
+              ),
+            ],
+          },
+          'syncedBlocks'
         ),
-      ],
+      ];
     },
   });
 

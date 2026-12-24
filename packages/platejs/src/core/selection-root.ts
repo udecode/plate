@@ -1,5 +1,5 @@
 import { failErr } from './plugin-utils';
-import type { Range, RootKey } from './tree-api';
+import type { Range, RootKey } from './tree';
 import type { Selection } from './types';
 
 export function explicitRootOf(at: unknown): string | undefined {

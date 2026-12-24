@@ -131,7 +131,7 @@ type CanvasSpacingContext = CanvasRenderingContext2D & {
 };
 
 const voidLiveOf = (
-  schema: Editor['read']['schema'],
+  schema: Editor['state']['schema'],
   node: Descendant,
   element: Element,
   origin: InkLayerOrigin
@@ -482,7 +482,7 @@ const capturePassage = (
       copyIndex: number,
       primaryIndex: number
     ): InkLiveBlock | undefined => {
-      const sibling = view.read((state) => nodesById(state, copy.block));
+      const sibling = nodesById(view, copy.block);
       const siblingEl =
         sibling && resolveInkDOMNode(view, sibling.key, sibling.path);
 

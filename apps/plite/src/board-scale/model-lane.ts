@@ -32,6 +32,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  createView,
   type ElementNode,
   type Transaction,
   nodesInsert,
@@ -377,7 +378,7 @@ if ((mode === 'production' ? 'production' : undefined) !== modeRead) {
 }
 
 const stub = await import('./stub-board.ts');
-const { createEditorView, nodeText } = await import('platejs');
+const { nodeText } = await import('platejs');
 const { sync } = await import('platejs/sync');
 const { createSyncServer, loopbackTransport, memoryStorage } =
   await import('platejs/sync/server');
@@ -656,7 +657,7 @@ const createTeammate = async (
     typedIndex,
     ...notes.filter((index) => index > typedIndex).slice(0, 4),
   ];
-  const peerView = createEditorView(peer.editor as never, {
+  const peerView = createView(peer.editor, {
     root,
   }) as unknown as {
     update: (run: (tx: ViewTx) => void) => void;

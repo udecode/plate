@@ -14,11 +14,14 @@ import React, {
 
 import {
   type Descendant,
+  editingRuleFacet,
   type ElementNode,
+  facet,
   type NodeKey,
   type Path,
   pathCompare,
   pathEquals,
+  pluginOptions,
   type TextNode,
   nodeKey as plateNodeKey,
   nodesPath,
@@ -89,31 +92,26 @@ export type RenderVoidProps<TElement extends ElementNode = ElementNode> = {
   slots: { contentRoot: any };
 };
 
-export type UnwrapReactElementType<T> = T extends {
+type UnwrapReactNode<T, TBase, TFallback = TBase> = T extends {
   readonly __nodeType?: infer N;
 }
-  ? N extends ElementNode
-    ? ElementNode extends N
-      ? ElementNode & { readonly children: readonly Descendant[] }
+  ? N extends TBase
+    ? TBase extends N
+      ? TFallback
       : N
     : any
-  : T extends ElementNode
-    ? ElementNode extends T
-      ? ElementNode & { readonly children: readonly Descendant[] }
+  : T extends TBase
+    ? TBase extends T
+      ? TFallback
       : T
     : any;
 
-type UnwrapReactTextType<T> = T extends { readonly __nodeType?: infer N }
-  ? N extends TextNode
-    ? TextNode extends N
-      ? TextNode
-      : N
-    : any
-  : T extends TextNode
-    ? TextNode extends T
-      ? TextNode
-      : T
-    : any;
+export type UnwrapReactElementType<T> = UnwrapReactNode<
+  T,
+  ElementNode,
+  ElementNode & { readonly children: readonly Descendant[] }
+>;
+type UnwrapReactTextType<T> = UnwrapReactNode<T, TextNode>;
 
 /** Props accepted by EditorElement and custom element node components. */
 export interface EditorElementProps<TElement = ElementNode, TPlugin = unknown> {
@@ -242,7 +240,7 @@ export function EditorElement<_TElement = ElementNode, TPlugin = unknown>({
     typeof (element as { type?: unknown } | undefined)?.type === 'string'
       ? (element as { type: string }).type
       : undefined;
-  const isVoid = Boolean(elType && editor?.kit?.schema?.isVoid?.(elType));
+  const isVoid = Boolean(elType && editor?.state?.schema?.isVoid?.(elType));
   const mergedClassName = [
     elType && `editor-${elType.replace(/_/g, '-')}`,
     typeof attributes?.className === 'string' && attributes.className,
@@ -259,12 +257,27 @@ export function EditorElement<_TElement = ElementNode, TPlugin = unknown>({
     inline ??
     Boolean(
       attributes?.['data-editor-inline'] ||
-      (elType && editor?.kit?.schema?.isInline?.(elType))
+      (elType && editor?.state?.schema?.isInline?.(elType))
     );
   // Noneditable spaces give the browser a caret boundary on each side.
+  type AffinityBag = {
+    options?: { rules?: { selection?: { affinity?: string } } };
+    rules?: { selection?: { affinity?: string } };
+  };
+  const pluginRec = plugin as AffinityBag | undefined;
+  const optAffinity =
+    editor && elType
+      ? (facet(editor, editingRuleFacet).find(
+          (r) =>
+            (r.type === elType || r.pluginKey === elType) &&
+            r.selection?.affinity
+        )?.selection?.affinity ??
+        pluginOptions<AffinityBag>(editor, elType)?.rules?.selection?.affinity)
+      : undefined;
   const inset =
-    (plugin as { rules?: { selection?: { affinity?: string } } } | undefined)
-      ?.rules?.selection?.affinity === 'directional'
+    (pluginRec?.rules?.selection?.affinity ??
+      pluginRec?.options?.rules?.selection?.affinity ??
+      optAffinity) === 'directional'
       ? createElement(
           'span',
           { contentEditable: false, style: { fontSize: 0, lineHeight: 0 } },

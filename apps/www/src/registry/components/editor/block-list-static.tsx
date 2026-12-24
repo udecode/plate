@@ -5,6 +5,8 @@ import {
   type ElementNode,
   type ListType,
   listMarker,
+  hasPlugin,
+  pluginElementType,
 } from 'platejs';
 import { BaseDetailsPlugin } from 'platejs/details';
 import { BaseImagePlugin } from 'platejs/media';
@@ -31,11 +33,11 @@ const getMarkerOverflowPx = (
 // the marker on the block itself.
 export const drawsBulletOnRoot = (editor: Editor, element: ElementNode) =>
   element.listType === 'bulleted' &&
-  [BaseDetailsPlugin, BaseImagePlugin, BaseUploadPlugin].some((descriptor) => {
-    const plugin = editor.plugin(descriptor);
-
-    return plugin.installed && element.type === plugin.schema.type;
-  });
+  [BaseDetailsPlugin, BaseImagePlugin, BaseUploadPlugin].some(
+    (descriptor) =>
+      hasPlugin(editor, descriptor) &&
+      element.type === pluginElementType(editor, descriptor)
+  );
 
 export function createBlockListStatic(
   checkmark?: React.ReactNode

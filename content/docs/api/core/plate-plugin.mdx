@@ -3,23 +3,37 @@ title: Plugin
 description: Inspect plugin descriptor builders, stages, and lifecycle types in platejs.
 ---
 
-Plate plugins are descriptors passed in the `plugins` array of `createEditor`
-or `useCreateEditor`. Installed plugin APIs are inferred on `editor.api` under
-the plugin name. Pass the descriptor to `editor.plugin(MyPlugin)` for its exact
-API, reads, update commands, schema identity, editor-local state, and per-view
-state. React components use `useEditor().plugin(MyPlugin)` for the portal,
-`usePluginStore` for state subscriptions, and `useViewStore` for view state
-subscriptions.
+Plate plugins are composable `PluginHandle` descriptors built with
+`definePlugin({ key, options?, requires?, conflicts?, build })` and passed in
+the `plugins` array of `createEditor` or `useCreateEditor`. At runtime, query
+installed plugins through `hasPlugin(editor, MyPlugin)`,
+`pluginOptions(editor, MyPlugin)`, `pluginElementType(editor, MyPlugin)`,
+`getPluginStore(editor, MyPlugin)`, `getPluginViewStore(editor, MyPlugin)`, and
+`facet(editor, MyFacet)`. React components subscribe with `usePluginStore` and
+`useViewStore`.
 
-## Authoring context
+## Authoring a plugin
 
-Plugin constructor, plugin, configuration, event, codec, and injection
-callbacks receive the current plugin context when their callback contract
-supports it:
+`definePlugin` passes `{ options }` to `build()`, which returns an array of
+`Plugin` items: facet contributions via `provide(...)`, schema helpers
+(`schemaContribution`, `nodeSchema`, `markSchema`), command overrides via
+`override(...)`, or nested plugins. Pair the plugin with standalone query and
+transaction functions:
 
 ```ts
-import { definePlugin, schema } from 'platejs/react';
-import { nodesInsert } from 'platejs';
+import {
+  type Editor,
+  type Transaction,
+  definePlugin,
+  getPluginStore,
+  nodesInsert,
+  pluginElementType,
+  pluginStoreFacet,
+  provide,
+  schema,
+  schemaContribution,
+  selectionGet,
+} from 'platejs';
 
 export type UploadPluginState = {
   active: boolean;
@@ -29,89 +43,80 @@ const uploadInitialState: UploadPluginState = {
   active: false,
 };
 
-export const UploadPlugin = definePlugin("upload", {
-  schema: {
-    element: {
-      content: schema.content.text({ default: 'text', min: 1 }),
-    },
-  },
-  initialState: uploadInitialState,
-  api: ({ store }) => ({
-    isActive: () => store.get('active'),
-  }),
-  read: ({ state }) => ({
-    isReady: () => !!state.selection(),
-  }),
-  update: ({ tx, schema }) => ({
-    insert: () => nodesInsert(tx, { children: [{ text: "" }], type: schema.type }),
-  }),
+export const UploadPlugin = definePlugin({
+  key: 'upload',
+  build: () => [
+    schemaContribution(
+      {
+        elements: {
+          upload: {
+            content: schema.content.text({ default: 'text', min: 1 }),
+          },
+        },
+      },
+      'upload'
+    ),
+    provide(pluginStoreFacet, {
+      initialState: uploadInitialState,
+      key: 'upload',
+    }),
+  ],
 });
+
+export const isUploadActive = (editor: Editor) =>
+  getPluginStore<UploadPluginState>(editor, UploadPlugin).get('active');
+
+export const isUploadReady = (editor: Editor) => Boolean(selectionGet(editor));
+
+export const insertUpload = (tx: Transaction) =>
+  nodesInsert(tx, {
+    children: [{ text: '' }],
+    type: pluginElementType(tx, UploadPlugin) ?? 'upload',
+  });
 ```
 
-Use `store`, `api`, `read`, `update`, `name`, `plugin`, and `installed`
-directly for the current plugin. Use `editor` for editor-wide operations,
-another plugin, or transaction metadata unavailable on the scoped `update`
-facade. Specialized callbacks such as shortcut handlers and input rules may
-only receive `editor`; use an exact typed plugin portal there.
+Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
+`getPluginViewStore(editor, Plugin)`, `pluginOptions(editor, Plugin)`,
+`pluginElementType(editor, Plugin)`, `hasPlugin(editor, Plugin)`, and
+`facet(editor, Facet)`.
 
-## Plugin properties
+## Plugin specification and facets
 
-**Attributes**
+**`definePlugin(spec)` fields (`PluginSpec<O>`)**
 
-- `name` (`D['name']` *(required)*): Unique identifier Plate uses to resolve the descriptor through `editor.plugin(MyPlugin)`.
+- `key` (`string` *(required)*): Unique identifier Plate uses to deduplicate plugins, merge `.configure()` options, and resolve `hasPlugin`, `pluginOptions`, `pluginElementType`, and `getPluginStore`.
+- `options` (`O` *(optional)*): Default options passed to `build({ options })` and merged with later `.configure(partial)` calls.
+- `requires` (`readonly Plugin[]` *(optional)*): Dependencies compiled and installed before this plugin.
+- `conflicts` (`ReadonlyArray<PluginHandle<any>>` *(optional)*): Plugins that cannot be installed alongside this plugin.
+- `build` (`(ctx: { readonly options: O }) => readonly Plugin[]` *(required)*): Pure builder returning facet provisions (`provide(facet, value)`), schema helpers (`schemaContribution`, `nodeSchema`, `markSchema`), command overrides (`override(cmd, handler)`), or nested plugins.
+
+**Facets and configuration attributes**
+
 - `targetPlugins` (`readonly (PluginReference | string)[]`):
 
-  Plugin descriptors or dynamic names targeted by the plugin's schema contributions and injected behavior.
+  Plugin handles or keys targeted by the plugin's schema contributions and injected behavior.
 
   - **Default:** `[]`
-- `api` (`(context: PluginContext<D>) => InferOwnApi<D>`):
+- `pluginStoreFacet` (`PluginStoreSpec`):
 
-  Plugin-owned API functions exposed through `editor.api[MyPlugin.name]` and the
-  exact `editor.plugin(MyPlugin).api` portal. Both paths reference the same
-  immutable API object. Declare `api` as a factory even when it needs no
-  context. The factory receives one object containing the normal Plate plugin
-  context; it never receives positional `editor, context` arguments. Authors
-  declare independent methods in the constructor and use `.extend({api})` only
-  when they need an earlier-stage type or are adapting an imported/prebuilt
-  descriptor. Genuinely editor-wide capabilities use the same root `api` field;
-  Plate projects it under the plugin name. The factory also receives
-  `viewStore`, this plugin's state in the view the API is built for.
-- `read` (`(context: PluginContext<D> & { state: PluginReadState<D> }) => InferOwnRead<D>`):
+  Declares per-editor (`initialState`) and per-view (`initialViewState`) reactive
+  state stores via `provide(pluginStoreFacet, { key, initialState?, initialViewState? })`.
+  App consumers override initial values with `.configure({ initialState })` or
+  `.configure({ initialViewState })`. Runtime code reads and updates stores with
+  `getPluginStore(editor, MyPlugin)` and `getPluginViewStore(editor, MyPlugin)`.
+  React components subscribe with `usePluginStore` and `useViewStore`.
+- `initialState` (`Readonly<Record<string, unknown>> | (() => Readonly<Record<string, unknown>>)`):
 
-  State-bound reads owned by the plugin. Plate publishes them under
-  `editor.read[name]` and through `editor.plugin(MyPlugin).read`. Declare
-  `read` as a factory, even when the returned methods need no authoring context.
-  Plate constructs the namespace once per plugin configuration. Return methods
-  or nested method records; compute document values when a method runs. Stable
-  constants and host services belong in `api`.
-- `selectors` (`PluginSelectors<InferPluginStoreState<D>>`):
-
-  Pure state-first derivations over the plugin's editor-local store. React
-  consumers subscribe to them through `usePluginStore`.
-- `update` (`(context: PluginContext<D> & { context: EditorUpdateContext; tx: PluginTransaction<D> }) => InferOwnUpdate<D>`):
-
-  Transaction commands provided by the plugin. Call one through
-  `editor.plugin(MyPlugin).update.method()` or compose it inside
-  `editor.update((tx) => tx.plugin(MyPlugin).method())`. Pass `MyPlugin.name`
-  instead when the caller should not depend on the descriptor's package.
-  `update` is factory-only: return the command object from the callback instead
-  of declaring a static object.
-- `initialState` (`Partial<InferPluginStoreState<D>> | ((context: PluginContext<D>) => InferPluginStoreState<D>)`):
-
-  The seed for this plugin's mutable editor-local store. Package authors declare
-  an exported `*PluginState` beside an exported plugin and check its defaults
-  through a typed constant or explicit factory return type. Use the callback form
-  when the seed depends on the resolved plugin context. App consumers override
-  the seed with one final `.configure({ initialState: { ... } })`. Runtime code
-  reads and updates the installed store through `editor.plugin(MyPlugin).store`.
-- `initialViewState` (`() => InferPluginViewState<D>`):
+  The seed for this plugin's per-editor reactive store. Package authors declare
+  an exported `*PluginState` beside an exported plugin and type-check defaults
+  with `satisfies` or an explicit factory return type.
+- `initialViewState` (`Readonly<Record<string, unknown>> | (() => Readonly<Record<string, unknown>>)`):
 
   Creates this plugin's state for one view. Plate keeps one copy for each view
   of the editor and one for the base editor. Use it for state that belongs to
   what one view shows, such as which sections are collapsed; state that every
-  view shares stays in `initialState`. The `api` factory and the plugin portal
-  read and write it through `viewStore`, `.extend` callbacks through
-  `viewStoreOf(state)` and `viewStoreOf(tx)`, and React components through
+  view shares stays in `initialState`. Runtime code reads and writes it through
+  `getPluginViewStore(editor, MyPlugin)`, and React components subscribe through
   `useViewStore`. See [View state](/docs/plugin-context#view-state).
 
   ```ts
@@ -121,67 +126,47 @@ only receive `editor`; use an exact typed plugin portal there.
   ```
 - `component` (`NodeComponent | keyof HTMLElementTagNameMap` *(optional)*):
 
-  The ordinary component or intrinsic HTML tag for this plugin's node. Declare it in
-  `definePlugin(name, { component })` for
-  static/RSC and live rendering. Replace it with one terminal
-  `.configure({component})`. Base `.extend()` does not accept it. Use
-  `toReactPlugin()` at the owning React adapter to publish a reusable
-  Plate-layer descriptor or add Plate-only authoring; copied kits and terminal
-  consumers that only configure `component` or existing fields do not call
-  `toReactPlugin()`.
-- `formats` (`PluginFormatMapDeclaration | ((context: PluginFormatAuthoringContext<D>) => PluginFormatMapDeclaration)`):
+  The ordinary component or intrinsic HTML tag for this plugin's node. Provide
+  it through `componentFacet` or `.configure({ component })` for static/RSC and
+  live rendering. Use `toReactPlugin(base, config)` when publishing a reusable
+  React-layer descriptor with slots, render hooks, or React-only defaults.
+- `formats` (`formatFacet` / `htmlRule`, `markdownRule`, `docxRule`, `plainTextRule`):
 
-  Schema-aware HTML, Markdown, plain-text, and DOCX node mappings. The authoring
-  context exposes `defineFormats` and static schema bindings. Use
-  `defineFormats(map)` for self mappings or
-  `defineFormats(TargetPlugin, map)` for foreign contributions.
-- `on` (`PluginChangeHandlers & DOMHandlers`):
+  Schema-aware HTML, Markdown, plain-text, and DOCX node mappings registered
+  through `formatFacet` helper functions (`htmlRule`, `markdownRule`, `docxRule`,
+  `plainTextRule`).
+- `on` (`domEventFacet` / `lifecycleFacet`):
 
-  Lifecycle and DOM event handlers. Child names do not repeat the `on` prefix:
-  use `nodeChange`, `textChange`, `keyDown`, `paste`, and their capture variants.
-- `on.commit` (`EditorCommitHandler` *(optional)*): Called after an editor commit is published.
-- `on.nodeChange` (`OnNodeChange` *(optional)*):
+  Lifecycle and DOM event handlers. Register DOM handlers (`keyDown`, `paste`,
+  `click`, `pointerSelectionEnd`, and capture variants) through
+  `provide(domEventFacet, { pluginKey, on })` and editor lifecycle hooks
+  (`mount`, `beforePublish`, `afterPublish`, `onCommit`, `onNodeChange`,
+  `onTextChange`) through `provide(lifecycleFacet, { ... })`.
+- `on.commit` (`(ctx: { readonly commit: Commit; readonly editor: Editor }) => void` *(optional)*): Called after an editor commit is published.
+- `on.nodeChange` (`(ctx: { readonly commit: Commit; readonly editor: Editor }) => void` *(optional)*):
 
   Called whenever a committed node is inserted, moved, removed, or updated.
 
-  ```ts
-  type OnNodeChange = (
-    ctx: PluginContext & EditorNodeChangeContext<Editor>
-  ) => HandlerReturnType;
-  ```
+  **Context fields:**
 
-  **Parameters:**
-
-  - `kind`: `insert`, `move`, `remove`, or `update`
-  - `node`: The node after the change, or `null`
-  - `previousNode`: The node before the change, or `null`
-  - `path` and `previousPath`: Final and previous document coordinates
-  - `commit`: The published commit
-- `on.textChange` (`OnTextChange` *(optional)*):
+  - `editor`: The active editor instance
+  - `commit`: The published commit containing steps, changed node keys, and before/after snapshots
+- `on.textChange` (`(ctx: { readonly commit: Commit; readonly editor: Editor }) => void` *(optional)*):
 
   Called whenever committed text changes.
 
-  ```ts
-  type OnTextChange = (
-    ctx: PluginContext & EditorTextChangeContext<Editor>
-  ) => HandlerReturnType;
-  ```
+  **Context fields:**
 
-  **Parameters:**
-
-  - `node`: The parent node containing the text that changed
-  - `previousText`: The text content before the operation
-  - `text`: The text content after the operation
-  - `path` and `previousPath`: Final and previous document coordinates
-  - `commit`: The published commit
-- `on.keyDown` (`DOMHandler` *(optional)*):
+  - `editor`: The active editor instance
+  - `commit`: The published commit containing text steps and before/after snapshots
+- `on.keyDown` (`(ctx: { editor: Editor; event: KeyboardEvent; store: StateStore<any> }) => boolean | void` *(optional)*):
 
   Handles a React `keydown` event. Return `true` to stop Plate from running
   default editor behavior, shortcuts, or later handlers for that event;
   returning `false` or `undefined` lets editor handling continue. DOM events use
   prefixless camelCase names; capture handlers use names such as `keyDownCapture`.
-- `on.paste` (`DOMHandler` *(optional)*): Handles a React `paste` event.
-- `on.pointerSelectionEnd` (`(ctx: PluginContext & { selection: Range }) => void` *(optional)*):
+- `on.paste` (`(ctx: { editor: Editor; event: ClipboardEvent; store: StateStore<any> }) => boolean | void` *(optional)*): Handles a React `paste` event.
+- `on.pointerSelectionEnd` (`(ctx: { editor: Editor; selection: Range }) => void` *(optional)*):
 
   Called once per mouse selection made in the editor's own text, with the final
   range, after the browser and the editor finish writing it, including a press
@@ -222,8 +207,8 @@ only receive `editor`; use an exact typed plugin portal there.
   An element property's `landing` option, `'preserve' | 'rebase' | 'adopt'`
   with `preserve` by default, says whether where content lands may change it;
   a text drag that moves may change only `rebase` and `adopt` properties, and
-  `editorReads.transfer.adopt` may set only `adopt` ones.
-  Inside `update`, `tx.nodes.set(props, options)` accepts a typed property patch,
+  `transferAccept` / `sliceLandingFacet` may set only `adopt` ones.
+  Inside `editor.update`, `nodesSet(tx, props, options)` accepts a typed property patch,
   while `unset(key, options)` removes exact properties. Aliases use the exact
   authored property handle's key in a computed patch. Prefix families and
   cross-node behavior use semantic update methods.
@@ -359,24 +344,16 @@ only receive `editor`; use an exact typed plugin portal there.
   when no element needs attributes.
 
   ```tsx
-  import { definePlugin, usePluginStore } from "platejs/react";
+  import { definePlugin, pluginStoreFacet, provide } from 'platejs';
 
-  const ActiveFirstBlockPlugin = definePlugin("activeFirstBlock", {
-    initialState: { active: false },
-    render: {
-      useViewElementAttributes({ editor, plugin, view }) {
-        const active = usePluginStore(
-          editor,
-          plugin,
-          (state) => state.active
-        );
-        const key = view.key([0]);
-
-        return active && key
-          ? [{ attributes: { "data-active": "true" }, key }]
-          : [];
-      },
-    },
+  const ActiveFirstBlockPlugin = definePlugin({
+    key: 'activeFirstBlock',
+    build: () => [
+      provide(pluginStoreFacet, {
+        initialState: { active: false },
+        key: 'activeFirstBlock',
+      }),
+    ],
   });
   ```
 
@@ -425,9 +402,9 @@ only receive `editor`; use an exact typed plugin portal there.
 
   Plugin or plugin descriptors that cannot be installed
   with this plugin. Import both reference types from `platejs`.
-- `readMiddleware` (`PluginReadMiddlewareFactory`):
+- `sliceExportFacet`, `sliceImportFacet`, `sliceLandingFacet`, `nodeSelectableFacet` (`Facet<ReadHookFn>`):
 
-  Typed middleware over declared Plate `editorReads` descriptors.
+  Typed read hooks provided via `provide(sliceLandingFacet, ({ editor, input, next }) => ...)`.
 
   Handlers run in plugin installation order, with the first installed plugin as
   the outermost wrapper around downstream handlers and the default
@@ -437,15 +414,15 @@ only receive `editor`; use an exact typed plugin portal there.
   handlers and the default, or call `next()` or `next(overrideInput)` at most
   once (a second `next()` call throws).
 
-  `editorReads.slice.landing` shapes what a paste lands after command handlers
+  `sliceLandingFacet` shapes what a paste lands after command handlers
   delegate to the default replacement. A block duplicate runs it too, after
-  `editorReads.slice.export`, with intent `copy` and a `beside` target that
-  names no block. Its `state` reads the command's current
+  `sliceExportFacet`, with intent `copy` and a `beside` target that
+  names no block. Its hook reads the command's current
   draft in the root the paste lands in, so a path in `target.block` resolves
   there. Its input has the handlers' slice as
   `source`, what fits `maxLength` as `slice`, the `target` the editor
   resolved, and an `intent` of `copy` for a paste or a copied text drop, or
-  `move` for a text drag that moves. A move refuses with `lossy` when the read
+  `move` for a text drag that moves. A move refuses with `lossy` when the hook
   changes the moved text or marks, or the type or properties of a block the
   move carries, except properties declared `landing: 'rebase'` or `'adopt'`.
   It does not check the block the moved text joins at the drop point or the
@@ -457,40 +434,37 @@ only receive `editor`; use an exact typed plugin portal there.
   target is `empty` for a caret in an empty block, or `context` with the block
   where the paste starts. When the paste replaces selected blocks whole, that
   is the innermost block where the first selected block starts, such as a
-  quote's first paragraph. The read returns the `slice` to fit. The
+  quote's first paragraph. The hook returns the `slice` to fit. The
   editor cuts it the same way, to what fits `maxLength` after crediting the
-  replaced text. The read may also add `replaceEmpty`, whole blocks
+  replaced text. The hook may also add `replaceEmpty`, whole blocks
   that replace an `empty` target. The editor checks that proposal against the schema and
   `maxLength`, and fits `slice` when the proposal does not fit. The first
   replacing block keeps all of the target's properties when its type matches,
   what the schema allows when it is a text block of another type, and none when
   it is an object or void. It never keeps `omitTargetProperties`. The
-  [Clipboard guide](/docs/clipboard#where-a-paste-lands) has an example. A middleware
+  [Clipboard guide](/docs/clipboard#where-a-paste-lands) has an example. A hook
   that rewrites `slice` must rewrite or drop `replaceEmpty`. A terminal handler
-  bypasses this read. Raw `tx.slice.replace` and `state.slice.fit` do not run
-  it. Import the descriptor and the
-  `SliceLanding`, `SliceLandingInput` and `SliceLandingTarget` types from
-  `platejs`.
+  bypasses this facet. Raw `sliceReplace` and `sliceFit` do not run
+  it.
 
-  `editorReads.transfer.adopt` returns the properties a block copy or move
-  takes where it lands, as `TransferPatch` entries; the
-  [Drag and drop page](/docs/dnd#shape-dropped-blocks) has an example. Its
-  `TransferAdoptInput` and `TransferPatch` types also come from `platejs`.
-- `commands` (`PluginDefinitionInput['commands']`):
+  `transferAccept` customizes block copy, move, and side-drop transfers; the
+  [Drag and drop page](/docs/dnd#shape-dropped-blocks) has examples.
+- `override(Command, handler, options?)`:
 
-  Pure typed command interceptors declared with `handle` or `around`. DOM paste
-  policy intercepts `domCommands.insertData` here and returns a transaction spec
-  from `state.transaction(...)`.
-- `corrections` (`readonly EditorCorrection[]`): Deterministic changed-range structural repairs.
-- `stateFields` (`readonly EditorStateField[]`): Typed persisted or runtime state descriptors.
-- `effectTypes` (`readonly EditorEffectType[]`): Typed commit-effect descriptors and codecs.
-- `contributions` (`readonly PluginContribution[]`):
+  Registers a precedence-ordered interceptor for a command token created with
+  `defineCommand` (such as `InsertData`, `InsertText`, `InsertBreak`, or
+  `ReplaceSlice`). Handlers receive `{ tx, input, next }` and call `next()` to
+  delegate.
+- `correctionFacet` (`Facet<CorrectionEntry>`): Deterministic changed-range structural repairs executed at transaction commit time.
+- `defineStateField` (`EditorStateField<T>`): Typed persisted or runtime state field descriptors.
+- `defineEffect` (`EditorEffectType<TPayload>`): Typed commit-effect descriptors and history replay tokens registered via `historyRegister`.
+- `contributionFacet` (`Facet<ContributionEntry>`):
 
   Ordered values bound to typed plugin points. Use them for declarative values
   collected by a specific plugin owner. Clipboard ingress composes through the
   `domCommands.insertData` command.
 
-  `transferVeto` refuses a drag, keyboard move or `editor.api.transfer`
+  `transferVeto` refuses a drag, keyboard move or `transferMove`
   landing. `nodeWriteVeto` refuses a type change, wrap or unwrap of a node, as
   [Roots](/docs/roots#content-roots) shows. Import both from `platejs`.
 - `activate` (`PluginDefinitionInput['activate']`):
@@ -594,57 +568,30 @@ only receive `editor`; use an exact typed plugin portal there.
 
 **Methods**
 
-- `configure` (`(config: PluginConfiguration<D> | ((context: PluginContext<D>) => PluginConfiguration<D>)) => ConfiguredPlugin<D>`):
+- `configure` (`(options: Partial<O> & { component?: unknown; enabled?: boolean; initialState?: unknown; initialViewState?: unknown; renderStatic?: unknown }) => PluginNode`):
 
-  Applies one terminal consumer configuration and returns a descriptor that
-  cannot be configured or extended again. Use the object form for definition
-  fields. The callback form can derive existing `initialState`, `on`, `render`,
-  or `shortcuts` from the resolved editor context. Contextual plugins
-  declared before this call read the configured values, while the configuration
-  remains the final override.
+  Returns a configured `PluginNode` merging `options` over the plugin's defaults
+  (and optional cross-cutting overrides `component`, `enabled`, `initialState`,
+  `initialViewState`, `renderStatic`). Multiple `.configure()` calls for the
+  same plugin key compose in order, with later defined fields winning.
 
   ```ts
   HeadingPlugin.configure({
     rules: { break: { empty: 'reset' } },
   });
   ```
-- `extend` (`<TPlugin extends PluginExtendInput<D>>(plugin: TPlugin) => Plugin`):
+- `override` (`<In, Out>(command: Command<In, Out>, handler: CommandOverrideHandler<In, Out>, options?: { precedence?: Precedence }) => PluginNode`):
 
-  Adds a contribution to an imported/prebuilt descriptor, a shared factory the
-  constructor cannot access, or types introduced by an earlier contribution. Put independent
-  fields directly in `definePlugin()`. Complete
-  every `.extend()` call before applying consumer `.configure()`. The returned
-  `Plugin` carries the contribution's inferred capabilities.
+  Contributes a precedence-ordered interceptor for any `Command` created with
+  `defineCommand`. Handlers receive `{ tx, input, next }` and can transform
+  input, short-circuit, or delegate via `next()`.
+- `provide` (`<In, Out>(token: Facet<In, Out>, value: In, options?: { precedence?: Precedence }) => PluginNode`):
 
-  The contribution fields have distinct owners:
-
-  - `api`: plugin-scoped immutable services
-  - `read`: snapshot or transaction-local reads
-  - `selectors`: pure projections of editor-local plugin state
-  - `update`: plugin-scoped transaction-bound mutations
-  - `readMiddleware`, `commands`, `corrections`, `stateFields`, `effectTypes`,
-    `contributions`, `on`, `activate`, and
-    `validate`: editor capabilities declared directly on the plugin
-  - `formats`: the declaration returned by context-bound `defineFormats`
-
-  Independently reusable standalone Plate descriptors use
-  `definePlugin` from `platejs`. Plate plugins declare the same
-  native capabilities at their root.
-
-  Use `defineFormats(map)` for self mappings and
-  `defineFormats(TargetPlugin, map)` for foreign mappings. The helper injects the
-  foreign target. The semantic keys are `html`, `markdown`, `plainText`, and
-  `docx`; `html` accepts one schema-aware rule or a non-empty ordered rule tuple.
-  Whole-payload MIME handling belongs to `dataTransferFormats`. Do not author
-  direct maps, add a manual `target`, or annotate mapping callback parameters.
-
-  `definePlugin()` owns every independent declaration
-  field, including `api`, `read`, `selectors`, `update`, editor fields, and
-  `formats`.
-
-  `definePlugin`, `.extend()`, `.configure()`, and `toReactPlugin()` validate their
-  input keys against closed allowlists at runtime and throw a `TypeError` when an
-  object contains an unknown field.
+  Contributes a value to a `Facet` created with `defineFacet` (or any built-in
+  facet such as `schemaFacet`, `pluginStoreFacet`, `domEventFacet`,
+  `lifecycleFacet`, `correctionFacet`, `invariantFacet`, `keymapFacet`,
+  `inputRuleFacet`, `formatFacet`, `contributionFacet`, `componentFacet`,
+  `injectFacet`, `decorationFacet`, or `slotFacet`).
 
 ### Parameterized plugin factories
 
@@ -653,59 +600,67 @@ options without mutating a shared plugin:
 
 - `.create(options)`: builds a plugin descriptor for `options`.
 - `.require(...keys)`: returns a factory that throws if any named option key is `null` or `undefined` when `.create(options)` runs.
-- `.map(stage)`: returns a factory that applies an `.extend(stage)` step to each created descriptor.
+- `.map(stage)`: returns a factory that applies an extra configuration stage to each created descriptor.
 
-## Plugin context
+## Runtime plugin access
 
-**Attributes**
+**Helpers (`platejs`)**
 
-| Name | Type | Description |
+| Name | Signature | Description |
 | --- | --- | --- |
-| `editor` | `Editor` | The current editor instance. |
-| `plugin` | `PluginContext<D>['plugin']` | The current plugin supplied by the callback. Let the constructor or plugin infer it. Consumer code obtains its portal by passing the descriptor to `editor.plugin(MyPlugin)` or `useEditor().plugin(MyPlugin)`. |
-| `store` | `PluginStore<D>` | Reads, updates, and subscribes to the current plugin's editor-local state. Named selectors are pure functions of that state. |
-| `viewStore` | `PluginViewStore<D>` | Reads, updates, and subscribes to the current plugin's state in one view. The `api` factory and the plugin portal receive it, bound to the view they are built for. |
-| `viewStoreOf` | `PluginViewStoreOf<D>` | Returns the current plugin's state in the view a read state or transaction runs in: a reader for a read `state`, a writer for a `tx`. `.extend` callbacks receive it instead of `viewStore`, because one plugin definition serves every view. It does not accept an editor. |
-
-The `formats` callback receives `PluginFormatAuthoringContext<D>` instead of
-the general plugin context. It contains `defineFormats` and `schema`; it does
-not expose `editor`, `store`, selection, metadata, or fields. Runtime mapping
-callbacks receive frozen plugin state and the operation-specific registry,
-schema, model, and diagnostic context.
+| `hasPlugin` | `(reader: Reader, plugin: string \| { key: string }) => boolean` | Returns `true` when the plugin is installed and enabled on the editor. |
+| `pluginOptions` | `<TOpts>(reader: Reader, plugin: string \| { key: string }) => TOpts \| undefined` | Returns the frozen merged options object for an installed plugin. |
+| `pluginElementType` | `(reader: Reader, plugin: string \| { key: string; type?: string }) => string` | Returns the schema element type registered for the plugin, falling back to `plugin.key`. |
+| `getPluginStore` | `<T>(editor: Editor, plugin: string \| { key: string }) => StateStore<T>` | Reads, updates, and subscribes to the plugin's per-editor reactive store. |
+| `getPluginViewStore` | `<T>(editor: Editor, plugin: string \| { key: string }) => StateStore<T>` | Reads, updates, and subscribes to the plugin's per-view reactive store. |
+| `facet` | `<In, Out>(reader: Reader, token: Facet<In, Out>) => Out` | Reads the combined output of any compiled `Facet`. |
 
 For more detailed information on specific aspects of Plate plugins, refer to the individual guides on [Plugin Configuration](/docs/plugin), [Plugin Methods](/docs/plugin-methods), [Plugin Context](/docs/plugin-context), [Plugin Components](/docs/plugin-components), and [Plugin Shortcuts](/docs/plugin-shortcuts).
 
 ## Generic types
 
-Use `DefinitionOf<typeof Plugin>` as the sole public way to extract a
-descriptor's inferred definition.
+`PluginSpec<O>` and `PluginHandle<O>` parameterize the options object `O`
+inferred from `definePlugin({ key, options?, build })`.
 
 **Attributes**
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `D` | `BasePluginDefinition` | The inferred definition contract, including `name`, `initialState`, `initialViewState`, `api`, `read`, `update`, selectors, dependencies, and schema inference. |
+| `O` | `object` | The plugin's options contract passed to `build({ options })` and merged by `.configure(partial)`. |
 
 Usage example:
 
 ```typescript
+import {
+  type Editor,
+  type Transaction,
+  definePlugin,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
+  selectionCollapse,
+} from 'platejs';
+
 export type MyPluginState = {
   customOption: boolean;
 };
 
-export const MyPlugin = definePlugin("myPlugin", {
-  initialState: {
-    customOption: false,
-  } satisfies MyPluginState,
-  api: ({ store }) => ({
-    getData: () => String(store.get("customOption")),
-  }),
-  update: ({ tx }) => ({
-    run: () => selectionCollapse(tx),
-  }),
+export const MyPlugin = definePlugin({
+  key: 'myPlugin',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: {
+        customOption: false,
+      } satisfies MyPluginState,
+      key: 'myPlugin',
+    }),
+  ],
 });
 
-type MyDefinition = DefinitionOf<typeof MyPlugin>;
+export const getMyPluginData = (editor: Editor) =>
+  String(getPluginStore<MyPluginState>(editor, MyPlugin).get('customOption'));
+
+export const runMyPlugin = (tx: Transaction) => selectionCollapse(tx);
 ```
 
 ## Pro and Business
@@ -714,6 +669,6 @@ Run [`Plate Verify CI`](/docs/business/verify) in your own CI pipeline to fuzz c
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['definePlugin', 'defineCommand', 'defineEffect', 'defineStateField', 'definePluginPoint', 'definePluginCompartment', 'defineInputRule', 'PluginPublicationError', 'PLUGINS']} />
+<ApiReference entrypoint="platejs" symbols={['definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'schemaContribution', 'nodeSchema', 'markSchema', 'defineCommand', 'defineEffect', 'defineStateField', 'definePluginPoint', 'definePluginCompartment', 'defineInputRule', 'PLUGINS']} />
 
 <ApiReference entrypoint="platejs/react" symbols={['toReactPlugin']} />

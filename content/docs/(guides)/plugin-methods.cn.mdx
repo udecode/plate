@@ -10,7 +10,7 @@ description: 编写和配置 Plate 插件。
 
 | 方法 | 用途 | 类型行为 |
 | --- | --- | --- |
-| `.extend()` | 适配 import/prebuilt descriptor、使用 constructor 无法访问的 shared factory，或消费前一阶段类型。 | 扩展插件类型。 |
+| `definePlugin({ key, build })` | 声明插件 key、默认 options 与 `build()` 返回的 facet/命令/插件贡献。 | 返回类型化 `PluginHandle`。 |
 | `.configure()` | 为一个用户覆盖现有字段。 | 终结调用，不扩展类型。 |
 
 `definePlugin()` 拥有所有互相独立的作者贡献：
@@ -31,41 +31,32 @@ description: 编写和配置 Plate 插件。
 
 ## 使用 Constructor Context
 
-互相独立的字段及其 context callback 放进 constructor。只有 import/prebuilt
-declaration 或前一阶段新增的类型才使用 `.extend()`。
+互相独立的贡献都直接从 `definePlugin({ key, build })` 的 `build()` 返回，按需复用其他插件或 facet 辅助函数即可。
 
 ```tsx title="counter-plugin.tsx" showLineNumbers
-import { definePlugin, usePluginStore } from 'platejs/react';
-import { textInsert } from 'platejs';
+import { definePlugin, pluginStoreFacet, provide } from 'platejs';
+import { usePluginStore } from 'platejs/react';
 
 export type CounterPluginState = {
   value: number;
 };
 
-export const CounterPlugin = definePlugin('counter', {
-  api: ({ store }) => ({
-    isEmpty: () => store.get('value') === 0,
-  }),
-  initialState: {
-    value: 0,
-  } satisfies CounterPluginState,  selectors: {
-    doubled: (state, factor: number) => state.value * factor,
-    isEven: (state) => state.value % 2 === 0,
-  },
-  update: ({ store, tx }) => ({
-    insertLabel: () => {
-      textInsert(tx, `Count: ${store.get('value')}`);
-    },
-  }),
+export const CounterPlugin = definePlugin({
+  key: 'counter',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { value: 0 } satisfies CounterPluginState,
+      key: 'counter',
+    }),
+  ],
 });
 
 export function CounterValue() {
-  const doubled = usePluginStore(CounterPlugin, 'doubled', 2);
-  const isEven = usePluginStore(CounterPlugin, 'isEven');
+  const value = usePluginStore(CounterPlugin, (state) => state.value);
 
   return (
     <span>
-      {doubled} / {isEven ? 'even' : 'odd'}
+      {value * 2} / {value % 2 === 0 ? 'even' : 'odd'}
     </span>
   );
 }
@@ -74,16 +65,16 @@ export function CounterValue() {
 在插件旁导出独立辅助函数，让调用方按需导入并在事务中直接组合：
 
 ```ts title="counter-helpers.ts" showLineNumbers
-import { type Editor, type Transaction, textInsert } from 'platejs';
+import { type Editor, type Transaction, textInsert, getPluginStore } from 'platejs';
 
 import { CounterPlugin } from './counter-plugin';
 
 export function counterIsEmpty(editor: Editor): boolean {
-  return editor.plugin(CounterPlugin).store.get('value') === 0;
+  return getPluginStore(editor, CounterPlugin).get('value') === 0;
 }
 
 export function counterInsertLabel(editor: Editor): void {
-  const count = editor.plugin(CounterPlugin).store.get('value');
+  const count = getPluginStore(editor, CounterPlugin).get('value');
 
   editor.update((tx) => {
     textInsert(tx, `Count: ${count}`);
@@ -105,71 +96,59 @@ middleware、state/effect/facet/selection descriptor、contribution、
 lifecycle、activation 和 validation。
 
 ```ts title="single-line-plugin.ts" showLineNumbers
-import { definePlugin, editorCommands } from 'platejs';
+import { InsertBreak, definePlugin, override } from 'platejs';
 
-export const SingleLinePlugin = definePlugin('singleLine', {
-  commands: ({ handle }) => [
-    handle(editorCommands.insertBreak, ({ state }) =>
-      state.transaction(() => {})
-    ),
-  ],});
+export const SingleLinePlugin = definePlugin({
+  key: 'singleLine',
+  build: () => [override(InsertBreak, () => true)],
+});
 ```
 
-原生 callback 只接收对应的 Plate capability context。需要前一阶段的
-plugin store、read、API 或 update group 时，增加一次 `.extend()` 并在闭包中
-使用该能力。不要为了转发 owner context 新增 helper 参数：
+命令覆写通过 `tx` 读取事务状态（例如使用 `tx.getField(...)` 读取状态字段），并调用 `next()` 继续委派：
 
 ```ts title="trigger-plugin.ts" showLineNumbers
-import { definePlugin, editorCommands } from 'platejs';
+import {
+  InsertBreak,
+  definePlugin,
+  defineStateField,
+  override,
+} from 'platejs';
 
-export const TriggerPlugin = definePlugin('trigger', {
-  initialState: { enabled: true },}).extend(({ store }) => ({
-  commands: ({ handle }) => [
-    handle(editorCommands.insertBreak, ({ state }) => {
-      if (!store.get('enabled')) return false;
+const triggerEnabled = defineStateField({
+  key: 'trigger.enabled',
+  history: 'skip',
+  initial: () => true,
+});
 
-      return state.transaction(() => {});
+export const TriggerPlugin = definePlugin({
+  key: 'trigger',
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      if (!tx.getField(triggerEnabled)) return next();
+
+      return true;
     }),
   ],
-}));
+});
 ```
 
-独立复用的 Plate descriptor 使用从 `platejs` import 的
-`definePlugin`，然后把 descriptor 放进 `dependencies`。
+独立复用的 Plate 插件从 `platejs` 导入 `definePlugin`，并通过 `requires` 声明依赖。
 
-插件专用和 editor-wide host service 共用根级 `api` channel；Plate 会按插件
-name 投影它。不要发布两份实现。
+### 命令令牌与覆写
 
-### 纯命令构建器
-
-当操作需要可拦截、带类型的复用意图时，使用 `platejs` 的
-`defineCommand`。构建器返回 `false` 或冻结的 `TransactionSpec`。
-`state.transaction(...)` 构建 spec 但不发布；
-`tx.run(descriptor, input)` 在一次 update 中应用处理后的
-spec，编辑器拒绝该 update 时返回 `undefined`。像 `tx.run(InsertText, ...)` 这样由命令支撑的一次性更新会运行已安装的命令处理器，而对应的 `tx.run(InsertText, ...)` 是用于原子组合的原语，绝不会重新派发命令。
-
-`state.transaction(...)` 和 `state.transaction.extend(...)` 的 callback
-必须同步完成。返回 Promise 或 thenable 会抛错并丢弃 draft。先完成异步工作，
-再构建命令。
-
-使用 `handle(descriptor, handler)` 声明 fallback policy。返回 `false` 会继续
-下一个 handler 或 descriptor default。需要改写下游 input 或组合 prefix 时，
-使用 `around(descriptor, handler)`。`around` 只有调用 `next()` 或
-`next.after(prefix)` 才会委托；返回 `false` 会拒绝命令并停止 fallback。
-`next.after(prefix)` 会基于 prefix 产生的 state 运行下游行为。插件顺序决定
-handler 顺序；descriptor 会保留 input inference。
+当操作需要可拦截、带类型的复用意图时，使用 `platejs` 的 `defineCommand(name, (tx, input) => ...)`。在更新回调中通过 `tx.run(Command, input)` 执行命令。在插件的 `build()` 中使用 `override(Command, ({ input, next, tx }) => ...)` 注册拦截器：调用 `next()`（或 `next(rewrittenInput)`）委派给后续拦截器或默认实现，直接返回即可接管该命令。插件顺序和可选的 `{ precedence }` 决定执行顺序，命令令牌会保留输入与返回值类型。
 
 ### 拒绝处理与预检
 
-当准入检查通过 `EditorRefusalError` 拒绝更新（例如只读模式、schema 准入、锁定块、字段角色、Suggesting 或 sync 开启阶段）时，Plate 会回滚草稿并且不发布提交。`editor.update(...)` 和 `tx.run(...)` 返回 `undefined`，并通知拒绝监听器而不是抛出异常。`TypeError` 等意外程序错误不是拒绝，它们会回滚草稿并重新抛出。
+当准入检查通过 `EditorRefusalError` 拒绝更新（例如只读模式、schema 准入、锁定块、字段角色、Suggesting 或 sync 开启阶段）时，Plate 会回滚草稿并且不发布提交。`editor.update(...)` 返回 `undefined`，并通知拒绝监听器而不是抛出异常。`TypeError` 等意外程序错误不是拒绝，它们会回滚草稿并重新抛出。
 
-当调用方需要区分 `committed`、`unchanged` 和 `refused`，且不想触发 UI 拒绝监听器时，使用 `editor.update.result(policy?, fn)`：
+当调用方需要区分 `committed`、`unchanged` 和 `refused`，且不想触发 UI 拒绝监听器时，使用 `updateResult(editor, fn, policy?)`：
 
 ```ts title="refusal-handling.ts" showLineNumbers
 import { isLockRefusal } from 'platejs/lock';
-import { textInsert } from 'platejs';
+import { textInsert, updateResult } from 'platejs';
 
-const outcome = editor.update.result((tx) => {
+const outcome = updateResult(editor, (tx) => {
   textInsert(tx, 'Updated');
 });
 
@@ -201,29 +180,20 @@ proposed 文档，也就是接受所有待定建议后的文档上运行命令�
   不起作用。
 </Callout>
 
-命令声明 `locate`。它用 `place.location(target)` 映射每个存储目标；某个目标
-没有位置时返回 `null`，命令什么也不做：
+命令接收 `(tx, input)` 并在当前事务内运行：
 
 ```ts title="clear-highlight.ts" showLineNumbers
 import { defineCommand, type Location, nodesUnset } from 'platejs';
 
-export const clearHighlight = defineCommand<{ at?: Location }>(
+export const clearHighlight = defineCommand<{ at?: Location } | undefined>(
   'highlight.clear',
-  {
-    locate: (input, place) => {
-      if (input.at === undefined) return input;
+  (tx, input) => {
+    nodesUnset(tx, 'highlight', {
+      at: input?.at ?? [],
+      match: (node) => Boolean(Reflect.get(node, 'highlight')),
+    });
 
-      const at = place.location(input.at);
-
-      return at === null ? null : { ...input, at };
-    },
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
-        nodesUnset(tx, 'highlight', {
-          at: input.at ?? [],
-          match: (node) => Boolean(Reflect.get(node, 'highlight')),
-        });
-      }),
+    return true;
   }
 );
 ```
@@ -243,22 +213,7 @@ import {
   txSelection,
   type Location, marksAdd, nodesUnset, selectionCollapse } from 'platejs';
 
-export const HighlightPlugin = definePlugin('highlight', {
-  update: ({ tx }) => ({
-    clear: txLocate(locateAt(0), ({ at = [] }: { at?: Location } = {}) => {
-      nodesUnset(tx, 'highlight', {
-        at,
-        match: (node) => Boolean(Reflect.get(node, 'highlight')),
-      });
-    }),
-    setColor: txLocate(false, (color: string) => {
-      marksAdd(tx, 'highlight', color);
-    }),
-    toStart: txSelection(() => {
-      selectionCollapse(tx, { edge: 'start' });
-    }),
-  }),
-});
+export const HighlightPlugin = definePlugin({ key: 'highlight', build() { return []; } });
 ```
 
 | Helper | 用途 |
@@ -267,7 +222,7 @@ export const HighlightPlugin = definePlugin('highlight', {
 | `locateAt(index, ...keys)` | 为 `index` 处的 options 参数生成 `locate`，目标位于 `keys` 下，默认是 `at`。 |
 | `txLocate(false, method)` | 参数中不含位置的方法。 |
 | `txSelection(method)` | 只移动选区的方法。它在存储文档上运行，修改内容时会抛错。 |
-| `txOnly(method)` | 只改变当前事务的控制方法，例如 `tx.history.merge()`。在 `tx` 上调用它。通过 `editor.update.<plugin>` 或插件门户的一次性调用会抛错。 |
+| `txOnly(method)` | 只改变当前事务的控制方法，例如 `historyMerge(tx)`。在 `editor.update(tx => ...)` 的 `tx` 上调用它；脱离活动事务的一次性调用会抛错。 |
 
 在 Plate 插件定义中（最多两层嵌套），带参数的 update 方法如果没有用 `txLocate`、
 `txSelection` 或 `txOnly` 包装，TypeScript 会在编译时拒绝它。运行时，任意嵌套层
@@ -282,8 +237,10 @@ export const HighlightPlugin = definePlugin('highlight', {
 
 ```ts
 // 光标位于 `header` root。
-editor.update.highlight.clear(); // 清除整个 header 中的高亮
-editor.update.highlight.clear({ at: bodyBlock }); // 清除主文档中的一个块
+editor.update((tx) => {
+  tx.run(clearHighlight); // 清除整个 header 中的高亮
+  tx.run(clearHighlight, { at: bodyBlock }); // 清除主文档中的一个块
+});
 ```
 
 目标分属两个 root 时，方法运行前就会抛错。`txSelection` 和 `txOnly` 方法，以及传入
@@ -294,22 +251,12 @@ editor.update.highlight.clear({ at: bodyBlock }); // 清除主文档中的一个
 
 `formats` 描述一个插件的 schema 如何映射到 semantic HTML、Markdown、structural
 plain text 和 DOCX。它的窄 authoring callback 只暴露 `defineFormats` 与静态
-schema binding，可在 constructor 与 `.extend()` 中使用。
+schema binding，可在 `build()` 的格式与 schema 贡献中使用。
 
 ```ts title="strong-plugin.ts" showLineNumbers
-import { definePlugin, property } from 'platejs';
+import { definePlugin, property, schemaContribution } from 'platejs';
 
-export const StrongPlugin = definePlugin('strong', {
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        decode: () => true,
-        decodeOnly: true,
-        match: [{ tag: 'strong' }],
-      },
-    }),
-  schema: { mark: property.boolean() },
-});
+export const StrongPlugin = definePlugin({ key: 'strong', build() { return [schemaContribution({ mark: property.boolean() }, 'strong')]; } });
 ```
 
 Self mapping 使用 `defineFormats(map)`，foreign mapping 使用
@@ -360,6 +307,8 @@ export const AppHeadingPlugin = HeadingPlugin.configure({
 直接配置必需依赖的描述符，并把完整描述符放在同一个应用或 registry 插件数组中。
 
 ```ts
+import { pluginStoreFacet, provide } from 'platejs';
+
 type CellPluginState = {
   padding: number;
 };
@@ -368,12 +317,9 @@ const initialState: CellPluginState = {
   padding: 12,
 };
 
-const CellPlugin = definePlugin('cell', {
-  initialState,});
+const CellPlugin = definePlugin({ key: 'cell', build() { return [provide(pluginStoreFacet, { key: 'cell', initialState: initialState })]; } });
 
-const GridPlugin = definePlugin('grid', {
-  dependencies: [CellPlugin],
-});
+const GridPlugin = definePlugin({ key: 'grid', build() { return []; } });
 
 export const AppGridPlugins = [
   GridPlugin,

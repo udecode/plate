@@ -207,7 +207,7 @@ DOCX 导出将 `node.value` 写为普通内联文本。
 |-----|---------|-----|
 | `BaseDatePlugin` | `platejs/date` | 无头内联空日期插件。 |
 | `DatePlugin` | `platejs/date` | React 日期插件。 |
-| `editor.plugin(BaseDatePlugin).update.insert(input?, options?)` | `BaseDatePlugin` update | 从 `Date` 或字符串 `value` 插入日期，支持节点插入选项。 |
+| `dateInsert(target, input?, options?)` | `platejs/date` | 从 `Date` 或字符串 `value` 插入日期，支持节点插入选项。 |
 | `formatDateValue(date)` | `platejs/date` | 将 `Date` 对象的本地日期格式化为 `YYYY-MM-DD`。 |
 | `parseCanonicalDateValue(value)` | `platejs/date` | 对有效的 `YYYY-MM-DD` 日期返回 `Date`，否则返回 `undefined`。 |
 | `DateElement` | `platejs/date` | 包含单个必填 `value` 的元素类型。 |

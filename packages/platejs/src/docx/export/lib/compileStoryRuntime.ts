@@ -2,11 +2,13 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  type Path,
+  getPluginStore,
+  hasPlugin,
   isElementNode,
-  rangeEdges,
   nodeKey,
   nodesGet,
+  type Path,
+  rangeEdges,
 } from '../../../core';
 import type {
   DocxBlockProps,
@@ -359,13 +361,13 @@ export const createDocxStoryRuntime = (
     listPlugin !== undefined && listPlugin.enabled !== false;
   const defaultLevelStyles: ListStyleScheme | undefined = (() => {
     if (!listInstalled) return undefined;
-    if (!detachedSchema && listPlugin.handle) {
-      const portal = editor.plugin(listPlugin.handle) as unknown as {
-        installed?: boolean;
-        store?: { get?: () => { defaultLevelStyles?: ListStyleScheme } };
-      };
-
-      if (portal?.installed) return portal.store?.get?.()?.defaultLevelStyles;
+    if (!detachedSchema && hasPlugin(editor, 'list')) {
+      const storeState = getPluginStore<{
+        defaultLevelStyles?: ListStyleScheme;
+      }>(editor, 'list').get();
+      if (storeState?.defaultLevelStyles !== undefined) {
+        return storeState.defaultLevelStyles;
+      }
     }
 
     return (
@@ -419,17 +421,13 @@ export const createDocxStoryRuntime = (
             editor,
             storyDocument,
             () =>
-              editor.read((state) =>
-                getOperationContext(
-                  ownerPlugin,
-                  Object.freeze({
-                    ...state,
-                    schema: storySchema,
-                    value: () =>
-                      storyDocument as ReturnType<typeof state.value>,
-                  }),
-                  operationKey
-                )
+              getOperationContext(
+                ownerPlugin,
+                Object.freeze({
+                  schema: storySchema,
+                  value: () => storyDocument,
+                }),
+                operationKey
               )
           );
 
@@ -516,63 +514,45 @@ export const createDocxStoryRuntime = (
         const keyView = getRootView(loc?.root ?? root);
 
         try {
-          return withDocumentViewRead(keyView, () =>
-            keyView.read((state) => {
-              let direct: string | undefined;
-              try {
-                const raw = nodeKey(state, loc?.path ?? target);
-                direct =
-                  raw !== null && raw !== undefined ? String(raw) : undefined;
-              } catch {
-                direct = undefined;
-              }
-              if (direct) return direct;
-              const viewNode = loc ? nodesGet(state, loc.path)?.[0] : undefined;
+          return withDocumentViewRead(keyView, () => {
+            let direct: string | undefined;
+            try {
+              const raw = nodeKey(keyView, loc?.path ?? target);
+              direct =
+                raw !== null && raw !== undefined ? String(raw) : undefined;
+            } catch {
+              direct = undefined;
+            }
+            if (direct) return direct;
+            const viewNode = loc ? nodesGet(keyView, loc.path)?.[0] : undefined;
 
-              if (isElementNode(viewNode)) {
-                const rawPath = nodeKey(state, viewNode);
-                const viaPath =
-                  rawPath !== null && rawPath !== undefined
-                    ? String(rawPath)
-                    : undefined;
-                if (viaPath) return viaPath;
-              }
-              if (
-                isElementNode(target) &&
-                typeof target.id === 'string' &&
-                target.id.length > 0
-              ) {
-                return target.id;
-              }
-              return loc
-                ? `${storyName}:${loc.root}:${loc.path.join('.')}`
-                : undefined;
-            })
-          );
+            if (isElementNode(viewNode)) {
+              const rawPath = nodeKey(keyView, viewNode);
+              const viaPath =
+                rawPath !== null && rawPath !== undefined
+                  ? String(rawPath)
+                  : undefined;
+              if (viaPath) return viaPath;
+            }
+            if (
+              isElementNode(target) &&
+              typeof target.id === 'string' &&
+              target.id.length > 0
+            ) {
+              return target.id;
+            }
+            return loc
+              ? `${storyName}:${loc.root}:${loc.path.join('.')}`
+              : undefined;
+          });
         } catch {
           return loc
             ? `${storyName}:${loc.root}:${loc.path.join('.')}`
             : undefined;
         }
       },
-      listOrdinal: (root, element, path) => {
-        const view = getRootView(root);
-
-        if (listPlugin?.handle) {
-          const portal = view.plugin(listPlugin.handle);
-          const pluginRead = portal.installed
-            ? (Reflect.get(portal, 'read') as
-                | { readonly ordinal?: (p: Path) => number | undefined }
-                | undefined)
-            : undefined;
-          const ordinalFn = pluginRead?.ordinal;
-
-          if (typeof ordinalFn === 'function') {
-            return withDocumentViewRead(view, () => ordinalFn(path) ?? 1);
-          }
-        }
-        return getDocumentListOrdinal(storyDocument, root, element) ?? 1;
-      },
+      listOrdinal: (root, element, _path) =>
+        getDocumentListOrdinal(storyDocument, root, element) ?? 1,
       readFormatContext: (root, ownerName) => {
         const view = getRootView(root);
         let byOwner = formatContextCache.get(view);
@@ -590,25 +570,14 @@ export const createDocxStoryRuntime = (
           throw new Error(`DOCX format owner "${ownerName}" is not installed.`);
         }
         const resolved = withDocumentViewRead(view, () =>
-          view.read((state) =>
-            getOperationContext(ownerPlugin, state, operationKey)
-          )
+          getOperationContext(ownerPlugin, view.state, operationKey)
         );
 
         byOwner.set(ownerName, resolved);
 
         return resolved;
       },
-      readPlugin: (root, target) => {
-        if (!target) return undefined;
-        const view = getRootView(root);
-
-        return withDocumentViewRead(view, () => {
-          const handle = view.plugin(target);
-
-          return handle.installed ? Reflect.get(handle, 'read') : undefined;
-        });
-      },
+      readPlugin: () => undefined,
       runInRoot: (root, fn) => withDocumentViewRead(getRootView(root), fn),
       schema: createDetachedEditorSchema(
         getCompiledEditorSchema(baseView),

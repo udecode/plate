@@ -1,5 +1,4 @@
-import type { ElementNode, Path } from '../core';
-import type { RootKey } from '../core/tree-api';
+import type { ElementNode, Path, RootKey } from '../core';
 import {
   buildFoldingRegions,
   type FoldingRegions,

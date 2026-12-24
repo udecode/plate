@@ -14,6 +14,7 @@ import {
   textDelete,
   textInsert,
   undo,
+  hasPlugin,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import { authoredPropose } from 'platejs/authored';
@@ -577,9 +578,10 @@ export const offsetPoint = (
 // so one Cmd+Z undoes the resulting suggestion without reviving the stroke.
 export const consumeGestureMark = (editor: Editor, markId: string): void => {
   if (!inkMark(editor, markId)) return;
-  const history = editor.plugin(HistoryPlugin);
-
-  if (history.installed && historySnapshot(editor).undos.length > 0) {
+  if (
+    hasPlugin(editor, HistoryPlugin) &&
+    historySnapshot(editor).undos.length > 0
+  ) {
     const prevRedos = historySnapshot(editor).redos.length;
 
     undo(editor);

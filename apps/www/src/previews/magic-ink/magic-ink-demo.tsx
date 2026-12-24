@@ -13,6 +13,7 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
+import { getPluginStore } from 'platejs';
 import { type InkTool, inkMarks, inkRemove } from 'platejs/ink';
 import {
   InkContent,
@@ -550,9 +551,10 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
   );
 
   React.useEffect(() => {
-    editor
-      .plugin(M.BaseMagicHighlightPlugin)
-      .store.set('pendingWords', pendingWords);
+    getPluginStore(editor, M.BaseMagicHighlightPlugin).set(
+      'pendingWords',
+      pendingWords
+    );
   }, [editor, pendingWords]);
 
   const runnableCount = actions.filter(M.isActionRunnable).length;
@@ -579,16 +581,18 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
         setHasRun(true);
         setReplacements({});
         setStructures({});
-        editor
-          .plugin(M.BaseMagicHighlightPlugin)
-          .store.set('appliedWords', out.rewrittenWords);
+        getPluginStore(editor, M.BaseMagicHighlightPlugin).set(
+          'appliedWords',
+          out.rewrittenWords
+        );
         timers.current.push(
           window.setTimeout(() => setStatusPill(null), 1600),
           window.setTimeout(
             () =>
-              editor
-                .plugin(M.BaseMagicHighlightPlugin)
-                .store.set('appliedWords', []),
+              getPluginStore(editor, M.BaseMagicHighlightPlugin).set(
+                'appliedWords',
+                []
+              ),
             2400
           )
         );

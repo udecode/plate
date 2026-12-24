@@ -1,6 +1,11 @@
 'use client';
 
-import { createTextSubstitutionInputRule, definePlugin } from 'platejs';
+import {
+  createTextSubstitutionInputRule,
+  definePlugin,
+  inputRuleFacet,
+  provide,
+} from 'platejs';
 
 const arrowsRule = createTextSubstitutionInputRule({
   patterns: [
@@ -97,19 +102,22 @@ const superscriptSymbolsRule = createTextSubstitutionInputRule({
   patterns: [{ format: '°', match: '^o' }],
 });
 
-const AutoformatShortcutsPlugin = definePlugin('autoformatShortcuts', {
-  inputRules: [
-    legalRule,
-    legalHtmlRule,
-    arrowsRule,
-    comparisonsRule,
-    equalityRule,
-    fractionsRule,
-    operatorsRule,
-    punctuationRule,
-    smartQuotesRule,
-    superscriptSymbolsRule,
-  ],
+const AutoformatShortcutsPlugin = definePlugin({
+  key: 'autoformatShortcuts',
+  build() {
+    return [
+      provide(inputRuleFacet, legalRule),
+      provide(inputRuleFacet, legalHtmlRule),
+      provide(inputRuleFacet, arrowsRule),
+      provide(inputRuleFacet, comparisonsRule),
+      provide(inputRuleFacet, equalityRule),
+      provide(inputRuleFacet, fractionsRule),
+      provide(inputRuleFacet, operatorsRule),
+      provide(inputRuleFacet, punctuationRule),
+      provide(inputRuleFacet, smartQuotesRule),
+      provide(inputRuleFacet, superscriptSymbolsRule),
+    ];
+  },
 });
 
 export const AutoformatKit = [AutoformatShortcutsPlugin];

@@ -134,7 +134,7 @@ editor.update((tx) =>
 
 ### 在引用与定义之间导航
 
-`editor.plugin(FootnotePlugin).api.focusDefinition` 和 `editor.plugin(FootnotePlugin).api.focusReference` 会将目标滚动到视图中，并通过 [导航反馈](/docs/navigation-feedback) 使其闪烁高亮。在可编辑视图中，它们还会将选区移动到目标位置并聚焦视图；在只读视图中，选区和焦点会保持原位。请从 `useEditor()` 返回的已挂载编辑器上调用它们：
+`platejs/footnote/react` 导出的 `footnoteFocusDefinition(editor, ref)` 和 `footnoteFocusReference(editor, ref)` 会将目标滚动到视图中，并通过 [导航反馈](/docs/navigation-feedback) 使其闪烁高亮。在可编辑视图中，它们还会将选区移动到目标位置并聚焦视图；在只读视图中，选区和焦点会保持原位。请从 `useEditor()` 返回的已挂载编辑器上调用它们：
 
 ```tsx
 footnoteFocusDefinition(editor, { ref: '3' });

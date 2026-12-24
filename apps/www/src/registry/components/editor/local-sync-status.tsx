@@ -13,6 +13,7 @@ import {
   UnplugIcon,
 } from 'lucide-react';
 import type {
+  Editor,
   EditorBranchConflict,
   EditorBranchConflictChoice,
   EditorBranchConflictKind,
@@ -33,9 +34,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 
-export type LocalSyncStatusEditor = Readonly<{
-  api: Readonly<{ localSync: LocalSyncApi }>;
-}>;
+export type LocalSyncStatusEditor = Editor;
 
 export type LocalSyncNotice = Readonly<{
   failed?: boolean;
@@ -131,9 +130,9 @@ const readSnapshot = (api: LocalSyncApi): LocalSyncSnapshot => {
 };
 
 const readLocalSyncApi = (
-  editor: Readonly<{ api: object }> | null
+  editor: Readonly<{ api?: object }> | null
 ): LocalSyncApi | null => {
-  if (!editor) return null;
+  if (!editor?.api) return null;
   const candidate = Reflect.get(editor.api, 'localSync');
 
   if (
@@ -235,7 +234,7 @@ const useLocalSync = (
     typeof (editor as any).getPort === 'function'
       ? (editor as any).getPort(LOCAL_SYNC_INTERNAL_PORT)
       : undefined) ??
-    readLocalSyncApi(contextEditor);
+    readLocalSyncApi(contextEditor as Readonly<{ api?: object }> | null);
   const getSnapshot = React.useCallback(
     () => (api ? readSnapshot(api) : null),
     [api]

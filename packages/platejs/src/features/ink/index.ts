@@ -1,14 +1,31 @@
 import {
+  childrenGet,
+  commitListener,
+  contributionFacet,
+  correctionFacet,
+  dataTransferFormatFacet,
   definePlugin,
   type Descendant,
+  domElementSpecFacet,
   type Editor,
-  type Path,
-  type Transaction,
+  hasPlugin,
+  InsertData,
   isElementNode,
-  childrenGet,
-  recordsGet,
-  valueGet,
+  lifecycleFacet,
+  nodeSchema,
   nodesSet,
+  override,
+  type Path,
+  pluginStoreFacet,
+  provide,
+  readStateOf,
+  recordDelete,
+  recordSetSchema,
+  renderStaticFacet,
+  slotFacet,
+  type Transaction,
+  valueGet,
+  writeClipboardSelection,
 } from '../../core';
 import { localAnnotationChecks } from '../../core/commit-pipeline';
 import { inkValidators, isInkWrite } from '../../core/ink-admission';
@@ -40,12 +57,14 @@ import {
   DIGITIZED,
   MARKS,
   referencedCopyIds,
+  ROUNDS,
 } from './lib/inkCodec.internal';
 import {
   reconcileRemoteInk,
   reconcileVnextInkLifecycle,
 } from './lib/inkLifecycle.internal';
 import { advanceInkPlaces } from './lib/inkPlaces.internal';
+import { INK_STROKE_TEXT_RECORD_SET } from './lib/inkStrokeText.internal';
 import { validateSuggestedInk } from './lib/inkSuggest.internal';
 import {
   renderInkDocumentSvgFor,
@@ -53,7 +72,6 @@ import {
 } from './lib/inkSvg.internal';
 import type {
   InkDocumentSvgOptions,
-  InkElement,
   InkPassage,
   InkPassageSvg,
   InkPassageSvgOptions,
@@ -267,31 +285,62 @@ function ensureInkBlockIdsInTx(tx: Transaction, deterministic: boolean): void {
   }
 }
 
-const inkTransfer = {
-  dataTransferFormats: [
-    {
-      encode: ({
-        editor,
-        slice,
-      }: {
-        editor: Editor;
-        slice:
+const inkCorrectionLastStepCount = new WeakMap<Transaction, number>();
+
+/** Headless plugin providing anchored document ink annotations and stroke commands. */
+export const InkPlugin = definePlugin({
+  build: () => [
+    nodeSchema({ type: 'ink', void: true }, 'ink'),
+    recordSetSchema({
+      names: [COPIES, DIGITIZED, MARKS, ROUNDS, INK_STROKE_TEXT_RECORD_SET],
+      pluginKey: 'ink',
+      prefixes: ['ink:'],
+    }),
+    provide(domElementSpecFacet, {
+      renderer: () => ({
+        foreignSurface: 'foreign-widget',
+        tag: 'div',
+        void: true,
+        widget: true,
+      }),
+      type: 'ink',
+    }),
+    provide(renderStaticFacet, {
+      options: {},
+      render: () => '<figure data-ink-canvas="true"></figure>',
+      type: 'ink',
+    }),
+    provide(pluginStoreFacet, {
+      initialState: createInitialInkViewState,
+      initialViewState: createInitialInkViewState,
+      key: 'ink',
+    }),
+    provide(slotFacet, {
+      component: [
+        { feature: 'writeClipboardSelection', intent: writeClipboardSelection },
+      ],
+      name: 'inputStages',
+      pluginKey: 'ink',
+    }),
+    provide(dataTransferFormatFacet, {
+      encode: ({ editor, slice }) => {
+        const read = createBaseInkRead(editor);
+        const marks = read.shownMarks();
+        if (!marks.length) return null;
+        const rawSlice = slice as
           | {
               content?: readonly Descendant[];
               fragment?: readonly Descendant[];
             }
-          | readonly Descendant[];
-      }) => {
-        const read = createBaseInkRead(editor);
-        const marks = read.shownMarks();
-        if (!marks.length) return null;
+          | readonly Descendant[]
+          | undefined;
         const nodes =
-          'content' in slice
-            ? slice.content
-            : 'fragment' in slice
-              ? slice.fragment
-              : Array.isArray(slice)
-                ? slice
+          rawSlice && typeof rawSlice === 'object' && 'content' in rawSlice
+            ? rawSlice.content
+            : rawSlice && typeof rawSlice === 'object' && 'fragment' in rawSlice
+              ? rawSlice.fragment
+              : Array.isArray(rawSlice)
+                ? rawSlice
                 : [];
         const blocks = collectSelectedInkBlocks(editor, nodes ?? []);
         return serializeInkClipboardPayload(
@@ -300,111 +349,22 @@ const inkTransfer = {
       },
       mimeType: INK_CLIPBOARD_MIME,
       scope: 'document',
-    },
-  ],
-};
-
-/** Headless plugin providing anchored document ink annotations and stroke commands. */
-export const InkPlugin = definePlugin<
-  'ink',
-  Record<never, never>,
-  InkElement,
-  BaseInkCommands,
-  BaseInkApi,
-  InkViewState
->({
-  activate: ({ editor }) => {
-    const ed = editor as Editor;
-    if (ed.state.readOnly) return;
-    const doc = valueGet(ed);
-    const schema = ed.state.schema as InkSchemaLike;
-    inkValidators.set(ed.kit.schema, (value, writes, actor) =>
-      validateSuggestedInk(schema, value, writes, actor)
-    );
-    localAnnotationChecks.set(
-      ed,
-      ({ before, steps, meta, replaced }) =>
-        !replaced &&
-        !meta.effects &&
-        !meta.__hasFieldChanges &&
-        !meta.__hasStoredMarksChange &&
-        steps.every(isInkWrite) &&
-        steps.every(
-          (step) => addedInkSteps.has(step) && step.prev === undefined
-        ) &&
-        validateSuggestedInk(schema, before, steps, readEditorAuthor(ed))
-    );
-    const seen = new Set<string>();
-    const missing: Path[] = [];
-
-    collectMissingOrDuplicateBlockIds(doc.children, schema, seen, missing);
-    if (doc.roots) {
-      for (const rootNodes of Object.values(doc.roots)) {
-        if (Array.isArray(rootNodes)) {
-          collectMissingOrDuplicateBlockIds(rootNodes, schema, seen, missing);
-        }
-      }
-    }
-    const marks = doc.records?.[MARKS];
-    const referenced = referencedCopyIds(marks);
-    for (const id of referenced) {
-      const copy = doc.records?.[COPIES]?.[id];
-      if (
-        !isSafeStructuredValue(copy, 64, 100_000, false) ||
-        (copy &&
-          typeof copy === 'object' &&
-          'lines' in copy &&
-          Array.isArray(copy.lines) &&
-          copy.lines.includes(undefined))
-      ) {
-        throw new TypeError(
-          'Document records must encode to JSON-compatible data.'
-        );
-      }
-    }
-    const unusedCopies = Object.keys(doc.records?.[COPIES] ?? {}).filter(
-      (id) => !referenced.has(id)
-    );
-    const orphaned = Object.keys(doc.records?.[DIGITIZED] ?? {}).filter(
-      (id) => !marks || !Object.hasOwn(marks, id)
-    );
-    if (missing.length === 0 && !unusedCopies.length && !orphaned.length) {
-      return;
-    }
-    ed.tx(
-      (tx: Transaction) => {
-        tx.history.skip();
-        if (missing.length) ensureInkBlockIdsInTx(tx, true);
-        for (const id of unusedCopies) tx.records.drop(COPIES, id);
-        for (const id of orphaned) tx.records.drop(DIGITIZED, id);
-      },
-      { origin: 'ink:init', save: false }
-    );
-  },
-  commands: ({ editor }): BaseInkCommands => {
-    const ed = editor;
-
-    // Only legacy stroke-canvas commands are declared here; the ink-mark /
-    // stroke-text / round methods come from `update` below so both
-    // Standalone ink transaction and editor mutation helpers
-    // run directly against the active transaction without nested `editor.tx`.
-    return {
-      addStroke: (canvasId: string, stroke: InkStroke) => {
-        ed.tx((tx) => {
-          tx.setRecord(`ink:${canvasId}`, stroke.id, stroke);
-        });
-      },
-      removeStroke: (canvasId: string, strokeId: string) => {
-        ed.tx((tx) => {
-          tx.deleteRecord(`ink:${canvasId}`, strokeId);
-        });
-      },
-    } as unknown as BaseInkCommands;
-  },
-  ...inkTransfer,
-  contributions: [
-    Object.freeze({
-      point: Object.freeze({ id: 'slice.transform' }),
+    }),
+    provide(contributionFacet, {
+      id: 'ink.documentPassagesExport',
+      pluginKey: 'ink',
+      value: (editor: Editor, options?: InkDocumentSvgOptions) =>
+        createBaseInkRead(editor).documentPassagesExport(options),
+    }),
+    provide(contributionFacet, {
+      id: 'ink.overlayStaticHtml',
+      pluginKey: 'ink',
+      value: (editor: Editor, html: string, options?: InkDocumentSvgOptions) =>
+        createBaseInkRead(editor).overlayStaticHtml(html, options),
+    }),
+    provide(contributionFacet, {
+      id: 'slice.transform',
+      pluginKey: 'ink',
       value: Object.freeze({
         afterDuplicate: ({
           cloned,
@@ -420,112 +380,129 @@ export const InkPlugin = definePlugin<
           readonly tx: Transaction;
         }) => {
           if (root) return;
-          if (editor.kit.pluginsByKey.has('ink')) {
+          if (hasPlugin(editor, 'ink')) {
             inkDuplicateBlocks(tx, nodes, cloned);
           }
         },
       }),
     }),
-  ],
-  dom: {
-    element: () => ({
-      foreignSurface: 'foreign-widget',
-      tag: 'div',
-      void: true,
-      widget: true,
+    provide(lifecycleFacet, {
+      key: 'ink',
+      mount: ({ editor }) => {
+        if (editor.state.readOnly) return;
+        const doc = valueGet(editor);
+        const schema = editor.state.schema as InkSchemaLike;
+        inkValidators.set(editor.state.schema, (value, writes, actor) =>
+          validateSuggestedInk(schema, value, writes, actor)
+        );
+        localAnnotationChecks.set(
+          editor,
+          ({ before, steps, meta, replaced }) =>
+            !replaced &&
+            !meta.effects &&
+            !meta.__hasFieldChanges &&
+            !meta.__hasStoredMarksChange &&
+            steps.every(isInkWrite) &&
+            steps.every(
+              (step) => addedInkSteps.has(step) && step.prev === undefined
+            ) &&
+            validateSuggestedInk(
+              schema,
+              before,
+              steps,
+              readEditorAuthor(editor)
+            )
+        );
+        const seen = new Set<string>();
+        const missing: Path[] = [];
+
+        collectMissingOrDuplicateBlockIds(doc.children, schema, seen, missing);
+        if (doc.roots) {
+          for (const rootNodes of Object.values(doc.roots)) {
+            if (Array.isArray(rootNodes)) {
+              collectMissingOrDuplicateBlockIds(
+                rootNodes,
+                schema,
+                seen,
+                missing
+              );
+            }
+          }
+        }
+        const marks = doc.records?.[MARKS];
+        const referenced = referencedCopyIds(marks);
+        for (const id of referenced) {
+          const copy = doc.records?.[COPIES]?.[id];
+          if (
+            !isSafeStructuredValue(copy, 64, 100_000, false) ||
+            (copy &&
+              typeof copy === 'object' &&
+              'lines' in copy &&
+              Array.isArray(copy.lines) &&
+              copy.lines.includes(undefined))
+          ) {
+            throw new TypeError(
+              'Document records must encode to JSON-compatible data.'
+            );
+          }
+        }
+        const unusedCopies = Object.keys(doc.records?.[COPIES] ?? {}).filter(
+          (id) => !referenced.has(id)
+        );
+        const orphaned = Object.keys(doc.records?.[DIGITIZED] ?? {}).filter(
+          (id) => !marks || !Object.hasOwn(marks, id)
+        );
+        if (missing.length === 0 && !unusedCopies.length && !orphaned.length) {
+          return;
+        }
+        editor.tx(
+          (tx: Transaction) => {
+            tx.history.skip();
+            if (missing.length) ensureInkBlockIdsInTx(tx, true);
+            for (const id of unusedCopies) recordDelete(tx, COPIES, id);
+            for (const id of orphaned) recordDelete(tx, DIGITIZED, id);
+          },
+          { origin: 'ink:init', save: false }
+        );
+      },
     }),
-  },
-  initialState: createInitialInkViewState,
-  initialViewState: createInitialInkViewState,
-  key: 'ink',
-  node: { type: 'ink', void: true },
-  normalize: ({ editor, tx }: { editor: any; tx: any }) => {
-    if (!tx.tags?.has?.('historic') && !tx.tags?.has?.('collaboration')) {
-      ensureInkBlockIdsInTx(tx as Transaction, false);
-    }
-    reconcileVnextInkLifecycle(editor, tx);
-  },
-  on: {
-    commit: ({ commit, editor }: { commit: any; editor: any }) => {
+    provide(correctionFacet, {
+      correct: ({ editor, tx }) => {
+        if (inkCorrectionLastStepCount.get(tx) === tx.steps.length) return;
+        if (!tx.tags?.has?.('historic') && !tx.tags?.has?.('collaboration')) {
+          ensureInkBlockIdsInTx(tx, false);
+        }
+        reconcileVnextInkLifecycle(editor, tx);
+        inkCorrectionLastStepCount.set(tx, tx.steps.length);
+      },
+      pluginKey: 'ink',
+    }),
+    provide(commitListener, ({ commit, editor }) => {
       advanceInkPlaces(editor, commit);
       reconcileRemoteInk(editor, commit);
-    },
-  },
-  reads: (ctx: Record<string, unknown>) =>
-    createBaseInkRead(ctx.editor as Editor),
-  renderStatic: () => '<figure data-ink-canvas="true"></figure>',
-  stateFields: createInitialInkViewState,
-  update: (ctx: Record<string, unknown>) => {
-    const editor = ctx.editor as Editor;
-    const tx = ctx.tx as Transaction;
-    const update = createBaseInkUpdate(editor, tx);
-    return {
-      ...update,
-      duplicateBlocks: (
-        source: readonly Descendant[],
-        destination: readonly Descendant[]
-      ) => {
-        const read = createBaseInkRead(editor);
-        const payload = buildInkClipboardPayloadFromBlocks(
-          read.shownMarks(),
-          read.copy,
-          collectLowestInkBlocks(source, tx.schema)
-        );
-        if (!payload) return;
-        const targets = collectLowestInkBlocks(destination, tx.schema);
-        rebindInkClipboardMarks(
-          payload,
-          targets.map((block) => block.id),
-          update.add
-        );
-      },
-    };
-  },
-}).extend(() => ({
-  api: ({ editor }): BaseInkApi => {
-    const ed = editor;
-    const read = createBaseInkRead(ed);
-
-    return {
-      ...read,
-      listStrokes: (canvasId: string): InkStroke[] => {
-        const recs = recordsGet(ed);
-        const key = `ink:${canvasId}`;
-        const col = Object.hasOwn(recs, key) ? recs[key] : {};
-
-        return Object.values(col) as unknown as InkStroke[];
-      },
-      toSvgPath: strokeToSvgPath,
-    };
-  },
-  commands: ({ around }) => [
-    around('insertData', ({ editor, input, next, state }) => {
+    }),
+    override(InsertData, ({ input, next, tx }) => {
       const raw = input?.getData?.(INK_CLIPBOARD_MIME);
       const payload = typeof raw === 'string' && parseInkClipboardPayload(raw);
       if (!payload) return next();
 
-      const before = collectLowestInkBlocks(
-        childrenGet(editor),
-        editor.state.schema
-      );
+      const before = collectLowestInkBlocks(childrenGet(tx), tx.schema);
       const inserted = next();
-      if (inserted === false) return inserted;
+      if (!inserted) return inserted;
 
-      const after = collectLowestInkBlocks(
-        childrenGet(editor),
-        editor.state.schema
-      );
+      ensureInkBlockIdsInTx(tx, false);
+      const after = collectLowestInkBlocks(childrenGet(tx), tx.schema);
       const targets = resolveClipboardTargetBlocks(payload, after, before);
-      if (targets.some(Boolean)) {
-        state.transaction.extend(editor.lastCommit(), (tx) => {
-          const ink = createBaseInkUpdate(editor, tx);
-          rebindInkClipboardMarks(payload, targets, ink.add);
-        });
+      const { editor } = readStateOf(tx);
+      if (editor && targets.some(Boolean)) {
+        const ink = createBaseInkUpdate(editor, tx);
+        rebindInkClipboardMarks(payload, targets, ink.add);
       }
       return inserted;
     }),
   ],
-}));
+  key: 'ink',
+});
 
 export { InkPlugin as BaseInkPlugin };
 export * from './api';

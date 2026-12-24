@@ -34,6 +34,10 @@ import {
   selectionSet,
   valueGet,
   SetNodes,
+  decorationFacet,
+  getPluginStore,
+  provide,
+  hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredViewMode } from 'platejs/authored';
 import {
@@ -172,8 +176,7 @@ const canDictateAtSelection = (
       reason: 'Place your cursor inside the document before dictating.',
     };
   }
-  const authored = editor.plugin(AuthoredPlugin);
-  if (authored.installed) {
+  if (hasPlugin(editor, AuthoredPlugin)) {
     const viewMode = authoredViewMode(editor);
     if (viewMode === 'accepted' || viewMode === 'proposed') {
       return {
@@ -182,8 +185,10 @@ const canDictateAtSelection = (
       };
     }
   }
-  const lock = editor.plugin(BaseLockPlugin);
-  if (lock.installed && isLocked(editor, selection.focus.path)) {
+  if (
+    hasPlugin(editor, BaseLockPlugin) &&
+    isLocked(editor, selection.focus.path)
+  ) {
     return { ok: false, reason: 'Selected block is locked.' };
   }
   return { ok: true };
@@ -1083,7 +1088,7 @@ export function DocAudioPlayer({
   // Playback started outside an inline button no longer belongs to it.
   const detachInlineRequest = React.useCallback(() => {
     activeRequestKeyRef.current = null;
-    editor.plugin(BaseDocAudioPlugin).store.set({ requestPlay: null });
+    getPluginStore(editor, BaseDocAudioPlugin).set({ requestPlay: null });
   }, [editor]);
 
   // Respond to inline <AudioButtonElement> clicks via BaseDocAudioPlugin viewStore.
@@ -1805,11 +1810,19 @@ const dictationDecorationSource = createSpeculativeDecorationSource<
   ),
 });
 
-export const DocAudioDictationPlugin = definePlugin('docAudioDictation', {
-  decorate: {
-    observe: dictationDecorationSource.observe,
-    read: dictationDecorationSource.read,
-    static: false,
+export const DocAudioDictationPlugin = definePlugin({
+  key: 'docAudioDictation',
+  build() {
+    return [
+      provide(decorationFacet, {
+        decorate: {
+          observe: dictationDecorationSource.observe,
+          read: dictationDecorationSource.read,
+          static: false,
+        },
+        pluginKey: 'docAudioDictation',
+      }),
+    ];
   },
 });
 

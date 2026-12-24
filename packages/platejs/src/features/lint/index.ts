@@ -1,17 +1,24 @@
 import {
   type Commit,
+  commitListener,
+  componentFacet,
   createPortToken,
+  decorationFacet,
   definePlugin,
   type Descendant,
   type Editor,
   type ElementNode,
+  getPluginStore,
   isElementNode,
   isTextNode,
+  lifecycleFacet,
   type Path,
   pathCompare,
   pathEquals,
-  type PluginHandle,
+  type Plugin,
+  pluginStoreFacet,
   type Point,
+  provide,
   type Range,
   sameValue,
   nodeFindTextRanges,
@@ -103,7 +110,10 @@ export type LintCommands = Readonly<{
   select: (id: string) => boolean;
 }>;
 
-const DEFAULT_LINT_OPTIONS: BaseLintOptions = { rules: [] };
+const DEFAULT_LINT_OPTIONS: BaseLintOptions = {
+  decorate: undefined,
+  rules: [],
+};
 const NO_FINDINGS: readonly LintFinding[] = Object.freeze([]);
 const NO_DECORATIONS: readonly unknown[] = Object.freeze([]);
 
@@ -119,13 +129,25 @@ const CODE_BLOCK_TYPES =
 
 type LintRuntime = LintApi & LintCommands;
 
+type LintController = LintRuntime & {
+  readonly dispose: () => void;
+  readonly observe: (
+    refresh: (opts: { nodeKeys: readonly string[] | 'all' }) => void
+  ) => () => void;
+  readonly onCommit: (commit: Commit) => void;
+  readonly readDecorations: (
+    view: Editor,
+    entry: readonly [Descendant, Path]
+  ) => readonly unknown[];
+};
+
 const LINT_RUNTIME_PORT =
   /*#__PURE__*/
-  createPortToken<LintRuntime>('LintRuntimePort');
+  createPortToken<LintController>('LintRuntimePort');
 
 const LINT_RUNTIMES =
   /*#__PURE__*/
-  new WeakMap<object, LintRuntime>();
+  new WeakMap<object, LintController>();
 
 const resolveLintEditor = (target: Editor | Transaction): Editor =>
   (target as unknown as Record<symbol, Editor | undefined>)[
@@ -137,7 +159,7 @@ const resolveLintEditor = (target: Editor | Transaction): Editor =>
 
 const getLintRuntime = (
   target: Editor | Transaction
-): LintRuntime | undefined => {
+): LintController | undefined => {
   const editor = resolveLintEditor(target);
   return (
     editor.getPort?.(LINT_RUNTIME_PORT) ??
@@ -263,7 +285,7 @@ function projectBlock(editor: Editor, block: ElementNode, path: Path) {
       text += node.text;
       return;
     }
-    const behavior = editor.kit.schema.getElementBehavior(node.type);
+    const behavior = editor.state.schema.getElementBehavior(node.type);
     if (behavior.void) {
       voids.push(text.length);
       text += '￼';
@@ -298,7 +320,7 @@ function collectLintBlocks(
       if (
         !isElementNode(node) ||
         struck(node) ||
-        editor.kit.schema.isVoid(node.type) ||
+        editor.state.schema.isVoid(node.type) ||
         (at && at[prefix.length] !== i)
       ) {
         continue;
@@ -316,7 +338,7 @@ function collectLintBlocks(
       }
       const hasBlockChildren = node.children.some(
         (child) =>
-          isElementNode(child) && !editor.kit.schema.isInline(child.type)
+          isElementNode(child) && !editor.state.schema.isInline(child.type)
       );
       if (hasBlockChildren) {
         walk(node.children, path);
@@ -426,27 +448,11 @@ function extractConfiguredDecorateAttrs(
     : undefined;
 }
 
-/** Headless plugin providing document lint rules, decorations, and fix commands. */
-export const BaseLintPlugin: PluginHandle<
-  'lint',
-  BaseLintOptions,
-  ElementNode,
-  LintCommands,
-  LintApi,
-  LintPluginState
-> = definePlugin({
-  key: 'lint',
-  options: DEFAULT_LINT_OPTIONS,
-  stateFields: (): LintPluginState => ({
-    active: true,
-    error: null,
-    rules: [],
-    version: 0,
-  }),
-}).extend((extCtx) => {
-  const { editor } = extCtx;
-  const options = (extCtx.options ?? DEFAULT_LINT_OPTIONS) as BaseLintOptions;
-  const state = extCtx.store;
+function createLintController(
+  editor: Editor,
+  options: BaseLintOptions
+): LintController {
+  const state = getPluginStore<LintPluginState>(editor, 'lint');
 
   const configuredDecorateAttrs = extractConfiguredDecorateAttrs(options);
   const blockRecords = new Map<string, BlockLintRecord>();
@@ -1188,7 +1194,7 @@ export const BaseLintPlugin: PluginHandle<
                   return [];
                 });
               },
-              { content: true, schema: editor.kit.schema }
+              { content: true, schema: editor.state.schema }
             );
             ranges.sort(
               (a, b) =>
@@ -1247,103 +1253,149 @@ export const BaseLintPlugin: PluginHandle<
     },
   };
 
-  const lintRuntime: LintRuntime = { ...lintApi, ...lintCommands };
-  if (editor && typeof editor.getSession === 'function') {
-    const rawSession = getRawSession(editor) as {
-      readonly registerPort?: <T>(token: unknown, impl: T) => void;
-      readonly unregisterPort?: <T>(token: unknown, expectedImpl?: T) => void;
-    };
-    LINT_RUNTIMES.set(rawSession, lintRuntime);
-  }
-
   return {
-    activate: ({ onCleanup }) => {
-      const session = getRawSession(editor) as {
-        readonly registerPort?: <T>(token: unknown, impl: T) => void;
-        readonly unregisterPort?: <T>(token: unknown, expectedImpl?: T) => void;
+    ...lintApi,
+    ...lintCommands,
+    dispose: () => {
+      disposed = true;
+      abortAllBlocks();
+      blockRecords.clear();
+      dismissalsByBlock.clear();
+      refreshListeners.clear();
+    },
+    observe: (refresh) => {
+      refreshListeners.add(refresh);
+      return () => {
+        refreshListeners.delete(refresh);
       };
-      LINT_RUNTIMES.set(session, lintRuntime);
-      if (!editor.getPort(LINT_RUNTIME_PORT)) {
-        session.registerPort?.(LINT_RUNTIME_PORT, lintRuntime);
+    },
+    onCommit: (commit) => {
+      if (!commit) return;
+      const docChanged =
+        commit.docChanged ||
+        Boolean(
+          (
+            commit as unknown as {
+              readonly changed?: { readonly has?: (k: string) => boolean };
+            }
+          ).changed?.has?.('document')
+        );
+      if (docChanged) {
+        reconcileDocumentChange(commit);
       }
-      onCleanup(() => {
-        disposed = true;
-        session.unregisterPort?.(LINT_RUNTIME_PORT, lintRuntime);
-        abortAllBlocks();
-        blockRecords.clear();
-        dismissalsByBlock.clear();
-        refreshListeners.clear();
-      });
     },
-    api: (): LintApi => lintApi,
-    commands: (): LintCommands => lintCommands,
-    decorate: {
-      observe: ({ refresh }) => {
-        refreshListeners.add(refresh);
-        return () => {
-          refreshListeners.delete(refresh);
-        };
-      },
-      read: ({ editor: view, entry: [node, path] }) => {
-        ensureSynced();
-        if (
-          !state.get('active') ||
-          nodeGet(editor, path) !== node ||
-          view.state.root !== editor.state.root
-        ) {
-          return NO_DECORATIONS;
+    readDecorations: (view, [node, path]) => {
+      ensureSynced();
+      if (
+        !state.get('active') ||
+        nodeGet(editor, path) !== node ||
+        (view.state.root ?? 'main') !== (editor.state.root ?? 'main')
+      ) {
+        return NO_DECORATIONS;
+      }
+      const result = [];
+      const spans = isTextNode(node)
+        ? [{ path, start: 0, end: node.text.length }]
+        : projectBlock(editor, node, path).spans;
+      for (const leaf of spans) {
+        for (const span of getFlattenedLeafSpans(
+          leaf.path,
+          leaf.end - leaf.start
+        )) {
+          const anchor = { offset: span.start, path: leaf.path };
+          const focus = { offset: span.end, path: leaf.path };
+          result.push({
+            anchor,
+            focus,
+            range: { anchor, focus },
+            key: `lint:${leaf.path.join('.')}:${span.start}`,
+            attributes: {
+              ...configuredDecorateAttrs,
+              'data-lint-rule': span.ruleId,
+              'data-lint-severity': span.severity,
+            },
+          });
         }
-        const result = [];
-        const spans = isTextNode(node)
-          ? [{ path, start: 0, end: node.text.length }]
-          : projectBlock(editor, node, path).spans;
-        for (const leaf of spans) {
-          for (const span of getFlattenedLeafSpans(
-            leaf.path,
-            leaf.end - leaf.start
-          )) {
-            const anchor = { offset: span.start, path: leaf.path };
-            const focus = { offset: span.end, path: leaf.path };
-            result.push({
-              anchor,
-              focus,
-              range: { anchor, focus },
-              key: `lint:${leaf.path.join('.')}:${span.start}`,
-              attributes: {
-                ...configuredDecorateAttrs,
-                'data-lint-rule': span.ruleId,
-                'data-lint-severity': span.severity,
-              },
-            });
-          }
-        }
-        return result;
-      },
-      static: false,
-    },
-    on: {
-      commit: ({ commit }) => {
-        if (!commit) return;
-        const docChanged =
-          commit.docChanged ||
-          Boolean(
-            (
-              commit as unknown as {
-                readonly changed?: { readonly has?: (k: string) => boolean };
-              }
-            ).changed?.has?.('document')
-          );
-        if (docChanged) {
-          reconcileDocumentChange(commit);
-        }
-      },
+      }
+      return result;
     },
   };
-}) as unknown as PluginHandle<
-  'lint',
-  BaseLintOptions,
-  ElementNode,
-  LintCommands,
-  LintApi,
-  LintPluginState
->;
+}
+
+/** Headless plugin providing document lint rules, decorations, and fix commands. */
+export const BaseLintPlugin = definePlugin<BaseLintOptions>({
+  build: ({ options }) => {
+    const plugins: Plugin[] = [
+      provide(pluginStoreFacet, {
+        initialState: (): LintPluginState => ({
+          active: options.initialState?.active ?? true,
+          error: options.initialState?.error ?? null,
+          rules: options.initialState?.rules ?? options.rules ?? [],
+          version: options.initialState?.version ?? 0,
+        }),
+        key: 'lint',
+      }),
+      provide(lifecycleFacet, {
+        key: 'lint',
+        mount: ({ editor }) => {
+          const controller = createLintController(editor, options);
+          const session = getRawSession(editor) as {
+            readonly registerPort?: <T>(token: unknown, impl: T) => void;
+            readonly unregisterPort?: <T>(
+              token: unknown,
+              expectedImpl?: T
+            ) => void;
+          };
+          LINT_RUNTIMES.set(session, controller);
+          if (!editor.getPort(LINT_RUNTIME_PORT)) {
+            session.registerPort?.(LINT_RUNTIME_PORT, controller);
+          }
+          return () => {
+            controller.dispose();
+            session.unregisterPort?.(LINT_RUNTIME_PORT, controller);
+            if (LINT_RUNTIMES.get(session) === controller) {
+              LINT_RUNTIMES.delete(session);
+            }
+          };
+        },
+      }),
+      provide(commitListener, ({ commit, editor }) => {
+        getLintRuntime(editor)?.onCommit(commit);
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            editor,
+            refresh,
+          }: {
+            editor: Editor;
+            refresh: (opts: { nodeKeys: readonly string[] | 'all' }) => void;
+          }) => getLintRuntime(editor)?.observe(refresh) ?? (() => {}),
+          read: ({
+            editor: view,
+            entry,
+          }: {
+            editor: Editor;
+            entry: readonly [Descendant, Path];
+          }) =>
+            getLintRuntime(view)?.readDecorations(view, entry) ??
+            NO_DECORATIONS,
+          static: false,
+        },
+        pluginKey: 'lint',
+      }),
+    ];
+    if (options.component != null) {
+      plugins.push(
+        provide(componentFacet, {
+          component: options.component,
+          pluginKey: 'lint',
+          type: 'lint',
+        })
+      );
+    }
+    return plugins;
+  },
+  key: 'lint',
+  options: DEFAULT_LINT_OPTIONS,
+});

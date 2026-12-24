@@ -1,16 +1,19 @@
 import {
+  definePlugin,
   type Editor,
+  getPluginStore,
+  hasPlugin,
   mapSelection,
   type Path,
   pathEquals,
-  type PluginContext,
+  pluginStoreFacet,
   type Point,
+  provide,
+  scrollEditorIntoView,
   type Selection,
   type Step,
   type Transaction,
-  scrollEditorIntoView,
 } from '../core';
-import { definePlugin } from '../core/define-plugin';
 import type { MountScrollIntoViewOptions } from './mount-scroll';
 
 interface AutoScrollOptions {
@@ -55,20 +58,6 @@ function scrollChanges(
   initialSelection: Selection | null,
   options: typeof initialState
 ) {
-  const entry = editor.kit?.pluginsByKey?.get('autoScroll');
-  const overrideScroll =
-    entry && entry.handle !== DOMPlugin
-      ? (
-          editor._resolvePlugin('autoScroll', entry.handle).api as
-            | {
-                readonly scrollIntoView?: (
-                  target: Path | Point,
-                  opts?: MountScrollIntoViewOptions
-                ) => void;
-              }
-            | undefined
-        )?.scrollIntoView
-      : undefined;
   let selection = initialSelection;
   let first: Path | Point | undefined;
   for (const step of steps) {
@@ -76,11 +65,7 @@ function scrollChanges(
     if (target) {
       first ??= target;
       const resolvedTarget = options.scrollMode === 'first' ? first : target;
-      if (overrideScroll) {
-        overrideScroll(resolvedTarget, options.scrollOptions);
-      } else {
-        scrollEditorIntoView(editor, resolvedTarget, options.scrollOptions);
-      }
+      scrollEditorIntoView(editor, resolvedTarget, options.scrollOptions);
     }
     selection =
       step.kind === 'setSelection' ? step.next : mapSelection(selection, step);
@@ -89,8 +74,11 @@ function scrollChanges(
 
 /** Returns whether `editor` is currently inside a `domAutoScroll` scope. */
 export function domIsAutoScrolling(editor: Editor): boolean {
-  const portal = editor.plugin(DOMPlugin);
-  return portal.installed ? portal.store.get().active : false;
+  return hasPlugin(editor, DOMPlugin)
+    ? Boolean(
+        getPluginStore<typeof initialState>(editor, DOMPlugin).get().active
+      )
+    : false;
 }
 
 /** Runs `fn(tx)` while automatically scrolling edited DOM targets into view. */
@@ -100,8 +88,9 @@ export function domAutoScroll(
   fn: (tx: Transaction) => void,
   options: AutoScrollOptions = {}
 ): void {
-  const portal = editor.plugin(DOMPlugin);
-  const store = portal.installed ? portal.store : undefined;
+  const store = hasPlugin(editor, DOMPlugin)
+    ? getPluginStore<typeof initialState>(editor, DOMPlugin)
+    : undefined;
   const previous = store ? store.get() : initialState;
   const start = tx.steps.length;
   const selection = tx.selection();
@@ -132,20 +121,11 @@ export function domAutoScroll(
 export const DOMPlugin =
   /*#__PURE__*/
   definePlugin({
+    build: () => [
+      provide(pluginStoreFacet, {
+        initialState,
+        key: 'autoScroll',
+      }),
+    ],
     key: 'autoScroll',
-    initialState,
-    api: ({
-      editor,
-    }: PluginContext<Record<string, never>, typeof initialState>) => ({
-      isAutoScrolling: () => domIsAutoScrolling(editor),
-      scrollIntoView: (
-        target: Path | Point,
-        options?: MountScrollIntoViewOptions
-      ) => scrollEditorIntoView(editor, target, options),
-      autoScroll: (
-        tx: Transaction,
-        fn: (tx: Transaction) => void,
-        options: AutoScrollOptions = {}
-      ) => domAutoScroll(editor, tx, fn, options),
-    }),
   });

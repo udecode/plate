@@ -10,6 +10,7 @@ import type { Editor, NodeKey } from '../../../core';
 import {
   getEditableElement,
   getEditorRootElement,
+  hasPlugin,
   nodeKey,
   nodesGet,
   pointsStart,
@@ -63,7 +64,7 @@ function selectActiveTableOverlaySummary(ed: Editor) {
 
   let nextDefaultWidth: number | null = null;
   try {
-    const raw = ed.kit?.pluginsByKey?.has('table')
+    const raw = hasPlugin(ed, 'table')
       ? resolveTableConfig(ed).defaultTableWidth
       : undefined;
     nextDefaultWidth = typeof raw === 'number' ? raw : null;
@@ -136,7 +137,7 @@ function useSyncPassiveTables(
       const liveTables = root.getElementsByTagName('table');
       if (liveTables.length === 0) return;
 
-      const hasTablePlugin = Boolean(editor.kit?.pluginsByKey?.has('table'));
+      const hasTablePlugin = hasPlugin(editor, 'table');
 
       for (const tableEl of liveTables) {
         if (tableEl.getAttribute('data-table-passive') !== 'true') continue;

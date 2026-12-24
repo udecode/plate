@@ -15,31 +15,22 @@ import React, {
 } from 'react';
 
 import {
-  AuthoredPolicyPort,
-  canRedo,
-  canUndo,
   type Commit,
   type Descendant,
   type DocumentValue,
   type Editor as CoreEditor,
   getEditableElement,
-  hasHistory,
-  redo,
+  getPlainText,
   sameValue,
   type Selection,
-  textString,
-  undo,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { createCoreEditorView } from '../../core/scope';
+import { createView as createCoreView } from '../../core/scope';
 import { resolveSelectionRoot } from '../../core/selection-root';
 import {
   setEditorViewAuthored,
   type ViewAuthoredState,
 } from '../../core/view-authored-state';
-import { isComposingKeyEvent } from '../../dom';
-import { historyKey } from '../../dom/input/android';
-import { usesAppleDOMHotkeys } from '../../dom/platform';
 import {
   EditorContext,
   EditorReadOnlyContext,
@@ -56,9 +47,9 @@ import {
   FollowCaretContext,
   useEditorPresentation,
 } from '../../react/context';
+import { bindNestedExitKeys, buildViewScope } from '../../react/editor-root';
 import { adaptUnknownWidget } from '../../react/unknown-widget';
 import { wrapProviders } from '../../react/widget-portals';
-import { installAnchorCommitTracking } from '../anchors/react/tracking';
 import {
   findAdjacentEditableExitPoint,
   focusEditableWithSelection,
@@ -78,6 +69,7 @@ import {
   initialAreaOwner,
 } from './controller';
 import {
+  anchorTrackingHooks,
   EDITOR_DOM_RUNTIME,
   editorProviders,
   findContentRuntime,
@@ -105,59 +97,19 @@ type ScopedViewFactory = (
 
 const createProviderView: ScopedViewFactory = (editor, options) => {
   const opts: EditorViewOptions = options ?? {};
-  const authoredOpts = opts.authored as
-    | { readonly authorId?: string; readonly preview?: string }
-    | undefined;
-  const rawProj =
-    (typeof opts.projection === 'string' && opts.projection) ||
-    (typeof authoredOpts?.preview === 'string' && authoredOpts.preview) ||
-    undefined;
-  const projectionMode =
-    rawProj === 'accepted' || rawProj === 'proposed' ? rawProj : undefined;
-  const authorObj =
-    opts.author && typeof opts.author === 'object'
-      ? (opts.author as { readonly id?: unknown })
-      : null;
-  const userId = [
-    opts.authorId,
-    authoredOpts?.authorId,
-    authorObj?.id,
-    opts.author,
-  ].find((v): v is string => typeof v === 'string');
-  const authoredPort = projectionMode
-    ? (editor.getPort(AuthoredPolicyPort) as
-        | {
-            readonly project?: (
-              value: DocumentValue,
-              mode: 'accepted' | 'proposed'
-            ) => DocumentValue;
-          }
-        | undefined)
-    : undefined;
-  const rawLens = opts.lens;
-  const lens =
-    rawLens &&
-    rawLens !== 'allow-all' &&
-    typeof rawLens === 'object' &&
-    typeof (rawLens as { readonly projectValue?: unknown }).projectValue ===
-      'function'
-      ? (rawLens as any)
-      : undefined;
-  return installAnchorCommitTracking(
-    createCoreEditorView(editor, {
-      ...(lens && { lens }),
-      ...(projectionMode && {
-        ...(authoredPort?.project && { projectAuthored: authoredPort.project }),
-        projectionMode,
-      }),
-      rawOptions: opts,
-      ...(opts.readOnly !== undefined && { readOnly: opts.readOnly }),
-      ...(typeof opts.root === 'string' && { root: opts.root }),
-      ...(userId !== undefined && { userId }),
-    }),
-    editor
-  ) as ScopedView;
+  const view = createCoreView(editor, buildViewScope(editor, opts, opts));
+  anchorTrackingHooks.get(unwrapModelEditor(editor))?.(view);
+  return view;
 };
+
+const isProposeOnlyAuthored = (authored?: Record<string, unknown>) =>
+  Boolean(authored?.proposeOnly || authored?.mode === 'propose-only');
+
+const toViewAuthoredState = (
+  intent?: 'edit' | 'propose',
+  preview?: 'accepted' | 'proposed' | boolean
+): ViewAuthoredState | undefined =>
+  typeof preview === 'string' ? { preview } : intent ? { intent } : undefined;
 
 function syncViewAuthored(
   view: ScopedView,
@@ -259,28 +211,6 @@ const getEdEl = (ed: CoreEditor) =>
   EDITOR_DOM_RUNTIME.get(ed)?.editableElement ?? getEditableElement(ed) ?? null;
 const normMain = (r?: string) => (r === 'main' ? undefined : r);
 
-function bindNestedKeyDown(
-  ed: CoreEditor,
-  onKeyDown: (ev: KeyboardEvent, el: HTMLElement) => void
-): () => void {
-  let bound: HTMLElement | null = null;
-  const handle = (ev: KeyboardEvent) => bound && onKeyDown(ev, bound);
-  const sync = () => {
-    const next = getEdEl(ed);
-    if (next === bound) return;
-    bound?.removeEventListener('keydown', handle, true);
-    bound = next;
-    bound?.addEventListener('keydown', handle, true);
-  };
-  sync();
-  const unsub = subscribeDomRuntime(ed, sync);
-  return () => {
-    unsub();
-    bound?.removeEventListener('keydown', handle, true);
-    bound = null;
-  };
-}
-
 function EditorRootObservers({
   editor,
   props,
@@ -360,7 +290,11 @@ function EditorRootObservers({
       }
       if (phase & 2 && cb.onTextChange && commit.changed.has('text')) {
         invoke(
-          () => cb.onTextChange?.({ ...ev, text: textString(editor, []) }),
+          () =>
+            cb.onTextChange?.({
+              ...ev,
+              text: getPlainText(kids(commit.after)),
+            }),
           'text-change-listener'
         );
       }
@@ -479,19 +413,8 @@ function ScopedContentHost({
   ]);
 
   useIsomorphicLayoutEffect(() => {
-    if (
-      areaEditor &&
-      !authored?.proposeOnly &&
-      authored?.mode !== 'propose-only'
-    ) {
-      setEditorViewAuthored(
-        areaEditor,
-        typeof preview === 'string'
-          ? { preview }
-          : intent
-            ? { intent }
-            : undefined
-      );
+    if (areaEditor && !isProposeOnlyAuthored(authored)) {
+      setEditorViewAuthored(areaEditor, toViewAuthoredState(intent, preview));
     }
   }, [areaEditor, intent, preview, authored?.proposeOnly, authored?.mode]);
 
@@ -593,7 +516,7 @@ export function EditorRoot(props: EditorRootProps): ReactElement {
     editor &&
     (editorProviders.get(editor) ??
       editorProviders.get(unwrapModelEditor(editor)) ??
-      findContentRuntime(editor.kit)?.Root);
+      findContentRuntime(editor.state.plugins)?.Root);
   if (Root) return createElement(Root, props);
   if (!editor) return createElement(Fragment, null, props.children);
   if (props.lens || props.nested || authored) {
@@ -608,7 +531,7 @@ export function EditorRoot(props: EditorRootProps): ReactElement {
         EditorControllerRootContext.Provider,
         {
           authored,
-          decorations: decorations as PlateViewProps['decorations'],
+          decorations,
           meta: null,
           primary: props.primary,
           root,
@@ -650,7 +573,7 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
     readonly preview?: 'accepted' | 'proposed';
     readonly proposeOnly?: boolean;
   };
-  const isProposeOnly = proposeOnly || mode === 'propose-only';
+  const isProposeOnly = isProposeOnlyAuthored(authored);
   const scopedAuthored = useMemo(
     () =>
       preview === undefined && intent !== 'propose' && !isProposeOnly
@@ -726,7 +649,7 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
   const rootContext = useMemo(
     () => ({
       authored,
-      decorations: decorations as PlateViewProps['decorations'],
+      decorations,
       meta,
       unknownWidget,
       unknownWidgetAdapter: unknownWidget ? adaptUnknownWidget : undefined,
@@ -749,7 +672,7 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
     syncViewAuthored(
       effEd,
       scopedAuthored,
-      preview !== undefined ? { preview } : intent ? { intent } : undefined
+      toViewAuthoredState(intent, preview)
     );
   }, [effEd, intent, isProposeOnly, preview, scopedAuthored]);
 
@@ -771,73 +694,20 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
     if (!isNested || !parentEd || !effEd || parentEd === effEd) {
       return undefined;
     }
-    return bindNestedKeyDown(effEd, (event, bound) => {
-      if (event.defaultPrevented || isComposingKeyEvent(event)) return;
-      const parentEl = getEdEl(parentEd);
-      // Require physical DOM containment so portaled editors never hijack the parent editor.
-      if (!parentEl || parentEl === bound || !parentEl.contains(bound)) return;
-      const raw = nestedRef.current;
-      if (!raw) return;
-      const cfg: EditorRootNestedOptions = typeof raw === 'object' ? raw : {};
-      if (
-        cfg.undo === 'host' &&
-        !isNativeTextControlTarget(event.composedPath?.()[0] ?? event.target)
-      ) {
-        const mod = usesAppleDOMHotkeys()
-          ? event.metaKey && !event.ctrlKey
-          : event.ctrlKey && !event.metaKey;
-        const isRedo = mod ? historyKey(event) : undefined;
-        if (
-          isRedo !== undefined &&
-          hasHistory(parentEd) &&
-          (isRedo ? canRedo(parentEd) : canUndo(parentEd))
-        ) {
-          // native-override: nested editors can route undo and redo to host history.
-          event.preventDefault();
-          event.stopPropagation();
-          if (isRedo) redo(parentEd);
-          else undo(parentEd);
-          return;
-        }
-      }
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
-      const escape = cfg.exitOnEscape ?? (raw === true && 'block');
-      const exit =
-        event.key === 'Escape' && !event.shiftKey && escape && escape !== 'none'
-          ? escape
-          : event.key === 'Tab' && cfg.exitOnTab
-            ? event.shiftKey
-              ? 'backward'
-              : 'forward'
-            : null;
-      if (!exit) return;
-      const hostPath = resolveHostBlockPath(
-        parentEd,
-        undefined,
-        parentElCtxRef.current,
-        bound,
-        parentEl
-      );
-      if (!hostPath || cfg.onExit?.(exit) === false) return;
-      // native-override: Escape and Tab leave a physically contained editor through its host block.
-      event.preventDefault();
-      event.stopPropagation();
-      const pt =
-        exit === 'block'
-          ? null
-          : findAdjacentEditableExitPoint(
-              parentEd,
-              hostPath,
-              exit === 'before' || exit === 'backward' ? 'backward' : 'forward'
-            );
-      focusEditableWithSelection(
-        parentEd,
-        parentEl,
-        pt
-          ? { anchor: pt, focus: pt, kind: 'text' }
-          : { kind: 'node', paths: [hostPath] },
-        'nested-editor:exit'
-      );
+    return bindNestedExitKeys(effEd, parentEd, nestedRef, parentElCtxRef, {
+      findExitPoint: findAdjacentEditableExitPoint,
+      focusParent: (parentEditor, parentEditable, selection) =>
+        focusEditableWithSelection(
+          parentEditor,
+          parentEditable,
+          selection,
+          'nested-editor:exit'
+        ),
+      getEditable: getEdEl,
+      isTextControl: isNativeTextControlTarget,
+      resolveHostPath: (parentEditor, elCtx, bound, parentEl) =>
+        resolveHostBlockPath(parentEditor, undefined, elCtx, bound, parentEl),
+      subscribeEditable: subscribeDomRuntime,
     });
   }, [effEd, isNested, nestedRef, parentEd, parentElCtxRef]);
 
@@ -877,8 +747,6 @@ export function EditorProvider<TEditor = Editor>({
   const value = useMemo<EditorProviderContextValue>(() => {
     const core = (editor ?? null) as CoreEditor | null;
     if (!core) return { containerRef: null, editableRef: null, editor: null };
-    let ownC: HTMLDivElement | null = null;
-    let ownE: HTMLDivElement | null = null;
     const rts = () => {
       const m = unwrapModelEditor(core);
       return [
@@ -886,38 +754,37 @@ export function EditorProvider<TEditor = Editor>({
         m !== core ? EDITOR_DOM_RUNTIME.get(m) : undefined,
       ] as const;
     };
+    const makeRef = (
+      pick: (
+        rt: ReturnType<typeof rts>[0],
+        mrt: ReturnType<typeof rts>[1]
+      ) => HTMLDivElement | null
+    ) => {
+      let own: HTMLDivElement | null = null;
+      return {
+        get current() {
+          const [rt, mrt] = rts();
+          return own ?? pick(rt, mrt);
+        },
+        set current(next: HTMLDivElement | null) {
+          own = next;
+        },
+      };
+    };
     return {
-      containerRef: {
-        get current() {
-          const [rt, mrt] = rts();
-          return (
-            ownC ??
-            rt?.containerRef.current ??
-            mrt?.containerRef.current ??
-            null
-          );
-        },
-        set current(next) {
-          ownC = next;
-        },
-      },
-      editableRef: {
-        get current() {
-          const [rt, mrt] = rts();
-          return (
-            ownE ??
-            rt?.editableRef.current ??
-            (rt?.editableElement as HTMLDivElement | null) ??
-            (getEditableElement(core) as HTMLDivElement | null) ??
-            mrt?.editableRef.current ??
-            (mrt?.editableElement as HTMLDivElement | null) ??
-            null
-          );
-        },
-        set current(next) {
-          ownE = next;
-        },
-      },
+      containerRef: makeRef(
+        (rt, mrt) =>
+          rt?.containerRef.current ?? mrt?.containerRef.current ?? null
+      ),
+      editableRef: makeRef(
+        (rt, mrt) =>
+          rt?.editableRef.current ??
+          (rt?.editableElement as HTMLDivElement | null) ??
+          (getEditableElement(core) as HTMLDivElement | null) ??
+          mrt?.editableRef.current ??
+          (mrt?.editableElement as HTMLDivElement | null) ??
+          null
+      ),
       editor: core,
     };
   }, [editor]);

@@ -5,6 +5,7 @@ import {
   pathIsAncestor,
   pathStartsWith,
 } from '../clone';
+import { nodesEntries } from '../queries/nodes';
 import {
   HIDDEN_VIEW_SEL,
   mintRawPath,
@@ -20,7 +21,11 @@ import {
   isRangeExpanded,
   orderRangePoints,
 } from '../tx-delete';
-import { getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  getTxDraft,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import {
   canInsertNodesAt,
   childrenAt,
@@ -64,9 +69,11 @@ export const nodesUnwrap = (
     | typeof opts
     | typeof HIDDEN_VIEW_SEL;
   if (effectiveOpts === HIDDEN_VIEW_SEL) return false;
-  if (isTxIntercepted(draft, nodesUnwrap)) {
-    return Boolean(draft.txHandle.nodes.unwrap(effectiveOpts));
-  }
+  const intercepted = runVerbInterceptor(draft, nodesUnwrap, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return Boolean(intercepted);
   if (effectiveOpts?.split && !effectiveOpts.at) {
     const hit = resolveWrapTarget(draft, effectiveOpts);
     if (!hit) return false;
@@ -160,9 +167,12 @@ export const nodesWrap = (
     | typeof opts
     | typeof HIDDEN_VIEW_SEL;
   if (effectiveOpts === HIDDEN_VIEW_SEL) return false;
-  if (isTxIntercepted(draft, nodesWrap)) {
-    return Boolean(draft.txHandle.nodes.wrap(wrapper, effectiveOpts));
-  }
+  const intercepted = runVerbInterceptor(draft, nodesWrap, [
+    draft.txHandle,
+    wrapper,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return Boolean(intercepted);
   const rawTx = draft.txHandle;
   const targetRoot = !effectiveOpts?.at
     ? resolveTxTarget(draft, effectiveOpts?.root, undefined)
@@ -199,7 +209,7 @@ export const nodesWrap = (
     if (!range) return false;
     const root = targetRoot as string | undefined;
     if (effectiveOpts.replace) {
-      for (const p of [...rawTx.nodes.entries({ at: range.sel, root })]
+      for (const p of [...nodesEntries(rawTx, { at: range.sel, root })]
         .filter(([n]) => isElementNode(n) && n.type === wrapper.type)
         .map(([, entryPath]) => entryPath)
         .sort((a, b) => pathCompare(b, a))) {

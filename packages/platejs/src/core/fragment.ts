@@ -1,4 +1,5 @@
 import type { Editor } from './editor-types';
+import { pluginElementType } from './queries/editor';
 import { nodeTexts } from './tree';
 import { type Descendant, isElementNode } from './types';
 
@@ -57,24 +58,38 @@ export function getInjectMatch(
   editor: Editor,
   {
     inject,
-    targetPlugins,
-  }: Pick<ReturnType<Editor['plugin']>, 'inject' | 'targetPlugins'>
+    targetPlugins = [],
+  }: {
+    readonly inject?: {
+      readonly isBlock?: boolean;
+      readonly isElement?: boolean;
+      readonly isLeaf?: boolean;
+    };
+    readonly targetPlugins?: ReadonlyArray<
+      string | { readonly key?: string; readonly name?: string }
+    >;
+  }
 ) {
   return (node: Descendant): boolean => {
     if (!isElementNode(node)) {
-      return !(inject.isBlock || inject.isElement || targetPlugins.length);
+      return !(inject?.isBlock || inject?.isElement || targetPlugins.length);
     }
     if (
-      inject.isLeaf ||
-      (inject.isBlock && editor.kit.schema.isInline(node.type))
+      inject?.isLeaf ||
+      (inject?.isBlock && editor.state.schema.isInline(node.type))
     ) {
       return false;
     }
     return (
       !targetPlugins.length ||
-      targetPlugins.some(({ name }) => {
-        const target = editor.kit.pluginsByKey.get(name);
-        return target && (target.elementType ?? target.key) === node.type;
+      targetPlugins.some((t) => {
+        const key = typeof t === 'string' ? t : (t.key ?? t.name);
+        return (
+          Boolean(key) &&
+          key !== undefined &&
+          editor.state.plugins.pluginKeys.has(key) &&
+          pluginElementType(editor, key) === node.type
+        );
       })
     );
   };

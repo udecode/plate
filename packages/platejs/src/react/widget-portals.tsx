@@ -9,7 +9,7 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import type { CompiledKit, Editor, NodeKey } from '../core';
+import type { CompiledPlugins, Editor, NodeKey } from '../core';
 import type { WidgetHoleInfo } from '../dom';
 import {
   type BlockDecorationBundle,
@@ -90,7 +90,7 @@ interface PortalSlotProps {
   readonly gen?: number;
   readonly hole: WidgetHoleInfo;
   readonly idx?: number;
-  readonly kit: CompiledKit;
+  readonly kit: CompiledPlugins;
   readonly ownsPh: boolean;
   readonly ph?: PlaceholderSlotConfig;
   readonly reg: boolean;

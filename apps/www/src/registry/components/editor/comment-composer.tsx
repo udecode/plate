@@ -24,6 +24,7 @@ import {
   textInsert,
   valueGet,
   valueReplace,
+  hasPlugin,
 } from 'platejs';
 import {
   type CommentInvalidReason,
@@ -169,7 +170,7 @@ const ensureThreadDraftPruning = (
   entry: DraftStoreEntry
 ) => {
   if (entry.unsubscribeThreads) return;
-  if (!editor.plugin(CommentsPlugin).installed) return;
+  if (!hasPlugin(editor, CommentsPlugin)) return;
   entry.unsubscribeThreads = commentsSubscribeSnapshot(editor, () => {
     const existingIds = new Set(commentsGetSnapshot(editor).threadIds);
     let changed = false;
@@ -195,7 +196,7 @@ const ensurePendingDraftPruning = (
   pendingId: string
 ) => {
   if (entry.unsubscribePending && entry.pendingPruneEditor === editor) return;
-  if (!editor.plugin(CommentsPlugin).installed) return;
+  if (!hasPlugin(editor, CommentsPlugin)) return;
   // Only bind pending pruning to an unmasked view observing this pending ID.
   if (commentsGetSnapshot(editor).pending?.id !== pendingId) return;
   entry.unsubscribePending?.();
@@ -238,8 +239,11 @@ export const setReplyDraft = (
 ) => {
   const owner = getDraftOwner(editor);
   const key = replyDraftKey(threadId);
-  const portal = editor.plugin(CommentsPlugin);
-  if (body && portal.installed && !commentsGetThread(editor, threadId)) {
+  if (
+    body &&
+    hasPlugin(editor, CommentsPlugin) &&
+    !commentsGetThread(editor, threadId)
+  ) {
     const existing = commentDraftsByOwner.get(owner);
     if (existing?.drafts.delete(key)) {
       notifyDraftEntry(existing);
@@ -305,10 +309,9 @@ export const setPendingCommentDraft = (
 ) => {
   const owner = getDraftOwner(editor);
   const key = pendingDraftKey(pendingId);
-  const portal = editor.plugin(CommentsPlugin);
   if (
     body &&
-    portal.installed &&
+    hasPlugin(editor, CommentsPlugin) &&
     commentsGetSnapshot(editor).pending?.id !== pendingId
   ) {
     const existing = commentDraftsByOwner.get(owner);

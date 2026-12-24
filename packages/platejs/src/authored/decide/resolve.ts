@@ -3,6 +3,7 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
+  hasPlugin,
   isElementNode,
   isSafeObjectKey,
 } from '../../core';
@@ -16,6 +17,7 @@ import {
   getMarkAuthor,
   getMarkChangeId,
 } from '../node-helpers';
+import { getAuthoredEditorRuntime } from '../plugin';
 import { readVisibleEditorSuggestions } from '../pre-view';
 import type { SuggestionRecord } from '../projection';
 import type {
@@ -528,9 +530,10 @@ export function resolveAuthoredDecisions(
   const targetEditor = EDITOR_INTERNALS.get(editor)?.parentEditor ?? editor;
   const rawDoc = getRawDocumentValue(targetEditor);
   const visible = readVisibleEditorSuggestions(editor);
-  const authInst = (editor.plugin as (p: unknown) => AuthoredPluginInstance)(
-    authoredPlugin
-  );
+  const authInst: AuthoredPluginInstance = {
+    api: getAuthoredEditorRuntime(editor),
+    installed: hasPlugin(editor, 'authored'),
+  };
 
   const indexes = buildDecisionIndexes(rawDoc, visible, authInst);
   const {

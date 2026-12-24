@@ -21,6 +21,7 @@ import {
   type DecorationAttributes,
   type Value,
   focusEditor,
+  hasPlugin,
 } from 'platejs';
 import {
   type CommentData,
@@ -183,7 +184,7 @@ export function CommentThreadCard({
   showResolve?: boolean;
 }) {
   const editor = useEditor();
-  const hasComments = editor.plugin(CommentsPlugin).installed;
+  const hasComments = hasPlugin(editor, CommentsPlugin);
   const thread = useCommentThread(id);
   const articleRef = React.useRef<HTMLElement>(null);
   const replyFocusRef = React.useRef<(() => void) | null>(null);
@@ -448,7 +449,7 @@ function CommentMessageRow({
   threadLength: number;
 }) {
   const editor = useEditor();
-  const hasComments = editor.plugin(CommentsPlugin).installed;
+  const hasComments = hasPlugin(editor, CommentsPlugin);
   const userDirectory = useUserDirectory();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [reactionMenuOpen, setReactionMenuOpen] = React.useState(false);

@@ -18,9 +18,10 @@ import {
 import {
   type Descendant,
   type Editor,
-  createEditorView,
+  createView,
   nodesInsert,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import {
   type AgentConnectorManifest,
@@ -210,7 +211,7 @@ export async function runScheduledAgentTask(
     status: 'blocked',
     taskId: task.id,
   });
-  if (!editor.plugin(AuthoredPlugin).installed) {
+  if (!hasPlugin(editor, AuthoredPlugin)) {
     return blocked('Add SuggestionKit so runs land as tracked suggestions.');
   }
   const connectorsById = Object.fromEntries(
@@ -248,7 +249,7 @@ export async function runScheduledAgentTask(
   if (write.decision !== 'deny' && automationDraft.blocks.length > 0) {
     const id = `automation:${task.id}:${crypto.randomUUID()}`;
     const at = valueGet(editor).children.length;
-    createEditorView(editor, { authorId: AGENT_AUTOMATION_AUTHOR_ID }).update(
+    createView(editor, { authorId: AGENT_AUTOMATION_AUTHOR_ID }).update(
       (tx) => {
         tx.history.newBatch();
         authoredPropose(tx, {

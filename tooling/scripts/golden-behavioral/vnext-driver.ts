@@ -52,7 +52,6 @@ const {
   applyStepsToValue,
   cloneValue,
   createEditor,
-  createKit,
   HistoryReplayPort,
   invertSteps,
   sameValue,
@@ -101,14 +100,17 @@ export function createVnextDriver(): GoldenDriver {
         plugins.push(AuthoredPlugin.configure({ mode: 'suggesting' }));
       }
 
-      const kit = createKit(plugins);
       const initialVal: GoldenDocumentValue = Array.isArray(initial)
         ? { children: initial }
         : (initial ?? {
             children: [{ children: [{ text: '' }], type: 'paragraph' }],
           });
 
-      const editor = createEditor(kit, initialVal, { userId: options.userId });
+      const editor = createEditor({
+        plugins,
+        userId: options.userId,
+        value: initialVal,
+      });
 
       let lastInversionCheck = {
         appliedInverseMatchesBefore: true,
@@ -254,8 +256,7 @@ export function createVnextDriver(): GoldenDriver {
     name: isFinal ? 'platejs-final' : 'platejs-vnext',
     projectAuthored: (editorHandle, mode) => {
       const ed = (editorHandle as any).__editor;
-      const authored = ed.use(AuthoredPlugin);
-      const projected = authored.api.project(mode);
+      const projected = authoredMod.authoredProject(ed, mode);
       return cloneValue(projected.children) as GoldenDescendant[];
     },
     projectLens: (editorHandle, redactPattern) => {

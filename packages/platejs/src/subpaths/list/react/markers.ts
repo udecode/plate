@@ -10,6 +10,7 @@ import {
   type Editor as CoreEditor,
   type DocumentValue,
   type Descendant,
+  getPluginStore,
   isElementNode,
   childrenGet,
   lastCommitGet,
@@ -41,7 +42,7 @@ import {
 import { changedListMarkers } from '../../../features/list/lib/listNumbering.internal';
 import { useIsomorphicLayoutEffect } from '../../react/dom-state';
 import type { EditableSiblingProps } from '../../react/elements';
-import { toReactPlugin } from '../../react/plugin';
+import { toReactPlugin } from '../../react/react-plugin-compat';
 import { BaseListPlugin } from '../../root/base';
 
 const getListMarkerOverflowPx = (
@@ -133,16 +134,9 @@ function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
     snapshot,
     snapshot
   );
-  const listStore = (
-    editor?.plugin(BaseListPlugin) as
-      | {
-          readonly store?: {
-            readonly get?: () => { defaultLevelStyles?: unknown };
-            readonly subscribe?: (listener: () => void) => () => void;
-          };
-        }
-      | undefined
-  )?.store;
+  const listStore = editor
+    ? getPluginStore<{ defaultLevelStyles?: unknown }>(editor, BaseListPlugin)
+    : undefined;
   const defaultLevelStyles = useSyncExternalStore(
     listStore?.subscribe ?? noopListStoreSubscribe,
     () => listStore?.get?.()?.defaultLevelStyles,
@@ -226,7 +220,7 @@ function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
 /** React plugin for bulleted, numbered, and checklist blocks. */
 export const ListPlugin =
   /*#__PURE__*/
-  toReactPlugin(BaseListPlugin).extend({
+  toReactPlugin(BaseListPlugin, {
     slots: {
       afterEditable: ListNumberWriter,
       wrapNodeChildren: wrapListChildren,

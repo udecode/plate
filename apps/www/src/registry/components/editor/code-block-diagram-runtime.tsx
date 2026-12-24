@@ -1,5 +1,6 @@
 'use client';
 
+import { getPluginStore, hasPlugin } from 'platejs';
 import {
   type CodeBlockPlugin,
   CodeHighlightPlugin,
@@ -35,9 +36,14 @@ export function DiagramCodeBlockElement(
   const editor = useEditor();
 
   useEffect(() => {
-    const highlight = editor.plugin(CodeHighlightPlugin);
-    if (highlight.installed && !highlight.store.get().lowlight) {
-      highlight.store.set((prev) => ({ ...prev, lowlight: getLowlight() }));
+    if (
+      hasPlugin(editor, CodeHighlightPlugin) &&
+      !getPluginStore<{ lowlight?: unknown }>(editor, CodeHighlightPlugin).get()
+        .lowlight
+    ) {
+      getPluginStore<{ lowlight?: unknown }>(editor, CodeHighlightPlugin).set(
+        (prev) => ({ ...prev, lowlight: getLowlight() })
+      );
     }
   }, [editor]);
 

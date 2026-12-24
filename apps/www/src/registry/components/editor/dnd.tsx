@@ -44,6 +44,9 @@ import {
   transferMove,
   transferNodes,
   RemoveNodes,
+  hasPlugin,
+  pluginElementType,
+  pluginShortcuts,
 } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import {
@@ -845,8 +848,8 @@ const addBlockBelow = (editor: Editor, element: ElementNode) => {
 
   if (
     !dndInsertBlockBelow(editor, element, {
-      onInsert: ({ hasPlugin }) => {
-        slash = hasPlugin('slashCommand');
+      onInsert: ({ hasPlugin: hasEditorPlugin }) => {
+        slash = hasEditorPlugin('slashCommand');
       },
     })
   ) {
@@ -904,17 +907,15 @@ const isBlockDraggable = (
     const parent = nodesParent(editor, element)?.[0];
 
     if (isElementNode(parent)) {
-      const callout = editor.plugin(BaseCalloutPlugin);
-
-      if (callout.installed && parent.type === callout.schema.type) {
+      if (
+        hasPlugin(editor, BaseCalloutPlugin) &&
+        parent.type === pluginElementType(editor, BaseCalloutPlugin)
+      ) {
         return false;
       }
-
-      const footnoteDefinition = editor.plugin(BaseFootnoteDefinitionPlugin);
-
       if (
-        footnoteDefinition.installed &&
-        parent.type === footnoteDefinition.schema.type
+        hasPlugin(editor, BaseFootnoteDefinitionPlugin) &&
+        parent.type === pluginElementType(editor, BaseFootnoteDefinitionPlugin)
       ) {
         return false;
       }
@@ -1347,8 +1348,9 @@ const isPointInBlockGutterZone = (
   const blockStyle = win?.getComputedStyle(blockEl);
   const isRtl = (blockStyle?.direction ?? 'ltr') === 'rtl';
   const insideCell = blockEl.closest('td,th') !== null;
-  const table = editor.plugin(BaseTablePlugin);
-  const isTable = table.installed && element.type === table.schema.type;
+  const isTable =
+    hasPlugin(editor, BaseTablePlugin) &&
+    element.type === pluginElementType(editor, BaseTablePlugin);
   const rawScaleX =
     blockEl.offsetWidth > 0 ? blockRect.width / blockEl.offsetWidth : 1;
   const scaleX = Number.isFinite(rawScaleX) && rawScaleX > 0.05 ? rawScaleX : 1;
@@ -1738,7 +1740,7 @@ const resolveDraggableAtPoint = (
 };
 
 const collectOwnLockedKeys = (editor: Editor): readonly NodeKey[] => {
-  if (!editor.plugin(BaseLockPlugin).installed) return EMPTY_NODE_KEYS;
+  if (!hasPlugin(editor, BaseLockPlugin)) return EMPTY_NODE_KEYS;
 
   const keys: NodeKey[] = [];
   const visit = (nodes: readonly unknown[], parentPath: number[]) => {
@@ -1894,11 +1896,10 @@ function HandleActionsMenuContent({
       },
     })
   );
-  const lockPlugin = editor.plugin(LockPlugin);
-  const lockKeys = lockPlugin.installed
-    ? lockPlugin.shortcuts.toggle?.keys
+  const lockKeys = hasPlugin(editor, LockPlugin)
+    ? pluginShortcuts(editor, LockPlugin).toggle?.keys
     : undefined;
-  const lockAction: HandleAction[] = editor.plugin(BaseLockPlugin).installed
+  const lockAction: HandleAction[] = hasPlugin(editor, BaseLockPlugin)
     ? [
         menu.lockState === 'own'
           ? {
@@ -2092,9 +2093,10 @@ function DndBlockGutterOverlay({
   const element = entry?.element ?? null;
   const path = entry?.path ?? null;
   const topLevel = path?.length === 1;
-  const table = editor.plugin(BaseTablePlugin);
   const isTable =
-    element !== null && table.installed && element.type === table.schema.type;
+    element !== null &&
+    hasPlugin(editor, BaseTablePlugin) &&
+    element.type === pluginElementType(editor, BaseTablePlugin);
   const actionsOpen = activeMenu?.nodeKey === nodeKey;
   const tooltipSuppressed = suppressTooltip || actionsOpen;
   const [prevTooltipSuppressed, setPrevTooltipSuppressed] =
@@ -2722,9 +2724,10 @@ function ActiveDndOverlayController({
   const hasTableCellSelection = useEditorSelector(
     (innerEditor) => {
       if (selectionGet(innerEditor) === null) return false;
-      const dnd = innerEditor.plugin(BaseDndPlugin);
-
-      return dnd.installed && dndHasTableCellSelection(innerEditor);
+      return (
+        hasPlugin(innerEditor, BaseDndPlugin) &&
+        dndHasTableCellSelection(innerEditor)
+      );
     },
     { dependsOn: 'selection' }
   );
@@ -3998,18 +4001,14 @@ const createMobileDragGhost = (
 
 type MobileDropResolution = {
   desiredIndent: number | null;
-  indicatedTarget: NonNullable<
-    ReturnType<Editor['api']['dom']['drag']['resolveTarget']>
-  >;
-  rawTarget: NonNullable<
-    ReturnType<Editor['api']['dom']['drag']['resolveTarget']>
-  >;
+  indicatedTarget: NonNullable<ReturnType<typeof resolveEditorDragTarget>>;
+  rawTarget: NonNullable<ReturnType<typeof resolveEditorDragTarget>>;
 };
 
 const resolveMobileDropWithIndent = (
   editor: Editor,
   editable: HTMLElement,
-  rawTarget: ReturnType<Editor['api']['dom']['drag']['resolveTarget']>,
+  rawTarget: ReturnType<typeof resolveEditorDragTarget>,
   baseListKind: 'bulleted' | 'numbered' | 'task' | null,
   baseListDepth: number,
   startX: number,
@@ -4268,17 +4267,17 @@ function MobileRightBlockHandle({
   const activeBlock = useEditorSelector(
     (currentEditor) => {
       if (readOnly) return null;
-
-      const lock = currentEditor.plugin(BaseLockPlugin);
-
       if (pinnedKey) {
         const pinnedEntry = nodesGet(currentEditor, pinnedKey);
 
         if (pinnedEntry && isElementNode(pinnedEntry[0])) {
           const ownLocked =
-            lock.installed && isOwnLocked(currentEditor, pinnedKey);
+            hasPlugin(currentEditor, BaseLockPlugin) &&
+            isOwnLocked(currentEditor, pinnedKey);
           const inheritedLocked =
-            lock.installed && isLocked(currentEditor, pinnedKey) && !ownLocked;
+            hasPlugin(currentEditor, BaseLockPlugin) &&
+            isLocked(currentEditor, pinnedKey) &&
+            !ownLocked;
 
           return {
             element: pinnedEntry[0],
@@ -4329,9 +4328,13 @@ function MobileRightBlockHandle({
 
       if (!nodeKey) return null;
 
-      const ownLocked = lock.installed && isOwnLocked(currentEditor, nodeKey);
+      const ownLocked =
+        hasPlugin(currentEditor, BaseLockPlugin) &&
+        isOwnLocked(currentEditor, nodeKey);
       const inheritedLocked =
-        lock.installed && isLocked(currentEditor, nodeKey) && !ownLocked;
+        hasPlugin(currentEditor, BaseLockPlugin) &&
+        isLocked(currentEditor, nodeKey) &&
+        !ownLocked;
 
       return {
         element: candidate[0],
@@ -4820,11 +4823,10 @@ function DndAfterEditableActive({
       if (checkInheritedKeys.length === 0) {
         return { inherited: [] as NodeKey[], suppressed: [] as NodeKey[] };
       }
-
-      const table = currentEditor.plugin(BaseTablePlugin);
-      const lock = currentEditor.plugin(BaseLockPlugin);
-
-      if (!table.installed && !lock.installed) {
+      if (
+        !hasPlugin(currentEditor, BaseTablePlugin) &&
+        !hasPlugin(currentEditor, BaseLockPlugin)
+      ) {
         return { inherited: [] as NodeKey[], suppressed: [] as NodeKey[] };
       }
 
@@ -4836,7 +4838,7 @@ function DndAfterEditableActive({
 
         // Leading table cells already display the row drag handle along their
         // start border, so a nested block handle would sit side-by-side with it.
-        if (table.installed) {
+        if (hasPlugin(currentEditor, BaseTablePlugin)) {
           const cellEntry = nodesAbove(currentEditor, {
             at: key,
             match: (node) => isElementNode(node) && node.type === 'tableCell',
@@ -4856,7 +4858,7 @@ function DndAfterEditableActive({
         }
 
         if (
-          lock.installed &&
+          hasPlugin(currentEditor, BaseLockPlugin) &&
           isLocked(currentEditor, key) &&
           !isOwnLocked(currentEditor, key)
         ) {
@@ -5102,7 +5104,7 @@ function DndRoot({ children, editableRef }: WrapRootProps) {
  * Block handles, the drop indicator, the keyboard block move and drops from
  * outside the editor (see `DndExternalDropProvider`).
  */
-export const DndPlugin = BaseReactDndPlugin.extend({
+export const DndPlugin = BaseReactDndPlugin.configure({
   shortcuts: {
     copyBlockLink: {
       keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],

@@ -1,5 +1,5 @@
 import { getOwn } from './clone';
-import { isObj, isString } from './plugin-utils';
+import { failErr, isFunction, isObj, isString } from './plugin-utils';
 import type { SchemaIdentity } from './schema';
 import { isPlainRecord } from './step-validate';
 import type { DocumentValue } from './types';
@@ -32,7 +32,7 @@ export function readPersistedStateField<T>(
         raw = raw.value;
       }
     }
-    return typeof field.persist?.decode === 'function'
+    return isFunction(field.persist?.decode)
       ? field.persist.decode(raw)
       : (raw as T);
   };
@@ -58,16 +58,14 @@ const isWriteId = (id: unknown) => isString(id) && id.trim().length > 0;
 
 export function validateSharedStateRecords(records: unknown): void {
   if (records === undefined) return;
-  if (!isPlainRecord(records)) throw new Error('Invalid document records.');
+  if (!isPlainRecord(records)) failErr('Invalid document records.');
   for (const name of ['shared-state', 'record-meta']) {
     if (!Object.hasOwn(records, name)) continue;
     const entries = records[name];
-    if (!isPlainRecord(entries)) {
-      throw new Error(`Invalid records["${name}"] map.`);
-    }
+    if (!isPlainRecord(entries)) failErr(`Invalid records["${name}"] map.`);
     for (const [key, entry] of Object.entries(entries)) {
       if (!isPlainRecord(entry)) {
-        throw new Error(`Invalid records["${name}"]["${key}"] entry.`);
+        failErr(`Invalid records["${name}"]["${key}"] entry.`);
       }
       if (
         name === 'shared-state'
@@ -79,7 +77,7 @@ export function validateSharedStateRecords(records: unknown): void {
               (!isPlainRecord(entry.fields) ||
                 !Object.values(entry.fields).every(isWriteId)))
       ) {
-        throw new Error(`Malformed records["${name}"]["${key}"].`);
+        failErr(`Malformed records["${name}"]["${key}"].`);
       }
     }
   }
@@ -120,7 +118,5 @@ export function assertEnvelopeSchema(
   ) {
     return;
   }
-  throw new Error(
-    'Schema mismatch: persisted document does not match current schema.'
-  );
+  failErr('Schema mismatch: persisted document does not match current schema.');
 }

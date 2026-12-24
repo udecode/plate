@@ -58,16 +58,14 @@ const editor = createEditor({
 `platejs/find` 的 `BaseFindPlugin` 管理查询、匹配项、导航、替换与临时装饰数据。
 
 ```ts
-import { createEditor } from 'platejs';
+import { createEditor, getPluginStore } from 'platejs';
 import { BaseFindPlugin, findGetMatches, findMove, findReplace, findReplaceAll, findSearch, findSelect } from 'platejs/find';
 
 const editor = createEditor({ plugins: [BaseFindPlugin] });
-const find = editor.plugin(BaseFindPlugin);
-
 findSearch(editor, 'example', { caseSensitive: true, wholeWord: true });
 findMove(editor, 1);
 findGetMatches(editor);
-find.store.get('activeMatch');
+getPluginStore(editor, BaseFindPlugin).get('activeMatch');
 findSelect(editor);
 findReplace(editor, 'sample');
 findReplaceAll(editor, 'sample');
@@ -109,7 +107,7 @@ export function FindButton() {
 
 `open(queryOrOptions?)` 打开并聚焦当前视图的搜索栏（支持字符串或 `{ query?, replace? }`）。`close()` 会在可写时选中当前匹配项、关闭搜索栏、清除共享查询，并将焦点移至当前匹配项所在根视图（无匹配项时回到来源编辑器）。输入草稿保留在本地直到延迟查询执行，替换操作前会先同步提交待处理草稿。
 
-搜索控件直接使用 `editor.plugin(BaseFindPlugin)`。显示结果的控件可以通过 `usePluginStore(BaseFindPlugin, 'count')`、`'activeIndex'` 或 `'error'` 订阅状态。仅用于打开搜索栏的控件无需订阅结果。
+搜索控件调用 `platejs/find` 导出的独立辅助函数（`findSearch`、`findMove`、`findReplace`、`findReplaceAll`、`findMatches`）。显示结果的控件可以通过 `usePluginStore(BaseFindPlugin, 'count')`、`'activeIndex'` 或 `'error'` 订阅状态。仅用于打开搜索栏的控件无需订阅结果。
 
 ## 键盘行为
 

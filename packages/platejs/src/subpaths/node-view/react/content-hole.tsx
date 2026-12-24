@@ -373,7 +373,7 @@ export function ContentDOMHost({
 
   if (!contentDOM) return null;
   const isInline =
-    nodeType !== undefined && editor.kit.schema.isInline(nodeType);
+    nodeType !== undefined && editor.state.schema.isInline(nodeType);
   const useBlockHost =
     !isInline &&
     !keepsIOSWidgetContents(nodeType, 'content') &&

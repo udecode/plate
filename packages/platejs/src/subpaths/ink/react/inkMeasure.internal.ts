@@ -92,7 +92,7 @@ const isInkObjectOrVoid = (schema: InkSchemaLike, node: Descendant) =>
   (schemaIsVoid(schema, node) || schemaIsObject(schema, node));
 
 export const inkTextBlockOf = (
-  schema: Editor['read']['schema'],
+  schema: Editor['state']['schema'],
   node: Descendant
 ): (InkText & Readonly<{ id: string }>) | undefined =>
   isElementNode(node) &&
@@ -129,7 +129,7 @@ export type InkVoidBlock = Readonly<{
 }>;
 
 export const inkVoidBlockOf = (
-  schema: Editor['read']['schema'],
+  schema: Editor['state']['schema'],
   node: Descendant
 ): Readonly<{ id: string; text: ''; voids?: string }> | undefined => {
   if (

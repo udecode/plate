@@ -5,12 +5,14 @@ import {
   nodeText,
   indexGet,
   nodesById,
+  nodesByType,
   nodesEntries,
   nodesGet,
   nodesRemove,
   nodesReplace,
   textDelete,
   textInsert,
+  hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
@@ -752,7 +754,7 @@ const documentWorkbookInputIndex = defineIndex(
     ): DocumentWorkbookInput | null => {
       const topLevelNodes: unknown[] = [];
 
-      for (const entry of ctx.nodes.byType(WORKBOOK_BLOCK_TYPES, {
+      for (const entry of nodesByType(ctx, WORKBOOK_BLOCK_TYPES, {
         paths: true,
       })) {
         if (entry.path.length === 1) {
@@ -799,7 +801,7 @@ export const documentWorkbookIndex = defineIndex('records.documentWorkbook', {
     ctx,
     authoredMode: 'accepted' | 'original'
   ): DocumentWorkbook | null => {
-    const input = ctx.index(documentWorkbookInputIndex, authoredMode);
+    const input = indexGet(ctx, documentWorkbookInputIndex, authoredMode);
 
     if (!input) return null;
 
@@ -848,8 +850,7 @@ export const writeLedgerTableCell = (
   if (editor.state.readOnly) {
     return { ok: false, reason: 'Editor is read-only.' };
   }
-  const authored = editor.plugin(AuthoredPlugin);
-  if (authored.installed) {
+  if (hasPlugin(editor, AuthoredPlugin)) {
     const view = authoredView(editor);
     if ('intent' in view && view.intent === 'propose') {
       return {
@@ -1011,8 +1012,7 @@ export const writeLedgerTableCell = (
   }
 
   const cellPath: Path = [...tablePath, targetRawRowIdx, targetCellChildIdx];
-  const lock = editor.plugin(BaseLockPlugin);
-  if (lock.installed && isLocked(editor, cellPath)) {
+  if (hasPlugin(editor, BaseLockPlugin) && isLocked(editor, cellPath)) {
     return { ok: false, reason: 'Target cell is locked.' };
   }
 
@@ -1028,7 +1028,7 @@ export const writeLedgerTableCell = (
     return { cellPath, ok: true };
   }
 
-  const hasHistory = editor.plugin(HistoryPlugin).installed;
+  const hasHistory = hasPlugin(editor, HistoryPlugin);
   const firstBlockPath: Path = [...cellPath, 0];
   const firstBlock = nodesGet(editor, firstBlockPath)?.[0] as
     | LedgerTableNodeLike

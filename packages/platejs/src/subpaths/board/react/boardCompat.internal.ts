@@ -1,11 +1,13 @@
 import {
   AuthoredPolicyPort,
   type Commit,
-  ContentSlice,
+  type ContentSlice,
+  createView,
   deselectEditor as coreDeselectEditor,
   type Descendant,
   type Editor as CoreEditor,
   type ElementNode,
+  hasPlugin,
   insertClipboardData as coreInsertClipboardData,
   isElementNode,
   LockPolicyPort,
@@ -37,7 +39,6 @@ import {
 import { BaseUploadPlugin, uploadAdmit } from '../../../features/upload';
 import {
   type BasePluginInput,
-  createEditorView,
   type Editor,
   EditorElement,
   type EditorElementProps,
@@ -53,8 +54,8 @@ import {
 } from '../../react';
 
 export {
-  ContentSlice,
-  createEditorView,
+  type ContentSlice,
+  createView,
   EditorElement,
   findUniqueShapeHolder,
   HistoryPlugin,
@@ -71,7 +72,6 @@ export {
 
 export type {
   BasePluginInput,
-  CoreEditor,
   Descendant,
   Editor,
   EditorElementProps,
@@ -81,9 +81,10 @@ export type {
   Transaction,
 };
 
-export type RuntimeEditor = CoreEditor | Editor;
 export type EditorHistoryController = ReturnType<typeof useEditorHistory>;
-export type ComposingEditorLike = CoreEditor | Editor;
+export type ComposingEditorLike = CoreEditor & {
+  readonly isComposing?: () => boolean;
+};
 
 export const UPLOAD_COMMIT_TAG = 'upload';
 
@@ -230,7 +231,7 @@ export const Hotkeys = {
 };
 
 export const hasEditableTarget = (
-  _editor: RuntimeEditor,
+  _editor: Editor,
   target: EventTarget | null
 ): target is globalThis.Node => {
   if (!isDOMNode(target)) return false;
@@ -245,11 +246,11 @@ export const hasEditableTarget = (
   );
 };
 
-export const getViewPresentation = (editor: RuntimeEditor) =>
+export const getViewPresentation = (editor: Editor) =>
   getBoardPresentationToken(editor);
 
 export const readAuthoredView = (
-  editor: RuntimeEditor
+  editor: Editor
 ):
   | Readonly<{
       intent?: 'edit' | 'propose';
@@ -308,14 +309,14 @@ export const readAuthoredView = (
   return undefined;
 };
 
-export const isDocumentView = (editor: RuntimeEditor): boolean =>
+export const isDocumentView = (editor: Editor): boolean =>
   Boolean(EDITOR_INTERNALS.get(editor)?.isView);
 
-export const hasNonWritableContributors = (editor: RuntimeEditor): boolean =>
+export const hasNonWritableContributors = (editor: Editor): boolean =>
   editor.getPort(LockPolicyPort) !== undefined;
 
 export const isBoardRootNonWritable = (
-  editor: RuntimeEditor,
+  editor: Editor,
   root: string,
   boardKey: NodeKey
 ): boolean => {
@@ -329,7 +330,7 @@ export const isBoardRootNonWritable = (
 };
 
 export const hasNonWritableAt = (
-  editor: RuntimeEditor,
+  editor: Editor,
   target:
     | NodeKey
     | Readonly<{
@@ -384,10 +385,10 @@ export const hasNonWritableAt = (
 };
 
 export const subscribeEditorViewState = (
-  editor: RuntimeEditor,
+  editor: Editor,
   listener: (change: string) => void
 ): (() => void) =>
-  coreSubscribeEditorViewState(editor as CoreEditor, () => {
+  coreSubscribeEditorViewState(editor, () => {
     listener('readOnly');
     listener('authored');
   });
@@ -465,7 +466,7 @@ const MEDIA_NORMALIZE_PORT: PortToken<
 });
 
 export const readImageLink = (
-  editor: RuntimeEditor,
+  editor: Editor,
   rawText: string
 ): ElementNode | undefined => {
   const text = rawText.trim();
@@ -486,8 +487,8 @@ export const readImageLink = (
   };
 };
 
-export const uploadDraftsOf = (editor: RuntimeEditor, tx: Transaction) =>
-  editor.kit?.pluginsByKey?.has(BaseUploadPlugin.key)
+export const uploadDraftsOf = (editor: Editor, tx: Transaction) =>
+  hasPlugin(editor, BaseUploadPlugin)
     ? {
         admit: (
           files: FileList | readonly File[],
@@ -547,22 +548,16 @@ export const announceBoardMessage = (host: HTMLElement, text: string): void => {
 };
 
 export const insertClipboardData = (
-  editor: RuntimeEditor,
+  editor: Editor,
   data: DataTransfer
-): boolean => coreInsertClipboardData(editor as CoreEditor, data);
+): boolean => coreInsertClipboardData(editor, data);
 
-export const runWithoutSaving = (
-  editor: RuntimeEditor,
-  fn: () => void
-): void => {
-  runHistoryMeta(editor as CoreEditor, { save: false }, fn);
+export const runWithoutSaving = (editor: Editor, fn: () => void): void => {
+  runHistoryMeta(editor, { save: false }, fn);
 };
 
-export const runWithHistoryMerge = <T>(
-  editor: RuntimeEditor,
-  fn: () => T
-): T => {
-  const controls = EDITOR_INTERNALS.get(editor as CoreEditor);
+export const runWithHistoryMerge = <T>(editor: Editor, fn: () => T): T => {
+  const controls = EDITOR_INTERNALS.get(editor);
   const stack =
     controls?.historyMetaStack ??
     (controls?.parentEditor
@@ -578,15 +573,15 @@ export const runWithHistoryMerge = <T>(
   }
 };
 
-export const deselectEditor = (editor: RuntimeEditor): void => {
-  coreDeselectEditor(editor as CoreEditor);
+export const deselectEditor = (editor: Editor): void => {
+  coreDeselectEditor(editor);
 };
 
 export const writeSelectionToClipboard = (
-  editor: RuntimeEditor,
+  editor: Editor,
   data: DataTransfer
 ): void => {
-  coreWriteClipboardSelection(editor as CoreEditor, data);
+  coreWriteClipboardSelection(editor, data);
 };
 
 export type ClipboardSliceReadResult =
@@ -594,10 +589,10 @@ export type ClipboardSliceReadResult =
   | Readonly<{ kind: string }>;
 
 export const readSliceFromClipboard = (
-  editor: RuntimeEditor,
+  editor: Editor,
   data: DataTransfer
 ): ClipboardSliceReadResult => {
-  const result = coreReadClipboardSlice(editor as CoreEditor, data) as
+  const result = coreReadClipboardSlice(editor, data) as
     | ClipboardSliceReadResult
     | ContentSlice
     | null

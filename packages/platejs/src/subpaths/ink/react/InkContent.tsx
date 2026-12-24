@@ -270,6 +270,8 @@ export type InkContentProps = WrapContentProps & {
   readonly style?: React.CSSProperties;
 };
 
+const EMPTY_PICKED: readonly string[] = [];
+
 /**
  * The ink plugin's `wrapContent` slot: the slot's content, then a layer with
  * the ink of its Editable, drawn over it and its margins. Pass the slot's
@@ -281,9 +283,9 @@ export function InkContent({ children, className, style }: InkContentProps) {
   const tool = useViewStore(InkPlugin, (s) => s.tool);
   const hidden = useViewStore(InkPlugin, (s) => s.hidden);
   const digitizedMode = useViewStore(InkPlugin, (s) => s.digitizedMode);
-  const fingerDraws = useViewStore(InkPlugin, (s) => s.fingerDraws);
-  const picked = useViewStore(InkPlugin, (s) => s.picked);
-  const printInk = useViewStore(InkPlugin, (s) => s.printInk);
+  const fingerDraws = useViewStore(InkPlugin, (s) => s.fingerDraws) ?? false;
+  const picked = useViewStore(InkPlugin, (s) => s.picked) ?? EMPTY_PICKED;
+  const printInk = useViewStore(InkPlugin, (s) => s.printInk) ?? true;
   const readOnly = useEditorSelector(
     view,
     (current) =>

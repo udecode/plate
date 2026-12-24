@@ -1,9 +1,12 @@
-import { updateLocators } from './editor-plugins';
-import { collectContributions } from './editor-read';
-import type { Editor, ElementNode } from './index';
-import { asObject, asString, isObj } from './plugin-utils';
+import type { Editor } from './editor-types';
+import { provide } from './facet';
+import { contributionFacet, schemaFacet } from './facets';
+import { PLUGIN_NODE } from './plugin-core';
+import { asObject, asString, isFunction, isObj } from './plugin-utils';
+import { selectionGet } from './queries/selection';
 import { rememberTargets } from './schema-targets';
-import { wrapRootScopedTransaction } from './scope';
+import { collectContributions } from './transfer-plan';
+import type { ElementNode } from './types';
 
 const makePoint = <TId extends string, TFn extends object, TValue>(
   id: TId,
@@ -11,12 +14,12 @@ const makePoint = <TId extends string, TFn extends object, TValue>(
 ) => {
   const point = Object.assign(fn, {
     id,
-    of: (value: TValue) => Object.freeze({ point, value }),
+    of: (value: TValue) => provide(contributionFacet, { id, value }),
   });
   return point;
 };
 
-/** Extension point for scrolling or unfolding a document target into view. */
+/** Plugin point for scrolling or unfolding a document target into view. */
 export const revealTarget =
   /*#__PURE__*/
   makePoint<
@@ -25,9 +28,11 @@ export const revealTarget =
     (viewEditor: Editor, target: any) => boolean | void
   >('dom.revealTarget', (editor, targetArg) => {
     let revealed = false;
-    for (const fn of collectContributions(editor, 'dom.revealTarget', true)) {
+    for (const fn of collectContributions<
+      (viewEditor: Editor, target: any) => boolean | void
+    >(editor, 'dom.revealTarget')) {
       try {
-        if (fn(editor, targetArg) === true) revealed = true;
+        if (isFunction(fn) && fn(editor, targetArg) === true) revealed = true;
       } catch {
         // Ignore failing reveal contribution
       }
@@ -35,7 +40,7 @@ export const revealTarget =
     return revealed;
   });
 
-export function evaluateSchema(schema: unknown): unknown {
+function evaluateSchema(schema: unknown): unknown {
   if (typeof schema !== 'function') return schema;
   try {
     return schema({
@@ -47,17 +52,64 @@ export function evaluateSchema(schema: unknown): unknown {
   }
 }
 
+const findBuiltSchemaType = (item: unknown): string | undefined => {
+  if (Array.isArray(item)) {
+    for (const entry of item) {
+      const found = findBuiltSchemaType(entry);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (
+    !isObj(item) ||
+    (item as Record<PropertyKey, unknown>)[PLUGIN_NODE] !== 'facet' ||
+    item.facet !== schemaFacet ||
+    !isObj(item.value)
+  ) {
+    return undefined;
+  }
+  if (item.value.kind === 'node' && isObj(item.value.node)) {
+    return asString(item.value.node.type);
+  }
+  if (item.value.kind === 'raw') {
+    return asString(
+      asObject(asObject(evaluateSchema(item.value.schema))?.element)?.type
+    );
+  }
+  return undefined;
+};
+
 export const resolveTargetTypeName = (source: unknown): string => {
   if (!isObj(source)) return asString(source) ?? '';
-  if (source.__configured === true && source.handle) {
-    return resolveTargetTypeName(source.handle);
+  if (
+    (source as Record<PropertyKey, unknown>)[PLUGIN_NODE] === 'configured' &&
+    'definition' in source
+  ) {
+    return resolveTargetTypeName(source.definition);
+  }
+  if ('base' in source && isObj(source.base)) {
+    return resolveTargetTypeName(source.base);
   }
   const spec = asObject(source.spec);
+  if (spec && isFunction(spec.build)) {
+    try {
+      const builtType = findBuiltSchemaType(
+        (
+          spec.build as (ctx: {
+            readonly options: Record<string, unknown>;
+          }) => unknown
+        )({
+          options: asObject(spec.options) ?? {},
+        })
+      );
+      if (builtType) return builtType;
+    } catch {
+      // Fall through to static metadata lookup.
+    }
+  }
   const schema = asObject(evaluateSchema(spec?.schema));
-  const declared = spec?.schema as { element?: { type?: unknown } } | undefined;
   return (
     asString(asObject(schema?.element)?.type) ??
-    asString(declared?.element?.type) ??
     asString(asObject(spec?.node)?.type) ??
     asString(asObject(source.node)?.type) ??
     asString(source.type) ??
@@ -140,51 +192,49 @@ export const target =
       }),
   });
 
-/** Defines a typed plugin extension point token with an .of() binder. */
-export const definePluginPoint = <TValue = any>(id: string) => {
-  const point = Object.freeze({
+/** Defines a typed plugin point token whose `.of(value)` returns an AX `Plugin` contribution. */
+export const definePluginPoint = <TValue = any>(id: string) =>
+  Object.freeze({
     id,
-    of: (value: TValue) => Object.freeze({ point, value }),
+    of: (value: TValue) => provide(contributionFacet, { id, value }),
   });
-  return point;
-};
 
-/** Extension point allowing plugins to veto drag, drop, or clipboard transfers. */
+/** Plugin point allowing plugins to veto drag, drop, or clipboard transfers. */
 export const transferVeto =
   /*#__PURE__*/
   makePoint('transfer.veto', (reason: string) =>
     Object.freeze({ allow: false as const, reason })
   );
 
-/** Extension point allowing plugins to declare accepted transfer payloads. */
+/** Plugin point allowing plugins to declare accepted transfer payloads. */
 export const transferAccept =
   /*#__PURE__*/
   definePluginPoint('transfer.accept');
-/** Extension point for registering named UI or behavior slots on an editor. */
+/** Plugin point for registering named UI or behavior slots on an editor. */
 export const editorSlot =
   /*#__PURE__*/
   definePluginPoint('editor.slot');
-/** Extension point for projecting document content into alternate views. */
+/** Plugin point for projecting document content into alternate views. */
 export const documentProjection =
   /*#__PURE__*/
   definePluginPoint('document.projection');
-/** Extension point allowing plugins to veto authored change operations. */
+/** Plugin point allowing plugins to veto authored change operations. */
 export const authoredVeto =
   /*#__PURE__*/
   definePluginPoint('authored.veto');
-/** Extension point declaring node properties written directly without authored tracking. */
+/** Plugin point declaring node properties written directly without authored tracking. */
 export const authoredDirectProperties =
   /*#__PURE__*/
   definePluginPoint<readonly string[]>('authored.direct-properties');
-/** Extension point governing which nodes and properties are admitted into a document. */
+/** Plugin point governing which nodes and properties are admitted into a document. */
 export const documentAdmission =
   /*#__PURE__*/
   definePluginPoint('document.admission');
-/** Extension point marking content ranges as non-writable. */
+/** Plugin point marking content ranges as non-writable. */
 export const nonWritableContent =
   /*#__PURE__*/
   definePluginPoint('content.non-writable');
-/** Extension point marking entire document roots as non-writable. */
+/** Plugin point marking entire document roots as non-writable. */
 export const nonWritableRoot =
   /*#__PURE__*/
   definePluginPoint('root.non-writable');
@@ -193,34 +243,18 @@ export const nonWritableRoot =
 export const locateAt = (index: number, ..._keys: string[]) =>
   Object.freeze({ index });
 
-/** Wraps a transaction callback with a target locator specification. */
-export function txLocate<TFn extends (...args: never[]) => unknown>(
-  locator: unknown,
+/** Identity wrapper annotating a transaction callback with a target locator specification. */
+export const txLocate = <TFn extends (...args: never[]) => unknown>(
+  _locator: unknown,
   fn: TFn
-): TFn {
-  if (isObj(locator) && typeof locator.index === 'number') {
-    const { index } = locator;
-    updateLocators.set(fn, (editor, tx, args) => {
-      const arg = args[index];
-      const at = isObj(arg) ? arg.at : undefined;
-      if (typeof at !== 'string' || !editor.read.nodes.get(at)) return tx;
-      const root = editor.read.nodes.get(at, 'main')
-        ? 'main'
-        : Object.keys(editor.read.value().roots ?? {}).find((name) =>
-            editor.read.nodes.get(at, name)
-          );
-      return root ? wrapRootScopedTransaction(tx, root) : tx;
-    });
-  }
-  return fn;
-}
+): TFn => fn;
 
 /** Identity wrapper annotating a transaction selection helper function. */
 export const txSelection = <TFn extends (...args: never[]) => unknown>(
   fn: TFn
 ): TFn => fn;
 
-/** Extension point allowing plugins to veto writes to specific nodes. */
+/** Plugin point allowing plugins to veto writes to specific nodes. */
 export const nodeWriteVeto =
   /*#__PURE__*/
   makePoint<
@@ -242,7 +276,7 @@ export const formatting =
     makePoint('formatting', {
       clear: (editor: Editor, keys?: readonly string[]) => {
         editor.tx((tx) => {
-          const sel = editor.read.selection();
+          const sel = selectionGet(editor);
           if (!sel || !('anchor' in sel) || !('focus' in sel)) return;
           tx.setLeafMarks(
             sel.anchor.path,

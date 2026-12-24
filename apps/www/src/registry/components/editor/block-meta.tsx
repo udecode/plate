@@ -8,6 +8,8 @@ import {
   selectionGet,
   selectionNodeEntries,
   selectionNodeMode,
+  getPluginViewStore,
+  hasPlugin,
 } from 'platejs';
 import { BaseDndPlugin, dndMenuBlocks } from 'platejs/dnd';
 import {
@@ -87,16 +89,19 @@ export function BlockMenuMetadataProvider({
 
   // The copy link shortcut runs outside React, so it reads the per-view store.
   React.useEffect(() => {
-    const dnd = editor.plugin(BaseReactDndPlugin);
-
-    if (!dnd.installed) return undefined;
+    if (!hasPlugin(editor, BaseReactDndPlugin)) return undefined;
     const next = getBlockUrl ?? null;
 
-    dnd.viewStore.set({ getBlockUrl: next });
+    getPluginViewStore(editor, BaseReactDndPlugin).set({ getBlockUrl: next });
 
     return () => {
-      if (dnd.viewStore.get('getBlockUrl') === next) {
-        dnd.viewStore.set({ getBlockUrl: null });
+      if (
+        getPluginViewStore(editor, BaseReactDndPlugin).get('getBlockUrl') ===
+        next
+      ) {
+        getPluginViewStore(editor, BaseReactDndPlugin).set({
+          getBlockUrl: null,
+        });
       }
     };
   }, [editor, getBlockUrl]);
@@ -129,9 +134,7 @@ export const copyBlockLink = (editor: Editor, element: ElementNode) =>
   });
 
 export const readMenuBlocks = (editor: Editor) => {
-  const dnd = editor.plugin(BaseDndPlugin);
-
-  if (dnd.installed) return dndMenuBlocks(editor);
+  if (hasPlugin(editor, BaseDndPlugin)) return dndMenuBlocks(editor);
   if (selectionNodeMode(editor)) return selectionNodeEntries(editor);
   if (!selectionGet(editor)) return [];
 

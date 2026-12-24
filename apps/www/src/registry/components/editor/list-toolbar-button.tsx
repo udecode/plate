@@ -9,6 +9,7 @@ import {
   listSet,
   listToggle,
   listIsActive,
+  hasPlugin,
 } from 'platejs';
 import {
   ListPlugin,
@@ -49,26 +50,24 @@ export function BulletedListToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
-  const { installed } = editor.plugin(ListPlugin);
+  const installed = hasPlugin(editor, ListPlugin);
 
   const pressed = useEditorSelector(
-    (current) => {
-      const list = current.plugin(ListPlugin);
-
-      return list.installed && listIsActive(current, { type: 'bulleted' });
-    },
+    (current) =>
+      hasPlugin(current, ListPlugin) &&
+      listIsActive(current, { type: 'bulleted' }),
     { dependsOn: ['document', 'selection'] }
   );
   const activeStyle = useEditorSelector(
     (current) =>
-      current.plugin(ListPlugin).installed
+      hasPlugin(current, ListPlugin)
         ? readSharedListStyle(current, 'bulleted')
         : '',
     { dependsOn: ['document', 'selection'] }
   );
   const activePresetId = useEditorSelector(
     (current) =>
-      current.plugin(ListPlugin).installed
+      hasPlugin(current, ListPlugin)
         ? readActivePresetId(current, 'bulleted', BULLETED_PRESETS)
         : undefined,
     { dependsOn: ['document', 'selection'] }
@@ -170,26 +169,24 @@ export function NumberedListToolbarButton() {
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
   const [openCount, setOpenCount] = React.useState(0);
-  const { installed } = editor.plugin(ListPlugin);
+  const installed = hasPlugin(editor, ListPlugin);
 
   const pressed = useEditorSelector(
-    (current) => {
-      const list = current.plugin(ListPlugin);
-
-      return list.installed && listIsActive(current, { type: 'numbered' });
-    },
+    (current) =>
+      hasPlugin(current, ListPlugin) &&
+      listIsActive(current, { type: 'numbered' }),
     { dependsOn: ['document', 'selection'] }
   );
   const activeStyle = useEditorSelector(
     (current) =>
-      current.plugin(ListPlugin).installed
+      hasPlugin(current, ListPlugin)
         ? readSharedListStyle(current, 'numbered')
         : '',
     { dependsOn: ['document', 'selection'] }
   );
   const activePresetId = useEditorSelector(
     (current) =>
-      current.plugin(ListPlugin).installed
+      hasPlugin(current, ListPlugin)
         ? readActivePresetId(current, 'numbered', NUMBERED_PRESETS)
         : undefined,
     { dependsOn: ['document', 'selection'] }
@@ -368,18 +365,15 @@ export function TodoListToolbarButton({
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
-  const { installed } = editor.plugin(ListPlugin);
+  const installed = hasPlugin(editor, ListPlugin);
   const pressed = useEditorSelector(
-    (current) => {
-      const list = current.plugin(ListPlugin);
-
-      return list.installed && listIsActive(current, { type: 'task' });
-    },
+    (current) =>
+      hasPlugin(current, ListPlugin) && listIsActive(current, { type: 'task' }),
     { dependsOn: ['document', 'selection'] }
   );
   const activePresetId = useEditorSelector(
     (current) =>
-      current.plugin(ListPlugin).installed
+      hasPlugin(current, ListPlugin)
         ? readActiveChecklistPresetId(current)
         : undefined,
     { dependsOn: ['document', 'selection'] }

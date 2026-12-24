@@ -2,6 +2,7 @@
 
 import {
   definePlugin,
+  markSchema,
   property,
   nodeFindTextRanges,
   nodeText,
@@ -12,6 +13,7 @@ import {
   selectionSet,
   InsertNodes,
   RemoveNodes,
+  getPluginStore,
 } from 'platejs';
 import {
   BaseFindPlugin,
@@ -48,8 +50,14 @@ import {
   findStep,
 } from './find-workload';
 
-const FindLeafSchema = definePlugin(FIND_LEAF_MARK, {
-  schema: { mark: property.boolean({ default: false, omitDefault: true }) },
+const FindLeafSchema = definePlugin({
+  key: FIND_LEAF_MARK,
+  build: () => [
+    markSchema(
+      FIND_LEAF_MARK,
+      property.boolean({ default: false, omitDefault: true })
+    ),
+  ],
 });
 
 const counters = {
@@ -368,7 +376,7 @@ export function FindSurface({
 
   React.useEffect(
     () =>
-      editor.plugin(BaseFindPlugin).store.subscribe(() => {
+      getPluginStore(editor, BaseFindPlugin).subscribe(() => {
         counters.storeWrites += 1;
       }),
     [editor]
@@ -424,14 +432,13 @@ export function FindSurface({
     } else {
       // Coverage lists only functions that have run, so a document without a
       // query runs the search function once, before any counted step.
-      nodeFindTextRanges(editor, FIND_DENSE_QUERY, {
+      nodeFindTextRanges({ children: childrenGet(editor) }, FIND_DENSE_QUERY, {
         caseSensitive: false,
       });
     }
   }, [editor, spec.wrongActiveIndex, spec.query]);
 
   React.useImperativeHandle(handleRef, () => {
-    const find = editor.plugin(BaseFindPlugin);
     const editable = () =>
       containerRef.current?.querySelector<HTMLElement>(
         '[contenteditable="true"]'
@@ -469,7 +476,7 @@ export function FindSurface({
         : [];
     };
     const editedBlock = (): EditedBlock => {
-      const active = find.store.get('activeMatch');
+      const active = getPluginStore(editor, BaseFindPlugin).get('activeMatch');
 
       return {
         activeId: active?.id ?? null,
@@ -480,7 +487,7 @@ export function FindSurface({
     const describeKey = (key: string) =>
       `${key}@${nodesPath(editor, key)?.join('.') ?? 'gone'}`;
     const freshHighlights = (): Highlight[] => {
-      const query = find.store.get('query');
+      const query = getPluginStore(editor, BaseFindPlugin).get('query');
       const fresh: Highlight[] = [];
 
       childrenGet(editor).forEach((block, index) => {
@@ -519,7 +526,7 @@ export function FindSurface({
     });
     const runStep = (step: FindStep) => {
       const children = childrenGet(editor);
-      const query = find.store.get('query');
+      const query = getPluginStore(editor, BaseFindPlugin).get('query');
 
       switch (step.kind) {
         case 'delete-backward': {
@@ -561,7 +568,7 @@ export function FindSurface({
       }
 
       return childrenGet(editor) !== children ||
-        find.store.get('query') !== query
+        getPluginStore(editor, BaseFindPlugin).get('query') !== query
         ? 1
         : 0;
     };
@@ -768,7 +775,7 @@ export function FindSurface({
           matches: matches.length,
           paintedMatches: painted.length,
           paintMismatch: mismatch,
-          query: find.store.get('query'),
+          query: getPluginStore(editor, BaseFindPlugin).get('query'),
           renderedBlocks: root.childElementCount,
         };
       },

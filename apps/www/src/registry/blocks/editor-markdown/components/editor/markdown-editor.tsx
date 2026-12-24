@@ -25,6 +25,8 @@ import {
   HtmlPlugin,
   ItalicRules,
   MarkComboRules,
+  provide,
+  slotFacet,
   StrikethroughRules,
   TrailingBlockPlugin,
   focusEditor,
@@ -327,8 +329,17 @@ const MarkdownEditorKit = [
   ...SlashKit,
   HtmlPlugin,
   TrailingBlockPlugin,
-  definePlugin('markdownFloatingToolbar', {
-    slots: { caret: MarkdownFloatingToolbar },
+  definePlugin({
+    key: 'markdownFloatingToolbar',
+    build() {
+      return [
+        provide(slotFacet, {
+          component: MarkdownFloatingToolbar,
+          name: 'caret',
+          pluginKey: 'markdownFloatingToolbar',
+        }),
+      ];
+    },
   }),
   MarkdownPlugin.configure({
     initialState: {

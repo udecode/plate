@@ -78,7 +78,7 @@ type NonVoidTextLeaf = Readonly<{
 }>;
 
 const collectNonVoidTextLeaves = (
-  schema: Editor['read']['schema'],
+  schema: Editor['state']['schema'],
   block: Descendant,
   blockPath: Path
 ): readonly NonVoidTextLeaf[] => {
@@ -113,7 +113,7 @@ const collectNonVoidTextLeaves = (
 };
 
 const firstPrimaryTextPath = (
-  schema: Editor['read']['schema'],
+  schema: Editor['state']['schema'],
   block: Descendant,
   blockPath: Path
 ): Path | null => {
@@ -251,32 +251,31 @@ const isBlockTargetedBySelection = (
   );
 };
 
-const collectTextNodeKeys = (editor: Editor, blockPath: Path): NodeKey[] =>
-  editor.read((state) => {
-    const keys: NodeKey[] = [];
-    const block = nodesGet(state, blockPath)?.[0];
+const collectTextNodeKeys = (editor: Editor, blockPath: Path): NodeKey[] => {
+  const keys: NodeKey[] = [];
+  const block = nodesGet(editor, blockPath)?.[0];
 
-    if (!block || !isElementNode(block)) return keys;
+  if (!block || !isElementNode(block)) return keys;
 
-    const schema = schemaGet(editor);
-    const walk = (node: Descendant) => {
-      if (isTextNode(node)) {
-        const key = nodeKey(state, node);
+  const schema = schemaGet(editor);
+  const walk = (node: Descendant) => {
+    if (isTextNode(node)) {
+      const key = nodeKey(editor, node);
 
-        if (key) keys.push(key);
+      if (key) keys.push(key);
 
-        return;
-      }
-      if (!isElementNode(node)) return;
-      if (schema.isInline(node) && schema.isVoid(node)) return;
+      return;
+    }
+    if (!isElementNode(node)) return;
+    if (schema.isInline(node) && schema.isVoid(node)) return;
 
-      for (const child of node.children) walk(child);
-    };
+    for (const child of node.children) walk(child);
+  };
 
-    for (const child of block.children) walk(child);
+  for (const child of block.children) walk(child);
 
-    return keys;
-  });
+  return keys;
+};
 
 /**
  * Inline replace decoration widget rendering live stroke-playback geometry over

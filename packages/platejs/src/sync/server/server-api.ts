@@ -2,16 +2,19 @@ import {
   applyStep,
   AuthoredPolicyPort,
   cloneValue,
+  contributionFacet,
   createEditor,
-  createKit,
   type Descendant,
   type CompiledSchema,
   type DocumentValue,
   type Editor,
+  type EditorAdmissionCheck,
   type EditorLensPort,
   type ElementNode,
+  facet,
   getNodeAt,
   getNodeAtDoc,
+  hasPlugin,
   isElementNode,
   isTextNode,
   type Path,
@@ -24,12 +27,10 @@ import {
 } from '../../core';
 import { cloneDocument } from '../../core/clone';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { registerEditorAdmissionCheck } from '../../core/editor';
 import {
   allowSuggestedInk,
   isPluginDigitization,
 } from '../../core/ink-admission';
-import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import type {
   SyncPresenceMeta,
   SyncRemoteCursor,
@@ -1504,36 +1505,24 @@ export function createSyncServer<TEditor = unknown>(
     lockPolicyInit = true;
     if (!options.editor) return lockPolicyConfig;
     try {
-      const probe = options.editor() as unknown as {
-        readonly destroy?: () => void;
-        readonly kit?: {
-          readonly pluginsByKey?: ReadonlyMap<string, unknown>;
-          readonly pluginsOrdered?: ReadonlyArray<{
-            readonly handle?: {
-              readonly spec?: { readonly contributions?: readonly unknown[] };
-            };
-          }>;
-        };
-      };
-      const hasLock = Boolean(probe?.kit?.pluginsByKey?.has('lock'));
+      const probe = options.editor();
+      const hasLock = hasPlugin(probe, 'lock');
       const exemptions: ServerLockExemptionSpec[] = [];
-      if (hasLock && Array.isArray(probe?.kit?.pluginsOrdered)) {
-        for (const entry of probe.kit.pluginsOrdered) {
-          const contribs = entry?.handle?.spec?.contributions;
-          if (!Array.isArray(contribs)) continue;
-          for (const item of contribs) {
-            if (
-              item &&
-              typeof item === 'object' &&
-              (item as ServerLockExemptionSpec)[SERVER_LOCK_EXEMPTION_TAG] ===
-                true
-            ) {
-              exemptions.push(item as ServerLockExemptionSpec);
-            }
+      if (hasLock) {
+        for (const item of facet(probe, contributionFacet)) {
+          const val = item.value;
+          if (
+            val &&
+            typeof val === 'object' &&
+            (item.id === 'lock.writeExemption' ||
+              (val as ServerLockExemptionSpec)[SERVER_LOCK_EXEMPTION_TAG] ===
+                true)
+          ) {
+            exemptions.push(val);
           }
         }
       }
-      probe?.destroy?.();
+      probe.destroy();
       lockPolicyConfig = { enabled: hasLock, exemptions };
     } catch {
       lockPolicyConfig = { enabled: false, exemptions: [] };
@@ -1751,13 +1740,9 @@ export function createSyncServer<TEditor = unknown>(
     cachedSchemaIdentityInit = true;
     if (options.editor) {
       try {
-        const ed = options.editor() as {
-          readonly read?: {
-            readonly schema?: { readonly identity?: () => SchemaIdentity };
-          };
-        };
-        roomSchema = (ed as Editor).kit?.schema;
-        const id = ed?.read?.schema?.identity?.();
+        const ed = options.editor();
+        roomSchema = ed.state.schema;
+        const id = ed.state.schema.identity();
         if (id && typeof id === 'object') {
           cachedSchemaIdentityValue = cloneValue(id);
         }
@@ -1806,18 +1791,11 @@ export function createSyncServer<TEditor = unknown>(
     if (options.initialValue) return cloneDocument(options.initialValue);
     if (options.editor) {
       try {
-        const ed = options.editor() as Editor & {
-          readonly kit?: {
-            readonly schema?: {
-              readonly property?: (name: string) => unknown;
-              readonly unknown?: unknown;
-            };
-          };
-        };
-        roomSchema = ed.kit?.schema;
+        const ed = options.editor();
+        roomSchema = ed.state.schema;
         return stampMissingBlockIds(
           cloneDocument(valueGet(ed)),
-          ed.kit?.schema
+          ed.state.schema
         );
       } catch {
         return { children: [] };
@@ -3785,10 +3763,10 @@ export function createSyncServer<TEditor = unknown>(
           : { ...grantOrOptions, ...extraOpts };
       const view = options.editor
         ? options.editor()
-        : createEditor(
-            createKit([], { surfaces: StandardSurfacesPlugin.spec.surfaces }),
-            cloneDocument(snap.value)
-          );
+        : createEditor({
+            plugins: [],
+            value: cloneDocument(snap.value),
+          });
       if (options.editor) {
         view.tx(
           (t) => {
@@ -3810,24 +3788,34 @@ export function createSyncServer<TEditor = unknown>(
       let refusedInk = false;
       const removeInkGuard =
         grant?.access === 'suggest'
-          ? registerEditorAdmissionCheck(view, (draft) => {
-              if (
-                !allowSuggestedInk(
-                  view.kit.schema,
-                  draft.before,
-                  draft.steps,
-                  grant.actor,
-                  (step) => isPluginDigitization(draft.after, step)
-                )
-              ) {
-                refusedInk = true;
-                return {
-                  allow: false,
-                  reason: 'suggest-grant-direct-edit-denied',
-                };
+          ? (() => {
+              const check: EditorAdmissionCheck = (draft) => {
+                if (
+                  !allowSuggestedInk(
+                    view.state.schema,
+                    draft.before,
+                    draft.steps,
+                    grant.actor,
+                    (step) => isPluginDigitization(draft.after, step)
+                  )
+                ) {
+                  refusedInk = true;
+                  return {
+                    allow: false,
+                    reason: 'suggest-grant-direct-edit-denied',
+                  };
+                }
+                return true;
+              };
+              const internals = EDITOR_INTERNALS.get(view);
+              if (internals?.registerAdmissionCheck) {
+                return internals.registerAdmissionCheck(check);
               }
-              return true;
-            })
+              internals?.admissionChecks.add(check);
+              return () => {
+                internals?.admissionChecks.delete(check);
+              };
+            })()
           : undefined;
       const proofs = new Map<string, Step>();
       const recordedSteps: Step[] = [];
@@ -4037,10 +4025,10 @@ export function createSyncServer<TEditor = unknown>(
           : { ...grantOrOptions, ...extraOpts };
       const tempEditor = options.editor
         ? options.editor()
-        : createEditor(
-            createKit([], { surfaces: StandardSurfacesPlugin.spec.surfaces }),
-            cloneDocument(snap.value)
-          );
+        : createEditor({
+            plugins: [],
+            value: cloneDocument(snap.value),
+          });
       if (options.editor) {
         tempEditor.tx(
           (t) => {

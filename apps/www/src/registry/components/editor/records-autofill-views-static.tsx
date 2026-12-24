@@ -1,3 +1,4 @@
+import { getPluginStore } from 'platejs';
 import {
   type ConditionalColorToken,
   type DataSourceDefinition,
@@ -145,7 +146,7 @@ export function LinkedViewStatic(
   const stateSources =
     props.sources ??
     (
-      props.editor?.plugin(BaseLinkedViewPlugin).store.get() as
+      getPluginStore(props.editor, BaseLinkedViewPlugin).get() as
         | { sources?: readonly DataSourceDefinition[] }
         | undefined
     )?.sources ??

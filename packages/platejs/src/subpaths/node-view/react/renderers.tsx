@@ -6,17 +6,22 @@ import React, {
 } from 'react';
 
 import {
+  componentFacet,
   type Descendant,
   type Editor,
   type ElementNode,
+  facet,
+  getPluginStore,
+  getPluginViewStore,
+  injectFacet,
   isElementNode,
   type NodeKey,
+  nodeKey as plateNodeKey,
   type Path,
-  type Range,
   pathCompare,
   pathEquals,
+  type Range,
   type Selection,
-  nodeKey as plateNodeKey,
 } from '../../../core';
 import { isObj, isString } from '../../../core/plugin-utils';
 import {
@@ -210,10 +215,9 @@ export function subscribeWrappers(
   for (const desc of wrapDescs) {
     if (seen.has(desc.pluginKey)) continue;
     seen.add(desc.pluginKey);
-    const entry = editor.kit.pluginsByKey.get(desc.pluginKey);
-    if (!entry) continue;
-    onCleanup(editor.use(entry.handle).state.subscribe(run));
-    const vs = editor.plugin(entry.handle).viewStore;
+    const ms = getPluginStore(editor, desc.pluginKey);
+    if (typeof ms?.subscribe === 'function') onCleanup(ms.subscribe(run));
+    const vs = getPluginViewStore(editor, desc.pluginKey);
     if (typeof vs?.subscribe === 'function') onCleanup(vs.subscribe(run));
   }
 }
@@ -291,14 +295,11 @@ export function NodeWrapperApplier(
   const { children, descriptor, editor, node, nodeKey, path, root, slots } =
     props;
   const dispatcher = useContext(PortalViewDispatcherContext);
-  const getSnapshot = () => {
-    const entry = editor.kit.pluginsByKey.get(descriptor.pluginKey);
-    return entry ? editor.use(entry.handle).state.snapshot() : null;
-  };
+  const getSnapshot = () =>
+    getPluginStore(editor, descriptor.pluginKey)?.snapshot() ?? null;
   const subscribe = React.useCallback(
     (onChange: () => void) => {
-      const entry = editor.kit.pluginsByKey.get(descriptor.pluginKey);
-      const store = entry && editor.use(entry.handle).state;
+      const store = getPluginStore(editor, descriptor.pluginKey);
       const unsubStore = store?.subscribe(onChange);
       const unsubEd = subscribeNode(editor, dispatcher, nodeKey, onChange);
       return () => {
@@ -404,9 +405,10 @@ export function applyInjectNodeProps(
   attrs: Record<string, unknown>,
   readOnly?: boolean
 ): void {
-  if (!editor.kit.injects?.length) return;
+  const injects = facet(editor, injectFacet);
+  if (!injects.length) return;
   const isReadOnly = Boolean(readOnly || editor?.state.readOnly);
-  for (const entry of editor.kit.injects) {
+  for (const entry of injects) {
     if (
       (isReadOnly &&
         isInjectEntryDisabledInReadOnly(editor, entry.pluginKey)) ||
@@ -547,8 +549,8 @@ function resolveTableComp(
   editor: Editor,
   type: string
 ): React.ComponentType<any> | undefined {
-  const comps = editor.kit.components;
-  if (!comps) return undefined;
+  const comps = facet(editor, componentFacet);
+  if (!comps.size) return undefined;
   const direct = comps.get(type);
   if (isValidReactComponent(direct)) return direct;
   const aliasKey = TABLE_ROW_TYPES.has(type)

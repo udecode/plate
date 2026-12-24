@@ -5,8 +5,8 @@ description: Diagnose Plate editors with DebugPlugin, commit listeners, validati
 
 ## Using the DebugPlugin
 
-Plate includes `DebugPlugin` automatically when you create an editor. Access its
-logging methods through `editor.api.debug` or `editor.plugin(DebugPlugin).api`:
+Plate includes `DebugPlugin` automatically when you create an editor. Call its
+standalone logging helpers (`debugLog`, `debugInfo`, `debugWarn`, `debugError`) from `platejs`:
 
 ```ts
 import { createEditor, debugError, debugInfo, debugLog, debugWarn } from 'platejs';
@@ -89,7 +89,7 @@ const editor = createEditor({
 
 ### Error handling
 
-By default, `editor.plugin(DebugPlugin).api.error(...)` throws an `EditorError` whose message
+By default, `debugError(editor, ...)` throws an `EditorError` whose message
 is formatted as `[<type>] <message>`:
 
 ```ts
@@ -168,7 +168,7 @@ or share the minimal reproduction on [Discord](https://discord.gg/mAZRuBzGM3).
 
 ## Debug error types
 
-`editor.plugin(DebugPlugin).api.error(message, type, details)` uses the supplied `type`
+`debugError(editor, message, type, details)` uses the supplied `type`
 (`DebugErrorType`: `'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`) as a log
 prefix. When `throwErrors` is `true` (default), it throws an `EditorError` with
 default type `'DEFAULT'`. You can pass an application-specific string for your

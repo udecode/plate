@@ -1,10 +1,12 @@
 import type { DragEvent as ReactDragEvent, RefObject } from 'react';
 
 import {
-  type AnyPluginHandle,
   type Commit,
-  type CompiledKit,
+  type CompiledPlugins,
+  domEventFacet,
+  editOnlyFacet,
   type Editor,
+  facet,
   HistoryReplayPort,
   mapSelection,
   pathEquals,
@@ -12,10 +14,12 @@ import {
   type Selection,
   selectionGet,
 } from '../../core';
-import { isObj } from '../../core/plugin-utils';
+import { editOnly } from '../../core/edit-only';
+import { getOrInit, isObj } from '../../core/plugin-utils';
 import { isComposingKeyEvent } from '../../dom';
 import { registerEditableKeyDownHandler } from '../../dom/editable-keydown.internal';
 import { historyKey } from '../../dom/input/android';
+import { getEventTargetElement as elOf } from '../../react/plate-view-shared';
 import { isReactOwnedDomNode } from '../../react/widget-host';
 import type { EditorContentProps } from './content';
 import type {
@@ -29,7 +33,6 @@ import {
   NOOP,
   notifyDomRuntime,
   setLastFocusedEditor,
-  unwrapModelEditor,
 } from './dom-state';
 
 const OWNED_STOP_SEL =
@@ -39,22 +42,20 @@ const DRAG_EVENTS = ['dragLeave', 'dragOver', 'drop'] as const;
 
 type CompiledHandler = readonly [
   fn: (ctx: {
-    readonly api: unknown;
     readonly commit?: Commit;
     readonly editor: Editor;
     readonly event?: Event;
     readonly onPasteResult?: EditorContentProps['onPasteResult'];
-    readonly plugin?: AnyPluginHandle;
     readonly selection?: Range;
   }) => unknown,
-  handle: AnyPluginHandle,
+  pluginKey: string,
 ];
 
 const EDITOR_HANDLERS =
   /*#__PURE__*/
   new WeakMap<
     Editor,
-    readonly [CompiledKit, ReadonlyMap<string, readonly CompiledHandler[]>]
+    readonly [CompiledPlugins, ReadonlyMap<string, readonly CompiledHandler[]>]
   >();
 const EMPTY_HANDLERS: ReadonlyMap<string, readonly CompiledHandler[]> =
   /*#__PURE__*/
@@ -63,45 +64,24 @@ const EMPTY_HANDLERS: ReadonlyMap<string, readonly CompiledHandler[]> =
 function getHandlers(
   editor: Editor | null | undefined
 ): ReadonlyMap<string, readonly CompiledHandler[]> {
-  const kit = editor?.kit;
-  if (!editor || !kit) return EMPTY_HANDLERS;
+  const plugins = editor?.state?.plugins;
+  if (!editor || !plugins) return EMPTY_HANDLERS;
   const cached = EDITOR_HANDLERS.get(editor);
-  if (cached?.[0] === kit) return cached[1];
+  if (cached?.[0] === plugins) return cached[1];
   const byEvent = new Map<string, CompiledHandler[]>();
-  const owner = unwrapModelEditor(editor);
-  const targets = owner !== editor ? [editor, owner] : [editor];
-  for (const entry of kit.pluginsOrdered ?? []) {
-    const { handle } = entry;
-    const add = (map: unknown) => {
-      if (!isObj(map)) return;
-      for (const [evName, raw] of Object.entries(map)) {
-        for (const fn of Array.isArray(raw) ? raw : [raw]) {
-          if (typeof fn !== 'function') continue;
-          let list = byEvent.get(evName);
-          if (!list) byEvent.set(evName, (list = []));
-          if (!list.some((x) => x[0] === fn && x[1] === handle)) {
-            list.push([fn as CompiledHandler[0], handle]);
-          }
+  for (const { on, pluginKey } of plugins.getFacet(domEventFacet)) {
+    if (!isObj(on)) continue;
+    for (const [evName, raw] of Object.entries(on)) {
+      for (const fn of Array.isArray(raw) ? raw : [raw]) {
+        if (typeof fn !== 'function') continue;
+        const list = getOrInit(byEvent, evName, () => []);
+        if (!list.some((x) => x[0] === fn && x[1] === pluginKey)) {
+          list.push([fn as CompiledHandler[0], pluginKey]);
         }
       }
-    };
-    add((entry.options as { on?: unknown })?.on);
-    const seen = new Set<unknown>();
-    for (
-      let cur = handle as
-        | { base?: unknown; spec?: { on?: unknown } }
-        | undefined;
-      cur && !seen.has(cur);
-      cur = isObj(cur.base) ? cur.base : undefined
-    ) {
-      seen.add(cur);
-      add(cur.spec?.on);
-    }
-    for (const t of targets) {
-      if (typeof t.plugin === 'function') add(t.plugin(handle)?.on);
     }
   }
-  EDITOR_HANDLERS.set(editor, [kit, byEvent]);
+  EDITOR_HANDLERS.set(editor, [plugins, byEvent]);
   return byEvent;
 }
 
@@ -140,8 +120,6 @@ const consumeEv = (ev: Event) => {
   if ((ev as KeyboardEvent).key === 'Escape') ev.stopPropagation();
 };
 
-const elOf = (t: EventTarget | null) =>
-  t instanceof Element ? t : t instanceof Node ? t.parentElement : null;
 const isDefPrev = (ev: Event) => ev.defaultPrevented;
 
 /** Bind the active root's plugin handlers and controller to one editable. */
@@ -211,11 +189,11 @@ export function bindContentEvents(
     const wasPrev = isDefPrev(ev);
     const kd = name === 'keyDown';
     let shared = existing;
-    for (const [fn, handle] of list) {
-      if (handle.spec.editOnly && isRo()) continue;
+    const editOnlyMap = facet(editor, editOnlyFacet);
+    for (const [fn, pluginKey] of list) {
+      if (isRo() && editOnly(editOnlyMap, pluginKey, 'handlers')) continue;
       const synth = kd ? toSynth(ev, 4) : (shared ??= toSynth(ev));
       const res = fn({
-        api: Reflect.get(editor.plugin(handle), 'api'),
         editor,
         event: synth,
         onPasteResult: h().onPasteResult,
@@ -482,12 +460,12 @@ export function bindContentEvents(
     const stop = editor.subscribe((c) => {
       for (const s of c.steps) m = mapSelection(m, s);
     });
+    const editOnlyMap = facet(editor, editOnlyFacet);
     try {
-      for (const [fn, handle] of ls ?? []) {
+      for (const [fn, pluginKey] of ls ?? []) {
         if (m?.kind !== 'text') return;
-        if (handle.spec.editOnly && isRo()) continue;
+        if (isRo() && editOnly(editOnlyMap, pluginKey, 'handlers')) continue;
         fn({
-          api: Reflect.get(editor.plugin(handle), 'api'),
           editor,
           selection: { anchor: m.anchor, focus: m.focus },
         });

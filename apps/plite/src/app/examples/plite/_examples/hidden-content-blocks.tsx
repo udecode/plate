@@ -8,6 +8,7 @@ import {
   nodesGet,
   selectionSet,
   writeClipboardSelection,
+  schemaContribution,
 } from 'platejs';
 import type {
   DOMCoverageCopyPolicy,
@@ -459,23 +460,31 @@ const HiddenContentBlocksExample = () => {
 };
 
 const hiddenContentBlocks = () =>
-  definePlugin('hiddenContentBlocks', {
-    schema: {
-      elements: {
-        'accordion-block': {
-          content: schema.content.openBlocks(),
-          isolating: true,
-        },
-        'collapsible-block': {
-          content: schema.content.openBlocks(),
-          isolating: true,
-        },
-        'tab-panel': schema.element.textBlock({ isolating: true }),
-        'tabs-block': {
-          content: schema.content.openBlocks(),
-          isolating: true,
-        },
-      },
+  definePlugin({
+    key: 'hiddenContentBlocks',
+    build() {
+      return [
+        schemaContribution(
+          {
+            elements: {
+              'accordion-block': {
+                content: schema.content.openBlocks(),
+                isolating: true,
+              },
+              'collapsible-block': {
+                content: schema.content.openBlocks(),
+                isolating: true,
+              },
+              'tab-panel': schema.element.textBlock({ isolating: true }),
+              'tabs-block': {
+                content: schema.content.openBlocks(),
+                isolating: true,
+              },
+            },
+          },
+          'hiddenContentBlocks'
+        ),
+      ];
     },
   });
 

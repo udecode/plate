@@ -9,6 +9,7 @@ import {
   selectionIsAtBlockEnd,
   selectionIsCollapsed,
   selectionSet,
+  getPluginStore,
 } from 'platejs';
 import {
   copilotAccept,
@@ -71,7 +72,6 @@ function CopilotButton({
 
 function CopilotBar() {
   const editor = useEditor();
-  const copilot = editor.plugin(CopilotPlugin);
   const completion = usePluginStore(CopilotPlugin, 'completion');
   const error = usePluginStore(CopilotPlugin, 'error');
   const isLoading = usePluginStore(CopilotPlugin, 'isLoading');
@@ -86,7 +86,7 @@ function CopilotBar() {
   React.useEffect(() => {
     if (request !== 'pending') return undefined;
 
-    const { store } = editor.plugin(CopilotPlugin);
+    const store = getPluginStore(editor, CopilotPlugin);
     const unsubscribe = store.subscribe(() => {
       if (store.get('isLoading')) setRequest('sent');
     });
@@ -103,7 +103,7 @@ function CopilotBar() {
   }, [editor, request]);
 
   const accept = (action: 'accept' | 'acceptNextWord') => {
-    const key = copilot.store.get('suggestionNodeKey');
+    const key = getPluginStore(editor, CopilotPlugin).get('suggestionNodeKey');
 
     // One transaction: a separate selection change would reject the suggestion.
     editor.update((tx) => {
@@ -130,7 +130,7 @@ function CopilotBar() {
     ) {
       focusEditor(editor);
     }
-    copilot.store.set({ error: null });
+    getPluginStore(editor, CopilotPlugin).set({ error: null });
     setRequest('pending');
     void copilotTriggerSuggestion(editor);
   };

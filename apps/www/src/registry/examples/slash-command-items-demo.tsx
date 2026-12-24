@@ -4,13 +4,14 @@ import { cn } from 'cn';
 import { PenLineIcon, ShieldCheckIcon } from 'lucide-react';
 import {
   blocksInsert,
+  type CanTransaction,
   childrenGet,
   type ElementNode,
   focusEditor,
   getEditableElement,
+  nodeSchema,
   nodeText,
   pathNext,
-  type PluginTransaction,
   pointsStart,
   property,
   rangesGet,
@@ -50,33 +51,57 @@ const APPROVALS = [
 const SELECTED_RING =
   'ring-offset-card in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-offset-2';
 
-const SignaturePlugin = definePlugin('signoffSignature', {
-  schema: {
-    element: {
-      blockContent: true,
-      properties: {
-        date: property.string(),
-        name: property.string(),
-        role: property.string(),
+type SignatureElementNode = ElementNode & {
+  readonly date: string;
+  readonly name: string;
+  readonly role: string;
+  readonly type: 'signoff_signature';
+};
+
+type StampElementNode = ElementNode & {
+  readonly approvedAt: string;
+  readonly team: string;
+  readonly type: 'signoff_stamp';
+};
+
+const SignaturePlugin = definePlugin({
+  build: () => [
+    nodeSchema(
+      {
+        blockContent: true,
+        properties: {
+          date: property.string(),
+          name: property.string(),
+          role: property.string(),
+        },
+        type: 'signoff_signature',
+        void: true,
       },
-      type: 'signoff_signature',
-      void: 'block',
-    },
-  },
+      'signoffSignature'
+    ),
+  ],
+  key: 'signoffSignature',
 });
 
-const StampPlugin = definePlugin('signoffStamp', {
-  schema: {
-    element: {
-      blockContent: true,
-      properties: { approvedAt: property.string(), team: property.string() },
-      type: 'signoff_stamp',
-      void: 'block',
-    },
-  },
+const StampPlugin = definePlugin({
+  build: () => [
+    nodeSchema(
+      {
+        blockContent: true,
+        properties: {
+          approvedAt: property.string(),
+          team: property.string(),
+        },
+        type: 'signoff_stamp',
+        void: true,
+      },
+      'signoffStamp'
+    ),
+  ],
+  key: 'signoffStamp',
 });
 
-function SignatureElement(props: EditorElementProps<typeof SignaturePlugin>) {
+function SignatureElement(props: EditorElementProps<SignatureElementNode>) {
   const { date, name, role } = props.element;
 
   return (
@@ -100,7 +125,7 @@ function SignatureElement(props: EditorElementProps<typeof SignaturePlugin>) {
   );
 }
 
-function StampElement(props: EditorElementProps<typeof StampPlugin>) {
+function StampElement(props: EditorElementProps<StampElementNode>) {
   const { approvedAt, team } = props.element;
 
   return (
@@ -167,11 +192,11 @@ const heading = (level: number, text: string): ElementNode => ({
 
 /** Inserts the next unused record as a block and moves the caret below it. */
 const insertNext = (
-  tx: PluginTransaction,
+  tx: CanTransaction,
   type: string,
   records: ReadonlyArray<Readonly<Record<string, string>>>
 ) => {
-  const used = tx.children().filter((node) => node.type === type).length;
+  const used = childrenGet(tx).filter((node) => node.type === type).length;
   const path = blocksInsert(
     tx,
     { ...records[used % records.length], children: [{ text: '' }], type },
@@ -239,7 +264,7 @@ export default function SlashCommandItemsDemo() {
 
   const openSignOffMenu = () => {
     editor.update((tx) => {
-      const children = tx.children();
+      const children = childrenGet(tx);
       const last = children.at(-1);
       // Selecting an unfinished `/query` lets the typed slash replace it.
       const reuse =

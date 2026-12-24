@@ -1,9 +1,11 @@
 import {
   type Commit,
   type CompiledSchema,
+  decorationFacet,
   type Descendant,
   type Editor,
   type ElementNode,
+  facet,
   isElementNode,
   isTextNode,
   type NodeKey,
@@ -1073,10 +1075,10 @@ export function browserHandle(options: MountInspection): () => void {
     }
     const isVoidBlockNode =
       container.hasAttribute('data-editor-void') ||
-      editor.kit.schema.isVoid(modelNode.type);
+      editor.state.schema.isVoid(modelNode.type);
     const contentRoot = getContentContainer(container);
     if (isVoidBlockNode) {
-      const isInlineVoidNode = editor.kit.schema.isInline(modelNode.type);
+      const isInlineVoidNode = editor.state.schema.isInline(modelNode.type);
       let voidMutated = false;
       if (!isInlineVoidNode) {
         const blockKey = plateNodeKey(editor, modelNode, root);
@@ -1314,7 +1316,7 @@ export function browserHandle(options: MountInspection): () => void {
       );
       // Unwrap any rogue external wrapper spans inside plain-text textHost
       const hasRuntimeDecorators =
-        (editor._runtimeDecorators?.length ?? 0) > 0 ||
+        facet(editor, decorationFacet).length > 0 ||
         Boolean(domSpec?.decorateTextLeaf);
       const hasNonTextChildren =
         !hasMarks &&
@@ -1350,7 +1352,7 @@ export function browserHandle(options: MountInspection): () => void {
         : expectedText;
       const curText = (textHost.textContent ?? '').replaceAll('\uFEFF', '');
       const matchesExpectedText = curText === expectedDomText;
-      const isInlineNode = editor.kit.schema.isInline(modelNode.type);
+      const isInlineNode = editor.state.schema.isInline(modelNode.type);
       const hasInlineEmptyBr =
         isInlineNode &&
         expectedText.length === 0 &&
@@ -2932,11 +2934,11 @@ export function browserHandle(options: MountInspection): () => void {
     getBlockText: (index: number): string | null => {
       const children = childrenGet(editor, root);
       if (index < 0 || index >= children.length) return null;
-      return collectNodeText(children[index], editor.kit.schema);
+      return collectNodeText(children[index], editor.state.schema);
     },
     getBlockTexts: (): string[] =>
       childrenGet(editor, root).map((child) =>
-        collectNodeText(child, editor.kit.schema)
+        collectNodeText(child, editor.state.schema)
       ),
     getDOMPhaseSchedulerDiagnostics: () => null,
     getDOMSelection: (): Range | null => resolveDOMSelectionRange(),
@@ -3178,10 +3180,10 @@ export function browserHandle(options: MountInspection): () => void {
     getText: (path?: Path): string => {
       if (path && path.length > 0) {
         const node = nodeGet(editor, path, root);
-        return node ? collectNodeText(node, editor.kit.schema) : '';
+        return node ? collectNodeText(node, editor.state.schema) : '';
       }
       return childrenGet(editor, root)
-        .map((child) => collectNodeText(child, editor.kit.schema))
+        .map((child) => collectNodeText(child, editor.state.schema))
         .join('');
     },
     getValue: () => {

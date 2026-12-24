@@ -186,34 +186,14 @@ views, and a format-specific `report` function; they do not receive a live
 editor or store.
 
 ```ts
-import { definePlugin, property, schema } from 'platejs';
+import { definePlugin, property, schema, schemaContribution } from 'platejs';
 
-const NotePlugin = definePlugin('note', {
-  schema: {
+const NotePlugin = definePlugin({ key: 'note', build() { return [schemaContribution({
     element: {
       content: schema.content.text({ default: 'text', min: 1 }),
       properties: { variant: property.string() },
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        match: [{ tag: 'aside' }],
-        decode: ({ element }) => ({
-          variant: element.dataset.variant ?? 'info',
-        }),
-        encode: ({ content, node, preserve }) => {
-          preserve('variant');
-
-          return {
-            attributes: { 'data-variant': node.variant },
-            children: content,
-            tag: 'aside',
-          };
-        },
-      },
-    }),
-});
+  }, 'note')]; } });
 ```
 
 - `match` selects source elements, and `priority` orders overlapping rules
@@ -292,10 +272,9 @@ root's blocks with `contentRoot(slot)` and reads them back through the
 `decode` result's `contentRoots`.
 
 ```ts
-import { definePlugin, schema } from 'platejs';
+import { definePlugin, schema, schemaContribution } from 'platejs';
 
-const AsidePlugin = definePlugin('aside', {
-  schema: {
+const AsidePlugin = definePlugin({ key: 'aside', build() { return [schemaContribution({
     element: {
       contentRoots: {
         body: {
@@ -308,19 +287,7 @@ const AsidePlugin = definePlugin('aside', {
       },
       void: 'block',
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        match: [{ tag: 'aside' }],
-        decode: ({ element }) => ({ contentRoots: { body: element } }),
-        encode: ({ content, contentRoot }) => ({
-          children: [content, contentRoot('body')],
-          tag: 'aside',
-        }),
-      },
-    }),
-});
+  }, 'aside')]; } });
 ```
 
 This mapping writes `<aside><p>One</p></aside>` for an aside whose `body` root

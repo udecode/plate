@@ -5,7 +5,6 @@ import {
   type Transaction,
   textInsertAt,
 } from '../../core';
-import { pathInsertChildren } from '../../core/verbs/path-ops';
 import { sameTextLeafMarks } from '../input-helpers';
 
 export function insertMarkedText(
@@ -40,6 +39,6 @@ export function insertMarkedText(
   if (pt.offset && pt.offset < leaf.text.length) {
     tx.splitLeaf(pt.path, pt.offset, root);
   }
-  pathInsertChildren(tx, parent, index, [next], root);
+  tx.insertNodes(parent, index, [next], root);
   return { path: [...parent, index], offset: text.length };
 }

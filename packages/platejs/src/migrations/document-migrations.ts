@@ -1,17 +1,21 @@
 import {
-  type AnyPlugin,
+  compilePlugins,
+  compileSchema,
   computeSchemaFingerprint,
-  createKit,
   type Descendant,
   type DocumentValue,
   type EditorJsonValue,
   MAIN_ROOT_KEY,
+  type Plugin,
   type Range,
   type SchemaIdentity,
   type Selection,
   isElementNode,
+  schemaFacet,
   selectionRoot,
 } from '../core';
+import { defineBuiltinPlugin } from '../core/plugin';
+import { collectSchemaContributions } from '../core/validate';
 import {
   buildCommentRootStream,
   type CommentAnchor,
@@ -226,7 +230,7 @@ type MigrationAuthority = Readonly<{
 
 const migrationAuthorities = new WeakMap<object, MigrationAuthority>();
 
-const DEFAULT_SHORTHAND_PLUGINS = [
+const DEFAULT_SHORTHAND_PLUGIN_KEYS = [
   'paragraph',
   'heading',
   'blockquote',
@@ -269,7 +273,13 @@ const DEFAULT_SHORTHAND_PLUGINS = [
   'code',
   'highlight',
   'kbd',
-].map((key) => ({ key }));
+] as const;
+
+let defaultShorthandPlugins: readonly Plugin[] | undefined;
+const getDefaultShorthandPlugins = (): readonly Plugin[] =>
+  (defaultShorthandPlugins ??= DEFAULT_SHORTHAND_PLUGIN_KEYS.map((key) =>
+    defineBuiltinPlugin({ build: () => [], key })
+  ));
 
 const assertVersion = (version: number, owner: string) => {
   if (!Number.isSafeInteger(version) || version < 0) {
@@ -403,7 +413,7 @@ function collectPluginElementTypes(
   return elementTypes;
 }
 
-/** Computes a deterministic `fnv1a64:` schema fingerprint matching `createKit` and `createEditor`. */
+/** Computes a deterministic `fnv1a64:` schema fingerprint matching `createEditor`. */
 export function fingerprintDocumentSchema(
   schema: {
     readonly id: string;
@@ -414,9 +424,20 @@ export function fingerprintDocumentSchema(
 ): string {
   if (plugins && plugins.length > 0) {
     try {
-      const kit = createKit(plugins as readonly AnyPlugin[], { schema });
+      const compiledPlugins = compilePlugins(plugins as readonly Plugin[]);
+      const collected = collectSchemaContributions(
+        compiledPlugins.getFacet(schemaFacet),
+        schema,
+        compiledPlugins.pluginKeys,
+        compiledPlugins.pluginOptions
+      );
+      const compiledSchema = compileSchema(
+        collected.defs,
+        collected.schemaConfig,
+        collected.aliases
+      );
 
-      return kit.schema.identity().fingerprint ?? '';
+      return compiledSchema.identity().fingerprint ?? '';
     } catch {
       // fall back to lightweight element-type collector when non-plugin inputs are passed
     }
@@ -596,7 +617,7 @@ export function defineDocumentMigrations<
     version: targetVersion,
   };
   const compiledSchema = compileMigrationSchema(
-    options.plugins ?? DEFAULT_SHORTHAND_PLUGINS,
+    options.plugins ?? getDefaultShorthandPlugins(),
     schemaCfg
   );
   const current = compiledSchema.identity();

@@ -55,11 +55,10 @@ Plugin state belongs to an installed descriptor and its editor. Let the
 descriptor infer the state keys and selector result.
 
 ```tsx
+import { pluginStoreFacet, provide } from 'platejs';
 import { definePlugin, usePluginStore } from 'platejs/react';
 
-export const PanelPlugin = definePlugin('panel', {
-  initialState: { open: false },
-});
+export const PanelPlugin = definePlugin({ key: 'panel', build() { return [provide(pluginStoreFacet, { key: 'panel', initialState: { open: false } })]; } });
 
 export function PanelStatus() {
   const open = usePluginStore(PanelPlugin, 'open');
@@ -75,7 +74,7 @@ For per-view state declared with `initialViewState`, use
 an explicit editor first (`useViewStore(editor, Plugin, ...)`) to read a
 specific mounted view's state. `useEditor().plugin(PanelPlugin)` returns the
 descriptor's inferred portal for API calls; it does not subscribe to plugin
-state. Outside React rendering, `editor.plugin(PanelPlugin).store.get('open')`
+state. Outside React rendering, `getPluginStore(editor, PanelPlugin).get('open')`
 reads the current value.
 
 ## Focus history

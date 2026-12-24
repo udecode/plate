@@ -10,8 +10,10 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
+  componentFacet,
   focusEditor,
   nodesPath,
+  provide,
   selectionIntersects,
   RemoveNodes,
   SetNodes,
@@ -37,6 +39,7 @@ import {
   BaseWebBookmarkPlugin,
   sanitizeBookmarkUrl,
   sanitizeWebBookmarkProps,
+  WEB_BOOKMARK_TYPE,
   type WebBookmarkProps,
 } from './web-bookmark-plugin';
 import { WebBookmarkCard, WebBookmarkEmptyState } from './web-bookmark-static';
@@ -484,4 +487,9 @@ export function WebBookmarkElement(
 
 export const WebBookmarkKit = [
   WebBookmarkPlugin.configure({ component: WebBookmarkElement }),
+  provide(componentFacet, {
+    component: WebBookmarkElement,
+    pluginKey: BaseWebBookmarkPlugin.key,
+    type: WEB_BOOKMARK_TYPE,
+  }),
 ];

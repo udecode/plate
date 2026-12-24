@@ -1,14 +1,22 @@
 import {
+  breakInsert,
   type Descendant,
-  type ElementNode,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
+  nodesMove,
+  nodesReplaceChildren,
+  nodesUnwrap,
+  nodesWrap,
   type Path,
   type Point,
   type Selection,
-  type Transaction,
   selectionRoot,
+  sliceDelete,
+  textDelete,
+  textDeleteBackward,
+  textDeleteForward,
+  textInsert,
 } from '../../core';
 import { countWork } from '../../core/ports';
 import { normalizeRoot } from '../../core/step-validate';
@@ -54,6 +62,7 @@ import {
   getTxIgnoreGridIds,
   type MutableTx,
   overrideMethod,
+  overrideVerb,
   recordTextDelete,
   recordTextInsert,
 } from './tx-context';
@@ -155,66 +164,69 @@ function installSuggestTextInterception(ctx: AuthoredTxContext): void {
     }
     recordTextDelete(ctx, path, offset, length, root);
   });
-  const baseText =
-    ctx.origText && typeof ctx.origText === 'object' ? ctx.origText : {};
-  overrideMethod(ctx, 'text', {
-    ...baseText,
-    ...createSuggestTextCoreHandlers(ctx),
-    ...createSuggestTextDeleteHandlers(ctx),
-  } as unknown as Transaction['text']);
-  if (ctx.origSlice && typeof ctx.origSlice === 'object') {
-    overrideMethod(ctx, 'slice', {
-      ...ctx.origSlice,
-      delete: (opts?: Record<string, unknown>) => {
-        const inline = isInlineReviewMode(ctx);
-        const at = opts?.at as Selection | undefined;
-        const targetSel = at ?? ctx.tx.selection();
-        if (!targetSel) return;
-        if (
-          targetSel.kind === 'text' ||
-          ('anchor' in targetSel && 'focus' in targetSel)
-        ) {
-          const textSel = targetSel as {
-            readonly anchor: Point & { readonly root?: string };
-            readonly focus: Point & { readonly root?: string };
-            readonly root?: string;
-          };
-          const selRoot = selectionRoot(targetSel);
-          const nextPt = inline
-            ? applyInlineRangeDelete(
-                ctx,
-                textSel.anchor,
-                textSel.focus,
-                selRoot
-              )
-            : recordExpandedRangeDelete(
-                ctx,
-                textSel.anchor,
-                textSel.focus,
-                selRoot
-              );
-          ctx.tx.setSelection(makeCollapsedTextSel(nextPt, selRoot));
-        } else if (targetSel.kind === 'node' && inline) {
-          const selRoot =
-            typeof targetSel.root === 'string' ? targetSel.root : undefined;
-          const sorted = [...targetSel.paths].sort((a, b) =>
-            comparePaths(b, a)
+  const coreTextHandlers = createSuggestTextCoreHandlers(ctx);
+  const deleteTextHandlers = createSuggestTextDeleteHandlers(ctx);
+  overrideVerb(
+    ctx,
+    textDelete,
+    (_next, _tx, pathOrOpts, offset, length, root) => {
+      coreTextHandlers.delete(pathOrOpts, offset, length, root);
+    }
+  );
+  overrideVerb(
+    ctx,
+    textInsert,
+    (_next, _tx, pathOrText, offsetOrOpts, text, root) => {
+      coreTextHandlers.insert(pathOrText, offsetOrOpts, text, root);
+    }
+  );
+  overrideVerb(ctx, textDeleteBackward, (_next, _tx, opts) => {
+    deleteTextHandlers.deleteBackward(opts);
+  });
+  overrideVerb(ctx, textDeleteForward, (_next, _tx, opts) => {
+    deleteTextHandlers.deleteForward(opts);
+  });
+  overrideVerb(ctx, sliceDelete, (_next, _tx, opts) => {
+    const inline = isInlineReviewMode(ctx);
+    const at = opts?.at as Selection | undefined;
+    const targetSel = at ?? ctx.tx.selection();
+    if (!targetSel) return;
+    if (
+      targetSel.kind === 'text' ||
+      ('anchor' in targetSel && 'focus' in targetSel)
+    ) {
+      const textSel = targetSel as {
+        readonly anchor: Point & { readonly root?: string };
+        readonly focus: Point & { readonly root?: string };
+        readonly root?: string;
+      };
+      const selRoot = selectionRoot(targetSel);
+      const nextPt = inline
+        ? applyInlineRangeDelete(ctx, textSel.anchor, textSel.focus, selRoot)
+        : recordExpandedRangeDelete(
+            ctx,
+            textSel.anchor,
+            textSel.focus,
+            selRoot
           );
-          for (const p of sorted) {
-            if (p.length > 0) {
-              applyInlineRemoveNodes(
-                ctx,
-                p.slice(0, -1),
-                p.at(-1) ?? 0,
-                1,
-                selRoot
-              );
-            }
-          }
+      ctx.tx.setSelection(makeCollapsedTextSel(nextPt, selRoot));
+    } else if (targetSel.kind === 'node' && inline) {
+      const selRoot =
+        typeof targetSel.root === 'string' ? targetSel.root : undefined;
+      const sorted = [...targetSel.paths].sort((a, b) => comparePaths(b, a));
+      for (const p of sorted) {
+        if (p.length > 0) {
+          applyInlineRemoveNodes(
+            ctx,
+            p.slice(0, -1),
+            p.at(-1) ?? 0,
+            1,
+            selRoot
+          );
         }
-      },
-    });
-  }
+      }
+    }
+  });
   overrideMethod(ctx, 'pushStep', (step) => {
     if (step.kind === 'setSelection') {
       if (ctx.redirectedSelection !== null) {
@@ -298,155 +310,126 @@ function installSuggestTextInterception(ctx: AuthoredTxContext): void {
 }
 
 function installSuggestNodesOverride(ctx: AuthoredTxContext): void {
-  if (!ctx.origNodes || typeof ctx.origNodes !== 'object') return;
-  overrideMethod(ctx, 'nodes', {
-    ...ctx.origNodes,
-    move: (opts?: {
-      readonly at?: Path;
-      readonly fromRoot?: string;
-      readonly root?: string;
-      readonly to?: Path;
-      readonly toRoot?: string;
-    }) => {
-      if (opts?.at) {
-        applyInlineMoveNode(
-          ctx,
-          opts.at,
-          opts.to ?? [],
-          opts.fromRoot ?? opts.root,
-          opts.toRoot ?? opts.root
-        );
-      }
-    },
-    replaceChildren: (nodes, opts) => {
+  overrideVerb(ctx, nodesMove, (_next, _tx, opts) => {
+    if (opts?.at) {
+      applyInlineMoveNode(
+        ctx,
+        opts.at,
+        opts.to ?? [],
+        opts.fromRoot ?? opts.root,
+        opts.toRoot ?? opts.root
+      );
+    }
+  });
+  overrideVerb(ctx, nodesReplaceChildren, (next, tx, nodes, opts) => {
+    if (
+      nodes.length === 0 &&
+      Array.isArray(opts?.at) &&
+      typeof opts.index === 'number' &&
+      typeof opts.count === 'number' &&
+      opts.count > 0
+    ) {
+      ctx.tx.removeNodes(opts.at, opts.index, opts.count, opts.root);
+      return;
+    }
+    const table = Array.isArray(opts?.at)
+      ? getNodeAtDoc(ctx.tx.getValue(), opts.at, opts.root)
+      : null;
+    if (isTableElement(table)) {
+      const pending = getTableGridPending(table, getTxIgnoreGridIds(ctx));
       if (
-        nodes.length === 0 &&
-        Array.isArray(opts?.at) &&
-        typeof opts.index === 'number' &&
-        typeof opts.count === 'number' &&
-        opts.count > 0
+        pending.hasPendingRow ||
+        pending.hasPendingColumn ||
+        pending.hasPendingColumnWidths ||
+        pending.hasPendingSpan
       ) {
-        ctx.tx.removeNodes(opts.at, opts.index, opts.count, opts.root);
+        emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
         return;
       }
-      const table = Array.isArray(opts?.at)
-        ? getNodeAtDoc(ctx.tx.getValue(), opts.at, opts.root)
-        : null;
-      if (isTableElement(table)) {
-        const pending = getTableGridPending(table, getTxIgnoreGridIds(ctx));
-        if (
-          pending.hasPendingRow ||
-          pending.hasPendingColumn ||
-          pending.hasPendingColumnWidths ||
-          pending.hasPendingSpan
-        ) {
-          emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
-          return;
-        }
-        const count = opts?.count ?? table.children.length;
-        const width = Math.max(
-          ...table.children.map((row) =>
-            isTableRowElement(row) ? row.children.length : 0
-          )
-        );
-        if (
-          nodes.length !== count ||
-          nodes.some(
-            (row) => isTableRowElement(row) && row.children.length > width
-          )
-        ) {
-          emitGridRefusal(ctx, GRID_UNSUPPORTED_MESSAGE);
-          return;
-        }
+      const count = opts?.count ?? table.children.length;
+      const width = Math.max(
+        ...table.children.map((row) =>
+          isTableRowElement(row) ? row.children.length : 0
+        )
+      );
+      if (
+        nodes.length !== count ||
+        nodes.some(
+          (row: Descendant) =>
+            isTableRowElement(row) && row.children.length > width
+        )
+      ) {
+        emitGridRefusal(ctx, GRID_UNSUPPORTED_MESSAGE);
+        return;
       }
-      ctx.origNodes.replaceChildren(nodes, opts);
-    },
-    unwrap: (opts?: {
-      readonly at?: unknown;
-      readonly match?: (node: Descendant, path: Path) => boolean;
-      readonly root?: string;
-      readonly split?: boolean;
-      readonly type?: string;
-    }) => applyInlineUnwrap(ctx, opts),
-    wrap: (
-      wrapper: ElementNode,
-      opts?: {
-        readonly at?: unknown;
-        readonly match?: (node: Descendant, path: Path) => boolean;
-        readonly replace?: boolean;
-        readonly root?: string;
-        readonly split?: boolean;
-      }
-    ) => applyInlineWrap(ctx, wrapper, opts),
+    }
+    next(tx, nodes, opts);
   });
+  overrideVerb(ctx, nodesUnwrap, (_next, _tx, opts) =>
+    applyInlineUnwrap(ctx, opts)
+  );
+  overrideVerb(ctx, nodesWrap, (_next, _tx, wrapper, opts) =>
+    applyInlineWrap(ctx, wrapper, opts)
+  );
 }
 
 function installSuggestBreakOverride(ctx: AuthoredTxContext): void {
-  if (!ctx.origBreak || typeof ctx.origBreak !== 'object') return;
-  overrideMethod(ctx, 'break', {
-    ...ctx.origBreak,
-    insert: (opts?: { readonly at?: unknown; readonly root?: string }) => {
-      if (ctx.txRefused) return;
-      const curSel = ctx.tx.selection();
-      const selRoot = normalizeRoot(
-        opts?.root ??
-          (curSel && 'root' in curSel && typeof curSel.root === 'string'
-            ? curSel.root
-            : undefined)
-      );
-      const curDoc = ctx.tx.getValue();
-      const targetPath = Array.isArray(opts?.at)
-        ? (opts.at as Path)
-        : curSel?.kind === 'text'
-          ? curSel.anchor.path
-          : null;
-      if (targetPath) {
-        if (checkInsideStruckTable(ctx, curDoc, targetPath, selRoot)) {
-          return;
-        }
-        const blockPath = findBlockAncestorPath(
-          ctx,
-          curDoc,
-          targetPath,
+  overrideVerb(ctx, breakInsert, (next, tx, opts) => {
+    if (ctx.txRefused) return;
+    const curSel = ctx.tx.selection();
+    const selRoot = normalizeRoot(
+      opts?.root ??
+        (curSel && 'root' in curSel && typeof curSel.root === 'string'
+          ? curSel.root
+          : undefined)
+    );
+    const curDoc = ctx.tx.getValue();
+    const targetPath = Array.isArray(opts?.at)
+      ? (opts.at as Path)
+      : curSel?.kind === 'text'
+        ? curSel.anchor.path
+        : null;
+    if (targetPath) {
+      if (checkInsideStruckTable(ctx, curDoc, targetPath, selRoot)) {
+        return;
+      }
+      const blockPath = findBlockAncestorPath(ctx, curDoc, targetPath, selRoot);
+      const blockNode = getNodeAtDoc(curDoc, blockPath, selRoot);
+      if (
+        blockNode &&
+        isElementNode(blockNode) &&
+        isStruckNode(blockNode) &&
+        !hasAuthoredKind(blockNode, 'join')
+      ) {
+        applyStruckBlockEnter(ctx, blockPath, selRoot, true);
+        return;
+      }
+    }
+    if (
+      !opts?.at &&
+      tryConsumeInitialSelectAll(ctx, selRoot) &&
+      ctx.txSelectAllInsertPt
+    ) {
+      const first = getNodeAtDoc(curDoc, [0], selRoot);
+      if (first && isElementNode(first) && first.type === 'paragraph') {
+        const {
+          authored: _marks,
+          children: _children,
+          id: _id,
+          ...props
+        } = first;
+        ctx.origSetNodeProps(
+          ctx.txSelectAllInsertPt.path.slice(0, -1),
+          props,
           selRoot
         );
-        const blockNode = getNodeAtDoc(curDoc, blockPath, selRoot);
-        if (
-          blockNode &&
-          isElementNode(blockNode) &&
-          isStruckNode(blockNode) &&
-          !hasAuthoredKind(blockNode, 'join')
-        ) {
-          applyStruckBlockEnter(ctx, blockPath, selRoot, true);
-          return;
-        }
       }
-      if (
-        !opts?.at &&
-        tryConsumeInitialSelectAll(ctx, selRoot) &&
-        ctx.txSelectAllInsertPt
-      ) {
-        const first = getNodeAtDoc(curDoc, [0], selRoot);
-        if (first && isElementNode(first) && first.type === 'paragraph') {
-          const {
-            authored: _marks,
-            children: _children,
-            id: _id,
-            ...props
-          } = first;
-          ctx.origSetNodeProps(
-            ctx.txSelectAllInsertPt.path.slice(0, -1),
-            props,
-            selRoot
-          );
-        }
-        ctx.origSetSelection(
-          makeCollapsedTextSel(ctx.txSelectAllInsertPt, selRoot)
-        );
-        ctx.redirectedSelection = null;
-      }
-      (ctx.origBreak.insert as (o?: unknown) => void)(opts);
-    },
+      ctx.origSetSelection(
+        makeCollapsedTextSel(ctx.txSelectAllInsertPt, selRoot)
+      );
+      ctx.redirectedSelection = null;
+    }
+    next(tx, opts);
   });
 }
 

@@ -10,13 +10,12 @@ import {
   type TxScopeResolver,
 } from './scope-coords';
 import { explicitRootOf, trySelectionRoot } from './selection-root';
-import { TX_BAG_FACTORIES } from './surfaces';
-import type { Range } from './tree-api';
-import { scopedTxExtraProp } from './tx';
-import { getTxDraft } from './tx-internal';
+import type { Range } from './tree';
+import { bindTxRun, buildTxReadState } from './tx';
+import { getTxDraft, TX_DRAFT } from './tx-internal';
 import type { RecordCollectionRef, Transaction } from './tx-types';
 import { optRoot, readRecordSafe, resolveCollectionKey } from './tx-utils';
-import type { Path, Selection } from './types';
+import type { Descendant, Path, Selection } from './types';
 import { textInsertAt } from './verbs/text-at';
 
 type OptRec = Record<string, unknown>;
@@ -24,27 +23,6 @@ type OptRec = Record<string, unknown>;
 export const VIEW_LENS_ERROR_FACTORIES =
   /*#__PURE__*/
   new WeakMap<object, (message: string, code?: string) => Error>();
-
-export const SCOPED_BAGS =
-  /*#__PURE__*/
-  new Set<PropertyKey>(
-    'blocks break marks nodes points ranges records roots selection slice text value'.split(
-      ' '
-    )
-  );
-
-const ROOT_PATH_ARG: Readonly<Record<string, number>> = {
-  children: 0,
-  deleteText: 3,
-  insertNode: 2,
-  insertNodes: 3,
-  joinNodes: 1,
-  removeNodes: 3,
-  setLeafMarks: 2,
-  setNodeProps: 2,
-  splitLeaf: 2,
-  splitNode: 3,
-};
 
 const isRec = (v: unknown): v is OptRec => isObj(v) && !Array.isArray(v);
 const getRootOpt = (v: unknown): string | undefined =>
@@ -116,58 +94,68 @@ export function wrapRootScopedTransaction(
       mintRawPoint({ offset, path, ...optRoot(resolveRoot(root)) }),
     txEditor,
   };
-  const overrides: Record<PropertyKey, unknown> = {
-    insertText: (
-      a: Path | string,
-      b?: number | OptRec,
-      c?: string,
-      r?: string
-    ) =>
-      isString(a)
-        ? (rawTx.insertText as (...x: unknown[]) => unknown)(
-            a,
-            mapOpts(isRec(b) ? b : undefined)
-          )
-        : textInsertAt(
-            rawTx,
-            { offset: b as number, path: a },
-            c as string,
-            resolveRoot(r)
-          ),
-    moveNode: (from: Path, to: Path, fr?: string, tr?: string) =>
+
+  const scopedTx: Transaction = {
+    get '~state'() {
+      return buildTxReadState(scopedTx);
+    },
+    children: (r?: string) => rawTx.children(resolveRoot(r)),
+    createRoot: (name, children) => rawTx.createRoot(name, children),
+    deleteRecord: (col, id) => rawTx.deleteRecord(col, id),
+    deleteRoot: (name) => rawTx.deleteRoot(name),
+    deleteText: (path, offset, length, r) =>
+      rawTx.deleteText(path, offset, length, resolveRoot(r)),
+    emit: (effect, value) => rawTx.emit(effect, value),
+    getField: (field) => rawTx.getField(field),
+    getValue: () => rawTx.getValue(),
+    history: rawTx.history,
+    insertNode: (path: Path, node: Descendant, r?: string) =>
+      rawTx.insertNode(path, node, resolveRoot(r)),
+    insertNodes: (path, index, nodes, r) =>
+      rawTx.insertNodes(path, index, nodes, resolveRoot(r)),
+    insertText: (path, offset, text, r) => {
+      if (isString(path)) {
+        (rawTx.insertText as (...x: unknown[]) => unknown)(
+          path,
+          mapOpts(isRec(offset) ? (offset as OptRec) : undefined)
+        );
+      } else {
+        textInsertAt(rawTx, { offset, path }, text, resolveRoot(r));
+      }
+    },
+    joinNodes: (path, r) => rawTx.joinNodes(path, resolveRoot(r)),
+    key: (node) => rawTx.key(node),
+    moveNode: (from, to, fr, tr) =>
       rawTx.moveNode(from, to, resolveRoot(fr), resolveRoot(tr)),
-    setSelection: (sel: Selection | null) => {
+    pushStep: (step) => rawTx.pushStep(step),
+    removeNodes: (path, index, count, r) =>
+      rawTx.removeNodes(path, index, count, resolveRoot(r)),
+    run: null as unknown as Transaction['run'],
+    schema: rawTx.schema,
+    selection: () => rawTx.selection(),
+    setField: (field, value) => rawTx.setField(field, value),
+    setLeafMarks: (path, marks, r) =>
+      rawTx.setLeafMarks(path, marks, resolveRoot(r)),
+    setMeta: (patch) => rawTx.setMeta(patch),
+    setNodeProps: (path, props, r) =>
+      rawTx.setNodeProps(path, props, resolveRoot(r)),
+    setRecord: (col, id, val) => rawTx.setRecord(col, id, val),
+    setSelection: (sel) => {
       rawTx.setSelection(mapSelectionToRaw(sel));
     },
-  };
-  const factories = TX_BAG_FACTORIES.get(Object.getPrototypeOf(rawTx));
-  const bagCache = new Map<PropertyKey, unknown>();
-  const scopedTx = new Proxy(rawTx, {
-    get: (t, p) => {
-      if (p === '~state' || p === 'run') {
-        return scopedTxExtraProp(rawTx, scopedTx, p);
-      }
-      if (Object.hasOwn(overrides, p)) return overrides[p];
-      if (SCOPED_BAGS.has(p) && factories) {
-        if (bagCache.has(p)) return bagCache.get(p);
-        const create = factories.get(p as string);
-        if (create) {
-          const bag = create(scopedTx);
-          bagCache.set(p, bag);
-          return bag;
-        }
-      }
-      if (isString(p) && Object.hasOwn(ROOT_PATH_ARG, p)) {
-        const rootIdx = ROOT_PATH_ARG[p];
-        const fn = Reflect.get(t, p, t) as (...a: unknown[]) => unknown;
-        return (...rawArgs: unknown[]) => {
-          const args = rawArgs.slice();
-          args[rootIdx] = resolveRoot(args[rootIdx] as string | undefined);
-          return fn.apply(t, args);
-        };
-      }
-      return Reflect.get(t, p, t);
+    setStoredMarks: (marks) => rawTx.setStoredMarks(marks),
+    splitLeaf: (path, pos, r) => rawTx.splitLeaf(path, pos, resolveRoot(r)),
+    splitNode: (path, pos, props, r) =>
+      rawTx.splitNode(path, pos, props, resolveRoot(r)),
+    get steps() {
+      return rawTx.steps;
     },
+    tags: rawTx.tags,
+  };
+  Object.defineProperty(scopedTx, TX_DRAFT, { value: getTxDraft(rawTx) });
+  Object.defineProperty(scopedTx, 'run', {
+    configurable: true,
+    value: bindTxRun(rawTx, scopedTx),
   });
   attachTxScope(scopedTx, resolver);
   return scopedTx;
@@ -183,11 +171,14 @@ export function rootEditor(editor: Editor): Editor {
     const lensed = internals
       ?.getViewScopeChain?.()
       ?.find((s) => Boolean(s.lens));
-    if (lensed?.lens) {
+    if (lensed?.lens && isObj(lensed.lens)) {
+      const lensObj = lensed.lens as {
+        readonly createLensError?: (msg: string, code?: string) => Error;
+      };
       const msg =
         'Cannot access underlying runtime owner of a lensed EditorView';
       throw (
-        lensed.lens.createLensError?.(msg, 'LENS_OWNER_ESCAPE') ??
+        lensObj.createLensError?.(msg, 'LENS_OWNER_ESCAPE') ??
         Object.assign(new Error(msg), { code: 'LENS_OWNER_ESCAPE' })
       );
     }
@@ -195,7 +186,7 @@ export function rootEditor(editor: Editor): Editor {
       internals?.parentEditor ??
       ((cur as { readonly editor?: unknown }).editor as Editor | undefined);
     if (isObj(parent) && parent !== cur && isFunction(parent.getPort)) {
-      cur = parent as Editor;
+      cur = parent;
     } else break;
   }
   return cur;

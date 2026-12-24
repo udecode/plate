@@ -1,15 +1,17 @@
 import {
-  type AnyPlugin,
   type Descendant,
   type Editor,
   type ElementNode,
+  getPluginStore,
+  hasPlugin,
+  isElementNode,
   type Path,
+  type Plugin,
   type Point,
   type Range,
-  type SchemaIdentity,
-  isElementNode,
   rangeEdges,
   rangeIsBackward,
+  type SchemaIdentity,
   selectionRoot,
   valueGet,
 } from '../../../core';
@@ -47,7 +49,7 @@ import {
   cloneEditorJsonValue,
   type CompiledEditorSchema,
   createDetachedEditorSchema,
-  createEditorView,
+  createDocxView,
   getCompiledEditorSchema,
   getEditorAuthoredDocumentCapability,
   isDocumentView,
@@ -219,7 +221,7 @@ export type DocxExportOptions = Readonly<{
 export type DocxDocumentExportOptions = DocxExportOptions &
   Readonly<{
     /** Plugins whose schema and `formats.docx` mappings compile this export. */
-    plugins: readonly AnyPlugin[];
+    plugins: readonly Plugin[];
     /** Optional application schema override matching the stored document. */
     schema?: EditorApplicationSchema;
   }>;
@@ -307,13 +309,14 @@ const getListStyleScheme = (
   const plugin = runtime.plugins.list;
 
   if (!plugin || plugin.enabled === false) return undefined;
-  if (!detached && plugin.handle) {
-    const portal = editor.plugin(plugin.handle) as unknown as {
-      installed?: boolean;
-      store?: { get?: () => { defaultLevelStyles?: ListStyleScheme } };
-    };
-
-    if (portal?.installed) return portal.store?.get?.()?.defaultLevelStyles;
+  if (!detached && hasPlugin(editor, 'list')) {
+    const storeState = getPluginStore<{ defaultLevelStyles?: ListStyleScheme }>(
+      editor,
+      'list'
+    ).get();
+    if (storeState?.defaultLevelStyles !== undefined) {
+      return storeState.defaultLevelStyles;
+    }
   }
 
   return (
@@ -329,32 +332,23 @@ const getTableWidthState = (
   const plugin = runtime.plugins.table;
 
   if (!plugin || plugin.enabled === false) return undefined;
-  if (!detached && plugin.handle) {
-    const portal = editor.plugin(plugin.handle) as unknown as {
-      installed?: boolean;
-      store?: {
-        get?: () => {
-          defaultTableWidth?: number | null;
-          minColumnWidth?: number;
-        };
+  if (!detached && hasPlugin(editor, 'table')) {
+    const state = getPluginStore<{
+      defaultTableWidth?: number | null;
+      minColumnWidth?: number;
+    }>(editor, 'table').get();
+    if (state) {
+      return {
+        defaultTableWidth:
+          typeof state.defaultTableWidth === 'number' ||
+          state.defaultTableWidth === null
+            ? state.defaultTableWidth
+            : null,
+        minColumnWidth:
+          typeof state.minColumnWidth === 'number' && state.minColumnWidth > 0
+            ? state.minColumnWidth
+            : 48,
       };
-    };
-
-    if (portal?.installed) {
-      const state = portal.store?.get?.();
-      if (state) {
-        return {
-          defaultTableWidth:
-            typeof state.defaultTableWidth === 'number' ||
-            state.defaultTableWidth === null
-              ? state.defaultTableWidth
-              : null,
-          minColumnWidth:
-            typeof state.minColumnWidth === 'number' && state.minColumnWidth > 0
-              ? state.minColumnWidth
-              : 48,
-        };
-      }
     }
   }
   const initial = plugin.initialState as Partial<TableWidthState> | undefined;
@@ -398,7 +392,7 @@ const captureExportSnapshot = (
 ): CapturedExportSnapshot => {
   const storedEditor =
     !isDocumentView(editor) && readAuthoredView(editor)?.preview !== undefined
-      ? createEditorView(editor, {
+      ? createDocxView(editor, {
           authored: { intent: 'edit' },
           readOnly: true,
         })

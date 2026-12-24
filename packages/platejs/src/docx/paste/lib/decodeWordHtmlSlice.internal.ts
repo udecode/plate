@@ -2,9 +2,11 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  type TextNode,
   isElementNode,
   isTextNode,
+  pluginElementType,
+  pluginOptions,
+  type TextNode,
 } from '../../../core';
 import {
   parseCssDeclaration,
@@ -392,41 +394,26 @@ const resolvePluginTargetTypes = (
   editor: Editor,
   pluginKey: string
 ): ReadonlySet<string> | null => {
-  const entry = editor.kit.pluginsByKey.get(pluginKey);
-  if (!entry) return null;
-  const rawTargets =
-    (entry.options as { readonly targetPlugins?: readonly unknown[] })
-      ?.targetPlugins ??
-    (
-      entry.handle.spec as {
-        readonly targetPlugins?: readonly unknown[];
-      }
-    )?.targetPlugins;
+  if (!editor.state.plugins.pluginKeys.has(pluginKey)) return null;
+  const rawTargets = pluginOptions<{
+    readonly targetPlugins?: readonly unknown[];
+  }>(editor, pluginKey)?.targetPlugins;
   if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
     return null;
   }
   const types = new Set<string>();
   for (const target of rawTargets) {
     if (typeof target === 'string') {
-      const targetEntry = editor.kit.pluginsByKey.get(target);
-      const t = targetEntry?.handle.spec.node?.type ?? target;
-      types.add(t);
+      types.add(pluginElementType(editor, target) ?? target);
     } else if (target && typeof target === 'object') {
       const rec = target as {
-        readonly handle?: {
-          readonly key?: string;
-          readonly spec?: { readonly node?: { readonly type?: string } };
-        };
         readonly key?: string;
-        readonly spec?: { readonly node?: { readonly type?: string } };
+        readonly type?: string;
       };
-      const key = rec.handle?.key ?? rec.key;
-      const specType = rec.handle?.spec?.node?.type ?? rec.spec?.node?.type;
-      if (specType) {
-        types.add(specType);
-      } else if (key) {
-        const targetEntry = editor.kit.pluginsByKey.get(key);
-        types.add(targetEntry?.handle.spec.node?.type ?? key);
+      if (rec.type) {
+        types.add(rec.type);
+      } else if (rec.key) {
+        types.add(pluginElementType(editor, rec.key) ?? rec.key);
       }
     }
   }
@@ -574,8 +561,8 @@ export const decodeWordHtmlSlice = (
   checkLimits(body, 0);
   if (exceededLimits) return null;
 
-  const plugins = editor.kit.pluginsByKey;
-  const schemaNodes = editor.kit.schema.nodes;
+  const plugins = editor.state.plugins.pluginKeys;
+  const schemaNodes = editor.state.schema.nodes;
 
   const hasBold = plugins.has('bold');
   const hasItalic = plugins.has('italic');

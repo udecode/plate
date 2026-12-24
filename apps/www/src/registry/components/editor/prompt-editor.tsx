@@ -51,6 +51,15 @@ import {
   textDelete,
   textInsert,
   valueReplace,
+  dataTransferFormatFacet,
+  decorationFacet,
+  getPluginStore,
+  type Path,
+  pluginElementType,
+  pluginStoreFacet,
+  provide,
+  schemaContribution,
+  type StateStore,
 } from 'platejs';
 import {
   classifyPromptChipKind,
@@ -598,157 +607,182 @@ type PromptEditorCallbacks = {
 const PromptEditorRuntimeContext =
   React.createContext<PromptEditorCallbacks | null>(null);
 
-const PromptEditorUiPlugin = definePlugin('promptEditorUi', {
-  initialState: (): {
-    completionProvider: PromptCompletionProvider | null;
-    hasCommands: boolean;
-    hasCompletion: boolean;
-    hasItems: boolean;
-    hasRefSources: boolean;
-    hasSkills: boolean;
-    markdownReveal: boolean;
-    slots: readonly PromptSlotSpec[];
-  } => ({
-    completionProvider: null,
-    hasCommands: false,
-    hasCompletion: false,
-    hasItems: false,
-    hasRefSources: false,
-    hasSkills: false,
-    markdownReveal: false,
-    slots: EMPTY_SLOTS,
-  }),
-}).extend(({ editor, store }) => ({
-  dataTransferFormats: [
-    {
-      decode: ({ data }: { data: string }) => {
-        const parsed = htmlParseSlice(editor, data, {
-          lossPolicy: 'allow',
-        });
-
-        return parsed.ok ? parsed.slice : null;
-      },
-      mimeType: 'text/html',
-      scope: 'document',
-    },
-  ],
-  decorate: {
-    observe: ({ refresh }) =>
-      store.subscribe(() => {
-        refresh({ nodeKeys: 'all' });
+const PromptEditorUiPlugin = definePlugin({
+  key: 'promptEditorUi',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'promptEditorUi',
+        initialState: (): {
+          completionProvider: PromptCompletionProvider | null;
+          hasCommands: boolean;
+          hasCompletion: boolean;
+          hasItems: boolean;
+          hasRefSources: boolean;
+          hasSkills: boolean;
+          markdownReveal: boolean;
+          slots: readonly PromptSlotSpec[];
+        } => ({
+          completionProvider: null,
+          hasCommands: false,
+          hasCompletion: false,
+          hasItems: false,
+          hasRefSources: false,
+          hasSkills: false,
+          markdownReveal: false,
+          slots: EMPTY_SLOTS,
+        }),
       }),
-    read: ({ entry: [node, path] }) => {
-      if (!isTextNode(node) || node.text.length === 0) return [];
-
-      const { markdownReveal, slots } = store.get();
-
-      if (!markdownReveal && slots.length === 0) return [];
-
-      const children = childrenGet(editor);
-      const blockIndex = path[0] ?? 0;
-      const inCodeFence = getBlockFenceStates(children)[blockIndex] ?? false;
-      const isLineStart = path.at(-1) === 0;
-      const ranges: Array<{
-        attributes: Record<string, string>;
-        key: string;
-        range: Range;
-      }> = [];
-      const pathKey = path.join(',');
-
-      if (markdownReveal) {
-        const scanned = scanPromptMarkdownSegment(node.text, {
-          inCodeFence,
-          isLineStart,
-        });
-
-        for (let i = 0; i < scanned.spans.length; i += 1) {
-          const span = scanned.spans[i];
-
-          if (span.openEnd > span.openStart) {
-            ranges.push({
-              attributes: {
-                'data-md-role': 'delimiter',
-                'data-md-token': span.kind,
-              },
-              key: `md-open:${pathKey}:${i}:${span.openStart}`,
-              range: {
-                anchor: { offset: span.openStart, path },
-                focus: { offset: span.openEnd, path },
-              },
-            });
-          }
-          if (span.contentEnd > span.contentStart) {
-            ranges.push({
-              attributes: {
-                'data-md-role': 'content',
-                'data-md-token': span.kind,
-              },
-              key: `md-content:${pathKey}:${i}:${span.contentStart}`,
-              range: {
-                anchor: { offset: span.contentStart, path },
-                focus: { offset: span.contentEnd, path },
-              },
-            });
-          }
-          if (span.closeEnd > span.closeStart) {
-            ranges.push({
-              attributes: {
-                'data-md-role': 'delimiter',
-                'data-md-token': span.kind,
-              },
-              key: `md-close:${pathKey}:${i}:${span.closeStart}`,
-              range: {
-                anchor: { offset: span.closeStart, path },
-                focus: { offset: span.closeEnd, path },
-              },
-            });
-          }
-        }
-      }
-
-      if (slots.length > 0 && !inCodeFence) {
-        const foundSlots = extractPromptSlots(node.text, slots);
-
-        for (let i = 0; i < foundSlots.length; i += 1) {
-          const slot = foundSlots[i];
-
-          ranges.push({
-            attributes: {
-              'data-slot-name': slot.name,
-              'data-slot-token': 'true',
-            },
-            key: `slot:${pathKey}:${i}:${slot.start}`,
-            range: {
-              anchor: { offset: slot.start, path },
-              focus: { offset: slot.end, path },
-            },
+      provide(dataTransferFormatFacet, {
+        decode: ({ data, editor }) => {
+          const parsed = htmlParseSlice(editor, data, {
+            lossPolicy: 'allow',
           });
-        }
-      }
 
-      return ranges;
-    },
-    static: false,
+          return parsed.ok ? parsed.slice : null;
+        },
+        mimeType: 'text/html',
+        scope: 'document',
+      }),
+      provide(decorationFacet, {
+        pluginKey: 'promptEditorUi',
+        decorate: {
+          observe: ({
+            refresh,
+            store,
+          }: {
+            readonly refresh: (opts?: {
+              readonly nodeKeys?: readonly string[] | 'all';
+            }) => void;
+            readonly store: StateStore<Record<string, unknown>>;
+          }) =>
+            store.subscribe(() => {
+              refresh({ nodeKeys: 'all' });
+            }),
+          read: ({
+            editor,
+            entry: [node, path],
+          }: {
+            readonly editor: BaseEditor;
+            readonly entry: readonly [Descendant, Path];
+          }) => {
+            if (!isTextNode(node) || node.text.length === 0) return [];
+
+            const { markdownReveal, slots } = getPluginStore<{
+              markdownReveal: boolean;
+              slots: readonly PromptSlotSpec[];
+            }>(editor, 'promptEditorUi').get();
+
+            if (!markdownReveal && slots.length === 0) return [];
+
+            const children = childrenGet(editor);
+            const blockIndex = path[0] ?? 0;
+            const inCodeFence =
+              getBlockFenceStates(children)[blockIndex] ?? false;
+            const isLineStart = path.at(-1) === 0;
+            const ranges: Array<{
+              attributes: Record<string, string>;
+              key: string;
+              range: Range;
+            }> = [];
+            const pathKey = path.join(',');
+
+            if (markdownReveal) {
+              const scanned = scanPromptMarkdownSegment(node.text, {
+                inCodeFence,
+                isLineStart,
+              });
+
+              for (let i = 0; i < scanned.spans.length; i += 1) {
+                const span = scanned.spans[i];
+
+                if (span.openEnd > span.openStart) {
+                  ranges.push({
+                    attributes: {
+                      'data-md-role': 'delimiter',
+                      'data-md-token': span.kind,
+                    },
+                    key: `md-open:${pathKey}:${i}:${span.openStart}`,
+                    range: {
+                      anchor: { offset: span.openStart, path },
+                      focus: { offset: span.openEnd, path },
+                    },
+                  });
+                }
+                if (span.contentEnd > span.contentStart) {
+                  ranges.push({
+                    attributes: {
+                      'data-md-role': 'content',
+                      'data-md-token': span.kind,
+                    },
+                    key: `md-content:${pathKey}:${i}:${span.contentStart}`,
+                    range: {
+                      anchor: { offset: span.contentStart, path },
+                      focus: { offset: span.contentEnd, path },
+                    },
+                  });
+                }
+                if (span.closeEnd > span.closeStart) {
+                  ranges.push({
+                    attributes: {
+                      'data-md-role': 'delimiter',
+                      'data-md-token': span.kind,
+                    },
+                    key: `md-close:${pathKey}:${i}:${span.closeStart}`,
+                    range: {
+                      anchor: { offset: span.closeStart, path },
+                      focus: { offset: span.closeEnd, path },
+                    },
+                  });
+                }
+              }
+            }
+
+            if (slots.length > 0 && !inCodeFence) {
+              const foundSlots = extractPromptSlots(node.text, slots);
+
+              for (let i = 0; i < foundSlots.length; i += 1) {
+                const slot = foundSlots[i];
+
+                ranges.push({
+                  attributes: {
+                    'data-slot-name': slot.name,
+                    'data-slot-token': 'true',
+                  },
+                  key: `slot:${pathKey}:${i}:${slot.start}`,
+                  range: {
+                    anchor: { offset: slot.start, path },
+                    focus: { offset: slot.end, path },
+                  },
+                });
+              }
+            }
+
+            return ranges;
+          },
+        },
+      }),
+    ];
   },
-}));
+});
 
 const MENTION_PREVIOUS_CHAR_PATTERN = /^$|^[\s"']$/;
 const SKILL_TRIGGERS = ['$', '¥', '￥', '＄'] as const;
 
 const hasPromptItems = (editor: Editor) =>
-  editor.plugin(PromptEditorUiPlugin).store.get('hasItems') &&
+  getPluginStore(editor, PromptEditorUiPlugin).get('hasItems') &&
   !isSelectionInCodeContext(editor);
 
 const hasPromptCommands = (editor: Editor) =>
-  editor.plugin(PromptEditorUiPlugin).store.get('hasCommands') &&
+  getPluginStore(editor, PromptEditorUiPlugin).get('hasCommands') &&
   !isSelectionInCodeContext(editor);
 
 const hasPromptSkills = (editor: Editor) =>
-  editor.plugin(PromptEditorUiPlugin).store.get('hasSkills') &&
+  getPluginStore(editor, PromptEditorUiPlugin).get('hasSkills') &&
   !isSelectionInCodeContext(editor);
 
 const hasPromptRefSources = (editor: Editor) =>
-  editor.plugin(PromptEditorUiPlugin).store.get('hasRefSources') &&
+  getPluginStore(editor, PromptEditorUiPlugin).get('hasRefSources') &&
   !isSelectionInCodeContext(editor);
 
 const ACTIVE_AT_QUERY_RE = /(?:^|[\s"'])@[^\s]*$/;
@@ -766,7 +800,7 @@ const hasActiveComboboxQuery = (editor: BaseEditor) => {
   if (!entry || !isTextNode(entry[0])) return false;
 
   const beforeCaret = entry[0].text.slice(0, selection.anchor.offset);
-  const state = editor.plugin(PromptEditorUiPlugin).store.get();
+  const state = getPluginStore(editor, PromptEditorUiPlugin).get();
 
   if (state.hasItems && ACTIVE_AT_QUERY_RE.test(beforeCaret)) return true;
   if (state.hasCommands && ACTIVE_SLASH_QUERY_RE.test(beforeCaret)) return true;
@@ -782,10 +816,13 @@ const hasActiveComboboxQuery = (editor: BaseEditor) => {
 };
 
 const canTriggerPromptCompletion = (editor: Editor) => {
-  const uiState = editor.plugin(PromptEditorUiPlugin).store.get();
-  const prompt = editor.plugin(PromptEditorPlugin);
-
-  if (!uiState.hasCompletion || prompt.store.get('isReceiving')) return false;
+  const uiState = getPluginStore(editor, PromptEditorUiPlugin).get();
+  if (
+    !uiState.hasCompletion ||
+    getPluginStore(editor, PromptEditorPlugin).get('isReceiving')
+  ) {
+    return false;
+  }
   if (editor.state.readOnly) return false;
   if (promptEditorIsTriggerActive(editor) || isSelectionInCodeContext(editor)) {
     return false;
@@ -811,7 +848,9 @@ function PromptGhostText() {
 
   if (suggestionNodes.length === 0) return null;
 
-  const text = suggestionNodes.map((node) => nodeText(node)).join('');
+  const text = (suggestionNodes as readonly Descendant[])
+    .map((node) => nodeText(node))
+    .join('');
 
   if (!text) return null;
 
@@ -827,25 +866,31 @@ function PromptGhostText() {
   );
 }
 
-const PromptCitePlugin = definePlugin(PROMPT_CITE_TYPE, {
-  schema: {
-    element: {
-      properties: {
-        cite: property.json({
-          required: true,
-          validate: isPromptCite,
-          validationVersion: 1,
-        }),
-        citeKey: property.string({
-          required: true,
-          validate: (value): value is string =>
-            typeof value === 'string' && value.length > 0,
-          validationVersion: 1,
-        }),
+const PromptCitePlugin = definePlugin({
+  key: PROMPT_CITE_TYPE,
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            cite: property.json({
+              required: true,
+              validate: isPromptCite,
+              validationVersion: 1,
+            }),
+            citeKey: property.string({
+              required: true,
+              validate: (value): value is string =>
+                typeof value === 'string' && value.length > 0,
+              validationVersion: 1,
+            }),
+          },
+          void: 'markable-inline',
+        },
       },
-      void: 'markable-inline',
-    },
-  },
+      PROMPT_CITE_TYPE
+    ),
+  ],
 });
 
 function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
@@ -1206,7 +1251,7 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
       args: Record<string, string> = {}
     ): ComboboxCompletion =>
       (tx) => {
-        const mentionType = editor.plugin(MentionPlugin).schema.type;
+        const mentionType = pluginElementType(editor, MentionPlugin);
         const context: PromptCommandRunContext = {
           args,
           insertMention: (item) => {
@@ -2358,11 +2403,20 @@ export function PromptEditor({
         }),
         CopilotPlugin.configure({
           initialState: {
-            autoTriggerQuery: ({ editor: currentEditor }) =>
-              currentEditor.plugin(CopilotPlugin).store.get('suggestionNodes')
-                .length === 0 && canTriggerPromptCompletion(currentEditor),
+            autoTriggerQuery: ({
+              editor: currentEditor,
+            }: {
+              readonly editor: Editor;
+            }) =>
+              getPluginStore(currentEditor, CopilotPlugin).get(
+                'suggestionNodes'
+              ).length === 0 && canTriggerPromptCompletion(currentEditor),
             debounceDelay: DEFAULT_COMPLETION_DEBOUNCE_MS,
-            getPrompt: ({ editor: currentEditor }) => {
+            getPrompt: ({
+              editor: currentEditor,
+            }: {
+              readonly editor: Editor;
+            }) => {
               const selection = selectionGet(currentEditor);
 
               if (!selection || !rangeIsCollapsed(selection)) return '';
@@ -2370,7 +2424,7 @@ export function PromptEditor({
               const { prefix, suffix } = splitPromptMessageAtPoint(
                 childrenGet(currentEditor),
                 selection.anchor,
-                currentEditor.plugin(MentionPlugin).schema.type
+                pluginElementType(currentEditor, MentionPlugin)
               );
 
               if (!prefix.trim()) return '';
@@ -2380,8 +2434,11 @@ export function PromptEditor({
                 : `<prefix>${prefix}</prefix>`;
             },
             renderGhostText: PromptGhostText,
-            triggerQuery: ({ editor: currentEditor }) =>
-              canTriggerPromptCompletion(currentEditor),
+            triggerQuery: ({
+              editor: currentEditor,
+            }: {
+              readonly editor: Editor;
+            }) => canTriggerPromptCompletion(currentEditor),
           },
           shortcuts: {
             accept: null,
@@ -2389,7 +2446,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (isComboboxOpen(currentEditor)) return false;
 
-                return copilotAccept(editor);
+                return copilotAccept(currentEditor);
               },
               keys: 'tab',
               priority: 20,
@@ -2398,7 +2455,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (isComboboxOpen(currentEditor)) return false;
 
-                return copilotAcceptNextWord(editor);
+                return copilotAcceptNextWord(currentEditor);
               },
               keys: 'mod+right',
             },
@@ -2406,7 +2463,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (isComboboxOpen(currentEditor)) return false;
 
-                return copilotReject(editor);
+                return copilotReject(currentEditor);
               },
               keys: 'escape',
             },
@@ -2414,7 +2471,7 @@ export function PromptEditor({
               handler: ({ editor: currentEditor }) => {
                 if (!canTriggerPromptCompletion(currentEditor)) return false;
 
-                void copilotTriggerSuggestion(editor);
+                void copilotTriggerSuggestion(currentEditor);
 
                 return true;
               },
@@ -2427,11 +2484,11 @@ export function PromptEditor({
           initialState: {
             isTriggerActive: hasActiveComboboxQuery,
             parseValue: (message, currentEditor) =>
-              toValue(message, currentEditor.plugin(MentionPlugin).schema.type),
+              toValue(message, pluginElementType(currentEditor, MentionPlugin)),
             serializeValue: (children, currentEditor) =>
               toMessage(
                 children,
-                currentEditor.plugin(MentionPlugin).schema.type
+                pluginElementType(currentEditor, MentionPlugin)
               ),
           },
         }),
@@ -2443,18 +2500,18 @@ export function PromptEditor({
         }),
       ],
       initialValue: ({ editor: created }) =>
-        toValue(value ?? '', created.plugin(MentionPlugin).schema.type),
+        toValue(value ?? '', pluginElementType(created, MentionPlugin)),
     },
     []
   );
-  const prompt = editor.plugin(PromptEditorPlugin);
-  const promptUi = editor.plugin(PromptEditorUiPlugin);
-  const copilot = editor.plugin(CopilotPlugin);
-  const mentionType = editor.plugin(MentionPlugin).schema.type;
+  const promptStore = getPluginStore(editor, PromptEditorPlugin);
+  const promptUiStore = getPluginStore(editor, PromptEditorUiPlugin);
+  const copilotStore = getPluginStore(editor, CopilotPlugin);
+  const mentionType = pluginElementType(editor, MentionPlugin);
   const providerCompleteOptions = React.useMemo<CopilotCompleteOptions>(
     () => ({
       complete: ({ editor: currentEditor, signal }) => {
-        const provider = promptUi.store.get('completionProvider');
+        const provider = promptUiStore.get('completionProvider');
 
         if (!provider) return null;
 
@@ -2465,13 +2522,13 @@ export function PromptEditor({
         const { message, prefix, suffix } = splitPromptMessageAtPoint(
           childrenGet(currentEditor),
           selection.anchor,
-          currentEditor.plugin(MentionPlugin).schema.type
+          pluginElementType(currentEditor, MentionPlugin)
         );
 
         return provider({ message, prefix, signal, suffix });
       },
     }),
-    [promptUi]
+    [promptUiStore]
   );
   const [dragOver, setDragOver] = React.useState(false);
   const [openCiteComment, setOpenCiteComment] =
@@ -2660,7 +2717,7 @@ export function PromptEditor({
 
           const caret = tx.selection();
 
-          if (!caret) return;
+          if (!caret || caret.kind !== 'text') return;
 
           const inlinePath = pathParent(caret.anchor.path);
           const inlineNode = nodesGet(tx, inlinePath)?.[0];
@@ -2890,15 +2947,15 @@ export function PromptEditor({
   });
 
   React.useLayoutEffect(() => {
-    prompt.store.set({
+    promptStore.set({
       isKnownChip: runtimeCallbacks.isKnownChip,
-      onSubmit: ({ editor: currentEditor }) =>
+      onSubmit: ({ editor: currentEditor }: { readonly editor: Editor }) =>
         submitPromptForm(currentEditor, () => reportRef.current()),
     });
-  }, [prompt, runtimeCallbacks.isKnownChip]);
+  }, [promptStore, runtimeCallbacks.isKnownChip]);
 
   React.useLayoutEffect(() => {
-    promptUi.store.set({
+    promptUiStore.set({
       completionProvider: typeof complete === 'function' ? complete : null,
       hasCommands: Boolean(commands?.length),
       hasCompletion: Boolean(complete),
@@ -2913,7 +2970,7 @@ export function PromptEditor({
     complete,
     items,
     markdownReveal,
-    promptUi,
+    promptUiStore,
     refSources,
     skills,
     slots,
@@ -2921,7 +2978,7 @@ export function PromptEditor({
   ]);
 
   React.useLayoutEffect(() => {
-    copilot.store.set({
+    copilotStore.set({
       completeOptions:
         typeof complete === 'function'
           ? providerCompleteOptions
@@ -2936,7 +2993,7 @@ export function PromptEditor({
   }, [
     complete,
     completionDebounceMs,
-    copilot,
+    copilotStore,
     editor,
     providerCompleteOptions,
   ]);
@@ -2983,7 +3040,7 @@ export function PromptEditor({
       form.removeEventListener('submit', onSubmit, true);
       view?.removeEventListener('reset', onReset);
     };
-  }, [editor, mentionType, name, prompt]);
+  }, [editor, mentionType, name]);
 
   const showDragOver = dragOver && Boolean(onFiles) && !disabled;
 

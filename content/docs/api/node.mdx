@@ -87,7 +87,7 @@ Find ranges for a text query inside text leaves or text-only ancestor children.
 String queries are literal. Use a regular expression or callback for custom
 matching.
 
-An editor, a read view (`state` in `editor.read`) or a transaction (`tx` in
+An editor, a read snapshot (`state` inside `editor.read(fn)`) or a transaction (`tx` in
 `editor.update`) joins text across inline elements, and `content: true` skips
 text that is not content, such as struck suggestions. A transaction root reads
 its draft. `at` limits the search to one node and its descendants, at a path
@@ -209,4 +209,4 @@ type NodeEntry<T = Descendant> = readonly [T, Path];
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['NodeApi', 'TextApi', 'ContentSlice', 'Descendant', 'NodeEntry', 'TextNode', 'TextEntry']} />
+<ApiReference entrypoint="platejs" symbols={['nodeAt', 'nodeAncestor', 'nodeAncestors', 'nodeChild', 'nodeChildren', 'nodeCommon', 'nodeDescendant', 'nodeDescendants', 'nodeElements', 'nodeExtractProps', 'nodeFirst', 'nodeFragment', 'nodeFindTextRanges', 'nodeHas', 'nodeLast', 'nodeLeaf', 'nodeLevels', 'nodeMatches', 'nodeNodes', 'nodeParent', 'nodeText', 'nodeTexts', 'isNode', 'isNodeList', 'isElementNode', 'isTextNode', 'isTextList', 'textEquals', 'textMatches', 'ContentSlice', 'Descendant', 'NodeEntry', 'TextNode']} />

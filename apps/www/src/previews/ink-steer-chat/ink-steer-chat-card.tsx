@@ -165,7 +165,10 @@ export function InkSteerCardElement(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { card, pendingSteer } = props.element;
+  const { card, pendingSteer } = props.element as unknown as {
+    card: InkSteerCardData;
+    pendingSteer?: InkSteerCardData | null;
+  };
   const pending = pendingSteer ?? null;
   const isPending = Boolean(pending);
   const shown = pending ?? card;

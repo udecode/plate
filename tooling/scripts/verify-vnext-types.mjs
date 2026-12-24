@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
- * Nominal PluginHandle & TS7056 / TS2589 Type Budget Gate for Zero-Bridge platejs vNext.
+ * Nominal PluginHandle & TS7056 / TS2589 Type Budget Gate for AX-First platejs.
  *
- * Generates real 100-plugin AND 1,000-plugin cohorts using definePlugin + createKit +
- * createEditor + editor.use(Plugin) + .configure() + inferred command/api/state types,
+ * Generates real 100-plugin AND 1,000-plugin cohorts using unified AX:
+ *   definePlugin({ key, options, build }) + defineFacet/provide/facet +
+ *   defineCommand/override/tx.run + createEditor({ plugins }) + .configure(),
  * compiles with `tsc --noEmit --declaration --emitDeclarationOnly` (the exact mode that
  * triggers TS7056 serialization blowup), and verifies:
  *   - 0 errors (zero TS7056, zero TS2589)
- *   - Exact inferred types on command/api/options/state
- *   - `@ts-expect-error` rejects wrong command argument types and invalid option keys
+ *   - Exact inferred types on commands, facets, and options
+ *   - `@ts-expect-error` rejects wrong command argument types, invalid option keys,
+ *     and legacy v53 45-field plugin fields (`api`, `commands`, `node`, etc.).
  */
 
 import { spawnSync } from 'node:child_process';
@@ -31,7 +33,20 @@ mkdirSync(workDir, { recursive: true });
 
 function generateCohortSource(count, corePath) {
   const lines = [
-    `import { createEditor, createKit, definePlugin } from ${JSON.stringify(corePath)};`,
+    `import {`,
+    `  compilePlugins,`,
+    `  createEditor,`,
+    `  defineCommand,`,
+    `  defineFacet,`,
+    `  definePlugin,`,
+    `  facet,`,
+    `  override,`,
+    `  pluginOptions,`,
+    `  provide,`,
+    `} from ${JSON.stringify(corePath)};`,
+    '',
+    `export const weightFacet = defineFacet<number, number>('cohort:weight', (vs) => vs.reduce((a, b) => a + b, 0));`,
+    `export const BumpCmd = defineCommand<number, number>('cohort:bump', (_tx, delta) => delta);`,
     '',
   ];
   for (let i = 0; i < count; i += 1) {
@@ -39,17 +54,16 @@ function generateCohortSource(count, corePath) {
       `export const Plugin${i} = definePlugin({`,
       `  key: 'plugin_${i}',`,
       `  options: { enabled: true as boolean, weight: ${i} as number },`,
-      `  stateFields: () => ({ count: ${i} as number, tag: 'p${i}' as string }),`,
-      `  commands: ({ state }) => ({`,
-      `    bump${i}: (delta: number): number => {`,
-      `      const next = state.get('count') + delta;`,
-      `      state.set('count', next);`,
-      `      return next;`,
-      `    },`,
-      `  }),`,
-      `  api: ({ options }) => ({`,
-      `    describe${i}: (prefix: string): string => prefix + ':' + String(options.weight),`,
-      `  }),`,
+      `  build({ options }) {`,
+      `    return [`,
+      `      provide(weightFacet, options.weight),`,
+      ...(i === 0
+        ? [
+            `      override(BumpCmd, ({ input, next }) => next(input + options.weight)),`,
+          ]
+        : []),
+      `    ];`,
+      `  },`,
       `});`
     );
   }
@@ -58,21 +72,24 @@ function generateCohortSource(count, corePath) {
   ).join(', ');
   lines.push(
     '',
-    `export const kit${count} = createKit([${list}]);`,
-    `export const editor${count} = createEditor(kit${count}, [{ type: 'paragraph', children: [{ text: 'hi' }] }]);`,
-    `const p0 = editor${count}.use(Plugin0);`,
-    `export const n0: number = p0.do.bump0(5);`,
-    `export const s0: string = p0.api.describe0('ok');`,
-    `export const w0: number = p0.options.weight;`,
-    `export const c0: number = p0.state.get('count');`,
-    `const pLast = editor${count}.use(Plugin${count - 1});`,
-    `export const nLast: number = pLast.do.bump${count - 1}(1);`,
-    `export const sLast: string = pLast.api.describe${count - 1}('last');`,
-    `// Negative type tests proving real inference (not any):`,
-    `// @ts-expect-error bump0 expects number, not string`,
-    `export const badArg = p0.do.bump0('wrong');`,
+    `export const compiled${count} = compilePlugins([${list}]);`,
+    `export const editor${count} = createEditor({`,
+    `  plugins: [${list}],`,
+    `  value: [{ type: 'paragraph', children: [{ text: 'hi' }] }],`,
+    `});`,
+    `export const totalWeight${count}: number = facet(editor${count}, weightFacet);`,
+    `export const opts0${count} = pluginOptions<{ readonly weight: number }>(editor${count}, Plugin0);`,
+    `export let bumped${count}: number = 0;`,
+    `editor${count}.tx((tx) => {`,
+    `  bumped${count} = tx.run(BumpCmd, 5);`,
+    `});`,
+    `// Negative type tests proving real inference and v53 fail-fast rejection:`,
+    `// @ts-expect-error BumpCmd expects number, not string`,
+    `editor${count}.tx((tx) => tx.run(BumpCmd, 'wrong'));`,
     `// @ts-expect-error configure rejects unknown option key`,
-    `export const badOpt = Plugin0.configure({ nonexistent: 123 });`,
+    `export const badOpt${count} = Plugin0.configure({ nonexistent: 123 });`,
+    `// @ts-expect-error legacy v53 45-field plugin shape is rejected at compile time`,
+    `export const badLegacy${count} = definePlugin({ key: 'legacy', api: () => ({}), node: { type: 'x' } });`,
     ''
   );
   return lines.join('\n');

@@ -10,7 +10,7 @@ docs:
     title: Import & Export
 ---
 
-Plate v54 consolidates the multi-package `@platejs/*` namespace into one `platejs` package with named subpaths, renames the editor shell components and element types, and moves reads and writes onto `editor.read` and `editor.update`.
+Plate v54 consolidates the multi-package `@platejs/*` namespace into one `platejs` package with named subpaths, renames the editor shell components and element types, and replaces legacy plugin and transform chains with composable plugins (`definePlugin`), direct query functions, and `editor.update((tx) => ...)` transactions.
 
 Use this guide to upgrade an existing Plate v53 app. If you only need to upgrade stored v53 JSON documents in a database, see [Document Model](/docs/document-model) and [Editor](/docs/editor).
 
@@ -141,11 +141,11 @@ Replace v53 editor creators, shell components, component attachment calls, and c
 
 Key contract differences to verify after the codemod runs:
 
-1. **Initial value and persistence:** Pass `initialValue` to `useCreateEditor` or `createEditor` (not `value`), and validate stored JSON envelopes with `isPersistedDocument(value)` from `platejs`. For controlled state, see [Controlled Value](/docs/controlled).
+1. **Editor creation, plugins, and views:** Create editors with `createEditor({ plugins, initialValue })` (or `useCreateEditor` in React), replace active plugins with `setPlugins(editor, plugins)`, and derive scoped views with `createView(editor, opts)`. Pass `initialValue` (not `value`), and validate stored JSON envelopes with `isPersistedDocument(value)` from `platejs`. For controlled state, see [Controlled Value](/docs/controlled).
 2. **Component binding:** Attach custom React renderers with `Plugin.configure({ component })` instead of `.withComponent(...)`.
-3. **Custom plugins:** Replace `createPlatePlugin` and `createSlatePlugin` with `definePlugin('name', { ... })` from `platejs/react` (or `platejs` for server/headless code). Declare element and mark structure under `schema: { element: ... }` or `schema: { mark: ... }`. See [Plugin](/docs/plugin).
+3. **Custom plugins:** Replace legacy v53 plugin builders with `definePlugin({ key: 'name', requires?, build: () => [nodeSchema(...), schemaContribution(...), keymap(...), override(Command, ...), provide(lifecycleFacet, ...)] })` from `platejs` (wrap with `toReactPlugin(BasePlugin)` from `platejs/react` for React-configured handles). See [Plugin](/docs/plugin).
 4. **Observers:** Replace `<Plate onChange>` with `<EditorRoot onValueChange>` for document persistence, `onSelectionChange` for selection updates, or `onCommit` for transaction inspection.
-5. **Reads and writes:** Replace legacy editor transform chains with `editor.read.*` / `editor.read((state) => ...)` for reads and `editor.update.*` / `editor.update((tx) => ...)` / `editor.plugin(Plugin).update.*` for writes. See [Editor Methods](/docs/editor-methods).
+5. **Reads, writes, and commands:** Replace legacy editor query and transform chains with direct read helpers (`valueGet`, `selectionGet`, `nodesGet`, `childrenGet`, `textString`, `facet`, `hasPlugin`, `getPluginStore`, `getPluginViewStore`), direct verbs inside `editor.update((tx) => { textInsert(tx, ...); })`, and overridable command tokens via `tx.run(InsertText, ...)`. See [Editor Methods](/docs/editor-methods).
 6. **Hooks:** `useEditor()` returns the stable editor instance (replacing `useEditorRef`). Replace `useEditorState` reads with `useEditorSelector((editor) => ...)` so components re-render only when their derived slice changes. For incremental word, character, and block counts without walking the full document on every commit, use `useDocumentStats` from `platejs/react`.
 
 Minimal v54 React editor:

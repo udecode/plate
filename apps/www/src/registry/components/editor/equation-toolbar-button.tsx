@@ -1,6 +1,7 @@
 'use client';
 
 import { RadicalIcon } from 'lucide-react';
+import { hasPlugin } from 'platejs';
 import { BaseInlineEquationPlugin, inlineEquationInsert } from 'platejs/math';
 import { useEditor, useEditorReadOnly } from 'platejs/react';
 import * as React from 'react';
@@ -12,9 +13,7 @@ export function InlineEquationToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const inlineEquation = editor.plugin(BaseInlineEquationPlugin);
-
-  if (!inlineEquation.installed) return null;
+  if (!hasPlugin(editor, BaseInlineEquationPlugin)) return null;
 
   return (
     <ToolbarButton

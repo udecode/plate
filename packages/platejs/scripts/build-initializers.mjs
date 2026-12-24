@@ -21,8 +21,8 @@ const factories = new Set(
   createHyperscript createInkStrokeTextDecoration createMediaPluginApi
   createMediaPluginUpdate createNativeAuthoredCapability createPlateDocProjection
   createPluginPoint createPortToken createRemoteCursorDecorate createSyncReactPlugin
-  customAlphabet defineBoardShape defineLens definePlugin defineTxExtension
-  highlights inputStages inputSurfaces isApplePlatform isFunction
+  customAlphabet defineBoardShape defineBuiltinPlugin defineLens definePlugin definePluginPoint defineTxExtension
+  highlights inputRuleVeto.of inputStages inputSurfaces isApplePlatform isFunction
   isStoredInterchangeUrl lockWriteExemption makeAround makeStandaloneBlock
   makeStandaloneMark mediaFormats mediaNode nestedRoots oneOf paginationFlowSource.of
   paginationFootnotesRenderer.of peerViews pluginNodeType relSet

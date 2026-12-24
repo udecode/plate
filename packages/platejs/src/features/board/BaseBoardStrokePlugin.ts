@@ -1,11 +1,16 @@
 import {
-  definePlugin,
+  componentFacet,
   type Editor,
   EditorSchemaValidationError,
   type ElementNode,
+  htmlRule,
   type NodeKey,
+  nodeSchema,
+  type Plugin,
+  provide,
   type Transaction,
 } from '../../core';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   boardFramesIn,
@@ -143,77 +148,55 @@ const insertStrokeInTx = (
  * in its box, so a move writes only its place and a resize scales the line
  * while the box keeps its padding.
  */
-export const BaseBoardStrokePlugin = definePlugin<
-  typeof BOARD_STROKE_TYPE,
-  { readonly component?: unknown; readonly [key: string]: unknown },
-  BoardStrokeElement,
-  Readonly<{
-    insert: (
-      input: BoardStrokeInsertInput,
-      opts: Readonly<{ board: NodeKey | string }>
-    ) => string | undefined;
-  }>
->({
-  commands: ({ editor }) => ({
-    insert: (input, opts) => {
-      let id: string | undefined;
-      editor.tx((tx) => {
-        id = insertStrokeInTx(editor, tx, BOARD_STROKE_TYPE, input, opts);
-      });
-
-      return id;
-    },
-  }),
-  formats: {
-    html: createBoardStrokeHtmlCodec(),
+export const BaseBoardStrokePlugin = defineBuiltinPlugin<{
+  readonly component?: unknown;
+  readonly [key: string]: unknown;
+}>({
+  build({ options }) {
+    const items: Plugin[] = [
+      nodeSchema(
+        {
+          properties: {
+            points: {
+              kind: 'json',
+              required: true,
+              validate: (value: unknown) => {
+                if (
+                  Array.isArray(value) &&
+                  value.some(
+                    (point) =>
+                      typeof point === 'number' && !Number.isFinite(point)
+                  )
+                ) {
+                  throw new EditorSchemaValidationError(
+                    'Board stroke points must be JSON-compatible finite numbers.'
+                  );
+                }
+                return isBoardStrokePoints(value);
+              },
+            },
+            ...boardStyleProperties(BOARD_STROKE_STYLES),
+          },
+          type: BOARD_STROKE_TYPE,
+          void: true,
+        },
+        BOARD_STROKE_TYPE
+      ),
+      htmlRule(BOARD_STROKE_TYPE, createBoardStrokeHtmlCodec()),
+    ];
+    if (options.component != null) {
+      items.push(
+        provide(componentFacet, {
+          component: options.component,
+          pluginKey: BOARD_STROKE_TYPE,
+          type: BOARD_STROKE_TYPE,
+        })
+      );
+    }
+    return items;
   },
   key: BOARD_STROKE_TYPE,
-  node: {
-    properties: {
-      points: {
-        kind: 'json',
-        required: true,
-        validate: (value: unknown) => {
-          if (
-            Array.isArray(value) &&
-            value.some(
-              (point) => typeof point === 'number' && !Number.isFinite(point)
-            )
-          ) {
-            throw new EditorSchemaValidationError(
-              'Board stroke points must be JSON-compatible finite numbers.'
-            );
-          }
-          return isBoardStrokePoints(value);
-        },
-      },
-      ...boardStyleProperties(BOARD_STROKE_STYLES),
-    },
-    type: BOARD_STROKE_TYPE,
-    void: true,
-  },
   options: {},
-  update: ({ editor, schema, tx }) => {
-    const type =
-      typeof (schema as { readonly type?: unknown } | undefined)?.type ===
-      'string'
-        ? (schema as { readonly type: string }).type
-        : BOARD_STROKE_TYPE;
-
-    return {
-      insert: (
-        input: BoardStrokeInsertInput,
-        opts: Readonly<{ board: NodeKey | string }>
-      ) =>
-        insertStrokeInTx(
-          editor as Editor,
-          tx as Transaction,
-          type,
-          input,
-          opts
-        ),
-    };
-  },
 });
 
 /** Inserts a freehand stroke shape onto `opts.board` in `target` and returns its `shapeId`. */

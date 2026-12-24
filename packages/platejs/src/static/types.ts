@@ -1,5 +1,4 @@
 import type { Editor } from '../core/editor-types';
-import type { CompiledKit } from '../core/plugins';
 import type { SchemaIdentityConfig } from '../core/schema';
 import type {
   Descendant,
@@ -10,6 +9,7 @@ import type {
   Point,
   TextNode,
 } from '../core/types';
+import type { StaticKit } from './kit';
 
 /** Options controlling static HTML serialization, widgets, attributes, and remote media. */
 export interface SerializeStaticOptions {
@@ -17,7 +17,8 @@ export interface SerializeStaticOptions {
   readonly externalTextFallback?: (element: ElementNode) => string | undefined;
   readonly includeEditorAttrs?: boolean;
   readonly inertRemoteMedia?: boolean;
-  readonly kit?: CompiledKit;
+  readonly kit?: StaticKit;
+  readonly plugins?: readonly unknown[];
   readonly presentation?: unknown;
   readonly readOnly?: boolean;
   readonly renderWidgetStatic?: (
@@ -217,7 +218,7 @@ export interface EditorStaticProps {
   readonly id?: string;
   readonly includeEditorAttrs?: boolean;
   readonly inertRemoteMedia?: boolean;
-  readonly kit?: CompiledKit;
+  readonly kit?: StaticKit;
   readonly lang?: string;
   readonly presentation?: unknown;
   readonly readOnly?: boolean;

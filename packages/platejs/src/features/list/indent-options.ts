@@ -1,4 +1,4 @@
-import type { Editor } from '../../core';
+import { contributionFacet, type Editor, facet } from '../../core';
 import type {
   ListHtmlActivator,
   ListMarkerReader,
@@ -10,17 +10,9 @@ export const activateListHtmlIfPresent = (
   ed: Editor,
   resolveMarker?: ListMarkerReader
 ): (() => void) | undefined => {
-  const htmlEntry = ed.kit.pluginsByKey.get('html');
-  const contributions = htmlEntry?.handle.spec.contributions;
-  if (!Array.isArray(contributions)) return undefined;
-  for (const raw of contributions) {
-    if (!raw || typeof raw !== 'object') continue;
-    const entry = raw as {
-      readonly point?: { readonly id?: unknown };
-      readonly value?: unknown;
-    };
+  for (const entry of facet(ed, contributionFacet)) {
     if (
-      entry.point?.id === 'html.list-activator' &&
+      entry.id === 'html.list-activator' &&
       typeof entry.value === 'function'
     ) {
       return (entry.value as ListHtmlActivator)(ed, resolveMarker);

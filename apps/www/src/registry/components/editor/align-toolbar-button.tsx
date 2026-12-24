@@ -14,6 +14,7 @@ import {
   resolveDOMNode,
   selectionGet,
   selectionSet,
+  hasPlugin,
 } from 'platejs';
 import {
   TextAlignPlugin,
@@ -47,7 +48,7 @@ const items = [
 export function AlignToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { installed } = editor.plugin(TextAlignPlugin);
+  const installed = hasPlugin(editor, TextAlignPlugin);
   const hasSelection = useEditorSelector(
     (current) => selectionGet(current) !== null,
     { dependsOn: ['selection'] }

@@ -5,7 +5,7 @@ description: Inspect the Editor instance shape, runtime state, typed plugin acce
 
 `Editor` is the editor type returned by `createEditor` and `useCreateEditor`. The
 selected import path decides whether the instance is headless or React-enabled.
-Both forms expose typed plugin portals, `api`, `editor.update()` transactions,
+Both forms expose `editor.state`, `editor.update()` transactions, facet queries,
 and editor-local plugin stores.
 
 ## Ownership
@@ -26,10 +26,10 @@ The editor owns document reads, transactions, typed plugin access, DOM services,
 | Name | Type | Description |
 | --- | --- | --- |
 | `id` | `string` | Unique editor instance id. `createEditor` uses the provided `id` or creates one. |
-| `read` | `Editor['read']` | Read current document children with `childrenGet(editor)`, selection with `selectionGet(editor)`, and the latest published commit with `lastCommitGet(editor)`. |
-| `api` | `Editor['api']` | Core Plate APIs and installed plugin APIs inferred under their plugin names. |
-| `update` | `Editor['update']` | Transaction entrypoint for document, selection, history, and plugin commands. |
-| `plugin` | `Editor['plugin']` | Return the descriptor-scoped portal for a plugin's API, update commands, schema identity, and store. The descriptor supplies the inferred type. |
+| `state` | `EditorState` | Current immutable `EditorState` holding document children, roots, selection, schema, and compiled plugins. Read values through flat query helpers (`childrenGet(editor)`, `selectionGet(editor)`, `lastCommitGet(editor)`). |
+| `update` | `Editor['update']` | Transaction entrypoint for document, selection, history, and feature commands. |
+| `can` | `Editor['can']` | Dry-run a transaction callback without mutating state; returns whether a commit would succeed. |
+| `subscribe` | `Editor['subscribe']` | Subscribe to published `Commit` snapshots and receive an unsubscribe function. |
 | `userId` | `string` | The user this editor writes and comments as. It is the `createEditor` `userId`, or the local user, `'local'`, without one, and it stays fixed for the editor's life. On a view made with `createEditorView(editor, { authorId })`, it reads that author. |
 
 ## Runtime state
@@ -40,59 +40,67 @@ React and DOM runtime state is read through Plate runtime APIs. Compiled plugin 
 | ----------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
 | composition | `isEditorComposing(editor)`                                   | Plate React composition runtime.                      |
 | focus       | `isEditorFocused(editor)`                                     | Plate React focus runtime.                            |
-| read-only   | `isReadOnly(editor)` or `isReadOnly(editor)` | `createEditor`, `<EditorRoot>`, and `<EditorContent>`. |
+| read-only   | `isReadOnly(editor)` | `createEditor`, `<EditorRoot>`, and `<EditorContent>`. |
 
 ## Plugin access
 
-Pass the installed descriptor to `editor.plugin(Plugin)`. TypeScript infers
-that plugin's API, reads, update commands, schema identity, and editor-local
-state. Keep the descriptor's inferred type at call sites.
+Inspect installed plugins, merged options, element types, reactive stores, and
+facet outputs through standalone functions imported from `platejs`.
 
 ```ts title="Plugin state and store"
-import { createEditor, definePlugin } from 'platejs';
+import {
+  createEditor,
+  definePlugin,
+  getPluginStore,
+  hasPlugin,
+  pluginOptions,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
-const PanelPlugin = definePlugin('panel', {
-  initialState: { open: false },
+type PanelState = { open: boolean };
+
+const PanelPlugin = definePlugin({
+  key: 'panel',
+  options: { placement: 'right' as 'left' | 'right' },
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { open: false } satisfies PanelState,
+      key: 'panel',
+    }),
+  ],
 });
 
 const editor = createEditor({ plugins: [PanelPlugin] });
-const panel = editor.plugin(PanelPlugin);
 
-const open = panel.store.get('open');
-panel.store.set('open', true);
+if (hasPlugin(editor, PanelPlugin)) {
+  const opts = pluginOptions(editor, PanelPlugin);
+  const store = getPluginStore<PanelState>(editor, PanelPlugin);
+  const open = store.get('open');
+  store.set('open', !open);
+}
 ```
-
-Use `editor.plugin(Plugin)` to access a plugin's store, immutable API, reads,
-and update commands with full type inference from the descriptor.
 
 | Access | Use it for |
 | --- | --- |
-| `editor.plugin(Plugin).installed` | Check installation before reading another field when the plugin is optional. |
-| `editor.plugin(Plugin).api` | Call plugin services inferred from the descriptor. |
-| `editor.plugin(Plugin).read` | Run plugin-owned reads against current editor state. |
-| `editor.plugin(Plugin).update` | Run a plugin-owned transaction command. |
-| `editor.plugin(Plugin).store.get(key, ...args)` | Read a state field or named selector result. |
-| `editor.plugin(Plugin).store.get()` | Read the complete current plugin state. |
-| `editor.plugin(Plugin).schema.type` | Read an element descriptor's installed node type. |
-| `editor.plugin(Plugin).schema.key` | Read a primary-mark descriptor's installed property key. |
+| `hasPlugin(editor, Plugin)` | Check whether a plugin handle or key is installed and enabled before accessing its state or commands. |
+| `getPluginStore(editor, Plugin)` | Read, update, or subscribe to a plugin's per-editor reactive `StateStore` (`store.get(...)`, `store.set(...)`, `store.subscribe(...)`). |
+| `getPluginViewStore(editor, Plugin)` | Read, update, or subscribe to a plugin's per-view reactive `StateStore`. |
+| `pluginOptions(editor, Plugin)` | Read the merged options object compiled for an installed plugin. |
+| `pluginElementType(editor, Plugin)` | Read the schema element type registered for a plugin, falling back to `Plugin.key`. |
+| `facet(editor, FacetToken)` | Read the combined value contributed to any compiled `Facet` on the editor. |
 
-Behavior-only descriptors do not expose a consumer `schema`. A descriptor
-lookup checks the descriptor family as well as the name.
+In React, pass `useEditor()` to those helpers or subscribe directly with
+`usePluginStore(Plugin, key)` / `usePluginStore(Plugin, selector)` and
+`useViewStore(Plugin, key)`.
 
-In React, use `useEditor().plugin(Plugin)` for the inferred portal.
-`usePluginStore(Plugin, key)` or `usePluginStore(Plugin, selector)` subscribes
-the component to plugin state.
+### Dynamic plugin lookup
 
-### Dynamic descriptors
-
-`editor.plugin` requires a descriptor. When application data selects a
-capability at runtime, resolve that value through an application-owned map of
-allowed descriptors, then pass the selected descriptor to `editor.plugin`.
-
-Check `.installed` first when absence is valid. Read `.schema.type` only when
-the caller expects an element plugin, or `.schema.key` when it expects a primary
-mark. A mismatched schema kind throws. A name does not prove a descriptor family
-or provide its typed API, update, and store contract.
+Every lookup helper accepts either a `PluginHandle` or its string `key`. When
+application data selects a capability at runtime, validate it against an
+application-owned allowlist of plugin handles, check `hasPlugin(editor, handle)`
+when absence is valid, and read `pluginElementType(editor, handle)` or
+`pluginOptions(editor, handle)` from the resolved handle.
 
 ## Initialization
 
@@ -122,9 +130,9 @@ The headless `createEditor` performs the shared setup:
 | Step                | Behavior                                                                                                                                             |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Runtime state       | Preserves Plate `editor.id` and, once construction succeeds, fixes `editor.userId`.                                                                 |
-| Plugin access       | Publishes installed APIs under `editor.api[name]` and resolves descriptor-owned portals through `editor.plugin(Plugin)`.                            |
+| Plugin compilation  | Compiles `plugins` into precedence-ordered facets and command overrides, queryable via `hasPlugin`, `pluginOptions`, `pluginElementType`, `getPluginStore`, and `facet`. |
 | Core plugins        | Resolves core plugins and replaces core plugins with custom plugins that share the same name.                                                        |
-| Normalization guard | Wraps `normalizeNode` so `editor.api.shouldNormalizeNode(entry)` can skip a normalization pass.                                                      |
+| Normalization guard | Compiles `normalizeFacet` contributions so plugins can skip or refine normalization passes. |
 | Initial value       | Initializes the value and selection through the runtime update path; omit `initialValue` to start from the schema's default root content.             |
 
 `initialValue` accepts a Plate value or a synchronous function that returns one.
@@ -142,10 +150,10 @@ uses the mounted editor returned by `useEditor()`.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `editor.api.debug.log` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log a debug message when debug logging is enabled. |
-| `editor.api.debug.info` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log an info message when the configured log level allows it. |
-| `editor.api.debug.warn` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log a warning when the configured log level allows it. |
-| `editor.api.debug.error` | `(message: unknown, type?: DebugErrorType, details?: unknown) => void` | Throw an `EditorError` by default. Configure `DebugPlugin` to change logging or `throwErrors`. |
+| `debugLog` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Log a debug message when debug logging is enabled. |
+| `debugInfo` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Log an info message when the configured log level allows it. |
+| `debugWarn` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Log a warning when the configured log level allows it. |
+| `debugError` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Throw an `EditorError` by default. Configure `DebugPlugin` to change logging or `throwErrors`. |
 | `htmlParse` | `(source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult` | Parse one complete semantic HTML document with the installed target. |
 | `htmlParseSlice` | `(source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult` | Parse one closed HTML insertion slice with the installed target. The slice carries `roots` only for content roots a mapping decodes. |
 | `htmlSerialize` | `(options?: HtmlEditorSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
@@ -162,11 +170,11 @@ the `update` field of `definePlugin`.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `editor.update(policy).value.replace(input)` | `(input: SnapshotInput) => void` | Replace primary children, named roots, persisted meta, and optionally the selection through one configured Plate update, and add the input's records to the editor's. It refuses any other top-level field. |
-| `editor.update((tx) => tx.nodes.insert(node, options))` | `(node: Descendant, options?: NodeInsertNodesOptions) => void` | Insert a node or fragment through the Plate node transaction group. |
-| `editor.update((tx) => tx.nodes.set(props, options))` | `(props: Partial<Descendant>, options?: NodeSetNodesOptions) => void` | Update matching nodes through the Plate node transaction group. |
-| `editor.update((tx) => tx.marks.toggle(key, value))` | `(key: string, value?: unknown) => void` | Toggle an inline mark through the Plate mark transaction group. |
-| `editor.update((tx) => tx.selection.select(location))` | `(location: Location) => void` | Update the current selection through the Plate selection transaction group. |
+| `editor.update((tx) => valueReplace(tx, input), policy)` | `(tx: Transaction, input: SnapshotInput) => void` | Replace primary children, named roots, persisted meta, and optionally the selection through one configured Plate update, and add the input's records to the editor's. It refuses any other top-level field. |
+| `editor.update((tx) => nodesInsert(tx, node, options))` | `(tx: Transaction, node: Descendant, options?: NodeInsertNodesOptions) => void` | Insert a node or fragment inside a Plate transaction. |
+| `editor.update((tx) => nodesSet(tx, props, options))` | `(tx: Transaction, props: Partial<Descendant>, options?: NodeSetNodesOptions) => void` | Update matching nodes inside a Plate transaction. |
+| `editor.update((tx) => marksToggle(tx, key, value))` | `(tx: Transaction, key: string, value?: unknown) => void` | Toggle an inline mark inside a Plate transaction. |
+| `editor.update((tx) => selectionSelect(tx, location))` | `(tx: Transaction, location: Location) => void` | Update the current selection inside a Plate transaction. |
 
 ## Plugin pipeline effects
 
@@ -177,7 +185,7 @@ Some core behavior is exposed by routing browser/editor events into the Plate tr
 | Product format registry | Compiles constructor mappings created by context-bound `defineFormats(map)` or `defineFormats(TargetPlugin, map)`, then delegates exact `ContentSlice` decoding and encoding to the generic clipboard runtime. |
 | Plate change events    | Emits committed node and text change contexts through Plate `on.nodeChange` and `on.textChange`.                                                                                                                       |
 | Plate React runtime    | Handles editable keyboard, composition, focus, read-only, DOM selection export, and decoration refresh behavior.                                                                                                       |
-| `HtmlPlugin`           | Exposes complete-document parse, closed-slice parse, and serialization through `editor.api.html`. Whole `text/html` browser payload policy stays in `DataTransferFormat`.                                              |
+| `HtmlPlugin`           | Registers HTML codec parsing and serialization used by standalone `htmlParse`, `htmlParseSlice`, and `htmlSerialize`. Whole `text/html` browser payload policy stays in `DataTransferFormat`. |
 | `BaseParagraphPlugin`  | Registers the default paragraph element under name `paragraph` and maps HTML `<p>` elements, excluding code-font paragraphs.                                                                                           |
 
 ## Type helpers
@@ -204,7 +212,7 @@ type BasicEditor = ReturnType<typeof createBasicEditor>;
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'createEditorView', 'isEditor', 'isEditorBranch', 'getEditorRuntimeOwner', 'setEditorReadOnly', 'setEditorViewing', 'EditorError']} />
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'createEditorView', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'facet', 'getEditorRuntimeOwner', 'setEditorReadOnly', 'setEditorViewing', 'EditorError']} />
 
 ## Related APIs
 

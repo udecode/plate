@@ -11,13 +11,8 @@ import type {
   Editor,
   EditorAdmissionCheck,
 } from './editor-types';
-import type { CompiledExtensions } from './extension';
+import type { CompiledPlugins } from './plugin-core';
 import { getOrInit, isObj, nonEmptyString } from './plugin-utils';
-import type { CompiledKit } from './plugins';
-import {
-  runPluginCorrectionsRich,
-  validateStepsSchemaPropsRich,
-} from './plugins-rich';
 import {
   AuthoredPolicyPort,
   type CapabilitySlot,
@@ -30,10 +25,11 @@ import { type InternalSession, isDocumentSession } from './session';
 import { advanceTarget } from './step-mapping';
 import { getNodeAtDoc } from './steps';
 import { walkProto } from './surface-runtime';
-import type { RootVisitor, Transaction, TxDraft } from './tx-types';
+import type { RootVisitor, Transaction } from './tx-types';
 import type {
   Commit,
   CommitDraft,
+  CommitMeta,
   Descendant,
   DocumentValue,
   ElementNode,
@@ -81,13 +77,12 @@ export const AUTHORED_CAPABILITY_ID =
   Symbol.for('platejs.vnext.authored');
 
 export const hasActiveReadProjection = (
-  kit: Pick<CompiledKit, 'capabilities' | 'hookMask'> & {
-    readonly stages?: { readonly project: CompiledKit['capabilities'] };
-  },
+  capabilities: ReadonlyArray<CapabilitySlot<any, any>>,
+  hookMask: number,
   getPort: <T>(token: PortToken<T>) => T | undefined
 ): boolean =>
-  (kit.hookMask & HOOK_PROJECT_READ) !== 0 &&
-  (kit.stages?.project ?? kit.capabilities).some(
+  (hookMask & HOOK_PROJECT_READ) !== 0 &&
+  capabilities.some(
     (cap) =>
       (cap.hookMask & HOOK_PROJECT_READ) !== 0 &&
       (cap.id !== AUTHORED_CAPABILITY_ID ||
@@ -98,14 +93,21 @@ export const hasActiveReadProjection = (
         )?.getViewMode?.() !== 'raw')
   );
 
-export function unwrapParentEditor(ed: Editor): Editor {
-  let c = ed;
+const unwrapChain = <T extends object>(
+  start: T,
+  step: (cur: T) => T | undefined
+): T => {
+  let cur = start;
   for (let i = 0; i < 16; i += 1) {
-    const p = EDITOR_INTERNALS.get(c)?.parentEditor;
-    if (!p || p === c) break;
-    c = p;
+    const next = step(cur);
+    if (!next || next === cur) break;
+    cur = next;
   }
-  return c;
+  return cur;
+};
+
+export function unwrapParentEditor(ed: Editor): Editor {
+  return unwrapChain(ed, (c) => EDITOR_INTERNALS.get(c)?.parentEditor);
 }
 
 interface EditorViewStatePatch {
@@ -128,16 +130,19 @@ export interface TxProjectorContext {
 export interface EditorInternalControls {
   readonly activeEffectCount?: () => number | undefined;
   readonly admissionChecks: Set<EditorAdmissionCheck>;
-  dispatchCommand?: (
-    tx: Transaction,
-    command: unknown,
-    input?: unknown
-  ) => boolean;
+  readonly admitStandaloneChange?: (meta: CommitMeta) => boolean;
   readonly getActiveProjectionMode?: () => 'accepted' | 'proposed' | undefined;
   readonly getActiveTransaction?: () => Transaction | null;
-  readonly getExtensions?: () => CompiledExtensions;
+  readonly getCapabilities?: () => ReadonlyArray<CapabilitySlot<any, any>>;
+  readonly getHookMask?: () => number;
   readonly getLastRefusal?: () => unknown;
+  readonly getPlugins: () => CompiledPlugins;
   readonly getRawSession: () => InternalSession;
+  readonly getSchema: () => CompiledSchema;
+  readonly getSchemaConfig?: () =>
+    | import('./schema').SchemaIdentityConfig
+    | undefined;
+  readonly getStoredMarks?: () => Readonly<Record<string, unknown>> | null;
   readonly getViewFlags: () => EditorViewStatePatch;
   readonly getViewScopeChain?: () => readonly CoreEditorViewScope[];
   readonly historyMetaStack?: Array<{
@@ -177,10 +182,11 @@ export interface EditorInternalControls {
   readonly subscribeViewState: (listener: () => void) => () => void;
 }
 
-/** Sessions whose caller handles admission refusals through update.result. */
+/** Sessions whose caller handles admission refusals through updateResult. */
 export const resultSessions =
   /*#__PURE__*/
   new WeakSet<object>();
+
 export const localAnnotationChecks =
   /*#__PURE__*/
   new WeakMap<Editor, (draft: CommitDraft) => boolean>();
@@ -191,25 +197,10 @@ export {
   SURFACE_RUNTIMES,
 } from './surface-runtime';
 
-export const commandTransactions =
-  /*#__PURE__*/
-  new WeakMap<Transaction['effects'], (tx: Transaction) => void>();
 export const EDITOR_INTERNALS =
   /*#__PURE__*/
   new WeakMap<Editor, EditorInternalControls>();
 
-export const READ_NODE_LOOKUPS =
-  /*#__PURE__*/
-  new WeakMap<
-    object,
-    (
-      at: unknown,
-      root?: string,
-      idOnly?: boolean
-    ) =>
-      | { readonly entry: readonly [Descendant, Path]; readonly root?: string }
-      | undefined
-  >();
 const readOnlyBypass =
   /*#__PURE__*/
   new WeakSet<object>();
@@ -458,15 +449,12 @@ export const inputSteps =
   /*#__PURE__*/
   new WeakMap<object, () => readonly Step[]>();
 
-export function validateStepsSchemaProps(
-  steps: readonly Step[],
-  afterValue: DocumentValue,
-  schema: CompiledSchema,
-  report?: (property: string) => void
-): boolean {
-  if (!schema.hasPropertyValidators || !schema.validateNodeProps) return true;
-  return validateStepsSchemaPropsRich(steps, afterValue, schema, report);
-}
+/** Pending post-commit follow-up callbacks registered by input rules on paste steps. */
+export const pendingInputCommits =
+  /*#__PURE__*/
+  new WeakMap<Step, (commit: Commit) => void>();
+
+export { validateStepsSchemaProps } from './corrections';
 
 export function isMeaningfulDocStep(step: Step): boolean {
   if (step.kind === 'setSelection') return false;
@@ -629,13 +617,7 @@ export function projectSessionReadView(
 }
 
 export function unwrapProjectionOrigin(node: object): object {
-  let cur = node;
-  for (let d = 0; d < 16; d++) {
-    const origin = getProjectedNodeOrigin(cur);
-    if (!origin || origin === cur) break;
-    cur = origin;
-  }
-  return cur;
+  return unwrapChain(node, getProjectedNodeOrigin);
 }
 
 export type ProjectedTxWrapper = (
@@ -672,33 +654,6 @@ export function collectChangedNodeKeys(
   return [...seen];
 }
 
-export interface PluginCorrectionEntry {
-  readonly correct?: (ctx: {
-    readonly editor: Editor;
-    readonly entry: readonly [Descendant, Path];
-    readonly node: Descendant;
-    readonly path: Path;
-    readonly root?: string;
-    readonly tx: Transaction;
-  }) => void;
-  readonly normalize?: (ctx: {
-    readonly editor: Editor;
-    readonly tx: Transaction;
-  }) => void;
-  readonly pluginKey: string;
-}
-
-export function runPluginCorrections(
-  runner: TxDraft,
-  editor: Editor,
-  corrections: readonly PluginCorrectionEntry[],
-  forceFullRepair = false
-): void {
-  if (corrections.length) {
-    runPluginCorrectionsRich(runner, editor, corrections, forceFullRepair);
-  }
-}
-
 /** Returns the true raw canonical document value, unwrapping any EditorView facade (closed when destroyed). */
 export function getRawDocumentValue(editor: Editor): DocumentValue {
   const c = walkProto(EDITOR_INTERNALS, editor);
@@ -725,62 +680,15 @@ const BRANCH_SOURCE_META =
   /*#__PURE__*/
   new WeakMap<Editor, BranchSourceMeta>();
 
-export function setBranchSourceMeta(
+export const setBranchSourceMeta = (
   branch: Editor,
   meta: BranchSourceMeta
-): void {
+): void => {
   BRANCH_SOURCE_META.set(branch, meta);
-}
-
-export function getBranchSourceMeta(
+};
+export const getBranchSourceMeta = (
   branch: Editor
-): BranchSourceMeta | undefined {
-  return BRANCH_SOURCE_META.get(branch);
-}
-
-export function clearBranchSourceMeta(branch: Editor): void {
+): BranchSourceMeta | undefined => BRANCH_SOURCE_META.get(branch);
+export const clearBranchSourceMeta = (branch: Editor): void => {
   BRANCH_SOURCE_META.delete(branch);
-}
-
-const resolveProperty =
-  /*#__PURE__*/
-  Symbol('resolvePluginProperty');
-const pluginPrototypes =
-  /*#__PURE__*/
-  new WeakMap<CompiledKit, Map<object, object>>();
-
-export const withPluginProperties = <T extends object>(
-  surface: T,
-  resolve: (key: string) => unknown
-): T => Object.defineProperty(surface, resolveProperty, { get: () => resolve });
-
-/** Rebinding the prototype also drops getters for plugins removed from a kit. */
-export function refreshPluginProperties<T extends object | null | undefined>(
-  surface: T,
-  kit: CompiledKit
-): T {
-  if (!surface || !Object.hasOwn(surface, resolveProperty)) return surface;
-  const base =
-    typeof surface === 'function'
-      ? Object.getPrototypeOf(withPluginProperties)
-      : Object.prototype;
-  const prototypes = getOrInit(
-    pluginPrototypes,
-    kit,
-    () => new Map<object, object>()
-  );
-  const prototype = getOrInit(prototypes, base, () => {
-    const next = Object.create(base) as object;
-    for (const key of kit.pluginsByKey.keys()) {
-      if (key in base || key === 'then' || key === 'toJSON') continue;
-      Object.defineProperty(next, key, {
-        get(this: { [resolveProperty]: (name: string) => unknown }) {
-          return this[resolveProperty](key);
-        },
-      });
-    }
-    return next;
-  });
-  Object.setPrototypeOf(surface, prototype);
-  return surface;
-}
+};

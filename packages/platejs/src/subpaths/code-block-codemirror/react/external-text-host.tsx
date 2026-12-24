@@ -1200,7 +1200,7 @@ class ExternalTextRuntime {
       : {
           path,
           readOnly: Boolean(
-            this.editor.kit.schema.getElementBehavior(node.type).readOnly
+            this.editor.state.schema.getElementBehavior(node.type).readOnly
           ),
           text: child,
           textKey,
@@ -2658,7 +2658,7 @@ function EditableExternalText<TConfig = undefined>({
   if (typeof ariaLabel !== 'string' || !ariaLabel.trim()) {
     throw new Error('externalText requires a nonempty ariaLabel.');
   }
-  const behavior = editor.kit.schema.getElementBehavior(element.type);
+  const behavior = editor.state.schema.getElementBehavior(element.type);
   if (behavior.void || behavior.inline) {
     throw new Error(
       'externalText requires a nonvoid text-only block with min 1 holding exactly one Text. Render rich or partially marked children natively.'

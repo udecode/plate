@@ -2,35 +2,38 @@ import React, { createElement, Fragment, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
 import {
-  type CompiledKit,
+  type CompiledPlugins,
+  componentFacet,
   type Editor,
+  editOnlyFacet,
+  injectFacet,
   isTextNode,
-  type Path,
-  pathEquals,
-  type TextNode,
   nodeGet,
   nodesGet,
+  type Path,
+  pathEquals,
+  schemaFacet,
   selectionGet,
+  type TextNode,
 } from '../../../core';
 import { editOnly } from '../../../core/edit-only';
 import { isObj } from '../../../core/plugin-utils';
 import { forEachInjectProp } from '../../../core/render-spec';
 import { isValidReactComponent } from '../../../react/plate-view-shared';
+import {
+  type ReactRenderEntry,
+  reactRenderFacet,
+} from '../../react/react-facets';
 import { ContentDOMHost } from './content-hole';
 import { mergeNodeAttrs } from './renderers';
 
 export const getPluginRender = (
-  entry: CompiledKit['pluginsOrdered'][number] | undefined
-):
-  | {
-      attributes?: unknown;
-      mark?: {
-        leafAttributes?: unknown;
-        placement?: string;
-        textAttributes?: unknown;
-      };
-    }
-  | undefined => entry?.options.render ?? entry?.handle.spec.render;
+  plugins: CompiledPlugins,
+  typeOrKey: string
+): ReactRenderEntry | undefined =>
+  plugins
+    .getFacet(reactRenderFacet)
+    .find((r) => r.type === typeOrKey || r.pluginKey === typeOrKey);
 
 export function isCodeBoundary(editor: Editor, leaf: TextNode) {
   const sel = selectionGet(editor);
@@ -44,29 +47,53 @@ export function isCodeBoundary(editor: Editor, leaf: TextNode) {
   );
 }
 
+interface MarkEntry {
+  readonly key: string;
+  readonly render?: ReactRenderEntry['render'];
+}
+
 const markPlugins =
   /*#__PURE__*/
-  new WeakMap<CompiledKit, CompiledKit['pluginsOrdered']>();
+  new WeakMap<CompiledPlugins, readonly MarkEntry[]>();
 
-function reactMarks(kit: CompiledKit) {
-  let marks = markPlugins.get(kit);
+function reactMarks(plugins: CompiledPlugins): readonly MarkEntry[] {
+  let marks = markPlugins.get(plugins);
   if (!marks) {
-    marks = kit.pluginsOrdered.filter((entry) => {
-      const render = getPluginRender(entry);
-      return (
-        (isObj(render) && 'mark' in render) ||
-        (isValidReactComponent(kit.components?.get(entry.key)) &&
-          Boolean((entry.handle.spec.schema as { mark?: unknown })?.mark))
-      );
-    });
-    markPlugins.set(kit, marks);
+    const out: MarkEntry[] = [];
+    const seen = new Set<string>();
+    const renders = plugins.getFacet(reactRenderFacet);
+    const comps = plugins.getFacet(componentFacet);
+    const markKeys = new Set<string>();
+    for (const s of plugins.getFacet(schemaFacet)) {
+      if (s.kind === 'mark') markKeys.add(s.key);
+      else if (s.kind === 'raw' && isObj(s.schema) && isObj(s.schema.mark)) {
+        const mk =
+          (s.schema as { mark: { key?: string } }).mark.key ?? s.pluginKey;
+        if (mk) markKeys.add(mk);
+      }
+    }
+    for (const r of renders) {
+      if (isObj(r.render) && 'mark' in r.render) {
+        seen.add(r.pluginKey);
+        out.push({ key: r.pluginKey, render: r.render });
+      }
+    }
+    for (const key of markKeys) {
+      if (seen.has(key)) continue;
+      if (isValidReactComponent(comps.get(key))) {
+        seen.add(key);
+        out.push({ key, render: getPluginRender(plugins, key)?.render });
+      }
+    }
+    marks = out;
+    markPlugins.set(plugins, marks);
   }
   return marks;
 }
 
-export const hasReactMarks = (kit: CompiledKit) =>
-  reactMarks(kit).length > 0 ||
-  kit.injects.some(({ inject }) => inject.isLeaf === true);
+export const hasReactMarks = (plugins: CompiledPlugins) =>
+  reactMarks(plugins).length > 0 ||
+  plugins.getFacet(injectFacet).some(({ inject }) => inject.isLeaf === true);
 
 export function readMarkProps(
   editor: Editor,
@@ -82,16 +109,19 @@ export function readMarkProps(
     : null;
   let authored: Record<string, string> | undefined;
   let placement: 'custom-leaf' | 'custom-text' | undefined;
-  for (const entry of reactMarks(editor.kit)) {
+  const { plugins, schema } = editor.state;
+  const editOnlyMap = plugins.getFacet(editOnlyFacet);
+  const comps = plugins.getFacet(componentFacet);
+  for (const entry of reactMarks(plugins)) {
     const value = leaf[entry.key];
     if (
       value == null ||
       value === false ||
-      (readOnly && editOnly(entry, 'render'))
+      (readOnly && editOnly(editOnlyMap, entry.key, 'render'))
     ) {
       continue;
     }
-    const render = getPluginRender(entry);
+    const { render } = entry;
     const mark = render?.mark;
     const props = { editor, leaf, path, text: leaf };
     for (const [target, raw] of [
@@ -107,7 +137,7 @@ export function readMarkProps(
         placement = target === text ? 'custom-text' : 'custom-leaf';
       }
     }
-    const comp = editor.kit.components?.get(entry.key);
+    const comp = comps.get(entry.key);
     if (isValidReactComponent(comp)) {
       if (
         'domSpec' in comp &&
@@ -140,7 +170,8 @@ export function readMarkProps(
   }
   if (contentDOM) {
     forEachInjectProp(
-      editor.kit,
+      plugins,
+      schema,
       leaf,
       path,
       false,

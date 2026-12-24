@@ -14,7 +14,7 @@ const vnextBase = isFinal
   ? resolve(CWD, 'packages/platejs/src')
   : resolve(CWD, 'packages/platejs/src/vnext');
 
-const { createDocumentSession, createEditor, createKit, setWorkCounterHook } =
+const { createDocumentSession, createEditor, setWorkCounterHook } =
   await import(resolve(vnextBase, 'core/index.ts'));
 const { HistoryPlugin } = await import(resolve(vnextBase, 'history/index.ts'));
 const { mountEditor } = await import(resolve(vnextBase, 'dom/index.ts'));
@@ -37,12 +37,12 @@ function measureMedian(fn: () => void, runs = 5): number {
   return Number(times[Math.floor(times.length / 2)].toFixed(3));
 }
 
-const kit = createKit([HistoryPlugin]);
+const plugins = [HistoryPlugin];
 
 // 1. Mount 500 blocks (linear)
 const mount500Ms = measureMedian(() => {
   const host = document.createElement('div');
-  const ed = createEditor(kit, makeBlocks(500));
+  const ed = createEditor({ initialValue: makeBlocks(500), plugins });
   const m = mountEditor(host, ed);
   m.destroy();
   ed.destroy();
@@ -51,7 +51,7 @@ const mount500Ms = measureMedian(() => {
 // 2. Virtualized mount 2500 blocks
 const mount2500VirtMs = measureMedian(() => {
   const host = document.createElement('div');
-  const ed = createEditor(kit, makeBlocks(2500));
+  const ed = createEditor({ initialValue: makeBlocks(2500), plugins });
   const m = mountEditor(host, ed, { virtualize: true });
   m.destroy();
   ed.destroy();
@@ -62,7 +62,7 @@ let typeWorkCommits = 0;
 let typeTextNodePreserved = true;
 const type200Ms = measureMedian(() => {
   const host = document.createElement('div');
-  const ed = createEditor(kit, makeBlocks(500));
+  const ed = createEditor({ initialValue: makeBlocks(500), plugins });
   const m = mountEditor(host, ed);
   const blockEl = m.getBlockElement(250);
   const textNodeBefore = blockEl?.firstChild ?? null;
@@ -89,7 +89,7 @@ const type200Ms = measureMedian(() => {
 // Measure isolated 200-keystroke loop cleanly (excluding mount setup)
 const isolatedType200Ms = (() => {
   const host = document.createElement('div');
-  const ed = createEditor(kit, makeBlocks(500));
+  const ed = createEditor({ initialValue: makeBlocks(500), plugins });
   const m = mountEditor(host, ed);
   let cursor = 10;
   const median = measureMedian(() => {
@@ -107,7 +107,7 @@ const isolatedType200Ms = (() => {
 
 // 4. Split + Join 100 cycles
 const splitJoin100Ms = measureMedian(() => {
-  const ed = createEditor(kit, makeBlocks(50));
+  const ed = createEditor({ initialValue: makeBlocks(50), plugins });
   for (let i = 0; i < 100; i += 1) {
     ed.tx((tx) => nodesSplit(tx, { at: [10, 0], position: 8 }));
     ed.tx((tx) => tx.joinNodes([11]));
@@ -120,7 +120,7 @@ const docSwitch2500Ms = (() => {
   const host = document.createElement('div');
   const s1 = createDocumentSession(makeBlocks(2500));
   const s2 = createDocumentSession(makeBlocks(2500));
-  const ed = createEditor(kit, s1);
+  const ed = createEditor({ plugins, session: s1 });
   const m = mountEditor(host, ed, { virtualize: true });
   const median = measureMedian(() => {
     ed.swapSession(s2);
@@ -134,14 +134,17 @@ const docSwitch2500Ms = (() => {
   return median;
 })();
 
-// 6. multi-300 (instantiate + destroy 300 lightweight editors sharing 1 precompiled kit)
+// 6. multi-300 (instantiate + destroy 300 lightweight editors sharing 1 plugin list)
 const multi300Ms = measureMedian(() => {
   const editors = [];
   for (let i = 0; i < 300; i += 1) {
     editors.push(
-      createEditor(kit, [
-        { children: [{ text: `Cell ${i}` }], type: 'paragraph' },
-      ])
+      createEditor({
+        initialValue: [
+          { children: [{ text: `Cell ${i}` }], type: 'paragraph' },
+        ],
+        plugins,
+      })
     );
   }
   for (const e of editors) e.destroy();

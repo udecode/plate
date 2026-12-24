@@ -1,15 +1,20 @@
 import { cn } from 'cn';
+import { getPluginStore } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
-import { BaseBreadcrumbBlockPlugin } from './breadcrumb-plugin';
+import {
+  BaseBreadcrumbBlockPlugin,
+  type BreadcrumbItem,
+} from './breadcrumb-plugin';
 
 export function BreadcrumbBlockElementStatic(
   props: EditorElementProps<typeof BaseBreadcrumbBlockPlugin>
 ) {
-  const items = props.editor
-    .plugin(BaseBreadcrumbBlockPlugin)
-    .store.get('items');
+  const items = getPluginStore<{ items: readonly BreadcrumbItem[] }>(
+    props.editor,
+    BaseBreadcrumbBlockPlugin
+  ).get('items');
 
   return (
     <EditorElement {...props} className="py-1" data-slot="breadcrumb">

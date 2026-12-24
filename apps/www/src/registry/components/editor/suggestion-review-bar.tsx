@@ -10,12 +10,13 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  createEditorView,
+  createView,
   type Range,
   selectionRoot,
   getEditableElement,
   revealEditorTarget,
   scrollEditorIntoView,
+  hasPlugin,
 } from 'platejs';
 import {
   type AuthoredChange,
@@ -214,7 +215,7 @@ const matchingEditorHost = (
 
   for (const root of areas.standaloneRoots) {
     const standaloneHost = getEditableElement(
-      createEditorView(editor, {
+      createView(editor, {
         readOnly: true,
         root,
       })
@@ -313,7 +314,7 @@ const scrollGroupRangeIntoView = ({
     matchRoot === viewRoot || !matchRoot
       ? editor
       : (mountedNested ??
-        createEditorView(editor, { readOnly: true, root: matchRoot }));
+        createView(editor, { readOnly: true, root: matchRoot }));
   const run = () =>
     scrollEditorIntoView(target, range, {
       block: 'nearest',
@@ -734,8 +735,8 @@ export function SuggestionReviewBar({
   const editor = useEditor();
 
   if (
-    !editor.plugin(AuthoredPlugin).installed ||
-    !editor.plugin(AuthoredReactPlugin).installed
+    !hasPlugin(editor, AuthoredPlugin) ||
+    !hasPlugin(editor, AuthoredReactPlugin)
   ) {
     return null;
   }

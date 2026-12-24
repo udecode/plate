@@ -5,7 +5,6 @@ export {
   getEditorReadOnlyState,
   getEditorRuntimeOwner,
   getEditorViewingState,
-  normalizePluginSpecInput,
   setEditorReadOnly,
   setEditorViewing,
   subscribeEditorViewState,

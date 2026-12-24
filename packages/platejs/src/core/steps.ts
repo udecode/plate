@@ -19,7 +19,13 @@ import {
   pathEquals,
   sameValue,
 } from './clone';
-import { failErr as fail, failType } from './plugin-utils';
+import {
+  failErr as fail,
+  failType,
+  isFunction,
+  isObj,
+  isString,
+} from './plugin-utils';
 import { countWork } from './ports';
 import type {
   Descendant,
@@ -56,29 +62,21 @@ export interface NodeLiveTracker {
 /** Observer accepted by step application to preserve NodeKeys and track live nodes. */
 export type StepNodeObserver = NodeReplaceObserver | NodeLiveTracker;
 
-const STRUCTURAL_NODE_KEYS =
-  /*#__PURE__*/
-  new Set(['children', 'text']);
-
 const nonEmpty = <T extends Record<string, unknown>>(obj: T): T | undefined =>
   Object.keys(obj).length > 0 ? obj : undefined;
 
 const isTracker = (
   observer: StepNodeObserver | undefined
-): observer is NodeLiveTracker =>
-  typeof observer === 'object' && observer !== null;
+): observer is NodeLiveTracker => isObj(observer);
 
 const getReplaceFn = (
   observer: StepNodeObserver | undefined
 ): NodeReplaceObserver | undefined =>
   !observer
     ? undefined
-    : typeof observer === 'function'
+    : isFunction(observer)
       ? observer
       : observer.preserveNodeKey;
-
-const isSafeInt = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isSafeInteger(v);
 
 function assertValidIndex(
   value: number,
@@ -86,7 +84,7 @@ function assertValidIndex(
   max: number,
   label: string
 ): void {
-  if (!isSafeInt(value) || value < min || value > max) {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
     fail(`Invalid ${label} ${String(value)}`);
   }
 }
@@ -96,7 +94,7 @@ function assertValidPath(path: Path, allowEmpty = false): void {
     fail('Invalid path');
   }
   for (const idx of path) {
-    if (!isSafeInt(idx) || idx < 0) {
+    if (!Number.isSafeInteger(idx) || idx < 0) {
       fail(`Invalid path segment ${String(idx)}`);
     }
   }
@@ -345,7 +343,7 @@ function applyRecordPatch<T extends Record<string, unknown>>(
   const out: Record<string, unknown> = { ...base };
   const skip = (key: string) =>
     !isSafeObjectKey(key) ||
-    (nodeMode !== undefined && STRUCTURAL_NODE_KEYS.has(key));
+    (nodeMode !== undefined && (key === 'children' || key === 'text'));
   for (const key of Object.keys(prev)) {
     if (skip(key) || (nodeMode !== undefined && key === 'type')) continue;
     if (!Object.hasOwn(next, key) || next[key] === undefined) delete out[key];
@@ -354,7 +352,7 @@ function applyRecordPatch<T extends Record<string, unknown>>(
     if (skip(key)) continue;
     const val = next[key];
     if (nodeMode !== undefined && key === 'type') {
-      if (nodeMode === 'element' && typeof val === 'string' && val.length > 0) {
+      if (nodeMode === 'element' && isString(val) && val.length > 0) {
         out.type = val;
       }
       continue;
@@ -489,18 +487,20 @@ export function applyStep(
         step.root,
         step.path,
         (node) => {
-          if (step.kind === 'setProps') {
+          if (step.kind !== 'spliceText') {
+            if (step.kind === 'setLeafMarks' && !isTextNode(node)) {
+              fail(`Expected text [${step.path}]`);
+            }
             return applyRecordPatch(
               node,
               step.prev,
               step.next,
-              isElementNode(node) ? 'element' : 'text'
+              step.kind === 'setProps' && isElementNode(node)
+                ? 'element'
+                : 'text'
             );
           }
           if (!isTextNode(node)) fail(`Expected text [${step.path}]`);
-          if (step.kind === 'setLeafMarks') {
-            return applyRecordPatch(node, step.prev, step.next, 'text');
-          }
           const remLen = step.removed.length;
           assertValidIndex(
             step.offset,
@@ -595,8 +595,7 @@ export function applyStep(
         right = {
           ...rightProps,
           children: node.children.slice(step.position),
-          type:
-            typeof rightProps.type === 'string' ? rightProps.type : node.type,
+          type: isString(rightProps.type) ? rightProps.type : node.type,
         };
       }
       onReplaceNode?.(node, left);
@@ -652,13 +651,7 @@ export function applyStep(
     case 'rootOp': {
       if (step.root === 'main') fail('Reserved root "main"');
       if (step.op === 'delete') {
-        if (
-          step.root === '__proto__' ||
-          step.root === 'constructor' ||
-          step.root === 'prototype'
-        ) {
-          fail(`Unsafe root "${step.root}"`);
-        }
+        if (!isSafeObjectKey(step.root)) fail(`Unsafe root "${step.root}"`);
       } else {
         assertSafeObjectKey(step.root, 'root name');
       }
@@ -685,7 +678,7 @@ export function applyStep(
     case 'recordOp': {
       assertSafeObjectKey(step.collection, 'record collection');
       // Row IDs are opaque and only assigned to null-prototype dictionaries.
-      if (typeof step.id !== 'string') failType('Expected record id');
+      if (!isString(step.id)) failType('Expected record id');
       const existingCol = getOwn(value.records, step.collection);
       if (
         step.next === undefined &&

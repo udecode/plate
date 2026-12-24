@@ -1,11 +1,24 @@
-import type { CompiledPluginEntry } from './plugins';
+import { facet } from './facet';
+import { editOnlyFacet } from './facets';
+import type { Reader } from './reader';
 
-/** Partial edit-only settings opt individual contributions back into read-only views. */
+/** Checks whether `pluginKey`'s `part` is suppressed in read-only views via `editOnlyFacet`. */
 export function editOnly(
-  entry: CompiledPluginEntry | undefined,
+  source:
+    | Reader
+    | ReadonlyMap<string, boolean | Readonly<Record<string, unknown>>>
+    | undefined,
+  pluginKey: string,
   part: string
 ): boolean {
-  const flag = entry?.options.editOnly ?? entry?.handle.spec.editOnly;
+  if (!source) return false;
+  const map =
+    source instanceof Map
+      ? source
+      : '~state' in source
+        ? facet(source, editOnlyFacet)
+        : undefined;
+  const flag = map?.get(pluginKey);
   return (
     flag === true ||
     (flag !== null &&

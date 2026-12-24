@@ -5,40 +5,47 @@ import {
 } from '#dnd-platform-source';
 
 import {
+  blocksDuplicate,
+  childrenGet,
   definePlugin,
   type Descendant,
   type Editor,
   type ElementNode,
+  getPluginStore,
+  hasPlugin,
   isElementNode,
+  keymap,
   LockPolicyPort,
-  type NodeKey,
-  type Path,
-  pathEquals,
-  type StateStore,
-  blocksDuplicate,
-  childrenGet,
   nodeGet,
+  type NodeKey,
   nodesBlocks,
   nodesById,
   nodesGet,
+  nodesInsert,
+  nodesMove,
   nodesPath,
+  nodesSet,
+  type Path,
+  pathEquals,
+  pluginStoreFacet,
   pointsStart,
+  provide,
   selectionGet,
   selectionNodeEntries,
   selectionNodeMode,
+  slotFacet,
   transferCheck,
   transferMove,
   transferNodes,
-  nodesInsert,
-  nodesMove,
-  nodesSet,
 } from '../../core';
-import { getRawSession } from '../../core/commit-pipeline';
 
 /** Enables pointer selection and native text and void dragging in an editor. */
 export const PointerPlugin = definePlugin({
+  build: () =>
+    Object.entries(pointerInputSlots).map(([name, component]) =>
+      provide(slotFacet, { component, name, pluginKey: 'pointer' })
+    ),
   key: 'pointer',
-  slots: pointerInputSlots,
 });
 
 /** The block link hotkey, as each platform prints it. */
@@ -123,10 +130,6 @@ const TABLE_CELL_TYPES =
   /*#__PURE__*/
   new Set(['tableCell', 'tableHeaderCell', 'td', 'th']);
 
-const DND_STATE_STORES =
-  /*#__PURE__*/
-  new WeakMap<object, StateStore<DndPluginState>>();
-
 const isPathOwnLocked = (
   editor: Editor,
   path: Path,
@@ -196,66 +199,8 @@ function readParentMaxChildren(
       editor.state.schema.element(parentNode.type)?.content
     );
     if (directMax !== undefined) return directMax;
-
-    for (const entry of editor.kit?.pluginsOrdered ?? []) {
-      const { spec } = entry.handle;
-      let rawSchema: Record<string, unknown> | null = null;
-      if (typeof spec.schema === 'function') {
-        try {
-          const evaluated = (
-            spec.schema as (ctx: Record<string, unknown>) => unknown
-          )({
-            initialState:
-              spec.initialState && typeof spec.initialState === 'object'
-                ? spec.initialState
-                : {},
-            options: entry.options ?? {},
-            plugins: {
-              blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
-              inlineContent: () => ({ allowed: { kind: 'inline' } }),
-            },
-          });
-          if (evaluated && typeof evaluated === 'object') {
-            rawSchema = evaluated as Record<string, unknown>;
-          }
-        } catch {
-          rawSchema = null;
-        }
-      } else if (spec.schema && typeof spec.schema === 'object') {
-        rawSchema = spec.schema as Record<string, unknown>;
-      }
-      if (!rawSchema) continue;
-
-      const rawElement =
-        rawSchema.element && typeof rawSchema.element === 'object'
-          ? (rawSchema.element as Record<string, unknown>)
-          : null;
-      if (rawElement) {
-        const elType =
-          typeof rawElement.type === 'string'
-            ? rawElement.type
-            : (spec.node?.type ?? spec.key);
-        if (elType === parentNode.type) {
-          const max = readContentMax(rawElement.content);
-          if (max !== undefined) return max;
-        }
-      }
-
-      const rawElements =
-        rawSchema.elements && typeof rawSchema.elements === 'object'
-          ? (rawSchema.elements as Readonly<Record<string, unknown>>)
-          : null;
-      if (rawElements && Object.hasOwn(rawElements, parentNode.type)) {
-        const el = rawElements[parentNode.type];
-        if (el && typeof el === 'object') {
-          const max = readContentMax(
-            (el as { readonly content?: unknown }).content
-          );
-          if (max !== undefined) return max;
-        }
-      }
-    }
-    return undefined;
+    const nodeMax = editor.state.schema.nodes.get(parentNode.type)?.contentMax;
+    return typeof nodeMax === 'number' ? nodeMax : undefined;
   }
 
   const readRoot = (raw: unknown): number | undefined => {
@@ -264,19 +209,9 @@ function readParentMaxChildren(
     return typeof rec.max === 'number' ? rec.max : readContentMax(rec.content);
   };
 
-  const schemaRootMax = readRoot(
+  return readRoot(
     (editor.state.schema as unknown as { readonly root?: unknown }).root
   );
-  if (schemaRootMax !== undefined) return schemaRootMax;
-
-  for (const entry of editor.kit?.pluginsOrdered ?? []) {
-    const rawSchema = entry.handle.spec.schema;
-    if (rawSchema && typeof rawSchema === 'object') {
-      const max = readRoot((rawSchema as { readonly root?: unknown }).root);
-      if (max !== undefined) return max;
-    }
-  }
-  return undefined;
 }
 
 function getSchemaElementSpec(
@@ -288,10 +223,10 @@ function getSchemaElementSpec(
     | undefined;
   if (fromRead) return fromRead;
 
-  const fromKit = editor.kit?.schema?.nodes?.get(type) as
+  const fromNodes = editor.state.schema.nodes.get(type) as
     | RawSchemaElementSpec
     | undefined;
-  if (fromKit) return fromKit;
+  if (fromNodes) return fromNodes;
 
   const rawSchema = editor.state.schema as unknown as
     | { readonly elements?: Readonly<Record<string, RawSchemaElementSpec>> }
@@ -804,9 +739,10 @@ function moveBlockByKeyboard(
     sel && 'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
 
   let sourcePaths: Path[] = [];
-  const transferKeys = editor.kit.surfaces.editor
-    ? transferNodes(editor, root !== undefined ? { root } : undefined)
-    : undefined;
+  const transferKeys = transferNodes(
+    editor,
+    root !== undefined ? { root } : undefined
+  );
   if (Array.isArray(transferKeys) && transferKeys.length > 0) {
     for (const key of transferKeys) {
       const entry = nodesGet(editor, key, root);
@@ -905,51 +841,20 @@ function moveBlockByKeyboard(
     }
   }
 
-  if (editor.kit.surfaces.editor) {
-    const res = transferMove(editor, {
-      announce,
-      to: steppedTarget
-        ? { edge: steppedTarget.edge, path: steppedTarget.path }
-        : direction,
-    });
-    const moved = res?.status !== 'refused';
-    if (moved && sourcePaths.length === 1) {
-      const landing = steppedTarget ?? plainLanding;
-      if (landing) {
-        syncMovedListId(editor, landing.parentPath, landing.landedIdx, root);
-      }
+  const res = transferMove(editor, {
+    announce,
+    to: steppedTarget
+      ? { edge: steppedTarget.edge, path: steppedTarget.path }
+      : direction,
+  });
+  const moved = res?.status !== 'refused';
+  if (moved && sourcePaths.length === 1) {
+    const landing = steppedTarget ?? plainLanding;
+    if (landing) {
+      syncMovedListId(editor, landing.parentPath, landing.landedIdx, root);
     }
-    return moved;
   }
-
-  if (sourcePaths.length === 0) return false;
-  const targetPath = sourcePaths[0];
-  const parentPath = targetPath.slice(0, -1);
-  const index = targetPath.at(-1) ?? 0;
-  const parentNode =
-    parentPath.length === 0 ? null : nodeGet(editor, parentPath, root);
-  const siblings: readonly Descendant[] =
-    parentNode && isElementNode(parentNode)
-      ? parentNode.children
-      : childrenGet(editor, root);
-  const nextIndex = steppedTarget
-    ? steppedTarget.landedIdx
-    : direction === 'previous'
-      ? index - 1
-      : index + 1;
-  if (nextIndex < 0 || nextIndex >= siblings.length) return false;
-
-  const commit = editor.tx(
-    (tx) => {
-      nodesMove(tx, { at: targetPath, to: [...parentPath, nextIndex], root });
-    },
-    { merge: false, origin: 'dnd:move-keyboard' }
-  );
-  if (commit !== null) {
-    syncMovedListId(editor, parentPath, nextIndex, root);
-    return true;
-  }
-  return false;
+  return moved;
 }
 
 const createInitialDndState = (): DndPluginState => ({
@@ -1040,7 +945,7 @@ export function dndInsertBlockBelow(
   );
   if (commit !== null) {
     options?.onInsert?.({
-      hasPlugin: (name) => Boolean(editor.kit?.pluginsByKey?.has(name)),
+      hasPlugin: (name) => hasPlugin(editor, name),
     });
     return true;
   }
@@ -1082,12 +987,12 @@ export function dndSelectBlocks(
 
 /** Cancels any active programmatic drag path stored on `editor`. */
 export function dndCancelDrag(editor: Editor): void {
-  DND_STATE_STORES.get(getRawSession(editor))?.set('draggingPath', null);
+  getPluginStore<DndPluginState>(editor, 'dnd').set('draggingPath', null);
 }
 
 /** Starts tracking a programmatic block drag from `path` on `editor`. */
 export function dndStartDrag(editor: Editor, path: Path): void {
-  DND_STATE_STORES.get(getRawSession(editor))?.set(
+  getPluginStore<DndPluginState>(editor, 'dnd').set(
     'draggingPath',
     path.slice()
   );
@@ -1095,9 +1000,9 @@ export function dndStartDrag(editor: Editor, path: Path): void {
 
 /** Drops the currently dragged block onto `target` index or path on `editor`. */
 export function dndDropBlock(editor: Editor, target: number | Path): boolean {
-  const store = DND_STATE_STORES.get(getRawSession(editor));
-  const from = store?.get('draggingPath') ?? null;
-  store?.set('draggingPath', null);
+  const store = getPluginStore<DndPluginState>(editor, 'dnd');
+  const from = store.get('draggingPath') ?? null;
+  store.set('draggingPath', null);
   if (!from || from.length === 0) return false;
   const toPath: Path = typeof target === 'number' ? [target] : target.slice();
   if (toPath.length === 0 || pathEquals(from, toPath)) return false;
@@ -1112,83 +1017,48 @@ export function dndDropBlock(editor: Editor, target: number | Path): boolean {
 
 /** Headless plugin providing block drag, drop, selection, and keyboard reorder actions. */
 export const DndPlugin = definePlugin({
-  activate: ({ editor, state }) => {
-    DND_STATE_STORES.set(
-      getRawSession(editor as Editor),
-      state as StateStore<DndPluginState>
-    );
-  },
-  api: ({ editor }) => ({
-    actions: (element: ElementNode) => dndBlockActions(editor, element),
-    blockActions: (element: ElementNode) => dndBlockActions(editor, element),
-    blockSelection: (element: ElementNode) =>
-      dndBlockSelection(editor, element),
-    hasTableCellSelection: () => dndHasTableCellSelection(editor),
-    insertBlockBelow: (
-      element: ElementNode,
-      options?: InsertBlockBelowOptions
-    ): boolean => dndInsertBlockBelow(editor, element, options),
-    isDraggable: (
-      element: ElementNode,
-      options?: Readonly<{ depth?: number }>
-    ): boolean => dndIsDraggable(editor, element, options),
-    menuBlocks: () => dndMenuBlocks(editor),
-    selectBlocks: (element: ElementNode): readonly NodeKey[] =>
-      dndSelectBlocks(editor, element),
-  }),
-  commands: ({ editor, state }) => {
-    DND_STATE_STORES.set(getRawSession(editor), state);
-    return {
-      cancelDrag: () => dndCancelDrag(editor),
-      dropBlock: (target: number | Path) => dndDropBlock(editor, target),
-      startDrag: (path: Path) => dndStartDrag(editor, path),
-    };
-  },
-  initialState: createInitialDndState,
-  key: 'dnd',
-  slots: dndInputSlots,
-  reads: ({ editor }: { readonly editor: Editor }) => ({
-    blockActions: (element: ElementNode) => dndBlockActions(editor, element),
-    blockSelection: (element: ElementNode) =>
-      dndBlockSelection(editor, element),
-    hasTableCellSelection: () => dndHasTableCellSelection(editor),
-    isDraggable: (
-      element: ElementNode,
-      options?: Readonly<{ depth?: number }>
-    ) => dndIsDraggable(editor, element, options),
-    menuBlocks: () => dndMenuBlocks(editor),
-  }),
-  shortcuts: {
-    duplicateBlock: {
-      handler: ({ editor }) => {
-        if (!selectionNodeMode(editor)) return false;
-        editor.update((tx) => {
-          blocksDuplicate(tx);
-        });
-        return true;
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: createInitialDndState,
+      key: 'dnd',
+    }),
+    ...Object.entries(dndInputSlots).map(([name, component]) =>
+      provide(slotFacet, { component, name, pluginKey: 'dnd' })
+    ),
+    keymap('dnd', {
+      duplicateBlock: {
+        handler: ({ editor }) => {
+          if (!selectionNodeMode(editor)) return false;
+          editor.update((tx) => {
+            blocksDuplicate(tx);
+          });
+          return true;
+        },
+        keys: DUPLICATE_BLOCK_KEYS,
       },
-      keys: DUPLICATE_BLOCK_KEYS,
-    },
-    moveBlockDown: {
-      handler: ({ editor, state }) =>
-        moveBlockByKeyboard(
-          editor,
-          'next',
-          state.get('announcements')?.moveDown
-        ),
-      keys: 'mod+shift+arrowdown',
-    },
-    moveBlockUp: {
-      handler: ({ editor, state }) =>
-        moveBlockByKeyboard(
-          editor,
-          'previous',
-          state.get('announcements')?.moveUp
-        ),
-      keys: 'mod+shift+arrowup',
-    },
-  },
-  stateFields: createInitialDndState,
+      moveBlockDown: {
+        handler: ({ editor }) =>
+          moveBlockByKeyboard(
+            editor,
+            'next',
+            getPluginStore<DndPluginState>(editor, 'dnd').get('announcements')
+              ?.moveDown
+          ),
+        keys: 'mod+shift+arrowdown',
+      },
+      moveBlockUp: {
+        handler: ({ editor }) =>
+          moveBlockByKeyboard(
+            editor,
+            'previous',
+            getPluginStore<DndPluginState>(editor, 'dnd').get('announcements')
+              ?.moveUp
+          ),
+        keys: 'mod+shift+arrowup',
+      },
+    }),
+  ],
+  key: 'dnd',
 });
 
 export { DndPlugin as BaseDndPlugin };

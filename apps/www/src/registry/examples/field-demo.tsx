@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowRightIcon, CheckIcon } from 'lucide-react';
-import { createEditor, HtmlPlugin, valueGet } from 'platejs';
+import { createEditor, HtmlPlugin, valueGet, getPluginStore } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import {
   BaseFieldPlugin,
@@ -210,7 +210,7 @@ function FieldWorkspace({
     if (closeFieldSettings(modelEditor)) fn();
   };
   const setFillRole = (next: string | null) =>
-    editor.plugin(FieldPlugin).store.set({ fillRole: next });
+    getPluginStore(editor, FieldPlugin).set({ fillRole: next });
   const openTab = (next: VisibleTab) =>
     runClosed(() => {
       setTab(next);

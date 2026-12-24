@@ -290,39 +290,22 @@ A review file contains what Word displays: text, comments, and tracked revisions
 Plugins own their Word export and import through `formats.docx` inside `defineFormats`. Declare `{ encode }` to emit typed OOXML blocks, inlines, run marks, or block properties, `{ decode }` (with `node` for elements or `mark` for marks) to read WordprocessingML IR back into Plate nodes, or `{ dropped }` when a plugin has no native Word form:
 
 ```ts
-import { definePlugin, property, schema, target } from 'platejs';
+import { definePlugin, property, schema, target, schemaContribution } from 'platejs';
 
-const BadgePlugin = definePlugin('badge', {
-  schema: {
+const BadgePlugin = definePlugin({ key: 'badge', build() { return [schemaContribution({
     element: {
       properties: { label: property.string({ required: true }) },
       void: 'inline',
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: {
-        dropped: 'Word keeps each badge label and drops its badge settings.',
-        text: ({ node }) => `[${node.label}]`,
-      },
-    }),
-});
+  }, 'badge')]; } });
 
-const LockPlugin = definePlugin('lock', {
-  schema: {
+const LockPlugin = definePlugin({ key: 'lock', build() { return [schemaContribution({
     properties: {
       locked: schema.elementProperty(property.boolean(), {
         target: target.not(target.group('inline')),
       }),
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: {
-        dropped: 'Block lock settings are not exported to Word documents.',
-      },
-    }),
-});
+  }, 'lock')]; } });
 ```
 
 - Element plugins declare `{ encode }` returning `DocxBlock`, `DocxInline`, or `encodeBlocks`/`encodeInlines` fragments, or `{ dropped, text }` to write `text({ node })` as fallback text with a warning.

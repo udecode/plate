@@ -372,11 +372,11 @@ Comments 只在提交后发布记录。拒绝、中止或抛出错误时，保�
 Comments 把每个线程、回复、编辑和解决记录为操作所经过的编辑器或视图的作者。要以编辑器用户之外的身份评论，例如 AI，就通过指定该作者的视图执行操作：
 
 ```ts
-import { createEditorView } from "platejs";
+import { createView } from "platejs";
 import { CommentsPlugin } from "platejs/comments/react";
 import { commentsCreateThread } from 'platejs/comments';
 
-const ai = createEditorView(editor, { authorId: "ai" });
+const ai = createView(editor, { authorId: "ai" });
 
 await commentsCreateThread(ai, {
   body,

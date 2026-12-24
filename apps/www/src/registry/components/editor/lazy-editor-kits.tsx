@@ -5,6 +5,12 @@ import {
   matchDelimitedInline,
   textDelete,
   textInsert,
+  editOnlyFacet,
+  inputRuleFacet,
+  provide,
+  slotFacet,
+  getPluginStore,
+  hasPlugin,
 } from 'platejs';
 import { useAuthoredGroups } from 'platejs/authored/react';
 import { CalloutPlugin } from 'platejs/callout';
@@ -349,14 +355,23 @@ export function createLazyStandardKits<
     () =>
       import('@/registry/components/editor/floating-toolbar-buttons').then(
         (m) => ({
-          default: m.FloatingToolbarPlugin.slots.caret as ComponentType,
+          default: m.FloatingToolbarSlot as ComponentType,
         })
       ),
     lazyLoader
   );
   const FloatingToolbarKit = [
-    definePlugin('floatingToolbar', {
-      slots: { caret: FloatingToolbarGuard },
+    definePlugin({
+      key: 'floatingToolbar',
+      build() {
+        return [
+          provide(slotFacet, {
+            component: FloatingToolbarGuard,
+            name: 'caret',
+            pluginKey: 'floatingToolbar',
+          }),
+        ];
+      },
     }),
   ] as const;
 
@@ -471,12 +486,15 @@ export function createLazyStandardKits<
         import('remark-emoji')
           .then((mod) => {
             if (cancelled) return;
-            const markdown = editor.plugin(MarkdownPlugin);
-            if (!markdown.installed) return;
-            if (markdown.store.get().remarkPlugins.includes(mod.default)) {
+            if (!hasPlugin(editor, MarkdownPlugin)) return;
+            if (
+              getPluginStore(editor, MarkdownPlugin)
+                .get()
+                .remarkPlugins.includes(mod.default)
+            ) {
               return;
             }
-            markdown.store.set((prev) => ({
+            getPluginStore(editor, MarkdownPlugin).set((prev) => ({
               ...prev,
               remarkPlugins: [...prev.remarkPlugins, mod.default],
             }));
@@ -507,13 +525,18 @@ export function createLazyStandardKits<
     MarkdownPlugin.configure({
       initialState: { remarkPlugins: [...BASE_REMARK_PLUGINS] },
     }),
-    definePlugin(
-      (options?.remarkEmojiPluginName ??
-        'remarkEmojiLoader') as TRemarkPluginName,
-      {
-        slots: { wrapRoot: LazyRemarkEmojiLoader },
-      }
-    ),
+    definePlugin({
+      key: options?.remarkEmojiPluginName ?? 'remarkEmojiLoader',
+      build() {
+        return [
+          provide(slotFacet, {
+            component: LazyRemarkEmojiLoader,
+            name: 'wrapRoot',
+            pluginKey: options?.remarkEmojiPluginName ?? 'remarkEmojiLoader',
+          }),
+        ];
+      },
+    }),
   ];
 
   let loadedEmojiData: EmojiDataModule | null = null;
@@ -647,10 +670,19 @@ export function createLazyStandardKits<
   }
 
   const EmojiKit = [
-    definePlugin('emoji', {
-      editOnly: true,
-      inputRules: [lazyEmojiShortcodeRule],
-      slots: { afterEditable: EmojiComboboxGuard },
+    definePlugin({
+      key: 'emoji',
+      build() {
+        return [
+          provide(editOnlyFacet, { key: 'emoji', policy: true }),
+          provide(inputRuleFacet, lazyEmojiShortcodeRule),
+          provide(slotFacet, {
+            component: EmojiComboboxGuard,
+            name: 'afterEditable',
+            pluginKey: 'emoji',
+          }),
+        ];
+      },
     }),
   ];
 

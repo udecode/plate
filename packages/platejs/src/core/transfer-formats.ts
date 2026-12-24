@@ -1,17 +1,20 @@
-import { getEditorPluginRuntime } from './editor-plugins';
 import type { Editor } from './editor-types';
+import { facet } from './facet';
+import { dataTransferFormatFacet } from './facets';
+import { getPluginStore } from './plugin-stores';
 import { failType, isFunction, isObj, isString } from './plugin-utils';
+import { hasPlugin } from './queries/editor';
+import { decodeHtmlEntities } from './render-values';
+import type { CompiledSchema } from './schema';
 import {
-  type CompiledKit,
-  type CompiledPluginEntry,
-  getPluginLineage,
-} from './plugins';
-import { decodeHtmlEntities, words } from './render-values';
+  transferFormatOwnerKey,
+  validateTransferFormatEntries,
+} from './transfer-format-validate';
 import {
   type ContentSlice,
   contentSliceFromJSON,
   isContentSlice,
-} from './tree-api';
+} from './tree';
 
 // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard MIME wire format compatibility; expires 2027-03-15; approved zbeyens
 export const CLIPBOARD_SLICE_MIME = 'application/x-plate-slice';
@@ -109,7 +112,7 @@ interface FormatContext<TState> {
   readonly mimeType: string;
   readonly pluginState: TState;
   readonly registry: PluginFormatRegistry;
-  readonly schema: CompiledKit['schema'];
+  readonly schema: CompiledSchema;
 }
 
 /** Define how a plugin accepts, decodes, or encodes a clipboard MIME type. */
@@ -139,124 +142,60 @@ export interface PluginDataTransferFormatDeclaration<TState = unknown> {
   readonly scope?: 'document';
 }
 
-interface Registration {
-  readonly format: PluginDataTransferFormatDeclaration;
-  readonly owner: CompiledPluginEntry;
-  readonly priority: number;
-}
-
-const allowed =
-  /*#__PURE__*/
-  words('accept decode encode mimeType priority scope');
-
-export function compileTransferFormats(
-  rows: ReadonlyArray<{
-    formats: readonly PluginDataTransferFormatDeclaration[];
-    owner: CompiledPluginEntry;
-  }>
-) {
-  const entries: Registration[] = [];
-  for (const { formats, owner } of rows) {
-    const label = `Plate format owner "${owner.key}"`;
-    const declared = new Set<string>();
-    for (const format of formats) {
-      const { mimeType, priority = 0, scope } = format;
-      if (!isString(mimeType) || !/^[^\s/]+\/[^\s/]+$/.test(mimeType)) {
-        failType(`${label} must use a MIME type.`);
-      }
-      if (declared.has(mimeType)) {
-        failType(
-          `${label} must declare "${mimeType}" once with decode and encode in the same object.`
-        );
-      }
-      declared.add(mimeType);
-      const id = `Plate format "${owner.key}/${mimeType}"`;
-      for (const field of Object.keys(format)) {
-        if (!allowed.has(field)) {
-          failType(`${id} has unknown field "${field}".`);
-        }
-      }
-      for (const field of ['accept', 'decode', 'encode'] as const) {
-        if (format[field] !== undefined && !isFunction(format[field])) {
-          failType(`${id} field "${field}" must be a function.`);
-        }
-      }
-      if (!format.decode && !format.encode) {
-        failType(`${id} must define decode or encode.`);
-      }
-      if (!Number.isFinite(priority)) {
-        failType(`${id} priority must be finite.`);
-      }
-      if (scope !== undefined && scope !== 'document') {
-        failType(`${label} has unknown scope "${String(scope)}".`);
-      }
-      if (!scope && !owner.handle.spec.schema && !owner.handle.spec.node) {
-        failType(
-          `${label} must declare an element or property schema binding, or use document scope.`
-        );
-      }
-      entries.push({ format, owner, priority });
-    }
+const unwrapPluginDef = (source: unknown): unknown => {
+  if (!isObj(source)) return source;
+  if ('definition' in source && isObj(source.definition)) {
+    return source.definition;
   }
-  entries.sort(
-    (a, b) =>
-      b.priority - a.priority ||
-      a.owner.key.localeCompare(b.owner.key) ||
-      a.format.mimeType.localeCompare(b.format.mimeType)
-  );
-  const claims = new Map<string, Registration>();
-  for (const entry of entries) {
-    for (const dir of ['decode', 'encode'] as const) {
-      if (!entry.format[dir]) continue;
-      const mime = entry.format.mimeType;
-      const key = `${entry.priority}:${dir}:${mime}`;
-      const prev = claims.get(key);
-      if (
-        prev &&
-        (entry.format.scope === 'document' || prev.format.scope === 'document')
-      ) {
-        failType(
-          `Plate formats "${prev.owner.key}/${mime}" and "${entry.owner.key}/${mime}" have equal priority and competing ${dir} claims.`
-        );
-      }
-      claims.set(key, entry);
-    }
+  if ('base' in source && isObj(source.base)) {
+    return unwrapPluginDef(source.base);
   }
-  return entries;
-}
+  if ('handle' in source && isObj(source.handle)) {
+    return unwrapPluginDef(source.handle);
+  }
+  return source;
+};
 
-export function snapshotTransferFormats(
-  editor: Editor,
-  entries: readonly Registration[]
-) {
-  const { kit } = editor;
-  const get = (target: unknown) => {
-    if (isString(target)) return kit.pluginsByKey.get(target);
+export function getTransferFormats(editor: Editor) {
+  const rawEntries = facet(editor, dataTransferFormatFacet);
+  if (!rawEntries.length) return [];
+  const { plugins, schema } = editor.state;
+  const entries = validateTransferFormatEntries(rawEntries, plugins);
+  const resolveTargetKey = (target: unknown): string | undefined => {
+    if (isString(target)) {
+      return hasPlugin(editor, target) ? target : undefined;
+    }
     if (!isObj(target) || !isString(target.key)) return undefined;
-    const entry = kit.pluginsByKey.get(target.key);
-    const handle = 'handle' in target ? target.handle : target;
-    return entry &&
-      isObj(handle) &&
-      'spec' in handle &&
-      getPluginLineage(handle as any) === getPluginLineage(entry.handle)
-      ? entry
-      : undefined;
+    if (!hasPlugin(editor, target.key)) return undefined;
+    const installedDef = plugins.pluginDefs?.get(target.key);
+    if (installedDef && unwrapPluginDef(target) !== installedDef) {
+      return undefined;
+    }
+    return target.key;
   };
-  const registry = {
-    get,
-    has: (target: unknown) => Boolean(get(target)),
-    type: (target: unknown) => get(target)?.elementType,
-  };
-  return entries.map(({ format, owner }) => ({
-    context: {
-      editor,
-      mimeType: format.mimeType,
-      pluginState: editor.plugin(owner.handle).store.get(),
-      registry,
-      schema: kit.schema,
+  const registry: PluginFormatRegistry = {
+    has: (target: unknown) => resolveTargetKey(target) !== undefined,
+    type: (target: unknown) => {
+      const key = resolveTargetKey(target);
+      if (!key) return undefined;
+      return schema.element(target as any)?.type ?? schema.element(key)?.type;
     },
-    format,
-  }));
+  };
+  return entries.map((format) => {
+    const owner = transferFormatOwnerKey(format);
+    return {
+      context: {
+        editor,
+        mimeType: format.mimeType,
+        pluginState: owner
+          ? getPluginStore<Record<string, unknown>>(editor, owner)?.get()
+          : undefined,
+        registry,
+        schema,
+      },
+      format,
+    };
+  });
 }
 
 export const reportTransferError = (error: unknown) => {
@@ -275,9 +214,8 @@ export function decodePluginTransferFormats(
   onError?: (error: unknown) => void
 ): unknown {
   if (!dataTransfer?.getData) return null;
-  const rawFormats = getEditorPluginRuntime(editor)?.transferFormats;
-  if (!rawFormats?.length) return null;
-  const formats = snapshotTransferFormats(editor, rawFormats);
+  const formats = getTransferFormats(editor);
+  if (!formats.length) return null;
   const rawTypes = dataTransfer.types;
   const types: readonly string[] = Array.isArray(rawTypes)
     ? rawTypes
@@ -300,7 +238,6 @@ export function decodePluginTransferFormats(
         data,
         report: () => {},
         snapshot,
-        state: editor.read,
       };
       if (format.accept && !format.accept(ctx)) continue;
       const decoded = format.decode(ctx);

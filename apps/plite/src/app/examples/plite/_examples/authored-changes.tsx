@@ -2,8 +2,9 @@
 
 import {
   HtmlPlugin,
+  InsertBreak,
   definePlugin,
-  editorCommands,
+  override,
   property,
   redo,
   schema,
@@ -11,6 +12,7 @@ import {
   undo,
   nodesAbove,
   selectionGet,
+  schemaContribution,
 } from 'platejs';
 import {
   type AuthoredChange,
@@ -67,42 +69,50 @@ const loadCodeMirrorAdapter = () => {
   });
   return pendingCodeMirrorAdapter;
 };
-const inlineSchema = definePlugin('authoredExampleInlineSchema', {
-  schema: {
-    unknown: 'preserve',
-    elements: {
-      code: { content: schema.content.text({ min: 1, max: 1 }) },
-      mention: {
-        properties: { label: property.string() },
-        void: 'markable-inline',
-      },
-      media: {
-        properties: { label: property.string() },
-        void: 'block',
-      },
-      link: {
-        content: schema.content.text({ default: 'text', min: 1 }),
-        inline: true,
-      },
-      paragraph: schema.element.textBlock(),
-    },
-    root: schema.content.openBlocks({
-      default: { type: 'paragraph' },
-    }),
+const inlineSchema = definePlugin({
+  key: 'authoredExampleInlineSchema',
+  build() {
+    return [
+      schemaContribution(
+        {
+          unknown: 'preserve',
+          elements: {
+            code: { content: schema.content.text({ min: 1, max: 1 }) },
+            mention: {
+              properties: { label: property.string() },
+              void: 'markable-inline',
+            },
+            media: {
+              properties: { label: property.string() },
+              void: 'block',
+            },
+            link: {
+              content: schema.content.text({ default: 'text', min: 1 }),
+              inline: true,
+            },
+            paragraph: schema.element.textBlock(),
+          },
+          root: schema.content.openBlocks({
+            default: { type: 'paragraph' },
+          }),
+        },
+        'authoredExampleInlineSchema'
+      ),
+    ];
   },
 });
-const codeLines = definePlugin('authoredExampleCodeLines', {
-  commands: ({ handle }) => [
-    handle(editorCommands.insertBreak, ({ state }) => {
-      const selection = selectionGet(state);
+const codeLines = definePlugin({
+  key: 'authoredExampleCodeLines',
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      const selection = selectionGet(tx);
 
-      if (!selection || !nodesAbove(state, { at: selection, type: 'code' })) {
-        return false;
+      if (!selection || !nodesAbove(tx, { at: selection, type: 'code' })) {
+        return next();
       }
 
-      return state.transaction((tx) => {
-        textInsert(tx, '\n', { at: selection });
-      });
+      textInsert(tx, '\n', { at: selection });
+      return true;
     }),
   ],
 });

@@ -309,8 +309,8 @@ object's component paints its own selected state.
 beside `EditorContent`, so a stacking context around the editor also contains
 the rectangle. It clips the rectangle to the editor's visible area and
 writes intersecting blocks through the editor's selection API. Selection
-candidates must pass `editor.read.schema.isBlockContent(element)` and
-`editor.read.nodes.isSelectable(element)`.
+candidates must pass `editor.state.schema.isBlockContent(element)` and
+be selectable in the compiled schema (`selectableFacet`).
 
 While the selected blocks share one parent, `ArrowUp` and `ArrowDown` select
 the previous or next sibling block and scroll it into view. A sibling that a
@@ -412,7 +412,7 @@ Root provider for one editor instance.
 | `authored` | `EditorViewOptions['authored']` *(optional)* | Sets this mounted authored view: an `edit` or `propose` intent, or an `accepted` or `proposed` preview, which throws on a plain edit, though some other writes still change the document, such as an update that makes a decision, undo and redo, and remote collaboration changes. Changing the view does not accept or reject pending changes. |
 | `lens` | `EditorLens` *(optional)* | Bidirectional writable lens projecting this mounted view. |
 | `nested` | `NestedEditorOptions` *(optional)* | Policy when this independent `EditorRoot` is mounted inside a parent `EditorContent`. |
-| `readOnly` | `boolean` *(optional)* | Read-only state provided to content views. Defaults to `editor.read.view.isReadOnly()`. |
+| `readOnly` | `boolean` *(optional)* | Read-only state provided to content views. Defaults to `editor.state.readOnly`. |
 | `unknownWidget` | `RenderUnknownElementRenderer` *(optional)* | Renders opaque elements kept by the schema's preserve policy. |
 | `primary` | `boolean` *(optional)* | Registers the editor as a primary editor for `EditorController`. |
 | `onCommit` | `({ commit, editor, snapshot }) => void` *(optional)* | Observes every published editor commit for the lifetime of the `EditorRoot` provider. |

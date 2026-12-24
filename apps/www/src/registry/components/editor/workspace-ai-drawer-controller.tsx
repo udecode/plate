@@ -4,7 +4,7 @@ import { FileTextIcon, PilcrowIcon, ScrollTextIcon, XIcon } from 'lucide-react';
 import {
   type Value,
   createBranch,
-  createEditorView,
+  createView,
   type EditorBranch,
   isElementList,
   isElementNode,
@@ -864,7 +864,7 @@ export function useWorkspaceAiDrawerController({
         if (editLens !== 'allow-all') {
           try {
             const { root } = target.state;
-            confinedTarget = createEditorView(target, {
+            confinedTarget = createView(target, {
               lens: editLens,
               ...(root && root !== 'main' ? { root } : {}),
             });

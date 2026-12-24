@@ -9,7 +9,11 @@ import {
 import { explicitRootOf } from '../selection-root';
 import { normalizeRoot } from '../step-validate';
 import { isPointLike, isRangeLike } from '../tx-delete';
-import { getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  getTxDraft,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import { getNode } from '../tx-operations';
 import type { Transaction } from '../tx-types';
 import { optRoot } from '../tx-utils';
@@ -70,10 +74,11 @@ export const nodesSplit = (
       };
     }
   }
-  if (isTxIntercepted(draft, nodesSplit)) {
-    draft.txHandle.nodes.split(effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, nodesSplit, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const rawAt = effectiveOpts?.at;
   const pt: (Point & { readonly root?: string }) | null = isPointLike(rawAt)

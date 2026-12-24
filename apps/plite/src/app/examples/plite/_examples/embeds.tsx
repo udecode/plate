@@ -1,4 +1,10 @@
-import { HtmlPlugin, definePlugin, nodesPath, SetNodes } from 'platejs';
+import {
+  HtmlPlugin,
+  definePlugin,
+  nodesPath,
+  SetNodes,
+  schemaContribution,
+} from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
@@ -60,8 +66,13 @@ const EmbedsExample = () => {
 };
 
 const embed = () =>
-  definePlugin('embed', {
-    schema: { elements: { video: { void: 'block' } } },
+  definePlugin({
+    key: 'embed',
+    build() {
+      return [
+        schemaContribution({ elements: { video: { void: 'block' } } }, 'embed'),
+      ];
+    },
   });
 
 const allowedSchemes = new Set(['http:', 'https:']);

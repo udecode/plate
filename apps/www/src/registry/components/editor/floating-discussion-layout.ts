@@ -1,8 +1,10 @@
 import {
   type Editor,
   type Range,
+  type Reader,
   rangeStart as plateRangeStart,
   resolveDOMNode,
+  hasPlugin,
 } from 'platejs';
 import {
   type AuthoredChangeGroup,
@@ -332,7 +334,7 @@ export function measureFloatingDiscussionAnchorTops(
   });
 
   const hasAuthored = Boolean(
-    options?.authoredPlugin && editor.plugin(options.authoredPlugin).installed
+    options?.authoredPlugin && hasPlugin(editor, options.authoredPlugin)
   );
   const authoredView = hasAuthored ? readAuthoredView(editor) : null;
   const inPreview =
@@ -515,16 +517,7 @@ export type FloatingDiscussionAuthoredRead = Readonly<{
   ) => readonly AuthoredViewBlock[];
 }>;
 
-export type FloatingDiscussionEditorLike = Readonly<{
-  plugin: {
-    (
-      plugin: typeof BaseCommentsPlugin
-    ): Readonly<{ api: FloatingDiscussionCommentsApi; installed: boolean }>;
-    (
-      plugin: typeof AuthoredPlugin
-    ): Readonly<{ installed: boolean; read: FloatingDiscussionAuthoredRead }>;
-  };
-}>;
+export type FloatingDiscussionEditorLike = Reader;
 
 export type ReadFloatingDiscussionItemsOptions = Readonly<{
   authoredPlugin?: typeof AuthoredPlugin;
@@ -562,8 +555,7 @@ export function readFloatingDiscussionItems(
   editor: FloatingDiscussionEditorLike,
   options: ReadFloatingDiscussionItemsOptions
 ): readonly FloatingDiscussionItem[] {
-  const commentsPortal = editor.plugin(options.commentsPlugin);
-  if (!commentsPortal.installed) return [];
+  if (!hasPlugin(editor, options.commentsPlugin)) return [];
 
   const ed = editor as Editor;
   const snapshot = commentsGetSnapshot(ed);
@@ -576,7 +568,7 @@ export function readFloatingDiscussionItems(
   const hasAuthored = Boolean(
     options.includeSuggestions &&
     options.authoredPlugin &&
-    editor.plugin(options.authoredPlugin).installed
+    hasPlugin(editor, options.authoredPlugin)
   );
   const authoredAdapter = hasAuthored
     ? {

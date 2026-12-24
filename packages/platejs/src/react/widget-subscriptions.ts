@@ -4,15 +4,20 @@ import {
   type Commit,
   type Editor,
   type ElementNode,
+  getPluginStore,
+  getPluginViewStore,
+  hasPlugin,
   type NodeKey,
   type Path,
   pathEquals,
+  pluginOptions,
   type Selection,
   subscribeEditorViewState,
   isEditorFocused,
   nodeKey as plateNodeKey,
   selectionGet,
 } from '../core';
+import { getOrInit } from '../core/plugin-utils';
 import { subscribeReactCommits } from './context';
 import {
   normalizeRoot,
@@ -33,10 +38,16 @@ const NON_STRUCTURAL_STEPS =
     'recordOp',
   ]);
 
-export const getPluginInstance = (editor: Editor, key: string): unknown => {
-  const entry = editor.kit.pluginsByKey.get(key);
-  return entry ? editor.plugin(entry.handle) : undefined;
-};
+export const getPluginInstance = (editor: Editor, key: string): unknown =>
+  hasPlugin(editor, key)
+    ? {
+        key,
+        options: pluginOptions(editor, key) ?? {},
+        state: getPluginStore(editor, key),
+        store: getPluginStore(editor, key),
+        viewStore: getPluginViewStore(editor, key),
+      }
+    : undefined;
 
 export function useLiveNodePath(
   editor: Editor,
@@ -269,11 +280,12 @@ export function createPortalViewDispatcher(
     map: Map<NodeKey, Set<() => void>>,
     k: NodeKey,
     fn: () => void
-  ) => {
-    let set = map.get(k);
-    if (!set) map.set(k, (set = new Set()));
-    return subSet(set, fn, () => map.delete(k));
-  };
+  ) =>
+    subSet(
+      getOrInit(map, k, () => new Set()),
+      fn,
+      () => map.delete(k)
+    );
 
   return {
     subscribeFocus: (fn) => subSet(focusLs, fn),

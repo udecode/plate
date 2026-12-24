@@ -65,13 +65,11 @@ UTF-16 偏移量、提示信息和可选的修复。每个行内空节点（例�
 `U+FFFC`（`\uFFFC`），跨越行内空节点的匹配项会被丢弃，避免修复误删空节点。它还会收到块本身和编辑器，因此规则可以跳过代码：
 
 ```ts
-import { BaseCodeBlockPlugin, type Editor, type ElementNode } from 'platejs';
+import { BaseCodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
 import type { LintRule } from 'platejs/lint';
 
 const isProse = (editor: Editor, block: ElementNode) => {
-  const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-
-  return !codeBlock.installed || block.type !== codeBlock.schema.type;
+  return !hasPlugin(editor, BaseCodeBlockPlugin) || block.type !== pluginElementType(editor, BaseCodeBlockPlugin);
 };
 
 export const commaSpacing: LintRule = {
@@ -127,17 +125,17 @@ const terminology: LintRule = {
 在 React 中订阅 store 来读取它：
 
 ```tsx
+import { getPluginStore } from 'platejs';
 import { BaseLintPlugin, lintFindings } from 'platejs/lint';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 export function useLintFindings() {
   const editor = useEditor();
-  const lint = editor.plugin(BaseLintPlugin);
   const getSnapshot = React.useCallback(() => lintFindings(editor), [editor]);
 
   return React.useSyncExternalStore(
-    lint.store.subscribe,
+    getPluginStore(editor, BaseLintPlugin).subscribe,
     getSnapshot,
     getSnapshot
   );
@@ -196,15 +194,16 @@ function LintList() {
 `useLintFindingsAt` 返回选区焦点处的所有问题，按严重程度降序排列（`error`、`warning`、`info`）。它在 store 变化和提交后重新读取，因此光标不动时到达的服务端回复也会打开 `LintPopover`：
 
 ```tsx
+import { getPluginStore } from 'platejs';
 import { BaseLintPlugin, lintAt } from 'platejs/lint';
 
 export function useLintFindingsAt() {
   const editor = useEditor();
-  const lint = editor.plugin(BaseLintPlugin);
+  const lintStore = getPluginStore(editor, BaseLintPlugin);
   const getSnapshot = React.useCallback(() => lintAt(editor), [editor]);
   const subscribe = React.useCallback(
     (onChange: () => void) => {
-      const offStore = lint.store.subscribe(onChange);
+      const offStore = lintStore.subscribe(onChange);
       const offCommit = editor.subscribeCommit(onChange);
 
       return () => {
@@ -212,7 +211,7 @@ export function useLintFindingsAt() {
         offCommit();
       };
     },
-    [editor, lint]
+    [editor, lintStore]
   );
 
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

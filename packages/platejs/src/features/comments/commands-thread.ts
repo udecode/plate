@@ -1,4 +1,4 @@
-import { cloneValue, isSafeObjectKey, recordGet } from '../../core';
+import { cloneValue, hasPlugin, isSafeObjectKey, recordGet } from '../../core';
 import { getRawSession } from '../../core/commit-pipeline';
 import {
   getCommentBodyText,
@@ -69,7 +69,7 @@ function runThreadMutation<T>(
   }
 ): Promise<CommentMutationResult<T>> {
   return enqueue<T>(ctx, cfg.threadId, cfg.opts?.signal, async () => {
-    if (!ctx.rootEd.kit.pluginsByKey.has('comments')) {
+    if (!hasPlugin(ctx.rootEd, 'comments')) {
       return { status: 'stale' };
     }
     if (cfg.opts?.signal?.aborted) return { status: 'aborted' };
@@ -95,7 +95,7 @@ function runThreadMutation<T>(
     });
     if (!decision.ok) return decision.result;
     if (
-      !ctx.rootEd.kit.pluginsByKey.has('comments') ||
+      !hasPlugin(ctx.rootEd, 'comments') ||
       getRawSession(ctx.rootEd) !== startSession
     ) {
       return { status: 'stale' };

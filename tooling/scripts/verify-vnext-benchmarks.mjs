@@ -97,7 +97,7 @@ async function measureSplit(entry, entryPoints = []) {
 const waveAEntries = [
   {
     name: 'coreMin',
-    code: `import { createEditor, createKit, createDocumentSession } from './core/index.ts'; export { createEditor, createKit, createDocumentSession };`,
+    code: `import { createEditor, compilePlugins, createDocumentSession } from './core/index.ts'; export { createEditor, compilePlugins, createDocumentSession };`,
   },
   {
     name: 'historyLinear',
@@ -105,11 +105,11 @@ const waveAEntries = [
   },
   {
     name: 'domMin',
-    code: `import { createEditor, createKit } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { HistoryPlugin } from './history/linear.ts'; export { createEditor, createKit, mountEditor, HistoryPlugin };`,
+    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { HistoryPlugin } from './history/linear.ts'; export { createEditor, compilePlugins, mountEditor, HistoryPlugin };`,
   },
   {
     name: 'reactMinPeer',
-    code: `import { createEditor, createKit } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { Plate, PlateView } from './react/index.ts'; import { HistoryPlugin } from './history/linear.ts'; export { createEditor, createKit, mountEditor, Plate, PlateView, HistoryPlugin };`,
+    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { Plate, PlateView } from './react/index.ts'; import { HistoryPlugin } from './history/linear.ts'; export { createEditor, compilePlugins, mountEditor, Plate, PlateView, HistoryPlugin };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {
@@ -136,12 +136,12 @@ const waveAEntries = [
   {
     name: 'domParagraph',
     budget: 'domMin',
-    code: `export { createEditor, createKit } from './core/index.ts'; export { mountEditor } from './dom/index.ts'; export { HistoryPlugin } from './history/index.ts'; export { ParagraphPlugin } from './features/basic/index.ts';`,
+    code: `export { createEditor, compilePlugins } from './core/index.ts'; export { mountEditor } from './dom/index.ts'; export { HistoryPlugin } from './history/index.ts'; export { ParagraphPlugin } from './features/basic/index.ts';`,
   },
   {
     name: 'reactParagraphPeer',
     budget: 'reactMinPeer',
-    code: `export { createEditor, createKit } from './core/index.ts'; export { mountEditor } from './dom/index.ts'; export { Plate, PlateView } from './react/index.ts'; export { HistoryPlugin } from './history/index.ts'; export { ParagraphPlugin } from './features/basic/index.ts';`,
+    code: `export { createEditor, compilePlugins } from './core/index.ts'; export { mountEditor } from './dom/index.ts'; export { Plate, PlateView } from './react/index.ts'; export { HistoryPlugin } from './history/index.ts'; export { ParagraphPlugin } from './features/basic/index.ts';`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
 ];
@@ -291,10 +291,10 @@ if (import.meta.main) {
   const { initialGzBytes } = await measureSplit(
     {
       name: 'boot',
-      code: `import { createEditor, createKit } from './core/index.ts';
+      code: `import { createEditor } from './core/index.ts';
       import { mountEditor } from './dom/index.ts';
       export const boot = (host: HTMLElement) => {
-        const ed = createEditor(createKit([]), [{ children: [{ text: 'hi' }], type: 'paragraph' }]);
+        const ed = createEditor({ plugins: [], value: [{ children: [{ text: 'hi' }], type: 'paragraph' }] });
         const m = mountEditor(host, ed);
         return { ed, m };
       };`,

@@ -7,6 +7,7 @@ import {
   focusEditor,
   selectionGet,
   selectionNodeMode,
+  hasPlugin,
 } from 'platejs';
 import {
   FormattingPlugin,
@@ -60,7 +61,6 @@ function MountedCapitalizationToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const formatting = editor.plugin(FormattingPlugin);
   const hasExpandedSelection = useEditorSelector(
     (current) => {
       if (selectionNodeMode(current) !== null) return true;
@@ -75,7 +75,7 @@ function MountedCapitalizationToolbarButton(
 
   useYieldFloatingToolbar(open);
 
-  if (!formatting.installed) return null;
+  if (!hasPlugin(editor, FormattingPlugin)) return null;
 
   const disabled = props.disabled || readOnly || !hasExpandedSelection;
 

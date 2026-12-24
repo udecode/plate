@@ -8,11 +8,13 @@ import {
 } from '../../authored';
 import {
   type Descendant,
+  type DocumentValue,
   type Editor,
   EditorMarkdownApiPort,
   type ElementNode,
+  hasPlugin,
   type Path,
-  type PluginHandle,
+  pluginElementType,
   type Range,
   isElementNode,
   nodeText,
@@ -30,7 +32,6 @@ import {
   textString,
   valueGet,
 } from '../../core';
-import { getLegacyEditorRead } from '../../core/editor-read';
 import { markdownSerialize } from '../../markdown';
 import {
   AI_CORE_PLUGINS as PLUGINS,
@@ -46,7 +47,6 @@ import { canonicalJson, hashString } from './editorAgentDispatcher.internal';
 import type {
   CommentAttachment,
   CommentChangeMember,
-  CommentsPluginApi,
   CommentThread,
   EditorBlockToolAdapter,
 } from './editorAgentTypes.internal';
@@ -56,19 +56,6 @@ import {
 } from './editorToolSchema.internal';
 
 type RootKey = string;
-
-export const COMMENTS_PLUGIN_HANDLE = {
-  key: 'comments',
-} as unknown as PluginHandle<
-  'comments',
-  Record<string, unknown>,
-  ElementNode,
-  Record<string, never>,
-  CommentsPluginApi
->;
-
-const TABLE_CELL_PLUGIN_HANDLE = { key: 'tableCell' };
-const TABLE_ROW_PLUGIN_HANDLE = { key: 'tableRow' };
 
 export const DEFAULT_READ_LIMIT = 20;
 export const DEFAULT_OUTLINE_LIMIT = 100;
@@ -96,7 +83,7 @@ export const safeReadBlockData = (
   if (!reader) return null;
 
   try {
-    const projected = reader(node, { read: getLegacyEditorRead(editor) });
+    const projected = reader(node, { read: editor.state });
 
     return isPlainRecord(projected) ? projected : null;
   } catch {
@@ -168,14 +155,14 @@ const hasAuthoredMarksInSubtree = (node: Descendant): boolean => {
 
 export type ProposedBlockContext = {
   dirtyTopLevelIndices: ReadonlySet<number> | null;
-  rawValue?: ReturnType<Editor['read']['value']>;
+  rawValue?: DocumentValue;
 };
 
 export const createProposedBlockContext = (
   editor: Editor,
   root?: RootKey
 ): ProposedBlockContext => {
-  if (!editor.kit.pluginsByKey.has('authored')) {
+  if (!hasPlugin(editor, 'authored')) {
     return { dirtyTopLevelIndices: null };
   }
 
@@ -243,7 +230,7 @@ const tryProjectLocalMainBlock = (
   capability: NonNullable<
     ReturnType<typeof getEditorAuthoredDocumentCapability>
   >,
-  rawValue: ReturnType<Editor['read']['value']>,
+  rawValue: DocumentValue,
   block: ElementNode,
   topIndex: number,
   context?: ProposedBlockContext
@@ -389,7 +376,7 @@ export const listAuthoredChangesAtPath = (
   path: Path,
   root?: string
 ): readonly AuthoredChange[] => {
-  if (!editor.kit.pluginsByKey.has('authored')) return [];
+  if (!hasPlugin(editor, 'authored')) return [];
   const all = authoredChanges(editor).items;
   const effectiveRoot = root ?? editor.state.root;
   return all.filter((change) => changeTouchesPath(change, path, effectiveRoot));
@@ -402,7 +389,7 @@ export const getProposedBlock = (
   root?: RootKey,
   context?: ProposedBlockContext
 ): ElementNode | null => {
-  if (!editor.kit.pluginsByKey.has('authored')) return block;
+  if (!hasPlugin(editor, 'authored')) return block;
 
   if (context && !isBlockPotentiallyDirty(block, path, context)) {
     return block;
@@ -468,14 +455,14 @@ export const serializeBlocksMarkdown = (
 
   if (
     !editor.getPort(EditorMarkdownApiPort) &&
-    !editor.kit?.pluginsByKey?.has('markdown')
+    !hasPlugin(editor, 'markdown')
   ) {
     return {
       markdown: blocks.map((block) => nodeText(block)).join('\n'),
     };
   }
 
-  const hasAuthored = editor.kit.pluginsByKey.has('authored');
+  const hasAuthored = hasPlugin(editor, 'authored');
   const needsAuthoredProjection =
     hasAuthored && blocks.some((block) => hasAuthoredMarksInSubtree(block));
   let result: ReturnType<typeof markdownSerialize>;
@@ -666,7 +653,7 @@ export const summarizeAuthoredChange = (
   editor: Editor,
   change: AuthoredChange
 ): string => {
-  const details = editor.kit.pluginsByKey.has('authored')
+  const details = hasPlugin(editor, 'authored')
     ? authoredDetails(editor, change.id)
     : null;
 
@@ -857,9 +844,12 @@ export const isTableCellElement = (
   editor: Editor,
   node: ElementNode
 ): boolean => {
-  const cellPlugin = editor.plugin(TABLE_CELL_PLUGIN_HANDLE);
-
-  if (cellPlugin.installed && node.type === cellPlugin.schema.type) return true;
+  if (
+    hasPlugin(editor, 'tableCell') &&
+    node.type === pluginElementType(editor, 'tableCell')
+  ) {
+    return true;
+  }
 
   return (
     node.type === PLUGINS.tableCell ||
@@ -873,9 +863,12 @@ export const isTableRowElement = (
   editor: Editor,
   node: ElementNode
 ): boolean => {
-  const rowPlugin = editor.plugin(TABLE_ROW_PLUGIN_HANDLE);
-
-  if (rowPlugin.installed && node.type === rowPlugin.schema.type) return true;
+  if (
+    hasPlugin(editor, 'tableRow') &&
+    node.type === pluginElementType(editor, 'tableRow')
+  ) {
+    return true;
+  }
 
   return (
     node.type === PLUGINS.tableRow ||
@@ -951,7 +944,7 @@ export const resolveChangeGroup = (
   groupId: string;
   members: readonly CommentChangeMember[];
 }> | null => {
-  if (!editor.kit.pluginsByKey.has('authored')) return null;
+  if (!hasPlugin(editor, 'authored')) return null;
 
   const direct = authoredChange(editor, changeId);
   const groupId = authoredGroupOf(editor, changeId)?.id ?? changeId;
@@ -1074,7 +1067,7 @@ export const inspectCommentThreadVisibility = (
         : attachment.quote || thread.excerpt || undefined;
     }
   } else if (attachment.type === 'change') {
-    if (!editor.kit.pluginsByKey.has('authored')) {
+    if (!hasPlugin(editor, 'authored')) {
       return { visible: false };
     }
 

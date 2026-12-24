@@ -15,6 +15,7 @@ import {
   childrenGet,
   nodesById,
   nodesReplaceChildren,
+  updateResult,
 } from 'platejs';
 import {
   evaluateCronRules,
@@ -564,7 +565,7 @@ export function RowAutomationsWorkbench({
 
     if (unlocks.length > 0) {
       let missingUnlockTarget = false;
-      const unlocked = editor.update.result((tx) => {
+      const unlocked = updateResult(editor, (tx) => {
         for (const [, after] of unlocks) {
           const entry = nodesById(tx, after.id);
 
@@ -584,7 +585,7 @@ export function RowAutomationsWorkbench({
 
     let mutatedEditor = false;
     let missingTarget = false;
-    const written = editor.update.result((tx) => {
+    const written = updateResult(editor, (tx) => {
       for (const [before, after] of pairs) {
         const entry = nodesById(tx, after.id);
 

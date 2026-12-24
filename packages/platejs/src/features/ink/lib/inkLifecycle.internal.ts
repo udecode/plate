@@ -6,6 +6,7 @@ import {
   pathNext,
   pathPrevious,
   nodesById,
+  recordDelete,
   valueGet,
 } from '../../../core';
 import {
@@ -158,13 +159,13 @@ const toWorkingMark = (
 
 const commitWorkingMark = (tx: Transaction, working: WorkingMark): void => {
   const { id } = working.mark;
-  const store = getValueRecords(tx.value());
+  const store = getValueRecords(tx.getValue());
   const marks = getRecordSetVersion(store, MARKS);
   const digitized = getRecordSetVersion(store, DIGITIZED);
 
   if (working.dropped || working.blocks.length === 0) {
-    if (readRecord(marks, id)) tx.records.drop(MARKS, id);
-    if (readRecord(digitized, id)) tx.records.drop(DIGITIZED, id);
+    if (readRecord(marks, id)) recordDelete(tx, MARKS, id);
+    if (readRecord(digitized, id)) recordDelete(tx, DIGITIZED, id);
 
     return;
   }
@@ -202,8 +203,8 @@ const commitWorkingMark = (tx: Transaction, working: WorkingMark): void => {
     writeEncodedMark(tx, id, encoded, working.points, true);
   } catch (error) {
     if (!isInkRefusal(error)) throw error;
-    if (readRecord(marks, id)) tx.records.drop(MARKS, id);
-    if (readRecord(digitized, id)) tx.records.drop(DIGITIZED, id);
+    if (readRecord(marks, id)) recordDelete(tx, MARKS, id);
+    if (readRecord(digitized, id)) recordDelete(tx, DIGITIZED, id);
   }
 };
 
@@ -536,7 +537,7 @@ export const reconcileVnextInkLifecycle = (
     tx.history?.newBatch?.();
   }
 
-  const afterDoc = tx.value();
+  const afterDoc = tx.getValue();
   const afterStore = getValueRecords(afterDoc);
   const marks = getRecordSetVersion(afterStore, MARKS);
   const copies = getRecordSetVersion(afterStore, COPIES);

@@ -364,7 +364,7 @@ export function writableFormatTarget(
   for (let i = path.length; i > 0; i--) {
     const n = getNodeAtDoc(doc, path.slice(0, i), root);
     if (!n || !isElementNode(n)) continue;
-    const def = editor.kit.schema.nodes.get(n.type);
+    const def = editor.state.schema.nodes.get(n.type);
     if (n.locked || def?.readOnly || (def?.void && !def.markableVoid)) {
       return false;
     }

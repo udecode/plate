@@ -1,13 +1,22 @@
-import type { Descendant, Editor, Path, Transaction } from '../../core';
-import { definePlugin as defineLeafPlugin } from '../../core/define-plugin';
+import {
+  type Descendant,
+  type Editor,
+  type ElementNode,
+  getNodeAtDoc,
+  isElementNode,
+  keymap,
+  nodeSchema,
+  type Path,
+  pathCompare,
+  type Transaction,
+} from '../../core';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import { nodesById, nodesGet } from '../../core/queries/nodes';
-import { pathSetProps } from '../../core/verbs/path-ops';
+import { resolveSelectionRoot } from '../../core/selection-root';
 import { nodesRemove } from '../../core/verbs/remove';
 import {
   type BlockUpsertOptions,
-  canRetype,
   runBlockUpdate,
-  selectedBlocks,
   upsertBlockInTx,
 } from './block-utils';
 
@@ -17,46 +26,69 @@ export interface ParagraphRemoveOptions {
   readonly root?: string;
 }
 
-const toggleParagraphInTx = (tx: Transaction): boolean => {
-  const root = tx.selection()?.root;
+/** Converts selected blocks into paragraph blocks on `target`. */
+export function paragraphToggle(target: Editor | Transaction): boolean {
+  if ('tx' in target) {
+    let ok = false;
+    return (
+      target.tx((tx) => {
+        ok = paragraphToggle(tx);
+      }) !== null && ok
+    );
+  }
+  const sel = target.selection();
+  if (sel?.kind !== 'node' && sel?.kind !== 'text') return false;
+  const root = resolveSelectionRoot(sel);
+  const doc = target.getValue();
+  const sc = target.schema;
+  const isBlk = (n: Descendant): n is ElementNode =>
+    isElementNode(n) && !sc.isInline(n);
   let ok = false;
-  for (const [block, path] of selectedBlocks(tx)) {
-    const isSummary = block.type === 'summary';
-    if (isSummary || canRetype(tx, path, 'paragraph', root)) {
-      pathSetProps(
-        tx,
+  const apply = (block: ElementNode, path: Path) => {
+    const sum = block.type === 'summary';
+    const par =
+      !sum && path.length > 1
+        ? getNodeAtDoc(doc, path.slice(0, -1), root)
+        : null;
+    if (
+      sum ||
+      sc.canInsert(isElementNode(par) ? par.type : 'root', 'paragraph', root)
+    ) {
+      target.setNodeProps(
         path,
-        isSummary
-          ? { level: undefined }
-          : { level: undefined, type: 'paragraph' },
+        sum ? { level: undefined } : { level: undefined, type: 'paragraph' },
         root
       );
       ok = true;
     }
+  };
+  if (sel.kind === 'node') {
+    for (const p of sel.paths) {
+      const n = getNodeAtDoc(doc, p, root);
+      if (n && isBlk(n)) apply(n, p);
+    }
+    return ok;
   }
+  const [a, b] =
+    pathCompare(sel.anchor.path, sel.focus.path) <= 0
+      ? [sel.anchor.path, sel.focus.path]
+      : [sel.focus.path, sel.anchor.path];
+  const walk = (nodes: readonly Descendant[], pre: Path) => {
+    const d = pre.length + 1;
+    const lo = a.slice(0, d);
+    const up = b.slice(0, d);
+    for (let i = 0; i < nodes.length; i += 1) {
+      const n = nodes[i];
+      const p = [...pre, i];
+      if (!isBlk(n) || pathCompare(p, lo) < 0 || pathCompare(p, up) > 0) {
+        continue;
+      }
+      if (n.children.some(isBlk)) walk(n.children, p);
+      else apply(n, p);
+    }
+  };
+  walk(target.children(root), []);
   return ok;
-};
-
-const upsertParagraphInTx = (
-  tx: Transaction,
-  props?: Readonly<Record<string, unknown>>,
-  opts?: BlockUpsertOptions
-): boolean =>
-  upsertBlockInTx(
-    tx,
-    {
-      ...props,
-      children: Array.isArray(props?.children)
-        ? (props.children as readonly Descendant[])
-        : [{ text: '' }],
-      type: 'paragraph',
-    },
-    opts
-  );
-
-/** Converts selected blocks into paragraph blocks on `target`. */
-export function paragraphToggle(target: Editor | Transaction): boolean {
-  return runBlockUpdate(target, toggleParagraphInTx);
 }
 
 /** Inserts or upserts a paragraph block on `target`. */
@@ -65,7 +97,19 @@ export function paragraphUpsert(
   props?: Readonly<Record<string, unknown>>,
   opts?: BlockUpsertOptions
 ): boolean {
-  return runBlockUpdate(target, (tx) => upsertParagraphInTx(tx, props, opts));
+  return runBlockUpdate(target, (tx) =>
+    upsertBlockInTx(
+      tx,
+      {
+        ...props,
+        children: Array.isArray(props?.children)
+          ? (props.children as readonly Descendant[])
+          : [{ text: '' }],
+        type: 'paragraph',
+      },
+      opts
+    )
+  );
 }
 
 /** Removes the targeted paragraph block from `target`. */
@@ -75,61 +119,36 @@ export function paragraphRemove(
 ): boolean {
   return runBlockUpdate(target, (tx, editor) => {
     const at = opts?.at;
-    let resolvedPath: Path | undefined;
-    let resolvedRoot = opts?.root;
-    if (Array.isArray(at)) {
-      resolvedPath = at;
-    } else if (
-      at &&
-      typeof at === 'object' &&
-      'id' in at &&
-      typeof at.id === 'string'
-    ) {
-      const found = nodesById(editor, at.id, resolvedRoot);
-      if (!found) return false;
-      resolvedPath = found.path;
-      resolvedRoot = found.root ?? resolvedRoot;
-    } else {
-      return false;
-    }
-    const existing = nodesGet(tx, resolvedPath, resolvedRoot)?.[0];
-    if (!existing || !('type' in existing) || existing.type !== 'paragraph') {
-      return false;
-    }
-    nodesRemove(tx, {
-      at: resolvedPath,
-      ...(resolvedRoot !== undefined ? { root: resolvedRoot } : {}),
-    });
+    const found =
+      at && !Array.isArray(at) && 'id' in at && typeof at.id === 'string'
+        ? nodesById(editor, at.id, opts?.root)
+        : null;
+    const path = Array.isArray(at) ? at : found?.path;
+    const root = found?.root ?? opts?.root;
+    const existing = path && nodesGet(tx, path, root)?.[0];
+    if (!isElementNode(existing) || existing.type !== 'paragraph') return false;
+    nodesRemove(tx, { at: path, ...(root !== undefined ? { root } : {}) });
     return true;
   });
+}
+
+/** Options for the paragraph plugin. */
+export interface ParagraphPluginOptions {
+  readonly enabled?: boolean;
 }
 
 /** Headless plugin providing paragraph block nodes and reset shortcuts. */
 export const ParagraphPlugin =
   /*#__PURE__*/
-  defineLeafPlugin({
-    key: 'paragraph',
-    node: { type: 'paragraph' },
-    shortcuts: {
-      toggle: {
-        handler: ({ editor }) => {
-          let ok = false;
-          editor.tx((tx) => {
-            ok = toggleParagraphInTx(tx);
-          });
-          return ok;
+  defineBuiltinPlugin<ParagraphPluginOptions>({
+    build: () => [
+      nodeSchema({ type: 'paragraph' }, 'paragraph'),
+      keymap('paragraph', {
+        toggle: {
+          handler: ({ editor }) => paragraphToggle(editor),
+          keys: ['Mod+Alt+digit0', 'Mod+Shift+digit0'],
         },
-        keys: ['Mod+Alt+digit0', 'Mod+Shift+digit0'],
-      },
-    },
-    update: (ctx) => {
-      const tx = ctx.tx as Transaction;
-      return {
-        toggle: (): boolean => toggleParagraphInTx(tx),
-        upsert: (
-          props?: Readonly<Record<string, unknown>>,
-          opts?: BlockUpsertOptions
-        ): boolean => upsertParagraphInTx(tx, props, opts),
-      };
-    },
+      }),
+    ],
+    key: 'paragraph',
   });

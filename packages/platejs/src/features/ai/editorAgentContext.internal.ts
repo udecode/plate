@@ -1,6 +1,11 @@
-import type { Editor, ElementNode, Range } from '../../core';
 import {
-  createAIEditorView as createEditorView,
+  type Editor,
+  type ElementNode,
+  hasPlugin,
+  type Range,
+} from '../../core';
+import {
+  createAIEditorView,
   createAuthoredEditorView,
   type MutationBudget,
   recordBranchBaseDoc,
@@ -368,7 +373,7 @@ export const createEditorAgentContext = (
 
   const getAuthorView = (): Editor => {
     if (!cachedAuthorView) {
-      cachedAuthorView = createEditorView(editor, {
+      cachedAuthorView = createAIEditorView(editor, {
         authorId,
         ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
       });
@@ -378,7 +383,7 @@ export const createEditorAgentContext = (
   };
 
   const getProposeView = (): Editor | null => {
-    if (!editor.kit.pluginsByKey.has('authored')) return null;
+    if (!hasPlugin(editor, 'authored')) return null;
 
     if (!cachedProposeView) {
       cachedProposeView = createAuthoredEditorView(editor, {
@@ -393,7 +398,7 @@ export const createEditorAgentContext = (
   };
 
   const getDirectEditView = (): Editor => {
-    if (editor.kit.pluginsByKey.has('authored')) {
+    if (hasPlugin(editor, 'authored')) {
       if (!cachedDirectEditView) {
         cachedDirectEditView = createAuthoredEditorView(editor, {
           authorId,

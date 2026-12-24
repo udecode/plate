@@ -13,7 +13,11 @@ import {
 } from '../scope-coords';
 import { normalizeRoot } from '../step-validate';
 import { isRangeExpanded } from '../tx-delete';
-import { getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  getTxDraft,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import {
   getDefaultBlockType,
   getNode,
@@ -55,9 +59,11 @@ export const breakExit = (
     | typeof opts
     | typeof HIDDEN_VIEW_SEL;
   if (effectiveOpts === HIDDEN_VIEW_SEL) return false;
-  if (isTxIntercepted(draft, breakExit)) {
-    return Boolean(draft.txHandle.break.exit(effectiveOpts));
-  }
+  const intercepted = runVerbInterceptor(draft, breakExit, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return Boolean(intercepted);
   const rawTx = draft.txHandle;
   const at = effectiveOpts?.at;
   const nodeSel = nodeSelectionAt(draft, at);
@@ -148,10 +154,11 @@ export const breakInsert = (
     | typeof opts
     | typeof HIDDEN_VIEW_SEL;
   if (effectiveOpts === HIDDEN_VIEW_SEL) return;
-  if (isTxIntercepted(draft, breakInsert)) {
-    draft.txHandle.break.insert(effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, breakInsert, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const pt = resolveActiveTextPoint(
     draft,

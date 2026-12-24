@@ -1,4 +1,5 @@
 import { isSafeObjectKey } from './clone';
+import { isString as isStr, nonEmptyString } from './plugin-utils';
 import type { Selection, Step } from './types';
 
 export interface ValidateStepOptions {
@@ -32,8 +33,8 @@ const STEP_KEYS: Record<string, string> = {
   splitNode: 'path position props root',
 };
 
-const isStr = (v: unknown): v is string => typeof v === 'string';
-const isNonEmptyStr = (v: unknown): v is string => isStr(v) && v.length > 0;
+const isNonEmptyStr = (v: unknown): v is string =>
+  nonEmptyString(v) !== undefined;
 
 /** Normalizes `'main'` to `undefined` so all main-root reads and writes share one canonical representation. */
 export const normalizeRoot = (root?: string): string | undefined =>
@@ -47,7 +48,7 @@ export const isPlainRecord = (v: unknown): v is Record<string, unknown> => {
 };
 
 export const isNonNegativeSafeInt = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+  Number.isSafeInteger(v) && (v as number) >= 0;
 
 export const isSafeNonEmptyKey = (v: unknown): v is string =>
   isNonEmptyStr(v) && isSafeObjectKey(v);

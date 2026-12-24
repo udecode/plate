@@ -26,6 +26,7 @@ import {
   selectionIntersects,
   selectionSet,
   textDelete,
+  hasPlugin,
 } from 'platejs';
 import { formatDateValue, DatePlugin, dateInsert } from 'platejs/date';
 import { isComposingKeyEvent } from 'platejs/dom';
@@ -914,7 +915,7 @@ function MentionComboboxContent({
   const query = useInlineComboboxQuery();
   const match = useInlineComboboxMatch();
   const hasMatch = Boolean(match);
-  const dateInstalled = editor.plugin(DatePlugin).installed;
+  const dateInstalled = hasPlugin(editor, DatePlugin);
   const anchorKey = match
     ? `${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`
     : '';

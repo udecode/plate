@@ -386,7 +386,7 @@ When an app drives AI over a custom HTTP route, structured output response, or c
 Read visible blocks and AST-extracted record references on the client with `agent.executeSync('editor_read', ...)`, hydrate external records with `resolveAIContextRecords` (on the client or a zero-editor server route under your own ACL), share the `editor_edit` schema from `getEditorTools({ access: 'edit' })`, validate untrusted model output with `parseEditorEdits`, and either apply atomically with `agent.executeSync('editor_edit', ...)` or stage on an isolated `createBranch(confinedView)` and merge on approval with `agent.commitBranch(branch, ...)`:
 
 ```ts
-import { createBranch, createEditorView, defineLens } from 'platejs';
+import { createBranch, createView, defineLens } from 'platejs';
 import {
   type AIContextRecordProvider,
   createEditorAgent,
@@ -444,7 +444,7 @@ if (snapshot.ok && snapshot.kind === 'read') {
   const parsed = parseEditorEdits(rawOutput);
 
   if (parsed.ok) {
-    const confinedView = createEditorView(editor, { lens: visibilityLens });
+    const confinedView = createView(editor, { lens: visibilityLens });
     const branch = createBranch(confinedView);
     const branchAgent = createEditorAgent(branch, {
       access: 'edit',
@@ -477,7 +477,7 @@ agent.dispose();
 
 Key protocol guarantees:
 
-- **Read-only AST extraction:** `AIContextRecordProvider.extract` receives the lens-projected, proposed-projected element and `editor.read` rather than the mutable `Editor`, so hidden blocks never leak record references.
+- **Read-only AST extraction:** `AIContextRecordProvider.extract` receives the lens-projected, proposed-projected element and a read-only `Reader` rather than the mutable `Editor`, so hidden blocks never leak record references.
 - **Zero-dependency strict validation:** `parseEditorEdits` accepts an array of edit items, `{ edits }`, `{ patches }`, or a single edit item with `blockId`, enforces the 50-edit batch cap, rejects unexpected keys, and strips nullish optional fields emitted by structured-output models while failing closed on missing required fields.
 - **Safe delivery defaults:** `editor_edit` and `commitBranch` default to `delivery: 'suggest'` under `access: 'suggest'` (tracked `AuthoredPlugin` suggestions) and return `code: 'denied'` if `delivery: 'direct'` is requested without `access: 'edit'`. `executeSync` refuses agents configured with an `allow` hook and async tools (`editor_comment`) so policy hooks are never bypassed.
 - **Conflict-aware branch staging:** Staging on `createBranch(confinedView)` mutates only the isolated branch without writing canonical mutations or sync outbox entries. On approval, `agent.commitBranch(branch, options)` rechecks `expectedRevisions`, implicit touched-block revisions, `MutationBudget`, and lock policy against the live target, returning `code: 'stale'` if any targeted block changed concurrently and merging via `branch.merge({ proposal })` when clean.

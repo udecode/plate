@@ -1,11 +1,17 @@
 import {
-  definePlugin,
+  componentFacet,
   type Descendant,
   type Editor,
   type ElementNode,
+  htmlRule,
   type NodeKey,
+  type Plugin,
+  type PluginHandle,
+  provide,
+  schemaContribution,
   type Transaction,
 } from '../../core';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   boardFramesIn,
@@ -43,6 +49,7 @@ import {
 } from './boardHtml.internal';
 import type { BoardMemberEntry, BoardMembers } from './boardMember.internal';
 import {
+  BOARD_STYLE_KEYS,
   type BoardPropertyDescriptor,
   type BoardStyles,
   boardStyleProperties,
@@ -178,6 +185,34 @@ export const runBoardShapeInsert = (
   return id;
 };
 
+const BOARD_SHAPE_META = new WeakMap<
+  object,
+  Readonly<{
+    defaults: Readonly<Record<string, unknown>>;
+    key: string;
+    size: BoardSize;
+  }>
+>();
+
+/** Inserts a shape defined with `defineBoardShape` onto `options.board` in `target`. */
+export const boardShapeInsert = (
+  target: Editor | Transaction,
+  shape: PluginHandle<any>,
+  props: BoardShapeInsertProps,
+  options: Readonly<{ board: NodeKey | string }>
+): string | undefined => {
+  const meta = BOARD_SHAPE_META.get(shape);
+  if (!meta) return undefined;
+  return runBoardShapeInsert(
+    target,
+    meta.key,
+    meta.size,
+    meta.defaults,
+    props,
+    options
+  );
+};
+
 /**
  * A board shape kind named `name`: an object block of paragraphs and
  * headings with `properties`, a default `size`, and `styles`, the default of
@@ -185,7 +220,7 @@ export const runBoardShapeInsert = (
  */
 export function defineBoardShape<
   const TName extends string,
-  TElement extends ElementNode = ElementNode,
+  _TElement extends ElementNode = ElementNode,
   const TProperties extends Readonly<Record<string, BoardPropertyDescriptor>> =
     Readonly<Record<string, BoardPropertyDescriptor>>,
   const TStyles extends Partial<BoardStyles> = Partial<BoardStyles>,
@@ -213,10 +248,14 @@ export function defineBoardShape<
     ...properties,
     ...boardStyleProperties(styles as Partial<BoardStyles>),
   };
-  const defaults: Record<string, unknown> = {
-    ...(styles as Record<string, unknown>),
-  };
 
+  const defaults: Record<string, unknown> = {};
+  for (const key of BOARD_STYLE_KEYS) {
+    if (key in styles) {
+      const value = (styles as Partial<BoardStyles>)[key];
+      if (value !== undefined) defaults[key] = value;
+    }
+  }
   for (const [k, desc] of Object.entries(properties)) {
     if (
       desc &&
@@ -237,85 +276,49 @@ export function defineBoardShape<
           ? createBoardGeoHtmlCodec()
           : undefined;
 
-  return definePlugin<
-    TName,
-    { readonly component?: unknown; readonly [key: string]: unknown },
-    TElement,
-    Readonly<{
-      insert: (
-        props: BoardShapeInsertProps<
-          Partial<Pick<BoardStyles, keyof TStyles & keyof BoardStyles>> &
-            Record<string, unknown>
-        >,
-        options: Readonly<{ board: NodeKey | string }>
-      ) => string | undefined;
-    }>
-  >({
-    commands: ({ editor }) => ({
-      insert: (props, options) => {
-        let id: string | undefined;
-        editor.tx((tx) => {
-          id = insertShapeInTx(
-            editor,
-            tx,
-            name,
-            size,
-            defaults,
-            props,
-            options
-          );
-        });
-
-        return id;
-      },
-    }),
-    ...(htmlCodec ? { formats: { html: htmlCodec } } : {}),
-    key: name,
-    node: {
-      defaultChild: 'paragraph',
-      object: true,
-      properties: own,
-      type: name,
-    },
-    options: {},
-    schema: ({
-      options,
-    }: {
-      options: { targetPlugins?: ReadonlyArray<string | { key: string }> };
-    }) => ({
-      element: {
-        content: {
-          allowed: {
-            kind: 'types',
-            types: options.targetPlugins?.map((plugin) =>
-              typeof plugin === 'string' ? plugin : plugin.key
-            ) ?? ['paragraph', 'heading'],
+  const plugin = defineBuiltinPlugin<{
+    readonly component?: unknown;
+    readonly targetPlugins?: ReadonlyArray<string | { readonly key: string }>;
+    readonly [key: string]: unknown;
+  }>({
+    build({ options }) {
+      const allowedTypes = options.targetPlugins?.map((target) =>
+        typeof target === 'string' ? target : target.key
+      ) ?? ['paragraph', 'heading'];
+      const items: Plugin[] = [
+        schemaContribution(
+          {
+            element: {
+              content: {
+                allowed: {
+                  kind: 'types',
+                  types: allowedTypes,
+                },
+              },
+              object: true,
+              properties: own,
+              type: name,
+            },
           },
-        },
-      },
-    }),
-    update: ({ editor, schema, tx }) => {
-      const type =
-        typeof (schema as { readonly type?: unknown } | undefined)?.type ===
-        'string'
-          ? (schema as { readonly type: string }).type
-          : name;
-
-      return {
-        insert: (
-          props: BoardShapeInsertProps,
-          options: Readonly<{ board: NodeKey | string }>
-        ) =>
-          insertShapeInTx(
-            editor as Editor,
-            tx as Transaction,
-            type,
-            size,
-            defaults,
-            props,
-            options
-          ),
-      };
+          name
+        ),
+      ];
+      if (htmlCodec) items.push(htmlRule(name, htmlCodec));
+      if (options.component != null) {
+        items.push(
+          provide(componentFacet, {
+            component: options.component,
+            pluginKey: name,
+            type: name,
+          })
+        );
+      }
+      return items;
     },
+    key: name,
+    options: { targetPlugins: undefined },
   });
+
+  BOARD_SHAPE_META.set(plugin, { defaults, key: name, size });
+  return plugin;
 }

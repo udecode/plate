@@ -375,6 +375,21 @@ export interface MountInspection {
   readonly syncSelectionToDOM: () => void;
 }
 
+type SlotViewFactory = (
+  editable: HTMLElement,
+  domSpec?: DOMSpec,
+  widgetHooks?: WidgetHoleHooks,
+  options?: {
+    readonly editor?: Editor;
+    readonly estimatedBlockSize?: number;
+    readonly isReadOnly?: () => boolean;
+    readonly overscan?: number;
+    readonly plugins?: () => import('../core').CompiledPlugins;
+    readonly schema?: import('../core').CompiledSchema;
+    readonly viewportHeightPx?: number;
+  }
+) => MountedBlockSlotView;
+
 /** Configuration options for mounting an editor instance into a DOM container. */
 export interface MountOptions {
   readonly nestedRoots?: (opts: {
@@ -391,35 +406,9 @@ export interface MountOptions {
   }) => () => void;
   readonly stages?: ReadonlyArray<import('./stages').InputStage>;
   /** Custom block slot-view factory (for example, viewport virtualization). */
-  readonly slotView?: (
-    editable: HTMLElement,
-    domSpec?: DOMSpec,
-    widgetHooks?: WidgetHoleHooks,
-    options?: {
-      readonly editor?: Editor;
-      readonly estimatedBlockSize?: number;
-      readonly isReadOnly?: () => boolean;
-      readonly kit?: () => import('../core').CompiledKit;
-      readonly overscan?: number;
-      readonly schema?: import('../core').CompiledSchema;
-      readonly viewportHeightPx?: number;
-    }
-  ) => MountedBlockSlotView;
+  readonly slotView?: SlotViewFactory;
   /** Legacy alias for `slotView`. */
-  readonly toroidal?: (
-    editable: HTMLElement,
-    domSpec?: DOMSpec,
-    widgetHooks?: WidgetHoleHooks,
-    options?: {
-      readonly editor?: Editor;
-      readonly estimatedBlockSize?: number;
-      readonly isReadOnly?: () => boolean;
-      readonly kit?: () => import('../core').CompiledKit;
-      readonly overscan?: number;
-      readonly schema?: import('../core').CompiledSchema;
-      readonly viewportHeightPx?: number;
-    }
-  ) => MountedBlockSlotView;
+  readonly toroidal?: SlotViewFactory;
   readonly highlights?: typeof import('./highlights').createHighlightDecorationDriver;
   readonly peerViews?: ReturnType<
     typeof import('./options').peerViews
@@ -440,12 +429,7 @@ export interface MountOptions {
     }
   ) => import('./drag-registry').DragRuntimeHandle;
   readonly adopt?: boolean;
-  readonly runtimeDecoratorOps?: {
-    readonly createNodeSync: typeof import('./mount-decorators').createRuntimeNodeDecoratorSync;
-    readonly createTextLeaf: typeof import('./mount-decorators').createRuntimeDecorateTextLeaf;
-    readonly observe: typeof import('./mount-decorators').observeRuntimeDecorators;
-    readonly renderLeaf: typeof import('./mount-decorators').renderDecoratedLeaf;
-  };
+  readonly runtimeDecoratorOps?: typeof import('./mount-decorators').runtimeDecoratorOps;
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
   readonly className?: string;

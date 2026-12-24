@@ -8,7 +8,7 @@ import {
   ExternalLinkIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
-import { nodeText, valueGet } from 'platejs';
+import { nodeText, valueGet, hasPlugin } from 'platejs';
 import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
 import { useEditor } from 'platejs/react';
 import type * as React from 'react';
@@ -36,9 +36,7 @@ export type { PageAiMenuProps };
 type PageAiEditor = ReturnType<typeof useEditor>;
 
 const serializePage = (editor: PageAiEditor): string => {
-  const markdown = editor.plugin(MarkdownPlugin);
-
-  if (markdown.installed) {
+  if (hasPlugin(editor, MarkdownPlugin)) {
     const result = markdownSerialize(editor, { projection: 'accepted' });
 
     if (result.ok) return result.data;

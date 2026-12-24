@@ -61,6 +61,8 @@ import {
   transferMove,
   transferNodes,
   RemoveNodes,
+  hasPlugin,
+  pluginShortcuts,
 } from 'platejs';
 import { AIPlugin, aiShow } from 'platejs/ai/react';
 import { authoredSetView, authoredView } from 'platejs/authored';
@@ -95,6 +97,7 @@ import {
   ScriptPlugin,
   StrikethroughPlugin,
   TextAlignPlugin,
+  toReactPlugin,
   UnderlinePlugin,
   useEditor,
   useEditorReadOnly,
@@ -189,10 +192,9 @@ const readBlockSelection = (editor: Editor): NodeSelection | null => {
   const primary = readPrimaryBlock(editor);
 
   if (!primary) return null;
-
-  const dnd = editor.plugin(BaseDndPlugin);
-
-  if (dnd.installed) return dndBlockSelection(editor, primary);
+  if (hasPlugin(editor, BaseDndPlugin)) {
+    return dndBlockSelection(editor, primary);
+  }
 
   const [first, ...rest] = transferNodes(editor, { node: primary }).flatMap(
     (key) => {
@@ -226,15 +228,12 @@ const readMobileBlockActions = (
   const primary = blocks[0]?.[0];
 
   if (!isElementNode(primary)) return null;
-
-  const dnd = editor.plugin(BaseDndPlugin);
-  const lock = editor.plugin(BaseLockPlugin);
   const label =
     blocks.length > 1
       ? `${blocks.length} blocks`
       : formatBlockTypeLabel(primary);
 
-  if (dnd.installed) {
+  if (hasPlugin(editor, BaseDndPlugin)) {
     const actions = dndBlockActions(editor, primary);
 
     return {
@@ -245,7 +244,7 @@ const readMobileBlockActions = (
       element: primary,
       keys: actions.keys,
       label,
-      lockInstalled: lock.installed,
+      lockInstalled: hasPlugin(editor, BaseLockPlugin),
       lockState: actions.lockState,
       selection: actions.selection,
     };
@@ -253,9 +252,10 @@ const readMobileBlockActions = (
 
   const keys = transferNodes(editor, { node: primary });
   const selection = readBlockSelection(editor);
-  const locked = lock.installed && containsLocked(editor, keys);
+  const locked =
+    hasPlugin(editor, BaseLockPlugin) && containsLocked(editor, keys);
   const lockState: 'inherited' | 'none' | 'own' =
-    !lock.installed || keys.length === 0
+    !hasPlugin(editor, BaseLockPlugin) || keys.length === 0
       ? 'none'
       : keys.every((key) => plateIsLocked(editor, key))
         ? keys.some((key) => isOwnLocked(editor, key))
@@ -277,7 +277,7 @@ const readMobileBlockActions = (
     element: primary,
     keys,
     label,
-    lockInstalled: lock.installed,
+    lockInstalled: hasPlugin(editor, BaseLockPlugin),
     lockState,
     selection,
   };
@@ -300,10 +300,7 @@ const moveCurrentBlock = (
 
 const insertBlockAfterElement = (editor: Editor, element: ElementNode) => {
   if (editor.state.readOnly) return;
-
-  const dnd = editor.plugin(BaseDndPlugin);
-
-  if (dnd.installed) {
+  if (hasPlugin(editor, BaseDndPlugin)) {
     dndInsertBlockBelow(editor, element);
 
     return;
@@ -370,9 +367,7 @@ function CollaborationToolbarGroup() {
 function MobileIndentToolbarButton({ direction }: { direction: 'in' | 'out' }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const indent = editor.plugin(IndentPlugin);
-
-  if (!indent.installed) return null;
+  if (!hasPlugin(editor, IndentPlugin)) return null;
 
   const label = direction === 'in' ? 'Indent' : 'Outdent';
 
@@ -402,7 +397,7 @@ function MobileMentionToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const installed = useEditorSelector(
-    (current) => current.plugin(BaseMentionPlugin).installed,
+    (current) => hasPlugin(current, BaseMentionPlugin),
     { dependsOn: 'configuration' }
   );
 
@@ -449,8 +444,8 @@ const toImagePickerAccept = (accept: readonly string[] | null) => {
 function MobileImageToolbarButton() {
   const installed = useEditorSelector(
     (current) => ({
-      image: current.plugin(BaseImagePlugin).installed,
-      upload: current.plugin(UploadPlugin).installed,
+      image: hasPlugin(current, BaseImagePlugin),
+      upload: hasPlugin(current, UploadPlugin),
     }),
     {
       dependsOn: 'configuration',
@@ -482,7 +477,7 @@ function MobileImageToolbarButtonView({
   const readOnly = useEditorReadOnly();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const canUpload = !readOnly && accept !== null;
-  const mediaUrlInstalled = editor.plugin(MediaUrlPlugin).installed;
+  const mediaUrlInstalled = hasPlugin(editor, MediaUrlPlugin);
   const localUrlDialog = useLocalMediaUrlDialog();
 
   return (
@@ -503,10 +498,7 @@ function MobileImageToolbarButtonView({
 
             event.target.value = '';
             if (files.length === 0) return;
-
-            const upload = editor.plugin(UploadPlugin);
-
-            if (!upload.installed) return;
+            if (!hasPlugin(editor, UploadPlugin)) return;
 
             uploadSubmit(editor, files, { kind: 'image' });
           }}
@@ -524,10 +516,7 @@ function MobileImageToolbarButtonView({
 
             return;
           }
-
-          const mediaUrl = editor.plugin(MediaUrlPlugin);
-
-          if (mediaUrl.installed) {
+          if (hasPlugin(editor, MediaUrlPlugin)) {
             openMediaUrlDialog(editor, BaseImagePlugin, { select: true });
           } else {
             localUrlDialog.open(BaseImagePlugin, { select: true });
@@ -550,7 +539,7 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const [open, setOpen] = React.useState(false);
   const commentsInstalled = useEditorSelector(
-    (current) => current.plugin(CommentsPlugin).installed,
+    (current) => hasPlugin(current, CommentsPlugin),
     { dependsOn: 'configuration' }
   );
   const expanded = useEditorSelector(
@@ -572,9 +561,13 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
     if (syncReadOnly) return;
 
     const range = selectionGet(editor);
-    const comments = editor.plugin(CommentsPlugin);
-
-    if (!range || !rangeIsExpanded(range) || !comments.installed) return;
+    if (
+      !range ||
+      !rangeIsExpanded(range) ||
+      !hasPlugin(editor, CommentsPlugin)
+    ) {
+      return;
+    }
 
     const result = await commentsCreateThread(editor, {
       body: createCommentValue(emoji),
@@ -640,12 +633,12 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
   });
   const installed = useEditorSelector(
     (current) => ({
-      ai: current.plugin(AIPlugin).installed,
-      align: current.plugin(TextAlignPlugin).installed,
-      authored: current.plugin(AuthoredReactPlugin).installed,
-      formatting: current.plugin(FormattingPlugin).installed,
-      kbd: current.plugin(KbdPlugin).installed,
-      script: current.plugin(ScriptPlugin).installed,
+      ai: hasPlugin(current, AIPlugin),
+      align: hasPlugin(current, TextAlignPlugin),
+      authored: hasPlugin(current, AuthoredReactPlugin),
+      formatting: hasPlugin(current, FormattingPlugin),
+      kbd: hasPlugin(current, KbdPlugin),
+      script: hasPlugin(current, ScriptPlugin),
     }),
     {
       dependsOn: 'configuration',
@@ -659,21 +652,16 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
     }
   );
   const marks = useEditorSelector(
-    (current) => {
-      const kbd = current.plugin(KbdPlugin);
-      const script = current.plugin(ScriptPlugin);
-
-      return {
-        kbd: kbd.installed && kbdIsActive(current),
-        script: script.installed
-          ? scriptIsActive(current, 'sup')
-            ? 'sup'
-            : scriptIsActive(current, 'sub')
-              ? 'sub'
-              : null
-          : null,
-      };
-    },
+    (current) => ({
+      kbd: hasPlugin(current, KbdPlugin) && kbdIsActive(current),
+      script: hasPlugin(current, ScriptPlugin)
+        ? scriptIsActive(current, 'sup')
+          ? 'sup'
+          : scriptIsActive(current, 'sub')
+            ? 'sub'
+            : null
+        : null,
+    }),
     {
       dependsOn: ['document', 'selection', 'marks'],
       equalityFn: (a, b) => a.kbd === b.kbd && a.script === b.script,
@@ -681,7 +669,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
   );
   const authoredState = useEditorSelector(
     (current) => {
-      if (!current.plugin(AuthoredReactPlugin).installed) return null;
+      if (!hasPlugin(current, AuthoredReactPlugin)) return null;
       const view = authoredView(current);
       const viewing = isEditorViewing(current);
 
@@ -1102,9 +1090,10 @@ function MobileKeyboardToolbarButtons() {
       }
 
       const keys = transferNodes(current, { node: primary });
-      const lock = current.plugin(BaseLockPlugin);
       const isLocked =
-        keys.length > 0 && lock.installed && containsLocked(current, keys);
+        keys.length > 0 &&
+        hasPlugin(current, BaseLockPlugin) &&
+        containsLocked(current, keys);
 
       return {
         canMoveDown:
@@ -1419,7 +1408,7 @@ export function FloatingToolbarButtons() {
   const isKeyboardToolbar = useIsKeyboardToolbar();
   const readOnly = useEditorReadOnly();
   const aiInstalled = useEditorSelector(
-    (current) => current.plugin(AIPlugin).installed,
+    (current) => hasPlugin(current, AIPlugin),
     { dependsOn: 'configuration' }
   );
 
@@ -1469,11 +1458,11 @@ function FloatingMoreToolbarButton({
   const formatShortcut = useFormatShortcut();
   const installed = useEditorSelector(
     (current) => ({
-      align: current.plugin(TextAlignPlugin).installed,
-      comments: current.plugin(CommentsPlugin).installed,
-      formatting: current.plugin(FormattingPlugin).installed,
-      kbd: current.plugin(KbdPlugin).installed,
-      script: current.plugin(ScriptPlugin).installed,
+      align: hasPlugin(current, TextAlignPlugin),
+      comments: hasPlugin(current, CommentsPlugin),
+      formatting: hasPlugin(current, FormattingPlugin),
+      kbd: hasPlugin(current, KbdPlugin),
+      script: hasPlugin(current, ScriptPlugin),
     }),
     {
       dependsOn: 'configuration',
@@ -1494,21 +1483,16 @@ function FloatingMoreToolbarButton({
     { dependsOn: 'selection' }
   );
   const marks = useEditorSelector(
-    (current) => {
-      const kbd = current.plugin(KbdPlugin);
-      const script = current.plugin(ScriptPlugin);
-
-      return {
-        kbd: kbd.installed && kbdIsActive(current),
-        script: script.installed
-          ? scriptIsActive(current, 'sup')
-            ? 'sup'
-            : scriptIsActive(current, 'sub')
-              ? 'sub'
-              : null
-          : null,
-      };
-    },
+    (current) => ({
+      kbd: hasPlugin(current, KbdPlugin) && kbdIsActive(current),
+      script: hasPlugin(current, ScriptPlugin)
+        ? scriptIsActive(current, 'sup')
+          ? 'sup'
+          : scriptIsActive(current, 'sub')
+            ? 'sub'
+            : null
+        : null,
+    }),
     {
       dependsOn: ['document', 'selection', 'marks'],
       equalityFn: (a, b) => a.kbd === b.kbd && a.script === b.script,
@@ -1522,16 +1506,20 @@ function FloatingMoreToolbarButton({
     syncApi !== null &&
     (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
   const reactions = installed.comments && !syncReadOnly;
-  const formatting = editor.plugin(FormattingPlugin);
-  const script = editor.plugin(ScriptPlugin);
   const clear = formatShortcut(
-    installed.formatting ? formatting.shortcuts.clear?.keys : undefined
+    installed.formatting
+      ? pluginShortcuts(editor, FormattingPlugin).clear?.keys
+      : undefined
   );
   const superscript = formatShortcut(
-    installed.script ? script.shortcuts.superscript?.keys : undefined
+    installed.script
+      ? pluginShortcuts(editor, ScriptPlugin).superscript?.keys
+      : undefined
   );
   const subscript = formatShortcut(
-    installed.script ? script.shortcuts.subscript?.keys : undefined
+    installed.script
+      ? pluginShortcuts(editor, ScriptPlugin).subscript?.keys
+      : undefined
   );
 
   if (
@@ -1548,9 +1536,13 @@ function FloatingMoreToolbarButton({
     if (guard && !guard('comment')) return;
 
     const range = selectionGet(editor);
-    const comments = editor.plugin(CommentsPlugin);
-
-    if (!range || !rangeIsExpanded(range) || !comments.installed) return;
+    if (
+      !range ||
+      !rangeIsExpanded(range) ||
+      !hasPlugin(editor, CommentsPlugin)
+    ) {
+      return;
+    }
 
     const result = await commentsCreateThread(editor, {
       body: createCommentValue(emoji),
@@ -1758,13 +1750,13 @@ function MarkState({
   );
 }
 
-function FloatingToolbarSlot() {
+export function FloatingToolbarSlot() {
   const editor = useEditor();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const guard = useEditorActionGuard();
   const commentsInstalled = useEditorSelector(
-    (current) => current.plugin(CommentsPlugin).installed,
+    (current) => hasPlugin(current, CommentsPlugin),
     { dependsOn: 'configuration' }
   );
   const syncReadOnly =
@@ -1780,10 +1772,9 @@ function FloatingToolbarSlot() {
   );
 }
 
-export const FloatingToolbarPlugin = definePlugin('floatingToolbar', {
-  slots: {
-    caret: () => <FloatingToolbarSlot />,
-  },
-});
+export const FloatingToolbarPlugin = toReactPlugin(
+  definePlugin({ key: 'floatingToolbar', build: () => [] }),
+  { slots: { caret: FloatingToolbarSlot } }
+);
 
 export const FloatingToolbarKit = [FloatingToolbarPlugin] as const;

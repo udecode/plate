@@ -69,12 +69,11 @@ export const selectionRoot = (selection: Selection | null) =>
 
 export { comparePoints };
 
-export function orderedSelectionPoints({
+export const orderedSelectionPoints = ({
   anchor,
   focus,
-}: TextSelection): [Point, Point] {
-  return orderRangePoints(anchor, focus) as [Point, Point];
-}
+}: TextSelection): [Point, Point] =>
+  orderRangePoints(anchor, focus) as [Point, Point];
 
 export const isCollapsedSelection = (sel: TextSelection): boolean =>
   !isRangeExpanded(sel.anchor, sel.focus);

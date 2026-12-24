@@ -99,22 +99,14 @@ mapping。Plain text 是单向输出，不是 universal parser 或 persistence f
 void element 默认会回退到其子节点的序列化文本及自有 content root，因此只在节点需要自定义文本输出时声明 `plainText`：
 
 ```ts
-import { definePlugin, property, schema } from 'platejs';
+import { definePlugin, property, schema, schemaContribution } from 'platejs';
 
-const MentionPlugin = definePlugin('mention', {
-  schema: {
+const MentionPlugin = definePlugin({ key: 'mention', build() { return [schemaContribution({
     element: {
       properties: { label: property.string(), ref: property.string({ required: true }) },
       void: 'inline',
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      plainText: {
-        encode: ({ node }) => `@${node.label ?? node.ref}`,
-      },
-    }),
-});
+  }, 'mention')]; } });
 ```
 
 `encode` 接收 `{ children, node, rootText, document, parent, path, previousSibling, root, pluginState, registry, schema }` 并返回字符串，或返回 `undefined` 以回退到较低优先级（较高 `priority` 先运行）的 mapping 或默认序列化。纯 mark plugin 不能声明 `plainText` mapping。

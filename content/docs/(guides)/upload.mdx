@@ -154,12 +154,14 @@ the active `documentId`, as in the configuration above.
 ## Submit, retry, and observe files
 
 ```tsx
+import { getPluginStore } from 'platejs';
+
 uploadSubmit(editor, files, { after: blockKey });
 uploadSubmit(editor, files, { kind: 'image' });
 uploadSubmit(editor, files, { slot: draftKey });
 uploadRetry(editor, draftKey);
 uploadCancel(editor, draftKey);
-editor.plugin(UploadPlugin).store.get('accept', 'image');
+getPluginStore(editor, UploadPlugin).get('accept', 'image');
 uploadFitsAfter(editor, draftKey);
 ```
 
@@ -189,7 +191,7 @@ buttons. Reloaded drafts have no local file and need a new file selection.
 The copied `UploadElement` subscribes to the task keyed by the draft
 element and reads `usePluginStore(UploadPlugin, 'accept', element.kind)` so the
 file picker stays in sync with `rules`. A custom renderer can read
-`editor.plugin(UploadPlugin).store.get('task', key)` and subscribe through its
+`uploadTask(editor, key)` (or `getPluginStore(editor, UploadPlugin).get('task', key)`) and subscribe through its
 `getSnapshot` and `subscribe` methods. Its progress is `UploadProgress`
 with `loaded`, `total`, and `fraction` (`0` to `1`).
 Unmounting a renderer does not restart an upload.
@@ -279,9 +281,7 @@ the React `UploadPlugin`:
 import { transferVeto } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const RefuseFileDropsPlugin = definePlugin('refuseFileDrops', {
-  contributions: [transferVeto.of(({ payload }) => payload.kind === 'files')],
-});
+export const RefuseFileDropsPlugin = definePlugin({ key: 'refuseFileDrops', build() { return []; } });
 ```
 
 To handle dropped files yourself, list a plugin before `UploadPlugin` that
@@ -289,13 +289,13 @@ claims both `dragover` and `drop`. Plugin handlers run in plugin order, and the
 first that returns `true` stops the rest:
 
 ```tsx
+import { domEventFacet, provide } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 const carriesFiles = (event: React.DragEvent) =>
   event.dataTransfer.types.includes('Files');
 
-export const MyFileDropPlugin = definePlugin('myFileDrop', {
-  on: {
+export const MyFileDropPlugin = definePlugin({ key: 'myFileDrop', build() { return [provide(domEventFacet, { on: {
     dragOver: ({ event }) => {
       if (!carriesFiles(event)) return;
       event.preventDefault();
@@ -308,8 +308,7 @@ export const MyFileDropPlugin = definePlugin('myFileDrop', {
       // Handle event.dataTransfer.files here.
       return true;
     },
-  },
-});
+  }, pluginKey: 'myFileDrop' })]; } });
 ```
 
 ## Pasted pictures
@@ -415,13 +414,13 @@ export function createLocalBlobEditor() {
 | `BaseUploadPlugin` from `platejs/upload` | Headless draft schema, admission, task, and completion owner. |
 | `UploadPlugin` from `platejs/upload` | React adapter that lands dropped files at the block edge under the pointer. |
 | `UploadPlugin.configure({ initialState })` | Set `upload: UploadHandler \| null`, `rules`, `maxFiles`, and `onError`. |
-| `editor.plugin(UploadPlugin).update.submit(files, options)` | Insert a validated batch or fill a draft slot. Slot and block placement options are mutually exclusive; non-slot options accept an optional `kind`. |
-| `editor.plugin(UploadPlugin).update.retry(key)` | Retry a failed live task at `key` in place without re-running batch admission; reuses `url` on `completion-error`. |
-| `tx.plugin(BaseUploadPlugin).admit(files, { kind? })` | Check a batch for drafts the caller inserts itself. It writes nothing and returns `undefined`, an `UploadRefusal` or an `UploadAdmission`. |
+| `uploadSubmit(editor, files, options)` | Insert a validated batch or fill a draft slot. Slot and block placement options are mutually exclusive; non-slot options accept an optional `kind`. |
+| `uploadRetry(editor, key)` | Retry a failed live task at `key` in place without re-running batch admission; reuses `url` on `completion-error`. |
+| `uploadAdmit(tx, files, { kind? })` | Check a batch for drafts the caller inserts itself. It writes nothing and returns `undefined`, an `UploadRefusal` or an `UploadAdmission`. |
 | `fill(keys)` of an `UploadAdmission` | Give each file the draft its node key names, in file order. It throws when a key fails a check. |
-| `editor.plugin(UploadPlugin).store.get('accept', kind)` | Return effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
-| `editor.plugin(UploadPlugin).api.cancel(key)` | Abort the live task for one draft. |
-| `editor.plugin(UploadPlugin).api.fitsAfter(key)` | Say whether a second draft of the same kind fits after the draft at `key`. It writes nothing. |
+| `uploadAccept(editor, kind)` | Return effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
+| `uploadCancel(editor, key)` | Abort the live task for one draft. |
+| `uploadFitsAfter(editor, key)` | Say whether a second draft of the same kind fits after the draft at `key`. It writes nothing. |
 | `createBlobUploadHandler(store, options?)` from `platejs/workspace` | Adapt a `BlobStore` into an `UploadHandler` that streams files with progress and `AbortSignal` support and resolves to `blob:<sha256>` (`options`: `{ maxBytes?, push? }`). |
 
 The draft has persisted type `upload` and a required `kind`, while its

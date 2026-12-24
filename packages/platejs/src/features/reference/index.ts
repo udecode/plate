@@ -1,17 +1,24 @@
 import {
+  type CodecEntry,
   definePlugin,
   type Descendant,
   type DocumentValue,
   type Editor,
   type ElementNode,
+  htmlRule,
   isElementNode,
   isTextNode,
-  type Path,
-  pluginNodeType,
-  type TextNode,
-  type Transaction,
+  markdownRule,
+  nodeSchema,
   nodesInsert,
+  type Path,
+  plainTextRule,
+  type PluginHandle,
+  pluginStoreFacet,
+  provide,
+  type TextNode,
   textInsert,
+  type Transaction,
 } from '../../core';
 import {
   encodeReferenceComponent,
@@ -562,513 +569,494 @@ const insertReferenceInTx = (
   return true;
 };
 
-const rawBaseReferencePlugin = definePlugin({
-  __nodeType: pluginNodeType<ReferenceElement>(),
-  commands: ({ editor }) => ({
-    insert: (
-      input: ReferenceInsertInput,
-      options?: Readonly<Record<string, unknown>>
-    ): boolean => {
-      let inserted = false;
-      editor.update((tx) => {
-        inserted = insertReferenceInTx(tx, 'reference', input, options);
-      });
-      return inserted;
-    },
-  }),
-  formats: {
-    plainText: {
-      encode: (context) => {
-        if (
-          !context ||
-          typeof context !== 'object' ||
-          !('node' in context) ||
-          !isElementNode(context.node)
-        ) {
-          return undefined;
-        }
-        const { alias, label, ref } = context.node;
-        return alias ?? label ?? ref;
-      },
-    },
-    html: {
-      decode: ({
-        element,
-        preserve,
-      }: Readonly<{
-        element: Readonly<{ getAttribute: (name: string) => string | null }>;
-        preserve?: (...attrs: string[]) => void;
-      }>) => {
-        const ref = element.getAttribute('data-editor-html-reference-ref');
-        if (!isValidReferenceString(ref)) return undefined;
-
-        const blockId = element.getAttribute(
-          'data-editor-html-reference-block-id'
-        );
-        const embedAttr = element.getAttribute(
-          'data-editor-html-reference-embed'
-        );
-        const heading = element.getAttribute(
-          'data-editor-html-reference-heading'
-        );
-        const root = element.getAttribute('data-editor-html-reference-root');
-        const label = element.getAttribute('data-editor-html-reference-label');
-        const alias = element.getAttribute('data-editor-html-reference-alias');
-        const revision = element.getAttribute(
-          'data-editor-html-reference-revision'
-        );
-        const rawQuote = element.getAttribute(
-          'data-editor-html-reference-quote'
-        );
-        const quote =
-          rawQuote === null ? null : normalizeReferenceQuote(rawQuote);
-
-        preserve?.(
-          'data-editor-html-reference',
-          'data-editor-html-reference-alias',
-          'data-editor-html-reference-block-id',
-          'data-editor-html-reference-embed',
-          'data-editor-html-reference-heading',
-          'data-editor-html-reference-label',
-          'data-editor-html-reference-quote',
-          'data-editor-html-reference-ref',
-          'data-editor-html-reference-revision',
-          'data-editor-html-reference-root'
-        );
-
-        return {
-          ...(isValidReferenceString(alias) ? { alias } : {}),
-          ...(isValidReferenceString(blockId) ? { blockId } : {}),
-          children: [{ text: '' }],
-          ...(embedAttr === 'true' || embedAttr === '1' ? { embed: true } : {}),
-          ...(isValidReferenceString(heading) ? { heading } : {}),
-          ...(isValidReferenceString(label) ? { label } : {}),
-          ...(isValidReferenceString(quote) ? { quote } : {}),
-          ref,
-          ...(isValidReferenceString(revision) ? { revision } : {}),
-          ...(isValidReferenceString(root) ? { root } : {}),
-          type: 'reference',
-        };
-      },
-      encode: ({
-        content,
-        node,
-        preserve,
-      }: Readonly<{
-        content?: unknown;
-        node: ReferenceElement;
-        preserve?: (...keys: string[]) => void;
-      }>) => {
-        preserve?.(
-          'alias',
-          'blockId',
-          'embed',
-          'heading',
-          'label',
-          'quote',
-          'ref',
-          'revision',
-          'root'
-        );
-        const display = node.alias ?? node.label ?? node.ref ?? '';
-        return {
-          attributes: serializeReferenceHtmlAttributes(node),
-          children: content ?? [{ text: display }],
-          tag: 'span',
-        };
-      },
-      match: [
-        { attributes: { 'data-editor-html-reference': true }, tag: 'span' },
-      ],
-      priority: 15,
-      serialize: (node: unknown) =>
-        serializeReferenceHtml(node as ReferenceElement),
-    } as any,
-    markdown: [
-      {
-        decode: ({
-          decode,
-          marks = {},
-          node,
-          report,
-        }: Readonly<{
-          decode: (
-            children: readonly unknown[],
-            marks: Record<string, unknown>
-          ) => readonly Descendant[];
-          marks?: Record<string, unknown>;
-          node: Readonly<{
-            children?: readonly unknown[];
-            title?: unknown;
-            url?: unknown;
-          }>;
-          report?: (diag: Record<string, unknown>) => void;
-        }>) => {
-          if (
-            typeof node.url !== 'string' ||
-            !node.url.startsWith(REFERENCE_URL_PREFIX)
-          ) {
-            return undefined;
-          }
-
-          const rest = node.url.slice(REFERENCE_URL_PREFIX.length);
-          const hashIndex = rest.indexOf('#');
-          const beforeHash = hashIndex === -1 ? rest : rest.slice(0, hashIndex);
-          const rawFragment =
-            hashIndex === -1 ? undefined : rest.slice(hashIndex + 1);
-          const queryIndex = beforeHash.indexOf('?');
-          const rawRef =
-            queryIndex === -1 ? beforeHash : beforeHash.slice(0, queryIndex);
-          const rawQuery =
-            queryIndex === -1 ? undefined : beforeHash.slice(queryIndex + 1);
-
-          const ref = decodeReferenceComponent(rawRef);
-          if (ref === null || !isValidReferenceString(ref)) return undefined;
-
-          let blockId: string | undefined;
-          if (rawFragment !== undefined && rawFragment.length > 0) {
-            const decodedFragment = decodeReferenceComponent(rawFragment);
-            if (decodedFragment === null) return undefined;
-            if (isValidReferenceString(decodedFragment)) {
-              blockId = decodedFragment;
-            }
-          }
-
-          let root: string | undefined;
-          let revision: string | undefined;
-          let queryLabel: string | undefined;
-          let hasAliasFlag = false;
-          let embed = false;
-          let heading: string | undefined;
-          let queryQuote: string | undefined;
-
-          if (rawQuery !== undefined && rawQuery.length > 0) {
-            for (const pair of rawQuery.split('&')) {
-              if (pair.length === 0) continue;
-              const eqIndex = pair.indexOf('=');
-              const rawKey = eqIndex === -1 ? pair : pair.slice(0, eqIndex);
-              const rawVal = eqIndex === -1 ? '' : pair.slice(eqIndex + 1);
-              const key = decodeReferenceComponent(rawKey);
-              const val = decodeReferenceComponent(rawVal);
-
-              if (key === null || val === null) return undefined;
-
-              switch (key) {
-                case 'alias': {
-                  if (val === '1') hasAliasFlag = true;
-                  break;
-                }
-                case 'embed': {
-                  if (val === '1' || val === 'true') embed = true;
-                  break;
-                }
-                case 'heading': {
-                  if (isValidReferenceString(val)) heading = val;
-                  break;
-                }
-                case 'label': {
-                  if (isValidReferenceString(val)) queryLabel = val;
-                  break;
-                }
-                case 'quote': {
-                  const normalized = normalizeReferenceQuote(val);
-                  if (isValidReferenceString(normalized)) {
-                    queryQuote = normalized;
-                  }
-                  break;
-                }
-                case 'rev': {
-                  if (isValidReferenceString(val)) revision = val;
-                  break;
-                }
-                case 'root': {
-                  if (isValidReferenceString(val)) root = val;
-                  break;
-                }
-                default: {
-                  break;
-                }
-              }
-            }
-          }
-
-          const titleQuote =
-            typeof node.title === 'string'
-              ? normalizeReferenceQuote(node.title)
-              : undefined;
-          const quote =
-            queryQuote ??
-            (isValidReferenceString(titleQuote) ? titleQuote : undefined);
-
-          const buildDecodedMarkdownNode = (
-            leaf: Record<string, unknown>,
-            resolvedAlias?: string,
-            resolvedLabel?: string
-          ) => ({
-            ...(resolvedAlias ? { alias: resolvedAlias } : {}),
-            ...(blockId ? { blockId } : {}),
-            children: [{ ...leaf, text: '' }],
-            ...(embed ? { embed: true } : {}),
-            ...(heading ? { heading } : {}),
-            ...(resolvedLabel ? { label: resolvedLabel } : {}),
-            ...(quote ? { quote } : {}),
-            ref,
-            ...(revision ? { revision } : {}),
-            ...(root ? { root } : {}),
-            type: 'reference' as const,
-          });
-
-          const rawChildren = Array.isArray(node.children) ? node.children : [];
-          if (rawChildren.length === 0) {
-            return buildDecodedMarkdownNode(marks, undefined, queryLabel);
-          }
-
-          const decoded = decode(rawChildren, marks);
-          const leaves: TextNode[] = [];
-          let hasNonText = false;
-
-          for (const child of decoded) {
-            if (isTextNode(child)) {
-              leaves.push(child);
-            } else {
-              hasNonText = true;
-            }
-          }
-
-          if (hasNonText) {
-            report?.({
-              action: 'dropped',
-              kind: 'element',
-              message:
-                'Markdown reference link cannot contain non-text inline elements.',
-              nodeType: 'link',
-            });
-          }
-
-          const rawDisplay = leaves.map((leaf) => leaf.text).join('');
-          const nonEmptyLeaves = leaves.filter((leaf) => leaf.text.length > 0);
-          let resolvedMarks: Record<string, unknown>;
-
-          if (nonEmptyLeaves.length === 0) {
-            resolvedMarks = { ...marks };
-          } else {
-            const firstEntries = getLeafMarkEntries(nonEmptyLeaves[0]);
-            const shared: Record<string, unknown> = {};
-
-            for (const [key, value] of firstEntries) {
-              if (
-                nonEmptyLeaves.every(
-                  (leaf) =>
-                    Object.hasOwn(leaf, key) &&
-                    Object.is((leaf as Record<string, unknown>)[key], value)
-                )
-              ) {
-                shared[key] = value;
-              }
-            }
-
-            const hasPartialMarks = nonEmptyLeaves.some((leaf) =>
-              getLeafMarkEntries(leaf).some(
-                ([key, value]) =>
-                  !Object.hasOwn(shared, key) || !Object.is(shared[key], value)
-              )
-            );
-
-            if (hasPartialMarks) {
-              report?.({
-                action: 'dropped',
-                kind: 'property',
-                message:
-                  'Markdown reference link cannot preserve partial formatting across its label.',
-                nodeType: 'link',
-              });
-            }
-
-            resolvedMarks = shared;
-          }
-
-          let alias: string | undefined;
-          let label: string | undefined;
-
-          if (hasAliasFlag) {
-            if (isValidReferenceString(rawDisplay)) {
-              alias = rawDisplay;
-            }
-            label = queryLabel;
-          } else {
-            label =
-              queryLabel ??
-              (isValidReferenceString(rawDisplay) && rawDisplay !== ref
-                ? rawDisplay
-                : undefined);
-          }
-
-          return buildDecodedMarkdownNode(resolvedMarks, alias, label);
-        },
-        encode: ({
-          encodePhrasing,
-          node,
-          pluginState,
-          preserve,
-        }: Readonly<{
-          encodePhrasing: (nodes: readonly TextNode[]) => readonly unknown[];
-          node: ReferenceElement;
-          pluginState?: Partial<ReferencePluginState>;
-          preserve?: (...keys: string[]) => void;
-        }>) => {
-          preserve?.(
-            'alias',
-            'blockId',
-            'embed',
-            'heading',
-            'label',
-            'quote',
-            'ref',
-            'revision',
-            'root'
-          );
-
-          const isWikilinkSafe = (value: string) =>
-            !/[\r\n\t\\`[\]|]/.test(value) && value.trim() === value;
-          const [leaf] = node.children;
-          const hasLeafMarks =
-            leaf !== undefined &&
-            isTextNode(leaf) &&
-            getLeafMarkEntries(leaf).length > 0;
-          const canEmitWikilink =
-            pluginState?.markdownFormat === 'wikilink' &&
-            !hasLeafMarks &&
-            node.quote === undefined &&
-            node.revision === undefined &&
-            node.root === undefined &&
-            node.label === undefined &&
-            !(node.blockId !== undefined && node.heading !== undefined) &&
-            isWikilinkSafe(node.ref) &&
-            !node.ref.includes('#') &&
-            (node.blockId === undefined ||
-              (isWikilinkSafe(node.blockId) &&
-                !node.blockId.includes('#') &&
-                !node.blockId.startsWith('^'))) &&
-            (node.heading === undefined ||
-              (isWikilinkSafe(node.heading) &&
-                !node.heading.includes('#') &&
-                !node.heading.startsWith('^'))) &&
-            (node.alias === undefined || isWikilinkSafe(node.alias));
-
-          if (canEmitWikilink) {
-            return {
-              ...(node.alias !== undefined ? { alias: node.alias } : {}),
-              ...(node.blockId !== undefined ? { blockId: node.blockId } : {}),
-              ...(node.embed ? { embed: true } : {}),
-              ...(node.heading !== undefined ? { heading: node.heading } : {}),
-              target: node.ref,
-              type: 'wikilink' as const,
-            };
-          }
-
-          const params: string[] = [];
-          if (node.root !== undefined) {
-            params.push(`root=${encodeReferenceComponent(node.root)}`);
-          }
-          if (node.revision !== undefined) {
-            params.push(`rev=${encodeReferenceComponent(node.revision)}`);
-          }
-          if (node.embed) {
-            params.push('embed=1');
-          }
-          if (node.heading !== undefined) {
-            params.push(`heading=${encodeReferenceComponent(node.heading)}`);
-          }
-          if (node.alias !== undefined) {
-            if (node.label !== undefined) {
-              params.push(`label=${encodeReferenceComponent(node.label)}`);
-            }
-            params.push('alias=1');
-          } else if (node.label !== undefined && node.label === node.ref) {
-            params.push(`label=${encodeReferenceComponent(node.label)}`);
-          }
-
-          let title: string | undefined;
-          if (node.quote !== undefined) {
-            const normalizedQuote = normalizeReferenceQuote(node.quote);
-            if (normalizedQuote.includes('\n')) {
-              params.push(`quote=${encodeReferenceComponent(normalizedQuote)}`);
-            } else {
-              title = normalizedQuote;
-            }
-          }
-
-          const encodedRef = encodeReferenceComponent(node.ref);
-          const query = params.length > 0 ? `?${params.join('&')}` : '';
-          const fragment =
-            node.blockId === undefined
-              ? ''
-              : `#${encodeReferenceComponent(node.blockId)}`;
-          const text = node.alias ?? node.label ?? node.ref;
-          const baseLeaf = leaf && isTextNode(leaf) ? leaf : { text: '' };
-          const children = encodePhrasing([{ ...baseLeaf, text }]);
-          const url = `${REFERENCE_URL_PREFIX}${encodedRef}${query}${fragment}`;
-
-          return title !== undefined
-            ? { children, title, type: 'link' as const, url }
-            : { children, type: 'link' as const, url };
-        },
-        node: 'link',
-        priority: 11,
-      },
-      {
-        decode: ({
-          marks = {},
-          node,
-        }: Readonly<{
-          marks?: Record<string, unknown>;
-          node: Readonly<{
-            alias?: unknown;
-            blockId?: unknown;
-            embed?: unknown;
-            heading?: unknown;
-            target?: unknown;
-          }>;
-        }>) => {
-          if (!isValidReferenceString(node.target)) return undefined;
-          return {
-            ...(isValidReferenceString(node.alias)
-              ? { alias: node.alias }
-              : {}),
-            ...(isValidReferenceString(node.blockId)
-              ? { blockId: node.blockId }
-              : {}),
-            children: [{ ...marks, text: '' }],
-            ...(node.embed ? { embed: true } : {}),
-            ...(isValidReferenceString(node.heading)
-              ? { heading: node.heading }
-              : {}),
-            ref: node.target,
-            type: 'reference' as const,
-          };
-        },
-        node: 'wikilink',
-        priority: 11,
-      },
-    ] as any,
+const referencePlainTextCodec: CodecEntry = {
+  encode: (context: unknown) => {
+    if (
+      !context ||
+      typeof context !== 'object' ||
+      !('node' in context) ||
+      !isElementNode((context as { node?: unknown }).node)
+    ) {
+      return undefined;
+    }
+    const { alias, label, ref } = (context as { node: ReferenceElement }).node;
+    return alias ?? label ?? ref;
   },
+};
+
+const referenceHtmlCodec: CodecEntry = {
+  decode: ({
+    element,
+    preserve,
+  }: Readonly<{
+    element: Readonly<{ getAttribute: (name: string) => string | null }>;
+    preserve?: (...attrs: string[]) => void;
+  }>) => {
+    const ref = element.getAttribute('data-editor-html-reference-ref');
+    if (!isValidReferenceString(ref)) return undefined;
+
+    const blockId = element.getAttribute('data-editor-html-reference-block-id');
+    const embedAttr = element.getAttribute('data-editor-html-reference-embed');
+    const heading = element.getAttribute('data-editor-html-reference-heading');
+    const root = element.getAttribute('data-editor-html-reference-root');
+    const label = element.getAttribute('data-editor-html-reference-label');
+    const alias = element.getAttribute('data-editor-html-reference-alias');
+    const revision = element.getAttribute(
+      'data-editor-html-reference-revision'
+    );
+    const rawQuote = element.getAttribute('data-editor-html-reference-quote');
+    const quote = rawQuote === null ? null : normalizeReferenceQuote(rawQuote);
+
+    preserve?.(
+      'data-editor-html-reference',
+      'data-editor-html-reference-alias',
+      'data-editor-html-reference-block-id',
+      'data-editor-html-reference-embed',
+      'data-editor-html-reference-heading',
+      'data-editor-html-reference-label',
+      'data-editor-html-reference-quote',
+      'data-editor-html-reference-ref',
+      'data-editor-html-reference-revision',
+      'data-editor-html-reference-root'
+    );
+
+    return {
+      ...(isValidReferenceString(alias) ? { alias } : {}),
+      ...(isValidReferenceString(blockId) ? { blockId } : {}),
+      children: [{ text: '' }],
+      ...(embedAttr === 'true' || embedAttr === '1' ? { embed: true } : {}),
+      ...(isValidReferenceString(heading) ? { heading } : {}),
+      ...(isValidReferenceString(label) ? { label } : {}),
+      ...(isValidReferenceString(quote) ? { quote } : {}),
+      ref,
+      ...(isValidReferenceString(revision) ? { revision } : {}),
+      ...(isValidReferenceString(root) ? { root } : {}),
+      type: 'reference',
+    };
+  },
+  encode: ({
+    content,
+    node,
+    preserve,
+  }: Readonly<{
+    content?: unknown;
+    node: ReferenceElement;
+    preserve?: (...keys: string[]) => void;
+  }>) => {
+    preserve?.(
+      'alias',
+      'blockId',
+      'embed',
+      'heading',
+      'label',
+      'quote',
+      'ref',
+      'revision',
+      'root'
+    );
+    const display = node.alias ?? node.label ?? node.ref ?? '';
+    return {
+      attributes: serializeReferenceHtmlAttributes(node),
+      children: content ?? [{ text: display }],
+      tag: 'span',
+    };
+  },
+  match: [{ attributes: { 'data-editor-html-reference': true }, tag: 'span' }],
+  priority: 15,
+  serialize: (node: unknown) =>
+    serializeReferenceHtml(node as ReferenceElement),
+} as unknown as CodecEntry;
+
+const referenceMarkdownLinkCodec: CodecEntry = {
+  decode: ({
+    decode,
+    marks = {},
+    node,
+    report,
+  }: Readonly<{
+    decode: (
+      children: readonly unknown[],
+      marks: Record<string, unknown>
+    ) => readonly Descendant[];
+    marks?: Record<string, unknown>;
+    node: Readonly<{
+      children?: readonly unknown[];
+      title?: unknown;
+      url?: unknown;
+    }>;
+    report?: (diag: Record<string, unknown>) => void;
+  }>) => {
+    if (
+      typeof node.url !== 'string' ||
+      !node.url.startsWith(REFERENCE_URL_PREFIX)
+    ) {
+      return undefined;
+    }
+
+    const rest = node.url.slice(REFERENCE_URL_PREFIX.length);
+    const hashIndex = rest.indexOf('#');
+    const beforeHash = hashIndex === -1 ? rest : rest.slice(0, hashIndex);
+    const rawFragment =
+      hashIndex === -1 ? undefined : rest.slice(hashIndex + 1);
+    const queryIndex = beforeHash.indexOf('?');
+    const rawRef =
+      queryIndex === -1 ? beforeHash : beforeHash.slice(0, queryIndex);
+    const rawQuery =
+      queryIndex === -1 ? undefined : beforeHash.slice(queryIndex + 1);
+
+    const ref = decodeReferenceComponent(rawRef);
+    if (ref === null || !isValidReferenceString(ref)) return undefined;
+
+    let blockId: string | undefined;
+    if (rawFragment !== undefined && rawFragment.length > 0) {
+      const decodedFragment = decodeReferenceComponent(rawFragment);
+      if (decodedFragment === null) return undefined;
+      if (isValidReferenceString(decodedFragment)) {
+        blockId = decodedFragment;
+      }
+    }
+
+    let root: string | undefined;
+    let revision: string | undefined;
+    let queryLabel: string | undefined;
+    let hasAliasFlag = false;
+    let embed = false;
+    let heading: string | undefined;
+    let queryQuote: string | undefined;
+
+    if (rawQuery !== undefined && rawQuery.length > 0) {
+      for (const pair of rawQuery.split('&')) {
+        if (pair.length === 0) continue;
+        const eqIndex = pair.indexOf('=');
+        const rawKey = eqIndex === -1 ? pair : pair.slice(0, eqIndex);
+        const rawVal = eqIndex === -1 ? '' : pair.slice(eqIndex + 1);
+        const key = decodeReferenceComponent(rawKey);
+        const val = decodeReferenceComponent(rawVal);
+
+        if (key === null || val === null) return undefined;
+
+        switch (key) {
+          case 'alias': {
+            if (val === '1') hasAliasFlag = true;
+            break;
+          }
+          case 'embed': {
+            if (val === '1' || val === 'true') embed = true;
+            break;
+          }
+          case 'heading': {
+            if (isValidReferenceString(val)) heading = val;
+            break;
+          }
+          case 'label': {
+            if (isValidReferenceString(val)) queryLabel = val;
+            break;
+          }
+          case 'quote': {
+            const normalized = normalizeReferenceQuote(val);
+            if (isValidReferenceString(normalized)) {
+              queryQuote = normalized;
+            }
+            break;
+          }
+          case 'rev': {
+            if (isValidReferenceString(val)) revision = val;
+            break;
+          }
+          case 'root': {
+            if (isValidReferenceString(val)) root = val;
+            break;
+          }
+          default: {
+            break;
+          }
+        }
+      }
+    }
+
+    const titleQuote =
+      typeof node.title === 'string'
+        ? normalizeReferenceQuote(node.title)
+        : undefined;
+    const quote =
+      queryQuote ??
+      (isValidReferenceString(titleQuote) ? titleQuote : undefined);
+
+    const buildDecodedMarkdownNode = (
+      leaf: Record<string, unknown>,
+      resolvedAlias?: string,
+      resolvedLabel?: string
+    ) => ({
+      ...(resolvedAlias ? { alias: resolvedAlias } : {}),
+      ...(blockId ? { blockId } : {}),
+      children: [{ ...leaf, text: '' }],
+      ...(embed ? { embed: true } : {}),
+      ...(heading ? { heading } : {}),
+      ...(resolvedLabel ? { label: resolvedLabel } : {}),
+      ...(quote ? { quote } : {}),
+      ref,
+      ...(revision ? { revision } : {}),
+      ...(root ? { root } : {}),
+      type: 'reference' as const,
+    });
+
+    const rawChildren = Array.isArray(node.children) ? node.children : [];
+    if (rawChildren.length === 0) {
+      return buildDecodedMarkdownNode(marks, undefined, queryLabel);
+    }
+
+    const decoded = decode(rawChildren, marks);
+    const leaves: TextNode[] = [];
+    let hasNonText = false;
+
+    for (const child of decoded) {
+      if (isTextNode(child)) {
+        leaves.push(child);
+      } else {
+        hasNonText = true;
+      }
+    }
+
+    if (hasNonText) {
+      report?.({
+        action: 'dropped',
+        kind: 'element',
+        message:
+          'Markdown reference link cannot contain non-text inline elements.',
+        nodeType: 'link',
+      });
+    }
+
+    const rawDisplay = leaves.map((leaf) => leaf.text).join('');
+    const nonEmptyLeaves = leaves.filter((leaf) => leaf.text.length > 0);
+    let resolvedMarks: Record<string, unknown>;
+
+    if (nonEmptyLeaves.length === 0) {
+      resolvedMarks = { ...marks };
+    } else {
+      const firstEntries = getLeafMarkEntries(nonEmptyLeaves[0]);
+      const shared: Record<string, unknown> = {};
+
+      for (const [key, value] of firstEntries) {
+        if (
+          nonEmptyLeaves.every(
+            (leaf) =>
+              Object.hasOwn(leaf, key) &&
+              Object.is((leaf as Record<string, unknown>)[key], value)
+          )
+        ) {
+          shared[key] = value;
+        }
+      }
+
+      const hasPartialMarks = nonEmptyLeaves.some((leaf) =>
+        getLeafMarkEntries(leaf).some(
+          ([key, value]) =>
+            !Object.hasOwn(shared, key) || !Object.is(shared[key], value)
+        )
+      );
+
+      if (hasPartialMarks) {
+        report?.({
+          action: 'dropped',
+          kind: 'property',
+          message:
+            'Markdown reference link cannot preserve partial formatting across its label.',
+          nodeType: 'link',
+        });
+      }
+
+      resolvedMarks = shared;
+    }
+
+    let alias: string | undefined;
+    let label: string | undefined;
+
+    if (hasAliasFlag) {
+      if (isValidReferenceString(rawDisplay)) {
+        alias = rawDisplay;
+      }
+      label = queryLabel;
+    } else {
+      label =
+        queryLabel ??
+        (isValidReferenceString(rawDisplay) && rawDisplay !== ref
+          ? rawDisplay
+          : undefined);
+    }
+
+    return buildDecodedMarkdownNode(resolvedMarks, alias, label);
+  },
+  encode: ({
+    encodePhrasing,
+    node,
+    pluginState,
+    preserve,
+  }: Readonly<{
+    encodePhrasing: (nodes: readonly TextNode[]) => readonly unknown[];
+    node: ReferenceElement;
+    pluginState?: Partial<ReferencePluginState>;
+    preserve?: (...keys: string[]) => void;
+  }>) => {
+    preserve?.(
+      'alias',
+      'blockId',
+      'embed',
+      'heading',
+      'label',
+      'quote',
+      'ref',
+      'revision',
+      'root'
+    );
+
+    const isWikilinkSafe = (value: string) =>
+      !/[\r\n\t\\`[\]|]/.test(value) && value.trim() === value;
+    const [leaf] = node.children;
+    const hasLeafMarks =
+      leaf !== undefined &&
+      isTextNode(leaf) &&
+      getLeafMarkEntries(leaf).length > 0;
+    const canEmitWikilink =
+      pluginState?.markdownFormat === 'wikilink' &&
+      !hasLeafMarks &&
+      node.quote === undefined &&
+      node.revision === undefined &&
+      node.root === undefined &&
+      node.label === undefined &&
+      !(node.blockId !== undefined && node.heading !== undefined) &&
+      isWikilinkSafe(node.ref) &&
+      !node.ref.includes('#') &&
+      (node.blockId === undefined ||
+        (isWikilinkSafe(node.blockId) &&
+          !node.blockId.includes('#') &&
+          !node.blockId.startsWith('^'))) &&
+      (node.heading === undefined ||
+        (isWikilinkSafe(node.heading) &&
+          !node.heading.includes('#') &&
+          !node.heading.startsWith('^'))) &&
+      (node.alias === undefined || isWikilinkSafe(node.alias));
+
+    if (canEmitWikilink) {
+      return {
+        ...(node.alias !== undefined ? { alias: node.alias } : {}),
+        ...(node.blockId !== undefined ? { blockId: node.blockId } : {}),
+        ...(node.embed ? { embed: true } : {}),
+        ...(node.heading !== undefined ? { heading: node.heading } : {}),
+        target: node.ref,
+        type: 'wikilink' as const,
+      };
+    }
+
+    const params: string[] = [];
+    if (node.root !== undefined) {
+      params.push(`root=${encodeReferenceComponent(node.root)}`);
+    }
+    if (node.revision !== undefined) {
+      params.push(`rev=${encodeReferenceComponent(node.revision)}`);
+    }
+    if (node.embed) {
+      params.push('embed=1');
+    }
+    if (node.heading !== undefined) {
+      params.push(`heading=${encodeReferenceComponent(node.heading)}`);
+    }
+    if (node.alias !== undefined) {
+      if (node.label !== undefined) {
+        params.push(`label=${encodeReferenceComponent(node.label)}`);
+      }
+      params.push('alias=1');
+    } else if (node.label !== undefined && node.label === node.ref) {
+      params.push(`label=${encodeReferenceComponent(node.label)}`);
+    }
+
+    let title: string | undefined;
+    if (node.quote !== undefined) {
+      const normalizedQuote = normalizeReferenceQuote(node.quote);
+      if (normalizedQuote.includes('\n')) {
+        params.push(`quote=${encodeReferenceComponent(normalizedQuote)}`);
+      } else {
+        title = normalizedQuote;
+      }
+    }
+
+    const encodedRef = encodeReferenceComponent(node.ref);
+    const query = params.length > 0 ? `?${params.join('&')}` : '';
+    const fragment =
+      node.blockId === undefined
+        ? ''
+        : `#${encodeReferenceComponent(node.blockId)}`;
+    const text = node.alias ?? node.label ?? node.ref;
+    const baseLeaf = leaf && isTextNode(leaf) ? leaf : { text: '' };
+    const children = encodePhrasing([{ ...baseLeaf, text }]);
+    const url = `${REFERENCE_URL_PREFIX}${encodedRef}${query}${fragment}`;
+
+    return title !== undefined
+      ? { children, title, type: 'link' as const, url }
+      : { children, type: 'link' as const, url };
+  },
+  node: 'link',
+  priority: 11,
+} as unknown as CodecEntry;
+
+const referenceMarkdownWikilinkCodec: CodecEntry = {
+  decode: ({
+    marks = {},
+    node,
+  }: Readonly<{
+    marks?: Record<string, unknown>;
+    node: Readonly<{
+      alias?: unknown;
+      blockId?: unknown;
+      embed?: unknown;
+      heading?: unknown;
+      target?: unknown;
+    }>;
+  }>) => {
+    if (!isValidReferenceString(node.target)) return undefined;
+    return {
+      ...(isValidReferenceString(node.alias) ? { alias: node.alias } : {}),
+      ...(isValidReferenceString(node.blockId)
+        ? { blockId: node.blockId }
+        : {}),
+      children: [{ ...marks, text: '' }],
+      ...(node.embed ? { embed: true } : {}),
+      ...(isValidReferenceString(node.heading)
+        ? { heading: node.heading }
+        : {}),
+      ref: node.target,
+      type: 'reference' as const,
+    };
+  },
+  node: 'wikilink',
+  priority: 11,
+} as unknown as CodecEntry;
+
+const rawBaseReferencePlugin = definePlugin<ReferencePluginOptions>({
+  build: () => [
+    nodeSchema(
+      { inline: true, markableVoid: true, type: 'reference', void: true },
+      'reference'
+    ),
+    plainTextRule('reference', referencePlainTextCodec),
+    htmlRule('reference', referenceHtmlCodec),
+    markdownRule('reference', referenceMarkdownLinkCodec),
+    markdownRule('reference', referenceMarkdownWikilinkCodec),
+    provide(pluginStoreFacet, {
+      initialState: () => ({
+        markdownFormat: 'ref' as ReferenceMarkdownFormat,
+      }),
+      key: 'reference',
+    }),
+  ],
   key: 'reference',
-  node: { inline: true, markableVoid: true, type: 'reference', void: true },
   options: defaultReferenceOptions,
-  stateFields: () => ({
-    markdownFormat: 'ref' as ReferenceMarkdownFormat,
-  }),
-  update: ({ tx }) => ({
-    insert: (
-      input: ReferenceInsertInput,
-      options?: Readonly<Record<string, unknown>>
-    ): boolean =>
-      insertReferenceInTx(tx as Transaction, 'reference', input, options),
-  }),
 });
 
 /** Headless plugin defining inline document reference void elements. */
-export const BaseReferencePlugin = Object.freeze({
+export const BaseReferencePlugin: PluginHandle<ReferencePluginOptions> & {
+  readonly name: 'reference';
+} = Object.freeze({
   ...rawBaseReferencePlugin,
   name: 'reference' as const,
 });

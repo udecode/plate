@@ -13,19 +13,27 @@ import {
   applyStepsToValue,
   AuthoredPolicyPort,
   type AuthoredPolicyPortApi,
+  capabilityFacet,
   type CapabilitySlot,
   cloneValue,
   createPortToken,
+  decorationFacet,
+  definePlugin,
   type Descendant,
   type Editor,
   HOOK_ON_COMMIT,
   isTextNode,
+  lifecycleFacet,
   type NodeKey,
   type Path,
   pathCompare,
   pathEquals,
+  type PluginHandle,
+  pluginOptions,
   type Point,
+  provide,
   sameValue,
+  slotFacet,
   type Step,
   blockCount as plateBlockCount,
   nodeKey,
@@ -78,7 +86,7 @@ import {
 import {
   type EditableSiblingProps,
   getEditorRuntimeOwner,
-  type ReactPluginConfigOptions,
+  type ReactPluginHandle,
   toReactPlugin,
   useOptionalEditor,
 } from '../../react';
@@ -314,9 +322,7 @@ function resolveSyncOptions(
   if (explicit?.transport) return explicit;
   const fromSession = editor.getPort(SYNC_REACT_OPTIONS_PORT);
   if (fromSession?.transport) return { ...fromSession, ...explicit };
-  const entryOptions = editor.kit?.pluginsByKey?.get('sync')?.options as
-    | SyncPluginOptions
-    | undefined;
+  const entryOptions = pluginOptions<SyncPluginOptions>(editor, 'sync');
   return {
     ...fromSession,
     ...entryOptions,
@@ -482,9 +488,7 @@ function createEditorSyncEntry(
     const ctrl = readSyncController(editor);
     const transport = getTransport();
     if (!ctrl || !transport) return false;
-    const syncEntryOpts = editor.kit?.pluginsByKey?.get('sync')?.options as
-      | SyncPluginOptions
-      | undefined;
+    const syncEntryOpts = pluginOptions<SyncPluginOptions>(editor, 'sync');
     return syncEntryOpts?.transport === transport;
   };
 
@@ -1909,8 +1913,6 @@ function createSyncReactOptionsCapability(
   };
 }
 
-const baseSyncReactPlugin = toReactPlugin(SyncPlugin);
-
 type SyncReactMapper = (ctx: SyncReactMapContext) => SyncReactMappedConfig;
 
 function renderMappedSlot(
@@ -2164,96 +2166,123 @@ function createRemoteCursorDecorate(mappers: readonly SyncReactMapper[] = []) {
   };
 }
 
-function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
-  const configured = baseSyncReactPlugin.extend({
-    activate: (ctx: Record<string, unknown>) => {
-      const ed = ctx.editor as Editor | undefined;
-      if (!ed) return;
-      const rootEditor = resolveRootEditor(ed);
-      if (!rootEditor) return;
-      const syncOpts = ctx.options as SyncPluginOptions | undefined;
-      const hub = getOrCreateSyncHub(rootEditor);
-      hub.activationGen += 1;
-      const gen = hub.activationGen;
-      const prev = hub.current;
-      if (prev && !prev.isDisposed()) {
-        prev.dispose();
-      }
-      const entry = createEditorSyncEntry(rootEditor, hub, syncOpts);
-      hub.current = entry;
-      const onCleanup = ctx.onCleanup as ((fn: () => void) => void) | undefined;
-      let cleaned = false;
-      onCleanup?.(() => {
-        if (cleaned) return;
-        cleaned = true;
-        entry.dispose();
-        if (hub.activationGen === gen && hub.current) {
-          hub.current.dispose();
-          hub.current = null;
-        }
-      });
-    },
-    api: ({ editor, options }) => {
-      const rootEditor = resolveRootEditor(editor);
-      const syncApi = getOrCreateHubSyncApi(
-        editor,
-        options as SyncPluginOptions | undefined
-      );
-      const getCtrl = () =>
-        rootEditor ? readSyncController(rootEditor) : null;
-      let mappedConfigs: readonly SyncReactMappedConfig[] | null = null;
-      return {
-        ...syncApi,
-        acknowledgeServerEnvelope: (envelope: WireEnvelopeV4) => {
-          getCtrl()?.acknowledgeServerEnvelope(envelope);
+/** Collaborative sync React plugin handle with `.create()` and `.map()` helpers. */
+export interface SyncReactPluginHandle extends ReactPluginHandle<SyncPluginOptions> {
+  readonly __configured: true;
+  readonly create: (
+    options?: SyncPluginOptions
+  ) => ReactPluginHandle<SyncPluginOptions> & { readonly key: string };
+  readonly handle: PluginHandle<SyncPluginOptions>;
+  readonly key: string;
+  readonly map: (mapper: SyncReactMapper) => SyncReactPluginHandle;
+  readonly options: Readonly<Record<string, never>>;
+}
+
+function createSyncReactPlugin(
+  mappers: readonly SyncReactMapper[] = []
+): SyncReactPluginHandle {
+  const base = definePlugin<SyncPluginOptions>({
+    build: ({ options }) => [
+      ...(Object.keys(options).length ? [SyncPlugin.configure(options)] : []),
+      provide(lifecycleFacet, {
+        key: 'sync_react',
+        mount: ({ editor }) => {
+          const rootEditor = resolveRootEditor(editor);
+          if (!rootEditor) return undefined;
+          const hub = getOrCreateSyncHub(rootEditor);
+          hub.activationGen += 1;
+          const gen = hub.activationGen;
+          const prev = hub.current;
+          if (prev && !prev.isDisposed()) {
+            prev.dispose();
+          }
+          const entry = createEditorSyncEntry(rootEditor, hub, options);
+          hub.current = entry;
+          let cleaned = false;
+          return () => {
+            if (cleaned) return;
+            cleaned = true;
+            entry.dispose();
+            if (hub.activationGen === gen && hub.current) {
+              hub.current.dispose();
+              hub.current = null;
+            }
+          };
         },
-        applyRemoteEnvelope: (
-          envelope: WireEnvelopeV4,
-          cipher?: Parameters<SyncControllerApi['applyRemoteEnvelope']>[1]
-        ) => getCtrl()?.applyRemoteEnvelope(envelope, cipher) ?? null,
-        flushOutbound: () => getCtrl()?.flushOutbound() ?? [],
-        getActorId: () => getCtrl()?.getActorId() ?? '',
-        getCommittedLog: () => getCtrl()?.getCommittedLog() ?? [],
-        getMappedConfigs: () => {
-          mappedConfigs ??= mappers.map((fn) => fn({ api: syncApi, editor }));
-          return mappedConfigs;
-        },
-        getPendingOutbound: () => getCtrl()?.getPendingOutbound() ?? [],
-        getPersistedState: () => getCtrl()?.getPersistedState() ?? null,
-        receiveRemote: (
-          envelope: WireEnvelopeV4,
-          cipher?: Parameters<SyncControllerApi['receiveRemote']>[1]
-        ) => getCtrl()?.receiveRemote(envelope, cipher) ?? null,
-        selectiveUndoForActor: (actorId: string) =>
-          getCtrl()?.selectiveUndoForActor(actorId) ?? false,
-        get syncApi() {
-          return syncApi;
-        },
-      };
-    },
-    capabilities: (options: unknown) => [
-      createSyncReactOptionsCapability(
-        options as SyncPluginOptions | undefined
-      ),
+      }),
+      provide(capabilityFacet, createSyncReactOptionsCapability(options)),
+      provide(decorationFacet, {
+        decorate: createRemoteCursorDecorate(mappers),
+        pluginKey: 'sync',
+      }),
+      provide(slotFacet, {
+        component: (slotProps: EditableSiblingProps) =>
+          renderMappedSlot(mappers, 'afterEditable', slotProps),
+        name: 'afterEditable',
+        pluginKey: 'sync',
+      }),
+      provide(slotFacet, {
+        component: (slotProps: EditableSiblingProps) =>
+          renderMappedSlot(mappers, 'beforeEditable', slotProps),
+        name: 'beforeEditable',
+        pluginKey: 'sync',
+      }),
+      provide(slotFacet, {
+        component: runtimeDecoratorOps,
+        name: 'runtimeDecorators',
+        pluginKey: 'sync',
+      }),
     ],
-    decorate: createRemoteCursorDecorate(mappers),
-    slots: {
-      afterEditable: (slotProps: EditableSiblingProps) =>
-        renderMappedSlot(mappers, 'afterEditable', slotProps),
-      beforeEditable: (slotProps: EditableSiblingProps) =>
-        renderMappedSlot(mappers, 'beforeEditable', slotProps),
-      runtimeDecorators: runtimeDecoratorOps,
+    key: 'sync_react',
+    options: {
+      actor: undefined,
+      actorId: undefined,
+      cipher: undefined,
+      correct: undefined,
+      delegatedActors: undefined,
+      dualBucket: undefined,
+      initial: undefined,
+      initialState: undefined,
+      locks: undefined,
+      maxBufferedEnvelopes: undefined,
+      maxLogSize: undefined,
+      readOnly: undefined,
+      room: undefined,
+      storage: undefined,
+      token: undefined,
+      transport: undefined,
     },
+    requires: [SyncPlugin],
   });
 
-  return Object.assign({}, configured, {
+  const configured = toReactPlugin(base);
+
+  const attachSyncHelpers = (
+    handle: object,
+    extra: Record<string, unknown>
+  ) => {
+    const out = (handle as unknown as readonly unknown[]).slice() as any;
+    const descs = Object.getOwnPropertyDescriptors(handle);
+    for (const k of Object.keys(descs)) {
+      if (k === 'length' || k in extra || /^\d+$/.test(k)) continue;
+      Object.defineProperty(out, k, descs[k]);
+    }
+    for (const [k, v] of Object.entries(extra)) {
+      Object.defineProperty(out, k, {
+        configurable: true,
+        enumerable: true,
+        value: v,
+      });
+    }
+    return Object.freeze(out);
+  };
+
+  return attachSyncHelpers(configured, {
     __configured: true as const,
     create: (options?: SyncPluginOptions) =>
-      Object.assign(
-        {},
-        configured.configure((options ?? {}) as ReactPluginConfigOptions<any>),
-        { key: configured.key }
-      ),
+      attachSyncHelpers(configured.configure(options ?? {}), {
+        key: configured.key,
+      }),
     handle: configured.base,
     key: configured.key,
     map: (mapper: SyncReactMapper) =>

@@ -1,20 +1,33 @@
 import {
+  AuthoredPolicyPort,
+  blockAt,
+  blockCount,
+  capabilityFacet,
   type CapabilitySlot,
-  type Step,
-  getPlainText,
   cloneValue,
+  definePlugin,
+  type Descendant,
+  editingRuleFacet,
+  type Editor,
+  type ElementNode,
+  focusEditor,
+  getPlainText,
+  HOOK_ON_COMMIT,
+  InsertBreak,
+  isEditorViewing,
   isElementNode,
   isTextNode,
-  HOOK_ON_COMMIT,
-  type ElementNode,
+  override,
   type Path,
-  type Editor,
-  type Descendant,
-  definePlugin as _defineCorePlugin,
+  provide,
+  resolveDOMNode,
+  type Step,
   textInsert,
+  trailingBlockClickFacet,
 } from '../../core';
-import { definePlugin as defineRootPlugin } from '../../core/plugin-definition';
 import { isTrustedEditorInit } from '../../core/trusted-remote';
+import { pathInsertChildren } from '../../core/verbs/path-ops';
+import { getEditorViewAuthored } from '../../core/view-authored-state';
 
 const SINGLE_BLOCK_CAP_ID =
   /*#__PURE__*/
@@ -253,11 +266,9 @@ function createTrailingBlockCapability(
         ) {
           return;
         }
-        const kit = (host.getEditor?.() as Editor | undefined)?.kit;
-        if (
-          kit?.pluginsByKey.has('singleBlock') ||
-          kit?.pluginsByKey.has('singleLine')
-        ) {
+        const keys = (host.getEditor?.() as Editor | undefined)?.state?.plugins
+          ?.pluginKeys;
+        if (keys?.has('singleBlock') || keys?.has('singleLine')) {
           return;
         }
         const commitOrigin = commit.meta.origin;
@@ -332,7 +343,7 @@ function createTrailingBlockCapability(
               if ((last as Record<string, unknown>)[k] !== v) return;
             }
           } else {
-            const schema = (host.getEditor?.() as Editor | undefined)?.kit
+            const schema = (host.getEditor?.() as Editor | undefined)?.state
               ?.schema;
             const needsTrailing =
               Boolean(schema?.isVoid(last.type)) ||
@@ -394,44 +405,172 @@ function createTrailingBlockCapability(
 /** Core plugin constraining an editor document to a single top-level block. */
 export const SingleBlockPlugin =
   /*#__PURE__*/
-  defineRootPlugin('singleBlock', {
-    capabilities: () => [createSingleBlockCapability(false)],
-    commands: ({ around }) => [
-      around('insertBreak', ({ input, next, tx }) => {
+  definePlugin({
+    build: () => [
+      provide(capabilityFacet, createSingleBlockCapability(false)),
+      provide(editingRuleFacet, {
+        pluginKey: 'singleBlock',
+        singleBlock: true,
+      }),
+      override(InsertBreak, ({ input, next, tx }) => {
         const root = input?.root ?? tx.selection()?.root;
         if (root && root !== 'main') return next();
         textInsert(tx, '\n', root ? { root } : undefined);
         return true;
       }),
     ],
+    key: 'singleBlock',
   });
 
 /** Core plugin constraining an editor document to a single line with no breaks. */
 export const SingleLinePlugin =
   /*#__PURE__*/
-  defineRootPlugin('singleLine', {
-    capabilities: () => [createSingleBlockCapability(true)],
-    commands: ({ around }) => [
-      around('insertBreak', ({ input, next, tx }) => {
+  definePlugin({
+    build: () => [
+      provide(capabilityFacet, createSingleBlockCapability(true)),
+      provide(editingRuleFacet, {
+        pluginKey: 'singleLine',
+        singleLine: true,
+      }),
+      override(InsertBreak, ({ input, next, tx }) => {
         const root = input?.root ?? tx.selection()?.root;
         if (root && root !== 'main') return next();
         return false;
       }),
     ],
+    key: 'singleLine',
   });
+
+const tryFocusOrAppendTrailingBlockBelow = (
+  editor: Editor,
+  clientY: number
+): boolean => {
+  const keys = editor.state.plugins.pluginKeys;
+  if (
+    !keys.has('trailingBlock') ||
+    keys.has('singleBlock') ||
+    keys.has('singleLine') ||
+    editor.state.readOnly ||
+    isEditorViewing(editor)
+  ) {
+    return false;
+  }
+  const av = getEditorViewAuthored(editor);
+  const ap = av
+    ? undefined
+    : (editor.getPort(AuthoredPolicyPort) as
+        | { getMode?: () => string; getViewMode?: () => string }
+        | undefined);
+  const vm = ap?.getViewMode?.();
+  if (av ? av.preview !== undefined : vm === 'accepted' || vm === 'proposed') {
+    return false;
+  }
+
+  const vr = editor.state.root;
+  const root = vr === 'main' ? undefined : vr;
+  const total = blockCount(editor, root);
+  const lastIdx = total - 1;
+  const last = total > 0 ? blockAt(editor, lastIdx, root) : null;
+  if (total > 0) {
+    const dom = last && resolveDOMNode(editor, last);
+    if (!dom) return false;
+    const rect = dom.getBoundingClientRect();
+    if ((!rect.width && !rect.height) || clientY <= rect.bottom) return false;
+  }
+
+  const rawType = (
+    editor.state.plugins.pluginOptions.get('trailingBlock') as
+      | { readonly type?: unknown }
+      | undefined
+  )?.type;
+  const type = typeof rawType === 'string' && rawType ? rawType : 'paragraph';
+  const emptyPlain = Boolean(
+    last &&
+    isElementNode(last) &&
+    last.type === type &&
+    !last.listType &&
+    !last.listStyleType &&
+    !last.indent &&
+    !last.align &&
+    !last.textAlign &&
+    !last.locked &&
+    last.children.length === 1 &&
+    isTextNode(last.children[0]) &&
+    !last.children[0].text.length
+  );
+
+  if (av?.intent === 'propose' || ap?.getMode?.() === 'suggesting') {
+    let cur: Descendant | null = last;
+    const endPath: number[] = last ? [lastIdx] : [];
+    while (cur && isElementNode(cur) && cur.children.length) {
+      const ci = cur.children.length - 1;
+      endPath.push(ci);
+      cur = cur.children[ci];
+    }
+    if (!cur || !isTextNode(cur)) return false;
+    const end = {
+      offset: cur.text.length,
+      path: endPath,
+      ...(root !== undefined && { root }),
+    };
+    editor.update((tx) => {
+      tx.setSelection({
+        anchor: end,
+        focus: end,
+        kind: 'text',
+        ...(root !== undefined && { root }),
+      });
+    });
+    focusEditor(editor, { preventScroll: true });
+    return true;
+  }
+  const index = emptyPlain ? lastIdx : total;
+  editor.tx(
+    (tx) => {
+      if (!emptyPlain) {
+        pathInsertChildren(
+          tx,
+          [],
+          index,
+          [{ children: [{ text: '' }], type }],
+          root
+        );
+      }
+      const pt = { offset: 0, path: [index, 0] };
+      tx.setSelection({
+        anchor: pt,
+        focus: pt,
+        kind: 'text',
+        ...(root !== undefined && { root }),
+      });
+    },
+    emptyPlain
+      ? { origin: 'dom:selection', save: false }
+      : { merge: false, origin: 'dom:padding-click' }
+  );
+  focusEditor(editor, { preventScroll: true });
+  return true;
+};
 
 /** Core plugin ensuring the document always ends with a trailing editable block. */
 export const TrailingBlockPlugin =
   /*#__PURE__*/
-  _defineCorePlugin({
-    capabilities: (options) => [
-      createTrailingBlockCapability(
-        typeof options.type === 'string' && options.type
-          ? options.type
-          : 'paragraph',
-        (options as { readonly match?: unknown }).match
+  definePlugin({
+    build: ({ options }) => [
+      provide(
+        capabilityFacet,
+        createTrailingBlockCapability(
+          typeof options.type === 'string' && options.type
+            ? options.type
+            : 'paragraph',
+          options.match
+        )
       ),
+      provide(trailingBlockClickFacet, tryFocusOrAppendTrailingBlockBelow),
     ],
     key: 'trailingBlock',
-    options: { type: 'paragraph' },
+    options: {
+      match: undefined as unknown,
+      type: 'paragraph',
+    },
   });

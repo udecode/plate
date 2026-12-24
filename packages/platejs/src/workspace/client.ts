@@ -6,6 +6,7 @@ import {
   type EditorLensPort,
   isSafeObjectKey,
   sameValue,
+  valueGet,
 } from '../core';
 import { validateSharedStateRecords } from '../core/persistence';
 import { isResourceBearingCss } from '../interchange/css-safety';
@@ -458,6 +459,13 @@ function matchesShapeFilter(
 
 function readEditorDocumentValue(editor: unknown): DocumentValue | null {
   if (!editor || typeof editor !== 'object') return null;
+  if ('~state' in editor || 'state' in editor) {
+    try {
+      return valueGet(editor as Editor);
+    } catch {
+      // Fall through to legacy duck-typed reader objects.
+    }
+  }
   const candidate = editor as {
     readonly read?: { readonly value?: () => DocumentValue };
   };

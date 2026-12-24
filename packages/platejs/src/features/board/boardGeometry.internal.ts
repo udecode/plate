@@ -159,7 +159,7 @@ const scanDocShapesRoot = (
 export type BoardShapesRootReader = Readonly<{
   getValue?: () => DocumentValue;
   key?: (node: Descendant) => NodeKey | string | null | undefined;
-  nodes: {
+  nodes?: {
     readonly get: (at: any) => readonly [Descendant, any] | undefined;
   };
   schema: CompiledSchema;
@@ -175,7 +175,7 @@ export const boardShapesRootOf = (
   const owner = (
     '~state' in reader
       ? nodesGet(reader as unknown as import('../../core').Reader, board as any)
-      : reader.nodes.get(board)
+      : reader.nodes?.get(board)
   )?.[0];
   const ownerSlot = owner ? shapesSlotOf(owner, reader.schema) : undefined;
 

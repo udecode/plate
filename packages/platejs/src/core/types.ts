@@ -356,7 +356,7 @@ export type HistoryOutcome =
   | HistorySettlement
   | Readonly<{ readonly status: 'busy' }>;
 
-/** Result of one `editor.api.history.undo()` or `redo()` call. */
+/** Result of one `undo()` or `redo()` call. */
 export type HistoryResult =
   | HistoryOutcome
   | Readonly<{
@@ -393,7 +393,7 @@ export interface HistoryEntryView {
   readonly userId?: string;
 }
 
-/** Snapshot returned by `editor.read.history()`. */
+/** Snapshot returned by `historySnapshot(editor)`. */
 export interface HistoryReadSnapshot {
   readonly pending: () => 'redo' | 'undo' | null;
   readonly redos: readonly HistoryEntryView[];
@@ -431,7 +431,7 @@ export interface HistoryReplayExtensions {
   readonly undoResult?: (options?: ReadonlyRec) => HistoryResult;
 }
 
-/** Typed `editor.api.history` facade surface. */
+/** Typed history helper facade surface. */
 export interface EditorHistoryApi {
   readonly canRedo: () => boolean;
   readonly canUndo: () => boolean;

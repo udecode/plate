@@ -10,13 +10,12 @@ description: "通过适配器接管的编辑表面渲染单个规范的 Plate Te
 编译后的块级 schema 必须是非 void、非 inline、非 atomic 且 `min: 1` 的纯文本块：
 
 ```ts
+import { schemaContribution } from 'platejs';
 import { definePlugin, schema } from 'platejs/react';
 
-const SourcePlugin = definePlugin('source', {
-  schema: {
+const SourcePlugin = definePlugin({ key: 'source', build() { return [schemaContribution({
     element: { content: schema.content.text({ min: 1 }) },
-  },
-});
+  }, 'source')]; } });
 ```
 
 换行符保留在该块的 Text 中。偏移量编辑不会破坏整段 Text 的属性。当实时块处于 Suggesting 模式之外、只包含单个纯文本节点且没有待处理的作者变更时（或在只读挂载的 authored 预览中），适配器会挂载。当实时块包含多个 Text 叶子节点、局部 mark 或待处理的作者变更，或者视图进入 Suggesting 模式时，`slots.externalText` 会通过 `fallback` 回退到原生 Plate 渲染，并在块恢复为单个纯文本节点时重新挂载适配器。无效的块级 schema 会在挂载适配器之前报错失败。
@@ -52,7 +51,7 @@ const ExternalSourcePlugin = SourcePlugin.configure({
 | `update({ changes, state })` | 在返回前应用精确补丁与传入的规范状态，且不派发新的编辑。 |
 | `focus()` | 安装传入的 `state.selection`，然后聚焦本地输入控件。 |
 | `offsetAt?({ edge, x })` | 可选。返回第一条（`'start'`）或最后一条（`'end'`）视觉行上最接近客户端坐标 `x` 的偏移量，或返回 `null`。Plate 会在 ArrowUp 或 ArrowDown 进入视图前询问该方法，然后由 Plate 自己写入选区。仅读取布局：绝不派发事件、修改文本或选区、聚焦、滚动或运行延迟布局工作。未提供时，光标从第一个或最后一个偏移量进入。 |
-| `scrollIntoView?(selection)` | 可选。滚动适配器内部的滚动容器，使 `{ anchor, focus }` 可见，并返回显露范围的视口 `DOMRect`（或 `null` / `void`）。Plate 负责外层祖先容器的滚动，并为 `FindBar` 和 `editor.api.dom.scrollIntoView` 应用 `scrollMargin` 与 `scrollMode`。 |
+| `scrollIntoView?(selection)` | 可选。滚动适配器内部的滚动容器，使 `{ anchor, focus }` 可见，并返回显露范围的视口 `DOMRect`（或 `null` / `void`）。Plate 负责外层祖先容器的滚动，并为 `FindBar` 和 `scrollEditorIntoView` 应用 `scrollMargin` 与 `scrollMode`。 |
 | `destroy()` | 释放所有本地监听器与资源，并移除适配器的 DOM。 |
 
 `state` 包含 `text`、`version`、`selection`、`readOnly`、`decorations` 和 `config`。保留规范文本引用；不要对整个字符串做 diff 来探测来自 Plate 的外部编辑。Decorations 是以该 Text 的偏移量为坐标的带键 `{ start, end, attributes }` 切片。适配器负责它们的视觉呈现。

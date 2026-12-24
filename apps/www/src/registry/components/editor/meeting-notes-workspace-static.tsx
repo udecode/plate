@@ -1,5 +1,11 @@
 import { cn } from 'cn';
-import { type Value, createEditor, definePlugin, property } from 'platejs';
+import {
+  type Value,
+  createEditor,
+  definePlugin,
+  property,
+  schemaContribution,
+} from 'platejs';
 import {
   MEETING_CITATION_NODE_TYPE,
   type MeetingConsentMode,
@@ -22,19 +28,28 @@ export const MEETING_CITATION_TYPE = MEETING_CITATION_NODE_TYPE;
  * Inline void citation pinned to one transcript turn. It is document content,
  * so it survives Accept and disappears with the rest of a rejected proposal.
  */
-export const BaseMeetingCitationPlugin = definePlugin(MEETING_CITATION_TYPE, {
-  schema: {
-    element: {
-      properties: {
-        citationLabel: property.string({ required: true }),
-        meetingId: property.string({ required: true }),
-        segmentId: property.string({ required: true }),
-        speakerId: property.string({ required: true }),
-        speakerLabel: property.string({ required: true }),
-        startMs: property.number({ required: true }),
-      },
-      void: 'markable-inline',
-    },
+export const BaseMeetingCitationPlugin = definePlugin({
+  key: MEETING_CITATION_TYPE,
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            properties: {
+              citationLabel: property.string({ required: true }),
+              meetingId: property.string({ required: true }),
+              segmentId: property.string({ required: true }),
+              speakerId: property.string({ required: true }),
+              speakerLabel: property.string({ required: true }),
+              startMs: property.number({ required: true }),
+            },
+            type: MEETING_CITATION_TYPE,
+            void: 'markable-inline',
+          },
+        },
+        MEETING_CITATION_TYPE
+      ),
+    ];
   },
 });
 

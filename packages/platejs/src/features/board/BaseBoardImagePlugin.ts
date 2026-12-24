@@ -1,12 +1,18 @@
 import {
-  definePlugin,
+  componentFacet,
   type Descendant,
   type Editor,
   EditorSchemaValidationError,
   type ElementNode,
+  hasPlugin,
+  htmlRule,
   type NodeKey,
+  type Plugin,
+  provide,
+  schemaContribution,
   type Transaction,
 } from '../../core';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   boardFramesIn,
@@ -72,10 +78,7 @@ const insertImageInTx = (
   }: BoardImageInsertInput,
   { board }: Readonly<{ board: NodeKey | string }>
 ): string | undefined => {
-  if (
-    editor.kit.pluginsByKey.get(BOARD_IMAGE_TYPE)?.schemaDeclaration
-      ?.authoringError
-  ) {
+  if (!hasPlugin(editor, 'image') && !hasPlugin(editor, 'upload')) {
     throw new EditorSchemaValidationError(missingMedia);
   }
   const root = boardShapesRootOf(tx, board);
@@ -122,67 +125,61 @@ const insertImageInTx = (
  * A picture on a board: an object block holding at most one child, its image
  * element or an upload draft.
  */
-export const BaseBoardImagePlugin = definePlugin<
-  typeof BOARD_IMAGE_TYPE,
-  { readonly component?: unknown; readonly [key: string]: unknown },
-  BoardImageElement,
-  Readonly<{
-    insert: (
-      input: BoardImageInsertInput,
-      opts: Readonly<{ board: NodeKey | string }>
-    ) => string | undefined;
-  }>
->({
-  commands: ({ editor }) => ({
-    insert: (input, opts) => {
-      let id: string | undefined;
-      editor.tx((tx) => {
-        id = insertImageInTx(editor, tx, BOARD_IMAGE_TYPE, input, opts);
-      });
-
-      return id;
-    },
-  }),
-  formats: {
-    html: createBoardImageHtmlCodec(),
+export const BaseBoardImagePlugin = defineBuiltinPlugin<{
+  readonly component?: unknown;
+  readonly targetPlugins?: ReadonlyArray<string | { readonly key: string }>;
+  readonly [key: string]: unknown;
+}>({
+  build({ options }) {
+    const targetKeys = options.targetPlugins
+      ? options.targetPlugins.flatMap((target) => {
+          const key =
+            typeof target === 'string'
+              ? target
+              : (target as { readonly key?: string })?.key;
+          return key ? [key] : [];
+        })
+      : ['image', 'upload'];
+    const items: Plugin[] = [
+      schemaContribution(
+        ({
+          plugins,
+        }: {
+          plugins: { targetType: (key: string) => string | undefined };
+        }) => {
+          const types = targetKeys.flatMap(
+            (key) => plugins.targetType(key) ?? []
+          );
+          // A standalone data kit can register the shape without a media editor.
+          return {
+            element: {
+              content: {
+                allowed: { kind: 'types', types },
+                min: 0,
+              },
+              object: true,
+              type: BOARD_IMAGE_TYPE,
+            },
+            ...(!types.length ? { authoringError: missingMedia } : {}),
+          };
+        },
+        BOARD_IMAGE_TYPE
+      ),
+      htmlRule(BOARD_IMAGE_TYPE, createBoardImageHtmlCodec()),
+    ];
+    if (options.component != null) {
+      items.push(
+        provide(componentFacet, {
+          component: options.component,
+          pluginKey: BOARD_IMAGE_TYPE,
+          type: BOARD_IMAGE_TYPE,
+        })
+      );
+    }
+    return items;
   },
   key: BOARD_IMAGE_TYPE,
-  node: {
-    contentMin: 0,
-    contentMax: 1,
-    object: true,
-    type: BOARD_IMAGE_TYPE,
-  },
-  schema: ({
-    plugins,
-  }: {
-    plugins: { targetType: (key: string) => string | undefined };
-  }) => {
-    const types = ['image', 'upload'].flatMap(
-      (key) => plugins.targetType(key) ?? []
-    );
-    // A standalone data kit can register the shape without a media editor.
-    return {
-      element: { content: { allowed: { kind: 'types', types } } },
-      ...(!types.length ? { authoringError: missingMedia } : {}),
-    };
-  },
-  options: {},
-  update: ({ editor, schema, tx }) => {
-    const type =
-      typeof (schema as { readonly type?: unknown } | undefined)?.type ===
-      'string'
-        ? (schema as { readonly type: string }).type
-        : BOARD_IMAGE_TYPE;
-
-    return {
-      insert: (
-        input: BoardImageInsertInput,
-        opts: Readonly<{ board: NodeKey | string }>
-      ) =>
-        insertImageInTx(editor as Editor, tx as Transaction, type, input, opts),
-    };
-  },
+  options: { targetPlugins: undefined },
 });
 
 /** Inserts a picture shape onto `opts.board` in `target` and returns its `shapeId`. */

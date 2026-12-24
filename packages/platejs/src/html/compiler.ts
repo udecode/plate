@@ -5,6 +5,10 @@ import { projectAuthoredDocument } from '../authored/projection';
 import {
   cloneValue,
   compileHtmlToNodes,
+  type CompiledPlugins,
+  compilePlugins,
+  compileSchema,
+  contributionFacet,
   defaultElementSpec,
   definePlugin,
   type Descendant,
@@ -13,15 +17,23 @@ import {
   EditorHtmlApiPort,
   type EditorHtmlPortApi,
   escapeHtmlAttr,
+  formatFacet,
+  getPluginStore,
   HtmlCodecPort,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
   isUnsafeCssValue,
   isUnsafeStyleAttr,
+  lifecycleFacet,
+  type Plugin,
+  pluginStoreFacet,
+  provide,
   renderBasicNodeToHtml,
   sanitizeSrcset,
   sanitizeUrl,
+  schemaFacet,
+  slotFacet,
   type TextNode,
   URL_ATTRS,
   valueGet,
@@ -29,8 +41,8 @@ import {
 import { getRawSession } from '../core/commit-pipeline';
 import { withParsedIds } from '../core/element-ids';
 import { flattenNestedGroups } from '../core/flatten-nested-groups';
-import { formatSchema } from '../core/schema-targets';
 import { editorHtmlTransfers } from '../core/transfer-formats';
+import { collectSchemaContributions } from '../core/validate';
 import {
   clipboardCodec,
   formatCodecAttrs,
@@ -68,6 +80,8 @@ import type {
 } from './htmlParserBackend.types.internal';
 import { sameTextMarks } from './htmlWhitespace.internal';
 import { activateListHtml } from './list-html';
+import { deleteBaseEditorHtmlApi, setBaseEditorHtmlApi } from './list-shared';
+import { collectSchemaMarkKeys, evaluateRawSchema } from './mapping';
 import { prepareNotionClipboardHtml } from './notionClipboard.internal';
 import { decodeParagraphStyle, encodeParagraphStyle } from './paragraph-style';
 import { decodeHtmlTable, encodeHtmlTableNode } from './table.internal';
@@ -289,122 +303,119 @@ interface ResolvedHtmlCodecs {
 }
 
 function resolvePluginHtmlCodecs(
-  options: Pick<HtmlParseOptions, 'plugins' | 'schema'> | undefined
+  options:
+    | (Pick<HtmlParseOptions, 'plugins' | 'schema'> & {
+        readonly compiledPlugins?: CompiledPlugins;
+        readonly editor?: Editor;
+      })
+    | undefined
 ): ResolvedHtmlCodecs | null {
-  const plugins = options?.plugins;
-  if (!Array.isArray(plugins) || !plugins.length) return null;
+  const rawPlugins = options?.plugins;
+  const compiled: CompiledPlugins | null =
+    options?.compiledPlugins ??
+    (isRecord(rawPlugins) &&
+    typeof rawPlugins.getFacet === 'function' &&
+    rawPlugins.pluginKeys instanceof Set
+      ? (rawPlugins as unknown as CompiledPlugins)
+      : Array.isArray(rawPlugins) && rawPlugins.length > 0
+        ? compilePlugins(rawPlugins as readonly Plugin[])
+        : null);
+  if (!compiled) return null;
 
   const elementByType = new Map<string, ResolvedHtmlElementCodec>();
   const markByKey = new Map<string, ResolvedHtmlPropertyCodec>();
   const propertyByKey = new Map<string, ResolvedHtmlPropertyCodec>();
-  const seen = new Set<unknown>();
-  const seenKeys = new Set<string>();
-  let order = 0;
+  const seenKeys = new Set<string>(compiled.pluginKeys);
+  const schemaInputs = collectSchemaContributions(
+    compiled.getFacet(schemaFacet),
+    undefined,
+    compiled.pluginKeys,
+    compiled.pluginOptions
+  );
+  const compiledSchema =
+    options?.schema &&
+    typeof options.schema === 'object' &&
+    'nodes' in options.schema &&
+    options.schema.nodes instanceof Map
+      ? (options.schema as import('../core').CompiledSchema)
+      : compileSchema(schemaInputs.defs, schemaInputs.schemaConfig);
+  for (const nodeType of compiledSchema.nodes.keys()) seenKeys.add(nodeType);
+  for (const [, alias] of schemaInputs.aliases) seenKeys.add(alias);
 
-  const evalSafe = (raw: unknown, arg: Record<string, unknown>): unknown => {
-    if (typeof raw !== 'function') return raw;
-    try {
-      return (raw as (ctx: Record<string, unknown>) => unknown)(arg);
-    } catch {
-      return undefined;
+  const storeSpecs = compiled.getFacet(pluginStoreFacet);
+  const resolvePluginState = (key: string): unknown => {
+    if (options?.editor) {
+      try {
+        return getPluginStore(options.editor, key).get();
+      } catch {
+        return undefined;
+      }
     }
+    const spec = storeSpecs.get(key);
+    const init = spec?.initialState;
+    return typeof init === 'function' ? init() : init;
   };
 
-  const visit = (item: unknown): void => {
-    if (!item) return;
-    if (Array.isArray(item)) {
-      item.forEach(visit);
-      return;
+  const propKeysByPlugin = new Map<string, string[]>();
+  const markKeys = collectSchemaMarkKeys(compiled, schemaInputs.aliases);
+  for (const contrib of compiled.getFacet(schemaFacet)) {
+    if (contrib.kind === 'property') {
+      const k = contrib.pluginKey ?? contrib.key;
+      const list = propKeysByPlugin.get(k) ?? [];
+      list.push(contrib.key);
+      propKeysByPlugin.set(k, list);
+    } else if (contrib.kind === 'raw') {
+      const k = contrib.pluginKey ?? '';
+      const declared = evaluateRawSchema(
+        contrib.schema,
+        k,
+        compiled,
+        schemaInputs.aliases
+      );
+      const props = declared ? asRec(declared.properties) : null;
+      if (k && props) {
+        propKeysByPlugin.set(k, Object.keys(props));
+      }
     }
-    if (!isRecord(item) || seen.has(item)) return;
-    seen.add(item);
+  }
 
-    const handle = asRec(item.handle) ?? item;
-    const spec = asRec(handle.spec) ?? handle;
-    const opts = asRec(item.options) ?? {};
-    for (const list of [spec.dependencies, spec.plugins]) {
-      if (Array.isArray(list)) list.forEach(visit);
-    }
-
-    const pluginKey =
-      nonEmptyStr(spec.key) ??
-      nonEmptyStr(handle.key) ??
-      nonEmptyStr(spec.name);
-    if (!pluginKey) return;
-    seenKeys.add(pluginKey);
-
-    const schemaObj = asRec(
-      evalSafe(opts.schema ?? spec.schema, {
-        plugins: { blockContent: () => ({}), inlineContent: () => ({}) },
-        targetElementTypes: [],
-      })
-    );
-    const schemaElement = asRec(schemaObj?.element);
-    const schemaMark = asRec(schemaObj?.mark);
-    const schemaProps = asRec(schemaObj?.properties);
-    const nodeSpec = asRec(spec.node);
-    const nodeType =
-      nonEmptyStr(nodeSpec?.type) ??
-      nonEmptyStr(schemaElement?.type) ??
-      pluginKey;
-    seenKeys.add(nodeType);
-
-    const baseState = evalSafe(spec.initialState ?? spec.state, {
-      options: opts,
-    });
-    const optState = evalSafe(opts.initialState ?? opts.state, {
-      options: opts,
-    });
-    const pluginState =
-      item.pluginState ??
-      (isRecord(baseState) && isRecord(optState)
-        ? { ...baseState, ...optState }
-        : (optState ?? baseState));
-
-    const htmlCodec = asRec(
-      asRec(
-        evalSafe(opts.formats ?? spec.formats ?? opts.codecs ?? spec.codecs, {
-          defineFormats: (f: unknown) => f,
-          options: opts,
-          schema: formatSchema(
-            schemaElement || nodeSpec ? nodeType : undefined,
-            schemaProps ?? schemaElement?.properties,
-            Boolean(schemaElement)
-          ),
-        })
-      )?.html
-    );
-    if (!htmlCodec || pluginKey === 'html' || nodeType === 'html') return;
-
-    const match = Array.isArray(htmlCodec.match)
-      ? (htmlCodec.match.filter(isRecord) as HtmlMatchRule[])
+  let order = 0;
+  const htmlFormats = compiled.getFacet(formatFacet).get('html');
+  for (const [key, rawEntry] of htmlFormats ?? []) {
+    if (key === 'html') continue;
+    const rawCodec = Array.isArray(rawEntry) ? rawEntry[0] : rawEntry;
+    if (!isRecord(rawCodec)) continue;
+    const nodeType = schemaInputs.aliases.get(key) ?? key;
+    const nodeSchema = compiledSchema.nodes.get(nodeType);
+    const pluginState = resolvePluginState(key);
+    const match = Array.isArray(rawCodec.match)
+      ? (rawCodec.match.filter(isRecord) as HtmlMatchRule[])
       : [];
     const priority =
-      typeof htmlCodec.priority === 'number' &&
-      Number.isFinite(htmlCodec.priority)
-        ? htmlCodec.priority
+      typeof rawCodec.priority === 'number' &&
+      Number.isFinite(rawCodec.priority)
+        ? rawCodec.priority
         : 0;
-    const decode = asFn<ResolvedHtmlElementCodec['decode']>(htmlCodec.decode);
-    const encode = asFn<ResolvedHtmlElementCodec['encode']>(htmlCodec.encode);
+    const decode = asFn<ResolvedHtmlElementCodec['decode']>(rawCodec.decode);
+    const encode = asFn<ResolvedHtmlElementCodec['encode']>(rawCodec.encode);
     order += 1;
 
-    if (!schemaElement && !nodeSpec?.type) {
-      if (schemaMark) {
-        const propKey = nonEmptyStr(schemaMark.key) ?? pluginKey;
-        markByKey.set(propKey, {
+    if (!nodeSchema) {
+      if (rawCodec.__isMark || markKeys.has(key)) {
+        markByKey.set(key, {
           decode,
           encode: encode as unknown as ResolvedHtmlPropertyCodec['encode'],
           match,
           order,
           pluginState,
           priority,
-          propKey,
+          propKey: key,
         });
-        return;
+        continue;
       }
-      if (schemaProps && htmlCodec.createsElement !== true) {
-        const propKeys = Object.keys(schemaProps);
-        const propKey = propKeys.length === 1 ? propKeys[0] : pluginKey;
+      const propKeys = propKeysByPlugin.get(key);
+      if (propKeys && rawCodec.createsElement !== true) {
+        const propKey = propKeys.length === 1 ? propKeys[0] : key;
         propertyByKey.set(propKey, {
           decode,
           encode: encode as unknown as ResolvedHtmlPropertyCodec['encode'],
@@ -414,44 +425,36 @@ function resolvePluginHtmlCodecs(
           priority,
           propKey,
         });
-        return;
+        continue;
       }
     }
 
-    const voidKind = schemaElement?.void;
-    const isInlineVoid =
-      voidKind === 'inline' || voidKind === 'markable-inline';
     elementByType.set(nodeType, {
       createsElement:
-        htmlCodec.createsElement === true &&
-        Boolean(schemaProps) &&
-        !schemaElement,
+        rawCodec.createsElement === true &&
+        Boolean(propKeysByPlugin.get(key)) &&
+        !nodeSchema,
       decode,
       encode,
       hasContentRoots: Boolean(
-        nodeSpec?.contentRoots || schemaElement?.contentRoots
+        nodeSchema?.contentRoots &&
+        Object.keys(nodeSchema.contentRoots).length > 0
       ),
-      isInline: Boolean(nodeSpec?.inline) || isInlineVoid,
-      isVoid:
-        Boolean(nodeSpec?.void) ||
-        voidKind === true ||
-        voidKind === 'block' ||
-        isInlineVoid,
+      isInline: Boolean(nodeSchema?.inline),
+      isVoid: Boolean(nodeSchema?.void),
       match,
       order,
       pluginState,
       prepareDocument: asFn<ResolvedHtmlElementCodec['prepareDocument']>(
-        htmlCodec.prepareDocument
+        rawCodec.prepareDocument
       ),
       priority,
       serialize: asFn<ResolvedHtmlElementCodec['serialize']>(
-        htmlCodec.serialize
+        rawCodec.serialize
       ),
       type: nodeType,
     });
-  };
-
-  plugins.forEach(visit);
+  }
 
   if (
     !elementByType.size &&
@@ -2168,258 +2171,259 @@ export function serializeHtml(
   return { data, diagnostics: warnings, ok: true };
 }
 
+function createEditorHtmlApi(editor: Editor): HtmlApi {
+  const getEditorFormats = () => ({
+    compiledPlugins: editor.state.plugins,
+    editor,
+    schema: editor.state.schema,
+  });
+  const rawParseSlice = (
+    source: string,
+    kind: 'document' | 'slice',
+    options?: HtmlEditorParseOptions
+  ) => {
+    checkPolicy(options?.lossPolicy);
+    return canMap(editor, source)
+      ? parseMapped(editor, source, kind, options)
+      : null;
+  };
+  const parse = (
+    source: string,
+    options?: HtmlEditorParseOptions
+  ): HtmlDocumentParseResult => {
+    const mapped = rawParseSlice(source, 'document', options);
+    if (mapped) {
+      return mapped.ok
+        ? {
+            diagnostics: mapped.diagnostics,
+            document: {
+              children: mapped.slice.content,
+              ...(mapped.slice.roots ? { roots: mapped.slice.roots } : {}),
+            },
+            ok: true,
+          }
+        : mapped;
+    }
+    const parsed = parseHtml(source, { ...options, ...getEditorFormats() });
+    return parsed.ok ? withParsedIds(editor, parsed) : parsed;
+  };
+  return {
+    deserialize: (html) => {
+      const parsed = parseHtml(html, getEditorFormats());
+      return parsed.ok
+        ? [...parsed.document.children]
+        : compileHtmlToNodes(html);
+    },
+    parse,
+    parseDocument: parse,
+    parseSlice: (source, options): HtmlSliceParseResult => {
+      const mapped = rawParseSlice(source, 'slice', options);
+      if (mapped) return mapped;
+      const parsed = parseHtmlNodesBounded(source, {
+        ...options,
+        ...getEditorFormats(),
+      });
+      if (!parsed.ok) return { diagnostics: parsed.diagnostics, ok: false };
+      let inlineOnly = true;
+      scanHtmlTokens(source, {
+        onSkipRawTag: () => {
+          inlineOnly = false;
+        },
+        onTag: (t) => {
+          if (t !== 'span' && !Object.hasOwn(HTML_MARK_TAG_MAP, t)) {
+            inlineOnly = false;
+          }
+        },
+        onText: () => {},
+      });
+      return {
+        diagnostics: parsed.diagnostics,
+        ok: true,
+        slice: {
+          content:
+            inlineOnly &&
+            parsed.nodes.length === 1 &&
+            isElementNode(parsed.nodes[0]) &&
+            parsed.nodes[0].type === 'paragraph'
+              ? parsed.nodes[0].children
+              : parsed.nodes,
+          openEnd: 0,
+          openStart: 0,
+          ...(parsed.roots ? { roots: parsed.roots } : {}),
+        },
+      };
+    },
+    serialize: (sourceOrOptions): HtmlSerializeResult => {
+      const isDirect =
+        sourceOrOptions !== undefined &&
+        (Array.isArray(sourceOrOptions) ||
+          (typeof sourceOrOptions === 'object' &&
+            'children' in sourceOrOptions));
+      const opts = isDirect
+        ? undefined
+        : (sourceOrOptions as
+            | (HtmlEditorSerializeOptions & {
+                readonly includeEditorAttrs?: boolean;
+              })
+            | undefined);
+      const target = isDirect
+        ? (sourceOrOptions as DocumentValue | readonly Descendant[])
+        : (opts?.document ?? valueGet(editor));
+      const nodes = 'children' in target ? target.children : target;
+      if (nodes.some(hasIndentProp)) {
+        const codec = editor.getPort(HtmlCodecPort);
+        if (codec) {
+          return { data: codec.serialize(nodes), diagnostics: [], ok: true };
+        }
+      }
+      const policy = checkPolicy(opts?.lossPolicy);
+      const rawDocument = 'children' in target ? target : { children: target };
+      const document = opts?.projection
+        ? projectAuthoredDocument(rawDocument, {
+            projection: opts.projection,
+          }).document
+        : rawDocument;
+      const mapped = serializeMapped(editor, document, policy);
+      if (mapped) return mapped;
+      const result = serializeHtml(target, {
+        ...opts,
+        ...getEditorFormats(),
+      });
+      if (!result.ok || !document.meta) return result;
+      return {
+        ...result,
+        diagnostics: [
+          ...result.diagnostics,
+          ...Object.keys(document.meta).map((key) => ({
+            code: 'html-unsupported-metadata' as const,
+            impact: 'lossy' as const,
+            key,
+            message: 'HTML omits document metadata.',
+            severity: 'warning' as const,
+          })),
+        ],
+      };
+    },
+  };
+}
+
 /** Editor plugin providing HTML parsing, deserialization, and serialization APIs. */
 export const HtmlPlugin = definePlugin({
-  activate: ({ editor: host, onCleanup }) => {
-    const editor = host as Editor;
-    const htmlPort = editor.getPort(EditorHtmlApiPort) as
-      | (Record<string | symbol, unknown> & { serialize?: unknown })
-      | undefined;
-    const pluginApi = editor._resolvePlugin('html', HtmlPlugin).api as
-      | Record<string, unknown>
-      | undefined;
-    if (!pluginApi) return;
-    if (typeof onCleanup === 'function') {
-      onCleanup(() => editorHtmlTransfers.delete(editor));
-    }
-    editorHtmlTransfers.set(editor, {
-      ...clipboardCodec(editor),
-      decode: (data, snapshot) => {
-        if (
-          getHtmlDocument() &&
-          snapshot.getData('text/_notion-blocks-v3-production')
-        ) {
-          const parsed = parseHtmlToRoot(
-            data,
-            'slice',
-            createBrowserHtmlDocument
-          );
-          if (!parsed.ok || parsed.skippedPlainTextMatch) return null;
-          prepareNotionClipboardHtml(parsed.root, snapshot);
-          const result = parseHtml(parsed.root.innerHTML, {
-            lossPolicy: 'allow',
-            plugins: editor.kit.pluginsOrdered,
-            schema: editor.kit.schema,
-          });
-          return result.ok
-            ? {
-                content: result.document.children,
-                openEnd: 0,
-                openStart: 0,
-                roots: result.document.roots,
-              }
-            : null;
-        }
-        return canMap(editor, data)
-          ? decodeHtmlDataTransfer({
-              data,
-              editor,
-              mimeType: 'text/html',
-              report: () => {},
-              snapshot,
-            })
-          : undefined;
-      },
-      encode: (nodes) =>
-        nodes.some(
-          (n) =>
-            isElementNode(n) &&
-            (n.type === 'details' ||
-              n.type === 'columnGroup' ||
-              n.type === 'table' ||
-              n.textAlign !== undefined ||
-              n.lineHeight !== undefined ||
-              editor.state.schema.getElementSlicePolicy?.(n.type)?.endMatter)
-        )
-          ? serializeNodesToHtml(nodes, {
-              plugins: editor.kit.pluginsOrdered,
-              schema: editor.kit.schema,
-            })
-          : writeMapped(editor, nodes),
-    });
-    const effectiveHtml = (htmlPort?.[LIST_AWARE_HTML_KEY]
-      ? htmlPort
-      : Object.freeze(pluginApi)) as unknown as EditorHtmlPortApi;
-    if (
-      htmlPort?.[LIST_AWARE_HTML_KEY] &&
-      typeof pluginApi.serialize === 'function'
-    ) {
-      htmlPort.serialize = pluginApi.serialize;
-    }
-    const rawSession = getRawSession(editor) as
-      | import('../core').InternalSession
-      | undefined;
-    if (!htmlPort?.[LIST_AWARE_HTML_KEY]) {
-      rawSession?.replacePort(EditorHtmlApiPort, effectiveHtml);
-    }
-  },
-  api: ({ editor }): HtmlApi => {
-    const getEditorFormats = () => ({
-      plugins: editor.kit.pluginsOrdered.map((entry) => {
-        let pluginState: unknown;
-        let { options } = entry;
-        try {
-          const portal = (
-            editor as {
-              readonly plugin?: (handle: unknown) => {
-                readonly options?: Record<string, unknown>;
-                readonly store?: { readonly get?: () => unknown };
-              };
-            }
-          ).plugin?.(entry.handle);
-          pluginState = portal?.store?.get?.();
-          options = portal?.options ?? entry.options;
-        } catch {
-          pluginState = undefined;
-        }
-        return {
-          handle: entry.handle,
-          options,
-          ...(pluginState !== undefined ? { pluginState } : {}),
-        };
-      }),
-      schema: editor.kit.schema,
-    });
-    const rawParseSlice = (
-      source: string,
-      kind: 'document' | 'slice',
-      options?: HtmlEditorParseOptions
-    ) => {
-      checkPolicy(options?.lossPolicy);
-      return canMap(editor, source)
-        ? parseMapped(editor, source, kind, options)
-        : null;
-    };
-    const parse = (
-      source: string,
-      options?: HtmlEditorParseOptions
-    ): HtmlDocumentParseResult => {
-      const mapped = rawParseSlice(source, 'document', options);
-      if (mapped) {
-        return mapped.ok
-          ? {
-              diagnostics: mapped.diagnostics,
-              document: {
-                children: mapped.slice.content,
-                ...(mapped.slice.roots ? { roots: mapped.slice.roots } : {}),
-              },
-              ok: true,
-            }
-          : mapped;
-      }
-      const parsed = parseHtml(source, { ...options, ...getEditorFormats() });
-      return parsed.ok ? withParsedIds(editor, parsed) : parsed;
-    };
-    return {
-      deserialize: (html) => {
-        const parsed = parseHtml(html, getEditorFormats());
-        return parsed.ok
-          ? [...parsed.document.children]
-          : compileHtmlToNodes(html);
-      },
-      parse,
-      parseDocument: parse,
-      parseSlice: (source, options): HtmlSliceParseResult => {
-        const mapped = rawParseSlice(source, 'slice', options);
-        if (mapped) return mapped;
-        const parsed = parseHtmlNodesBounded(source, {
-          ...options,
-          ...getEditorFormats(),
-        });
-        if (!parsed.ok) return { diagnostics: parsed.diagnostics, ok: false };
-        let inlineOnly = true;
-        scanHtmlTokens(source, {
-          onSkipRawTag: () => {
-            inlineOnly = false;
-          },
-          onTag: (t) => {
-            if (t !== 'span' && !Object.hasOwn(HTML_MARK_TAG_MAP, t)) {
-              inlineOnly = false;
-            }
-          },
-          onText: () => {},
-        });
-        return {
-          diagnostics: parsed.diagnostics,
-          ok: true,
-          slice: {
-            content:
-              inlineOnly &&
-              parsed.nodes.length === 1 &&
-              isElementNode(parsed.nodes[0]) &&
-              parsed.nodes[0].type === 'paragraph'
-                ? parsed.nodes[0].children
-                : parsed.nodes,
-            openEnd: 0,
-            openStart: 0,
-            ...(parsed.roots ? { roots: parsed.roots } : {}),
-          },
-        };
-      },
-      serialize: (sourceOrOptions): HtmlSerializeResult => {
-        const isDirect =
-          sourceOrOptions !== undefined &&
-          (Array.isArray(sourceOrOptions) ||
-            (typeof sourceOrOptions === 'object' &&
-              'children' in sourceOrOptions));
-        const opts = isDirect
-          ? undefined
-          : (sourceOrOptions as
-              | (HtmlEditorSerializeOptions & {
-                  readonly includeEditorAttrs?: boolean;
-                })
-              | undefined);
-        const target = isDirect
-          ? (sourceOrOptions as DocumentValue | readonly Descendant[])
-          : (opts?.document ?? valueGet(editor));
-        const nodes = 'children' in target ? target.children : target;
-        if (nodes.some(hasIndentProp)) {
-          const codec = editor.getPort(HtmlCodecPort);
-          if (codec) {
-            return { data: codec.serialize(nodes), diagnostics: [], ok: true };
-          }
-        }
-        const policy = checkPolicy(opts?.lossPolicy);
-        const document = 'children' in target ? target : { children: target };
-        const mapped = serializeMapped(editor, document, policy);
-        if (mapped) return mapped;
-        const result = serializeHtml(target, {
-          ...opts,
-          ...getEditorFormats(),
-        });
-        if (!result.ok || !document.meta) return result;
-        return {
-          ...result,
-          diagnostics: [
-            ...result.diagnostics,
-            ...Object.keys(document.meta).map((key) => ({
-              code: 'html-unsupported-metadata' as const,
-              impact: 'lossy' as const,
-              key,
-              message: 'HTML omits document metadata.',
-              severity: 'warning' as const,
-            })),
-          ],
-        };
-      },
-    };
-  },
-  contributions: [
-    {
-      point: { id: 'html.list-activator' },
+  build: () => [
+    provide(contributionFacet, {
+      id: 'html.list-activator',
+      pluginKey: 'html',
       value: activateListHtml,
-    },
+    }),
+    provide(formatFacet, {
+      codec: {
+        deserialize: (input: unknown) =>
+          typeof input === 'string' ? compileHtmlToNodes(input) : [],
+        serialize: (node: unknown) =>
+          serializeNodesToHtml(
+            Array.isArray(node) ? (node as Descendant[]) : [node as Descendant]
+          ),
+      },
+      format: 'html',
+      key: 'html',
+    }),
+    ...('inputStages' in htmlInputSlots &&
+    Array.isArray(htmlInputSlots.inputStages)
+      ? [
+          provide(slotFacet, {
+            component: htmlInputSlots.inputStages,
+            name: 'inputStages',
+            pluginKey: 'html',
+          }),
+        ]
+      : []),
+    provide(lifecycleFacet, {
+      key: 'html',
+      mount: ({ editor }) => {
+        const htmlPort = editor.getPort(EditorHtmlApiPort) as
+          | (Record<string | symbol, unknown> & { serialize?: unknown })
+          | undefined;
+        const pluginApi = createEditorHtmlApi(editor);
+        setBaseEditorHtmlApi(editor, pluginApi as unknown as EditorHtmlPortApi);
+        editorHtmlTransfers.set(editor, {
+          ...clipboardCodec(editor),
+          decode: (data, snapshot) => {
+            if (
+              getHtmlDocument() &&
+              snapshot.getData('text/_notion-blocks-v3-production')
+            ) {
+              const parsed = parseHtmlToRoot(
+                data,
+                'slice',
+                createBrowserHtmlDocument
+              );
+              if (!parsed.ok || parsed.skippedPlainTextMatch) return null;
+              prepareNotionClipboardHtml(parsed.root, snapshot);
+              const result = parseHtml(parsed.root.innerHTML, {
+                compiledPlugins: editor.state.plugins,
+                editor,
+                lossPolicy: 'allow',
+                schema: editor.state.schema,
+              } as HtmlParseOptions);
+              return result.ok
+                ? {
+                    content: result.document.children,
+                    openEnd: 0,
+                    openStart: 0,
+                    roots: result.document.roots,
+                  }
+                : null;
+            }
+            return canMap(editor, data)
+              ? decodeHtmlDataTransfer({
+                  data,
+                  editor,
+                  mimeType: 'text/html',
+                  report: () => {},
+                  snapshot,
+                })
+              : undefined;
+          },
+          encode: (nodes) =>
+            nodes.some(
+              (n) =>
+                isElementNode(n) &&
+                (n.type === 'details' ||
+                  n.type === 'columnGroup' ||
+                  n.type === 'table' ||
+                  n.textAlign !== undefined ||
+                  n.lineHeight !== undefined ||
+                  editor.state.schema.getElementSlicePolicy?.(n.type)
+                    ?.endMatter)
+            )
+              ? serializeNodesToHtml(nodes, {
+                  compiledPlugins: editor.state.plugins,
+                  editor,
+                  schema: editor.state.schema,
+                } as HtmlSerializeOptions)
+              : writeMapped(editor, nodes),
+        });
+        const effectiveHtml = (htmlPort?.[LIST_AWARE_HTML_KEY]
+          ? htmlPort
+          : Object.freeze(pluginApi)) as unknown as EditorHtmlPortApi;
+        if (
+          htmlPort?.[LIST_AWARE_HTML_KEY] &&
+          typeof pluginApi.serialize === 'function'
+        ) {
+          htmlPort.serialize = pluginApi.serialize;
+        }
+        const rawSession = getRawSession(editor) as
+          | import('../core').InternalSession
+          | undefined;
+        if (!htmlPort?.[LIST_AWARE_HTML_KEY]) {
+          rawSession?.replacePort(EditorHtmlApiPort, effectiveHtml);
+        }
+        return () => {
+          deleteBaseEditorHtmlApi(editor);
+          editorHtmlTransfers.delete(editor);
+        };
+      },
+    }),
   ],
-  formats: {
-    html: {
-      deserialize: (input) =>
-        typeof input === 'string' ? compileHtmlToNodes(input) : [],
-      serialize: (node) =>
-        serializeNodesToHtml(
-          Array.isArray(node) ? (node as Descendant[]) : [node as Descendant]
-        ),
-    },
-  },
   key: 'html',
-  slots: htmlInputSlots,
 });

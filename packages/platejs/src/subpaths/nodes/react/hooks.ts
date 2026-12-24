@@ -12,6 +12,7 @@ import {
   nodeGet,
   nodesGet,
   nodesPath,
+  pluginElementType,
   selectionGet,
 } from '../../../core';
 import {
@@ -66,7 +67,7 @@ export function useSelectionFragmentProp<T>(options: {
           : FRAGMENT_PROP_NO_MATCH;
       };
       const isBlockElement = (node: Descendant): node is ElementNode =>
-        isElementNode(node) && !ed.kit.schema.isInline(node.type);
+        isElementNode(node) && !ed.state.schema.isInline(node.type);
       const collectDescendantBlocks = (
         node: Descendant,
         out: ElementNode[]
@@ -324,8 +325,8 @@ function useElementProjection<T>(
     identity?.nodeKey != null && editor ? null : React.use(ElementContext);
   const { nodeKey, root } = identity ?? fallback ?? {};
   const type = isPluginHandleLike(plugin)
-    ? editor?.kit.pluginsByKey.has(plugin.key)
-      ? (editor.plugin(plugin).schema.type ?? plugin.key)
+    ? editor
+      ? (pluginElementType(editor, plugin) ?? plugin.key)
       : plugin.key
     : undefined;
   const readEntry = () => {

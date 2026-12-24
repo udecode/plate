@@ -162,34 +162,14 @@ callback 只接收 `defineFormats` 与静态 schema binding。运行时 mapping 
 live editor 或 store。
 
 ```ts
-import { definePlugin, property, schema } from 'platejs';
+import { definePlugin, property, schema, schemaContribution } from 'platejs';
 
-const NotePlugin = definePlugin('note', {
-  schema: {
+const NotePlugin = definePlugin({ key: 'note', build() { return [schemaContribution({
     element: {
       content: schema.content.text({ default: 'text', min: 1 }),
       properties: { variant: property.string() },
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        match: [{ tag: 'aside' }],
-        decode: ({ element }) => ({
-          variant: element.dataset.variant ?? 'info',
-        }),
-        encode: ({ content, node, preserve }) => {
-          preserve('variant');
-
-          return {
-            attributes: { 'data-variant': node.variant },
-            children: content,
-            tag: 'aside',
-          };
-        },
-      },
-    }),
-});
+  }, 'note')]; } });
 ```
 
 - `match` 选择 source 元素，`priority` 决定重叠规则的顺序（数值越高越先运行）。
@@ -253,10 +233,9 @@ HTML，node 与 depth 上限仍作用于 `prepared`。准备后的 payload 中�
 `contentRoots` 把它们读回来。
 
 ```ts
-import { definePlugin, schema } from 'platejs';
+import { definePlugin, schema, schemaContribution } from 'platejs';
 
-const AsidePlugin = definePlugin('aside', {
-  schema: {
+const AsidePlugin = definePlugin({ key: 'aside', build() { return [schemaContribution({
     element: {
       contentRoots: {
         body: {
@@ -269,19 +248,7 @@ const AsidePlugin = definePlugin('aside', {
       },
       void: 'block',
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        match: [{ tag: 'aside' }],
-        decode: ({ element }) => ({ contentRoots: { body: element } }),
-        encode: ({ content, contentRoot }) => ({
-          children: [content, contentRoot('body')],
-          tag: 'aside',
-        }),
-      },
-    }),
-});
+  }, 'aside')]; } });
 ```
 
 当 aside 的 `body` root 包含一个 paragraph 时，该 mapping 写出

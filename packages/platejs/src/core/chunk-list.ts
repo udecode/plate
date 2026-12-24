@@ -1,3 +1,4 @@
+import { getOrInit } from './plugin-utils';
 import { countWork } from './ports';
 import type { Descendant, DocumentValue } from './types';
 
@@ -73,18 +74,16 @@ const CHUNK_METRICS_CACHE =
   new WeakMap<readonly unknown[], readonly [number, number]>();
 
 function getChunkMetrics<T>(chunk: readonly T[]): readonly [number, number] {
-  const cached = CHUNK_METRICS_CACHE.get(chunk);
-  if (cached) return cached;
-  let utf16 = 0;
-  let bytes = 0;
-  for (const item of chunk) {
-    const [u, b] = measureNodeUtf16AndBytes(item);
-    utf16 += u;
-    bytes += b;
-  }
-  const res = [utf16, bytes] as const;
-  CHUNK_METRICS_CACHE.set(chunk, res);
-  return res;
+  return getOrInit(CHUNK_METRICS_CACHE, chunk, () => {
+    let utf16 = 0;
+    let bytes = 0;
+    for (const item of chunk) {
+      const [u, b] = measureNodeUtf16AndBytes(item);
+      utf16 += u;
+      bytes += b;
+    }
+    return [utf16, bytes] as const;
+  });
 }
 
 /** Returns cached copy-on-write multi-dimensional summary (blocks, utf16, bytes) for a ChunkedList. */
@@ -342,12 +341,7 @@ const rootChunks =
 
 /** Index a named root once and reuse untouched chunks across edits. */
 export function getRootChunks(nodes: readonly Descendant[]) {
-  let chunks = rootChunks.get(nodes);
-  if (!chunks) {
-    chunks = chunkedFromArray(nodes);
-    rootChunks.set(nodes, chunks);
-  }
-  return chunks;
+  return getOrInit(rootChunks, nodes, () => chunkedFromArray(nodes));
 }
 
 /** Expose indexed reads without flattening every sibling on a point edit. */
@@ -593,12 +587,9 @@ const DOC_MAIN_CHUNKS =
 export function getDocMainChunks(
   value: DocumentValue
 ): ChunkedList<Descendant> {
-  let chunks = DOC_MAIN_CHUNKS.get(value);
-  if (!chunks) {
-    chunks = chunkedFromArray(value.children);
-    DOC_MAIN_CHUNKS.set(value, chunks);
-  }
-  return chunks;
+  return getOrInit(DOC_MAIN_CHUNKS, value, () =>
+    chunkedFromArray(value.children)
+  );
 }
 
 /** Creates an immutable DocumentValue backed by a COW ChunkedList without eager flattening. */

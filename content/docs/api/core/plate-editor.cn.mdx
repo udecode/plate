@@ -4,8 +4,8 @@ description: Plate 编辑器运行时的 API 参考。
 ---
 
 `Editor` 是 `createEditor` 和 `useCreateEditor` 返回的编辑器类型。导入路径决定它是
-无 React 依赖的编辑器还是 React 编辑器。两者都提供类型化插件 portal、`api`、
-`editor.update()` 事务和编辑器内插件状态。
+无 React 依赖的编辑器还是 React 编辑器。两者都提供 `editor.state`、`editor.update()`
+事务、facet 查询和编辑器内插件存储。
 
 ## 所有权
 
@@ -28,23 +28,17 @@ description: Plate 编辑器运行时的 API 参考。
     <APIItem name="id" type="string">
       编辑器实例 id。`createEditor` 会使用传入的 `id`，未传入时生成一个。
     </APIItem>
-    <APIItem name="read" type="Editor['read']">
-      通过 `childrenGet(editor)` 读取当前文档子节点，通过
-      `selectionGet(editor)` 读取选区，通过 `lastCommitGet(editor)`
-      读取最近发布的 commit。
-    </APIItem>
-    <APIItem name="api" type="Editor['api']">
-      Core Plate API，以及按插件 name 推断的已安装插件 API。
+    <APIItem name="state" type="EditorState">
+      当前不可变的 `EditorState`，保存文档子节点、命名根、选区、schema 与已编译插件。通过扁平查询函数读取（`childrenGet(editor)`、`selectionGet(editor)`、`lastCommitGet(editor)`）。
     </APIItem>
     <APIItem name="update" type="Editor['update']">
-      文档、选择、历史和插件命令的事务入口。
+      文档、选区、历史和功能命令的事务入口。
     </APIItem>
-    <APIItem
-      name="plugin"
-      type="Editor['plugin']"
-    >
-      返回精确插件 descriptor 对应的 portal，用于访问插件
-      API、read、update、schema 标识和 store。描述符提供推断类型。
+    <APIItem name="can" type="Editor['can']">
+      试运行事务回调而不修改状态，返回该事务是否能成功提交。
+    </APIItem>
+    <APIItem name="subscribe" type="Editor['subscribe']">
+      订阅已发布的 `Commit` 快照并返回取消订阅函数。
     </APIItem>
     <APIItem name="userId" type="string">
       此编辑器写入和评论时使用的用户，即 `createEditor` 的 `userId`；没有时为本地用户
@@ -65,50 +59,56 @@ React 和 DOM 运行时状态通过 Plate runtime API 读取。已编译插件�
 
 ## 插件访问
 
-将已安装的描述符传给 `editor.plugin(Plugin)`。TypeScript 会推断该插件的 API、
-read、update 命令、schema 标识和编辑器内状态。在调用处保留描述符的推断类型。
+通过从 `platejs` 导入的独立函数检查已安装插件、合并选项、元素类型、响应式 store 与 facet 输出。
 
 ```ts title="插件状态与 Store"
-import { createEditor, definePlugin } from 'platejs';
+import {
+  createEditor,
+  definePlugin,
+  getPluginStore,
+  hasPlugin,
+  pluginOptions,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
-const PanelPlugin = definePlugin('panel', {
-  initialState: { open: false },
+type PanelState = { open: boolean };
+
+const PanelPlugin = definePlugin({
+  key: 'panel',
+  options: { placement: 'right' as 'left' | 'right' },
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { open: false } satisfies PanelState,
+      key: 'panel',
+    }),
+  ],
 });
 
 const editor = createEditor({ plugins: [PanelPlugin] });
-const panel = editor.plugin(PanelPlugin);
 
-const open = panel.store.get('open');
-panel.store.set('open', true);
+if (hasPlugin(editor, PanelPlugin)) {
+  const opts = pluginOptions(editor, PanelPlugin);
+  const store = getPluginStore<PanelState>(editor, PanelPlugin);
+  const open = store.get('open');
+  store.set('open', !open);
+}
 ```
 
-使用 `editor.plugin(Plugin)` 通过插件描述符获取带完整类型推导的 store、不可变 API、读取器和更新命令。
-
-| 访问路径 | 用途 |
+| 访问函数 | 用途 |
 | --- | --- |
-| `editor.plugin(Plugin).installed` | 插件可选时，先检查安装状态，再读取其他字段。 |
-| `editor.plugin(Plugin).api` | 调用从描述符推断的插件服务。 |
-| `editor.plugin(Plugin).read` | 针对当前编辑器状态执行插件查询。 |
-| `editor.plugin(Plugin).update` | 执行插件拥有的事务命令。 |
-| `editor.plugin(Plugin).store.get(key, ...args)` | 读取状态字段或命名 selector 的结果。 |
-| `editor.plugin(Plugin).store.get()` | 读取完整的当前插件状态。 |
-| `editor.plugin(Plugin).schema.type` | 读取元素描述符安装后的节点类型。 |
-| `editor.plugin(Plugin).schema.key` | 读取主 mark 描述符安装后的属性键。 |
+| `hasPlugin(editor, Plugin)` | 检查插件句柄或 key 是否已安装且启用。 |
+| `getPluginStore(editor, Plugin)` | 读取、更新或订阅插件的编辑器级响应式 `StateStore`（`store.get(...)`、`store.set(...)`、`store.subscribe(...)`）。 |
+| `getPluginViewStore(editor, Plugin)` | 读取、更新或订阅插件的视图级响应式 `StateStore`。 |
+| `pluginOptions(editor, Plugin)` | 读取已安装插件合并后的选项对象。 |
+| `pluginElementType(editor, Plugin)` | 读取插件注册的 schema 元素类型（默认回退到 `Plugin.key`）。 |
+| `facet(editor, FacetToken)` | 读取编辑器上任意已编译 `Facet` 的聚合输出。 |
 
-仅提供行为的描述符不公开 consumer `schema`。描述符查找会同时检查描述符家族和名称。
+在 React 中，将 `useEditor()` 传给上述函数，或直接使用 `usePluginStore(Plugin, key)` / `usePluginStore(Plugin, selector)` 与 `useViewStore(Plugin, key)` 订阅状态。
 
-在 React 中，使用 `useEditor().plugin(Plugin)` 获取推断的 portal。
-`usePluginStore(Plugin, key)` 或
-`usePluginStore(Plugin, selector)` 让组件订阅插件状态。
+### 动态插件查找
 
-### 动态描述符
-
-当应用数据在运行时选择能力时，先通过应用维护的允许描述符映射解析该值，再把选中的
-描述符传给 `editor.plugin`。`editor.plugin` 只接受描述符。
-
-允许插件缺失时，先检查 `.installed`。调用方明确需要元素插件时才读取
-`.schema.type`，需要主 mark 时才读取 `.schema.key`。Schema 种类不匹配会抛出错误。
-名称不能证明描述符家族，也不提供其精确的 API、update 和 store 类型契约。
+每个查询函数都接受 `PluginHandle` 或其字符串 `key`。当应用数据在运行时选择能力时，先通过应用维护的允许插件句柄白名单解析该值；允许插件缺失时先检查 `hasPlugin(editor, handle)`，再通过 `pluginElementType(editor, handle)` 或 `pluginOptions(editor, handle)` 读取信息。
 
 ## 初始化
 
@@ -137,9 +137,9 @@ export function useBasicEditor() {
 | 步骤                | 行为                                                                                                                           |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | Runtime 状态        | 保留 Plate `editor.id`，并在构造成功后固定 `editor.userId`。                                                                   |
-| 插件访问            | 将已安装 API 发布到 `editor.api[name]`，并通过 `editor.plugin(Plugin)` 解析描述符拥有的 portal。                       |
+| 插件编译            | 将 `plugins` 编译为按优先级排序的 facet 与命令覆盖表，通过 `hasPlugin`、`pluginOptions`、`pluginElementType`、`getPluginStore` 和 `facet` 查询。 |
 | Core plugins        | 解析 core plugins，并用相同 name 的自定义插件替换 core plugins。                                                               |
-| Normalization guard | 包装 `normalizeNode`，让 `editor.api.shouldNormalizeNode(entry)` 可以跳过一次 normalization。                                  |
+| Normalization guard | 编译 `normalizeFacet` 贡献，使插件可跳过或细化 normalization。 |
 | 初始值              | 通过运行时 update 路径初始化 value 和 selection；省略 `initialValue` 时从 schema 的默认 root 内容开始。                       |
 
 `initialValue` 接受 Plate value 或同步返回 value 的函数。远程数据应在创建编辑器前加载。解码器需要已编译的插件模型时，使用回调形式。
@@ -152,55 +152,55 @@ export function useBasicEditor() {
 <API name="Core plugin APIs">
   <APIMethods>
     <APIItem
-      name="editor.api.debug.log"
-      type="(message: string, type?: DebugErrorType, details?: unknown) => void"
+      name="debugLog"
+      type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
     >
       debug logging 启用时记录 debug 消息。
     </APIItem>
     <APIItem
-      name="editor.api.debug.info"
-      type="(message: string, type?: DebugErrorType, details?: unknown) => void"
+      name="debugInfo"
+      type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
     >
       当前 log level 允许时记录 info 消息。
     </APIItem>
     <APIItem
-      name="editor.api.debug.warn"
-      type="(message: string, type?: DebugErrorType, details?: unknown) => void"
+      name="debugWarn"
+      type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
     >
       当前 log level 允许时记录 warning。
     </APIItem>
     <APIItem
-      name="editor.api.debug.error"
-      type="(message: unknown, type?: DebugErrorType, details?: unknown) => void"
+      name="debugError"
+      type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
     >
       默认抛出 `EditorError`。用 `DebugPlugin` 配置 logging 或 `throwErrors`。
     </APIItem>
     <APIItem
-      name="editor.api.html.parse"
-      type="(source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult"
+      name="htmlParse"
+      type="(editor: Editor, source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult"
     >
       使用已安装 target 解析一份完整 semantic HTML document。
     </APIItem>
     <APIItem
-      name="editor.api.html.parseSlice"
-      type="(source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult"
+      name="htmlParseSlice"
+      type="(editor: Editor, source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult"
     >
       使用已安装 target 解析闭合的 HTML insertion slice。只有 mapping 解码出的
       content root 才会出现在 slice 的 `roots` 中。
     </APIItem>
     <APIItem
-      name="editor.api.html.serialize"
-      type="(options?: HtmlEditorSerializeOptions) => HtmlSerializeResult"
+      name="htmlSerialize"
+      type="(editor: Editor, options?: HtmlEditorSerializeOptions) => HtmlSerializeResult"
     >
       序列化当前或指定的完整 document。检查 `result.ok` 后才能读取 `data`。
     </APIItem>
     <APIItem
-      name="editor.api.navigation.flashTarget"
-      type="(options: NavigationFlashTargetOptions) => boolean"
+      name="navigationFeedbackFlashTarget"
+      type="(editor: Editor, options: NavigationFlashTargetOptions) => boolean"
     >
       在发起调用的已挂载 React 视图中高亮元素，不修改文档或选择。
     </APIItem>
-    <APIItem name="editor.api.navigation.clear" type="() => boolean">
+    <APIItem name="navigationFeedbackClear" type="(editor: Editor) => boolean">
       清除当前已挂载视图的反馈，并返回是否存在活动目标。
     </APIItem>
   </APIMethods>
@@ -214,35 +214,35 @@ mutation 通过 `editor.update` 执行。Core Plate 命令位于 transaction 对
 <API name="Core transactions">
   <APITransforms>
     <APIItem
-      name="editor.update(policy).value.replace(input)"
-      type="(input: SnapshotInput) => void"
+      name="editor.update((tx) => valueReplace(tx, input), policy)"
+      type="(tx: Transaction, input: SnapshotInput) => void"
     >
       通过一次配置后的 Plate update 替换主 children、命名 roots、持久化 meta，
       并可同时设置 selection，输入中的 records 会加入编辑器已有的记录。其他顶层字段会被拒绝。
     </APIItem>
     <APIItem
-      name="editor.update((tx) => tx.nodes.insert(node, options))"
-      type="(node: Descendant, options?: NodeInsertNodesOptions) => void"
+      name="editor.update((tx) => nodesInsert(tx, node, options))"
+      type="(tx: Transaction, node: Descendant, options?: NodeInsertNodesOptions) => void"
     >
-      通过 Plate node transaction group 插入一个 node 或 fragment。
+      在 Plate 事务中插入一个 node 或 fragment。
     </APIItem>
     <APIItem
-      name="editor.update((tx) => tx.nodes.set(props, options))"
-      type="(props: Partial<Descendant>, options?: NodeSetNodesOptions) => void"
+      name="editor.update((tx) => nodesSet(tx, props, options))"
+      type="(tx: Transaction, props: Partial<Descendant>, options?: NodeSetNodesOptions) => void"
     >
-      通过 Plate node transaction group 更新匹配节点。
+      在 Plate 事务中更新匹配节点。
     </APIItem>
     <APIItem
-      name="editor.update((tx) => tx.marks.toggle(key, value))"
-      type="(key: string, value?: unknown) => void"
+      name="editor.update((tx) => marksToggle(tx, key, value))"
+      type="(tx: Transaction, key: string, value?: unknown) => void"
     >
-      通过 Plate mark transaction group 切换 inline mark。
+      在 Plate 事务中切换 inline mark。
     </APIItem>
     <APIItem
-      name="editor.update((tx) => tx.selection.select(location))"
-      type="(location: Location) => void"
+      name="editor.update((tx) => selectionSelect(tx, location))"
+      type="(tx: Transaction, location: Location) => void"
     >
-      通过 Plate selection transaction group 更新当前 selection。
+      在 Plate 事务中更新当前 selection。
     </APIItem>
   </APITransforms>
 </API>

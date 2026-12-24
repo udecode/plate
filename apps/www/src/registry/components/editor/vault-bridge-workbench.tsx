@@ -27,7 +27,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  createEditorView,
+  createView,
   type Descendant,
   type EditorDocumentValue,
   type Path,
@@ -314,7 +314,7 @@ const stageProposal = (
 ) => {
   const live = valueGet(editor).children;
 
-  createEditorView(editor, { authorId: proposal.authorId }).update((tx) => {
+  createView(editor, { authorId: proposal.authorId }).update((tx) => {
     tx.history.skip();
     authoredPropose(tx, {
       changeId: proposal.id,

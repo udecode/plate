@@ -23,6 +23,11 @@ import {
   isTextNode,
 } from './types';
 
+const pathKey = (root: string | undefined, path: Path) =>
+  `${root ?? ''}:${path.join(',')}`;
+
+const parentOf = (path: Path) => path.slice(0, -1);
+
 export const createDefaultChildForElement = (
   draft: TxDraft,
   parentType: string
@@ -74,11 +79,11 @@ export const repairEmptyElements = (draft: TxDraft): void => {
     const step = draft.recordedSteps[i];
     const moved = step.kind === 'moveNode';
     if (moved || (step.kind === 'spliceChildren' && step.removed.length > 0)) {
-      const path = moved ? step.from.slice(0, -1) : step.path;
+      const path = moved ? parentOf(step.from) : step.path;
       if (!path.length) continue;
       const origRoot = normalizeRoot(moved ? step.fromRoot : step.root);
-      const origKey = `${origRoot ?? ''}:${path.join(',')}`;
-      const forceSel = draft.pendingEmptyRepairForceSel?.has(origKey) ?? false;
+      const forceSel =
+        draft.pendingEmptyRepairForceSel?.has(pathKey(origRoot, path)) ?? false;
       const mapped: [Path, string | undefined] = [path, origRoot];
       let retained = true;
       for (let j = i + 1; retained && j < draft.recordedSteps.length; j += 1) {
@@ -86,7 +91,7 @@ export const repairEmptyElements = (draft: TxDraft): void => {
       }
       const [mappedPath, mappedRoot] = mapped;
       if (!retained || !mappedPath.length) continue;
-      const key = `${mappedRoot ?? ''}:${mappedPath.join(',')}`;
+      const key = pathKey(mappedRoot, mappedPath);
       if (!targets.has(key)) {
         targets.set(key, [mappedPath, mappedRoot, forceSel]);
       }
@@ -164,15 +169,16 @@ export const repairInlineBoundaries = (draft: TxDraft): void => {
     } else if (step.kind === 'splitNode' || step.kind === 'joinNodes') {
       const { path, root } = step;
       const split = step.kind === 'splitNode';
-      if (path.length > 1) push(path.slice(0, -1), root);
+      const parent = parentOf(path);
+      if (path.length > 1) push(parent, root);
       if (split) push(path, root);
       const idx = path.at(-1);
       if (idx !== undefined && (split || idx > 0)) {
-        push([...path.slice(0, -1), idx + (split ? 1 : -1)], root);
+        push([...parent, idx + (split ? 1 : -1)], root);
       }
     } else if (step.kind === 'moveNode') {
-      if (step.from.length > 1) push(step.from.slice(0, -1), step.fromRoot);
-      if (step.to.length > 1) push(step.to.slice(0, -1), step.toRoot);
+      if (step.from.length > 1) push(parentOf(step.from), step.fromRoot);
+      if (step.to.length > 1) push(parentOf(step.to), step.toRoot);
       push(step.to, step.toRoot, true);
     } else if (step.kind === 'rootOp' && step.op === 'create') {
       push([], step.root, true);
@@ -181,7 +187,7 @@ export const repairInlineBoundaries = (draft: TxDraft): void => {
   if (!targets.length) return;
   const byKey = new Map<string, InlineTarget>();
   for (const t of targets) {
-    const key = `${t[1] ?? ''}:${t[0].join(',')}`;
+    const key = pathKey(t[1], t[0]);
     const prev = byKey.get(key);
     if (!prev || (t[2] && !prev[2])) byKey.set(key, t);
   }

@@ -12,6 +12,9 @@ import {
   nodesGet,
   nodesIsEmpty,
   selectionGet,
+  getPluginStore,
+  pluginElementType,
+  hasPlugin,
 } from 'platejs';
 import {
   type AIPluginState,
@@ -24,6 +27,7 @@ import {
 import {
   type Editor,
   type RenderNodeWrapperProps,
+  toReactPlugin,
   type WrapRootProps,
   useEditor,
   useEditorSelector,
@@ -85,11 +89,11 @@ const hasDetachedDraft = (state: Pick<AIPluginState, 'draftNodes' | 'mode'>) =>
   state.mode === 'detached' && state.draftNodes.length > 0;
 
 const isTableStructure = (editor: Editor, element: ElementNode) =>
-  [BaseTablePlugin, BaseTableRowPlugin, BaseTableCellPlugin].some((plugin) => {
-    const table = editor.plugin(plugin);
-
-    return table.installed && element.type === table.schema.type;
-  });
+  [BaseTablePlugin, BaseTableRowPlugin, BaseTableCellPlugin].some(
+    (plugin) =>
+      hasPlugin(editor, plugin) &&
+      element.type === pluginElementType(editor, plugin)
+  );
 
 /**
  * The anchored block hosts the draft preview and the menu while inline AI is
@@ -100,7 +104,10 @@ const hostsInlineAI = ({
   editor,
   element,
 }: Readonly<{ editor: Editor; element: ElementNode }>) => {
-  const state = resolveOwnerEditor(editor).plugin(AIPlugin).store.get();
+  const state = getPluginStore<AIPluginState>(
+    resolveOwnerEditor(editor),
+    AIPlugin
+  ).get();
 
   if (!state.anchorKey || editor.key(element) !== state.anchorKey) {
     return false;
@@ -130,7 +137,7 @@ function AIInlinePreview({
   const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
   const replacesEmptyParagraph = useEditorSelector((current) => {
     const paragraph = nodesGet(current, element, {
-      type: current.plugin(BaseParagraphPlugin).schema.type,
+      type: pluginElementType(current, BaseParagraphPlugin),
     });
 
     return !!paragraph && nodesIsEmpty(current, paragraph[0]);
@@ -192,11 +199,11 @@ function AIIntegration({ children }: WrapRootProps) {
   return <InlineAIChatContext value={chat}>{children}</InlineAIChatContext>;
 }
 
-const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
+const AIInlinePlugin = toReactPlugin(AIPlugin, {
   render: {
     // Publishing an attribute on the anchor re-renders it, so `wrapNode`
     // matches again when the menu opens, a draft lands, or both close.
-    useViewElementAttributes() {
+    useViewElementAttributes: (() => {
       const draft = usePluginStore(AIPlugin, hasDetachedDraft);
       const key = usePluginStore(AIPlugin, (state) =>
         state.open || hasDetachedDraft(state) ? state.anchorKey : null
@@ -212,7 +219,7 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
             : { 'data-editor-ai-menu-anchor': '' },
         },
       ];
-    },
+    }) as any,
   },
   slots: {
     wrapNode: {
@@ -244,11 +251,9 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
         if (!block) return false;
 
         const [node] = block;
-        const paragraph = editor.plugin(BaseParagraphPlugin);
-
         if (
-          !paragraph.installed ||
-          node.type !== paragraph.schema.type ||
+          !hasPlugin(editor, BaseParagraphPlugin) ||
+          node.type !== pluginElementType(editor, BaseParagraphPlugin) ||
           !nodesIsEmpty(editor, node)
         ) {
           return false;
@@ -262,17 +267,17 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
       // `AIIntegration` ends the request once the session stops.
       handler: ({ editor }) => {
         const ownerEditor = resolveOwnerEditor(editor);
-        const ownerAI = ownerEditor.plugin(AIPlugin);
-        const snapshot = ownerAI.installed ? ownerAI.store.get() : store.get();
+        const snapshot = getPluginStore<AIPluginState>(
+          ownerEditor,
+          AIPlugin
+        ).get();
         if (snapshot.status === 'streaming') {
-          if (ownerAI.installed) aiStop(ownerEditor);
-          else api.stop();
+          aiStop(ownerEditor);
 
           return true;
         }
         if (snapshot.open || (snapshot.draftNodes?.length ?? 0) > 0) {
-          if (ownerAI.installed) aiHide(ownerEditor);
-          else api.hide();
+          aiHide(ownerEditor);
 
           return true;
         }
@@ -281,7 +286,7 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
       },
     },
   },
-}));
+});
 
 /**
  * Creates the AI plugin kit. Pass `presentation` (for example your app's static

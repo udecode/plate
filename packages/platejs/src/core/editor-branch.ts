@@ -12,6 +12,10 @@ import type {
   Editor,
   EditorAdmissionCheck,
 } from './editor-types';
+import type { Plugin } from './facet';
+import { capabilityFacet } from './facets';
+import { compilePlugins } from './plugin';
+import { copyPluginStores } from './plugin-stores';
 import {
   asObject,
   isFunction,
@@ -19,13 +23,6 @@ import {
   isString,
   nonEmptyString,
 } from './plugin-utils';
-import {
-  type AnyPlugin,
-  createKit,
-  type CreateKitOptions,
-  createStateStore,
-  type StateStore,
-} from './plugins';
 import { HOOK_BEFORE_COMMIT, HOOK_PROJECT_READ } from './ports';
 import type {
   Decoration,
@@ -38,7 +35,6 @@ import { childrenGet, nodeGet, valueGet } from './queries/roots';
 import { selectionGet } from './queries/selection';
 import { validateRecordSets } from './schema';
 import { createDocumentSession, type InternalSession } from './session';
-import { StandardSurfacesPlugin } from './standard-surfaces';
 import { clampLeafOffset } from './tx-delete';
 import { optRoot } from './tx-utils';
 import {
@@ -63,20 +59,10 @@ const initEmptyChunkedValue = (
   );
 };
 
-const cloneStores = <T extends object>(
-  src: Map<symbol, StateStore<T>>,
-  dst: Map<symbol, StateStore<T>>
-) => {
-  for (const [lineage, store] of src) {
-    dst.set(lineage, createStateStore(cloneValue(store.snapshot()) as T));
-  }
-};
-
 /** Creates an isolated, independent branch editor preserving state/guards without double-projection or activate() side effects. */
 export function createCoreBranch(
   editorOrId: Editor | string,
-  valueOrOptions?: DocumentValue | Record<string, unknown>,
-  defaultSurfaces?: CreateKitOptions['surfaces']
+  valueOrOptions?: DocumentValue | Record<string, unknown>
 ): Editor & {
   readonly destroy: () => void;
   readonly id: string;
@@ -98,11 +84,11 @@ export function createCoreBranch(
       id: `${id}_session`,
     }) as InternalSession;
     if (isEmpty) initEmptyChunkedValue(branchSession, initialVal);
-    branchEditor = createEditor(
-      createKit([], { surfaces: defaultSurfaces }),
-      branchSession,
-      { id }
-    );
+    branchEditor = createEditor({
+      id,
+      plugins: [],
+      session: branchSession,
+    });
   } else {
     const opts = asObject(valueOrOptions);
     id = nonEmptyString(opts?.id) ?? `branch_${editorOrId.id}_${branchCounter}`;
@@ -124,7 +110,7 @@ export function createCoreBranch(
     if (explicit) {
       validateRecordSets(
         explicit.records,
-        editorOrId.kit.schema.validateRecord
+        editorOrId.state.schema.validateRecord
       );
     }
     const initialVal = cloneDocument(
@@ -134,14 +120,24 @@ export function createCoreBranch(
           : rawSession.valueRef)
     );
 
-    const branchKitPlugins: AnyPlugin[] = [];
+    const rootControls = EDITOR_INTERNALS.get(
+      srcControls?.parentEditor ?? editorOrId
+    );
+    const srcRawPlugins = (
+      srcControls?.getPlugins?.() ??
+      rootControls?.getPlugins?.() ??
+      editorOrId.state.plugins
+    ).rawPlugins;
+
+    const branchPlugins: Plugin[] = [];
     const strippedGuards: EditorAdmissionCheck[] = [];
-    for (const entry of editorOrId.kit.pluginsOrdered) {
-      if (entry.handle.key === 'sync') continue;
-      if (isProjectedView && entry.handle.spec.capabilities) {
-        const caps = isFunction(entry.handle.spec.capabilities)
-          ? entry.handle.spec.capabilities(entry.options)
-          : entry.handle.spec.capabilities;
+    for (const plugin of srcRawPlugins) {
+      const pKey =
+        isObj(plugin) && isString(plugin.key) ? plugin.key : undefined;
+      if (pKey === 'sync') continue;
+      if (isProjectedView) {
+        const compiled = compilePlugins([plugin]);
+        const caps = compiled.getFacet(capabilityFacet);
         if (caps.some((c) => (c.hookMask & HOOK_PROJECT_READ) !== 0)) {
           if (
             rawSession &&
@@ -159,13 +155,7 @@ export function createCoreBranch(
           continue;
         }
       }
-      const clonedOpts = cloneValue(entry.options);
-      branchKitPlugins.push(
-        entry.source ??
-          (Object.keys(clonedOpts).length
-            ? entry.handle.configure(clonedOpts)
-            : entry.handle)
-      );
+      branchPlugins.push(plugin);
     }
 
     const branchSession = createDocumentSession(initialVal, {
@@ -184,32 +174,16 @@ export function createCoreBranch(
       for (const [field, val] of rawSession.stateFields) {
         branchSession.stateFields.set(field, cloneValue(val));
       }
-      cloneStores(rawSession.pluginStates, branchSession.pluginStates);
-      cloneStores(rawSession.pluginViewStores, branchSession.pluginViewStores);
     }
 
-    const rootControls = EDITOR_INTERNALS.get(
-      srcControls?.parentEditor ?? editorOrId
-    );
-    const srcExtensions = (
-      srcControls?.getExtensions?.() ??
-      rootControls?.getExtensions?.() ??
-      editorOrId.kit.extensions
-    ).rawExtensions;
-
-    branchEditor = createEditor(
-      createKit(branchKitPlugins, {
-        ...(srcExtensions.length ? { extensions: srcExtensions } : {}),
-        surfaces: editorOrId.kit.surfaces.defaults,
-      }),
-      branchSession,
-      {
-        clonePluginOptions: true,
-        id,
-        skipPluginActivation: true,
-        ...(userId ? { userId } : {}),
-      }
-    );
+    branchEditor = createEditor({
+      id,
+      plugins: branchPlugins,
+      session: branchSession,
+      skipPluginActivation: true,
+      ...(userId ? { userId } : {}),
+    });
+    copyPluginStores(editorOrId, branchEditor);
     if (!explicit && rawSession) {
       setBranchSourceMeta(branchEditor, {
         isProjectedView,
@@ -278,12 +252,7 @@ export function createCoreBranch(
 export const createBranch = (
   editorOrId: Editor | string,
   valueOrOptions?: DocumentValue | Record<string, unknown>
-): EditorBranch =>
-  createCoreBranch(
-    editorOrId,
-    valueOrOptions,
-    StandardSurfacesPlugin.spec.surfaces
-  ) as EditorBranch;
+): EditorBranch => createCoreBranch(editorOrId, valueOrOptions);
 
 function resolveDefaultTextPoint(editor: Editor): Point {
   const sel = selectionGet(editor);

@@ -223,8 +223,8 @@ if (!inserted) {
 #### `blocksDuplicate(tx, options?)`
 
 Duplicate the targeted blocks after the last matching block. The copy runs
-`editorReads.slice.export`, then `editorReads.slice.landing` with a `beside`
-target, so read middleware shapes it as it shapes a paste.
+`sliceExportFacet`, then `sliceLandingFacet` with a `beside`
+target, so landing hooks shape it as they shape a paste.
 
 #### `blocksReset(tx, options?)`
 
@@ -625,18 +625,20 @@ updates run deterministic corrections over ranges changed by the transaction.
 
 ## Canonical change methods
 
-#### `tx.changes.apply(change: DocumentChange)`
+#### `editor.applySteps(steps, meta?)`
 
-Apply one root-aware canonical document change to the active draft. This is the
-adapter and history boundary for serialized or remote changes; ordinary editing
-uses semantic transaction groups.
+Apply a batch of canonical document steps to the editor. This is the adapter
+and history boundary for serialized or remote changes; ordinary editing uses
+direct transaction verbs inside `editor.update((tx) => ...)`.
 
-```javascript
-editor.update({ tags: "remote-import" }, (tx) => {
-  tx.changes.apply(DocumentChange.fromJSON(remoteChange));
-});
+```ts
+import type { Editor, Step } from "platejs";
+
+export function applyRemoteSteps(editor: Editor, steps: readonly Step[]) {
+  editor.applySteps(steps, { origin: "remote-import" });
+}
 ```
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['editorCommands', 'defineCommand', 'transformTextCapitalization', 'nodeWriteVeto', 'authoredVeto']} />
+<ApiReference entrypoint="platejs" symbols={['InsertText', 'InsertBreak', 'ReplaceSlice', 'defineCommand', 'transformTextCapitalization', 'nodeWriteVeto', 'authoredVeto']} />

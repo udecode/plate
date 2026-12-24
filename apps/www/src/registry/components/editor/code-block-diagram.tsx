@@ -22,6 +22,8 @@ import {
   nodesReplaceChildren,
   nodesSet,
   uniqueHolder,
+  hasPlugin,
+  pluginElementType,
 } from 'platejs';
 import {
   BaseBoardPlugin,
@@ -80,10 +82,16 @@ const labelParagraph = (text: string) => [
 ];
 
 const readExplainerBoard = (editor: Editor, boardId: string) => {
-  const board = editor.plugin(BaseBoardPlugin);
-  const entry = board.installed ? nodesById(editor, boardId) : null;
+  const entry = hasPlugin(editor, BaseBoardPlugin)
+    ? nodesById(editor, boardId)
+    : null;
 
-  if (!entry || entry.node.type !== board.schema.type) return null;
+  if (
+    !entry ||
+    entry.node.type !== pluginElementType(editor, BaseBoardPlugin)
+  ) {
+    return null;
+  }
 
   const shapes: ExplainerBoardShapeLike[] = boardShapes(
     editor,
@@ -128,14 +136,12 @@ const readExplainerBoard = (editor: Editor, boardId: string) => {
 
 /** The id of the first board in the document that has one, or null. */
 export const findFirstBoardId = (editor: Editor): string | null => {
-  const board = editor.plugin(BaseBoardPlugin);
-
-  if (!board.installed) return null;
+  if (!hasPlugin(editor, BaseBoardPlugin)) return null;
 
   for (const node of childrenGet(editor)) {
     if (
       isElementNode(node) &&
-      node.type === board.schema.type &&
+      node.type === pluginElementType(editor, BaseBoardPlugin) &&
       typeof node.id === 'string' &&
       node.id
     ) {
@@ -180,7 +186,7 @@ export const syncDiagramToBoard = (
     )
     .map((shape) => shape.shapeId);
 
-  const history = editor.plugin(HistoryPlugin).installed;
+  const history = hasPlugin(editor, HistoryPlugin);
 
   editor.update((tx) => {
     if (history) tx.history.newBatch();

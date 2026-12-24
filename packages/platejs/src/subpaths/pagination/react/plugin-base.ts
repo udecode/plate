@@ -1,11 +1,13 @@
 import {
-  createStateStore,
   definePlugin,
   type Editor,
+  getPluginStore,
+  pluginOptions,
+  pluginStoreFacet,
+  provide,
   recordsGet,
   type StateStore,
 } from '../../../core';
-import { getRawSession } from '../../../core/commit-pipeline';
 import {
   DEFAULT_PAGE_GAP,
   DEFAULT_PAGE_SETTINGS,
@@ -13,14 +15,10 @@ import {
 } from '../../../pagination';
 import type { PaginationState } from './types';
 
-const PAGINATION_STATE_STORES =
-  /*#__PURE__*/
-  new WeakMap<object, StateStore<PaginationState>>();
-
 const readInitialPaginationState = (editor: Editor): PaginationState => {
-  const opts = editor.kit.pluginsByKey.get('pagination')?.options as
-    | { readonly initialState?: Partial<PaginationState> }
-    | undefined;
+  const opts = pluginOptions<{
+    readonly initialState?: Partial<PaginationState>;
+  }>(editor, 'pagination');
   return {
     enabled: opts?.initialState?.enabled ?? true,
     page: opts?.initialState?.page ?? DEFAULT_PAGE_SETTINGS,
@@ -32,28 +30,22 @@ const readInitialPaginationState = (editor: Editor): PaginationState => {
 export function getPaginationStore(
   editor: Editor
 ): StateStore<PaginationState> {
-  const session = getRawSession(editor);
-  let store = PAGINATION_STATE_STORES.get(session);
-  if (!store) {
-    store = createStateStore<PaginationState>(
-      readInitialPaginationState(editor)
-    );
-    PAGINATION_STATE_STORES.set(session, store);
+  const store = getPluginStore<PaginationState>(editor, 'pagination');
+  const cur = store.snapshot();
+  if (
+    cur.enabled === undefined ||
+    cur.page === undefined ||
+    cur.pageGap === undefined
+  ) {
+    const defaults = readInitialPaginationState(editor);
+    store.set({
+      enabled: cur.enabled ?? defaults.enabled,
+      page: cur.page ?? defaults.page,
+      pageGap: cur.pageGap ?? defaults.pageGap,
+    });
   }
   return store;
 }
-
-const bindPaginationStore = (
-  editor: Editor,
-  state: StateStore<PaginationState>
-): void => {
-  const session = getRawSession(editor);
-  const prior = PAGINATION_STATE_STORES.get(session);
-  if (prior && prior !== state) {
-    state.set(prior.get());
-  }
-  PAGINATION_STATE_STORES.set(session, state);
-};
 
 /** Returns whether pagination layout is currently enabled on `editor`. */
 export function paginationIsEnabled(editor: Editor): boolean {
@@ -116,28 +108,15 @@ export function paginationSetPageGap(editor: Editor, pageGap: number): void {
 }
 
 export const ReactPaginationBase = definePlugin({
-  activate: ({ editor, state }) => {
-    bindPaginationStore(editor as Editor, state as StateStore<PaginationState>);
-  },
-  api: ({ editor, state }) => {
-    bindPaginationStore(editor, state);
-    return {
-      getEnabled: (): boolean => paginationGetEnabled(editor),
-      getPage: (): PageSettings => paginationGetPage(editor),
-      getPageGap: (): number => paginationGetPageGap(editor),
-      isEnabled: (): boolean => paginationIsEnabled(editor),
-      setEnabled: (enabled: boolean): void =>
-        paginationSetEnabled(editor, enabled),
-      setPage: (page: PageSettings): void => paginationSetPage(editor, page),
-      setPageGap: (pageGap: number): void =>
-        paginationSetPageGap(editor, pageGap),
-      toggle: (): boolean => paginationToggle(editor),
-    };
-  },
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: {
+        enabled: true,
+        page: DEFAULT_PAGE_SETTINGS,
+        pageGap: DEFAULT_PAGE_GAP,
+      },
+      key: 'pagination',
+    }),
+  ],
   key: 'pagination',
-  stateFields: () => ({
-    enabled: true,
-    page: DEFAULT_PAGE_SETTINGS,
-    pageGap: DEFAULT_PAGE_GAP,
-  }),
 });

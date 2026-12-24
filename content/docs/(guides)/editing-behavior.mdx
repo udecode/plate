@@ -140,35 +140,32 @@ export const AppHeadingPlugin = HeadingPlugin.configure({
 Use `start: 'lift'` for nested blocks that should move out one ancestor level.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { schema } from 'platejs';
+import { schema, editingRuleFacet, provide, schemaContribution } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const QuoteItemPlugin = definePlugin('quoteItem', {
-  rules: {
-    delete: {
-      start: 'lift',
-    },
-  },
-  schema: {
+export const QuoteItemPlugin = definePlugin({ key: 'quoteItem', build() { return [schemaContribution({
     element: {
       content: schema.content.text({ default: 'text', min: 1 }),
       type: 'quote_item',
     },
-  },
-});
+  }, 'quoteItem'), provide(editingRuleFacet, { pluginKey: 'quoteItem', rules: {
+    delete: {
+      start: 'lift',
+    },
+  }, type: 'quoteItem' })]; } });
 ```
 
 When a selection spans multiple blocks, Plate deletes the selected content and
-then calls `tx.nodes.merge(...)` at the end boundary. That means cross-block
+then calls `nodesMerge(tx, ...)` at the end boundary. That means cross-block
 deletion can still enter the merge pipeline below.
 
 ## Merge behavior
 
 Merge behavior decides whether two nodes can join and whether empty nodes at the boundary disappear.
 
-`tx.nodes.merge(...)` evaluates Plate's internal
-`editorReads.nodes.shouldMergeNodesRemovePrevNode` descriptor before it applies
-the merge. It skips the descriptor when the previous block is empty and fills a
+`nodesMerge(tx, ...)` evaluates Plate's `editingRuleFacet` merge rules
+(`rules.merge.removeEmpty`) before it applies
+the merge. It skips empty-block removal when the previous block is empty and fills a
 required `schema.content.prefix` slot, such as a title. The next sibling's
 content must also fit that slot as it stands, with no required block left to
 build, and the update must not have moved the empty block into its slot or
@@ -177,8 +174,8 @@ The next sibling may hold only text and inlines and may own no content root,
 neither block may be a void, an atom or read-only, and an empty next sibling must
 carry the empty block's text properties. The empty block then keeps its slot and takes the content. An editor
 with
-[`AuthoredPlugin`](/docs/authored-changes) still evaluates the descriptor.
-Plate's merge-rule middleware adds three important guards:
+[`AuthoredPlugin`](/docs/authored-changes) still evaluates merge rules.
+Plate's merge-rule policy adds three important guards:
 
 | Case | Behavior |
 | --- | --- |
@@ -218,9 +215,9 @@ export const StableCalloutPlugin = CalloutPlugin.configure({
 
 <Callout>
   Merge rules are not table cell merge commands. `rules.merge` protects
-  document structure during node joins. Table cell merge and split commands live
-  on `tx.plugin(TablePlugin).merge()` and `tx.plugin(TablePlugin).split()`,
-  using `TablePlugin` from `platejs/table/react`.
+  document structure during node joins. Table cell merge and split commands are
+  `tableMerge(tx)` and `tableSplit(tx)` from `platejs/table` (with `TablePlugin`
+  from `platejs/table/react`).
 </Callout>
 
 ## Normalize behavior
@@ -291,7 +288,7 @@ with its canonical owner.
 | `rules.normalize` | Core rule engine plus feature plugin definition | [Plugin Rules](/docs/plugin-rules#rulesnormalize) |
 | `rules.selection` | Affinity core plugin plus feature plugin definition | [Plugin Rules](/docs/plugin-rules#rulesselection) |
 | `nodesMerge(tx, ...)` | Plate transaction verb | [Transforms](/docs/api/editor-transforms#nodesmergetx-options) |
-| `editorReads.nodes.shouldMergeNodesRemovePrevNode` | Internal Plate descriptor extended by Plate merge-rule middleware | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
+| `editingRuleFacet` | Facet collecting declarative break, merge, normalize, and selection rules | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
 | `tableMerge(tx)` | Table feature package | [Table](/docs/table#editing-behavior) |
 
 
@@ -307,7 +304,7 @@ Further relevant writes queue affected entries in a bounded worklist, so a local
 edit does not require a whole-document scan. Each correction must converge and
 repair a concrete violation with transaction methods.
 
-Use `tx.nodes.unset('url', { at })` to delete an optional field. Valid property
+Use `nodesUnset(tx, 'url', { at })` to delete an optional field. Valid property
 values are determined by the installed schema. Imported `DocumentChange` values
 must validate against that schema; they are not accepted for later repair.
 

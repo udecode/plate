@@ -1,7 +1,12 @@
 'use client';
 
 import { ArrowUpToLine, SlidersHorizontalIcon } from 'lucide-react';
-import { type Value, isElementNode, childrenGet } from 'platejs';
+import {
+  type Value,
+  isElementNode,
+  childrenGet,
+  getPluginStore,
+} from 'platejs';
 import {
   BaseAudioPlugin,
   BaseFilePlugin,
@@ -9,7 +14,12 @@ import {
   BaseVideoPlugin,
 } from 'platejs/media';
 import { createEditor, EditorRoot } from 'platejs/react';
-import { type UploadHandler, UploadPlugin, uploadSubmit } from 'platejs/upload';
+import {
+  type UploadHandler,
+  UploadPlugin,
+  type UploadPluginState,
+  uploadSubmit,
+} from 'platejs/upload';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -219,13 +229,16 @@ export default function UploadDemo({
 
   React.useEffect(() => session.browserUploads?.dispose, [session]);
   React.useEffect(() => {
-    const uploads = session.editor.plugin(UploadPlugin);
-    const upload = uploads.store.get('upload');
-    const onError = uploads.store.get('onError');
+    const uploadStore = getPluginStore<UploadPluginState>(
+      session.editor,
+      UploadPlugin
+    );
+    const upload = uploadStore.get('upload');
+    const onError = uploadStore.get('onError');
 
     if (!session.browserUploads || !upload) return undefined;
 
-    uploads.store.set({
+    uploadStore.set({
       onError: (failure) => {
         if ('file' in failure && failure.file === failOnceRef.current) {
           failOnceRef.current = null;
@@ -259,7 +272,8 @@ export default function UploadDemo({
       uploadSubmit(session.editor, [failOnceRef.current], { slot });
     }
 
-    return () => uploads.store.set({ onError, upload });
+    return () =>
+      getPluginStore(session.editor, UploadPlugin).set({ onError, upload });
   }, [session]);
   React.useEffect(() => {
     session.browserUploads?.setSimulatedDelayMs(delayMs);
@@ -267,8 +281,7 @@ export default function UploadDemo({
 
   const trySample = async () => {
     const { editor } = session;
-    const uploads = editor.plugin(UploadPlugin);
-    const tasks = uploads.store.get('tasks');
+    const tasks = getPluginStore(editor, UploadPlugin).get('tasks');
     const children = childrenGet(editor);
     const slot = children
       .map((node, index) =>

@@ -8,6 +8,7 @@ import {
   RotateCcwIcon,
   ScissorsIcon,
 } from 'lucide-react';
+import { hasPlugin } from 'platejs';
 import type {
   LineNumberRestartMode,
   PagelessWidthPreset,
@@ -319,11 +320,11 @@ export function PageSetupDialogContent({
 
   const handleRefreshFields = () => {
     if (!editor || readOnly) return;
-
-    const pagination = editor.plugin(PaginationPlugin);
     refreshPageChrome(
       editor,
-      pagination.installed ? paginationGetPage(editor) : undefined,
+      hasPlugin(editor, PaginationPlugin)
+        ? paginationGetPage(editor)
+        : undefined,
       { root }
     );
     onFieldsRefreshed?.();

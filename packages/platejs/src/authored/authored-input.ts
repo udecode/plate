@@ -1,5 +1,6 @@
 import {
   AuthoredPolicyPort,
+  childrenGet,
   type Editor,
   type Selection,
   type Transaction,
@@ -12,6 +13,7 @@ import {
 } from '../core';
 import { getEditorViewAuthored } from '../core/view-authored-state';
 import type { AuthoredApi } from './contracts';
+import { isStruckNode, isVoidElementLike } from './node-helpers';
 
 function inputMode(editor: Editor) {
   const view = getEditorViewAuthored(editor);
@@ -35,7 +37,19 @@ export function applyAuthoredEdit(
 ): boolean {
   const mode = inputMode(editor);
   if (mode === 'preview') return true;
-  if (mode !== 'propose') return false;
+  if (mode !== 'propose') {
+    if (
+      text &&
+      !text.includes('\n') &&
+      childrenGet(editor, root).every(
+        (b) => isVoidElementLike(editor, b) || isStruckNode(b)
+      )
+    ) {
+      textInsert(tx, text, { root });
+      return true;
+    }
+    return false;
+  }
   if (sel && sel.kind !== 'text' && sel.kind !== 'node') return false;
   if (text) {
     if (text.includes('\n')) return false;

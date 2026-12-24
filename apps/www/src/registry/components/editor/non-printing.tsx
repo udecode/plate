@@ -1,6 +1,7 @@
 'use client';
 
 import { PilcrowIcon } from 'lucide-react';
+import { pluginShortcuts } from 'platejs';
 import { NonPrintingPlugin, useNonPrinting } from 'platejs/non-printing/react';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
@@ -131,7 +132,7 @@ export function NonPrintingToolbarButton(
       {...props}
       enabled={enabled}
       onToggle={toggle}
-      shortcutKeys={editor.plugin(NonPrintingPlugin).shortcuts.toggle?.keys}
+      shortcutKeys={pluginShortcuts(editor, NonPrintingPlugin).toggle?.keys}
     />
   );
 }

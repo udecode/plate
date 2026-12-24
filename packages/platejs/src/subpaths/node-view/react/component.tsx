@@ -4,10 +4,13 @@ import { jsx } from 'react/jsx-runtime';
 import {
   type Descendant,
   type Editor,
+  editOnlyFacet,
   type ElementNode,
+  facet,
+  injectFacet,
   isTextNode,
-  type Path,
   nodeKey as plateNodeKey,
+  type Path,
 } from '../../../core';
 import { editOnly } from '../../../core/edit-only';
 import { isIOSBrowser, keepsIOSWidgetContents } from '../../../dom/platform';
@@ -53,8 +56,8 @@ export function getAdaptedNodeMeta(
   node: ElementNode,
   contentDOM: HTMLElement | null
 ): AdaptedNodeMeta {
-  const isVoid = editor.kit.schema.isVoid(node.type);
-  const isInline = editor.kit.schema.isInline(node.type);
+  const isVoid = editor.state.schema.isVoid(node.type);
+  const isInline = editor.state.schema.isInline(node.type);
   return {
     isInline,
     isTableWidget:
@@ -64,7 +67,7 @@ export function getAdaptedNodeMeta(
       node.children.length > 0,
     isVoid,
     watchEmptyInjects: Boolean(
-      editor.kit.injects?.length &&
+      facet(editor, injectFacet).length &&
       !isVoid &&
       !isInline &&
       node.children.length === 1 &&
@@ -83,7 +86,8 @@ export const DefaultPromotedElement: React.ComponentType<any> = ({
 }) => {
   const nodeType = node?.type as string | undefined;
   const isInline =
-    nodeType !== undefined && Boolean(editor?.kit?.schema?.isInline(nodeType));
+    nodeType !== undefined &&
+    Boolean(editor?.state?.schema?.isInline(nodeType));
   const useBlock =
     !isInline && !keepsIOSWidgetContents(nodeType, 'portal') && isIOSBrowser();
   return createElement(
@@ -149,8 +153,8 @@ export function renderAdaptedWidgetBody(
     'data-editor-node': 'element',
     'data-editor-node-key': String(nodeKey),
   };
-  const entry = editor.kit.pluginsByKey.get(node.type);
-  const renderAttrs = getPluginRender(entry)?.attributes;
+  const renderEntry = getPluginRender(editor.state.plugins, node.type);
+  const renderAttrs = renderEntry?.render?.attributes;
   if (renderAttrs) {
     mergeNodeAttrs(
       baseAttrs,
@@ -287,7 +291,13 @@ export function renderAdaptedWidgetBody(
           });
         })
       : wrappedContentSlot;
-  const fallback = readOnly && editOnly(entry, 'render');
+  const fallback =
+    readOnly &&
+    editOnly(
+      facet(editor, editOnlyFacet),
+      renderEntry?.pluginKey ?? node.type,
+      'render'
+    );
   const rendered = applyWrappers(
     collectNodeWrapperDescriptors(editor, 'wrapNode', readOnly),
     'wn',

@@ -41,6 +41,7 @@ The default duration is `1600` milliseconds. Pass `NavigationFeedbackPlugin.conf
 Call `navigationFeedbackFlashTarget(editor, options)` from `platejs/react` on the mounted editor returned by `useEditor()`. Resolve an element's `NodeKey` in that view and pass the presentation for this action:
 
 ```tsx title="flash-first-block.tsx" showLineNumbers
+import { hasPlugin } from 'platejs';
 import { NavigationFeedbackPlugin, useEditor, navigationFeedbackFlashTarget } from 'platejs/react';
 
 export function FlashFirstBlock() {
@@ -50,8 +51,7 @@ export function FlashFirstBlock() {
     <button
       type="button"
       onClick={() => {
-        const navigation = editor.plugin(NavigationFeedbackPlugin);
-        if (!navigation.installed) return;
+        if (!hasPlugin(editor, NavigationFeedbackPlugin)) return;
 
         const key = editor.key([0]);
         if (!key) return;
@@ -69,7 +69,7 @@ export function FlashFirstBlock() {
 }
 ```
 
-Check `editor.plugin(NavigationFeedbackPlugin).installed` when the plugin may be disabled (including through another plugin's weak override).
+Check `hasPlugin(editor, NavigationFeedbackPlugin)` when the plugin may be disabled (including through another plugin's weak override).
 
 To highlight a specific inline quote instead of a whole block, pass a non-collapsed `Range` on the calling view:
 

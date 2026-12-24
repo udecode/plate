@@ -115,10 +115,12 @@ export default function InactiveSelectionDemo() {
         scrollMode: 'if-needed',
       });
     }
+    const linkUrl = selectedLink()?.[0].url;
+
     setDraft({
       phrase: selection ? textString(editor, selection) : '',
       suggested,
-      url: selectedLink()?.[0].url ?? suggestedLink.url,
+      url: typeof linkUrl === 'string' ? linkUrl : suggestedLink.url,
     });
   };
 

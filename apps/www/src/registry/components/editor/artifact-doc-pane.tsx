@@ -16,7 +16,7 @@ import type {
   EditorDocumentValue,
   PluginReference,
 } from 'platejs';
-import { historySnapshot, valueGet } from 'platejs';
+import { historySnapshot, valueGet, hasPlugin } from 'platejs';
 import {
   type AgentArtifactDescriptor,
   type ArtifactCheckpoint,
@@ -95,8 +95,10 @@ export const ARTIFACT_PLUGINS: readonly PluginReference[] = [
   ArtifactDesignPlugin,
 ];
 
-export const isLiveSyncPlugin = (plugin: PluginReference) =>
-  plugin.name === 'sync' || plugin.name === 'localSync';
+export const isLiveSyncPlugin = (plugin: PluginReference) => {
+  const { key } = plugin as { readonly key?: string };
+  return key === 'sync' || key === 'localSync';
+};
 
 // Insertions read green and deletions red regardless of the author color.
 const TRACKED_COLORS = [
@@ -156,10 +158,10 @@ function TurnDiff({
   );
   const [basePickerOpen, setBasePickerOpen] = React.useState(false);
   const pendingCount = useEditorSelector(
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      return authored.installed ? authoredChanges(current).items.length : 0;
-    },
+    (current) =>
+      hasPlugin(current, AuthoredPlugin)
+        ? authoredChanges(current).items.length
+        : 0,
     { dependsOn: 'document' }
   );
   const canDecide =
@@ -168,8 +170,7 @@ function TurnDiff({
     !(syncApi !== null && syncStatus.decide === false);
 
   const decidePending = (action: 'accept' | 'reject') => {
-    const authored = editor.plugin(AuthoredPlugin);
-    if (!authored.installed) return;
+    if (!hasPlugin(editor, AuthoredPlugin)) return;
     const changes = authoredChanges(editor).items;
     if (changes.length === 0) return;
     editor.update((tx) => {
@@ -604,8 +605,7 @@ function AuthoredTurnReconciler({
   );
   const authoredStateKey = useEditorSelector(
     (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      if (!authored.installed) return '';
+      if (!hasPlugin(current, AuthoredPlugin)) return '';
       const pendingIds = authoredChanges(current)
         .items.map((item) => item.id)
         .join(',');
@@ -699,8 +699,7 @@ function DocCanvasBody({
   );
   const firstPendingChangeId = useEditorSelector(
     (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      if (!authored.installed) return null;
+      if (!hasPlugin(current, AuthoredPlugin)) return null;
       return authoredChanges(current).items[0]?.id ?? null;
     },
     { dependsOn: 'document' }

@@ -1,5 +1,5 @@
 import { getNodeAt } from './clone';
-import type { Editor } from './editor';
+import type { Editor } from './editor-types';
 import type { RawPath, RawPoint } from './scope-coords';
 import { normalizeRoot } from './step-validate';
 import type { Transaction, TxDraft } from './tx-types';
@@ -12,19 +12,78 @@ export const TX_SURFACE_EDITOR =
   /*#__PURE__*/
   Symbol('platejs.txSurfaceEditor');
 
+export const NOT_INTERCEPTED = Symbol('notIntercepted');
+
 /** Returns the internal mutable draft behind a transaction handle. Restricted to core verbs, queries, authored, history, and sync. */
 export function getTxDraft(tx: Transaction): TxDraft {
   return (tx as Transaction & { [TX_DRAFT]: TxDraft })[TX_DRAFT];
 }
 
+/** Registers a composable interceptor for a core transaction verb on `tx`. Returns a disposer that removes it. */
+export function interceptTxVerb<TFn extends (...args: any[]) => any>(
+  tx: Transaction,
+  verb: TFn,
+  wrapper: (next: TFn, ...args: Parameters<TFn>) => ReturnType<TFn>
+): () => void {
+  const draft = getTxDraft(tx);
+  draft.hasInterceptors = true;
+  let map = draft.verbInterceptors;
+  if (!map) {
+    map = new Map();
+    draft.verbInterceptors = map;
+  }
+  let list = map.get(verb);
+  if (!list) {
+    list = [];
+    map.set(verb, list);
+  }
+  list.push(wrapper);
+  return () => {
+    const cur = draft.verbInterceptors?.get(verb);
+    if (!cur) return;
+    const idx = cur.lastIndexOf(wrapper);
+    if (idx !== -1) cur.splice(idx, 1);
+  };
+}
+
+/** Runs the topmost active verb interceptor for `verb`, or returns `NOT_INTERCEPTED`. */
+export function runVerbInterceptor(
+  draft: TxDraft,
+  verb: (...args: any[]) => unknown,
+  args: readonly unknown[]
+): unknown {
+  const list = draft.verbInterceptors?.get(verb);
+  if (!list || !list.length) return NOT_INTERCEPTED;
+  let depthMap = draft.verbInterceptorDepth;
+  if (!depthMap) {
+    depthMap = new Map();
+    draft.verbInterceptorDepth = depthMap;
+  }
+  const prevIdx = depthMap.has(verb)
+    ? (depthMap.get(verb) as number)
+    : list.length;
+  const nextIdx = prevIdx - 1;
+  if (nextIdx < 0) return NOT_INTERCEPTED;
+  depthMap.set(verb, nextIdx);
+  const nextFn = (...nextArgs: unknown[]) => verb(...nextArgs);
+  try {
+    return list[nextIdx](nextFn, ...args);
+  } finally {
+    if (prevIdx === list.length) depthMap.delete(verb);
+    else depthMap.set(verb, prevIdx);
+  }
+}
+
 /** Returns true when a capability (such as Authored preview/suggest or Details) has intercepted the raw transaction handle. */
 export function isTxIntercepted(draft: TxDraft, fn?: unknown): boolean {
   if (fn !== undefined) {
-    return Boolean(
-      draft.hasInterceptors &&
-      draft.txHandle.nodes !== undefined &&
-      !draft.activeBagFns?.has(fn)
-    );
+    const key = fn as (...args: any[]) => unknown;
+    const list = draft.verbInterceptors?.get(key);
+    if (!list?.length) return false;
+    const prevIdx = draft.verbInterceptorDepth?.has(key)
+      ? (draft.verbInterceptorDepth.get(key) as number)
+      : list.length;
+    return prevIdx > 0;
   }
   return Boolean(
     draft.hasInterceptors ||

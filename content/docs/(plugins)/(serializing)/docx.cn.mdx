@@ -279,39 +279,22 @@ Review 文件包含 Word 显示的内容：文本、批注，以及带作者信�
 插件在 `defineFormats` 中通过 `formats.docx` 负责自身的 Word 导出与导入。声明 `{ encode }` 以输出类型化的 OOXML block、inline、run mark 或 block 属性，声明 `{ decode }`（element 搭配 `node`，mark 搭配 `mark`）将 WordprocessingML IR 读回 Plate 节点，没有原生 Word 形式时声明 `{ dropped }`：
 
 ```ts
-import { definePlugin, property, schema, target } from 'platejs';
+import { definePlugin, property, schema, target, schemaContribution } from 'platejs';
 
-const BadgePlugin = definePlugin('badge', {
-  schema: {
+const BadgePlugin = definePlugin({ key: 'badge', build() { return [schemaContribution({
     element: {
       properties: { label: property.string({ required: true }) },
       void: 'inline',
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: {
-        dropped: 'Word keeps each badge label and drops its badge settings.',
-        text: ({ node }) => `[${node.label}]`,
-      },
-    }),
-});
+  }, 'badge')]; } });
 
-const LockPlugin = definePlugin('lock', {
-  schema: {
+const LockPlugin = definePlugin({ key: 'lock', build() { return [schemaContribution({
     properties: {
       locked: schema.elementProperty(property.boolean(), {
         target: target.not(target.group('inline')),
       }),
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: {
-        dropped: 'Block lock settings are not exported to Word documents.',
-      },
-    }),
-});
+  }, 'lock')]; } });
 ```
 
 - Element 插件可声明 `{ encode }` 返回 `DocxBlock`、`DocxInline` 或 `encodeBlocks`/`encodeInlines` 片段，或声明 `{ dropped, text }` 以写入 `text({ node })` 回退文本并报告警告。

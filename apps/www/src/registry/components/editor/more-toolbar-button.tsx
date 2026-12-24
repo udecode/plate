@@ -8,7 +8,12 @@ import {
   SubscriptIcon,
   SuperscriptIcon,
 } from 'lucide-react';
-import { focusEditor, selectionCollapse } from 'platejs';
+import {
+  focusEditor,
+  selectionCollapse,
+  hasPlugin,
+  pluginShortcuts,
+} from 'platejs';
 import {
   KbdPlugin,
   ScriptPlugin,
@@ -66,28 +71,26 @@ function MountedMoreToolbarButton({
   const inOverflow = useIsInFixedToolbarOverflow();
   const [open, setOpen] = React.useState(false);
   const formatShortcut = useFormatShortcut();
-  const kbdEnabled = editor.plugin(KbdPlugin).installed && !readOnly;
-  const script = editor.plugin(ScriptPlugin);
-  const scriptEnabled = script.installed && !readOnly;
+  const kbdEnabled = hasPlugin(editor, KbdPlugin) && !readOnly;
+  const scriptEnabled = hasPlugin(editor, ScriptPlugin) && !readOnly;
   const superscript = formatShortcut(
-    scriptEnabled ? script.shortcuts.superscript?.keys : undefined
+    scriptEnabled
+      ? pluginShortcuts(editor, ScriptPlugin).superscript?.keys
+      : undefined
   );
   const subscript = formatShortcut(
-    scriptEnabled ? script.shortcuts.subscript?.keys : undefined
+    scriptEnabled
+      ? pluginShortcuts(editor, ScriptPlugin).subscript?.keys
+      : undefined
   );
   const kbdActive = useEditorSelector(
-    (innerEditor) => {
-      const kbd = innerEditor.plugin(KbdPlugin);
-
-      return kbd.installed && kbdIsActive(innerEditor);
-    },
+    (innerEditor) =>
+      hasPlugin(innerEditor, KbdPlugin) && kbdIsActive(innerEditor),
     { dependsOn: ['document', 'selection', 'marks'] }
   );
   const scriptActive = useEditorSelector(
     (innerEditor) => {
-      const innerScript = innerEditor.plugin(ScriptPlugin);
-
-      if (!innerScript.installed) return null;
+      if (!hasPlugin(innerEditor, ScriptPlugin)) return null;
 
       return scriptIsActive(innerEditor, 'sup')
         ? 'sup'

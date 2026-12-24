@@ -283,7 +283,7 @@ const editor = useRootEditor(activeRoot);
 
 #### `useRootEditor(root?, options?)`
 
-在当前活动的 `EditorRoot`、`EditorController` 或 `EditorProvider` 下，为单个根创建具备命令能力的编辑器。其唯一的类型参数为根键（从 `root` 自动推断）；通过 `editor.plugin(Plugin)` 读取插件的精确 API。
+在当前活动的 `EditorRoot`、`EditorController` 或 `EditorProvider` 下，为单个根创建具备命令能力的编辑器。其唯一的类型参数为根键（从 `root` 自动推断）；可在返回的编辑器上直接调用独立插件辅助函数，或通过 `getPluginStore(editor, Plugin)` 读取插件状态。
 
 适用于针对特定根的工具栏或侧边栏命令。传入 `{ readOnly: true }` 可锁定单个句柄（例如实现仅复制的拖拽操作，同时让同一可写区域上的兄弟控件保持可写）。省略 `root` 表示主文档。
 
@@ -295,7 +295,7 @@ const editor = useRootEditor(activeRoot);
 
 嵌套的 `EditorRoot` 是独立的视图，外部 Hook 返回的编辑器绝不会作用于其中。
 
-其 `editor.api.dom` 调用会在所跟随的视图中运行，因此即使焦点已经移到按钮上，它依然可以聚焦所编辑的视图：
+其 DOM 辅助函数（`focusEditor`、`toDOMNode`、`getEditableElement` 等）会在所跟随的视图中运行，因此即使焦点已经移到按钮上，它依然可以聚焦所编辑的视图：
 
 ```tsx
 const note = useRootEditor("note");
@@ -447,7 +447,7 @@ const hidden = lines.length === 0;
 - 列表和普通对象按内容逐层比较，每个值使用 `Object.is` 判断。
 - 文档节点、React 元素、类实例、函数、`Map`、`Set` 和 DOM 节点按引用身份比较。两个文本相同的段落属于两个不同的节点。
 - 单次比较最多计数 100 个值、最深递归 64 层。每个列表项和每个对象字段各计为 1 个值，因此 20 条各含 4 个字段的记录就会达到上限。更大或更深的结果除非返回同一对象引用，否则均视为已变化。
-- 结果中的活动对象（例如编辑器实例或来自 `editor.plugin(Plugin)` 的插件句柄）只要仍是同一对象引用，就视为未变化。请直接选择组件要展示的事实值，而不是持有它的对象。
+- 结果中的活动对象（例如编辑器实例或来自 `getPluginStore(editor, Plugin)` 的 store 实例）只要仍是同一对象引用，就视为未变化。请直接选择组件要展示的事实值，而不是持有它的对象。
 
 在支持选项参数的 Hook 上，`equalityFn` 可替换上述比较逻辑。传入 `equalityFn: Object.is` 即可按引用比较单次调用的结果。当选择器恰好只在内容变化时才返回新对象（例如文档的 `children`）时，可使用它只检查一次引用，而无需逐值比较。当组件必须在选择器每次构造新对象时都重新渲染时，也适用该选项。
 

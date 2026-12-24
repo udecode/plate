@@ -10,6 +10,8 @@ import {
   pointsEnd,
   selectionGet,
   selectionSet,
+  getPluginStore,
+  hasPlugin,
 } from 'platejs';
 import {
   type Editor,
@@ -118,7 +120,7 @@ const noopSubscribe = () => () => undefined;
 
 const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
   const editor = useEditor();
-  const indentStore = editor.plugin(IndentPlugin).store;
+  const indentStore = getPluginStore(editor, IndentPlugin);
   const indentMax = React.useSyncExternalStore(
     indentStore?.subscribe ?? noopSubscribe,
     () => indentStore?.get?.()?.indentMax,
@@ -132,7 +134,7 @@ const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
 
   return useEditorSelector(
     (current) => {
-      if (!current.plugin(IndentPlugin).installed || current.state.readOnly) {
+      if (!hasPlugin(current, IndentPlugin) || current.state.readOnly) {
         return false;
       }
 
@@ -154,7 +156,7 @@ const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
         );
       }
 
-      const storeState = current.plugin(IndentPlugin).store.get();
+      const storeState = getPluginStore(current, IndentPlugin).get();
       const maxIndent = storeState?.indentMax;
       const stepOffset = storeState?.offset ?? 24;
 
@@ -193,7 +195,6 @@ export function IndentToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const indent = editor.plugin(IndentPlugin);
   const canIncrease = useCanShiftIndent('increase');
   const leftInputId = React.useId();
   const rightInputId = React.useId();
@@ -224,7 +225,7 @@ export function IndentToolbarButton(
         };
       }
 
-      const { offset = 24 } = current.plugin(IndentPlugin).store.get();
+      const { offset = 24 } = getPluginStore(current, IndentPlugin).get();
       const isList = elementBlocks.every((block) => Boolean(block.listType));
       const sample = elementBlocks.find((block) => !block.listType) ?? first;
       const indentStartPx =
@@ -252,7 +253,7 @@ export function IndentToolbarButton(
     { dependsOn: ['document', 'selection'] }
   );
 
-  if (!indent.installed) return null;
+  if (!hasPlugin(editor, IndentPlugin)) return null;
 
   const isDisabled = Boolean(props.disabled || readOnly);
 
@@ -534,10 +535,9 @@ export function OutdentToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const indent = editor.plugin(IndentPlugin);
   const canDecrease = useCanShiftIndent('decrease');
 
-  if (!indent.installed) return null;
+  if (!hasPlugin(editor, IndentPlugin)) return null;
 
   return (
     <ToolbarButton

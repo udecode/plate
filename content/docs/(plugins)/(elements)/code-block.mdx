@@ -149,9 +149,9 @@ const codeBlockCodeMirrorPlugin = createCodeBlockPlugin(
 );
 
 export const LargeCodeEditorKit = EditorKit
-  .filter((plugin) => plugin.name !== CodeHighlightPlugin.name)
+  .filter((plugin) => plugin.key !== CodeHighlightPlugin.key)
   .map((plugin) =>
-    plugin.name === CodeBlockPlugin.name ? codeBlockCodeMirrorPlugin : plugin
+    plugin.key === CodeBlockPlugin.key ? codeBlockCodeMirrorPlugin : plugin
   );
 ```
 
@@ -262,7 +262,7 @@ const diagramCodeBlockPlugin = createCodeBlockPlugin(
 );
 
 export const DiagramEditorKit = EditorKit.map((plugin) =>
-  plugin.name === CodeBlockPlugin.name ? diagramCodeBlockPlugin : plugin
+  plugin.key === CodeBlockPlugin.key ? diagramCodeBlockPlugin : plugin
 );
 ```
 
@@ -320,16 +320,14 @@ editor kit installs no renderer. An app that draws diagrams adds one to its copy
 of the insert menu:
 
 ```tsx
-import { BaseCodeBlockPlugin, codeBlockInsert } from 'platejs';
+import { BaseCodeBlockPlugin, codeBlockInsert, hasPlugin } from 'platejs';
 
 const insertItem = {
   icon: <WorkflowIcon />,
   label: 'Diagram',
   value: 'diagram',
   onSelect: () => {
-    const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-
-    if (!codeBlock.installed || editor.state.readOnly) return;
+    if (!hasPlugin(editor, BaseCodeBlockPlugin) || editor.state.readOnly) return;
 
     codeBlockInsert(editor, { language: 'mermaid' }, { select: true });
   },
@@ -482,16 +480,14 @@ For the runtime model, see [Plugin Input Rules](/docs/plugin-input-rules).
 Add a structural action that calls `BaseCodeBlockPlugin` directly. Enable it only for a contiguous sibling selection with one homogeneous active state.
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS, codeBlockToggle } from 'platejs';
+import { BaseCodeBlockPlugin, PLUGINS, codeBlockToggle, hasPlugin } from 'platejs';
 
 const turnIntoItem = {
   icon: <FileCodeIcon />,
   label: 'Code',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-
-    if (!codeBlock.installed || editor.state.readOnly) return;
+    if (!hasPlugin(editor, BaseCodeBlockPlugin) || editor.state.readOnly) return;
 
     codeBlockToggle(editor);
   },
@@ -503,16 +499,14 @@ const turnIntoItem = {
 Add an item whose callback calls the installed code-block feature:
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS, codeBlockInsert } from 'platejs';
+import { BaseCodeBlockPlugin, PLUGINS, codeBlockInsert, hasPlugin } from 'platejs';
 
 const insertItem = {
   icon: <FileCodeIcon />,
   label: 'Code',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-
-    if (!codeBlock.installed || editor.state.readOnly) return;
+    if (!hasPlugin(editor, BaseCodeBlockPlugin) || editor.state.readOnly) return;
 
     codeBlockInsert(editor, {}, { select: true });
   },

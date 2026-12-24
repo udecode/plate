@@ -7,7 +7,7 @@ import {
   SignatureIcon,
   SquareIcon,
 } from 'lucide-react';
-import type { Value } from 'platejs';
+import { getPluginViewStore, schemaContribution, type Value } from 'platejs';
 import { inkMarks, inkRemove, inkShownMarks } from 'platejs/ink';
 import {
   InkPlugin,
@@ -134,8 +134,11 @@ const replyFor = (q: string) =>
       : 'Not strange at all. Missing it means it mattered.';
 
 /** Plate void block plugin representing a ruled notebook page for PenGPT ink. */
-export const PenSheetPlugin = definePlugin('penSheet', {
-  schema: { element: { void: 'block' } },
+export const PenSheetPlugin = definePlugin({
+  key: 'penSheet',
+  build() {
+    return [schemaContribution({ element: { void: 'block' } }, 'penSheet')];
+  },
 });
 
 function PenSheetElement(props: EditorElementProps<typeof PenSheetPlugin>) {
@@ -387,7 +390,7 @@ function PenGptWorkspace() {
                 return;
               }
               const prefs = getInkBrushPrefs(editor);
-              if (editor.plugin(InkPlugin).viewStore.get('hidden')) {
+              if (getPluginViewStore(editor, InkPlugin).get('hidden')) {
                 inkSetHidden(editor, false);
               }
               inkSetTool(editor, toolForInkKind(prefs, prefs.lastKind));

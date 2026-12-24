@@ -18,7 +18,8 @@ import {
   draftNode,
   getRawChildren,
   getTxDraft,
-  isTxIntercepted,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
   setRawLeafMarks,
 } from '../tx-internal';
 import type { Transaction, TxDraft } from '../tx-types';
@@ -306,14 +307,24 @@ export const applyRangeMarkPatch = (
   void tx;
 };
 
-const isHiddenProjectedSelection = (
+const guardMarkVerb = (
   tx: Transaction,
-  draft: TxDraft
-): boolean => {
+  verb: (...args: any[]) => unknown,
+  args: readonly unknown[]
+): TxDraft | null => {
+  const draft = getTxDraft(tx);
   const scope = getTxScope(tx);
-  return Boolean(
-    scope?.isProjected && draft.curSel !== null && !scope.getViewSelection()
-  );
+  if (
+    scope?.isProjected &&
+    draft.curSel !== null &&
+    !scope.getViewSelection()
+  ) {
+    return null;
+  }
+  return runVerbInterceptor(draft, verb, [draft.txHandle, ...args]) ===
+    NOT_INTERCEPTED
+    ? draft
+    : null;
 };
 
 /** Adds a mark key and value to the active selection or stored marks in a transaction. */
@@ -322,12 +333,8 @@ export const marksAdd = (
   keyOrMap: string | Readonly<Record<string, unknown>>,
   value: unknown = true
 ) => {
-  const draft = getTxDraft(tx);
-  if (isHiddenProjectedSelection(tx, draft)) return;
-  if (isTxIntercepted(draft, marksAdd)) {
-    draft.txHandle.marks.add(keyOrMap, value);
-    return;
-  }
+  const draft = guardMarkVerb(tx, marksAdd, [keyOrMap, value]);
+  if (!draft) return;
   const rawTx = draft.txHandle;
   const patch: Record<string, unknown> = isString(keyOrMap)
     ? { [keyOrMap]: value }
@@ -395,15 +402,8 @@ export const marksAdd = (
 
 /** Removes a mark key from the active selection or stored marks in a transaction. */
 export const marksRemove = (tx: Transaction, key: string) => {
-  const draft = getTxDraft(tx);
-  if (isHiddenProjectedSelection(tx, draft)) return;
-  if (isTxIntercepted(draft, marksRemove)) {
-    draft.txHandle.marks.remove(key);
-    return;
-  }
-  if (!draft.curSel && !draft.curStoredMarks) {
-    return;
-  }
+  const draft = guardMarkVerb(tx, marksRemove, [key]);
+  if (!draft || (!draft.curSel && !draft.curStoredMarks)) return;
   marksAdd(tx, { [key]: undefined });
 };
 
@@ -434,12 +434,8 @@ export const toggleMark = (
   key: string,
   value: unknown = true
 ) => {
-  const draft = getTxDraft(tx);
-  if (isHiddenProjectedSelection(tx, draft)) return;
-  if (isTxIntercepted(draft, toggleMark)) {
-    draft.txHandle.marks.toggle(key, value);
-    return;
-  }
+  const draft = guardMarkVerb(tx, toggleMark, [key, value]);
+  if (!draft) return;
   const sel = draft.curSel;
   const exemptAuthored = key === 'authored';
   const matchesValue = (node: Record<string, unknown>) =>

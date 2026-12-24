@@ -1,6 +1,5 @@
 import { cn } from 'cn';
-import { isElementNode, nodeText } from 'platejs';
-import type { Editor as PlateEditor } from 'platejs/react';
+import { isElementNode, nodeText, type valueGet } from 'platejs';
 
 export type BookViewMode = 'scroll' | 'single' | 'spread';
 export type BookPaperThemeId = 'archival' | 'ivory' | 'night';
@@ -897,9 +896,8 @@ export const toEditorValue = (asset: BookDocumentAsset) =>
       node
   );
 
-export const valueChildren = (
-  value: ReturnType<PlateEditor['read']['value']>
-) => (Array.isArray(value) ? value : value.children);
+export const valueChildren = (value: ReturnType<typeof valueGet>) =>
+  Array.isArray(value) ? value : value.children;
 
 export type RewriteHunk = {
   deleteText: string;

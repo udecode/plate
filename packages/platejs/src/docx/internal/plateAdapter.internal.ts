@@ -3,36 +3,45 @@ import { nanoid } from 'nanoid';
 import { AuthoredPlugin, projectAuthoredDocument } from '../../authored';
 import { authoredView } from '../../authored/api';
 import {
-  type AnyPlugin,
-  type AnyPluginHandle,
   AuthoredPolicyPort,
-  type CompiledSchema,
   cloneValue,
-  createKit,
-  type CreateKitOptions,
+  compilePlugins,
+  type CompiledSchema,
+  compileSchema,
+  createEditorState,
+  decorationFacet,
   type Descendant,
   type DocumentValue,
   type Editor,
-  type ElementNode,
   EditorSchemaValidationError,
-  MAIN_ROOT_KEY,
-  type Path,
-  type Point,
-  type Range,
-  type RootKey,
-  sameValue,
-  type SchemaIdentity,
-  type TextNode,
+  type ElementNode,
+  facet,
+  formatFacet,
+  getPluginStore,
+  hasPlugin,
   isElementNode,
   isTextNode,
+  MAIN_ROOT_KEY,
+  type Path,
+  type Plugin,
+  pluginStoreFacet,
+  type Point,
   pointCompare,
   pointEquals,
+  type Range,
   rangeEdges,
   rangeIsBackward,
+  type ReadState,
+  type RootKey,
+  sameValue,
+  schemaFacet,
+  type SchemaIdentity,
+  type SchemaIdentityConfig,
   selectionRoot,
+  type TextNode,
 } from '../../core';
-import { getPluginExtendFns } from '../../core/plugins';
-import { createCoreEditorView } from '../../core/scope';
+import { createView } from '../../core/scope';
+import { collectSchemaContributions } from '../../core/validate';
 import type {
   PluginFormatContext,
   PluginFormatModelView,
@@ -58,7 +67,7 @@ export type EditorDocumentValue<V extends Value = Value> = DocumentValue & {
 };
 export type EditorDocumentRecords = NonNullable<DocumentValue['records']>;
 type CallableSchemaIdentity = (() => SchemaIdentity) & SchemaIdentity;
-export type EditorApplicationSchema = CreateKitOptions['schema'];
+export type EditorApplicationSchema = SchemaIdentityConfig | undefined;
 export type EditorSchemaRepairCode = string;
 
 export type DocxAuthoredProjectionDiagnostic =
@@ -117,7 +126,7 @@ export const DocumentChange = Object.freeze({
   },
 });
 
-export const createEditorView = (
+export const createDocxView = (
   editor: Editor,
   options?: Readonly<{
     authored?: Readonly<{
@@ -132,11 +141,11 @@ export const createEditorView = (
   const rawOptions: Record<string, unknown> = {};
   if (options?.authored !== undefined) rawOptions.authored = options.authored;
   if (options?.document !== undefined) rawOptions.document = options.document;
-  return createCoreEditorView(editor, {
+  return createView(editor, {
     ...(options?.readOnly !== undefined ? { readOnly: options.readOnly } : {}),
     ...(options?.root !== undefined ? { root: options.root } : {}),
     ...(Object.keys(rawOptions).length > 0 ? { rawOptions } : {}),
-  }) as Editor;
+  });
 };
 
 export type FormatLossPolicy = 'allow' | 'reject';
@@ -248,7 +257,9 @@ export const repairLocation = <
 export const isLiveEditor = (source: unknown): source is Editor =>
   typeof source === 'object' &&
   source !== null &&
-  typeof (source as Readonly<{ read?: unknown }>).read === 'function';
+  !Array.isArray(source) &&
+  '~state' in source &&
+  'state' in source;
 
 export const partitionErrorFirstDiagnostics = <
   T extends Readonly<{ severity: 'error' | 'info' | 'warning' }>,
@@ -361,7 +372,7 @@ export const readAuthoredView = (
   try {
     if (
       editor.getPort?.(AuthoredPolicyPort) ||
-      editor.plugin(AuthoredPlugin).installed
+      hasPlugin(editor, AuthoredPlugin)
     ) {
       return authoredView(editor);
     }
@@ -385,7 +396,7 @@ export const projectEditorView = (
 ): Editor => {
   if (options.document) {
     const owner = getEditorRuntimeOwner(editor);
-    return createEditorView(owner, {
+    return createDocxView(owner, {
       authored: { intent: 'edit' },
       document: cloneValue(options.document),
       readOnly: true,
@@ -395,7 +406,7 @@ export const projectEditorView = (
     });
   }
   if (options.root && options.root !== MAIN_ROOT_KEY) {
-    return createEditorView(editor, { readOnly: true, root: options.root });
+    return createDocxView(editor, { readOnly: true, root: options.root });
   }
   return editor;
 };
@@ -416,7 +427,6 @@ export const getPlateDecorationSources = (
   }>;
   readonly static?: boolean;
 }> => {
-  const runtime = getPlateRuntime(editor);
   const sources: Array<{
     readonly read: (args: {
       editor: Editor;
@@ -428,8 +438,8 @@ export const getPlateDecorationSources = (
     }>;
     readonly static?: boolean;
   }> = [];
-  for (const plugin of runtime.pluginList) {
-    const dec = plugin.spec.decorate;
+  for (const entry of facet(editor, decorationFacet)) {
+    const dec = entry.decorate;
     if (!isRecord(dec) || typeof dec.read !== 'function') continue;
     sources.push({
       read: dec.read as (args: {
@@ -443,7 +453,8 @@ export const getPlateDecorationSources = (
       static:
         typeof dec.static === 'boolean'
           ? dec.static
-          : plugin.key === 'code-highlight' || plugin.key === 'codeHighlight',
+          : entry.pluginKey === 'code-highlight' ||
+            entry.pluginKey === 'codeHighlight',
     });
   }
   return sources;
@@ -909,7 +920,7 @@ export const createDetachedEditorSchema = (
         if (customValidators) {
           const rec = node as Readonly<Record<string, unknown>>;
           for (const [k, validate] of customValidators) {
-            if (!validate(rec[k])) {
+            if (rec[k] !== undefined && !validate(rec[k])) {
               throw new EditorSchemaValidationError(
                 `Invalid node property "${k}" on element type "${node.type}"`
               );
@@ -1224,11 +1235,7 @@ export const getCompiledEditorSchema = (
   const cached = compiledSchemaCache.get(owner);
   if (cached) return cached;
 
-  const ed = owner as unknown as {
-    readonly kit?: { readonly schema?: CompiledSchema };
-    readonly schema?: CompiledSchema;
-  };
-  const compiled = ed.kit?.schema ?? ed.schema;
+  const compiled = owner.state?.schema;
   if (!compiled) {
     throw new Error('Editor has no compiled schema.');
   }
@@ -1872,14 +1879,7 @@ const SHARED_AUTHORED_CAPABILITY = createNativeAuthoredCapability();
 export const getEditorAuthoredDocumentCapability = (
   editor: Editor
 ): NativeAuthoredDocumentCapability | undefined => {
-  const ed = editor as unknown as {
-    readonly getPort?: (token: unknown) => unknown;
-    readonly kit?: { readonly pluginsByKey?: ReadonlyMap<string, unknown> };
-  };
-  if (
-    ed.kit?.pluginsByKey?.has('authored') ||
-    ed.getPort?.(AuthoredPolicyPort)
-  ) {
+  if (hasPlugin(editor, 'authored') || editor.getPort?.(AuthoredPolicyPort)) {
     return SHARED_AUTHORED_CAPABILITY;
   }
   return undefined;
@@ -2120,7 +2120,7 @@ type ResolvedPluginFormatBlock = Readonly<{
 const resolvePluginFormatBlocks = (
   spec: Record<string, unknown>,
   binding: CompiledModelBinding,
-  handle?: unknown
+  _handle?: unknown
 ): readonly ResolvedPluginFormatBlock[] => {
   const defineFormatsFn = (first: unknown, second?: unknown): unknown => {
     if (second !== undefined && isRecord(second)) {
@@ -2183,34 +2183,8 @@ const resolvePluginFormatBlocks = (
   };
 
   const out: ResolvedPluginFormatBlock[] = [];
-  if (handle && typeof handle === 'object') {
-    const extFns = getPluginExtendFns(handle as AnyPluginHandle);
-    // Walk extend layers latest-first so .extend({ formats }) overrides base formats
-    for (let i = extFns.length - 1; i >= 0; i -= 1) {
-      try {
-        const res = extFns[i](formatCtx);
-        if (isRecord(res) && res.formats !== undefined) {
-          collectFromRaw(res.formats, out);
-        }
-      } catch {
-        // Ignore extend functions that require live editor context
-      }
-    }
-  }
-  if (out.length === 0) {
-    collectFromRaw(spec.formats, out);
-  }
+  collectFromRaw(spec.formats, out);
   return out;
-};
-
-const resolvePluginFormats = (
-  spec: Record<string, unknown>,
-  binding: CompiledModelBinding,
-  handle?: unknown
-): Readonly<Record<string, unknown>> | undefined => {
-  const blocks = resolvePluginFormatBlocks(spec, binding, handle);
-  const own = blocks.find((b) => !b.targetPluginKey);
-  return own?.formats;
 };
 
 export const getPlateRuntime = (editor: Editor): PlateRuntime => {
@@ -2218,21 +2192,16 @@ export const getPlateRuntime = (editor: Editor): PlateRuntime => {
   const cached = runtimeCache.get(owner);
   if (cached) return cached;
 
-  const ed = owner as unknown as {
-    readonly kit?: {
-      readonly pluginsOrdered?: ReadonlyArray<{
-        readonly handle?: {
-          readonly key: string;
-          readonly spec?: Record<string, unknown>;
-        };
-        readonly initialState?: Record<string, unknown>;
-        readonly key?: string;
-        readonly options?: Record<string, unknown>;
-      }>;
-    };
-  };
+  const { plugins: compiledPlugins, schema: compiledSchema } = owner.state;
+  const docxFormats = compiledPlugins.getFacet(formatFacet).get('docx');
+  const storeSpecs = compiledPlugins.getFacet(pluginStoreFacet);
+  const schemaInputs = collectSchemaContributions(
+    compiledPlugins.getFacet(schemaFacet),
+    undefined,
+    compiledPlugins.pluginKeys,
+    compiledPlugins.pluginOptions
+  );
 
-  const entries = ed.kit?.pluginsOrdered ?? [];
   const pluginList: AdaptedPlugin[] = [];
   const plugins: Record<string, AdaptedPlugin> = {};
   const bindings: CompiledModelBinding[] = [];
@@ -2240,33 +2209,93 @@ export const getPlateRuntime = (editor: Editor): PlateRuntime => {
   const byName: Record<string, CompiledModelBinding> = {};
   const byType: Record<string, CompiledModelBinding> = {};
 
-  for (const entry of entries) {
-    const { handle } = entry;
-    const key = entry.key ?? handle?.key;
-    if (!key) continue;
-    const spec = isRecord(handle?.spec) ? handle.spec : {};
+  const schemaByPlugin = new Map<string, Record<string, unknown>>();
+  for (const item of compiledPlugins.getFacet(schemaFacet)) {
+    if (item.kind === 'raw' && item.pluginKey && isRecord(item.schema)) {
+      const prev = schemaByPlugin.get(item.pluginKey) ?? {};
+      schemaByPlugin.set(item.pluginKey, { ...prev, ...item.schema });
+    } else if (item.kind === 'mark') {
+      const prev = schemaByPlugin.get(item.key) ?? {};
+      schemaByPlugin.set(item.key, { ...prev, mark: item.schema ?? true });
+    } else if (item.kind === 'property') {
+      const pKey = item.pluginKey ?? item.key;
+      const prev = schemaByPlugin.get(pKey) ?? {};
+      const prevProps = isRecord(prev.properties) ? prev.properties : {};
+      schemaByPlugin.set(pKey, {
+        ...prev,
+        properties: { ...prevProps, [item.key]: item.property },
+      });
+    } else if (item.kind === 'node') {
+      const pKey = item.pluginKey ?? item.node.type;
+      const prev = schemaByPlugin.get(pKey) ?? {};
+      schemaByPlugin.set(pKey, { ...prev, element: item.node });
+    }
+  }
+
+  const unwrapDocxCodec = (raw: unknown): unknown => {
+    if (!isRecord(raw)) return raw;
+    const { __isMark: _isMark, __key: _key, __targetPluginKey, ...rest } = raw;
+    const wrapTarget = (docxValue: unknown) =>
+      typeof __targetPluginKey === 'string'
+        ? { __targetPluginKey, formats: { docx: docxValue } }
+        : { docx: docxValue };
+    if (Array.isArray(rest.rules)) {
+      return wrapTarget(rest.rules);
+    }
+    const keys = Object.keys(rest);
+    if (keys.length > 0 && keys.every((k) => /^\d+$/.test(k))) {
+      const arr = keys
+        .map(Number)
+        .sort((a, b) => a - b)
+        .map((i) => rest[String(i)]);
+      return wrapTarget(arr);
+    }
+    return wrapTarget(rest);
+  };
+
+  for (const key of compiledPlugins.pluginOrder) {
+    const opts = compiledPlugins.pluginOptions.get(key) ?? {};
+    const aliasedType = schemaInputs.aliases.get(key);
+    const nodeDef = aliasedType
+      ? compiledSchema.nodes.get(aliasedType)
+      : compiledSchema.nodes.get(key);
+    const pluginSchema = schemaByPlugin.get(key);
+    const docxCodec = docxFormats?.get(key);
+    const unwrappedFormat =
+      docxCodec !== undefined ? unwrapDocxCodec(docxCodec) : undefined;
+    const formats =
+      unwrappedFormat !== undefined
+        ? Object.freeze(
+            isRecord(unwrappedFormat) && '__targetPluginKey' in unwrappedFormat
+              ? (unwrappedFormat.formats as Record<string, unknown>)
+              : (unwrappedFormat as Record<string, unknown>)
+          )
+        : undefined;
+    const spec: Record<string, unknown> = {
+      ...(nodeDef ? { node: nodeDef } : {}),
+      ...(pluginSchema ? { schema: pluginSchema } : {}),
+      ...(unwrappedFormat !== undefined ? { formats: unwrappedFormat } : {}),
+    };
     const binding = extractPluginBinding(key, spec);
-    const formats = resolvePluginFormats(spec, binding, handle);
 
     const initialState: Record<string, unknown> = {};
-    if (isRecord(spec.options)) Object.assign(initialState, spec.options);
-    if (isRecord(spec.initialState)) {
-      Object.assign(initialState, spec.initialState);
-    }
-    if (isRecord(entry.options)) {
-      Object.assign(initialState, entry.options);
-      if (isRecord(entry.options.initialState)) {
-        Object.assign(initialState, entry.options.initialState);
+    const storeSpec = storeSpecs.get(key);
+    const rawInit =
+      typeof storeSpec?.initialState === 'function'
+        ? storeSpec.initialState()
+        : storeSpec?.initialState;
+    if (isRecord(rawInit)) Object.assign(initialState, rawInit);
+    if (isRecord(opts)) {
+      Object.assign(initialState, opts);
+      if (isRecord(opts.initialState)) {
+        Object.assign(initialState, opts.initialState);
       }
-    }
-    if (isRecord(entry.initialState)) {
-      Object.assign(initialState, entry.initialState);
     }
 
     const adapted: AdaptedPlugin = Object.freeze({
       enabled: true,
       ...(formats ? { formats } : {}),
-      handle: handle ?? { key },
+      handle: { key },
       initialState: Object.freeze(initialState),
       key,
       name: key,
@@ -2584,13 +2613,8 @@ export const createPluginFormatOperationContext = (
 
     let liveState: Record<string, unknown> = { ...candidate.initialState };
     try {
-      const inst = editor.plugin(candidate.handle as AnyPlugin) as unknown as {
-        store?: { get?: () => unknown };
-      };
-      if (typeof inst?.store?.get === 'function') {
-        const current = inst.store.get();
-        if (isRecord(current)) liveState = { ...liveState, ...current };
-      }
+      const current = getPluginStore(editor, candidate.key).get();
+      if (isRecord(current)) liveState = { ...liveState, ...current };
     } catch {
       // detached or stateless plugin
     }
@@ -2636,7 +2660,7 @@ export type FormatReadState = Readonly<{
 
 export const withPlateFormatCompilation = <T>(
   options: Readonly<{
-    plugins: readonly AnyPlugin[];
+    plugins: readonly Plugin[];
     schema?: EditorApplicationSchema;
   }>,
   run: (
@@ -2661,9 +2685,16 @@ export const withPlateFormatCompilation = <T>(
     }>
   ) => T
 ): T => {
-  const kit = createKit(
-    options.plugins,
-    options.schema ? { schema: options.schema } : undefined
+  const compiledPlugins = compilePlugins(options.plugins);
+  const schemaInputs = collectSchemaContributions(
+    compiledPlugins.getFacet(schemaFacet),
+    options.schema,
+    compiledPlugins.pluginKeys,
+    compiledPlugins.pluginOptions
+  );
+  const compiledSchema = compileSchema(
+    schemaInputs.defs,
+    schemaInputs.schemaConfig
   );
   const emptyDoc: EditorDocumentValue = Object.freeze({
     children: Object.freeze([
@@ -2673,21 +2704,25 @@ export const withPlateFormatCompilation = <T>(
       }),
     ]),
   });
-  const readStateObj = () => ({
-    schema: detachedSchema,
-    value: () => emptyDoc,
-  });
-  const readFn = Object.assign(
-    <R>(fn: (state: FormatReadState) => R): R => fn(readStateObj()),
-    {
-      children: () => emptyDoc.children,
-      value: () => emptyDoc,
-    }
-  );
+  const readState: ReadState = {
+    destroyed: false,
+    doc: emptyDoc,
+    docVersion: 0,
+    getNodeKey: () => '',
+    isProjected: false,
+    plugins: compiledPlugins,
+    readOnly: true,
+    schema: compiledSchema,
+    selection: null,
+    selectionVersion: 0,
+    storedMarks: null,
+    version: 0,
+  };
+  const editorState = createEditorState(readState);
   const editor = {
-    kit,
-    read: readFn,
-    schema: kit.schema,
+    getPort: () => undefined,
+    state: editorState,
+    '~state': readState,
   } as unknown as Editor;
   const compiled = getCompiledEditorSchema(editor);
   const detachedSchema = createDetachedEditorSchema(compiled);

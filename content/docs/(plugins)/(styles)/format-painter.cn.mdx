@@ -167,15 +167,7 @@ if (format) {
 ```tsx
 import { definePlugin, formatting } from "platejs";
 
-export const CalloutPlugin = definePlugin("callout", {
-  contributions: [
-    formatting.of({
-      keeps: {
-        type: ({ node }) => node.type === "callout",
-      },
-    }),
-  ],
-});
+export const CalloutPlugin = definePlugin({ key: "callout", build() { return []; } });
 ```
 
 ## 鼠标选区结束
@@ -183,15 +175,14 @@ export const CalloutPlugin = definePlugin("callout", {
 格式刷在一次鼠标选区结束时刷格式。Plate 插件通过 `on.pointerSelectionEnd` 得到同一时刻。编辑器文字里的每次鼠标选区都调用它一次，在浏览器和编辑器写完选区之后，参数是最终的范围。它不是 DOM 事件处理函数，所以没有事件对象，也不能取消任何东西。
 
 ```tsx
+import { domEventFacet, provide } from "platejs";
 import { definePlugin } from "platejs/react";
 
-export const SelectionLogPlugin = definePlugin("selectionLog", {
-  on: {
+export const SelectionLogPlugin = definePlugin({ key: "selectionLog", build() { return [provide(domEventFacet, { on: {
     pointerSelectionEnd: ({ selection }) => {
       console.info(selection);
     },
-  },
-});
+  }, pluginKey: "selectionLog" })]; } });
 ```
 
 ## 归属

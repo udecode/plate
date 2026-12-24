@@ -16,7 +16,6 @@ import {
   nodeGet,
 } from '../core';
 import { RTL_RE } from '../core/text-direction';
-import { pathRemoveChildren } from '../core/verbs/path-ops';
 import { bidiLineBoundaryOffset } from './bidi';
 import { elOf } from './dom-tree';
 import {
@@ -103,7 +102,7 @@ export function removeInlineAndMergeSiblings(
   fallbackPt: Point,
   fallbackFirstLeaf = false
 ): Point {
-  pathRemoveChildren(tx, enclosingPath, inlineIdx, 1, root);
+  tx.removeNodes(enclosingPath, inlineIdx, 1, root);
   const block = getNodeAtDoc(tx.getValue(), enclosingPath, root);
   if (!isElementNode(block)) return fallbackPt;
   const prev = block.children[inlineIdx - 1];
@@ -319,13 +318,9 @@ export function navigationPoint(
       el,
       getBlockEl,
       p.path[0],
-      !verticalArrow && wm === 'vertical-rl'
-        ? k === 'ArrowLeft'
-          ? 1
-          : -1
-        : forward
-          ? 1
-          : -1
+      (!verticalArrow && wm === 'vertical-rl' ? k === 'ArrowLeft' : forward)
+        ? 1
+        : -1
     );
   }
   const edge = (i: number): Point | null => {
@@ -437,7 +432,7 @@ function acrossInlineVoid(
   }
   const next = adjacent(point, forward);
   if (!next) return null;
-  const { schema } = editor.kit;
+  const { schema } = editor.state;
   const parentOf = (p: Point) => nodeGet(editor, p.path.slice(0, -1), root);
   const nextParent = parentOf(next);
   if (

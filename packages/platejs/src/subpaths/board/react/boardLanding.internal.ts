@@ -1,6 +1,8 @@
 import {
   type Descendant,
+  facet,
   indicateEditorDrag,
+  inputRuleFacet,
   htmlParseSlice,
   isElementNode,
   selectionSet,
@@ -23,7 +25,6 @@ import {
   type NodeKey,
   readSliceFromClipboard,
   runWithHistoryMerge,
-  type RuntimeEditor,
   type Transaction,
   uploadDraftsOf,
 } from './boardCompat.internal';
@@ -72,7 +73,7 @@ export const createBoardLanding = ({
   selectIds: (ids: readonly string[]) => void;
   selectedKeys: () => readonly NodeKey[];
   setShapeSelection: (tx: Transaction, keys: readonly NodeKey[]) => void;
-  shapes: RuntimeEditor;
+  shapes: Editor;
   shownView: () => Editor;
   surface: () => HTMLElement | null;
   takesPictureFiles: () => boolean;
@@ -222,7 +223,7 @@ export const createBoardLanding = ({
 
     const matchingPasteRules =
       normalized.length > 0 && !normalized.includes('\n')
-        ? editor.kit.inputRules.flatMap((rule) => {
+        ? facet(editor, inputRuleFacet).flatMap((rule) => {
             if (
               !rule ||
               !(rule.match instanceof RegExp) ||

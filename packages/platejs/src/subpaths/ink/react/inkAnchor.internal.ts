@@ -158,7 +158,7 @@ type MeasuredInkAnchorInternal = InkAnchorLayout &
   }>;
 
 const blockOffsetsToRange = (
-  schema: Editor['read']['schema'],
+  schema: Editor['state']['schema'],
   block: Descendant,
   blockPath: Path,
   startOffset: number,
@@ -461,7 +461,7 @@ const measureInkAnchorInternal = (
 
   if (!blockId) return null;
 
-  const entry = view.read((state) => nodesById(state, blockId));
+  const entry = nodesById(view, blockId);
 
   if (!entry) return null;
 

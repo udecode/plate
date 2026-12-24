@@ -8,9 +8,13 @@ import {
   BaseListPlugin,
   BaseParagraphPlugin,
   BaseUnderlinePlugin,
+  componentFacet,
   createEditor as createPlateEditor,
   definePlugin as definePlatePlugin,
+  type DocumentValue,
   type NodeComponent,
+  provide,
+  schemaContribution,
   TrailingBlockPlugin,
   createEditor as createPliteEditor,
   defineEditorSchema,
@@ -974,26 +978,41 @@ const plateShape = (
   };
   const component = components[type];
 
-  return component
-    ? definePlatePlugin(type, { component, schema: shapeSchema })
-    : definePlatePlugin(type, { schema: shapeSchema });
+  return definePlatePlugin({
+    build: () => [
+      schemaContribution(shapeSchema, type),
+      ...(component
+        ? [provide(componentFacet, { component, pluginKey: type, type })]
+        : []),
+    ],
+    key: type,
+  });
 };
 
-const BoardPropertiesPlugin = definePlatePlugin('boardProperties', {
-  schema: { properties: boardProperties },
+const BoardPropertiesPlugin = definePlatePlugin({
+  build: () => [
+    schemaContribution({ properties: boardProperties }, 'boardProperties'),
+  ],
+  key: 'boardProperties',
 });
 
-const ListPropertiesPlugin = definePlatePlugin('listProperties', {
-  schema: {
-    properties: {
-      indent: schema.elementProperty(property.number(), {
-        target: target.types(['paragraph']),
-      }),
-      listType: schema.elementProperty(property.string(), {
-        target: target.types(['paragraph']),
-      }),
-    },
-  },
+const ListPropertiesPlugin = definePlatePlugin({
+  build: () => [
+    schemaContribution(
+      {
+        properties: {
+          indent: schema.elementProperty(property.number(), {
+            target: target.types(['paragraph']),
+          }),
+          listType: schema.elementProperty(property.string(), {
+            target: target.types(['paragraph']),
+          }),
+        },
+      },
+      'listProperties'
+    ),
+  ],
+  key: 'listProperties',
 });
 
 export const stubBoardPlugins = (components: BoardComponents = {}) => [
@@ -1125,15 +1144,18 @@ export const createBoardDriver = (
   value: BoardValue,
   intent: BoardIntent = 'plain'
 ): BoardDriver => {
-  const editor = (layer === 'plite'
-    ? createPliteEditor({
-        initialValue: value,
-        plugins: [pliteSchema, authored({ authorId: 'board-scale' })],
-      })
-    : createPlateEditor({
-        initialValue: layer === 'composed' ? toShippedValue(value) : value,
-        plugins: plateBoardPlugins(layer),
-      })) as unknown as BoardEditor;
+  const editor =
+    layer === 'plite'
+      ? createPliteEditor({
+          initialValue: value as unknown as DocumentValue,
+          plugins: [pliteSchema, authored({ authorId: 'board-scale' })],
+        })
+      : createPlateEditor({
+          initialValue: (layer === 'composed'
+            ? toShippedValue(value)
+            : value) as unknown as DocumentValue,
+          plugins: plateBoardPlugins(layer),
+        });
 
   if (intent === 'suggesting') {
     authoredSetView(editor, { intent: 'propose' });

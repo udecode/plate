@@ -109,15 +109,12 @@ const plugins = [
 只需要更改 HTML 标签时，直接把标签绑定到插件的 `component`。
 
 ```ts title="quote-plugin.ts" showLineNumbers
-import { schema } from 'platejs';
+import { schema, componentFacet, provide, schemaContribution } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const QuotePlugin = definePlugin('quote', {
-  component: 'blockquote',
-  schema: {
+export const QuotePlugin = definePlugin({ key: 'quote', build() { return [schemaContribution({
     element: { content: schema.content.text({ default: 'text', min: 1 }) },
-  },
-});
+  }, 'quote'), provide(componentFacet, { component: 'blockquote', pluginKey: 'quote', type: 'quote' })]; } });
 ```
 
 需要 class、嵌套控件、popover、toolbar、resize handle 或插件 state 时，使用自定义组件。

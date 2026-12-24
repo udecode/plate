@@ -141,15 +141,12 @@ Bind an HTML tag directly when the default `EditorElement` or `EditorLeaf`
 behavior is enough.
 
 ```ts title="quote-plugin.ts" showLineNumbers
-import { schema } from 'platejs';
+import { schema, componentFacet, provide, schemaContribution } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const QuotePlugin = definePlugin('quote', {
-  component: 'blockquote',
-  schema: {
+export const QuotePlugin = definePlugin({ key: 'quote', build() { return [schemaContribution({
     element: { content: schema.content.text({ default: 'text', min: 1 }) },
-  },
-});
+  }, 'quote'), provide(componentFacet, { component: 'blockquote', pluginKey: 'quote', type: 'quote' })]; } });
 ```
 
 Reach for a custom component once you need classes, nested controls, popovers,

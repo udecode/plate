@@ -6,6 +6,7 @@ import {
   rootsCreate,
   selectionGet,
   selectionSet,
+  schemaContribution,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
@@ -144,16 +145,24 @@ const EditableVoidsExample = () => {
 };
 
 const editableVoid = () =>
-  definePlugin('editableVoids', {
-    schema: {
-      elements: {
-        'editable-void': {
-          contentRoots: {
-            body: schema.content.not(schema.content.text()),
+  definePlugin({
+    key: 'editableVoids',
+    build() {
+      return [
+        schemaContribution(
+          {
+            elements: {
+              'editable-void': {
+                contentRoots: {
+                  body: schema.content.not(schema.content.text()),
+                },
+                void: 'block',
+              },
+            },
           },
-          void: 'block',
-        },
-      },
+          'editableVoids'
+        ),
+      ];
     },
   });
 

@@ -11,6 +11,7 @@ import {
   resolveWindow,
   valueGet,
   getEditableElement,
+  hasPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -140,7 +141,7 @@ const readEditorPageSettings = (editor: Editor): PageSettings | null => {
 
   if (stored !== null) return stored;
 
-  if (!editor.kit?.pluginsByKey?.has('pagination')) return null;
+  if (!hasPlugin(editor, 'pagination')) return null;
 
   try {
     return pageSettingsCodec.decode(paginationGetPage(editor));
@@ -189,7 +190,7 @@ const exportedHeading = (model: Editor, projection: WordProjection) => {
   const value = valueGet(model);
   const headingProjection: CleanProjection =
     projection === 'review' ? 'proposed' : projection;
-  const projected = model.plugin(AuthoredPlugin).installed
+  const projected = hasPlugin(model, AuthoredPlugin)
     ? projectAuthoredDocument(value, {
         editor: model,
         projection: headingProjection,
@@ -582,9 +583,9 @@ export function ExportToolbarButton({
   const fieldId = React.useId();
   const editor = useEditor();
   const model = useModelEditor();
-  const commentsInstalled = editor.plugin(CommentsPlugin).installed;
-  const htmlInstalled = editor.plugin(HtmlPlugin).installed;
-  const markdownInstalled = editor.plugin(MarkdownPlugin).installed;
+  const commentsInstalled = hasPlugin(editor, CommentsPlugin);
+  const htmlInstalled = hasPlugin(editor, HtmlPlugin);
+  const markdownInstalled = hasPlugin(editor, MarkdownPlugin);
   const docxSource = useDocxSource();
   const docxSourceRef = React.useRef(docxSource);
 
@@ -646,14 +647,13 @@ export function ExportToolbarButton({
   const exportMeta = useEditorSelector(
     () => {
       if (!open) return '0:0:0:0';
-
-      const authored = model.plugin(AuthoredPlugin);
-      const changes = authored.installed ? authoredGroups(model).length : 0;
-      const comments = model.plugin(CommentsPlugin);
+      const changes = hasPlugin(model, AuthoredPlugin)
+        ? authoredGroups(model).length
+        : 0;
       let rangeThreads = 0;
       let changeThreads = 0;
 
-      if (comments.installed) {
+      if (hasPlugin(model, CommentsPlugin)) {
         for (const { id } of commentsGetThreads(model)) {
           const status = commentsAttachment(model, id)?.status;
 
@@ -701,9 +701,7 @@ export function ExportToolbarButton({
 
   React.useLayoutEffect(() => {
     if (!openedView || !canvasPreview) return undefined;
-    const authored = editor.plugin(AuthoredPlugin);
-
-    if (!authored.installed) return undefined;
+    if (!hasPlugin(editor, AuthoredPlugin)) return undefined;
     authoredSetView(editor, { preview: canvasPreview });
 
     return () => authoredSetView(editor, openedView);
@@ -792,9 +790,7 @@ export function ExportToolbarButton({
   const getOwnerDocument = () => resolveWindow(editor)?.document ?? document;
 
   const serializeSemanticHtml = () => {
-    const htmlPlugin = model.plugin(HtmlPlugin);
-
-    if (!htmlPlugin.installed) {
+    if (!hasPlugin(model, HtmlPlugin)) {
       toast.error('Clean HTML export is not available in this editor.');
 
       return null;
@@ -954,9 +950,7 @@ export function ExportToolbarButton({
     });
 
   const serializeMarkdown = () => {
-    const markdown = model.plugin(MarkdownPlugin);
-
-    if (!markdown.installed) {
+    if (!hasPlugin(model, MarkdownPlugin)) {
       toast.error('Markdown export is not available in this editor.');
 
       return null;
@@ -1019,9 +1013,7 @@ export function ExportToolbarButton({
         // made while it loads cannot shift ranges or leak new suggestions.
         const { exportDocx, toDocxComments } = await loadDocx();
         if (!mountedRef.current) return;
-
-        const authored = model.plugin(AuthoredPlugin);
-        const pendingChanges = authored.installed
+        const pendingChanges = hasPlugin(model, AuthoredPlugin)
           ? authoredGroups(model).length
           : 0;
         const resolvedWordProjection: WordProjection = cleanCopy
@@ -1030,9 +1022,7 @@ export function ExportToolbarButton({
             ? (wordProjectionChoice ?? 'review')
             : 'review';
         const hasComments =
-          !cleanCopy &&
-          commentsInstalled &&
-          model.plugin(CommentsPlugin).installed;
+          !cleanCopy && commentsInstalled && hasPlugin(model, CommentsPlugin);
         const users =
           hasComments || resolvedWordProjection === 'review'
             ? userDirectory.getUsers()
@@ -1175,9 +1165,9 @@ export function ExportToolbarButton({
       suppressFinalFocusRef.current = false;
       setProjectionChoice(undefined);
       setWordProjectionChoice(undefined);
-      const authored = editor.plugin(AuthoredPlugin);
-
-      setOpenedView(authored.installed ? authoredView(editor) : null);
+      setOpenedView(
+        hasPlugin(editor, AuthoredPlugin) ? authoredView(editor) : null
+      );
     }
     setOpen(nextOpen);
   };

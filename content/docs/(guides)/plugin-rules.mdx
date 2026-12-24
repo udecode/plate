@@ -724,18 +724,11 @@ constructor's root `commands` field; return `false` when the plugin does not own
 the command.
 
 ```tsx
-import { editorCommands } from 'platejs';
-import { definePlugin } from 'platejs';
+import { InsertBreak, definePlugin, override } from 'platejs';
 
-const SingleLinePlugin = definePlugin('singleLine', {
-  commands: ({ handle }) => [
-    handle(editorCommands.insertBreak, ({ state }) =>
-      state.transaction(() => {})
-    ),
-    handle(editorCommands.insertSoftBreak, ({ state }) =>
-      state.transaction(() => {})
-    ),
-  ],
+const SingleLinePlugin = definePlugin({
+  key: 'singleLine',
+  build: () => [override(InsertBreak, () => true)],
 });
 ```
 

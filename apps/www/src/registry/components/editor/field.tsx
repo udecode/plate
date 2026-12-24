@@ -9,7 +9,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { EditorSchemaValidationError } from 'platejs';
+import { EditorSchemaValidationError, getPluginStore } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   FIELD_TESTS,
@@ -212,11 +212,9 @@ export const focusField = (
 
 const fillableFieldIdsFrom = (
   editor: ReturnType<typeof useEditor>,
-  fields: ReturnType<
-    ReturnType<typeof editor.plugin<typeof FieldPlugin>>['read']['fields']
-  >
+  fields: ReturnType<typeof fieldList>
 ) => {
-  const fillRole = editor.plugin(FieldPlugin).store.get('fillRole') ?? null;
+  const fillRole = getPluginStore(editor, FieldPlugin).get('fillRole') ?? null;
 
   if (fillRole === null) return [];
 
@@ -280,7 +278,7 @@ const adjacentFillFieldId = (
 export const focusNextRequiredField = (
   editor: ReturnType<typeof useEditor>
 ) => {
-  const fillRole = editor.plugin(FieldPlugin).store.get('fillRole') ?? null;
+  const fillRole = getPluginStore(editor, FieldPlugin).get('fillRole') ?? null;
 
   if (fillRole === null) return null;
 
@@ -610,7 +608,9 @@ function FormFieldElement({
     formatValue?.(element) ??
     (Array.isArray(element.value)
       ? element.value
-          .map((entry) => labelForOption(element.options, entry) ?? entry)
+          .map(
+            (entry: string) => labelForOption(element.options, entry) ?? entry
+          )
           .join(', ')
       : String(
           labelForOption(element.options, element.value) ?? element.value ?? ''
@@ -633,7 +633,7 @@ function FormFieldElement({
   const open =
     formKind !== null &&
     openAs?.role === fillRole &&
-    openAs.formKind === formKind;
+    openAs?.formKind === formKind;
 
   if (openAs && !open) setOpenAs(null);
 
@@ -948,10 +948,11 @@ function FieldAnswerForm({
     label,
     max,
     name,
-    options = [],
+    options: rawOptions = [],
     role,
     value,
   } = element;
+  const options: readonly FieldOption[] = rawOptions;
   const [refusal, setRefusal] = React.useState<{
     stored?: FieldValue;
   } | null>(null);
@@ -1227,7 +1228,14 @@ function FieldSettingsForm({
   element: FieldNode;
 }) {
   const editor = useEditor();
-  const { condition, fieldId, kind, options = [] } = element;
+  const {
+    condition,
+    fieldId,
+    kind: rawKind,
+    options: rawOptions = [],
+  } = element;
+  const kind = rawKind as FieldKind;
+  const options: readonly FieldOption[] = rawOptions;
   const writeName = React.useRef<() => 'refused' | 'written'>(null);
   const writeCounts =
     React.useRef<(focusOnRefusal: boolean) => 'refused' | 'written'>(null);

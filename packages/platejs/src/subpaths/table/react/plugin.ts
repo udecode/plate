@@ -42,16 +42,16 @@ import { TableSelectionAttributesSync } from './selection-sync';
 export const TableCellPlugin = toReactPlugin(BaseTableCellPlugin);
 
 /** React plugin for table row elements with selection attribute syncing. */
-export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin).extend({
-  dependencies: [TableCellPlugin],
+export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin, {
+  extra: [TableCellPlugin],
   slots: {
     afterEditable: TableSelectionAttributesSync,
   },
 });
 
 /** React plugin for table blocks with keyboard navigation and cell selection. */
-export const TablePlugin = toReactPlugin(BaseTablePlugin).extend({
-  dependencies: [TableRowPlugin],
+export const TablePlugin = toReactPlugin(BaseTablePlugin, {
+  extra: [TableRowPlugin],
   shortcuts: {
     tab: {
       keys: 'tab',

@@ -716,31 +716,50 @@ const runCustomMapper = (
   const unwrapProxy = <T>(val: T): T =>
     val && typeof val === 'object' ? ((proxyToRaw.get(val) ?? val) as T) : val;
 
+  const markRead = (obj: object, prop: PropertyKey) => {
+    let keys = readKeys.get(obj);
+    if (!keys) {
+      keys = new Set();
+      readKeys.set(obj, keys);
+    }
+    keys.add(prop);
+  };
+
   const trackObject = <T extends object>(target: T): T => {
     const existing = rawToProxy.get(target);
     if (existing) return existing as T;
-    const proxy = new Proxy(target, {
-      get(obj, prop, receiver) {
-        let keys = readKeys.get(obj);
-        if (!keys) {
-          keys = new Set();
-          readKeys.set(obj, keys);
-        }
-        keys.add(prop);
-        const value = Reflect.get(obj, prop, receiver);
-        if (
-          value &&
-          typeof value === 'object' &&
-          (Array.isArray(value) || isRecord(value))
-        ) {
-          return trackObject(value);
-        }
-        return value;
-      },
-    });
-    rawToProxy.set(target, proxy);
-    proxyToRaw.set(proxy, target);
-    return proxy;
+    const isArr = Array.isArray(target);
+    const view: object = isArr ? new Array<unknown>(target.length) : {};
+    rawToProxy.set(target, view);
+    proxyToRaw.set(view, target);
+    const defineTracked = (prop: string | number, keyLabel: string) => {
+      Object.defineProperty(view, prop, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          markRead(target, keyLabel);
+          const value = (target as Record<PropertyKey, unknown>)[prop];
+          if (
+            value &&
+            typeof value === 'object' &&
+            (Array.isArray(value) || isRecord(value))
+          ) {
+            return trackObject(value);
+          }
+          return value;
+        },
+      });
+    };
+    if (isArr) {
+      for (let i = 0; i < target.length; i += 1) {
+        defineTracked(i, String(i));
+      }
+    } else {
+      for (const k of Object.keys(target)) {
+        defineTracked(k, k);
+      }
+    }
+    return view as T;
   };
 
   const context: UnknownRecord = {

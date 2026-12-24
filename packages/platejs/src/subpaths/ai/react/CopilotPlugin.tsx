@@ -4,15 +4,30 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 
 import {
+  type Commit,
+  contentSliceFromJSON,
   createPortToken,
+  definePlugin,
   type Descendant,
+  domEventFacet,
+  editOnlyFacet,
   type ElementNode,
   getNodeAtDoc,
+  getPluginStore,
+  hasPlugin,
+  InsertText,
+  type InsertTextInput,
+  keymap,
+  lifecycleFacet,
   type NodeKey,
-  type PluginHandle,
+  override,
+  pluginElementType,
+  pluginStoreFacet,
   type Point,
   PromptEditorPolicyPort,
+  provide,
   type Range,
+  slotFacet,
   type StateStore,
   type Transaction,
   subscribeEditorViewState,
@@ -43,7 +58,6 @@ import {
   marksGet,
 } from '../../../core';
 import { getRawSession } from '../../../core/commit-pipeline';
-import { ContentSlice } from '../../../core/tree-api';
 import {
   isTransactionTarget,
   resolveEditorFromTarget,
@@ -55,17 +69,18 @@ import {
   isAIPathNonWritable,
 } from '../../../features/ai/aiPolicy.internal';
 import {
-  createAIEditorView as createEditorView,
+  createAIEditorView,
   markdownParseInline,
   MarkdownPlugin,
   markdownStream,
   type MarkdownStream,
 } from '../../../features/ai/copilotRuntime.internal';
 import {
-  definePlugin,
   type Editor,
   ElementContext,
   type ReactPluginConfigOptions,
+  toReactPlugin,
+  useEditor,
 } from '../../react';
 import { getAIPluginState } from './AIPlugin';
 import {
@@ -97,16 +112,7 @@ import {
 
 const PROMPT_EDITOR_RECEIVE_TAG = 'prompt-editor-receive';
 
-const PROMPT_EDITOR_PLUGIN_HANDLE = {
-  key: 'prompt_editor',
-} as unknown as PluginHandle<
-  'prompt_editor',
-  Record<string, unknown>,
-  ElementNode,
-  Record<string, never>,
-  Readonly<{ isTriggerActive: () => boolean }>,
-  Readonly<{ isReceiving: boolean }>
->;
+const PROMPT_EDITOR_PLUGIN_KEY = 'prompt_editor';
 
 const PLUGINS = Object.freeze({
   footnote: 'footnoteReference',
@@ -243,7 +249,10 @@ const insertCopilotInlineNodes = (
   if (nodes.length === 0) return;
   const sel = tx.selection();
   if (!sel || !isRange(sel)) {
-    sliceReplace(tx, ContentSlice.closed(nodes));
+    sliceReplace(
+      tx,
+      contentSliceFromJSON({ content: nodes, openEnd: 0, openStart: 0 })
+    );
     return;
   }
   const hasRichNodes = nodes.some(
@@ -291,7 +300,10 @@ const insertCopilotInlineNodes = (
   const leafIndex = path.at(-1) ?? 0;
   const rawLeaf = getNodeAtDoc(tx.getValue(), path, root);
   if (!rawLeaf || typeof (rawLeaf as { text?: unknown }).text !== 'string') {
-    sliceReplace(tx, ContentSlice.closed(nodes));
+    sliceReplace(
+      tx,
+      contentSliceFromJSON({ content: nodes, openEnd: 0, openStart: 0 })
+    );
     return;
   }
   const leaf = rawLeaf as Record<string, unknown> & { readonly text: string };
@@ -496,7 +508,7 @@ const initialState: CopilotPluginState = {
     const selectionRoot = plateSelectionRoot(selection);
     const view =
       selectionRoot !== undefined && selectionRoot !== editor.state.root
-        ? createEditorView(editor, { root: selectionRoot })
+        ? createAIEditorView(editor, { root: selectionRoot })
         : editor;
     const block = nodesBlock(view, { at: selection });
 
@@ -693,23 +705,62 @@ export function copilotSetBlockSuggestion(
   });
 }
 
-const BaseCopilotPlugin = definePlugin({
-  dependencies,
-  editOnly: { on: false },
-  initialState,
-  key: 'copilot',
-  shortcuts: {
-    accept: {
-      handler: ({ editor }) => copilotAccept(editor) !== false,
-      keys: 'tab',
-      priority: 20,
-    },
-    reject: {
-      handler: ({ editor }) => copilotReject(editor) !== false,
-      keys: 'escape',
-    },
-  },
-}).extend((context) => {
+type CopilotController = Readonly<{
+  readonly onBlur: () => void;
+  readonly onCommit: (commit: Commit) => void;
+  readonly onInsertText: (ctx: {
+    readonly input: InsertTextInput;
+    readonly next: (input?: InsertTextInput) => boolean;
+    readonly tx: Transaction;
+  }) => boolean;
+  readonly onMouseDown: () => void;
+  readonly ops: CopilotRuntimeOps;
+  readonly wrapRoot: (props: {
+    readonly children?: React.ReactNode;
+    readonly editableRef: React.RefObject<HTMLDivElement | null>;
+  }) => React.ReactElement;
+}>;
+
+function CopilotGhostPortal({
+  ActiveGhost,
+  blockIndex,
+  element,
+  portalHost,
+}: Readonly<{
+  ActiveGhost: React.ComponentType;
+  blockIndex: number;
+  element: ElementNode | null;
+  portalHost: HTMLElement;
+}>) {
+  const elementContextValue = React.useMemo(
+    () => (element ? { element, path: [blockIndex] } : null),
+    [blockIndex, element]
+  );
+
+  return createPortal(
+    elementContextValue ? (
+      <ElementContext.Provider value={elementContextValue}>
+        <ActiveGhost />
+      </ElementContext.Provider>
+    ) : (
+      <ActiveGhost />
+    ),
+    portalHost
+  );
+}
+
+const COPILOT_CONTROLLERS =
+  /*#__PURE__*/
+  new WeakMap<Editor, CopilotController>();
+
+function ensureCopilotController(rawEditor: Editor): CopilotController {
+  const owner = resolveCopilotOwnerEditor(rawEditor);
+  const existing = COPILOT_CONTROLLERS.get(owner);
+  if (existing) return existing;
+  const context = {
+    editor: owner,
+    store: getPluginStore<CopilotPluginState>(owner, 'copilot'),
+  };
   const rt = getCopilotRuntime(context.editor);
   rt.store = context.store;
   const freezeCompleteOptionsHeaders = () => {
@@ -725,12 +776,10 @@ const BaseCopilotPlugin = definePlugin({
           Array.isArray(entry) ? Object.freeze([...entry]) : entry
         )
       );
-      context.store.set({
-        completeOptions: {
-          ...opts,
-          headers: frozenTuples as unknown as HeadersInit,
-        },
-      });
+      context.store.set('completeOptions', {
+        ...opts,
+        headers: frozenTuples as unknown as HeadersInit,
+      } as CopilotCompleteOptions);
     }
   };
   context.store.subscribe(freezeCompleteOptionsHeaders);
@@ -751,15 +800,10 @@ const BaseCopilotPlugin = definePlugin({
       currentStore.suggestionNodeKey !== nextKey ||
       currentStore.suggestionNodes !== nextNodes
     ) {
-      const footnoteEntry = context.editor.kit?.pluginsByKey?.get(
-        PLUGINS.footnote
-      );
       const footnoteType =
-        (
-          footnoteEntry?.handle as
-            | { readonly node?: { readonly type?: string } }
-            | undefined
-        )?.node?.type ?? 'footnoteReference';
+        (hasPlugin(context.editor, PLUGINS.footnote)
+          ? pluginElementType(context.editor, PLUGINS.footnote)
+          : undefined) ?? 'footnoteReference';
 
       context.store.set({
         suggestionNodeKey: nextKey,
@@ -966,7 +1010,7 @@ const BaseCopilotPlugin = definePlugin({
   };
 
   const isAIActive = () => {
-    if (!context.editor.kit.pluginsByKey.has('ai')) return false;
+    if (!hasPlugin(context.editor, 'ai')) return false;
     const aiState = getAIPluginState(context.editor);
 
     return (
@@ -977,12 +1021,14 @@ const BaseCopilotPlugin = definePlugin({
   };
 
   const isPromptEditorSuppressed = () => {
-    const promptEditor = context.editor.plugin(PROMPT_EDITOR_PLUGIN_HANDLE);
-
-    if (!promptEditor.installed) return false;
+    if (!hasPlugin(context.editor, PROMPT_EDITOR_PLUGIN_KEY)) return false;
+    const promptStore = getPluginStore<{ isReceiving?: boolean }>(
+      context.editor,
+      PROMPT_EDITOR_PLUGIN_KEY
+    );
 
     return (
-      promptEditor.store.get('isReceiving') ||
+      Boolean(promptStore.get('isReceiving')) ||
       (context.editor
         .getPort(PromptEditorPolicyPort)
         ?.isTriggerActive(context.editor) ??
@@ -1426,7 +1472,7 @@ const BaseCopilotPlugin = definePlugin({
     const selectionRoot = selection ? plateSelectionRoot(selection) : undefined;
     const rootView =
       selectionRoot !== undefined && selectionRoot !== commandEditor.state.root
-        ? createEditorView(commandEditor, { root: selectionRoot })
+        ? createAIEditorView(commandEditor, { root: selectionRoot })
         : commandEditor;
     const block = selection
       ? nodesBlock(rootView, { at: selection })
@@ -1822,9 +1868,9 @@ const BaseCopilotPlugin = definePlugin({
           ? { lane: draft.lane, meta: { blockKey: draft.blockKey } }
           : null
         : (() => {
-            const existing = readLiveLane();
-            return existing
-              ? { lane: existing.lane, meta: existing.snap.meta }
+            const liveLane = readLiveLane();
+            return liveLane
+              ? { lane: liveLane.lane, meta: liveLane.snap.meta }
               : null;
           })();
       const { abortController } = context.store.get();
@@ -1879,10 +1925,16 @@ const BaseCopilotPlugin = definePlugin({
             : null;
 
       tx.tags.add(COPILOT_SKIP_ABORT_TAG);
-      const lane = openOrUpdateLane(editor, blockKey, resolvedPoint, nodes, {
-        flush: true,
-        tx,
-      });
+      const lane = openOrUpdateLane(
+        editor,
+        blockKey,
+        resolvedPoint ?? null,
+        nodes,
+        {
+          flush: true,
+          tx,
+        }
+      );
       setDraftLaneEntry(
         tx,
         lane && nodes.length > 0 ? { blockKey, lane, nodes } : null
@@ -1894,479 +1946,513 @@ const BaseCopilotPlugin = definePlugin({
 
   rt.ops = copilotOps;
 
-  return {
-    activate: ({
-      editor,
-      onCleanup,
-    }: {
-      readonly editor: Editor;
-      readonly onCleanup?: (fn: () => void) => void;
-    }) => {
-      const session = getRawSession(editor) as {
-        readonly registerPort?: <T>(token: unknown, impl: T) => void;
-        readonly unregisterPort?: <T>(token: unknown, expectedImpl?: T) => void;
-      };
-      if (!editor.getPort(COPILOT_OPS_PORT)) {
-        session.registerPort?.(COPILOT_OPS_PORT, copilotOps);
-        onCleanup?.(() => {
-          session.unregisterPort?.(COPILOT_OPS_PORT, copilotOps);
-        });
+  function CopilotIntegration({
+    children,
+    editableRef,
+  }: {
+    readonly children?: React.ReactNode;
+    readonly editableRef: React.RefObject<HTMLDivElement | null>;
+  }): React.ReactElement {
+    const attachment = React.useRef<{
+      element: HTMLElement;
+      detach: () => void;
+    } | null>(null);
+    React.useLayoutEffect(() => {
+      const element = editableRef.current;
+
+      if (attachment.current?.element !== element) {
+        attachment.current?.detach();
+        attachment.current = element
+          ? { element, detach: attach(element) }
+          : null;
       }
-    },
-    slots: {
-      // oxlint-disable-next-line eslint/func-name-matching -- React hooks require a named component in this slot.
-      wrapRoot: function CopilotIntegration({ children, editableRef }) {
-        const attachment = React.useRef<{
-          element: HTMLElement;
-          detach: () => void;
-        } | null>(null);
-        React.useLayoutEffect(() => {
-          const element = editableRef.current;
-
-          if (attachment.current?.element !== element) {
-            attachment.current?.detach();
-            attachment.current = element
-              ? { element, detach: attach(element) }
-              : null;
-          }
+      if (!isWritable()) stop();
+    });
+    React.useLayoutEffect(() => {
+      const unsubscribeReadOnly = subscribeEditorViewState(
+        context.editor,
+        () => {
           if (!isWritable()) stop();
-        });
-        React.useLayoutEffect(() => {
-          const unsubscribeReadOnly = subscribeEditorViewState(
-            context.editor,
-            () => {
-              if (!isWritable()) stop();
-            }
+        }
+      );
+
+      return () => {
+        unsubscribeReadOnly();
+        attachment.current?.detach();
+        attachment.current = null;
+      };
+    }, []);
+
+    const [ghostRevision, setGhostRevision] = React.useState(0);
+    React.useLayoutEffect(() => {
+      let prevSnap = context.store.get();
+      const checkStore = () => {
+        const nextSnap = context.store.get();
+        if (
+          nextSnap.suggestionNodeKey !== prevSnap.suggestionNodeKey ||
+          nextSnap.suggestionNodes !== prevSnap.suggestionNodes ||
+          nextSnap.renderGhostText !== prevSnap.renderGhostText
+        ) {
+          prevSnap = nextSnap;
+          setGhostRevision((v) => v + 1);
+        }
+      };
+      const unsubStore = context.store.subscribe(checkStore);
+      const unsubEd = context.editor.subscribe(() => {
+        if (context.store.get().suggestionNodes.length > 0) {
+          setGhostRevision((v) => v + 1);
+        }
+      });
+      return () => {
+        unsubStore();
+        unsubEd();
+      };
+    }, []);
+
+    const [portalStore] = React.useState(() => {
+      const listeners = new Set<() => void>();
+      const store = {
+        current: null as HTMLElement | null,
+        listeners,
+        notify: () => {
+          for (const listener of [...listeners]) {
+            listener();
+          }
+        },
+        set: (next: HTMLElement | null) => {
+          if (store.current === next) return;
+          store.current = next;
+          store.notify();
+        },
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+          };
+        },
+      };
+      return store;
+    });
+    const portalHost = React.useSyncExternalStore(
+      portalStore.subscribe,
+      () => portalStore.current,
+      () => null
+    );
+
+    React.useEffect(() => {
+      void ghostRevision;
+      const state = context.store.get();
+      const hasGhost =
+        state.suggestionNodes.length > 0 &&
+        typeof state.renderGhostText === 'function';
+      const editable =
+        editableRef?.current ?? getEditableElement(context.editor) ?? null;
+      const laneSnap = getSpeculativeLane(context.editor, COPILOT_LANE_ID);
+      const laneRoot = readCopilotLaneRoot(laneSnap) ?? 'main';
+      const editableRoot = editable?.getAttribute('data-editor-root') ?? 'main';
+
+      if (!hasGhost || !editable || laneRoot !== editableRoot) {
+        if (portalStore.current) {
+          portalStore.current.remove();
+          portalStore.set(null);
+        }
+        return undefined;
+      }
+
+      const syncPortalHost = () => {
+        let target: HTMLElement | null = null;
+        if (state.suggestionNodeKey !== null) {
+          const keyStr = String(state.suggestionNodeKey);
+          const matches = editable.querySelectorAll(
+            `[data-editor-node-key="${keyStr}"], [data-node-key="${keyStr}"], [data-widget-key="${keyStr}"]`
           );
-
-          return () => {
-            unsubscribeReadOnly();
-            attachment.current?.detach();
-            attachment.current = null;
-          };
-        }, []);
-
-        const [ghostRevision, setGhostRevision] = React.useState(0);
-        React.useLayoutEffect(() => {
-          let prevSnap = context.store.get();
-          const checkStore = () => {
-            const nextSnap = context.store.get();
-            if (
-              nextSnap.suggestionNodeKey !== prevSnap.suggestionNodeKey ||
-              nextSnap.suggestionNodes !== prevSnap.suggestionNodes ||
-              nextSnap.renderGhostText !== prevSnap.renderGhostText
-            ) {
-              prevSnap = nextSnap;
-              setGhostRevision((v) => v + 1);
+          for (const el of matches) {
+            const candidate = el as HTMLElement;
+            if (candidate.querySelector('li')) {
+              target = candidate;
+              break;
             }
-          };
-          const unsubStore = context.store.subscribe(checkStore);
-          const unsubEd = context.editor.subscribe(() => {
-            if (context.store.get().suggestionNodes.length > 0) {
-              setGhostRevision((v) => v + 1);
-            }
-          });
-          return () => {
-            unsubStore();
-            unsubEd();
-          };
-        }, []);
-
-        const portalStoreRef = React.useRef<{
-          current: HTMLElement | null;
-          readonly listeners: Set<() => void>;
-          readonly notify: () => void;
-          readonly set: (next: HTMLElement | null) => void;
-          readonly subscribe: (listener: () => void) => () => void;
-        } | null>(null);
-        if (!portalStoreRef.current) {
-          const listeners = new Set<() => void>();
-          const store = {
-            current: null as HTMLElement | null,
-            listeners,
-            notify: () => {
-              for (const listener of [...listeners]) {
-                listener();
-              }
-            },
-            set: (next: HTMLElement | null) => {
-              if (store.current === next) return;
-              store.current = next;
-              store.notify();
-            },
-            subscribe: (listener: () => void) => {
-              listeners.add(listener);
-              return () => {
-                listeners.delete(listener);
-              };
-            },
-          };
-          portalStoreRef.current = store;
-        }
-        const portalStore = portalStoreRef.current;
-        const portalHost = React.useSyncExternalStore(
-          portalStore.subscribe,
-          () => portalStore.current,
-          () => null
-        );
-
-        React.useEffect(() => {
-          void ghostRevision;
-          const state = context.store.get();
-          const hasGhost =
-            state.suggestionNodes.length > 0 &&
-            typeof state.renderGhostText === 'function';
-          const editable =
-            editableRef?.current ?? getEditableElement(context.editor) ?? null;
-          const laneSnap = getSpeculativeLane(context.editor, COPILOT_LANE_ID);
-          const laneRoot = readCopilotLaneRoot(laneSnap) ?? 'main';
-          const editableRoot =
-            editable?.getAttribute('data-editor-root') ?? 'main';
-
-          if (!hasGhost || !editable || laneRoot !== editableRoot) {
-            if (portalStore.current) {
-              portalStore.current.remove();
-              portalStore.set(null);
-            }
-            return undefined;
+            target ??= candidate;
           }
-
-          const syncPortalHost = () => {
-            let target: HTMLElement | null = null;
-            if (state.suggestionNodeKey !== null) {
-              const keyStr = String(state.suggestionNodeKey);
-              const matches = editable.querySelectorAll(
-                `[data-editor-node-key="${keyStr}"], [data-node-key="${keyStr}"], [data-widget-key="${keyStr}"]`
-              );
-              for (const el of matches) {
-                const candidate = el as HTMLElement;
-                if (candidate.querySelector('li')) {
-                  target = candidate;
-                  break;
-                }
-                target ??= candidate;
-              }
-            }
-            if (target) {
-              const listItem =
-                target.tagName === 'LI' ? target : target.querySelector('li');
-              if (listItem && editable.contains(listItem)) {
-                target = listItem;
-              }
-            }
-            const mountParent = target ?? editable;
-            if (
-              portalStore.current?.parentElement === mountParent &&
-              portalStore.current.isConnected
-            ) {
-              if (mountParent.lastChild !== portalStore.current) {
-                mountParent.appendChild(portalStore.current);
-              }
-              return;
-            }
-            portalStore.current?.remove();
-            const span = mountParent.ownerDocument.createElement('span');
-            span.setAttribute('data-editor-decoration-widget', 'true');
-            span.setAttribute('data-copilot-ghost-host', 'true');
-            span.setAttribute('contenteditable', 'false');
-            mountParent.appendChild(span);
-            portalStore.set(span);
-          };
-
-          syncPortalHost();
-
-          if (typeof MutationObserver === 'undefined') return undefined;
-          const observer = new MutationObserver(() => {
-            syncPortalHost();
-          });
-          observer.observe(editable, { childList: true, subtree: true });
-          return () => {
-            observer.disconnect();
-          };
-        }, [children, editableRef, ghostRevision, portalHost, portalStore]);
-
-        React.useEffect(
-          () => () => {
-            portalStore.current?.remove();
-            portalStore.current = null;
-          },
-          [portalStore]
-        );
-
-        const ActiveGhost = context.store.get().renderGhostText;
-        const activeState = context.store.get();
-        const activeHasGhost =
-          activeState.suggestionNodes.length > 0 &&
-          typeof ActiveGhost === 'function';
-        const laneSnapForGhost = activeHasGhost
-          ? getSpeculativeLane(context.editor, COPILOT_LANE_ID)
-          : null;
-        const ghostBlockIndex = laneSnapForGhost?.anchor?.at?.path?.[0] ?? 0;
-        const ghostBlockPath = React.useMemo(
-          () => [ghostBlockIndex],
-          [ghostBlockIndex]
-        );
-        const rawGhostRoot = readCopilotLaneRoot(laneSnapForGhost);
-        const ghostRoot =
-          rawGhostRoot && rawGhostRoot !== 'main' ? rawGhostRoot : undefined;
-        const ghostElement = activeHasGhost
-          ? nodeGet(context.editor, ghostBlockPath, ghostRoot)
-          : null;
-        const elementContextValue = React.useMemo(
-          () =>
-            ghostElement &&
-            typeof ghostElement === 'object' &&
-            'children' in ghostElement
-              ? {
-                  element: ghostElement as ElementNode,
-                  path: ghostBlockPath,
-                }
-              : null,
-          [ghostBlockPath, ghostElement]
-        );
-
-        return (
-          <>
-            {children}
-            {portalHost && activeHasGhost && ActiveGhost
-              ? createPortal(
-                  elementContextValue ? (
-                    <ElementContext.Provider value={elementContextValue}>
-                      <ActiveGhost />
-                    </ElementContext.Provider>
-                  ) : (
-                    <ActiveGhost />
-                  ),
-                  portalHost
-                )
-              : null}
-          </>
-        );
-      },
-    },
-    update: ({ editor, tx }) => ({
-      accept: () => copilotOps.accept(editor, tx),
-      acceptNextWord: () => copilotOps.acceptNextWord(editor, tx),
-      reject: () => copilotOps.reject(editor, tx),
-      setBlockSuggestion: (options: { text: string; key?: NodeKey | null }) =>
-        copilotOps.setBlockSuggestion(editor, tx, options),
-    }),
-    api: ({ editor }) => ({
-      isSuggested: (key: NodeKey) => copilotOps.isSuggested(key),
-      stop: copilotOps.stop,
-      triggerSuggestion: () => copilotOps.triggerSuggestion(editor),
-    }),
-    selectors: {
-      isSuggested: (state: CopilotPluginState, key: NodeKey) =>
-        state.suggestionNodeKey !== null &&
-        String(state.suggestionNodeKey) === String(key) &&
-        state.suggestionNodes.length > 0,
-    },
-    on: {
-      blur: () => {
-        rejectOutsideTx();
-        stop();
-      },
-      commit({ commit }) {
-        txDraftLanes.clear();
-        flushCopilotLaneTxOps(context.editor);
-        const consumed = (
-          commit as {
-            readonly annotations?: Record<string, readonly Descendant[]>;
-          }
-        ).annotations?.[COPILOT_CONSUMED_KEY];
-
-        if (consumed && rt.activeStream) {
-          rt.activeStream.consumedNodes = coalesceInlineNodes([
-            ...rt.activeStream.consumedNodes,
-            ...consumed,
-          ]);
         }
-
-        const isHistoryRestore = commit.tags.includes('history-restore');
-        const isHistoric = commit.tags.includes('historic');
-        const live = readLiveLane();
-
+        if (target) {
+          const listItem =
+            target.tagName === 'LI' ? target : target.querySelector('li');
+          if (listItem && editable.contains(listItem)) {
+            target = listItem;
+          }
+        }
+        const mountParent = target ?? editable;
         if (
-          commit.tags.includes(PROMPT_EDITOR_RECEIVE_TAG) ||
-          isPromptEditorSuppressed()
+          portalStore.current?.parentElement === mountParent &&
+          portalStore.current.isConnected
         ) {
-          if (live !== null || context.store.get().abortController) {
-            rejectOutsideTx();
+          if (mountParent.lastChild !== portalStore.current) {
+            mountParent.appendChild(portalStore.current);
           }
-          stop();
-          syncStoreFromSnapshot(readCurrentLane()?.snap ?? null);
-          rt.previousSelection = selectionGet(context.editor);
-
           return;
         }
+        portalStore.current?.remove();
+        const span = mountParent.ownerDocument.createElement('span');
+        span.setAttribute('data-editor-decoration-widget', 'true');
+        span.setAttribute('data-copilot-ghost-host', 'true');
+        span.setAttribute('contenteditable', 'false');
+        mountParent.appendChild(span);
+        portalStore.set(span);
+      };
 
-        if (
-          !isHistoryRestore &&
-          (!commit.changes.empty || commit.selectionChanged) &&
-          context.store.get().shouldAbort &&
-          !commit.tags.includes(COPILOT_SKIP_ABORT_TAG)
-        ) {
-          const pendingTA = rt.pendingTypeAhead;
-          rt.pendingTypeAhead = null;
-          let appliedTypeAhead = false;
-          if (pendingTA && live !== null) {
-            const { steps } = commit as {
-              readonly steps?: ReadonlyArray<{
-                readonly insert?: unknown;
-                readonly kind?: string;
-                readonly offset?: number;
-                readonly path?: readonly number[];
-                readonly removed?: unknown;
-              }>;
-            };
-            const docSteps = Array.isArray(steps)
-              ? steps.filter((s) => s.kind !== 'setSelection')
-              : [];
-            const selNow = selectionGet(context.editor);
-            const parentPath = pendingTA.prevAnchor.path.slice(0, -1);
-            const isDirectTextInsert =
-              docSteps.length === 1 &&
-              ((docSteps[0]?.kind === 'spliceText' &&
-                docSteps[0].removed === '' &&
-                Array.isArray(docSteps[0].path) &&
-                pathEquals(docSteps[0].path, pendingTA.prevAnchor.path) &&
-                docSteps[0].offset === pendingTA.prevAnchor.offset) ||
-                (docSteps[0]?.kind === 'spliceChildren' &&
-                  Array.isArray(docSteps[0].removed) &&
-                  docSteps[0].removed.length === 0 &&
-                  Array.isArray(docSteps[0].path) &&
-                  pathEquals(docSteps[0].path, parentPath) &&
-                  Array.isArray(docSteps[0].insert) &&
-                  docSteps[0].insert.length > 0 &&
-                  docSteps[0].insert.every(
-                    (n: unknown) =>
-                      typeof n === 'object' &&
-                      n !== null &&
-                      typeof (n as { text?: unknown }).text === 'string' &&
-                      !('children' in n)
-                  )));
-            if (isDirectTextInsert && selNow && rangeIsCollapsed(selNow)) {
-              appliedTypeAhead = true;
-              if (rt.activeStream) {
-                rt.activeStream.consumedNodes = coalesceInlineNodes([
-                  ...rt.activeStream.consumedNodes,
-                  ...pendingTA.consumed,
-                ]);
-              }
-              if (pendingTA.remaining.length > 0) {
-                live.lane.revise({
-                  anchor: {
-                    ...live.snap.anchor,
-                    at: selNow.anchor,
-                  },
-                  hypothesisTail: pendingTA.remaining,
-                });
-              } else {
-                live.lane.abort();
-                detachLane();
-              }
-            }
-          }
-          if (!appliedTypeAhead) {
-            if (live !== null || context.store.get().abortController) {
-              rejectOutsideTx();
-              stop();
-            } else {
-              rt.debouncedTrigger?.cancel();
-            }
-          }
-        } else if (isHistoric && context.store.get().abortController) {
-          rt.pendingTypeAhead = null;
-          stop();
-        }
+      syncPortalHost();
 
-        syncStoreFromSnapshot(readCurrentLane()?.snap ?? null);
+      if (typeof MutationObserver === 'undefined') return undefined;
+      const observer = new MutationObserver(() => {
+        syncPortalHost();
+      });
+      observer.observe(editable, { childList: true, subtree: true });
+      return () => {
+        observer.disconnect();
+      };
+    }, [children, editableRef, ghostRevision, portalHost, portalStore]);
 
-        if (!commit.selectionChanged || isHistoryRestore || isHistoric) {
-          return;
-        }
-
-        const selection = selectionGet(context.editor);
-
-        if (
-          selection &&
-          (!rt.previousSelection ||
-            !rangeEquals(rt.previousSelection, selection)) &&
-          !isEditorViewComposing(context.editor) &&
-          context.store.get().autoTriggerQuery?.({ editor: context.editor }) &&
-          (!rt.mounted || isMountedViewFocused())
-        ) {
-          void resolveTrigger()(context.editor);
-        }
-
-        rt.previousSelection = selection;
+    React.useEffect(
+      () => () => {
+        portalStore.current?.remove();
+        portalStore.current = null;
       },
-      mouseDown: () => {
-        rejectOutsideTx();
-        stop();
-      },
-    },
-    commands: ({ around }) => [
-      around('insertText', ({ input, state, next }) => {
-        const selection = selectionGet(state);
-        const at = (input as { readonly at?: unknown }).at ?? input.options?.at;
+      [portalStore]
+    );
 
-        if (
-          !input.text ||
-          !selection ||
-          isEditorViewComposing(context.editor) ||
-          !isRange(selection) ||
-          !rangeIsCollapsed(selection) ||
-          (at !== undefined &&
-            !(
-              (isRange(at) && rangeEquals(at, selection)) ||
-              (isPoint(at) && pointEquals(at, selection.anchor))
-            ))
-        ) {
-          return next();
-        }
+    const ActiveGhost = context.store.get().renderGhostText;
+    const activeState = context.store.get();
+    const activeHasGhost =
+      activeState.suggestionNodes.length > 0 &&
+      typeof ActiveGhost === 'function';
+    const laneSnapForGhost = activeHasGhost
+      ? getSpeculativeLane(context.editor, COPILOT_LANE_ID)
+      : null;
+    const ghostBlockIndex = laneSnapForGhost?.anchor?.at?.path?.[0] ?? 0;
+    const rawGhostRoot = readCopilotLaneRoot(laneSnapForGhost);
+    const ghostRoot =
+      rawGhostRoot && rawGhostRoot !== 'main' ? rawGhostRoot : undefined;
+    const ghostElement = activeHasGhost
+      ? nodeGet(context.editor, [ghostBlockIndex], ghostRoot)
+      : null;
+    const validGhostElement =
+      ghostElement &&
+      typeof ghostElement === 'object' &&
+      'children' in ghostElement
+        ? (ghostElement as ElementNode)
+        : null;
 
-        const current = readCurrentLane();
+    return (
+      <>
+        {children}
+        {portalHost && activeHasGhost && ActiveGhost ? (
+          <CopilotGhostPortal
+            ActiveGhost={ActiveGhost}
+            blockIndex={ghostBlockIndex}
+            element={validGhostElement}
+            portalHost={portalHost}
+          />
+        ) : null}
+      </>
+    );
+  }
 
-        if (!current) {
-          return next();
-        }
-
-        const block = nodesBlock(context.editor, { at: selection });
-        const liveBlockKey = block ? context.editor.key(block[0]) : null;
-
-        if (String(liveBlockKey) !== String(current.snap.meta.blockKey)) {
-          return next();
-        }
-
-        const rawMarks = input.options?.marks;
-        const effectiveMarks = normalizeTextMarks(
-          rawMarks === false
-            ? null
-            : rawMarks === true || rawMarks === undefined
-              ? marksGet(state)
-              : rawMarks
-        );
-        const matched = matchCopilotTypeAhead(
-          current.snap.hypothesisTail,
-          input.text,
-          effectiveMarks
-        );
-
-        if (!matched) return next();
-
-        rt.pendingTypeAhead = {
-          consumed: matched.consumed,
-          prevAnchor: selection.anchor,
-          remaining: matched.remaining,
-        };
-
-        return next();
-      }),
-    ],
+  const onBlur = () => {
+    rejectOutsideTx();
+    stop();
   };
+
+  const onMouseDown = () => {
+    rejectOutsideTx();
+    stop();
+  };
+
+  const onCommit = (commit: Commit) => {
+    txDraftLanes.clear();
+    flushCopilotLaneTxOps(context.editor);
+    const consumed = (
+      commit as {
+        readonly annotations?: Record<string, readonly Descendant[]>;
+      }
+    ).annotations?.[COPILOT_CONSUMED_KEY];
+
+    if (consumed && rt.activeStream) {
+      rt.activeStream.consumedNodes = coalesceInlineNodes([
+        ...rt.activeStream.consumedNodes,
+        ...consumed,
+      ]);
+    }
+
+    const isHistoryRestore = commit.tags.includes('history-restore');
+    const isHistoric = commit.tags.includes('historic');
+    const live = readLiveLane();
+
+    if (
+      commit.tags.includes(PROMPT_EDITOR_RECEIVE_TAG) ||
+      isPromptEditorSuppressed()
+    ) {
+      if (live !== null || context.store.get().abortController) {
+        rejectOutsideTx();
+      }
+      stop();
+      syncStoreFromSnapshot(readCurrentLane()?.snap ?? null);
+      rt.previousSelection = selectionGet(context.editor);
+
+      return;
+    }
+
+    if (
+      !isHistoryRestore &&
+      (!commit.changes.empty || commit.selectionChanged) &&
+      context.store.get().shouldAbort &&
+      !commit.tags.includes(COPILOT_SKIP_ABORT_TAG)
+    ) {
+      const pendingTA = rt.pendingTypeAhead;
+      rt.pendingTypeAhead = null;
+      let appliedTypeAhead = false;
+      if (pendingTA && live !== null) {
+        const { steps } = commit as {
+          readonly steps?: ReadonlyArray<{
+            readonly insert?: unknown;
+            readonly kind?: string;
+            readonly offset?: number;
+            readonly path?: readonly number[];
+            readonly removed?: unknown;
+          }>;
+        };
+        const docSteps = Array.isArray(steps)
+          ? steps.filter((s) => s.kind !== 'setSelection')
+          : [];
+        const selNow = selectionGet(context.editor);
+        const parentPath = pendingTA.prevAnchor.path.slice(0, -1);
+        const isDirectTextInsert =
+          docSteps.length === 1 &&
+          ((docSteps[0]?.kind === 'spliceText' &&
+            docSteps[0].removed === '' &&
+            Array.isArray(docSteps[0].path) &&
+            pathEquals(docSteps[0].path, pendingTA.prevAnchor.path) &&
+            docSteps[0].offset === pendingTA.prevAnchor.offset) ||
+            (docSteps[0]?.kind === 'spliceChildren' &&
+              Array.isArray(docSteps[0].removed) &&
+              docSteps[0].removed.length === 0 &&
+              Array.isArray(docSteps[0].path) &&
+              pathEquals(docSteps[0].path, parentPath) &&
+              Array.isArray(docSteps[0].insert) &&
+              docSteps[0].insert.length > 0 &&
+              docSteps[0].insert.every(
+                (n: unknown) =>
+                  typeof n === 'object' &&
+                  n !== null &&
+                  typeof (n as { text?: unknown }).text === 'string' &&
+                  !('children' in n)
+              )));
+        if (isDirectTextInsert && selNow && rangeIsCollapsed(selNow)) {
+          appliedTypeAhead = true;
+          if (rt.activeStream) {
+            rt.activeStream.consumedNodes = coalesceInlineNodes([
+              ...rt.activeStream.consumedNodes,
+              ...pendingTA.consumed,
+            ]);
+          }
+          if (pendingTA.remaining.length > 0) {
+            live.lane.revise({
+              anchor: {
+                ...live.snap.anchor,
+                at: selNow.anchor,
+              },
+              hypothesisTail: pendingTA.remaining,
+            });
+          } else {
+            live.lane.abort();
+            detachLane();
+          }
+        }
+      }
+      if (!appliedTypeAhead) {
+        if (live !== null || context.store.get().abortController) {
+          rejectOutsideTx();
+          stop();
+        } else {
+          rt.debouncedTrigger?.cancel();
+        }
+      }
+    } else if (isHistoric && context.store.get().abortController) {
+      rt.pendingTypeAhead = null;
+      stop();
+    }
+
+    syncStoreFromSnapshot(readCurrentLane()?.snap ?? null);
+
+    if (!commit.selectionChanged || isHistoryRestore || isHistoric) {
+      return;
+    }
+
+    const selection = selectionGet(context.editor);
+
+    if (
+      selection &&
+      (!rt.previousSelection ||
+        !rangeEquals(rt.previousSelection, selection)) &&
+      !isEditorViewComposing(context.editor) &&
+      context.store.get().autoTriggerQuery?.({ editor: context.editor }) &&
+      (!rt.mounted || isMountedViewFocused())
+    ) {
+      void resolveTrigger()(context.editor);
+    }
+
+    rt.previousSelection = selection;
+  };
+
+  const onInsertText: CopilotController['onInsertText'] = ({
+    input,
+    next,
+    tx,
+  }) => {
+    const selection = selectionGet(tx);
+    const { at } = input as { readonly at?: unknown };
+
+    if (
+      !input.text ||
+      !selection ||
+      isEditorViewComposing(context.editor) ||
+      !isRange(selection) ||
+      !rangeIsCollapsed(selection) ||
+      (at !== undefined &&
+        !(
+          (isRange(at) && rangeEquals(at, selection)) ||
+          (isPoint(at) && pointEquals(at, selection.anchor))
+        ))
+    ) {
+      return next();
+    }
+
+    const current = readCurrentLane();
+
+    if (!current) {
+      return next();
+    }
+
+    const block = nodesBlock(context.editor, { at: selection });
+    const liveBlockKey = block ? context.editor.key(block[0]) : null;
+
+    if (String(liveBlockKey) !== String(current.snap.meta.blockKey)) {
+      return next();
+    }
+
+    const rawMarks = (input as { readonly marks?: unknown }).marks;
+    const effectiveMarks = normalizeTextMarks(
+      rawMarks === false
+        ? null
+        : rawMarks === true || rawMarks === undefined
+          ? marksGet(tx)
+          : (rawMarks as Record<string, unknown>)
+    );
+    const matched = matchCopilotTypeAhead(
+      current.snap.hypothesisTail,
+      input.text,
+      effectiveMarks
+    );
+
+    if (!matched) return next();
+
+    rt.pendingTypeAhead = {
+      consumed: matched.consumed,
+      prevAnchor: selection.anchor,
+      remaining: matched.remaining,
+    };
+
+    return next();
+  };
+
+  const controller: CopilotController = {
+    onBlur,
+    onCommit,
+    onInsertText,
+    onMouseDown,
+    ops: copilotOps,
+    wrapRoot: CopilotIntegration,
+  };
+  COPILOT_CONTROLLERS.set(owner, controller);
+  return controller;
+}
+
+function CopilotWrapRoot(props: {
+  readonly children?: React.ReactNode;
+  readonly editableRef: React.RefObject<HTMLDivElement | null>;
+}): React.ReactElement {
+  const editor = useEditor();
+  const ctrl = ensureCopilotController(editor);
+  const WrapRoot = ctrl.wrapRoot;
+  return <WrapRoot {...props} />;
+}
+
+const BaseCopilotCorePlugin = definePlugin({
+  build: () => [
+    provide(pluginStoreFacet, { initialState, key: 'copilot' }),
+    provide(editOnlyFacet, { key: 'copilot', policy: { on: false } }),
+    keymap('copilot', {
+      accept: {
+        handler: ({ editor }) => copilotAccept(editor) !== false,
+        keys: 'tab',
+        priority: 20,
+      },
+      reject: {
+        handler: ({ editor }) => copilotReject(editor) !== false,
+        keys: 'escape',
+      },
+    }),
+    provide(lifecycleFacet, {
+      key: 'copilot',
+      mount: ({ editor }) => {
+        const ctrl = ensureCopilotController(editor);
+        const session = getRawSession(editor) as {
+          readonly registerPort?: <T>(token: unknown, impl: T) => void;
+          readonly unregisterPort?: <T>(
+            token: unknown,
+            expectedImpl?: T
+          ) => void;
+        };
+        if (!editor.getPort(COPILOT_OPS_PORT)) {
+          session.registerPort?.(COPILOT_OPS_PORT, ctrl.ops);
+          return () => {
+            session.unregisterPort?.(COPILOT_OPS_PORT, ctrl.ops);
+          };
+        }
+        return undefined;
+      },
+      onCommit: ({ commit, editor }) => {
+        ensureCopilotController(editor).onCommit(commit);
+      },
+    }),
+    provide(slotFacet, {
+      component: CopilotWrapRoot,
+      name: 'wrapRoot',
+      pluginKey: 'copilot',
+    }),
+    provide(domEventFacet, {
+      on: {
+        blur: ({ editor }: { readonly editor: Editor }) => {
+          ensureCopilotController(editor).onBlur();
+        },
+        mouseDown: ({ editor }: { readonly editor: Editor }) => {
+          ensureCopilotController(editor).onMouseDown();
+        },
+      },
+      pluginKey: 'copilot',
+    }),
+    override(InsertText, (ctx) => {
+      const editor = resolveEditorFromTarget(ctx.tx);
+      return editor
+        ? ensureCopilotController(editor).onInsertText(ctx)
+        : ctx.next();
+    }),
+  ],
+  key: 'copilot',
+  requires: dependencies,
 });
+
+const BaseCopilotPlugin = toReactPlugin(BaseCopilotCorePlugin);
 
 type WithoutShortcuts<T> = {
   [K in keyof T as K extends 'shortcuts' ? never : K]: T[K];
@@ -2379,7 +2465,7 @@ type CopilotShortcutValue =
   | null;
 
 type CopilotPluginConfigOptions = WithoutShortcuts<
-  ReactPluginConfigOptions<CopilotPluginState>
+  ReactPluginConfigOptions<CopilotPluginState, CopilotPluginState>
 > & {
   readonly shortcuts?: Readonly<Record<string, CopilotShortcutValue>>;
 };

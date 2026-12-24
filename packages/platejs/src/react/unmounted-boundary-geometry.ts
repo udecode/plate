@@ -32,85 +32,19 @@ function probePointAtCoords(
     : null;
 }
 
-export function resolveCoordsToPoint(
-  env: UnmountedBoundaryEnv,
-  x: number,
-  y: number
-): Point | null {
-  const { editor, el, normViewRoot } = env.ctx;
-  let bestEl: (HTMLElement & { __edBlockIdx?: number }) | null = null;
-  let bestDist = Infinity;
-  for (const ch of el.children as unknown as Iterable<
-    HTMLElement & { __edBlockIdx?: number }
-  >) {
-    if (typeof ch.__edBlockIdx !== 'number') continue;
-    const r = ch.getBoundingClientRect();
-    if (!r.height && !r.width) continue;
-    const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
-    if (d < bestDist) {
-      bestDist = d;
-      bestEl = ch;
-      if (d === 0) break;
-    }
-  }
-  const idx = bestEl?.__edBlockIdx;
-  if (bestEl && typeof idx === 'number') {
-    const rects = collectBlockTextClientRects(bestEl);
-    if (rects.length) {
-      let nearest = rects[0];
-      let maxBottom = -Infinity;
-      for (const r of rects) {
-        if (r.bottom > maxBottom) maxBottom = r.bottom;
-        if (
-          Math.abs(r.top + r.height / 2 - y) <
-          Math.abs(nearest.top + nearest.height / 2 - y)
-        ) {
-          nearest = r;
-        }
-      }
-      const cy = nearest.top + nearest.height / 2;
-      let left = Infinity;
-      let right = -Infinity;
-      for (const r of rects) {
-        if (Math.abs(r.top + r.height / 2 - cy) <= 6) {
-          left = Math.min(left, r.left);
-          right = Math.max(right, r.right);
-        }
-      }
-      if (Number.isFinite(left) && Number.isFinite(right)) {
-        if (x > left + 1 && x < right - 1) {
-          const raw = probePointAtCoords(env, x, y, idx);
-          if (raw?.path[0] === idx) return raw;
-        }
-        if (x >= right - 1) {
-          if (cy >= maxBottom - 10) {
-            const last = getBlockLastPoint(editor, idx, normViewRoot);
-            if (last) return last;
-          }
-          const rt = probePointAtCoords(env, right - 1, cy, idx);
-          if (rt?.path[0] === idx) return rt;
-        }
-        const linePt = probePointAtCoords(
-          env,
-          Math.max(left + 1, Math.min(x, right - 1)),
-          cy,
-          idx
-        );
-        if (linePt?.path[0] === idx) return linePt;
-      }
-    }
-  }
-  return probePointAtCoords(env, x, y);
-}
+const clampNum = (v: number, lo: number, hi: number) =>
+  Math.max(lo, Math.min(v, hi));
 
-function groupVisualLines(blockEl: HTMLElement) {
-  const lines: Array<{
-    bottom: number;
-    cy: number;
-    left: number;
-    right: number;
-    top: number;
-  }> = [];
+type VisualLine = {
+  bottom: number;
+  cy: number;
+  left: number;
+  right: number;
+  top: number;
+};
+
+function groupVisualLines(blockEl: HTMLElement): VisualLine[] {
+  const lines: VisualLine[] = [];
   for (const r of collectBlockTextClientRects(blockEl)) {
     const cy = r.top + r.height / 2;
     const hit = lines.find((l) => Math.abs(l.cy - cy) <= 6);
@@ -134,6 +68,73 @@ function groupVisualLines(blockEl: HTMLElement) {
   return lines;
 }
 
+function nearestLineIndex(lines: readonly VisualLine[], y: number): number {
+  let best = 0;
+  let bestD = Infinity;
+  for (let i = 0; i < lines.length; i += 1) {
+    const d = Math.abs(lines[i].cy - y);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+export function resolveCoordsToPoint(
+  env: UnmountedBoundaryEnv,
+  x: number,
+  y: number
+): Point | null {
+  const { editor, el, normViewRoot } = env.ctx;
+  let bestEl: (HTMLElement & { __edBlockIdx?: number }) | null = null;
+  let bestDist = Infinity;
+  for (const ch of el.children as unknown as Iterable<
+    HTMLElement & { __edBlockIdx?: number }
+  >) {
+    if (typeof ch.__edBlockIdx !== 'number') continue;
+    const r = ch.getBoundingClientRect();
+    if (!r.height && !r.width) continue;
+    const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+    if (d < bestDist) {
+      bestDist = d;
+      bestEl = ch;
+      if (d === 0) break;
+    }
+  }
+  const idx = bestEl?.__edBlockIdx;
+  if (bestEl && typeof idx === 'number') {
+    const lines = groupVisualLines(bestEl);
+    if (lines.length) {
+      const line = lines[nearestLineIndex(lines, y)];
+      const maxBottom = lines.reduce(
+        (m, l) => Math.max(m, l.bottom),
+        -Infinity
+      );
+      if (x > line.left + 1 && x < line.right - 1) {
+        const raw = probePointAtCoords(env, x, y, idx);
+        if (raw?.path[0] === idx) return raw;
+      }
+      if (x >= line.right - 1) {
+        if (line.cy >= maxBottom - 10) {
+          const last = getBlockLastPoint(editor, idx, normViewRoot);
+          if (last) return last;
+        }
+        const rt = probePointAtCoords(env, line.right - 1, line.cy, idx);
+        if (rt?.path[0] === idx) return rt;
+      }
+      const linePt = probePointAtCoords(
+        env,
+        clampNum(x, line.left + 1, line.right - 1),
+        line.cy,
+        idx
+      );
+      if (linePt?.path[0] === idx) return linePt;
+    }
+  }
+  return probePointAtCoords(env, x, y);
+}
+
 function measureTextOffsetOnLine(
   doc: Document,
   textNode: globalThis.Text,
@@ -143,45 +144,30 @@ function measureTextOffsetOnLine(
   const len = textNode.data.length;
   try {
     const r = doc.createRange();
-    r.setStart(textNode, off);
-    r.collapse(true);
-    const c = r.getClientRects()[0] ?? r.getBoundingClientRect();
-    if (c && (c.height || c.width)) {
-      const cy = c.top + c.height / 2;
+    const box = (s: number, e: number) => {
+      r.setStart(textNode, s);
+      if (e === s) r.collapse(true);
+      else r.setEnd(textNode, e);
+      const c = r.getClientRects()[0] ?? r.getBoundingClientRect();
+      return c && (c.height || c.width) ? c : null;
+    };
+    const cyOf = (rect: DOMRect) => rect.top + rect.height / 2;
+    const c = box(off, off);
+    if (c) {
+      const cy = cyOf(c);
       if (Math.abs(cy - targetCy) <= 6) return { cy, left: c.left };
-      if (off < len) {
-        r.setStart(textNode, off);
-        r.setEnd(textNode, off + 1);
-        const ch = r.getClientRects()[0] ?? r.getBoundingClientRect();
-        if (
-          ch &&
-          (ch.height || ch.width) &&
-          Math.abs(ch.top + ch.height / 2 - targetCy) <= 6
-        ) {
-          return { cy: ch.top + ch.height / 2, left: ch.left };
-        }
+      const ch = off < len ? box(off, off + 1) : null;
+      if (ch && Math.abs(cyOf(ch) - targetCy) <= 6) {
+        return { cy: cyOf(ch), left: ch.left };
       }
       return { cy, left: c.left };
     }
-    if (off < len) {
-      r.setStart(textNode, off);
-      r.setEnd(textNode, off + 1);
-      const ch = r.getClientRects()[0] ?? r.getBoundingClientRect();
-      if (ch && (ch.height || ch.width)) {
-        return { cy: ch.top + ch.height / 2, left: ch.left };
-      }
-    } else if (len > 0) {
-      r.setStart(textNode, len - 1);
-      r.setEnd(textNode, len);
-      const ch = r.getClientRects()[0] ?? r.getBoundingClientRect();
-      if (ch && (ch.height || ch.width)) {
-        return { cy: ch.top + ch.height / 2, left: ch.right };
-      }
-    }
+    const ch =
+      off < len ? box(off, off + 1) : len > 0 ? box(len - 1, len) : null;
+    return ch ? { cy: cyOf(ch), left: off < len ? ch.left : ch.right } : null;
   } catch {
-    // Ignore range measurement failures.
+    return null;
   }
-  return null;
 }
 
 function probeInBlock(
@@ -283,21 +269,15 @@ export function stepVertical(
   if (curBlockEl && curRect && caretX !== null) {
     const lines = groupVisualLines(curBlockEl);
     if (lines.length > 1) {
-      const curY = curRect.top + curRect.height / 2;
-      let curLineIdx = 0;
-      let bestD = Infinity;
-      for (let i = 0; i < lines.length; i += 1) {
-        const d = Math.abs(lines[i].cy - curY);
-        if (d < bestD) {
-          bestD = d;
-          curLineIdx = i;
-        }
-      }
-      const nextLine = lines[curLineIdx + (down ? 1 : -1)];
+      const nextLine =
+        lines[
+          nearestLineIndex(lines, curRect.top + curRect.height / 2) +
+            (down ? 1 : -1)
+        ];
       if (nextLine) {
         const same = probeInBlock(
           env,
-          Math.max(nextLine.left + 1, Math.min(caretX, nextLine.right - 1)),
+          clampNum(caretX, nextLine.left + 1, nextLine.right - 1),
           nextLine,
           curBlockEl,
           curIdx
@@ -337,7 +317,7 @@ export function stepVertical(
       }
       const hit = probeInBlock(
         env,
-        Math.max(targetLine.left + 1, Math.min(caretX, targetLine.right - 1)),
+        clampNum(caretX, targetLine.left + 1, targetLine.right - 1),
         targetLine,
         nextEl,
         nextIdx
@@ -354,10 +334,7 @@ export function stepVertical(
   const maxOff = leaf && isTextNode(leaf) ? leaf.text.length : 0;
   return fb
     ? {
-        point: {
-          offset: Math.max(0, Math.min(curPt.offset, maxOff)),
-          path: fb.path,
-        },
+        point: { offset: clampNum(curPt.offset, 0, maxOff), path: fb.path },
         x: caretX,
       }
     : null;

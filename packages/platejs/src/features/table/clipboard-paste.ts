@@ -97,7 +97,8 @@ export function pasteCells(
   editor: Editor,
   input: Pick<DataTransfer, 'getData'>,
   view = readTableSelectionInfo(editor),
-  transfer = readClipboardSlice(editor, input)
+  transfer = readClipboardSlice(editor, input),
+  activeTx?: Transaction
 ) {
   if (!view?.rectangular || view.cells.length < 2) return null;
   if (
@@ -141,9 +142,11 @@ export function pasteCells(
   const inserted =
     !editor.state.readOnly &&
     !isTableGridLocked(view.table[0]) &&
-    editor.update((tx) => {
-      tx.run(ReplaceSlice, { slice });
-    }) !== null;
+    (activeTx
+      ? activeTx.run(ReplaceSlice, { slice })
+      : editor.update((tx) => {
+          tx.run(ReplaceSlice, { slice });
+        }) !== null);
   const { minRow, maxRow, minCol, maxCol } = view.bounds;
   const omitted = grid.cells.filter(
     ({ r, c }) => r > maxRow - minRow || c > maxCol - minCol
@@ -197,16 +200,18 @@ export function aroundTableInsertData({
   editor,
   input,
   next,
+  tx: activeTx,
 }: {
   readonly config: TablePluginOptions;
   readonly editor: Editor;
   readonly input?: Pick<DataTransfer, 'getData'>;
   readonly next: () => unknown;
+  readonly tx?: Transaction;
 }) {
   if (!input?.getData) return next();
   const transfer = readClipboardSlice(editor, input);
   const view = readTableSelectionInfo(editor);
-  if (pasteCells(editor, input, view, transfer)) return true;
+  if (pasteCells(editor, input, view, transfer, activeTx)) return true;
   if (
     view &&
     isTableGridLocked(view.table[0]) &&
@@ -244,6 +249,9 @@ export function aroundTableInsertData({
     block.type === 'codeBlock' &&
     text.includes('\t')
   ) {
+    if (activeTx) {
+      return activeTx.run(InsertText, { text });
+    }
     return (
       editor.update((tx) => {
         tx.run(InsertText, { text });
@@ -267,6 +275,13 @@ export function aroundTableInsertData({
         selection.kind === 'text' &&
         block.children.every((child) => 'text' in child && child.text === '')
       ) {
+        if (activeTx) {
+          nodesReplace(activeTx, parsed, {
+            at: selection.anchor.path.slice(0, -1),
+            root: selection.root,
+          });
+          return true;
+        }
         return (
           editor.tx((tx) =>
             nodesReplace(tx, parsed, {
@@ -276,32 +291,36 @@ export function aroundTableInsertData({
           ) !== null
         );
       }
+      const slice = {
+        content: [parsed],
+        openEnd: 0,
+        openStart: 0,
+      };
+      if (activeTx) {
+        return activeTx.run(ReplaceSlice, { slice });
+      }
       return (
         editor.update((tx) => {
-          tx.run(ReplaceSlice, {
-            slice: {
-              content: [parsed],
-              openEnd: 0,
-              openStart: 0,
-            },
-          });
+          tx.run(ReplaceSlice, { slice });
         }) !== null
       );
     }
   }
   if (!multiple) return next();
+  const slice = {
+    content: text
+      .replace(/(?:\r?\n)+$/, '')
+      .split(/\r?\n/)
+      .map((line) => ({ type: 'paragraph', children: [{ text: line }] })),
+    openEnd: 0,
+    openStart: 0,
+  };
+  if (activeTx) {
+    return activeTx.run(ReplaceSlice, { slice });
+  }
   return (
     editor.update((tx) => {
-      tx.run(ReplaceSlice, {
-        slice: {
-          content: text
-            .replace(/(?:\r?\n)+$/, '')
-            .split(/\r?\n/)
-            .map((line) => ({ type: 'paragraph', children: [{ text: line }] })),
-          openEnd: 0,
-          openStart: 0,
-        },
-      });
+      tx.run(ReplaceSlice, { slice });
     }) !== null
   );
 }
@@ -386,6 +405,7 @@ export function aroundTableReplaceSlice({
           at: [...path, minRow],
           root: view.root,
         });
+        return true;
       });
     }
     const { minCol, maxCol, minRow, maxRow } = view.bounds;
@@ -428,6 +448,7 @@ export function aroundTableReplaceSlice({
         root: view.root,
       });
     }
+    return true;
   });
 }
 

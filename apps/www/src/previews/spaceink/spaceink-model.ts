@@ -3,6 +3,7 @@ import {
   type DocumentValue,
   type Editor,
   type ElementNode,
+  schemaContribution,
   type Value,
   isElementNode,
   isTextNode,
@@ -179,8 +180,11 @@ export const INITIAL_MARGIN_NOTES = [
   ),
 ] as const;
 
-export const BaseSpaceInkPocketPlugin = definePlugin(SPACEINK_POCKET_TYPE, {
-  schema: { element: { void: 'inline' } },
+export const BaseSpaceInkPocketPlugin = definePlugin({
+  key: SPACEINK_POCKET_TYPE,
+  build: () => [
+    schemaContribution({ element: { void: 'inline' } }, SPACEINK_POCKET_TYPE),
+  ],
 });
 
 export const isSpaceInkPocket = (

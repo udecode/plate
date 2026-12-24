@@ -9,14 +9,15 @@ export function isObjectBlock(
   editor: Editor,
   node: Descendant | null | undefined
 ): boolean {
-  const { schema, pluginsByKey } = editor.kit;
+  const { plugins, schema } = editor.state;
   if (!isElementNode(node) || schema.isInline(node)) return false;
   const isVoid = schema.isVoid(node) || node.type === 'hr';
   const roots = node.childRoots;
   if (roots && Object.keys(roots).length) {
     return (
       isVoid &&
-      (pluginsByKey.has('blockSelection') || pluginsByKey.has('dnd')) &&
+      (plugins.pluginKeys.has('blockSelection') ||
+        plugins.pluginKeys.has('dnd')) &&
       Object.values(schema.getElementContentRoots(node.type)).some(isSetSlot)
     );
   }

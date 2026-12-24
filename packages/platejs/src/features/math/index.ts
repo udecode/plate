@@ -1,33 +1,52 @@
 import {
+  blocksInsert,
   type CodecEntry,
-  ContentSlice,
-  definePlugin,
+  dataTransferFormatFacet,
+  Delete,
   type Descendant,
+  domElementSpecFacet,
+  docxRule,
   type Editor,
   type ElementNode,
   escapeHtmlText,
+  hasPlugin,
+  htmlRule,
+  htmlSerialize,
+  inputRuleFacet,
+  InsertText,
+  isContentSlice,
   isElementNode,
   isTextNode,
-  type Path,
-  type PluginInputRule,
-  type Point,
-  type Transaction,
-  selectionRoot,
-  blocksInsert,
+  lifecycleFacet,
+  markdownRule,
   nodeGet,
   nodesBlock,
   nodesGet,
+  nodeSchema,
   nodesInsert,
-  pointsStart,
-  selectionGet,
-  selectionSet,
-  htmlSerialize,
-  textDeleteAt,
-  textString,
   nodesReplaceChildren,
   nodesSet,
+  override,
+  type Path,
+  plainTextRule,
+  type Plugin,
+  type PluginInputRule,
+  type Point,
+  pointsStart,
+  provide,
+  renderStaticFacet,
+  schemaContribution,
+  selectionRoot,
+  selectionSet,
+  textDeleteAt,
+  textString,
+  type Transaction,
 } from '../../core';
-import { runBlockUpdate } from '../../core/tx-internal';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import {
+  resolveEditorFromTarget,
+  runBlockUpdate,
+} from '../../core/tx-internal';
 import {
   installEquationHtmlRuntime,
   parseEquationHtml,
@@ -226,7 +245,7 @@ const isPointLike = (value: unknown): value is Point =>
   );
 
 const isEditorPluginInstalled = (editor: Editor, key: string): boolean =>
-  editor.kit.pluginsByKey.has(key) || editor.kit.schema.nodes.has(key);
+  hasPlugin(editor, key) || editor.state.schema.nodes.has(key);
 
 const INLINE_MATH_BOUNDARY_RE = /[\s([{'"`]/;
 const INLINE_MATH_FOLLOW_RE = /[\s)\]}:;,.!?'"`]/;
@@ -489,9 +508,9 @@ const EQUATION_HTML_TRANSFER_FORMAT = {
     };
   },
   encode: ({ editor, slice }: { editor: Editor; slice: unknown }) => {
-    const children = ContentSlice.isContentSlice(slice) ? slice.content : slice;
+    const children = isContentSlice(slice) ? slice.content : slice;
     if (
-      !editor.kit.pluginsByKey.has('html') ||
+      !hasPlugin(editor, 'html') ||
       !Array.isArray(children) ||
       !containsEquation(children)
     ) {
@@ -519,18 +538,9 @@ const decodeEquationHtmlElement = ({
   return { children: [{ text: '' }], latex };
 };
 
-const buildMathCommandMiddlewares = (
-  around: (
-    command: string,
-    handler: (ctx: {
-      readonly editor: Editor;
-      readonly input?: unknown;
-      readonly next: (input?: unknown) => unknown;
-    }) => unknown
-  ) => unknown
-) => {
-  const selectPrevEquationOnDeleteBackward = (cmdEditor: Editor): boolean => {
-    const sel = selectionGet(cmdEditor);
+const buildMathCommandOverrides = (): readonly Plugin[] => {
+  const selectPrevEquationOnDeleteBackward = (tx: Transaction): boolean => {
+    const sel = tx.selection();
     if (
       sel?.kind === 'text' &&
       sel.anchor.offset === 0 &&
@@ -544,7 +554,7 @@ const buildMathCommandMiddlewares = (
     ) {
       const selRoot = selectionRoot(sel);
       const prevIdx = sel.anchor.path[0] - 1;
-      const prevBlock = nodeGet(cmdEditor, [prevIdx], selRoot);
+      const prevBlock = nodeGet(tx, [prevIdx], selRoot);
       if (
         prevBlock &&
         isElementNode(prevBlock) &&
@@ -555,13 +565,11 @@ const buildMathCommandMiddlewares = (
           path: [prevIdx, 0],
           ...(selRoot !== undefined ? { root: selRoot } : {}),
         };
-        cmdEditor.tx((tx) => {
-          tx.setSelection({
-            anchor: eqPoint,
-            focus: eqPoint,
-            kind: 'text',
-            ...(selRoot !== undefined ? { root: selRoot } : {}),
-          });
+        tx.setSelection({
+          anchor: eqPoint,
+          focus: eqPoint,
+          kind: 'text',
+          ...(selRoot !== undefined ? { root: selRoot } : {}),
         });
         return true;
       }
@@ -570,39 +578,26 @@ const buildMathCommandMiddlewares = (
   };
 
   return [
-    around('delete', ({ editor: cmdEditor, input, next }) => {
+    override(Delete, ({ input, next, tx }) => {
       if (
         input &&
         typeof input === 'object' &&
         'at' in input &&
-        (input as { readonly at?: unknown }).at !== undefined
+        input.at !== undefined
       ) {
         return next();
       }
-      const direction =
-        input && typeof input === 'object' && 'direction' in input
-          ? (input as { readonly direction?: string }).direction
-          : undefined;
-      const reverse =
-        input && typeof input === 'object' && 'reverse' in input
-          ? (input as { readonly reverse?: boolean }).reverse
-          : undefined;
-      if (direction === 'forward' || reverse === false) {
+      if (input?.direction === 'forward' || input?.reverse === false) {
         return next();
       }
-      if (selectPrevEquationOnDeleteBackward(cmdEditor)) {
+      if (selectPrevEquationOnDeleteBackward(tx)) {
         return true;
       }
       return next();
     }),
-    around('deleteBackward', ({ editor: cmdEditor, next }) => {
-      if (selectPrevEquationOnDeleteBackward(cmdEditor)) {
-        return true;
-      }
-      return next();
-    }),
-    around('insertText', ({ editor: cmdEditor, next }) => {
-      const sel = selectionGet(cmdEditor);
+    override(InsertText, ({ next, tx }) => {
+      const sel = tx.selection();
+      const cmdEditor = resolveEditorFromTarget(tx);
       if (sel?.kind === 'text' && isInsideEquation(cmdEditor, sel.anchor)) {
         return false;
       }
@@ -804,49 +799,59 @@ export function inlineEquationUpsert(
   });
 }
 
+/** Configuration options for equation plugins. */
+export interface EquationPluginOptions {
+  readonly inputRules?: readonly PluginInputRule[];
+  readonly [key: string]: unknown;
+}
+
+const defaultEquationOptions: EquationPluginOptions = {
+  inputRules: undefined,
+};
+
 /** Headless plugin providing block math equations, commands, and codecs. */
-export const MathPlugin = definePlugin({
-  activate: ({ editor }) => installEquationHtmlRuntime(editor as Editor),
-  commands: ({ editor }) => {
-    const ed = editor;
-    return {
-      insertEquation: (index: number, latex: string) => {
-        ed.tx((tx) => {
-          nodesInsert(
-            tx,
-            [{ children: [{ text: '' }], latex, tex: latex, type: 'equation' }],
-            { at: [index] }
-          );
-        });
-      },
-      updateEquation: (path: Path, latex: string) => {
-        ed.tx((tx) => {
-          nodesSet(tx, { latex, tex: latex }, { at: path });
-        });
-      },
-    };
-  },
-  ...({
-    dataTransferFormats: [EQUATION_HTML_TRANSFER_FORMAT],
-  } as Record<string, unknown>),
-  dom: {
-    element: (el) => {
-      const latex = readEquationLatex(el);
-      return {
-        attrs: {
-          'data-editor-html-equation': 'block',
-          'data-editor-html-equation-latex': latex,
-          'data-tex': latex,
-        },
-        foreignSurface: 'foreign-widget',
-        tag: 'div',
+export const MathPlugin = defineBuiltinPlugin<EquationPluginOptions>({
+  build: ({ options }) => [
+    provide(lifecycleFacet, {
+      key: 'equation',
+      mount: ({ editor }) => installEquationHtmlRuntime(editor),
+    }),
+    provide(dataTransferFormatFacet, EQUATION_HTML_TRANSFER_FORMAT as any),
+    nodeSchema(
+      {
+        properties: { latex: LATEX_STRING_PROP },
+        type: 'equation',
         void: true,
-        widget: true,
-      };
-    },
-  },
-  formats: {
-    docx: {
+      },
+      'equation'
+    ),
+    schemaContribution(
+      {
+        element: {
+          properties: { latex: LATEX_STRING_PROP },
+          void: 'block',
+        },
+      },
+      'equation'
+    ),
+    provide(domElementSpecFacet, {
+      renderer: (el) => {
+        const latex = readEquationLatex(el);
+        return {
+          attrs: {
+            'data-editor-html-equation': 'block',
+            'data-editor-html-equation-latex': latex,
+            'data-tex': latex,
+          },
+          foreignSurface: 'foreign-widget',
+          tag: 'div',
+          void: true,
+          widget: true,
+        };
+      },
+      type: 'equation',
+    }),
+    docxRule('equation', {
       decode: ({ node }: { readonly node: { readonly latex: string } }) => ({
         children: [{ text: '' }],
         latex: node.latex,
@@ -868,8 +873,8 @@ export const MathPlugin = definePlugin({
             };
       },
       node: 'blockEquation',
-    } as unknown as CodecEntry,
-    html: {
+    } as unknown as CodecEntry),
+    htmlRule('equation', {
       decode: decodeEquationHtmlElement,
       match: [
         { attributes: { 'data-editor-html-equation': 'block' } },
@@ -878,8 +883,8 @@ export const MathPlugin = definePlugin({
       priority: 12,
       serialize: (node: EquationElement) =>
         serializeEquationNodeHtml(readEquationLatex(node), true),
-    } as unknown as CodecEntry,
-    markdown: {
+    } as unknown as CodecEntry),
+    markdownRule('equation', {
       decode: ({ node }: { readonly node: { readonly value: string } }) => ({
         children: [{ text: '' }],
         latex: node.value,
@@ -896,171 +901,141 @@ export const MathPlugin = definePlugin({
         return { type: 'math', value: readEquationLatex(node) };
       },
       node: 'math',
-    } as unknown as CodecEntry,
-    plainText: {
+    } as unknown as CodecEntry),
+    plainTextRule('equation', {
       encode: ({ node }: { readonly node: EquationElement }) =>
         readEquationLatex(node),
-    } as unknown as CodecEntry,
-  },
+    } as unknown as CodecEntry),
+    provide(renderStaticFacet, {
+      options,
+      render: (node) => {
+        const latex = readEquationLatex(node);
+        return `<div data-equation="true">${escapeHtmlText(latex)}</div>`;
+      },
+      type: 'equation',
+    }),
+    ...buildMathCommandOverrides(),
+    ...(options.inputRules ?? []).map((rule) => provide(inputRuleFacet, rule)),
+  ],
   key: 'equation',
-  node: {
-    properties: { latex: LATEX_STRING_PROP },
-    type: 'equation',
-    void: true,
-  },
-  renderStatic: (node) => {
-    const latex = readEquationLatex(node);
-    return `<div data-equation="true">${escapeHtmlText(latex)}</div>`;
-  },
-  schema: {
-    element: {
-      properties: { latex: LATEX_STRING_PROP },
-      void: 'block',
-    },
-  },
-  update: (ctx) => {
-    const tx = ctx.tx as Transaction;
-    return {
-      insert: (
-        props?: Readonly<Record<string, unknown>>,
-        opts?: BlockEquationInsertOptions
-      ): boolean => equationInsert(tx, props, opts),
-      set: (
-        patch: Readonly<Record<string, unknown>>,
-        opts?: { readonly at?: Path; readonly root?: string }
-      ): boolean => equationSet(tx, patch, opts),
-      upsert: (
-        props?: Readonly<Record<string, unknown>>,
-        opts?: BlockEquationInsertOptions
-      ): boolean => equationUpsert(tx, props, opts),
-    };
-  },
-}).extend(() => ({
-  commands: ({ around }) =>
-    typeof around === 'function' ? buildMathCommandMiddlewares(around) : [],
-}));
+  options: defaultEquationOptions,
+});
 
 export { MathPlugin as BaseEquationPlugin };
 
 /** Headless plugin providing inline math equation void elements. */
-export const BaseInlineEquationPlugin = definePlugin({
-  activate: ({ editor }) => installEquationHtmlRuntime(editor as Editor),
-  ...({
-    dataTransferFormats: [EQUATION_HTML_TRANSFER_FORMAT],
-  } as Record<string, unknown>),
-  dom: {
-    element: (el) => {
-      const latex = readEquationLatex(el);
-      return {
-        attrs: {
-          'data-editor-html-equation': '',
-          'data-editor-html-equation-latex': latex,
-          'data-tex': latex,
+export const BaseInlineEquationPlugin =
+  defineBuiltinPlugin<EquationPluginOptions>({
+    build: ({ options }) => [
+      provide(lifecycleFacet, {
+        key: 'inlineEquation',
+        mount: ({ editor }) => installEquationHtmlRuntime(editor),
+      }),
+      provide(dataTransferFormatFacet, EQUATION_HTML_TRANSFER_FORMAT as any),
+      nodeSchema(
+        {
+          inline: true,
+          properties: { latex: LATEX_STRING_PROP },
+          type: 'inlineEquation',
+          void: true,
         },
-        tag: 'span',
-        void: true,
-      };
-    },
-  },
-  formats: {
-    docx: {
-      decode: ({ node }: { readonly node: { readonly latex: string } }) => ({
-        children: [{ text: '' }],
-        latex: node.latex,
+        'inlineEquation'
+      ),
+      schemaContribution(
+        {
+          element: {
+            properties: { latex: LATEX_STRING_PROP },
+            void: 'inline',
+          },
+        },
+        'inlineEquation'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: (el) => {
+          const latex = readEquationLatex(el);
+          return {
+            attrs: {
+              'data-editor-html-equation': '',
+              'data-editor-html-equation-latex': latex,
+              'data-tex': latex,
+            },
+            tag: 'span',
+            void: true,
+          };
+        },
         type: 'inlineEquation',
       }),
-      encode: ({ node }: { readonly node: EquationElement }) => {
-        const latex = readEquationLatex(node);
-        return latex
-          ? { kind: 'inlineEquation', latex }
-          : {
-              children: [
-                {
-                  kind: 'text',
-                  placeholder: 'equation',
-                  text: '[equation]',
-                },
-              ],
-              kind: 'paragraph',
-            };
-      },
-      node: 'inlineEquation',
-    } as unknown as CodecEntry,
-    html: {
-      decode: decodeEquationHtmlElement,
-      match: [
-        { attributes: { 'data-editor-html-equation': true } },
-        { tag: 'math' },
-      ],
-      priority: 11,
-      serialize: (node: EquationElement) =>
-        serializeEquationNodeHtml(readEquationLatex(node), false),
-    } as unknown as CodecEntry,
-    markdown: {
-      decode: ({ node }: { readonly node: { readonly value: string } }) => ({
-        children: [{ text: '' }],
-        latex: node.value,
+      docxRule('inlineEquation', {
+        decode: ({ node }: { readonly node: { readonly latex: string } }) => ({
+          children: [{ text: '' }],
+          latex: node.latex,
+          type: 'inlineEquation',
+        }),
+        encode: ({ node }: { readonly node: EquationElement }) => {
+          const latex = readEquationLatex(node);
+          return latex
+            ? { kind: 'inlineEquation', latex }
+            : {
+                children: [
+                  {
+                    kind: 'text',
+                    placeholder: 'equation',
+                    text: '[equation]',
+                  },
+                ],
+                kind: 'paragraph',
+              };
+        },
+        node: 'inlineEquation',
+      } as unknown as CodecEntry),
+      htmlRule('inlineEquation', {
+        decode: decodeEquationHtmlElement,
+        match: [
+          { attributes: { 'data-editor-html-equation': true } },
+          { tag: 'math' },
+        ],
+        priority: 11,
+        serialize: (node: EquationElement) =>
+          serializeEquationNodeHtml(readEquationLatex(node), false),
+      } as unknown as CodecEntry),
+      markdownRule('inlineEquation', {
+        decode: ({ node }: { readonly node: { readonly value: string } }) => ({
+          children: [{ text: '' }],
+          latex: node.value,
+          type: 'inlineEquation',
+        }),
+        encode: ({
+          node,
+          preserve,
+        }: {
+          readonly node: EquationElement;
+          readonly preserve?: (...keys: readonly string[]) => void;
+        }) => {
+          preserve?.('latex');
+          return { type: 'inlineMath', value: readEquationLatex(node) };
+        },
+        node: 'inlineMath',
+      } as unknown as CodecEntry),
+      plainTextRule('inlineEquation', {
+        encode: ({ node }: { readonly node: EquationElement }) =>
+          readEquationLatex(node),
+      } as unknown as CodecEntry),
+      provide(renderStaticFacet, {
+        options,
+        render: (node) => {
+          const latex = readEquationLatex(node);
+          return `<span data-inline-equation="true">${escapeHtmlText(latex)}</span>`;
+        },
         type: 'inlineEquation',
       }),
-      encode: ({
-        node,
-        preserve,
-      }: {
-        readonly node: EquationElement;
-        readonly preserve?: (...keys: readonly string[]) => void;
-      }) => {
-        preserve?.('latex');
-        return { type: 'inlineMath', value: readEquationLatex(node) };
-      },
-      node: 'inlineMath',
-    } as unknown as CodecEntry,
-    plainText: {
-      encode: ({ node }: { readonly node: EquationElement }) =>
-        readEquationLatex(node),
-    } as unknown as CodecEntry,
-  },
-  key: 'inlineEquation',
-  node: {
-    inline: true,
-    properties: { latex: LATEX_STRING_PROP },
-    type: 'inlineEquation',
-    void: true,
-  },
-  renderStatic: (node) => {
-    const latex = readEquationLatex(node);
-    return `<span data-inline-equation="true">${escapeHtmlText(latex)}</span>`;
-  },
-  schema: {
-    element: {
-      properties: { latex: LATEX_STRING_PROP },
-      void: 'inline',
-    },
-  },
-  update: (ctx) => {
-    const tx = ctx.tx as Transaction;
-    return {
-      insert: (
-        props?: Readonly<Record<string, unknown>>,
-        opts?: InlineEquationInsertOptions
-      ): boolean => inlineEquationInsert(tx, props, opts),
-      set: (
-        patch: Readonly<Record<string, unknown>>,
-        opts?: { readonly at?: Path; readonly root?: string }
-      ): boolean => inlineEquationSet(tx, patch, opts),
-      upsert: (
-        props?: Readonly<Record<string, unknown>>,
-        opts?: {
-          readonly at?: Path;
-          readonly root?: string;
-          readonly select?: boolean;
-        }
-      ): boolean => inlineEquationUpsert(tx, props, opts),
-    };
-  },
-}).extend(() => ({
-  commands: ({ around }) =>
-    typeof around === 'function' ? buildMathCommandMiddlewares(around) : [],
-}));
+      ...buildMathCommandOverrides(),
+      ...(options.inputRules ?? []).map((rule) =>
+        provide(inputRuleFacet, rule)
+      ),
+    ],
+    key: 'inlineEquation',
+    options: defaultEquationOptions,
+  });
 
 const createInlineMathRule = (
   opts?: Readonly<Record<string, unknown>>

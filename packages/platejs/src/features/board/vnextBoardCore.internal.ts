@@ -1,13 +1,17 @@
 import {
   type CompiledSchema,
-  ContentSlice,
+  type ContentSlice,
+  contentSliceFromJSON,
   type Descendant,
   type DocumentValue,
   type Editor,
   type ElementNode,
+  hasPlugin,
   isElementNode,
   type NodeKey,
   type Path,
+  pluginElementType,
+  pluginOptions,
   type Transaction,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
@@ -159,9 +163,10 @@ const getShapeIndex = (doc: DocumentValue): Map<string, CachedShapeEntry> => {
 };
 
 export type BoardStateLike = Readonly<{
+  children?: (root?: string) => readonly Descendant[];
   getValue?: () => DocumentValue;
   key?: (node: Descendant) => NodeKey | string | null;
-  nodes: {
+  nodes?: {
     readonly get: (
       at: any,
       opts?: any
@@ -184,6 +189,7 @@ export const readTxRootChildren = (
   name: string
 ): readonly Descendant[] => {
   if (typeof reader.root === 'function') return reader.root(name);
+  if (typeof reader.children === 'function') return reader.children(name);
 
   return readNamedRootChildren(readDocOf(reader)?.roots, name) ?? [];
 };
@@ -192,7 +198,10 @@ export const withSliceContent = (
   slice: ContentSlice,
   content: readonly Descendant[]
 ): ContentSlice =>
-  ContentSlice.closed(content, {
+  contentSliceFromJSON({
+    content,
+    openEnd: 0,
+    openStart: 0,
     ...(slice.records ? { records: slice.records } : {}),
     ...(slice.roots ? { roots: slice.roots } : {}),
   });
@@ -371,38 +380,35 @@ export const resolveBoardTarget = (
   return { editor, tx };
 };
 
+const DEFAULT_BOARD_MEMBER_KEYS = [
+  'boardNote',
+  'boardText',
+  'boardGeo',
+  'boardImage',
+  'boardArrow',
+  'boardFrame',
+  'boardStroke',
+] as const;
+
 export const readInstalledBoardNodeType = (
   editor: Editor,
   key: string
 ): string | undefined => {
-  const entry = editor.kit?.pluginsByKey?.get(key);
-  if (!entry) return undefined;
-  if (entry.elementType) return entry.elementType;
-  const optType = (entry.options as { readonly type?: string } | undefined)
-    ?.type;
-  const specNode = (
-    entry.handle?.spec as
-      | { readonly node?: { readonly type?: string } }
-      | undefined
-  )?.node;
-  return optType ?? specNode?.type ?? key;
+  if (!hasPlugin(editor, key)) return undefined;
+  const schemaType = editor.state.schema.element({ key } as any)?.type;
+  if (typeof schemaType === 'string' && schemaType.length > 0) {
+    return schemaType;
+  }
+  return pluginElementType(editor, key) ?? key;
 };
 
 export const getBoardMemberTypes = (editor: Editor): readonly string[] => {
-  const board = editor.kit.pluginsByKey.get('board');
-  if (!board) return [];
-  const rawTargets =
-    (
-      board.options as
-        | { readonly targetPlugins?: readonly unknown[] }
-        | undefined
-    )?.targetPlugins ??
-    (
-      board.handle?.spec as
-        | { readonly targetPlugins?: readonly unknown[] }
-        | undefined
-    )?.targetPlugins ??
-    [];
+  if (!hasPlugin(editor, 'board')) return [];
+  const opts = pluginOptions<{ readonly targetPlugins?: readonly unknown[] }>(
+    editor,
+    'board'
+  );
+  const rawTargets = opts?.targetPlugins ?? DEFAULT_BOARD_MEMBER_KEYS;
   return rawTargets.flatMap((target) => {
     const name =
       typeof target === 'string'

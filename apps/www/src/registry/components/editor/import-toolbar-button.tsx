@@ -17,6 +17,7 @@ import {
   type EditorDocumentValue,
   focusEditor,
   ReplaceSlice,
+  hasPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -225,9 +226,7 @@ function useDocumentImportController({
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const authoredState = useEditorSelector(
     (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-
-      if (!authored.installed) return 'none';
+      if (!hasPlugin(current, AuthoredPlugin)) return 'none';
       const view = authoredView(current);
 
       if ('preview' in view) return 'preview';
@@ -245,9 +244,9 @@ function useDocumentImportController({
   const replaceDisabled = syncApi !== null || isProposing;
   const docxSource = useDocxSource();
   const userDirectory = useUserDirectory();
-  const htmlInstalled = model.plugin(HtmlPlugin).installed;
-  const markdownInstalled = model.plugin(MarkdownPlugin).installed;
-  const uploadInstalled = model.plugin(BaseUploadPlugin).installed;
+  const htmlInstalled = hasPlugin(model, HtmlPlugin);
+  const markdownInstalled = hasPlugin(model, MarkdownPlugin);
+  const uploadInstalled = hasPlugin(model, BaseUploadPlugin);
   const [mode, setMode] = React.useState<ImportMode>('replace');
   const [isImporting, setIsImporting] = React.useState(false);
   const [lastImportState, setLastImportState] = React.useState<{
@@ -333,7 +332,7 @@ function useDocumentImportController({
 
     return createEditor({
       initialValue,
-      plugins: latest.model.plugin(CommentsPlugin).installed
+      plugins: hasPlugin(latest.model, CommentsPlugin)
         ? [
             ...latest.plugins,
             CommentsPlugin.configure({
@@ -432,9 +431,10 @@ function useDocumentImportController({
 
     if (!mountedRef.current || latestRef.current.cannotEdit) return false;
     const latest = latestRef.current;
-    const markdown = latest.editor.plugin(MarkdownPlugin);
-
-    if (!latest.model.plugin(MarkdownPlugin).installed || !markdown.installed) {
+    if (
+      !hasPlugin(latest.model, MarkdownPlugin) ||
+      !hasPlugin(latest.editor, MarkdownPlugin)
+    ) {
       return false;
     }
     const result =
@@ -475,8 +475,8 @@ function useDocumentImportController({
     const latest = latestRef.current;
 
     if (
-      !latest.model.plugin(HtmlPlugin).installed ||
-      (importMode === 'insert' && !latest.editor.plugin(HtmlPlugin).installed)
+      !hasPlugin(latest.model, HtmlPlugin) ||
+      (importMode === 'insert' && !hasPlugin(latest.editor, HtmlPlugin))
     ) {
       return false;
     }
@@ -681,7 +681,7 @@ function useDocumentImportController({
 
       try {
         importedEditor = createImportedEditor(result.document);
-        commentsInstalled = importedEditor.plugin(CommentsPlugin).installed;
+        commentsInstalled = hasPlugin(importedEditor, CommentsPlugin);
 
         if (commentsInstalled) {
           adopted = fromDocxComments(importedEditor, result.comments);
@@ -698,9 +698,7 @@ function useDocumentImportController({
       const adoptedUsers: Record<string, { id: string; name: string }> = {
         ...adopted?.users,
       };
-      const authoredPortal = importedEditor.plugin(AuthoredPlugin);
-
-      if (authoredPortal.installed) {
+      if (hasPlugin(importedEditor, AuthoredPlugin)) {
         for (const group of authoredGroups(importedEditor)) {
           if (
             group.authorId &&

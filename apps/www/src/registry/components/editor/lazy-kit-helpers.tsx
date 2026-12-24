@@ -9,6 +9,7 @@ import {
   selectionGet,
   selectionIsExpanded,
   selectionNodeEntries,
+  keymap,
 } from 'platejs';
 import {
   EditorElement,
@@ -128,26 +129,28 @@ export const COMMENT_DECORATION_ATTRIBUTES: DecorationAttributes = {
     'border-b-2 border-b-amber-700 bg-highlight/20 transition-colors hover:bg-highlight/30 data-comment-active:border-b-amber-800! data-comment-active:bg-highlight/35! dark:border-b-amber-400/80 dark:bg-highlight/15 dark:hover:bg-highlight/25 dark:data-comment-active:border-b-amber-300! dark:data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-amber-800 [&_[data-comment-id]]:bg-highlight/30',
 };
 
-export const BlockDuplicateShortcutPlugin = definePlugin(
-  'blockDuplicateShortcut',
-  {
-    shortcuts: {
-      duplicateBlock: {
-        handler: ({ editor }) => {
-          if (editor.state.readOnly) return true;
-          if (!selectionGet(editor)) return false;
+export const BlockDuplicateShortcutPlugin = definePlugin({
+  key: 'blockDuplicateShortcut',
+  build() {
+    return [
+      keymap('blockDuplicateShortcut', {
+        duplicateBlock: {
+          handler: ({ editor }) => {
+            if (editor.state.readOnly) return true;
+            if (!selectionGet(editor)) return false;
 
-          editor.update((tx) => {
-            blocksDuplicate(tx);
-          });
+            editor.update((tx) => {
+              blocksDuplicate(tx);
+            });
 
-          return true;
+            return true;
+          },
+          keys: 'mod+d',
         },
-        keys: 'mod+d',
-      },
-    },
-  }
-);
+      }),
+    ];
+  },
+});
 
 export function createTableActiveOverlayGuard(
   load: () => Promise<{ default: React.ComponentType }>,

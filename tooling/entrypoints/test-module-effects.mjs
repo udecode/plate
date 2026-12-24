@@ -81,6 +81,15 @@ export const testModuleEffects = {
   ),
   'packages/platejs/src/html/server/index.ts':
     'loads linkedom from node_modules through createRequire',
+  'packages/platejs/src/lib/plugin/definePlugin.spec.ts': {
+    reads: [
+      'packages/platejs/scripts/subpath-source-map.json',
+      'packages/platejs/tsconfig.json',
+    ],
+    get runs() {
+      return getPublicImportSmokeEntries();
+    },
+  },
   'packages/platejs/src/markdown/lib/internal/markdownPeers.node.internal.ts':
     'loads remark-parse, remark-stringify, and unified from node_modules through createRequire',
   'packages/platejs/src/markdown/lib/internal/markdownPeers.spec.ts': {

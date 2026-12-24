@@ -1,7 +1,7 @@
 import { cloneValue, sameValue } from '../clone';
 import type { Editor } from '../editor-types';
+import { contributionFacet } from '../facets';
 import { isObj, isString } from '../plugin-utils';
-import { applyCopyPropertyPoliciesRich } from '../plugins-rich';
 import type { Transaction, TxDraft } from '../tx-types';
 import {
   type Descendant,
@@ -9,6 +9,7 @@ import {
   isElementNode,
   type Path,
 } from '../types';
+import { applyCopyPropertyPolicies as applyCopyPolicies } from '../validate';
 
 export type SliceTransformHook = {
   readonly afterDuplicate?: (ctx: {
@@ -44,18 +45,9 @@ export function sliceTransformHooks(
   draft: TxDraft
 ): readonly SliceTransformHook[] {
   const out: SliceTransformHook[] = [];
-  for (const { handle } of draft.params.kit?.pluginsOrdered ?? []) {
-    const contribs = handle.spec.contributions;
-    if (!Array.isArray(contribs)) continue;
-    for (const item of contribs) {
-      if (
-        isObj(item) &&
-        (isObj(item.point) || typeof item.point === 'function') &&
-        (item.point as { readonly id?: unknown }).id === 'slice.transform' &&
-        isObj(item.value)
-      ) {
-        out.push(item.value);
-      }
+  for (const item of draft.params.plugins?.getFacet(contributionFacet) ?? []) {
+    if (item.id === 'slice.transform' && isObj(item.value)) {
+      out.push(item.value);
     }
   }
   return out;
@@ -110,7 +102,7 @@ export function applyCopyPropertyPolicies(
   list: readonly Descendant[]
 ): Descendant[] {
   return d.activeSchema.hasPropertyValidators
-    ? applyCopyPropertyPoliciesRich(d, list)
+    ? applyCopyPolicies(d, list)
     : (list as Descendant[]);
 }
 

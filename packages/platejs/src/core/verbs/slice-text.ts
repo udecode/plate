@@ -1,6 +1,7 @@
+import { sliceRebaseFacet } from '../facets';
 import { collectNodeText } from '../node-query';
 import { isNumber } from '../plugin-utils';
-import { getListKindRich, rebaseListRich } from '../plugins-rich';
+import { pointsEnd, pointsStart } from '../queries/points';
 import { isInline } from '../repair';
 import { mintRawPath, rawChild, rawParent } from '../scope-coords';
 import { trySelectionRoot } from '../selection-root';
@@ -81,7 +82,7 @@ export const replaceTextSelectionSlice = (
   }
   if (wasWholeRoot) {
     resetWholeRootBlock(draft, root);
-    pt = rawTx.points.start([0], root) ?? pt;
+    pt = pointsStart(rawTx, [0], root) ?? pt;
   }
 
   if (nodes.every(isTextNode)) {
@@ -183,22 +184,29 @@ export const replaceTextSelectionSlice = (
       : 0;
   const inPrefix = rootPrefixLen > 0 && blockIdx < rootPrefixLen;
 
+  const rebaseHandlers = draft.params.plugins?.getFacet(sliceRebaseFacet) ?? [];
+  const isRebaseableListNode = (el: ElementNode): boolean =>
+    Boolean(el.listType || el.listStyleType);
+
   const rebaseList = (
     sliceNodes: readonly Descendant[],
     target: Descendant | null | undefined,
     outside = false
-  ): readonly Descendant[] =>
-    rebaseListRich(
-      draft,
-      sliceNodes,
-      target,
-      parentPath,
-      blockIdx,
-      root,
-      isEmptyBlock,
-      inPrefix,
-      outside
-    ) ?? sliceNodes;
+  ): readonly Descendant[] => {
+    let cur = sliceNodes;
+    for (const handler of rebaseHandlers) {
+      const next = handler(
+        draft,
+        target as ElementNode,
+        outside ? rawParent(parentPath) : rawChild(parentPath, blockIdx),
+        cur,
+        isEmptyBlock && !inPrefix && !outside,
+        root
+      );
+      if (next) cur = next;
+    }
+    return cur;
+  };
 
   if (
     isEmptyBlock &&
@@ -218,7 +226,7 @@ export const replaceTextSelectionSlice = (
     isEmptyBlock &&
     isElementNode(parent) &&
     isElementNode(first) &&
-    getListKindRich(first) &&
+    isRebaseableListNode(first) &&
     !schema.canPlace(nodes, { parent, replace: true })
   ) {
     const at = (parentPath.at(-1) ?? 0) + 1;
@@ -239,7 +247,7 @@ export const replaceTextSelectionSlice = (
 
   const rebased = [...rebaseList(nodes, curBlock)];
   const head = rebased[0];
-  const listHead = isElementNode(head) && Boolean(getListKindRich(head));
+  const listHead = isElementNode(head) && isRebaseableListNode(head);
   const keepTarget =
     isEmptyBlock &&
     isElementNode(curBlock) &&
@@ -311,8 +319,8 @@ export const replaceTextSelectionSlice = (
   ) {
     const atEdge = (edge: Point | null) =>
       Boolean(edge && !isRangeExpanded(pt, edge));
-    const atStart = atEdge(rawTx.points.start(blockPath, root));
-    const atEnd = atEdge(rawTx.points.end(blockPath, root));
+    const atStart = atEdge(pointsStart(rawTx, blockPath, root));
+    const atEnd = atEdge(pointsEnd(rawTx, blockPath, root));
     const split = !atStart && !atEnd;
     const last = rebased.at(-1);
     const multi = rebased.length > 1;
@@ -332,14 +340,14 @@ export const replaceTextSelectionSlice = (
       if (violatesRoot(middle.length + (split ? 1 : 0))) return false;
       if (split) rawTx.splitNode(pt.path, pt.offset, undefined, root);
       if (mergeFirst) {
-        const end = split ? rawTx.points.end(blockPath, root) : pt;
+        const end = split ? pointsEnd(rawTx, blockPath, root) : pt;
         if (end) insertInlineSliceAtPoint(draft, end, head.children, root);
       }
       const index = blockIdx + (split || mergeFirst ? 1 : 0);
       if (middle.length) rawTx.insertNodes(parentPath, index, middle, root);
       const right = index + middle.length;
       if (mergeLast) {
-        const start = rawTx.points.start(rawChild(parentPath, right), root);
+        const start = pointsStart(rawTx, rawChild(parentPath, right), root);
         if (start) {
           insertInlineSliceAtPoint(draft, start, last.children, root);
         }

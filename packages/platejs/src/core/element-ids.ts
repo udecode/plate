@@ -236,5 +236,6 @@ export function decisionRepairs(
 
 export const elementIdServices = {
   createElementIdIndex,
+  decisionRepairs,
   fillElementIds,
 };

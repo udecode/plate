@@ -1,12 +1,7 @@
 import { getDocMainChunks, getRootChunks } from './chunk-list';
 import { getNodeAt } from './clone';
-import {
-  type EditorSurfaceRuntime,
-  getDocRootNodes,
-  READ_NODE_LOOKUPS,
-} from './commit-pipeline';
-import type { EditorRead } from './editor-types';
-import { isNumber, isObj, isString } from './plugin-utils';
+import { type EditorSurfaceRuntime, getDocRootNodes } from './commit-pipeline';
+import { getOrInit, isNumber, isObj, isString } from './plugin-utils';
 import { countWork } from './ports';
 import type { InternalSession } from './session';
 import type { TxDraft } from './tx-types';
@@ -341,6 +336,19 @@ export function patchTxNodeIndex(
   else index.clear();
 }
 
+export const EDITOR_NODE_LOOKUPS =
+  /*#__PURE__*/
+  new WeakMap<
+    object,
+    (
+      at: unknown,
+      root?: string,
+      idOnly?: boolean
+    ) =>
+      | { readonly entry: readonly [Descendant, Path]; readonly root?: string }
+      | undefined
+  >();
+
 /** Fast lookup for non-projected transactions that reuses editor index when unedited and maintains an incremental index across edits. */
 export function findInTxDraft(
   draft: TxDraft,
@@ -354,8 +362,8 @@ export function findInTxDraft(
     !draft.recordedSteps.length &&
     draft.curValue === draft.params.beforeValue
   ) {
-    const ed = draft.params.editor as { readonly read?: object } | undefined;
-    const lookup = isObj(ed?.read) ? READ_NODE_LOOKUPS.get(ed.read) : undefined;
+    const ed = draft.params.editor as object | undefined;
+    const lookup = ed ? EDITOR_NODE_LOOKUPS.get(ed) : undefined;
     if (lookup) return lookup(at, root, idOnly);
   }
   const useDirect = !draft.txLookupCount;
@@ -385,7 +393,10 @@ export function findInTxDraft(
   );
 }
 
-export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
+export function createNodeLookup(
+  rt: EditorSurfaceRuntime,
+  getChildren: (rootName?: string) => readonly Descendant[]
+) {
   const { scopedRoot } = rt;
   let cachedIndexValueRef: object | null = null;
   let cachedIndexDoc: DocumentValue | null = null;
@@ -402,7 +413,6 @@ export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
       cachedIndexSession !== session ||
       cachedIndexDoc === null ||
       rt.isProjected() ||
-      rt.hasReadMiddleware('children') ||
       !lastCommit ||
       lastCommit.before !== cachedIndexDoc ||
       lastCommit.after !== session.valueRef
@@ -451,7 +461,7 @@ export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
   const getRootNodeLookupIndex = (
     rootName: string | undefined,
     session: InternalSession,
-    kids: readonly Descendant[] = read.children(rootName)
+    kids: readonly Descendant[] = getChildren(rootName)
   ): RootNodeLookupIndex => {
     const { valueRef } = session;
     if (
@@ -474,43 +484,41 @@ export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
   const ensurePropMap = (
     index: RootNodeLookupIndex,
     property: string
-  ): Map<unknown, readonly [ElementNode, Path]> => {
-    if (!index.byProp) index.byProp = new Map();
-    const { byProp } = index;
-    const existing = byProp.get(property);
-    if (existing) return existing;
-    const propMap = new Map<unknown, readonly [ElementNode, Path]>();
-    const walk = (nodes: readonly Descendant[], prefix: Path, offset = 0) => {
-      for (let i = 0; i < nodes.length; i += 1) {
-        const item = nodes[i];
-        if (!isElementNode(item)) continue;
-        const p = [...prefix, offset + i];
-        if (Object.hasOwn(item, property)) {
-          const val = (item as Readonly<Record<string, unknown>>)[property];
-          if (val !== undefined && !propMap.has(val)) {
-            propMap.set(val, [item, p]);
+  ): Map<unknown, readonly [ElementNode, Path]> =>
+    getOrInit((index.byProp ??= new Map()), property, () => {
+      const propMap = new Map<unknown, readonly [ElementNode, Path]>();
+      const walk = (nodes: readonly Descendant[], prefix: Path, offset = 0) => {
+        for (let i = 0; i < nodes.length; i += 1) {
+          const item = nodes[i];
+          if (!isElementNode(item)) continue;
+          const p = [...prefix, offset + i];
+          if (Object.hasOwn(item, property)) {
+            const val = (item as Readonly<Record<string, unknown>>)[property];
+            if (val !== undefined && !propMap.has(val)) {
+              propMap.set(val, [item, p]);
+            }
+          }
+          if (
+            item.children.length > 0 &&
+            !(item.children.length === 1 && !isElementNode(item.children[0]))
+          ) {
+            walk(item.children, p);
           }
         }
-        if (
-          item.children.length > 0 &&
-          !(item.children.length === 1 && !isElementNode(item.children[0]))
-        ) {
-          walk(item.children, p);
-        }
-      }
-    };
-    countWork('snapshot.index');
-    countWork('read.nodes', index.kids.length);
-    const doc = rt.getSession().valueRef;
-    const pages =
-      index.kids === doc.children
-        ? getDocMainChunks(doc)
-        : getRootChunks(index.kids);
-    countWork('identity.pageExamined', pages.chunks.length);
-    pages.chunks.forEach((nodes, page) => walk(nodes, [], pages.offsets[page]));
-    byProp.set(property, propMap);
-    return propMap;
-  };
+      };
+      countWork('snapshot.index');
+      countWork('read.nodes', index.kids.length);
+      const doc = rt.getSession().valueRef;
+      const pages =
+        index.kids === doc.children
+          ? getDocMainChunks(doc)
+          : getRootChunks(index.kids);
+      countWork('identity.pageExamined', pages.chunks.length);
+      pages.chunks.forEach((nodes, page) =>
+        walk(nodes, [], pages.offsets[page])
+      );
+      return propMap;
+    });
 
   const findByKeyOrRefWithRoot = (
     at: unknown,
@@ -524,7 +532,7 @@ export function createNodeLookup(rt: EditorSurfaceRuntime, read: EditorRead) {
       idOnly,
       () => Object.keys(rt.getProjectedRead().roots),
       (rootName, target, mode) => {
-        const kids = read.children(rootName);
+        const kids = getChildren(rootName);
         let idx: RootNodeLookupIndex | undefined;
         const getIdx = () =>
           (idx ??= getRootNodeLookupIndex(rootName, session, kids));

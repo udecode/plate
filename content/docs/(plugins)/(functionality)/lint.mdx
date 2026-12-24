@@ -68,13 +68,11 @@ dropped so fixes cannot delete void elements. `check` also receives the block
 and the editor, so a rule can skip code:
 
 ```ts
-import { BaseCodeBlockPlugin, type Editor, type ElementNode } from 'platejs';
+import { BaseCodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
 import type { LintRule } from 'platejs/lint';
 
 const isProse = (editor: Editor, block: ElementNode) => {
-  const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-
-  return !codeBlock.installed || block.type !== codeBlock.schema.type;
+  return !hasPlugin(editor, BaseCodeBlockPlugin) || block.type !== pluginElementType(editor, BaseCodeBlockPlugin);
 };
 
 export const commaSpacing: LintRule = {
@@ -144,17 +142,17 @@ the store's `error`.
 the store's `version` moves. Subscribe to the store to read it in React:
 
 ```tsx
+import { getPluginStore } from 'platejs';
 import { BaseLintPlugin, lintFindings } from 'platejs/lint';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 export function useLintFindings() {
   const editor = useEditor();
-  const lint = editor.plugin(BaseLintPlugin);
   const getFindings = React.useCallback(() => lintFindings(editor), [editor]);
 
   return React.useSyncExternalStore(
-    lint.store.subscribe,
+    getPluginStore(editor, BaseLintPlugin).subscribe,
     getFindings,
     getFindings
   );
@@ -216,14 +214,15 @@ changes and commits, so a server reply that lands under a still caret opens
 `LintPopover`:
 
 ```tsx
+import { getPluginStore } from 'platejs';
 import { BaseLintPlugin, lintAt } from 'platejs/lint';
 
 export function useLintFindingsAt() {
   const editor = useEditor();
-  const lint = editor.plugin(BaseLintPlugin);
+  const lintStore = getPluginStore(editor, BaseLintPlugin);
   const subscribe = React.useCallback(
     (onChange: () => void) => {
-      const offStore = lint.store.subscribe(onChange);
+      const offStore = lintStore.subscribe(onChange);
       const offCommit = editor.subscribeCommit(onChange);
 
       return () => {
@@ -231,7 +230,7 @@ export function useLintFindingsAt() {
         offCommit();
       };
     },
-    [editor, lint]
+    [editor, lintStore]
   );
   const getAt = React.useCallback(() => lintAt(editor), [editor]);
 
@@ -454,7 +453,7 @@ Replace a finding's text with one of its fixes, as its own undo step.
 
 ## Sentence highlight lens
 
-`SentenceLensPlugin` is a view-local decoration plugin (`static: false`) included in `LintKit` and exported standalone for editors such as compliance guardrails. It stays off by default with zero decorations until you switch modes via `<SentenceLensAssist />` or `editor.plugin(BaseSentenceLensPlugin).api.setMode(mode)`:
+`SentenceLensPlugin` is a view-local decoration plugin (`static: false`) included in `LintKit` and exported standalone for editors such as compliance guardrails. It stays off by default with zero decorations until you switch modes via `<SentenceLensAssist />` or `sentenceLensSetMode(editor, mode)`:
 
 - **Sentence length (`'length'`)**: Runs synchronously with zero network calls, coloring prose sentences across five word-count buckets (`1-3`, `4-6`, `7-9`, `10-12`, `12+`) while skipping headings and code blocks. `<SentenceLensAssist />` renders a 20-segment discrete histogram, exact bucket percentages, clickable bucket span stepping (`update.stepBucket`), and concrete rebalance suggestions.
 - **Sentence roles (`'roles'`)**: Paints pastel role spans for either the `'editorial'` preset (`Claim`, `Opinion`, `Evidence`, `Example`, `Qualification`, `Speculation`, `Concession`, `Framing`) or the `'enterprise'` preset (`Unsubstantiated Claim`, `Cited Fact`, `Obligation`, `Qualification`). Hovering or placing the caret inside a highlighted sentence opens `SentenceLensTooltip` with live multi-label probability bars (`setClassifier` accepts a custom sync or async classifier with per-block abort on edit).

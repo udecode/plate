@@ -1,5 +1,8 @@
 import type { Editor } from './editor-types';
-import { definePlugin } from './plugin-definition';
+import { provide } from './facet';
+import { pluginStoreFacet } from './facets';
+import { definePlugin } from './plugin';
+import { getPluginStore } from './plugin-stores';
 
 /** Structured error carrying a machine-readable code and optional detail payload. */
 export class EditorError extends Error {
@@ -35,7 +38,20 @@ declare const process:
   | { readonly env?: Readonly<Record<string, string | undefined>> }
   | undefined;
 
-type DebugLogLevel = 'error' | 'info' | 'log' | 'warn';
+/** Severity levels supported by `DebugPlugin` loggers. */
+export type DebugLogLevel = 'error' | 'info' | 'log' | 'warn';
+/** Runtime state stored by `DebugPlugin`, including active log level and logger sinks. */
+export interface DebugPluginState {
+  readonly logger: Partial<
+    Record<
+      DebugLogLevel,
+      (message: string, type: string, detail?: unknown) => void
+    >
+  >;
+  readonly logLevel: DebugLogLevel;
+  readonly throwErrors: boolean;
+}
+
 const DEBUG_LEVELS: readonly DebugLogLevel[] = ['error', 'warn', 'info', 'log'];
 const defaultLogLevel = (): DebugLogLevel =>
   typeof process === 'object' && process?.env?.NODE_ENV === 'production'
@@ -49,22 +65,8 @@ const writeDebug = (
   type?: string,
   detail?: unknown
 ): void => {
-  const entry = editor.kit?.pluginsByKey?.get('debug');
-  if (entry && entry.handle !== DebugPlugin) {
-    const customApi = editor._resolvePlugin('debug', entry.handle).api as
-      | Partial<Record<DebugLogLevel, (...args: unknown[]) => void>>
-      | undefined;
-    const customFn = customApi?.[level];
-    if (typeof customFn === 'function') {
-      if (detail !== undefined) customFn(message, type, detail);
-      else if (type !== undefined) customFn(message, type);
-      else customFn(message);
-      return;
-    }
-  }
   const resolvedType = type ?? 'DEBUG';
-  const store = editor.plugin(DebugPlugin);
-  const s = store.installed ? store.store : undefined;
+  const s = getPluginStore<DebugPluginState>(editor, DebugPlugin);
   const formatted = `[${resolvedType}] ${message}`;
   if (level === 'error' && (s ? s.get('throwErrors') : true)) {
     throw new EditorError(resolvedType, formatted, detail);
@@ -115,23 +117,21 @@ export const debugLog = (
 /** Headless plugin exposing debug inspection helpers and the active value scrubber. */
 export const DebugPlugin =
   /*#__PURE__*/
-  definePlugin({
-    initialState: () => ({
-      logger: {} as Partial<
-        Record<
-          DebugLogLevel,
-          (message: string, type: string, detail?: unknown) => void
-        >
-      >,
-      logLevel: defaultLogLevel(),
-      throwErrors: true,
-    }),
-    api: ({ editor }) => ({
-      error: debugError.bind(null, editor),
-      getScrubber: () => debugValueScrubber,
-      info: debugInfo.bind(null, editor),
-      log: debugLog.bind(null, editor),
-      warn: debugWarn.bind(null, editor),
-    }),
+  definePlugin<Partial<DebugPluginState>>({
     key: 'debug',
+    options: {
+      logger: undefined,
+      logLevel: undefined,
+      throwErrors: undefined,
+    },
+    build: ({ options }) => [
+      provide(pluginStoreFacet, {
+        initialState: () => ({
+          logger: options.logger ?? {},
+          logLevel: options.logLevel ?? defaultLogLevel(),
+          throwErrors: options.throwErrors ?? true,
+        }),
+        key: 'debug',
+      }),
+    ],
   });

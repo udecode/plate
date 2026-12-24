@@ -1,6 +1,7 @@
 'use client';
 
 import { LayoutGridIcon } from 'lucide-react';
+import { hasPlugin } from 'platejs';
 import {
   type ArtifactCheckpoint,
   type ArtifactReviewComment,
@@ -599,7 +600,7 @@ function AgentArtifactWorkspaceView({
       DEFAULT_KIND_STARTER_PROMPTS[active.kind]);
 
   const inlineCommentsInstalled = Boolean(
-    state.activeEditor?.plugin(CommentsPlugin).installed
+    state.activeEditor && hasPlugin(state.activeEditor, CommentsPlugin)
   );
   const showReviewComments =
     isDocPane &&

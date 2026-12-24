@@ -1,7 +1,13 @@
 'use client';
 
 import type { EditorApplicationSchema, EditorDocumentValue } from 'platejs';
-import { historySnapshot, undo, valueGet, valueReplace } from 'platejs';
+import {
+  historySnapshot,
+  undo,
+  valueGet,
+  valueReplace,
+  hasPlugin,
+} from 'platejs';
 import {
   type AgentPermissionTier,
   appendArtifactCheckpoint,
@@ -951,8 +957,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     const cleanSnapshot = projectAuthoredDocument(structuredClone(snapshot), {
       projection: 'proposed',
     }).document;
-    const authored = editor.plugin(AuthoredPlugin);
-    const pendingChanges = authored.installed
+    const pendingChanges = hasPlugin(editor, AuthoredPlugin)
       ? authoredChanges(editor).items
       : [];
     update({ designSteps: [], preview: null });
@@ -1080,8 +1085,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     artifactId: string,
     options?: Readonly<{ settledSync?: boolean }>
   ) => {
-    const authored = editor.plugin(AuthoredPlugin);
-    if (!authored.installed) return;
+    if (!hasPlugin(editor, AuthoredPlugin)) return;
     const isReconcilableStatus = (status: AgentWorkspaceTurn['status']) =>
       status === 'approval' || status === 'review';
     const hasPendingTurn = state.messages.some(

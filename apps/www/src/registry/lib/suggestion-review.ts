@@ -8,6 +8,8 @@ import {
   rangeEnd,
   selectionGet,
   selectionSet,
+  hasPlugin,
+  updateResult,
 } from 'platejs';
 import {
   type AuthoredChange,
@@ -137,8 +139,7 @@ export type SuggestionBatchResult = Readonly<{
  * every thread whose suggestion settled without pushing extra undo steps.
  */
 export const watchSuggestionThreads = (editor: Editor) => {
-  const comments = editor.plugin(CommentsPlugin);
-  const pending = comments.installed
+  const pending = hasPlugin(editor, CommentsPlugin)
     ? commentsGetThreads(editor).flatMap(({ id, resolution, target }) => {
         if (resolution !== null || target.type !== 'change') return [];
         const attachment = commentsAttachment(editor, id);
@@ -181,9 +182,7 @@ export const firstSuggestionGroupRange = (
   editor: Editor,
   groupId: string
 ): Range | null => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return null;
+  if (!hasPlugin(editor, AuthoredPlugin)) return null;
 
   const members = authoredGroupMembers(editor, groupId);
 
@@ -205,10 +204,7 @@ export const areRelatedSuggestionsOwnedByEditor = (
 ): boolean => {
   if (relatedIds.length === 0) return true;
   if (editor.userId === undefined) return false;
-
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return false;
+  if (!hasPlugin(editor, AuthoredPlugin)) return false;
 
   return relatedIds.every((id) => {
     const change = authoredChange(editor, id);
@@ -231,9 +227,7 @@ const lastSuggestionGroupEndPoint = (
   editor: Editor,
   groupId: string
 ): Point | null => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return null;
+  if (!hasPlugin(editor, AuthoredPlugin)) return null;
 
   let lastEnd: Point | null = null;
   const consider = (ranges: readonly Range[] | undefined) => {
@@ -277,9 +271,7 @@ export const decideSuggestionGroup = ({
   related?: readonly string[];
   syncDecideDenied?: boolean;
 }>): SuggestionDecisionOutcome => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return { status: 'refused' };
+  if (!hasPlugin(editor, AuthoredPlugin)) return { status: 'refused' };
 
   const relatedChanges = readChangesById(editor, related);
   const isOwnGroup =
@@ -307,7 +299,7 @@ export const decideSuggestionGroup = ({
   const endAnchor = endPoint ? editor.createAnchor(endPoint) : null;
 
   try {
-    const outcomeResult = editor.update.result((tx) =>
+    const outcomeResult = updateResult(editor, (tx) =>
       shouldWithdrawOwn
         ? authoredWithdraw(tx, withdrawChanges)
         : authoredDecide(tx, [
@@ -362,9 +354,7 @@ export const decideSuggestionBatch = ({
   scope: SuggestionBatchScope;
   skipLocked?: boolean;
 }>): SuggestionBatchResult => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) {
+  if (!hasPlugin(editor, AuthoredPlugin)) {
     return { allLocked: false, outcome: { status: 'refused' }, skipped: 0 };
   }
 
@@ -381,7 +371,7 @@ export const decideSuggestionBatch = ({
       ? [...primaryDecisions, { action, changes: relatedChanges }]
       : primaryDecisions;
 
-  let fast = editor.update.result((tx) => authoredDecide(tx, allDecisions));
+  let fast = updateResult(editor, (tx) => authoredDecide(tx, allDecisions));
 
   // A selection over part of a card whose touched changes wait on the card's
   // other changes decides the whole card rather than leave it blocked.
@@ -404,7 +394,7 @@ export const decideSuggestionBatch = ({
         return group !== null && touching.has(group.id);
       })
     ) {
-      fast = editor.update.result((tx) =>
+      fast = updateResult(editor, (tx) =>
         authoredDecide(tx, { action, groups: [...touching.values()] })
       );
     }
@@ -443,10 +433,8 @@ export const decideSuggestionBatch = ({
       ({ cursor } = page);
     }
   }
-
-  const lock = editor.plugin(BaseLockPlugin);
   const scoped = [...changes.values()];
-  const decidable = lock.installed
+  const decidable = hasPlugin(editor, BaseLockPlugin)
     ? scoped.filter(
         (change) => !change.ranges.some((range) => isLocked(editor, range))
       )
@@ -457,7 +445,7 @@ export const decideSuggestionBatch = ({
     return { allLocked: true, outcome: { status: 'locked' }, skipped };
   }
 
-  const fallback = editor.update.result((tx) =>
+  const fallback = updateResult(editor, (tx) =>
     authoredDecide(tx, { action, changes: decidable })
   );
 
@@ -486,9 +474,7 @@ export const readGroupConflictAuthors = (
   editor: Editor,
   groupId: string
 ): readonly string[] => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return EMPTY_CONFLICT_AUTHORS;
+  if (!hasPlugin(editor, AuthoredPlugin)) return EMPTY_CONFLICT_AUTHORS;
 
   const group = authoredGroupOf(editor, groupId);
 
@@ -532,25 +518,19 @@ export const canRewindSuggestionDecision = (
   editor: Editor,
   changeId: string | undefined
 ): boolean => {
-  if (!changeId || !editor.plugin(HistoryPlugin).installed) return false;
-
-  const authored = editor.plugin(AuthoredPlugin);
-
-  return authored.installed && authoredCanRewind(editor, { changeId });
+  if (!changeId || !hasPlugin(editor, HistoryPlugin)) return false;
+  return (
+    hasPlugin(editor, AuthoredPlugin) && authoredCanRewind(editor, { changeId })
+  );
 };
 
 /** Selectively rewind one decided suggestion step back to pending. */
 export const rewindSuggestionDecision = (
   editor: Editor,
   changeId: string
-): boolean => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  return (
-    authored.installed &&
-    authoredRewind(editor, { changeId }).status === 'applied'
-  );
-};
+): boolean =>
+  hasPlugin(editor, AuthoredPlugin) &&
+  authoredRewind(editor, { changeId }).status === 'applied';
 
 /**
  * Snapshot `changeId -> authorId` for every currently conflicting pending
@@ -560,9 +540,7 @@ export const rewindSuggestionDecision = (
 export const snapshotConflictAuthorById = (
   editor: Editor
 ): ReadonlyMap<string, string> => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return new Map();
+  if (!hasPlugin(editor, AuthoredPlugin)) return new Map();
 
   const conflicts = authoredConflicts(editor);
 

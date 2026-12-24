@@ -138,44 +138,42 @@ function Layout() {
 ## 自定义标题列表
 
 复制的 `TocElement`、静态的 `TocElementStatic` 和 Word 导出都渲染
-[`tocHeadings(editor)`](#tocheadings)。要改变它们列出的标题，扩展插件的
-read，并过滤插件自身的标题查找函数 [`readTocHeadings`](#readtocheadings)。这样一个应用插件就能同时用于实时套件、静态套件和 Word 导出。把它放在只导入
-`platejs/toc` 的模块里，这样服务端渲染的静态套件也能导入它。
+[`tocHeadings(editor)`](#tocheadings)。要改变它们列出的标题，在
+`BaseTocPluginOptions` 中传入 `filterHeadings`（自定义标题节点可配置
+`readHeadingLevel`）。把共享配置放在只导入 `platejs/toc` 的模块里，这样服务端渲染的静态套件也能导入它。
 
 ```ts title="components/editor/app-toc-plugin.ts"
-import { BaseTocPlugin, readTocHeadings } from 'platejs/toc';
+import type { BaseTocPluginOptions } from 'platejs/toc';
 
-export const AppTocPlugin = BaseTocPlugin.extend({
-  read: ({ editor, state }) => ({
-    headings: () =>
-      readTocHeadings({ editor, state }).filter((heading) => heading.level <= 3),
-  }),
-});
+export const appTocOptions: BaseTocPluginOptions = {
+  filterHeadings: (headings) =>
+    headings.filter((heading) => heading.level <= 3),
+};
 ```
 
-在客户端 `toc` 文件中用它替换 `TocPlugin`：
+在客户端 `toc` 文件中配置 `TocPlugin`：
 
 ```tsx title="components/editor/toc.tsx"
-import { toReactPlugin } from 'platejs/react';
-import { AppTocPlugin } from '@/components/editor/app-toc-plugin';
+import { TocPlugin } from 'platejs/toc/react';
+import { appTocOptions } from '@/components/editor/app-toc-plugin';
 
 export const TocKit = [
-  toReactPlugin(AppTocPlugin).configure({ component: TocElement }),
+  TocPlugin.configure({ ...appTocOptions, component: TocElement }),
 ];
 ```
 
-在 `toc-static` 中用它替换 `BaseTocPlugin`：
+在 `toc-static` 中配置 `BaseTocPlugin`：
 
 ```tsx title="components/editor/toc-static.tsx"
-import { AppTocPlugin } from '@/components/editor/app-toc-plugin';
+import { BaseTocPlugin } from 'platejs/toc';
+import { appTocOptions } from '@/components/editor/app-toc-plugin';
 
 export const BaseTocKit = [
-  AppTocPlugin.configure({ component: TocElementStatic }),
+  BaseTocPlugin.configure({ ...appTocOptions, component: TocElementStatic }),
 ];
 ```
 
-把 read 收到的 `editor` 和 `state` 传给 `readTocHeadings`，这样静态渲染或文档视图会列出它自己的标题。查找函数遍历
-`state`，但通过 `editor` 的标题插件读取每个级别，所以两者必须来自同一次 read。
+`tocHeadings(editor)` 会对当前编辑器或静态渲染调用 [`readTocHeadings`](#readtocheadings)，并在配置了 `filterHeadings` 时运行 `filterHeadings(headings, editor)`。
 
 ## 插件
 

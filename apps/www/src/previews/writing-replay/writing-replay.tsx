@@ -19,8 +19,11 @@ import {
 import {
   cloneValue,
   type Decoration,
+  type Descendant,
   definePlugin,
   type Editor as PlateEditor,
+  type Path,
+  type StateStore,
   isTextNode,
   blockCount,
   childrenGet,
@@ -28,6 +31,10 @@ import {
   nodesInsert,
   textInsert,
   valueReplace,
+  decorationFacet,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
 } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -104,70 +111,105 @@ const BASE_SPAN =
   'rounded-[3px] text-foreground transition-colors duration-150';
 
 /** Paints character-level authorship provenance decorations without mutating the document. */
-export const WritingReplayPlugin = definePlugin('writingReplay', {
-  decorate: {
-    observe: ({ refresh, store }) =>
-      store.subscribe(() => refresh({ nodeKeys: 'all' })),
-    read: ({ entry: [node, path], store }) => {
-      if (!isTextNode(node) || !store.get('highlightEnabled')) return [];
+export const WritingReplayPlugin = definePlugin({
+  key: 'writingReplay',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'writingReplay',
+        initialState: () => ({
+          activeEventId: null as string | null,
+          filter: 'all' as WritingReplayFilter,
+          highlightEnabled: true,
+          provenance: {} as DocumentProvenance,
+          tamperedEventId: null as string | null,
+        }),
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            refresh,
+            store,
+          }: {
+            refresh: (opts: { nodeKeys: 'all' }) => void;
+            store: StateStore<{
+              activeEventId: string | null;
+              filter: WritingReplayFilter;
+              highlightEnabled: boolean;
+              provenance: DocumentProvenance;
+              tamperedEventId: string | null;
+            }>;
+          }) => store.subscribe(() => refresh({ nodeKeys: 'all' })),
+          read: ({
+            entry: [node, path],
+            store,
+          }: {
+            entry: readonly [Descendant, Path];
+            store: StateStore<{
+              activeEventId: string | null;
+              filter: WritingReplayFilter;
+              highlightEnabled: boolean;
+              provenance: DocumentProvenance;
+              tamperedEventId: string | null;
+            }>;
+          }) => {
+            if (!isTextNode(node) || !store.get('highlightEnabled')) return [];
 
-      const pathKey = path.join(',');
-      const provenance: DocumentProvenance = store.get('provenance');
-      const spans = provenance[pathKey];
+            const pathKey = path.join(',');
+            const provenance: DocumentProvenance = store.get('provenance');
+            const spans = provenance[pathKey];
 
-      if (!spans?.length) return [];
+            if (!spans?.length) return [];
 
-      const filter = store.get('filter');
-      const activeId = store.get('activeEventId');
-      const tamperedId = store.get('tamperedEventId');
-      const out: Decoration[] = [];
+            const filter = store.get('filter');
+            const activeId = store.get('activeEventId');
+            const tamperedId = store.get('tamperedEventId');
+            const out: Decoration[] = [];
 
-      for (const sp of spans) {
-        const start = Math.max(0, Math.min(sp.start, node.text.length));
-        const end = Math.max(start, Math.min(sp.end, node.text.length));
+            for (const sp of spans) {
+              const start = Math.max(0, Math.min(sp.start, node.text.length));
+              const end = Math.max(start, Math.min(sp.end, node.text.length));
 
-        if (end <= start) continue;
+              if (end <= start) continue;
 
-        const tampered = tamperedId !== null && sp.eventId === tamperedId;
-        const muted = !tampered && filter !== 'all' && sp.origin !== filter;
-        const active = activeId === sp.eventId;
-        const m = META[sp.origin];
+              const tampered = tamperedId !== null && sp.eventId === tamperedId;
+              const muted =
+                !tampered && filter !== 'all' && sp.origin !== filter;
+              const active = activeId === sp.eventId;
+              const m = META[sp.origin];
 
-        out.push({
-          attributes: {
-            className: muted
-              ? 'text-neutral-500 transition-colors duration-150 dark:text-neutral-400'
-              : tampered
-                ? cn(
-                    BASE_SPAN,
-                    'bg-red-500/20 ring-1 ring-red-600/75 dark:bg-red-500/28 dark:ring-red-400/75'
-                  )
-                : cn(BASE_SPAN, m.span, active && m.active),
-            'data-replay-active': active ? '' : undefined,
-            'data-replay-author': sp.authorId,
-            'data-replay-muted': muted ? '' : undefined,
-            'data-replay-origin': sp.origin,
-            'data-replay-tampered': tampered ? '' : undefined,
+              out.push({
+                attributes: {
+                  className: muted
+                    ? 'text-neutral-500 transition-colors duration-150 dark:text-neutral-400'
+                    : tampered
+                      ? cn(
+                          BASE_SPAN,
+                          'bg-red-500/20 ring-1 ring-red-600/75 dark:bg-red-500/28 dark:ring-red-400/75'
+                        )
+                      : cn(BASE_SPAN, m.span, active && m.active),
+                  'data-replay-active': active ? '' : undefined,
+                  'data-replay-author': sp.authorId,
+                  'data-replay-muted': muted ? '' : undefined,
+                  'data-replay-origin': sp.origin,
+                  'data-replay-tampered': tampered ? '' : undefined,
+                },
+                key: `${pathKey}:${start}-${end}:${sp.origin}:${tampered ? 't' : 'v'}`,
+                range: {
+                  anchor: { offset: start, path },
+                  focus: { offset: end, path },
+                },
+              });
+            }
+
+            return out;
           },
-          key: `${pathKey}:${start}-${end}:${sp.origin}:${tampered ? 't' : 'v'}`,
-          range: {
-            anchor: { offset: start, path },
-            focus: { offset: end, path },
-          },
-        });
-      }
-
-      return out;
-    },
-    static: false,
+          static: false,
+        },
+        pluginKey: 'writingReplay',
+      }),
+    ];
   },
-  initialState: () => ({
-    activeEventId: null as string | null,
-    filter: 'all' as WritingReplayFilter,
-    highlightEnabled: true,
-    provenance: {} as DocumentProvenance,
-    tamperedEventId: null as string | null,
-  }),
 });
 
 /** Kit installing basic blocks, marks, and live writing replay provenance paint. */
@@ -367,7 +409,7 @@ export function WritingReplayPlayer({
   React.useEffect(() => {
     if (!active) return;
 
-    editor.plugin(WritingReplayPlugin).store.set({
+    getPluginStore(editor, WritingReplayPlugin).set({
       activeEventId: active.id,
       filter,
       highlightEnabled,

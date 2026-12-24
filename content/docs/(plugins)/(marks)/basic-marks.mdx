@@ -93,10 +93,10 @@ editable and static mark presets.
 | Kbd | `KbdPlugin` | `kbd` | None | `kbd` | Uses hard selection affinity. |
 
 `PLUGINS.*` identifies each capability. Reusable code reads its configured
-text property from `editor.plugin(Plugin).schema.key`.
+text property from `pluginElementType(editor, Plugin)`.
 
-Boolean mark plugins expose `editor.update.<mark>.toggle()`. `ScriptPlugin`
-exposes `editor.update.script.toggle('sub' | 'sup')`.
+Boolean mark plugins export standalone toggle helpers (`boldToggle(editor)`, `italicToggle(editor)`, etc.). `ScriptPlugin`
+exposes `scriptToggle(editor, 'sub' | 'sup')`.
 
 [Clear formatting](/docs/clear-formatting) removes every mark in the set at once.
 

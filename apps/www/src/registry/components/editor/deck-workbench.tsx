@@ -35,6 +35,7 @@ import {
   nodesRemove,
   nodesReplaceChildren,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredChanges } from 'platejs/authored';
 import {
@@ -1542,8 +1543,8 @@ function DeckWorkbenchInner({
 
   React.useEffect(() => () => agentAbortRef.current?.abort(), []);
 
-  const hasInkPlugin = editor.plugin(InkPlugin).installed;
-  const hasDesignPlugin = editor.plugin(DeckDesignPlugin).installed;
+  const hasInkPlugin = hasPlugin(editor, InkPlugin);
+  const hasDesignPlugin = hasPlugin(editor, DeckDesignPlugin);
   const storedDesign = useDeckDesignRecord(editor);
   const effectiveDesign = React.useMemo<DeckDesignRecord>(
     () => ({ ...localDesign, ...storedDesign }),
@@ -2252,14 +2253,9 @@ function DeckSlidesWorkspace({
   );
   const hasPendingAuthored = useEditorSelector(
     editor,
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-
-      return (
-        authored.installed &&
-        authoredChanges(current, { limit: 1 }).items.length > 0
-      );
-    },
+    (current) =>
+      hasPlugin(current, AuthoredPlugin) &&
+      authoredChanges(current, { limit: 1 }).items.length > 0,
     { dependsOn: 'authored' }
   );
 

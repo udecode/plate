@@ -4,8 +4,13 @@ import {
   definePlugin,
   defineRecordSet,
   property,
+  recordDelete,
   recordGet,
+  recordPatch,
+  recordSet,
+  schemaContribution,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import {
   DECK_THEMES,
@@ -341,11 +346,19 @@ export const deckDesignRecordSet = defineRecordSet(DECK_DESIGN_RECORD_SET, {
 });
 
 /** Installs persisted `deckDesign` CRDT records on a Plate editor. */
-export const DeckDesignPlugin = definePlugin('deckDesign', {
-  schema: {
-    records: {
-      [DECK_DESIGN_RECORD_SET]: deckDesignRecordSet,
-    },
+export const DeckDesignPlugin = definePlugin({
+  key: 'deckDesign',
+  build() {
+    return [
+      schemaContribution(
+        {
+          records: {
+            [DECK_DESIGN_RECORD_SET]: deckDesignRecordSet,
+          },
+        },
+        'deckDesign'
+      ),
+    ];
   },
 });
 
@@ -450,7 +463,7 @@ export function sameDeckDesignRecord(
 export function readDeckDesignFromEditor(
   editor: Editor
 ): DeckDesignRecord | undefined {
-  if (!editor.plugin(DeckDesignPlugin).installed) {
+  if (!hasPlugin(editor, DeckDesignPlugin)) {
     return readDeckDesignRecord(valueGet(editor));
   }
 
@@ -1008,7 +1021,7 @@ export function applyDeckDesignUpdate(
   editor: Editor,
   patch: DeckDesignRecord
 ): boolean {
-  if (!editor.plugin(DeckDesignPlugin).installed) return false;
+  if (!hasPlugin(editor, DeckDesignPlugin)) return false;
 
   const cleanPatch = sanitizeDeckDesignRecord(patch);
 
@@ -1020,11 +1033,11 @@ export function applyDeckDesignUpdate(
   editor.update((tx) => {
     tx.history.newBatch();
     if (existing) {
-      tx.records.patch(deckDesignRecordSet, DECK_DESIGN_RECORD_ID, {
+      recordPatch(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID, {
         set: cleanPatch,
       });
     } else {
-      tx.records.put(deckDesignRecordSet, DECK_DESIGN_RECORD_ID, nextRecord);
+      recordSet(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID, nextRecord);
     }
   });
 
@@ -1033,7 +1046,7 @@ export function applyDeckDesignUpdate(
 
 /** Reset persisted `deckDesign` overrides back to default minimal tokens. */
 export function resetDeckDesign(editor: Editor): boolean {
-  if (!editor.plugin(DeckDesignPlugin).installed) return false;
+  if (!hasPlugin(editor, DeckDesignPlugin)) return false;
 
   const existing = readDeckDesignRecord(valueGet(editor));
 
@@ -1041,7 +1054,7 @@ export function resetDeckDesign(editor: Editor): boolean {
 
   editor.update((tx) => {
     tx.history.newBatch();
-    tx.records.drop(deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
+    recordDelete(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
   });
 
   return true;
@@ -1072,14 +1085,14 @@ export function applyDeckThemePreset(
     theme,
   };
 
-  if (!editor.plugin(DeckDesignPlugin).installed) return nextRecord;
+  if (!hasPlugin(editor, DeckDesignPlugin)) return nextRecord;
 
   editor.update((tx) => {
     tx.history.newBatch();
     if (existing) {
-      tx.records.drop(deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
+      recordDelete(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
     }
-    tx.records.put(deckDesignRecordSet, DECK_DESIGN_RECORD_ID, nextRecord);
+    recordSet(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID, nextRecord);
   });
 
   return nextRecord;

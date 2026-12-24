@@ -51,11 +51,10 @@ prop 设置主编辑器资格，通过它们的 `readOnly` prop 传入只读状�
 插件状态属于已安装的描述符及其编辑器。让描述符推断状态键和 selector 返回值。
 
 ```tsx
+import { pluginStoreFacet, provide } from 'platejs';
 import { definePlugin, usePluginStore } from 'platejs/react';
 
-export const PanelPlugin = definePlugin('panel', {
-  initialState: { open: false },
-});
+export const PanelPlugin = definePlugin({ key: 'panel', build() { return [provide(pluginStoreFacet, { key: 'panel', initialState: { open: false } })]; } });
 
 export function PanelStatus() {
   const open = usePluginStore(PanelPlugin, 'open');
@@ -71,7 +70,7 @@ export function PanelStatus() {
 （`useViewStore(editor, Plugin, ...)`）订阅指定视图的状态。
 `useEditor().plugin(PanelPlugin)` 返回从描述符推断的 portal，供调用 API；它不会
 订阅插件状态。在 React 渲染之外，通过
-`editor.plugin(PanelPlugin).store.get('open')` 读取当前值。
+`getPluginStore(editor, PanelPlugin).get('open')` 读取当前值。
 
 ## 焦点记录
 

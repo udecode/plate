@@ -9,16 +9,21 @@ import {
   type StateModel,
 } from '@json-render/core';
 import {
+  type CodecEntry,
   definePlugin,
   defineRecordSet,
   type Editor,
   type ElementNode,
+  markdownRule,
   type Path,
+  plainTextRule,
   property,
   nodesInsert,
   nodesReplace,
   valueGet,
   recordGet,
+  recordSet,
+  schemaContribution,
 } from 'platejs';
 import type { EditorBlockToolAdapter, EditorBlockToolSchema } from 'platejs/ai';
 import {
@@ -518,11 +523,37 @@ export const createExplainerLiveBlockSpec = (
  * paired mutable typed CRDT record sets (`liveBlockStateDoc` and
  * `liveBlockStateSession`), `render.readsDocument`, and Markdown/plain-text codecs.
  */
-export const BaseLiveBlockPlugin = definePlugin(LIVE_BLOCK_TYPE, {
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      markdown: {
-        encode: ({ node }) => {
+export const BaseLiveBlockPlugin = definePlugin({
+  key: LIVE_BLOCK_TYPE,
+  options: {
+    render: {
+      readsDocument: true,
+    },
+  },
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            properties: {
+              bindings: property.json(),
+              spec: property.json(),
+              stateMode: property.string({ default: 'document' }),
+              stateVersion: property.number({ default: 1 }),
+              title: property.string({ default: '' }),
+            },
+            type: LIVE_BLOCK_TYPE,
+            void: 'block',
+          },
+          records: {
+            [liveBlockDocStateSet.name]: liveBlockDocStateSet.spec,
+            [liveBlockSessionStateSet.name]: liveBlockSessionStateSet.spec,
+          },
+        },
+        LIVE_BLOCK_TYPE
+      ),
+      markdownRule(LIVE_BLOCK_TYPE, {
+        encode: ({ node }: { node: ElementNode }) => {
           const el = node as Partial<LiveBlockElement>;
           const md = liveBlockSpecToMarkdown(el.spec);
 
@@ -531,34 +562,16 @@ export const BaseLiveBlockPlugin = definePlugin(LIVE_BLOCK_TYPE, {
             value: md.length > 0 ? md : (el.title ?? 'Live block'),
           };
         },
-      },
-      plainText: {
-        encode: ({ node }) => {
+      } as unknown as CodecEntry),
+      plainTextRule(LIVE_BLOCK_TYPE, {
+        encode: ({ node }: { node: ElementNode }) => {
           const el = node as Partial<LiveBlockElement>;
           const text = liveBlockSpecToPlainText(el.spec);
 
           return text.length > 0 ? text : (el.title ?? 'Live block');
         },
-      },
-    }),
-  render: {
-    readsDocument: true,
-  },
-  schema: {
-    element: {
-      properties: {
-        bindings: property.json(),
-        spec: property.json(),
-        stateMode: property.string({ default: 'document' }),
-        stateVersion: property.number({ default: 1 }),
-        title: property.string({ default: '' }),
-      },
-      void: 'block',
-    },
-    records: {
-      [liveBlockDocStateSet.name]: liveBlockDocStateSet.spec,
-      [liveBlockSessionStateSet.name]: liveBlockSessionStateSet.spec,
-    },
+      } as unknown as CodecEntry),
+    ];
   },
 });
 
@@ -606,7 +619,7 @@ export const insertLiveBlock = (
       nodesInsert(tx, [node], { at: targetPath });
     }
     if (stateMode === 'document') {
-      tx.records.put(liveBlockDocStateSet, blockId, { $v: 1 });
+      recordSet(tx, liveBlockDocStateSet, blockId, { $v: 1 });
     }
   });
 

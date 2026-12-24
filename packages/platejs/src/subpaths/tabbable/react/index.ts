@@ -4,9 +4,13 @@ import {
   definePlugin,
   type Descendant,
   type Editor,
+  getPluginStore,
   isElementNode,
   type Path,
+  pluginStoreFacet,
   type Point,
+  provide,
+  slotFacet,
   isNode,
   pathCompare,
   pathEquals,
@@ -429,9 +433,8 @@ function TabbableEffects(): null {
         return false;
       }
 
-      const { insertTabbableEntries, isTabbable, query } = editor
-        .plugin(TabbablePlugin)
-        .store.get();
+      const { insertTabbableEntries, isTabbable, query } =
+        getPluginStore<TabbablePluginState>(editor, TabbablePlugin).get();
       const context: TabbableEventContext = { editor, event };
       const activeElement = getActiveElement(editorDOMNode.ownerDocument);
       const focusInText = activeElement === editorDOMNode;
@@ -641,27 +644,34 @@ function TabbableEffects(): null {
   return null;
 }
 
+const BaseTabbablePlugin = definePlugin({
+  build: () => [
+    provide(slotFacet, {
+      component: TabbableEffects,
+      name: 'afterEditable',
+      pluginKey: 'tabbable',
+    }),
+    provide(pluginStoreFacet, {
+      initialState: (): TabbablePluginState => ({
+        globalEventListener: false,
+        insertTabbableEntries: () => [],
+        isTabbable: ({ editor, entry }) =>
+          isElementNode(entry.node) &&
+          Boolean(editor.state.schema?.isVoid?.(entry.node.type)),
+        query: () => true,
+      }),
+      key: 'tabbable',
+    }),
+  ],
+  key: 'tabbable',
+});
+
 /**
  * Moves focus on unhandled Tab and Shift+Tab keys between editor text, admitted
  * void controls, and optional external entries without intercepting plugin
  * shortcuts or nested editors.
  */
-export const TabbablePlugin = toReactPlugin(
-  definePlugin({
-    key: 'tabbable',
-    slots: {
-      afterEditable: TabbableEffects,
-    },
-    stateFields: (): TabbablePluginState => ({
-      globalEventListener: false,
-      insertTabbableEntries: () => [],
-      isTabbable: ({ editor, entry }) =>
-        isElementNode(entry.node) &&
-        Boolean(editor.state.schema?.isVoid?.(entry.node.type)),
-      query: () => true,
-    }),
-  })
-);
+export const TabbablePlugin = toReactPlugin(BaseTabbablePlugin);
 
 /** Compiled plugin definition for `TabbablePlugin`. */
 export type TabbableDefinition = typeof TabbablePlugin;

@@ -1,15 +1,17 @@
 import {
+  type CompiledSchema,
   type Descendant,
   type Editor,
   isElementNode,
   isTextNode,
+  nodeGet,
   pathEquals,
   type Point,
   type Range,
+  rangeEdges,
+  recordPatch,
   sameValue,
   type Transaction,
-  rangeEdges,
-  nodeGet,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -32,7 +34,7 @@ import type { CommentAnchor, ObservedRange } from './types';
 
 const streams = new WeakMap<
   readonly Descendant[],
-  WeakMap<Editor['read']['schema'], ReturnType<typeof buildCommentRootStream>>
+  WeakMap<CompiledSchema, ReturnType<typeof buildCommentRootStream>>
 >();
 
 export function readStream(editor: Editor, root?: string) {
@@ -53,7 +55,7 @@ export function storedStream(editor: Editor, root?: string) {
 
 export function streamForNodes(
   nodes: readonly Descendant[],
-  schema: Editor['read']['schema']
+  schema: CompiledSchema
 ) {
   let cache = streams.get(nodes);
   if (!cache) {
@@ -390,7 +392,7 @@ export function refreshSharedCommentAnchors({
       next = recoverCommentQuote(stream, anchor);
     }
     if (next && !sameValue(anchor, next)) {
-      tx.records.patch('comments', id, { set: { anchor: next } });
+      recordPatch(tx, 'comments', id, { set: { anchor: next } });
     }
   }
 }

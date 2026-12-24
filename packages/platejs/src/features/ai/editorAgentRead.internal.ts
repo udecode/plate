@@ -3,6 +3,7 @@ import {
   CommentsPort,
   type Descendant,
   type ElementNode,
+  hasPlugin,
   type Path,
   type Range,
   isElementNode,
@@ -28,7 +29,6 @@ import {
   collectRecordRefsFromVisibleBlock,
 } from './aiRecords.internal';
 import {
-  COMMENTS_PLUGIN_HANDLE,
   createProposedBlockContext,
   DEFAULT_FIND_LIMIT,
   DEFAULT_MAX_CHARS,
@@ -195,7 +195,7 @@ const readVisibleSelection = (
   if (!anyDirty) {
     rawText = textString(editor, selection);
   } else {
-    const hasAuthored = editor.kit.pluginsByKey.has('authored');
+    const hasAuthored = hasPlugin(editor, 'authored');
     const [start, end] = rangeEdges(selection);
     const parts: string[] = [];
     let lastBlockPath: Path | null = null;
@@ -262,10 +262,9 @@ const createOpenCommentsCounter = (
   const { commentsEnabled, editor, hasLens, pinnedRoot } = ctx;
   if (!commentsEnabled) return null;
 
-  const commentsPlugin = editor.plugin(COMMENTS_PLUGIN_HANDLE);
   const commentsPort = editor.getPort(CommentsPort);
 
-  if (!commentsPlugin.installed || !commentsPort) return null;
+  if (!hasPlugin(editor, 'comments') || !commentsPort) return null;
 
   const visibilityCache = new Map<string, boolean>();
   const openChangeThreads: Array<

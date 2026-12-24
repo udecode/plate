@@ -3,7 +3,7 @@ import type { ComponentType, ReactNode } from 'react';
 import {
   defineFacet,
   type Editor,
-  type Extension,
+  type Plugin,
   type Facet,
   type Precedence,
   provide,
@@ -186,19 +186,19 @@ export const overlay: Facet<OverlayRenderer> =
     },
   });
 
-/** Creates an extension contributing a `ViewFeature` to `viewFeature`. */
+/** Creates a plugin contributing a `ViewFeature` to `viewFeature`. */
 export function provideViewFeature(
   feature: ViewFeature,
   options?: { readonly precedence?: Precedence }
-): Extension {
+): Plugin {
   return provide(viewFeature, feature, options);
 }
 
-/** Creates an extension contributing an `OverlayRenderer` to `overlay`. */
+/** Creates a plugin contributing an `OverlayRenderer` to `overlay`. */
 export function provideOverlay(
   renderer: OverlayRenderer,
   options?: { readonly precedence?: Precedence }
-): Extension {
+): Plugin {
   return provide(overlay, renderer, options);
 }
 
@@ -207,16 +207,8 @@ export function mountOverlays(
   renderers: readonly OverlayRenderer[],
   view: MountedView
 ): () => void {
-  if (!renderers.length) return () => {};
-  const cleanups: Array<() => void> = [];
-  for (const render of renderers) {
-    const host = new ManagedSlotHost(view.editable);
-    const cleanup = render(host, view);
-    cleanups.push(() => {
-      cleanup();
-      host.element.remove();
-    });
-  }
+  if (!renderers.length) return NOOP_UNMOUNT;
+  const cleanups = renderers.map((render) => mountSingleOverlay(render, view));
   return () => {
     for (let i = cleanups.length - 1; i >= 0; i -= 1) cleanups[i]();
   };
@@ -229,29 +221,20 @@ const mountDefaultNestedRoots = (view: MountedView): (() => void) =>
 export function nestedRoots(options?: {
   readonly onMount?: (view: MountedView) => (() => void) | void;
 }): ViewFeature {
-  if (!options?.onMount) {
-    return {
-      mount: mountDefaultNestedRoots,
-      name: 'nestedRoots',
-      optionsKey: 'default',
-    };
-  }
-  const { onMount } = options;
+  const onMount = options?.onMount;
   return {
-    mount: (view) => {
-      const unreg = registerMountedRootEditable(
-        view.editor,
-        view.root ?? 'main',
-        view.handle
-      );
-      const extra = onMount(view);
-      return () => {
-        extra?.();
-        unreg();
-      };
-    },
+    mount: onMount
+      ? (view) => {
+          const unreg = mountDefaultNestedRoots(view);
+          const extra = onMount(view);
+          return () => {
+            extra?.();
+            unreg();
+          };
+        }
+      : mountDefaultNestedRoots,
     name: 'nestedRoots',
-    optionsKey: 'onMount',
+    optionsKey: onMount ? 'onMount' : 'default',
   };
 }
 

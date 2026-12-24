@@ -4,7 +4,7 @@ description: Plate 规范文档变更、序列化和重放。
 ---
 
 应用代码通过 `editor.update` 修改文档。序列化 `commit.changes`，并通过
-`tx.changes.apply` 导入规范 `DocumentChange`。
+`editor.applySteps` 导入规范变更步骤。
 
 ## 适配外部内容
 
@@ -25,12 +25,10 @@ editor.update((tx) => { tx.run(ReplaceSlice, { slice: ContentSlice.closed([
 ## 规范变更
 
 ```ts
-import { DocumentChange } from 'platejs';
+import type { DocumentChange } from 'platejs';
 
-const change = DocumentChange.fromJSON(message.change);
-editor.update({ tags: 'remote-import' }, (tx) => {
-  tx.changes.apply(change);
-});
+const change: DocumentChange = message.change;
+editor.applySteps(change.steps, { origin: 'remote-import' });
 ```
 
 | 方法 | 用途 |

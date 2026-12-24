@@ -5,6 +5,9 @@ import {
   type Path,
   pathEquals,
   type Point,
+  textDeleteBackward,
+  textDeleteForward,
+  textInsert,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import {
@@ -22,7 +25,7 @@ import {
   type AuthoredTxContext,
   makeInlineMark,
   mintBoundaryKey,
-  overrideMethod,
+  overrideVerb,
   readActiveStoredMarks,
 } from './tx-context';
 import {
@@ -45,7 +48,8 @@ type TextDeleteOpts = {
 
 function handleEditingDeleteBackward(
   ctx: AuthoredTxContext,
-  opts?: TextDeleteOpts
+  opts: TextDeleteOpts | undefined,
+  fallback: () => void
 ): void {
   const curSel = ctx.tx.selection();
   if (curSel?.kind === 'text') {
@@ -62,7 +66,14 @@ function handleEditingDeleteBackward(
       const parentPath = curSel.anchor.path.slice(0, -1);
       const leafIdx = curSel.anchor.path.at(-1) ?? 0;
       if (
-        backspaceAtReviewedBoundary(ctx, curSel.anchor, selRoot, false, opts)
+        backspaceAtReviewedBoundary(
+          ctx,
+          curSel.anchor,
+          selRoot,
+          false,
+          opts,
+          () => handleEditingDeleteBackward(ctx, opts, fallback)
+        )
       ) {
         return;
       }
@@ -162,12 +173,13 @@ function handleEditingDeleteBackward(
       }
     }
   }
-  (ctx.origText.deleteBackward as (o?: unknown) => void)(opts);
+  fallback();
 }
 
 function handleEditingDeleteForward(
   ctx: AuthoredTxContext,
-  opts?: TextDeleteOpts
+  opts: TextDeleteOpts | undefined,
+  fallback: () => void
 ): void {
   const curSel = ctx.tx.selection();
   if (curSel?.kind === 'text') {
@@ -297,20 +309,22 @@ function handleEditingDeleteForward(
       }
     }
   }
-  (ctx.origText.deleteForward as (o?: unknown) => void)(opts);
+  fallback();
 }
 
 function handleEditingTextInsert(
   ctx: AuthoredTxContext,
   pathOrText: Path | string,
-  offsetOrOpts?:
+  offsetOrOpts:
     | number
     | {
         readonly at?: unknown;
         readonly root?: string;
-      },
-  text?: string,
-  root?: string
+      }
+    | undefined,
+  text: string | undefined,
+  root: string | undefined,
+  fallback: () => void
 ): void {
   if (typeof pathOrText === 'string' && pathOrText.length > 0) {
     const opts =
@@ -418,32 +432,33 @@ function handleEditingTextInsert(
       }
     }
   }
-  (ctx.origText.insert as (...a: unknown[]) => unknown)(
-    pathOrText,
-    offsetOrOpts,
-    text,
-    root
-  );
+  fallback();
 }
 
 export function installEditingTextOverrides(ctx: AuthoredTxContext): void {
-  if (!ctx.origText || typeof ctx.origText !== 'object') return;
-  overrideMethod(ctx, 'text', {
-    ...ctx.origText,
-    deleteBackward: (opts?: TextDeleteOpts) =>
-      handleEditingDeleteBackward(ctx, opts),
-    deleteForward: (opts?: TextDeleteOpts) =>
-      handleEditingDeleteForward(ctx, opts),
-    insert: (
-      pathOrText: Path | string,
-      offsetOrOpts?:
-        | number
-        | {
-            readonly at?: unknown;
-            readonly root?: string;
-          },
-      text?: string,
-      root?: string
-    ) => handleEditingTextInsert(ctx, pathOrText, offsetOrOpts, text, root),
+  overrideVerb(ctx, textDeleteBackward, (next, tx, opts) => {
+    handleEditingDeleteBackward(ctx, opts, () => {
+      next(tx, opts);
+    });
   });
+  overrideVerb(ctx, textDeleteForward, (next, tx, opts) => {
+    handleEditingDeleteForward(ctx, opts, () => {
+      next(tx, opts);
+    });
+  });
+  overrideVerb(
+    ctx,
+    textInsert,
+    (next, tx, pathOrText, offsetOrOpts, text, root) => {
+      handleEditingTextInsert(ctx, pathOrText, offsetOrOpts, text, root, () => {
+        (next as (...a: unknown[]) => void)(
+          tx,
+          pathOrText,
+          offsetOrOpts,
+          text,
+          root
+        );
+      });
+    }
+  );
 }

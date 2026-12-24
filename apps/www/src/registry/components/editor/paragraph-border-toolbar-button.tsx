@@ -13,6 +13,7 @@ import {
   focusEditor,
   nodesBlocks,
   selectionGet,
+  hasPlugin,
 } from 'platejs';
 import {
   ParagraphBorderPlugin,
@@ -219,8 +220,8 @@ function MountedParagraphBorderToolbarButton(
 
   const installed = useEditorSelector(
     (current) => ({
-      border: current.plugin(ParagraphBorderPlugin).installed,
-      shading: current.plugin(ParagraphShadingPlugin).installed,
+      border: hasPlugin(current, ParagraphBorderPlugin),
+      shading: hasPlugin(current, ParagraphShadingPlugin),
     }),
     {
       dependsOn: 'configuration',

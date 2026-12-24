@@ -21,13 +21,14 @@ import {
 import {
   type Descendant,
   type Editor,
-  createEditorView,
+  createView,
   scrollEditorIntoView,
   nodesInsert,
   pointsEnd,
   selectionGet,
   selectionSet,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import {
   type OrgDeepResearchManagedPolicy,
@@ -194,7 +195,7 @@ export function DeepResearchCitationElement(
     null
   );
 
-  const { keys } = element;
+  const keys = element.keys as readonly string[];
   const form =
     element.form === 'narrative' ? 'narrative' : ('parenthetical' as const);
 
@@ -387,7 +388,7 @@ export function insertDeepResearchCitation(
   editor: Editor,
   source: ResearchSourceRecord
 ): boolean {
-  if (!editor.plugin(CitationPlugin).installed) return false;
+  if (!hasPlugin(editor, CitationPlugin)) return false;
   let at = selectionGet(editor);
   const blocks = valueGet(editor).children;
   for (let index = blocks.length - 1; !at && index >= 0; index -= 1) {
@@ -1072,13 +1073,13 @@ export function useDeepResearchWorkspace({
         return;
       }
 
-      if (editor.plugin(AuthoredPlugin).installed) {
+      if (hasPlugin(editor, AuthoredPlugin)) {
         const blocks = buildCitedPlateReportValue(output.report, {
           includeSummary: false,
         }) as unknown as Descendant[];
         const at = valueGet(editor).children.length;
         const changeId = `deep-research:${output.report.runId}:${shortResearchDigest(planDigestSha256)}`;
-        createEditorView(editor, { authorId: DEEP_RESEARCH_AUTHOR_ID }).update(
+        createView(editor, { authorId: DEEP_RESEARCH_AUTHOR_ID }).update(
           (tx) => {
             tx.history.newBatch();
             authoredPropose(tx, {

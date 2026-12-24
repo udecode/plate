@@ -2,7 +2,13 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
-import { property, type Value, nodesFind, SetNodes } from 'platejs';
+import {
+  property,
+  type Value,
+  nodesFind,
+  SetNodes,
+  schemaContribution,
+} from 'platejs';
 import {
   type EditorElementProps,
   definePlugin,
@@ -47,19 +53,27 @@ const TextKit = [
   ...FloatingToolbarKit,
 ];
 
-export const EditableVoidPlugin = definePlugin('editableVoid', {
-  schema: {
-    element: {
-      properties: {
-        approved: property.boolean(),
-        approvedAt: property.string(),
-        owner: property.string(),
-        question: property.string(),
-        rationale: property.json<Value>(),
-        risk: property.enum(['low', 'medium', 'high']),
-      },
-      void: 'block',
-    },
+export const EditableVoidPlugin = definePlugin({
+  key: 'editableVoid',
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            properties: {
+              approved: property.boolean(),
+              approvedAt: property.string(),
+              owner: property.string(),
+              question: property.string(),
+              rationale: property.json<Value>(),
+              risk: property.enum(['low', 'medium', 'high']),
+            },
+            void: 'block',
+          },
+        },
+        'editableVoid'
+      ),
+    ];
   },
 });
 

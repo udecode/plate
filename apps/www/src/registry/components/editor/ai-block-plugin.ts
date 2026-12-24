@@ -9,7 +9,6 @@ import {
   property,
   schema,
   type Transaction,
-  txLocate,
   isElementNode,
   isElementType,
   pathIsBefore,
@@ -21,6 +20,12 @@ import {
   nodesSet,
   nodesSome,
   nodesToArray,
+  type CodecEntry,
+  correctionFacet,
+  htmlRule,
+  markdownRule,
+  provide,
+  schemaContribution,
 } from 'platejs';
 import {
   AI_BLOCK_MAX_PROMPT_CHARS,
@@ -168,90 +173,76 @@ export function setAiBlockConfig(
   return true;
 }
 
-export const BaseAiBlockPlugin = definePlugin('aiBlock', {
-  dependencies: [BaseParagraphPlugin],
-  schema: ({ plugins }) => ({
-    element: {
-      content: schema.content.all(
-        [
-          plugins.blockContent(),
-          schema.content.not(schema.content.types([AI_BLOCK_TYPE])),
-        ],
-        { default: { type: PLUGINS.paragraph }, min: 1 }
-      ),
-      properties: {
-        blockId: property.string(),
-        contextScope: property.string({
-          default: 'page',
-          validate: isContextScope,
-          validationVersion: 1,
+export const BaseAiBlockPlugin = definePlugin({
+  key: 'aiBlock',
+  requires: [BaseParagraphPlugin],
+  build() {
+    return [
+      schemaContribution(
+        ({ plugins }: { plugins: any }) => ({
+          element: {
+            content: schema.content.all(
+              [
+                plugins.blockContent(),
+                schema.content.not(schema.content.types([AI_BLOCK_TYPE])),
+              ],
+              { default: { type: PLUGINS.paragraph }, min: 1 }
+            ),
+            properties: {
+              blockId: property.string(),
+              contextScope: property.string({
+                default: 'page',
+                validate: isContextScope,
+                validationVersion: 1,
+              }),
+              contextTargetId: property.string(),
+              prompt: property.string(),
+              scheduleCron: property.string(),
+            },
+            type: AI_BLOCK_TYPE,
+          },
         }),
-        contextTargetId: property.string(),
-        prompt: property.string(),
-        scheduleCron: property.string(),
-      },
-      type: AI_BLOCK_TYPE,
-    },
-  }),
-  update: ({ tx }) => ({
-    /** Inserts an AI block with a fresh id. Refuses inside another AI block. */
-    insert: txLocate(
-      false,
-      (
-        config: AiBlockConfig = {},
-        options: Readonly<{ select?: boolean }> = {}
-      ): boolean => insertAiBlock(tx, config, options)
-    ),
-    /** Updates the prompt, scope or schedule of the AI block with `blockId`. */
-    setConfig: txLocate(
-      false,
-      (blockId: string, config: AiBlockConfig): boolean =>
-        setAiBlockConfig(tx, blockId, config)
-    ),
-  }),
-  corrections: [
-    {
-      event: 'content',
-      correct({ entry: [node, path], tx }) {
-        if (!isAiBlock(node)) return;
+        'aiBlock'
+      ),
+      provide(correctionFacet, {
+        pluginKey: 'aiBlock',
+        correct({ entry: [node, path], tx }) {
+          if (!isAiBlock(node)) return;
 
-        if (nodesAbove(tx, { at: path, type: AI_BLOCK_TYPE })) {
-          nodesReplaceChildren(
-            tx,
-            flattenNestedAiBlocks(node.children as Descendant[]),
-            {
-              at: pathParent(path),
-              count: 1,
-              index: path.at(-1) ?? 0,
-            }
-          );
+          if (nodesAbove(tx, { at: path, type: AI_BLOCK_TYPE })) {
+            nodesReplaceChildren(
+              tx,
+              flattenNestedAiBlocks(node.children as Descendant[]),
+              {
+                at: pathParent(path),
+                count: 1,
+                index: path.at(-1) ?? 0,
+              }
+            );
 
-          return;
-        }
+            return;
+          }
 
-        const blockId = node.blockId as string | undefined;
-        const isDuplicate =
-          !blockId ||
-          nodesSome(tx, {
-            at: [],
-            match: (candidate: Descendant, candidatePath: Path) =>
-              isAiBlock(candidate) &&
-              candidate.blockId === blockId &&
-              pathIsBefore(candidatePath, path),
-          });
+          const blockId = node.blockId as string | undefined;
+          const isDuplicate =
+            !blockId ||
+            nodesSome(tx, {
+              at: [],
+              match: (candidate: Descendant, candidatePath: Path) =>
+                isAiBlock(candidate) &&
+                candidate.blockId === blockId &&
+                pathIsBefore(candidatePath, path),
+            });
 
-        // A pasted or duplicated AI block keeps its source's id; the later copy
-        // gets a new one so refresh and approval never target two blocks.
-        if (isDuplicate) {
-          nodesSet(tx, { blockId: mintAiBlockId() }, { at: path });
-        }
-      },
-    },
-  ],
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      html: {
-        decode: ({ element, preserve }) => {
+          // A pasted or duplicated AI block keeps its source's id; the later copy
+          // gets a new one so refresh and approval never target two blocks.
+          if (isDuplicate) {
+            nodesSet(tx, { blockId: mintAiBlockId() }, { at: path });
+          }
+        },
+      }),
+      htmlRule(AI_BLOCK_TYPE, {
+        decode: ({ element, preserve }: { element: any; preserve: any }) => {
           preserve(
             'data-ai-block',
             'data-ai-block-id',
@@ -269,7 +260,15 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
             scheduleCron: element.getAttribute('data-ai-block-cron'),
           });
         },
-        encode: ({ content, node, preserve }) => {
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: {
+          content: any;
+          node: any;
+          preserve: any;
+        }) => {
           preserve(
             'blockId',
             'contextScope',
@@ -292,10 +291,10 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
           };
         },
         match: [{ attributes: { 'data-ai-block': true }, tag: 'div' }],
-        prepareDocument: ({ document }) => {
+        prepareDocument: ({ document }: { document: any }) => {
           const nested = Array.from(
             document.querySelectorAll('[data-ai-block] [data-ai-block]')
-          ).reverse();
+          ).reverse() as Element[];
 
           for (const block of nested) {
             while (block.firstChild) block.before(block.firstChild);
@@ -303,9 +302,19 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
           }
         },
         priority: 27,
-      },
-      markdown: {
-        decode: ({ decode, marks, node, readTagAttributes }) => {
+      } as unknown as CodecEntry),
+      markdownRule(AI_BLOCK_TYPE, {
+        decode: ({
+          decode,
+          marks,
+          node,
+          readTagAttributes,
+        }: {
+          decode: any;
+          marks: any;
+          node: any;
+          readTagAttributes: any;
+        }) => {
           const { attributes, properties } = readTagAttributes();
           const children = flattenNestedAiBlocks(decode(node.children, marks));
 
@@ -315,19 +324,28 @@ export const BaseAiBlockPlugin = definePlugin('aiBlock', {
               children.length > 0
                 ? children
                 : [{ children: [{ text: '' }], type: PLUGINS.paragraph }],
-            type,
+            type: AI_BLOCK_TYPE,
           };
         },
-        encode: ({ encodeFlow, encodeNodeAttributes, node }) => ({
+        encode: ({
+          encodeFlow,
+          encodeNodeAttributes,
+          node,
+        }: {
+          encodeFlow: any;
+          encodeNodeAttributes: any;
+          node: any;
+        }) => ({
           attributes: encodeNodeAttributes(),
           children: encodeFlow(node.children),
-          name: type,
+          name: AI_BLOCK_TYPE,
           type: 'mdxJsxFlowElement',
         }),
         priority: 0,
-        tag: type,
-      },
-    }),
+        tag: AI_BLOCK_TYPE,
+      } as unknown as CodecEntry),
+    ];
+  },
 });
 
 export const BaseAiBlockKit = [BaseAiBlockPlugin] as const;

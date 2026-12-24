@@ -1,10 +1,8 @@
-import { getOwn, isSafeObjectKey } from '../clone';
 import { isNumber, isString } from '../plugin-utils';
 import { type Reader, readStateOf } from '../reader';
 import type { CompiledSchema, SchemaIdentity } from '../schema';
 import { normalizeMappedRoot } from '../step-mapping';
-import type { RecordCollectionRef } from '../tx-types';
-import { EMPTY_META, resolveCollectionKey } from '../tx-utils';
+import { EMPTY_META } from '../tx-utils';
 import { isElementNode, type Path } from '../types';
 import { nodeGet } from './nodes';
 
@@ -76,45 +74,9 @@ export function schemaIdentity(reader: Reader): SchemaIdentity {
   return readStateOf(reader).schema.identity();
 }
 
-/** Reads a record or record collection from `reader`'s visible document. */
-export function recordGet(
-  reader: Reader,
-  collection: RecordCollectionRef,
-  id?: string
-): any {
-  const state = readStateOf(reader);
-  if (state.destroyed) return undefined;
-  const key = resolveCollectionKey(collection);
-  if (!isSafeObjectKey(key)) return undefined;
-  const col = getOwn(state.doc.records, key);
-  return id === undefined ? col : getOwn(col, id);
-}
-
 /** Reads all visible document records from `reader`. */
 export const recordsGet = (reader: Reader) =>
   readStateOf(reader).destroyed ? {} : (readStateOf(reader).doc.records ?? {});
-
-/** Lists `[id, record]` entries from a visible record collection in `reader`. */
-export const recordEntries = (
-  reader: Reader,
-  collection: RecordCollectionRef
-): ReadonlyArray<readonly [string, any]> => {
-  const col = recordGet(reader, collection);
-  return col && typeof col === 'object' && !Array.isArray(col)
-    ? Object.entries(col)
-    : [];
-};
-
-/** Lists all record values from a visible record collection in `reader`. */
-export const recordList = (
-  reader: Reader,
-  collection: RecordCollectionRef
-): readonly any[] => {
-  const col = recordGet(reader, collection);
-  return col && typeof col === 'object' && !Array.isArray(col)
-    ? Object.values(col)
-    : [];
-};
 
 /** Reads visible document metadata from `reader`. */
 export const metaGet = (reader: Reader): Readonly<Record<string, unknown>> => {

@@ -1,18 +1,19 @@
 import {
+  hasPlugin,
   isElementNode,
+  isRange,
   isSafeObjectKey,
   isTextNode,
+  nodeGet,
   type Path,
   type Point,
   type Range,
-  sameValue,
-  type TextNode,
-  isRange,
   rangeEdges,
   rangeIsCollapsed,
-  selectionRoot,
-  nodeGet,
+  sameValue,
   selectionGet,
+  selectionRoot,
+  type TextNode,
   valueGet,
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
@@ -338,7 +339,7 @@ export async function createThreadImpl(
   }
   if (!decision.ok) return decision.result;
   if (
-    !ctx.rootEd.kit.pluginsByKey.has('comments') ||
+    !hasPlugin(ctx.rootEd, 'comments') ||
     getRawSession(ctx.rootEd) !== startSession
   ) {
     return { status: 'stale' };

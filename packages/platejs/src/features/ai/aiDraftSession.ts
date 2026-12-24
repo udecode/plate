@@ -7,10 +7,13 @@ import {
 import {
   AuthoredPolicyPort,
   cloneValue,
+  type ContentSlice,
+  contentSliceFromJSON,
   type Descendant,
   type Editor,
   EditorMarkdownApiPort,
   type ElementNode,
+  hasPlugin,
   type NodeKey,
   type Path,
   type Point,
@@ -49,8 +52,8 @@ import {
   textDelete,
   textInsert,
   textString,
+  updateResult as runUpdateResult,
 } from '../../core';
-import { ContentSlice } from '../../core/tree-api';
 import {
   markdownParsePlaceholders,
   markdownParseSlice,
@@ -65,7 +68,7 @@ import {
 } from './ai-contracts';
 import {
   type AIDraftSpeculativeLane as SpeculativeLane,
-  createAIEditorView as createEditorView,
+  createAIEditorView,
   createAuthoredEditorView,
   EditorRefusalError,
   getParagraphType,
@@ -289,7 +292,7 @@ const projectBlocksForRoot = (
   root: RootKey | undefined,
   entries: ReadonlyArray<readonly [ElementNode, Path]>
 ): ElementNode[] => {
-  if (!editor.kit.pluginsByKey.has('authored')) {
+  if (!hasPlugin(editor, 'authored')) {
     return entries.map(([node]) => node);
   }
 
@@ -300,7 +303,7 @@ const projectSingleBlock = (
   editor: Editor,
   block: ElementNode
 ): ElementNode => {
-  if (!editor.kit.pluginsByKey.has('authored')) return block;
+  if (!hasPlugin(editor, 'authored')) return block;
 
   return projectSingleBlockProposed(block);
 };
@@ -322,7 +325,7 @@ const buildPartialReplacementSlice = (
   const openStart = first && isInlineBearingBlock(view, first) ? 1 : 0;
   const openEnd = last && isInlineBearingBlock(view, last) ? 1 : 0;
 
-  return ContentSlice.fromJSON({
+  return contentSliceFromJSON({
     content: cloneValue(nodes),
     openEnd,
     openStart,
@@ -741,7 +744,7 @@ export const createAIDraftSession = (
     if (!cachedRootView) {
       cachedRootView =
         pinnedRoot !== undefined
-          ? createEditorView(editor, { root: pinnedRoot })
+          ? createAIEditorView(editor, { root: pinnedRoot })
           : editor;
     }
 
@@ -749,7 +752,7 @@ export const createAIDraftSession = (
   };
 
   const getProposeView = (): Editor | null => {
-    if (!editor.kit.pluginsByKey.has('authored')) return null;
+    if (!hasPlugin(editor, 'authored')) return null;
 
     if (!cachedProposeView) {
       cachedProposeView = createAuthoredEditorView(editor, {
@@ -766,7 +769,7 @@ export const createAIDraftSession = (
   const ensureStream = (): MarkdownStream | null => {
     if (
       !editor.getPort(EditorMarkdownApiPort) &&
-      !editor.kit?.pluginsByKey?.has('markdown')
+      !hasPlugin(editor, 'markdown')
     ) {
       return null;
     }
@@ -1013,7 +1016,7 @@ export const createAIDraftSession = (
       | undefined;
     const exec = () => {
       try {
-        return proposeView.update.result(fn);
+        return runUpdateResult(proposeView, fn);
       } catch (error) {
         if (isRefusalLikeError(error)) {
           return {
@@ -1159,8 +1162,7 @@ export const createAIDraftSession = (
     answerNodes: readonly ElementNode[]
   ): ElementNode[] => {
     const hasMarkdown = Boolean(
-      editor.getPort(EditorMarkdownApiPort) ||
-      editor.kit?.pluginsByKey?.has('markdown')
+      editor.getPort(EditorMarkdownApiPort) || hasPlugin(editor, 'markdown')
     );
     const serialized = hasMarkdown
       ? markdownSerialize(editor, {
@@ -1211,7 +1213,7 @@ export const createAIDraftSession = (
     if (startPoint && endPoint) {
       sliceReplace(
         tx,
-        ContentSlice.fromJSON({
+        contentSliceFromJSON({
           content: cloneValue(nextRun),
           openEnd: 0,
           openStart: 0,
@@ -1415,7 +1417,7 @@ export const createAIDraftSession = (
   ): AIDraftActionResult => {
     if (
       !editor.getPort(EditorMarkdownApiPort) &&
-      !editor.kit?.pluginsByKey?.has('markdown')
+      !hasPlugin(editor, 'markdown')
     ) {
       return Object.freeze({
         refusal: { reason: 'markdown-not-installed' },
@@ -2055,7 +2057,7 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'stale' });
     }
 
-    const updateResult = rootView.update.result((tx) => {
+    const updateResult = runUpdateResult(rootView, (tx) => {
       tx.history.newBatch();
 
       runWithOptionalLanePromote(tx, rootView, (activeTx) => {
@@ -2137,7 +2139,7 @@ export const createAIDraftSession = (
 
               sliceReplace(
                 activeTx,
-                ContentSlice.fromJSON({
+                contentSliceFromJSON({
                   content: landed,
                   openEnd: 0,
                   openStart: 0,
@@ -2346,7 +2348,7 @@ export const createAIDraftSession = (
 
     if (
       !editor.getPort(EditorMarkdownApiPort) &&
-      !editor.kit?.pluginsByKey?.has('markdown')
+      !hasPlugin(editor, 'markdown')
     ) {
       return Object.freeze({
         refusal: { reason: 'markdown-not-installed' },
@@ -2440,7 +2442,7 @@ export const createAIDraftSession = (
 
     const currentChangeId = snapshot.changeId;
 
-    if (!currentChangeId || !editor.kit.pluginsByKey.has('authored')) {
+    if (!currentChangeId || !hasPlugin(editor, 'authored')) {
       return Object.freeze({ status: 'empty' });
     }
 

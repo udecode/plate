@@ -1,4 +1,11 @@
-import { BaseListPlugin, PLUGINS, listMarker } from 'platejs';
+import {
+  BaseListPlugin,
+  injectFacet,
+  PLUGINS,
+  listMarker,
+  provide,
+  slotFacet,
+} from 'platejs';
 import type * as React from 'react';
 
 import {
@@ -8,16 +15,39 @@ import {
 import { BaseIndentKit } from '@/registry/components/editor/indent-static';
 
 export function createBaseListKit(checkmark?: React.ReactNode) {
+  const targetPlugins = [
+    PLUGINS.paragraph,
+    PLUGINS.heading,
+    PLUGINS.blockquote,
+    PLUGINS.codeBlock,
+    PLUGINS.details,
+    PLUGINS.image,
+    PLUGINS.upload,
+  ];
+
   return [
     ...BaseIndentKit,
     BaseListPlugin.configure({
+      targetPlugins,
+    }),
+    provide(injectFacet, {
       inject: {
         isElement: true,
         nodeProps: {
           nodeKey: 'listType',
-          query: ({ editor, nodeProps }) =>
+          query: ({ editor, nodeProps }: { editor: any; nodeProps: any }) =>
             !!nodeProps.element && drawsBulletOnRoot(editor, nodeProps.element),
-          transformProps: ({ editor, element, path, props }) => {
+          transformProps: ({
+            editor,
+            element,
+            path,
+            props,
+          }: {
+            editor: any;
+            element: any;
+            path?: any;
+            props: any;
+          }) => {
             const marker = element
               ? listMarker(editor, path ?? element)
               : undefined;
@@ -35,18 +65,13 @@ export function createBaseListKit(checkmark?: React.ReactNode) {
           },
         },
       },
-      slots: {
-        wrapNodeChildren: createBlockListStatic(checkmark),
-      },
-      targetPlugins: [
-        PLUGINS.paragraph,
-        PLUGINS.heading,
-        PLUGINS.blockquote,
-        PLUGINS.codeBlock,
-        PLUGINS.details,
-        PLUGINS.image,
-        PLUGINS.upload,
-      ],
+      pluginKey: BaseListPlugin.key,
+      targetPlugins,
+    }),
+    provide(slotFacet, {
+      component: createBlockListStatic(checkmark),
+      name: 'wrapNodeChildren',
+      pluginKey: BaseListPlugin.key,
     }),
   ];
 }

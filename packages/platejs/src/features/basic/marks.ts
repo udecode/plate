@@ -1,19 +1,28 @@
 import {
   type Descendant,
-  definePlugin,
   type Editor,
   type ElementNode,
+  inputRuleFacet,
+  inputRuleVeto,
   isElementNode,
   isTextNode,
-  type Path,
-  pathEquals,
-  type Selection,
+  keymap,
+  markSchema,
   marksGet,
   nodeGet,
+  type Path,
+  pathEquals,
+  type Plugin,
+  type PluginInputRule,
+  type PluginShortcutBinding,
+  provide,
+  type Selection,
   selectionGet,
   toggleMark,
 } from '../../core';
 import { unwrapParentEditor } from '../../core/commit-pipeline';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import type { BaseInputRule } from '../../core/public-types';
 
 const isTableCellType = (type: string): boolean =>
   type === 'td' ||
@@ -305,22 +314,44 @@ export const highlightIsActive = (editor: Editor): boolean =>
 export const highlightToggle = (editor: Editor): void =>
   toggleBasicMark(editor, 'highlight');
 
+/** Configuration options accepted by basic mark plugins. */
+export interface BasicMarkPluginOptions {
+  readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  readonly shortcuts?: Readonly<Record<string, PluginShortcutBinding>>;
+}
+
 const defineMarkPlugin = <const TKey extends string>(
   key: TKey,
-  shortcut?: string
+  shortcut?: string,
+  extra: readonly Plugin[] = []
 ) =>
-  definePlugin({
-    commands: ({ editor }) => ({ toggle: () => toggleBasicMark(editor, key) }),
+  defineBuiltinPlugin<BasicMarkPluginOptions>({
+    build: ({ options }) => [
+      markSchema(key),
+      ...(shortcut
+        ? [
+            keymap(key, {
+              toggle: {
+                handler: ({ editor }) => {
+                  toggleBasicMark(editor, key);
+                  return true;
+                },
+                keys: shortcut,
+              },
+            }),
+          ]
+        : []),
+      ...(options.shortcuts ? [keymap(key, options.shortcuts)] : []),
+      ...(options.inputRules ?? []).map((rule) =>
+        provide(inputRuleFacet, {
+          ...(rule as PluginInputRule),
+          plugin: { key },
+        })
+      ),
+      ...extra,
+    ],
     key,
-    read: ({ editor }) => ({ isActive: () => isBasicMarkActive(editor, key) }),
-    schema: { mark: { key } },
-    ...(shortcut
-      ? {
-          shortcuts: {
-            toggle: { keys: shortcut },
-          },
-        }
-      : {}),
+    options: { inputRules: undefined, shortcuts: undefined },
   });
 
 /** Headless mark plugin toggling bold inline text formatting. */
@@ -339,20 +370,10 @@ export const UnderlinePlugin =
 export const StrikethroughPlugin =
   /*#__PURE__*/
   defineMarkPlugin('strikethrough');
-const BaseCodeMarkPlugin =
-  /*#__PURE__*/
-  defineMarkPlugin('code', 'Mod+e');
 /** Headless mark plugin toggling inline code formatting. */
 export const CodePlugin =
   /*#__PURE__*/
-  BaseCodeMarkPlugin.extend((context) => ({
-    contributions: [
-      {
-        point: { id: 'input-rules.veto' },
-        value: { mark: context.schema.key },
-      },
-    ],
-  }));
+  defineMarkPlugin('code', 'Mod+e', [inputRuleVeto.of({ mark: 'code' })]);
 /** Headless mark plugin toggling inline text highlight formatting. */
 export const HighlightPlugin =
   /*#__PURE__*/

@@ -340,7 +340,7 @@ type VideoElement = {
 };
 ~~~
 
-listStart is conditional author intent: it applies only while the item is first in its numbered sequence and remains stored while ignored. listRestart forces a new sequence at that item. editor.read.list.ordinal(element) derives display numbers; ordinary edits do not rewrite following nodes.
+listStart is conditional author intent: it applies only while the item is first in its numbered sequence and remains stored while ignored. listRestart forces a new sequence at that item. `listOrdinal(editor, element)` derives display numbers; ordinary edits do not rewrite following nodes.
 
 List starts and restarts are signed safe integers. Element `id` identifies one persisted node occurrence; `ref` associates nodes or external entities; live runtime identity remains `NodeKey`.
 

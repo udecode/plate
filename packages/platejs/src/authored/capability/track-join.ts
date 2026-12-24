@@ -128,7 +128,7 @@ const pullContainerFirstBlock = (
     !isElementNode(targetNode) ||
     isTableElement(targetNode) ||
     isVoidElementLike(editorInst, targetNode) ||
-    editorInst?.kit.schema.nodes.get(targetNode.type)?.isolating
+    editorInst?.state.schema.nodes.get(targetNode.type)?.isolating
   ) {
     return false;
   }
@@ -151,7 +151,7 @@ const pullContainerFirstBlock = (
   }
   if (
     editorInst &&
-    !editorInst.kit.schema.canPlace(firstBlock.children, {
+    !editorInst.state.schema.canPlace(firstBlock.children, {
       parentType: targetNode.type,
     })
   ) {
@@ -487,7 +487,7 @@ export const applyInlineJoin = (
         !lastTarget ||
         !isElementNode(lastTarget) ||
         (editorInst &&
-          !editorInst.kit.schema.canPlace(block.children, {
+          !editorInst.state.schema.canPlace(block.children, {
             parentType: lastTarget.type,
           }))
       ) {
@@ -667,12 +667,11 @@ export const applyInlineJoin = (
     const prevRequiredPrefix =
       parentPath.length === 0
         ? !docRoot &&
-          Boolean(editorInst?.kit.schema.rootConstraint?.prefix[blockIdx - 1])
+          Boolean(editorInst?.state.schema.rootConstraint?.prefix[blockIdx - 1])
         : isElementNode(prevParent) &&
           Boolean(
-            editorInst?.kit.schema.nodes.get(prevParent.type)?.contentPrefix?.[
-              blockIdx - 1
-            ]
+            editorInst?.state.schema.nodes.get(prevParent.type)
+              ?.contentPrefix?.[blockIdx - 1]
           );
     const prevEffectivelyEmpty =
       !isStruckNode(prevBlock) &&

@@ -1,14 +1,24 @@
 import {
+  type CodecEntry,
   type Editor,
   type EditorDocumentValue,
   type ElementNode,
   type MarkDecoration,
   type Point,
   definePlugin,
+  htmlRule,
+  markdownRule,
+  plainTextRule,
   property,
+  schemaContribution,
   isElementNode,
   isTextNode,
   childrenGet,
+  decorationFacet,
+  pluginStoreFacet,
+  provide,
+  getPluginStore,
+  hasPlugin,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -153,11 +163,47 @@ const AUDIO_BUTTON_MARKDOWN_PREFIX = 'audio-button:';
  * Persists only logical playback intent (`label`, `mode`, `targetTabId`,
  * `voiceStyle`, `speed`) — zero raw audio URLs, cache keys, or server receipts.
  */
-export const BaseAudioButtonPlugin = definePlugin(AUDIO_BUTTON_TYPE, {
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      html: {
-        decode: ({ element, preserve }) => {
+export const BaseAudioButtonPlugin = definePlugin({
+  key: AUDIO_BUTTON_TYPE,
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            properties: {
+              label: property.string({ required: true }),
+              mode: property.string({
+                default: 'summary',
+                validate: isDocAudioMode,
+                validationVersion: 1,
+              }),
+              speed: property.number({
+                default: 1,
+                validate: (v): v is number =>
+                  typeof v === 'number' &&
+                  Number.isFinite(v) &&
+                  v >= 0.5 &&
+                  v <= 2,
+                validationVersion: 1,
+              }),
+              targetTabId: property.string({
+                validate: isValidDocAudioTabId,
+                validationVersion: 1,
+              }),
+              voiceStyle: property.string({
+                default: 'narrator',
+                validate: isDocAudioVoiceStyle,
+                validationVersion: 1,
+              }),
+            },
+            type: AUDIO_BUTTON_TYPE,
+            void: 'inline',
+          },
+        },
+        AUDIO_BUTTON_TYPE
+      ),
+      htmlRule(AUDIO_BUTTON_TYPE, {
+        decode: ({ element, preserve }: { element: any; preserve: any }) => {
           preserve(
             'data-audio-button',
             'data-label',
@@ -180,7 +226,15 @@ export const BaseAudioButtonPlugin = definePlugin(AUDIO_BUTTON_TYPE, {
             children: [{ text: '' }],
           };
         },
-        encode: ({ content, node, preserve }) => {
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: {
+          content: any;
+          node: any;
+          preserve: any;
+        }) => {
           preserve('label', 'mode', 'speed', 'targetTabId', 'voiceStyle');
           const sanitized = sanitizeAudioButtonProps(node);
           return {
@@ -200,9 +254,9 @@ export const BaseAudioButtonPlugin = definePlugin(AUDIO_BUTTON_TYPE, {
         },
         match: [{ attributes: { 'data-audio-button': true }, tag: 'span' }],
         priority: 25,
-      },
-      markdown: {
-        decode: ({ marks, node }) => {
+      } as unknown as CodecEntry),
+      markdownRule(AUDIO_BUTTON_TYPE, {
+        decode: ({ marks, node }: { marks: any; node: any }) => {
           if (!node.url.startsWith(AUDIO_BUTTON_MARKDOWN_PREFIX)) {
             return undefined;
           }
@@ -215,13 +269,21 @@ export const BaseAudioButtonPlugin = definePlugin(AUDIO_BUTTON_TYPE, {
             return {
               ...sanitizeAudioButtonProps(raw),
               children: [{ ...marks, text: '' }],
-              type,
+              type: AUDIO_BUTTON_TYPE,
             };
           } catch {
             return undefined;
           }
         },
-        encode: ({ encodePhrasing, node, preserve }) => {
+        encode: ({
+          encodePhrasing,
+          node,
+          preserve,
+        }: {
+          encodePhrasing: any;
+          node: any;
+          preserve: any;
+        }) => {
           preserve('label', 'mode', 'speed', 'targetTabId', 'voiceStyle');
           const sanitized = sanitizeAudioButtonProps(node);
           return {
@@ -233,38 +295,11 @@ export const BaseAudioButtonPlugin = definePlugin(AUDIO_BUTTON_TYPE, {
         node: 'link',
         // Priority 14 stays distinct from BaseDropdownChipPlugin (13), citation (12), reference (11), mention (10), and link (0).
         priority: 14,
-      },
-      plainText: {
+      } as unknown as CodecEntry),
+      plainTextRule(AUDIO_BUTTON_TYPE, {
         encode: () => '',
-      },
-    }),
-  schema: {
-    element: {
-      properties: {
-        label: property.string({ required: true }),
-        mode: property.string({
-          default: 'summary',
-          validate: isDocAudioMode,
-          validationVersion: 1,
-        }),
-        speed: property.number({
-          default: 1,
-          validate: (v): v is number =>
-            typeof v === 'number' && Number.isFinite(v) && v >= 0.5 && v <= 2,
-          validationVersion: 1,
-        }),
-        targetTabId: property.string({
-          validate: isValidDocAudioTabId,
-          validationVersion: 1,
-        }),
-        voiceStyle: property.string({
-          default: 'narrator',
-          validate: isDocAudioVoiceStyle,
-          validationVersion: 1,
-        }),
-      },
-      void: 'inline',
-    },
+      }),
+    ];
   },
 });
 
@@ -273,64 +308,82 @@ export const BaseAudioButtonPlugin = definePlugin(AUDIO_BUTTON_TYPE, {
  * Paints transient paragraph-synced highlights with `static: false`
  * (zero undo/sync/export mutation).
  */
-export const BaseDocAudioPlugin = definePlugin('docAudio', {
-  decorate: {
-    observe: ({ refresh, store }) =>
-      store.subscribe(() => {
-        refresh({ nodeKeys: 'all' });
+export const BaseDocAudioPlugin = definePlugin({
+  key: 'docAudio',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'docAudio',
+        initialState: () => ({ ...createInitialDocAudioViewState() }),
       }),
-    read: ({ editor: view, entry, store }) => {
-      const decorations: MarkDecoration[] = [];
-      const [node, path] = entry;
-      if (!isTextNode(node) || node.text.length === 0) {
-        return decorations;
-      }
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({ refresh, store }: { refresh: any; store: any }) =>
+            store.subscribe(() => {
+              refresh({ nodeKeys: 'all' });
+            }),
+          read: ({
+            editor: view,
+            entry,
+            store,
+          }: {
+            editor: Editor;
+            entry: any;
+            store: any;
+          }) => {
+            const decorations: MarkDecoration[] = [];
+            const [node, path] = entry;
+            if (!isTextNode(node) || node.text.length === 0) {
+              return decorations;
+            }
 
-      const audioState = store.get();
-      if (
-        audioState.status === 'idle' ||
-        audioState.activeBlockIds.length === 0
-      ) {
-        return decorations;
-      }
+            const audioState = store.get();
+            if (
+              audioState.status === 'idle' ||
+              audioState.activeBlockIds.length === 0
+            ) {
+              return decorations;
+            }
 
-      const viewRoot = view.state.root ?? 'main';
-      if (viewRoot !== audioState.activeRootKey) {
-        return decorations;
-      }
+            const viewRoot = view.state.root ?? 'main';
+            if (viewRoot !== audioState.activeRootKey) {
+              return decorations;
+            }
 
-      const candidateIds = collectMatchingBlockIds(
-        childrenGet(view),
-        path,
-        viewRoot
-      );
-      const isActive = candidateIds.some((id) =>
-        audioState.activeBlockIds.includes(id)
-      );
-      if (!isActive) return decorations;
+            const candidateIds = collectMatchingBlockIds(
+              childrenGet(view),
+              path,
+              viewRoot
+            );
+            const isActive = candidateIds.some((id) =>
+              audioState.activeBlockIds.includes(id)
+            );
+            if (!isActive) return decorations;
 
-      const highlight: MarkDecoration = {
-        attributes: {
-          className:
-            'rounded-[2px] bg-amber-200/70 transition-colors dark:bg-amber-400/25',
-          'data-doc-audio-active': 'true',
-          'data-doc-audio-cue': String(audioState.activeCueIndex),
+            const highlight: MarkDecoration = {
+              attributes: {
+                className:
+                  'rounded-[2px] bg-amber-200/70 transition-colors dark:bg-amber-400/25',
+                'data-doc-audio-active': 'true',
+                'data-doc-audio-cue': String(audioState.activeCueIndex),
+              },
+              key: `doc-audio:${viewRoot}:${path.join('.')}`,
+              range: buildDocAudioRange(path, node.text.length, viewRoot),
+            };
+            decorations.push(highlight);
+            return decorations;
+          },
+          static: false,
         },
-        key: `doc-audio:${viewRoot}:${path.join('.')}`,
-        range: buildDocAudioRange(path, node.text.length, viewRoot),
-      };
-      decorations.push(highlight);
-      return decorations;
-    },
-    static: false,
+        pluginKey: 'docAudio',
+      }),
+    ];
   },
-  initialState: createInitialDocAudioViewState,
 });
 
 export function docAudioClearActiveCue(editor: Editor): void {
-  const docAudio = editor.plugin(BaseDocAudioPlugin);
-  if (!docAudio.installed) return;
-  docAudio.store.set({
+  if (!hasPlugin(editor, BaseDocAudioPlugin)) return;
+  getPluginStore(editor, BaseDocAudioPlugin).set({
     activeBlockIds: [],
     activeCueIndex: -1,
     status: 'idle',
@@ -341,10 +394,11 @@ export function docAudioRequestPlayback(
   editor: Editor,
   button: AudioButtonProps
 ): void {
-  const docAudio = editor.plugin(BaseDocAudioPlugin);
-  if (!docAudio.installed) return;
-  const prevToken = docAudio.store.get('requestToken');
-  docAudio.store.set({
+  if (!hasPlugin(editor, BaseDocAudioPlugin)) return;
+  const prevToken = getPluginStore(editor, BaseDocAudioPlugin).get(
+    'requestToken'
+  );
+  getPluginStore(editor, BaseDocAudioPlugin).set({
     requestPlay: {
       ...button,
       speed: clampDocAudioSpeed(button.speed),
@@ -362,9 +416,8 @@ export function docAudioSetActiveCue(
     readonly status: DocAudioPlaybackStatus;
   }
 ): void {
-  const docAudio = editor.plugin(BaseDocAudioPlugin);
-  if (!docAudio.installed) return;
-  docAudio.store.set({
+  if (!hasPlugin(editor, BaseDocAudioPlugin)) return;
+  getPluginStore(editor, BaseDocAudioPlugin).set({
     activeBlockIds: [...next.blockIds],
     activeCueIndex: next.cueIndex,
     activeRootKey: next.rootKey,

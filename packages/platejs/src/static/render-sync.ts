@@ -1,7 +1,16 @@
-import { valueGet } from '../core';
+import {
+  componentFacet,
+  contributionFacet,
+  decorationFacet,
+  editOnlyFacet,
+  facet,
+  type Plugin,
+  renderStaticFacet,
+  slotFacet,
+  valueGet,
+} from '../core';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
-import { type AnyPlugin, getPluginExtendFns } from '../core/plugins';
 import { EditorSchemaValidationError } from '../core/schema';
 import {
   type Descendant,
@@ -22,7 +31,10 @@ import {
   compileStaticKit,
   createStaticElement,
   EMPTY_STATIC_KIT,
+  isLiveEditor,
   isReactHookContextError,
+  staticKitFromEditor,
+  staticRender,
   validateStaticDocument,
 } from './kit';
 import {
@@ -79,7 +91,7 @@ function renderStaticHtmlSync(
   if (!source || typeof source !== 'object') {
     throw new EditorSchemaValidationError('Expected a document');
   }
-  const live = 'kit' in source && 'read' in source;
+  const live = isLiveEditor(source);
   if (
     live &&
     (options?.plugins !== undefined || options?.schema !== undefined)
@@ -97,17 +109,14 @@ function renderStaticHtmlSync(
     overrideDoc ?? source;
   const effectiveKit =
     options?.kit ??
-    (!Array.isArray(source) && 'kit' in source ? source.kit : undefined) ??
+    (live ? staticKitFromEditor(source) : undefined) ??
     (Array.isArray(options?.plugins)
-      ? compileStaticKit(
-          options.plugins as readonly AnyPlugin[],
-          options.schema
-        )
+      ? compileStaticKit(options.plugins as readonly Plugin[], options.schema)
       : undefined);
 
   const resolvedDoc: DocumentValue = Array.isArray(effectiveSource)
     ? { children: effectiveSource }
-    : '~state' in effectiveSource
+    : isLiveEditor(effectiveSource)
       ? valueGet(effectiveSource)
       : (effectiveSource as DocumentValue);
 
@@ -131,10 +140,7 @@ function renderStaticHtmlSync(
         : applyRecordSuggestionsToDoc(resolvedDoc, proj);
   }
 
-  const sourceEditor =
-    !Array.isArray(source) && 'read' in source && 'kit' in source
-      ? source
-      : undefined;
+  const sourceEditor = live ? source : undefined;
 
   const pendingMediaMap =
     options?.projection === 'proposed'
@@ -169,58 +175,62 @@ function renderStaticHtmlSync(
     for (const children of Object.values(resolvedDoc.roots ?? {})) {
       scan(children);
     }
-    for (const entry of effectiveKit.pluginsOrdered) {
-      const peer = peers?.pluginsByKey.get(entry.key);
+    const effEditOnly = effectiveKit.plugins.getFacet(editOnlyFacet);
+    const effComponents = effectiveKit.plugins.getFacet(componentFacet);
+    const effSlots = effectiveKit.plugins.getFacet(slotFacet);
+    const peerComponents = peers?.plugins.getFacet(componentFacet);
+    const peerSlots = peers?.plugins.getFacet(slotFacet);
+    for (const key of effectiveKit.plugins.pluginOrder) {
+      const hasPeer = peers?.plugins.pluginKeys.has(key);
+      const optsType = effectiveKit.plugins.pluginOptions.get(key)?.type;
+      const nodeType = typeof optsType === 'string' ? optsType : key;
       const missingComponent =
-        !editOnly(entry, 'component') &&
-        (used.has(entry.key) ||
-          used.has(entry.handle.spec.node?.type ?? entry.key)) &&
-        (entry.options.component ?? entry.handle.spec.component) &&
-        !peers?.components.has(entry.key);
+        !editOnly(effEditOnly, key, 'component') &&
+        (used.has(key) || used.has(nodeType)) &&
+        (effComponents.has(key) || effComponents.has(nodeType)) &&
+        !peerComponents?.has(key) &&
+        !peerComponents?.has(nodeType);
       const missingSlot =
-        !editOnly(entry, 'slots') &&
+        !editOnly(effEditOnly, key, 'slots') &&
         ['afterNodeChildren', 'wrapNodeChildren'].some(
           (name) =>
-            effectiveKit.slots
-              .get(name)
-              ?.some((slot) => slot.pluginKey === entry.key) &&
-            !peers?.slots
-              .get(name)
-              ?.some(
-                (slot) =>
-                  slot.pluginKey === peer?.key &&
-                  typeof slot.component === 'function'
-              )
+            effSlots.get(name)?.some((slot) => slot.pluginKey === key) &&
+            !(
+              hasPeer &&
+              peerSlots
+                ?.get(name)
+                ?.some(
+                  (slot) =>
+                    slot.pluginKey === key &&
+                    typeof slot.component === 'function'
+                )
+            )
         );
       if (missingComponent || missingSlot) {
         diagnostics.push({
           code: 'missing-static-presentation',
-          plugin: entry.key,
+          plugin: key,
           severity: 'warning',
-          message: `Missing static presentation for ${entry.key}`,
+          message: `Missing static presentation for ${key}`,
         });
       }
     }
   }
+  const effSlots = effectiveKit?.plugins.getFacet(slotFacet);
+  const effComponents = effectiveKit?.plugins.getFacet(componentFacet);
+  const effDecorations = effectiveKit?.plugins.getFacet(decorationFacet);
+  const effRenderStatic = effectiveKit?.plugins.getFacet(renderStaticFacet);
   const rich =
-    effectiveKit?.pluginsOrdered.some(
-      (entry) => entry.key === 'paragraphBorder'
-    ) ||
+    effectiveKit?.plugins.pluginKeys.has('paragraphBorder') ||
     options?.presentation !== undefined ||
     options?.props !== undefined ||
-    effectiveKit?.pluginsOrdered.some(
-      (entry) =>
-        getPluginExtendFns(entry.handle).length > 0 ||
-        Boolean(
-          entry.options.component ??
-          entry.handle.spec.component ??
-          entry.handle.spec.decorate ??
-          entry.handle.spec.render ??
-          entry.options.render
-        )
+    Boolean(effComponents?.size) ||
+    Boolean(effDecorations?.length) ||
+    effectiveKit?.plugins.pluginOrder.some(
+      (key) => Object.keys(staticRender(effectiveKit.plugins, key)).length > 0
     ) ||
-    effectiveKit?.slots.has('wrapNodeChildren') ||
-    effectiveKit?.slots.has('afterNodeChildren');
+    effSlots?.has('wrapNodeChildren') ||
+    effSlots?.has('afterNodeChildren');
   const renderMarkup = options?.renderToStaticMarkup;
   const renderWithHooks =
     renderMarkup &&
@@ -233,15 +243,14 @@ function renderStaticHtmlSync(
       ),
       diagnostics,
     }));
+  const peerComponents = peers?.plugins.getFacet(componentFacet);
   const component =
     options?.component ??
     (rich &&
     !options?.renderWidgetStatic &&
-    (!effectiveKit?.renderStaticByType.size ||
-      (peers &&
-        [...effectiveKit.renderStaticByType.keys()].every((type) =>
-          peers.components.has(type)
-        )))
+    (!effRenderStatic?.size ||
+      (peerComponents &&
+        [...effRenderStatic.keys()].every((type) => peerComponents.has(type))))
       ? EditorStatic
       : undefined);
   if (
@@ -316,7 +325,8 @@ function renderStaticHtmlSync(
     ...options,
     ...(sourceEditor ? { editor: sourceEditor } : {}),
     ...(effectiveKit ? { kit: effectiveKit } : {}),
-    includeEditorAttrs: options?.includeEditorAttrs ?? Boolean(rich),
+    includeEditorAttrs:
+      options?.includeEditorAttrs ?? Boolean(rich || options?.includeInk),
     resolveKey: options?.resolveKey ?? createStaticNodeKeyResolver(),
     _onReactHookError: () => {
       hitReactHookError = true;
@@ -366,22 +376,20 @@ export function renderStaticHtml(
     const rendered = Promise.resolve(renderStaticHtmlSync(source, options));
     if (
       !options?.includeInk ||
-      !('kit' in source) ||
+      !isLiveEditor(source) ||
       options.document ||
       options.projection ||
       options.root
     ) {
       return rendered;
     }
-    const inkEntry = source.kit.pluginsByKey.get('ink');
-    const inkPortal = inkEntry && source.plugin(inkEntry.handle);
-    const overlayStaticHtml = (
-      inkPortal?.installed ? Reflect.get(inkPortal, 'read') : undefined
-    )?.overlayStaticHtml as ((html: string) => string) | undefined;
+    const overlayStaticHtml = facet(source, contributionFacet).find(
+      (c) => c.id === 'ink.overlayStaticHtml'
+    )?.value as ((ed: Editor, html: string) => string) | undefined;
     if (typeof overlayStaticHtml !== 'function') return rendered;
     return rendered.then((result) => ({
       ...result,
-      data: overlayStaticHtml(result.data),
+      data: overlayStaticHtml(source, result.data),
     }));
   } catch (error) {
     return Promise.reject(

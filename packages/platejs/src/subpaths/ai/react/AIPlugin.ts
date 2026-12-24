@@ -1,14 +1,17 @@
 'use client';
 
 import {
-  createStateStore,
+  definePlugin,
   type Editor,
   type ElementNode,
+  getPluginStore,
   isElementNode,
+  lifecycleFacet,
   type NodeKey,
   type Path,
+  pluginStoreFacet,
+  provide,
   type Range,
-  type StateStore,
   rangeEdges,
   nodeGet,
   nodesBlock,
@@ -29,7 +32,7 @@ import {
   createAIDraftSession,
 } from '../../../features/ai/aiDraftSession';
 import { serializeMarkdown } from '../../../features/ai/copilotRuntime.internal';
-import { definePlugin } from '../../react';
+import { toReactPlugin } from '../../react/react-plugin-compat';
 
 type Value = readonly ElementNode[];
 
@@ -204,15 +207,13 @@ const getAIPluginRuntime = (editor: Editor): AIPluginRuntime => {
 };
 
 const ensureAIRootStore = (editor: Editor): AIStoreLike => {
-  const rt = getAIPluginRuntime(editor);
+  const owner = getRootOwnerEditor(editor);
+  const rt = getAIPluginRuntime(owner);
   if (!rt.rootStore) {
-    const opts = editor.kit.pluginsByKey.get('ai')?.options as
-      | { readonly initialState?: Partial<AIPluginState> }
-      | undefined;
-    rt.rootStore = createStateStore<AIPluginState>({
-      ...initialState,
-      ...opts?.initialState,
-    }) as unknown as AIStoreLike;
+    rt.rootStore = getPluginStore<AIPluginState>(
+      owner,
+      'ai'
+    ) as unknown as AIStoreLike;
   }
   return rt.rootStore;
 };
@@ -766,45 +767,40 @@ export const aiSuggest = (
 export const aiToggleShowChanges = (editor: Editor): boolean =>
   createAIPluginOperations(editor).toggleShowChanges();
 
+const BaseAIReactPlugin = definePlugin({
+  build: () => [
+    provide(pluginStoreFacet, { initialState, key: 'ai' }),
+    provide(lifecycleFacet, {
+      key: 'ai',
+      mount: ({ editor }) => {
+        const owner = getRootOwnerEditor(editor);
+        const rt = getAIPluginRuntime(owner);
+        if (editor === owner) {
+          bindAIRootStore(editor, getPluginStore<AIPluginState>(editor, 'ai'));
+        }
+        return () => {
+          if (editor !== owner) return;
+          rt.unsubscribeSession?.();
+          rt.unsubscribeSession = null;
+          rt.session?.dispose();
+          rt.session = null;
+          rt.sessionEditor = null;
+          rt.activeSessionId = 0;
+        };
+      },
+    }),
+  ],
+  key: 'ai',
+});
+
 /**
  * React plugin holding the inline AI menu and streaming draft session store.
  * Manages draft parsing, detached previews, minimal-diff suggestions, and
  * comment range resolution.
  */
-export const AIPlugin = definePlugin({
-  activate: ({
-    editor,
-    onCleanup,
-    state,
-  }: {
-    readonly editor: Editor;
-    readonly onCleanup?: (fn: () => void) => void;
-    readonly state?: StateStore<AIPluginState>;
-  }) => {
-    const owner = getRootOwnerEditor(editor);
-    const rt = getAIPluginRuntime(owner);
-    if (editor === owner && state) {
-      bindAIRootStore(editor, state);
-    }
-    const dispose = () => {
-      if (editor !== owner) return;
-      rt.unsubscribeSession?.();
-      rt.unsubscribeSession = null;
-      rt.session?.dispose();
-      rt.session = null;
-      rt.sessionEditor = null;
-      rt.activeSessionId = 0;
-    };
-    if (typeof onCleanup === 'function') {
-      onCleanup(dispose);
-    }
-    return dispose;
-  },
-  api: ({ editor: commandEditor, state }) =>
-    createAIPluginOperations(commandEditor, state as unknown as AIStoreLike),
-  initialState,
-  key: 'ai',
-});
+export const AIPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseAIReactPlugin);
 
 /** Type definition of `AIPlugin`. */
 export type AIDefinition = typeof AIPlugin;

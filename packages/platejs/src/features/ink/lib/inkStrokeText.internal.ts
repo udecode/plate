@@ -164,18 +164,14 @@ export const readStrokeTextBindings = (
 // Lightweight vNext index descriptors compatible with `indexGet(editor, ...)`
 export const inkStrokeTextBindingIndex = {
   compute: (
-    read: {
-      readonly nodes: { readonly byId: (id: string) => any };
-      readonly records: () => Record<string, unknown>;
-    },
+    ctx: RuntimeAnyEditor,
     blockId: string
   ): InkStrokeTextBinding | null => {
-    const recs = read.records();
+    const recs = readShownRecords(ctx) ?? {};
     const set =
       (recs[INK_STROKE_TEXT_RECORD_SET] as
         | Record<string, unknown>
-        | undefined) ??
-      (recs['ink:strokeText'] as Record<string, unknown> | undefined);
+        | undefined) ?? recs['ink:strokeText'];
     const ids = readStrokeTextRecordIdsByBlock(set, blockId);
     const recordId = ids[0];
 
@@ -192,7 +188,7 @@ export const inkStrokeTextBindingIndex = {
       return null;
     }
 
-    const entry = read.nodes.byId(record.blockId);
+    const entry = nodesById(ctx, record.blockId);
 
     if (!entry) return null;
 
@@ -205,7 +201,7 @@ export const inkStrokeTextBindingIndex = {
       blobUri: record.blobUri,
       endMs: record.endMs,
       id: recordId,
-      key: entry.key as NodeKey,
+      key: ((ctx as any).key?.(entry.node) ?? '') as NodeKey,
       liveText,
       mode: record.mode === 'text' ? 'text' : 'stroke',
       startMs: record.startMs,
@@ -217,16 +213,12 @@ export const inkStrokeTextBindingIndex = {
 };
 
 export const inkStrokeTextBindingsIndex = {
-  compute: (read: {
-    readonly nodes: { readonly byId: (id: string) => any };
-    readonly records: () => Record<string, unknown>;
-  }): readonly InkStrokeTextBinding[] => {
-    const recs = read.records();
+  compute: (ctx: RuntimeAnyEditor): readonly InkStrokeTextBinding[] => {
+    const recs = readShownRecords(ctx) ?? {};
     const set =
       (recs[INK_STROKE_TEXT_RECORD_SET] as
         | Record<string, unknown>
-        | undefined) ??
-      (recs['ink:strokeText'] as Record<string, unknown> | undefined);
+        | undefined) ?? recs['ink:strokeText'];
 
     if (!set) return EMPTY_BINDINGS;
 
@@ -237,7 +229,7 @@ export const inkStrokeTextBindingsIndex = {
       const rec = raw as RawStrokeTextRecord;
 
       if (typeof rec.blockId !== 'string') continue;
-      const b = inkStrokeTextBindingIndex.compute(read, rec.blockId);
+      const b = inkStrokeTextBindingIndex.compute(ctx, rec.blockId);
 
       if (b && b.id === id) bindings.push(b);
     }

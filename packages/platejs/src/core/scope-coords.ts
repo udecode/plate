@@ -20,66 +20,14 @@ export type RawPoint = Point & {
   readonly [RAW]: true;
 };
 
-type RawReadonlyRec = Readonly<Record<string, unknown>>;
+type BrandStepPath<S> = S extends { readonly kind: 'moveNode' }
+  ? Omit<S, 'from' | 'to'> & { readonly from: RawPath; readonly to: RawPath }
+  : S extends { readonly path: Path }
+    ? Omit<S, 'path'> & { readonly path: RawPath }
+    : S;
 
 /** Canonical step payload whose document paths are compiler-branded `RawPath`s. */
-export type RawStep =
-  | {
-      readonly insert: string;
-      readonly kind: 'spliceText';
-      readonly offset: number;
-      readonly path: RawPath;
-      readonly removed: string;
-      readonly root?: string;
-    }
-  | {
-      readonly kind: 'setLeafMarks';
-      readonly next: RawReadonlyRec;
-      readonly path: RawPath;
-      readonly prev: RawReadonlyRec;
-      readonly root?: string;
-    }
-  | {
-      readonly kind: 'setProps';
-      readonly next: RawReadonlyRec;
-      readonly path: RawPath;
-      readonly prev: RawReadonlyRec;
-      readonly root?: string;
-    }
-  | {
-      readonly index: number;
-      readonly insert: readonly Descendant[];
-      readonly kind: 'spliceChildren';
-      readonly path: RawPath;
-      readonly removed: readonly Descendant[];
-      readonly root?: string;
-    }
-  | {
-      readonly from: RawPath;
-      readonly fromRoot?: string;
-      readonly kind: 'moveNode';
-      readonly to: RawPath;
-      readonly toRoot?: string;
-    }
-  | {
-      readonly kind: 'splitNode';
-      readonly path: RawPath;
-      readonly position: number;
-      readonly props: RawReadonlyRec;
-      readonly root?: string;
-    }
-  | {
-      readonly kind: 'joinNodes';
-      readonly path: RawPath;
-      readonly position: number;
-      readonly prevProps: RawReadonlyRec;
-      readonly root?: string;
-    }
-  | Extract<
-      Step,
-      { readonly kind: 'recordOp' | 'rootOp' | 'setMeta' | 'setSelection' }
-    >
-  | Extract<Step, { readonly kind?: undefined }>;
+export type RawStep = BrandStepPath<Step>;
 
 type BrandCoord<V> = [V] extends [Path]
   ? RawPath
@@ -202,85 +150,59 @@ export const makeRawPoint = (
 ): RawPoint =>
   (root !== undefined ? { offset, path, root } : { offset, path }) as RawPoint;
 
-export const TX_FORWARD_TARGET = Symbol('tx-forward-target');
+const TX_FORWARD_TARGET = Symbol('tx-forward-target');
 
-/** Attaches a scope coordinate resolver to a scoped transaction handle. */
-export function attachTxScope(tx: object, resolver: TxScopeResolver): void {
+export const attachTxScope = (tx: object, resolver: TxScopeResolver): void => {
   TX_SCOPE_RESOLVERS.set(tx, resolver);
-}
+};
 
-/** Reads the active scope coordinate resolver for a transaction handle, if scoped. */
-export function getTxScope(tx: object): TxScopeResolver | undefined {
+export const getTxScope = (tx: object): TxScopeResolver | undefined => {
   const direct = TX_SCOPE_RESOLVERS.get(tx);
   if (direct) return direct;
-  const forwarded = (tx as Record<symbol, object | undefined>)[
-    TX_FORWARD_TARGET
-  ];
-  return forwarded ? TX_SCOPE_RESOLVERS.get(forwarded) : undefined;
-}
+  const fwd = (tx as Record<symbol, object | undefined>)[TX_FORWARD_TARGET];
+  return fwd ? TX_SCOPE_RESOLVERS.get(fwd) : undefined;
+};
 
-/** Resolves a view root name under the transaction's active scope. */
-export function resolveScopeRoot(
-  tx: Transaction,
-  root?: string
-): string | undefined {
-  const scope = getTxScope(tx);
-  return scope ? scope.resolveRoot(root) : normalizeRoot(root);
-}
+export const resolveScopeRoot = (tx: Transaction, root?: string) =>
+  getTxScope(tx)?.resolveRoot(root) ?? normalizeRoot(root);
 
-/** Resolves a view path to a compiler-branded `RawPath` through the active scope. */
-export function resolveScopePath(
+export const resolveScopePath = (
   tx: Transaction,
   path: Path,
   use: 'insert' | 'node' = 'node',
   root?: string
-): RawPath {
-  const scope = getTxScope(tx);
-  return scope ? scope.toRawPath(path, use, root) : mintRawPath(path);
-}
+): RawPath => getTxScope(tx)?.toRawPath(path, use, root) ?? mintRawPath(path);
 
-/** Resolves a view leaf or node path to a compiler-branded `RawPath` through the active scope. */
-export function resolveScopeLeafPath(
+export const resolveScopeLeafPath = (
   tx: Transaction,
   path: Path,
   root?: string
-): RawPath {
-  const scope = getTxScope(tx);
-  return scope ? scope.toRawLeafPath(path, root) : mintRawPath(path);
-}
+): RawPath => getTxScope(tx)?.toRawLeafPath(path, root) ?? mintRawPath(path);
 
-/** Resolves a view `(path, offset)` text location as one unit to a compiler-branded `RawPoint`. */
-export function resolveScopeTextPoint(
+export const resolveScopeTextPoint = (
   tx: Transaction,
   path: Path,
   offset: number,
   root?: string,
   deleteLen = 0
-): RawPoint {
-  const scope = getTxScope(tx);
-  return scope
-    ? scope.toRawTextPoint(path, offset, root, deleteLen)
-    : mintRawPoint({ offset, path });
-}
+): RawPoint =>
+  getTxScope(tx)?.toRawTextPoint(path, offset, root, deleteLen) ??
+  mintRawPoint({ offset, path });
 
-/** Resolves a view selection to raw canonical coordinates through the active scope. */
-export function resolveScopeSelection(
+export const resolveScopeSelection = (
   tx: Transaction,
   sel: Selection | null
-): Selection | null {
+): Selection | null => {
   const scope = getTxScope(tx);
   return scope ? scope.toRawSelection(sel) : sel;
-}
+};
 
-/** Resolves a view options bag (`at`, `before`, `after`, `to`, `root`, `match`) to raw coordinates. */
-export function resolveScopeOpts<T extends Record<string, unknown> | undefined>(
+export const resolveScopeOpts = <T extends Record<string, unknown> | undefined>(
   tx: Transaction,
   opts: T,
   insertRoot = false
-): RawOpts<T> {
-  const scope = getTxScope(tx);
-  return scope ? scope.toRawOpts(opts, insertRoot) : (opts as RawOpts<T>);
-}
+): RawOpts<T> =>
+  getTxScope(tx)?.toRawOpts(opts, insertRoot) ?? (opts as RawOpts<T>);
 
 export const HIDDEN_VIEW_SEL = Symbol('hidden-view-sel');
 

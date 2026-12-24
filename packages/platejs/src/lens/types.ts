@@ -1,12 +1,14 @@
 import type {
-  AnyPluginHandle,
   CapabilitySlot,
   CommitAdmission,
   CommitDraft,
   Descendant,
   DocumentValue,
   EditorLensPort,
+  PluginHandle,
+  PluginNode,
 } from '../core';
+import type { ProjectedTxWrapper } from '../core/commit-pipeline';
 import type { EditorLensTextSpec } from './text-mask';
 
 /** Context supplied to block-level EditorLens callbacks. */
@@ -124,14 +126,23 @@ export interface LensDefinition<TPrepared = undefined> {
 export interface EditorLens extends EditorLensPort {
   readonly '~lens.handle': true;
   readonly capability: CapabilitySlot<Record<string, never>>;
+  readonly capabilityId?: symbol;
   readonly checkWrite: (draft: CommitDraft) => CommitAdmission;
   readonly definition: LensDefinition<any>;
   readonly name: string;
-  readonly plugin: AnyPluginHandle;
+  readonly plugin: PluginNode & PluginHandle<any>;
   readonly project: (
     nodes: readonly Descendant[],
     root?: string
   ) => readonly Descendant[];
+  readonly projectSelection?: (
+    rawSel: import('../core').Selection | null,
+    rawView: import('../core').ReadView,
+    projDoc: DocumentValue,
+    session?: import('../core').InternalSession,
+    parent?: number
+  ) => import('../core').Selection | null;
+  readonly projectTransaction?: ProjectedTxWrapper;
   readonly projectValue: (value: DocumentValue) => DocumentValue;
   readonly readOnly: boolean;
   readonly scopeTags?: readonly string[];

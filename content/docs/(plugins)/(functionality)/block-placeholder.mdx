@@ -74,6 +74,7 @@ The active target belongs to each mounted editor view and never enters plugin st
 `BlockPlaceholderPlugin` is available from `platejs/react`.
 
 ```tsx
+import type { Path } from 'platejs';
 import { BlockPlaceholderPlugin, createEditor } from 'platejs/react';
 
 export const editor = createEditor({
@@ -82,7 +83,7 @@ export const editor = createEditor({
       initialState: {
         className:
           'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
-        placeholder: ({ path, type }) =>
+        placeholder: ({ path, type }: { path: Path; type: string }) =>
           path.length === 1 && type === 'paragraph'
             ? 'Type something...'
             : undefined,
@@ -97,12 +98,28 @@ export const editor = createEditor({
 Pass a resolver callback to `placeholder` to inspect the active block (`node`), its `type`, its `path`, and the root-scoped `editor`. Return `undefined`, `null`, or `''` to hide the placeholder on a block.
 
 ```tsx
-import { isElementNode, nodesParent } from 'platejs';
+import {
+  type Editor,
+  type ElementNode,
+  type Path,
+  isElementNode,
+  nodesParent,
+} from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 BlockPlaceholderPlugin.configure({
   initialState: {
-    placeholder: ({ editor, node, path, type }) => {
+    placeholder: ({
+      editor,
+      node,
+      path,
+      type,
+    }: {
+      editor: Editor;
+      node: ElementNode;
+      path: Path;
+      type: string;
+    }) => {
       if (type === 'heading') {
         return `Heading ${typeof node.level === 'number' ? node.level : 1}`;
       }

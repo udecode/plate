@@ -5,14 +5,21 @@ import { Fzf } from 'fzf';
 import { ArrowUpRightIcon, PlusIcon, XIcon } from 'lucide-react';
 import {
   BaseLinkPlugin,
+  correctionFacet,
+  Delete,
+  DeleteSlice,
   type Descendant,
-  editorCommands,
   getLinkHref,
+  InsertText,
+  lifecycleFacet,
   linkUrlValidation,
+  override,
   type Path,
   type PluginTransaction,
   property,
+  provide,
   type Reader,
+  ReplaceSlice,
   type TextNode,
   type Transaction,
   isElementNode,
@@ -34,6 +41,10 @@ import {
   selectionSet,
   textDelete,
   textString,
+  type CodecEntry,
+  hasPlugin,
+  plainTextRule,
+  schemaContribution,
 } from 'platejs';
 import { isHotkey } from 'platejs/dom';
 import { CollabHistoryPlugin } from 'platejs/history';
@@ -220,30 +231,47 @@ const hasPrecedingTag = (
   return false;
 };
 
-export const TagPlugin = definePlugin('tag', {
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      plainText: {
-        encode: ({ document, node, parent, path, root }) => {
+export const TagPlugin = definePlugin({
+  key: 'tag',
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            properties: {
+              id: property.string(),
+              url: property.string(linkUrlValidation),
+              value: property.string({ required: true }),
+            },
+            void: 'inline',
+          },
+        },
+        'tag'
+      ),
+      plainTextRule('tag', {
+        encode: ({
+          document,
+          node,
+          parent,
+          path,
+          root,
+        }: Readonly<{
+          document: { readonly children: readonly Descendant[] };
+          node: { readonly value: string };
+          parent?: { readonly children?: readonly Descendant[] };
+          path: Path;
+          root?: string;
+        }>) => {
           const siblings =
             parent?.children ??
             (root === 'main' ? document.children : undefined);
 
-          return hasPrecedingTag(siblings, path, type)
+          return hasPrecedingTag(siblings, path, 'tag')
             ? `, ${node.value}`
             : node.value;
         },
-      },
-    }),
-  schema: {
-    element: {
-      properties: {
-        id: property.string(),
-        url: property.string(linkUrlValidation),
-        value: property.string({ required: true }),
-      },
-      void: 'inline',
-    },
+      } as unknown as CodecEntry),
+    ];
   },
 });
 
@@ -372,10 +400,11 @@ const removeStraySearch = (tx: PluginTransaction) => {
 
 /** Returns every tag chip in `editor` in document order, with its link. */
 export function getSelectTagItems(editor: Reader): SelectItem[] {
-  return Array.from(
-    nodesEntries(editor, { at: [], type: SelectTagPlugin })
-  ).map(([node]) =>
-    toItem(node as { readonly url?: string; readonly value: string })
+  return Array.from(nodesEntries(editor, { at: [], type: TagPlugin })).map(
+    ([node]) =>
+      toItem(
+        node as unknown as { readonly url?: string; readonly value: string }
+      )
   );
 }
 
@@ -390,10 +419,8 @@ export function moveSelectTag(
   id: string,
   targetIndex: number
 ): void {
-  const type = SelectTagPlugin.name;
-  const entries = Array.from(
-    nodesEntries(tx, { at: [], type: SelectTagPlugin })
-  );
+  const type = TagPlugin.key;
+  const entries = Array.from(nodesEntries(tx, { at: [], type: TagPlugin }));
   const fromIndex = entries.findIndex(([node]) => node.id === id);
 
   if (fromIndex === -1) return;
@@ -405,7 +432,9 @@ export function moveSelectTag(
   }
 
   const [movedNode, fromPath] = entries[fromIndex];
-  const item = toItem(movedNode);
+  const item = toItem(
+    movedNode as unknown as { readonly url?: string; readonly value: string }
+  );
   const movedId =
     typeof movedNode.id === 'string' && movedNode.id.length > 0
       ? movedNode.id
@@ -413,9 +442,7 @@ export function moveSelectTag(
 
   nodesRemove(tx, { at: fromPath });
 
-  const remaining = Array.from(
-    nodesEntries(tx, { at: [], type: SelectTagPlugin })
-  );
+  const remaining = Array.from(nodesEntries(tx, { at: [], type: TagPlugin }));
   const insertSlot =
     clampedTarget > fromIndex ? clampedTarget - 1 : clampedTarget;
   const targetEntry = remaining[insertSlot];
@@ -429,7 +456,7 @@ export function moveSelectTag(
     { at: insertAt }
   );
 
-  const after = Array.from(nodesEntries(tx, { at: [], type: SelectTagPlugin }));
+  const after = Array.from(nodesEntries(tx, { at: [], type: TagPlugin }));
   const placed = after[insertSlot];
 
   if (placed) {
@@ -446,7 +473,7 @@ export function moveSelectTag(
 
 /** Clears any search text and inserts a chip at the caret. */
 export function pickSelectTag(tx: Transaction, item: SelectItem): void {
-  const type = SelectTagPlugin.name;
+  const type = TagPlugin.key;
   clearSearchText(tx);
   const normalized = toItem(item);
   const tagId = createTagId(normalized.value);
@@ -456,9 +483,9 @@ export function pickSelectTag(tx: Transaction, item: SelectItem): void {
     type,
     ...normalized,
   });
-  const placed = Array.from(
-    nodesEntries(tx, { at: [], type: SelectTagPlugin })
-  ).find(([node]) => node.id === tagId);
+  const placed = Array.from(nodesEntries(tx, { at: [], type: TagPlugin })).find(
+    ([node]) => node.id === tagId
+  );
   if (placed) {
     const nextPath = pathNext(placed[1]);
     if (nodesGet(tx, nextPath)) {
@@ -472,9 +499,9 @@ export function pickSelectTag(tx: Transaction, item: SelectItem): void {
 
 /** Removes the chip identified by `id`. */
 export function removeSelectTag(tx: Transaction, id: string): void {
-  const match = Array.from(
-    nodesEntries(tx, { at: [], type: SelectTagPlugin })
-  ).find(([node]) => node.id === id);
+  const match = Array.from(nodesEntries(tx, { at: [], type: TagPlugin })).find(
+    ([node]) => node.id === id
+  );
 
   if (match) {
     nodesRemove(tx, { at: match[1] });
@@ -488,21 +515,21 @@ export function replaceSelectTagItems(
   tx: Transaction,
   items: readonly SelectItem[]
 ): void {
-  const type = SelectTagPlugin.name;
+  const type = TagPlugin.key;
   clearSearchText(tx);
 
   const nextItems = normalizeItems(items);
   const nextIndexByKey = new Map(
     nextItems.map((item, index) => [tagKey(item.value), index])
   );
-  const current = Array.from(
-    nodesEntries(tx, { at: [], type: SelectTagPlugin })
-  );
+  const current = Array.from(nodesEntries(tx, { at: [], type: TagPlugin }));
   const keptIndices = new Set<number>();
   let lastNextIndex = -1;
 
   for (let index = 0; index < current.length; index += 1) {
-    const nextIndex = nextIndexByKey.get(tagKey(current[index][0].value));
+    const rawValue = current[index][0].value;
+    const value = typeof rawValue === 'string' ? rawValue : '';
+    const nextIndex = nextIndexByKey.get(tagKey(value));
 
     if (nextIndex !== undefined && nextIndex > lastNextIndex) {
       keptIndices.add(index);
@@ -516,9 +543,7 @@ export function replaceSelectTagItems(
     }
   }
 
-  let remaining = Array.from(
-    nodesEntries(tx, { at: [], type: SelectTagPlugin })
-  );
+  let remaining = Array.from(nodesEntries(tx, { at: [], type: TagPlugin }));
   let keptCursor = 0;
 
   for (const target of nextItems) {
@@ -526,7 +551,9 @@ export function replaceSelectTagItems(
 
     if (
       currentEntry &&
-      tagKey(currentEntry[0].value) === tagKey(target.value)
+      tagKey(
+        typeof currentEntry[0].value === 'string' ? currentEntry[0].value : ''
+      ) === tagKey(target.value)
     ) {
       const [node, path] = currentEntry;
 
@@ -560,87 +587,45 @@ export function replaceSelectTagItems(
       ],
       { at: insertAt }
     );
-    remaining = Array.from(nodesEntries(tx, { at: [], type: SelectTagPlugin }));
+    remaining = Array.from(nodesEntries(tx, { at: [], type: TagPlugin }));
     keptCursor += 1;
   }
 }
 
-export const SelectTagPlugin = TagPlugin.extend(
-  ({ editor, plugin, schema: { type } }) => ({
-    commands: ({ around }) => {
-      const readTagItems = (reader: Reader): SelectItem[] =>
-        Array.from(
-          nodesEntries(reader, { at: [], type: plugin }) as Iterable<
-            readonly [{ url?: string; value: string }, Path]
-          >
-        ).map(([node]) => toItem(node));
+export const SelectTagPlugin = definePlugin({
+  key: 'selectTag',
+  requires: [TagPlugin],
+  build() {
+    const type = TagPlugin.key;
+    const readTagItems = (reader: Reader): SelectItem[] =>
+      Array.from(
+        nodesEntries(reader, { at: [], type }) as Iterable<
+          readonly [{ url?: string; value: string }, Path]
+        >
+      ).map(([node]) => toItem(node));
 
-      return [
-        around(editorCommands.insertText, ({ next, state }) => {
-          const before = readTagItems(state);
-          const result = next();
+    const skipUnchangedHistory = <In, Out>({
+      next,
+      tx,
+    }: {
+      readonly next: (input?: In) => Out;
+      readonly tx: Transaction;
+    }): Out => {
+      const before = readTagItems(tx);
+      const result = next();
+      if (result !== false && sameItems(before, readTagItems(tx))) {
+        tx.tags.add('history-skip');
+      }
+      return result;
+    };
 
-          return result === false
-            ? false
-            : state.transaction.extend(result, (tx) => {
-                if (sameItems(before, readTagItems(tx))) {
-                  tx.tags.add('history-skip');
-                }
-              });
-        }),
-        around(editorCommands.delete, ({ next, state }) => {
-          const before = readTagItems(state);
-          const result = next();
-
-          return result === false
-            ? false
-            : state.transaction.extend(result, (tx) => {
-                if (sameItems(before, readTagItems(tx))) {
-                  tx.tags.add('history-skip');
-                }
-              });
-        }),
-        around(editorCommands.deleteSlice, ({ next, state }) => {
-          const before = readTagItems(state);
-          const result = next();
-
-          return result === false
-            ? false
-            : state.transaction.extend(result, (tx) => {
-                if (sameItems(before, readTagItems(tx))) {
-                  tx.tags.add('history-skip');
-                }
-              });
-        }),
-        around(editorCommands.replaceSlice, ({ next, state }) => {
-          const before = readTagItems(state);
-          const result = next();
-
-          return result === false
-            ? false
-            : state.transaction.extend(result, (tx) => {
-                if (sameItems(before, readTagItems(tx))) {
-                  tx.tags.add('history-skip');
-                }
-              });
-        }),
-        around(editorCommands.transposeCharacter, ({ next, state }) => {
-          const before = readTagItems(state);
-          const result = next();
-
-          return result === false
-            ? false
-            : state.transaction.extend(result, (tx) => {
-                if (sameItems(before, readTagItems(tx))) {
-                  tx.tags.add('history-skip');
-                }
-              });
-        }),
-      ];
-    },
-    corrections: [
-      {
-        event: 'content',
+    return [
+      override(InsertText, skipUnchangedHistory),
+      override(Delete, skipUnchangedHistory),
+      override(DeleteSlice, skipUnchangedHistory),
+      override(ReplaceSlice, skipUnchangedHistory),
+      provide(correctionFacet, {
+        pluginKey: 'selectTag',
         correct({ entry: [node, path], tx }) {
           if (isTag(node, type)) {
             const key = tagKey(node.value);
@@ -674,13 +659,6 @@ export const SelectTagPlugin = TagPlugin.extend(
           const selection = tx.selection();
 
           if (leadingWhitespace > 0) {
-            const selectionAnchor = selection
-              ? tx.anchor(selection, {
-                  association: 'inward',
-                  deletion: 'nearest',
-                })
-              : null;
-
             textDelete(tx, {
               at: {
                 anchor: { offset: 0, path },
@@ -688,28 +666,43 @@ export const SelectTagPlugin = TagPlugin.extend(
               },
             });
 
-            const nextSelection = selectionAnchor?.resolve();
+            if (selection?.kind === 'text') {
+              const shiftPoint = (point: {
+                readonly offset: number;
+                readonly path: Path;
+              }) =>
+                pathEquals(point.path, path)
+                  ? {
+                      ...point,
+                      offset: Math.max(0, point.offset - leadingWhitespace),
+                    }
+                  : point;
 
-            if (nextSelection) selectionSet(tx, nextSelection);
+              selectionSet(tx, {
+                ...selection,
+                anchor: shiftPoint(selection.anchor),
+                focus: shiftPoint(selection.focus),
+              });
+            }
           }
           // A commit that moves the caret and types leaves the old search in
           // a leaf this correction never visits.
           if (selection) removeStraySearch(tx);
         },
-      },
-    ],
-    on: {
-      // A caret move commits no content, so no correction runs.
-      commit({ commit }) {
-        const caretOnly = !commit.changed.hasAny('document');
+      }),
+      provide(lifecycleFacet, {
+        // A caret move commits no content, so no correction runs.
+        onCommit({ commit, editor }) {
+          const caretOnly = !commit.changed.hasAny('document');
 
-        if (!caretOnly || commit.tags.includes(CLEANUP)) return;
+          if (!caretOnly || commit.tags.includes(CLEANUP)) return;
 
-        editor.update({ history: 'skip', tags: CLEANUP }, removeStraySearch);
-      },
-    },
-  })
-);
+          editor.update({ history: 'skip', tags: CLEANUP }, removeStraySearch);
+        },
+      }),
+    ];
+  },
+});
 
 export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
   const { editor, element } = props;
@@ -731,7 +724,7 @@ export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
 
             if (!id) return;
 
-            if (editor.plugin(SelectTagPlugin).installed) {
+            if (hasPlugin(editor, SelectTagPlugin)) {
               editor.update({ history: 'new-batch' }, (tx) => {
                 removeSelectTag(tx, id);
               });
@@ -770,7 +763,7 @@ export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
       <span className="flex min-w-0" contentEditable={false}>
         {!readOnly ? (
           editableTag
-        ) : element.url && editor.plugin(BaseLinkPlugin).installed ? (
+        ) : element.url && hasPlugin(editor, BaseLinkPlugin) ? (
           <ConfiguredReadOnlyTag url={element.url} value={element.value} />
         ) : (
           <ReadOnlyTag
@@ -943,10 +936,11 @@ export function SelectEditor({
     {
       plugins: [
         CollabHistoryPlugin,
-        SelectTagPlugin.configure({ component: TagElement }),
+        TagPlugin.configure({ component: TagElement }),
+        SelectTagPlugin,
       ],
       initialValue: createValue(
-        TagPlugin.name,
+        TagPlugin.key,
         normalizeItems(value ?? defaultValue ?? EMPTY_ITEMS)
       ),
     },
@@ -958,13 +952,10 @@ export function SelectEditor({
       onValueChange={({ commit }) => {
         if (commit.tags.includes(RECEIVE)) return;
 
-        const items = projectItems(commit.after.children, TagPlugin.name);
+        const items = projectItems(commit.after.children, TagPlugin.key);
 
         if (
-          !sameItems(
-            projectItems(commit.before.children, TagPlugin.name),
-            items
-          )
+          !sameItems(projectItems(commit.before.children, TagPlugin.key), items)
         ) {
           onValueChange?.(items);
         }
@@ -1190,7 +1181,7 @@ function SelectEditorField({
 
             if (id && chip && containerRef.current?.contains(chip)) {
               const entry = Array.from(
-                nodesEntries(editor, { at: [], type: SelectTagPlugin })
+                nodesEntries(editor, { at: [], type: TagPlugin })
               ).find(([node]) => node.id === id);
 
               if (entry) {
@@ -1198,8 +1189,11 @@ function SelectEditorField({
                 lastDropIndexRef.current = null;
                 event.dataTransfer.effectAllowed = 'copyMove';
 
+                const plainText =
+                  typeof entry[0].value === 'string' ? entry[0].value : '';
+
                 try {
-                  event.dataTransfer.setData('text/plain', entry[0].value);
+                  event.dataTransfer.setData('text/plain', plainText);
                   event.dataTransfer.setData(TAG_DRAG_MIME, id);
                 } catch {
                   // Ignore synthetic DataTransfer restrictions.

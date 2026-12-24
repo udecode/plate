@@ -71,6 +71,7 @@ export {
 } from './marks';
 export {
   ParagraphPlugin,
+  type ParagraphPluginOptions,
   paragraphRemove,
   type ParagraphRemoveOptions,
   paragraphToggle,

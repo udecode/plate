@@ -1,4 +1,9 @@
-import { ContentSlice, type Descendant, type ElementNode } from '../../core';
+import {
+  type ContentSlice,
+  contentSliceFromJSON,
+  type Descendant,
+  type ElementNode,
+} from '../../core';
 import {
   arrowEndsOf,
   type BoardArrowEnd,
@@ -431,7 +436,7 @@ const withShapeRoots = (
     })
   );
 
-  return changed ? ContentSlice.fromJSON({ ...slice, roots }) : slice;
+  return changed ? contentSliceFromJSON({ ...slice, roots }) : slice;
 };
 
 export const withFreshRootShapeIds = (

@@ -13,7 +13,7 @@ import {
   defineFacet,
   type DOMLeafSpecHint,
   type Editor,
-  type Extension,
+  type Plugin,
   type Facet,
   facet,
   isTextNode,
@@ -28,9 +28,11 @@ import {
 import type { DOMSpec } from '../dom';
 import { ContentHole } from './content-hole';
 import {
+  EMPTY_MARK_HOSTS,
   type MarkHostSnapshot,
   type MarkHostStoreLike,
   type NativeViewFacetCtx,
+  sameMarkHostSnap,
   VIEW_FACET_KIND,
 } from './plate-view-shared';
 
@@ -181,26 +183,16 @@ export function buildNativeLeafSpecFn(
   };
 }
 
-const EMPTY_MARK_SNAPSHOT: MarkHostSnapshot =
-  /*#__PURE__*/
-  Object.freeze({ hosts: Object.freeze([]), version: -1 });
-const GET_SERVER_MARK_SNAPSHOT = () => EMPTY_MARK_SNAPSHOT;
+const GET_SERVER_MARK_SNAPSHOT = () => EMPTY_MARK_HOSTS;
 
 function createFallbackMarkSnapshot(editor: Editor, editable: HTMLElement) {
-  let cached: MarkHostSnapshot | undefined;
+  let cached: MarkHostSnapshot = EMPTY_MARK_HOSTS;
   return (): MarkHostSnapshot => {
     const version = editor.state.docVersion;
     const hosts = Array.from(
       editable.querySelectorAll<HTMLElement>('[data-editor-dom-sync-reason]')
     ).filter((h) => h.closest('[data-editor]') === editable);
-    if (
-      !cached ||
-      cached.version !== version ||
-      cached.hosts.length !== hosts.length ||
-      hosts.some((h, i) => h !== cached?.hosts[i])
-    ) {
-      cached = { hosts, version };
-    }
+    if (!sameMarkHostSnap(cached, hosts, version)) cached = { hosts, version };
     return cached;
   };
 }
@@ -314,7 +306,7 @@ const NATIVE_MARK_VIEW_RUNTIME: MarkViewRuntime = {
 export function markView<TValue = unknown>(
   spec: MarkViewSpec<TValue>,
   options?: { readonly precedence?: Precedence }
-): Extension {
+): Plugin {
   if (!spec.mark) {
     throw new Error('markView() requires a non-empty `mark` name.');
   }

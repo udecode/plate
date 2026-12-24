@@ -1,7 +1,18 @@
 'use client';
 
 import { cn } from 'cn';
-import { childrenGet, isTextNode, nodeText } from 'platejs';
+import {
+  childrenGet,
+  decorationFacet,
+  type Descendant,
+  getPluginStore,
+  isTextNode,
+  nodeText,
+  type Path,
+  pluginStoreFacet,
+  provide,
+  type StateStore,
+} from 'platejs';
 import {
   definePlugin,
   EditorElement,
@@ -164,25 +175,49 @@ function getMarkdownRanges(text: string) {
   return ranges;
 }
 
-const PreviewMarkdownPlugin = definePlugin('previewMarkdown', {
-  decorate: {
-    observe: ({ refresh, store }) =>
-      store.subscribe(() => refresh({ nodeKeys: 'all' })),
-    read: ({ entry: [node, path], store }) =>
-      isTextNode(node) && store.get('mode') === 'preview'
-        ? getMarkdownRanges(node.text).map(
-            ({ className, end, start, type }) => ({
-              attributes: { className, 'data-preview-markdown': type },
-              key: `${path.join('.')}:${start}`,
-              range: {
-                anchor: { offset: start, path },
-                focus: { offset: end, path },
-              },
-            })
-          )
-        : [],
-  },
-  initialState: { mode: 'preview' as 'preview' | 'raw' },
+type PreviewMarkdownState = {
+  mode: 'preview' | 'raw';
+};
+
+const PreviewMarkdownPlugin = definePlugin({
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { mode: 'preview' as const },
+      key: 'previewMarkdown',
+    }),
+    provide(decorationFacet, {
+      decorate: {
+        observe: ({
+          refresh,
+          store,
+        }: {
+          readonly refresh: (opts?: { readonly nodeKeys?: 'all' }) => void;
+          readonly store: StateStore<PreviewMarkdownState>;
+        }) => store.subscribe(() => refresh({ nodeKeys: 'all' })),
+        read: ({
+          entry: [node, path],
+          store,
+        }: {
+          readonly entry: readonly [Descendant, Path];
+          readonly store: StateStore<PreviewMarkdownState>;
+        }) =>
+          isTextNode(node) && store.get('mode') === 'preview'
+            ? getMarkdownRanges(node.text).map(
+                ({ className, end, start, type }) => ({
+                  attributes: { className, 'data-preview-markdown': type },
+                  key: `${path.join('.')}:${start}`,
+                  range: {
+                    anchor: { offset: start, path },
+                    focus: { offset: end, path },
+                  },
+                })
+              )
+            : [],
+      },
+      pluginKey: 'previewMarkdown',
+    }),
+  ],
+  key: 'previewMarkdown',
 });
 
 function PreviewMarkdownParagraph(
@@ -230,7 +265,10 @@ function PreviewMarkdownModeToggle() {
           className="h-6 rounded-md px-2.5 text-xs font-medium text-foreground/75 hover:bg-transparent hover:text-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs dark:data-[state=on]:bg-input/60"
           pressed={mode === value}
           onClick={() =>
-            editor.plugin(PreviewMarkdownPlugin).store.set({ mode: value })
+            getPluginStore<PreviewMarkdownState>(
+              editor,
+              PreviewMarkdownPlugin
+            ).set({ mode: value })
           }
         >
           {value === 'preview' ? 'Preview' : 'Raw'}

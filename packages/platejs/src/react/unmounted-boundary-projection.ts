@@ -70,7 +70,7 @@ export function createOmittedChildNominator(env: UnmountedBoundaryEnv) {
           ? ctx.compiledDecorationsRef.current?.blockBundles.get(pPath[0])
           : undefined;
       if (
-        editor.kit.schema.isVoid(type) ||
+        editor.state.schema.isVoid(type) ||
         SKIP_OMITTED.has(type) ||
         (liveMap.has(type) && !components[type]) ||
         bd?.fold ||
@@ -198,16 +198,19 @@ export function createSelectionProjection(
   const syncSelectionPins = (next: readonly number[]) =>
     syncPinSet(handle, pinnedSel, next, 'selection');
 
+  const isInEl = (
+    res: readonly [Node, number] | null
+  ): res is readonly [Node, number] =>
+    Boolean(res?.[0]?.isConnected && el.contains(res[0]));
+
   const resolveMountedDOM = (pt: Point): readonly [Node, number] | null => {
     if (env.findBoundary(pt.path)) return null;
     const raw = editor.getPort(DOMHostPort)?.resolveDOMPoint?.(pt);
     let res: readonly [Node, number] | null = Array.isArray(raw)
       ? [raw[0] as Node, raw[1] as number]
       : null;
-    if (!res?.[0]?.isConnected || !el.contains(res[0])) {
-      res = toDOMPoint(slotView, pt, null, env.getBlock);
-    }
-    if (!res?.[0]?.isConnected || !el.contains(res[0])) return null;
+    if (!isInEl(res)) res = toDOMPoint(slotView, pt, null, env.getBlock);
+    if (!isInEl(res)) return null;
     const hostEl =
       res[0].nodeType === 1 ? (res[0] as HTMLElement) : res[0].parentElement;
     return hostEl?.closest('[data-editor-hidden-slot="true"]') ? null : res;

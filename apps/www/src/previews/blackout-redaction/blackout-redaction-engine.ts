@@ -1,12 +1,17 @@
 import {
+  type CodecEntry,
   defineLens,
   definePlugin,
   type Descendant,
+  docxRule,
   type Editor,
   type EditorDocumentValue,
   type EditorLens,
   type ElementNode,
   HistoryPlugin,
+  htmlRule,
+  markSchema,
+  markdownRule,
   type Path,
   property,
   isElementNode,
@@ -20,6 +25,7 @@ import {
   nodesUnset,
   valueGet,
   undo,
+  hasPlugin,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import {
@@ -34,24 +40,37 @@ import { scanMigrationDlpMatches } from 'platejs/workspace/migrator';
 export const REDACTION_MARK = 'redacted' as const;
 export const REDACTION_SENTINEL = 'REDACTED';
 
-export const BaseRedactionPlugin = definePlugin(REDACTION_MARK, {
-  schema: { mark: property.boolean({ default: false, omitDefault: true }) },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: {
-        encode: ({ value }) =>
-          value ? { backgroundColor: '#111111', color: '#ffffff' } : null,
+export const BaseRedactionPlugin = definePlugin({
+  key: REDACTION_MARK,
+  build: () => [
+    markSchema(
+      REDACTION_MARK,
+      property.boolean({ default: false, omitDefault: true })
+    ),
+    docxRule(
+      REDACTION_MARK,
+      {
+        encode: (context) =>
+          (context as { value?: unknown }).value
+            ? { backgroundColor: '#111111', color: '#ffffff' }
+            : null,
       },
-      html: {
+      true
+    ),
+    htmlRule(
+      REDACTION_MARK,
+      {
         decode: () => true,
-        encode: ({ value }) =>
-          value
+        encode: (context: unknown) =>
+          (context as { value?: unknown }).value
             ? { attributes: { 'data-redacted': 'true' }, tag: 'span' }
             : null,
         match: [{ attributes: { 'data-redacted': 'true' }, tag: 'span' }],
-      },
-      markdown: { tag: 'redacted' },
-    }),
+      } as CodecEntry,
+      true
+    ),
+    markdownRule(REDACTION_MARK, { tag: 'redacted' } as CodecEntry, true),
+  ],
 });
 
 export type BlackoutSpan = Readonly<{
@@ -588,8 +607,10 @@ export const applyBlackoutTargets = (
   targets: readonly BlackoutTarget[]
 ): number => {
   if (inkMark(editor, markId)) {
-    const history = editor.plugin(HistoryPlugin);
-    if (history.installed && historySnapshot(editor).undos.length > 0) {
+    if (
+      hasPlugin(editor, HistoryPlugin) &&
+      historySnapshot(editor).undos.length > 0
+    ) {
       undo(editor);
     }
     if (inkMark(editor, markId)) {

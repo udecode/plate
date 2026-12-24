@@ -281,17 +281,11 @@ function subscribeChannels(
   }
   if (dom) unsubs.push(subscribeDomRuntime(editor, onStoreChange));
   if (all) {
-    const stop =
-      (
-        editor.getPort(HistoryReplayPort) as
-          | { subscribe?: (fn: () => void) => () => void }
-          | undefined
-      )?.subscribe?.(onStoreChange) ??
-      (
-        getEditorHistoryPort(editor) as {
-          subscribe?: (fn: () => void) => () => void;
-        } | null
-      )?.subscribe?.(onStoreChange);
+    type SubPort = { readonly subscribe?: (fn: () => void) => () => void };
+    const stop = (
+      (editor.getPort(HistoryReplayPort) as SubPort | undefined) ??
+      (getEditorHistoryPort(editor) as SubPort | null)
+    )?.subscribe?.(onStoreChange);
     if (stop) unsubs.push(stop);
   }
   return () => {
@@ -325,7 +319,7 @@ export function useEditorSelector<T>(
   const isFn = typeof selectorOrEditor === 'function';
   const ctxEditor = useContextOrControllerEditor(
     isFn ? undefined : selectorOrEditor
-  ) as Editor | null;
+  );
   const target = isFn ? ctxEditor : selectorOrEditor;
   if (!target) throw new Error('useEditor() requires an active Plate editor.');
   const selector = isFn
@@ -341,8 +335,7 @@ export function useEditorSelector<T>(
   );
   const depsRef = useLatestRef(parsed);
   const subKey = JSON.stringify([
-    parsed[0],
-    parsed[1],
+    ...parsed.slice(0, 2),
     parsed[2].length > 0,
     parsed[3],
     parsed[5],

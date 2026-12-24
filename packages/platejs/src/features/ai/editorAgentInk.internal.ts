@@ -2,13 +2,15 @@ import { authoredOutcome, authoredReviewOf } from '../../authored';
 import {
   type Descendant,
   type Editor,
+  type EditorUpdateResult,
   type ElementNode,
+  hasPlugin,
   type Path,
   isElementNode,
   isTextNode,
+  updateResult as runUpdateResult,
 } from '../../core';
 import {
-  type BaseInkPlugin,
   type InkDigitizedMeta,
   type InkMark,
   type InkPassage,
@@ -50,22 +52,7 @@ import {
 } from './editorToolSchema.internal';
 import { isAIPathNonWritable } from './lockedContext.internal';
 
-const getInstalledInkHandle = (
-  editor: Editor
-): typeof BaseInkPlugin | undefined =>
-  editor.kit.pluginsByKey.get('ink')?.handle as
-    | typeof BaseInkPlugin
-    | undefined;
-
-const getInstalledInk = (editor: Editor) => {
-  const handle = getInstalledInkHandle(editor);
-
-  if (!handle) return undefined;
-
-  const ink = editor.plugin(handle);
-
-  return ink.installed ? ink : undefined;
-};
+const getInstalledInk = (editor: Editor): boolean => hasPlugin(editor, 'ink');
 
 const isInkBlockVisible = (
   ctx: EditorAgentRuntimeContext,
@@ -136,7 +123,7 @@ const extractPassageSuggestions = (
 ): readonly InkPassageSvgSuggestion[] => {
   const { editor } = ctx;
 
-  if (!editor.kit.pluginsByKey.has('authored')) return [];
+  if (!hasPlugin(editor, 'authored')) return [];
 
   const passageStart = passage.start;
   const passageEnd = passage.start + passage.text.length;
@@ -721,7 +708,7 @@ export const runSetInkDigitized = (
     changeIds &&
     changeIds.length > 0 &&
     (!threadIds || threadIds.length === 0) &&
-    editor.kit.pluginsByKey.has('authored') &&
+    hasPlugin(editor, 'authored') &&
     changeIds.every((cid) => authoredOutcome(editor, cid) === 'rejected')
   ) {
     return makeError(
@@ -741,12 +728,12 @@ export const runSetInkDigitized = (
       }
     : false;
 
-  const inkHandle = getInstalledInkHandle(editor);
-  let updateResult: ReturnType<Editor['update']['result']>;
+  const inkInstalled = getInstalledInk(editor);
+  let updateResult: EditorUpdateResult<void>;
   try {
-    updateResult = editor.update.result((tx) => {
+    updateResult = runUpdateResult(editor, (tx) => {
       tx.history.skip();
-      if (inkHandle) {
+      if (inkInstalled) {
         inkSetDigitized(tx, markIds, digitizedValue);
       }
     });

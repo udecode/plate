@@ -1,5 +1,13 @@
-import { ContentSlice, type Descendant, definePlugin, schema } from 'platejs';
-import { dataTransferFormats } from 'platejs/dom';
+import {
+  ContentSlice,
+  type Descendant,
+  type PluginDataTransferFormatDeclaration,
+  dataTransferFormatFacet,
+  definePlugin,
+  provide,
+  schema,
+  schemaContribution,
+} from 'platejs';
 import { jsx } from 'platejs/hyperscript';
 
 import type {
@@ -683,51 +691,53 @@ export const deserialize = (
 };
 
 export const html = () =>
-  definePlugin('pasteHtml', {
-    dependencies: [
-      dataTransferFormats('pasteHtmlFormats', [
+  definePlugin({
+    key: 'pasteHtml',
+    build: () => [
+      provide(dataTransferFormatFacet, {
+        accept: ({
+          data,
+          snapshot,
+        }: {
+          readonly data: string;
+          readonly snapshot: DataTransfer;
+        }) => {
+          const text = snapshot.types.includes('text/plain')
+            ? snapshot.getData('text/plain')
+            : '';
+
+          // Prediction/autocorrect paste can carry plain text as identical or wrapper-only HTML.
+          return !isPlainTextClipboardHtml(data, text);
+        },
+        decode: ({ data }: { readonly data: string }) => {
+          const parsed = parseExampleHtml(data);
+          const deserialized = deserialize(
+            getCommentBoundedFragmentRoot(parsed.body)
+          );
+          const fragment = (
+            Array.isArray(deserialized)
+              ? deserialized
+              : deserialized == null
+                ? []
+                : [deserialized]
+          ).filter(isDescendant);
+
+          return ContentSlice.closed(fragment);
+        },
+        mimeType: 'text/html',
+        scope: 'document',
+      } as unknown as PluginDataTransferFormatDeclaration),
+      schemaContribution(
         {
-          accept: ({
-            data,
-            snapshot,
-          }: {
-            readonly data: string;
-            readonly snapshot: DataTransfer;
-          }) => {
-            const text = snapshot.types.includes('text/plain')
-              ? snapshot.getData('text/plain')
-              : '';
-
-            // Prediction/autocorrect paste can carry plain text as identical or wrapper-only HTML.
-            return !isPlainTextClipboardHtml(data, text);
+          elements: {
+            image: { void: 'block' },
+            link: {
+              content: schema.content.text({ default: 'text', min: 1 }),
+              inline: true,
+            },
           },
-          decode: ({ data }: { readonly data: string }) => {
-            const parsed = parseExampleHtml(data);
-            const deserialized = deserialize(
-              getCommentBoundedFragmentRoot(parsed.body)
-            );
-            const fragment = (
-              Array.isArray(deserialized)
-                ? deserialized
-                : deserialized == null
-                  ? []
-                  : [deserialized]
-            ).filter(isDescendant);
-
-            return ContentSlice.closed(fragment);
-          },
-          scope: 'document',
-          mimeType: 'text/html',
         },
-      ]),
+        'pasteHtml'
+      ),
     ],
-    schema: {
-      elements: {
-        image: { void: 'block' },
-        link: {
-          content: schema.content.text({ default: 'text', min: 1 }),
-          inline: true,
-        },
-      },
-    },
   });

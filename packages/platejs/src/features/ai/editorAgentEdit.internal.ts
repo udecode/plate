@@ -8,13 +8,16 @@ import {
 import {
   AuthoredPolicyPort,
   cloneValue,
+  contentSliceFromJSON,
   type Descendant,
   type DocumentValue as EditorDocumentValue,
   type Editor,
   EditorMarkdownApiPort,
   type ElementNode,
+  hasPlugin,
   type NodeKey,
   type Path,
+  pluginOptions,
   sameValue,
   type Transaction as EditorUpdateTransaction,
   isElementList,
@@ -37,12 +40,11 @@ import {
   sliceReplace,
   textDelete,
   textInsert,
+  updateResult as runUpdateResult,
   valueGet,
   schemaCanPlace,
 } from '../../core';
 import { getBranchSourceMeta } from '../../core/commit-pipeline';
-import { getLegacyEditorRead } from '../../core/editor-read';
-import { ContentSlice } from '../../core/tree-api';
 import { EditorLensError } from '../../lens';
 import { markdownParseSlice } from '../../markdown';
 import {
@@ -335,7 +337,7 @@ const validateBlockTargetForEdit = (
   const shouldCheckPending =
     !isInsert &&
     !(policyDelivery === 'direct' && isEditorBranch(policyHost)) &&
-    policyHost.kit.pluginsByKey.has('authored');
+    hasPlugin(policyHost, 'authored');
 
   if (shouldCheckPending) {
     const pendingAtPath = listAuthoredChangesAtPath(
@@ -416,7 +418,7 @@ const parseGuardedMarkdown = (
   const { ctx, preRevision } = prep;
   if (
     !ctx.editor.getPort(EditorMarkdownApiPort) &&
-    !ctx.editor.kit?.pluginsByKey?.has('markdown')
+    !hasPlugin(ctx.editor, 'markdown')
   ) {
     return {
       error: ctx.makeError('denied', missingPluginMessage, preRevision),
@@ -499,7 +501,7 @@ const resolveStructuredBlockProps = (
       }
       return allowed;
     },
-    read: getLegacyEditorRead(ctx.editor),
+    read: ctx.editor.state,
   });
   const patchHandler =
     patchTarget && patchTarget.type === rawBlock.type
@@ -863,7 +865,7 @@ const prepareRangeReplaceEdit = (
     newText.includes('\n') &&
     Boolean(
       ctx.editor.getPort(EditorMarkdownApiPort) ||
-      ctx.editor.kit?.pluginsByKey?.has('markdown')
+      hasPlugin(ctx.editor, 'markdown')
     )
   ) {
     const sourceSerialization = serializeBlockMarkdown(
@@ -1250,11 +1252,8 @@ const applyPreparedEditItem = (
     } else if (
       (ctx.ephemeral ||
         Boolean(
-          (
-            editor.kit.pluginsByKey.get('sync') as
-              | { readonly options?: { readonly transport?: unknown } }
-              | undefined
-          )?.options?.transport
+          pluginOptions<{ readonly transport?: unknown }>(editor, 'sync')
+            ?.transport
         )) &&
       effectiveDelivery === 'suggest' &&
       currentNode.children.length === 1 &&
@@ -1374,7 +1373,7 @@ const applyPreparedEditItem = (
   });
   let minimal: boolean | null = null;
   if (
-    (ctx.ephemeral || editor.kit.pluginsByKey.has('sync')) &&
+    (ctx.ephemeral || hasPlugin(editor, 'sync')) &&
     effectiveDelivery === 'suggest' &&
     fitted.length === 1 &&
     currentNode.children.length === 1 &&
@@ -1430,7 +1429,7 @@ const applyPreparedEditItem = (
     if (anchor && focus && !editor.state.schema.isVoid(currentNode)) {
       sliceReplace(
         tx,
-        ContentSlice.fromJSON({
+        contentSliceFromJSON({
           content: cloneValue(fitted),
           openEnd: sameInlineBlock ? 1 : 0,
           openStart: sameInlineBlock ? 1 : 0,
@@ -1501,7 +1500,7 @@ const commitPreparedEdits = (
       | undefined;
     const exec = () => {
       try {
-        return prepared.targetView.update.result((tx) => {
+        return runUpdateResult(prepared.targetView, (tx) => {
           const changeId =
             effectiveDelivery === 'suggest'
               ? authoredPropose(prepared.targetView, prepared.proposeOptions)
@@ -1959,20 +1958,7 @@ export const commitEditorBranch = (
                 actor: ctx.authorId,
                 author: ctx.authorId,
               } as Record<string, unknown>;
-              return (
-                mergeTarget.update.result as unknown as <T>(
-                  meta: Record<string, unknown>,
-                  fn: (tx: EditorUpdateTransaction) => T
-                ) => {
-                  readonly commit?: {
-                    readonly after?: EditorDocumentValue;
-                    readonly revision?: number | string;
-                  } | null;
-                  readonly refusal?: unknown;
-                  readonly status: 'applied' | 'refused' | 'unchanged';
-                  readonly value: T;
-                }
-              )(mergeMeta, (tx) => {
+              return runUpdateResult(mergeTarget, mergeMeta, (tx) => {
                 const changeId =
                   delivery === 'suggest'
                     ? authoredPropose(
@@ -2101,8 +2087,8 @@ export const commitEditorBranch = (
             updateRes.value.landedDocument ??
             valueGet(confinedEditor);
           const commitRev =
-            updateRes.commit?.revision !== undefined
-              ? String(updateRes.commit.revision)
+            updateRes.commit?.version !== undefined
+              ? String(updateRes.commit.version)
               : String(Number(preRevision) + 1);
           return {
             changeId: updateRes.value.changeId,
@@ -2309,7 +2295,7 @@ export const runListSuggestions = (
   preRevision: string
 ): EditorSuggestionsListResult => {
   const { editor, isRootHidden, pinnedRoot, readCurrentRevision } = ctx;
-  if (isRootHidden || !editor.kit.pluginsByKey.has('authored')) {
+  if (isRootHidden || !hasPlugin(editor, 'authored')) {
     return Object.freeze({
       code: 'ok',
       kind: 'suggestions',
@@ -2457,7 +2443,7 @@ export const runWithdrawSuggestion = (
     | { readonly withAuthor?: <R>(id: string, cb: () => R) => R }
     | undefined;
   const runWithdraw = () =>
-    proposeView.update.result(() => authoredWithdraw(proposeView, [change]));
+    runUpdateResult(proposeView, () => authoredWithdraw(proposeView, [change]));
   const updateResult =
     typeof authoredPort?.withAuthor === 'function'
       ? authoredPort.withAuthor(ctx.authorId, runWithdraw)

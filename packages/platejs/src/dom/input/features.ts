@@ -1,14 +1,16 @@
-import type {
-  CompiledKit,
-  Descendant,
-  Editor,
-  ElementNode,
-  Path,
-  Point,
-  Selection,
-  TextSelection,
-  Transaction,
+import {
+  type CompiledPlugins,
+  type Descendant,
+  type Editor,
+  type ElementNode,
+  type Path,
+  type Point,
+  type Selection,
+  slotFacet,
+  type TextSelection,
+  type Transaction,
 } from '../../core';
+import { getOrInit } from '../../core/plugin-utils';
 import { compileIntents, type Binding } from '../intents';
 import type { toDOMPoint } from '../reconciler';
 import type { InputStage } from '../stages';
@@ -103,6 +105,10 @@ type Handlers = Pick<
 > & {
   readonly mountClipboard: MountTransfer;
   readonly mountPointer: (ctx: PointerMount) => Transfer;
+  readonly writeClipboardSelection: (
+    editor: Editor,
+    data: DataTransfer
+  ) => void;
   readonly compositionPoint: (
     editor: Editor,
     point: Point,
@@ -160,13 +166,16 @@ export type Features = Partial<Handlers> & {
   readonly stages: InputStage[];
 };
 
-const compiled = new WeakMap<CompiledKit, Features>();
+const compiled =
+  /*#__PURE__*/
+  new WeakMap<CompiledPlugins, Features>();
 
-export function inputFeatures({ kit }: Editor): Features {
-  let features = compiled.get(kit);
-  if (!features) {
+export function inputFeatures(editor: Editor): Features {
+  const { plugins } = editor.state;
+  return getOrInit(compiled, plugins, () => {
     const entries: Array<FeatureStage | InputStage> =
-      kit.slots
+      plugins
+        .getFacet(slotFacet)
         .get('inputStages')
         ?.flatMap(({ component }) =>
           Array.isArray(component) ? component : []
@@ -181,12 +190,10 @@ export function inputFeatures({ kit }: Editor): Features {
         (table ??= {})[entry.table] = resolve(entry.intent);
       } else stages.push(entry);
     }
-    features = {
+    return {
       ...handlers,
       stages,
       table: table as TableHandlers | undefined,
     };
-    compiled.set(kit, features);
-  }
-  return features;
+  });
 }

@@ -11,7 +11,7 @@ import {
 } from 'react';
 
 import type { DocumentValue } from '../../../core';
-import { valueGet, valueReplace } from '../../../core';
+import { valueGet, valueReplace, hasPlugin } from '../../../core';
 import {
   createMarkdownSpanSession,
   MarkdownPlugin,
@@ -408,15 +408,7 @@ export function useMarkdownSpanSession(
       if (spanResult.ok) {
         nextMarkdown = spanResult.text;
       } else {
-        const hasMarkdownPlugin = Boolean(
-          (
-            editor as unknown as {
-              readonly plugin?: (p: unknown) => {
-                readonly installed?: boolean;
-              };
-            }
-          ).plugin?.(MarkdownPlugin)?.installed
-        );
+        const hasMarkdownPlugin = hasPlugin(editor, MarkdownPlugin);
 
         const fallback = hasMarkdownPlugin
           ? markdownSerialize(editor, {

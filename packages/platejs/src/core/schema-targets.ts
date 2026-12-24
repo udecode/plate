@@ -1,12 +1,15 @@
 // Keep nominal references out of serialized schema contracts and fingerprints.
 type LowerTarget = (resolve: (source: unknown) => string | undefined) => object;
 export const targetResolvers = new WeakMap<object, LowerTarget>();
+export const TARGET_LOWER_SYMBOL =
+  /*#__PURE__*/
+  Symbol.for('platejs.targetLower');
 
 export function rememberTargets<T extends object>(
   target: T,
   sources: readonly unknown[]
 ): T {
-  targetResolvers.set(target, (resolve) => {
+  const lower: LowerTarget = (resolve) => {
     const raw = target as Record<string, unknown>;
     const types = sources.map(
       (source, index) =>
@@ -20,7 +23,14 @@ export function rememberTargets<T extends object>(
           types,
           ...(raw.kind === 'elements' ? { elements: types } : {}),
         };
-  });
+  };
+  targetResolvers.set(target, lower);
+  if (Object.isExtensible(target)) {
+    Object.defineProperty(target, TARGET_LOWER_SYMBOL, {
+      configurable: true,
+      value: lower,
+    });
+  }
   return target;
 }
 
@@ -103,33 +113,4 @@ export function computeSchemaPropertyId(declaration: {
     `${selector}\u0000${canonicalTargetKey(declaration.target ?? null)}`
   );
   return `${declaration.placement}:${label}@${hash}`;
-}
-
-/** Format callbacks can retain this schema without retaining an editor or its kit. */
-export function formatSchema(
-  type: string | undefined,
-  fields: unknown,
-  element: boolean
-) {
-  const properties = Object.fromEntries(
-    Object.entries(fields && typeof fields === 'object' ? fields : {}).map(
-      ([key, spec]) => {
-        const target =
-          element && type
-            ? { kind: 'type' as const, type }
-            : (spec as { target?: SchemaTarget } | undefined)?.target;
-        const placement = 'element' as const;
-        return [
-          key,
-          {
-            key,
-            placement,
-            kind: 'schema-property',
-            id: computeSchemaPropertyId({ key, placement, target }),
-          },
-        ];
-      }
-    )
-  );
-  return type ? { type, properties } : { properties };
 }

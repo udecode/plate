@@ -112,13 +112,12 @@ A `Point` identifies a position inside a `TextNode` leaf: `{ path: Path; offset:
 - `pointIsAfter(point, another)`, `pointIsBefore(point, another)`, `pointEquals(point, another)`, and `isPoint(value)` inspect point order and shape.
 - `PointEntry` is `readonly [Point, 'anchor' | 'focus']`.
 
-## Location and Span
+## Location
 
-`Location` is the union `Path | Point | Range`, and `NodeTarget<N>` widens it to `Location | N` for read/update methods accepting `at`. `Span` is `readonly [Path, Path]`.
+`Location` is the union `Path | Point | Range`, and `NodeTarget` accepts a `Path` or `ElementNode` for read and update methods taking `at`.
 
-- `LocationApi.isLocation(value)` checks whether `value` is a `Path`, `Point`, or `Range`.
-- `LocationApi.isSpan(value)` checks whether `value` is a two-path `Span` tuple.
+- Use `pathIsPath(value)`, `isPoint(value)`, and `isRange(value)` to narrow a `Location` at runtime.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['RangeApi', 'PointApi', 'LocationApi', 'Range', 'Point', 'Location', 'Span']} />
+<ApiReference entrypoint="platejs" symbols={['rangeEdges', 'rangeStart', 'rangeEnd', 'rangeEquals', 'rangeIncludes', 'rangeIntersection', 'rangeIsBackward', 'rangeIsCollapsed', 'rangeIsExpanded', 'rangeIsForward', 'rangePoints', 'rangeSurrounds', 'isRange', 'pointCompare', 'pointEquals', 'pointIsAfter', 'pointIsBefore', 'isPoint', 'Range', 'Point', 'PointEntry', 'Location']} />

@@ -1,24 +1,28 @@
 import {
-  type Descendant,
-  DOMHostPort,
-  type DOMHostPortApi,
-  type Editor,
-  isDocumentSession,
-  type NodeKey,
-  type Path,
-  type Point,
-  type Selection,
-  setEditorViewState,
-  subscribeEditorViewState,
-  type TextSelection,
   blockAt as plateBlockAt,
   blockCount,
   childrenGet,
   chunksGet,
+  decorationFacet,
+  type Descendant,
+  domElementSpecFacet,
+  DOMHostPort,
+  type DOMHostPortApi,
+  type Editor,
+  facet,
+  injectFacet,
+  isDocumentSession,
   nodeGet,
+  type NodeKey,
   nodeKey,
   nodesPath,
-  selectionGet,
+  type Path,
+  type Point,
+  type Selection,
+  setEditorViewState,
+  slotFacet,
+  subscribeEditorViewState,
+  type TextSelection,
 } from '../core';
 import { EDITOR_INTERNALS, unwrapParentEditor } from '../core/commit-pipeline';
 import { normalizeRoot } from '../core/step-validate';
@@ -190,8 +194,9 @@ export function mountEditor(
   }
   applyVisualPatch(options, true);
 
-  const slotComp = (k: string) => editor.kit.slots.get(k)?.[0]?.component;
-  const runtimeDecorators = editor._runtimeDecorators ?? [];
+  const slotComp = (k: string) =>
+    facet(editor, slotFacet).get(k)?.[0]?.component;
+  const runtimeDecorators = facet(editor, decorationFacet);
   const drawCursor: DrawCursorHandle | null = options.drawCursor
     ? options.drawCursor(editable, options.drawCursorOptions)
     : null;
@@ -233,17 +238,17 @@ export function mountEditor(
           editor,
           estimatedBlockSize: options.estimatedBlockSize,
           isReadOnly: getRo,
-          kit: () => editor.kit,
           overscan: options.overscan,
-          schema: editor.kit.schema,
+          plugins: () => editor.state.plugins,
+          schema: editor.state.schema,
           viewportHeightPx: options.viewportHeightPx,
         })
       : createLinearSlotView(
           editable,
           domSpec,
           options.widgetHooks,
-          () => editor.kit.schema,
-          () => editor.kit,
+          () => editor.state.schema,
+          () => editor.state.plugins,
           getRo,
           editor,
           options
@@ -295,7 +300,7 @@ export function mountEditor(
       }
     }
     if (
-      (domSpec?.element || editor.kit.domElementSpecs.size > 0) &&
+      (domSpec?.element || facet(editor, domElementSpecFacet).size > 0) &&
       (init || domSpec?.element || activeHoles()?.size || autoForeign?.size)
     ) {
       for (const el of editable.querySelectorAll<HTMLElement>(
@@ -340,9 +345,9 @@ export function mountEditor(
   const attachSlot = () =>
     slotView.attach?.(editable, options.slotScrollContainer ?? scrollTarget);
   if (isVirt) attachSlot();
-  if (adopt && !isVirt && slotView.adoptAll) {
-    slotView.adoptAll(initialChildren, resolveKey, initialChunks);
-  } else slotView.mountAll(initialChildren, resolveKey, initialChunks);
+  (adopt && !isVirt && slotView.adoptAll
+    ? slotView.adoptAll
+    : slotView.mountAll)(initialChildren, resolveKey, initialChunks);
   if (!isVirt) attachSlot();
   let syncedDocVersion = editor.state.docVersion;
   let pendingRefresh: number[] | true | null = null;
@@ -699,7 +704,7 @@ export function mountEditor(
     if (pred) return;
     if (mismatch) {
       if (isComposing()) {
-        const curSel = selectionGet(editor);
+        const curSel = editor.state.selection;
         if (curSel?.kind === 'text') {
           inputController.deferComp(curSel.anchor.path[0] ?? 0);
         }
@@ -808,16 +813,13 @@ export function mountEditor(
       return false;
     }
     const existing = s.getPort(DOMHostPort);
-    if (
+    const take =
       !existing ||
       (isMainRoot
         ? !isReadOnlyState || existing.isReadOnly()
-        : existing.isReadOnly() && !isReadOnlyState)
-    ) {
-      s.replacePort(DOMHostPort, domHostPort);
-      return true;
-    }
-    return false;
+        : existing.isReadOnly() && !isReadOnlyState);
+    if (take) s.replacePort(DOMHostPort, domHostPort);
+    return take;
   };
   let boundSession = editor.getSession();
   const portBoundOnInit = bindPort(boundSession, true);
@@ -841,8 +843,8 @@ export function mountEditor(
 
   const setFocusState = (focused: boolean) => {
     setEditorViewState(editor, { focused });
-    if (destroyed || !editor.kit.injects.length) return;
-    const s = selectionGet(editor);
+    if (destroyed || !facet(editor, injectFacet).length) return;
+    const s = editor.state.selection;
     const p =
       s?.kind === 'text' && !comparePoints(s.anchor, s.focus)
         ? s.anchor.path
@@ -932,7 +934,7 @@ export function mountEditor(
         (isReadOnlyState ||
           runtimeNodeDecorators ||
           domSpec?.element ||
-          editor.kit.domElementSpecs.size > 0 ||
+          facet(editor, domElementSpecFacet).size > 0 ||
           autoForeign?.size))
     ) {
       syncAfterDom(isReadOnlyState, false, false, reset ? null : track.spans);
@@ -954,7 +956,7 @@ export function mountEditor(
       isLocal &&
       (commit.docChanged || commit.selectionChanged)
     ) {
-      const sel = selectionGet(editor);
+      const sel = editor.state.selection;
       if (sel?.kind === 'text') {
         revealSlot(
           isHistory
@@ -1033,6 +1035,7 @@ export function mountEditor(
         unsubViewState,
         unsubCommit,
         unsubViewport,
+        ...(autoForeign?.values() ?? []),
       ]) {
         fn?.();
       }
@@ -1048,7 +1051,6 @@ export function mountEditor(
       }
       dragHandle = null;
       decorationDriver = null;
-      for (const d of autoForeign?.values() ?? []) d();
       autoForeign?.clear();
       if (!adopt) {
         editable.replaceChildren();
@@ -1064,15 +1066,15 @@ export function mountEditor(
     getActiveHoles: () => activeHoles() ?? new Map(),
     getBlockElement: slotView.getBlockElement,
     getMountedCount: slotView.getMountedCount,
-    getSelection: () => selectionGet(editor),
+    getSelection: () => editor.state.selection,
     highlightsAtPoint: (x, y) =>
       decorationDriver?.highlightsAtPoint?.(x, y) ?? [],
     pinBlock: (i, r) => slotView.pinBlock?.(i, r),
     scrollTo: (top) => {
       if (slotView.scrollTo) slotView.scrollTo(top);
       else {
-        const scroller = options.scrollContainer ?? editable.parentElement;
-        if (scroller) scroller.scrollTop = top;
+        const s = options.scrollContainer ?? editable.parentElement;
+        if (s) s.scrollTop = top;
       }
     },
     syncSelectionToDOM: (track, force, sel) =>

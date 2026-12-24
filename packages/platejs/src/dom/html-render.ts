@@ -1,10 +1,13 @@
 import {
-  type CompiledKit,
+  type CompiledPlugins,
   type CompiledSchema,
   defaultElementSpec,
   type Descendant,
+  domElementSpecFacet,
+  domLeafSpecFacet,
   escapeHtmlAttr,
   escapeHtmlText,
+  injectFacet,
   isUnsafeCssValue,
   type NodeKey,
   type Path,
@@ -55,7 +58,7 @@ function makeHtmlRenderOpts(
   widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema,
-  kit?: CompiledKit,
+  plugins?: CompiledPlugins,
   readOnly?: boolean,
   editor?: unknown
 ) {
@@ -68,12 +71,12 @@ function makeHtmlRenderOpts(
     includeEditorAttrs: true,
     isWidgetElement:
       widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
-    kit,
+    plugins,
     readOnly,
     renderWidgetStatic: widgetHooks?.renderWidgetStatic,
     resolveKey,
     sanitizeCustomHtml: sanitizeHtmlFragment,
-    schema: schema ?? kit?.schema,
+    schema,
     widgetTypes,
     wrapStringSpan: true,
   };
@@ -87,7 +90,7 @@ export function renderNodeHtml(
   widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema,
-  kit?: CompiledKit,
+  plugins?: CompiledPlugins,
   readOnly?: boolean,
   insideInline = false,
   editor?: unknown
@@ -100,7 +103,7 @@ export function renderNodeHtml(
       widgetHooks,
       resolveKey,
       schema,
-      kit,
+      plugins,
       readOnly,
       editor
     ),
@@ -117,7 +120,7 @@ export function renderNodesBatchHtml(
   widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema,
-  kit?: CompiledKit,
+  plugins?: CompiledPlugins,
   readOnly?: boolean,
   editor?: unknown
 ): string {
@@ -126,7 +129,7 @@ export function renderNodesBatchHtml(
     widgetHooks,
     resolveKey,
     schema,
-    kit,
+    plugins,
     readOnly,
     editor
   );
@@ -136,9 +139,9 @@ export function renderNodesBatchHtml(
     domSpec?.leaf ||
     domSpec?.decorateTextLeaf ||
     renderOpts.isWidgetElement ||
-    kit?.domElementSpecs.size ||
-    kit?.domLeafSpecs.length ||
-    kit?.injects.length
+    plugins?.getFacet(domElementSpecFacet).size ||
+    plugins?.getFacet(domLeafSpecFacet).length ||
+    plugins?.getFacet(injectFacet).length
   );
   const parts = new Array<string>(nodes.length);
   for (let i = 0; i < nodes.length; i += 1) {

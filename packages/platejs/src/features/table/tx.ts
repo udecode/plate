@@ -1,13 +1,17 @@
-import { nodesInsert, nodesSet, nodesReplaceChildren } from '../../core';
+import {
+  definePlugin,
+  hasPlugin,
+  nodesInsert,
+  nodesReplaceChildren,
+  nodesSet,
+} from '../../core';
 import { cloneValue } from '../../core/clone';
 import { findAncestor } from '../../core/node-query';
-import { isNumber, isString, asObject } from '../../core/plugin-utils';
-import { definePlugin } from '../../core/plugins';
+import { asObject, isNumber, isString } from '../../core/plugin-utils';
 import { resolveScopePath } from '../../core/scope-coords';
 import { TABLE_ROW_TYPES } from '../../core/selected-cells';
 import { normalizeRoot } from '../../core/step-validate';
 import { getNodeAtDoc } from '../../core/steps';
-import { defineTxExtension } from '../../core/surfaces';
 import { getTxDraft } from '../../core/tx';
 import { assertOpen } from '../../core/tx-operations';
 import type { Transaction } from '../../core/tx-types';
@@ -298,7 +302,7 @@ export function tableCommands(tx: Transaction) {
     const editor = draft.params.editor as
       | import('../../core/editor-types').Editor
       | undefined;
-    if (!editor?.kit.pluginsByKey.has('table')) return false;
+    if (!editor || !hasPlugin(editor, 'table')) return false;
     return command === 'resize'
       ? tableResize(tx, input as TableResize & { readonly at?: unknown })
       : tableSetCellBackground(
@@ -320,10 +324,10 @@ export function tableCommands(tx: Transaction) {
   };
 }
 
-/** Adds the table command domain to transactions created with this kit. */
+/** Adds the table command domain marker plugin. */
 export const TableTx =
   /*#__PURE__*/
   definePlugin({
+    build: () => [],
     key: '__tableTx',
-    surfaces: [defineTxExtension('table', tableCommands)],
   });

@@ -108,7 +108,7 @@ if (result.kind === "ready") {
 ## 在直接差异与建议之间做选择
 
 - 当用户对比已保存快照或合并分叉草稿，并希望在一次可撤销步骤中直接应用结果时，使用 `platejs/diff`。
-- 当编辑必须作为带作者归属的审阅标记保留在文档中，用于多人协作接受或拒绝工作流时，使用 [Authored Changes](/cn/docs/authored-changes)（`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`）和[建议](/cn/docs/suggestion)。
+- 当编辑必须作为带作者归属的审阅标记保留在文档中，用于多人协作接受或拒绝工作流时，使用 [Authored Changes](/cn/docs/authored-changes)（`authoredProposeComparison(editor, ...)`）和[建议](/cn/docs/suggestion)。
 
 ## Pro 与 Business
 

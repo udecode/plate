@@ -24,7 +24,7 @@ Pick the narrowest layer needed. Docs: `node_modules/platejs/dist/docs/`.
 
 ## Anti-traps
 
-- **Hydrate before writes, flush before destroy:** `await editor.api.localSync.whenReady()` and `await editor.api.localSync.flush()`.
+- **Hydrate before writes, flush before destroy:** `await localSyncWhenReady(editor)` and `await localSyncFlush(editor)` from `platejs/sync`.
 - **Match comment storage mode:** default is `'external'`; set `storage: 'crdt'` on both client `CommentsPlugin` and server `BaseCommentsPlugin`.
 - **Clean up resources:** `branch.destroy()` in `finally`, `detach()` + `await store.close()` on query stores, and binaries `> 64 KB` in `createBlobStore` (`blob:<sha256>`).
 - **Prevent LRU eviction:** wrap in `<WorkspaceProvider>` and bind via `useDocHandle` (`maxOpenDocs` default `64`).

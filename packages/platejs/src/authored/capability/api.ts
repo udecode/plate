@@ -1,4 +1,6 @@
 import { AuthoredPolicyPort, type DocumentValue, type Step } from '../../core';
+import { wrapProjectedTransaction } from '../../core/scope-projection';
+import { clampSelectionForDoc } from '../../core/scope-selection';
 import type { ViewAuthoredState } from '../../core/view-authored-state';
 import {
   type AuthoredApi,
@@ -97,6 +99,7 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
       const active = activeViewAuthored(session);
       return active ? (active.preview ?? 'raw') : session.state.viewMode;
     },
+    clampSelection: clampSelectionForDoc,
     project: (value: DocumentValue, mode: 'accepted' | 'proposed') =>
       projectDocumentAuthored(
         value,
@@ -104,6 +107,7 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
         mode,
         true
       ).document,
+    projectTransaction: wrapProjectedTransaction,
     refreshRead: () => {
       session.host.invalidateRead?.();
     },

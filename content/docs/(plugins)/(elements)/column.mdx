@@ -98,6 +98,7 @@ const editor = createEditor({
 Add a structural action that calls `BaseColumnGroupPlugin` directly. Enable it only when exactly one eligible block outside a column is selected.
 
 ```tsx
+import { hasPlugin } from 'platejs';
 import { BaseColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
 
 const turnIntoItem = {
@@ -105,9 +106,7 @@ const turnIntoItem = {
   label: '3 columns',
   value: 'action_three_columns',
   onSelect: () => {
-    const column = editor.plugin(BaseColumnGroupPlugin);
-
-    if (!column.installed || editor.state.readOnly) return;
+    if (!hasPlugin(editor, BaseColumnGroupPlugin) || editor.state.readOnly) return;
 
     columnGroupToggle(editor, { columns: 3 });
   },
@@ -161,8 +160,8 @@ columnGroupToggle(editor, { columns: 2 });
 columnItemSelectAll(editor);
 ```
 
-Group commands are also available through `editor.update.columnGroup`; item
-commands are available through `editor.update.column`.
+Group commands are exported as `columnGroup*` helpers (`columnGroupInsert`, `columnGroupSetColumns`, `columnGroupResizeColumns`, etc.) from `platejs/column`; item
+commands are exported as `columnItemInsert` and `columnItemSelectAll`.
 
 - `insert` inserts a group of column items after the current block (refusing nested placement inside a column).
   `select: true` selects its first paragraph; `replaceEmpty: true` replaces an
@@ -180,7 +179,7 @@ commands are available through `editor.update.column`.
 Pressing Backspace at the start of a column whose only content block is an empty plain paragraph removes that column (unwrapping a two-column group) while yielding to headings, lists, indented paragraphs, and inline content such as mentions.
 
 `ColumnGroupPlugin` also builds side drops through
-`editorReads.transfer.side`, so
+`transferAccept`, so
 `transferMove(editor, { nodes, to: { key, side: 'end' } })` places blocks
 beside a top-level block in a new group, or beside a block in a column as a new
 column of up to five. Adding a column gives it the group's mean flex weight without rewriting sibling widths. See [Build beside a block](/docs/dnd#build-beside-a-block).

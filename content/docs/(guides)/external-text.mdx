@@ -10,13 +10,12 @@ Use `slots.externalText` when another text engine should own a block's DOM and l
 The block's compiled schema must be a non-void, non-inline, non-atomic text-only block with `min: 1`:
 
 ```ts
+import { schemaContribution } from 'platejs';
 import { definePlugin, schema } from 'platejs/react';
 
-const SourcePlugin = definePlugin('source', {
-  schema: {
+const SourcePlugin = definePlugin({ key: 'source', build() { return [schemaContribution({
     element: { content: schema.content.text({ min: 1 }) },
-  },
-});
+  }, 'source')]; } });
 ```
 
 Newlines stay in the block's Text. Whole-Text properties survive offset edits. The adapter mounts whenever the live block holds a single Text leaf outside Suggesting mode and has no pending authored changes (or in authored previews, where it mounts read-only). When the live block holds multiple Text leaves (including partial marks that split the text), has pending authored changes, or enters Suggesting mode, `slots.externalText` falls back to native Plate rendering through `fallback` (or unwrapped native children when `fallback` is omitted) and remounts the adapter once the block returns to a single Text leaf. Invalid block schemas fail before mounting an adapter.
@@ -26,8 +25,10 @@ Newlines stay in the block's Text. Whole-Text properties survive offset edits. T
 Implement the `ExternalTextAdapter` interface from `platejs/react` in your application and pass that `adapter` to the element slot. Keep its identity stable across renders and install the configured plugin in the editor. The following example assumes that adapter implementation.
 
 ```tsx
+import type { EditorElementProps } from 'platejs/react';
+
 const ExternalSourcePlugin = SourcePlugin.configure({
-  component: ({ attributes, slots }) => (
+  component: ({ attributes, slots }: EditorElementProps) => (
     <pre {...attributes}>
       {slots.externalText({
         adapter,
@@ -52,7 +53,7 @@ Choose one projection per element. In the external branch, do not read `children
 | `update({ changes, state })` | Apply exact patches and the supplied canonical state before returning, without dispatching another edit. |
 | `focus()` | Install the delivered `state.selection`, then focus the local input. |
 | `offsetAt?({ edge, x })` | Optional. Return the offset nearest client `x` on the first (`'start'`) or last (`'end'`) visual line, or `null`. Plate asks before `ArrowUp` or `ArrowDown` enters the view, then writes the selection itself. Read layout only: never dispatch, change text or selection, focus, scroll, or run deferred layout work. Without it, the caret enters at the first or last offset. |
-| `scrollIntoView?(selection)` | Optional. Scroll the adapter's internal scroller so `{ anchor, focus }` is visible and return the revealed range's viewport `DOMRect` (or `null` or `void`). Plate owns outer ancestor scrolling and applies `scrollMargin` and `scrollMode` for `FindBar` and `editor.api.dom.scrollIntoView`. |
+| `scrollIntoView?(selection)` | Optional. Scroll the adapter's internal scroller so `{ anchor, focus }` is visible and return the revealed range's viewport `DOMRect` (or `null` or `void`). Plate owns outer ancestor scrolling and applies `scrollMargin` and `scrollMode` for `FindBar` and DOM `scrollIntoView`. |
 | `destroy()` | Release every local listener and resource and remove the adapter's DOM. |
 
 `state` contains `text`, `version`, `selection`, `readOnly`, `decorations`, and `config`. Retain the canonical text reference; do not diff whole strings to discover outbound Plate edits. Decorations are `{ key, start, end, attributes }` slices in this Text's offsets. The adapter owns their visual representation.

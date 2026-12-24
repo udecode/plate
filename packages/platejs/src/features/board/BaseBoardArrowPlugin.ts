@@ -1,13 +1,18 @@
 import {
-  definePlugin,
+  componentFacet,
   type Descendant,
   type Editor,
   type ElementNode,
+  htmlRule,
   isElementNode,
   type NodeKey,
-  type Transaction,
+  nodeSchema,
   nodesSet,
+  type Plugin,
+  provide,
+  type Transaction,
 } from '../../core';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   BOARD_ARROW_TYPE,
@@ -202,69 +207,41 @@ const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
  * An arrow on a board, holding a text label. Each end is stored on the arrow,
  * bound to a shape of the same board or free at a board point.
  */
-export const BaseBoardArrowPlugin = definePlugin<
-  typeof BOARD_ARROW_TYPE,
-  { readonly component?: unknown; readonly [key: string]: unknown },
-  BoardArrowElement,
-  Readonly<{
-    insert: (
-      input: BoardArrowInsertInput,
-      opts?: Readonly<{ board?: NodeKey | string }>
-    ) => string | undefined;
-    setEnd: (
-      id: string,
-      side: BoardArrowSide,
-      input: BoardArrowEndInput
-    ) => boolean;
-  }>
->({
-  commands: ({ editor }) => ({
-    insert: (input, opts) => {
-      let id: string | undefined;
-      editor.tx((tx) => {
-        id = makeArrowTxOps(editor, tx, BOARD_ARROW_TYPE).insert(input, opts);
-      });
-
-      return id;
-    },
-    setEnd: (id, side, input) => {
-      let ok = false;
-      editor.tx((tx) => {
-        ok = makeArrowTxOps(editor, tx, BOARD_ARROW_TYPE).setEnd(
-          id,
-          side,
-          input
-        );
-      });
-
-      return ok;
-    },
-  }),
-  formats: {
-    html: createBoardArrowHtmlCodec(),
+export const BaseBoardArrowPlugin = defineBuiltinPlugin<{
+  readonly component?: unknown;
+  readonly [key: string]: unknown;
+}>({
+  build({ options }) {
+    const items: Plugin[] = [
+      nodeSchema(
+        {
+          content: 'paragraph heading',
+          defaultChild: 'paragraph',
+          object: true,
+          properties: {
+            end: { kind: 'json', required: true, validate: isBoardArrowEnd },
+            start: { kind: 'json', required: true, validate: isBoardArrowEnd },
+            ...boardStyleProperties(BOARD_ARROW_STYLES),
+          },
+          type: BOARD_ARROW_TYPE,
+        },
+        BOARD_ARROW_TYPE
+      ),
+      htmlRule(BOARD_ARROW_TYPE, createBoardArrowHtmlCodec()),
+    ];
+    if (options.component != null) {
+      items.push(
+        provide(componentFacet, {
+          component: options.component,
+          pluginKey: BOARD_ARROW_TYPE,
+          type: BOARD_ARROW_TYPE,
+        })
+      );
+    }
+    return items;
   },
   key: BOARD_ARROW_TYPE,
-  node: {
-    content: 'paragraph heading',
-    defaultChild: 'paragraph',
-    object: true,
-    properties: {
-      end: { kind: 'json', required: true, validate: isBoardArrowEnd },
-      start: { kind: 'json', required: true, validate: isBoardArrowEnd },
-      ...boardStyleProperties(BOARD_ARROW_STYLES),
-    },
-    type: BOARD_ARROW_TYPE,
-  },
   options: {},
-  update: ({ editor, schema, tx }) => {
-    const type =
-      typeof (schema as { readonly type?: unknown } | undefined)?.type ===
-      'string'
-        ? (schema as { readonly type: string }).type
-        : BOARD_ARROW_TYPE;
-
-    return makeArrowTxOps(editor as Editor, tx as Transaction, type);
-  },
 });
 
 /** Inserts a connector arrow onto a board in `target` and returns its `shapeId`. */

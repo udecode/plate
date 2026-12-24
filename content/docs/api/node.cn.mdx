@@ -3,7 +3,7 @@ title: Node
 description: Plate 节点类型、遍历函数和匹配。
 ---
 
-`platejs` 导出纯扁平节点树辅助函数（`nodeAt`、`nodeDescendant`、`nodeText`、`nodeChildren`、`nodeDescendants`、`nodeTexts`、`nodeHas`、`nodeFindTextRanges`、`nodeMatches` 等）。编辑器拥有的遍历和位置解析位于 `editor.read.nodes` 下。
+`platejs` 导出纯扁平节点树辅助函数（`nodeAt`、`nodeDescendant`、`nodeText`、`nodeChildren`、`nodeDescendants`、`nodeTexts`、`nodeHas`、`nodeFindTextRanges`、`nodeMatches` 等）。编辑器拥有的遍历和位置解析使用独立辅助函数（`nodesGet`、`nodesEntries`、`nodesAbove`、`nodesPath` 等）。
 
 `nodeMatches(node, match, path?)` 对节点及其路径运行谓词。
 

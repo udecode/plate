@@ -11,6 +11,8 @@ import {
   textDelete,
   textInsert,
   valueGet,
+  updateResult,
+  hasPlugin,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import {
@@ -339,12 +341,11 @@ const applyBoardFrameAction = (
 
 export const readVoiceTargets = (editor: Editor): readonly VoiceTarget[] => {
   const targets: VoiceTarget[] = [];
-  const board = editor.plugin(BaseBoardPlugin);
   let paragraphs = 0;
 
   valueGet(editor).children.forEach((node, index) => {
     if (!isElementNode(node) || typeof node.id !== 'string') return;
-    if (node.type === 'board' && board.installed) {
+    if (node.type === 'board' && hasPlugin(editor, BaseBoardPlugin)) {
       const key = editor.key([index]);
       if (!key) return;
       for (const s of boardShapes(editor, key)) {
@@ -452,8 +453,7 @@ export const applyVoiceFeedbackToEditor = async (
   );
 
   let threadId: string | null = null;
-  const comments = editor.plugin(CommentsPlugin);
-  if (comments.installed) {
+  if (hasPlugin(editor, CommentsPlugin)) {
     const firstId = suggestions[0]?.changeIds[0] ?? null;
     const entry =
       !firstId && target.kind === 'block'
@@ -492,15 +492,13 @@ export const applyVoiceFeedbackToEditor = async (
 const readAuthoredChanges = (
   editor: DocEditor,
   changeIds: readonly string[]
-) => {
-  const authored = editor.plugin(AuthoredPlugin);
-  return authored.installed
+) =>
+  hasPlugin(editor, AuthoredPlugin)
     ? changeIds.flatMap((id) => {
         const c = authoredChange(editor, id);
         return c ? [c] : [];
       })
     : [];
-};
 
 export const hasPendingVoiceChanges = (
   editor: Editor,
@@ -607,7 +605,7 @@ export const mergeVoiceBranch = (
     const doc = branch.doc(docId);
     const changes = readAuthoredChanges(doc, changeIds);
     if (changes.length > 0) {
-      doc.update.result((tx) =>
+      updateResult(doc, (tx) =>
         authoredDecide(tx, [{ action: 'accept', changes }])
       );
     }

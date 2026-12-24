@@ -4,11 +4,14 @@ import { resolveSelectionRoot } from './selection-root';
 import {
   childrenOf,
   isRange,
+  type NodeEntry,
   nodeNodes,
   type NodeRoot,
+  type NodeSelection,
+  type Range,
   rangeIsCollapsed,
+  type RootKey,
 } from './tree';
-import type { NodeEntry, NodeSelection, Range, RootKey } from './tree-api';
 import type {
   Descendant,
   GridSelection,

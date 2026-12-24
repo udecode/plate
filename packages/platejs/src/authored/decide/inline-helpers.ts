@@ -197,12 +197,12 @@ const isRequiredPrefixSlot = (
   root: string | undefined
 ): boolean => {
   if (parentPath.length === 0) {
-    return !root && Boolean(editor.kit.schema.rootConstraint?.prefix[idx]);
+    return !root && Boolean(editor.state.schema.rootConstraint?.prefix[idx]);
   }
   const parent = getNodeAtDoc(doc, parentPath, root);
   return (
     isElementNode(parent) &&
-    Boolean(editor.kit.schema.nodes.get(parent.type)?.contentPrefix?.[idx])
+    Boolean(editor.state.schema.nodes.get(parent.type)?.contentPrefix?.[idx])
   );
 };
 
@@ -314,7 +314,7 @@ export const joinBlockIntoTarget = (
       !resolvedSource ||
       !isElementNode(resolvedTarget) ||
       !isElementNode(resolvedSource) ||
-      !editor.kit.schema.canPlace(resolvedSource.children, {
+      !editor.state.schema.canPlace(resolvedSource.children, {
         parentType: resolvedTarget.type,
       })
     ) {
@@ -360,7 +360,7 @@ export const joinBlockIntoTarget = (
   }
 
   if (
-    !editor.kit.schema.canPlace(sourceNode.children, {
+    !editor.state.schema.canPlace(sourceNode.children, {
       parentType: targetNode.type,
     })
   ) {

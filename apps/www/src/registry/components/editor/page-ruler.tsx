@@ -14,6 +14,8 @@ import {
   resolveDOMNode,
   selectionGet,
   nodeKey,
+  getPluginStore,
+  hasPlugin,
 } from 'platejs';
 import {
   DEFAULT_PAGE_SETTINGS,
@@ -289,8 +291,8 @@ export function PageRuler({
   );
   const [barBounds, setBarBounds] = React.useState<RulerBarBounds | null>(null);
 
-  const indentInstalled = editor.plugin(IndentPlugin).installed;
-  const paginationInstalled = editor.plugin(PaginationPlugin).installed;
+  const indentInstalled = hasPlugin(editor, IndentPlugin);
+  const paginationInstalled = hasPlugin(editor, PaginationPlugin);
 
   const paragraph = useEditorSelector(
     (current): ParagraphIndentSnapshot => {
@@ -313,13 +315,13 @@ export function PageRuler({
       const topIndex = selection?.focus?.path?.[0];
       const topLevelBlockKey =
         typeof topIndex === 'number'
-          ? (current.read((state) => nodeKey(state, [topIndex])) ?? null)
+          ? (nodeKey(current, [topIndex]) ?? null)
           : isElementNode(fallbackChild)
             ? current.key(fallbackChild)
             : null;
-      const hasIndent = current.plugin(IndentPlugin).installed;
+      const hasIndent = hasPlugin(current, IndentPlugin);
       const { indentMax = null, offset = 24 } = hasIndent
-        ? current.plugin(IndentPlugin).store.get()
+        ? getPluginStore(current, IndentPlugin).get()
         : { indentMax: null, offset: 24 };
       const offsetPx = typeof offset === 'number' && offset > 0 ? offset : 24;
 
@@ -1705,7 +1707,7 @@ export function PageVerticalRuler({
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const layout = usePageLayout();
-  const paginationInstalled = editor.plugin(PaginationPlugin).installed;
+  const paginationInstalled = hasPlugin(editor, PaginationPlugin);
   const pageBox = usePageBox({
     enabled: Boolean(paginationInstalled && layout && layout.pages.length > 0),
     pageIndex: 'visible',

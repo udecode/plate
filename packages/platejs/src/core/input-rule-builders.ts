@@ -1,12 +1,15 @@
 import type { Editor } from './editor-types';
-import { hasInputRuleVeto } from './input-rules';
+import { facet, provide } from './facet';
+import { contributionFacet, inputRuleFacet } from './facets';
+import { dispatchInput, hasInputRuleVeto } from './input-rules';
 import { asString, isFunction, isString } from './plugin-utils';
 import { AuthoredPolicyPort } from './ports';
 import type {
   BaseInputRule,
   InsertDataInputRuleReadContext,
 } from './public-types';
-import type { Range } from './tree-api';
+import { nodeGet, nodesGet } from './queries/nodes';
+import type { Range } from './tree';
 import type { Transaction } from './tx';
 import { optRoot, parentAndIndex } from './tx-utils';
 import {
@@ -17,6 +20,10 @@ import {
   type Point,
   type TextNode,
 } from './types';
+import { textDelete } from './verbs/delete';
+import { marksAdd, marksRemove } from './verbs/marks';
+import { selectionSet } from './verbs/selection';
+import { textInsert } from './verbs/text';
 
 /** Creates or registers an input rule from a spec or plugin binding. */
 export function defineInputRule<TMatch = any>(
@@ -55,7 +62,9 @@ export function defineInputRule<TMatch = any>(
     !isFunction(raw.resolve) ||
     !isFunction(raw.apply)
   ) {
-    return Object.freeze(raw);
+    return Object.freeze(
+      raw.target ? { ...raw, dispatch: dispatchInput } : raw
+    );
   }
   const { match: rawMatch, trigger } = raw;
   const triggers = Array.isArray(trigger)
@@ -82,7 +91,7 @@ export function defineInputRule<TMatch = any>(
     on: isString(raw.on) ? raw.on : 'insert',
     run: (editor: Editor, _match: RegExpMatchArray, point: Point) => {
       if (isInsideCodeBlock(editor, point)) return false;
-      const leaf = editor.read.node(point.path, point.root);
+      const leaf = nodeGet(editor, point.path, point.root);
       if (!isTextNode(leaf) || hasVetoedInlineMark(leaf)) return false;
       const textBefore = leaf.text.slice(0, point.offset);
       const resolved = resolveFn({
@@ -170,14 +179,15 @@ export function createTextSubstitutionInputRule(
       : /$^/;
     return {
       apply: ({ next, tx }, { range, replacement }) => {
-        tx.selection.set(range);
+        selectionSet(tx, range);
         next(replacement);
       },
+      dispatch: dispatchInput,
       match,
       resolve: ({ editor, getBlockStartText, isCollapsed, point, text }) => {
         if (
           !isCollapsed ||
-          !editor.kit.pluginsByKey.has('authored') ||
+          !editor.state.plugins.pluginKeys.has('authored') ||
           isInsideCodeBlock(editor, point)
         ) {
           return undefined;
@@ -210,7 +220,7 @@ export function createTextSubstitutionInputRule(
             /[\s([{\u2014\u2013-]/.test((m.input ?? '')[start - 1] ?? '');
           replacement = fmt[isOpen ? 0 : 1];
           const parent = !isOpen
-            ? editor.read.node(point.path.slice(0, -1), point.root)
+            ? nodeGet(editor, point.path.slice(0, -1), point.root)
             : null;
           if (isElementNode(parent)) {
             for (let i = point.path.at(-1) ?? 0; i >= 0; i--) {
@@ -395,7 +405,7 @@ export function matchBlockStart(
     : undefined;
 }
 
-/** Extension point allowing plugins to veto input rule execution. */
+/** Plugin point allowing plugins to veto input rule execution. */
 export const inputRuleVeto =
   /*#__PURE__*/
   Object.assign(
@@ -404,7 +414,7 @@ export const inputRuleVeto =
     {
       id: 'input-rules.veto',
       of: <T = any>(handler: T) =>
-        Object.freeze({ point: inputRuleVeto, value: handler }),
+        provide(contributionFacet, { id: 'input-rules.veto', value: handler }),
     }
   );
 
@@ -433,10 +443,10 @@ export function createMarkInputRule(spec: {
   return defineInputRule({
     ...spec,
     apply: ({ tx }, match) => {
-      tx.text.delete({ at: match.range });
-      for (const name of match.names) tx.marks.add(name, true);
-      tx.text.insert(match.inner);
-      for (const name of match.names) tx.marks.remove(name);
+      textDelete(tx, { at: match.range });
+      for (const name of match.names) marksAdd(tx, name, true);
+      textInsert(tx, match.inner);
+      for (const name of match.names) marksRemove(tx, name);
     },
     resolve: (ctx) => {
       const names = markNames.length
@@ -448,7 +458,7 @@ export function createMarkInputRule(spec: {
       const block = ctx.getBlockEntry()?.[0];
       if (
         !names.length ||
-        names.some((name) => !ctx.editor.kit.pluginsByKey.has(name)) ||
+        names.some((name) => !ctx.editor.state.plugins.pluginKeys.has(name)) ||
         !text.endsWith(end) ||
         (block &&
           !names.includes('code') &&
@@ -507,7 +517,7 @@ function hasAncestorType(
   alias: string
 ) {
   for (let len = point.path.length - 1; len >= 1; len -= 1) {
-    const anc = editor.read.node(point.path.slice(0, len), point.root);
+    const anc = nodeGet(editor, point.path.slice(0, len), point.root);
     if (isElementNode(anc) && (anc.type === type || anc.type === alias)) {
       return true;
     }
@@ -553,7 +563,7 @@ function insideCodeOpener(
   }
   return (
     open &&
-    editor.kit.inputRules.some(
+    facet(editor, inputRuleFacet).some(
       (rule) =>
         rule.plugin?.key === 'code' &&
         (!rule.enabled || (context && rule.enabled(context)))
@@ -581,7 +591,9 @@ export function makeInlineMarkRule(
           !marks.code &&
           insideCodeOpener(editor, parent, point, ctx)) ||
         (Object.keys(marks).length > 1 &&
-          Object.keys(marks).some((k) => !editor.kit.pluginsByKey.has(k)))
+          Object.keys(marks).some(
+            (k) => !editor.state.plugins.pluginKeys.has(k)
+          ))
       ) {
         return false;
       }
@@ -648,7 +660,7 @@ export function makeInlineMarkRule(
               dropLeaf(tx, [...prefix, i], from, to - from, point.root);
             }
             tx.deleteText(open.path, open.offset, width, point.root);
-            const block = tx.nodes.get(prefix, point.root)?.[0];
+            const block = nodesGet(tx, prefix, point.root)?.[0];
             if (!isElementNode(block)) return;
             let remaining = length;
             let shift = 0;
@@ -703,7 +715,7 @@ export function makeInlineMarkRule(
       if (start < 0) return false;
       const leaf =
         parent?.children[point.path.at(-1) ?? 0] ??
-        editor.read.node(point.path, point.root);
+        nodeGet(editor, point.path, point.root);
       if (
         !isTextNode(leaf) ||
         hasVetoedInlineMark(leaf) ||

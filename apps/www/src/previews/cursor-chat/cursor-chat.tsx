@@ -9,7 +9,7 @@ import {
   MessageSquareText,
   XIcon,
 } from 'lucide-react';
-import { selectionSet, InsertText } from 'platejs';
+import { InsertText, provide, selectionSet, slotFacet } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   createEditor,
@@ -956,12 +956,19 @@ export function BoardCursorChatSurface({
 }
 
 /** Plate plugin attaching `/` ephemeral cursor chat and emoji bursts to a Plate editor. */
-export const CursorChatPlugin = definePlugin('cursorChat', {
-  slots: {
-    afterEditable: ({ editableRef }) => (
-      <CursorChatOverlay editableRef={editableRef} />
-    ),
+export const CursorChatPlugin = definePlugin({
+  build() {
+    return [
+      provide(slotFacet, {
+        component: ({ editableRef }: EditableSiblingProps) => (
+          <CursorChatOverlay editableRef={editableRef} />
+        ),
+        name: 'afterEditable',
+        pluginKey: 'cursorChat',
+      }),
+    ];
   },
+  key: 'cursorChat',
 });
 
 export const CursorChatKit = [CursorChatPlugin] as const;

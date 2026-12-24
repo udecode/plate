@@ -645,17 +645,13 @@ declarations: Plate builds the node, converts its properties, and reads and
 writes its children from the plugin's schema.
 
 ```ts
-import { definePlugin, property, schema } from 'platejs';
+import { definePlugin, property, schema, schemaContribution } from 'platejs';
 
-const CalloutPlugin = definePlugin('callout', {
-  schema: {
+const CalloutPlugin = definePlugin({ key: 'callout', build() { return [schemaContribution({
     element: schema.element.textBlock({
       properties: { tone: property.string() },
     }),
-  },
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({ markdown: { tag: type } }),
-});
+  }, 'callout')]; } });
 ```
 
 This mapping reads and writes `<callout tone="info">Text</callout>`.
@@ -800,10 +796,9 @@ that `slot` names on the node, in stored order. `encode` may return an array of
 Markdown nodes, which are written as siblings in the element's place.
 
 ```ts
-import { definePlugin, schema } from 'platejs';
+import { definePlugin, schema, schemaContribution } from 'platejs';
 
-const AsidePlugin = definePlugin('aside', {
-  schema: {
+const AsidePlugin = definePlugin({ key: 'aside', build() { return [schemaContribution({
     element: {
       contentRoots: {
         body: {
@@ -816,14 +811,7 @@ const AsidePlugin = definePlugin('aside', {
       },
       void: 'block',
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      markdown: {
-        encode: ({ contentRoot, encode }) => encode(contentRoot('body')),
-      },
-    }),
-});
+  }, 'aside')]; } });
 ```
 
 Markdown has no syntax for a separate root, so parsing this output reads the
@@ -979,7 +967,7 @@ validation before decoding.
 
 ### Editor methods and shared options
 
-When `MarkdownPlugin` is installed, `editor.api.markdown` exposes `parse`, `parseSlice`, `parseInline`, `parsePlaceholders`, `stream`, `serialize`, `encodeMdast`, and `decodeMdast` using the editor's installed `plugins` and `schema`. Standalone functions require `plugins` and accept optional `schema`.
+When `MarkdownPlugin` is installed, standalone helpers from `platejs/markdown` (`markdownParse`, `markdownParseSlice`, `markdownParseInline`, `markdownParsePlaceholders`, `markdownStream`, `markdownSerialize`, `markdownEncodeMdast`, and `markdownDecodeMdast`) run against the editor's installed `plugins` and `schema`. Standalone non-editor functions require `plugins` and accept optional `schema`.
 
 - **Parse / AST decode:** `limits` (`maxBytes` / `maxCharacters`, `maxNodes`, `maxDepth`) and `lossPolicy` (`'reject'` default or `'allow'`). `parsePlaceholders` also takes `tag`.
 - **Stream:** `mode` (`'blocks'` default or `'inline'`), `incompleteLinks` (`'placeholder'` default or `'text'`), `limits`, and `lossPolicy` on `finish()`.

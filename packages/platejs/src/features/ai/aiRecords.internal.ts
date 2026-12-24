@@ -1,10 +1,10 @@
 import {
   type Editor,
+  type EditorState,
   type ElementNode,
   type Path,
   isElementNode,
 } from '../../core';
-import { getLegacyEditorRead } from '../../core/editor-read';
 import { canonicalJson } from './editorAgentDispatcher.internal';
 import { isPlainRecord } from './editorToolSchema.internal';
 
@@ -44,7 +44,7 @@ export type AIContextRecordExtractContext = Readonly<{
   blockId: string;
   node: ElementNode;
   path: Path;
-  read: Editor['read'];
+  read: EditorState;
 }>;
 
 /**
@@ -155,7 +155,7 @@ export const collectRecordRefsFromVisibleBlock = (
           blockId: currentBlockId,
           node: element,
           path,
-          read: getLegacyEditorRead(editor),
+          read: editor.state,
         });
       } catch {
         continue;

@@ -80,17 +80,17 @@ return (
 );
 ```
 
-将 `useRootEditor(root)` 与 `useEditorSelector(rootEditor, selector, options?)` 配合使用，可让 UI 只读取单个根，而无需订阅编辑器的每一次变更。对于必须针对特定根执行的命令，请使用 `useRootEditor(root)`。当 `EditorContent` 显示该根时，其 `editor.api.dom` 调用会在与命令相同的根视图中运行。[视图](/docs/api/dom#views)列出了在其他位置运行的调用，以及 `createEditor` 返回的编辑器如何选择视图。
+将 `useRootEditor(root)` 与 `useEditorSelector(rootEditor, selector, options?)` 配合使用，可让 UI 只读取单个根，而无需订阅编辑器的每一次变更。对于必须针对特定根执行的命令，请使用 `useRootEditor(root)`。当 `EditorContent` 显示该根时，其 DOM 辅助函数调用（如 `focusEditor`、`toDOMNode`）会在与命令相同的根视图中运行。[视图](/docs/api/dom#views)列出了在其他位置运行的调用，以及 `createEditor` 返回的编辑器如何选择视图。
 
 ## 内容根 [#content-roots]
 
 内容根（Content roots）将可独立寻址的可编辑根附着到另一个根中的元素上。`element.childRoots[slot]` 存储根键，分离的内容则保存在 `rootGet(editor, rootKey)` 中。普通的结构化内容请继续保留在元素的 `children` 中。
 
 ```tsx
+import { schemaContribution } from 'platejs';
 import { definePlugin, schema } from 'platejs/react';
 
-const SyncedBlockPlugin = definePlugin('syncedBlock', {
-  schema: {
+const SyncedBlockPlugin = definePlugin({ key: 'syncedBlock', build() { return [schemaContribution({
     element: {
       content: schema.content.text({ default: 'text', min: 1 }),
       contentRoots: {
@@ -103,8 +103,7 @@ const SyncedBlockPlugin = definePlugin('syncedBlock', {
         },
       },
     },
-  },
-});
+  }, 'syncedBlock')]; } });
 ```
 
 在编辑器的 `plugins` 数组中安装 `SyncedBlockPlugin`。
@@ -170,10 +169,10 @@ editor.update((tx) => {
 当独占内容根的每个顶层块都是一个独立项目（例如[画板](/docs/board)中的图形）时，请为其声明 `structure: { kind: 'set' }`。该根的每个顶层块随后都会成为集合中的一个成员。
 
 ```tsx
+import { schemaContribution } from 'platejs';
 import { definePlugin, schema } from 'platejs/react';
 
-const NotePlugin = definePlugin('note', {
-  schema: {
+const NotePlugin = definePlugin({ key: 'note', build() { return [schemaContribution({
     element: {
       content: schema.content.types(['paragraph'], {
         default: { type: 'paragraph' },
@@ -181,11 +180,9 @@ const NotePlugin = definePlugin('note', {
       }),
       object: true,
     },
-  },
-});
+  }, 'note')]; } });
 
-const CanvasPlugin = definePlugin('canvas', {
-  schema: {
+const CanvasPlugin = definePlugin({ key: 'canvas', build() { return [schemaContribution({
     element: {
       contentRoots: {
         shapes: {
@@ -196,8 +193,7 @@ const CanvasPlugin = definePlugin('canvas', {
       },
       void: 'block',
     },
-  },
-});
+  }, 'canvas')]; } });
 ```
 
 除非集合根的所有权为 `'exclusive'`、其所属元素为 void 元素，且该根允许的每种块类型均为 object 或 void 元素，否则 Schema 会拒绝该集合根。此后所有读取器都会将成员视为独立项目：
@@ -211,14 +207,10 @@ const CanvasPlugin = definePlugin('canvas', {
 ```tsx
 import { definePlugin, nodeWriteVeto } from 'platejs';
 
-const SyncedBlockGuardPlugin = definePlugin('syncedBlockGuard', {
-  contributions: [
-    nodeWriteVeto.of(({ node }) => node.type === 'syncedBlock'),
-  ],
-});
+const SyncedBlockGuardPlugin = definePlugin({ key: 'syncedBlockGuard', build() { return []; } });
 ```
 
-该 veto 回调接收 `{ kind, node, path, root }` 以及与 `path` 匹配的实时 `state`（`EditorCoreStateView`）。`kind` 为 `'retype'`、`'wrap'` 或 `'unwrap'`，其中 `'retype'` 输入还会携带新的 `type`。`tx.nodes.set`、`tx.blocks.set`、`tx.blocks.reset` 和 `tx.blocks.toggle` 属于 retype；`tx.nodes.wrap` 以及包裹型的 toggle 属于 wrap；`tx.nodes.unwrap` 属于 unwrap。`tx.nodes.lift` 视为对被提升节点父级的 unwrap，但提升多个子节点中的最后一个时除外，因为这会保留完整的父级。`tx.nodes.merge` 视为对被合并到前一个节点的节点的 unwrap，除非前一个节点为空且合并改为将其移除。合并还会被视为对每个因变空而被移除的祖先节点的 unwrap，例如仅有的子节点被合并到外部块的容器节点，而连接两个块的删除操作也会以同样方式触发合并。任何已贡献的 veto 只要返回一次拒绝，就会像[被拒绝的更新](/docs/api/editor-api#updating-state)那样回滚整个更新。远程导入和历史重放从不咨询 veto。移除所属元素不属于上述写入操作，因此前述孤立节点规则对其仍然适用。
+该 veto 回调接收 `{ kind, node, path, root }` 以及与 `path` 匹配的实时 `state`（`EditorCoreStateView`）。`kind` 为 `'retype'`、`'wrap'` 或 `'unwrap'`，其中 `'retype'` 输入还会携带新的 `type`。`nodesSet`、`blocksSet`、`blocksReset` 和 `blocksToggle` 属于 retype；`nodesWrap` 以及包裹型的 toggle 属于 wrap；`nodesUnwrap` 属于 unwrap。`nodesLift` 视为对被提升节点父级的 unwrap，但提升多个子节点中的最后一个时除外，因为这会保留完整的父级。`nodesMerge` 视为对被合并到前一个节点的节点的 unwrap，除非前一个节点为空且合并改为将其移除。合并还会被视为对每个因变空而被移除的祖先节点的 unwrap，例如仅有的子节点被合并到外部块的容器节点，而连接两个块的删除操作也会以同样方式触发合并。任何已贡献的 veto 只要返回一次拒绝，就会像[被拒绝的更新](/docs/api/editor-api#updating-state)那样回滚整个更新。远程导入和历史重放从不咨询 veto。移除所属元素不属于上述写入操作，因此前述孤立节点规则对其仍然适用。
 
 在插件组件中使用 `slots.contentRoot(slot)` 渲染子根。
 

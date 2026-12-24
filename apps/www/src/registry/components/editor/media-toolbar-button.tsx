@@ -7,13 +7,8 @@ import {
   ImageIcon,
   LinkIcon,
 } from 'lucide-react';
-import { PLUGINS, focusEditor } from 'platejs';
-import type {
-  BaseAudioPlugin,
-  BaseFilePlugin,
-  BaseImagePlugin,
-  BaseVideoPlugin,
-} from 'platejs/media';
+import { PLUGINS, focusEditor, hasPlugin } from 'platejs';
+import type { BaseAudioPlugin } from 'platejs/media';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import { type UploadKind, UploadPlugin, uploadSubmit } from 'platejs/upload';
 import * as React from 'react';
@@ -84,18 +79,14 @@ const toPickerAccept = (accept: readonly string[] | null) => {
   return accept.map((token) => token.trim());
 };
 
-type MediaPlugin =
-  | typeof BaseAudioPlugin
-  | typeof BaseFilePlugin
-  | typeof BaseImagePlugin
-  | typeof BaseVideoPlugin;
+type MediaPlugin = typeof BaseAudioPlugin;
 
 export function MediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
   const editor = useEditor();
 
-  if (!editor.plugin(plugin).installed) return null;
+  if (!hasPlugin(editor, plugin)) return null;
 
-  const uploadInstalled = editor.plugin(UploadPlugin).installed;
+  const uploadInstalled = hasPlugin(editor, UploadPlugin);
 
   if (uploadInstalled) {
     return <UploadEnabledMediaToolbarButton plugin={plugin} />;
@@ -105,7 +96,7 @@ export function MediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
 }
 
 function UploadEnabledMediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
-  const { kind } = MEDIA_CONFIG[plugin.name];
+  const { kind } = MEDIA_CONFIG[plugin.key];
   const accept = usePluginStore(UploadPlugin, 'accept', kind);
 
   return <MediaToolbarButtonView accept={accept} plugin={plugin} />;
@@ -118,14 +109,14 @@ function MediaToolbarButtonView({
   accept: readonly string[] | null;
   plugin: MediaPlugin;
 }) {
-  const pluginName = plugin.name;
+  const pluginName = plugin.key;
   const currentConfig = MEDIA_CONFIG[pluginName];
 
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const canUpload = !readOnly && accept !== null;
   const [open, setOpen] = React.useState(false);
-  const mediaUrlInstalled = editor.plugin(MediaUrlPlugin).installed;
+  const mediaUrlInstalled = hasPlugin(editor, MediaUrlPlugin);
   const localUrlDialog = useLocalMediaUrlDialog();
 
   const { openFilePicker } = useFilePicker({
@@ -134,8 +125,7 @@ function MediaToolbarButtonView({
     readFilesContent: false,
     onFilesSelected: ({ plainFiles: updatedFiles }) => {
       if (!updatedFiles) return;
-      const upload = editor.plugin(UploadPlugin);
-      if (!upload.installed) return;
+      if (!hasPlugin(editor, UploadPlugin)) return;
 
       uploadSubmit(editor, updatedFiles, { kind: currentConfig.kind });
     },
@@ -196,9 +186,7 @@ function MediaToolbarButtonView({
               <DropdownMenuItem
                 finalFocus={false}
                 onSelect={() => {
-                  const mediaUrl = editor.plugin(MediaUrlPlugin);
-
-                  if (mediaUrl.installed) {
+                  if (hasPlugin(editor, MediaUrlPlugin)) {
                     openMediaUrlDialog(editor, plugin);
                   } else {
                     localUrlDialog.open(plugin);

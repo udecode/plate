@@ -1,6 +1,13 @@
 'use client';
 
-import { TrailingBlockPlugin, isTextNode } from 'platejs';
+import {
+  type Descendant,
+  type Path,
+  TrailingBlockPlugin,
+  isTextNode,
+  decorationFacet,
+  provide,
+} from 'platejs';
 import {
   CodeBlockPlugin,
   definePlugin,
@@ -38,7 +45,7 @@ import { codeBlockDiagramValue } from './values/code-block-diagram-value';
 
 // The demo bar is the only fixed bar; selection formatting stays on the floating toolbar.
 export const nativePlugins = EditorKit.filter(
-  (plugin) => plugin.name !== FixedToolbarPlugin.name
+  (plugin) => plugin.key !== FixedToolbarPlugin.key
 );
 
 const diagramCodeBlockPlugin = createCodeBlockPlugin(
@@ -47,7 +54,7 @@ const diagramCodeBlockPlugin = createCodeBlockPlugin(
   })
 );
 export const diagramPlugins = nativePlugins.map((plugin) =>
-  plugin.name === CodeBlockPlugin.name ? diagramCodeBlockPlugin : plugin
+  plugin.key === CodeBlockPlugin.key ? diagramCodeBlockPlugin : plugin
 );
 
 export function CodeBlockDiagramTab() {
@@ -87,35 +94,53 @@ function CodeElement(props: EditorElementProps<typeof CodeBlockPlugin>) {
   );
 }
 
-const RangeHighlights = definePlugin('codeRangeHighlights', {
-  decorate: {
-    read: ({ entry: [node, path] }) => {
-      if (!isTextNode(node) || node.text.length < 12) return [];
-      return [
-        {
-          key: 'note',
-          range: { anchor: { path, offset: 0 }, focus: { path, offset: 12 } },
-          attributes: {
-            'data-code-note': '',
-            style: { backgroundColor: '#facc1540' },
+const RangeHighlights = definePlugin({
+  key: 'codeRangeHighlights',
+  build() {
+    return [
+      provide(decorationFacet, {
+        decorate: {
+          read: ({
+            entry: [node, path],
+          }: {
+            entry: readonly [Descendant, Path];
+          }) => {
+            if (!isTextNode(node) || node.text.length < 12) return [];
+            return [
+              {
+                key: 'note',
+                range: {
+                  anchor: { path, offset: 0 },
+                  focus: { path, offset: 12 },
+                },
+                attributes: {
+                  'data-code-note': '',
+                  style: { backgroundColor: '#facc1540' },
+                },
+              },
+              {
+                key: 'search',
+                range: {
+                  anchor: { path, offset: 3 },
+                  focus: { path, offset: 8 },
+                },
+                attributes: {
+                  'data-code-search': '',
+                  style: { textDecoration: 'underline' },
+                },
+              },
+            ];
           },
         },
-        {
-          key: 'search',
-          range: { anchor: { path, offset: 3 }, focus: { path, offset: 8 } },
-          attributes: {
-            'data-code-search': '',
-            style: { textDecoration: 'underline' },
-          },
-        },
-      ];
-    },
+        pluginKey: 'codeRangeHighlights',
+      }),
+    ];
   },
 });
 
 const viewsPlugins = [
   ...CodeBlockKit.map((plugin) =>
-    plugin.name === CodeBlockPlugin.name
+    'key' in plugin && plugin.key === CodeBlockPlugin.key
       ? createCodeBlockPlugin(CodeElement)
       : plugin
   ),

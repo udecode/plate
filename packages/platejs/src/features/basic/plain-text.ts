@@ -1,17 +1,22 @@
 import { projectAuthoredDocument } from '../../authored/projection';
 import {
+  compilePlugins,
+  type Descendant,
   type DocumentValue,
   type Editor,
   type ElementNode,
-  type Path,
-  type Descendant,
-  isTextNode,
-  isElementNode,
+  facet,
+  formatFacet,
   getPlainText,
+  getPluginStore,
+  isElementNode,
+  isPlugin,
+  isTextNode,
+  type Path,
+  type Plugin,
+  pluginStoreFacet,
   valueGet,
 } from '../../core';
-import { evaluateSchema } from '../../core/plugin-points';
-import { isObj, nonEmptyString } from '../../core/plugin-utils';
 import type {
   PlainTextDocumentOptions,
   PlainTextSerializeResult,
@@ -30,100 +35,60 @@ interface ResolvedPlainTextEncoder {
   readonly pluginState: unknown;
 }
 
-function record(value: unknown) {
-  return isObj(value) && !Array.isArray(value) ? value : undefined;
-}
-
-function evaluate(raw: unknown, context: object): unknown {
-  if (typeof raw !== 'function') return raw;
-  try {
-    return raw(context);
-  } catch {
-    return undefined;
-  }
-}
-
 function resolvePlainTextEncoders(
   editorSource: Editor | undefined,
   extraPlugins: readonly unknown[] | undefined
 ): Map<string, ResolvedPlainTextEncoder> {
   const encoders = new Map<string, ResolvedPlainTextEncoder>();
-  const seen = new Set<unknown>();
-  const defineFormats = <T>(formats: T): T => formats;
 
-  const visit = (item: unknown, livePluginState?: unknown): void => {
-    if (!item) return;
-    if (Array.isArray(item)) {
-      for (const child of item) visit(child);
-      return;
-    }
-    if (!isObj(item) || seen.has(item)) return;
-    seen.add(item);
-    const handle = record(item.handle) ?? item;
-    const spec = record(handle.spec) ?? handle;
-    const options = record(item.options) ?? {};
-    if (Array.isArray(spec.dependencies)) visit(spec.dependencies);
-
-    const name =
-      nonEmptyString(spec.key) ??
-      nonEmptyString(handle.key) ??
-      nonEmptyString(spec.name);
-    if (!name) return;
-    const schema = record(evaluateSchema(options.schema ?? spec.schema));
-    const nodeType =
-      nonEmptyString(record(spec.node)?.type) ??
-      nonEmptyString(record(schema?.element)?.type) ??
-      name;
-
-    const base = evaluate(spec.initialState ?? spec.state, { options });
-    const override = evaluate(options.initialState ?? options.state, {
-      options,
-    });
-    const baseState = record(base);
-    const optState = record(override);
-    const pluginState =
-      livePluginState !== undefined
-        ? livePluginState
-        : baseState && optState
-          ? { ...baseState, ...optState }
-          : (override ?? base);
-
-    const formats = (raw: unknown) =>
-      record(
-        evaluate(raw, {
-          defineFormats,
-          ...(editorSource ? { editor: editorSource } : {}),
-          name,
-          options,
-          schema: { key: name, type: nodeType },
-        })
-      );
-    const codecs =
-      formats(options.formats ?? spec.formats) ??
-      formats(options.codecs ?? spec.codecs);
-    const encode = record(codecs?.plainText)?.encode;
-    if (typeof encode === 'function') {
+  const registerFromMap = (
+    codecMap: ReadonlyMap<string, unknown> | undefined,
+    ed?: Editor,
+    storeSpecs?: ReadonlyMap<
+      string,
+      {
+        readonly initialState?:
+          | Readonly<Record<string, unknown>>
+          | (() => Readonly<Record<string, unknown>>);
+      }
+    >
+  ) => {
+    if (!codecMap) return;
+    for (const [nodeType, rawCodec] of codecMap) {
+      const codec = rawCodec as
+        | { readonly __key?: string; readonly encode?: unknown }
+        | undefined;
+      if (typeof codec?.encode !== 'function') continue;
+      const storeKey = codec.__key ?? nodeType;
+      const rawInit = !ed ? storeSpecs?.get(storeKey)?.initialState : undefined;
+      const pluginState = ed
+        ? getPluginStore(ed, storeKey).snapshot()
+        : typeof rawInit === 'function'
+          ? rawInit()
+          : rawInit;
       encoders.set(nodeType, {
-        encode: encode as ResolvedPlainTextEncoder['encode'],
+        encode: codec.encode as ResolvedPlainTextEncoder['encode'],
         pluginState,
       });
     }
   };
 
   if (editorSource) {
-    const pluginLookup = editorSource.plugin;
-    for (const entry of editorSource.kit.pluginsOrdered) {
-      let liveState: unknown;
-      try {
-        liveState = pluginLookup?.(entry.handle)?.store?.get?.();
-      } catch {
-        liveState = undefined;
-      }
-      visit({ handle: entry.handle, options: entry.options }, liveState);
-    }
+    registerFromMap(
+      facet(editorSource, formatFacet).get('plainText'),
+      editorSource
+    );
   }
-  if (Array.isArray(extraPlugins)) {
-    for (const plugin of extraPlugins) visit(plugin);
+  if (Array.isArray(extraPlugins) && extraPlugins.length > 0) {
+    const valid = extraPlugins.filter((p): p is Plugin => isPlugin(p));
+    if (valid.length > 0) {
+      const compiled = compilePlugins(valid);
+      registerFromMap(
+        compiled.getFacet(formatFacet).get('plainText'),
+        undefined,
+        compiled.getFacet(pluginStoreFacet)
+      );
+    }
   }
   return encoders;
 }

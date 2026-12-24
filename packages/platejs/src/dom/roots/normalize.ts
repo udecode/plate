@@ -9,7 +9,6 @@ import {
   nodeGet,
   nodeKey,
   nodesPath,
-  selectionGet,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import {
@@ -451,7 +450,7 @@ export function writeSelectionToMountedEditable(
   if (!dom) return false;
   const ed = edFor(e, norm);
   const h = S.MOUNTED_HANDLE_BY_EDITABLE.get(el);
-  const eq = sameRootSel(selectionGet(ed), sel, k);
+  const eq = sameRootSel(ed.state.selection, sel, k);
   const proj = S.readProjectedViewSelection(ed);
   const sup = (el as El & { __edVirtualHideSuppress?: boolean })
     .__edVirtualHideSuppress;

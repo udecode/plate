@@ -1,14 +1,14 @@
 import {
-  type AnyPlugin,
+  compilePlugins,
+  compileSchema,
   computeSchemaFingerprint,
-  createKit,
   type Descendant,
   type DocumentValue,
   type ElementNode,
-  isConfiguredPlugin,
   isSafeObjectKey,
   MAIN_ROOT_KEY,
   type Path,
+  type Plugin,
   type Point,
   type Range,
   sameValue,
@@ -25,15 +25,26 @@ import {
   nodeText,
   pathEquals,
   pointEquals,
+  schemaFacet,
   selectionRoot,
 } from '../core';
 import { validateSharedStateRecords } from '../core/persistence';
-import { fnv1a64Hex } from '../core/schema-targets';
+import {
+  BUILTIN_PLUGIN,
+  EMPTY_COMPILED_PLUGINS,
+  PLUGIN_NODE,
+} from '../core/plugin-core';
+import {
+  fnv1a64Hex,
+  TARGET_LOWER_SYMBOL,
+  targetResolvers,
+} from '../core/schema-targets';
 import {
   isNonNegativeSafeInt,
   isPlainRecord,
   isSafeNonEmptyKey,
 } from '../core/step-validate';
+import { collectSchemaContributions } from '../core/validate';
 import {
   BUILTIN_PLUGIN_METADATA,
   type BuiltInElementSpec,
@@ -600,25 +611,158 @@ const parsePropertyKeySpec = (
       ? { kind: 'prefix', prefix: rawKey.prefix }
       : fallback;
 
+type PluginDefLike = Readonly<{
+  readonly [BUILTIN_PLUGIN]?: boolean;
+  readonly [PLUGIN_NODE]?: unknown;
+  readonly key?: string;
+  readonly spec?: Readonly<{
+    readonly build?: (ctx: {
+      readonly options: Record<string, unknown>;
+    }) => readonly unknown[];
+    readonly key?: string;
+    readonly options?: Record<string, unknown>;
+  }>;
+}>;
+
+interface MigrationPluginEntry {
+  readonly hasExplicitSchema: boolean;
+  readonly isBuiltIn: boolean;
+  readonly key: string;
+  readonly nodeType?: string;
+  readonly options: Record<string, unknown>;
+  readonly rawSchemas: readonly unknown[];
+}
+
+const getPluginRefKey = (ref: unknown): string | undefined => {
+  if (typeof ref === 'string') return ref || undefined;
+  if (!ref || typeof ref !== 'object') return undefined;
+  const rec = ref as Record<PropertyKey, unknown>;
+  if (rec[PLUGIN_NODE] === 'configured') {
+    const def = rec.definition as PluginDefLike | undefined;
+    return typeof def?.key === 'string' && def.key ? def.key : undefined;
+  }
+  if (typeof rec.key === 'string' && rec.key) return rec.key;
+  if (rec.base && typeof rec.base === 'object') {
+    return getPluginRefKey(rec.base);
+  }
+  return undefined;
+};
+
+const collectSchemaFacetItems = (
+  node: unknown,
+  rawSchemas: unknown[],
+  onNodeType: (type: string) => void
+): void => {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      collectSchemaFacetItems(child, rawSchemas, onNodeType);
+    }
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const n = node as Record<PropertyKey, unknown>;
+  if (n[PLUGIN_NODE] === 'definition' || n[PLUGIN_NODE] === 'configured') {
+    return;
+  }
+  if (n[PLUGIN_NODE] !== 'facet' || n.facet !== schemaFacet) return;
+  const val = n.value as Record<string, unknown> | undefined;
+  if (val?.kind === 'raw' && val.schema !== undefined) {
+    rawSchemas.push(val.schema);
+  } else if (val?.kind === 'node' && val.node && typeof val.node === 'object') {
+    const nodeObj = val.node as Record<string, unknown>;
+    if (typeof nodeObj.type === 'string' && nodeObj.type.length > 0) {
+      onNodeType(nodeObj.type);
+    }
+    rawSchemas.push({ element: nodeObj });
+  } else if (val?.kind === 'mark' && typeof val.key === 'string') {
+    const m =
+      val.schema && typeof val.schema === 'object'
+        ? (val.schema as Record<string, unknown>)
+        : {};
+    rawSchemas.push({
+      mark: {
+        key: val.key,
+        property:
+          m.property && typeof m.property === 'object'
+            ? m.property
+            : m.kind
+              ? m
+              : { kind: 'boolean' },
+        ...(m.role !== undefined ? { role: m.role } : {}),
+        ...(m.target !== undefined ? { target: m.target } : {}),
+      },
+    });
+  } else if (val?.kind === 'property' && typeof val.key === 'string') {
+    rawSchemas.push({
+      properties: {
+        [val.key]: {
+          ...(val.property && typeof val.property === 'object'
+            ? (val.property as Record<string, unknown>)
+            : {}),
+          key: val.key,
+          placement: val.placement ?? 'element',
+        },
+      },
+    });
+  } else if (val?.kind === 'recordSet' && Array.isArray(val.names)) {
+    const records: Record<string, Record<string, never>> = {};
+    for (const name of val.names) {
+      if (typeof name === 'string' && name) records[name] = {};
+    }
+    if (Object.keys(records).length > 0) rawSchemas.push({ records });
+  }
+};
+
 const resolvePluginTypeName = (item: unknown): string | undefined => {
   if (typeof item === 'string') return item;
-  const entry = extractPluginEntry(item);
-
-  if (!entry) return undefined;
-  const rawEl =
-    isPlainRecord(entry.rawSchema) && isPlainRecord(entry.rawSchema.element)
-      ? entry.rawSchema.element
-      : null;
-
-  if (typeof rawEl?.type === 'string' && rawEl.type.length > 0) {
-    return rawEl.type;
+  if (!item || typeof item !== 'object') return undefined;
+  const rec = item as Record<PropertyKey, unknown>;
+  const configured = rec[PLUGIN_NODE] === 'configured';
+  const def = (
+    configured
+      ? rec.definition
+      : rec.base && typeof rec.base === 'object'
+        ? rec.base
+        : rec
+  ) as PluginDefLike | undefined;
+  const key = getPluginRefKey(item);
+  const configuredOpts =
+    configured && isPlainRecord(rec.options) ? rec.options : undefined;
+  const optType =
+    typeof configuredOpts?.type === 'string' && configuredOpts.type.length > 0
+      ? configuredOpts.type
+      : typeof def?.spec?.options?.type === 'string' &&
+          def.spec.options.type.length > 0
+        ? def.spec.options.type
+        : undefined;
+  if (optType) return optType;
+  if (key && Object.hasOwn(BUILTIN_PLUGIN_METADATA, key)) {
+    return BUILTIN_PLUGIN_METADATA[key].element?.type ?? key;
   }
-  if (entry.nodeType) return entry.nodeType;
-  if (entry.key && Object.hasOwn(BUILTIN_PLUGIN_METADATA, entry.key)) {
-    return BUILTIN_PLUGIN_METADATA[entry.key].element?.type ?? entry.key;
+  if (typeof def?.spec?.build === 'function') {
+    const rawSchemas: unknown[] = [];
+    let nodeType: string | undefined;
+    collectSchemaFacetItems(
+      def.spec.build({
+        options: { ...def.spec.options, ...configuredOpts },
+      }),
+      rawSchemas,
+      (t) => {
+        if (!nodeType) nodeType = t;
+      }
+    );
+    for (const rawSchema of rawSchemas) {
+      const rawEl =
+        isPlainRecord(rawSchema) && isPlainRecord(rawSchema.element)
+          ? rawSchema.element
+          : null;
+      if (typeof rawEl?.type === 'string' && rawEl.type.length > 0) {
+        return rawEl.type;
+      }
+    }
+    if (nodeType) return nodeType;
   }
-
-  return entry.key || undefined;
+  return key;
 };
 
 const parsePropertyDescriptor = (
@@ -910,77 +1054,6 @@ const normalizePluginTargetOption = (
   return types;
 };
 
-const extractPluginEntry = (
-  item: unknown
-): Readonly<{
-  dependencies: readonly unknown[];
-  hasExplicitSchema: boolean;
-  key: string;
-  nodeType?: string;
-  options: Record<string, unknown>;
-  rawSchema: unknown;
-  spec: Record<string, unknown>;
-}> | null => {
-  if (!item || typeof item !== 'object') return null;
-  const rec = item as Record<string, unknown>;
-  const configured = isConfiguredPlugin(item as AnyPlugin);
-  const handle = configured ? (rec.handle as Record<string, unknown>) : rec;
-  const spec =
-    handle.spec && typeof handle.spec === 'object'
-      ? (handle.spec as Record<string, unknown>)
-      : handle;
-  const key =
-    typeof spec.key === 'string'
-      ? spec.key
-      : typeof handle.key === 'string'
-        ? handle.key
-        : typeof handle.name === 'string'
-          ? handle.name
-          : '';
-  const specOptions =
-    spec.options && typeof spec.options === 'object'
-      ? (spec.options as Record<string, unknown>)
-      : {};
-  const configOptions =
-    configured && rec.options && typeof rec.options === 'object'
-      ? (rec.options as Record<string, unknown>)
-      : {};
-  const options = {
-    ...specOptions,
-    ...(Array.isArray(spec.targetPlugins)
-      ? { targetPlugins: spec.targetPlugins }
-      : {}),
-    ...configOptions,
-  };
-  const rawSchema =
-    spec.schema !== undefined
-      ? spec.schema
-      : handle.schema !== undefined
-        ? handle.schema
-        : undefined;
-  const rawNode =
-    spec.node && typeof spec.node === 'object'
-      ? (spec.node as Record<string, unknown>)
-      : undefined;
-  const nodeType =
-    typeof rawNode?.type === 'string' && rawNode.type.length > 0
-      ? rawNode.type
-      : undefined;
-  const dependencies = Array.isArray(spec.dependencies)
-    ? (spec.dependencies as readonly unknown[])
-    : [];
-
-  return {
-    dependencies,
-    hasExplicitSchema: rawSchema !== undefined,
-    key,
-    nodeType,
-    options,
-    rawSchema,
-    spec,
-  };
-};
-
 export const compileMigrationSchema = (
   plugins: readonly unknown[] | undefined,
   schemaConfig?: MigrationSchemaConfig
@@ -993,7 +1066,6 @@ export const compileMigrationSchema = (
   const recordSets = new Map<string, CompiledRecordSetSpec>();
   const modelBindings: CompiledModelBinding[] = [];
   const bindingByFamily = new Map<string, CompiledModelBinding>();
-  let hasAuthored = false;
   let propCounter = 0;
 
   const nextPropId = (owner: string, key: string, placement: string) => {
@@ -1002,30 +1074,56 @@ export const compileMigrationSchema = (
     return `${owner}:${placement}:${key}:${propCounter}`;
   };
 
-  // Flatten plugins including dependencies (preserving override order, last wins for same key).
-  const flattened: Array<NonNullable<ReturnType<typeof extractPluginEntry>>> =
-    [];
-  const visitedObjects = new WeakSet<object>();
+  const compiledPlugins =
+    plugins && plugins.length > 0
+      ? compilePlugins(plugins as readonly Plugin[])
+      : EMPTY_COMPILED_PLUGINS;
+  const hasAuthored = compiledPlugins.pluginKeys.has('authored');
 
-  const collectPlugin = (item: unknown) => {
-    if (!item || typeof item !== 'object') return;
-    if (Array.isArray(item)) {
-      item.forEach(collectPlugin);
-
-      return;
+  const flattened: MigrationPluginEntry[] = [];
+  for (const key of compiledPlugins.pluginOrder) {
+    const def = compiledPlugins.pluginDefs?.get(key) as
+      | PluginDefLike
+      | undefined;
+    const options: Record<string, unknown> = {
+      ...compiledPlugins.pluginOptions.get(key),
+    };
+    const rawSchemas: unknown[] = [];
+    let nodeType =
+      typeof options.type === 'string' && options.type.length > 0
+        ? options.type
+        : undefined;
+    if (typeof def?.spec?.build === 'function') {
+      collectSchemaFacetItems(def.spec.build({ options }), rawSchemas, (t) => {
+        if (!nodeType) nodeType = t;
+      });
     }
-    if (visitedObjects.has(item)) return;
-    visitedObjects.add(item);
+    flattened.push({
+      hasExplicitSchema: rawSchemas.length > 0,
+      isBuiltIn: Boolean(def && BUILTIN_PLUGIN in def),
+      key,
+      nodeType,
+      options,
+      rawSchemas,
+    });
+  }
 
-    const entry = extractPluginEntry(item);
-
-    if (!entry) return;
-    for (const dep of entry.dependencies) collectPlugin(dep);
-    flattened.push(entry);
-  };
-
-  if (plugins) {
-    for (const plugin of plugins) collectPlugin(plugin);
+  if (plugins && plugins.length > 0) {
+    const bareSchemas: unknown[] = [];
+    let bareNodeType: string | undefined;
+    collectSchemaFacetItems(plugins, bareSchemas, (t) => {
+      if (!bareNodeType) bareNodeType = t;
+    });
+    if (bareSchemas.length > 0) {
+      flattened.push({
+        hasExplicitSchema: true,
+        isBuiltIn: false,
+        key: '',
+        nodeType: bareNodeType,
+        options: {},
+        rawSchemas: bareSchemas,
+      });
+    }
   }
 
   // Ensure paragraph is always registered as the baseline block element (like Plate core).
@@ -1071,45 +1169,25 @@ export const compileMigrationSchema = (
         continue;
       }
       const args = Array.isArray(rawOverride.args) ? rawOverride.args : [];
-      const targetEntry =
-        typeof args[0] === 'string'
-          ? { key: args[0] }
-          : extractPluginEntry(args[0]);
+      const targetKey = getPluginRefKey(args[0]);
       const patch = isPlainRecord(args[1]) ? args[1] : null;
       const elPatch =
         patch && isPlainRecord(patch.element) ? patch.element : null;
 
       if (
-        targetEntry?.key &&
+        targetKey &&
         elPatch &&
         typeof elPatch.type === 'string' &&
         elPatch.type.length > 0
       ) {
-        elementTypeOverrideByKey.set(targetEntry.key, elPatch.type);
+        elementTypeOverrideByKey.set(targetKey, elPatch.type);
       }
     }
   }
 
-  // Distinguish genuine built-in plugins (which may carry both spec.schema AND runtime
-  // fields like dom/formats/commands/inject/update/node) from pure schema-only custom
-  // plugins that happen to reuse a built-in key (e.g. definePlugin('lineHeight', { schema })).
-  const isBuiltInPluginEntry = (
-    entry: NonNullable<ReturnType<typeof extractPluginEntry>>
-  ): boolean => {
-    if (!Object.hasOwn(BUILTIN_PLUGIN_METADATA, entry.key)) return false;
-    if (!entry.hasExplicitSchema) return true;
-    const s = entry.spec;
-
-    return (
-      s.dom !== undefined ||
-      s.formats !== undefined ||
-      s.commands !== undefined ||
-      s.inject !== undefined ||
-      s.update !== undefined ||
-      s.read !== undefined ||
-      s.node !== undefined
-    );
-  };
+  const isBuiltInPluginEntry = (entry: MigrationPluginEntry): boolean =>
+    Object.hasOwn(BUILTIN_PLUGIN_METADATA, entry.key) &&
+    (entry.isBuiltIn || !entry.hasExplicitSchema);
 
   // First pass: register built-in auto-dependencies (e.g. table -> tableRow, tableCell)
   const presentKeys = new Set(flattened.map((e) => e.key));
@@ -1167,44 +1245,6 @@ export const compileMigrationSchema = (
 
       return id;
     });
-
-  const registerDeclaredProperties = (
-    entries: ReadonlyArray<readonly [string, unknown]>,
-    owner: string,
-    reservedErrorOwner: string,
-    collectIds?: string[]
-  ) => {
-    for (const [propName, rawProp] of entries) {
-      if (!isPlainRecord(rawProp)) continue;
-      const placement = rawProp.placement === 'text' ? 'text' : 'element';
-      const keySpec = parsePropertyKeySpec(rawProp.key, propName);
-
-      if (placement === 'element' && keySpec === 'id') {
-        throw new Error(
-          `${reservedErrorOwner} cannot declare reserved key "id" as an element property.`
-        );
-      }
-      const id = nextPropId(
-        owner,
-        typeof keySpec === 'string' ? keySpec : keySpec.prefix,
-        placement
-      );
-
-      collectIds?.push(id);
-      addCompiledProperty({
-        id,
-        key: keySpec,
-        owner,
-        placement,
-        ...(rawProp.role === 'metadata' || rawProp.role === 'content'
-          ? { role: rawProp.role }
-          : {}),
-        target: rawProp.target ?? null,
-        ...(rawProp.unique === true ? { unique: true } : {}),
-        value: parsePropertyDescriptor(rawProp.value ?? rawProp),
-      });
-    }
-  };
 
   const registerBuiltInElement = (
     spec: BuiltInElementSpec,
@@ -1307,7 +1347,6 @@ export const compileMigrationSchema = (
 
   // Register built-in plugins first so block list is populated.
   for (const entry of flattened) {
-    if (entry.key === 'authored') hasAuthored = true;
     if (isBuiltInPluginEntry(entry)) {
       const meta = BUILTIN_PLUGIN_METADATA[entry.key];
       const overrideType =
@@ -1341,237 +1380,365 @@ export const compileMigrationSchema = (
     }
   }
 
+  const entryByKey = new Map(flattened.map((e) => [e.key, e] as const));
+
+  const resolveLowerTargetType = (ref: unknown): string | undefined => {
+    const key = getPluginRefKey(ref);
+    if (key) {
+      return (
+        elementTypeOverrideByKey.get(key) ??
+        entryByKey.get(key)?.nodeType ??
+        BUILTIN_PLUGIN_METADATA[key]?.element?.type ??
+        resolvePluginTypeName(ref) ??
+        key
+      );
+    }
+    return resolvePluginTypeName(ref);
+  };
+
+  const lowerTargetSpec = (targetSpec: unknown): unknown => {
+    if (!targetSpec || typeof targetSpec !== 'object') return targetSpec;
+    const raw = targetSpec as Record<PropertyKey, unknown>;
+    const lowerFn = targetResolvers.get(targetSpec) ?? raw[TARGET_LOWER_SYMBOL];
+    if (typeof lowerFn === 'function') {
+      return (
+        lowerFn as (resolve: (s: unknown) => string | undefined) => object
+      )(resolveLowerTargetType);
+    }
+    if (!isPlainRecord(targetSpec)) return targetSpec;
+    const rec = targetSpec;
+    if (rec.kind === 'parent' || rec.kind === 'not') {
+      const inner = rec.target ?? rec.inner;
+      return {
+        ...rec,
+        ...(rec.target !== undefined ? { target: lowerTargetSpec(inner) } : {}),
+        ...(rec.inner !== undefined ? { inner: lowerTargetSpec(inner) } : {}),
+      };
+    }
+    if (
+      (rec.kind === 'and' || rec.kind === 'or') &&
+      Array.isArray(rec.targets)
+    ) {
+      return {
+        ...rec,
+        targets: rec.targets.map(lowerTargetSpec),
+      };
+    }
+    return targetSpec;
+  };
+
+  const registerDeclaredProperties = (
+    entries: ReadonlyArray<readonly [string, unknown]>,
+    owner: string,
+    reservedErrorOwner: string,
+    collectIds?: string[]
+  ) => {
+    for (const [propName, rawProp] of entries) {
+      if (!isPlainRecord(rawProp)) continue;
+      const placement = rawProp.placement === 'text' ? 'text' : 'element';
+      const keySpec = parsePropertyKeySpec(rawProp.key, propName);
+
+      if (placement === 'element' && keySpec === 'id') {
+        throw new Error(
+          `${reservedErrorOwner} cannot declare reserved key "id" as an element property.`
+        );
+      }
+      const id = nextPropId(
+        owner,
+        typeof keySpec === 'string' ? keySpec : keySpec.prefix,
+        placement
+      );
+
+      collectIds?.push(id);
+      addCompiledProperty({
+        id,
+        key: keySpec,
+        owner,
+        placement,
+        ...(rawProp.role === 'metadata' || rawProp.role === 'content'
+          ? { role: rawProp.role }
+          : {}),
+        target: lowerTargetSpec(rawProp.target ?? null),
+        ...(rawProp.unique === true ? { unique: true } : {}),
+        value: parsePropertyDescriptor(rawProp.value ?? rawProp),
+      });
+    }
+  };
+
   // Helper context for custom plugin `schema: ({ name, plugins, targetElementTypes }) => ...`
-  const makeSchemaContext = (
-    entry: NonNullable<ReturnType<typeof extractPluginEntry>>
-  ) => ({
-    name: entry.key,
-    plugins: {
-      blockContent: (opts?: Readonly<Record<string, unknown>>) => ({
-        ...opts,
-        allowed: { kind: 'openBlocks' },
-      }),
-    },
-    targetElementTypes:
-      normalizePluginTargetOption(entry.options.targetPlugins) ?? [],
-  });
+  const makeSchemaContext = (entry: MigrationPluginEntry) => {
+    const resolveType = (ref: unknown): string | undefined => {
+      const k = getPluginRefKey(ref);
+      if (!k) return undefined;
+      return (
+        elementTypeOverrideByKey.get(k) ??
+        entryByKey.get(k)?.nodeType ??
+        BUILTIN_PLUGIN_METADATA[k]?.element?.type ??
+        k
+      );
+    };
+    return {
+      name: entry.key,
+      options: entry.options,
+      plugins: {
+        blockContent: (opts?: Readonly<Record<string, unknown>>) => ({
+          ...opts,
+          allowed: { kind: 'openBlocks' },
+        }),
+        elementType: resolveType,
+        has: (ref: unknown) => {
+          const k = getPluginRefKey(ref);
+          return k ? entryByKey.has(k) : false;
+        },
+        options: (ref: unknown) => {
+          const k = getPluginRefKey(ref);
+          return k ? entryByKey.get(k)?.options : undefined;
+        },
+        targetType: resolveType,
+        type: resolveType,
+        types: (...refs: readonly unknown[]) =>
+          refs.map(resolveType).filter((t): t is string => Boolean(t)),
+      },
+      targetElementTypes:
+        normalizePluginTargetOption(entry.options.targetPlugins) ?? [],
+    };
+  };
 
   const allBlockTypes = [...elements.values()]
     .filter((el) => !el.behavior.inline)
     .map((el) => el.type);
 
-  // Process custom plugins with explicit `spec.schema` (or custom `spec.node`)
+  // Process custom plugins with explicit `spec.schema` / `build()` schema facets (or custom `spec.node`)
   for (const entry of flattened) {
     if (isBuiltInPluginEntry(entry)) {
       continue;
     }
 
-    const rawSchema =
-      typeof entry.rawSchema === 'function'
-        ? (entry.rawSchema as (ctx: unknown) => unknown)(
-            makeSchemaContext(entry)
-          )
-        : entry.rawSchema;
-    const schemaObj = isPlainRecord(rawSchema) ? rawSchema : null;
     const ids: string[] = [];
     let elType: string | undefined;
+    let registeredAnyElement = false;
+    const schemaCtx = entry.rawSchemas.some((s) => typeof s === 'function')
+      ? makeSchemaContext(entry)
+      : undefined;
 
-    if (schemaObj && isPlainRecord(schemaObj.element)) {
-      const el = schemaObj.element;
+    for (const rawSchemaItem of entry.rawSchemas) {
+      const rawSchema =
+        typeof rawSchemaItem === 'function'
+          ? (rawSchemaItem as (ctx: unknown) => unknown)(schemaCtx)
+          : rawSchemaItem;
+      const schemaObj = isPlainRecord(rawSchema) ? rawSchema : null;
+      if (!schemaObj) continue;
 
-      elType =
-        elementTypeOverrideByKey.get(entry.key) ??
-        (typeof el.type === 'string' && el.type.length > 0
-          ? el.type
-          : (entry.nodeType ?? entry.key));
-      const voidKind: 'block' | 'inline' | null =
-        el.void === 'inline'
-          ? 'inline'
-          : el.void === 'block'
-            ? 'block'
-            : el.void === true
-              ? el.inline === true
-                ? 'inline'
-                : 'block'
-              : null;
-      const isInlineEl = el.inline === true || voidKind === 'inline';
-      const isVoidEl = voidKind !== null;
-      const groups = new Set<string>(['element']);
+      let itemElType: string | undefined;
+      if (isPlainRecord(schemaObj.element)) {
+        const el = schemaObj.element;
+        const rawElType =
+          typeof el.type === 'string' && el.type.length > 0
+            ? el.type
+            : undefined;
+        itemElType =
+          (rawElType === undefined || rawElType === entry.nodeType
+            ? elementTypeOverrideByKey.get(entry.key)
+            : undefined) ??
+          rawElType ??
+          entry.nodeType ??
+          entry.key;
+        if (!elType) elType = itemElType;
+        registeredAnyElement = true;
 
-      if (isInlineEl) groups.add('inline');
-      else groups.add('block');
-      if (typeof el.group === 'string') {
-        for (const g of el.group.split(/\s+/)) {
-          if (g) groups.add(g);
+        const voidKind: 'block' | 'inline' | null =
+          el.void === 'inline'
+            ? 'inline'
+            : el.void === 'block'
+              ? 'block'
+              : el.void === true
+                ? el.inline === true
+                  ? 'inline'
+                  : 'block'
+                : null;
+        const isInlineEl = el.inline === true || voidKind === 'inline';
+        const isVoidEl = voidKind !== null;
+        const groups = new Set<string>(['element']);
+
+        if (isInlineEl) groups.add('inline');
+        else groups.add('block');
+        if (typeof el.group === 'string') {
+          for (const g of el.group.split(/\s+/)) {
+            if (g) groups.add(g);
+          }
+        }
+        if (Array.isArray(el.groups)) {
+          for (const g of el.groups) {
+            if (typeof g === 'string') groups.add(g);
+          }
+        }
+
+        const contentRoots: Record<
+          string,
+          Readonly<{ content: CompiledMigrationContent; ownership: string }>
+        > = {};
+
+        if (isPlainRecord(el.contentRoots)) {
+          for (const [slot, cr] of Object.entries(el.contentRoots)) {
+            if (!isPlainRecord(cr)) continue;
+            contentRoots[slot] = {
+              content: parseContentSpec(cr.content, allBlockTypes),
+              ownership:
+                typeof cr.ownership === 'string' ? cr.ownership : 'exclusive',
+            };
+          }
+        }
+
+        const contentSpec = el.content
+          ? parseContentSpec(el.content, allBlockTypes)
+          : defaultTextContent(!isVoidEl);
+
+        elements.set(itemElType, {
+          behavior: {
+            ...(el.contentMarks === false ? { contentMarks: false } : {}),
+            inline: isInlineEl,
+            object: el.object === true,
+            void: isVoidEl,
+            voidKind,
+          },
+          content: contentSpec,
+          contentRoots,
+          groups,
+          type: itemElType,
+        });
+
+        if (isPlainRecord(el.properties)) {
+          registerDeclaredProperties(
+            Object.entries(el.properties).map(([propKey, propDesc]) => [
+              propKey,
+              {
+                key: propKey,
+                placement: 'element',
+                target: { kind: 'type', type: itemElType },
+                value: propDesc,
+              },
+            ]),
+            entry.key,
+            `Plugin "${entry.key}"`,
+            ids
+          );
         }
       }
-      if (Array.isArray(el.groups)) {
-        for (const g of el.groups) {
-          if (typeof g === 'string') groups.add(g);
-        }
-      }
 
-      const contentRoots: Record<
-        string,
-        Readonly<{ content: CompiledMigrationContent; ownership: string }>
-      > = {};
-
-      if (isPlainRecord(el.contentRoots)) {
-        for (const [slot, cr] of Object.entries(el.contentRoots)) {
+      // Top-level schema.contentRoots array
+      if (Array.isArray(schemaObj.contentRoots)) {
+        for (const cr of schemaObj.contentRoots) {
           if (!isPlainRecord(cr)) continue;
-          contentRoots[slot] = {
-            content: parseContentSpec(cr.content, allBlockTypes),
-            ownership:
-              typeof cr.ownership === 'string' ? cr.ownership : 'exclusive',
-          };
+          const slot = typeof cr.slot === 'string' ? cr.slot : entry.key;
+          const targetType =
+            isPlainRecord(cr.target) && typeof cr.target.type === 'string'
+              ? cr.target.type
+              : (itemElType ?? elType);
+          const el = targetType ? elements.get(targetType) : undefined;
+
+          if (el && targetType) {
+            elements.set(targetType, {
+              ...el,
+              contentRoots: {
+                ...el.contentRoots,
+                [slot]: {
+                  content: parseContentSpec(cr.content, allBlockTypes),
+                  ownership:
+                    typeof cr.ownership === 'string'
+                      ? cr.ownership
+                      : 'exclusive',
+                },
+              },
+            });
+          }
         }
       }
 
-      const contentSpec = el.content
-        ? parseContentSpec(el.content, allBlockTypes)
-        : defaultTextContent(!isVoidEl);
+      // schema.mark (supports both direct property descriptor and { key?, property, role?, target? } wrapper)
+      if (schemaObj.mark !== undefined) {
+        const rawMark = schemaObj.mark;
+        const isWrapper =
+          isPlainRecord(rawMark) && Object.hasOwn(rawMark, 'property');
+        const markKey = parsePropertyKeySpec(
+          isWrapper ? rawMark.key : undefined,
+          entry.key
+        );
+        const markRole =
+          isWrapper &&
+          (rawMark.role === 'metadata' || rawMark.role === 'content')
+            ? rawMark.role
+            : undefined;
+        const markTarget = isWrapper
+          ? lowerTargetSpec(rawMark.target ?? null)
+          : null;
+        const id = nextPropId(
+          entry.key,
+          typeof markKey === 'string' ? markKey : markKey.prefix,
+          'text'
+        );
 
-      elements.set(elType, {
-        behavior: {
-          ...(el.contentMarks === false ? { contentMarks: false } : {}),
-          inline: isInlineEl,
-          object: el.object === true,
-          void: isVoidEl,
-          voidKind,
-        },
-        content: contentSpec,
-        contentRoots,
-        groups,
-        type: elType,
-      });
+        ids.push(id);
+        textProperties.push({
+          id,
+          key: markKey,
+          owner: entry.key,
+          placement: 'text',
+          ...(markRole ? { role: markRole } : {}),
+          target: markTarget,
+          value: parsePropertyDescriptor(
+            isWrapper ? rawMark.property : rawMark
+          ),
+        });
+      }
 
-      if (isPlainRecord(el.properties)) {
+      // schema.properties
+      if (isPlainRecord(schemaObj.properties)) {
         registerDeclaredProperties(
-          Object.entries(el.properties).map(([propKey, propDesc]) => [
-            propKey,
-            {
-              key: propKey,
-              placement: 'element',
-              target: { kind: 'type', type: elType },
-              value: propDesc,
-            },
-          ]),
+          Object.entries(schemaObj.properties),
           entry.key,
           `Plugin "${entry.key}"`,
           ids
         );
       }
-    } else if (entry.nodeType) {
-      elType = entry.nodeType;
-      const rawNode = entry.spec.node as Record<string, unknown>;
-      const isInlineEl = rawNode.inline === true;
-      const isVoidEl = rawNode.void === true;
 
+      // schema.records
+      if (isPlainRecord(schemaObj.records)) {
+        for (const [setName, rawSet] of Object.entries(schemaObj.records)) {
+          if (!isPlainRecord(rawSet)) {
+            recordSets.set(setName, {});
+            continue;
+          }
+          const namedBy =
+            isPlainRecord(rawSet.namedBy) &&
+            typeof rawSet.namedBy.set === 'string' &&
+            typeof rawSet.namedBy.names === 'function'
+              ? {
+                  names: rawSet.namedBy.names as (
+                    record: Record<string, unknown>
+                  ) => readonly string[],
+                  set: rawSet.namedBy.set,
+                }
+              : undefined;
+
+          recordSets.set(setName, { ...(namedBy ? { namedBy } : {}) });
+        }
+      }
+    }
+
+    if (!registeredAnyElement && entry.nodeType) {
+      elType = entry.nodeType;
       elements.set(elType, {
         behavior: {
-          inline: isInlineEl,
-          object: rawNode.object === true,
-          void: isVoidEl,
-          voidKind: isVoidEl ? (isInlineEl ? 'inline' : 'block') : null,
+          inline: false,
+          object: false,
+          void: false,
+          voidKind: null,
         },
         content: defaultTextContent(true),
         contentRoots: {},
-        groups: new Set(
-          isInlineEl ? ['inline', 'element'] : ['block', 'element']
-        ),
+        groups: new Set(['block', 'element']),
         type: elType,
       });
-    }
-
-    // Top-level schema.contentRoots array
-    if (schemaObj && Array.isArray(schemaObj.contentRoots)) {
-      for (const cr of schemaObj.contentRoots) {
-        if (!isPlainRecord(cr)) continue;
-        const slot = typeof cr.slot === 'string' ? cr.slot : entry.key;
-        const targetType =
-          isPlainRecord(cr.target) && typeof cr.target.type === 'string'
-            ? cr.target.type
-            : elType;
-        const el = targetType ? elements.get(targetType) : undefined;
-
-        if (el && targetType) {
-          elements.set(targetType, {
-            ...el,
-            contentRoots: {
-              ...el.contentRoots,
-              [slot]: {
-                content: parseContentSpec(cr.content, allBlockTypes),
-                ownership:
-                  typeof cr.ownership === 'string' ? cr.ownership : 'exclusive',
-              },
-            },
-          });
-        }
-      }
-    }
-
-    // schema.mark (supports both direct property descriptor and { key?, property, role?, target? } wrapper)
-    if (schemaObj && schemaObj.mark !== undefined) {
-      const rawMark = schemaObj.mark;
-      const isWrapper =
-        isPlainRecord(rawMark) && Object.hasOwn(rawMark, 'property');
-      const markKey = parsePropertyKeySpec(
-        isWrapper ? rawMark.key : undefined,
-        entry.key
-      );
-      const markRole =
-        isWrapper && (rawMark.role === 'metadata' || rawMark.role === 'content')
-          ? rawMark.role
-          : undefined;
-      const id = nextPropId(
-        entry.key,
-        typeof markKey === 'string' ? markKey : markKey.prefix,
-        'text'
-      );
-
-      ids.push(id);
-      textProperties.push({
-        id,
-        key: markKey,
-        owner: entry.key,
-        placement: 'text',
-        ...(markRole ? { role: markRole } : {}),
-        target: isWrapper ? (rawMark.target ?? null) : null,
-        value: parsePropertyDescriptor(isWrapper ? rawMark.property : rawMark),
-      });
-    }
-
-    // schema.properties
-    if (schemaObj && isPlainRecord(schemaObj.properties)) {
-      registerDeclaredProperties(
-        Object.entries(schemaObj.properties),
-        entry.key,
-        `Plugin "${entry.key}"`,
-        ids
-      );
-    }
-
-    // schema.records
-    if (schemaObj && isPlainRecord(schemaObj.records)) {
-      for (const [setName, rawSet] of Object.entries(schemaObj.records)) {
-        if (!isPlainRecord(rawSet)) {
-          recordSets.set(setName, {});
-          continue;
-        }
-        const namedBy =
-          isPlainRecord(rawSet.namedBy) &&
-          typeof rawSet.namedBy.set === 'string' &&
-          typeof rawSet.namedBy.names === 'function'
-            ? {
-                names: rawSet.namedBy.names as (
-                  record: Record<string, unknown>
-                ) => readonly string[],
-                set: rawSet.namedBy.set,
-              }
-            : undefined;
-
-        recordSets.set(setName, { ...(namedBy ? { namedBy } : {}) });
-      }
     }
 
     // Custom plugin overrides built-in family binding if it reused the same name!
@@ -1631,7 +1798,7 @@ export const compileMigrationSchema = (
     prefixes: prefixTextList,
   };
 
-  // Compute schema identity matching createEditor / createKit fingerprint
+  // Compute schema identity matching createEditor fingerprint
   const elementTypeList = [...elements.keys()];
   let computedFingerprint = schemaConfig?.fingerprint;
 
@@ -1656,12 +1823,19 @@ export const compileMigrationSchema = (
 
     if (plugins && plugins.length > 0) {
       try {
-        const kit = createKit(
-          plugins as readonly AnyPlugin[],
-          identityConfig ? { schema: identityConfig } : undefined
+        const collected = collectSchemaContributions(
+          compiledPlugins.getFacet(schemaFacet),
+          identityConfig,
+          compiledPlugins.pluginKeys,
+          compiledPlugins.pluginOptions
+        );
+        const compiledSchema = compileSchema(
+          collected.defs,
+          collected.schemaConfig,
+          collected.aliases
         );
 
-        computedFingerprint = kit.schema.identity().fingerprint;
+        computedFingerprint = compiledSchema.identity().fingerprint;
       } catch {
         // fall back below
       }

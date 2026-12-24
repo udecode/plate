@@ -19,6 +19,9 @@ import { renderToString } from 'react-dom/server';
 import {
   type Editor,
   type ElementNode,
+  getPluginStore,
+  nodeSchema,
+  pluginStoreFacet,
   provide,
 } from '../../packages/platejs/src/core';
 import { EDITOR_INTERNALS } from '../../packages/platejs/src/core/commit-pipeline';
@@ -478,15 +481,12 @@ async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
     type: 'ro-card',
   });
   const RoCardPlugin = definePlugin({
+    build: () => [nodeSchema({ type: 'ro-card' }, 'ro-card')],
     key: 'ro-card',
-    node: { type: 'ro-card' },
   });
   const editor = createEditor({
-    extensions: [roCardExt],
-    initialValue: [
-      { children: [{ text: 'readonly-race' }], type: 'ro-card' } as ElementNode,
-    ],
-    plugins: [ParagraphPlugin, RoCardPlugin],
+    initialValue: [{ children: [{ text: 'readonly-race' }], type: 'ro-card' }],
+    plugins: [ParagraphPlugin, RoCardPlugin, roCardExt],
   });
   const internals = EDITOR_INTERNALS.get(editor);
   assert.ok(internals, 'editor must expose EDITOR_INTERNALS');
@@ -742,19 +742,21 @@ function checkF03(): string {
     type: 'card',
   });
 
-  const CardPlugin = definePlugin({ key: 'card', node: { type: 'card' } });
+  const CardPlugin = definePlugin({
+    build: () => [nodeSchema({ type: 'card' }, 'card')],
+    key: 'card',
+  });
   const makeCardEditor = () =>
     createEditor({
-      extensions: [cardExt],
       initialValue: [
         { children: [{ text: 'intro' }], type: 'paragraph' },
         {
           children: [{ text: 'card-body' }],
           label: 'v1',
           type: 'card',
-        } as ElementNode,
+        },
       ],
-      plugins: [ParagraphPlugin, CardPlugin],
+      plugins: [ParagraphPlugin, CardPlugin, cardExt],
     });
 
   // 1. Real SSR via renderToString
@@ -1051,14 +1053,13 @@ function checkF04(traces: StoreTraceRecord[]): string {
   });
 
   const editor = createEditor({
-    extensions: [observerExt, markExt],
     initialValue: [
       {
         children: [{ highlight: 'yellow', text: 'marked' }, { text: ' plain' }],
         type: 'paragraph',
       },
     ],
-    plugins: [ParagraphPlugin],
+    plugins: [ParagraphPlugin, observerExt, markExt],
   });
 
   // 1. Valid SSR getServerSnapshot: renderToString must NEVER query DOM
@@ -1260,7 +1261,12 @@ function checkF04(traces: StoreTraceRecord[]): string {
 // F-05: usePluginState inline selector stability (0 infinite re-render loops).
 function checkF05(traces: StoreTraceRecord[]): string {
   const CounterPlugin = definePlugin({
-    initialState: { count: 0, label: 'init' },
+    build: () => [
+      provide(pluginStoreFacet, {
+        initialState: { count: 0, label: 'init' },
+        key: 'formalCounter',
+      }),
+    ],
     key: 'formalCounter',
   });
   const editor = createEditor({
@@ -1319,7 +1325,10 @@ function checkF05(traces: StoreTraceRecord[]): string {
   }
 
   const readCounterSnapshot = () =>
-    editor.use(CounterPlugin).state.snapshot().count;
+    getPluginStore<{ count: number; label: string }>(
+      editor,
+      CounterPlugin
+    ).snapshot().count;
 
   const container = makeContainer();
   const root = createRoot(container);
@@ -1354,7 +1363,10 @@ function checkF05(traces: StoreTraceRecord[]): string {
 
     const rendersBeforeLabel = state.renderCount;
     act(() => {
-      editor.use(CounterPlugin).state.set('label', 'changed');
+      getPluginStore<{ count: number; label: string }>(
+        editor,
+        CounterPlugin
+      ).set('label', 'changed');
     });
     recordDrained(rows, readCounterSnapshot(), span.textContent ?? '');
     assert.equal(
@@ -1364,7 +1376,10 @@ function checkF05(traces: StoreTraceRecord[]): string {
     );
 
     act(() => {
-      editor.use(CounterPlugin).state.set('count', 3);
+      getPluginStore<{ count: number; label: string }>(
+        editor,
+        CounterPlugin
+      ).set('count', 3);
     });
     recordDrained(rows, readCounterSnapshot(), span.textContent ?? '');
     assert.equal(span.textContent, '6');
@@ -1423,17 +1438,19 @@ function checkF06(): string {
     type: 'badge',
   });
 
-  const BadgePlugin = definePlugin({ key: 'badge', node: { type: 'badge' } });
+  const BadgePlugin = definePlugin({
+    build: () => [nodeSchema({ type: 'badge' }, 'badge')],
+    key: 'badge',
+  });
   const slowEditor = createEditor({
-    extensions: [badgeExt],
     initialValue: [
       {
         children: [{ text: 'first' }],
         tag: 't1',
         type: 'badge',
-      } as ElementNode,
+      },
     ],
-    plugins: [ParagraphPlugin, BadgePlugin],
+    plugins: [ParagraphPlugin, BadgePlugin, badgeExt],
   });
 
   const slowContainer = makeContainer();
@@ -1548,17 +1565,16 @@ function checkF06(): string {
   });
 
   const LazyCardPlugin = definePlugin({
+    build: () => [nodeSchema({ type: 'lazy-card' }, 'lazy-card')],
     key: 'lazy-card',
-    node: { type: 'lazy-card' },
   });
   const progEditor = createEditor({
-    extensions: [lazyCardExt],
     initialValue: [
       { children: [{ text: 'top' }], type: 'paragraph' },
-      { children: [{ text: 'lazy-body' }], type: 'lazy-card' } as ElementNode,
+      { children: [{ text: 'lazy-body' }], type: 'lazy-card' },
       { children: [{ text: 'bottom' }], type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, LazyCardPlugin],
+    plugins: [ParagraphPlugin, LazyCardPlugin, lazyCardExt],
   });
 
   (window as unknown as Record<string, unknown>).IntersectionObserver =

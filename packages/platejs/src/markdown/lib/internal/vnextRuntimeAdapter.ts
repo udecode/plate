@@ -1,19 +1,25 @@
 import { projectAuthoredDocument } from '../../../authored/projection';
 import {
-  type AnyPlugin,
-  type CompiledKit,
+  type CompiledPlugins,
+  compilePlugins,
   type CompiledSchema,
-  createKit,
-  type CreateKitOptions,
+  compileSchema,
   type Descendant,
   type DocumentValue,
   type Editor,
   type ElementNode,
+  getPluginStore,
   isElementNode,
   isTextNode,
+  type Plugin,
+  pluginStoreFacet,
+  schemaFacet,
+  type SchemaIdentityConfig,
   type TextNode,
   valueGet,
 } from '../../../core';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import { collectSchemaContributions } from '../../../core/validate';
 import { isStoredInterchangeUrl } from '../../../interchange';
 import {
   FORMAT_PROJECTION_REQUIRED_MESSAGE,
@@ -1170,62 +1176,63 @@ export const projectDocumentForMarkdown = (
   };
 };
 
-/** Extract runtime state for a given plugin key from a live Editor or detached CompiledKit. */
+export interface MarkdownKit {
+  readonly aliases: ReadonlyMap<string, string>;
+  readonly plugins: CompiledPlugins;
+  readonly schema: CompiledSchema;
+  readonly schemaConfig?: SchemaIdentityConfig;
+}
+
+const editorKitCache = new WeakMap<CompiledPlugins, MarkdownKit>();
+
+const buildMarkdownKitFromEditor = (editor: Editor): MarkdownKit => {
+  const { plugins, schema } = editor.state;
+  const editorSchemaConfig = EDITOR_INTERNALS.get(editor)?.getSchemaConfig?.();
+  const cached = editorKitCache.get(plugins);
+  if (
+    cached &&
+    cached.schema === schema &&
+    cached.schemaConfig === editorSchemaConfig
+  ) {
+    return cached;
+  }
+  const inputs = collectSchemaContributions(
+    plugins.getFacet(schemaFacet),
+    editorSchemaConfig,
+    plugins.pluginKeys,
+    plugins.pluginOptions
+  );
+  const kit: MarkdownKit = {
+    aliases: inputs.aliases,
+    plugins,
+    schema,
+    ...(inputs.schemaConfig ? { schemaConfig: inputs.schemaConfig } : {}),
+  };
+  editorKitCache.set(plugins, kit);
+  return kit;
+};
+
+/** Extract runtime state for a given plugin key from a live Editor or detached MarkdownKit. */
 export const readPluginRuntimeState = (
   editor: Editor | undefined,
-  kit: CompiledKit,
+  kit: MarkdownKit | CompiledPlugins,
   pluginKey: string
 ): unknown => {
-  if (editor) {
+  const compiledPlugins = 'plugins' in kit ? kit.plugins : kit;
+  if (editor && compiledPlugins.pluginKeys.has(pluginKey)) {
     try {
-      const entry = kit.pluginsByKey.get(pluginKey);
-      if (entry) {
-        const inst = (
-          editor as unknown as {
-            readonly plugin?: (h: unknown) => {
-              readonly installed?: boolean;
-              readonly options?: unknown;
-              readonly store?: { readonly get?: () => unknown };
-            };
-          }
-        ).plugin?.(entry.handle);
-        if (inst?.installed) {
-          const storeVal = inst.store?.get?.();
-          if (storeVal !== undefined) return storeVal;
-          if (inst.options !== undefined) return inst.options;
-        }
-      }
+      const storeVal = getPluginStore(editor, pluginKey).get();
+      if (storeVal !== undefined) return storeVal;
     } catch {
-      // fall through to kit options
+      // fall through to plugin options
     }
   }
-  const entry = kit.pluginsByKey.get(pluginKey) as
-    | {
-        readonly handle?: {
-          readonly spec?: {
-            readonly initialState?: unknown;
-            readonly options?: unknown;
-            readonly stateFields?: (opts?: unknown) => unknown;
-          };
-        };
-        readonly initialState?: unknown;
-        readonly options?: unknown;
-        readonly spec?: {
-          readonly initialState?: unknown;
-          readonly options?: unknown;
-          readonly stateFields?: (opts?: unknown) => unknown;
-        };
-      }
-    | undefined;
-  if (!entry) return {};
-  const spec = entry.spec ?? entry.handle?.spec;
-  const opts = entry.options ?? spec?.options;
+  const opts = compiledPlugins.pluginOptions.get(pluginKey);
+  const storeSpec = compiledPlugins.getFacet(pluginStoreFacet).get(pluginKey);
   const baseState =
-    typeof spec?.stateFields === 'function'
-      ? spec.stateFields(opts)
-      : typeof spec?.initialState === 'function'
-        ? (spec.initialState as () => unknown)()
-        : spec?.initialState;
+    typeof storeSpec?.initialState === 'function'
+      ? storeSpec.initialState()
+      : storeSpec?.initialState;
   const initOverride =
     opts &&
     typeof opts === 'object' &&
@@ -1250,13 +1257,13 @@ export const readPluginRuntimeState = (
   return opts ?? {};
 };
 
-const detachedKitCache = new WeakMap<readonly unknown[], CompiledKit>();
+const detachedKitCache = new WeakMap<readonly unknown[], MarkdownKit>();
 
-/** Compile (or retrieve cached) vNext CompiledKit for detached plugin arrays. */
+/** Compile (or retrieve cached) MarkdownKit for detached plugin arrays. */
 const resolveDetachedKit = (
   plugins: readonly unknown[],
   schemaConfig?: unknown
-): CompiledKit => {
+): MarkdownKit => {
   if (!schemaConfig) {
     const cached = detachedKitCache.get(plugins);
     if (cached) return cached;
@@ -1271,10 +1278,20 @@ const resolveDetachedKit = (
     flat.push(item);
   };
   visit(plugins);
-  const kit = createKit(
-    flat as readonly AnyPlugin[],
-    schemaConfig ? ({ schema: schemaConfig } as CreateKitOptions) : undefined
+  const compiled = compilePlugins(flat as readonly Plugin[]);
+  const inputs = collectSchemaContributions(
+    compiled.getFacet(schemaFacet),
+    schemaConfig as SchemaIdentityConfig | undefined,
+    compiled.pluginKeys,
+    compiled.pluginOptions
   );
+  const schema = compileSchema(inputs.defs, inputs.schemaConfig);
+  const kit: MarkdownKit = {
+    aliases: inputs.aliases,
+    plugins: compiled,
+    schema,
+    ...(inputs.schemaConfig ? { schemaConfig: inputs.schemaConfig } : {}),
+  };
   if (!schemaConfig) {
     detachedKitCache.set(plugins, kit);
   }
@@ -1284,7 +1301,7 @@ const resolveDetachedKit = (
 export interface CompiledMarkdownHost {
   readonly editor?: Editor;
   readonly fallbackMath?: boolean;
-  readonly kit: CompiledKit;
+  readonly kit: MarkdownKit;
   readonly markdownState: Readonly<{
     plainMarks: readonly string[] | null;
     remarkPlugins: readonly unknown[];
@@ -1299,7 +1316,7 @@ export interface CompiledMarkdownHost {
 
 const readMarkdownPluginStateFromHost = (
   editor: Editor | undefined,
-  kit: CompiledKit
+  kit: MarkdownKit
 ): Readonly<{
   plainMarks: readonly string[] | null;
   remarkPlugins: readonly unknown[];
@@ -1320,7 +1337,7 @@ const readMarkdownPluginStateFromHost = (
 };
 
 const buildKnownPropertyMap = (
-  kit: CompiledKit
+  kit: MarkdownKit
 ): ReadonlyMap<string, readonly KnownPropertyEntry[]> => {
   const map = new Map<string, KnownPropertyEntry[]>();
   const add = (
@@ -1344,11 +1361,12 @@ const buildKnownPropertyMap = (
     });
   };
 
-  const has = (k: string) => kit.pluginsByKey.has(k);
+  const has = (k: string) => kit.plugins.pluginKeys.has(k);
   const allBlockTypes = [...kit.schema.nodes.keys()].filter(
     (t) => !kit.schema.isInline(t)
   );
-  const paragraphDisabled = kit.disabledPluginKeys?.includes('paragraph');
+  const paragraphDisabled =
+    kit.plugins.disabledPluginKeys?.includes('paragraph');
   if (!paragraphDisabled && !allBlockTypes.includes('paragraph')) {
     allBlockTypes.push('paragraph');
   }
@@ -1369,7 +1387,7 @@ const buildKnownPropertyMap = (
     add('link', 'target', 'element', ['link'], { kind: 'string' });
   }
   const targetTypes = (key: string) => {
-    const configured = kit.pluginsByKey.get(key)?.options?.targetPlugins;
+    const configured = kit.plugins.pluginOptions.get(key)?.targetPlugins;
     if (Array.isArray(configured)) {
       return configured.flatMap((p) => {
         const name = resolvePluginKey(p);
@@ -1565,30 +1583,13 @@ const buildKnownPropertyMap = (
   }
 
   // Register declared element properties on custom plugins
-  for (const [pluginKey, rawEntry] of kit.pluginsByKey) {
+  for (const pluginKey of kit.plugins.pluginKeys) {
     if (map.has(pluginKey)) continue;
-    const entry = rawEntry as {
-      readonly handle?: {
-        readonly spec?: {
-          readonly schema?: {
-            readonly element?: {
-              readonly properties?: Record<string, Record<string, unknown>>;
-            };
-          };
-        };
-      };
-      readonly spec?: {
-        readonly schema?: {
-          readonly element?: {
-            readonly properties?: Record<string, Record<string, unknown>>;
-          };
-        };
-      };
-    };
-    const props = (entry?.spec ?? entry?.handle?.spec)?.schema?.element
-      ?.properties;
-    if (!props || typeof props !== 'object') continue;
     const elType = resolvePluginElementType(kit, pluginKey) ?? pluginKey;
+    const props = kit.schema.nodes.get(elType)?.properties as
+      | Record<string, Record<string, unknown>>
+      | undefined;
+    if (!props || typeof props !== 'object') continue;
     for (const [propKey, propDesc] of Object.entries(props)) {
       const rawVal = (
         propDesc?.value && typeof propDesc.value === 'object'
@@ -1618,36 +1619,18 @@ const buildKnownPropertyMap = (
 };
 
 const augmentImplicitSubPlugins = (
-  kit: CompiledKit
+  kit: MarkdownKit
 ): ReadonlyMap<string, unknown> => {
   const map = new Map<string, unknown>();
   let anotherPluginOwnsParagraphType = false;
-  for (const [key, entry] of kit.pluginsByKey) {
-    if (key !== 'paragraph') {
-      const rec = entry as {
-        readonly handle?: {
-          readonly spec?: {
-            readonly node?: { readonly type?: string };
-            readonly schema?: { readonly element?: { readonly type?: string } };
-          };
-        };
-        readonly spec?: {
-          readonly node?: { readonly type?: string };
-          readonly schema?: { readonly element?: { readonly type?: string } };
-        };
-      };
-      const spec = rec?.spec ?? rec?.handle?.spec;
-      if (
-        spec?.node?.type === 'paragraph' ||
-        spec?.schema?.element?.type === 'paragraph'
-      ) {
-        anotherPluginOwnsParagraphType = true;
-      }
+  for (const key of kit.plugins.pluginKeys) {
+    if (key !== 'paragraph' && kit.aliases.get(key) === 'paragraph') {
+      anotherPluginOwnsParagraphType = true;
     }
-    map.set(key, entry);
+    map.set(key, { key, options: kit.plugins.pluginOptions.get(key) ?? {} });
   }
   if (
-    !kit.disabledPluginKeys?.includes('paragraph') &&
+    !kit.plugins.disabledPluginKeys?.includes('paragraph') &&
     !anotherPluginOwnsParagraphType &&
     !map.has('paragraph')
   ) {
@@ -1666,65 +1649,46 @@ const augmentImplicitSubPlugins = (
   return map;
 };
 
-/** Resolve element type registered for a plugin key in a CompiledKit. */
+/** Resolve element type registered for a plugin key in a MarkdownKit. */
 const resolvePluginElementType = (
-  kit: CompiledKit,
+  kit: MarkdownKit,
   pluginKey: string,
   activePlugins?: ReadonlyMap<string, unknown>
 ): string | undefined => {
   if (activePlugins && !activePlugins.has(pluginKey)) return undefined;
-  if (kit.disabledPluginKeys?.includes(pluginKey)) return undefined;
+  if (kit.plugins.disabledPluginKeys?.includes(pluginKey)) return undefined;
   const overrideType = readSchemaOverrideElementTypes(kit.schemaConfig).get(
     pluginKey
   );
   if (overrideType) return overrideType;
-  const elementType = kit.pluginsByKey.get(pluginKey)?.elementType;
-  if (elementType) return elementType;
-  const entry = kit.pluginsByKey.get(pluginKey) as
-    | {
-        readonly handle?: {
-          readonly spec?: {
-            readonly node?: { readonly type?: string };
-            readonly schema?: {
-              readonly element?: { readonly type?: string };
-              readonly type?: string;
-            };
-          };
-        };
-        readonly spec?: {
-          readonly node?: { readonly type?: string };
-          readonly schema?: {
-            readonly element?: { readonly type?: string };
-            readonly type?: string;
-          };
-        };
-      }
-    | undefined;
-  if (!entry) {
+  const aliased = kit.aliases.get(pluginKey);
+  if (aliased) return aliased;
+  const optsType = kit.plugins.pluginOptions.get(pluginKey)?.type;
+  if (typeof optsType === 'string' && optsType.length > 0) return optsType;
+  if (!kit.plugins.pluginKeys.has(pluginKey)) {
     if (
       pluginKey === 'paragraph' &&
       (!activePlugins || activePlugins.has('paragraph'))
     ) {
       return 'paragraph';
     }
-    if (pluginKey === 'tableRow' && kit.pluginsByKey.has('table')) {
+    if (pluginKey === 'tableRow' && kit.plugins.pluginKeys.has('table')) {
       return 'tableRow';
     }
-    if (pluginKey === 'tableCell' && kit.pluginsByKey.has('table')) {
+    if (pluginKey === 'tableCell' && kit.plugins.pluginKeys.has('table')) {
       return 'tableCell';
     }
-    if (pluginKey === 'detailsSummary' && kit.pluginsByKey.has('details')) {
+    if (
+      pluginKey === 'detailsSummary' &&
+      kit.plugins.pluginKeys.has('details')
+    ) {
       return 'summary';
     }
-    if (pluginKey === 'column' && kit.pluginsByKey.has('columnGroup')) {
+    if (pluginKey === 'column' && kit.plugins.pluginKeys.has('columnGroup')) {
       return 'column';
     }
     return undefined;
   }
-  const spec = entry.spec ?? entry.handle?.spec;
-  const explicit =
-    spec?.node?.type ?? spec?.schema?.element?.type ?? spec?.schema?.type;
-  if (typeof explicit === 'string' && explicit.length > 0) return explicit;
   if (kit.schema.element(pluginKey)) return pluginKey;
   if (pluginKey === 'detailsSummary' && kit.schema.element('summary')) {
     return 'summary';
@@ -1750,7 +1714,7 @@ export const buildMarkdownHostFromEditor = (
   editor: Editor,
   options?: Readonly<{ fallbackMath?: boolean }>
 ): CompiledMarkdownHost => {
-  const { kit } = editor;
+  const kit = buildMarkdownKitFromEditor(editor);
   const pluginsByKey = augmentImplicitSubPlugins(kit);
   const useFallbackMath =
     options?.fallbackMath === true &&
@@ -1783,7 +1747,9 @@ export const buildMarkdownHostFromEditor = (
     markdownState,
     pluginsByKey,
     registry,
-    revisionKey: useFallbackMath ? getFallbackMathRevisionKey(kit) : kit,
+    revisionKey: useFallbackMath
+      ? getFallbackMathRevisionKey(kit.plugins)
+      : kit.plugins,
     schema,
     state,
   };

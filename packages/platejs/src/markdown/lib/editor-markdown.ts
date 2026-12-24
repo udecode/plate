@@ -23,17 +23,10 @@ import type {
 } from './types';
 
 const requireMarkdownPort = (editor: Editor): MarkdownApi => {
-  const entry = editor.kit?.pluginsByKey?.get('markdown');
-  if (entry) {
-    const resolved = editor._resolvePlugin('markdown', entry.handle).api as
-      | MarkdownApi
-      | undefined;
-    if (resolved) return resolved;
-  }
   const port = editor.getPort(EditorMarkdownApiPort) as MarkdownApi | undefined;
   if (!port) {
     throw new Error(
-      'MarkdownPlugin is not installed on this editor. Add MarkdownPlugin to plugins/extensions first.'
+      'MarkdownPlugin is not installed on this editor. Add MarkdownPlugin to plugins first.'
     );
   }
   return port;

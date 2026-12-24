@@ -1,7 +1,7 @@
 'use client';
 
 import { BracesIcon } from 'lucide-react';
-import { focusEditor } from 'platejs';
+import { focusEditor, hasPlugin } from 'platejs';
 import { BaseFieldPlugin, fieldInsert, fieldList } from 'platejs/field';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import * as React from 'react';
@@ -30,7 +30,7 @@ export function FieldToolbarButton({
 }: { label?: React.ReactNode } = {}) {
   const editor = useEditor();
 
-  if (!editor.plugin(BaseFieldPlugin).installed) return null;
+  if (!hasPlugin(editor, BaseFieldPlugin)) return null;
 
   return <FieldToolbarButtonInner label={label} />;
 }

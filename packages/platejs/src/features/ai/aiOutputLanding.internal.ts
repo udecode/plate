@@ -1,4 +1,5 @@
 import {
+  type CompiledSchema,
   type Descendant,
   type Editor,
   type ElementNode,
@@ -171,7 +172,7 @@ const hasListItems = (nodes: readonly Descendant[]): boolean =>
 
 export const extractCopiedBlockProps = (
   node: ElementNode,
-  schema?: Editor['read']['schema'],
+  schema?: CompiledSchema,
   options?: Readonly<{ preserveIdentity?: boolean }>
 ): Record<string, unknown> => {
   const props: Record<string, unknown> = {};

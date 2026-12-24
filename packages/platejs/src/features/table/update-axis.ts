@@ -595,7 +595,7 @@ export function insertTableTx(
     input?.colCount ?? input?.cols ?? input?.columns ?? 2,
     2
   );
-  const types = resolveSchemaTableTypes(tx.schema ?? ed.kit?.schema);
+  const types = resolveSchemaTableTypes(tx.schema ?? ed.state?.schema);
   const tableRows: ElementNode[] = Array.from({ length: rows }, (_, r) =>
     r === 0 && input?.header
       ? createEmptyRow(cols, {

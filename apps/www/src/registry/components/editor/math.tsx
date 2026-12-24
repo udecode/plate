@@ -104,7 +104,7 @@ function readParseError(latex: string, options: KatexOptions) {
 
 function isTextSelectedOnMount(
   editor: Editor,
-  element: Parameters<Editor['read']['nodes']['path']>[0],
+  element: Parameters<typeof nodesPath>[1],
   collapsedOnly = false
 ) {
   // Undo and redo restore a selection the user did not move into an equation, so

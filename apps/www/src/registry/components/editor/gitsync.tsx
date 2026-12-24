@@ -19,6 +19,7 @@ import {
   createEditor,
   definePlugin,
   type Descendant,
+  type Editor as PlateEditor,
   type EditorDocumentValue,
   isElementNode,
   isTextNode,
@@ -29,6 +30,9 @@ import {
   valueGet,
   valueReplace,
   childrenGet,
+  decorationFacet,
+  pluginStoreFacet,
+  provide,
 } from 'platejs';
 import {
   type CommentThread,
@@ -537,92 +541,117 @@ const blockCounterparts = new WeakMap<
 >();
 
 /** Highlights branch edits and inline `@file:` references without touching the document. */
-const BranchEditsPlugin = definePlugin('gitsyncBranchEdits', {
-  decorate: {
-    observe: ({ editor, refresh }) =>
-      editor.subscribe((commit) => {
-        // Splitting or merging one block changes which default-branch block its neighbors compare against.
-        if (commit.docChanged) refresh({ nodeKeys: 'all' });
+const BranchEditsPlugin = definePlugin({
+  key: 'gitsyncBranchEdits',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'gitsyncBranchEdits',
+        initialState: {
+          /** Block texts of this unit on the default branch, or `null` when it cannot be parsed. */
+          baseTexts: null as readonly string[] | null,
+        },
       }),
-    read: ({ editor, entry: [block, path], store }) => {
-      if (path.length !== 1) return [];
-      const blockText = nodeText(block);
-      const ranges: Array<{
-        attributes: Record<string, string>;
-        key: string;
-        range: {
-          anchor: { offset: number; path: Path };
-          focus: { offset: number; path: Path };
-        };
-      }> = [];
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            editor,
+            refresh,
+          }: {
+            editor: PlateEditor;
+            refresh: (opts?: { nodeKeys?: 'all' | readonly string[] }) => void;
+          }) =>
+            editor.subscribe((commit) => {
+              // Splitting or merging one block changes which default-branch block its neighbors compare against.
+              if (commit.docChanged) refresh({ nodeKeys: 'all' });
+            }),
+          read: ({
+            editor,
+            entry: [block, path],
+            store,
+          }: {
+            editor: PlateEditor;
+            entry: readonly [Descendant, Path];
+            store: any;
+          }) => {
+            if (path.length !== 1) return [];
+            const blockText = nodeText(block);
+            const ranges: Array<{
+              attributes: Record<string, string>;
+              key: string;
+              range: {
+                anchor: { offset: number; path: Path };
+                focus: { offset: number; path: Path };
+              };
+            }> = [];
 
-      for (const match of blockText.matchAll(/( )?(@file:[^\s,)\]]+)/g)) {
-        const fullStart = match.index;
-        const space = match[1];
-        const ref = match[2];
-        if (space) {
-          const spaceAnchor = pointInBlock(block, path, fullStart);
-          const spaceFocus = pointInBlock(block, path, fullStart + 1);
-          if (spaceAnchor && spaceFocus) {
-            ranges.push({
-              attributes: {
-                className: 'inline-block w-1.5',
-                'data-gitsync-file-ref-gap': '',
-              },
-              key: `gitsync-file-ref-gap:${path[0]}:${fullStart}`,
-              range: { anchor: spaceAnchor, focus: spaceFocus },
-            });
-          }
-        }
-        const refStart = fullStart + (space ? 1 : 0);
-        const refEnd = refStart + ref.length;
-        const anchor = pointInBlock(block, path, refStart);
-        const focus = pointInBlock(block, path, refEnd);
-        if (anchor && focus) {
-          ranges.push({
-            attributes: {
-              className:
-                'inline-block whitespace-nowrap rounded-xs bg-muted/70 px-1 py-0.5 font-mono text-xs leading-tight text-muted-foreground',
-              'data-gitsync-file-ref': '',
-            },
-            key: `gitsync-file-ref:${path[0]}:${refStart}`,
-            range: { anchor, focus },
-          });
-        }
-      }
+            for (const match of blockText.matchAll(/( )?(@file:[^\s,)\]]+)/g)) {
+              const fullStart = match.index;
+              const space = match[1];
+              const ref = match[2];
+              if (space) {
+                const spaceAnchor = pointInBlock(block, path, fullStart);
+                const spaceFocus = pointInBlock(block, path, fullStart + 1);
+                if (spaceAnchor && spaceFocus) {
+                  ranges.push({
+                    attributes: {
+                      className: 'inline-block w-1.5',
+                      'data-gitsync-file-ref-gap': '',
+                    },
+                    key: `gitsync-file-ref-gap:${path[0]}:${fullStart}`,
+                    range: { anchor: spaceAnchor, focus: spaceFocus },
+                  });
+                }
+              }
+              const refStart = fullStart + (space ? 1 : 0);
+              const refEnd = refStart + ref.length;
+              const anchor = pointInBlock(block, path, refStart);
+              const focus = pointInBlock(block, path, refEnd);
+              if (anchor && focus) {
+                ranges.push({
+                  attributes: {
+                    className:
+                      'inline-block whitespace-nowrap rounded-xs bg-muted/70 px-1 py-0.5 font-mono text-xs leading-tight text-muted-foreground',
+                    'data-gitsync-file-ref': '',
+                  },
+                  key: `gitsync-file-ref:${path[0]}:${refStart}`,
+                  range: { anchor, focus },
+                });
+              }
+            }
 
-      const baseTexts = store.get('baseTexts');
-      if (!baseTexts) return ranges;
-      const children = childrenGet(editor);
-      let counterparts = blockCounterparts.get(children);
-      if (!counterparts) {
-        counterparts = pairEntries(baseTexts, children.map(nodeText));
-        blockCounterparts.set(children, counterparts);
-      }
-      const { end, start } = diffWords(
-        counterparts[path[0]] ?? '',
-        blockText
-      ).added;
-      const anchor = pointInBlock(block, path, start);
-      const focus = pointInBlock(block, path, end);
-      if (start !== end && anchor && focus) {
-        ranges.push({
-          attributes: {
-            className:
-              'rounded-sm bg-emerald-500/20 box-decoration-clone ring-1 ring-emerald-500/35 text-emerald-950 dark:bg-emerald-500/22 dark:text-emerald-100',
-            'data-gitsync-branch-edit': '',
+            const baseTexts = store.get('baseTexts');
+            if (!baseTexts) return ranges;
+            const children = childrenGet(editor);
+            let counterparts = blockCounterparts.get(children);
+            if (!counterparts) {
+              counterparts = pairEntries(baseTexts, children.map(nodeText));
+              blockCounterparts.set(children, counterparts);
+            }
+            const { end, start } = diffWords(
+              counterparts[path[0]] ?? '',
+              blockText
+            ).added;
+            const anchor = pointInBlock(block, path, start);
+            const focus = pointInBlock(block, path, end);
+            if (start !== end && anchor && focus) {
+              ranges.push({
+                attributes: {
+                  className:
+                    'rounded-sm bg-emerald-500/20 box-decoration-clone ring-1 ring-emerald-500/35 text-emerald-950 dark:bg-emerald-500/22 dark:text-emerald-100',
+                  'data-gitsync-branch-edit': '',
+                },
+                key: `gitsync-branch-edit:${path[0]}`,
+                range: { anchor, focus },
+              });
+            }
+            return ranges;
           },
-          key: `gitsync-branch-edit:${path[0]}`,
-          range: { anchor, focus },
-        });
-      }
-      return ranges;
-    },
-    static: false,
-  },
-  initialState: {
-    /** Block texts of this unit on the default branch, or `null` when it cannot be parsed. */
-    baseTexts: null as readonly string[] | null,
+          static: false,
+        },
+        pluginKey: 'gitsyncBranchEdits',
+      }),
+    ];
   },
 });
 

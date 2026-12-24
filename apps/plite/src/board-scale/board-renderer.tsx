@@ -1,6 +1,10 @@
 'use client';
 
-import { createEditorView, type NodeKey, childrenGet } from 'platejs';
+import {
+  createView as createRootView,
+  type NodeKey,
+  childrenGet,
+} from 'platejs';
 import { aabbFromRect, createSpatialTree } from 'platejs/board';
 import {
   EditorElement,
@@ -677,7 +681,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
     editor: ReturnType<typeof useEditor>,
     view: BoardView
   ) => {
-    const rootView = createEditorView(editor, { root: view.root });
+    const rootView = createRootView(editor, { root: view.root });
     const tree = createSpatialTree<number>();
     let children: readonly ShapeFields[] | null = null;
     let geometry: ReadonlyArray<readonly unknown[]> = [];
@@ -910,7 +914,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
     'use no memo';
     const editor = useEditor();
     const [rankOf] = React.useState(() => {
-      const rootView = createEditorView(editor, { root: view.root });
+      const rootView = createRootView(editor, { root: view.root });
 
       return (shape: ShapeFields) => stackRankOf(childrenGet(rootView), shape);
     });

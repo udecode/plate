@@ -1,4 +1,4 @@
-import type { Descendant, Editor, ElementNode, Path, Range } from '../../core';
+import type { Descendant, EditorState, ElementNode, Range } from '../../core';
 import type {
   InkPassageCluster,
   InkPassageMark,
@@ -84,60 +84,6 @@ export type CommentMutationResult<T = undefined> =
   | Readonly<{ code?: string; status: 'rejected' }>
   | Readonly<{ status: 'stale' }>;
 
-export type CommentsPluginApi = Readonly<{
-  attachment: (threadId: string) => CommentAttachment | null | undefined;
-  createThread: (
-    input: Readonly<{
-      body: readonly ElementNode[] | string;
-      data?: Readonly<Record<string, unknown>>;
-      history?: 'record' | 'skip';
-      id?: string;
-      signal?: AbortSignal;
-      target:
-        | Readonly<{
-            id: string;
-            members?: readonly CommentChangeMember[];
-            type: 'change';
-          }>
-        | Readonly<{
-            id: string;
-            occurrence?: number;
-            projection?: 'accepted' | 'proposed' | 'stored';
-            quote?: string;
-            root?: string;
-            type: 'element';
-          }>;
-    }>
-  ) => Promise<CommentMutationResult<string>>;
-  edit: (
-    threadId: string,
-    messageId: string,
-    body: readonly ElementNode[] | string,
-    options?: Readonly<{ signal?: AbortSignal }>
-  ) => Promise<CommentMutationResult>;
-  getThread: (threadId: string) => CommentThread | undefined;
-  getThreads: () => readonly CommentThread[];
-  idsAt: (path: Path) => readonly string[];
-  removeMessage: (
-    threadId: string,
-    messageId: string,
-    options?: Readonly<{ signal?: AbortSignal }>
-  ) => Promise<CommentMutationResult>;
-  reopen: (
-    threadId: string,
-    options?: Readonly<{ history?: 'record' | 'skip'; signal?: AbortSignal }>
-  ) => Promise<CommentMutationResult>;
-  reply: (
-    threadId: string,
-    body: readonly ElementNode[] | string,
-    options?: Readonly<{ signal?: AbortSignal }>
-  ) => Promise<CommentMutationResult>;
-  resolve: (
-    threadId: string,
-    options?: Readonly<{ history?: 'record' | 'skip'; signal?: AbortSignal }>
-  ) => Promise<CommentMutationResult>;
-}>;
-
 /** Tool metadata hints exposed to model clients and browser tool hosts. */
 export type EditorToolAnnotation = Readonly<{
   consequentialHint: boolean;
@@ -200,13 +146,13 @@ export type EditorBlockToolSchema = Readonly<{
 
 /** Read-only context passed to structured block tool `read` adapters. */
 export type EditorBlockToolReadContext = Readonly<{
-  read: Editor['read'];
+  read: EditorState;
 }>;
 
 /** Sanitization context passed to structured block tool `build` and `patch` adapters. */
 export type EditorBlockToolWriteContext = Readonly<{
   allowRemoteMediaUrl: (url: string) => boolean;
-  read: Editor['read'];
+  read: EditorState;
 }>;
 
 /**

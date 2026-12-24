@@ -1,4 +1,5 @@
-import { definePlugin as _defineCorePlugin } from './define-plugin';
+import type { Plugin } from './facet';
+import { definePlugin } from './plugin';
 import type { PluginCompartmentValue } from './public-types';
 
 /** Creates a keyed compartment factory for dynamically reconfigurable plugins. */
@@ -6,7 +7,7 @@ export function definePluginCompartment<const TKey extends string>(
   key: TKey
 ): Readonly<{
   readonly key: TKey;
-  readonly of: <const TInput = import('./index').AnyPlugin>(
+  readonly of: <const TInput = Plugin>(
     input: TInput
   ) => PluginCompartmentValue<TKey, TInput>;
 }> {
@@ -18,16 +19,18 @@ export function definePluginCompartment<const TKey extends string>(
 
   return Object.freeze({
     key,
-    of<const TInput = import('./index').AnyPlugin>(
+    of<const TInput = Plugin>(
       input: TInput
     ): PluginCompartmentValue<TKey, TInput> {
       if (typeof input === 'object' && input !== null) {
         const cached = cache.get(input);
         if (cached) return cached as PluginCompartmentValue<TKey, TInput>;
       }
-      const descriptor = _defineCorePlugin({
+      const descriptor = definePlugin({
         key: compartmentKey,
         options: { input },
+        build: ({ options }) =>
+          options.input ? [options.input as Plugin] : [],
       }) as unknown as PluginCompartmentValue<TKey, TInput>;
       if (typeof input === 'object' && input !== null) {
         cache.set(input, descriptor);

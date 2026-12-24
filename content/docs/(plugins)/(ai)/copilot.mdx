@@ -181,11 +181,11 @@ By default, `getPrompt` builds a bounded Fill-In-the-Middle prompt (`<prefix>...
 import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
 import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
-import { nodesBlock } from 'platejs';
+import { type Editor, hasPlugin, nodesBlock } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
-    getPrompt: ({ editor }) => {
+    getPrompt: ({ editor }: { editor: Editor }) => {
       const contextEntry = nodesBlock(editor);
 
       if (!contextEntry) return '';
@@ -193,7 +193,7 @@ CopilotPlugin.configure({
       const result = markdownSerialize(editor, {
         document: { children: [contextEntry[0]] },
         lossPolicy: 'allow',
-        ...(editor.plugin(AuthoredPlugin).installed
+        ...(hasPlugin(editor, AuthoredPlugin)
           ? { projection: 'proposed' as const }
           : {}),
       });
@@ -343,7 +343,13 @@ import { CopilotPlugin } from 'platejs/ai/react';
 CopilotPlugin.configure({
   initialState: {
     completeOptions: {
-      complete: async function* ({ prompt, signal }) {
+      complete: async function* ({
+        prompt,
+        signal,
+      }: {
+        prompt: string;
+        signal: AbortSignal;
+      }) {
         for await (const delta of streamLocalModel(prompt, { signal })) {
           if (signal.aborted) return;
           yield delta;
@@ -361,22 +367,28 @@ CopilotPlugin.configure({
 Control when suggestions are automatically triggered:
 
 ```tsx
-import { BaseParagraphPlugin, nodesBlock, selectionIsAtBlockEnd, selectionIsCollapsed, textString } from 'platejs';
+import {
+  BaseParagraphPlugin,
+  type Editor,
+  nodesBlock,
+  pluginElementType,
+  selectionIsAtBlockEnd,
+  selectionIsCollapsed,
+  textString,
+} from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
-    triggerQuery: ({ editor }) => {
+    triggerQuery: ({ editor }: { editor: Editor }) => {
       const block = nodesBlock(editor);
-      const paragraph = editor.plugin(BaseParagraphPlugin);
-
-      if (!block || block[0].type !== paragraph.schema.type) return false;
+      if (!block || block[0].type !== pluginElementType(editor, BaseParagraphPlugin)) return false;
 
       return (
         selectionIsCollapsed(editor) &&
         selectionIsAtBlockEnd(editor)
       );
     },
-    autoTriggerQuery: ({ editor }) => {
+    autoTriggerQuery: ({ editor }: { editor: Editor }) => {
       const block = nodesBlock(editor);
 
       if (!block) return false;
@@ -490,9 +502,14 @@ Use `createSpeculativeDecorationSource` inside a plugin's `decorate` config to p
 
 ```tsx title="speculative-overlay.tsx" showLineNumbers
 import {
-  createSpeculativeDecorationSource,
-  definePlugin,
+  type Descendant,
+  type Editor,
+  type Path,
   type SpeculativeLaneSnapshot,
+  createSpeculativeDecorationSource,
+  decorationFacet,
+  definePlugin,
+  provide,
 } from 'platejs';
 import { useSpeculativeLane, useSpeculativeLanes } from 'platejs/react';
 
@@ -512,14 +529,25 @@ const dictationDecoration = createSpeculativeDecorationSource<
   ),
 });
 
-export const DictationOverlayPlugin = definePlugin('dictation-overlay', {
-  decorate: {
-    observe: ({ editor, refresh }) =>
-      dictationDecoration.observe?.({ editor, refresh }) ?? (() => {}),
-    read: ({ editor, entry }) =>
-      dictationDecoration.read({ editor, entry }),
-    static: false,
-  },
+export const DictationOverlayPlugin = definePlugin({
+  key: 'dictation-overlay',
+  build: () => [
+    provide(decorationFacet, {
+      decorate: {
+        observe: ({ editor, refresh }: { editor: Editor; refresh: () => void }) =>
+          dictationDecoration.observe?.({ editor, refresh }) ?? (() => {}),
+        read: ({
+          editor,
+          entry,
+        }: {
+          editor: Editor;
+          entry: readonly [Descendant, Path];
+        }) => dictationDecoration.read({ editor, entry }),
+        static: false,
+      },
+      pluginKey: 'dictation-overlay',
+    }),
+  ],
 });
 
 export function DictationStatusBar() {

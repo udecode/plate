@@ -2,11 +2,14 @@ import { parseHtmlToRoot } from '#html-backend-source';
 import { getHtmlDocument } from '#html-platform-source';
 
 import {
-  ContentSlice,
+  type CompiledPlugins,
   type Descendant,
   type DocumentValue,
   type Editor,
+  facet,
+  formatFacet,
   isElementNode,
+  schemaFacet,
 } from '../core';
 import {
   editorHtmlTransfers,
@@ -60,13 +63,13 @@ type Transfer = {
 
 const compiled = new WeakMap<
   Editor,
-  ReturnType<typeof compileMappings> & { kit: Editor['kit'] }
+  ReturnType<typeof compileMappings> & { plugins: CompiledPlugins }
 >();
 
 const mappings = (editor: Editor) => {
   const cached = compiled.get(editor);
-  if (cached?.kit === editor.kit) return cached;
-  const next = { ...compileMappings(editor), kit: editor.kit };
+  if (cached?.plugins === editor.state.plugins) return cached;
+  const next = { ...compileMappings(editor), plugins: editor.state.plugins };
   compiled.set(editor, next);
   return next;
 };
@@ -94,6 +97,24 @@ const finish = (diagnostics: HtmlDiagnostic[]) => {
         ok: true,
       } as const);
 };
+
+const hasSerializeCodec = (c: unknown): boolean =>
+  Array.isArray(c)
+    ? c.some(hasSerializeCodec)
+    : Boolean(c && typeof c === 'object' && 'serialize' in c && c.serialize);
+
+const hasDirectCodec = (c: unknown): boolean =>
+  Array.isArray(c)
+    ? c.some(hasDirectCodec)
+    : Boolean(
+        c &&
+        typeof c === 'object' &&
+        ((c as Record<string, unknown>).compilerCodec === true ||
+          ((typeof (c as Record<string, unknown>).serialize === 'function' ||
+            typeof (c as Record<string, unknown>).deserialize === 'function') &&
+            (!Array.isArray((c as Record<string, unknown>).match) ||
+              typeof (c as Record<string, unknown>).encode === 'function')))
+      );
 
 export function parseMapped(
   editor: Editor,
@@ -128,15 +149,14 @@ export function parseMapped(
   if (!parsed.ok) return parsed;
   if (parsed.skippedPlainTextMatch) return null;
   const { root } = parsed;
+  const htmlCodecs = facet(editor, formatFacet).get('html');
   if (
     root.querySelector(
       'figure img[src],figure video[src],video source[src],:scope > img[src]'
     ) &&
-    editor.kit.pluginsOrdered.some(
-      (e) =>
-        e.formatDeclaration?.html &&
-        typeof e.formatDeclaration.html === 'object' &&
-        'serialize' in e.formatDeclaration.html
+    htmlCodecs &&
+    [...htmlCodecs.entries()].some(
+      ([key, c]) => key !== 'html' && hasSerializeCodec(c)
     )
   ) {
     return undefined;
@@ -230,10 +250,12 @@ export function parseMapped(
   }
   return {
     ...result,
-    slice: ContentSlice.closed(
+    slice: {
       content,
-      Object.keys(roots).length ? { roots } : undefined
-    ),
+      openEnd: 0,
+      openStart: 0,
+      ...(Object.keys(roots).length ? { roots } : {}),
+    },
   };
 }
 
@@ -262,16 +284,15 @@ export function serializeMapped(
   policy: 'allow' | 'reject',
   transfer = false
 ): HtmlSerializeResult | null {
-  const { artifact, custom, getFormatContext, state } = mappings(editor);
+  const { aliases, artifact, custom, getFormatContext, state } =
+    mappings(editor);
   if (!custom) return null;
   const direct = new Set<string>();
-  for (const { elementType, handle, key } of editor.kit.pluginsOrdered) {
-    const type = elementType ?? key;
-    if (
-      typeof handle.spec.formats === 'object' &&
-      handle.spec.formats?.html &&
-      !artifact.serializerIndex.elementsByType.get(type)?.length
-    ) {
+  const htmlCodecs = facet(editor, formatFacet).get('html');
+  for (const [key, codec] of htmlCodecs ?? []) {
+    if (key === 'html' || !codec) continue;
+    const type = aliases.get(key) ?? key;
+    if (!artifact.serializerIndex.elementsByType.get(type)?.length) {
       direct.add(type);
     }
   }
@@ -291,7 +312,7 @@ export function serializeMapped(
   const diagnostics: HtmlDiagnostic[] = [];
   const data = encodeCompiledHtml(
     editor,
-    ContentSlice.closed(document.children),
+    { content: document.children, openEnd: 0, openStart: 0 },
     artifact.serializerIndex,
     state,
     {
@@ -335,7 +356,7 @@ function adaptHtmlNodes(
   editor: Editor,
   nodes: readonly Descendant[]
 ): readonly Descendant[] {
-  const s = editor.kit.schema.nodes;
+  const s = editor.state.schema.nodes;
   const heading = s.has('heading') && !s.has('h1');
   const tbl = s.has('table');
   const rename: Record<string, string> = {};
@@ -376,17 +397,17 @@ export function canMap(editor: Editor, source: string) {
     entry.parse = (html) => adaptHtmlNodes(editor, rawParse(html));
   }
   if (!getHtmlDocument()) return false;
-  const { pluginsByKey, pluginsOrdered } = editor.kit;
+  const { plugins, schema } = editor.state;
+  const pluginsByKey = plugins.pluginKeys;
+  const htmlCodecs = plugins.getFacet(formatFacet).get('html');
   if (
     pluginsByKey.has('columnGroup') ||
     pluginsByKey.has('details') ||
     pluginsByKey.has('list') ||
-    pluginsOrdered.some(
-      ({ handle, key }) =>
-        key !== 'html' &&
-        typeof handle.spec.formats === 'object' &&
-        handle.spec.formats?.html
-    )
+    (htmlCodecs &&
+      [...htmlCodecs.entries()].some(
+        ([key, codec]) => key !== 'html' && hasDirectCodec(codec)
+      ))
   ) {
     return false;
   }
@@ -396,12 +417,19 @@ export function canMap(editor: Editor, source: string) {
   ) {
     return true;
   }
+  const hasMarkSchema = plugins
+    .getFacet(schemaFacet)
+    .some(
+      (s) =>
+        s.kind === 'mark' ||
+        (s.kind === 'raw' &&
+          s.schema !== null &&
+          typeof s.schema === 'object' &&
+          'mark' in s.schema)
+    );
   if (
-    pluginsOrdered.some(
-      ({ key, schemaDeclaration }) =>
-        COMPILER_OWNED_PLUGINS.has(key) ||
-        (!!schemaDeclaration && 'mark' in schemaDeclaration)
-    ) &&
+    (plugins.pluginOrder.some((key) => COMPILER_OWNED_PLUGINS.has(key)) ||
+      hasMarkSchema) &&
     !mappings(editor).custom
   ) {
     return false;
@@ -416,10 +444,10 @@ export function canMap(editor: Editor, source: string) {
   const { artifact, custom } = mappings(editor);
   if (custom) return true;
   const mapped = new Set(artifact.rules.map((r) => r.owner));
-  return pluginsOrdered.every(
-    (e) =>
-      mapped.has(e.key) ||
-      (e.key === 'mediaEmbed' && !/<(?:iframe|figure)\b/i.test(source)) ||
-      (!e.elementType && !e.schemaDeclaration)
+  return plugins.pluginOrder.every(
+    (key) =>
+      mapped.has(key) ||
+      (key === 'mediaEmbed' && !/<(?:iframe|figure)\b/i.test(source)) ||
+      !schema.nodes.has(key)
   );
 }

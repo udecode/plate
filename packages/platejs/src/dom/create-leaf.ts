@@ -1,10 +1,14 @@
-import type {
-  CompiledKit,
-  Descendant,
-  DOMLeafSpecHint,
-  NodeKey,
-  Path,
-  TextNode,
+import {
+  type CompiledPlugins,
+  type CompiledSchema,
+  type Descendant,
+  domLeafSpecFacet,
+  type DOMLeafSpecHint,
+  type Editor,
+  injectFacet,
+  type NodeKey,
+  type Path,
+  type TextNode,
 } from '../core';
 import {
   injectProps,
@@ -18,11 +22,11 @@ import type { DOMSpec } from './types';
 
 export { isPlainTextLeaf, LEAF_MARK_TAGS as nativeMarks };
 
-export const canRenderPlainText = (spec?: DOMSpec, kit?: CompiledKit) =>
+export const canRenderPlainText = (spec?: DOMSpec, plugins?: CompiledPlugins) =>
   !spec?.leaf &&
   !spec?.decorateTextLeaf &&
-  !kit?.domLeafSpecs.length &&
-  !kit?.injects.length;
+  !plugins?.getFacet(domLeafSpecFacet).length &&
+  !plugins?.getFacet(injectFacet).length;
 
 type Attrs = Record<string, string | undefined>;
 
@@ -51,6 +55,14 @@ function textHostElement(el: HTMLElement, key?: NodeKey) {
   return el;
 }
 
+export function createEmptyZeroWidthSpan(doc: Document, emptyBlock: boolean) {
+  const zw = doc.createElement('span');
+  zw.setAttribute('data-editor-zero-width', emptyBlock ? 'n' : 'z');
+  zw.setAttribute('data-editor-length', '0');
+  zw.append(emptyBlock ? doc.createElement('br') : '\uFEFF');
+  return zw;
+}
+
 const AUTHORED_ATTR_RE = /^data-editor-authored-/i;
 const COMMENT_ATTR_RE = /^data-comment(?:-ids?|-active)?$/i;
 
@@ -60,12 +72,13 @@ export function createLeafDomNode(
   path: Path,
   domSpec: DOMSpec | undefined,
   soleChild: boolean,
-  kit?: CompiledKit,
+  plugins?: CompiledPlugins,
   trailing = false,
   inline = false,
   resolveKey?: (node: Descendant) => NodeKey,
   editor?: unknown,
-  readOnly = false
+  readOnly = false,
+  schema?: CompiledSchema
 ): HTMLElement {
   const nodeKey = resolveKey?.(leaf);
   const host = textHostElement(doc.createElement('span'), nodeKey);
@@ -91,19 +104,15 @@ export function createLeafDomNode(
       inner.appendChild(trail);
     }
   } else if (!text) {
-    const zw = doc.createElement('span');
-    const block = soleChild && !inline;
-    zw.setAttribute('data-editor-zero-width', block ? 'n' : 'z');
-    zw.setAttribute('data-editor-length', '0');
-    zw.append(block ? doc.createElement('br') : '\uFEFF');
-    inner = zw;
+    inner = createEmptyZeroWidthSpan(doc, soleChild && !inline);
   } else {
     inner = doc.createTextNode(extra ? `${text}\n` : text);
   }
   const override = domSpec?.leaf;
-  const specs = kit?.domLeafSpecs ?? [];
+  const specs = plugins?.getFacet(domLeafSpecFacet) ?? [];
+  const hasInjects = Boolean(plugins?.getFacet(injectFacet).length);
   const custom = Boolean(override || specs.length);
-  if (!custom && !kit?.injects.length && isPlainTextLeaf(leaf)) {
+  if (!custom && !hasInjects && isPlainTextLeaf(leaf)) {
     if (isString) setString(host);
     host.append(inner);
     return host;
@@ -155,12 +164,18 @@ export function createLeafDomNode(
     Object.assign(style, spec.style);
   }
   let mergedClass = classes.join(' ');
-  if (kit?.injects.length) {
+  const resolvedSchema =
+    schema ??
+    (editor && typeof editor === 'object' && 'state' in editor
+      ? (editor as Editor).state.schema
+      : undefined);
+  if (hasInjects && plugins && resolvedSchema) {
     const injected = injectProps(
       { attrs, className: mergedClass, style },
       leaf,
       path,
-      kit,
+      plugins,
+      resolvedSchema,
       editor,
       readOnly,
       (key, value) => {

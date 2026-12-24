@@ -1,14 +1,23 @@
 import {
   type CapabilitySlot,
+  capabilityFacet,
   type Commit,
+  commitListener,
+  componentFacet,
+  contributionFacet,
+  decorationFacet,
   type StateStore,
   type Transaction,
   type DocumentValue,
+  type ElementNode,
+  facet,
   type Step,
   type NodeKey,
   getNodeAt,
+  getPluginStore,
   createPortToken,
   HOOK_INTERCEPT_TX,
+  lifecycleFacet,
   LockPolicyPort,
   mapPoint,
   definePlugin,
@@ -19,7 +28,10 @@ import {
   type Path,
   pathEquals,
   pathStartsWith,
+  type Plugin,
+  pluginStoreFacet,
   type Point,
+  provide,
   type Range,
   type RootKey,
   nodeFindTextRanges,
@@ -696,7 +708,7 @@ function createController(host: import('../../core').SessionHost) {
     reset = false,
     retry = false
   ) {
-    const doc = transaction?.value() ?? valueGet(editor);
+    const doc = transaction?.getValue() ?? valueGet(editor);
     let next: Scan;
     try {
       try {
@@ -781,7 +793,7 @@ function createController(host: import('../../core').SessionHost) {
       rescan(editor, store, [], false);
     }
     return tx.steps.length
-      ? scan(editor, tx.value(), tx.steps.slice(draftSteps ?? 0))
+      ? scan(editor, tx.getValue(), tx.steps.slice(draftSteps ?? 0))
       : current;
   }
   function replace(
@@ -848,7 +860,9 @@ function createController(host: import('../../core').SessionHost) {
       boundStore = undefined;
     },
     api(editor: Editor, store?: StateStore<FindPluginState>) {
-      const resolvedStore = store ? bindStore(store) : undefined;
+      const resolvedStore = bindStore(
+        store ?? getPluginStore<FindPluginState>(editor, 'find')
+      );
       return {
         find: (query: string, opts?: FindOptions) => {
           const doc = valueGet(editor);
@@ -898,7 +912,9 @@ function createController(host: import('../../core').SessionHost) {
       };
     },
     commands(editor: Editor, store?: StateStore<FindPluginState>) {
-      const resolvedStore = store ? bindStore(store) : undefined;
+      const resolvedStore = bindStore(
+        store ?? getPluginStore<FindPluginState>(editor, 'find')
+      );
       return {
         replace: (replacement: string, opts?: FindReplaceOptions) =>
           replace(
@@ -994,9 +1010,12 @@ function writable(editor: Editor, tx: Transaction, { anchor, focus }: Range) {
   if (editor.getPort(LockPolicyPort)?.isPathLocked(anchor.path, anchor.root)) {
     return false;
   }
-  const checks = editor.kit.pluginsOrdered.flatMap(
-    ({ handle }) => handle.spec.contributions ?? []
-  );
+  const checks = facet(editor, contributionFacet)
+    .filter(
+      (item) =>
+        item.id === 'content.non-writable' && typeof item.value === 'function'
+    )
+    .map((item) => item.value as (node: ElementNode) => unknown);
   const nodes = tx.children(anchor.root ?? 'main');
   function visit(node: Descendant, path: Path): boolean {
     if (
@@ -1013,19 +1032,8 @@ function writable(editor: Editor, tx: Transaction, { anchor, focus }: Range) {
       return false;
     }
     if (isElementNode(node)) {
-      for (const rule of checks) {
-        if (
-          rule &&
-          typeof rule === 'object' &&
-          'point' in rule &&
-          rule.point &&
-          typeof rule.point === 'object' &&
-          'id' in rule.point &&
-          rule.point.id === 'content.non-writable' &&
-          'value' in rule &&
-          typeof rule.value === 'function' &&
-          rule.value(node)
-        ) {
+      for (const check of checks) {
+        if (check(node)) {
           return false;
         }
       }
@@ -1062,84 +1070,73 @@ const capability: CapabilitySlot = {
 };
 
 /** Document-wide search, navigation and replacement with view-local highlights. */
-export const BaseFindPlugin = definePlugin({
+export const BaseFindPlugin = definePlugin<BaseFindPluginOptions>({
+  build: ({ options }) => {
+    const plugins: Plugin[] = [
+      provide(capabilityFacet, capability),
+      provide(pluginStoreFacet, {
+        initialState: (): FindPluginState => ({
+          activeIndex: -1,
+          activeMatch: null,
+          caseSensitive: options.caseSensitive ?? false,
+          count: 0,
+          error: null,
+          query: options.query ?? '',
+          regexp: options.regexp ?? false,
+          version: 0,
+          wholeWord: options.wholeWord ?? false,
+        }),
+        key: 'find',
+      }),
+      provide(lifecycleFacet, {
+        key: 'find',
+        mount: ({ editor }) => {
+          editor
+            .getPort(port)
+            ?.bindStore(getPluginStore<FindPluginState>(editor, 'find'));
+        },
+      }),
+      provide(commitListener, ({ commit, editor }) => {
+        const ctrl = editor.getPort(port);
+        if (!ctrl) return;
+        const store = getPluginStore<FindPluginState>(editor, 'find');
+        ctrl.bindStore(store);
+        ctrl.commit(editor, store, commit);
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            editor,
+            refresh,
+          }: {
+            editor: Editor;
+            refresh: (opts: { nodeKeys: NodeKey[] | 'all' }) => void;
+          }) => controller(editor).observe(editor, refresh),
+          read: ({
+            editor,
+            entry,
+          }: {
+            editor: Editor;
+            entry: readonly [Descendant, Path];
+          }) => editor.getPort(port)?.read(editor, entry) ?? [],
+          static: false,
+        },
+        pluginKey: 'find',
+      }),
+    ];
+    if (options.component != null) {
+      plugins.push(
+        provide(componentFacet, {
+          component: options.component,
+          pluginKey: 'find',
+          type: 'find',
+        })
+      );
+    }
+    return plugins;
+  },
   key: 'find',
   options: DEFAULT_FIND_OPTIONS,
-  capabilities: [capability],
-  activate: (ctx: Record<string, unknown>) => {
-    const editor = ctx.editor as Editor;
-    const state = ctx.state as StateStore<FindPluginState>;
-    editor.getPort(port)?.bindStore(state);
-  },
-  stateFields: (): FindPluginState => ({
-    activeIndex: -1,
-    activeMatch: null,
-    caseSensitive: false,
-    count: 0,
-    error: null,
-    query: '',
-    regexp: false,
-    version: 0,
-    wholeWord: false,
-  }),
-  api: ({ editor, state }) => {
-    controller(editor).bindStore(state);
-    return {
-      find: (query: string, opts?: FindOptions) =>
-        findMatches(editor, query, opts),
-      getQuery: () => findGetQuery(editor),
-      matchAt: (point: Point) => findMatchAt(editor, point),
-      matches: (opts?: { root?: RootKey }) => findGetMatches(editor, opts),
-      move: (delta: -1 | 1) => findMove(editor, delta),
-      search: (query: string, opts?: FindOptions) =>
-        findSearch(editor, query, opts),
-      setActiveIndex: (index: number) => findSetActiveIndex(editor, index),
-    };
-  },
-  commands: ({ editor, state }) => {
-    controller(editor).bindStore(state);
-    return {
-      replace: (replacement: string, opts?: FindReplaceOptions) =>
-        findReplace(editor, replacement, opts),
-      replaceAll: (replacement: string, opts?: FindReplaceOptions) =>
-        findReplaceAll(editor, replacement, opts),
-      select: () => findSelect(editor),
-      setQuery: (query: string) => findSetQuery(editor, query),
-    };
-  },
-  on: {
-    commit: ({
-      editor,
-      state,
-      commit,
-    }: {
-      editor: Editor;
-      state: StateStore<FindPluginState>;
-      commit: Commit;
-    }) => {
-      const ctrl = editor.getPort(port);
-      if (!ctrl) return;
-      ctrl.bindStore(state);
-      ctrl.commit(editor, state, commit);
-    },
-  },
-  decorate: {
-    static: false,
-    read: ({
-      editor,
-      entry,
-    }: {
-      editor: Editor;
-      entry: readonly [Descendant, Path];
-    }) => editor.getPort(port)?.read(editor, entry) ?? [],
-    observe: ({
-      editor,
-      refresh,
-    }: {
-      editor: Editor;
-      refresh: (opts: { nodeKeys: NodeKey[] | 'all' }) => void;
-    }) => controller(editor).observe(editor, refresh),
-  },
 });
 
 /** Runs a stateless text match scan across every root in `editor` without mutating search state. */

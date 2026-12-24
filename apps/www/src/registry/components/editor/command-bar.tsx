@@ -3,13 +3,21 @@
 import { ArrowLeftIcon, CheckIcon } from 'lucide-react';
 import {
   type Anchor,
-  IS_APPLE,
-  type Range,
+  editOnlyFacet,
   focusEditor,
   getEditableElement,
+  getPluginStore,
+  getPluginViewStore,
+  hasPlugin,
+  IS_APPLE,
+  keymap,
+  pluginStoreFacet,
+  provide,
+  type Range,
   resolveWindow,
   selectionGet,
   selectionSet,
+  slotFacet,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
@@ -396,19 +404,21 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
       (state.request.host === null ||
         editableRef.current === state.request.host)
   );
-  const extraCommands = usePluginStore(CommandBarPlugin, 'commands');
-  const slashPlugin = editor.plugin(SlashPlugin);
+  const extraCommands = usePluginStore<
+    typeof CommandBarPlugin,
+    readonly EditorCommandBarAction[]
+  >(CommandBarPlugin, 'commands');
+  const slashInstalled = hasPlugin(editor, SlashPlugin);
 
   React.useEffect(() => {
     const mounted = editableRef.current;
 
     return () => {
-      const current = editor.plugin(CommandBarPlugin);
-
       if (
         mounted !== null &&
-        current.installed &&
-        current.viewStore.get('request')?.host === mounted
+        hasPlugin(editor, CommandBarPlugin) &&
+        getPluginViewStore(editor, CommandBarPlugin).get('request')?.host ===
+          mounted
       ) {
         closeCommandBar(editor);
       }
@@ -440,12 +450,14 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
   const slashGroups = React.useMemo(() => {
     if (!open) return [];
 
-    const appItems = slashPlugin.installed
-      ? slashPlugin.store.get('items')
+    const appItems = slashInstalled
+      ? (getPluginStore(editor, SlashPlugin).get('items') as Parameters<
+          typeof getAvailableSlashGroups
+        >[1])
       : [];
 
     return getAvailableSlashGroups(editor, appItems);
-  }, [editor, open, slashPlugin]);
+  }, [editor, open, slashInstalled]);
 
   const mergedGroups = React.useMemo(() => {
     const extraByGroup = new Map(groupCommandBarActions(extraCommands));
@@ -739,23 +751,29 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
 
 /** Closes the command bar in `editor`'s active view. */
 export function closeCommandBar(editor: Editor): void {
-  const portal = editor.plugin(CommandBarPlugin);
-  if (!portal.installed) return;
-  const current = portal.viewStore.get('request');
+  if (!hasPlugin(editor, CommandBarPlugin)) return;
+  const viewStore = getPluginViewStore<{ request: CommandBarRequest | null }>(
+    editor,
+    CommandBarPlugin
+  );
+  const current = viewStore?.get('request');
 
   current?.anchor?.release();
-  portal.viewStore.set({ request: null });
+  viewStore?.set({ request: null });
 }
 
 /** Opens the command bar in `editor`'s active view. */
 export function openCommandBar(editor: Editor): void {
   if (editor.state.readOnly) return;
-  const portal = editor.plugin(CommandBarPlugin);
-  if (!portal.installed) return;
-  const current = portal.viewStore.get('request');
+  if (!hasPlugin(editor, CommandBarPlugin)) return;
+  const viewStore = getPluginViewStore<{ request: CommandBarRequest | null }>(
+    editor,
+    CommandBarPlugin
+  );
+  const current = viewStore?.get('request');
 
   current?.anchor?.release();
-  portal.viewStore.set({
+  viewStore?.set({
     request: {
       anchor: captureSelectionAnchor(editor),
       host: getEditableElement(editor),
@@ -765,9 +783,12 @@ export function openCommandBar(editor: Editor): void {
 
 /** Toggles the command bar in `editor`'s active view. */
 export function toggleCommandBar(editor: Editor): void {
-  const portal = editor.plugin(CommandBarPlugin);
-  if (!portal.installed) return;
-  if (portal.viewStore.get('request')) {
+  if (!hasPlugin(editor, CommandBarPlugin)) return;
+  const viewStore = getPluginViewStore<{ request: CommandBarRequest | null }>(
+    editor,
+    CommandBarPlugin
+  );
+  if (viewStore?.get('request')) {
     closeCommandBar(editor);
   } else {
     openCommandBar(editor);
@@ -779,29 +800,33 @@ export function toggleCommandBar(editor: Editor): void {
  * `LinkPlugin`'s `mod+k` stays collision-free. Stores its open request and
  * selection anchor in `initialViewState` so each mounted view stays isolated.
  */
-export const CommandBarPlugin = definePlugin('commandBar', {
-  api: ({ editor }) => ({
-    close: () => closeCommandBar(editor),
-    open: () => openCommandBar(editor),
-    toggle: () => toggleCommandBar(editor),
-  }),
-  editOnly: true,
-  initialState: {
-    commands: [] as readonly EditorCommandBarAction[],
-  },
-  initialViewState: (): { request: CommandBarRequest | null } => ({
-    request: null,
-  }),
-  slots: { afterEditable: EditorCommandBar },
-}).extend(({ api }) => ({
-  shortcuts: {
-    open: {
-      keys: 'mod+shift+k',
-      handler: () => {
-        api.toggle();
+export const CommandBarPlugin = definePlugin({
+  key: 'commandBar',
+  build: () => [
+    provide(editOnlyFacet, { key: 'commandBar', policy: true }),
+    provide(pluginStoreFacet, {
+      initialState: {
+        commands: [] as readonly EditorCommandBarAction[],
       },
-    },
-  },
-}));
+      initialViewState: (): { request: CommandBarRequest | null } => ({
+        request: null,
+      }),
+      key: 'commandBar',
+    }),
+    provide(slotFacet, {
+      component: EditorCommandBar,
+      name: 'afterEditable',
+      pluginKey: 'commandBar',
+    }),
+    keymap('commandBar', {
+      open: {
+        handler: ({ editor }) => {
+          toggleCommandBar(editor);
+        },
+        keys: 'mod+shift+k',
+      },
+    }),
+  ],
+});
 
 export const CommandBarKit = [CommandBarPlugin];

@@ -47,6 +47,8 @@ import {
   scrollEditor,
   selectionGet,
   selectionNodeEntries,
+  getPluginStore,
+  hasPlugin,
 } from 'platejs';
 import { type AIDiffSegment, computeAIDraftDiff } from 'platejs/ai';
 import {
@@ -664,9 +666,9 @@ export function AIMenu() {
   const hasSuggestion = mode === 'suggestion' && changeId !== null;
   const isSelecting = useEditorSelector((current) => {
     const selection = selectionGet(current);
-    const table = current.plugin(BaseTablePlugin);
     const hasTableCells =
-      table.installed && (tableSelection(current)?.cells?.length ?? 0) > 0;
+      hasPlugin(current, BaseTablePlugin) &&
+      (tableSelection(current)?.cells?.length ?? 0) > 0;
 
     return (
       (!!selection && rangeIsExpanded(selection)) ||
@@ -682,9 +684,7 @@ export function AIMenu() {
 
   const anchorNode = useEditorSelector((current) => {
     if (!storeOpen) return null;
-
-    const table = current.plugin(BaseTablePlugin);
-    const lastTableCell = table.installed
+    const lastTableCell = hasPlugin(current, BaseTablePlugin)
       ? (tableSelection(current)?.cells?.at(-1)?.[0] ?? null)
       : null;
 
@@ -978,10 +978,8 @@ export function AIMenu() {
   }, [inlineHost, statusVisible]);
 
   const close = () => {
-    const ai = editor.plugin(AIPlugin);
-
     aiHide(editor);
-    if (ai.store.get('open')) return false;
+    if (getPluginStore(editor, AIPlugin).get('open')) return false;
 
     allowPresetHighlightRef.current = true;
     lastMatchedValueRef.current = null;
@@ -1165,7 +1163,9 @@ export function AIMenu() {
     if (!handoff) return;
 
     const excerpt = readAISelectionExcerpt(editor);
-    const draft = editor.plugin(AIPlugin).store.get('draftNodes');
+    const draft = getPluginStore(editor, AIPlugin).get(
+      'draftNodes'
+    ) as readonly Descendant[];
 
     handoff({
       ...(draft.length > 0
@@ -1532,9 +1532,7 @@ function AIAskAnswer({
   const streaming = ask.status === 'streaming';
   const answer = streaming ? deferredAnswer : ask.answer;
   const fragment = useEditorSelector((currentEditor) => {
-    const markdown = currentEditor.plugin(MarkdownPlugin);
-
-    if (!markdown.installed || !answer) return null;
+    if (!hasPlugin(currentEditor, MarkdownPlugin) || !answer) return null;
 
     const parsed = markdownParseSlice(currentEditor, answer, {
       lossPolicy: 'allow',
@@ -1949,10 +1947,8 @@ const discardDraftItem: AIMenuItem = {
   icon: <X />,
   label: 'Discard',
   run: ({ editor }) => {
-    const ai = editor.plugin(AIPlugin);
-
     aiHide(editor);
-    if (!ai.store.get('open')) focusEditor(editor);
+    if (!getPluginStore(editor, AIPlugin).get('open')) focusEditor(editor);
   },
   value: 'discard',
 };
@@ -2050,8 +2046,8 @@ function AIMenuItems({
   subMenu: AISubMenu | null;
 }) {
   const editor = useEditor();
-  const commentsInstalled = editor.plugin(CommentsPlugin).installed;
-  const canSuggest = editor.plugin(AuthoredPlugin).installed;
+  const commentsInstalled = hasPlugin(editor, CommentsPlugin);
+  const canSuggest = hasPlugin(editor, AuthoredPlugin);
   const syncApi = useSyncApi(editor);
   const suggestOnly =
     useSyncStatus(syncApi ? editor : null).access === 'suggest';

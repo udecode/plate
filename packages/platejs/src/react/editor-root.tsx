@@ -32,7 +32,7 @@ import {
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import type { CoreEditorViewScope } from '../core/editor-types';
-import { createCoreEditorView, reviveEditorView } from '../core/scope';
+import { createView, reviveEditorView } from '../core/scope';
 import {
   setEditorViewAuthored,
   type ViewAuthoredState,
@@ -127,7 +127,10 @@ function findAdjacentEditableExitPoint(
     idx += step
   ) {
     const candidate = children[idx];
-    if (!isElementNode(candidate) || editor.kit.schema.isVoid(candidate.type)) {
+    if (
+      !isElementNode(candidate) ||
+      editor.state.schema.isVoid(candidate.type)
+    ) {
       continue;
     }
     const base =
@@ -186,15 +189,35 @@ function focusParentWithSelection(
   );
 }
 
-function buildViewScope(
+export function buildViewScope(
   editor: Editor,
-  props: Pick<EditorRootProps, 'authored' | 'lens' | 'readOnly' | 'root'>
+  props: {
+    readonly author?: unknown;
+    readonly authorId?: unknown;
+    readonly authored?: EditorRootAuthoredOptions | Record<string, unknown>;
+    readonly lens?: unknown;
+    readonly projection?: unknown;
+    readonly readOnly?: boolean;
+    readonly root?: string | null;
+  },
+  rawOptions?: Record<string, unknown>
 ): CoreEditorViewScope {
   const { authored, lens: rawLens, readOnly, root } = props;
+  const authoredRec = authored as
+    | {
+        readonly authorId?: string;
+        readonly intent?: string;
+        readonly mode?: string;
+        readonly preview?: string;
+        readonly proposeOnly?: boolean;
+      }
+    | undefined;
+  const rawProj =
+    (typeof props.projection === 'string' && props.projection) ||
+    (typeof authoredRec?.preview === 'string' && authoredRec.preview) ||
+    undefined;
   const projectionMode =
-    authored?.preview === 'accepted' || authored?.preview === 'proposed'
-      ? authored.preview
-      : undefined;
+    rawProj === 'accepted' || rawProj === 'proposed' ? rawProj : undefined;
   const authoredPort = projectionMode
     ? (editor.getPort(AuthoredPolicyPort) as
         | {
@@ -209,15 +232,27 @@ function buildViewScope(
     rawLens &&
     rawLens !== 'allow-all' &&
     typeof rawLens === 'object' &&
-    typeof rawLens.projectValue === 'function'
-      ? rawLens
+    typeof (rawLens as { readonly projectValue?: unknown }).projectValue ===
+      'function'
+      ? (rawLens as CoreEditorViewScope['lens'])
       : undefined;
+  const authorObj =
+    props.author && typeof props.author === 'object'
+      ? (props.author as { readonly id?: unknown })
+      : null;
+  const userId = [
+    props.authorId,
+    authoredRec?.authorId,
+    authorObj?.id,
+    props.author,
+  ].find((v): v is string => typeof v === 'string');
   const scopedAuthored =
-    authored &&
-    (authored.preview !== undefined ||
-      authored.intent === 'propose' ||
-      authored.proposeOnly ||
-      authored.mode === 'propose-only')
+    !rawOptions &&
+    authoredRec &&
+    (authoredRec.preview !== undefined ||
+      authoredRec.intent === 'propose' ||
+      authoredRec.proposeOnly ||
+      authoredRec.mode === 'propose-only')
       ? authored
       : undefined;
   return {
@@ -230,7 +265,7 @@ function buildViewScope(
           projectionMode,
         }
       : {}),
-    rawOptions: {
+    rawOptions: rawOptions ?? {
       ...(scopedAuthored ? { authored: scopedAuthored } : {}),
       ...(lens ? { lens } : {}),
       ...(readOnly !== undefined ? { readOnly } : {}),
@@ -238,24 +273,64 @@ function buildViewScope(
     },
     ...(readOnly !== undefined ? { readOnly } : {}),
     ...(typeof root === 'string' ? { root } : {}),
-    ...(typeof authored?.authorId === 'string'
-      ? { userId: authored.authorId }
-      : {}),
+    ...(userId !== undefined ? { userId } : {}),
   };
 }
 
-function bindNestedExitKeys(
+export interface NestedExitHooks {
+  readonly findExitPoint?: (
+    parentEditor: Editor,
+    hostPath: Path,
+    direction: 'backward' | 'forward'
+  ) => Point | null;
+  readonly focusParent?: (
+    parentEditor: Editor,
+    parentEditable: HTMLElement,
+    selection: Selection
+  ) => void;
+  readonly getEditable?: (editor: Editor) => HTMLElement | null;
+  readonly isTextControl?: (target: EventTarget | null) => boolean;
+  readonly resolveHostPath?: (
+    parentEditor: Editor,
+    elementCtx: any,
+    nestedEditable: HTMLElement,
+    parentEditable: HTMLElement
+  ) => Path | null;
+  readonly subscribeEditable?: (
+    editor: Editor,
+    onChange: () => void
+  ) => () => void;
+}
+
+export function bindNestedExitKeys(
   activeEditor: Editor,
   parentEditor: Editor,
-  nestedRef: React.RefObject<boolean | EditorRootNestedOptions | undefined>,
-  parentElCtxRef: React.RefObject<{ readonly path: Path } | null>
+  nestedRef: React.RefObject<
+    | boolean
+    | {
+        readonly exitOnEscape?: 'after' | 'before' | 'block' | 'none' | false;
+        readonly exitOnTab?: boolean;
+        readonly onExit?: (direction: any) => any;
+        readonly undo?: 'host' | 'local';
+      }
+    | undefined
+  >,
+  parentElCtxRef: React.RefObject<any>,
+  hooks?: NestedExitHooks
 ): () => void {
+  const getEditable = hooks?.getEditable ?? getMountedEditable;
+  const isTextControl =
+    hooks?.isTextControl ??
+    ((t: EventTarget | null) => isNativeTextControlElement(t as Node | null));
+  const resolveHost = hooks?.resolveHostPath ?? resolveHostBlockPath;
+  const findExit = hooks?.findExitPoint ?? findAdjacentEditableExitPoint;
+  const focusParent = hooks?.focusParent ?? focusParentWithSelection;
   let boundEl: HTMLElement | null = null;
   const handleKeyDown = (event: KeyboardEvent) => {
     if (!boundEl || event.defaultPrevented || isComposingKeyEvent(event)) {
       return;
     }
-    const parentEditable = getMountedEditable(parentEditor);
+    const parentEditable = getEditable(parentEditor);
     if (
       !parentEditable ||
       parentEditable === boundEl ||
@@ -265,10 +340,9 @@ function bindNestedExitKeys(
     }
     const rawCfg = nestedRef.current;
     if (!rawCfg) return;
-    const cfg: EditorRootNestedOptions =
-      typeof rawCfg === 'object' ? rawCfg : {};
+    const cfg = typeof rawCfg === 'object' ? rawCfg : {};
     const target = (event.composedPath?.()[0] ?? event.target) as Node | null;
-    if (cfg.undo === 'host' && !isNativeTextControlElement(target)) {
+    if (cfg.undo === 'host' && !isTextControl(target)) {
       const mod = usesAppleDOMHotkeys()
         ? event.metaKey && !event.ctrlKey
         : event.ctrlKey && !event.metaKey;
@@ -300,7 +374,7 @@ function bindNestedExitKeys(
             : 'forward'
           : null;
     if (!direction) return;
-    const hostPath = resolveHostBlockPath(
+    const hostPath = resolveHost(
       parentEditor,
       parentElCtxRef.current,
       boundEl,
@@ -313,14 +387,14 @@ function bindNestedExitKeys(
     const exitPoint =
       direction === 'block'
         ? null
-        : findAdjacentEditableExitPoint(
+        : findExit(
             parentEditor,
             hostPath,
             direction === 'before' || direction === 'backward'
               ? 'backward'
               : 'forward'
           );
-    focusParentWithSelection(
+    focusParent(
       parentEditor,
       parentEditable,
       exitPoint
@@ -329,18 +403,25 @@ function bindNestedExitKeys(
     );
   };
   const syncBinding = () => {
-    const nextEl = getMountedEditable(activeEditor);
+    const nextEl = getEditable(activeEditor);
     if (nextEl === boundEl) return;
     if (boundEl) boundEl.removeEventListener('keydown', handleKeyDown, true);
     boundEl = nextEl;
     if (boundEl) boundEl.addEventListener('keydown', handleKeyDown, true);
   };
   syncBinding();
-  const unsubRoots = subscribeMountedRoots(activeEditor, syncBinding);
-  const unsubCommits = activeEditor.subscribe(syncBinding);
+  const unsub = hooks?.subscribeEditable
+    ? hooks.subscribeEditable(activeEditor, syncBinding)
+    : (() => {
+        const unsubRoots = subscribeMountedRoots(activeEditor, syncBinding);
+        const unsubCommits = activeEditor.subscribe(syncBinding);
+        return () => {
+          unsubRoots();
+          unsubCommits();
+        };
+      })();
   return () => {
-    unsubRoots();
-    unsubCommits();
+    unsub();
     if (boundEl) boundEl.removeEventListener('keydown', handleKeyDown, true);
     boundEl = null;
   };
@@ -389,7 +470,7 @@ export function EditorRoot(props: EditorRootProps): ReactElement {
   const scopedView = useMemo(
     () =>
       needsScopedView
-        ? createCoreEditorView(
+        ? createView(
             editor,
             buildViewScope(editor, { authored, lens, readOnly, root })
           )

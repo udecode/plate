@@ -11,6 +11,7 @@ import {
   rangeEquals,
   selectionRoot,
 } from '../core';
+import { defineBuiltinPlugin } from '../core/plugin';
 import type {
   DocumentMigration,
   DocumentMigrationContext,
@@ -131,7 +132,9 @@ let cachedStandaloneTarget:
 
 const getDefaultStandaloneTarget = () => {
   if (cachedStandaloneTarget) return cachedStandaloneTarget;
-  const plugins = DEFAULT_STANDALONE_PLUGIN_KEYS.map((key) => ({ key }));
+  const plugins = DEFAULT_STANDALONE_PLUGIN_KEYS.map((key) =>
+    defineBuiltinPlugin({ build: () => [], key })
+  );
   const schema = compileMigrationSchema(plugins, {
     id: 'default',
     version: 54,

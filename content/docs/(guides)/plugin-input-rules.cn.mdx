@@ -357,7 +357,7 @@ export const LinkInputRulesPlugin = LinkPlugin.configure({
 该辅助函数接受一个 `patterns` 数组，并构建单条 `insertText` 规则。每个模式包含一个 `match`（输入的内容）和一个 `format`（最终得到的结果）。
 
 ```tsx showLineNumbers
-import { createTextSubstitutionInputRule, definePlugin } from 'platejs';
+import { createTextSubstitutionInputRule, definePlugin, inputRuleFacet, provide } from 'platejs';
 
 const arrowsRule = createTextSubstitutionInputRule({
   patterns: [
@@ -368,9 +368,7 @@ const arrowsRule = createTextSubstitutionInputRule({
   ],
 });
 
-export const ArrowsShortcutsPlugin = definePlugin('arrowsShortcuts', {
-  inputRules: [arrowsRule],
-});
+export const ArrowsShortcutsPlugin = definePlugin({ key: 'arrowsShortcuts', build() { return [provide(inputRuleFacet, arrowsRule)]; } });
 ```
 
 有几个值得了解的细节：
@@ -385,7 +383,7 @@ export const ArrowsShortcutsPlugin = definePlugin('arrowsShortcuts', {
 Plate 注册表中的 `autoformat.tsx` 文件配置了一整套常用替换：箭头、比较符、等号、分数、法律符号、智能引号和度数符号。这些规则都不会在代码块内运行，因为代码块中不运行任何输入规则。将其复制到您的应用中并编辑模式即可。
 
 ```tsx showLineNumbers title="autoformat.tsx"
-import { createTextSubstitutionInputRule, definePlugin } from 'platejs';
+import { createTextSubstitutionInputRule, definePlugin, inputRuleFacet, provide } from 'platejs';
 
 const legalRule = createTextSubstitutionInputRule({
   patterns: [
@@ -402,9 +400,7 @@ const smartQuotesRule = createTextSubstitutionInputRule({
   ],
 });
 
-const AutoformatShortcutsPlugin = definePlugin('autoformatShortcuts', {
-  inputRules: [legalRule, smartQuotesRule],
-});
+const AutoformatShortcutsPlugin = definePlugin({ key: 'autoformatShortcuts', build() { return [provide(inputRuleFacet, legalRule), provide(inputRuleFacet, smartQuotesRule)]; } });
 
 export const AutoformatKit = [AutoformatShortcutsPlugin];
 ```
@@ -511,17 +507,23 @@ export const BulletedListRules = {
 若要阻止规则在其他字面量元素或标记中运行，请将其贡献到 `inputRuleVeto`：
 
 ```tsx showLineNumbers
-import { inputRuleVeto, schema } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import {
+  definePlugin,
+  inputRuleVeto,
+  schema,
+  schemaContribution,
+} from 'platejs';
 
-export const LiteralPlugin = definePlugin('literal', {
-  schema: { element: schema.element.textBlock() },
-}).extend((context) => ({
-  contributions: [inputRuleVeto.of({ element: context.schema.type })],
-}));
+export const LiteralPlugin = definePlugin({
+  key: 'literal',
+  build: () => [
+    schemaContribution({ element: schema.element.textBlock() }, 'literal'),
+    inputRuleVeto.of({ element: 'literal' }),
+  ],
+});
 ```
 
-`context.schema.type` 是已安装的元素类型，`context.schema.key` 是已安装的标记键，因此即使应用重命名了它们，否决（veto）依然生效。
+向 `inputRuleVeto.of(...)` 传入元素类型名或标记键（动态读取时使用 `pluginElementType(editor, Plugin)`）。
 
 ### 目标
 
@@ -549,7 +551,7 @@ export const LiteralPlugin = definePlugin('literal', {
 | ---- | ------ |
 | `editor` | 带有 `read`、`key` 和只读插件门户的只读编辑器投影；`editor.key(node)` 返回节点的稳定键，与完整编辑器的 `editor.key` 一致 |
 | `isCollapsed` | 选区是否折叠 |
-| `plugin` | 拥有该规则的描述符；使用 `editor.plugin(plugin).schema` 获取持久化身份 |
+| `plugin` | 拥有该规则的插件；使用 `pluginElementType(editor, plugin)` 获取持久化身份 |
 | `getBlockEntry()` | 当前块的 `NodeEntry`，或 `undefined` |
 | `getBlockStartRange()` | 从块起点到当前选区的范围 |
 | `getBlockStartText()` | 从块起点到当前选区的文本 |
@@ -714,16 +716,16 @@ function createBlockFenceInputRule<TMatch>(config: {
 ```
 
 ```ts
-import { BaseCodeBlockPlugin, nodesReplace } from 'platejs';
+import { BaseCodeBlockPlugin, nodesReplace, hasPlugin, pluginElementType } from 'platejs';
 import { createBlockFenceInputRule } from 'platejs';
 
 createBlockFenceInputRule({
   fence: '```',
   on: 'match',
-  enabled: ({ editor }) => editor.plugin(BaseCodeBlockPlugin).installed,
+  enabled: ({ editor }) => hasPlugin(editor, BaseCodeBlockPlugin),
   apply: ({ decline, editor, tx }, match) => {
     if (!nodesReplace(tx, {
-        type: editor.plugin(BaseCodeBlockPlugin).schema.type,
+        type: pluginElementType(editor, BaseCodeBlockPlugin),
         children: [{ text: '' }],
       }, { at: match.path })) return decline();
   },

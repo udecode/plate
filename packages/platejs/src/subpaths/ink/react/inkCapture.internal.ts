@@ -1,4 +1,5 @@
 import {
+  hasPlugin,
   pathCompare,
   pathIsAncestor,
   nodesById,
@@ -419,9 +420,7 @@ export const createInkCaptureController = ({
 
       try {
         if (detached || tool() !== by) return;
-        const tracked = Boolean(
-          editor.kit?.pluginsByKey?.has(HistoryPlugin.key)
-        );
+        const tracked = hasPlugin(editor, HistoryPlugin);
         const joins = tracked && savedAt === editor.state.version;
 
         editor.update(joins ? { merge: true } : {}, (tx) => {

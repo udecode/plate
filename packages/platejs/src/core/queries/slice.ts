@@ -4,15 +4,16 @@ import {
   getNodeAt,
   isSafeObjectKey,
 } from '../clone';
-import { findElement, getSurfaceRuntime } from '../commit-pipeline';
+import { findElement } from '../commit-pipeline';
 import type { Editor } from '../editor-types';
-import { readMiddleware } from '../kernel-read';
+import { facet } from '../facet';
+import { runReadHooks, sliceExportFacet } from '../facets';
 import { fitNodesToParent } from '../node-query';
 import { isObj, isString } from '../plugin-utils';
 import { type Reader, readStateOf } from '../reader';
 import { extractSlice } from '../schema';
 import { explicitRootOf } from '../selection-root';
-import type { ContentSlice } from '../tree-api';
+import type { ContentSlice } from '../tree';
 import { getTxDraft, TX_DRAFT } from '../tx-internal';
 import type { Transaction } from '../tx-types';
 import type { Descendant, ElementNode, Path, Selection } from '../types';
@@ -97,8 +98,10 @@ export function sliceExport(
             | Editor
             | undefined)
       : (reader as Editor);
-  const rt = getSurfaceRuntime(ed);
-  return rt ? readMiddleware(rt)('slice.export', { selection }, raw) : raw();
+  const hooks = ed ? facet(ed, sliceExportFacet) : [];
+  return ed && hooks.length
+    ? runReadHooks(hooks, ed, { selection }, () => raw())
+    : raw();
 }
 
 /** Fits slice/fragment nodes to the allowed content model of `parent` / `parentType`. */

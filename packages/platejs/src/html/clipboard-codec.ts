@@ -2,6 +2,8 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
+  facet,
+  formatFacet,
   HtmlCodecPort,
   isElementNode,
   isSafeObjectKey,
@@ -26,6 +28,7 @@ import {
 } from './core-html';
 import { compileHtmlToNodes, type HtmlCodecDescriptor } from './html-parse';
 import { LEAF_MARK_TAGS } from './html-scan';
+import { collectSchemaMarkKeys } from './mapping';
 
 const CLIPBOARD_MARK_TAGS: ReadonlyArray<readonly [string, string]> = [
   ...LEAF_MARK_TAGS.filter(([k]) => k !== 'code'),
@@ -50,25 +53,6 @@ const INDENT_KEYS = [
 
 export const hasIndentProp = (node: Descendant) =>
   isElementNode(node) && INDENT_KEYS.some((k) => node[k] !== undefined);
-
-const defineFormatsIdentity = <T>(formats: T): T => formats;
-
-export function resolvePluginFormats(
-  entry: Editor['kit']['pluginsOrdered'][number],
-  extraCtx: Record<string, unknown>
-): Record<string, unknown> | null {
-  const raw = (entry.handle.spec as unknown as Record<string, unknown>).formats;
-  if (typeof raw !== 'function') return isObj(raw) ? raw : null;
-  try {
-    const res = (raw as (ctx: Record<string, unknown>) => unknown)({
-      defineFormats: defineFormatsIdentity,
-      ...extraCtx,
-    });
-    return isObj(res) ? res : null;
-  } catch {
-    return null;
-  }
-}
 
 export const formatCodecAttrs = (
   rawAttrs: Readonly<Record<string, unknown>> | undefined,
@@ -279,37 +263,15 @@ export function serializeEditorNodesToHtml(
   const rich = Boolean(richOptions);
   const port = !basePath.length ? editor.getPort(HtmlCodecPort) : null;
   if (!rich && port) return port.serialize(nodes);
-  const { kit } = editor;
-  const htmlCodecs = kit.codecs.get('html');
+  const htmlCodecs = facet(editor, formatFacet).get('html');
+  const markKeys = collectSchemaMarkKeys(editor.state.plugins);
 
   const encoders = new Map<string, HtmlCodecDescriptor>();
-  for (const [k, v] of htmlCodecs ?? []) {
-    if (isObj(v)) encoders.set(k, v);
-  }
-  if (rich) {
-    for (const entry of kit.pluginsOrdered) {
-      const spec = entry.handle.spec as unknown as Record<string, unknown>;
-      const fmt = (resolvePluginFormats(entry, {
-        plugins: kit.pluginsOrdered,
-        schema: kit.schema,
-      })?.html ?? spec.html) as HtmlCodecDescriptor | undefined;
-      if (
-        !isObj(fmt) ||
-        (!isFunction(fmt.encode) && !isFunction(fmt.serialize))
-      ) {
-        continue;
-      }
-      const schemaRec = spec.schema as
-        | { element?: { type?: string }; mark?: { key?: string } }
-        | undefined;
-      for (const k of [
-        entry.handle.key,
-        (spec.node as { type?: string } | undefined)?.type,
-        schemaRec?.element?.type,
-        schemaRec?.mark?.key,
-      ]) {
-        if (isString(k) && !encoders.has(k)) encoders.set(k, fmt);
-      }
+  for (const [k, raw] of htmlCodecs ?? []) {
+    const v = Array.isArray(raw) ? raw[0] : raw;
+    if (isObj(v)) {
+      if (rich && !isFunction(v.encode) && !isFunction(v.serialize)) continue;
+      encoders.set(k, v);
     }
   }
 
@@ -335,8 +297,13 @@ export function serializeEditorNodesToHtml(
       ? { leaf: node, marks: node }
       : { element: node, node };
     for (const [key, raw] of htmlCodecs) {
-      const codec = raw as HtmlCodecDescriptor;
-      if (!codec?.__isMark || !isFunction(codec.encode)) continue;
+      const codec = (Array.isArray(raw) ? raw[0] : raw) as HtmlCodecDescriptor;
+      if (
+        (!codec?.__isMark && !markKeys.has(key)) ||
+        !isFunction(codec.encode)
+      ) {
+        continue;
+      }
       const prop = codec.__key ?? key;
       const value = node[prop];
       if (value == null || value === false) continue;
@@ -370,7 +337,7 @@ export function serializeEditorNodesToHtml(
     const kids = (c: readonly Descendant[] = n.children, p: Path = path) =>
       renderList(c, p);
     const elCodec = encoders.get(n.type);
-    if (elCodec && (rich || !elCodec.__isMark)) {
+    if (elCodec && (rich || (!elCodec.__isMark && !markKeys.has(n.type)))) {
       const childrenHtml = kids();
       if (!rich && isFunction(elCodec.serialize)) {
         try {
@@ -501,7 +468,10 @@ export function serializeEditorNodesToHtml(
         : n,
       path,
       false,
-      kit
+      editor.state.plugins,
+      undefined,
+      false,
+      editor.state.schema
     );
   };
 
@@ -584,19 +554,19 @@ export function clipboardCodec(editor: Editor) {
     parse: (html: string): readonly Descendant[] => {
       const codec = editor.getPort(HtmlCodecPort);
       if (codec) return codec.parse(html);
-      const { kit } = editor;
-      const htmlCodecs = kit.codecs.get('html');
-      const knownMarkKeys = new Set<string>(kit.pluginsByKey.keys());
+      const { plugins, schema } = editor.state;
+      const htmlCodecs = plugins.getFacet(formatFacet).get('html');
+      const knownMarkKeys = new Set<string>(plugins.pluginKeys);
       for (const k of htmlCodecs?.keys() ?? []) knownMarkKeys.add(k);
       return compileHtmlToNodes(html, {
         allowImages:
-          kit.schema.nodes.has('img') ||
-          kit.schema.nodes.has('image') ||
-          kit.pluginsByKey.has('img') ||
-          kit.pluginsByKey.has('image'),
+          schema.nodes.has('img') ||
+          schema.nodes.has('image') ||
+          plugins.pluginKeys.has('img') ||
+          plugins.pluginKeys.has('image'),
         htmlCodecs,
         knownMarkKeys,
-        schema: kit.schema,
+        schema,
       });
     },
     serialize: (nodes: readonly Descendant[]): string =>

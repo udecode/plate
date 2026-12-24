@@ -19,6 +19,7 @@ import {
   nodesPath,
   pointsEnd,
   selectionSet,
+  hasPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -301,10 +302,10 @@ export function LedgerTableElement(
   const readOnly = useEditorReadOnly();
   const tableKey = editor.key(props.element);
   const authoredView = useEditorSelector(
-    (innerEditor) => {
-      const authored = innerEditor.plugin(AuthoredPlugin);
-      return authored.installed ? plateAuthoredView(innerEditor) : null;
-    },
+    (innerEditor) =>
+      hasPlugin(innerEditor, AuthoredPlugin)
+        ? plateAuthoredView(innerEditor)
+        : null,
     { dependsOn: 'authored' }
   );
   const authoredPreview = authoredView !== null && 'preview' in authoredView;

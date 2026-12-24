@@ -1,6 +1,7 @@
 import type {
   EditorApplicationSchema,
   EditorDocumentValue,
+  HistoryReadSnapshot,
   PluginReference,
 } from 'platejs';
 import type {
@@ -311,7 +312,7 @@ export type VersionPreview = Readonly<{
   compare: boolean;
 }>;
 
-export type DesignStep = ReturnType<Editor['read']['history']>['undos'][number];
+export type DesignStep = HistoryReadSnapshot['undos'][number];
 
 export const ARTIFACT_FRAME_ID = 'artifact-frame';
 

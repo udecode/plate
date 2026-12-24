@@ -21,6 +21,14 @@ import {
   scrollEditorIntoView,
   selectionGet,
   valueGet,
+  decorationFacet,
+  lifecycleFacet,
+  pluginStoreFacet,
+  provide,
+  getPluginStore,
+  hasPlugin,
+  pluginElementType,
+  type Commit,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -570,9 +578,9 @@ export function createGuardrailAnalyzers(
   return [
     {
       check: ({ block, text }): BlockDiagnosticInput[] => {
-        const codeBlock = plateEditor?.plugin(BaseCodeBlockPlugin);
-        const isCodeBlock = codeBlock
-          ? codeBlock.installed && block.type === codeBlock.schema.type
+        const isCodeBlock = plateEditor
+          ? hasPlugin(plateEditor, BaseCodeBlockPlugin) &&
+            block.type === pluginElementType(plateEditor, BaseCodeBlockPlugin)
           : CODE_BLOCK_TYPES.has(block.type);
 
         return evaluateGuardrailText(compiled, text, {
@@ -618,11 +626,10 @@ export function createGuardrailAnalyzers(
           {
             edit: {
               apply: ({ tx }) => {
-                const paragraphPlugin =
-                  plateEditor?.plugin(BaseParagraphPlugin);
-                const paragraphType = paragraphPlugin?.installed
-                  ? paragraphPlugin.schema.type
-                  : 'paragraph';
+                const paragraphType =
+                  plateEditor && hasPlugin(plateEditor, BaseParagraphPlugin)
+                    ? pluginElementType(plateEditor, BaseParagraphPlugin)
+                    : 'paragraph';
 
                 nodesInsert(
                   tx,
@@ -669,7 +676,7 @@ const guardrailDecorationAttributes = (
 });
 
 const guardrailsDocValueIndex = defineIndex('guardrails.docValue', {
-  compute: (ctx) => ctx.value(),
+  compute: (ctx) => valueGet(ctx),
 });
 
 const defaultCompiledPack = compileGuardrailRulepack(FINTECH_GUARDRAIL_PACK);
@@ -715,11 +722,27 @@ interface GuardrailsRuntime {
   readonly store: () => DiagnosticStore;
 }
 
-const GUARDRAILS_RUNTIMES = new WeakMap<Editor, GuardrailsRuntime>();
+interface GuardrailsInstance {
+  readonly acquire: () => () => void;
+  readonly beforePublish: () => void;
+  readonly dispose: () => void;
+  readonly observe: (refresh: any) => () => void;
+  readonly onCommit: (commit: Commit) => void;
+  readonly read: (view: Editor, entry: any) => any;
+  readonly runtime: GuardrailsRuntime;
+}
 
-const BaseGuardrailsPlugin = definePlugin('guardrails', {
-  initialState: initialGuardrailsState,
-}).extend(({ editor, store: pluginStore }) => {
+const GUARDRAILS_RUNTIMES = new WeakMap<Editor, GuardrailsRuntime>();
+const GUARDRAILS_INSTANCES = new WeakMap<Editor, GuardrailsInstance>();
+
+function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
+  const existing = GUARDRAILS_INSTANCES.get(editor);
+  if (existing) return existing;
+
+  const pluginStore = getPluginStore<typeof initialGuardrailsState>(
+    editor,
+    BaseGuardrailsPlugin
+  );
   const diagnosticStore =
     pluginStore.get('getStore')?.() ??
     pluginStore.get('store') ??
@@ -731,9 +754,9 @@ const BaseGuardrailsPlugin = definePlugin('guardrails', {
 
   const canWrite: DiagnosticActionWriteGuard = (_currentEditor, target) => {
     if (target.kind !== 'range') return true;
-    const lock = editor.plugin(BaseLockPlugin);
-
-    return !lock.installed || !isLocked(editor, target.range);
+    return (
+      !hasPlugin(editor, BaseLockPlugin) || !isLocked(editor, target.range)
+    );
   };
 
   const readSatisfiedDisclosures = (
@@ -888,54 +911,93 @@ const BaseGuardrailsPlugin = definePlugin('guardrails', {
 
   GUARDRAILS_RUNTIMES.set(editor, runtime);
 
-  return {
-    activate: ({ acquire, beforePublish, onCleanup }) => {
-      beforePublish(() => controller.beforePublish());
-      acquire(() => {
-        const release = controller.acquire();
-        diagnosticStore.batch(() => {
-          controller.diagnostics();
-        });
-        syncFromController();
-        return release;
+  const instance: GuardrailsInstance = {
+    acquire: () => {
+      const release = controller.acquire();
+      diagnosticStore.batch(() => {
+        controller.diagnostics();
       });
-      onCleanup(() => {
-        GUARDRAILS_RUNTIMES.delete(editor);
-        stopStateSync();
-        controller.dispose();
-      });
+      syncFromController();
+      return release;
     },
-    decorate: {
-      observe: ({ refresh }) =>
-        decorationSource.observe?.({ editor, refresh }) ?? (() => undefined),
-      read: ({ editor: view, entry }) =>
-        pluginStore.get('active')
-          ? decorationSource.read({ editor: view, entry })
-          : [],
-      static: false,
+    beforePublish: () => {
+      controller.beforePublish();
     },
-    on: {
-      commit: ({ commit }) => {
-        if (!pluginStore.get('active')) return;
+    dispose: () => {
+      GUARDRAILS_RUNTIMES.delete(editor);
+      GUARDRAILS_INSTANCES.delete(editor);
+      stopStateSync();
+      controller.dispose();
+    },
+    observe: (refresh) =>
+      decorationSource.observe?.({ editor, refresh }) ?? (() => undefined),
+    onCommit: (commit) => {
+      if (!pluginStore.get('active')) return;
+      if (
+        commit.changed.has('document') &&
+        currentRulepack.documentDisclosureRuleIds.length > 0
+      ) {
+        const previousDisclosures = lastDisclosures;
+        const nextDisclosures = readSatisfiedDisclosures(currentRulepack);
         if (
-          commit.changed.has('document') &&
-          currentRulepack.documentDisclosureRuleIds.length > 0
+          previousDisclosures !== null &&
+          !sameStringSet(previousDisclosures, nextDisclosures)
         ) {
-          const previousDisclosures = lastDisclosures;
-          const nextDisclosures = readSatisfiedDisclosures(currentRulepack);
-          if (
-            previousDisclosures !== null &&
-            !sameStringSet(previousDisclosures, nextDisclosures)
-          ) {
-            diagnosticStore.batch(() => controller.run());
-            syncFromController();
-            return;
-          }
+          diagnosticStore.batch(() => controller.run());
+          syncFromController();
+          return;
         }
-        controller.handleCommit(commit);
-      },
+      }
+      controller.handleCommit(commit);
     },
+    read: (view, entry) =>
+      pluginStore.get('active')
+        ? decorationSource.read({ editor: view, entry })
+        : [],
+    runtime,
   };
+
+  GUARDRAILS_INSTANCES.set(editor, instance);
+  return instance;
+}
+
+const BaseGuardrailsPlugin = definePlugin({
+  key: 'guardrails',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'guardrails',
+        initialState: initialGuardrailsState,
+      }),
+      provide(lifecycleFacet, {
+        key: 'guardrails',
+        beforePublish: ({ editor }) => {
+          ensureGuardrailsInstance(editor).beforePublish();
+        },
+        mount: ({ editor }) => {
+          const instance = ensureGuardrailsInstance(editor);
+          const release = instance.acquire();
+          return () => {
+            release();
+            instance.dispose();
+          };
+        },
+        onCommit: ({ commit, editor }) => {
+          ensureGuardrailsInstance(editor).onCommit(commit);
+        },
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({ editor, refresh }: { editor: Editor; refresh: any }) =>
+            ensureGuardrailsInstance(editor).observe(refresh),
+          read: ({ editor: view, entry }: { editor: Editor; entry: any }) =>
+            ensureGuardrailsInstance(view).read(view, entry),
+          static: false,
+        },
+        pluginKey: 'guardrails',
+      }),
+    ];
+  },
 });
 
 export function guardrailsApplyAction(
@@ -1102,18 +1164,19 @@ function areDiagnosticListsEqual(
 /** Live guardrail diagnostics subscribed directly to the `DiagnosticStore`. */
 export function useGuardrailDiagnostics(): readonly Diagnostic[] {
   const editor = useEditor();
-  const guardrails = editor.plugin(BaseGuardrailsPlugin);
   const snapshotRef = React.useRef<readonly Diagnostic[]>(NO_DIAGNOSTICS);
 
   const subscribe = React.useCallback(
     (onChange: () => void) =>
-      guardrails.installed
+      hasPlugin(editor, BaseGuardrailsPlugin)
         ? (guardrailsStore(editor)?.subscribe(onChange) ?? (() => undefined))
         : () => undefined,
-    [editor, guardrails]
+    [editor]
   );
   const getSnapshot = React.useCallback(() => {
-    const store = guardrails.installed ? guardrailsStore(editor) : undefined;
+    const store = hasPlugin(editor, BaseGuardrailsPlugin)
+      ? guardrailsStore(editor)
+      : undefined;
     const next = store
       ? store.snapshot({
           docId: guardrailsDocId(editor),
@@ -1128,7 +1191,7 @@ export function useGuardrailDiagnostics(): readonly Diagnostic[] {
     snapshotRef.current = next;
 
     return next;
-  }, [editor, guardrails]);
+  }, [editor]);
 
   return React.useSyncExternalStore(
     subscribe,
@@ -1140,12 +1203,13 @@ export function useGuardrailDiagnostics(): readonly Diagnostic[] {
 /** Guardrail diagnostics under the selection focus, ordered by severity descending. */
 export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
   const editor = useEditor();
-  const guardrails = editor.plugin(BaseGuardrailsPlugin);
   const snapshotRef = React.useRef<readonly Diagnostic[]>(NO_DIAGNOSTICS);
   const subscribe = React.useCallback(
     (onChange: () => void) => {
-      if (!guardrails.installed) return () => undefined;
-      const offStore = guardrails.store.subscribe(onChange);
+      if (!hasPlugin(editor, BaseGuardrailsPlugin)) return () => undefined;
+      const offStore = getPluginStore(editor, BaseGuardrailsPlugin).subscribe(
+        onChange
+      );
       const offCommit = editor.subscribeCommit(onChange);
 
       return () => {
@@ -1153,10 +1217,12 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
         offCommit();
       };
     },
-    [editor, guardrails]
+    [editor]
   );
   const getSnapshot = React.useCallback(() => {
-    const next = guardrails.installed ? guardrailsAt(editor) : NO_DIAGNOSTICS;
+    const next = hasPlugin(editor, BaseGuardrailsPlugin)
+      ? guardrailsAt(editor)
+      : NO_DIAGNOSTICS;
 
     if (areDiagnosticListsEqual(snapshotRef.current, next)) {
       return snapshotRef.current;
@@ -1165,7 +1231,7 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
     snapshotRef.current = next;
 
     return next;
-  }, [editor, guardrails]);
+  }, [editor]);
 
   return React.useSyncExternalStore(
     subscribe,
@@ -1176,7 +1242,6 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
 
 export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
-  const guardrails = editor.plugin(BaseGuardrailsPlugin);
   const caretDiagnostics = useGuardrailDiagnosticsAt();
   const allDiagnostics = useGuardrailDiagnostics();
   const version = usePluginStore(BaseGuardrailsPlugin, 'version');
@@ -1311,9 +1376,9 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
     (current) => {
       if (primaryId === undefined) return false;
       const range = guardrailsRange(current, primaryId);
-      const lock = current.plugin(BaseLockPlugin);
-
-      return Boolean(lock.installed && range && isLocked(current, range));
+      return Boolean(
+        hasPlugin(current, BaseLockPlugin) && range && isLocked(current, range)
+      );
     },
     { equalityFn: Object.is }
   );
@@ -1517,7 +1582,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       view.removeEventListener('pointercancel', onPointerEnd, true);
       resetHover();
     };
-  }, [editableElement, editableRef, editor, guardrails, readOnly]);
+  }, [editableElement, editableRef, editor, readOnly]);
 
   React.useEffect(() => {
     if (!isHoverMode) return undefined;
@@ -1577,7 +1642,9 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       setClosed(null);
     };
     const editable = editableElement ?? editableRef.current;
-    const offStore = guardrails.store.subscribe(onStore);
+    const offStore = getPluginStore(editor, BaseGuardrailsPlugin).subscribe(
+      onStore
+    );
     const offCommit = editor.subscribeCommit(onCommit);
 
     editable?.addEventListener('keydown', onKeyDown);
@@ -1589,7 +1656,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       editable?.removeEventListener('keydown', onKeyDown);
       editable?.removeEventListener('focusout', onFocusOut);
     };
-  }, [closed, dismissHover, editableElement, editableRef, editor, guardrails]);
+  }, [closed, dismissHover, editableElement, editableRef, editor]);
 
   const isOpen = primary !== undefined && (caretOpen || isHoverMode);
 
@@ -1599,7 +1666,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   });
 
   React.useEffect(() => {
-    if (!isOpen || !guardrails.installed) return undefined;
+    if (!isOpen || !hasPlugin(editor, BaseGuardrailsPlugin)) return undefined;
 
     const lazy = diagnostics.filter((diag) => diag.hasLazyActions);
     if (lazy.length === 0) return undefined;
@@ -1625,7 +1692,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
     });
 
     return () => ac.abort();
-  }, [diagnostics, editor, guardrails, isOpen]);
+  }, [diagnostics, editor, isOpen]);
 
   React.useEffect(() => {
     if (!isOpen) return undefined;
@@ -1879,9 +1946,7 @@ const applyLazyPrimaryGuardrailFix = async (
 export async function applyPrimaryGuardrailFix(
   editor: Editor
 ): Promise<boolean> {
-  const guardrails = editor.plugin(BaseGuardrailsPlugin);
-
-  if (!guardrails.installed) return false;
+  if (!hasPlugin(editor, BaseGuardrailsPlugin)) return false;
 
   const candidates = guardrailsAt(editor).filter(
     (diag) => diag.actions.length > 0 || diag.hasLazyActions
@@ -1908,13 +1973,11 @@ export async function applyPrimaryGuardrailFix(
  * `#5` decoration bridging) with `GuardrailsPopover`, `Alt+Enter`, and F8
  * navigation.
  */
-export const GuardrailsPlugin = toReactPlugin(BaseGuardrailsPlugin).extend({
+export const GuardrailsPlugin = toReactPlugin(BaseGuardrailsPlugin, {
   shortcuts: {
     fix: {
       handler: ({ editor }) => {
-        const guardrails = editor.plugin(BaseGuardrailsPlugin);
-
-        if (!guardrails.installed) return false;
+        if (!hasPlugin(editor, BaseGuardrailsPlugin)) return false;
 
         const candidates = guardrailsAt(editor).filter(
           (diag) => diag.actions.length > 0 || diag.hasLazyActions

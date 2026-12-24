@@ -1,25 +1,25 @@
 import {
+  blocksInsert,
+  contributionFacet,
   countWork,
   type Descendant,
   type Editor,
   type ElementNode,
+  facet,
   getNodeAtDoc,
-  getPluginLineage,
   isElementNode,
   type Location,
   type NodeKey,
+  nodesBlock,
+  nodesSet,
   type Path,
   pathEquals,
+  pointsStart,
   sameValue,
   type Selection as CoreSelection,
   type Transaction,
-  blocksInsert,
-  nodesBlock,
-  nodesSet,
-  pointsStart,
 } from '../../core';
 import { getSelectionRoot } from '../basic-styles/selection';
-import { HeadingPlugin } from '../basic/heading';
 import { applyListReleases, prepareListReleases } from './commands';
 import { indentSiblings, lockedIndentTarget } from './indent-commands';
 import { num } from './indent-options';
@@ -216,17 +216,11 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         if (normalizeElementListKind(node) !== 'numbered') continue;
         if (
           lockedIndentTarget(node) ||
-          (ctx.editor as Editor).kit.pluginsOrdered.some(({ handle }) =>
-            handle.spec.contributions?.some((raw) => {
-              const contribution = raw as {
-                point?: { id: string };
-                value?: (node: ElementNode) => boolean;
-              };
-              return (
-                contribution.point?.id === 'content.non-writable' &&
-                contribution.value?.(node)
-              );
-            })
+          facet(ctx.editor as Editor, contributionFacet).some(
+            (contribution) =>
+              contribution.id === 'content.non-writable' &&
+              typeof contribution.value === 'function' &&
+              (contribution.value as (node: ElementNode) => boolean)(node)
           )
         ) {
           continue;
@@ -487,10 +481,12 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
       if (!opts?.at && blocks.length === 1) {
         const [node, path] = blocks[0];
         const current = normalizeElementListKind(node);
-        const heading = ed?.kit.pluginsByKey.get('heading');
-        const realHeading =
-          heading &&
-          getPluginLineage(heading.handle) === getPluginLineage(HeadingPlugin);
+        const realHeading = Boolean(
+          ed &&
+          facet(ed, contributionFacet).some(
+            (contribution) => contribution.id === 'heading.canonical'
+          )
+        );
         if (
           current &&
           current !== listType &&

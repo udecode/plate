@@ -1,20 +1,21 @@
 import {
-  type Point,
+  definePlugin,
+  type Descendant,
   type Editor,
   type ElementNode,
-  type Path,
   getNodeAtDoc,
   isElementNode,
+  isTextNode,
+  keymap,
+  nodesBlocks,
+  type Path,
   pathCompare,
   pathEquals,
-  type Transaction,
-  type Descendant,
-  isTextNode,
-  definePlugin as _defineCorePlugin,
-  nodesBlocks,
+  type Point,
   selectionGet,
   textDeleteAt,
   textInsertAt,
+  type Transaction,
 } from '../../core';
 import { runBlockUpdate } from '../basic/block-utils';
 import {
@@ -319,25 +320,14 @@ export function formattingClear(
 /** Core plugin for clearing formatting and transforming text capitalization. */
 export const BaseFormattingPlugin =
   /*#__PURE__*/
-  _defineCorePlugin({
+  definePlugin({
+    build: () => [
+      keymap('formatting', {
+        clear: {
+          handler: ({ editor }) => formattingClear(editor),
+          keys: 'mod+\\',
+        },
+      }),
+    ],
     key: 'formatting',
-    read: ({ editor }) => ({
-      capture: (opts?: FormatOptions) => formattingCapture(editor, opts),
-    }),
-    shortcuts: {
-      clear: {
-        keys: 'mod+\\',
-        handler: ({ editor }) => formattingClear(editor),
-      },
-    },
-    update: ({ tx }) => ({
-      apply: (format: CapturedFormat | undefined, opts?: FormatOptions) =>
-        formattingApply(tx as Transaction, format, opts),
-      capitalize: (
-        mode: FormattingCapitalizeMode,
-        options?: FormattingCapitalizeOptions
-      ): boolean => formattingCapitalize(tx as Transaction, mode, options),
-      clear: (opts?: FormatOptions): boolean =>
-        formattingClear(tx as Transaction, opts),
-    }),
   });

@@ -1,7 +1,8 @@
 import { cloneValue, isSafeObjectKey } from '../clone';
+import { gridReplaceFacet } from '../facets';
 import { collectNodeText } from '../node-query';
 import { isNumber, isObj } from '../plugin-utils';
-import { replaceGridSliceRich } from '../plugins-rich';
+import { textString } from '../queries/text';
 import {
   HIDDEN_VIEW_SEL,
   mintRawPath,
@@ -14,7 +15,11 @@ import { explicitRootOf, trySelectionRoot } from '../selection-root';
 import { allocateElementId } from '../session';
 import { normalizeRoot } from '../step-validate';
 import { isPointLike, isRangeLike } from '../tx-delete';
-import { getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  getTxDraft,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import {
   canInsertNodesAt,
   getNode,
@@ -58,10 +63,11 @@ export const sliceDelete = (
   const draft = getTxDraft(tx);
   const effectiveOpts = resolveVerbOpts(tx, draft, opts);
   if (effectiveOpts === HIDDEN_VIEW_SEL) return;
-  if (isTxIntercepted(draft, sliceDelete)) {
-    draft.txHandle.slice.delete(effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, sliceDelete, [
+    draft.txHandle,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const targetSel =
     (effectiveOpts?.at as Selection | undefined) ?? draft.curSel;
@@ -95,9 +101,12 @@ export const sliceReplace = (
   const draft = getTxDraft(tx);
   const effectiveOpts = resolveVerbOpts(tx, draft, opts);
   if (effectiveOpts === HIDDEN_VIEW_SEL) return false;
-  if (isTxIntercepted(draft, sliceReplace)) {
-    return Boolean(draft.txHandle.slice.replace(slice, effectiveOpts));
-  }
+  const intercepted = runVerbInterceptor(draft, sliceReplace, [
+    draft.txHandle,
+    slice,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return Boolean(intercepted);
   const rawTx = draft.txHandle;
   if (!isObj(slice)) return false;
   let rawNodes: readonly Descendant[] = Array.isArray(slice.content)
@@ -126,11 +135,11 @@ export const sliceReplace = (
     const released =
       targetSel?.kind === 'node'
         ? dedupeNodeSelectionPaths(targetSel.paths).reduce(
-            (s, p) => s + rawTx.text.string(p, selRoot).length,
+            (s, p) => s + textString(rawTx, p, selRoot).length,
             0
           )
         : targetSel?.kind === 'text'
-          ? rawTx.text.string(targetSel, selRoot).length
+          ? textString(rawTx, targetSel, selRoot).length
           : 0;
     let rem = Math.max(
       0,
@@ -244,18 +253,15 @@ export const sliceReplace = (
     );
   }
 
-  if (
-    targetSel?.kind === 'grid' &&
-    replaceGridSliceRich(
-      rawTx,
-      draft,
-      targetSel,
-      nodes,
-      selRoot,
-      coalesceAdjacentLeaves
-    )
-  ) {
-    return true;
+  if (targetSel?.kind === 'grid') {
+    for (const handler of draft.params.plugins?.getFacet(gridReplaceFacet) ??
+      []) {
+      if (
+        handler(rawTx, draft, targetSel, nodes, selRoot, coalesceAdjacentLeaves)
+      ) {
+        return true;
+      }
+    }
   }
 
   if (targetSel?.kind === 'node' && targetSel.paths.length) {

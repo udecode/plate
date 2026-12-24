@@ -20,7 +20,7 @@ Authored changes keep accepted content, pending proposals, and stable change ide
 
 | Need                                     | Surface                                                                 |
 | ---------------------------------------- | ----------------------------------------------------------------------- |
-| Switch between editing and suggesting    | `AuthoredPlugin`'s `api.setView` from `platejs/authored`                |
+| Switch between editing and suggesting    | `authoredSetView` from `platejs/authored`                               |
 | Add copied highlighting and review cards | [SuggestionKit](/docs/suggestion) and [DiscussionKit](/docs/discussion) |
 | Record changes as the editor's user      | `AuthoredPlugin` from `platejs/authored`                                |
 | Record changes as another author         | [A view with `authorId`](#write-as-another-author)                      |
@@ -35,7 +35,7 @@ Suggestion is a behavior and presentation layer over authored changes. It does n
 
 ```tsx title="editor.ts" showLineNumbers
 import { BaseParagraphPlugin, createEditor } from "platejs";
-import { AuthoredPlugin } from "platejs/authored";
+import { AuthoredPlugin, authoredChanges } from "platejs/authored";
 
 const editor = createEditor({
   plugins: [BaseParagraphPlugin, AuthoredPlugin],
@@ -45,7 +45,7 @@ const editor = createEditor({
   userId: "alice",
 });
 
-const authored = editor.plugin(AuthoredPlugin);
+const pending = authoredChanges(editor);
 ```
 
 An editor without a `userId` writes as the local user, `'local'`, so a solo
@@ -69,17 +69,17 @@ editor.update((tx) => {
 
 Pass `{ changeId, data }` to name or extend a pending proposal and attach a plain JSON metadata object (`EditorJsonObject`). Metadata reads back on `AuthoredChange.data`, persists in the saved document's `records`, and clears automatically when the change leaves review. An ID whose change was already decided starts a new change. IDs starting with `~edit:` belong to Editing and are refused.
 
-To revise an author's own pending change atomically, call `authoredWithdraw(tx, [change])` followed immediately by `authoredPropose(tx, ...)` and the replacement edits inside one `editor.update.result(...)` call. If the replacement writes nothing or is refused, the whole update rolls back and leaves the original proposal intact. Use `editor.update.result(...)` together with `isAuthoredRefusal` (from `platejs/authored`) and `isLockRefusal` (from `platejs/lock`) to inspect `committed`, `unchanged`, and `refused` outcomes without firing UI refusal listeners. Read `revisionGet(editor)` for a reload-stable fingerprint of the stored document, or `nodesRevision(editor, id)` (`nodesRevision(tx, id)` inside updates) for a single block and its owned content roots.
+To revise an author's own pending change atomically, call `authoredWithdraw(tx, [change])` followed immediately by `authoredPropose(tx, ...)` and the replacement edits inside one `updateResult(editor, ...)` call. If the replacement writes nothing or is refused, the whole update rolls back and leaves the original proposal intact. Use `updateResult(editor, ...)` together with `isAuthoredRefusal` (from `platejs/authored`) and `isLockRefusal` (from `platejs/lock`) to inspect `committed`, `unchanged`, and `refused` outcomes without firing UI refusal listeners. Read `revisionGet(editor)` for a reload-stable fingerprint of the stored document, or `nodesRevision(editor, id)` (`nodesRevision(tx, id)` inside updates) for a single block and its owned content roots.
 
 ## Write as another author
 
 Write through a view that names an author to record changes as someone other than the editor's user, such as an AI in a person's editor:
 
 ```tsx
-import { createEditorView, textInsert } from "platejs";
+import { createView, textInsert } from "platejs";
 import { authoredPropose } from 'platejs/authored';
 
-const ai = createEditorView(editor, { authorId: "ai" });
+const ai = createView(editor, { authorId: "ai" });
 
 ai.update((tx) => {
   authoredPropose(tx);
@@ -89,7 +89,7 @@ ai.update((tx) => {
 });
 ```
 
-Each change recorded through `ai` has `'ai'` as its `authorId`, and `ai.userId` reads `'ai'`. Comments made through `ai.plugin(CommentsPlugin)` record the same author. A view made or projected from `ai` keeps its author unless it names its own. The editor and views without an `authorId` keep the editor's user. `withdraw` through `ai` takes back only changes whose author is `'ai'`. Add `authored: { intent: "propose" }` to the same options to record every write through the view as a proposal.
+Each change recorded through `ai` has `'ai'` as its `authorId`, and `ai.userId` reads `'ai'`. Comments created through `ai` record the same author. A view made or projected from `ai` keeps its author unless it names its own. The editor and views without an `authorId` keep the editor's user. `withdraw` through `ai` takes back only changes whose author is `'ai'`. Add `authored: { intent: "propose" }` to the same options to record every write through the view as a proposal.
 
 `authorId` is fixed for the life of the view. It must be a nonempty string without a NUL character; `createEditorView` throws on any other value.
 
@@ -176,7 +176,7 @@ Deleting a block that owns a [content root](/docs/roots#content-roots) in a `pro
 
 Whole tables, whole rows, whole columns, row and column moves (including column moves around non-crossing spans), stored-rectangular whole-band cell merges and unmerges, and format changes on tables, rows, and cells record as proposals in a `propose` view or forced proposal, one pending row, column, span, or format suggestion per table at a time (disjoint row and plain column deletions can still coexist). Accepting a struck table, row, or column, or rejecting a suggested one, removes it with every pending change inside it, another author's included. A decision that removes a table's last row or column removes the table. An `edit` view's removal of a whole table or row takes the pending changes inside it too. Until someone decides a struck table, row, or column, both views refuse writes inside or across it, commands aimed at it, and Backspace or Delete that would join two lines across a struck table, with code `unrepresentable` and reason `grid`.
 
-A proposal, from a `propose` view or from `tx.authored.propose()`, also refuses up front with reason `grid` a write that:
+A proposal, from a `propose` view or from `authoredPropose(tx)`, also refuses up front with reason `grid` a write that:
 
 - records a second conflicting structural or format suggestion on a table that already holds one (including any second structural edit while a column move, cell merge/split, or spanned-row change is pending), or strikes a table that holds one
 - adds or removes single cells, produces a non-rectangular stored/accepted/proposed grid, sorts columns, or splits or joins a table or row
@@ -254,20 +254,26 @@ for (const part of details?.parts ?? []) {
 }
 ```
 
-`details(id)` returns the change and its parts. Content parts include before and after slices. A content part's `action` is `replace` for a deletion and the insertion right after it that touch in the document as it stands, when neither node is the other or holds it. Paired moves (`tx.nodes.move`, `proposeComparison`, or DOCX `w:moveFrom`/`w:moveTo`) carry a shared `move` token on their `delete` and `insert` marks, emit `data-editor-authored-kind="delete moveFrom"` and `"insert moveTo"`, and read as a `{ kind: 'move', content, from, fromRoot, to, toRoot }` part instead of separate `delete` and `insert` parts. Boundary parts distinguish paragraph splits from joins. Enclosure parts name wraps and unwraps. Grid parts (`kind: 'grid'`) summarize whole-grid, whole-row, whole-column, row/column move, and stored-rectangular cell merge/split suggestions for any element declaring `structure: { kind: 'grid' }` (such as Plate tables), carrying `action` (`'insert' | 'delete' | 'move' | 'merge' | 'split'`), `count`, `path`, `type`, and `unit` (`'grid' | 'row' | 'column' | 'cell'`) and folding a column change's matching structural column-size splice into the same part. Partial columns and arbitrary resizes stay raw content and property parts. Property parts hold the before and after values recorded with each write. A format write reads no part when it sets the value the node held when the write was recorded, or when it removes a property that the node never had and no other suggestion wrote. After a decision on another suggestion under the write, it still reads what it recorded: no part, or a `before` that rejecting the write may no longer restore. A removal of a property that the node did not have, written over another suggestion's write, reads a part that names no property.
+`details(id)` returns the change and its parts. Content parts include before and after slices. A content part's `action` is `replace` for a deletion and the insertion right after it that touch in the document as it stands, when neither node is the other or holds it. Paired moves (`nodesMove`, `authoredProposeComparison`, or DOCX `w:moveFrom`/`w:moveTo`) carry a shared `move` token on their `delete` and `insert` marks, emit `data-editor-authored-kind="delete moveFrom"` and `"insert moveTo"`, and read as a `{ kind: 'move', content, from, fromRoot, to, toRoot }` part instead of separate `delete` and `insert` parts. Boundary parts distinguish paragraph splits from joins. Enclosure parts name wraps and unwraps. Grid parts (`kind: 'grid'`) summarize whole-grid, whole-row, whole-column, row/column move, and stored-rectangular cell merge/split suggestions for any element declaring `structure: { kind: 'grid' }` (such as Plate tables), carrying `action` (`'insert' | 'delete' | 'move' | 'merge' | 'split'`), `count`, `path`, `type`, and `unit` (`'grid' | 'row' | 'column' | 'cell'`) and folding a column change's matching structural column-size splice into the same part. Partial columns and arbitrary resizes stay raw content and property parts. Property parts hold the before and after values recorded with each write. A format write reads no part when it sets the value the node held when the write was recorded, or when it removes a property that the node never had and no other suggestion wrote. After a decision on another suggestion under the write, it still reads what it recorded: no part, or a `before` that rejecting the write may no longer restore. A removal of a property that the node did not have, written over another suggestion's write, reads a part that names no property.
 
 ### Review cards
 
 A review card groups one author's adjacent pending changes, such as a deletion and the insertion that replaces it:
 
 ```tsx
-const allCards = authored.read.groups();
-const aliceCards = authored.read.groups({ authorId: "alice" });
-const [card] = authored.read.groups({ at: [0] });
+import {
+  authoredDecide,
+  authoredGroupDetails,
+  authoredGroups,
+} from "platejs/authored";
+
+const allCards = authoredGroups(editor);
+const aliceCards = authoredGroups(editor, { authorId: "alice" });
+const [card] = authoredGroups(editor, { at: [0] });
 
 if (card) {
-  const shown = authored.read.groupDetails(card.id, { limit: 20 });
-  const decided = authored.update.decide({ action: "accept", groups: [card] });
+  const shown = authoredGroupDetails(editor, card.id, { limit: 20 });
+  const decided = authoredDecide(editor, { action: "accept", groups: [card] });
 }
 ```
 
@@ -294,8 +300,10 @@ Always inspect the result of `decide`:
 Read competing cross-author pending suggestions in document order with `authoredConflicts(editor, query?)` (`{ changeId?, groupId? }`):
 
 ```tsx
-const conflicts = authored.read.conflicts();
-const decided = authored.update.decide({
+import { authoredConflicts, authoredDecide } from "platejs/authored";
+
+const conflicts = authoredConflicts(editor);
+const decided = authoredDecide(editor, {
   action: "accept",
   groups: [card],
   onConflict: "either-or",
@@ -322,7 +330,7 @@ Check `authoredCanRewind(editor, target?)` and call `authoredRewind(editor, targ
 
 ```tsx
 if (
-  decided.status === "applied" &&
+  decided?.status === "applied" &&
   decided.ids[0] &&
   authoredCanRewind(editor, { changeId: decided.ids[0] })
 ) {

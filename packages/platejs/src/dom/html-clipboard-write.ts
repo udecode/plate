@@ -1,7 +1,7 @@
 import { type Descendant, type Editor, isElementNode } from '../core';
-import { getTransferFormats } from '../core/editor-plugins';
 import {
   editorHtmlTransfers,
+  getTransferFormats,
   reportTransferError,
 } from '../core/transfer-formats';
 import {

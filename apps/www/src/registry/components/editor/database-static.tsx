@@ -1,3 +1,4 @@
+import { getPluginStore } from 'platejs';
 import { BaseDatabasePlugin, buildDatabaseExportTable } from 'platejs/database';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 
@@ -7,7 +8,7 @@ export const createDatabaseElementStatic = (
   function DatabaseElementStatic(
     props: EditorElementProps<typeof BaseDatabasePlugin>
   ) {
-    const { store } = props.editor.plugin(BaseDatabasePlugin);
+    const store = getPluginStore(props.editor, BaseDatabasePlugin);
     const snapshot = store.get('exportSnapshots')?.[props.element.databaseId];
     const resolveUrl =
       pageUrl ??

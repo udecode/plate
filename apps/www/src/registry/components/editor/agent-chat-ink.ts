@@ -1,7 +1,7 @@
 'use client';
 
 import type { FileUIPart, UIMessage } from 'ai';
-import type { Editor } from 'platejs';
+import { type Editor, hasPlugin } from 'platejs';
 import type { EditorAgent } from 'platejs/ai';
 import { BaseInkPlugin, inkMark } from 'platejs/ink';
 import * as React from 'react';
@@ -168,13 +168,14 @@ async function runInkReviewRequest({
 
     return;
   }
-
-  const inkPlugin = editor.plugin(BaseInkPlugin);
   const erasedMarks: Array<
     Readonly<{ blockId: string; markIds: readonly string[] }>
   > = [];
 
-  if (inkPlugin.installed && previousSentMarksRef.current.size > 0) {
+  if (
+    hasPlugin(editor, BaseInkPlugin) &&
+    previousSentMarksRef.current.size > 0
+  ) {
     for (const [blockId, sentIds] of previousSentMarksRef.current) {
       const removed: string[] = [];
 

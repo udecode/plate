@@ -1,4 +1,5 @@
 import {
+  capabilityFacet,
   type CapabilitySlot,
   cloneValue,
   definePlugin,
@@ -6,6 +7,7 @@ import {
   type Editor,
   HOOK_ON_COMMIT,
   isSafeObjectKey,
+  provide,
   sameValue,
   type SessionHost,
   valueGet,
@@ -2286,104 +2288,29 @@ function createLocalSyncCapability(
   };
 }
 
-function createDynamicLocalSyncApi(
-  editor: Editor,
-  options?: LocalSyncPluginOptions
-): LocalSyncApi {
-  let fallback: LocalSyncApi | null = null;
-  const listeners = new Set<() => void>();
-  let boundApi: LocalSyncApi | null = null;
-  let boundUnsub: (() => void) | null = null;
-  let editorSwapUnsub: (() => void) | null = null;
-
-  const notifyAll = () => {
-    for (const listener of [...listeners]) {
-      listener();
-    }
-  };
-
-  const rebindSubscription = (active: LocalSyncApi) => {
-    if (listeners.size === 0) {
-      boundUnsub?.();
-      boundUnsub = null;
-      boundApi = null;
-      editorSwapUnsub?.();
-      editorSwapUnsub = null;
-      return;
-    }
-    if (active !== boundApi) {
-      boundUnsub?.();
-      boundApi = active;
-      boundUnsub = active.subscribe(notifyAll);
-    }
-  };
-
-  const getActive = (): LocalSyncApi => {
-    const mounted = editor.getPort(LOCAL_SYNC_INTERNAL_PORT);
-    const active =
-      mounted ?? (fallback ??= createDefaultLocalSyncApi(options, editor).api);
-    if (listeners.size > 0 && active !== boundApi) {
-      rebindSubscription(active);
-    }
-    return active;
-  };
-  return {
-    compact: (compactOptions) => getActive().compact(compactOptions),
-    conflicts: () => getActive().conflicts(),
-    export: (mode) => getActive().export(mode),
-    flush: () => getActive().flush(),
-    frontiers: () => getActive().frontiers(),
-    importBatch: (payloads, importOptions) =>
-      getActive().importBatch(payloads, importOptions),
-    laggingWriters: () => getActive().laggingWriters(),
-    mergeEpochs: (mergeOptions) => getActive().mergeEpochs(mergeOptions),
-    resolveConflicts: (resolutions) =>
-      getActive().resolveConflicts(resolutions),
-    rotateEpoch: (record) => getActive().rotateEpoch(record),
-    status: () => getActive().status(),
-    subscribe: (listener) => {
-      listeners.add(listener);
-      rebindSubscription(getActive());
-      if (!editorSwapUnsub) {
-        editorSwapUnsub = editor.subscribe((commit) => {
-          if (commit.sessionSwapped) {
-            rebindSubscription(getActive());
-          }
-        });
-      }
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) {
-          boundUnsub?.();
-          boundUnsub = null;
-          boundApi = null;
-          editorSwapUnsub?.();
-          editorSwapUnsub = null;
-        }
-      };
-    },
-    unreadable: () => getActive().unreadable(),
-    versionVector: () => getActive().versionVector(),
-    whenReady: () => getActive().whenReady(),
-  };
-}
-
 const baseLocalSyncPlugin =
   /*#__PURE__*/
-  definePlugin({
-    api: ({ editor, options }) =>
-      createDynamicLocalSyncApi(editor, options) as unknown as Record<
-        string,
-        unknown
-      >,
-    capabilities: (options) => [createLocalSyncCapability(options)],
+  definePlugin<LocalSyncPluginOptions>({
+    build: ({ options }) => [
+      provide(capabilityFacet, createLocalSyncCapability(options)),
+    ],
     key: 'localSync',
-    options: {} as LocalSyncPluginOptions,
+    options: {
+      autoMergeEpochs: undefined,
+      compactAfterOps: undefined,
+      docId: undefined,
+      e2ee: undefined,
+      mergeStrategy: undefined,
+      namespace: undefined,
+      peerId: undefined,
+      signaturePolicy: undefined,
+      storage: undefined,
+    } as unknown as LocalSyncPluginOptions,
   });
 
 /** Configures and returns the Plate local-first sync plugin. */
 export function localSync(options: LocalSyncPluginOptions) {
-  return baseLocalSyncPlugin.extend({ options });
+  return baseLocalSyncPlugin.configure(options);
 }
 
 function createLocalSyncPluginBundle() {
@@ -2395,6 +2322,11 @@ function createLocalSyncPluginBundle() {
 }
 
 /** Frozen Plate local-sync plugin bundle with `base` and `create` helpers. */
-export const LocalSyncPlugin =
+export const LocalSyncPlugin: import('../../core').PluginHandle<LocalSyncPluginOptions> & {
+  readonly base: import('../../core').PluginHandle<LocalSyncPluginOptions>;
+  readonly create: (
+    options: LocalSyncPluginOptions
+  ) => import('../../core').PluginNode;
+} =
   /*#__PURE__*/
   createLocalSyncPluginBundle();

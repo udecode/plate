@@ -1,20 +1,27 @@
 import {
-  definePlugin,
+  blocksInsert,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   getPlainText,
+  inputRuleFacet,
   isElementNode,
   isTextNode,
   LockPolicyPort,
-  type Path,
-  type Point,
-  type Transaction,
-  blocksInsert,
+  nodeSchema,
   nodesBlock,
   nodesGet,
   nodesInsert,
   nodesSet,
+  type Path,
+  type PluginInputRule,
+  type Point,
+  provide,
+  type Transaction,
 } from '../../core';
+import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import type { BaseInputRule } from '../../core/public-types';
 import {
   type BlockUpsertOptions,
   nextSiblingPath,
@@ -38,9 +45,12 @@ export function horizontalRuleUpsert(
     if (!tx.selection() && !opts?.at && !opts?.before && !opts?.after) {
       return false;
     }
-    const defaultType = (
-      editor?.kit.schemaConfig?.root as { default?: { type: string } }
+    const rawRootDefault = (
+      (editor ? EDITOR_INTERNALS.get(editor)?.getSchemaConfig?.() : undefined)
+        ?.root as { readonly default?: { readonly type?: string } } | undefined
     )?.default?.type;
+    const defaultType =
+      tx.schema.rootConstraint?.remainderDefault?.type ?? rawRootDefault;
     if (
       currentBlock &&
       (tx.schema.rootMax === 1 ||
@@ -91,7 +101,22 @@ export function horizontalRuleUpsert(
     if (!isEmptyReplaceableTextBlock) {
       const parentPath = hrPath.slice(0, -1);
       const nextIdx = (hrPath.at(-1) ?? 0) + 1;
-      nodesInsert(tx, [{ children: [{ text: '' }], type: 'paragraph' }], {
+      const parentNode = parentPath.length
+        ? nodesGet(tx, parentPath, targetRoot)?.[0]
+        : undefined;
+      const defaultChild =
+        parentNode && isElementNode(parentNode)
+          ? (tx.schema.createDefaultChild(parentNode) as
+              | ElementNode
+              | undefined)
+          : (tx.schema.createDefaultChild({ at: [...parentPath, nextIdx] }) as
+              | ElementNode
+              | undefined);
+      const following: ElementNode =
+        defaultChild && isElementNode(defaultChild)
+          ? defaultChild
+          : { children: [{ text: '' }], type: 'paragraph' };
+      nodesInsert(tx, [following], {
         at: [...parentPath, nextIdx],
         root: targetRoot,
       });
@@ -126,21 +151,22 @@ export function horizontalRuleInsert(
 /** Headless plugin providing horizontal rule divider void blocks. */
 export const HorizontalRulePlugin =
   /*#__PURE__*/
-  definePlugin({
-    dom: { element: () => ({ tag: 'hr', void: true }) },
+  defineBuiltinPlugin<{
+    readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  }>({
+    build: ({ options }) => [
+      nodeSchema({ type: 'horizontalRule', void: true }, 'horizontalRule'),
+      provide(domElementSpecFacet, {
+        renderer: () => ({ tag: 'hr', void: true }),
+        type: 'horizontalRule',
+      }),
+      ...(options.inputRules ?? []).map((rule) =>
+        provide(inputRuleFacet, {
+          ...(rule as PluginInputRule),
+          plugin: { key: 'horizontalRule' },
+        })
+      ),
+    ],
     key: 'horizontalRule',
-    node: { type: 'horizontalRule', void: true },
-    update: (ctx) => {
-      const tx = ctx.tx as Transaction;
-      return {
-        insert: (
-          props?: Readonly<Record<string, unknown>>,
-          opts?: BlockUpsertOptions
-        ): boolean => horizontalRuleInsert(tx, props, opts),
-        upsert: (
-          props?: Readonly<Record<string, unknown>>,
-          opts?: BlockUpsertOptions
-        ): boolean => horizontalRuleUpsert(tx, props, opts),
-      };
-    },
+    options: { inputRules: undefined },
   });

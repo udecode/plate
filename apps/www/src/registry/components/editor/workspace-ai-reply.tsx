@@ -238,13 +238,14 @@ export const REPLY_LINK_SCHEMES = [
 /** The static kit for replies, with inline citation chips and Mermaid diagrams. */
 export const REPLY_MARKDOWN_PLUGINS = createStreamingMarkdownPlugins(
   BaseEditorKit.map((plugin) => {
-    if (plugin.name === BaseLinkPlugin.name) {
+    const key = 'key' in plugin ? plugin.key : undefined;
+    if (key === BaseLinkPlugin.key) {
       return BaseLinkPlugin.configure({
         component: ReplyLinkStatic,
         initialState: { allowedSchemes: REPLY_LINK_SCHEMES },
       });
     }
-    if (plugin.name === BaseCodeBlockPlugin.name) {
+    if (key === BaseCodeBlockPlugin.key) {
       return BaseCodeBlockPlugin.configure({
         component: ReplyCodeBlockStatic,
       });

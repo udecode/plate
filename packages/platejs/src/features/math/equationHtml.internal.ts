@@ -11,11 +11,16 @@ import {
   type EditorHtmlPortApi,
   type ElementNode,
   escapeHtmlText,
+  facet,
+  formatFacet,
+  hasPlugin,
   HtmlCodecPort,
   type HtmlCodecPortApi,
   htmlSerialize,
+  injectFacet,
   isElementNode,
   isTextNode,
+  pluginOptions,
   sanitizeUrl,
   type TextNode,
 } from '../../core';
@@ -761,21 +766,29 @@ const isHtmlMappedBlock = (el: HtmlTreeElement, hasImage: boolean): boolean => {
   return false;
 };
 
-const isEditorPluginInstalled = (editor: Editor, key: string): boolean => {
-  const { kit } = editor;
-  if (kit.pluginsByKey.has(key)) return true;
-  if (kit.schema.nodes.has(key)) return true;
-  return false;
+const isEditorPluginInstalled = (editor: Editor, key: string): boolean =>
+  hasPlugin(editor, key) || editor.state.schema.nodes.has(key);
+
+const getInjectTargetsFor = (
+  editor: Editor,
+  pluginKey: string
+): readonly unknown[] | undefined => {
+  const opts = pluginOptions<Readonly<Record<string, unknown>>>(
+    editor,
+    pluginKey
+  );
+  if (Array.isArray(opts?.targetPlugins)) return opts.targetPlugins;
+  for (const entry of facet(editor, injectFacet)) {
+    if (entry.pluginKey === pluginKey && Array.isArray(entry.targetPlugins)) {
+      return entry.targetPlugins;
+    }
+  }
+  return undefined;
 };
 
 const getIndentTargetTypes = (editor: Editor): ReadonlySet<string> | null => {
-  const indentPlugin = editor.kit.pluginsByKey.get('indent');
-  if (!indentPlugin) return null;
-  const { spec } = indentPlugin.handle;
-  const opts = indentPlugin.options as Record<string, unknown> | undefined;
-  const targets =
-    (Array.isArray(opts?.targetPlugins) ? opts.targetPlugins : undefined) ??
-    (Array.isArray(spec.targetPlugins) ? spec.targetPlugins : undefined);
+  if (!hasPlugin(editor, 'indent')) return null;
+  const targets = getInjectTargetsFor(editor, 'indent');
   if (!targets || targets.length === 0) {
     return new Set([
       'paragraph',
@@ -804,12 +817,7 @@ const getIndentTargetTypes = (editor: Editor): ReadonlySet<string> | null => {
 };
 
 const getListTargetTypes = (editor: Editor): ReadonlySet<string> => {
-  const listPlugin = editor.kit.pluginsByKey.get('list');
-  const spec = listPlugin?.handle.spec;
-  const opts = listPlugin?.options;
-  const targets =
-    (Array.isArray(opts?.targetPlugins) ? opts.targetPlugins : undefined) ??
-    (Array.isArray(spec?.targetPlugins) ? spec.targetPlugins : undefined);
+  const targets = getInjectTargetsFor(editor, 'list');
   const set = new Set<string>(['paragraph']);
   if (targets) {
     for (const t of targets) {
@@ -1285,7 +1293,7 @@ function collectEditorHtmlCodecs(editor: Editor): {
   readonly elementCodecs: readonly CollectedCodec[];
   readonly markCodecs: readonly CollectedCodec[];
 } {
-  const htmlCodecs = editor.kit.codecs.get('html');
+  const htmlCodecs = facet(editor, formatFacet).get('html');
   const markCodecs: CollectedCodec[] = [];
   const elementCodecs: CollectedCodec[] = [];
   if (!htmlCodecs) return { elementCodecs, markCodecs };
@@ -1304,14 +1312,12 @@ function collectEditorHtmlCodecs(editor: Editor): {
     if (seen.has(resolvedKey)) continue;
     seen.add(resolvedKey);
 
-    const plugin = editor.kit.pluginsByKey.get(resolvedKey);
-    const pluginSchema = plugin?.handle.spec.schema;
-    const hasMarkSchema =
-      typeof pluginSchema === 'object' &&
-      pluginSchema !== null &&
-      'mark' in pluginSchema &&
-      Boolean((pluginSchema as { readonly mark?: unknown }).mark);
-    const isMark = Boolean(codec.__isMark || hasMarkSchema);
+    const isMark = Boolean(
+      codec.__isMark ||
+      Boolean(
+        editor.state.schema.property?.({ key: resolvedKey, placement: 'text' })
+      )
+    );
     const priority = typeof codec.priority === 'number' ? codec.priority : 0;
     const entry: CollectedCodec = { codec, isMark, key: resolvedKey, priority };
     if (isMark) markCodecs.push(entry);
@@ -1513,8 +1519,8 @@ function decodePreparedBodyToNodes(
     'footnoteReference',
     'date',
   ]);
-  for (const nodeType of editor.kit.schema.nodes.keys()) {
-    if (editor.kit.schema.isInline(nodeType)) inlineTypes.add(nodeType);
+  for (const nodeType of editor.state.schema.nodes.keys()) {
+    if (editor.state.schema.isInline(nodeType)) inlineTypes.add(nodeType);
   }
 
   const readIndent = (
@@ -1648,7 +1654,7 @@ function decodePreparedBodyToNodes(
   ): Record<string, unknown> => {
     let next: Record<string, unknown> | null = null;
     const builtinMark = BUILTIN_MARK_TAGS[el.localName];
-    if (builtinMark && editor.kit.pluginsByKey.has(builtinMark)) {
+    if (builtinMark && hasPlugin(editor, builtinMark)) {
       next = { ...marks, [builtinMark]: true };
     }
     let facade: Record<string, unknown> | null = null;
@@ -1736,7 +1742,7 @@ function decodePreparedBodyToNodes(
             kind: 'block',
             node: {
               children: [{ text: '' }],
-              type: editor.kit.schema.nodes.has('image') ? 'image' : 'img',
+              type: editor.state.schema.nodes.has('image') ? 'image' : 'img',
               url: safeSrc,
             },
           });
@@ -2409,14 +2415,7 @@ export function resolveEquationEditorFromTransfer(
 /** Installs equation-aware HTML parse/parseSlice/HtmlCodecPort runtime on an editor once. */
 export function installEquationHtmlRuntime(editor: Editor): () => void {
   READ_TO_EDITOR.set(editor, editor);
-  editor.read((state) => {
-    READ_TO_EDITOR.set(state, editor);
-  });
-  for (const entry of editor.kit.pluginsOrdered) {
-    if (entry && typeof entry === 'object') {
-      PLUGIN_ENTRY_TO_EDITOR.set(entry, editor);
-    }
-  }
+  READ_TO_EDITOR.set(editor.state, editor);
   if (EQUATION_HTML_INSTALLED.has(editor)) return () => {};
   EQUATION_HTML_INSTALLED.add(editor);
 
@@ -2442,7 +2441,7 @@ export function installEquationHtmlRuntime(editor: Editor): () => void {
     typeof editorAsHost.replacePort === 'function'
       ? editorAsHost
       : (sessionAsHost ?? editorAsHost);
-  if (!editor.kit.pluginsByKey.has('html')) {
+  if (!hasPlugin(editor, 'html')) {
     return () => EQUATION_HTML_INSTALLED.delete(editor);
   }
   const priorCodec = portHost.getPort?.(HtmlCodecPort);

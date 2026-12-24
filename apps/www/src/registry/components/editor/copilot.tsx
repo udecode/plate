@@ -1,6 +1,13 @@
 'use client';
 
-import { type Descendant, PLUGINS, isElementNode, isTextNode } from 'platejs';
+import {
+  type Descendant,
+  PLUGINS,
+  isElementNode,
+  isTextNode,
+  hasPlugin,
+  pluginElementType,
+} from 'platejs';
 import { CopilotPlugin } from 'platejs/ai/react';
 import { BaseFootnotePlugin } from 'platejs/footnote';
 import { useOptionalEditor, usePluginStore } from 'platejs/react';
@@ -206,11 +213,11 @@ function GhostTextContent() {
   const suggestionNodes = usePluginStore(CopilotPlugin, 'suggestionNodes');
 
   if (suggestionNodes.length === 0) return null;
-
-  const footnotePlugin = editor?.plugin(BaseFootnotePlugin);
   const footnoteType =
-    footnotePlugin?.installed && typeof footnotePlugin.schema.type === 'string'
-      ? footnotePlugin.schema.type
+    editor &&
+    hasPlugin(editor, BaseFootnotePlugin) &&
+    typeof pluginElementType(editor, BaseFootnotePlugin) === 'string'
+      ? pluginElementType(editor, BaseFootnotePlugin)
       : 'footnoteReference';
 
   return (

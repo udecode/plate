@@ -1,4 +1,4 @@
-import { createEditorView, type Editor, valueGet } from 'platejs';
+import { createView, type Editor, valueGet } from 'platejs';
 import { EditorStatic } from 'platejs/static';
 import {
   extractDocumentTabs,
@@ -35,7 +35,7 @@ export function DocumentTabsStatic({
   const rootView =
     selected.rootKey === 'main'
       ? editor
-      : createEditorView(editor, { root: selected.rootKey });
+      : createView(editor, { root: selected.rootKey });
 
   return (
     <div

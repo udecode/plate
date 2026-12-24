@@ -126,16 +126,7 @@ A plugin adds its own block styles through the `formatting` plugin point. `block
 ```tsx
 import { definePlugin, formatting } from "platejs";
 
-export const ShadePlugin = definePlugin("shade", {
-  contributions: [
-    formatting.of({
-      block: ["shade"],
-      keeps: {
-        shade: ({ node }) => node.type === "callout",
-      },
-    }),
-  ],
-});
+export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } });
 ```
 
 The line height, text align, and indent plugins contribute their keys this way. The list plugin keeps `indent` on list items.

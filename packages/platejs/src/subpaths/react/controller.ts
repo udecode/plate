@@ -163,7 +163,7 @@ export interface EditorControllerRootMeta {
     readonly props: import('./content').EditorContentProps;
     readonly renderContent: (ctx: any) => React.ReactElement;
   }>;
-  readonly createView: typeof import('../authored/react/view').createEditorView;
+  readonly createView: (editor: Editor, options?: any) => Editor;
   initialReadOnly?: boolean;
   readonly initialView: Editor;
   readonly isPrimary: boolean;
@@ -275,7 +275,7 @@ export function useEditor(...args: unknown[]): Editor {
   if (args.length) throw new TypeError('useEditor() takes no arguments.');
   const editor = useCaretView();
   if (!editor) throw new Error('useEditor() requires an active Plate editor.');
-  return editor as Editor;
+  return editor;
 }
 
 /** Returns the active Plate editor from context, or null when none is present. */
@@ -284,5 +284,5 @@ export function useOptionalEditor(...args: unknown[]): Editor | null {
   if (args.length) {
     throw new TypeError('useOptionalEditor() takes no arguments.');
   }
-  return useCaretView() as Editor | null;
+  return useCaretView();
 }

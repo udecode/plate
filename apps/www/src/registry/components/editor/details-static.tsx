@@ -22,7 +22,7 @@ export function DetailsElementStatic(
 export function DetailsSummaryElementStatic(
   props: EditorElementProps<typeof BaseDetailsSummaryPlugin>
 ) {
-  const { level } = props.element;
+  const level = props.element.level as 1 | 2 | 3 | 4 | 5 | 6 | undefined;
   const Heading = level ? (`h${level}` as const) : null;
   return (
     <EditorElement

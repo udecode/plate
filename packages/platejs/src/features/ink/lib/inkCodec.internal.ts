@@ -1,7 +1,13 @@
-import { isElementNode, isTextNode } from '../../../core';
+import {
+  isElementNode,
+  isTextNode,
+  recordDelete,
+  recordPatch,
+  recordSet,
+  type Transaction,
+} from '../../../core';
 import {
   inkNanoid as nanoid,
-  type EditorDocumentValue,
   getRecordSetVersion,
   getValueRecords,
   isProposeOnlyView,
@@ -41,19 +47,6 @@ export type SavedRecord = Readonly<Record<string, unknown>>;
 export type InkEncodedMark = Readonly<{
   copies: ReadonlyArray<Readonly<{ id: string; record: SavedRecord }>>;
   mark: SavedRecord;
-}>;
-
-export type InkRecordTx = Readonly<{
-  records: Readonly<{
-    drop: (set: string, id: string) => void;
-    patch: (
-      set: string,
-      id: string,
-      delta: Readonly<{ set?: SavedRecord; unset?: readonly string[] }>
-    ) => void;
-    put: (set: string, id: string, record: SavedRecord) => void;
-  }>;
-  value: () => EditorDocumentValue;
 }>;
 
 type InkBlockInput = Omit<InkCopy, 'id'> & Omit<InkMarkBlock, 'copy'>;
@@ -925,14 +918,14 @@ export const canRemoveMarkAuthor = (
 };
 
 export const writeEncodedMark = (
-  tx: InkRecordTx,
+  tx: Transaction,
   id: string,
   encoded: InkEncodedMark,
   points: string,
   replaceExisting: boolean
 ) => {
   const existingCopies = getRecordSetVersion(
-    getValueRecords(tx.value()),
+    getValueRecords(tx.getValue()),
     COPIES
   );
   const copyIds: string[] = [];
@@ -950,10 +943,10 @@ export const writeEncodedMark = (
       existing = readRecord(existingCopies, copyId);
     }
     copyIds.push(copyId);
-    if (existing === undefined) tx.records.put(COPIES, copyId, copy.record);
+    if (existing === undefined) recordSet(tx, COPIES, copyId, copy.record);
   }
   if (!replaceExisting) {
-    tx.records.put(MARKS, id, {
+    recordSet(tx, MARKS, id, {
       ...encoded.mark,
       copies: copyIds.join(' '),
       points,
@@ -978,7 +971,7 @@ export const writeEncodedMark = (
     set.reach = encoded.mark.reach;
     unset = ['runs'];
   }
-  tx.records.patch(MARKS, id, { set, ...(unset ? { unset } : {}) });
+  recordPatch(tx, MARKS, id, { set, ...(unset ? { unset } : {}) });
 };
 
 export const referencedCopyIds = (marks: RecordSetVersion | undefined) => {
@@ -996,10 +989,10 @@ export const referencedCopyIds = (marks: RecordSetVersion | undefined) => {
 };
 
 export const pruneUnreferencedCopies = (
-  tx: InkRecordTx,
+  tx: Transaction,
   candidates?: Iterable<string>
 ) => {
-  const store = getValueRecords(tx.value());
+  const store = getValueRecords(tx.getValue());
   const finalCopies = getRecordSetVersion(store, COPIES);
 
   if (!finalCopies) return;
@@ -1011,7 +1004,7 @@ export const pruneUnreferencedCopies = (
       !referenced.has(copyId) &&
       readRecord(finalCopies, copyId) !== undefined
     ) {
-      tx.records.drop(COPIES, copyId);
+      recordDelete(tx, COPIES, copyId);
     }
   }
 };

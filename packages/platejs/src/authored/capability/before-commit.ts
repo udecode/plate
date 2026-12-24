@@ -1,7 +1,9 @@
 import {
   type CapabilitySlot,
+  contributionFacet,
   type Descendant,
   type DocumentValue,
+  facet,
   getNodeAtDoc,
   isElementNode,
   type Path,
@@ -224,32 +226,15 @@ export function handleBeforeCommit(
         touch: 'boundary' | 'content' | 'inside' | 'properties' | 'whole'
       ) => string | null
     > = [];
-    if (hostEditor?.kit?.pluginsOrdered) {
-      for (const entry of hostEditor.kit.pluginsOrdered) {
-        const contribs = entry.handle.spec.contributions;
-        if (!Array.isArray(contribs)) continue;
-        for (const item of contribs) {
-          if (!item || typeof item !== 'object') continue;
-          const rec = item as {
-            readonly point?: { readonly id?: unknown };
-            readonly value?: unknown;
-          };
-          if (
-            rec.point?.id === 'authored.veto' &&
-            typeof rec.value === 'function'
-          ) {
-            vetoes.push(
-              rec.value as (
-                element: Readonly<Record<string, unknown>>,
-                touch:
-                  | 'boundary'
-                  | 'content'
-                  | 'inside'
-                  | 'properties'
-                  | 'whole'
-              ) => string | null
-            );
-          }
+    if (hostEditor) {
+      for (const item of facet(hostEditor, contributionFacet)) {
+        if (item.id === 'authored.veto' && typeof item.value === 'function') {
+          vetoes.push(
+            item.value as (
+              element: Readonly<Record<string, unknown>>,
+              touch: 'boundary' | 'content' | 'inside' | 'properties' | 'whole'
+            ) => string | null
+          );
         }
       }
     }

@@ -69,25 +69,9 @@ import { FixedToolbarButtons } from '@/components/editor/fixed-toolbar-buttons';
 import { FloatingToolbar } from '@/components/editor/floating-toolbar';
 import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
-const fixedToolbarPlugin = definePlugin('fixedToolbar', {
-  slots: {
-    beforeContainer: () => (
-      <FixedToolbar>
-        <FixedToolbarButtons />
-      </FixedToolbar>
-    ),
-  },
-});
+const fixedToolbarPlugin = definePlugin({ key: 'fixedToolbar', build() { return []; } });
 
-const floatingToolbarPlugin = definePlugin('floatingToolbar', {
-  slots: {
-    caret: () => (
-      <FloatingToolbar>
-        <FloatingToolbarButtons />
-      </FloatingToolbar>
-    ),
-  },
-});
+const floatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
 
 const editor = createEditor({
   plugins: [
@@ -183,15 +167,7 @@ import { definePlugin } from 'platejs/react';
 import { FloatingToolbar } from '@/components/editor/floating-toolbar';
 import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
-const FloatingToolbarPlugin = definePlugin('floatingToolbar', {
-  slots: {
-    caret: () => (
-      <FloatingToolbar>
-        <FloatingToolbarButtons />
-      </FloatingToolbar>
-    ),
-  },
-});
+const FloatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
 ```
 
 In the `caret` slot, `useEditor()`, `useEditableRef()`, `useEditorFocused()`
@@ -266,9 +242,9 @@ The [`TurnIntoToolbarButton`](/docs/components/turn-into-toolbar-button) provide
 Each item calls its feature directly. Keep mutually exclusive text, heading, and list formats in the radio group. Render wrappers and layouts as separate actions with their own selection checks.
 
 ```tsx
-const quote = editor.plugin(BaseBlockquotePlugin);
+import { BaseBlockquotePlugin, blockquoteToggle, hasPlugin } from 'platejs';
 
-if (quote.installed) {
+if (hasPlugin(editor, BaseBlockquotePlugin)) {
   editor.update((tx) => {
     blockquoteToggle(tx);
   });

@@ -7,6 +7,7 @@ import type { EditorDocumentValue, EditorJsonValue, ElementNode, TextNode } from
 // plate-schema-types:start
 export interface EditorText extends TextNode {
   readonly text: string;
+  readonly authored?: EditorJsonValue;
   readonly backgroundColor?: string;
   readonly bold?: boolean;
   readonly code?: boolean;
@@ -21,6 +22,7 @@ export interface EditorText extends TextNode {
 
 export interface CodeBlockText extends TextNode {
   readonly text: string;
+  readonly authored?: EditorJsonValue;
   readonly backgroundColor?: never;
   readonly bold?: never;
   readonly code?: never;
@@ -79,6 +81,7 @@ export interface CalloutElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "callout";
   readonly actions?: EditorJsonValue;
+  readonly backgroundColor?: string;
   readonly firstLineIndent?: number;
   readonly icon?: string;
   readonly indent?: number;
@@ -647,6 +650,7 @@ export type Schema = Readonly<{
     readonly indent: Readonly<{ readonly key: "indent"; }>;
     readonly textAlign: Readonly<{ readonly key: "textAlign"; }>;
     readonly lineHeight: Readonly<{ readonly key: "lineHeight"; }>;
+    readonly authored: Readonly<{ readonly key: "authored"; }>;
   }>;
   readonly properties: Readonly<Record<PropertyKey, never>>;
 }>;
@@ -693,6 +697,7 @@ export const schema = Object.freeze({
     indent: Object.freeze({ key: "indent" }),
     textAlign: Object.freeze({ key: "textAlign" }),
     lineHeight: Object.freeze({ key: "lineHeight" }),
+    authored: Object.freeze({ key: "authored" }),
   }),
   properties: Object.freeze({}),
 }) satisfies Schema;

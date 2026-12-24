@@ -71,7 +71,7 @@ const initialValue = saved
     };
 
 const editor = useCreateEditor({
-  plugins: [definePlugin("documentState", { stateFields: [documentTitle] })],
+  plugins: [definePlugin({ key: "documentState", build() { return []; } })],
   initialValue,
 });
 ```
@@ -121,7 +121,9 @@ const documentTitle = defineStateField({
 通过编辑器读写状态字段。
 
 ```tsx
-const title = editor.read((state) => fieldGet(state, documentTitle));
+import { fieldGet } from "platejs";
+
+const title = fieldGet(editor, documentTitle);
 
 editor.update((tx) => {
   tx.setField(documentTitle, "Q3 Launch Brief");

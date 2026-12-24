@@ -195,9 +195,8 @@ reconcile the browser.
 
 Horizontal caret movement follows the browser's visual order, including mixed
 direction text. Pure point transforms remain logical and work without DOM.
-Custom integrations can inspect a mounted caret step with
-`editor.api.dom.resolveVisualPoint(point, { direction: 'left', unit: 'word' })`.
-A missing DOM mapping returns `null`.
+Mounted views resolve visual caret steps against live browser geometry and
+fall back gracefully when a DOM mapping is absent.
 
 ## Hidden and external content
 

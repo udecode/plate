@@ -69,25 +69,9 @@ import { FixedToolbarButtons } from '@/components/editor/fixed-toolbar-buttons';
 import { FloatingToolbar } from '@/components/editor/floating-toolbar';
 import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
-const fixedToolbarPlugin = definePlugin('fixedToolbar', {
-  slots: {
-    beforeContainer: () => (
-      <FixedToolbar>
-        <FixedToolbarButtons />
-      </FixedToolbar>
-    ),
-  },
-});
+const fixedToolbarPlugin = definePlugin({ key: 'fixedToolbar', build() { return []; } });
 
-const floatingToolbarPlugin = definePlugin('floatingToolbar', {
-  slots: {
-    caret: () => (
-      <FloatingToolbar>
-        <FloatingToolbarButtons />
-      </FloatingToolbar>
-    ),
-  },
-});
+const floatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
 
 const editor = createEditor({
   plugins: [
@@ -164,15 +148,7 @@ import { definePlugin } from 'platejs/react';
 import { FloatingToolbar } from '@/components/editor/floating-toolbar';
 import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
-const FloatingToolbarPlugin = definePlugin('floatingToolbar', {
-  slots: {
-    caret: () => (
-      <FloatingToolbar>
-        <FloatingToolbarButtons />
-      </FloatingToolbar>
-    ),
-  },
-});
+const FloatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
 ```
 
 在 `caret` slot 中，持有光标的视图挂载在该 slot 的编辑区域内时，`useEditor()`、`useEditableRef()`、
@@ -245,9 +221,9 @@ export function BoldToolbarButton() {
 每个菜单项直接调用对应功能。文本、标题和列表等互斥格式放在单选组中；包装器和布局操作单独渲染，并检查各自支持的选择范围。
 
 ```tsx
-const quote = editor.plugin(BaseBlockquotePlugin);
+import { hasPlugin } from 'platejs';
 
-if (quote.installed) {
+if (hasPlugin(editor, BaseBlockquotePlugin)) {
   editor.update((tx) => {
     blockquoteToggle(tx);
   });

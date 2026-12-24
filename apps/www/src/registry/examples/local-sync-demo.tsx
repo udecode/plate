@@ -9,11 +9,15 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
+  type Descendant,
   type Editor as PlateEditor,
+  type Path,
   isTextNode,
   nodeText,
   textInsert,
   valueGet,
+  decorationFacet,
+  provide,
 } from 'platejs';
 import {
   type EditorElementProps,
@@ -43,7 +47,6 @@ import { ListKit } from '@/registry/components/editor/list';
 import {
   type LocalSyncNotice,
   type LocalSyncResolvedConflict,
-  type LocalSyncStatusEditor,
   LocalSyncActionsMenu,
   LocalSyncConflicts,
   LocalSyncPeerReview,
@@ -58,7 +61,7 @@ import {
   LOCAL_SYNC_WINDOW_TEXT,
 } from './values/local-sync-value';
 
-type DeviceEditor = PlateEditor & LocalSyncStatusEditor;
+type DeviceEditor = PlateEditor;
 
 type DeviceId = (typeof LOCAL_SYNC_DEVICES)[number]['id'];
 
@@ -205,60 +208,78 @@ const SHARED_EDIT_PREFIX = (() => {
 
 // Tints each device's offline edit until every device settles on one text.
 const createEditReviewPlugin = (editors: readonly DeviceEditor[]) =>
-  definePlugin('localSyncEditReview', {
-    decorate: {
-      observe: ({ refresh }) => {
-        const update = () => refresh({ nodeKeys: 'all' });
-        const stops = editors.flatMap((editor) => [
-          editor.subscribeCommit(update),
-          localSyncSubscribe(editor, update),
-        ]);
+  definePlugin({
+    key: 'localSyncEditReview',
+    build() {
+      return [
+        provide(decorationFacet, {
+          decorate: {
+            observe: ({
+              refresh,
+            }: {
+              refresh: (opts: { nodeKeys: 'all' }) => void;
+            }) => {
+              const update = () => refresh({ nodeKeys: 'all' });
+              const stops = editors.flatMap((editor) => [
+                editor.subscribeCommit(update),
+                localSyncSubscribe(editor, update),
+              ]);
 
-        return () => {
-          for (const stop of stops) stop();
-        };
-      },
-      read: ({ entry: [node, path] }) => {
-        if (!isTextNode(node)) return [];
-        const conflicted = localSyncConflicts(editors[0]).some(
-          (conflict) => conflict.path[0] === path[0]
-        );
-        const texts = editors.map((editor) => {
-          const block = valueGet(editor).children[path[0]];
+              return () => {
+                for (const stop of stops) stop();
+              };
+            },
+            read: ({
+              entry: [node, path],
+            }: {
+              entry: readonly [Descendant, Path];
+            }) => {
+              if (!isTextNode(node)) return [];
+              const conflicted = localSyncConflicts(editors[0]).some(
+                (conflict) => conflict.path[0] === path[0]
+              );
+              const texts = editors.map((editor) => {
+                const block = valueGet(editor).children[path[0]];
 
-          return block && nodeText(block);
-        });
+                return block && nodeText(block);
+              });
 
-        if (!conflicted && texts.every((text) => text === texts[0])) return [];
+              if (!conflicted && texts.every((text) => text === texts[0])) {
+                return [];
+              }
 
-        return LOCAL_SYNC_DEVICES.flatMap(({ edit, id, tint }) => {
-          const trimmed = edit.trim();
-          const text = trimmed.startsWith(SHARED_EDIT_PREFIX)
-            ? trimmed.slice(SHARED_EDIT_PREFIX.length)
-            : trimmed;
-          const start = node.text.indexOf(text);
+              return LOCAL_SYNC_DEVICES.flatMap(({ edit, id, tint }) => {
+                const trimmed = edit.trim();
+                const text = trimmed.startsWith(SHARED_EDIT_PREFIX)
+                  ? trimmed.slice(SHARED_EDIT_PREFIX.length)
+                  : trimmed;
+                const start = node.text.indexOf(text);
 
-          return start === -1
-            ? []
-            : [
-                {
-                  attributes: {
-                    className: cn(
-                      'rounded-xs box-decoration-clone px-0.5 text-foreground',
-                      tint
-                    ),
-                    'data-offline-edit': id,
-                  },
-                  key: id,
-                  range: {
-                    anchor: { offset: start, path },
-                    focus: { offset: start + text.length, path },
-                  },
-                },
-              ];
-        });
-      },
-      static: false,
+                return start === -1
+                  ? []
+                  : [
+                      {
+                        attributes: {
+                          className: cn(
+                            'rounded-xs box-decoration-clone px-0.5 text-foreground',
+                            tint
+                          ),
+                          'data-offline-edit': id,
+                        },
+                        key: id,
+                        range: {
+                          anchor: { offset: start, path },
+                          focus: { offset: start + text.length, path },
+                        },
+                      },
+                    ];
+              });
+            },
+            static: false,
+          },
+          pluginKey: 'localSyncEditReview',
+        }),
+      ];
     },
   });
 

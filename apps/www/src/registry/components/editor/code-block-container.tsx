@@ -26,6 +26,8 @@ import {
   textDelete,
   textInsert,
   textString,
+  hasPlugin,
+  pluginElementType,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -103,7 +105,7 @@ type CodeBlockContainerProps = {
 };
 
 const hasAuthoredPlugin = (editor: Editor): boolean =>
-  editor.plugin(AuthoredPlugin).installed;
+  hasPlugin(editor, AuthoredPlugin);
 
 export function CodeBlockContainer(props: CodeBlockContainerProps) {
   const [authoredInstalled] = React.useState(() =>
@@ -409,8 +411,7 @@ const canEditCodeBlock = (
   path?: readonly number[] | null
 ) => {
   if (editor.state.readOnly) return false;
-  const authored = editor.plugin(AuthoredPlugin);
-  if (!authored.installed) return true;
+  if (!hasPlugin(editor, AuthoredPlugin)) return true;
   const authoredView = plateAuthoredView(editor);
   if (authoredView && 'preview' in authoredView) return false;
 
@@ -435,7 +436,7 @@ export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
   if (
     block !== element ||
     !isElementNode(block) ||
-    block.type !== editor.plugin(CodeBlockPlugin).schema.type ||
+    block.type !== pluginElementType(editor, CodeBlockPlugin) ||
     block.language !== 'json' ||
     block.children.length !== 1
   ) {

@@ -1,8 +1,10 @@
 import {
   type Decoration,
+  type Descendant,
   definePlugin,
   type Editor,
   type Path,
+  type StateStore,
   type Value,
   isElementNode,
   isTextNode,
@@ -16,6 +18,9 @@ import {
   nodesSplit,
   textDelete,
   textInsert,
+  decorationFacet,
+  pluginStoreFacet,
+  provide,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
 import { applyPreserveCase, findTextMatches } from 'platejs/find';
@@ -237,62 +242,90 @@ const escapeRegExp = (s: string) =>
   s.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-export const BaseMagicHighlightPlugin = definePlugin('magicHighlight', {
-  decorate: {
-    observe: ({ refresh, store }) =>
-      store.subscribe(() => refresh({ nodeKeys: 'all' })),
-    read: ({ entry: [node, path], store }) => {
-      if (!isTextNode(node) || !node.text) return [];
-      const pending = store.get('pendingWords');
-      const applied = store.get('appliedWords');
-      if (pending.length === 0 && applied.length === 0) return [];
+export const BaseMagicHighlightPlugin = definePlugin({
+  key: 'magicHighlight',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'magicHighlight',
+        initialState: (): {
+          appliedWords: readonly string[];
+          pendingWords: readonly string[];
+        } => ({
+          appliedWords: [],
+          pendingWords: [],
+        }),
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            refresh,
+            store,
+          }: {
+            refresh: (opts: { nodeKeys: 'all' }) => void;
+            store: StateStore<{
+              appliedWords: readonly string[];
+              pendingWords: readonly string[];
+            }>;
+          }) => store.subscribe(() => refresh({ nodeKeys: 'all' })),
+          read: ({
+            entry: [node, path],
+            store,
+          }: {
+            entry: readonly [Descendant, Path];
+            store: StateStore<{
+              appliedWords: readonly string[];
+              pendingWords: readonly string[];
+            }>;
+          }) => {
+            if (!isTextNode(node) || !node.text) return [];
+            const pending = store.get('pendingWords');
+            const applied = store.get('appliedWords');
+            if (pending.length === 0 && applied.length === 0) return [];
 
-      const decorations: Decoration[] = [];
-      const add = (
-        words: readonly string[],
-        kind: 'applied' | 'pending',
-        className: string
-      ) => {
-        if (words.length === 0) return;
-        const re = new RegExp(
-          `\\b(?:${words.map(escapeRegExp).join('|')})\\b`,
-          'giu'
-        );
-        for (const m of node.text.matchAll(re)) {
-          const start = m.index ?? 0;
-          const end = start + m[0].length;
-          decorations.push({
-            attributes: { className, 'data-magic-match': kind },
-            key: `magic-${kind}:${path.join(',')}:${start}-${end}`,
-            range: {
-              anchor: { offset: start, path },
-              focus: { offset: end, path },
-            },
-          });
-        }
-      };
+            const decorations: Decoration[] = [];
+            const add = (
+              words: readonly string[],
+              kind: 'applied' | 'pending',
+              className: string
+            ) => {
+              if (words.length === 0) return;
+              const re = new RegExp(
+                `\\b(?:${words.map(escapeRegExp).join('|')})\\b`,
+                'giu'
+              );
+              for (const m of node.text.matchAll(re)) {
+                const start = m.index ?? 0;
+                const end = start + m[0].length;
+                decorations.push({
+                  attributes: { className, 'data-magic-match': kind },
+                  key: `magic-${kind}:${path.join(',')}:${start}-${end}`,
+                  range: {
+                    anchor: { offset: start, path },
+                    focus: { offset: end, path },
+                  },
+                });
+              }
+            };
 
-      add(
-        pending,
-        'pending',
-        'rounded-[3px] bg-violet-100/90 text-violet-900 underline decoration-violet-500/80 decoration-2 underline-offset-2 dark:bg-violet-950/60 dark:text-violet-200'
-      );
-      add(
-        applied,
-        'applied',
-        'rounded-[3px] bg-violet-500/15 px-0.5 text-violet-950 dark:bg-violet-500/25 dark:text-violet-100'
-      );
-      return decorations;
-    },
-    static: false,
+            add(
+              pending,
+              'pending',
+              'rounded-[3px] bg-violet-100/90 text-violet-900 underline decoration-violet-500/80 decoration-2 underline-offset-2 dark:bg-violet-950/60 dark:text-violet-200'
+            );
+            add(
+              applied,
+              'applied',
+              'rounded-[3px] bg-violet-500/15 px-0.5 text-violet-950 dark:bg-violet-500/25 dark:text-violet-100'
+            );
+            return decorations;
+          },
+          static: false,
+        },
+        pluginKey: 'magicHighlight',
+      }),
+    ];
   },
-  initialState: (): {
-    appliedWords: readonly string[];
-    pendingWords: readonly string[];
-  } => ({
-    appliedWords: [],
-    pendingWords: [],
-  }),
 });
 
 type StrokeMetrics = Readonly<{

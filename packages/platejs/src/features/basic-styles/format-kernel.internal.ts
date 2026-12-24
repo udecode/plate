@@ -1,24 +1,28 @@
 import {
+  contributionFacet,
   type Editor,
   type ElementNode,
+  facet,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
+  marksGet,
+  nodeGet,
+  nodesBlocks,
+  nodesSet,
   type Path,
   pathCompare,
   pathEquals,
   type Point,
-  type TextNode,
-  type Transaction,
-  selectionRoot,
-  marksGet,
-  nodeGet,
-  nodesBlocks,
   pointsEnd,
   pointsStart,
+  schemaFacet,
   selectionGet,
-  nodesSet,
+  selectionRoot,
+  type TextNode,
+  type Transaction,
 } from '../../core';
+import { collectSchemaContributions } from '../../core/validate';
 import {
   calcFlatOffsetInParent,
   collectBlockTextLeaves,
@@ -124,24 +128,25 @@ function formatTargetMatches(
 }
 
 function formattingPolicy(editor: Editor) {
-  const properties = (editor.kit.schemaConfig?.properties ??
-    []) as readonly FormatProperty[];
+  const properties = (collectSchemaContributions(
+    facet(editor, schemaFacet),
+    undefined,
+    editor.state.plugins.pluginKeys,
+    editor.state.plugins.pluginOptions
+  ).schemaConfig?.properties ?? []) as readonly FormatProperty[];
   const blockKeys = new Set<string>(CLEARABLE_BLOCK_FORMAT_KEYS);
   const vetoes: Array<(write: { kind: string; node: ElementNode }) => boolean> =
     [];
-  for (const entry of editor.kit.pluginsOrdered) {
-    for (const contribution of entry.handle.spec.contributions ?? []) {
-      const { point, value } = contribution as {
-        point?: { id: string };
-        value?: unknown;
-      };
-      if (point?.id === 'formatting') {
-        const keys = (value as { block?: readonly string[] })?.block;
-        for (const key of keys ?? []) blockKeys.add(key);
-      }
-      if (point?.id === 'node.write.veto' && typeof value === 'function') {
-        vetoes.push(value as (typeof vetoes)[number]);
-      }
+  for (const contribution of facet(editor, contributionFacet)) {
+    if (contribution.id === 'formatting') {
+      const keys = (contribution.value as { block?: readonly string[] })?.block;
+      for (const key of keys ?? []) blockKeys.add(key);
+    }
+    if (
+      contribution.id === 'node.write.veto' &&
+      typeof contribution.value === 'function'
+    ) {
+      vetoes.push(contribution.value as (typeof vetoes)[number]);
     }
   }
   const descriptor = (key: string, type: string, placement: string) =>

@@ -6,7 +6,6 @@ import {
 } from './chunk-list';
 import { cloneRecords, cloneValue, isSafeObjectKey } from './clone';
 import { failErr, getOrInit, isObj, isString } from './plugin-utils';
-import type { StateStore } from './plugins';
 import {
   type CapabilityInstance,
   type CapabilitySlot,
@@ -170,7 +169,7 @@ export interface StagedNodeTracker extends NodeLiveTracker {
 
 const EMPTY_DESTROYED_VALUE: DocumentValue =
   /*#__PURE__*/
-  (() => Object.freeze({ children: Object.freeze([]) }))();
+  Object.freeze({ children: Object.freeze([]) });
 
 /** Internal session state backing live editor mutations and NodeKey tracking. */
 export interface InternalSession extends DocumentSession {
@@ -195,8 +194,6 @@ export interface InternalSession extends DocumentSession {
     host: SessionHost,
     replaceExisting?: boolean
   ) => void;
-  readonly pluginStates: Map<symbol, StateStore<any>>;
-  readonly pluginViewStores: Map<symbol, StateStore<Record<string, unknown>>>;
   readonly ports: Map<symbol, unknown>;
   readonly preserveNodeKey: (prevNode: object, nextNode: object) => void;
   readEpoch: number;
@@ -504,6 +501,13 @@ export function createDocumentSession(
     session.epochValue += 1;
     session.readEpoch += 1;
   };
+  const destroyInst = (inst?: CapabilityInstance<unknown>) => {
+    try {
+      inst?.onDestroy?.();
+    } catch {
+      // isolate capability cleanup error
+    }
+  };
   const assertAvailable = (host: SessionHost) => {
     if (
       activeHost !== null &&
@@ -537,8 +541,6 @@ export function createDocumentSession(
         session.storedMarks = null;
         for (const c of [
           session.capabilityInstances,
-          session.pluginStates,
-          session.pluginViewStores,
           session.stateFields,
           session.ports,
           portOwners,
@@ -599,17 +601,9 @@ export function createDocumentSession(
           throw error;
         }
         session.capabilityInstances.set(slot.id, inst);
-        if (prev && replaceExisting) {
-          try {
-            prev.onDestroy?.();
-          } catch {
-            // ignore cleanup errors during reconfigure
-          }
-        }
+        if (prev && replaceExisting) destroyInst(prev);
       }
     },
-    pluginStates: new Map(),
-    pluginViewStores: new Map(),
     ports: new Map(),
     preserveNodeKey,
     readEpoch: 0,
@@ -619,11 +613,7 @@ export function createDocumentSession(
       const inst = session.capabilityInstances.get(capId);
       session.capabilityInstances.delete(capId);
       removeOwnedPorts(capId);
-      try {
-        inst?.onDestroy?.();
-      } catch {
-        // isolate capability cleanup error
-      }
+      destroyInst(inst);
     },
     replacePort: <T>(token: PortToken<T>, impl: T) => {
       session.ports.set(token.id, impl);

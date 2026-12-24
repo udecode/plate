@@ -2,7 +2,10 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
+  facet,
+  formatFacet,
   isElementNode,
+  pluginOptions,
   sanitizeUrl,
 } from '../core';
 import {
@@ -39,6 +42,7 @@ import {
   num,
   NUMBERED_ONLY_LIST_STYLES,
 } from './list-shared';
+import { collectSchemaMarkKeys } from './mapping';
 
 let parsedHtmlListIdSeq = 0;
 
@@ -69,15 +73,15 @@ export const decodeListAwareHtml = (
       source: { kind: 'tree', tag, ...(attribute ? { attribute } : {}) },
     });
   };
-  const listOptions = editor.kit.pluginsByKey.get('list')?.options ?? {};
+  const listOptions = pluginOptions(editor, 'list') ?? {};
   const listTargets = new Set(indentTargetTypes(listOptions));
-  const indentOptions = editor.kit.pluginsByKey.get('indent')?.options ?? {};
+  const indentOptions = pluginOptions(editor, 'indent') ?? {};
   const continuationTargets = new Set(
     indentTargetTypes(indentOptions.targetPlugins ? indentOptions : listOptions)
   );
   if (!Array.isArray(listOptions.targetPlugins)) listTargets.add('image');
 
-  const schemaNodes = editor.kit.schema.nodes;
+  const schemaNodes = editor.state.schema.nodes;
   const useHeadingLevel = schemaNodes.has('heading') && !schemaNodes.has('h1');
   const useTableCell =
     (schemaNodes.has('tableCell') || schemaNodes.has('table')) &&
@@ -121,22 +125,26 @@ export const decodeListAwareHtml = (
       return children === node.children ? node : { ...node, children };
     });
 
-  const htmlCodecs = editor.kit.codecs.get('html');
-  const knownMarkKeys = new Set<string>(editor.kit.pluginsByKey.keys());
+  const htmlCodecs = facet(editor, formatFacet).get('html');
+  const markKeys = collectSchemaMarkKeys(editor.state.plugins);
+  const knownMarkKeys = new Set<string>(editor.state.plugins.pluginKeys);
   const markCodecs: Array<readonly [string, BaseHtmlCodecDescriptor]> = [];
   const elementCodecs: Array<readonly [string, BaseHtmlCodecDescriptor]> = [];
   if (htmlCodecs) {
     for (const [k, raw] of htmlCodecs) {
       knownMarkKeys.add(k);
       if (!raw || typeof raw !== 'object') continue;
-      const desc = raw as BaseHtmlCodecDescriptor;
+      const desc = (
+        Array.isArray(raw) ? raw[0] : raw
+      ) as BaseHtmlCodecDescriptor;
+      if (!desc || typeof desc !== 'object') continue;
       if (
         typeof desc.decode !== 'function' &&
         typeof desc.deserialize !== 'function'
       ) {
         continue;
       }
-      if (desc.__isMark && !desc.createsElement) {
+      if ((desc.__isMark || markKeys.has(k)) && !desc.createsElement) {
         markCodecs.push([desc.__key ?? k, desc]);
       } else {
         elementCodecs.push([desc.__key ?? k, desc]);
@@ -175,7 +183,7 @@ export const decodeListAwareHtml = (
 
   const extractBlockStyleProps = createBlockStyleExtractor(
     knownMarkKeys,
-    editor.kit.pluginsByKey.get('indent')?.options
+    pluginOptions(editor, 'indent')
   );
 
   const ast = parseHtmlToAst(html);

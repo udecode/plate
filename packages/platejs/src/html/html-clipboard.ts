@@ -1,37 +1,40 @@
 import {
-  ContentSlice,
+  childrenGet,
   type Descendant,
+  domLeafSpecFacet,
   type Editor,
   extractSlice,
+  facet,
+  hasPlugin,
+  inputRuleFacet,
+  insertClipboardData,
   isElementNode,
   isSafeObjectKey,
-  type Point,
-  type Selection,
-  type TextSelection,
-  childrenGet,
-  insertClipboardData,
   marksGet,
   nodeGet,
   nodesRemove,
+  nodesReplaceChildren,
+  type Point,
   pointsBefore,
   pointsStart,
+  runReadHooks,
+  schemaFacet,
+  type Selection,
   selectionGet,
   sliceDelete,
+  sliceExportFacet,
   sliceReplace,
   textDeleteAt,
+  type TextSelection,
   valueGet,
-  nodesReplaceChildren,
 } from '../core';
 import { getSurfaceClipboard } from '../core/clipboard';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import {
-  getTransferFormats,
-  runEditorCommandHook,
-} from '../core/editor-plugins';
-import {
   CLIPBOARD_FRAGMENT_MIME,
   CLIPBOARD_SLICE_MIME,
   embeddedFragment,
+  getTransferFormats,
   isPlainTextPaste,
   markPlainTextPaste,
   parseFragment,
@@ -63,7 +66,6 @@ import {
   collectIncludedCutRanges,
   collectReferencedRootsRich,
   commitMultilinePlainTextPasteRich,
-  createPasteTaggedEditor,
   encodePluginTransferFormats,
   enrichVoidNodesForClipboardDisplay,
   extractCollapsedVoidCopySliceRich,
@@ -301,7 +303,6 @@ export function createInputClipboardController(
     inEditable,
     isInsidePlainTextBlock,
     isPointOrSelectionReadOnly,
-    pluginRuntime,
     root,
     runTx,
     syncSelectionToDOM,
@@ -399,7 +400,7 @@ export function createInputClipboardController(
         data,
         report: (diagnostic: unknown) => diagnostics.push(diagnostic),
         snapshot: clipboardData,
-        state: editor.read,
+        state: editor.state,
       };
       let decoded: unknown;
       try {
@@ -501,7 +502,7 @@ export function createInputClipboardController(
       rootChildren,
       sel.anchor,
       sel.focus,
-      editor.kit.schema
+      editor.state.schema
     );
     return copySlice(
       slice.fragment.map(stripReviewMarks),
@@ -704,7 +705,7 @@ export function createInputClipboardController(
         if (
           node &&
           isElementNode(node) &&
-          editor.kit.schema.isInline(node) &&
+          editor.state.schema.isInline(node) &&
           !from.offset &&
           to.offset === ctx.findLastLeafPoint(node, parent).offset &&
           from.path.every((part, i) => part === to.path[i]) &&
@@ -720,7 +721,7 @@ export function createInputClipboardController(
           to.path.length === 2 &&
           !to.path[1] &&
           to.offset &&
-          !editor.kit.schema.rootConstraint?.prefix.length
+          !editor.state.schema.rootConstraint?.prefix.length
         ) {
           textDeleteAt(tx, { offset: 0, path: to.path }, to.offset, root);
           nodesReplaceChildren(tx, [], {
@@ -783,7 +784,9 @@ export function createInputClipboardController(
             return true;
           }
           if (
-            !editor.kit.inputRules.some((r) => r.target === 'insertData') &&
+            !facet(editor, inputRuleFacet).some(
+              (r) => r.target === 'insertData'
+            ) &&
             tryDecodePluginTransferFormats(dt)
           ) {
             return true;
@@ -813,15 +816,11 @@ export function createInputClipboardController(
         if (ctx.isDestroyed()) return fallback?.(dt);
         const rawSel = selectionGet(editor);
         const base = extractCopySlice(selectionRoot(rawSel));
-        if (!base?.content.length && !pluginRuntime) return fallback?.(dt);
-        const fb = base ?? ContentSlice.closed([]);
-        const exported = pluginRuntime
-          ? pluginRuntime.runWithReadMiddleware(
-              'slice.export',
-              { selection: rawSel },
-              () => fb,
-              editor
-            )
+        const exportHooks = facet(editor, sliceExportFacet);
+        if (!base?.content.length && !exportHooks.length) return fallback?.(dt);
+        const fb = base ?? { content: [], openEnd: 0, openStart: 0 };
+        const exported = exportHooks.length
+          ? runReadHooks(exportHooks, editor, { selection: rawSel }, () => fb)
           : fb;
         const resolved =
           exported &&
@@ -836,14 +835,9 @@ export function createInputClipboardController(
     });
 
   const editorSupportsRichHtml = (): boolean =>
-    editor.kit.schema.nodes.size > 0 ||
-    editor.kit.domLeafSpecs.length > 0 ||
-    editor.kit.pluginsOrdered.some((e) => {
-      const s = e.handle.spec.schema as
-        | { elements?: unknown; properties?: unknown }
-        | undefined;
-      return Boolean(s?.elements || s?.properties);
-    });
+    editor.state.schema.nodes.size > 0 ||
+    facet(editor, domLeafSpecFacet).length > 0 ||
+    facet(editor, schemaFacet).length > 0;
 
   const commitPlainTextPaste = (
     rawText: string,
@@ -1004,10 +998,10 @@ export function createInputClipboardController(
     const text = data.getData('text/plain') ?? '';
     if (
       !isPlainTextPaste(data) &&
-      ((editor.kit.inputRules.some((r) => r.target === 'insertData') &&
+      ((facet(editor, inputRuleFacet).some((r) => r.target === 'insertData') &&
         inputFeatures(editor).extractSingleUrlMatchingHtml?.(doc, html, text) &&
         !readFragmentData((t) => data.getData(t))) ||
-        (editor.kit.pluginsByKey.has('upload') &&
+        (hasPlugin(editor, 'upload') &&
           /<img\b[^>]*\bsrc\s*=\s*["']?(?:data:image\/|blob:)/i.test(html)))
     ) {
       // native-override: run transfer rules and local image uploads in the paste transaction
@@ -1016,30 +1010,18 @@ export function createInputClipboardController(
       return;
     }
     if (hasCmdMw('insertData')) {
-      // native-override: delegate clipboard paste to plugin/extension insertData command hook instead of native paste
+      // native-override: delegate clipboard paste to plugin insertData command hook instead of native paste
       if (!native) event.preventDefault();
-      const pasteEd = createPasteTaggedEditor(editor, ORIGIN_PASTE) ?? editor;
-      runEditorCommandHook(
-        editor,
-        pluginRuntime,
-        'insertData',
-        data,
-        (resolved) => {
-          const nextData = resolved as DataTransfer;
-          const nextHtml =
-            nextData === data ? html : (nextData.getData?.('text/html') ?? '');
-          const nextText =
-            nextData === data ? text : (nextData.getData?.('text/plain') ?? '');
-          runDefaultPaste(event, nextData, nextHtml, nextText, true);
-          return true;
-        },
-        pasteEd,
-        {
-          merge: false,
-          origin: ORIGIN_PASTE,
-          tags: ['semantic-command', 'paste'],
-        }
-      );
+      ctx.runCmdMw('insertData', data, (resolved) => {
+        const nextData = resolved as DataTransfer;
+        const nextHtml =
+          nextData === data ? html : (nextData.getData?.('text/html') ?? '');
+        const nextText =
+          nextData === data ? text : (nextData.getData?.('text/plain') ?? '');
+        runDefaultPaste(event, nextData, nextHtml, nextText, true);
+        return true;
+      });
+      syncSelectionToDOM();
       return;
     }
     runDefaultPaste(event, data, html, text, native);

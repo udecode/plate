@@ -1,5 +1,3 @@
-import type { AnyPlugin } from './plugins';
-
 export const isObj = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object');
 
@@ -42,19 +40,20 @@ export function failErr(msg: string): never {
   throw new Error(msg);
 }
 
+export const parsePairs = (raw: string, sep = ' '): Record<string, string> =>
+  Object.fromEntries(raw.split(sep).map((p) => p.split(':')));
+
 export const isPromiseLike = (v: unknown): boolean =>
   Boolean(
     (isObj(v) || isFunction(v)) &&
     isFunction((v as { readonly then?: unknown }).then)
   );
 
-export function flattenPlugins(input: unknown, depth = Infinity): AnyPlugin[] {
-  return [input]
-    .flat(depth)
-    .filter(
-      (item): item is AnyPlugin =>
-        isObj(item) &&
-        (isString(item.key) ||
-          Boolean(item.__configured && isString(asObject(item.handle)?.key)))
-    );
-}
+export const makeSub =
+  <T>(set: Set<T>) =>
+  (fn: T) => {
+    set.add(fn);
+    return () => {
+      set.delete(fn);
+    };
+  };

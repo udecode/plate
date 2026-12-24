@@ -1,7 +1,6 @@
 import type { BoardSize } from '../../../features/board';
 import {
   type Editor,
-  type RuntimeEditor,
   subscribeEditorViewState,
   UPLOAD_COMMIT_TAG,
 } from './boardCompat.internal';
@@ -29,7 +28,7 @@ export const createPendingPictures = ({
 }: Readonly<{
   editor: Editor;
   isClipboardBridge?: (node: Node | null) => boolean;
-  shapes: RuntimeEditor;
+  shapes: Editor;
   writable: () => boolean;
 }>) => {
   let stop: (() => void) | null = null;

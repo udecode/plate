@@ -25,7 +25,7 @@ npm install platejs
 Install `PaginationPlugin` in `useCreateEditor` and render your normal
 `<EditorContent />` or `<Editor />`. Read page counts anywhere inside
 `<EditorRoot>` with `usePageLayout()`, and toggle between Pageless and Paged
-mode through `editor.plugin(PaginationPlugin).api.toggle()` without unmounting
+mode through `paginationToggle(editor)` without unmounting
 the editable host.
 
 ```tsx title="document-editor.tsx" showLineNumbers
@@ -172,10 +172,10 @@ paginationSetPage(editor, {
 });
 ```
 
-- `editor.plugin(PaginationPlugin).api.setPage(page)` updates the shared
+- `paginationSetPage(editor, page)` updates the shared
   `layout.page` state field (tracked by undo/redo).
-- `editor.plugin(PaginationPlugin).api.toggle()`, `api.setEnabled(bool)`, and
-  `api.setPageGap(px)` update view-local presentation state without mutating the
+- `paginationToggle(editor)`, `paginationSetEnabled(editor, bool)`, and
+  `paginationSetPageGap(editor, px)` update view-local presentation state without mutating the
   document.
 - `definePageSettingsIndex` from `platejs/pagination` builds an incremental
   reactive `EditorIndex<PageSettings>` over `paginationPageField` and top-level

@@ -1,5 +1,6 @@
 import { getNodeAt, pathCompare } from '../clone';
 import { isNumber, isString } from '../plugin-utils';
+import { nodesBlocks, nodesEntries } from '../queries/nodes';
 import {
   getTxScope,
   HIDDEN_VIEW_SEL,
@@ -13,7 +14,12 @@ import { explicitRootOf } from '../selection-root';
 import { normalizeRoot } from '../step-validate';
 import { getNodeAtDoc } from '../steps';
 import { isRangeLike, orderRangePoints } from '../tx-delete';
-import { getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  getTxDraft,
+  isTxIntercepted,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import {
   canInsertNodesAt,
   childrenAt,
@@ -22,7 +28,7 @@ import {
   getNode,
   pushRootStep,
 } from '../tx-operations';
-import type { Transaction, TxDraft, TxNodesHelper } from '../tx-types';
+import type { NodeLocation, Transaction, TxDraft } from '../tx-types';
 import { isUnknownPreserveSchema } from '../tx-utils';
 import {
   type Descendant,
@@ -68,10 +74,12 @@ export const nodesReplace = (
   if (scope) {
     effectiveOpts = scope.toRawOpts(opts);
   }
-  if (isTxIntercepted(draft, nodesReplace)) {
-    draft.txHandle.nodes.replace(nodes, effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, nodesReplace, [
+    draft.txHandle,
+    nodes,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const loc = resolveLocationPath(
     draft,
@@ -138,8 +146,14 @@ export const nodesReplace = (
 /** Replaces all children of a targeted element node in a transaction. */
 export const nodesReplaceChildren = (
   tx: Transaction,
-  nodes: Parameters<TxNodesHelper['replaceChildren']>[0],
-  opts?: Parameters<TxNodesHelper['replaceChildren']>[1]
+  nodes: readonly Descendant[],
+  opts?: {
+    readonly at?: NodeLocation;
+    readonly count?: number;
+    readonly index?: number;
+    readonly preserveKeys?: boolean;
+    readonly root?: string;
+  }
 ) => {
   const draft = getTxDraft(tx);
   const scope = getTxScope(tx);
@@ -276,10 +290,12 @@ export const nodesReplaceChildren = (
   if (scope) {
     effectiveOpts = scope.toRawOpts(opts);
   }
-  if (isTxIntercepted(draft, nodesReplaceChildren)) {
-    draft.txHandle.nodes.replaceChildren(nodes, effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, nodesReplaceChildren, [
+    draft.txHandle,
+    nodes,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const loc = resolveLocationPath(
     draft,
@@ -340,10 +356,12 @@ export const nodesSet = (
   const draft = getTxDraft(tx);
   const effectiveOpts = resolveVerbOpts(tx, draft, opts);
   if (effectiveOpts === HIDDEN_VIEW_SEL) return;
-  if (isTxIntercepted(draft, nodesSet)) {
-    draft.txHandle.nodes.set(props, effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, nodesSet, [
+    draft.txHandle,
+    props,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const normRoot = normalizeRoot(effectiveOpts?.root);
   if (effectiveOpts?.type && effectiveOpts.at === undefined) {
@@ -368,7 +386,7 @@ export const nodesSet = (
     }
   }
   if (effectiveOpts?.type && isRangeLike(effectiveOpts.at)) {
-    for (const [, path] of rawTx.nodes.blocks({
+    for (const [, path] of nodesBlocks(rawTx, {
       at: effectiveOpts.at,
       root: normRoot,
       type: effectiveOpts.type,
@@ -408,7 +426,7 @@ export const nodesSet = (
     }
     if (loc) matchedRoot = loc.root;
     const entries = [
-      ...rawTx.nodes.entries({
+      ...nodesEntries(rawTx, {
         at: loc ? loc.path : effectiveOpts.at,
         match: effectiveOpts.match,
         root: matchedRoot,

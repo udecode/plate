@@ -22,7 +22,7 @@ npm install platejs
 
 在 `useCreateEditor` 中安装 `PaginationPlugin`，并正常渲染 `<EditorContent />`
 或 `<Editor />`。在 `<EditorRoot>` 内的任意位置通过 `usePageLayout()` 读取页数，
-并通过 `editor.plugin(PaginationPlugin).api.toggle()` 在 Pageless 与 Paged 模式
+并通过 `paginationToggle(editor)` 在 Pageless 与 Paged 模式
 之间切换，无需卸载可编辑宿主。
 
 ```tsx title="document-editor.tsx" showLineNumbers
@@ -124,10 +124,10 @@ export const PaginationKit = [
 字段中。内置预设为 `"letter"` 与 `"a4"`；`margins` 接受统一的像素数值或
 `{ top, right, bottom, left }`。
 
-- `editor.plugin(PaginationPlugin).api.setPage(page)` 更新共享的 `layout.page`
+- `paginationSetPage(editor, page)` 更新共享的 `layout.page`
   状态字段（受撤销/重做追踪）。
-- `editor.plugin(PaginationPlugin).api.toggle()`、`api.setEnabled(bool)` 与
-  `api.setPageGap(px)` 更新视图本地的展示状态，不会修改文档。
+- `paginationToggle(editor)`、`paginationSetEnabled(editor, bool)` 与
+  `paginationSetPageGap(editor, px)` 更新视图本地的展示状态，不会修改文档。
 
 `usePageLayout()` 读取 `<EditorRoot>` 内主挂载可编辑区域的已提交
 `PageLayoutSnapshot`；当多个编辑器共享同一棵树时，也可传入显式的 `editableRef`

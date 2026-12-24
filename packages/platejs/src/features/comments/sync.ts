@@ -1,4 +1,4 @@
-import { type Editor, SyncEventPort } from '../../core';
+import { type Editor, hasPlugin, SyncEventPort } from '../../core';
 import { commentsApplyRemote } from './api';
 import type { CommentsPlugin as BaseCommentsPlugin } from './plugin';
 import type { CommentRemoteUpdate } from './types';
@@ -332,7 +332,7 @@ export function bindSyncCommentUpdates(
         options.onInvalidPayload?.('invalid-comment-sync-payload');
         return;
       }
-      if (!host.kit?.pluginsByKey?.has(options.commentsPlugin.key)) return;
+      if (!hasPlugin(host, options.commentsPlugin)) return;
       try {
         commentsApplyRemote(host, parsed);
       } catch {

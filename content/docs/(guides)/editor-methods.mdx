@@ -3,10 +3,12 @@ title: Editor Methods
 description: Read, mutate, and configure a Plate editor instance.
 ---
 
-The Plate editor exposes four method groups: `editor.read` for state queries,
-`editor.api` for DOM and plugin services, `editor.can` for dry-run preflight
-checks, and `editor.update` for commands that change editor state. In React,
-pick the editor hook by how often the component should re-render.
+Plate splits editor operations into four clear surfaces: standalone query
+functions (`selectionGet`, `nodesBlock`, `textString`) for state queries,
+standalone feature and DOM helpers (`focusEditor`, `boldToggle`) for runtime
+services, `editor.can(fn)` for dry-run preflight checks, and `editor.update(fn)`
+for transactional mutations. In React, pick the editor hook by how often the
+component should re-render.
 
 ## Access the editor
 
@@ -60,9 +62,9 @@ editor.update((tx) => {
 
 `useEditorSelector` subscribes to a derived value from the active editor or an
 explicit editor instance (`useEditorSelector(editor, selector, options?)`). The
-selector runs inside `editor.read`. When the call passes no `equalityFn`, the
-hook compares each result with the earlier one by value, so a selector may
-return an object or a list.
+selector receives the immutable editor state snapshot. When the call passes no
+`equalityFn`, the hook compares each result with the earlier one by value, so a
+selector may return an object or a list.
 [Selector results](/docs/api/react-hooks#selector-results) gives the limits of
 that comparison and how `equalityFn` replaces it.
 
@@ -112,11 +114,11 @@ require an editor should use `useEditor()` and fail fast.
 
 ## Editor API and commands
 
-Use flat query helpers (`selectionGet`, `textString`, `nodesBlock`, and
-`editor.read(fn)`) for snapshot-bound reads, standalone DOM/feature helpers
-(`focusEditor`, `boldToggle`) for services and feature operations,
-`editor.can(fn)` for side-effect-free admission checks, and
-`editor.update(fn)` with direct verbs or `tx.run(Command)` for mutations.
+Use flat query helpers (`selectionGet`, `textString`, `nodesBlock`, `marksGet`)
+for snapshot-bound reads, standalone DOM/feature helpers (`focusEditor`,
+`boldToggle`) for services and feature operations, `editor.can(fn)` for
+side-effect-free admission checks, and `editor.update(fn)` with direct verbs or
+`tx.run(Command)` for mutations.
 
 ```ts title="editor-methods.ts" showLineNumbers
 import { InsertBreak, nodesBlock, nodesInsert, selectionGet, textString, toggleMark } from 'platejs';
@@ -145,7 +147,7 @@ editor.update((tx) => {
 
 | Group | Examples | Use for |
 | --- | --- | --- |
-| Queries & `editor.read` | `textString`, `nodesBlock`, `marksGet`, `selectionIsExpanded` | Reading the current immutable editor state. |
+| Queries | `textString`, `nodesBlock`, `marksGet`, `selectionIsExpanded` | Reading the current immutable editor state. |
 | Feature & DOM helpers | `focusEditor`, `boldIsActive`, `boldToggle` | DOM/runtime services and standalone plugin APIs. |
 | `editor.can` | `editor.can(fn)`, `editor.can((tx) => tx.run(Command))` | Testing whether a transaction or command is admitted without mutating state. |
 | `editor.update` & verbs | `nodesInsert`, `nodesSet`, `toggleMark`, `selectionSet`, `tx.run(Command)` | Mutating document or editor state. |
@@ -154,8 +156,8 @@ editor.update((tx) => {
 
 `editor.can(fn)` runs an isolated dry run through corrections, schema admission,
 locks, fields, Suggesting, and sync opening without committing, mutating live
-state, or notifying listeners. It works inside `editor.read(...)` and
-`useEditorSelector(...)`, and never joins an active update.
+state, or notifying listeners. It works inside `useEditorSelector(...)` and
+never joins an active update.
 
 - Returning `false` from `editor.can(fn)` returns `false`.
 - Returning `true` returns `true` when admission passes, even if the dry run
@@ -173,11 +175,11 @@ and sync opening). Programming errors such as `TypeError` still throw. Pass pure
 transaction callbacks only, because changes to external JavaScript state cannot
 be rolled back.
 
-## Plugin methods
+## Plugin inspection and helpers
 
-Pass a plugin descriptor to `editor.plugin(plugin)` to open its typed portal.
-The portal exposes resolved descriptor fields and owns that plugin's scoped
-API, one-shot update commands, and live state.
+Query installed plugins and their compiled metadata through standalone helpers
+from `platejs`, and call feature operations through standalone exported
+functions or command tokens.
 
 ```ts title="html-methods.ts" showLineNumbers
 import { boldToggle } from 'platejs/react';
@@ -185,30 +187,37 @@ import { boldToggle } from 'platejs/react';
 boldToggle(editor);
 ```
 
-| Method | Use for |
+| Helper | Use for |
 | --- | --- |
-| `editor.plugin(plugin)` | Typed descriptor fields plus scoped API, reads, updates, and store. |
-| `editor.plugin(plugin).name` | The installed capability identity. |
-| `editor.plugin(ElementPlugin).schema.type` | The resolved persisted element type. |
-| `editor.plugin(BoldPlugin).schema.key` | The resolved persisted property key. |
-| `editor.plugin(plugin).inject.nodeProps` | Compiled injected node props for a plugin. |
+| `hasPlugin(editor, plugin)` | Check whether a plugin is installed and enabled. |
+| `pluginOptions(editor, plugin)` | Read resolved options for an installed plugin. |
+| `pluginElementType(editor, ElementPlugin)` | Read the resolved persisted element type. |
+| `facet(editor, injectFacet)` | Read compiled facet contributions across installed plugins. |
+| `getPluginStore(editor, plugin)` | Open the plugin's per-editor reactive store. |
 
-Runtime-name portals are intentionally erased. Use them for dynamic names or
-family-agnostic slots that accept whichever installed descriptor owns the
-name. Check `.installed` before any other field when the named plugin is
-optional; other fields throw when the plugin is absent.
+Check `hasPlugin(editor, plugin)` before calling optional feature helpers when a
+plugin may not be installed in the current editor.
 
 ## Plugin store
 
-Use the scoped store when imperative code needs to read or write editor-local
-plugin state. Use `usePluginStore` when React UI needs to re-render from that
-state.
+Use `getPluginStore(editor, plugin)` when imperative code needs to read or write
+editor-local plugin state. Use `usePluginStore` when React UI needs to re-render
+from that state.
 
 ```tsx title="components/panel-control.tsx" showLineNumbers
+import { getPluginStore, pluginStoreFacet, provide } from 'platejs';
 import { definePlugin, useEditor, usePluginStore } from 'platejs/react';
 
-const PanelPlugin = definePlugin('panel', {
-  initialState: { open: false },
+type PanelState = { open: boolean };
+
+const PanelPlugin = definePlugin({
+  key: 'panel',
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: 'panel',
+      initialState: { open: false } satisfies PanelState,
+    }),
+  ],
 });
 
 export function PanelControl() {
@@ -219,7 +228,7 @@ export function PanelControl() {
     <button
       type="button"
       onClick={() => {
-        editor.plugin(PanelPlugin).store.set({ open: !open });
+        getPluginStore<PanelState>(editor, PanelPlugin).set({ open: !open });
       }}
     >
       {open ? 'Close panel' : 'Open panel'}
@@ -229,23 +238,27 @@ export function PanelControl() {
 ```
 
 ```ts title="plugin-store.ts"
-const state = editor.plugin(PanelPlugin).store.get();
+import { getPluginStore } from 'platejs';
 
-editor.plugin(PanelPlugin).store.set({
+type PanelState = { open: boolean };
+
+const state = getPluginStore<PanelState>(editor, 'panel').get();
+
+getPluginStore<PanelState>(editor, 'panel').set({
   open: true,
 });
 
-editor.plugin(PanelPlugin).store.set((draft) => {
-  draft.open = !draft.open;
-});
+getPluginStore<PanelState>(editor, 'panel').set((draft) => ({
+  open: !draft.open,
+}));
 ```
 
 | Method | Use for |
 | --- | --- |
-| `editor.plugin(plugin).store.get(key, ...args)` | One state field or named selector result. |
-| `editor.plugin(plugin).store.get()` | Complete current plugin state. |
-| `editor.plugin(plugin).store.set(partial)` | Merge state fields. |
-| `editor.plugin(plugin).store.set(updater)` | Mutate state through a draft updater. |
+| `getPluginStore(editor, plugin).get(key)` | One state field from the plugin store. |
+| `getPluginStore(editor, plugin).get()` | Complete current plugin state snapshot. |
+| `getPluginStore(editor, plugin).set(partial)` | Merge state fields. |
+| `getPluginStore(editor, plugin).set(updater)` | Return a partial state update from the current snapshot. |
 
 ## Transactions
 

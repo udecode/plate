@@ -34,6 +34,8 @@ import {
   listIsActive,
   listToggle,
   toggleBasicMark,
+  hasPlugin,
+  pluginElementType,
 } from 'platejs';
 
 export type MobileHostToEditorMessage =
@@ -289,36 +291,31 @@ export const readMobileEditorState = (
   const active: Record<string, boolean> = {};
 
   for (const [name, plugin] of Object.entries(MARK_PLUGINS)) {
-    const portal = editor.plugin(plugin);
-    active[name] = portal.installed && isBasicMarkActive(editor, name);
+    active[name] = hasPlugin(editor, plugin) && isBasicMarkActive(editor, name);
   }
-
-  const heading = editor.plugin(BaseHeadingPlugin);
   const lowest = selection ? nodesBlocks(editor, { mode: 'lowest' }) : [];
   const level =
-    heading.installed && lowest.length > 0
+    hasPlugin(editor, BaseHeadingPlugin) && lowest.length > 0
       ? headingLevel(editor, lowest[0][0])
       : undefined;
   active.h1 = level === 1;
   active.h2 = level === 2;
   active.h3 = level === 3;
-
-  const quote = editor.plugin(BaseBlockquotePlugin);
   const highest =
-    quote.installed && selection
+    hasPlugin(editor, BaseBlockquotePlugin) && selection
       ? nodesBlocks(editor, { mode: 'highest' })
       : [];
   active.blockquote =
     highest.length > 0 &&
     highest.every(
       ([node, path]) =>
-        node.type === quote.schema.type ||
+        node.type === pluginElementType(editor, BaseBlockquotePlugin) ||
         Boolean(nodesAbove(editor, { at: path, type: BaseBlockquotePlugin }))
     );
-
-  const list = editor.plugin(BaseListPlugin);
   for (const [name, listType] of Object.entries(LIST_COMMANDS)) {
-    active[name] = list.installed && listIsActive(editor, { type: listType });
+    active[name] =
+      hasPlugin(editor, BaseListPlugin) &&
+      listIsActive(editor, { type: listType });
   }
 
   const [range = null] = selectionRanges(editor);
@@ -355,17 +352,16 @@ const runBuiltinCommand = (
     return true;
   }
   if (name in MARK_PLUGINS) {
-    const portal = editor.plugin(
-      MARK_PLUGINS[name as keyof typeof MARK_PLUGINS]
-    );
-    if (!portal.installed) throw new Error(`Plugin "${name}" is not installed`);
+    if (!hasPlugin(editor, MARK_PLUGINS[name as keyof typeof MARK_PLUGINS])) {
+      throw new Error(`Plugin "${name}" is not installed`);
+    }
     toggleBasicMark(editor, name);
     return true;
   }
   if (name === 'paragraph') {
     editor.update((tx) => {
       blocksReset(tx, { unset: ['level'] });
-      if (editor.plugin(BaseListPlugin).installed) {
+      if (hasPlugin(editor, BaseListPlugin)) {
         listClear(tx);
       }
     });
@@ -380,22 +376,25 @@ const runBuiltinCommand = (
         ? Number(name.slice(1))
         : null;
   if (HEADING_LEVELS.includes(headingRaw as (typeof HEADING_LEVELS)[number])) {
-    const heading = editor.plugin(BaseHeadingPlugin);
-    if (!heading.installed) throw new Error('Heading plugin is not installed');
+    if (!hasPlugin(editor, BaseHeadingPlugin)) {
+      throw new Error('Heading plugin is not installed');
+    }
     headingToggle(editor, {
       level: headingRaw as (typeof HEADING_LEVELS)[number],
     });
     return true;
   }
   if (name === 'blockquote') {
-    const quote = editor.plugin(BaseBlockquotePlugin);
-    if (!quote.installed) throw new Error('Blockquote plugin is not installed');
+    if (!hasPlugin(editor, BaseBlockquotePlugin)) {
+      throw new Error('Blockquote plugin is not installed');
+    }
     blockquoteToggle(editor);
     return true;
   }
   if (name in LIST_COMMANDS) {
-    const list = editor.plugin(BaseListPlugin);
-    if (!list.installed) throw new Error('List plugin is not installed');
+    if (!hasPlugin(editor, BaseListPlugin)) {
+      throw new Error('List plugin is not installed');
+    }
     listToggle(editor, {
       type: LIST_COMMANDS[name as keyof typeof LIST_COMMANDS],
     });

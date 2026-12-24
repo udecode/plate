@@ -11,16 +11,16 @@ import React, {
 import { createPortal } from 'react-dom';
 
 import {
+  childrenGet,
   type Editor,
+  getEditableElement,
   isElementNode,
   isTextNode,
-  childrenGet,
-  textInsert,
-  nodesInsert,
-  getEditableElement,
 } from '../core';
 import { isObj, isString } from '../core/plugin-utils';
+import { pathInsertChildren } from '../core/verbs/path-ops';
 import { reviveEditorView } from '../core/view-local-ports';
+import { inputFeatures } from '../dom/input/features';
 import { hasScrollY, SCROLL_Y, scrollable } from '../dom/mount-scroll';
 import { observePrintMedia } from '../dom/observer';
 import {
@@ -213,7 +213,7 @@ function isSingleEmptyDefaultBlock(
   if (kids.length !== 1) return false;
   for (
     let cur = kids[0];
-    isElementNode(cur) && !editor.kit.schema.isVoid(cur.type);
+    isElementNode(cur) && !editor.state.schema.isVoid(cur.type);
   ) {
     if (
       cur.childRoot ||
@@ -292,7 +292,7 @@ const attachEmptyDocInsert = (
       ) ||
       !childrenGet(editor, root).every(
         (b) =>
-          (isElementNode(b) && editor.kit.schema.isVoid(b.type)) ||
+          (isElementNode(b) && editor.state.schema.isVoid(b.type)) ||
           isStruckAuthoredNode(b)
       )
     ) {
@@ -303,12 +303,26 @@ const attachEmptyDocInsert = (
     if (imm) ev.stopImmediatePropagation();
     editor.tx(
       (tx) => {
-        textInsert(tx, text, { root: normRoot });
+        if (
+          inputFeatures(editor).applyModelEdit?.(
+            editor,
+            tx,
+            tx.selection(),
+            text,
+            origin,
+            normRoot
+          )
+        ) {
+          return;
+        }
         if (tx.children(normRoot).length) return;
-        nodesInsert(tx, [{ children: [{ text }], type: 'paragraph' }], {
-          at: [0],
-          root: normRoot,
-        });
+        pathInsertChildren(
+          tx,
+          [],
+          0,
+          [{ children: [{ text }], type: 'paragraph' }],
+          normRoot
+        );
         const pt = { offset: text.length, path: [0, 0] };
         tx.setSelection({
           anchor: pt,
@@ -388,7 +402,7 @@ const cleanupActivity: EditableChromeAdapter[2] = (
   });
 };
 
-export const contentChromeAdapter: EditableChromeAdapter = [
+export const contentChromeAdapter = [
   NativeBlockPlaceholderPortal,
   attachEmptyDocInsert,
   cleanupActivity,
@@ -398,18 +412,10 @@ export const contentChromeAdapter: EditableChromeAdapter = [
   renderPluginSlots,
   resolveScrollContainer,
   reviveEditorView,
-];
+] as const satisfies EditableChromeAdapter;
 
 export const editableChromeAdapter: EditableChromeAdapter = [
-  NativeBlockPlaceholderPortal,
-  attachEmptyDocInsert,
-  cleanupActivity,
-  defaultRenderPlaceholder,
-  isSingleEmptyDefaultBlock,
-  registerMountedRootEditable,
-  renderPluginSlots,
-  resolveScrollContainer,
-  reviveEditorView,
+  ...contentChromeAdapter,
   PlaceholderPortalWrapper,
   notifyRootFocusListeners,
   observePrintMedia,

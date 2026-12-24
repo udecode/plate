@@ -4422,6 +4422,8 @@
     "test:partition:migrations": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored-collab",
+        "source-hash:partition:authored-react",
         "source-hash:partition:board",
         "source-hash:partition:callout",
         "source-hash:partition:column",
@@ -4434,7 +4436,6 @@
         "source-hash:partition:media",
         "source-hash:partition:mention",
         "source-hash:partition:migrations",
-        "source-hash:partition:react",
         "source-hash:partition:table",
         "source-hash:test-harness"
       ],
@@ -5334,8 +5335,7 @@
       "dependsOn": [
         "source-hash:partition:footnote",
         "source-hash:partition:hyperscript",
-        "source-hash:partition:root",
-        "source-hash:partition:static",
+        "source-hash:partition:react",
         "source-hash:partition:table",
         "source-hash:partition:toc",
         "source-hash:test-harness"

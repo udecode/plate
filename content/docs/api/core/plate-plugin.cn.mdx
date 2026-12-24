@@ -3,20 +3,33 @@ title: Plate 插件
 description: Plate 插件的 API 参考文档。
 ---
 
-Plate 插件是传入 `createEditor` 或 `useCreateEditor` 的 `plugins` 数组的描述符。
-已安装插件的 API 会按插件名称推断到 `editor.api`。将描述符传给
-`editor.plugin(MyPlugin)`，即可访问精确的 API、read、update 命令、schema 标识、
-编辑器内状态和按视图保存的状态。React 组件通过 `useEditor().plugin(MyPlugin)`
-获取 portal，通过 `usePluginStore` 订阅状态，通过 `useViewStore` 订阅视图状态。
+Plate 插件是通过 `definePlugin({ key, options?, requires?, conflicts?, build })`
+构建的可组合 `PluginHandle` 描述符，传入 `createEditor` 或 `useCreateEditor` 的
+`plugins` 数组。在运行时，通过 `hasPlugin(editor, MyPlugin)`、`pluginOptions(editor, MyPlugin)`、
+`pluginElementType(editor, MyPlugin)`、`getPluginStore(editor, MyPlugin)`、
+`getPluginViewStore(editor, MyPlugin)` 和 `facet(editor, MyFacet)` 访问插件状态与配置。
+React 组件通过 `usePluginStore` 和 `useViewStore` 订阅状态。
 
-## 编写插件的上下文
+## 编写插件
 
-插件 constructor、plugin、configuration、event、codec 和 injection
-callback 在其契约支持时会接收当前插件的 context：
+`definePlugin` 将 `{ options }` 传入 `build()`，后者返回一组 `Plugin` 项：通过
+`provide(...)` 贡献的 facet、schema 辅助函数（`schemaContribution`、`nodeSchema`、
+`markSchema`）、通过 `override(...)` 注册的命令拦截器或嵌套插件。搭配独立的查询与事务函数使用：
 
 ```ts
-import { definePlugin, schema } from 'platejs/react';
-import { nodesInsert } from 'platejs';
+import {
+  type Editor,
+  type Transaction,
+  definePlugin,
+  getPluginStore,
+  nodesInsert,
+  pluginElementType,
+  pluginStoreFacet,
+  provide,
+  schema,
+  schemaContribution,
+  selectionGet,
+} from 'platejs';
 
 export type UploadPluginState = {
   active: boolean;
@@ -26,94 +39,90 @@ const uploadInitialState: UploadPluginState = {
   active: false,
 };
 
-export const UploadPlugin = definePlugin("upload", {
-  schema: {
-    element: {
-      content: schema.content.text({ default: 'text', min: 1 }),
-    },
-  },
-  initialState: uploadInitialState,
-  api: ({ store }) => ({
-    isActive: () => store.get('active'),
-  }),
-  read: ({ state }) => ({
-    isReady: () => !!state.selection(),
-  }),
-  update: ({ tx, schema }) => ({
-    insert: () => nodesInsert(tx, { children: [{ text: "" }], type: schema.type }),
-  }),
+export const UploadPlugin = definePlugin({
+  key: 'upload',
+  build: () => [
+    schemaContribution(
+      {
+        elements: {
+          upload: {
+            content: schema.content.text({ default: 'text', min: 1 }),
+          },
+        },
+      },
+      'upload'
+    ),
+    provide(pluginStoreFacet, {
+      initialState: uploadInitialState,
+      key: 'upload',
+    }),
+  ],
 });
+
+export const isUploadActive = (editor: Editor) =>
+  getPluginStore<UploadPluginState>(editor, UploadPlugin).get('active');
+
+export const isUploadReady = (editor: Editor) => Boolean(selectionGet(editor));
+
+export const insertUpload = (tx: Transaction) =>
+  nodesInsert(tx, {
+    children: [{ text: '' }],
+    type: pluginElementType(tx, UploadPlugin) ?? 'upload',
+  });
 ```
 
-当前插件直接使用 `store`、`api`、`read`、`update`、`name`、`plugin` 和
-`installed`。编辑器级操作、其他插件，或 scoped `update` 无法表达的事务
-metadata 才使用 `editor`。shortcut handler 和 input rule 等特殊 callback
-可能只接收 `editor`；这种情况使用精确的 typed plugin portal。
+在运行时通过 `getPluginStore(editor, Plugin)`、`getPluginViewStore(editor, Plugin)`、
+`pluginOptions(editor, Plugin)`、`pluginElementType(editor, Plugin)`、
+`hasPlugin(editor, Plugin)` 和 `facet(editor, Facet)` 读取插件状态与配置。
 
-## 插件属性
+## 插件规范与属性
 
 <API name="Properties">
 <APIAttributes>
-<APIItem name="name" type="D['name']" required>
-Plate 用于通过 `editor.plugin(MyPlugin)` 解析描述符的唯一标识符。
+<APIItem name="key" type="string" required>
+Plate 用于去重插件、合并 `.configure()` 选项并解析 `hasPlugin`、`pluginOptions`、`pluginElementType` 与 `getPluginStore` 的唯一标识符。
+</APIItem>
+
+<APIItem name="options" type="O" optional>
+传给 `build({ options })` 的默认选项对象，并与后续 `.configure(partial)` 调用合并。
+</APIItem>
+
+<APIItem name="requires" type="readonly Plugin[]" optional>
+必须在当前插件之前编译和安装的依赖插件列表。
+</APIItem>
+
+<APIItem name="conflicts" type="ReadonlyArray<PluginHandle<any>>" optional>
+不能与当前插件同时安装的冲突插件句柄列表。
+</APIItem>
+
+<APIItem name="build" type="(ctx: { readonly options: O }) => readonly Plugin[]" required>
+纯构建函数，返回 facet 贡献（`provide(facet, value)`）、schema 辅助函数（`schemaContribution`、`nodeSchema`、`markSchema`）、命令覆盖（`override(cmd, handler)`）或嵌套插件。
 </APIItem>
 
 <APIItem name="targetPlugins" type="readonly (PluginReference | string)[]">
-插件的 schema 声明和注入行为所针对的插件描述符或动态 name。
+插件的 schema 声明和注入行为所针对的插件句柄或 key。
 
 - **默认值:** `[]`
 </APIItem>
 
-<APIItem name="api" type="(context: PluginContext<D>) => InferOwnApi<D>">
-  插件拥有的 API 函数，可通过 `editor.api[MyPlugin.name]` 和精确的
-  `editor.plugin(MyPlugin).api` portal 访问。两个路径引用同一个不可变 API
-  对象。即使不需要 context，`api` 也必须声明为 factory。Factory 接收一个包含
-  普通 Plate plugin context 的对象；不要使用 positional `editor, context`
-  参数。互相独立的方法放进 constructor；只有方法需要前一阶段类型或正在适配
-  import/prebuilt descriptor 时才使用 `.extend({api})`。真正面向整个
-  编辑器的能力也使用根级 `api` 字段；Plate 会按插件 name 投影它。Factory
-  还会接收 `viewStore`，即该插件在构建此 API 的视图中的状态。
+<APIItem name="pluginStoreFacet" type="PluginStoreSpec">
+  通过 `provide(pluginStoreFacet, { key, initialState?, initialViewState? })`
+  声明编辑器级与视图级响应式存储。应用用户可通过 `.configure({ initialState })`
+  或 `.configure({ initialViewState })` 覆盖初始值。运行时代码通过
+  `getPluginStore(editor, MyPlugin)` 与 `getPluginViewStore(editor, MyPlugin)`
+  读写状态，React 组件通过 `usePluginStore` 与 `useViewStore` 订阅。
 </APIItem>
 
-<APIItem
-  name="read"
-  type="(context: PluginContext<D> & { state: PluginReadState<D> }) => InferOwnRead<D>"
->
-  插件拥有的 state-bound read。Plate 会将它发布到
-  `editor.read[name]`，也可通过 `editor.plugin(MyPlugin).read` 访问。
-  即使返回的方法不需要 authoring context，也必须把 `read` 声明为 factory。
+<APIItem name="initialState" type="Readonly<Record<string, unknown>> | (() => Readonly<Record<string, unknown>>)">
+当前插件编辑器级响应式存储的初始值。导出的插件应同时导出命名的 `*PluginState`，并通过
+`satisfies` 或显式工厂返回类型校验默认值。
 </APIItem>
 
-<APIItem name="selectors" type="PluginSelectors<InferPluginStoreState<D>>">
-  基于插件 editor-local store 的纯 state-first derivation。React consumer 通过
-  `usePluginStore` 订阅。
-</APIItem>
-
-<APIItem
-  name="update"
-  type="(context: PluginContext<D> & { context: EditorUpdateContext; tx: PluginTransaction<D> }) => InferOwnUpdate<D>"
->
-  插件提供的事务命令。通过 `editor.plugin(MyPlugin).update.method()`
-  执行单个命令，或在 `editor.update((tx) => tx.plugin(MyPlugin).method())`
-  中组合命令。当调用方不应依赖 descriptor 所在的 package 时，改为传入
-  `MyPlugin.name`。`update` 只能使用 factory：从 callback 返回 command object，
-  不要声明静态对象。
-</APIItem>
-
-<APIItem name="initialState" type="Partial<InferPluginStoreState<D>> | ((context: PluginContext<D>) => InferPluginStoreState<D>)">
-当前插件可变 editor-local store 的初始值。导出的插件应同时导出命名的
-`*PluginState`，并通过带类型的常量或显式 factory 返回类型检查默认值。当 seed
-依赖已解析 plugin context 时使用 callback 形式。应用用户通过一次最终
-`.configure({ initialState: { ... } })` 覆盖初始值。运行时代码通过
-`editor.plugin(MyPlugin).store` 读取和更新已安装的 store。
-</APIItem>
-
-<APIItem name="initialViewState" type="() => InferPluginViewState<D>">
+<APIItem name="initialViewState" type="Readonly<Record<string, unknown>> | (() => Readonly<Record<string, unknown>>)">
 为一个视图创建该插件的状态。Plate 为编辑器的每个视图保存一份，并为基础编辑器
 单独保存一份。属于某个视图显示内容的状态，例如哪些区块已折叠，放在这里；所有
-视图共享的状态仍放在 `initialState`。`api` factory 和插件 portal 通过
-`viewStore` 读写它，`.extend` callback 通过 `viewStoreOf(state)` 和
-`viewStoreOf(tx)` 读写它，React 组件通过 `useViewStore` 订阅它。参见
+视图共享的状态仍放在 `initialState`。运行时代码通过 `getPluginViewStore(editor, MyPlugin)`
+读写它，React 组件通过 `useViewStore` 订阅它。参见
 [视图状态](/docs/plugin-context#view-state)。
 
 ```ts
@@ -124,74 +133,53 @@ initialViewState: (): BaseDetailsViewState => ({
 </APIItem>
 
 <APIItem name="component" type="NodeComponent | keyof HTMLElementTagNameMap" optional>
-  插件普通节点使用的组件或原生 HTML 标签。在 `definePlugin(name, { component })` 中声明，可用于 static/RSC 和 live rendering；
-  使用一次最终 `.configure({component})` 替换。Base `.extend()` 不接受该字段。
-  `toReactPlugin()` 只在所属 React adapter 中发布可复用 Plate-layer descriptor
-  或添加 Plate-only authoring；只配置 `component` 或已有字段的 copied kit 和 terminal consumer 无需调用 `toReactPlugin()`。
+  插件普通节点使用的组件或原生 HTML 标签。通过 `componentFacet` 或 `.configure({ component })` 声明，用于 static/RSC 和 live rendering。
+  仅在需要发布带插槽、渲染钩子或 React 专属默认值的可复用 React 层插件时使用 `toReactPlugin(base, config)`。
 </APIItem>
 
 <APIItem
   name="formats"
-  type="PluginFormatMapDeclaration | ((context: PluginFormatAuthoringContext<D>) => PluginFormatMapDeclaration)"
+  type="formatFacet / htmlRule, markdownRule, docxRule, plainTextRule"
 >
-  Schema-aware HTML、Markdown、plain-text 与 DOCX node mapping。Authoring context
-  暴露 `defineFormats` 与静态 schema binding。Self mapping 使用
-  `defineFormats(map)`；foreign contribution 使用
-  `defineFormats(TargetPlugin, map)`。
+  通过 `formatFacet` 辅助函数（`htmlRule`、`markdownRule`、`docxRule`、`plainTextRule`）注册的 Schema 感知 HTML、Markdown、纯文本与 DOCX 节点映射。
 </APIItem>
 
-<APIItem name="on" type="PluginChangeHandlers & DOMHandlers">
-生命周期和 DOM 事件处理器。子项名称不重复 `on` 前缀：使用
-`nodeChange`、`textChange`、`keyDown`、`paste` 以及对应的 capture 变体。
+<APIItem name="on" type="domEventFacet / lifecycleFacet">
+生命周期与 DOM 事件处理器。DOM 处理器（`keyDown`、`paste`、`click`、`pointerSelectionEnd`
+及 capture 变体）通过 `provide(domEventFacet, { pluginKey, on })` 注册；编辑器生命周期钩子
+（`mount`、`beforePublish`、`afterPublish`、`onCommit`、`onNodeChange`、`onTextChange`）
+通过 `provide(lifecycleFacet, { ... })` 注册。
 
 <APISubList>
-<APISubListItem parent="on" name="commit" type="EditorCommitHandler" optional>
+<APISubListItem parent="on" name="commit" type="(ctx: { readonly commit: Commit; readonly editor: Editor }) => void" optional>
 编辑器 commit 发布后调用。
 </APISubListItem>
-<APISubListItem parent="on" name="nodeChange" type="OnNodeChange" optional>
+<APISubListItem parent="on" name="nodeChange" type="(ctx: { readonly commit: Commit; readonly editor: Editor }) => void" optional>
 每当已提交节点被插入、移动、删除或更新时调用。
 
-```ts
-type OnNodeChange = (
-  ctx: PluginContext & EditorNodeChangeContext<Editor>
-) => HandlerReturnType;
-```
+**上下文属性：**
 
-**参数：**
-
-- `kind`：`insert`、`move`、`remove` 或 `update`
-- `node`：变更后的节点，或 `null`
-- `previousNode`：变更前的节点，或 `null`
-- `path` 和 `previousPath`：最终和此前的文档坐标
-- `commit`：已发布的 commit
+- `editor`：当前编辑器实例
+- `commit`：包含变更步骤、受影响节点 key 与变更前后快照的已发布 commit
 
 </APISubListItem>
-<APISubListItem parent="on" name="textChange" type="OnTextChange" optional>
+<APISubListItem parent="on" name="textChange" type="(ctx: { readonly commit: Commit; readonly editor: Editor }) => void" optional>
 每当已提交文本发生变化时调用。
 
-```ts
-type OnTextChange = (
-  ctx: PluginContext & EditorTextChangeContext<Editor>
-) => HandlerReturnType;
-```
+**上下文属性：**
 
-**参数：**
-
-- `node`：包含已更改文本的父节点
-- `previousText`：操作前的文本内容
-- `text`：操作后的文本内容
-- `path` 和 `previousPath`：最终和此前的文档坐标
-- `commit`：已发布的 commit
+- `editor`：当前编辑器实例
+- `commit`：包含文本变更步骤与变更前后快照的已发布 commit
 
 </APISubListItem>
-<APISubListItem parent="on" name="keyDown" type="DOMHandler" optional>
+<APISubListItem parent="on" name="keyDown" type="(ctx: { editor: Editor; event: KeyboardEvent; store: StateStore<any> }) => boolean | void" optional>
 处理 React `keydown` 事件。返回 `true` 可阻止 Plate 继续执行该事件的默认编辑行为、快捷键或后续处理函数；返回 `false` 或 `undefined` 则继续传递。DOM 事件使用无前缀的 camelCase 名称；capture
 handler 使用 `keyDownCapture` 等名称。
 </APISubListItem>
-<APISubListItem parent="on" name="paste" type="DOMHandler" optional>
+<APISubListItem parent="on" name="paste" type="(ctx: { editor: Editor; event: ClipboardEvent; store: StateStore<any> }) => boolean | void" optional>
 处理 React `paste` 事件。
 </APISubListItem>
-<APISubListItem parent="on" name="pointerSelectionEnd" type="(ctx: PluginContext & { selection: Range }) => void" optional>
+<APISubListItem parent="on" name="pointerSelectionEnd" type="(ctx: { editor: Editor; selection: Range }) => void" optional>
 编辑器文字里的每次鼠标选区结束时调用一次，参数是最终的范围，在浏览器和编辑器写完选区之后调用，在编辑器外松开鼠标也一样。插件按插件顺序调用，每个插件拿到的范围都在前一个插件之后重新解析。它不是 DOM 事件处理函数，没有事件对象，也不能取消任何东西。只读视图会跳过只在编辑时生效的插件。
 </APISubListItem>
 </APISubList>
@@ -234,8 +222,8 @@ handler 使用 `keyDownCapture` 等名称。
 property；consumer portal 不公开该映射。Behavior 和 aggregate-property portal
 不包含 `schema`。
 布尔文本属性使用 `property.boolean({ default: false, omitDefault: true })`。
-元素属性的 `landing` 选项为 `'preserve' | 'rebase' | 'adopt'`，默认 `preserve`，说明内容的落点能否改变它；移动文本的拖拽只能改变 `rebase` 和 `adopt` 属性，`editorReads.transfer.adopt` 只能设置 `adopt` 属性。
-在 `update` 中，`tx.nodes.set(props, options)` 接受 typed property patch，
+元素属性的 `landing` 选项为 `'preserve' | 'rebase' | 'adopt'`，默认 `preserve`，说明内容的落点能否改变它；移动文本的拖拽只能改变 `rebase` 和 `adopt` 属性，`transferAccept` / `sliceLandingFacet` 只能设置 `adopt` 属性。
+在 `editor.update` 中，`nodesSet(tx, props, options)` 接受 typed property patch，
 `unset(key, options)` 删除 exact property。Alias 在 computed patch 中使用精确的
 authored property handle key。Prefix family 和 cross-node behavior 使用语义
 update method。
@@ -376,25 +364,10 @@ callback 通过 `view` 获取当前 Plate root，并返回作用于整个 elemen
 `{ key, attributes }[]`。没有目标 element 时返回空数组。
 
 ```tsx
+import { pluginStoreFacet, provide } from "platejs";
 import { definePlugin, usePluginStore } from "platejs/react";
 
-const ActiveFirstBlockPlugin = definePlugin("activeFirstBlock", {
-  initialState: { active: false },
-  render: {
-    useViewElementAttributes({ editor, plugin, view }) {
-      const active = usePluginStore(
-        editor,
-        plugin,
-        (state) => state.active
-      );
-      const key = view.key([0]);
-
-      return active && key
-        ? [{ attributes: { "data-active": "true" }, key }]
-        : [];
-    },
-  },
-});
+const ActiveFirstBlockPlugin = definePlugin({ key: "activeFirstBlock", build() { return [provide(pluginStoreFacet, { key: "activeFirstBlock", initialState: { active: false } })]; } });
 ```
 
 attribute 仅支持 `className`、`placeholder`、`style`，以及 primitive
@@ -471,8 +444,8 @@ component 或 slot。
   不能与当前插件同时安装的 plugin 或 plugin descriptor。两种 reference type 都从 `platejs` 导入。
 </APIItem>
 
-<APIItem name="readMiddleware" type="PluginReadMiddlewareFactory">
-  基于已声明 Plate `editorReads` descriptor 的类型化 middleware。
+<APIItem name="sliceLandingFacet / sliceExportFacet / sliceImportFacet / nodeSelectableFacet" type="Facet<ReadHookFn>">
+  通过 `provide(sliceLandingFacet, ({ editor, input, next }) => ...)` 注册的类型化读取钩子。
 
   处理器按插件安装顺序执行，最先安装的插件作为最外层包裹后续处理器和默认实现。
   每个处理器在读取边界内接收 `{ editor, input, next, state }`，在此期间写入会抛出
@@ -480,51 +453,46 @@ component 或 slot。
   实现；调用 `next()` 或 `next(overrideInput)` 最多只能执行一次，第二次调用会抛出
   异常。
 
-  命令处理器委托默认替换实现后，`editorReads.slice.landing` 决定粘贴落地的内容。
-  区块副本也会在 `editorReads.slice.export` 之后运行它，`intent` 为 `copy`，`target` 为不指向任何块的 `beside`。
-  它的 `state` 读取当前命令草稿中粘贴落入的根，所以 `target.block` 中的路径属于该根。
-  输入中的 `source` 是处理器给出的切片，`slice` 是符合 `maxLength` 的部分，`target` 是编辑器解析出的目标，`intent` 在粘贴或复制文本的拖拽时为 `copy`，在移动文本的拖拽时为 `move`。读取改变了被移动内容的文本或标记，或移动携带的区块的类型或属性（声明为 `landing: 'rebase'` 或 `'adopt'` 的属性除外）时，移动以 `lossy` 拒绝。移动不检查被移动文本在落点处并入的区块及其外层区块，但会检查它携带的其他所有区块，包括空的最后一个区块。封闭区块（例如标题）不会并入任何区块；移动落在空区块中时，被移动的区块可以继承被替换区块的属性。粘贴替换
+  命令处理器委托默认替换实现后，`sliceLandingFacet` 决定粘贴落地的内容。
+  区块副本也会在 `sliceExportFacet` 之后运行它，`intent` 为 `copy`，`target` 为不指向任何块的 `beside`。
+  钩子读取当前命令草稿中粘贴落入的根，所以 `target.block` 中的路径属于该根。
+  输入中的 `source` 是处理器给出的切片，`slice` 是符合 `maxLength` 的部分，`target` 是编辑器解析出的目标，`intent` 在粘贴或复制文本的拖拽时为 `copy`，在移动文本的拖拽时为 `move`。钩子改变了被移动内容的文本或标记，或移动携带的区块的类型或属性（声明为 `landing: 'rebase'` 或 `'adopt'` 的属性除外）时，移动以 `lossy` 拒绝。移动不检查被移动文本在落点处并入的区块及其外层区块，但会检查它携带的其他所有区块，包括空的最后一个区块。封闭区块（例如标题）不会并入任何区块；移动落在空区块中时，被移动的区块可以继承被替换区块的属性。粘贴替换
   掉的文本不计入限制。空块中的折叠光标得到 `empty`，其他情况得到 `context`，并带有
   粘贴起点所在的块；粘贴整块替换选中的块时，这个块是第一个选中块起点处最内层的块，
-  例如引用块中的第一个段落。读取返回要适配的
+  例如引用块中的第一个段落。钩子返回要适配的
   `slice`，编辑器会用同样的方式截断它：扣除被替换的文本后，截到符合 `maxLength` 的
-  部分。读取也可以加上 `replaceEmpty`，用整块内容替换 `empty` 目标。编辑器会按
+  部分。钩子也可以加上 `replaceEmpty`，用整块内容替换 `empty` 目标。编辑器会按
   schema 和 `maxLength` 检查这个提议，放不下时改为适配 `slice`。替换内容的第一个块
   在类型相同时保留目标的全部属性，文本块换类型时保留 schema 允许的属性，对象块或
   void 块不保留任何属性，并去掉 `omitTargetProperties`。
   [剪贴板指南](/cn/docs/clipboard#粘贴落在哪里)有示例。改写 `slice`
-  的 middleware 必须同时改写或移除 `replaceEmpty`。终结命令的处理器会跳过它。
-  原始 `tx.slice.replace` 和 `state.slice.fit` 不运行它。
-  descriptor 与 `SliceLanding`、`SliceLandingInput`、`SliceLandingTarget` 类型
-  都从 `platejs` 导入。
+  的钩子必须同时改写或移除 `replaceEmpty`。终结命令的处理器会跳过它。
+  原始 `sliceReplace` 和 `sliceFit` 不运行它。
 
-  `editorReads.transfer.adopt` 以 `TransferPatch` 条目返回区块副本或被移动区块
-  在落点获取的属性；[拖放页面](/cn/docs/dnd#塑造落地区块)有示例。它的 `TransferAdoptInput`
-  和 `TransferPatch` 类型同样从 `platejs` 导入。
+  `transferAccept` 用于自定义区块复制、移动和侧边放置；[拖放页面](/cn/docs/dnd#塑造落地区块)有示例。
 </APIItem>
 
-<APIItem name="commands" type="PluginDefinitionInput['commands']">
-  通过 `handle` 或 `around` 声明的纯类型化 command interceptor。DOM 粘贴策略在此
-  拦截 `domCommands.insertData`，并通过 `state.transaction(...)` 返回 transaction spec。
+<APIItem name="override(Command, handler, options?)" type="PluginNode">
+  为通过 `defineCommand` 创建的命令令牌（例如 `InsertData`、`InsertText`、`InsertBreak` 或 `ReplaceSlice`）注册按优先级排序的拦截器。处理器接收 `{ tx, input, next }`，调用 `next()` 即可继续委派。
 </APIItem>
 
-<APIItem name="corrections" type="readonly EditorCorrection[]">
-  确定性的 changed-range 结构修复。
+<APIItem name="correctionFacet" type="Facet<CorrectionEntry>">
+  事务提交时执行的确定性结构修复钩子。
 </APIItem>
 
-<APIItem name="stateFields" type="readonly EditorStateField[]">
-  类型化的持久或运行时 state descriptor。
+<APIItem name="defineStateField" type="EditorStateField<T>">
+  类型化的持久或运行时 state field 描述符。
 </APIItem>
 
-<APIItem name="effectTypes" type="readonly EditorEffectType[]">
-  类型化的 commit effect descriptor 和 codec。
+<APIItem name="defineEffect" type="EditorEffectType<TPayload>">
+  类型化的 commit effect 描述符，配合 `historyRegister` 注册历史回放行为。
 </APIItem>
 
-<APIItem name="contributions" type="readonly PluginContribution[]">
+<APIItem name="contributionFacet" type="Facet<ContributionEntry>">
   绑定到类型化 plugin point 的有序值，用于由特定 plugin owner 收集的声明式值。
   Clipboard ingress 通过 `domCommands.insertData` command 组合。
 
-  `transferVeto` 拒绝拖拽、键盘移动或 `editor.api.transfer` 的落点。
+  `transferVeto` 拒绝拖拽、键盘移动或 `transferMove` 的落点。
   `nodeWriteVeto` 拒绝节点的类型变更、包裹或解除包裹，见
   [Roots](/cn/docs/roots#content-roots)。两者都从 `platejs` 导入。
 </APIItem>
@@ -624,10 +592,10 @@ editOnly: {
 
 <API name="Methods">
 <APIMethods>
-<APIItem name="configure" type="(config: PluginConfiguration<D> | ((context: PluginContext<D>) => PluginConfiguration<D>)) => ConfiguredPlugin<D>">
-应用一次最终用户配置，并返回不能再次配置或扩展的描述符。对象形式用于定义字段；
-回调形式可根据已解析编辑器上下文生成已有的 `initialState`、`on`、`render` 或
-`shortcuts`。此前声明的运行时扩展可以读取配置值，重叠字段最终仍以用户配置为准。
+<APIItem name="configure" type="(options: Partial<O> & { component?: unknown; enabled?: boolean; initialState?: unknown; initialViewState?: unknown; renderStatic?: unknown }) => PluginNode">
+返回一个配置后的 `PluginNode`，将 `options`（以及可选的 `component`、`enabled`、
+`initialState`、`initialViewState`、`renderStatic`）合并到插件默认值上。同一插件 key 的多次
+`.configure()` 调用按顺序组合，后面定义的字段优先。
 
 ```ts
 HeadingPlugin.configure({
@@ -637,38 +605,16 @@ HeadingPlugin.configure({
 
 </APIItem>
 
-<APIItem name="extend" type="<TPlugin extends PluginExtendInput<D>>(plugin: TPlugin) => Plugin">
-向 import/prebuilt descriptor 添加贡献，使用 constructor 无法访问的 shared
-factory，或使用前一阶段新增类型。
-互相独立的字段直接放进 `definePlugin()` 或 `definePlugin()`。所有
-`.extend()` 调用必须在用户 `.configure()` 之前完成。返回的 `Plugin`
-保留 contribution 推断出的 capabilities。
+<APIItem name="override" type="<In, Out>(command: Command<In, Out>, handler: CommandOverrideHandler<In, Out>, options?: { precedence?: Precedence }) => PluginNode">
+为通过 `defineCommand` 创建的命令注册按优先级排序的拦截器。处理器接收 `{ tx, input, next }`，
+可改写输入、短路返回或通过 `next()` 委托给下游处理器。
+</APIItem>
 
-贡献字段各自拥有明确职责：
-
-- `api`：插件作用域内的不可变服务
-- `read`：快照或事务内读取
-- `selectors`：基于 editor-local state 的纯派生值
-- `update`：插件作用域内、绑定事务的变更
-- `readMiddleware`、`commands`、`corrections`、`stateFields`、
-  `effectTypes`、`contributions`、
-  `on`、`activate` 和 `validate`：直接声明在插件上的编辑器能力
-- `formats`：context-bound `defineFormats` 返回的 declaration
-
-独立复用的 standalone Plate descriptor 使用从 `platejs` import 的
-`definePlugin`。Plate 插件在根级声明相同的原生能力。
-
-Self mapping 使用 `defineFormats(map)`；foreign mapping 使用
-`defineFormats(TargetPlugin, map)`，helper 会注入 foreign target。Map 保持
-语义 key `html`、`markdown`、`plainText` 与 `docx`；`html` 接受单个 schema-aware
-rule 或非空有序 tuple。Whole-payload MIME 处理属于 `dataTransferFormats`。
-不要直接声明 format map、手动添加 `target` 或标注 mapping callback 参数。
-
-`definePlugin()` 拥有所有互相独立的 declaration
-字段，包括 `api`、`read`、`selectors`、`update`、编辑器字段和 `formats`。
-
-`definePlugin`、`.extend()`、`.configure()` 和 `toReactPlugin()` 在运行时按闭合白名单校验输入键；若传入未知字段，会抛出 `TypeError`。
-
+<APIItem name="provide" type="<In, Out>(token: Facet<In, Out>, value: In, options?: { precedence?: Precedence }) => PluginNode">
+向通过 `defineFacet` 创建的 `Facet` 或内置 facet（`schemaFacet`、`pluginStoreFacet`、
+`domEventFacet`、`lifecycleFacet`、`correctionFacet`、`invariantFacet`、`keymapFacet`、
+`inputRuleFacet`、`formatFacet`、`contributionFacet`、`componentFacet`、`injectFacet`、
+`decorationFacet`、`slotFacet`）贡献值。
 </APIItem>
 </APIMethods>
 </API>
@@ -679,53 +625,43 @@ rule 或非空有序 tuple。Whole-payload MIME 处理属于 `dataTransferFormat
 
 - `.create(options)`：根据 `options` 构建插件描述符。
 - `.require(...keys)`：返回一个工厂，在调用 `.create(options)` 时若指定选项键为 `null` 或 `undefined` 则抛出错误。
-- `.map(stage)`：返回一个工厂，对每个创建的描述符应用 `.extend(stage)` 阶段。
+- `.map(stage)`：返回一个工厂，对每个创建的描述符应用额外的配置阶段。
 
-## 插件上下文
+## 运行时插件访问
 
-<API name="Context">
+<API name="RuntimeAccess">
   <APIAttributes>
-    <APIItem name="editor" type="Editor">
-      当前编辑器实例。
+    <APIItem name="hasPlugin" type="(reader: Reader, plugin: string | { key: string }) => boolean">
+      当插件在编辑器上已安装且启用时返回 `true`。
     </APIItem>
-    <APIItem name="plugin" type="PluginContext<D>['plugin']">
-      回调提供的当前插件。让构造器或扩展推断其类型。消费方将描述符传给
-      `editor.plugin(MyPlugin)` 或 `useEditor().plugin(MyPlugin)` 获取 portal。
+    <APIItem name="pluginOptions" type="<TOpts>(reader: Reader, plugin: string | { key: string }) => TOpts | undefined">
+      返回已安装插件冻结后的合并选项对象。
     </APIItem>
-    <APIItem name="store" type="PluginStore<D>">
-      读取、更新和订阅当前插件的 editor-local state。命名 selector 是该 state
-      的纯函数。
+    <APIItem name="pluginElementType" type="(reader: Reader, plugin: string | { key: string; type?: string }) => string">
+      返回插件注册的 schema 元素类型，默认回退到 `plugin.key`。
     </APIItem>
-    <APIItem name="viewStore" type="PluginViewStore<D>">
-      读取、更新和订阅当前插件在一个视图中的状态。`api` factory 和插件 portal
-      会接收它，并绑定到构建它们的视图。
+    <APIItem name="getPluginStore" type="<T>(editor: Editor, plugin: string | { key: string }) => StateStore<T>">
+      读取、更新和订阅插件的编辑器级响应式存储。
     </APIItem>
-    <APIItem name="viewStoreOf" type="PluginViewStoreOf<D>">
-      返回当前插件在 read state 或事务所在视图中的状态：传入 read `state` 时返回
-      reader，传入 `tx` 时返回 writer。`.extend` callback 接收它而不是
-      `viewStore`，因为一个插件定义服务所有视图。它不接受编辑器。
+    <APIItem name="getPluginViewStore" type="<T>(editor: Editor, plugin: string | { key: string }) => StateStore<T>">
+      读取、更新和订阅插件的视图级响应式存储。
+    </APIItem>
+    <APIItem name="facet" type="<In, Out>(reader: Reader, token: Facet<In, Out>) => Out">
+      读取任意已编译 `Facet` 的聚合输出。
     </APIItem>
   </APIAttributes>
 </API>
-
-`formats` callback 接收 `PluginFormatAuthoringContext<D>`，不是一般 plugin
-context。它只包含 `defineFormats` 与 `schema`，不暴露 `editor`、`store`、
-selection、metadata 或 field。Runtime mapping callback 接收冻结的 plugin
-state，以及本次 operation 的 registry、schema、model 与 diagnostic context。
 
 有关 Plate 插件特定方面的更详细信息，请参阅 [插件配置](/docs/plugin)、[插件方法](/docs/plugin-methods)、[插件上下文](/docs/plugin-context)、[插件组件](/docs/plugin-components) 和 [插件快捷键](/docs/plugin-shortcuts) 的单独指南。
 
 ## 泛型类型
 
-使用 `DefinitionOf<typeof Plugin>` 提取 descriptor 的 inferred definition。
-这是唯一的 public extractor。
+`PluginSpec<O>` 与 `PluginHandle<O>` 参数化了从 `definePlugin({ key, options?, build })` 推断出的选项对象 `O`。
 
 <API name="GenericTypes">
   <APIAttributes>
-    <APIItem name="D" type="BasePluginDefinition">
-      表示插件契约，包括
-      `name`、`initialState`、`initialViewState`、`api`、`read`、`update`、
-      selectors、dependencies 和 schema 推断。
+    <APIItem name="O" type="object">
+      传给 `build({ options })` 并由 `.configure(partial)` 合并的插件选项契约。
     </APIItem>
   </APIAttributes>
 </API>
@@ -737,17 +673,20 @@ export type MyPluginState = {
   customOption: boolean;
 };
 
-export const MyPlugin = definePlugin("myPlugin", {
-  initialState: {
-    customOption: false,
-  } satisfies MyPluginState,
-  api: ({ store }) => ({
-    getData: () => String(store.get("customOption")),
-  }),
-  update: ({ tx }) => ({
-    run: () => selectionCollapse(tx),
-  }),
+export const MyPlugin = definePlugin({
+  key: 'myPlugin',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: {
+        customOption: false,
+      } satisfies MyPluginState,
+      key: 'myPlugin',
+    }),
+  ],
 });
 
-type MyDefinition = DefinitionOf<typeof MyPlugin>;
+export const getMyPluginData = (editor: Editor) =>
+  String(getPluginStore<MyPluginState>(editor, MyPlugin).get('customOption'));
+
+export const runMyPlugin = (tx: Transaction) => selectionCollapse(tx);
 ```

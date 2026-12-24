@@ -97,7 +97,7 @@ export interface UnmountedBoundaryEnv {
   readonly deferFrame: (fn: () => void) => void;
   readonly doc: Document;
   readonly findBoundary: (p: Path) => HiddenBoundaryEntry | null;
-  readonly getBlock: (i: number) => ReturnType<Editor['read']['blockAt']>;
+  readonly getBlock: (i: number) => ReturnType<typeof blockAt>;
   readonly isDisposed: () => boolean;
   readonly isVirtualized: () => boolean;
   readonly on: (

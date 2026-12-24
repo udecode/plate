@@ -1,4 +1,4 @@
-import { blurEditor, domPortOf, focusEditor } from './dom-focus';
+import { domPortOf } from './dom-focus';
 import type {
   DOMRectLike,
   Editor,
@@ -9,15 +9,13 @@ import { revealTarget } from './plugin-points';
 import { isObj } from './plugin-utils';
 import type { DOMHostPortApi } from './ports';
 import { getSurfaceRuntime } from './surface-runtime';
-import type { Range } from './tree-api';
+import type { Range } from './tree';
 import type { Transaction } from './tx-types';
-import type { Descendant, Path, Point, Selection } from './types';
-
-export { blurEditor, domPortOf, focusEditor };
+import type { Descendant, NodeKey, Path, Point, Selection } from './types';
 
 const NOOP = () => {};
 
-export const domCall = <T>(
+const domCall = <T>(
   editor: Editor,
   key: keyof DOMHostPortApi,
   ...args: unknown[]
@@ -228,13 +226,36 @@ export const indicateEditorDrag = (editor: Editor, target: unknown): void => {
   domDragOf(editor)?.indicate?.(target);
 };
 
+/** Resolved drop target returned by `resolveEditorDragTarget`. */
+export interface ResolvedEditorDragTarget {
+  readonly [key: string]: unknown;
+  readonly axis: 'x' | 'y';
+  readonly dropEdge?: 'after' | 'before' | 'inside';
+  readonly edge: 'after' | 'before';
+  readonly key: NodeKey;
+  readonly line: Readonly<{
+    readonly height: number;
+    readonly width: number;
+    readonly x: number;
+    readonly y: number;
+  }>;
+  readonly path?: Path;
+  readonly root?: string;
+  readonly side?: 'end' | 'start';
+  readonly targetIdx: number;
+  readonly targetPath: Path;
+}
+
 /** Resolves a drag drop target from pointer coordinates on the mounted DOM host. */
 export const resolveEditorDragTarget = (
   editor: Editor,
   coordsOrEvent: unknown,
   options?: Record<string, unknown>
-): unknown =>
-  domDragOf(editor)?.resolveTarget?.(coordsOrEvent, options) ?? null;
+): ResolvedEditorDragTarget | null =>
+  (domDragOf(editor)?.resolveTarget?.(
+    coordsOrEvent,
+    options
+  ) as ResolvedEditorDragTarget | null) ?? null;
 
 /** Drives auto-scrolling during an active drag gesture on `editor`'s mounted DOM host. */
 export const autoScrollEditorDrag = (

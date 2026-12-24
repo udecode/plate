@@ -1,6 +1,12 @@
 import { childrenGet, valueGet } from '../core';
 import type { Editor } from '../core/editor-types';
-import type { CompiledKit } from '../core/plugins';
+import {
+  componentFacet,
+  domElementSpecFacet,
+  injectFacet,
+  renderStaticFacet,
+  slotFacet,
+} from '../core/facets';
 import {
   type Descendant,
   type DocumentValue,
@@ -8,7 +14,7 @@ import {
   type Path,
 } from '../core/types';
 import {
-  applyKitInjectsToSpec,
+  applyInjectsToSpec,
   defaultElementSpec,
   sanitizeTag,
   VOID_TAGS,
@@ -30,13 +36,17 @@ import {
   compilePresentationKit,
   createStaticElement,
   defaultStaticTag,
+  isLiveEditor,
   isRemoteMediaElement,
   mergeAttributes,
   mergeStaticKits,
+  type StaticKit,
+  staticKitFromEditor,
   staticRender,
   stripEditOnlyInjects,
   toStaticReactProps,
   validateStaticDocument,
+  withOverriddenFacet,
 } from './kit';
 import { memoFor, prefixKey, staticView } from './read-editor';
 import type {
@@ -86,7 +96,7 @@ function renderStaticDescendant(
   if (
     !comp &&
     el.type === 'upload' &&
-    ctx.effectiveKit?.renderStaticByType.has(el.type)
+    ctx.effectiveKit?.plugins.getFacet(renderStaticFacet).has(el.type)
   ) {
     return null;
   }
@@ -129,12 +139,16 @@ function renderStaticDescendant(
 
   const renderedChildren = renderChildrenList(el.children);
   const schema = ctx.effectiveKit?.schema;
-  const component = ctx.effectiveKit?.components.get(el.type);
-  const kitElementFn = ctx.effectiveKit?.domElementSpecs.get(el.type);
+  const component = ctx.effectiveKit?.plugins
+    .getFacet(componentFacet)
+    .get(el.type);
+  const kitElementFn = ctx.effectiveKit?.plugins
+    .getFacet(domElementSpecFacet)
+    .get(el.type);
   const baseSpec =
     typeof component === 'function' &&
     !('domSpec' in component) &&
-    !ctx.presentationKit?.domElementSpecs.has(el.type)
+    !ctx.presentationKit?.plugins.getFacet(domElementSpecFacet).has(el.type)
       ? { tag: 'div' }
       : kitElementFn
         ? kitElementFn(el, path)
@@ -144,12 +158,14 @@ function renderStaticDescendant(
             schema,
           });
   const injectedSpec =
-    ctx.kitWithoutWrapSlots && ctx.kitWithoutWrapSlots.injects.length > 0
-      ? applyKitInjectsToSpec(
+    ctx.kitWithoutWrapSlots &&
+    ctx.kitWithoutWrapSlots.plugins.getFacet(injectFacet).length > 0
+      ? applyInjectsToSpec(
           baseSpec,
           el,
           path,
-          ctx.kitWithoutWrapSlots,
+          ctx.kitWithoutWrapSlots.plugins,
+          ctx.kitWithoutWrapSlots.schema,
           activeReadEditor
         )
       : baseSpec;
@@ -197,15 +213,17 @@ function renderStaticDescendant(
     ...(specStyle !== undefined ? { style: specStyle } : {}),
   };
 
-  const plugin =
-    ctx.drawingKit?.pluginsByKey.get(el.type) ??
-    ctx.drawingKit?.pluginsOrdered.find(
-      (entry) =>
-        entry.handle.spec.node?.type === el.type ||
-        (comp && ctx.drawingKit?.components.get(entry.key) === comp)
-    );
-  if (plugin) {
-    const attrs = staticRender(plugin).attributes;
+  const drawingPlugins = ctx.drawingKit?.plugins;
+  const drawingComponents = drawingPlugins?.getFacet(componentFacet);
+  const pluginKey = drawingPlugins?.pluginKeys.has(el.type)
+    ? el.type
+    : drawingPlugins?.pluginOrder.find(
+        (k) =>
+          drawingPlugins.pluginOptions.get(k)?.type === el.type ||
+          (comp && drawingComponents?.get(k) === comp)
+      );
+  if (drawingPlugins && pluginKey) {
+    const attrs = staticRender(drawingPlugins, pluginKey).attributes;
     mergeAttributes(
       elementAttrs,
       typeof attrs === 'function'
@@ -231,7 +249,10 @@ function renderStaticDescendant(
   }
   key += `:${Object.keys(elementAttrs).join(',')}`;
   const readsDocument =
-    (plugin && staticRender(plugin).readsDocument) ?? el.type === 'toc';
+    (drawingPlugins &&
+      pluginKey &&
+      staticRender(drawingPlugins, pluginKey).readsDocument) ??
+    el.type === 'toc';
   const target =
     el.type === 'footnoteReference'
       ? 'footnoteDefinition'
@@ -443,21 +464,16 @@ export function EditorStatic({
   }
   const rootName = root ?? editor?.state?.root ?? 'main';
   let nodes: readonly Descendant[] = [];
-  let activeKit = kitProp ?? editor?.kit;
+  let activeKit = kitProp ?? (editor ? staticKitFromEditor(editor) : undefined);
   let docForRead: DocumentValue = { children: [] };
 
   if (Array.isArray(source)) {
     nodes = source;
     docForRead = { children: source };
-  } else if (
-    source &&
-    typeof source === 'object' &&
-    'read' in source &&
-    'kit' in source
-  ) {
+  } else if (isLiveEditor(source)) {
     const ed = source;
     nodes = childrenGet(ed, root);
-    activeKit ??= ed.kit;
+    activeKit ??= staticKitFromEditor(ed);
     docForRead = valueGet(ed);
   } else if (source && typeof source === 'object' && 'children' in source) {
     const doc = source;
@@ -487,12 +503,20 @@ export function EditorStatic({
       editor
     );
 
-  const kitWithoutWrapSlots: CompiledKit | undefined = effectiveKit
+  const kitWithoutWrapSlots: StaticKit | undefined = effectiveKit
     ? (() => {
-        if (!effectiveKit.slots.has('wrapNodeChildren')) return effectiveKit;
-        const filteredSlots = new Map(effectiveKit.slots);
+        const curSlots = effectiveKit.plugins.getFacet(slotFacet);
+        if (!curSlots.has('wrapNodeChildren')) return effectiveKit;
+        const filteredSlots = new Map(curSlots);
         filteredSlots.delete('wrapNodeChildren');
-        return { ...effectiveKit, slots: filteredSlots };
+        return {
+          ...effectiveKit,
+          plugins: withOverriddenFacet(
+            effectiveKit.plugins,
+            slotFacet,
+            filteredSlots
+          ),
+        };
       })()
     : undefined;
 
@@ -543,9 +567,14 @@ export function EditorStatic({
   const contentAttrs: Record<string, unknown> = {
     className: drawingKit ? 'editor-editor' : undefined,
   };
-  for (const entry of drawingKit?.pluginsOrdered ?? []) {
-    if (entry.options.enabled !== false) {
-      mergeAttributes(contentAttrs, staticRender(entry).contentAttributes);
+  if (drawingKit) {
+    for (const key of drawingKit.plugins.pluginOrder) {
+      if (drawingKit.plugins.pluginOptions.get(key)?.enabled !== false) {
+        mergeAttributes(
+          contentAttrs,
+          staticRender(drawingKit.plugins, key).contentAttributes
+        );
+      }
     }
   }
   mergeAttributes(contentAttrs, { ...props, className });

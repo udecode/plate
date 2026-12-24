@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { schemaContribution } from 'platejs';
 import {
   type EditorElementProps,
   definePlugin,
@@ -21,8 +22,13 @@ import { TabbableKit } from '@/registry/components/editor/tabbable';
 
 import { tabbableValue } from './values/tabbable-value';
 
-const TabbableElementPlugin = definePlugin('tabbableElement', {
-  schema: { element: { void: 'block' } },
+const TabbableElementPlugin = definePlugin({
+  key: 'tabbableElement',
+  build() {
+    return [
+      schemaContribution({ element: { void: 'block' } }, 'tabbableElement'),
+    ];
+  },
 });
 
 export default function TabbableDemo() {

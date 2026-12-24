@@ -11,7 +11,12 @@ import {
   ShieldIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { getEditableElement, resolveDOMNode, valueGet } from 'platejs';
+import {
+  getEditableElement,
+  resolveDOMNode,
+  valueGet,
+  hasPlugin,
+} from 'platejs';
 import {
   APPROVAL_HASH_VERSION,
   type ApprovalDocumentInput,
@@ -522,9 +527,8 @@ export function ApprovalGovernancePanel({
       fallbackIndices: readonly number[],
       lock: boolean
     ) => {
-      const lockPlugin = editor.plugin(BaseLockPlugin);
       if (
-        !lockPlugin.installed ||
+        !hasPlugin(editor, BaseLockPlugin) ||
         (blockIds.length === 0 && fallbackIndices.length === 0)
       ) {
         return;

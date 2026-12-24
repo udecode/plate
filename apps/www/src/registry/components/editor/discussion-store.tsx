@@ -6,6 +6,7 @@ import {
   type Range,
   rangeEquals,
   childrenGet,
+  hasPlugin,
 } from 'platejs';
 import type { AuthoredChangeGroup } from 'platejs/authored';
 import { AuthoredPlugin, authoredGroups, authoredView } from 'platejs/authored';
@@ -507,8 +508,9 @@ export const useDiscussionThreadIndex = () => {
 };
 
 export const readAuthoredViewMode = (editor: RuntimeEditor) => {
-  const authored = editor.plugin(AuthoredPlugin);
-  const current = authored.installed ? authoredView(editor) : null;
+  const current = hasPlugin(editor, AuthoredPlugin)
+    ? authoredView(editor)
+    : null;
 
   if (!current) return null;
 
@@ -555,10 +557,8 @@ const useDiscussionController = () => {
           store.clearTarget();
           return;
         }
-
-        const authored = editor.plugin(AuthoredPlugin);
         const hasGroups =
-          authored.installed &&
+          hasPlugin(editor, AuthoredPlugin) &&
           authoredGroups(editor, {
             anchored: true,
             at: targetPath,
@@ -596,7 +596,7 @@ const useDiscussionController = () => {
 export function DiscussionRoot({ children }: WrapRootProps) {
   const { store, threadIndex } = useDiscussionController();
   const suggestions = useEditorSelector(
-    (current) => current.plugin(AuthoredReactPlugin).installed,
+    (current) => hasPlugin(current, AuthoredReactPlugin),
     { dependsOn: 'configuration' }
   );
 
@@ -782,9 +782,8 @@ function PendingCommentFocusCapture({
 
     return () => {
       if (isPendingCommentFocusClaimed(editor, pendingId)) return;
-      const comments = editor.plugin(CommentsPlugin);
       if (
-        comments.installed &&
+        hasPlugin(editor, CommentsPlugin) &&
         commentsGetSnapshot(editor).pending?.id === pendingId
       ) {
         return;

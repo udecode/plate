@@ -1,13 +1,14 @@
 import {
   isElementNode,
   isTextNode,
+  type NamedRootKey,
   pathCompare,
   pathEquals,
   pathIsAncestor,
   pointCompare,
+  type Range,
   rangeEdges,
 } from '../core/tree';
-import type { NamedRootKey, Range } from '../core/tree-api';
 import { selectionRoot } from '../core/tree-selection';
 import type { Descendant, ElementNode, Path, Point } from '../core/types';
 

@@ -3,11 +3,12 @@
 import {
   type Editor,
   type Transaction,
-  createEditorView,
+  createView,
   nodesSet,
   selectionGet,
   textInsert,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import { authoredChanges } from 'platejs/authored';
 import { readCoreWork } from 'platejs/core';
@@ -370,7 +371,7 @@ export const installBoardProbe = (
   const readBoardTransform = () => transformOf(typedView());
   const rootUpdate = (run: (tx: ProbeTx) => void) =>
     (
-      createEditorView(editor as never, {
+      createView(editor, {
         root: typedRoot ?? '',
       }) as unknown as {
         update: (run: (tx: ProbeTx) => void) => void;
@@ -379,9 +380,7 @@ export const installBoardProbe = (
   const storedValue = () =>
     toStubLayout(JSON.parse(JSON.stringify(valueGet(editor))) as StoredValue);
   const textHost = () => {
-    const view = typedRoot
-      ? createEditorView(editor as never, { root: typedRoot })
-      : editor;
+    const view = typedRoot ? createView(editor, { root: typedRoot }) : editor;
     const nodeKey = (
       view as unknown as { key: (p: readonly number[]) => string | null }
     ).key(textPath);
@@ -982,7 +981,7 @@ export const installBoardProbe = (
       ...readBoardWorkload(
         stored,
         prepared.typedShapeId,
-        editor.kit.pluginsByKey.has('authored')
+        hasPlugin(editor, 'authored')
           ? pendingShapesOf(stored, (q) => authoredChanges(editor, q))
           : [],
         readCamera(),
@@ -1336,7 +1335,7 @@ export const installBoardProbe = (
     },
 
     pendingCount: () =>
-      prepared.typedShapeId && editor.kit.pluginsByKey.has('authored')
+      prepared.typedShapeId && hasPlugin(editor, 'authored')
         ? pendingShapesOf(storedValue(), (q) => authoredChanges(editor, q))
             .length
         : 0,

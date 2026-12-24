@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import {
-  createEditorView,
+  createView,
   type Descendant,
   type Point,
   type Range,
@@ -10,6 +10,7 @@ import {
   pointCompare,
   rangeStart,
   scrollEditorIntoView,
+  hasPlugin,
 } from 'platejs';
 import {
   type AuthoredChangeGroup,
@@ -167,8 +168,7 @@ const buildSuggestionSearchText = (
   editor: ReturnType<typeof useEditor>,
   groupId: string
 ): string => {
-  const authored = editor.plugin(AuthoredPlugin);
-  if (!authored.installed) return '';
+  if (!hasPlugin(editor, AuthoredPlugin)) return '';
 
   const details = authoredGroupDetails(editor, groupId, { limit: 16 });
   if (!details) return '';
@@ -255,10 +255,9 @@ export function useDiscussionPanelEntries(options?: {
   isPageComment?: (thread: CommentThread) => boolean;
 }): readonly DiscussionPanelEntry[] {
   const editor = useEditor();
-  const hasComments = editor.plugin(CommentsPlugin).installed;
+  const hasComments = hasPlugin(editor, CommentsPlugin);
   const hasAuthored =
-    editor.plugin(AuthoredPlugin).installed &&
-    editor.plugin(AuthoredReactPlugin).installed;
+    hasPlugin(editor, AuthoredPlugin) && hasPlugin(editor, AuthoredReactPlugin);
   const isPageCommentFn = options?.isPageComment;
   const cacheRef = React.useRef<readonly DiscussionPanelEntry[]>([]);
 
@@ -528,10 +527,10 @@ export function PendingCommentComposer({
     () =>
       !pendingRange || pendingRoot === viewRoot
         ? editor
-        : createEditorView(editor, { root: pendingRoot }),
+        : createView(editor, { root: pendingRoot }),
     [editor, pendingRange, pendingRoot, viewRoot]
   );
-  const hasComments = submitEditor.plugin(CommentsPlugin).installed;
+  const hasComments = hasPlugin(submitEditor, CommentsPlugin);
   const takeBufferedInput = React.useCallback(
     () => claimPendingCommentFocus(editor, pending.id),
     [editor, pending.id]
@@ -629,7 +628,7 @@ export function DiscussionPanelThread(props: {
   isPageComment?: boolean;
 }) {
   const suggestionsInstalled = useEditorSelector(
-    (current) => current.plugin(AuthoredReactPlugin).installed,
+    (current) => hasPlugin(current, AuthoredReactPlugin),
     { dependsOn: 'configuration' }
   );
 
@@ -670,8 +669,7 @@ function DiscussionPanelThreadCard({
   const isResolved = thread.resolution !== null;
   const handleActivate = () => {
     onActivate?.();
-    const comments = editor.plugin(CommentsPlugin);
-    if (!comments.installed) return;
+    if (!hasPlugin(editor, CommentsPlugin)) return;
 
     const activeIds = commentsActiveIds(editor);
     if (activeIds.length !== 1 || activeIds[0] !== id) {

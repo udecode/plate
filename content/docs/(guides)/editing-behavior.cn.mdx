@@ -136,31 +136,28 @@ export const AppHeadingPlugin = HeadingPlugin.configure({
 对于需要向父级提升一层的嵌套块，使用 `start: 'lift'`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { schema } from 'platejs';
+import { schema, editingRuleFacet, provide, schemaContribution } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const QuoteItemPlugin = definePlugin('quoteItem', {
-  rules: {
-    delete: {
-      start: 'lift',
-    },
-  },
-  schema: {
+export const QuoteItemPlugin = definePlugin({ key: 'quoteItem', build() { return [schemaContribution({
     element: {
       content: schema.content.text({ default: 'text', min: 1 }),
       type: 'quote_item',
     },
-  },
-});
+  }, 'quoteItem'), provide(editingRuleFacet, { pluginKey: 'quoteItem', rules: {
+    delete: {
+      start: 'lift',
+    },
+  }, type: 'quoteItem' })]; } });
 ```
 
-当选区跨越多个块时，Plate 会删除选中的内容，然后在末尾边界调用 `tx.nodes.merge(...)`。这意味着跨块删除仍会进入下方的合并流水线。
+当选区跨越多个块时，Plate 会删除选中的内容，然后在末尾边界调用 `nodesMerge(tx, ...)`。这意味着跨块删除仍会进入下方的合并流水线。
 
 ## 合并行为
 
 合并行为决定两个节点是否可以连接，以及边界处的空节点是否应该消失。
 
-`tx.nodes.merge(...)` 在应用合并前会先评估 Plate 内部的 `editorReads.nodes.shouldMergeNodesRemovePrevNode` 描述符。当满足以下条件时，它会跳过该描述符：前一个块为空且填充了必需的 `schema.content.prefix` 插槽（例如标题）；下一个兄弟节点的内容原样即可匹配该插槽且无需构建必需的块；且本次更新没有把空块移入或替换进该插槽。下一个兄弟节点只能包含文本和内联元素，不能拥有内容根，两个块都不能是 void、atom 或只读，并且空的下一个兄弟节点必须携带该空块的文本属性。此时空块会保留其插槽并接管内容。安装有 [`AuthoredPlugin`](/cn/docs/authored-changes) 的编辑器仍会评估该描述符。Plate 的合并规则中间件还添加了三条重要守卫：
+`nodesMerge(tx, ...)` 在应用合并前会先评估 Plate 的 `editingRuleFacet` 合并规则（`rules.merge.removeEmpty`）。当满足以下条件时，它会跳过移除空块：前一个块为空且填充了必需的 `schema.content.prefix` 插槽（例如标题）；下一个兄弟节点的内容原样即可匹配该插槽且无需构建必需的块；且本次更新没有把空块移入或替换进该插槽。下一个兄弟节点只能包含文本和内联元素，不能拥有内容根，两个块都不能是 void、atom 或只读，并且空的下一个兄弟节点必须携带该空块的文本属性。此时空块会保留其插槽并接管内容。安装有 [`AuthoredPlugin`](/cn/docs/authored-changes) 的编辑器仍会评估合并规则。Plate 的合并规则策略还添加了三条重要守卫：
 
 | 情况 | 行为 |
 | --- | --- |
@@ -197,7 +194,7 @@ export const StableCalloutPlugin = CalloutPlugin.configure({
 ```
 
 <Callout>
-  合并规则不是表格单元格合并命令。`rules.merge` 用于在节点连接时保护文档结构。表格单元格的合并和拆分命令位于来自 `platejs/table/react` 的 `TablePlugin` 上，即 `tx.plugin(TablePlugin).merge()` 和 `tx.plugin(TablePlugin).split()`。
+  合并规则不是表格单元格合并命令。`rules.merge` 用于在节点连接时保护文档结构。表格单元格的合并和拆分命令为 `platejs/table` 导出的 `tableMerge(tx)` 和 `tableSplit(tx)`（配合 `platejs/table/react` 的 `TablePlugin`）。
 </Callout>
 
 ## 规范化行为
@@ -259,7 +256,7 @@ export const AppLinkPlugin = LinkPlugin.configure({
 | `rules.normalize` | 核心规则引擎与功能插件定义 | [插件规则](/cn/docs/plugin-rules#rulesnormalize) |
 | `rules.selection` | Affinity 核心插件与功能插件定义 | [插件规则](/cn/docs/plugin-rules#rulesselection) |
 | `nodesMerge(tx, ...)` | Plate 事务动词 | [Transforms](/cn/docs/api/editor-transforms#动词分组) |
-| `editorReads.nodes.shouldMergeNodesRemovePrevNode` | 由 Plate 合并规则中间件扩展的内部 Plate 描述符 | [插件规则](/cn/docs/plugin-rules#rulesmerge) |
+| `editingRuleFacet` | 收集声明式换行、合并、规范化与选区规则的 facet | [插件规则](/cn/docs/plugin-rules#rulesmerge) |
 | `tableMerge(tx)` | 表格功能包 | [表格](/cn/docs/table#编辑行为) |
 
 ## 修正时机
@@ -268,7 +265,7 @@ export const AppLinkPlugin = LinkPlugin.configure({
 
 每个修正函数都声明可能使规则失效的节点事件：`children`、`content` 或 `properties`。修正从变更范围开始。后续相关写入会将受影响的条目加入有界工作列表，因此局部编辑无需全文档扫描。每个修正都必须收敛，并使用事务方法修复具体违规。
 
-使用 `tx.nodes.unset('url', { at })` 删除可选字段。合法的属性值由已安装的 schema 决定。导入的 `DocumentChange` 值必须通过该 schema 的校验，不会被接收用于后续延迟修复。
+使用 `nodesUnset(tx, 'url', { at })` 删除可选字段。合法的属性值由已安装的 schema 决定。导入的 `DocumentChange` 值必须通过该 schema 的校验，不会被接收用于后续延迟修复。
 
 ### 全文档修复
 

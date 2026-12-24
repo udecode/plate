@@ -7,12 +7,13 @@ import type {
   EditorJsonValue,
   ElementNode,
   Path,
+  Plugin,
+  PluginHandle,
   Point,
   Range,
   TextNode,
   Transaction,
 } from './index';
-import type { RootPluginHandle } from './plugin-definition';
 import type { PropertyFieldOptions } from './schema-dsl';
 import type {
   EditorSchemaContractIdentity,
@@ -101,8 +102,8 @@ export type RelativeAnchorOffset =
     }>;
 /** Document node locator accepting either a tree Path or an ElementNode reference. */
 export type NodeTarget = Path | ElementNode;
-/** Minimal key or name handle identifying a registered plugin. */
-export type PluginReference = { readonly key?: string; readonly name?: string };
+/** Plugin node, handle, or array accepted anywhere a plugin reference is expected. */
+export type PluginReference = Plugin | readonly Plugin[];
 /** Committed transaction summary optionally carrying the resulting document value. */
 export type EditorCommit<V = Value> = Commit & { readonly value?: V };
 
@@ -131,11 +132,7 @@ export type EditorSnapshot<V = Value> = Readonly<{
 /** Transaction instance or builder callback used to construct editor mutations. */
 export type EditorTransactionSpecBuilder<TEditor = Editor> =
   | Transaction
-  | (((tx: Transaction, editor: TEditor) => void) &
-      ExtraRec & {
-        readonly nodes: Transaction['nodes'];
-        readonly selection: Transaction['selection'];
-      });
+  | ((tx: Transaction, editor: TEditor) => void);
 
 /** Inferred top-level element list type for an editor plugin tuple. */
 export type EditorValueFromPlugins<
@@ -150,38 +147,27 @@ export type ElementIn<V extends readonly unknown[]> =
       : Extract<TItem, ElementNode>
     : ElementNode;
 
-/** Parameterized headless plugin handle type with key, options, node, commands, API, and state. */
+/** Parameterized headless plugin handle type with key and options. */
 export type BasePlugin<
   TKeyOrConfig = string,
-  TOptions = Rec,
-  TNode extends ElementNode | TextNode = ElementNode,
-  TCommands extends Record<string, (...args: any[]) => any> = Record<
+  TOptions extends object = Rec,
+  _TNode extends ElementNode | TextNode = ElementNode,
+  _TCommands extends Record<string, (...args: any[]) => any> = Record<
     string,
     (...args: any[]) => any
   >,
-  TApi extends object = Rec,
-  TState extends object = Rec,
-> = import('./index').PluginHandle<
-  TKeyOrConfig extends string
-    ? TKeyOrConfig
-    : TKeyOrConfig extends { readonly name: infer N extends string }
-      ? N
-      : string,
-  TOptions,
-  TNode,
-  TCommands,
-  TApi,
-  TState,
-  TKeyOrConfig extends string
-    ? { readonly key: TKeyOrConfig; readonly name: TKeyOrConfig }
-    : TKeyOrConfig
->;
+  _TApi extends object = Rec,
+  _TState extends object = Rec,
+> = PluginHandle<TOptions> &
+  (TKeyOrConfig extends object
+    ? { readonly __pluginConfig?: TKeyOrConfig }
+    : unknown);
 
 /** Swappable plugin compartment wrapper keyed under a compartment namespace. */
 export type PluginCompartmentValue<
   TKey extends string = string,
-  TInput = import('./index').AnyPlugin,
-> = import('./index').AnyPlugin & {
+  TInput = Plugin,
+> = Plugin & {
   readonly __compartmentInput?: TInput;
   readonly key: `compartment:${TKey}`;
   readonly name: `compartment:${TKey}`;
@@ -259,14 +245,14 @@ export type SchemaDescendant<TSchema = unknown> =
 export type EditorSchemaHandle<
   TElements extends Rec = Rec,
   TTextProps extends Rec = Rec,
-> = RootPluginHandle & {
+> = PluginHandle<any> & {
   readonly __schemaElements?: TElements;
   readonly __schemaTextProps?: TTextProps;
   readonly schema: Rec;
 };
 
 /** Any plugin instance accepted in a headless editor plugin array. */
-export type BasePluginInput = import('./index').AnyPlugin;
+export type BasePluginInput = Plugin | readonly Plugin[];
 /** Core transaction passed to plugin commands, rules, and mutation hooks. */
 export type PluginTransaction = import('./index').Transaction;
 /** Typed transaction context for applying updates against an editor document. */
@@ -310,8 +296,18 @@ export interface NodeInsertOptions {
 
 type DecorationBase = ExtraRec & {
   readonly anchor?: Point;
+  readonly attributes?: DecorationAttributes;
   readonly focus?: Point;
   readonly key?: string;
+  readonly range?: Range;
+};
+
+type StructuralDecorationFields<TWidget = any> = DecorationBase & {
+  readonly as?: 'div' | 'li' | 'span' | 'tr';
+  readonly block?: boolean;
+  readonly render?: () => TWidget;
+  readonly side?: number;
+  readonly value?: unknown;
 };
 
 /** Inline mark decoration attaching attributes to a document text range. */
@@ -326,39 +322,25 @@ export type MarkDecoration = DecorationBase & {
 /** Block or element node decoration attaching attributes to an element host. */
 export type NodeDecoration = DecorationBase & {
   readonly at?: Path;
-  readonly attributes?: DecorationAttributes;
   readonly kind: 'node';
-  readonly range?: Range;
 };
 
 /** Inline or block widget decoration inserting rendered UI at a point or path. */
-export type WidgetDecoration<TWidget = any> = DecorationBase & {
-  readonly as?: 'div' | 'li' | 'span' | 'tr';
-  readonly at?: Path | Point;
-  readonly attributes?: DecorationAttributes;
-  readonly block?: boolean;
-  readonly kind: 'widget';
-  readonly range?: Range;
-  readonly render?: () => TWidget;
-  readonly side?: number;
-  readonly value?: unknown;
-};
+export type WidgetDecoration<TWidget = any> =
+  StructuralDecorationFields<TWidget> & {
+    readonly at?: Path | Point;
+    readonly kind: 'widget';
+  };
 
 /** Inline replacement or block fold decoration substituting a range with hidden or custom UI. */
-export type ReplaceDecoration<TWidget = any> = DecorationBase & {
-  readonly as?: 'div' | 'li' | 'span' | 'tr';
-  readonly atomic?: boolean;
-  readonly attributes?: DecorationAttributes;
-  readonly block?: boolean;
-  readonly copyPolicy?: 'exclude' | 'model';
-  readonly from?: Path;
-  readonly kind: 'replace';
-  readonly range?: Range;
-  readonly render?: () => TWidget;
-  readonly side?: number;
-  readonly to?: Path;
-  readonly value?: unknown;
-};
+export type ReplaceDecoration<TWidget = any> =
+  StructuralDecorationFields<TWidget> & {
+    readonly atomic?: boolean;
+    readonly copyPolicy?: 'exclude' | 'model';
+    readonly from?: Path;
+    readonly kind: 'replace';
+    readonly to?: Path;
+  };
 
 /** Range, node, widget, or replace decoration entry attaching attributes or UI to rendered editor content. */
 export type Decoration<TWidget = any> =
@@ -422,16 +404,14 @@ export interface BaseInputRule<TMatch = any> extends ExtraRec {
 /** Context passed to input rules evaluating pasted or inserted data. */
 export interface InsertDataInputRuleReadContext {
   readonly data: any;
-  readonly editor: Editor & {
-    plugin(key: string): import('./index').PluginInstanceAccess;
-  };
+  readonly editor: Editor;
   readonly getBlockEntry: () => readonly [ElementNode, Path] | undefined;
   readonly getBlockStartRange: () => Range;
   readonly getBlockStartText: () => string;
   readonly getCharAfter: () => string | undefined;
   readonly getCharBefore: () => string | undefined;
   readonly isCollapsed?: boolean;
-  readonly plugin: { readonly name: string };
+  readonly plugin: { readonly key?: string; readonly name: string };
   readonly point: Point;
   readonly pointAt: (offset: number) => Point;
   readonly text: string;

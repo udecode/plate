@@ -19,14 +19,24 @@ import {
   authoredSubscribeChanges,
   authoredView,
 } from '../../../authored/api';
-import { redrawEditorBlocks } from '../../../core';
+import {
+  createView,
+  definePlugin,
+  domEventFacet,
+  getPluginViewStore,
+  hasPlugin,
+  pluginStoreFacet,
+  provide,
+  redrawEditorBlocks,
+  slotFacet,
+} from '../../../core';
 import {
   type Editor,
   useEditor,
   useEditorSelector,
   useOptionalEditor,
 } from '../../react';
-import { wrapReactHandle } from '../../react/plugin';
+import { toReactPlugin } from '../../react/react-plugin-compat';
 import {
   isHeldPress,
   isLatePress,
@@ -35,6 +45,7 @@ import {
 } from '../../react/tap-order';
 
 export type { AuthoredGroupQuery };
+export { createView };
 
 /** View state tracking the currently active authored change group ID. */
 export type AuthoredReactViewState = Readonly<{
@@ -153,8 +164,7 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
   const view = useEditorSelector(
     (current) => {
       try {
-        const plugin = current.plugin(AuthoredPlugin);
-        return plugin.installed
+        return hasPlugin(current, AuthoredPlugin)
           ? authoredViewKey(authoredView(current))
           : 'edit';
       } catch {
@@ -192,9 +202,7 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
   }, [editor, view]);
 
   useEffect(() => {
-    if (!editor) return undefined;
-    const authored = editor.plugin(AuthoredPlugin);
-    if (!authored.installed) {
+    if (!editor || !hasPlugin(editor, AuthoredPlugin)) {
       return undefined;
     }
 
@@ -226,20 +234,43 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
   return children;
 }
 
+const BaseAuthoredReactPlugin =
+  /*#__PURE__*/
+  definePlugin({
+    key: 'authored-react',
+    options: {},
+    build: ({ options }) => [
+      Object.keys(options).length
+        ? AuthoredPlugin.configure(options as any)
+        : AuthoredPlugin,
+      provide(pluginStoreFacet, {
+        initialViewState: (): AuthoredReactViewState => ({ activeId: null }),
+        key: 'authored-react',
+      }),
+      provide(domEventFacet, {
+        on: createAuthoredPointerHandlers({
+          clear: (editor) => {
+            writeActiveAuthored(editor, null);
+          },
+          keyAt: authoredGroupIdAt,
+          select: ({ editor, event }) => {
+            writeActiveAuthored(editor, authoredGroupIdAt(event));
+          },
+        }),
+        pluginKey: 'authored-react',
+      }),
+      provide(slotFacet, {
+        component: AuthoredViewObserver,
+        name: 'wrapRoot',
+        pluginKey: 'authored-react',
+      }),
+    ],
+  });
+
 /** React plugin for tracking and interacting with authored change groups. */
-export const AuthoredReactPlugin = wrapReactHandle(AuthoredPlugin).extend({
-  initialViewState: (): AuthoredReactViewState => ({ activeId: null }),
-  on: createAuthoredPointerHandlers({
-    clear: (editor) => {
-      writeActiveAuthored(editor, null);
-    },
-    keyAt: authoredGroupIdAt,
-    select: ({ editor, event }) => {
-      writeActiveAuthored(editor, authoredGroupIdAt(event));
-    },
-  }),
-  slots: { wrapRoot: AuthoredViewObserver },
-});
+export const AuthoredReactPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseAuthoredReactPlugin);
 
 interface ActiveAuthoredStore {
   activeId: string | null;
@@ -290,8 +321,7 @@ function subscribeActiveAuthored(
           }
           if (commit.docChanged && currentStore.activeId) {
             try {
-              const authored = editor.plugin(AuthoredPlugin);
-              if (authored.installed) {
+              if (hasPlugin(editor, AuthoredPlugin)) {
                 const nextId =
                   authoredGroupOf(editor, currentStore.activeId)?.id ?? null;
                 if (nextId !== currentStore.activeId) {
@@ -317,9 +347,14 @@ function readActiveAuthored(editor: Editor): string | null {
 function writeActiveAuthored(editor: Editor, next: string | null): void {
   const store = getActiveAuthoredStore(editor);
   try {
-    const plugin = editor.plugin(AuthoredReactPlugin);
-    if (plugin.installed && plugin.viewStore?.get?.('activeId') !== next) {
-      plugin.viewStore?.set?.({ activeId: next });
+    if (hasPlugin(editor, AuthoredReactPlugin)) {
+      const vs = getPluginViewStore<AuthoredReactViewState>(
+        editor,
+        AuthoredReactPlugin
+      );
+      if (vs?.get('activeId') !== next) {
+        vs?.set({ activeId: next });
+      }
     }
   } catch {
     // Ignore viewStore sync when AuthoredReactPlugin is not installed.

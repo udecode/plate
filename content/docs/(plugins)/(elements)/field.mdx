@@ -241,7 +241,7 @@ The settings popover offers the roles the document's fields already use, and tak
 
 A `name` says that fields of one role ask for the same answer, such as a lease that asks for the tenant's name at the top and again by the signature. Fields of one role that share a name hold one answer. The same name in two roles is two answers. A field with no name works by its `fieldId` alone.
 
-A name is a text that is not empty, has no whitespace at either end, and holds no control character, line or paragraph separator or lone surrogate. Loading, `insert`, `update` and a plain `tx.nodes.set` refuse any other name. In the registry UI, the settings popover's Name input sets a field's name and shows an error for a name the rule refuses.
+A name is a text that is not empty, has no whitespace at either end, and holds no control character, line or paragraph separator or lone surrogate. Loading, `fieldInsert`, `fieldUpdate`, and a plain `nodesSet` refuse any other name. In the registry UI, the settings popover's Name input sets a field's name and shows an error for a name the rule refuses.
 
 `update` writes a `value`, a cleared one included, to every field of the role that shares the field's name, in the same commit and the same undo step. No other setting reaches the other fields. In the demo, the lease asks for the tenant's name twice under one name, so typing it in one place fills the other, and undo takes it back in both.
 
@@ -303,7 +303,7 @@ A patch that changes `kind` or `options` also drops each value and options that 
 
 ## Conditions
 
-A condition says when a field applies. It is either one test, `{ ref, test, value? }`, or a list of two or more tests, `{ all: tests }` or `{ any: tests }`. Every test but `filled` and `blank` compares against `value`, which takes the shape of the named field's value (or one option's `value` for `includes` and `not-includes` on a `multiple` field). A list holds no nested list, and it may repeat a test. Loading, `insert`, `update` and a plain `tx.nodes.set` refuse a list with fewer than two tests, a nested list, an object with both `all` and `any`, and an object with both `ref` and a list. A test or a list keeps any extra keys it holds.
+A condition says when a field applies. It is either one test, `{ ref, test, value? }`, or a list of two or more tests, `{ all: tests }` or `{ any: tests }`. Every test but `filled` and `blank` compares against `value`, which takes the shape of the named field's value (or one option's `value` for `includes` and `not-includes` on a `multiple` field). A list holds no nested list, and it may repeat a test. Loading, `fieldInsert`, `fieldUpdate`, and a plain `nodesSet` refuse a list with fewer than two tests, a nested list, an object with both `all` and `any`, and an object with both `ref` and a list. A test or a list keeps any extra keys it holds.
 
 The demo's Pet name field, which the tenant fills, applies when the landlord's Pets allowed choice is `yes` and the tenant ticked I have a pet:
 
@@ -361,7 +361,7 @@ const targets = fieldConditionTargets(editor, petNameId);
 | `name-conflict` | A field of its role and name has another kind, other option values, different `min` or `max`, or another condition. |
 | `answer-conflict` | A field of its role and name holds another value, or none. |
 
-Each problem appears at most once in `problems`, even when several tests in a list share it. `insert` and `update` refuse a write that introduces one of the first four problems. They never refuse a name or answer conflict, which the read reports. A problem comes from a later edit, such as deleting or changing a field a condition names, or from a write that skipped the commands, such as a plain `tx.nodes.set` or a loaded document.
+Each problem appears at most once in `problems`, even when several tests in a list share it. `insert` and `update` refuse a write that introduces one of the first four problems. They never refuse a name or answer conflict, which the read reports. A problem comes from a later edit, such as deleting or changing a field a condition names, or from a write that skipped the commands, such as a plain `nodesSet` or a loaded document.
 
 `applies` says whether the field applies under its condition. It reads the answers the document holds now, along every path of conditions, as the field's own role reads them:
 
@@ -408,8 +408,10 @@ const editor = useCreateEditor({
 The role-scoped fill example switches one editor between authoring and each role through the plugin store, and `null` returns to authoring:
 
 ```tsx
-editor.plugin(FieldPlugin).store.set({ fillRole: 'landlord' });
-editor.plugin(FieldPlugin).store.set({ fillRole: null });
+import { getPluginStore } from 'platejs';
+
+getPluginStore(editor, FieldPlugin).set({ fillRole: 'landlord' });
+getPluginStore(editor, FieldPlugin).set({ fillRole: null });
 ```
 
 `usePluginStore(FieldPlugin, 'fillRole')` from `platejs/react` reads the role in a component. The role is editor state, so every view of one editor fills as the same role. Switch it between updates. A switch writes nothing to the document and leaves undo and redo as they are.
@@ -699,9 +701,9 @@ Plain text, through `serializePlainText` from `platejs`, writes the same text as
 
 ### Plugin methods and state
 
-- **Update:** `tx.plugin(BaseFieldPlugin).insert(settings, options?)` inserts a field and returns its `fieldId`; `tx.plugin(BaseFieldPlugin).update(fieldId, patch)` updates settings or syncs a value across matching role and name fields.
-- **Read:** `editor.plugin(BaseFieldPlugin).read` exposes `field(fieldId)`, `fields()`, `conditionTargets(fieldId)`, and `submission(role)`.
-- **State:** `fillRole` (`string | null`, default `null` while authoring) configures the active filling role via `initialState` or `editor.plugin(FieldPlugin).store.set`.
+- **Update:** `fieldInsert(target, settings, options?)` inserts a field and returns its `fieldId`; `fieldUpdate(target, fieldId, patch)` updates settings or syncs a value across matching role and name fields.
+- **Read:** Standalone helpers from `platejs/field` expose `fieldRead(editor, fieldId)`, `fieldList(editor)`, `fieldConditionTargets(editor, fieldId)`, and `fieldGetSubmission(editor, role)`.
+- **State:** `fillRole` (`string | null`, default `null` while authoring) configures the active filling role via `initialState` or `getPluginStore(editor, FieldPlugin).set({ fillRole })`.
 
 ## Pro and Business
 

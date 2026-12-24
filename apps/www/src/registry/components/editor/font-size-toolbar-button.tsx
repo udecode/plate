@@ -18,6 +18,7 @@ import {
   nodesGet,
   resolveDOMNode,
   selectionGet,
+  hasPlugin,
 } from 'platejs';
 import {
   FontSizePlugin,
@@ -223,7 +224,7 @@ function MountedFontSizeToolbarButton() {
   const inputDirtyRef = React.useRef(false);
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { installed } = editor.plugin(FontSizePlugin);
+  const installed = hasPlugin(editor, FontSizePlugin);
   const disabled = readOnly || !installed;
   const { opening: beginInteraction } = useToolbarOverlayTrigger({
     'aria-haspopup': 'listbox',
@@ -242,8 +243,6 @@ function MountedFontSizeToolbarButton() {
       const selection = selectionGet(innerEditor);
 
       if (!selection) return null;
-
-      const portal = innerEditor.plugin(FontSizePlugin);
       const selectionRoot = plateSelectionRoot(selection);
       const readChain = (path: Path) =>
         pathLevels(path).flatMap((at) => {
@@ -255,7 +254,7 @@ function MountedFontSizeToolbarButton() {
         });
 
       if (!rangeIsExpanded(selection)) {
-        const fontSize = portal.installed
+        const fontSize = hasPlugin(innerEditor, FontSizePlugin)
           ? fontSizeValue(innerEditor)
           : undefined;
         const entry = fontSize ? undefined : nodesBlock(innerEditor);
@@ -421,7 +420,7 @@ function MountedFontSizeToolbarButton() {
     inputDirtyRef.current = false;
     if (
       editor.state.readOnly ||
-      !editor.plugin(FontSizePlugin).installed ||
+      !hasPlugin(editor, FontSizePlugin) ||
       !Number.isFinite(size) ||
       size < 1 ||
       size > 100 ||

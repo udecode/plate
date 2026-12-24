@@ -7,12 +7,10 @@ import {
 import { parseHotkey } from 'is-hotkey';
 import { selectionSet } from 'platejs';
 import {
-  type BasePluginInput,
   type CreateEditorOptions,
   type Editor,
   type EditorApplicationSchema,
   type PluginInput,
-  type Value,
   createEditor,
 } from 'platejs/react';
 import React from 'react';
@@ -53,58 +51,9 @@ export type EditorTestActions = {
 };
 
 export type ReactTestEditor<
-  TPlugins extends readonly SharedPluginReference[] = readonly [],
+  _TPlugins extends readonly SharedPluginReference[] = readonly [],
   _TSchema extends EditorApplicationSchema | undefined = undefined,
-> = Editor<
-  Value,
-  RuntimePluginsFromTuple<TPlugins>,
-  PlatePluginsFromTuple<TPlugins>
->;
-
-type PlatePluginsFromTuple<TPlugins extends readonly SharedPluginReference[]> =
-  [TPlugins[number]] extends [BasePluginInput]
-    ? Extract<TPlugins, readonly BasePluginInput[]>
-    : [Extract<TPlugins[number], BasePluginInput>] extends [never]
-      ? readonly []
-      : number extends TPlugins['length']
-        ? ReadonlyArray<Extract<TPlugins[number], BasePluginInput>>
-        : TPlugins extends readonly [infer TPlugin, ...infer TRest]
-          ? TPlugin extends BasePluginInput
-            ? readonly [
-                TPlugin,
-                ...PlatePluginsFromTuple<
-                  Extract<TRest, readonly SharedPluginReference[]>
-                >,
-              ]
-            : PlatePluginsFromTuple<
-                Extract<TRest, readonly SharedPluginReference[]>
-              >
-          : readonly [];
-
-type RuntimePluginsFromTuple<
-  TPlugins extends readonly SharedPluginReference[],
-> = [TPlugins[number]] extends [BasePluginInput]
-  ? readonly []
-  : [Extract<TPlugins[number], BasePluginInput>] extends [never]
-    ? TPlugins
-    : number extends TPlugins['length']
-      ? ReadonlyArray<Exclude<TPlugins[number], BasePluginInput>>
-      : TPlugins extends readonly [infer TPlugin, ...infer TRest]
-        ? TPlugin extends BasePluginInput
-          ? RuntimePluginsFromTuple<
-              Extract<TRest, readonly SharedPluginReference[]>
-            >
-          : TPlugin extends SharedPluginReference
-            ? readonly [
-                TPlugin,
-                ...RuntimePluginsFromTuple<
-                  Extract<TRest, readonly SharedPluginReference[]>
-                >,
-              ]
-            : RuntimePluginsFromTuple<
-                Extract<TRest, readonly SharedPluginReference[]>
-              >
-        : readonly [];
+> = Editor;
 
 const fireBeforeInput = (element: HTMLElement, init: InputEventInit): void => {
   fireEvent(
@@ -127,10 +76,7 @@ export const createTestEditor = async <
   [ReactTestEditor<TPlugins, TSchema>, EditorTestActions, RenderResult]
 > => {
   const { componentProps = {}, debug = false } = harnessOptions;
-  const editor = createEditor(options) as unknown as ReactTestEditor<
-    TPlugins,
-    TSchema
-  >;
+  const editor = createEditor(options);
   const editable = React.createRef<HTMLDivElement>();
   const callerRef = componentProps.editableProps?.ref;
   const plateProps = {
@@ -268,7 +214,7 @@ export const createTestEditor = async <
         optionalHistoryEditor.redo?.();
       },
       rerender: () => {
-        rendered.rerender(React.createElement(EditorTest, plateProps as any));
+        rendered.rerender(React.createElement(EditorTest, plateProps));
       },
       selectAll: async () =>
         act(async () => {

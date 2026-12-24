@@ -11,7 +11,7 @@ description: Lock blocks against edits and drag while keeping inline fields fill
 
 - Lock or unlock any block element via `locked: true` or the `Mod+Shift+L` shortcut without disabling the rest of the document.
 - Keep text inside locked blocks selectable, copyable, and searchable, while refusing typing, deletion, native Cut, IME commits, wrapping, unwrapping, merging, and in-document drag moves. Option/Alt-drag or dragging into another editor copies locked blocks as unlocked copies.
-- Subscribe to normalized lock refusals via `editor.plugin(BaseLockPlugin).api.subscribeRefusals` so copied UI (`LockKit`) pulses blocking blocks and shows a throttled toast with an optional one-click **Unlock** action.
+- Subscribe to normalized lock refusals via `subscribeLockRefusals(editor, listener)` so copied UI (`LockKit`) pulses blocking blocks and shows a throttled toast with an optional one-click **Unlock** action.
 - Inherit locks down through nested child blocks and owned content roots.
 - Allow unlocked blocks to edit and drag around locked blocks normally, and insert a new sibling paragraph when pressing `Enter` at the very start or end of a locked block.
 - Keep inline [Field](/docs/field) values fillable inside locked blocks in Author, Suggesting, and `fillRole` modes via `lockWriteExemption`.
@@ -106,7 +106,7 @@ editor.update((tx) => {
 });
 ```
 
-Direct property writes such as `tx.nodes.set({ locked: true })` or `tx.nodes.unset('locked')` on existing blocks are refused so locks only change through the plugin commands, whole-document replacement, or remote collaboration sync.
+Direct property writes such as `nodesSet(tx, { locked: true })` or `nodesUnset(tx, 'locked')` on existing blocks are refused so locks only change through the plugin commands, whole-document replacement, or remote collaboration sync.
 
 ### Read effective vs own lock state
 
@@ -134,15 +134,7 @@ Plugins that own validated interactive widgets inside locked blocks can contribu
 import { definePlugin } from 'platejs';
 import { lockWriteExemption } from 'platejs/lock';
 
-export const ChecklistWidgetPlugin = definePlugin('checklistWidget', {
-  contributions: [
-    lockWriteExemption.of(
-      ({ element, modifications }) =>
-        element.type === 'checklistWidget' &&
-        modifications.every((modification) => modification.key === 'checked')
-    ),
-  ],
-});
+export const ChecklistWidgetPlugin = definePlugin({ key: 'checklistWidget', build() { return []; } });
 ```
 
 ### AI-safe locked clauses
@@ -151,7 +143,7 @@ Pair `LockKit` with `AIKit`, `MarkdownKit`, and `SuggestionKit` to let AI edit u
 
 - **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { lens })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming response, parses placeholders at the Markdown AST stage with `markdownParsePlaceholders`, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `finish()` returns `{ status: 'refused', refusal }` and the UI surfaces the error in `AIPlugin`'s store `error`.
 - **All-locked selections:** `hasEditableAISelection(editor, { lens })` returns `false` before sending a network request when every selected block or table cell is locked or hidden. Summarize and explain (`generate`) requests serialize locked text with `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers: true })` without mutating the editor.
-- **Locked table cells:** Multi-cell AI table edits pass a pinned `tableCells` allowlist to `editor.plugin(AIPlugin).api.start(...)` and revalidate cell writability in `pushTableCell`. If a cell is locked or becomes locked in flight, `pushTableCell` returns `{ status: 'refused', refusal }` without modifying the locked cell.
+- **Locked table cells:** Multi-cell AI table edits pass a pinned `tableCells` allowlist to `aiStart(editor, ...)` and revalidate cell writability in `aiPushTableCell`. If a cell is locked or becomes locked in flight, `aiPushTableCell` returns `{ status: 'refused', refusal }` without modifying the locked cell.
 
 Custom inline AI integrations read and serialize locked selections on the client directly from the active editor:
 
@@ -291,7 +283,7 @@ Subscribe to normalized `LockRefusal` payloads (`{ blockingKeys?: readonly strin
 
 ### `isLockRefusal(value)`
 
-Type guard from `platejs/lock` returning `true` when a refusal payload from `editor.update.result()` or `onRefusal` is a `LockRefusal` (`reason === 'block-locked'`).
+Type guard from `platejs/lock` returning `true` when a refusal payload from `updateResult(editor, ...)` or `onRefusal` is a `LockRefusal` (`reason === 'block-locked'`).
 
 ### `markdownParsePlaceholders(editor, source, options)`
 

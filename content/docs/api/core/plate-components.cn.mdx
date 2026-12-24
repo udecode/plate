@@ -278,7 +278,7 @@ export function FigureElement({
       `accepted` 或 `proposed` preview。Preview 遇到普通编辑会抛出错误，但部分其他写入仍会修改文档，例如带决定的 update、撤销和重做，以及远程协作变更。切换 view 不会接受或拒绝待处理 change。
     </APIItem>
     <APIItem name="readOnly" type="boolean" optional>
-      提供给内容区域的只读状态。默认为 `editor.read.view.isReadOnly()`。
+      提供给内容区域的只读状态。默认为 `editor.state.readOnly`。
     </APIItem>
     <APIItem name="primary" type="boolean" optional>
       将编辑器注册为 `EditorController` 的主编辑器。

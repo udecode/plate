@@ -1,43 +1,63 @@
 import {
+  blocksInsert,
+  CodeBlockToggle,
   compileHtmlToNodes,
+  Delete,
   type Descendant,
-  definePlugin,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   getPlainText,
+  hasPlugin,
+  inputRuleFacet,
+  inputRuleVeto,
+  InsertBreak,
+  InsertData,
   isElementNode,
   isTextNode,
-  type Path,
-  pathEquals,
-  type Point,
-  type Transaction,
-  blocksInsert,
+  keymap,
   nodeGet,
+  nodeSchema,
   nodesAbove,
   nodesBlock,
   nodesGet,
-  pointsEnd,
-  pointsStart,
-  readClipboardSlice,
-  selectionGet,
-  selectionSet,
-  textDeleteAt,
-  textInsert,
-  textInsertAt,
   nodesInsert,
   nodesReplaceChildren,
   nodesSet,
+  override,
+  type Path,
+  pathEquals,
+  type PluginInputRule,
+  type PluginShortcutBinding,
+  pluginStoreFacet,
+  type Point,
+  pointsEnd,
+  pointsStart,
+  provide,
+  readClipboardSlice,
+  ReplaceSlice,
+  selectionGet,
+  selectionSet,
+  slotFacet,
+  textDeleteAt,
+  textInsert,
+  textInsertAt,
+  type Transaction,
 } from '../../core';
 import { comparePoints } from '../../core/clone';
+import { runCommandWithBase } from '../../core/command';
 import { inputStages } from '../../core/input-stages';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import type { BaseInputRule } from '../../core/public-types';
+import { getTxDraft } from '../../core/tx-internal';
 import type { FeatureStage } from '../../dom/input/features';
 import {
   blockRuns,
   type BlockUpsertOptions,
   canRetype,
   nextSiblingPath,
+  resolveEditorFromTarget,
   runBlockUpdate,
-  runCommandWithMiddleware,
   selectedBlocks,
   upsertBlockInTx,
 } from './block-utils';
@@ -331,9 +351,13 @@ export function codeBlockTab(
 
 /** Toggles selected blocks between code blocks and paragraphs on `target`. */
 export function codeBlockToggle(target: Editor | Transaction): boolean {
-  return Boolean(
-    runCommandWithMiddleware(target, 'codeBlock.toggle', undefined, () =>
-      runBlockUpdate(target, (tx) => toggleCode(tx))
+  return runBlockUpdate(target, (tx) =>
+    runCommandWithBase(
+      tx,
+      CodeBlockToggle,
+      undefined,
+      getTxDraft(tx)?.params.plugins?.commandOverrides,
+      () => toggleCode(tx)
     )
   );
 }
@@ -360,83 +384,6 @@ export function codeBlockUpsert(
     return upsertBlockInTx(tx, node, opts);
   });
 }
-
-const BaseCodeBlockPlugin =
-  /*#__PURE__*/
-  definePlugin({
-    dependencies: [],
-    dom: {
-      element: (el) => {
-        const lang =
-          typeof el.language === 'string' && el.language
-            ? el.language
-            : typeof el.lang === 'string' && el.lang
-              ? el.lang
-              : undefined;
-        return {
-          ...(lang ? { attrs: { 'data-lang': lang } } : {}),
-          tag: 'pre',
-        };
-      },
-    },
-    initialState: () => ({
-      lowlight: null as unknown,
-    }),
-    key: 'codeBlock',
-    node: {
-      content: 'text*',
-      marks: [],
-      slice: { plainText: true, preserveContext: true },
-      type: 'codeBlock',
-    },
-    shortcuts: {
-      selectAll: {
-        handler: ({ editor }) => codeBlockSelectAll(editor),
-        keys: 'mod+a',
-      },
-      tab: {
-        handler: ({ editor }) => codeBlockTab(editor),
-        keys: 'tab',
-      },
-      untab: {
-        handler: ({ editor }) => codeBlockUntab(editor),
-        keys: 'shift+tab',
-      },
-    },
-    slots:
-      /*#__PURE__*/
-      inputStages<FeatureStage>(
-        {
-          feature: 'handleCodeBlockPointerDown',
-          intent: handleCodeBlockPointerDown,
-        },
-        {
-          feature: 'resolveCodeBlockLineClickPoint',
-          intent: resolveCodeBlockLineClickPoint,
-        }
-      ),
-    update: (ctx) => {
-      const tx = ctx.tx as Transaction;
-      return {
-        insert: (
-          props?: Readonly<Record<string, unknown>>,
-          opts?: BlockUpsertOptions
-        ) => codeBlockInsert(tx, props, opts),
-        selectAll: () => codeBlockSelectAll(tx),
-        set: (
-          patch: Readonly<Record<string, unknown>>,
-          opts?: { readonly at?: Path; readonly root?: string }
-        ): boolean => codeBlockSet(tx, patch, opts),
-        tab: (opts?: { readonly reverse?: boolean }) => codeBlockTab(tx, opts),
-        toggle: () => codeBlockToggle(tx),
-        untab: () => codeBlockUntab(tx),
-        upsert: (
-          props?: Readonly<Record<string, unknown>>,
-          opts?: BlockUpsertOptions
-        ): boolean => codeBlockUpsert(tx, props, opts),
-      };
-    },
-  });
 
 function codeSliceText(nodes: readonly Descendant[]): string {
   return nodes
@@ -476,9 +423,77 @@ function codeTarget(editor: Editor, at?: Point) {
 /** Headless plugin providing code blocks with language metadata and codecs. */
 export const CodeBlockPlugin =
   /*#__PURE__*/
-  BaseCodeBlockPlugin.extend((context) => ({
-    commands: ({ around }) => [
-      around('insertData', ({ editor, input, next }) => {
+  defineBuiltinPlugin<{
+    readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+    readonly shortcuts?: Readonly<Record<string, PluginShortcutBinding>>;
+  }>({
+    build: ({ options }) => [
+      nodeSchema(
+        {
+          content: 'text*',
+          marks: [],
+          slice: { plainText: true, preserveContext: true },
+          type: 'codeBlock',
+        },
+        'codeBlock'
+      ),
+      ...(options.inputRules ?? []).map((rule) =>
+        provide(inputRuleFacet, {
+          ...(rule as PluginInputRule),
+          plugin: { key: 'codeBlock' },
+        })
+      ),
+      ...(options.shortcuts ? [keymap('codeBlock', options.shortcuts)] : []),
+      provide(domElementSpecFacet, {
+        renderer: (el) => {
+          const lang =
+            typeof el.language === 'string' && el.language
+              ? el.language
+              : typeof el.lang === 'string' && el.lang
+                ? el.lang
+                : undefined;
+          return {
+            ...(lang ? { attrs: { 'data-lang': lang } } : {}),
+            tag: 'pre',
+          };
+        },
+        type: 'codeBlock',
+      }),
+      provide(pluginStoreFacet, {
+        initialState: () => ({ lowlight: null as unknown }),
+        key: 'codeBlock',
+      }),
+      keymap('codeBlock', {
+        selectAll: {
+          handler: ({ editor }) => codeBlockSelectAll(editor),
+          keys: 'mod+a',
+        },
+        tab: {
+          handler: ({ editor }) => codeBlockTab(editor),
+          keys: 'tab',
+        },
+        untab: {
+          handler: ({ editor }) => codeBlockUntab(editor),
+          keys: 'shift+tab',
+        },
+      }),
+      provide(slotFacet, {
+        component: inputStages<FeatureStage>(
+          {
+            feature: 'handleCodeBlockPointerDown',
+            intent: handleCodeBlockPointerDown,
+          },
+          {
+            feature: 'resolveCodeBlockLineClickPoint',
+            intent: resolveCodeBlockLineClickPoint,
+          }
+        ).inputStages,
+        name: 'inputStages',
+        pluginKey: 'codeBlock',
+      }),
+      inputRuleVeto.of({ element: 'codeBlock' }),
+      override(InsertData, ({ input, next, tx }) => {
+        const editor = resolveEditorFromTarget(tx);
         const target = codeTarget(editor);
         if (!target || !input?.getData) return next();
         const { node, path, root } = target;
@@ -491,7 +506,7 @@ export const CodeBlockPlugin =
             !vscode ||
             node.type !== 'paragraph' ||
             getPlainText(node.children) ||
-            !editor.kit.schema.canInsert('root', 'codeBlock', root)
+            !editor.state.schema.canInsert('root', 'codeBlock', root)
           ) {
             return next();
           }
@@ -503,7 +518,7 @@ export const CodeBlockPlugin =
           }
           if (
             !language ||
-            (language === 'markdown' && editor.kit.pluginsByKey.has('markdown'))
+            (language === 'markdown' && hasPlugin(editor, 'markdown'))
           ) {
             return next();
           }
@@ -515,34 +530,35 @@ export const CodeBlockPlugin =
           text = codeSliceText(compileHtmlToNodes(parsed.html));
         }
         if (!text) return parsed.kind === 'slice' ? false : next();
-        editor.tx((tx) => {
-          tx.tags.add('paste');
-          if (language) {
-            nodesSet(tx, { language, type: 'codeBlock' }, { at: path, root });
-          }
-          textInsert(tx, text.replaceAll(/\r\n?/g, '\n'));
-        });
+        tx.tags.add('paste');
+        if (language) {
+          nodesSet(tx, { language, type: 'codeBlock' }, { at: path, root });
+        }
+        textInsert(tx, text.replaceAll(/\r\n?/g, '\n'));
         return true;
       }),
-      around('replaceSlice', ({ editor, input, next, tx }) => {
-        if (input?.at && !Array.isArray(input.at.path)) return next();
-        const target = codeTarget(editor, input?.at);
-        if (
-          !target ||
-          !isCodeBlockElement(target.node) ||
-          !input?.slice?.content
-        ) {
+      override(ReplaceSlice, ({ input, next, tx }) => {
+        const editor = resolveEditorFromTarget(tx);
+        const rawAt = input?.at as Point | undefined;
+        if (rawAt && !Array.isArray(rawAt.path)) return next();
+        const target = codeTarget(editor, rawAt);
+        const sliceObj = input?.slice as
+          | { readonly content?: readonly Descendant[] }
+          | undefined;
+        if (!target || !isCodeBlockElement(target.node) || !sliceObj?.content) {
           return next();
         }
-        const text = codeSliceText(input.slice.content);
+        const text = codeSliceText(sliceObj.content);
         if (!text) return false;
         const selection = tx.selection();
-        if (input.at) selectionSet(tx, input.at);
+        if (rawAt) selectionSet(tx, rawAt);
         textInsert(tx, text);
-        if (input.select === false) tx.setSelection(selection);
+        if ((input as { readonly select?: boolean }).select === false) {
+          tx.setSelection(selection);
+        }
         return true;
       }),
-      around('delete', ({ input, next, tx }) => {
+      override(Delete, ({ input, next, tx }) => {
         if (input?.at !== undefined || input?.direction === 'forward') {
           return next();
         }
@@ -561,7 +577,7 @@ export const CodeBlockPlugin =
         );
         return true;
       }),
-      around('delete', ({ input, next, tx }) => {
+      override(Delete, ({ input, next, tx }) => {
         if (input?.at !== undefined || input?.direction !== 'forward') {
           return next();
         }
@@ -599,8 +615,9 @@ export const CodeBlockPlugin =
         tx.setSelection(sel);
         return true;
       }),
-      around('insertBreak', ({ editor: cmdEditor, next }) => {
-        const sel = selectionGet(cmdEditor);
+      override(InsertBreak, ({ next, tx }) => {
+        const cmdEditor = resolveEditorFromTarget(tx);
+        const sel = tx.selection() ?? selectionGet(cmdEditor);
         if (!sel || sel.kind !== 'text') return next();
         const found = findEnclosingCodeBlockForTextSelection(cmdEditor, sel);
         if (!found) return next();
@@ -619,20 +636,14 @@ export const CodeBlockPlugin =
         const suffixIndent =
           code.slice(endOffset).match(/^[ \t]*/)?.[0].length ?? 0;
         const indent = ' '.repeat(Math.max(0, indentDepth - suffixIndent));
-        const committed = cmdEditor.tx((tx) => {
-          textInsert(
-            tx,
-            `\n${indent}`,
-            sel.root !== undefined ? { root: sel.root } : undefined
-          );
-        });
-        return committed !== null;
+        textInsert(
+          tx,
+          `\n${indent}`,
+          sel.root !== undefined ? { root: sel.root } : undefined
+        );
+        return true;
       }),
     ],
-    contributions: [
-      {
-        point: { id: 'input-rules.veto' },
-        value: { element: context.schema.type },
-      },
-    ],
-  }));
+    key: 'codeBlock',
+    options: { inputRules: undefined, shortcuts: undefined },
+  });

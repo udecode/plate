@@ -1,9 +1,10 @@
 import {
-  createEditorView,
+  createView,
   definePlugin,
   type Editor,
   type Path,
   property,
+  schemaContribution,
   type Value,
   isElementNode,
   nodeText,
@@ -88,24 +89,30 @@ const isCardData = (v: unknown): v is InkSteerCardData => {
   );
 };
 
-export const BaseInkSteerCardPlugin = definePlugin(INK_STEER_CARD_TYPE, {
-  schema: {
-    element: {
-      properties: {
-        card: property.json({
-          required: true,
-          validate: isCardData,
-          validationVersion: 1,
-        }),
-        pendingSteer: property.json({
-          validate: (v): v is InkSteerCardData | null =>
-            v === null || isCardData(v),
-          validationVersion: 1,
-        }),
+export const BaseInkSteerCardPlugin = definePlugin({
+  key: INK_STEER_CARD_TYPE,
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            card: property.json({
+              required: true,
+              validate: isCardData,
+              validationVersion: 1,
+            }),
+            pendingSteer: property.json({
+              validate: (v): v is InkSteerCardData | null =>
+                v === null || isCardData(v),
+              validationVersion: 1,
+            }),
+          },
+          void: 'block',
+        },
       },
-      void: 'block',
-    },
-  },
+      INK_STEER_CARD_TYPE
+    ),
+  ],
 });
 
 const PROSE: Readonly<
@@ -524,7 +531,7 @@ export const applyScopedInkSteer = (
     }
   }
 
-  const aiView = createEditorView(editor, { authorId: 'ai' });
+  const aiView = createView(editor, { authorId: 'ai' });
   const willChange = Boolean(nextCard) || proseTargets.length > 0;
   let started = false;
 

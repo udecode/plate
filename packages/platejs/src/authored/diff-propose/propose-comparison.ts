@@ -1,6 +1,7 @@
 import type { Editor } from '../../core';
 import { valueGet } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { authoredPropose } from '../api';
 import type { AuthoredComparisonImportResult } from '../types';
 import { createApplyComparisonOp, updateComparisonIndexMap } from './apply-op';
 import { type ComparisonDocInput, planComparisonOps } from './compare-ops';
@@ -38,7 +39,8 @@ export function proposeAuthoredComparison(
       let opDelta = 0;
       const committed = editor.tx(
         (tx) => {
-          opChangeId = tx.authored.propose(
+          opChangeId = authoredPropose(
+            tx,
             input.data ? { data: input.data } : undefined
           );
           opDelta = applyOpInTx(tx, op);
@@ -75,7 +77,8 @@ export function proposeAuthoredComparison(
   let docChangeId = '';
   const committed = editor.tx(
     (tx) => {
-      docChangeId = tx.authored.propose(
+      docChangeId = authoredPropose(
+        tx,
         input.data ? { data: input.data } : undefined
       );
       for (const op of ops) {

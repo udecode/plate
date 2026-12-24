@@ -2,7 +2,7 @@ import { nodeGet } from '../core';
 import { pathCompare } from '../core/clone';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
-import { type CompiledKit, getPluginExtendFns } from '../core/plugins';
+import { componentFacet, editOnlyFacet, slotFacet } from '../core/facets';
 import {
   type Descendant,
   type DocumentValue,
@@ -25,13 +25,13 @@ import {
   collectPresentationComponents,
   createStaticElement,
   EMPTY_STATIC_KIT,
+  type StaticKit,
   toStaticReactProps,
 } from './kit';
 import { renderStaticTextLeafElement } from './leaf';
 import {
   createStaticReadEditor,
   type memoFor,
-  staticSources,
   withDocumentRead,
 } from './read-editor';
 import type {
@@ -64,19 +64,19 @@ export interface EditorStaticRenderContext {
   readonly dependencies: readonly unknown[];
   readonly docForRead: DocumentValue;
   readonly documentKey: Editor;
-  readonly drawingKit: CompiledKit | undefined;
+  readonly drawingKit: StaticKit | undefined;
   readonly editor: Editor | undefined;
-  readonly effectiveKit: CompiledKit | undefined;
+  readonly effectiveKit: StaticKit | undefined;
   readonly externalTextFallback: EditorStaticProps['externalTextFallback'];
   readonly includeEditorAttrs: boolean | undefined;
   readonly includeStringSpan: boolean | undefined;
   readonly inert: boolean;
   readonly intervals: Map<string, StaticInterval[]>;
-  readonly kitWithoutWrapSlots: CompiledKit | undefined;
+  readonly kitWithoutWrapSlots: StaticKit | undefined;
   readonly memo: ReturnType<typeof memoFor> | undefined;
   readonly noteTargets: ReadonlySet<string>;
   readonly presentation: unknown;
-  readonly presentationKit: CompiledKit | undefined;
+  readonly presentationKit: StaticKit | undefined;
   readonly readEditor: Editor;
   readonly rootEditorSource: Editor;
   readonly rootName: string;
@@ -167,15 +167,15 @@ export function reuseMemoizedNode(
 }
 
 export function collectNoteTargets(
-  activeKit: CompiledKit | undefined,
+  activeKit: StaticKit | undefined,
   nodes: readonly Descendant[],
   docForRead: DocumentValue,
   rootName: string
 ): Set<string> {
   const noteTargets = new Set<string>();
   if (
-    !activeKit?.pluginsByKey.has('footnote') &&
-    !activeKit?.pluginsByKey.has('footnoteReference')
+    !activeKit?.plugins.pluginKeys.has('footnote') &&
+    !activeKit?.plugins.pluginKeys.has('footnoteReference')
   ) {
     return noteTargets;
   }
@@ -196,69 +196,35 @@ export function collectNoteTargets(
 }
 
 export function resolveEditorStaticSlotsAndComponents(
-  activeKit: CompiledKit | undefined,
-  presentationKit: CompiledKit | undefined,
-  drawingKit: CompiledKit | undefined,
+  activeKit: StaticKit | undefined,
+  presentationKit: StaticKit | undefined,
+  drawingKit: StaticKit | undefined,
   presentation: unknown,
-  editor: Editor | undefined
+  _editor: Editor | undefined
 ) {
+  const drawingEditOnly = drawingKit?.plugins.getFacet(editOnlyFacet);
+  const drawingSlots = drawingKit?.plugins.getFacet(slotFacet);
   const slotsFor = (name: string) =>
-    drawingKit?.slots.get(name)?.filter((slot) => {
-      const entry = drawingKit.pluginsByKey.get(slot.pluginKey);
-      return (
-        entry &&
-        !editOnly(entry, 'slots') &&
-        (presentation === undefined || typeof slot.component === 'function')
+    drawingSlots
+      ?.get(name)
+      ?.filter(
+        (slot) =>
+          !editOnly(drawingEditOnly, slot.pluginKey, 'slots') &&
+          (presentation === undefined || typeof slot.component === 'function')
       );
-    });
   const wrapChildrenSlots = slotsFor('wrapNodeChildren');
   const afterSlots: StaticSlotEntry[] = [
     ...(slotsFor('afterNodeChildren') ?? []),
   ];
-  for (const entry of drawingKit?.pluginsOrdered ?? []) {
-    if (
-      editOnly(entry, 'slots') ||
-      !getPluginExtendFns(entry.handle).length ||
-      afterSlots.some((slot) => slot.pluginKey === entry.key)
-    ) {
-      continue;
-    }
-    if (presentation === undefined && editor) {
-      const owner = staticSources.get(editor) ?? editor;
-      const component = owner.plugin(entry.handle).slots?.afterNodeChildren;
-      if (component) afterSlots.push({ component, pluginKey: entry.key });
-      continue;
-    }
-    if (
-      !activeKit?.slots
-        .get('afterNodeChildren')
-        ?.some((slot) => slot.pluginKey === entry.key)
-    ) {
-      continue;
-    }
-    for (const extend of getPluginExtendFns(entry.handle)) {
-      const extension = extend(
-        new Proxy(
-          {},
-          {
-            get() {
-              throw new Error('Plate runtime is not installed.');
-            },
-          }
-        )
-      );
-      const component = extension?.slots?.afterNodeChildren;
-      if (component) afterSlots.push({ component, pluginKey: entry.key });
-    }
-  }
 
   const componentRenderers = new Map<
     string,
     (props: Record<string, unknown>) => unknown
   >();
   if (presentation !== undefined) {
-    if (presentationKit?.components && presentationKit.components.size > 0) {
-      for (const [elType, comp] of presentationKit.components.entries()) {
+    const presComponents = presentationKit?.plugins.getFacet(componentFacet);
+    if (presComponents && presComponents.size > 0) {
+      for (const [elType, comp] of presComponents.entries()) {
         if (typeof comp === 'function') {
           componentRenderers.set(
             elType,
@@ -272,22 +238,27 @@ export function resolveEditorStaticSlotsAndComponents(
     ).entries()) {
       componentRenderers.set(elType, comp);
     }
-  } else if (activeKit?.components && activeKit.components.size > 0) {
-    for (const [elType, comp] of activeKit.components.entries()) {
-      if (typeof comp === 'function') {
-        componentRenderers.set(
-          elType,
-          comp as (props: Record<string, unknown>) => unknown
-        );
+  } else {
+    const activeComponents = activeKit?.plugins.getFacet(componentFacet);
+    if (activeComponents && activeComponents.size > 0) {
+      for (const [elType, comp] of activeComponents.entries()) {
+        if (typeof comp === 'function') {
+          componentRenderers.set(
+            elType,
+            comp as (props: Record<string, unknown>) => unknown
+          );
+        }
       }
     }
   }
 
-  for (const entry of drawingKit?.pluginsOrdered ?? []) {
-    if (editOnly(entry, 'component')) {
-      for (const [key, comp] of componentRenderers) {
-        if (comp === drawingKit?.components.get(entry.key)) {
-          componentRenderers.delete(key);
+  const drawingComponents = drawingKit?.plugins.getFacet(componentFacet);
+  for (const key of drawingKit?.plugins.pluginOrder ?? []) {
+    if (editOnly(drawingEditOnly, key, 'component')) {
+      const targetComp = drawingComponents?.get(key);
+      for (const [compKey, comp] of componentRenderers) {
+        if (comp === targetComp) {
+          componentRenderers.delete(compKey);
         }
       }
     }

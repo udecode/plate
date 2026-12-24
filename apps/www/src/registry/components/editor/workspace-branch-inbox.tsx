@@ -35,6 +35,8 @@ import {
   valueGet,
   valueReplace,
   selectionGet,
+  decorationFacet,
+  provide,
 } from 'platejs';
 import {
   createEditor as createReactEditor,
@@ -1059,47 +1061,63 @@ export function createBranchInboxMultiBuffer(
     React.ReactNode
   > | null = null;
 
-  const BranchInboxExcerptsPlugin = definePlugin('branchInboxExcerpts', {
-    decorate: {
-      observe: ({ editor, refresh }) => {
-        let active = true;
-        const stop =
-          excerptDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {});
-        if (multiBuffer.excerpts().length > 0) {
-          queueMicrotask(() => {
-            if (active && !disposed) refresh({ nodeKeys: 'all' });
-          });
-        }
-        return () => {
-          active = false;
-          stop();
-        };
-      },
-      read: ({ editor, entry }) =>
-        excerptDecorationsRef?.read({ editor, entry }) ?? [],
-      static: false,
+  const BranchInboxExcerptsPlugin = definePlugin({
+    key: 'branchInboxExcerpts',
+    build() {
+      const decorate: DecorationSource<ReactEditor, React.ReactNode> = {
+        observe: ({ editor, refresh }) => {
+          let active = true;
+          const stop =
+            excerptDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {});
+          if (multiBuffer.excerpts().length > 0) {
+            queueMicrotask(() => {
+              if (active && !disposed) refresh({ nodeKeys: 'all' });
+            });
+          }
+          return () => {
+            active = false;
+            stop();
+          };
+        },
+        read: ({ editor, entry }) =>
+          excerptDecorationsRef?.read({ editor, entry }) ?? [],
+      };
+      return [
+        provide(decorationFacet, {
+          decorate,
+          pluginKey: 'branchInboxExcerpts',
+        }),
+      ];
     },
   });
 
-  const BranchInboxDiffPlugin = definePlugin('branchInboxBlockDiff', {
-    decorate: {
-      observe: ({ editor, refresh }) => {
-        let active = true;
-        const stop =
-          diffDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {});
-        if (multiBuffer.excerpts().length > 0) {
-          queueMicrotask(() => {
-            if (active && !disposed) refresh({ nodeKeys: 'all' });
-          });
-        }
-        return () => {
-          active = false;
-          stop();
-        };
-      },
-      read: ({ editor, entry }) =>
-        diffDecorationsRef?.read({ editor, entry }) ?? [],
-      static: false,
+  const BranchInboxDiffPlugin = definePlugin({
+    key: 'branchInboxBlockDiff',
+    build() {
+      const decorate: DecorationSource<ReactEditor, React.ReactNode> = {
+        observe: ({ editor, refresh }) => {
+          let active = true;
+          const stop =
+            diffDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {});
+          if (multiBuffer.excerpts().length > 0) {
+            queueMicrotask(() => {
+              if (active && !disposed) refresh({ nodeKeys: 'all' });
+            });
+          }
+          return () => {
+            active = false;
+            stop();
+          };
+        },
+        read: ({ editor, entry }) =>
+          diffDecorationsRef?.read({ editor, entry }) ?? [],
+      };
+      return [
+        provide(decorationFacet, {
+          decorate,
+          pluginKey: 'branchInboxBlockDiff',
+        }),
+      ];
     },
   });
 
@@ -1112,7 +1130,7 @@ export function createBranchInboxMultiBuffer(
         if (Array.isArray(entry)) {
           for (const nested of entry) pushPlugin(nested);
         } else if (entry && typeof entry === 'object') {
-          flatBridgePlugins.push(entry);
+          flatBridgePlugins.push(entry as PluginReference);
         }
       };
       for (const entry of bridgePlugins) pushPlugin(entry);
@@ -1124,7 +1142,7 @@ export function createBranchInboxMultiBuffer(
           ...flatBridgePlugins,
           BranchInboxExcerptsPlugin,
           BranchInboxDiffPlugin,
-        ],
+        ] as readonly PluginReference[],
       });
     },
     onEditRefused: (refusal) => onEditRefused?.(refusal),

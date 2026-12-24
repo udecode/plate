@@ -102,13 +102,9 @@ Defines application-owned schema policy. Its optional fields are:
 Omitting `root` preserves Plate's standard minimum-one paragraph grammar. Root
 grammar participates in the compiled fingerprint and generated value contract.
 
-When `schema` declares application policy, `editor.plugin(Plugin).update` and
-`tx.plugin(Plugin)` project element mutations by method:
-
-- `remove` and `set` stay available across all application schema policies (`set` widens its property patch under `properties` or `overrides`).
-- `insert` and `upsert` stay available under `root`-only schemas and are omitted under `properties` or `overrides`.
-- `toggle` is omitted under any application schema policy because its safety depends on the final grammar.
-- Calling `tx.plugin(name)` with a widened `string` returns `unknown`; pass a plugin descriptor for typed access or narrow the returned value.
+When `schema` declares application policy, transaction commands and schema
+validation enforce the compiled root, property, and override rules at commit
+time.
 
 ### `defineDocumentMigrations`
 
@@ -182,25 +178,24 @@ marks).
 
 ### `definePlugin`
 
-Creates a React Plate plugin from one inferred definition.
+Defines a composable, configurable Plate plugin handle from a single specification object.
 
 **Parameters**
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `name` | `string` | The stable capability name used for plugin lookup and API namespaces. |
-| `definition` | `PluginDefinitionInput` | The plugin definition. The factory infers its name, initial state, API, read and update methods, schema, dependencies, editor capabilities, and React fields from this object. |
+| `spec` | `PluginSpec<O>` | Plugin specification `{ key, options?, requires?, conflicts?, build }`. `build({ options })` returns an array of `Plugin` items (facet provisions from `provide(...)`, command overrides from `override(...)`, schema helpers, or nested plugins). Returns a frozen `PluginNode & PluginHandle<O>` with `.configure(partial)`. |
 
 ### `toReactPlugin`
 
-Extends a BasePlugin to create a React Plugin.
+Wraps a headless `PluginHandle` so React apps and registry kits can attach React components, slots, render hooks, and view configuration.
 
 **Parameters**
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `basePlugin` | `BasePlugin` | The base plugin to adapt for React. |
-| `adapter` | `AdapterInput` *(optional)* | React-specific fields or adapter factory (for example `render`, `shortcuts`, `dependencies`, or `hooks`) to attach to the base plugin. |
+| `base` | `PluginHandle<TOptions>` | The headless plugin handle to adapt for React. |
+| `config` | `ReactPluginConfigOptions<TOptions>` *(optional)* | React-specific configuration (for example `component`, `render`, `slots`, `shortcuts`, `decorate`, or `on`) to attach to the base plugin. |
 
 ### `useCreateEditor`
 
@@ -266,7 +261,7 @@ return (
 
 ### `useEditorSelector`
 
-`useEditorSelector(selector, options?)` and `useEditorSelector(editor, selector, options?)` derive a value from the selected editor or an explicit editor instance and rerender when the result changes. The selector receives the editor inside `editor.read`, and the options are `dependsOn` (commit change kinds, state fields, node keys, or view-state tokens `'authored'`, `'composing'`, `'focused'`, `'readOnly'`, `'view'`) and `equalityFn`. When the call passes no `equalityFn`, the hook compares each result with the earlier one by value, so a selector may return an object or a list. [Selector results](/docs/api/react-hooks#selector-results) gives the limits of that comparison.
+`useEditorSelector(selector, options?)` and `useEditorSelector(editor, selector, options?)` derive a value from the selected editor or an explicit editor instance and rerender when the result changes. The selector receives the editor inside a read transaction (`editor.read(fn)`), and the options are `dependsOn` (commit change kinds, state fields, node keys, or view-state tokens `'authored'`, `'composing'`, `'focused'`, `'readOnly'`, `'view'`) and `equalityFn`. When the call passes no `equalityFn`, the hook compares each result with the earlier one by value, so a selector may return an object or a list. [Selector results](/docs/api/react-hooks#selector-results) gives the limits of that comparison.
 
 ### `useEditorComposing`
 
@@ -300,7 +295,7 @@ Returns a prop value derived from the current selection fragment.
 
 Get the live path of the closest element, or a value derived from it, and
 throw outside a rendered element. Without a selector, the hook compares paths
-with `PathApi.equals`. With one, it compares results by value, as
+with `pathEquals`. With one, it compares results by value, as
 [Selector results](/docs/api/react-hooks#selector-results) describes.
 
 **Parameters**
@@ -470,12 +465,12 @@ document that holds one ID twice, so a historical migration step must convert
 numeric IDs, legacy property names or repeated IDs and define the application's
 collision policy. Readers type every returned element's `id` as `string`, while
 detached inputs (`ElementIn`, `InitialValue`) and element guards
-(`ElementApi.isElement`) keep `id` optional.
+(`isElementNode`) keep `id` optional.
 
 ### DOM operations
 
-Use `editor.api.dom` for DOM queries, focus, and clipboard insertion, and
-`editor.update.dom` for transaction-scoped auto-scroll. Editor construction
+Use standalone DOM helpers (`focusEditor`, `toDOMNode`, `scrollEditorIntoView`, `insertEditorData`, etc.) for DOM queries, focus, and clipboard insertion, and
+`autoScrollUpdate(editor, fn)` for transaction-scoped auto-scroll. Editor construction
 installs the DOM integration.
 
 ### `HistoryPlugin`
@@ -563,6 +558,6 @@ Wrap shared toolbars, panels, and multiple `<EditorRoot>` instances in `EditorCo
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'definePlugin', 'defineCommand', 'defineEffect', 'defineStateField', 'definePluginPoint', 'definePluginCompartment', 'defineEditorSchema', 'defineIndex', 'defineLens', 'defineTrigger', 'defineUpdateAnnotation', 'commitOrigin', 'isEditor', 'isEditorBranch']} />
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'pluginOptions', 'pluginElementType', 'getPluginStore', 'defineCommand', 'defineEffect', 'defineStateField', 'definePluginPoint', 'definePluginCompartment', 'defineEditorSchema', 'defineIndex', 'defineLens']} />
 
 <ApiReference entrypoint="platejs/react" symbols={['EditorController', 'EditorProvider', 'useCreateEditor']} />

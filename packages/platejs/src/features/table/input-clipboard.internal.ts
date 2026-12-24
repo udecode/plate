@@ -3,6 +3,7 @@ import {
   type ElementNode,
   escapeHtmlAttr,
   getNodeAtDoc,
+  hasPlugin,
   isElementNode,
   isTextNode,
   isUnsafeCssValue,
@@ -283,7 +284,7 @@ export function tryPasteTableRectangle(
     targetCell &&
     isElementNode(targetCell) &&
     ctx.isTextOnlyCellNode(targetCell) &&
-    (pastedRows.length === 1 || !ctx.editor.kit.pluginsByKey.has('table'))
+    (pastedRows.length === 1 || !hasPlugin(ctx.editor, 'table'))
   ) {
     return false;
   }

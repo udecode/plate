@@ -1,4 +1,10 @@
-import { createEditorView, type Path, isElementNode, nodesGet } from 'platejs';
+import {
+  createView,
+  type Path,
+  isElementNode,
+  nodesGet,
+  hasPlugin,
+} from 'platejs';
 import { AuthoredPlugin, authoredReviewOf } from 'platejs/authored';
 import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
@@ -15,17 +21,12 @@ export const canEditNodeAt = (
   options?: Readonly<{ root?: string; type?: string }>
 ): boolean => {
   const view = options?.root
-    ? createEditorView(editor, { root: options.root })
+    ? createView(editor, { root: options.root })
     : editor;
-  const lock = view.plugin(BaseLockPlugin);
-
-  if (lock.installed && isLocked(view, at)) {
+  if (hasPlugin(view, BaseLockPlugin) && isLocked(view, at)) {
     return false;
   }
-
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return true;
+  if (!hasPlugin(editor, AuthoredPlugin)) return true;
 
   const entry = options?.type
     ? nodesGet(view, at, { type: options.type })

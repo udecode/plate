@@ -1,6 +1,14 @@
 import * as React from 'react';
 
-import { childrenGet, createKit, isElementNode } from '../../../core';
+import {
+  childrenGet,
+  compilePlugins,
+  componentFacet,
+  facet,
+  isElementNode,
+  pluginElementType,
+  slotFacet,
+} from '../../../core';
 import { boardArrowEnds, boardShape } from '../../../features/board';
 import {
   arrowEndsOf,
@@ -20,7 +28,7 @@ import { boardTypesOf } from '../../../features/board/boardTypes.internal';
 import { EditorStatic } from '../../../static';
 import {
   type BasePluginInput,
-  createEditorView,
+  createView,
   type Editor,
   type ElementNode as EditorElement,
   getPluginNodeClass,
@@ -855,12 +863,12 @@ export const drawBoardPicture = async (
   if (!source) throw new Error(OFF_PAGE);
 
   const { editor, host, ids, projection, root } = source;
-  const picture = createEditorView(editor, {
+  const picture = createView(editor, {
     readOnly: true,
     ...(projection ? { projection } : {}),
   });
-  const shapes = createEditorView(picture, { root });
-  const presentation = createKit(kit);
+  const shapes = createView(picture, { root });
+  const presentation = compilePlugins(kit);
   const missing = new Map<string, Set<string>>();
   const types = boardTypesOf(picture);
   const arrowType = types.arrow();
@@ -955,18 +963,19 @@ export const drawBoardPicture = async (
     if (id) nodesById.set(id, node);
   }
 
-  for (const [key] of editor.kit.components) {
-    if (presentation.components.has(key)) continue;
-    const plugin = editor.kit.pluginsByKey.get(key);
-    const type = plugin?.handle.spec.node?.type ?? key;
+  const editorComponents = facet(editor, componentFacet);
+  const presComponents = presentation.getFacet(componentFacet);
+  for (const [key] of editorComponents) {
+    if (presComponents.has(key)) continue;
+    const type = pluginElementType(editor, key) ?? key;
     missing.set(type, new Set(['node']));
   }
+  const editorSlots = facet(editor, slotFacet);
+  const presSlots = presentation.getFacet(slotFacet);
   for (const name of ['afterNodeChildren', 'wrapNodeChildren']) {
-    for (const slot of editor.kit.slots.get(name) ?? []) {
+    for (const slot of editorSlots.get(name) ?? []) {
       if (
-        !presentation.slots
-          .get(name)
-          ?.some((peer) => peer.pluginKey === slot.pluginKey)
+        !presSlots.get(name)?.some((peer) => peer.pluginKey === slot.pluginKey)
       ) {
         missing.set(slot.pluginKey, new Set(['slots']));
       }

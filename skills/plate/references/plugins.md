@@ -4,11 +4,11 @@ Read `node_modules/platejs/dist/docs/plugin.md`, `plugin-methods.md`, and `plugi
 
 ## Core plugin model
 
-1. **Define:** `definePlugin(name, def)` from `platejs` (headless/static) or `platejs/react` (live components).
-2. **Compose vs configure:** `.extend()` adds stages; `.configure({ component, ... })` sets terminal config.
-3. **Lift & factories:** `toReactPlugin(BasePlugin, adapter)` (`platejs/react`); frozen factories (`SyncPlugin.create(opts)`) for per-editor resources.
-4. **Read & mutate:** `createEditor` (`platejs`) or `useCreateEditor` + `EditorRoot` + `EditorContent` (`platejs/react`). Read via `editor.read.*`, `usePluginStore`, `useElement(MyPlugin)`, or `useElementSelector` (`EditorElementProps<typeof MyPlugin>`). Mutate via `editor.update((tx) => ...)` or `editor.plugin(MyPlugin)`.
-5. **Shortcuts:** fail-closed by default; `readOnly: true` only on viewer-safe `handler`/`api` shortcuts.
+1. **Define:** `definePlugin({ key, options?, requires?, conflicts?, build })` from `platejs` returning facets and command overrides (`nodeSchema`, `markSchema`, `propertySchema`, `schemaContribution`, `keymap`, `override`, `provide`).
+2. **Configure:** `.configure({ component, ... })` sets plugin options or presentation overrides (no `.extend()`).
+3. **Lift & factories:** `toReactPlugin(BasePlugin, config)` (`platejs/react`); frozen factories (`SyncPlugin.create(opts)`) for per-editor resources.
+4. **Read & mutate:** `createEditor({ plugins })` (`platejs`) or `useCreateEditor` + `EditorRoot` + `EditorContent` (`platejs/react`). Read via standalone queries (`valueGet`, `childrenGet`, `selectionGet`, `hasPlugin`, `pluginOptions`, `getPluginStore`), `usePluginStore`, `useElement(MyPlugin)`, or `useElementSelector` (`EditorElementProps<typeof MyPlugin>`). Mutate via `editor.update((tx) => ...)` and standalone verbs/commands (`textInsert`, `toggleMark`, `tx.run(Command, input)`).
+5. **Shortcuts:** fail-closed by default; `readOnly: true` only on viewer-safe shortcut handlers in `keymap(key, { ... })`.
 
 ## Granular subpath router
 
@@ -27,7 +27,7 @@ Verify exports in `node_modules/platejs/package.json` (`exports`) and `.d.ts`. D
 
 - **No legacy packages or `plitejs`:** never install `@udecode/plate-*`, retired `@platejs/*` feature packages, or `plitejs`.
 - **No `.withComponent()`:** pass `component` in `definePlugin` or `.configure({ component })`.
-- **No Slate 0.x transforms:** use `editor.read.*` and `editor.update(...)`, never `Transforms.*` or `Editor.*`.
+- **No Slate 0.x transforms:** use standalone read functions (`valueGet`, `selectionGet`) and `editor.update((tx) => ...)`, never `Transforms.*` or `Editor.*`.
 - **No custom codecs:** use `platejs/markdown`, `platejs/html`, `platejs/docx`, `platejs/static`.
 - **No normalizer migrations:** migrate at storage boundaries via `platejs/migrations`.
 - **No render-loop mutations:** store plugin state in `initialState`, view state in `initialViewState`.

@@ -1,17 +1,16 @@
 import {
   AuthoredPolicyPort,
-  type Editor as CoreEditor,
-  isElementNode,
-  isTextNode,
   blockAt,
   blockCount,
+  type Descendant,
+  type Editor as CoreEditor,
   focusEditor,
   isEditorViewing,
-  pointsEnd,
+  isElementNode,
+  isTextNode,
   resolveDOMNode,
-  selectionSet,
-  nodesInsert,
 } from '../../core';
+import { pathInsertChildren } from '../../core/verbs/path-ops';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 
 export type TrailingBlockPointerDown =
@@ -92,15 +91,46 @@ export const isTrailingBlockScrollbarClick = (
   );
 };
 
+export const selectLastTextPoint = (
+  editor: CoreEditor,
+  root?: string
+): boolean => {
+  const total = blockCount(editor, root);
+  const lastIdx = total - 1;
+  let cur: Descendant | null =
+    total > 0 ? blockAt(editor, lastIdx, root) : null;
+  const endPath: number[] = cur ? [lastIdx] : [];
+  while (cur && isElementNode(cur) && cur.children.length) {
+    const ci = cur.children.length - 1;
+    endPath.push(ci);
+    cur = cur.children[ci];
+  }
+  if (!cur || !isTextNode(cur)) return false;
+  const end = {
+    offset: cur.text.length,
+    path: endPath,
+    ...(root !== undefined && { root }),
+  };
+  editor.update((tx) => {
+    tx.setSelection({
+      anchor: end,
+      focus: end,
+      kind: 'text',
+      ...(root !== undefined && { root }),
+    });
+  });
+  return true;
+};
+
 export const tryFocusOrAppendTrailingBlockBelow = (
   editor: CoreEditor,
   clientY: number
 ): boolean => {
-  const entry = editor.kit.pluginsByKey.get('trailingBlock');
+  const keys = editor.state.plugins.pluginKeys;
   if (
-    !entry ||
-    editor.kit.pluginsByKey.has('singleBlock') ||
-    editor.kit.pluginsByKey.has('singleLine') ||
+    !keys.has('trailingBlock') ||
+    keys.has('singleBlock') ||
+    keys.has('singleLine') ||
     editor.state.readOnly ||
     isEditorViewing(editor)
   ) {
@@ -129,7 +159,11 @@ export const tryFocusOrAppendTrailingBlockBelow = (
     if ((!rect.width && !rect.height) || clientY <= rect.bottom) return false;
   }
 
-  const rawType = entry.options.type;
+  const rawType = (
+    editor.state.plugins.pluginOptions.get('trailingBlock') as
+      | { readonly type?: unknown }
+      | undefined
+  )?.type;
   const type = typeof rawType === 'string' && rawType ? rawType : 'paragraph';
   const emptyPlain = Boolean(
     last &&
@@ -147,11 +181,7 @@ export const tryFocusOrAppendTrailingBlockBelow = (
   );
 
   if (av?.intent === 'propose' || ap?.getMode?.() === 'suggesting') {
-    const end = pointsEnd(editor, [], root);
-    if (!end) return false;
-    editor.update((tx) => {
-      selectionSet(tx, end);
-    });
+    if (!selectLastTextPoint(editor, root)) return false;
     focusEditor(editor, { preventScroll: true });
     return true;
   }
@@ -159,10 +189,13 @@ export const tryFocusOrAppendTrailingBlockBelow = (
   editor.tx(
     (tx) => {
       if (!emptyPlain) {
-        nodesInsert(tx, [{ children: [{ text: '' }], type }], {
-          at: [index],
-          root,
-        });
+        pathInsertChildren(
+          tx,
+          [],
+          index,
+          [{ children: [{ text: '' }], type }],
+          root
+        );
       }
       const pt = { offset: 0, path: [index, 0] };
       tx.setSelection({

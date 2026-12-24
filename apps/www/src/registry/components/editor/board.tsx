@@ -26,7 +26,14 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from 'lucide-react';
-import { createEditorView, isElementNode, nodeGet, rootsGet } from 'platejs';
+import {
+  createView,
+  isElementNode,
+  nodeGet,
+  rootsGet,
+  hasPlugin,
+  pluginElementType,
+} from 'platejs';
 import { boardShapes } from 'platejs/board';
 import {
   BoardArrowhead,
@@ -720,17 +727,14 @@ export function BoardToolbar() {
   const frame = useEditorSelector(
     (editor) => {
       if (!selectedFrame) return null;
-
-      const lock = editor.plugin(BaseLockPlugin);
-
-      if (!lock.installed) return selectedFrame.id;
+      if (!hasPlugin(editor, BaseLockPlugin)) return selectedFrame.id;
       if (isLocked(editor, selectedFrame.key)) return null;
 
       const owner = rootsGet(editor).find(
         (entry) => entry.root === selectedFrame.root
       )?.owners[0];
       const ownerView =
-        owner && createEditorView(editor, { root: owner.root ?? 'main' });
+        owner && createView(editor, { root: owner.root ?? 'main' });
       const ownerNode =
         owner && (ownerView ? nodeGet(ownerView, owner.path) : undefined);
       const boardRef =
@@ -1411,7 +1415,11 @@ export function BoardNoteElement(
         CURSOR_RING,
         'rounded-sm p-3 leading-snug data-selected:outline-2 data-selected:outline-ring data-[editor-authored-change]:outline-2 data-[editor-authored-change]:outline-[color:var(--suggestion-fg,var(--editor-primary,_var(--primary)))] data-[editor-authored-change]:outline-dashed'
       )}
-      style={{ fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m }}
+      style={{
+        fontSize:
+          TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+          TEXT_SIZES.m,
+      }}
     >
       <div
         className="absolute inset-0 rounded-sm shadow-md"
@@ -1447,7 +1455,11 @@ export function BoardTextElement(
         CURSOR_RING,
         'rounded-sm px-1.5 py-0.5 leading-snug text-foreground data-selected:outline-2 data-selected:outline-ring data-[editor-authored-change]:outline-2 data-[editor-authored-change]:outline-[color:var(--suggestion-fg,var(--editor-primary,_var(--primary)))] data-[editor-authored-change]:outline-dashed'
       )}
-      style={{ fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m }}
+      style={{
+        fontSize:
+          TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+          TEXT_SIZES.m,
+      }}
     >
       <div
         className={cn('relative flow-root', SHAPE_HEADINGS)}
@@ -1463,7 +1475,9 @@ export function BoardGeoElement(
   props: EditorElementProps<typeof BoardGeoPlugin>
 ) {
   const { element } = props;
-  const width = STROKE_WIDTHS[element.strokeWidth] ?? STROKE_WIDTHS.m;
+  const width =
+    STROKE_WIDTHS[element.strokeWidth as keyof typeof STROKE_WIDTHS] ??
+    STROKE_WIDTHS.m;
   const geo = element.geo ?? 'rectangle';
 
   return (
@@ -1473,7 +1487,11 @@ export function BoardGeoElement(
         CURSOR_RING,
         'flex flex-col justify-center p-3 text-center leading-snug data-selected:outline-2 data-selected:outline-offset-2 data-selected:outline-ring data-[editor-authored-change]:outline-2 data-[editor-authored-change]:outline-offset-2 data-[editor-authored-change]:outline-[color:var(--suggestion-fg,var(--editor-primary,_var(--primary)))] data-[editor-authored-change]:outline-dashed'
       )}
-      style={{ fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m }}
+      style={{
+        fontSize:
+          TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+          TEXT_SIZES.m,
+      }}
     >
       <div
         className="absolute inset-0"
@@ -1559,7 +1577,9 @@ export function BoardArrowElement(
   props: EditorElementProps<typeof BoardArrowPlugin>
 ) {
   const { element } = props;
-  const width = STROKE_WIDTHS[element.strokeWidth] ?? STROKE_WIDTHS.m;
+  const width =
+    STROKE_WIDTHS[element.strokeWidth as keyof typeof STROKE_WIDTHS] ??
+    STROKE_WIDTHS.m;
   const hitWidth = Math.max(14, width + 10);
 
   return (
@@ -1569,7 +1589,11 @@ export function BoardArrowElement(
         'text-foreground [&[data-board-cursor]_[data-board-arrow-halo]]:inline [&[data-selected]_[data-board-arrow-halo]]:inline',
         SUGGESTED_INK
       )}
-      style={{ fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.s }}
+      style={{
+        fontSize:
+          TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+          TEXT_SIZES.s,
+      }}
     >
       <div className="absolute top-0 [left:0]" contentEditable={false}>
         <svg
@@ -1675,10 +1699,11 @@ export function BoardImageElement(
 ) {
   const { element, slots } = props;
   const editor = useEditor();
-  const image = editor.plugin(ImagePlugin);
   const child = element.children[0];
   const picture =
-    image.installed && isElementNode(child) && child.type === image.schema.type
+    hasPlugin(editor, ImagePlugin) &&
+    isElementNode(child) &&
+    child.type === pluginElementType(editor, ImagePlugin)
       ? (child as ImageElement)
       : undefined;
   // The shape and its image each carry their own pending marks.

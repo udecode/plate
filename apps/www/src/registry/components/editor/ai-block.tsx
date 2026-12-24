@@ -9,7 +9,7 @@ import {
   SquareIcon,
 } from 'lucide-react';
 import {
-  createEditorView,
+  createView,
   type Descendant,
   type Editor,
   type ElementNode,
@@ -26,6 +26,7 @@ import {
   nodesReplaceChildren,
   nodesToArray,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import {
   AI_BLOCK_DEFAULT_AUTHOR_ID,
@@ -419,9 +420,7 @@ const toRefreshBody = (
   editor: Editor,
   output: string | readonly string[]
 ): Descendant[] => {
-  const markdown = editor.plugin(MarkdownPlugin);
-
-  if (typeof output === 'string' && markdown.installed) {
+  if (typeof output === 'string' && hasPlugin(editor, MarkdownPlugin)) {
     // Parse as a slice (not a full document) so inserted nodes carry no `fill.*`
     // ids that a synced room would refuse; lossy output falls back to paragraphs.
     const parsed = markdownParseSlice(editor, output);
@@ -452,9 +451,7 @@ export const getAiBlockRefreshChanges = (
   editor: Editor,
   blockId: string
 ): AuthoredChange[] => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return [];
+  if (!hasPlugin(editor, AuthoredPlugin)) return [];
 
   return authoredChanges(editor).items.filter(
     (change) =>
@@ -485,89 +482,86 @@ export const applyAiBlockRefresh = (
   refreshedAt: number = Date.now(),
   sourceHash?: string
 ): string | null => {
-  if (!editor.plugin(AuthoredPlugin).installed) return null;
+  if (!hasPlugin(editor, AuthoredPlugin)) return null;
 
   const prior = getAiBlockRefreshChanges(editor, blockId);
   const changeId = `${blockId}:${crypto.randomUUID()}`;
   let proposed = false;
 
-  createEditorView(editor, { authorId: AI_BLOCK_DEFAULT_AUTHOR_ID }).update(
-    (tx) => {
-      tx.history.newBatch();
+  createView(editor, { authorId: AI_BLOCK_DEFAULT_AUTHOR_ID }).update((tx) => {
+    tx.history.newBatch();
 
-      const entry = nodesToArray(tx, {
-        at: [],
-        match: (node: Descendant) =>
-          isAiBlock(node) && node.blockId === blockId,
-      }).at(0);
+    const entry = nodesToArray(tx, {
+      at: [],
+      match: (node: Descendant) => isAiBlock(node) && node.blockId === blockId,
+    }).at(0);
 
-      if (!entry) return;
-      if (prior.length > 0) authoredWithdraw(tx, prior);
-      authoredPropose(tx, {
-        changeId,
-        data: {
-          blockId,
-          kind: 'ai-block-refresh',
-          refreshedAt,
-          ...(sourceHash ? { sourceHash } : {}),
-        },
-      });
+    if (!entry) return;
+    if (prior.length > 0) authoredWithdraw(tx, prior);
+    authoredPropose(tx, {
+      changeId,
+      data: {
+        blockId,
+        kind: 'ai-block-refresh',
+        refreshedAt,
+        ...(sourceHash ? { sourceHash } : {}),
+      },
+    });
 
-      const current = nodesGet(tx, entry[1]);
+    const current = nodesGet(tx, entry[1]);
 
-      if (!current || !isAiBlock(current[0])) return;
+    if (!current || !isAiBlock(current[0])) return;
 
-      const oldChildren = current[0].children;
-      let prefix = 0;
+    const oldChildren = current[0].children;
+    let prefix = 0;
 
-      while (
-        prefix < oldChildren.length &&
-        prefix < body.length &&
-        sameBlockContent(oldChildren[prefix], body[prefix])
-      ) {
-        prefix += 1;
-      }
-
-      let suffix = 0;
-
-      while (
-        suffix < oldChildren.length - prefix &&
-        suffix < body.length - prefix &&
-        sameBlockContent(
-          oldChildren[oldChildren.length - 1 - suffix],
-          body[body.length - 1 - suffix]
-        )
-      ) {
-        suffix += 1;
-      }
-
-      const unchangedCount = prefix + suffix;
-      const identical =
-        unchangedCount === oldChildren.length &&
-        oldChildren.length === body.length;
-
-      if (unchangedCount > 0 && !identical) {
-        const inserted = body.slice(prefix, body.length - suffix);
-
-        if (inserted.length > 0) {
-          nodesInsert(tx, inserted, {
-            at: [...current[1], oldChildren.length - suffix],
-          });
-        }
-
-        for (
-          let index = oldChildren.length - suffix - 1;
-          index >= prefix;
-          index -= 1
-        ) {
-          nodesRemove(tx, { at: [...current[1], index] });
-        }
-      } else {
-        nodesReplaceChildren(tx, body, { at: current[1] });
-      }
-      proposed = true;
+    while (
+      prefix < oldChildren.length &&
+      prefix < body.length &&
+      sameBlockContent(oldChildren[prefix], body[prefix])
+    ) {
+      prefix += 1;
     }
-  );
+
+    let suffix = 0;
+
+    while (
+      suffix < oldChildren.length - prefix &&
+      suffix < body.length - prefix &&
+      sameBlockContent(
+        oldChildren[oldChildren.length - 1 - suffix],
+        body[body.length - 1 - suffix]
+      )
+    ) {
+      suffix += 1;
+    }
+
+    const unchangedCount = prefix + suffix;
+    const identical =
+      unchangedCount === oldChildren.length &&
+      oldChildren.length === body.length;
+
+    if (unchangedCount > 0 && !identical) {
+      const inserted = body.slice(prefix, body.length - suffix);
+
+      if (inserted.length > 0) {
+        nodesInsert(tx, inserted, {
+          at: [...current[1], oldChildren.length - suffix],
+        });
+      }
+
+      for (
+        let index = oldChildren.length - suffix - 1;
+        index >= prefix;
+        index -= 1
+      ) {
+        nodesRemove(tx, { at: [...current[1], index] });
+      }
+    } else {
+      nodesReplaceChildren(tx, body, { at: current[1] });
+    }
+    proposed = true;
+  });
 
   return proposed ? changeId : null;
 };
@@ -779,11 +773,8 @@ export function AiBlockElement(
     dependsOn: 'document',
   });
   const authoredView = useEditorSelector(
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-
-      return authored.installed ? plateAuthoredView(current) : null;
-    },
+    (current) =>
+      hasPlugin(current, AuthoredPlugin) ? plateAuthoredView(current) : null,
     { dependsOn: 'authored' }
   );
   const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');
@@ -800,11 +791,8 @@ export function AiBlockElement(
       ) {
         return false;
       }
-
-      const authored = current.plugin(AuthoredPlugin);
-
       return (
-        authored.installed &&
+        hasPlugin(current, AuthoredPlugin) &&
         authoredReviewOf(current, first).marks.some(
           (mark) => mark.kind === 'delete'
         )

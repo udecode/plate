@@ -12,11 +12,14 @@ const getTapOrderState = (): TapOrderSharedState | undefined =>
     TAP_ORDER_SYMBOL
   ];
 
-export const isHeldPress = (press: Event, buttons: number): boolean => {
-  const shared = getTapOrderState();
-  if (!shared) return (buttons & 1) !== 0;
+const isHeldIn = (shared: TapOrderSharedState, press: Event): boolean => {
   const state = shared.unreleasedPresses.get(press);
   return !!state && (!state.dragOrMenu || state.dragOrMenu.defaultPrevented);
+};
+
+export const isHeldPress = (press: Event, buttons: number): boolean => {
+  const shared = getTapOrderState();
+  return shared ? isHeldIn(shared, press) : (buttons & 1) !== 0;
 };
 
 export const isLatePress = (event: Event): boolean =>
@@ -50,10 +53,7 @@ function mountTapOrder(
     }
     let held: Event | null = null;
     let last: { at: number; paired: boolean } | null = null;
-    const isHeld = (press: Event) => {
-      const s = shared.unreleasedPresses.get(press);
-      return Boolean(s && (!s.dragOrMenu || s.dragOrMenu.defaultPrevented));
-    };
+    const isHeld = (press: Event) => isHeldIn(shared, press);
     const release = () => {
       if (held) shared.unreleasedPresses.delete(held);
       held = null;

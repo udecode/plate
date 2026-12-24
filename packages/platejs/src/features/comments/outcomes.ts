@@ -1,7 +1,10 @@
 import {
+  AuthoredPolicyPort,
+  childrenGet,
   type Descendant,
   type Editor,
   type ElementNode,
+  hasPlugin,
   isElementNode,
   isTextNode,
   LockPolicyPort,
@@ -10,10 +13,9 @@ import {
   pathEquals,
   type Point,
   type Range,
+  rangeEquals,
   type TextNode,
   type Transaction,
-  rangeEquals,
-  childrenGet,
   valueGet,
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
@@ -39,24 +41,30 @@ export const getRootEditor = (editor: Editor): Editor => {
 export const readAuthoredChangeBridge = (
   editor: Editor
 ): AuthoredChangeBridgeLike | null => {
-  try {
-    const inst = editor.plugin({ key: 'authored' }) as {
-      readonly api?: AuthoredChangeBridgeLike;
-      readonly installed?: boolean;
-      readonly read?: AuthoredChangeBridgeLike;
-    };
-    if (!inst?.installed) return null;
-    const { api, read } = inst;
-    if (!api && !read) return null;
-    return {
-      change: read?.change ?? api?.change,
-      groupOf: read?.groupOf ?? api?.groupOf,
-      outcome: read?.outcome ?? api?.outcome,
-      view: read?.view ?? api?.view,
-    };
-  } catch {
-    return null;
-  }
+  if (!hasPlugin(editor, 'authored')) return null;
+  const port = editor.getPort(AuthoredPolicyPort) as
+    | {
+        readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
+        readonly reviewBridge?: AuthoredChangeBridgeLike;
+      }
+    | undefined;
+  const bridge = port?.reviewBridge;
+  if (!bridge) return null;
+  return {
+    change: bridge.change,
+    groupOf: bridge.groupOf,
+    outcome: bridge.outcome,
+    view: () => {
+      const mode = port.getViewMode?.();
+      if (mode === 'accepted' || mode === 'proposed') {
+        return { preview: mode };
+      }
+      if (mode === 'raw') {
+        return { preview: undefined };
+      }
+      return bridge.view?.();
+    },
+  };
 };
 
 const normalizePersistedOutcome = (

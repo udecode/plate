@@ -26,6 +26,7 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
+import { hasPlugin } from 'platejs';
 import { computeAIDraftDiff, finalizeAIToolActivity } from 'platejs/ai';
 import type { AgentMemoryEntry } from 'platejs/ai/memory';
 import type { WorkspaceContextPage } from 'platejs/ai/workspace';
@@ -664,23 +665,15 @@ export function AppliedEditLiveSummary({
   const onPage = activePageId === (outcome.pageId ?? activePageId);
   const hasPendingChanges = useEditorSelector(
     editor,
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-
-      return (
-        authored.installed &&
-        authoredChanges(current, { limit: 1 }).items.length > 0
-      );
-    },
+    (current) =>
+      hasPlugin(current, AuthoredPlugin) &&
+      authoredChanges(current, { limit: 1 }).items.length > 0,
     { dependsOn: 'authored' }
   );
   const view = useEditorSelector(
     editor,
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-
-      return authored.installed ? authoredView(current) : null;
-    },
+    (current) =>
+      hasPlugin(current, AuthoredPlugin) ? authoredView(current) : null,
     { dependsOn: 'authored' }
   );
   const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');

@@ -33,27 +33,31 @@ interface HighlightGlobals {
   readonly owners: Map<string, Map<symbol, HighlightOwnerEntry>>;
 }
 
-function getHighlightGlobals(): HighlightGlobals {
+const getHighlightGlobals = (): HighlightGlobals => {
   const key = Symbol.for('platejs.vnext.highlightGlobals');
   const g = globalThis as Record<symbol, HighlightGlobals | undefined>;
-  let store = g[key];
-  if (!store) {
-    store = {
-      byObj: new WeakMap<object, string>(),
-      docs: new WeakSet<Document>(),
-      owners: new Map<string, Map<symbol, HighlightOwnerEntry>>(),
-    };
-    g[key] = store;
-  }
-  return store;
-}
+  return (g[key] ??= {
+    byObj: new WeakMap(),
+    docs: new WeakSet(),
+    owners: new Map(),
+  });
+};
 
-const getGlobalHighlightOwners = () => getHighlightGlobals().owners;
-const getRegisteredDocs = () => getHighlightGlobals().docs;
-const getHighlightNameByObj = () => getHighlightGlobals().byObj;
+const getHighlightRegistry = (): CSSHighlightRegistryLike | null =>
+  (globalThis as { CSS?: { highlights?: CSSHighlightRegistryLike } }).CSS
+    ?.highlights ?? null;
+
+const getHighlightCtor = ():
+  | (new (...ranges: StaticRange[]) => CSSHighlightLike)
+  | null =>
+  (
+    globalThis as {
+      Highlight?: new (...ranges: StaticRange[]) => CSSHighlightLike;
+    }
+  ).Highlight ?? null;
 
 function registerHighlightProperties(doc: Document): void {
-  const docs = getRegisteredDocs();
+  const { docs } = getHighlightGlobals();
   if (docs.has(doc)) return;
   docs.add(doc);
   const css = (
@@ -88,29 +92,10 @@ function registerHighlightProperties(doc: Document): void {
   }
 }
 
-function getHighlightRegistry(): CSSHighlightRegistryLike | null {
-  const css = (
-    globalThis as { CSS?: { highlights?: CSSHighlightRegistryLike } }
-  ).CSS;
-  return css?.highlights ?? null;
-}
-
-function getHighlightCtor():
-  | (new (...ranges: StaticRange[]) => CSSHighlightLike)
-  | null {
-  return (
-    (
-      globalThis as {
-        Highlight?: new (...ranges: StaticRange[]) => CSSHighlightLike;
-      }
-    ).Highlight ?? null
-  );
-}
-
 function flushGlobalHighlightName(name: string): void {
   const reg = getHighlightRegistry();
   if (!reg) return;
-  const globalOwners = getGlobalHighlightOwners();
+  const { byObj, owners: globalOwners } = getHighlightGlobals();
   const owners = globalOwners.get(name);
   if (!owners || owners.size === 0) {
     globalOwners.delete(name);
@@ -158,9 +143,7 @@ function flushGlobalHighlightName(name: string): void {
   }
   if (maxPriority) hl.priority = maxPriority;
   if (resolvedType) hl.type = resolvedType;
-  if (typeof hl === 'object' && hl !== null) {
-    getHighlightNameByObj().set(hl, name);
-  }
+  if (typeof hl === 'object' && hl !== null) byObj.set(hl, name);
   reg.set(name, hl);
 }
 
@@ -173,17 +156,15 @@ export function createHighlightDecorationDriver(): DecorationDriver {
   const activeNames = new Set<string>();
   const localRangesByName = new Map<string, readonly StaticRange[]>();
   let lastEditable: HTMLElement | null = null;
+  const dropOwner = (name: string) => {
+    getHighlightGlobals().owners.get(name)?.delete(ownerId);
+    flushGlobalHighlightName(name);
+    activeNames.delete(name);
+    localRangesByName.delete(name);
+  };
   return {
     destroy: () => {
-      for (const name of activeNames) {
-        const owners = getGlobalHighlightOwners().get(name);
-        if (owners) {
-          owners.delete(ownerId);
-          flushGlobalHighlightName(name);
-        }
-      }
-      activeNames.clear();
-      localRangesByName.clear();
+      for (const name of [...activeNames]) dropOwner(name);
       lastEditable = null;
     },
     highlightsAtPoint: (
@@ -196,6 +177,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         const shadowRoots = lastEditable
           ? collectShadowRoots(lastEditable)
           : [];
+        const { byObj } = getHighlightGlobals();
         for (const hit of reg.highlightsFromPoint(
           x,
           y,
@@ -203,7 +185,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         )) {
           const name =
             typeof hit.highlight === 'object' && hit.highlight !== null
-              ? getHighlightNameByObj().get(hit.highlight)
+              ? byObj.get(hit.highlight)
               : undefined;
           if (!name || !activeNames.has(name)) continue;
           const own = localRangesByName.get(name);
@@ -279,20 +261,12 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         const aDom = toDOMPoint(r.anchor);
         const bDom = toDOMPoint(r.focus);
         if (!aDom || !bDom) continue;
-        let start = aDom;
-        let end = bDom;
-        if (start[0] === end[0]) {
-          if (start[1] > end[1]) {
-            start = bDom;
-            end = aDom;
-          }
-        } else if (
-          typeof start[0].compareDocumentPosition === 'function' &&
-          (start[0].compareDocumentPosition(end[0]) & 2) !== 0
-        ) {
-          start = bDom;
-          end = aDom;
-        }
+        const swap =
+          aDom[0] === bDom[0]
+            ? aDom[1] > bDom[1]
+            : typeof aDom[0].compareDocumentPosition === 'function' &&
+              (aDom[0].compareDocumentPosition(bDom[0]) & 2) !== 0;
+        const [start, end] = swap ? [bDom, aDom] : [aDom, bDom];
         const sr = new StaticRangeCtor({
           endContainer: end[0],
           endOffset: end[1],
@@ -304,29 +278,18 @@ export function createHighlightDecorationDriver(): DecorationDriver {
           group = { priority: r.priority ?? 0, ranges: [], type: r.type };
           byName.set(r.name, group);
         } else {
-          if ((r.priority ?? 0) > group.priority) {
-            group.priority = r.priority ?? 0;
-          }
-          if (r.type && !group.type) group.type = r.type;
+          group.priority = Math.max(group.priority, r.priority ?? 0);
+          group.type ??= r.type;
         }
         group.ranges.push(sr);
       }
-      const globalOwners = getGlobalHighlightOwners();
-      for (const prevName of activeNames) {
-        if (!byName.has(prevName)) {
-          const owners = globalOwners.get(prevName);
-          owners?.delete(ownerId);
-          flushGlobalHighlightName(prevName);
-          activeNames.delete(prevName);
-          localRangesByName.delete(prevName);
-        }
+      const globalOwners = getHighlightGlobals().owners;
+      for (const prevName of [...activeNames]) {
+        if (!byName.has(prevName)) dropOwner(prevName);
       }
       for (const [name, group] of byName) {
         let owners = globalOwners.get(name);
-        if (!owners) {
-          owners = new Map();
-          globalOwners.set(name, owners);
-        }
+        if (!owners) globalOwners.set(name, (owners = new Map()));
         const prevEntry = owners.get(ownerId);
         owners.set(ownerId, group);
         try {
@@ -334,11 +297,10 @@ export function createHighlightDecorationDriver(): DecorationDriver {
           localRangesByName.set(name, group.ranges);
           activeNames.add(name);
         } catch (error) {
-          if (prevEntry) {
-            owners.set(ownerId, prevEntry);
-          } else {
+          if (prevEntry) owners.set(ownerId, prevEntry);
+          else {
             owners.delete(ownerId);
-            if (owners.size === 0) globalOwners.delete(name);
+            if (!owners.size) globalOwners.delete(name);
           }
           throw error;
         }

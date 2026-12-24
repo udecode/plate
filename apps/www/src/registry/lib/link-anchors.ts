@@ -1,5 +1,5 @@
 import {
-  createEditorView,
+  createView,
   type Descendant,
   type ElementNode,
   isValidBookmarkSlug,
@@ -21,6 +21,8 @@ import {
   selectionGet,
   selectionSet,
   pointsStart,
+  hasPlugin,
+  pluginElementType,
 } from 'platejs';
 import {
   BookmarkPlugin,
@@ -211,12 +213,8 @@ export const collectDocumentAnchors = (
   const bookmarkedKeys = new Set<string>();
   const seenBookmarkSlugs = new Set<string>();
   const activeRoot = resolveActiveRoot(editor, options?.root);
-  const view = activeRoot
-    ? createEditorView(editor, { root: activeRoot })
-    : editor;
-  const bookmarks = editor.plugin(BookmarkPlugin);
-
-  if (bookmarks.installed) {
+  const view = activeRoot ? createView(editor, { root: activeRoot }) : editor;
+  if (hasPlugin(editor, BookmarkPlugin)) {
     for (const entry of bookmarkList(
       editor,
       activeRoot ? { root: activeRoot } : undefined
@@ -236,11 +234,8 @@ export const collectDocumentAnchors = (
       });
     }
   }
-
-  const headingPortal = editor.plugin(HeadingPlugin);
-
-  if (headingPortal.installed) {
-    const headingType = headingPortal.schema.type;
+  if (hasPlugin(editor, HeadingPlugin)) {
+    const headingType = pluginElementType(editor, HeadingPlugin);
     const visit = (children: readonly Descendant[], parentPath: Path = []) => {
       for (let index = 0; index < children.length; index += 1) {
         const child = children[index];
@@ -268,7 +263,7 @@ export const collectDocumentAnchors = (
                 title,
                 url: headingHref,
               });
-            } else if (key && bookmarks.installed) {
+            } else if (key && hasPlugin(editor, BookmarkPlugin)) {
               const firstText = activeRoot
                 ? nodeTexts(child).next().value
                 : undefined;
@@ -330,8 +325,7 @@ export const resolveAnchorInfo = (
   if (!target) return null;
 
   const activeRoot = resolveActiveRoot(editor, options?.root);
-  const bookmarks = editor.plugin(BookmarkPlugin);
-  const bookmarkEntry = bookmarks.installed
+  const bookmarkEntry = hasPlugin(editor, BookmarkPlugin)
     ? bookmarkFind(
         editor,
         target,
@@ -388,10 +382,8 @@ export const jumpToInternalAnchor = (
   if (!rawTarget) return false;
 
   const activeRoot = resolveActiveRoot(editor, options?.root);
-  const bookmarks = editor.plugin(BookmarkPlugin);
-
   if (
-    bookmarks.installed &&
+    hasPlugin(editor, BookmarkPlugin) &&
     bookmarkJump(
       editor,
       rawTarget,
@@ -408,7 +400,7 @@ export const jumpToInternalAnchor = (
     : rawTarget;
   const byId = idCandidate ? nodesById(editor, idCandidate) : null;
   const activeView = activeRoot
-    ? createEditorView(editor, { root: activeRoot })
+    ? createView(editor, { root: activeRoot })
     : editor;
   const fallbackEntry =
     byId === null
@@ -442,7 +434,7 @@ export const jumpToInternalAnchor = (
     const { readOnly } = editor.state;
     const scrollAndFlash = () => {
       const targetView = targetRoot
-        ? createEditorView(editor, { root: targetRoot })
+        ? createView(editor, { root: targetRoot })
         : editor;
       const liveEntry = key ? nodesGet(targetView, key) : undefined;
       const liveNode = liveEntry?.[0] ?? node;
@@ -461,7 +453,7 @@ export const jumpToInternalAnchor = (
                 }
               : undefined;
           })()
-        : editor.read((state) => pointsStart(state, livePath));
+        : pointsStart(editor, livePath);
 
       if (!readOnly && startPoint) {
         editor.update((tx) => {
@@ -474,10 +466,7 @@ export const jumpToInternalAnchor = (
         block: 'start',
         scrollMode: 'always',
       });
-
-      const navigation = editor.plugin(NavigationFeedbackPlugin);
-
-      if (key && navigation.installed) {
+      if (key && hasPlugin(editor, NavigationFeedbackPlugin)) {
         navigationFeedbackFlashTarget(editor, { key });
       }
     };

@@ -1,21 +1,25 @@
 import {
+  capabilityFacet,
   type NodeKey,
   type Editor as CoreEditor,
   type Path,
-  type StateStore,
+  getPluginStore,
   isElementNode,
   createPortToken,
   definePlugin as defineCorePlugin,
   isTextNode,
   pathCompare,
   pathEquals,
+  pluginOptions,
+  pluginStoreFacet,
+  provide,
   getEditableElement,
   nodeGet,
   nodeKey,
   nodesGet,
   resolveDOMNode,
 } from '../../../core';
-import { EDITOR_INTERNALS, getRawSession } from '../../../core/commit-pipeline';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../../../core/edit-only';
 import { viewRangeDecorations } from '../../../react/plate-view-shared';
 import { compareAnchorPoints } from '../../anchors/react/tracking';
@@ -27,7 +31,7 @@ import {
   applyViewAttributes,
 } from '../../react/attributes';
 import { NAV_CLEANUP_BY_ROOT, NAV_MOUNTS } from '../../react/dom-state';
-import { wrapReactHandle } from '../../react/plugin';
+import { toReactPlugin } from '../../react/react-plugin-compat';
 
 type NavigationRootFeedback = {
   clearRange?: () => void;
@@ -95,10 +99,6 @@ function renderRangeFlashLeaf(
 const NAV_FEEDBACK_BY_ROOT =
   /*#__PURE__*/
   new WeakMap<HTMLElement, NavigationRootFeedback>();
-
-const NAV_FEEDBACK_STATE_STORES =
-  /*#__PURE__*/
-  new WeakMap<object, StateStore<{ duration: number }>>();
 
 function escapeNavAttrValue(value: string): string {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -250,14 +250,15 @@ const NAV_FEEDBACK_PORT =
   }>('navigation_feedback');
 
 const resolveNavFeedbackDuration = (editor: CoreEditor): number => {
-  const fromStore = NAV_FEEDBACK_STATE_STORES.get(getRawSession(editor))?.get(
-    'duration'
-  );
+  const fromStore = getPluginStore<{ duration?: number }>(
+    editor,
+    'navigation_feedback'
+  ).get('duration');
   if (typeof fromStore === 'number') return fromStore;
-  const entry = editor.kit.pluginsByKey.get('navigation_feedback');
-  const configured = (
-    entry?.options?.initialState as { readonly duration?: unknown } | undefined
-  )?.duration;
+  const opts = pluginOptions<{
+    readonly initialState?: { readonly duration?: unknown };
+  }>(editor, 'navigation_feedback');
+  const configured = opts?.initialState?.duration;
   return typeof configured === 'number' ? configured : 1600;
 };
 
@@ -283,10 +284,7 @@ export function navigationFeedbackFlashTarget(
   const { handle, editor: owner } = mount;
   const root = handle.dom;
   const viewRoot = editor.state.root ?? 'main';
-  const onlyEditable = isEditOnly(
-    editor.kit.pluginsByKey.get('navigation_feedback'),
-    'decorate'
-  );
+  const onlyEditable = isEditOnly(editor, 'navigation_feedback', 'decorate');
   if (onlyEditable && editor.state.readOnly) return false;
   const duration = target.duration ?? resolveNavFeedbackDuration(editor);
   if (!Number.isFinite(duration) || duration < 0) {
@@ -482,80 +480,69 @@ export function navigationFeedbackFlashTarget(
   return true;
 }
 
+const BaseNavigationFeedbackPlugin =
+  /*#__PURE__*/
+  defineCorePlugin({
+    build: () => [
+      provide(pluginStoreFacet, {
+        initialState: { duration: 1600 },
+        key: 'navigation_feedback',
+      }),
+      provide(capabilityFacet, {
+        createSessionState: (host) => {
+          const activeRoots = new Set<HTMLElement>();
+          const pruneDisconnected = () => {
+            for (const tracked of activeRoots) {
+              if (!tracked.isConnected) {
+                const active = NAV_FEEDBACK_BY_ROOT.get(tracked);
+                if (active) {
+                  restoreNavigationFeedback(active);
+                  NAV_FEEDBACK_BY_ROOT.delete(tracked);
+                  NAV_CLEANUP_BY_ROOT.delete(tracked);
+                }
+                activeRoots.delete(tracked);
+              }
+            }
+          };
+          host.registerPort(NAV_FEEDBACK_PORT, {
+            trackRoot: (root: HTMLElement) => {
+              pruneDisconnected();
+              activeRoots.add(root);
+            },
+            untrackRoot: (root: HTMLElement) => {
+              activeRoots.delete(root);
+            },
+          });
+          return {
+            onDestroy: () => {
+              for (const root of activeRoots) {
+                const active = NAV_FEEDBACK_BY_ROOT.get(root);
+                if (
+                  active &&
+                  (!root.isConnected ||
+                    active.owner === null ||
+                    active.owner.getPort(NAV_FEEDBACK_PORT) ===
+                      host.getPort(NAV_FEEDBACK_PORT))
+                ) {
+                  restoreNavigationFeedback(active);
+                  NAV_FEEDBACK_BY_ROOT.delete(root);
+                  NAV_CLEANUP_BY_ROOT.delete(root);
+                }
+              }
+              activeRoots.clear();
+            },
+            state: {},
+          };
+        },
+        hookMask: 0,
+        id: NAV_FEEDBACK_CAP_ID,
+        priority: 0,
+      }),
+    ],
+    key: 'navigation_feedback',
+  });
+
 /** React plugin highlighting navigated targets with a temporary visual flash. */
 export const NavigationFeedbackPlugin =
   /*#__PURE__*/
-  wrapReactHandle(
-    /*#__PURE__*/
-    defineCorePlugin({
-      activate: ({ editor, state }) => {
-        NAV_FEEDBACK_STATE_STORES.set(
-          getRawSession(editor as CoreEditor),
-          state as StateStore<{ duration: number }>
-        );
-      },
-      api: ({ editor, state }) => {
-        NAV_FEEDBACK_STATE_STORES.set(getRawSession(editor), state);
-        return {
-          clear: (): boolean => navigationFeedbackClear(editor),
-          flashTarget: (target: NavigationFlashTargetOptions): boolean =>
-            navigationFeedbackFlashTarget(editor, target),
-        };
-      },
-      capabilities: [
-        {
-          createSessionState: (host) => {
-            const activeRoots = new Set<HTMLElement>();
-            const pruneDisconnected = () => {
-              for (const tracked of activeRoots) {
-                if (!tracked.isConnected) {
-                  const active = NAV_FEEDBACK_BY_ROOT.get(tracked);
-                  if (active) {
-                    restoreNavigationFeedback(active);
-                    NAV_FEEDBACK_BY_ROOT.delete(tracked);
-                    NAV_CLEANUP_BY_ROOT.delete(tracked);
-                  }
-                  activeRoots.delete(tracked);
-                }
-              }
-            };
-            host.registerPort(NAV_FEEDBACK_PORT, {
-              trackRoot: (root) => {
-                pruneDisconnected();
-                activeRoots.add(root);
-              },
-              untrackRoot: (root) => {
-                activeRoots.delete(root);
-              },
-            });
-            return {
-              onDestroy: () => {
-                for (const root of activeRoots) {
-                  const active = NAV_FEEDBACK_BY_ROOT.get(root);
-                  if (
-                    active &&
-                    (!root.isConnected ||
-                      active.owner === null ||
-                      active.owner.getPort(NAV_FEEDBACK_PORT) ===
-                        host.getPort(NAV_FEEDBACK_PORT))
-                  ) {
-                    restoreNavigationFeedback(active);
-                    NAV_FEEDBACK_BY_ROOT.delete(root);
-                    NAV_CLEANUP_BY_ROOT.delete(root);
-                  }
-                }
-                activeRoots.clear();
-              },
-              state: {},
-            };
-          },
-          hookMask: 0,
-          id: NAV_FEEDBACK_CAP_ID,
-          priority: 0,
-        },
-      ],
-      initialState: { duration: 1600 },
-      key: 'navigation_feedback',
-      stateFields: () => ({ duration: 1600 }),
-    })
-  );
+  toReactPlugin(BaseNavigationFeedbackPlugin);

@@ -281,9 +281,7 @@ function WritingLintPanel({ switcher }: { switcher: React.ReactNode }) {
     {
       initialValue: getI18nValues(locale).lint,
       plugins: [
-        ...EditorKit.filter(
-          (plugin) => plugin.name !== FixedToolbarPlugin.name
-        ),
+        ...EditorKit.filter((plugin) => plugin.key !== FixedToolbarPlugin.key),
         ...LintKit,
       ],
     },

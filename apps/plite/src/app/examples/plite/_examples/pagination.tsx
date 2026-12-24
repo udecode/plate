@@ -80,8 +80,11 @@ const createPageSettingsField = (initial: PageSettings) => {
 
   return {
     pageSettings: field,
-    pageSettingsPlugin: definePlugin('pageSettings', {
-      stateFields: [field],
+    pageSettingsPlugin: definePlugin({
+      key: 'pageSettings',
+      build() {
+        return [];
+      },
     }),
   };
 };
@@ -230,11 +233,9 @@ const handlePaginationKeyDown = (
   for (const [hotkey, format] of paginationBlockHotkeys) {
     if (!isHotkey(hotkey, event)) continue;
     event.preventDefault();
-    const active = editor.read((state) =>
-      nodesSome(state, {
-        match: (node) => isPaginationTextBlock(node) && node.type === format,
-      })
-    );
+    const active = nodesSome(editor, {
+      match: (node) => isPaginationTextBlock(node) && node.type === format,
+    });
     editor.update((tx) => {
       tx.run(SetNodes, {
         options: { match: isPaginationTextBlock },
@@ -496,7 +497,7 @@ const PaginationTableRow = ({
   rowHeight: number;
 } & RenderElementProps) => {
   const editor = useEditor();
-  const path = editor.read((state) => nodesPath(state, element));
+  const path = nodesPath(editor, element);
   const pageBreakHeight = useTableRowPageBreak(element);
 
   return (

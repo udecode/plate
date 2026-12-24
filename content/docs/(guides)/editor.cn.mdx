@@ -113,16 +113,14 @@ Plate 的标准非空段落 root 不需要 `schema.root`。只有应用需要不
 声明该字段。
 
 ```ts
-import { schema } from "platejs";
+import { schema, schemaContribution } from "platejs";
 import { createEditor, definePlugin, ParagraphPlugin } from "platejs/react";
 
-const SectionPlugin = definePlugin("section", {
-  schema: {
+const SectionPlugin = definePlugin({ key: "section", build() { return [schemaContribution({
     element: {
       content: schema.content.element(ParagraphPlugin, { min: 1 }),
     },
-  },
-});
+  }, "section")]; } });
 
 const editor = createEditor({
   plugins: [SectionPlugin],
@@ -386,8 +384,9 @@ property key 和 value law 保持固定；更改它们需要新字段和显式 m
 
 ```ts
 import { schema as generatedSchema } from "./editor.generated";
+import { pluginElementType } from 'platejs';
 
-editor.plugin(HeadingPlugin).schema.type; // 'headingOne'
+pluginElementType(editor, HeadingPlugin); // 'headingOne'
 generatedSchema.properties.reviewState.key; // 'reviewState'
 ```
 
@@ -601,7 +600,7 @@ ID，空字符串或非字符串 ID 会被拒绝。复制、拆分、重复和�
 元素都不会保存同一个 ID。插入或更新时若写入其他元素已有的 ID，落地的元素会得到新
 ID，因此应从落地后的元素读取 ID。协作中其他 peer 的并发编辑也可能以同样方式再次改变
 它。编辑器的读取器将返回的每个元素的 `id` 类型定义为 `string`，而游离输入
-（`ElementIn`、`InitialValue`）与元素守卫（`ElementApi.isElement`）保持 `id`
+（`ElementIn`、`InitialValue`）与元素守卫（`isElementNode`）保持 `id`
 为可选。建议的 Enter 会在记录时保存新元素的 ID，因此
 [preview 和决定](/cn/docs/authored-changes#配置-view)都显示这个 ID。
 
@@ -633,10 +632,9 @@ const editor = createEditor({
 身份时，应用自己生成的元素元数据也可以通过 `unique: true` 声明：
 
 ```ts
-import { definePlugin, property, schema, target } from "platejs";
+import { definePlugin, property, schema, target, schemaContribution } from "platejs";
 
-const AnchorPlugin = definePlugin("anchor", {
-  schema: {
+const AnchorPlugin = definePlugin({ key: "anchor", build() { return [schemaContribution({
     properties: {
       anchorId: schema.elementProperty(
         property.string({ generate: () => crypto.randomUUID() }),
@@ -648,8 +646,7 @@ const AnchorPlugin = definePlugin("anchor", {
         }
       ),
     },
-  },
-});
+  }, "anchor")]; } });
 ```
 
 没有声明 `split` 规则的生成 element 属性会在拆分时丢弃它的值，因此后半部分会生成
@@ -741,15 +738,11 @@ const editor = createEditor({
 包插件可能需要适配另一个已安装的包，但不能导入它，也不能控制使用者的编辑器 kit：
 
 ```ts
-import { PLUGINS } from "platejs";
-import { definePlugin } from "platejs/react";
+import { PLUGINS, TrailingBlockPlugin, definePlugin } from 'platejs';
 
-const SingleBlockPlugin = definePlugin(PLUGINS.singleBlock, {
-  override: {
-    [PLUGINS.trailingBlock]: {
-      enabled: false,
-    },
-  },
+const SingleBlockPlugin = definePlugin({
+  key: PLUGINS.singleBlock,
+  build: () => [TrailingBlockPlugin.configure({ enabled: false })],
 });
 ```
 
@@ -829,15 +822,19 @@ const table = nodesGet(editor, [0], { type: TablePlugin })?.[0];
 的普通 `Editor`。需要覆盖整个插件图的单一精确递归 `Value`
 时，在存储和协作边界使用[精确的生成编辑器类型](#精确的生成编辑器类型)一节中生成的类型。
 
-组件从 context 读取当前 editor，无需重复 plugin tuple：
+组件从 context 读取当前 editor，并通过独立辅助函数查询已安装插件，无需重复 plugin tuple：
 
 ```ts
+import { hasPlugin, pluginElementType, pluginOptions } from "platejs";
 import { useEditor } from "platejs/react";
 import { TablePlugin } from "platejs/table/react";
 
 const editor = useEditor();
-const table = editor.plugin(TablePlugin);
+const installed = hasPlugin(editor, TablePlugin);
+const tableType = pluginElementType(editor, TablePlugin);
+const tableOpts = pluginOptions(editor, TablePlugin);
 ```
 
-组件需要精确插件能力时使用 `useEditor().plugin(Plugin)`。生成的应用类型只留在
+组件需要插件状态或配置时，配合 `useEditor()` 使用 `hasPlugin`、`pluginOptions`、
+`pluginElementType`、`getPluginStore` 和 `facet`。生成的应用类型只留在
 显式静态边界。

@@ -8,7 +8,13 @@ import {
   RotateCcwIcon,
   TableIcon,
 } from 'lucide-react';
-import { nodeText, nodesPath, pointsEnd, selectionSet } from 'platejs';
+import {
+  nodeText,
+  nodesPath,
+  pointsEnd,
+  selectionSet,
+  getPluginStore,
+} from 'platejs';
 import type {
   DataSourceDefinition,
   PortalAccessRule,
@@ -120,7 +126,7 @@ function RecordsAiViewsPanel() {
   });
 
   React.useEffect(() => {
-    editor.plugin(LinkedViewPlugin).store.set({ sources });
+    getPluginStore(editor, LinkedViewPlugin).set({ sources });
   }, [editor, sources]);
 
   return (

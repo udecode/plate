@@ -10,6 +10,7 @@ import {
 import {
   type Editor,
   getPlainText,
+  hasPlugin,
   isElementNode,
   type NodeKey,
   getEditableElement,
@@ -571,7 +572,7 @@ export function useTableToolbarState(
       const viewState = readAuthoredViewState(innerEditor);
       const liveTable =
         resolveTableLocation(innerEditor, tableNodeKey)?.element ?? null;
-      const hasTable = innerEditor.kit.pluginsByKey.has('table');
+      const hasTable = hasPlugin(innerEditor, 'table');
       const nextLockState = hasTable
         ? tableLockState(
             innerEditor,
@@ -695,7 +696,7 @@ export function useTableToolbarState(
     copy,
     element,
     gridLocked: effectiveGridLocked,
-    installed: Boolean(editor?.kit.pluginsByKey.has('table')),
+    installed: Boolean(editor && hasPlugin(editor, 'table')),
     isDisabled,
     lockState,
     readOnly,

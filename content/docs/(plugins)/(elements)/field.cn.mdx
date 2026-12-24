@@ -229,7 +229,7 @@ fillsField({ kind: 'checkbox' }, false); // false
 
 `name` 表示一个角色的多个字段询问同一个答案，例如租赁合同在开头和签名处各询问一次租客姓名。同一角色中名称相同的字段共用一个答案。两个角色中的相同名称是两个答案。没有名称的字段只通过它的 `fieldId` 工作。
 
-名称是一个非空文本，两端没有空白，并且不包含控制字符、行分隔符、段落分隔符或孤立的代理项。加载、`insert`、`update` 和直接的 `tx.nodes.set` 都会拒绝其他名称。在注册表 UI 中，设置弹出框的 Name 输入框设置字段的名称，名称规则拒绝的名称会显示错误。
+名称是一个非空文本，两端没有空白，并且不包含控制字符、行分隔符、段落分隔符或孤立的代理项。加载、`fieldInsert`、`fieldUpdate` 和直接的 `nodesSet` 都会拒绝其他名称。在注册表 UI 中，设置弹出框的 Name 输入框设置字段的名称，名称规则拒绝的名称会显示错误。
 
 `update` 把 `value`（包括清空的值）写入该角色中与该字段同名的每个字段，并在同一个提交和同一个撤销步骤中完成。其他设置不会传到其他字段。在示例中，租赁合同以同一个名称询问两次租客姓名，因此在一处输入会填写另一处，撤销会同时撤回两处。
 
@@ -291,7 +291,7 @@ editor.update((tx) => {
 
 ## 条件
 
-条件说明字段何时适用。它可以是单个测试 `{ ref, test, value? }`，或是包含两个及以上测试的列表 `{ all: tests }` 或 `{ any: tests }`。除 `filled` 和 `blank` 外，每个测试都与 `value` 比较，`value` 使用被指向字段的值的结构（对 `multiple` 字段的 `includes` 和 `not-includes` 使用单个选项的 `value`）。列表不能嵌套列表，可以重复同一个测试。加载、`insert`、`update` 和直接的 `tx.nodes.set` 会拒绝少于两个测试的列表、嵌套列表、同时带有 `all` 和 `any` 的对象，以及同时带有 `ref` 和列表的对象。单个测试或列表会保留其持有的任何额外键。
+条件说明字段何时适用。它可以是单个测试 `{ ref, test, value? }`，或是包含两个及以上测试的列表 `{ all: tests }` 或 `{ any: tests }`。除 `filled` 和 `blank` 外，每个测试都与 `value` 比较，`value` 使用被指向字段的值的结构（对 `multiple` 字段的 `includes` 和 `not-includes` 使用单个选项的 `value`）。列表不能嵌套列表，可以重复同一个测试。加载、`fieldInsert`、`fieldUpdate` 和直接的 `nodesSet` 会拒绝少于两个测试的列表、嵌套列表、同时带有 `all` 和 `any` 的对象，以及同时带有 `ref` 和列表的对象。单个测试或列表会保留其持有的任何额外键。
 
 示例中由租客填写的宠物名字字段，在房东的允许养宠物选择为 `yes` 且租客勾选我有宠物时适用：
 
@@ -349,7 +349,7 @@ const targets = fieldConditionTargets(editor, petNameId);
 | `name-conflict` | 同一角色中同名的某个字段的类型、选项值、`min`、`max` 或条件不同。 |
 | `answer-conflict` | 同一角色中同名的某个字段持有不同的值，或者没有值。 |
 
-即使列表中多条测试触发同一个问题，每个问题代码在 `problems` 中最多出现一次。`insert` 和 `update` 会拒绝引入前四种问题的写入。它们从不拒绝名称冲突或答案冲突，由读取报告这些问题。问题来自之后的编辑，例如删除或修改条件指向的字段，或者来自绕过这些命令的写入，例如直接的 `tx.nodes.set` 或加载的文档。
+即使列表中多条测试触发同一个问题，每个问题代码在 `problems` 中最多出现一次。`insert` 和 `update` 会拒绝引入前四种问题的写入。它们从不拒绝名称冲突或答案冲突，由读取报告这些问题。问题来自之后的编辑，例如删除或修改条件指向的字段，或者来自绕过这些命令的写入，例如直接的 `nodesSet` 或加载的文档。
 
 `applies` 说明字段在它的条件下是否适用。它依据文档当前持有的答案，以字段自己的角色的视角沿所有条件路径读取：
 
@@ -396,8 +396,10 @@ const editor = useCreateEditor({
 示例通过插件 store 在编辑模板和每个角色之间切换同一个编辑器，`null` 回到编辑模板：
 
 ```tsx
-editor.plugin(FieldPlugin).store.set({ fillRole: 'landlord' });
-editor.plugin(FieldPlugin).store.set({ fillRole: null });
+import { getPluginStore } from 'platejs';
+
+getPluginStore(editor, FieldPlugin).set({ fillRole: 'landlord' });
+getPluginStore(editor, FieldPlugin).set({ fillRole: null });
 ```
 
 在组件中用 `platejs/react` 的 `usePluginStore(FieldPlugin, 'fillRole')` 读取角色。角色是编辑器状态，因此同一个编辑器的每个视图都以同一个角色填写。在两次更新之间切换角色。切换不会写入文档，也不会改变撤销和重做。
@@ -666,13 +668,13 @@ const dropped = result.diagnostics.filter(
 |-----|----|------|
 | `BaseFieldPlugin` | `platejs/field` | 无界面的行内 void 字段插件。 |
 | `FieldPlugin` | `platejs/field/react` | React 字段插件。 |
-| `tx.plugin(BaseFieldPlugin).insert(settings, options?)` | `BaseFieldPlugin` 更新 | 插入字段并返回它的 `fieldId`。 |
-| `tx.plugin(BaseFieldPlugin).update(fieldId, patch)` | `BaseFieldPlugin` 更新 | 修改字段的设置或值，并把值写入该角色中同名的每个字段。 |
-| `editor.plugin(BaseFieldPlugin).read.field(fieldId)` | `BaseFieldPlugin` 读取 | 持有该 id 的字段及其问题和它是否适用，或 `null`。 |
-| `editor.plugin(BaseFieldPlugin).read.fields()` | `BaseFieldPlugin` 读取 | 按阅读顺序返回每个字段及其问题和它是否适用。 |
-| `editor.plugin(BaseFieldPlugin).read.conditionTargets(fieldId)` | `BaseFieldPlugin` 读取 | 按文档顺序返回 `fieldId` 的条件测试可指向而不形成循环的字段，以及该条件已指向的目标。 |
-| `editor.plugin(BaseFieldPlugin).read.submission(role)` | `BaseFieldPlugin` 读取 | 一个角色的字段的值，以 `fieldId` 为键，用于传给 `applyFieldValues`。 |
-| `fillRole` | `BaseFieldPlugin` 状态 | 该编辑器填写时使用的角色，编辑模板时为 `null`。通过 `initialState` 或 `editor.plugin(FieldPlugin).store.set` 设置。 |
+| `fieldInsert(target, settings, options?)` | `platejs/field` | 插入字段并返回它的 `fieldId`。 |
+| `fieldUpdate(target, fieldId, patch)` | `platejs/field` | 修改字段的设置或值，并把值写入该角色中同名的每个字段。 |
+| `fieldRead(editor, fieldId)` | `platejs/field` | 持有该 id 的字段及其问题和它是否适用，或 `null`。 |
+| `fieldList(editor)` | `platejs/field` | 按阅读顺序返回每个字段及其问题和它是否适用。 |
+| `fieldConditionTargets(editor, fieldId)` | `platejs/field` | 按文档顺序返回 `fieldId` 的条件测试可指向而不形成循环的字段，以及该条件已指向的目标。 |
+| `fieldGetSubmission(editor, role)` | `platejs/field` | 一个角色的字段的值，以 `fieldId` 为键，用于传给 `applyFieldValues`。 |
+| `fillRole` | `BaseFieldPlugin` 状态 | 该编辑器填写时使用的角色，编辑模板时为 `null`。通过 `initialState` 或 `getPluginStore(editor, FieldPlugin).set({ fillRole })` 设置。 |
 | `useFieldRead(fieldId)` | `platejs/field/react` | 读取一个字段、它的问题、它是否适用，以及当前编辑器的访问状态（`locked`、`waitsForReview`），任一变化时重新渲染。 |
 | `applyFieldValues(template, submissions, options?)` | `platejs/field` | 按模板检查每个角色的答案，返回填写后的文档和 `pending`，或者返回拒绝。 |
 | `fieldSubmission(template, role, values, options?)` | `platejs/field` | 从以字段名称为键的记录构建一个角色的提交，以 `fieldId` 为键。 |

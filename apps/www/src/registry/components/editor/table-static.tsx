@@ -17,7 +17,9 @@ export function TableElementStatic({
 }: EditorElementProps<typeof BaseTablePlugin>) {
   const { element } = props;
   const columnCount = tableColumnWidths(props.editor, element).length;
-  const columnWidths = Array.isArray(element.columnWidths)
+  const columnWidths: readonly unknown[] | undefined = Array.isArray(
+    element.columnWidths
+  )
     ? element.columnWidths
     : undefined;
   const hasAnyExplicitWidths = Boolean(
@@ -35,7 +37,10 @@ export function TableElementStatic({
     columnWidths && hasAllExplicitWidths
       ? columnWidths
           .slice(0, columnCount)
-          .reduce<number>((sum, width) => sum + (width ?? 0), 0)
+          .reduce<number>(
+            (sum, width) => sum + (typeof width === 'number' ? width : 0),
+            0
+          )
       : null;
   const expanded = element.layout === 'wide' || element.layout === 'full';
   // Print engines repeat `<thead>` rows on every page a table spans.

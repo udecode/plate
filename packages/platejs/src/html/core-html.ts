@@ -1,16 +1,23 @@
 import { isSafeObjectKey } from '../core/clone';
 import { editOnly } from '../core/edit-only';
+import type { Editor } from '../core/editor-types';
+import {
+  type DOMElementSpecHint,
+  type DOMLeafSpecHint,
+  domElementSpecFacet,
+  domLeafSpecFacet,
+  editOnlyFacet,
+  injectFacet,
+  renderStaticFacet,
+  slotFacet,
+} from '../core/facets';
 import { injectedAnchors } from '../core/injected-anchor';
+import type { CompiledPlugins } from '../core/plugin-core';
 import { isNumber, isString } from '../core/plugin-utils';
-import type {
-  CompiledKit,
-  DOMElementSpecHint,
-  DOMLeafSpecHint,
-} from '../core/plugins';
 import { nodeKey } from '../core/queries/roots';
 import type { Reader } from '../core/reader';
 import {
-  applyKitInjectsToSpec,
+  applyInjectsToSpec,
   defaultElementSpec,
   INLINE_CONTENT_TAGS,
   injectProps,
@@ -49,7 +56,7 @@ import {
 } from './html-scan';
 
 export {
-  applyKitInjectsToSpec,
+  applyInjectsToSpec,
   CORE_INTERNAL_EDITOR_ATTRS,
   defaultElementSpec,
   forEachInjectProp,
@@ -244,7 +251,7 @@ export interface UnifiedRenderOptions {
   readonly includeEditorAttrs?: boolean;
   readonly inertRemoteMedia?: boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
-  readonly kit?: CompiledKit;
+  readonly plugins?: CompiledPlugins;
   readonly readOnly?: boolean;
   readonly renderWidgetStatic?: (
     element: ElementNode,
@@ -461,14 +468,24 @@ export function renderLeafToHtml(
     readonly forceLeafSpan?: boolean;
     readonly includeEditorAttrs?: boolean;
     readonly inertRemoteMedia?: boolean;
-    readonly kit?: CompiledKit;
     readonly nodeKey?: string;
+    readonly plugins?: CompiledPlugins;
     readonly readOnly?: boolean;
+    readonly schema?: CompiledSchema;
     readonly wrapStringSpan?: boolean;
   } = {}
 ): string {
   const rawText = leaf.text;
-  const { domSpec, includeEditorAttrs, kit, wrapStringSpan } = options;
+  const { domSpec, includeEditorAttrs, plugins, wrapStringSpan } = options;
+  const schema =
+    options.schema ??
+    (options.editor &&
+    typeof options.editor === 'object' &&
+    'state' in options.editor
+      ? (options.editor as Editor).state.schema
+      : undefined);
+  const leafSpecFns = plugins?.getFacet(domLeafSpecFacet) ?? [];
+  const hasInjects = Boolean(plugins?.getFacet(injectFacet).length);
   const emptyEditor = !rawText && includeEditorAttrs === true;
   const emitEmptyZw = emptyEditor && options.emitEmptyZeroWidth === true;
   const emitEmptyBlockBr =
@@ -477,7 +494,7 @@ export function renderLeafToHtml(
   const decoratedSpans = domSpec?.decorateTextLeaf?.(leaf, path);
   const hasDecoratedSpans = !!decoratedSpans?.length;
   const decoratedCommentIds = new Set<string>();
-  const hasCustomLeafFn = !!(domSpec?.leaf || kit?.domLeafSpecs.length);
+  const hasCustomLeafFn = !!(domSpec?.leaf || leafSpecFns.length);
   const wrapDomStringSpan =
     (hasCustomLeafFn || wrapStringSpan === true) &&
     !!rawText &&
@@ -500,7 +517,7 @@ export function renderLeafToHtml(
 
   const hasOtherKey = !isPlainTextLeaf(leaf);
   const plain = !hasOtherKey && !hasCustomLeafFn;
-  if (plain && !kit?.injects.length) {
+  if (plain && !hasInjects) {
     if (
       emitEmptyZw ||
       emitEmptyBlockBr ||
@@ -572,7 +589,6 @@ export function renderLeafToHtml(
   const customTagSpecs: Array<{ attrs: string; readonly tag: string }> = [];
   let textHost: DOMLeafSpecHint | undefined;
   let customPlacement: 'custom-leaf' | 'custom-text' | undefined;
-  const leafSpecFns = kit?.domLeafSpecs ?? [];
   const override = domSpec?.leaf;
   const specs = override
     ? [override, ...leafSpecFns.filter((f) => f !== override)]
@@ -627,13 +643,14 @@ export function renderLeafToHtml(
     if (spec.style) style = Object.assign(style ?? {}, spec.style);
   }
 
-  if (kit?.injects.length) {
+  if (hasInjects && plugins && schema) {
     let injectedLeafAuthored: Record<string, string> | undefined;
     const injected = injectProps(
       { attrs: customAttrs, className: customClass, style },
       leaf,
       path,
-      kit,
+      plugins,
+      schema,
       options.editor,
       options.readOnly,
       (k, v) => {
@@ -833,14 +850,15 @@ export function renderNodeToHtml(
       forceLeafSpan,
       includeEditorAttrs,
       inertRemoteMedia: options.inertRemoteMedia,
-      kit: options.kit,
       nodeKey:
         emitEmptyZeroWidth ||
         (emitEmptyBr && !node.text) ||
         (options.wrapStringSpan === true && !!node.text)
           ? resolveRenderNodeKey(node, options)
           : undefined,
+      plugins: options.plugins,
       readOnly: options.readOnly,
+      schema: options.schema,
       wrapStringSpan: !!options.wrapStringSpan,
     });
   }
@@ -853,26 +871,35 @@ export function renderNodeToHtml(
     }
   }
 
-  const { domSpec, kit } = options;
-  const schema = options.schema ?? kit?.schema;
+  const { domSpec, plugins } = options;
+  const schema =
+    options.schema ??
+    (options.editor &&
+    typeof options.editor === 'object' &&
+    'state' in options.editor
+      ? (options.editor as Editor).state.schema
+      : undefined);
+  const domElementSpecs = plugins?.getFacet(domElementSpecFacet);
+  const domLeafSpecs = plugins?.getFacet(domLeafSpecFacet);
   const overrideElementFn = domSpec?.element;
   const kitElementFn =
-    options.readOnly && editOnly(kit?.pluginsByKey.get(el.type), 'render')
+    options.readOnly &&
+    editOnly(plugins?.getFacet(editOnlyFacet), el.type, 'render')
       ? undefined
-      : kit?.domElementSpecs.get(el.type);
+      : domElementSpecs?.get(el.type);
   const customElementFn = overrideElementFn ?? kitElementFn;
   const isWidgetByType = options.widgetTypes?.has(el.type);
-  const hasKitInjects = Boolean(kit?.injects.length);
+  const hasKitInjects = Boolean(plugins?.getFacet(injectFacet).length);
   const hasLeafHooks =
     hasKitInjects ||
     domSpec?.leaf ||
     domSpec?.decorateTextLeaf ||
-    kit?.domLeafSpecs.length;
+    domLeafSpecs?.length;
   const needsChildPaths = Boolean(
     overrideElementFn ||
     hasLeafHooks ||
     (isWidgetByType === undefined && options.isWidgetElement) ||
-    kit?.domElementSpecs.size
+    domElementSpecs?.size
   );
 
   const evaluatedKitSpec =
@@ -910,7 +937,7 @@ export function renderNodeToHtml(
     fastTag &&
     isTrivialKitSpec &&
     !hasLeafHooks &&
-    !kit?.slots.get('wrapNodeChildren')?.length &&
+    !plugins?.getFacet(slotFacet).get('wrapNodeChildren')?.length &&
     el.align === undefined &&
     el.indent === undefined &&
     !el.authored &&
@@ -971,16 +998,18 @@ export function renderNodeToHtml(
     evaluatedKitSpec ??
     customElementFn?.(el, path) ??
     defaultElementSpec(el, { includeEditorAttrs, insideInline, schema });
-  const injectedSpec = hasKitInjects
-    ? applyKitInjectsToSpec(
-        baseSpec,
-        el,
-        path,
-        kit,
-        options.editor,
-        options.readOnly
-      )
-    : baseSpec;
+  const injectedSpec =
+    hasKitInjects && plugins && schema
+      ? applyInjectsToSpec(
+          baseSpec,
+          el,
+          path,
+          plugins,
+          schema,
+          options.editor,
+          options.readOnly
+        )
+      : baseSpec;
   const spec =
     includeEditorAttrs && paragraph
       ? { ...injectedSpec, className: paragraphClass(injectedSpec.className) }
@@ -1028,7 +1057,7 @@ export function renderNodeToHtml(
   }
 
   if (!includeEditorAttrs) {
-    const customStatic = kit?.renderStaticByType.get(el.type);
+    const customStatic = plugins?.getFacet(renderStaticFacet).get(el.type);
     if (customStatic) {
       const rendered = customStatic.render(
         el,
@@ -1229,9 +1258,10 @@ export function renderBasicNodeToHtml(
   node: Descendant,
   path: Path,
   includeEditorAttrs = false,
-  kit?: CompiledKit,
+  plugins?: CompiledPlugins,
   sanitizeCustomHtml?: (html: string) => string,
-  insideInline = false
+  insideInline = false,
+  schema?: CompiledSchema
 ): string {
   if (isTextNode(node)) {
     let out = escapeHtmlText(node.text);
@@ -1241,8 +1271,9 @@ export function renderBasicNodeToHtml(
     }
     let cls = '';
     const customAttrs: Record<string, string | undefined> = {};
-    if (kit?.domLeafSpecs.length) {
-      for (const fn of kit.domLeafSpecs) {
+    const leafSpecs = plugins?.getFacet(domLeafSpecFacet);
+    if (leafSpecs?.length) {
+      for (const fn of leafSpecs) {
         const s = fn(node, node, path);
         if (s.tags) {
           for (const t of s.tags) {
@@ -1274,14 +1305,14 @@ export function renderBasicNodeToHtml(
     return spanAttrs ? `<span${spanAttrs}>${out}</span>` : out;
   }
 
-  const schema = kit?.schema;
-  const kitElFn = kit?.domElementSpecs.get(node.type);
+  const kitElFn = plugins?.getFacet(domElementSpecFacet).get(node.type);
   const baseSpec =
     kitElFn?.(node, path) ??
     defaultElementSpec(node, { includeEditorAttrs, insideInline, schema });
-  const spec = kit?.injects.length
-    ? applyKitInjectsToSpec(baseSpec, node, path, kit)
-    : baseSpec;
+  const spec =
+    plugins?.getFacet(injectFacet).length && schema
+      ? applyInjectsToSpec(baseSpec, node, path, plugins, schema)
+      : baseSpec;
   const fallbackTag =
     insideInline || schema?.isInline(node.type) ? 'span' : 'div';
   const tag = sanitizeTag(spec.tag, fallbackTag);
@@ -1294,13 +1325,14 @@ export function renderBasicNodeToHtml(
       node.children[i],
       [...path, i],
       includeEditorAttrs,
-      kit,
+      plugins,
       sanitizeCustomHtml,
-      childInline
+      childInline,
+      schema
     );
   }
   if (!includeEditorAttrs) {
-    const customStatic = kit?.renderStaticByType.get(node.type);
+    const customStatic = plugins?.getFacet(renderStaticFacet).get(node.type);
     if (customStatic) {
       const rendered = customStatic.render(
         node,

@@ -90,7 +90,7 @@ import { PenLineIcon } from 'lucide-react';
 import { createEditor } from 'platejs/react';
 
 import { SlashPlugin } from '@/components/editor/slash';
-import { textInsert } from 'platejs';
+import { type Editor, type Transaction, textInsert } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -103,7 +103,7 @@ const editor = createEditor({
             icon: () => <PenLineIcon />,
             keywords: ['sign'],
             label: 'Signature',
-            onSelect: (_editor, tx) => {
+            onSelect: (_editor: Editor, tx: Transaction) => {
               textInsert(tx, 'Signed by the review team.');
             },
           },
@@ -126,7 +126,7 @@ import { createEditor } from 'platejs/react';
 
 import { CommandBarPlugin } from '@/components/editor/command-bar';
 import { SlashPlugin } from '@/components/editor/slash';
-import { textInsert } from 'platejs';
+import { type Editor, type Transaction, textInsert } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -150,7 +150,11 @@ const editor = createEditor({
             group: 'Commands',
             icon: () => <BookOpenCheck className="size-4" />,
             label: 'Translate',
-            onRun: (_editor, tx, args) => {
+            onRun: (
+              _editor: Editor,
+              tx: Transaction,
+              args: Record<string, string>
+            ) => {
               textInsert(tx, `[Translate -> ${args.language}] `);
             },
           },

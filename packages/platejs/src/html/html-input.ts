@@ -1,30 +1,34 @@
 import {
+  childrenGet,
   type Descendant,
   type Editor,
   EditorHtmlApiPort,
   type ElementNode,
   extractSlice,
+  facet,
+  formatFacet,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
+  marksGet,
+  nodeGet,
+  nodeKey,
+  nodesInsert,
+  nodesSplit,
   type Path,
   type Point,
   type Selection,
-  type TextSelection,
-  type Transaction,
-  marksGet,
+  selectionGet,
   sliceReplace,
   textInsertAt,
+  type TextSelection,
+  type Transaction,
   valueGet,
-  childrenGet,
-  nodeGet,
-  nodeKey,
-  selectionGet,
-  nodesInsert,
-  nodesSplit,
 } from '../core';
-import { getTransferFormats } from '../core/editor-plugins';
-import { reportTransferError } from '../core/transfer-formats';
+import {
+  getTransferFormats,
+  reportTransferError,
+} from '../core/transfer-formats';
 import {
   isClipboardNode,
   parseClipboardHtmlDoc,
@@ -44,11 +48,7 @@ import { inputFeatures } from '../dom/input/features';
 import type { InputHandlers } from '../dom/input/handler-types';
 import { getDeco, isExcludedCopyBlock } from '../dom/input/points';
 import { FORM_CONTROL_TAGS } from '../dom/selection-writes';
-import {
-  listKind,
-  resolvePluginFormats,
-  serializeEditorNodesToHtml,
-} from './clipboard-codec';
+import { listKind, serializeEditorNodesToHtml } from './clipboard-codec';
 import { applyRichHtmlPasteInPlace } from './html-insert';
 
 export function encodePluginTransferFormats(
@@ -241,19 +241,11 @@ export function serializeCopyPlainText(
     string,
     (c: Record<string, unknown>) => string | null | undefined
   >();
-  for (const entry of editor.kit.pluginsOrdered) {
-    const nodeType =
-      (entry.handle.spec as { node?: { type?: string } }).node?.type ??
-      entry.key;
-    const encode = (
-      resolvePluginFormats(entry, {
-        editor,
-        name: entry.key,
-        schema: { type: nodeType },
-      })?.plainText as
-        | { encode?: (c: Record<string, unknown>) => string | null | undefined }
-        | undefined
-    )?.encode;
+  for (const [nodeType, codec] of facet(editor, formatFacet).get('plainText') ??
+    []) {
+    const encode = codec?.encode as
+      | ((c: Record<string, unknown>) => string | null | undefined)
+      | undefined;
     if (typeof encode === 'function' && nodeType && !encoders.has(nodeType)) {
       encoders.set(nodeType, encode);
     }
@@ -445,7 +437,7 @@ export function extractCoverageFilteredCopySlice(
   const kept: Descendant[] = [];
   for (const [a, b] of ranges) {
     kept.push(
-      ...extractSlice(rootChildren, a, b, ctx.editor.kit.schema).fragment.map(
+      ...extractSlice(rootChildren, a, b, ctx.editor.state.schema).fragment.map(
         stripReviewMarks
       )
     );
@@ -551,28 +543,30 @@ function applyParsedHtmlSlice(
   }
 }
 
-export const createPasteTaggedEditor: InputHandlers['createPasteTaggedEditor'] =
-  (editor, origin) =>
-    Object.create(editor, {
-      tx: {
-        value: (
-          fn: (tx: Transaction) => void,
-          opts?: Parameters<Editor['tx']>[1]
-        ) => {
-          const prev = opts?.tags;
-          const arr = typeof prev === 'string' ? [prev] : prev ? [...prev] : [];
-          if (!arr.includes('paste')) arr.push('paste');
-          return editor.tx(fn, {
-            ...opts,
-            origin:
-              opts?.origin && opts.origin !== 'dom:paste-html'
-                ? opts.origin
-                : origin,
-            tags: arr,
-          });
-        },
+const createPasteTaggedEditor: InputHandlers['createPasteTaggedEditor'] = (
+  editor,
+  origin
+) =>
+  Object.create(editor, {
+    tx: {
+      value: (
+        fn: (tx: Transaction) => void,
+        opts?: Parameters<Editor['tx']>[1]
+      ) => {
+        const prev = opts?.tags;
+        const arr = typeof prev === 'string' ? [prev] : prev ? [...prev] : [];
+        if (!arr.includes('paste')) arr.push('paste');
+        return editor.tx(fn, {
+          ...opts,
+          origin:
+            opts?.origin && opts.origin !== 'dom:paste-html'
+              ? opts.origin
+              : origin,
+          tags: arr,
+        });
       },
-    }) as Editor;
+    },
+  }) as Editor;
 
 export const handleRichHtmlPaste: InputHandlers['handleRichHtmlPaste'] = (
   ctx,

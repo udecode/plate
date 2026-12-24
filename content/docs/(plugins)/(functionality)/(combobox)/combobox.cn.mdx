@@ -49,18 +49,16 @@ npx shadcn@latest add @plate/inline-combobox
 将插入的节点放在插件 schema 中：
 
 ```tsx showLineNumbers
-import { property } from 'platejs';
+import { property, schemaContribution } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const HashtagPlugin = definePlugin('hashtag', {
-  schema: {
+export const HashtagPlugin = definePlugin({ key: 'hashtag', build() { return [schemaContribution({
     element: {
       properties: { value: property.string({ required: true }) },
       type: 'hashtag',
       void: 'inline',
     },
-  },
-});
+  }, 'hashtag')]; } });
 ```
 
 ### 创建弹出框

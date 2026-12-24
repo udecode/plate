@@ -1,7 +1,7 @@
 import React, { useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 
 import type { Editor, Path } from '../../../core';
-import { createCoreEditorView, reviveEditorView } from '../../../core/scope';
+import { createView, reviveEditorView } from '../../../core/scope';
 import { peerViews } from '../../../dom/options';
 import {
   bindEditorPresentation,
@@ -45,7 +45,7 @@ export function NestedContentRootSlot({
 }): React.ReactElement {
   const rootView = useMemo(
     () =>
-      createCoreEditorView(editor, {
+      createView(editor, {
         root: rootKey,
         readOnly: rootOpts?.readOnly,
       }),

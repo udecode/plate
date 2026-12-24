@@ -206,7 +206,6 @@ export type EmptyText = {
   text: string;
 };
 
-export type CustomEditor<TExtensions extends readonly unknown[] = readonly []> =
-  Editor<CustomValue, TExtensions> & {
-    nodeToDecorations?: Map<ElementNode, Range[]>;
-  };
+export type CustomEditor = Editor & {
+  nodeToDecorations?: Map<ElementNode, Range[]>;
+};

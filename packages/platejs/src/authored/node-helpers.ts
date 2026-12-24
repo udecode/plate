@@ -4,13 +4,16 @@ import {
   type DocumentValue,
   type Editor,
   type ElementNode,
+  facet,
   getNodeAtDoc,
+  inputRuleFacet,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
   type Path,
   type Point,
   sameValue,
+  schemaFacet,
   type Selection,
   type TextNode,
   pathHasPrevious,
@@ -56,7 +59,7 @@ export function compositionPoint(
   const before = nodeGet(editor, path, root);
   if (!isTextNode(before) || isStruckNode(before)) return point;
   const source = before.text + text;
-  return editor.kit.inputRules.some(
+  return facet(editor, inputRuleFacet).some(
     ({ on, match }) =>
       (on ?? 'insert') === 'insert' && match && source.match(match)
   )
@@ -69,20 +72,26 @@ export function isSingleTextElement(
   type: string
 ): boolean {
   if (!editor) return false;
-  for (const entry of editor.kit.pluginsOrdered) {
-    const rawSchema = entry.handle.spec.schema as
-      | {
-          readonly elements?: Record<
-            string,
-            {
-              readonly content?: {
-                readonly allowed?: { readonly kind?: string };
-                readonly max?: number;
-              };
-            }
-          >;
-        }
-      | undefined;
+  const nodeDef = editor.state.schema.nodes.get(type);
+  if (nodeDef?.content === 'text' && nodeDef.contentMax === 1) {
+    return true;
+  }
+  for (const item of facet(editor, schemaFacet)) {
+    if (item.kind !== 'raw') continue;
+    const rawSchema =
+      item.schema && typeof item.schema === 'object'
+        ? (item.schema as {
+            readonly elements?: Record<
+              string,
+              {
+                readonly content?: {
+                  readonly allowed?: { readonly kind?: string };
+                  readonly max?: number;
+                };
+              }
+            >;
+          })
+        : undefined;
     const elSpec =
       rawSchema?.elements && Object.hasOwn(rawSchema.elements, type)
         ? rawSchema.elements[type]
@@ -104,12 +113,16 @@ export function isVoidElementLike(
   node: Descendant
 ): boolean {
   if (!isElementNode(node)) return false;
-  if (editor?.kit.schema.isVoid(node.type)) return true;
+  if (editor?.state.schema.isVoid(node.type)) return true;
   if (editor) {
-    for (const entry of editor.kit.pluginsOrdered) {
-      const rawSchema = entry.handle.spec.schema as
-        | { readonly elements?: Record<string, { readonly void?: unknown }> }
-        | undefined;
+    for (const item of facet(editor, schemaFacet)) {
+      if (item.kind !== 'raw') continue;
+      const rawSchema =
+        item.schema && typeof item.schema === 'object'
+          ? (item.schema as {
+              readonly elements?: Record<string, { readonly void?: unknown }>;
+            })
+          : undefined;
       const elSpec =
         rawSchema?.elements && Object.hasOwn(rawSchema.elements, node.type)
           ? rawSchema.elements[node.type]
@@ -142,7 +155,7 @@ export function isBlockContainerElement(
   return node.children.every(
     (child) =>
       isElementNode(child) &&
-      !editor?.kit.schema.isInline(child.type) &&
+      !editor?.state.schema.isInline(child.type) &&
       child.type !== 'link' &&
       child.type !== 'a'
   );
@@ -160,9 +173,9 @@ export function findEdgeContentBlockPath(
   for (;;) {
     const cur = getNodeAtDoc(doc, curPath, root);
     if (!cur || !isElementNode(cur)) return null;
-    const schemaDef = editor?.kit.schema.nodes.get(cur.type);
+    const schemaDef = editor?.state.schema.nodes.get(cur.type);
     const isVoid = schemaDef
-      ? Boolean(editor?.kit.schema.isVoid(cur.type))
+      ? Boolean(editor?.state.schema.isVoid(cur.type))
       : isVoidElementLike(editor, cur);
     if (isTableElement(cur) || isVoid || schemaDef?.isolating) {
       return null;

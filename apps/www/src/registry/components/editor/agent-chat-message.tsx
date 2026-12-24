@@ -3,7 +3,7 @@
 import { type FileUIPart, type UIMessage, getToolName, isToolUIPart } from 'ai';
 import { CheckIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react';
 import type { Editor } from 'platejs';
-import { nodesById, scrollEditorIntoView } from 'platejs';
+import { nodesById, scrollEditorIntoView, hasPlugin } from 'platejs';
 import { AuthoredPlugin, authoredChange } from 'platejs/authored';
 import {
   BaseCommentsPlugin,
@@ -256,41 +256,37 @@ export function AgentMessage({
   const editor = useEditor();
 
   const jumpToReceipt = (receipt: ToolReceipt) => {
-    if (receipt.threadId) {
-      const comments = editor.plugin(BaseCommentsPlugin);
+    if (
+      receipt.threadId &&
+      hasPlugin(editor, BaseCommentsPlugin) &&
+      commentsGetThread(editor, receipt.threadId)
+    ) {
+      commentsSetActive(editor, [receipt.threadId]);
+      const attachment = commentsAttachment(editor, receipt.threadId);
 
-      if (comments.installed && commentsGetThread(editor, receipt.threadId)) {
-        commentsSetActive(editor, [receipt.threadId]);
-        const attachment = commentsAttachment(editor, receipt.threadId);
+      if (attachment?.type === 'range' && attachment.status === 'attached') {
+        scrollEditorIntoView(editor, attachment.range, {
+          scrollMode: 'if-needed',
+        });
 
-        if (attachment?.type === 'range' && attachment.status === 'attached') {
-          scrollEditorIntoView(editor, attachment.range, {
-            scrollMode: 'if-needed',
-          });
+        return;
+      }
+      if (attachment?.type === 'change' && attachment.ranges[0]) {
+        scrollEditorIntoView(editor, attachment.ranges[0], {
+          scrollMode: 'if-needed',
+        });
 
-          return;
-        }
-        if (attachment?.type === 'change' && attachment.ranges[0]) {
-          scrollEditorIntoView(editor, attachment.ranges[0], {
-            scrollMode: 'if-needed',
-          });
-
-          return;
-        }
+        return;
       }
     }
 
-    if (receipt.changeId) {
-      const authored = editor.plugin(AuthoredPlugin);
+    if (receipt.changeId && hasPlugin(editor, AuthoredPlugin)) {
+      const range = authoredChange(editor, receipt.changeId)?.ranges[0];
 
-      if (authored.installed) {
-        const range = authoredChange(editor, receipt.changeId)?.ranges[0];
+      if (range) {
+        scrollEditorIntoView(editor, range, { scrollMode: 'if-needed' });
 
-        if (range) {
-          scrollEditorIntoView(editor, range, { scrollMode: 'if-needed' });
-
-          return;
-        }
+        return;
       }
     }
 

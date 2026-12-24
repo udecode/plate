@@ -10,7 +10,7 @@ docs:
     title: Import & Export
 ---
 
-Plate v54 将多个 `@platejs/*` 包合并为单一的 `platejs` 包和具名子路径，重命名了编辑器外壳组件与元素类型，并将读写统一到 `editor.read` 和 `editor.update`。
+Plate v54 将多个 `@platejs/*` 包合并为单一的 `platejs` 包和具名子路径，重命名了编辑器外壳组件与元素类型，并用可组合插件（`definePlugin`）、直接查询函数与 `editor.update((tx) => ...)` 事务替代了旧版插件与变更链。
 
 本指南用于升级现有的 Plate v53 应用。如果只需要迁移数据库中保存的 v53 JSON 文档，请查看 [文档模型](/docs/document-model) 和 [编辑器](/docs/editor)。
 
@@ -116,6 +116,12 @@ npm install platejs@beta
 +   </EditorRoot>
 + );
 ```
+
+codemod 运行后需要核对的关键契约变化：
+
+1. **编辑器创建、插件与视图：** 使用 `createEditor({ plugins, initialValue })`（React 中使用 `useCreateEditor`）创建编辑器，使用 `setPlugins(editor, plugins)` 替换已安装插件，并使用 `createView(editor, opts)` 派生视图。初始内容通过 `initialValue`（而非 `value`）传入，并使用 `platejs` 的 `isPersistedDocument(value)` 校验持久化 JSON。
+2. **自定义插件：** 用 `definePlugin({ key: 'name', requires?, build: () => [nodeSchema(...), schemaContribution(...), keymap(...), override(Command, ...), provide(lifecycleFacet, ...)] })` 替代 `createPlatePlugin` 和 `createSlatePlugin`；需要 React 配置句柄时用 `toReactPlugin(BasePlugin)` 包装。参见[插件](/docs/plugin)。
+3. **读写与命令：** 使用直接查询函数读取状态（`valueGet`、`selectionGet`、`nodesGet`、`childrenGet`、`textString`、`facet`、`hasPlugin`、`getPluginStore`、`getPluginViewStore`），在 `editor.update((tx) => { textInsert(tx, ...); })` 中调用直接写入动词，并通过 `tx.run(InsertText, ...)` 执行可覆写的命令令牌。参见[编辑器方法](/docs/editor-methods)。
 
 最小可运行的 v54 React 编辑器：
 

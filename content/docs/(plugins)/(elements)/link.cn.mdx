@@ -251,7 +251,7 @@ const allowedSchemes = usePluginStore(LinkPlugin, 'allowedSchemes');
 const href = getLinkHref(url, { allowedSchemes });
 ```
 
-编辑器没有安装 `LinkPlugin` 时，`usePluginStore` 会抛出错误。可能在没有它的编辑器中运行的代码先检查 `editor.plugin(LinkPlugin).installed`，安装时在子组件中读取 store，否则调用 `getLinkHref(url)` 使用默认协议。
+编辑器没有安装 `LinkPlugin` 时，`usePluginStore` 会抛出错误。可能在没有它的编辑器中运行的代码先检查 `hasPlugin(editor, LinkPlugin)`，安装时在子组件中读取 store，否则调用 `getLinkHref(url)` 使用默认协议。
 
 <API name="getLinkHref">
 <APIParameters>
@@ -272,10 +272,9 @@ const href = getLinkHref(url, { allowedSchemes });
 用于已存储导航地址的 schema 属性校验契约。在存储导航 URL 的自定义插件（例如标签 chip）上将其传给 `property.string(linkUrlValidation)`（或展开为 `{ required: true, ...linkUrlValidation }`），即可执行与 `LinkPlugin` 相同的存储安全下限与 schema `validationVersion`。
 
 ```tsx
-import { definePlugin, linkUrlValidation, property } from 'platejs';
+import { definePlugin, linkUrlValidation, property, schemaContribution } from 'platejs';
 
-export const TagPlugin = definePlugin('tag', {
-  schema: {
+export const TagPlugin = definePlugin({ key: 'tag', build() { return [schemaContribution({
     element: {
       properties: {
         url: property.string(linkUrlValidation),
@@ -283,8 +282,7 @@ export const TagPlugin = definePlugin('tag', {
       },
       void: 'inline',
     },
-  },
-});
+  }, 'tag')]; } });
 ```
 
 `linkUrlValidation.validate(value)` 接受空字符串、不以 `//` 开头的相对 URL，以及不在可执行脚本下限（`javascript:`、`vbscript:`、`data:`、`blob:`、`filesystem:`）内的有效绝对 URL，并拒绝控制字符和反斜杠。渲染时请使用 `getLinkHref` 按 `allowedSchemes` 检查。

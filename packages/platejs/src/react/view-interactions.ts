@@ -5,6 +5,9 @@ import {
   type DOMHostPortApi,
   type Editor,
   type ElementNode,
+  facet,
+  hasPlugin,
+  injectFacet,
   type Path,
   isElementNode,
   isTextNode,
@@ -243,11 +246,11 @@ export function attachViewInteractions({
       boundaries.push(boundary);
     }
   };
-  if (registry && editor.kit.pluginsByKey.has('code')) syncCodeBoundaries();
+  if (registry && hasPlugin(editor, 'code')) syncCodeBoundaries();
   onCleanup(clearBoundaries);
   const syncNativeInjectNodeProps = (syncKeyed = false) => {
     syncNativeNodeSelectionAttrs();
-    if (!editor.kit.injects?.length) {
+    if (!facet(editor, injectFacet).length) {
       overlaysHost?.restoreNativeInject();
       return;
     }
@@ -397,10 +400,7 @@ export function attachViewInteractions({
 
       const docOrSwap = commit.docChanged || commit.sessionSwapped;
       if (commit.selectionChanged || docOrSwap || commit.kitChanged) {
-        if (
-          registry &&
-          (boundaries.length || editor.kit.pluginsByKey.has('code'))
-        ) {
+        if (registry && (boundaries.length || hasPlugin(editor, 'code'))) {
           syncCodeBoundaries();
         }
         syncNativeInjectNodeProps(Boolean(docOrSwap || commit.kitChanged));

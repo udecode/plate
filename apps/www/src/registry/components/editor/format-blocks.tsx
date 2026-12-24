@@ -16,7 +16,7 @@ import {
   type Descendant,
   type Editor,
   type PluginTransaction,
-  createEditorView,
+  createView,
   isElementType,
   isTextNode,
   nodeText,
@@ -28,6 +28,7 @@ import {
   nodesSet,
   selectionGet,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import {
@@ -484,11 +485,11 @@ export function proposeStyleBlueprintPlan(
   plan: StyleBlueprintApplyPlan,
   targetNodes: readonly JsonNode[]
 ): string | null {
-  if (!editor.plugin(AuthoredPlugin).installed) return null;
+  if (!hasPlugin(editor, AuthoredPlugin)) return null;
   const changeId = `format-transfer:${crypto.randomUUID()}`;
   let changed = false;
 
-  createEditorView(editor, {
+  createView(editor, {
     authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
   }).update((tx) => {
     tx.history.newBatch();
@@ -552,7 +553,7 @@ function proposeRewrite(
   targetNodes: readonly JsonNode[]
 ): number {
   let count = 0;
-  createEditorView(editor, {
+  createView(editor, {
     authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
   }).update((tx) => {
     tx.history.newBatch();
@@ -711,7 +712,7 @@ export function FormatAiComposer({
     const block = blocks.find((candidate) => candidate.slug === slug);
     if (!block) return;
     const at = selectionGet(editor) ? undefined : readTarget().length;
-    createEditorView(editor, {
+    createView(editor, {
       authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
     }).update((tx) => {
       tx.history.newBatch();

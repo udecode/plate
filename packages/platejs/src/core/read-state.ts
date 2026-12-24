@@ -1,5 +1,6 @@
 import type { ChunkedList } from './chunk-list';
 import type { Editor } from './editor-types';
+import type { CompiledPlugins } from './plugin-core';
 import type { CompiledSchema } from './schema';
 import type {
   Descendant,
@@ -14,6 +15,7 @@ export interface ReadState {
   readonly destroyed: boolean;
   readonly doc: DocumentValue;
   readonly docVersion: number;
+  readonly editor?: Editor;
   readonly findNodeEntry?: (
     at: unknown,
     root?: string,
@@ -28,6 +30,7 @@ export interface ReadState {
   readonly getField?: <T>(field: { readonly initial: () => T }) => T;
   readonly getNodeKey?: (node: object) => NodeKey;
   readonly isProjected: boolean;
+  readonly plugins: CompiledPlugins;
   readonly readOnly: boolean;
   readonly root?: string;
   readonly schema: CompiledSchema;
@@ -48,6 +51,7 @@ export interface EditorState extends Reader {
   readonly doc: DocumentValue;
   readonly docVersion: number;
   readonly isProjected: boolean;
+  readonly plugins: CompiledPlugins;
   readonly readOnly: boolean;
   readonly root?: string;
   readonly schema: CompiledSchema;
@@ -59,7 +63,9 @@ export interface EditorState extends Reader {
 
 /** Scoped or lensed editor view implementing `Editor` and `Reader`. */
 export interface EditorView extends Editor {
-  readonly options?: Readonly<Record<string, unknown>>;
+  readonly destroy: () => void;
+  readonly editor: Editor;
+  readonly options: Readonly<Record<string, unknown>>;
 }
 
 /** Extracts the `ReadState` backing any `Reader` (`Editor`, `EditorView`, `Tx`, or `EditorState`). */

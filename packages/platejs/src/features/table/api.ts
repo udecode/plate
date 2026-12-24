@@ -1,13 +1,14 @@
 import {
+  canUpdate,
   type Editor,
   type ElementNode,
   isElementNode,
   type NodeKey,
+  nodesInsert,
   type Path,
+  pluginOptions,
   type Selection,
   type Transaction,
-  canUpdate,
-  nodesInsert,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -89,7 +90,7 @@ export function resolveTableConfig(
   const raw =
     override ??
     TABLE_CONFIG_GETTERS.get(getRawSession(editor))?.() ??
-    editor.kit?.pluginsByKey?.get('table')?.options ??
+    pluginOptions<TablePluginOptions>(editor, 'table') ??
     defaultTableOptions;
   return raw.initialState
     ? { ...(raw.initialState as TablePluginOptions), ...raw }
@@ -365,11 +366,13 @@ export const tableInsertTable = (
   if (!Number.isSafeInteger(index) || index < 0) return false;
   if (!('tx' in target)) {
     const editor = resolveTableTxEditor(target);
-    const types = resolveSchemaTableTypes(target.schema ?? editor?.kit?.schema);
+    const types = resolveSchemaTableTypes(
+      target.schema ?? editor?.state?.schema
+    );
     nodesInsert(target, [createTableNode(rows, cols, types)], { at: [index] });
     return true;
   }
-  const types = resolveSchemaTableTypes(target.kit?.schema);
+  const types = resolveSchemaTableTypes(target.state?.schema);
   const committed = target.tx((tx) => {
     nodesInsert(tx, [createTableNode(rows, cols, types)], { at: [index] });
   });

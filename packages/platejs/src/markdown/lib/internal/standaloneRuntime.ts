@@ -7,6 +7,8 @@ import {
   type ElementNode,
   isElementNode,
   isTextNode,
+  markSchema,
+  nodeSchema,
 } from '../../../core';
 import type { EditorDocumentValue } from './coreCompat';
 import {
@@ -29,17 +31,26 @@ const makeStandaloneBlock = (
   }>
 ) =>
   definePlugin({
+    build: () => [
+      nodeSchema(
+        {
+          ...(extra?.content ? { content: extra.content } : {}),
+          ...(extra?.inline ? { inline: true } : {}),
+          ...(extra?.object ? { object: true } : {}),
+          ...(extra?.void ? { void: true } : {}),
+          type: nodeType,
+        },
+        key
+      ),
+    ],
     key,
-    node: {
-      ...(extra?.content ? { content: extra.content } : {}),
-      ...(extra?.inline ? { inline: true } : {}),
-      ...(extra?.object ? { object: true } : {}),
-      ...(extra?.void ? { void: true } : {}),
-      type: nodeType,
-    },
   });
 
-const makeStandaloneMark = (key: string) => definePlugin({ key });
+const makeStandaloneMark = (key: string) =>
+  definePlugin({
+    build: () => [markSchema(key)],
+    key,
+  });
 
 const STANDALONE_PLUGINS = [
   makeStandaloneBlock('paragraph', 'paragraph'),

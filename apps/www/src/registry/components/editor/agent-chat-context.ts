@@ -14,6 +14,7 @@ import {
   childrenGet,
   nodesEntries,
   selectionGet,
+  hasPlugin,
 } from 'platejs';
 import type { EditorAgent } from 'platejs/ai';
 import {
@@ -269,9 +270,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
   const activeCommentId = React.useSyncExternalStore(
     React.useCallback(
       (onChange: () => void) => {
-        const commentsPlugin = editor.plugin(BaseCommentsPlugin);
-
-        if (!commentsPlugin.installed) return () => {};
+        if (!hasPlugin(editor, BaseCommentsPlugin)) return () => {};
 
         const stopActive = commentsSubscribeActive(editor, onChange);
         const stopSnapshot = commentsSubscribeSnapshot(editor, onChange);
@@ -289,10 +288,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
     ),
     () => {
       if (!agent.comments) return null;
-
-      const commentsPlugin = editor.plugin(BaseCommentsPlugin);
-
-      if (!commentsPlugin.installed) return null;
+      if (!hasPlugin(editor, BaseCommentsPlugin)) return null;
 
       const activeIds = commentsActiveIds(editor);
       const selection = selectionGet(editor);

@@ -85,7 +85,7 @@ All adapters implement the 5-method `StorageAdapter` contract (`load`, `loadRang
 
 ## Exporting, importing, and cold merge
 
-Exchange binary oplog payloads between peers, devices, or files using `editor.api.localSync` (or directly via `createLocalOplog`):
+Exchange binary oplog payloads between peers, devices, or files using `localSyncExport` / `localSyncImportBatch` from `platejs/sync` (or directly via `createLocalOplog`):
 
 ```ts
 const delta = await localSyncExport(editorA, {

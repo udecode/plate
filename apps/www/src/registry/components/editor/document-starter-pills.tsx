@@ -10,6 +10,8 @@ import {
   getEditableElement,
   rootGet,
   rootsGet,
+  pluginElementType,
+  hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredGroups } from 'platejs/authored';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
@@ -29,10 +31,9 @@ export type DocumentStarterItem = Readonly<{
  */
 export function isBlankDocumentEditor(editor: Editor, root?: string): boolean {
   if (editor.state.readOnly) return false;
-
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (authored.installed && authoredGroups(editor).length > 0) return false;
+  if (hasPlugin(editor, AuthoredPlugin) && authoredGroups(editor).length > 0) {
+    return false;
+  }
 
   const children =
     root && root !== 'main'
@@ -47,7 +48,7 @@ export function isBlankDocumentEditor(editor: Editor, root?: string): boolean {
 
   return (
     isElementNode(block) &&
-    block.type === editor.plugin(BaseParagraphPlugin).schema.type &&
+    block.type === pluginElementType(editor, BaseParagraphPlugin) &&
     block.listType === undefined &&
     block.children.every((child) => isTextNode(child)) &&
     nodeText(block).length === 0

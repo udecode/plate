@@ -49,21 +49,15 @@ export function isReparentedCellContent(el: HTMLElement): boolean {
   return Boolean(lp && !lp.contains(el));
 }
 
-export function isEditorElementHost(el: Element): boolean {
-  return (
-    getAttr(el, ATTR_FOREIGN) !== 'sliced-slot' &&
-    (isElDom(el) || isWidgetHost(el))
-  );
-}
+export const isEditorElementHost = (el: Element): boolean =>
+  getAttr(el, ATTR_FOREIGN) !== 'sliced-slot' &&
+  (isElDom(el) || isWidgetHost(el));
 
-export function isDecorationChrome(el: Element): boolean {
-  return (
-    hasAttr(el, ATTR_DECORATION_WIDGET) ||
-    hasAttr(el, ATTR_DECORATION_REPLACE) ||
-    hasAttr(el, ATTR_FOREIGN) ||
-    hasAttr(el, 'data-editor-spacer')
-  );
-}
+export const isDecorationChrome = (el: Element): boolean =>
+  hasAttr(el, ATTR_DECORATION_WIDGET) ||
+  hasAttr(el, ATTR_DECORATION_REPLACE) ||
+  hasAttr(el, ATTR_FOREIGN) ||
+  hasAttr(el, 'data-editor-spacer');
 
 export const isOutsideContent = (el: Element) =>
   hasAttr(el, ATTR_WIDGET_PORTAL) ||

@@ -182,9 +182,12 @@ export const getDocumentListOrdinal = (
         ? (document.roots[root] ?? [])
         : [];
 
-  // Walk container-by-container so sibling lists inside tables/blockquotes count independently.
+  const sharedCounters = new Map<string, Map<number, number>>();
+
+  // Walk container-by-container so anonymous sibling lists inside tables/blockquotes count independently,
+  // while explicit listId lists continue numbering across nested containers.
   const searchChildren = (nodes: readonly Descendant[]): number | undefined => {
-    const counters = new Map<string, Map<number, number>>();
+    const localCounters = new Map<string, Map<number, number>>();
     let activeListKey: string | null = null;
 
     for (const node of nodes) {
@@ -192,10 +195,12 @@ export const getDocumentListOrdinal = (
       const rec = node as Record<string, unknown>;
       if (rec.listType === 'numbered') {
         const depth = listItemDepth(node);
-        const listKey =
+        const explicitId =
           typeof rec.listId === 'string' && rec.listId.length > 0
             ? rec.listId
-            : DEFAULT_LIST_ID;
+            : null;
+        const listKey = explicitId ?? DEFAULT_LIST_ID;
+        const counters = explicitId ? sharedCounters : localCounters;
         let depthMap = counters.get(listKey);
         if (
           !depthMap ||
@@ -223,18 +228,15 @@ export const getDocumentListOrdinal = (
 
         const restart =
           typeof rec.listRestart === 'number' &&
-          Number.isSafeInteger(rec.listRestart) &&
-          rec.listRestart >= 1
+          Number.isSafeInteger(rec.listRestart)
             ? rec.listRestart
             : undefined;
         const start =
           typeof rec.listStart === 'number' &&
-          Number.isSafeInteger(rec.listStart) &&
-          rec.listStart >= 1
+          Number.isSafeInteger(rec.listStart)
             ? rec.listStart
             : typeof levelRule?.start === 'number' &&
-                Number.isSafeInteger(levelRule.start) &&
-                levelRule.start >= 1
+                Number.isSafeInteger(levelRule.start)
               ? levelRule.start
               : 1;
 
@@ -566,30 +568,29 @@ export const coalesceAdjacentText = <T extends Descendant>(
 
 const BLOCK_EXCERPT_SEPARATOR = ' · ';
 
-export const readCommentExcerpt = (editor: Editor, range: Range): string =>
-  editor.read((state) => {
-    const blocks = nodesBlocks(state, { at: range, mode: 'lowest' });
+export const readCommentExcerpt = (editor: Editor, range: Range): string => {
+  const blocks = nodesBlocks(editor, { at: range, mode: 'lowest' });
 
-    if (blocks.length <= 1) {
-      return textString(state, range);
+  if (blocks.length <= 1) {
+    return textString(editor, range);
+  }
+
+  const fragments: string[] = [];
+
+  for (const [block] of blocks) {
+    const blockRange = rangesGet(editor, block);
+    if (!blockRange) continue;
+
+    const clipped = rangeIntersection(range, blockRange);
+    if (!clipped) continue;
+
+    const fragment = textString(editor, clipped).trim();
+    if (fragment.length > 0) {
+      fragments.push(fragment);
     }
+  }
 
-    const fragments: string[] = [];
-
-    for (const [block] of blocks) {
-      const blockRange = rangesGet(state, block);
-      if (!blockRange) continue;
-
-      const clipped = rangeIntersection(range, blockRange);
-      if (!clipped) continue;
-
-      const fragment = textString(state, clipped).trim();
-      if (fragment.length > 0) {
-        fragments.push(fragment);
-      }
-    }
-
-    return fragments.length > 0
-      ? fragments.join(BLOCK_EXCERPT_SEPARATOR)
-      : textString(state, range);
-  });
+  return fragments.length > 0
+    ? fragments.join(BLOCK_EXCERPT_SEPARATOR)
+    : textString(editor, range);
+};

@@ -75,12 +75,6 @@ const deletedPlatePluginDefinitionKeys = new Set([
   'tx',
   'validateConfiguration',
 ]);
-const deletedPlitePluginDefinitionKeys = new Set([
-  'config',
-  'state',
-  'tx',
-  'validateConfiguration',
-]);
 const deletedPluginContractSymbols = new Set(['InferConfig']);
 const factoryOnlyCapabilityKeys = new Set([
   'api',
@@ -133,10 +127,17 @@ const collectFenceDefinedPluginTypes = (ast) => {
     if (
       node.type === 'CallExpression' &&
       node.callee?.type === 'Identifier' &&
-      pluginFactoryNamePattern.test(node.callee.name) &&
-      node.arguments[0]?.type === 'StringLiteral'
+      pluginFactoryNamePattern.test(node.callee.name)
     ) {
-      names.add(node.arguments[0].value);
+      const first = node.arguments[0];
+      if (first?.type === 'StringLiteral') {
+        names.add(first.value);
+      } else if (first?.type === 'ObjectExpression') {
+        const keyProp = getObjectProperty(first, 'key')?.value;
+        if (keyProp?.type === 'StringLiteral') {
+          names.add(keyProp.value);
+        }
+      }
     }
   });
   return names;
@@ -653,42 +654,31 @@ export const createPluginAuditor = ({
           !isHeadlessPluginCreator);
 
       if (
-        !isPlitePluginCreator &&
-        (isHeadlessPluginCreator || isReactPluginCreator)
+        isPlitePluginCreator ||
+        isHeadlessPluginCreator ||
+        isReactPluginCreator
       ) {
-        if (node.arguments.length !== 2) {
-          report(node, `${node.callee.name} requires (name, definition)`);
-        }
-        if (getTypeArgCount(node) > 0) {
+        if (node.arguments.length !== 1) {
           report(
             node,
-            'Plate plugin factory infers one definition from the author object'
+            `${node.callee.name} requires a single { key, build } options object`
           );
         }
-        auditAuthorProperties(node.arguments[1], {
-          checkFormats: true,
-          deletedKeys: deletedPlatePluginDefinitionKeys,
-          flavor: 'Plate',
-          forbidHeadlessComponent: isHeadlessPluginCreator,
-          forbidKey: true,
-        });
-      }
-
-      if (isPlitePluginCreator) {
-        if (node.arguments.length !== 2) {
-          report(node, 'definePlugin requires (name, definition)');
-        }
-        if (getTypeArgCount(node) > 0) {
-          report(
-            node,
-            'definePlugin infers one definition from its author object'
-          );
-        }
-        if (node.arguments[1]) {
-          auditAuthorProperties(node.arguments[1], {
-            checkPliteConfig: true,
-            deletedKeys: deletedPlitePluginDefinitionKeys,
-            flavor: 'Plite',
+        const specArg = node.arguments[0];
+        if (specArg?.type === 'ObjectExpression') {
+          if (!getObjectProperty(specArg, 'key')) {
+            report(specArg, 'definePlugin requires a non-empty key property');
+          }
+          if (!getObjectProperty(specArg, 'build')) {
+            report(
+              specArg,
+              'definePlugin requires a build() function returning facets/overrides'
+            );
+          }
+          auditAuthorProperties(specArg, {
+            checkFormats: false,
+            deletedKeys: deletedPlatePluginDefinitionKeys,
+            flavor: isPlitePluginCreator ? 'Plite' : 'Plate',
           });
         }
       }
@@ -778,17 +768,21 @@ export const createPluginAuditor = ({
     auditPluginSchemaElement(node) {
       if (
         node?.type !== 'CallExpression' ||
-        node.callee.type !== 'Identifier' ||
-        !pluginFactoryNamePattern.test(node.callee.name)
+        node.callee.type !== 'Identifier'
       ) {
         return;
       }
 
-      const declaration = node.arguments[1];
-
-      if (declaration?.type !== 'ObjectExpression') return;
-
-      const schemaValue = getObjectProperty(declaration, 'schema')?.value;
+      let schemaValue;
+      if (node.callee.name === 'schemaContribution') {
+        schemaValue = node.arguments[0];
+      } else if (pluginFactoryNamePattern.test(node.callee.name)) {
+        const declaration = node.arguments[1];
+        if (declaration?.type !== 'ObjectExpression') return;
+        schemaValue = getObjectProperty(declaration, 'schema')?.value;
+      } else {
+        return;
+      }
 
       if (schemaValue?.type !== 'ObjectExpression') return;
 

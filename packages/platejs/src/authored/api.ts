@@ -234,7 +234,7 @@ export const authoredSubscribeRefusals = (
 const resolveAuthoredTarget = (target: Editor | Transaction): Editor => {
   if (TX_DRAFT in target) {
     const ed =
-      getTxScope(target as Transaction)?.txEditor ??
+      getTxScope(target)?.txEditor ??
       (target as unknown as Record<symbol, Editor | undefined>)[
         TX_SURFACE_EDITOR
       ] ??
@@ -278,7 +278,7 @@ export const authoredPropose = (
   const port = editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
   if (!port?.activateTxPropose) {
     throw new Error(
-      'AuthoredPlugin is not installed on this editor. Add AuthoredPlugin to plugins/extensions first.'
+      'AuthoredPlugin is not installed on this editor. Add AuthoredPlugin to plugins first.'
     );
   }
   return port.activateTxPropose(opts);

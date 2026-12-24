@@ -18,6 +18,8 @@ import {
   selectionGet,
   selectionGridCells,
   selectionNodeEntries,
+  hasPlugin,
+  pluginShortcuts,
 } from 'platejs';
 import {
   BaseLockPlugin,
@@ -58,15 +60,12 @@ import { lockValue } from './values/lock-value';
 
 function LockToolbar() {
   const editor = useEditor();
-  const lockPlugin = editor.plugin(LockPlugin);
-  const lockKeys = lockPlugin.installed
-    ? lockPlugin.shortcuts.toggle?.keys
+  const lockKeys = hasPlugin(editor, LockPlugin)
+    ? pluginShortcuts(editor, LockPlugin).toggle?.keys
     : undefined;
   const state = useEditorSelector(
     (currentEditor) => {
-      const lock = currentEditor.plugin(BaseLockPlugin);
-
-      if (!lock.installed) {
+      if (!hasPlugin(currentEditor, BaseLockPlugin)) {
         return {
           allCells: false,
           allOwnLocked: false,
@@ -75,7 +74,8 @@ function LockToolbar() {
         };
       }
 
-      const targetKeys = currentEditor.read((view) => {
+      const targetKeys = (() => {
+        const view = currentEditor;
         const selection = selectionGet(view);
 
         if (!selection) return [] as NodeKey[];
@@ -212,7 +212,7 @@ function LockToolbar() {
         }
 
         return [...keys];
-      });
+      })();
 
       const eligibleKeys: NodeKey[] = [];
       let inheritedCount = 0;

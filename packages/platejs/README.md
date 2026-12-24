@@ -62,11 +62,13 @@ export function MyEditor() {
 }
 ```
 
-Read and update committed editor state through grouped APIs:
+Read and update committed editor state through direct helpers:
 
 ```ts
-const value = editor.read.value();
-editor.update.bold.toggle();
+import { boldToggle, valueGet } from 'platejs';
+
+const value = valueGet(editor);
+boldToggle(editor);
 ```
 
 ## Key Entrypoints

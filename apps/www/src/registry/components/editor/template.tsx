@@ -17,7 +17,9 @@ import {
 } from 'lucide-react';
 import {
   createEditor,
+  type DocumentValue,
   type EditorDocumentValue,
+  type ElementNode,
   type PluginReference,
   nodesAbove,
   nodesBlock,
@@ -142,13 +144,19 @@ const TEMPLATE_RULE_EXCLUDED_TYPES = new Set([
  * indicators directly through `inject.nodeProps` so `tableRow` and `details`
  * keep valid native HTML structure with zero wrapper DOM nodes.
  */
-export const TemplateRulePlugin = toReactPlugin(BaseTemplateRulePlugin).extend({
+export const TemplateRulePlugin = toReactPlugin(BaseTemplateRulePlugin, {
   editOnly: { inject: true },
   inject: {
     isBlock: true,
     nodeProps: {
       nodeKey: TEMPLATE_RULE_KEY,
-      transformProps: ({ element, nodeValue }) => {
+      transformProps: ({
+        element,
+        nodeValue,
+      }: {
+        readonly element?: ElementNode;
+        readonly nodeValue: unknown;
+      }) => {
         if (
           !element ||
           TEMPLATE_RULE_EXCLUDED_TYPES.has(element.type) ||
@@ -3145,7 +3153,7 @@ export function TemplateMailMergePanel({
   const previewEditor = React.useMemo(() => {
     if (!activePacket || !activePacket.ok) return null;
     return createEditor({
-      initialValue: activePacket.document,
+      initialValue: activePacket.document as DocumentValue,
       plugins: [...plugins],
     });
   }, [activePacket, plugins]);

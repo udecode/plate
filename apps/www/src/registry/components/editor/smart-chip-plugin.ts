@@ -1,17 +1,24 @@
 import {
   type BaseInputRule,
+  type CodecEntry,
   type ElementOf,
   type InsertDataInputRuleReadContext,
   type NodeInsertOptions,
   type Path,
+  type PluginInputRule,
   BaseLinkPlugin,
   defineInputRule,
   definePlugin,
+  docxRule,
+  htmlRule,
+  inputRuleFacet,
   linkUrlValidation,
-  locateAt,
+  markdownRule,
+  plainTextRule,
   property,
+  provide,
+  schemaContribution,
   type Transaction,
-  txLocate,
   isElementNode,
   isTextNode,
   nodeText,
@@ -31,6 +38,7 @@ import {
   textInsert,
   marksGet,
   selectionGet,
+  hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { BaseLockPlugin, isLocked } from 'platejs/lock';
@@ -122,7 +130,7 @@ export function insertSmartChip(
 
   if (trailingSpace) {
     const nextSelection = tx.selection();
-    if (nextSelection) {
+    if (nextSelection?.kind === 'text') {
       const blockEntry = nodesAbove(tx, {
         at: nextSelection.focus,
         match: (node) => isElementNode(node) && tx.schema.isBlock(node),
@@ -167,145 +175,165 @@ export function setSmartChipAppearance(
   return true;
 }
 
-export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: {
-        encode: ({ node }) => {
-          const parsed = parseSmartChipUrl(node.url);
-          if (!parsed) {
-            return { kind: 'text', text: node.url };
-          }
+export interface BaseSmartChipPluginOptions {
+  readonly inputRules?: ReadonlyArray<BaseInputRule | PluginInputRule>;
+}
 
-          return {
-            children: [{ kind: 'text', text: parsed.fallbackLabel }],
-            kind: 'link',
-            url: parsed.canonicalUrl,
-          };
+export const BaseSmartChipPlugin = definePlugin<BaseSmartChipPluginOptions>({
+  key: SMART_CHIP_TYPE,
+  options: { inputRules: undefined },
+  build: ({ options }) => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            appearance: property.string({
+              validate: (value): value is SmartChipAppearance =>
+                isValidSmartChipAppearance(value),
+              validationVersion: 1,
+            }),
+            url: property.string({
+              required: true,
+              validate: (value): value is string =>
+                typeof value === 'string' &&
+                linkUrlValidation.validate(value) &&
+                isCanonicalSmartChipUrl(value),
+              validationVersion: 1,
+            }),
+          },
+          void: 'markable-inline',
         },
       },
-      html: {
-        decode: ({ element, preserve }) => {
-          const href = element.getAttribute('href');
-          if (!href) return undefined;
-
-          const parsed = parseSmartChipUrl(href);
-          if (!parsed || !linkUrlValidation.validate(parsed.canonicalUrl)) {
-            return undefined;
-          }
-
-          const rawAppearance = element.getAttribute(
-            HTML_SMART_CHIP_APPEARANCE_ATTR
-          );
-          const appearance = isValidSmartChipAppearance(rawAppearance)
-            ? rawAppearance
-            : undefined;
-
-          preserve('href', HTML_SMART_CHIP_ATTR);
-          if (appearance) {
-            preserve(HTML_SMART_CHIP_APPEARANCE_ATTR);
-          }
-
-          return {
-            ...(appearance ? { appearance } : {}),
-            children: [{ text: '' }],
-            url: parsed.canonicalUrl,
-          };
-        },
-        encode: ({ content, node, preserve }) => {
-          const url = typeof node.url === 'string' ? node.url : '';
-          const parsed = parseSmartChipUrl(url);
-          if (!parsed) {
-            return {
-              children: [content, { text: url }],
-              tag: 'span',
-            };
-          }
-          preserve('url');
-          const appearance = isValidSmartChipAppearance(node.appearance)
-            ? node.appearance
-            : undefined;
-          if (appearance) {
-            preserve('appearance');
-          }
-
-          return {
-            attributes: {
-              ...(appearance
-                ? { [HTML_SMART_CHIP_APPEARANCE_ATTR]: appearance }
-                : {}),
-              [HTML_SMART_CHIP_ATTR]: 'true',
-              href: parsed.canonicalUrl,
-            },
-            children: [content, { text: parsed.fallbackLabel }],
-            tag: 'a',
-          };
-        },
-        match: [{ attributes: { [HTML_SMART_CHIP_ATTR]: true }, tag: 'a' }],
-        // Priority 14 avoids colliding with BaseInlineEquationPlugin (11) and BaseEquationPlugin (12).
-        priority: 14,
-      },
-      markdown: {
-        encode: ({ encodePhrasing, node, preserve }) => {
-          const parsed = parseSmartChipUrl(node.url);
-          const rawLeaf = node.children[0];
-          const leaf = isTextNode(rawLeaf) ? rawLeaf : { text: '' };
-          if (!parsed) {
-            return encodePhrasing([{ ...leaf, text: node.url }]);
-          }
-          preserve('url');
-
-          return {
-            children: encodePhrasing([{ ...leaf, text: parsed.fallbackLabel }]),
-            type: 'link',
-            url: parsed.canonicalUrl,
-          };
-        },
-      },
-      plainText: {
-        encode: ({ node }) => {
-          const parsed = parseSmartChipUrl(node.url);
-
-          return parsed
-            ? `${parsed.fallbackLabel} (${parsed.canonicalUrl})`
-            : '';
-        },
-      },
-    }),
-  schema: {
-    element: {
-      properties: {
-        appearance: property.string({
-          validate: (value): value is SmartChipAppearance =>
-            isValidSmartChipAppearance(value),
-          validationVersion: 1,
-        }),
-        url: property.string({
-          required: true,
-          validate: (value): value is string =>
-            typeof value === 'string' &&
-            linkUrlValidation.validate(value) &&
-            isCanonicalSmartChipUrl(value),
-          validationVersion: 1,
-        }),
-      },
-      void: 'markable-inline',
-    },
-  },
-  update: ({ schema: { type }, tx }) => ({
-    insert: txLocate(
-      locateAt(1),
-      (
-        input: Readonly<{ appearance?: SmartChipAppearance; url: string }>,
-        options: SmartChipInsertOptions = {}
-      ) => insertSmartChip(tx, input, options, type)
+      SMART_CHIP_TYPE
     ),
-    setAppearance: txLocate(
-      locateAt(1),
-      (appearance: SmartChipAppearance, options?: Readonly<{ at?: Path }>) =>
-        setSmartChipAppearance(tx, appearance, options, type)
+    ...(options.inputRules ?? []).map((rule) =>
+      provide(inputRuleFacet, {
+        ...(rule as PluginInputRule),
+        plugin: { key: SMART_CHIP_TYPE, name: SMART_CHIP_TYPE },
+      })
     ),
-  }),
+    docxRule(SMART_CHIP_TYPE, {
+      encode: ({ node }: Readonly<{ node: Readonly<{ url: string }> }>) => {
+        const parsed = parseSmartChipUrl(node.url);
+        if (!parsed) {
+          return { kind: 'text', text: node.url };
+        }
+
+        return {
+          children: [{ kind: 'text', text: parsed.fallbackLabel }],
+          kind: 'link',
+          url: parsed.canonicalUrl,
+        };
+      },
+    } as unknown as CodecEntry),
+    htmlRule(SMART_CHIP_TYPE, {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{ getAttribute: (name: string) => string | null }>;
+        preserve: (...attrs: string[]) => void;
+      }>) => {
+        const href = element.getAttribute('href');
+        if (!href) return undefined;
+
+        const parsed = parseSmartChipUrl(href);
+        if (!parsed || !linkUrlValidation.validate(parsed.canonicalUrl)) {
+          return undefined;
+        }
+
+        const rawAppearance = element.getAttribute(
+          HTML_SMART_CHIP_APPEARANCE_ATTR
+        );
+        const appearance = isValidSmartChipAppearance(rawAppearance)
+          ? rawAppearance
+          : undefined;
+
+        preserve('href', HTML_SMART_CHIP_ATTR);
+        if (appearance) {
+          preserve(HTML_SMART_CHIP_APPEARANCE_ATTR);
+        }
+
+        return {
+          ...(appearance ? { appearance } : {}),
+          children: [{ text: '' }],
+          url: parsed.canonicalUrl,
+        };
+      },
+      encode: ({
+        content,
+        node,
+        preserve,
+      }: Readonly<{
+        content: unknown;
+        node: Readonly<{ appearance?: unknown; url?: unknown }>;
+        preserve: (...keys: string[]) => void;
+      }>) => {
+        const url = typeof node.url === 'string' ? node.url : '';
+        const parsed = parseSmartChipUrl(url);
+        if (!parsed) {
+          return {
+            children: [content, { text: url }],
+            tag: 'span',
+          };
+        }
+        preserve('url');
+        const appearance = isValidSmartChipAppearance(node.appearance)
+          ? node.appearance
+          : undefined;
+        if (appearance) {
+          preserve('appearance');
+        }
+
+        return {
+          attributes: {
+            ...(appearance
+              ? { [HTML_SMART_CHIP_APPEARANCE_ATTR]: appearance }
+              : {}),
+            [HTML_SMART_CHIP_ATTR]: 'true',
+            href: parsed.canonicalUrl,
+          },
+          children: [content, { text: parsed.fallbackLabel }],
+          tag: 'a',
+        };
+      },
+      match: [{ attributes: { [HTML_SMART_CHIP_ATTR]: true }, tag: 'a' }],
+      // Priority 14 avoids colliding with BaseInlineEquationPlugin (11) and BaseEquationPlugin (12).
+      priority: 14,
+    } as unknown as CodecEntry),
+    markdownRule(SMART_CHIP_TYPE, {
+      encode: ({
+        encodePhrasing,
+        node,
+        preserve,
+      }: Readonly<{
+        encodePhrasing: (nodes: readonly unknown[]) => unknown;
+        node: Readonly<{ children: readonly unknown[]; url: string }>;
+        preserve: (...keys: string[]) => void;
+      }>) => {
+        const parsed = parseSmartChipUrl(node.url);
+        const rawLeaf = node.children[0];
+        const leaf = isTextNode(rawLeaf) ? rawLeaf : { text: '' };
+        if (!parsed) {
+          return encodePhrasing([{ ...leaf, text: node.url }]);
+        }
+        preserve('url');
+
+        return {
+          children: encodePhrasing([{ ...leaf, text: parsed.fallbackLabel }]),
+          type: 'link',
+          url: parsed.canonicalUrl,
+        };
+      },
+    } as unknown as CodecEntry),
+    plainTextRule(SMART_CHIP_TYPE, {
+      encode: ({ node }: Readonly<{ node: Readonly<{ url: string }> }>) => {
+        const parsed = parseSmartChipUrl(node.url);
+
+        return parsed ? `${parsed.fallbackLabel} (${parsed.canonicalUrl})` : '';
+      },
+    } as unknown as CodecEntry),
+  ],
 });
 
 /**
@@ -319,7 +347,13 @@ export const SmartChipRules = {
       ...options,
       followUp: ({ tx }, match: PasteSmartChipMatch) => {
         const selection = tx.selection();
-        if (!selection || !rangeIsCollapsed(selection)) return;
+        if (
+          !selection ||
+          selection.kind !== 'text' ||
+          !rangeIsCollapsed(selection)
+        ) {
+          return;
+        }
         if (match.root !== selectionRoot(selection)) return;
 
         const blockEntry = nodesAbove(tx, {
@@ -453,14 +487,13 @@ export const SmartChipRules = {
         if (activeMarks && 'code' in activeMarks && activeMarks.code === true) {
           return undefined;
         }
-
-        const lock = context.editor.plugin(BaseLockPlugin);
-        if (lock.installed && isLocked(context.editor, selection)) {
+        if (
+          hasPlugin(context.editor, BaseLockPlugin) &&
+          isLocked(context.editor, selection)
+        ) {
           return undefined;
         }
-
-        const authored = context.editor.plugin(AuthoredPlugin);
-        if (authored.installed) {
+        if (hasPlugin(context.editor, AuthoredPlugin)) {
           const view = authoredView(context.editor);
           if (view.intent === 'propose') return undefined;
           if (
@@ -471,10 +504,8 @@ export const SmartChipRules = {
             return undefined;
           }
         }
-
-        const linkPlugin = context.editor.plugin(BaseLinkPlugin);
         if (
-          linkPlugin.installed &&
+          hasPlugin(context.editor, BaseLinkPlugin) &&
           nodesAbove(context.editor, {
             at: selection.anchor,
             type: BaseLinkPlugin,
@@ -500,8 +531,8 @@ export const SmartChipRules = {
         return {
           blockKey,
           canonicalUrl: parsed.canonicalUrl,
-          hasLinkPlugin: linkPlugin.installed,
-          hasLockPlugin: lock.installed,
+          hasLinkPlugin: hasPlugin(context.editor, BaseLinkPlugin),
+          hasLockPlugin: hasPlugin(context.editor, BaseLockPlugin),
           rawText,
           root: selectionRoot(selection),
         };

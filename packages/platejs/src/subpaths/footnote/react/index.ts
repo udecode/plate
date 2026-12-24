@@ -11,10 +11,13 @@ import React, {
 
 import {
   type ElementNode,
+  getPluginStore,
+  hasPlugin,
   isElementNode,
   isTextNode,
   type NodeKey,
   type Path,
+  pluginOptions,
   childrenGet,
   focusEditor,
   getEditableElement,
@@ -183,7 +186,10 @@ export function resolveFootnoteTargetDOMNode(
     if (resolved instanceof HTMLElement) return resolved;
   }
   const rawTarget = isEditorArg ? (key ?? '') : editorOrId;
-  const targetId = String(rawTarget);
+  const targetId =
+    typeof rawTarget === 'string' || typeof rawTarget === 'number'
+      ? String(rawTarget)
+      : '';
   if (!targetId) return null;
   const escaped = escapeCssAttrValue(targetId);
   return document.querySelector(`[data-footnote-def="${escaped}"]`);
@@ -669,8 +675,7 @@ const focusProjectedDefinition = (
     scrollEditorIntoView(lensEditor, defPath);
   }
 
-  const navigation = lensEditor.plugin(NavigationFeedbackPlugin);
-  if (navigation.installed) {
+  if (hasPlugin(lensEditor, NavigationFeedbackPlugin)) {
     navigationFeedbackFlashTarget(lensEditor, {
       key: definitionNodeKey,
       path: defPath,
@@ -1124,18 +1129,6 @@ export function PagedFootnotesBand({
 const renderDefaultPagedFootnotes = (props: PagedFootnoteRenderContext) =>
   React.createElement(PagedFootnotesBand, props);
 
-type FootnoteReactApi = {
-  readonly focusDefinition: (input: {
-    readonly readOnly?: boolean;
-    readonly ref: string;
-  }) => boolean;
-  readonly focusReference: (input: {
-    readonly index?: number;
-    readonly readOnly?: boolean;
-    readonly ref: string;
-  }) => boolean;
-};
-
 /** Focuses and scrolls to the footnote definition matching `ref` in `editor`. */
 export function footnoteFocusDefinition(
   editor: Editor,
@@ -1230,8 +1223,11 @@ export function footnoteFocusDefinition(
     );
   }
 
-  const nav = hostEditor.plugin(NavigationFeedbackPlugin);
-  if (nav.installed && nav.options.enabled !== false) {
+  if (
+    hasPlugin(hostEditor, NavigationFeedbackPlugin) &&
+    pluginOptions<{ enabled?: boolean }>(hostEditor, NavigationFeedbackPlugin)
+      ?.enabled !== false
+  ) {
     navigationFeedbackFlashTarget(hostEditor, {
       ...(defKey !== null && defKey !== undefined ? { key: defKey } : {}),
       path: defPath,
@@ -1302,8 +1298,11 @@ export function footnoteFocusReference(
     );
   }
 
-  const nav = hostEditor.plugin(NavigationFeedbackPlugin);
-  if (nav.installed && nav.options.enabled !== false) {
+  if (
+    hasPlugin(hostEditor, NavigationFeedbackPlugin) &&
+    pluginOptions<{ enabled?: boolean }>(hostEditor, NavigationFeedbackPlugin)
+      ?.enabled !== false
+  ) {
     const key = nodeKey(hostEditor, refPath);
     navigationFeedbackFlashTarget(hostEditor, {
       ...(key !== null && key !== undefined ? { key } : {}),
@@ -1314,103 +1313,80 @@ export function footnoteFocusReference(
   return true;
 }
 
-const ReactFootnoteBase = BaseFootnotePlugin.extend<
-  Record<never, never>,
-  Record<never, never>,
-  FootnoteReactApi,
-  FootnotePluginState
->({
-  api: ({ editor }): FootnoteReactApi => ({
-    focusDefinition: (input) => footnoteFocusDefinition(editor, input),
-    focusReference: (input) => footnoteFocusReference(editor, input),
-  }),
-  contributions: [
-    paginationFlowSource.of(footnotePageFlowIndex),
-    paginationFootnotesRenderer.of(renderDefaultPagedFootnotes),
-  ],
-  shortcuts: {
-    exitDefinition: {
-      handler: ({ editor }): boolean => {
-        if (editor?.state.readOnly || isEditorViewing(editor)) {
-          return false;
-        }
-        if (
-          isLensEditorView(editor) ||
-          getPagedFootnoteHostEditor(editor) !== editor
-        ) {
-          return false;
-        }
-        const sel = selectionGet(editor);
-        if (!sel || sel.kind !== 'text' || sel.anchor.path.length === 0) {
-          return false;
-        }
-        const topNode = nodeGet(editor, [sel.anchor.path[0]]);
-        if (!isFootnoteDefinitionNode(topNode)) {
-          return false;
-        }
-        const ref = extractNodeRef(topNode);
-        if (!ref) return false;
-        return footnoteFocusReference(editor, { ref });
-      },
-      keys: 'escape',
-      priority: -10,
-    },
-    insert: {
-      handler: ({ editor }): boolean => {
-        if (editor?.state.readOnly || isEditorViewing(editor)) {
-          return false;
-        }
-        if (
-          isLensEditorView(editor) ||
-          getPagedFootnoteHostEditor(editor) !== editor
-        ) {
-          return false;
-        }
-        if (!selectionGet(editor)) return false;
-        const nextRef = footnoteNextRef(editor);
-        if (!nextRef) return false;
-        const inserted = footnoteInsert(editor, {
-          focusDefinition: false,
-          ref: nextRef,
-        });
-        if (!inserted) return false;
-        if (!footnoteDefinition(editor, { ref: nextRef })) {
-          return false;
-        }
-        footnoteFocusDefinition(editor, { ref: nextRef });
-        return true;
-      },
-      keys: ['mod+alt+keyf', 'mod+alt+f'],
-    },
-  },
-});
-
 /** Configuration options for the React footnote plugin. */
 export interface FootnoteReactPluginConfigOptions extends ReactPluginConfigOptions {
   readonly initialState?: Partial<FootnotePluginState>;
 }
 
 /** Typed plugin handle for the React footnote plugin. */
-export type FootnoteReactPluginHandle = Omit<
-  ReactPluginHandle<typeof ReactFootnoteBase>,
-  'configure'
-> & {
-  readonly __nodeType?: (typeof ReactFootnoteBase)['__nodeType'];
-  readonly base: typeof ReactFootnoteBase;
-  readonly configure: (
-    config: FootnoteReactPluginConfigOptions
-  ) => ReturnType<ReactPluginHandle<typeof ReactFootnoteBase>['configure']>;
-  readonly defaultOptions: (typeof ReactFootnoteBase)['defaultOptions'];
-  readonly extend: ReactPluginHandle<typeof ReactFootnoteBase>['extend'];
-  readonly key: (typeof ReactFootnoteBase)['key'];
-  readonly name: (typeof ReactFootnoteBase)['key'];
-  readonly of: (typeof ReactFootnoteBase)['of'];
-  readonly spec: (typeof ReactFootnoteBase)['spec'];
-};
+export type FootnoteReactPluginHandle =
+  ReactPluginHandle<FootnoteReactPluginConfigOptions>;
 
 /** React plugin for inline footnote reference markers. */
-export const FootnotePlugin: FootnoteReactPluginHandle =
-  toReactPlugin(ReactFootnoteBase);
+export const FootnotePlugin: FootnoteReactPluginHandle = toReactPlugin(
+  BaseFootnotePlugin,
+  {
+    extra: [
+      paginationFlowSource.of(footnotePageFlowIndex),
+      paginationFootnotesRenderer.of(renderDefaultPagedFootnotes),
+    ],
+    shortcuts: {
+      exitDefinition: {
+        handler: ({ editor }): boolean => {
+          if (editor?.state.readOnly || isEditorViewing(editor)) {
+            return false;
+          }
+          if (
+            isLensEditorView(editor) ||
+            getPagedFootnoteHostEditor(editor) !== editor
+          ) {
+            return false;
+          }
+          const sel = selectionGet(editor);
+          if (!sel || sel.kind !== 'text' || sel.anchor.path.length === 0) {
+            return false;
+          }
+          const topNode = nodeGet(editor, [sel.anchor.path[0]]);
+          if (!isFootnoteDefinitionNode(topNode)) {
+            return false;
+          }
+          const ref = extractNodeRef(topNode);
+          if (!ref) return false;
+          return footnoteFocusReference(editor, { ref });
+        },
+        keys: 'escape',
+        priority: -10,
+      },
+      insert: {
+        handler: ({ editor }): boolean => {
+          if (editor?.state.readOnly || isEditorViewing(editor)) {
+            return false;
+          }
+          if (
+            isLensEditorView(editor) ||
+            getPagedFootnoteHostEditor(editor) !== editor
+          ) {
+            return false;
+          }
+          if (!selectionGet(editor)) return false;
+          const nextRef = footnoteNextRef(editor);
+          if (!nextRef) return false;
+          const inserted = footnoteInsert(editor, {
+            focusDefinition: false,
+            ref: nextRef,
+          });
+          if (!inserted) return false;
+          if (!footnoteDefinition(editor, { ref: nextRef })) {
+            return false;
+          }
+          footnoteFocusDefinition(editor, { ref: nextRef });
+          return true;
+        },
+        keys: ['mod+alt+keyf', 'mod+alt+f'],
+      },
+    },
+  }
+) as unknown as FootnoteReactPluginHandle;
 /** React plugin for footnote definition blocks. */
 export const FootnoteDefinitionPlugin = toReactPlugin(
   BaseFootnoteDefinitionPlugin
@@ -1424,10 +1400,10 @@ function computeFootnoteLabel(
   if (!ref) return '';
   if (documentEditor) {
     try {
-      const plugin = documentEditor.plugin(BaseFootnotePlugin);
-      const state = plugin.store?.get?.() as
-        | Partial<FootnotePluginState>
-        | undefined;
+      const state = getPluginStore<Partial<FootnotePluginState>>(
+        documentEditor,
+        BaseFootnotePlugin
+      ).get();
       const numbering = state?.numbering ?? 'document';
       const numberingFormat = state?.numberingFormat ?? 'decimal';
 
@@ -1485,10 +1461,7 @@ function getFootnoteStore(
   editor: Editor
 ): { readonly subscribe: (onChange: () => void) => () => void } | null {
   try {
-    const access = editor.plugin(BaseFootnotePlugin);
-    if (typeof access?.store?.subscribe === 'function') {
-      return access.store;
-    }
+    return getPluginStore(editor, BaseFootnotePlugin);
   } catch {
     // Plugin store unavailable.
   }

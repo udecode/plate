@@ -11,9 +11,13 @@ import React, {
 import {
   type ElementNode,
   getPlainText,
+  getPluginStore,
+  getPluginViewStore,
+  hasPlugin,
   isElementNode,
   type NodeKey,
   type Path,
+  pluginElementType,
   blockAt,
   blockCount as plateBlockCount,
   childrenGet,
@@ -289,9 +293,11 @@ const clearExternalDrop = (editor: Editor) => {
   setDndDropIndicatorState(null);
 
   try {
-    const dnd = editor.plugin(DndPlugin);
-    if (dnd.installed && dnd.viewStore?.get?.('activeEdgeDrop') !== null) {
-      dnd.viewStore.set({ activeEdgeDrop: null });
+    if (hasPlugin(editor, DndPlugin)) {
+      const viewStore = getPluginViewStore<DndViewState>(editor, DndPlugin);
+      if (viewStore.get('activeEdgeDrop') !== null) {
+        viewStore.set({ activeEdgeDrop: null });
+      }
     }
   } catch {
     // Ignore when DndPlugin is not installed on this editor.
@@ -304,7 +310,8 @@ const createInitialDndViewState = (): DndViewState => ({
   getBlockUrl: null,
 });
 
-const ReactDndBase = BaseDndPlugin.extend({
+/** React plugin enabling block drag-and-drop and external drop handling. */
+export const DndPlugin = toReactPlugin(BaseDndPlugin, {
   initialViewState: createInitialDndViewState,
   on: {
     dragLeave: ({ editor, event }: any) => {
@@ -323,10 +330,9 @@ const ReactDndBase = BaseDndPlugin.extend({
       return undefined;
     },
     dragOver: ({ editor, event }: any) => {
-      const dnd = editor.plugin(DndPlugin);
+      const viewStore = getPluginViewStore<DndViewState>(editor, DndPlugin);
       const handler: ExternalDropHandler | null =
-        dnd.viewStore?.get?.('externalDrop') ??
-        getEditorExternalDropHandler(editor);
+        viewStore.get('externalDrop') ?? getEditorExternalDropHandler(editor);
 
       if (
         event.defaultPrevented ||
@@ -349,11 +355,8 @@ const ReactDndBase = BaseDndPlugin.extend({
 
       if (edgeDrop) {
         indicateEditorDrag(editor, null);
-        if (
-          dnd.viewStore &&
-          !sameEdgeDrop(dnd.viewStore.get('activeEdgeDrop'), edgeDrop)
-        ) {
-          dnd.viewStore.set({ activeEdgeDrop: edgeDrop });
+        if (!sameEdgeDrop(viewStore.get('activeEdgeDrop'), edgeDrop)) {
+          viewStore.set({ activeEdgeDrop: edgeDrop });
         }
         // native-override: HTML5 dragover requires preventDefault to accept an external drop and set its dropEffect
         event.preventDefault();
@@ -361,14 +364,14 @@ const ReactDndBase = BaseDndPlugin.extend({
 
         return true;
       }
-      if (dnd.viewStore?.get?.('activeEdgeDrop')) {
-        dnd.viewStore.set({ activeEdgeDrop: null });
+      if (viewStore.get('activeEdgeDrop')) {
+        viewStore.set({ activeEdgeDrop: null });
       }
 
       const target = resolveEditorDragTarget(event ? editor : editor, event, {
         insert:
           handler.createPreviewBlock?.(editor) ?? defaultPreviewBlock(editor),
-      }) as Record<string, unknown> | null;
+      });
       const edgeTarget = target && 'edge' in target ? target : null;
 
       indicateEditorDrag(editor, edgeTarget);
@@ -383,10 +386,9 @@ const ReactDndBase = BaseDndPlugin.extend({
       return true;
     },
     drop: ({ editor, event }: any) => {
-      const dnd = editor.plugin(DndPlugin);
+      const viewStore = getPluginViewStore<DndViewState>(editor, DndPlugin);
       const handler: ExternalDropHandler | null =
-        dnd.viewStore?.get?.('externalDrop') ??
-        getEditorExternalDropHandler(editor);
+        viewStore.get('externalDrop') ?? getEditorExternalDropHandler(editor);
       const { dataTransfer } = event;
 
       if (
@@ -450,9 +452,6 @@ const ReactDndBase = BaseDndPlugin.extend({
     },
   },
 });
-
-/** React plugin enabling block drag-and-drop and external drop handling. */
-export const DndPlugin = toReactPlugin(ReactDndBase);
 
 /** Plugin handle type for the React drag-and-drop plugin. */
 export type DndDefinition = typeof DndPlugin;
@@ -549,9 +548,12 @@ export function DndExternalDropProvider({
     if (!editor) return undefined;
     EDITOR_EXTERNAL_DROP.set(editor, resolved);
 
-    const dnd = editor.plugin(DndPlugin);
-    if (dnd.installed) {
-      dnd.viewStore.set({ externalDrop: resolved });
+    const installed = hasPlugin(editor, DndPlugin);
+    const viewStore = installed
+      ? getPluginViewStore<DndViewState>(editor, DndPlugin)
+      : null;
+    if (viewStore) {
+      viewStore.set({ externalDrop: resolved });
     }
 
     const editable = getEditableElement(editor);
@@ -559,8 +561,8 @@ export function DndExternalDropProvider({
     const unregister = () => {
       if (EDITOR_EXTERNAL_DROP.get(editor) !== resolved) return;
       EDITOR_EXTERNAL_DROP.delete(editor);
-      if (dnd.installed) {
-        dnd.viewStore.set({ activeEdgeDrop: null, externalDrop: null });
+      if (viewStore) {
+        viewStore.set({ activeEdgeDrop: null, externalDrop: null });
         indicateEditorDrag(editor, null);
       }
     };
@@ -838,20 +840,16 @@ export async function copyBlockLink(
   let pluginOnCopyBlockLink: ((result: CopyBlockLinkResult) => void) | null =
     null;
   try {
-    const reactDnd = editor.plugin(DndPlugin);
+    const viewStore = getPluginViewStore<DndViewState>(editor, DndPlugin);
+    const store = getPluginStore<Record<string, unknown>>(editor, DndPlugin);
     pluginGetBlockUrl =
-      reactDnd.viewStore?.get?.('getBlockUrl') ??
-      reactDnd.state?.get?.('getBlockUrl') ??
+      viewStore.get('getBlockUrl') ??
+      (store.get('getBlockUrl') as typeof pluginGetBlockUrl) ??
       null;
-    pluginOnCopyBlockLink = reactDnd.state?.get?.('onCopyBlockLink') ?? null;
+    pluginOnCopyBlockLink =
+      (store.get('onCopyBlockLink') as typeof pluginOnCopyBlockLink) ?? null;
   } catch {
-    try {
-      const dndAccess = editor.plugin(BaseDndPlugin);
-      pluginGetBlockUrl = dndAccess.state?.get?.('getBlockUrl') ?? null;
-      pluginOnCopyBlockLink = dndAccess.state?.get?.('onCopyBlockLink') ?? null;
-    } catch {
-      // Allow copyBlockLink even when BaseDndPlugin is not explicitly registered.
-    }
+    // Allow copyBlockLink even when DndPlugin is not explicitly registered.
   }
 
   const persistedId =
@@ -876,7 +874,9 @@ export async function copyBlockLink(
   const copied = url !== null && (await writeTextToClipboard(url, resolvedWin));
   const result: CopyBlockLinkResult = { copied, url };
   options?.onResult?.(result);
-  pluginOnCopyBlockLink?.(result);
+  (pluginOnCopyBlockLink as ((r: CopyBlockLinkResult) => void) | null)?.(
+    result
+  );
   return copied;
 }
 
@@ -941,9 +941,9 @@ export function readDndGutterTop(
       draggable.offsetHeight > 0 ? box.height / draggable.offsetHeight : 1;
     const local = (y: number) => (y - box.top) / (scale || 1);
 
-    const tablePlugin = editor.plugin(BaseTablePlugin);
     const isTable =
-      (tablePlugin.installed && element.type === tablePlugin.schema.type) ||
+      (hasPlugin(editor, BaseTablePlugin) &&
+        element.type === pluginElementType(editor, BaseTablePlugin)) ||
       element.type === 'table';
     const table = isTable ? block.querySelector('table') : null;
 
@@ -1148,7 +1148,7 @@ export function startNativeBlockDrag(
   if (!path) return false;
 
   try {
-    editor.use(BaseDndPlugin).do.startDrag(path);
+    dndStartDrag(editor, path);
   } catch {
     // Allow drag start even when BaseDndPlugin was not explicitly registered.
   }
@@ -1218,7 +1218,7 @@ export function startNativeBlockDrag(
       targetEl.removeEventListener('dragend', onDragEnd);
       setDndDropIndicatorState(null);
       try {
-        editor.use(BaseDndPlugin).do.cancelDrag();
+        dndCancelDrag(editor);
       } catch {
         // Ignore if BaseDndPlugin is unregistered.
       }

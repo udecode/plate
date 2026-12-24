@@ -7,7 +7,7 @@ import {
   pathStartsWith,
   sameValue,
 } from './clone';
-import { isObj, isNumber, isString } from './plugin-utils';
+import { asObject, isNumber, isObj, isString } from './plugin-utils';
 import { countWork } from './ports';
 import { type CompiledSchema, findElement } from './schema';
 import { normalizeMappedRoot as normalizeSelectionRoot } from './step-mapping';
@@ -21,39 +21,25 @@ import type {
   Selection,
 } from './types';
 
-export const EMPTY_META: Readonly<Record<string, unknown>> =
-  /*#__PURE__*/
-  Object.freeze({});
-
-export const STRUCTURAL_KEYS =
-  /*#__PURE__*/
-  (() => new Set(['children', 'text', 'type']))();
+export { EMPTY_META } from './commit-pipeline';
 
 let splitPersistedIdCounter = 0;
-
-const SPLIT_ID_ALPHABET =
-  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-';
 
 export const setContentRootsCache =
   /*#__PURE__*/
   new WeakMap<DocumentValue, WeakMap<CompiledSchema, ReadonlySet<string>>>();
 
-function allocateSplitId(_prevId?: string): string {
+function allocateSplitId(): string {
   countWork('id.generatorDraw');
   splitPersistedIdCounter += 1;
-  let nonce = '';
-  if (
-    globalThis.crypto !== undefined &&
-    typeof globalThis.crypto.getRandomValues === 'function'
-  ) {
-    const bytes = new Uint8Array(8);
-    globalThis.crypto.getRandomValues(bytes);
-    for (const byte of bytes) {
-      nonce += SPLIT_ID_ALPHABET[byte & 63];
-    }
-  } else {
-    nonce = `${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 6)}`;
-  }
+  const c = globalThis.crypto;
+  const nonce =
+    c?.randomUUID?.().slice(-12) ??
+    (c?.getRandomValues
+      ? Array.from(c.getRandomValues(new Uint32Array(2)), (n) =>
+          n.toString(36)
+        ).join('')
+      : Math.random().toString(36).slice(2, 10));
   return `el_${nonce}_${splitPersistedIdCounter.toString(36)}`;
 }
 
@@ -196,7 +182,7 @@ export function buildSplitBlockProps(
     delete blockProps.listRestart;
   }
   if (isString(blockProps.id) && (!props || !Object.hasOwn(props, 'id'))) {
-    blockProps.id = allocateSplitId(blockProps.id);
+    blockProps.id = allocateSplitId();
   }
   if (props) Object.assign(blockProps, cloneValue(props));
   return blockProps;
@@ -240,13 +226,10 @@ export function reserveRootKey(
 
 export function isUnknownPreserveSchema(schema: CompiledSchema): boolean {
   const rec = schema as Readonly<Record<string, unknown>>;
-  if (rec.unknown === 'preserve' || rec.unknownPolicy === 'preserve') {
-    return true;
-  }
-  const cfg = rec.schemaConfig ?? rec.config;
-  return Boolean(
-    isObj(cfg) &&
-    (cfg as Readonly<Record<string, unknown>>).unknown === 'preserve'
+  return (
+    rec.unknown === 'preserve' ||
+    rec.unknownPolicy === 'preserve' ||
+    asObject(rec.schemaConfig ?? rec.config)?.unknown === 'preserve'
   );
 }
 
@@ -278,4 +261,23 @@ export function diffRecordMaps<V>(
   for (const k of Object.keys(n)) {
     if (!Object.hasOwn(p, k) || !sameValue(p[k], n[k])) onSet(k, n[k]);
   }
+}
+
+export function collectRecordPatch(
+  prev: Readonly<Record<string, unknown>>,
+  next: Readonly<Record<string, unknown>>,
+  skip?: (k: string) => boolean
+): Record<string, unknown> | null {
+  const patch: Record<string, unknown> = {};
+  diffRecordMaps(
+    prev,
+    next,
+    (k) => {
+      if (!skip?.(k)) patch[k] = undefined;
+    },
+    (k, v) => {
+      if (!skip?.(k)) patch[k] = v;
+    }
+  );
+  return Object.keys(patch).length ? patch : null;
 }

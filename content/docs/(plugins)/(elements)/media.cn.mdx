@@ -311,10 +311,10 @@ imageInsert(editor, {
 创建带 key 的草稿位，并在文档事务提交后启动请求。上传完成后，
 已安装的媒体插件会把草稿位变为图片、视频、音频或文件节点。
 
-使用 `editor.plugin(UploadPlugin).update.submit(files)` 提交新批次；
+使用 `uploadSubmit(editor, files)` 提交新批次；
 `{ slot: key }` 填充现有草稿；`{ kind }` 限定目标上传类型；`{ after: key }` 等选项指定块位置。
-使用 `editor.plugin(UploadPlugin).update.retry(key)` 原地重试失败的实时任务，
-使用 `editor.plugin(UploadPlugin).api.cancel(key)` 取消单个任务。失败的实时任务
+使用 `uploadRetry(editor, key)` 原地重试失败的实时任务，
+使用 `uploadCancel(editor, key)` 取消单个任务。失败的实时任务
 保留本地 `File` 以便显式重试；重新加载的草稿需要重新选择文件。处理函数、规则、进度和
 提供程序配方见[上传文件](/cn/docs/upload)。
 
@@ -466,11 +466,11 @@ YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 
 
 | 操作 | 契约 |
 | --- | --- |
-| `editor.plugin(UploadPlugin).update.submit(files, options)` | 验证并插入整个批次，提交后启动上传请求。 |
-| `editor.plugin(UploadPlugin).update.retry(key)` | 原地重试 `key` 处失败的实时任务，不重新执行批次校验；`completion-error` 时复用已上传 URL。 |
-| `editor.plugin(UploadPlugin).api.cancel(key)` | 中止该实时草稿 key 拥有的任务。 |
-| `editor.plugin(UploadPlugin).store.get('accept', kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
-| `editor.plugin(UploadPlugin).store.get('task', key)` | 返回 `UploadTask` 或 `undefined`；通过 `file`、`getSnapshot` 和 `subscribe` 构建进度与重试 UI。 |
+| `uploadSubmit(editor, files, options)` | 验证并插入整个批次，提交后启动上传请求。 |
+| `uploadRetry(editor, key)` | 原地重试 `key` 处失败的实时任务，不重新执行批次校验；`completion-error` 时复用已上传 URL。 |
+| `uploadCancel(editor, key)` | 中止该实时草稿 key 拥有的任务。 |
+| `uploadAccept(editor, kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
+| `uploadTask(editor, key)` | 返回 `UploadTask` 或 `undefined`；通过 `file`、`getSnapshot` 和 `subscribe` 构建进度与重试 UI。 |
 
 只要 `NodeKey`、草稿类型和 `kind` 仍然有效，任务就保留权限。移动草稿不会取消任务；
 删除、改类型、改 `kind`、替换整个文档、重试或清理插件会取消任务。只读模式和 authored 预览会阻止新提交，

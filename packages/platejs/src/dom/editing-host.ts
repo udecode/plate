@@ -6,7 +6,8 @@ import {
 } from './roots/state';
 import type { WidgetHoleInfo } from './types';
 
-const NATIVE_TEXT_CONTROL_TAGS =
+/** Tag names of native form controls whose focus must not be stolen by editor selection sync. */
+export const FORM_CONTROL_TAGS =
   /*#__PURE__*/
   new Set(['INPUT', 'SELECT', 'TEXTAREA']);
 
@@ -17,7 +18,7 @@ export function isNativeTextControlElement(
   return Boolean(
     node &&
     node.nodeType === 1 &&
-    NATIVE_TEXT_CONTROL_TAGS.has((node as Element).tagName)
+    FORM_CONTROL_TAGS.has((node as Element).tagName)
   );
 }
 

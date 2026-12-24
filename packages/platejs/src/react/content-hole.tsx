@@ -19,6 +19,7 @@ import {
   pathStartsWith,
   selectionGet,
 } from '../core';
+import { getOrInit } from '../core/plugin-utils';
 import type {
   EditorDomElement,
   WidgetHoleHooks,
@@ -76,6 +77,7 @@ import {
   MOUNTED_HANDLE_BY_EDITABLE,
   PortalReadOnlyContext,
   restoreDOMSelectionIfDisturbed,
+  revealStaticHiddenContentDOM,
   setElementDisplay,
   snapshotDOMSelectionInSubtree,
   syncAttr,
@@ -261,19 +263,7 @@ function mountContentDOMHost(
     linkWidgetContentDOM(contentDOM, restoreParent);
   }
   if (prevParent !== host) host.appendChild(contentDOM);
-  if (contentDOM.getAttribute('data-widget-static-hidden') === 'true') {
-    contentDOM.hidden = false;
-    contentDOM.removeAttribute('data-widget-static-hidden');
-    const savedDisplay = contentDOM.getAttribute(
-      'data-widget-static-prev-display'
-    );
-    contentDOM.removeAttribute('data-widget-static-prev-display');
-    if (contentDOM.style.display === 'none') {
-      contentDOM.style.display =
-        savedDisplay ??
-        (contentDOM.hasAttribute('data-editor-spacer') ? 'block' : 'contents');
-    }
-  }
+  revealStaticHiddenContentDOM(contentDOM, true);
   const prevDisplay = contentDOM.style.display;
   const changedDisplay =
     (isCodeHost || host.parentElement?.tagName === 'CODE') &&
@@ -427,30 +417,27 @@ export function ContentHole({
 
   if (!contentDOM) return null;
   const isInline =
-    nodeType !== undefined && editor.kit.schema.isInline(nodeType);
+    nodeType !== undefined && editor.state.schema.isInline(nodeType);
+  const isTableBody = contentDOM.tagName === 'TBODY';
   const useBlockHost =
+    !isTableBody &&
     !isInline &&
     !keepsIOSWidgetContents(nodeType, 'content') &&
     isIOSBrowser(contentDOM.ownerDocument);
-  const isTableBody = contentDOM.tagName === 'TBODY';
-  if (isTableBody) {
-    return React.createElement('table', {
-      contentEditable: readOnly ? 'false' : undefined,
-      'data-editor-content-host': 'true',
-      ref: hostRef,
-      style: { display: 'contents' },
-      suppressContentEditableWarning: true,
-    });
-  }
   return React.createElement(
-    nodeType === 'ul' || nodeType === 'ol' ? 'li' : 'span',
+    isTableBody
+      ? 'table'
+      : nodeType === 'ul' || nodeType === 'ol'
+        ? 'li'
+        : 'span',
     {
       contentEditable: readOnly ? 'false' : undefined,
       'data-editor-content-host': 'true',
       ref: hostRef,
-      style:
-        isCodeHost ||
-        (nodeType !== undefined && MEDIA_CAPTION_HOST_TYPES.has(nodeType))
+      style: isTableBody
+        ? { display: 'contents' }
+        : isCodeHost ||
+            (nodeType !== undefined && MEDIA_CAPTION_HOST_TYPES.has(nodeType))
           ? undefined
           : useBlockHost
             ? { display: 'block' }
@@ -671,19 +658,16 @@ function ensureSlicedContentState(contentDOM: HTMLElement): SlicedContentState {
   const slices = new Set<SlicedContentEntry>();
   const initialDisplay = contentDOM.style.display;
   const placeholdersByChild = new WeakMap<HTMLElement, HTMLSpanElement>();
-  const getPlaceholder = (child: HTMLElement): HTMLSpanElement => {
-    let ph = placeholdersByChild.get(child);
-    if (!ph) {
-      ph = contentDOM.ownerDocument.createElement('span');
+  const getPlaceholder = (child: HTMLElement): HTMLSpanElement =>
+    getOrInit(placeholdersByChild, child, () => {
+      const ph = contentDOM.ownerDocument.createElement('span');
       syncAttrs(ph, [
         ['data-editor-node', 'element'],
         ['data-foreign-surface', 'sliced-slot'],
       ]);
       ph.style.display = 'none';
-      placeholdersByChild.set(child, ph);
-    }
-    return ph;
-  };
+      return ph;
+    });
   const withPreservedSelection = (fn: () => void) => {
     const saved = snapshotDOMSelectionInSubtree(contentDOM, state.ordered);
     fn();

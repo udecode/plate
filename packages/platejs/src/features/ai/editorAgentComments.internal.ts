@@ -1,6 +1,7 @@
 import {
   CommentsPort,
   type ElementNode,
+  hasPlugin,
   type Path,
   nodeText,
   nodesBlocks,
@@ -10,7 +11,6 @@ import {
   isLensPathPrunedContainer,
 } from './aiDraftRuntime.internal';
 import {
-  COMMENTS_PLUGIN_HANDLE,
   DEFAULT_LIST_LIMIT,
   DEFAULT_MAX_CHARS,
   doesCommentTouchPath,
@@ -69,10 +69,9 @@ export const runListComments = (
       truncated: false,
     });
 
-  const commentsPlugin = editor.plugin(COMMENTS_PLUGIN_HANDLE);
   const commentsPort = editor.getPort(CommentsPort);
 
-  if (isRootHidden || !commentsPlugin.installed || !commentsPort) {
+  if (isRootHidden || !hasPlugin(editor, 'comments') || !commentsPort) {
     return emptyCommentsResult();
   }
 
@@ -319,10 +318,9 @@ export const runComment = async (
     readCurrentRevision,
   } = ctx;
 
-  const commentsPlugin = editor.plugin(COMMENTS_PLUGIN_HANDLE);
   const commentsPort = editor.getPort(CommentsPort);
 
-  if (!commentsPlugin.installed || !commentsPort) {
+  if (!hasPlugin(editor, 'comments') || !commentsPort) {
     return makeError(
       'denied',
       'BaseCommentsPlugin is required to manage comments.',
@@ -618,7 +616,7 @@ export const runComment = async (
   if (typeof input.changeId === 'string') {
     const { changeId } = input;
 
-    if (isRootHidden || !editor.kit.pluginsByKey.has('authored')) {
+    if (isRootHidden || !hasPlugin(editor, 'authored')) {
       return makeError(
         'not_found',
         `Pending change "${changeId}" was not found.`,
@@ -742,7 +740,7 @@ export const runComment = async (
     );
   }
 
-  const hasAuthored = editor.kit.pluginsByKey.has('authored');
+  const hasAuthored = hasPlugin(editor, 'authored');
 
   return execCommentMutation(
     () =>

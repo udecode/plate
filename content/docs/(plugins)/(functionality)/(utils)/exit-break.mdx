@@ -47,27 +47,30 @@ Bind keyboard shortcuts directly to [`breakExit(tx, options?)`](/docs/api/editor
 
 ```tsx showLineNumbers
 import { createEditor, definePlugin } from 'platejs/react';
-import { breakExit } from 'platejs';
+import { breakExit, editOnlyFacet, keymap, provide } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    definePlugin('exitBreak', {
-      editOnly: true,
-      shortcuts: {
-        insert: {
-          handler: ({ editor }) =>
-            !editor.state.readOnly &&
-            editor.update((tx) => breakExit(tx)) !== false,
-          keys: 'mod+enter',
-        },
-        insertBefore: {
-          handler: ({ editor }) =>
-            !editor.state.readOnly &&
-            editor.update((tx) => breakExit(tx, { before: true })) !== false,
-          keys: 'mod+shift+enter',
-        },
-      },
+    definePlugin({
+      key: 'exitBreak',
+      build: () => [
+        provide(editOnlyFacet, { key: 'exitBreak', policy: true }),
+        keymap('exitBreak', {
+          insert: {
+            handler: ({ editor }) =>
+              !editor.state.readOnly &&
+              editor.update((tx) => breakExit(tx)) !== false,
+            keys: 'mod+enter',
+          },
+          insertBefore: {
+            handler: ({ editor }) =>
+              !editor.state.readOnly &&
+              editor.update((tx) => breakExit(tx, { before: true })) !== false,
+            keys: 'mod+shift+enter',
+          },
+        }),
+      ],
     }),
   ],
 });
@@ -222,50 +225,57 @@ Second exit:
 Declare each custom element's allowed child content and its default. An exit passes ancestors whose parent cannot hold a paragraph, such as a cell in a row, and inserts the default that the landing parent declares:
 
 ```tsx showLineNumbers
-import { definePlugin, schema } from 'platejs';
+import { definePlugin, schema, schemaContribution } from 'platejs';
 
-const CustomTablePlugin = definePlugin('table', {
-  schema: {
+const CustomTablePlugin = definePlugin({ key: 'table', build() { return [schemaContribution({
     element: {
       content: schema.content.type('tr', { min: 1 }),
     },
-  },
+  }, 'table')]; } });
+
+const CustomTableRowPlugin = definePlugin({
+  key: 'tableRow',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: schema.content.types(['tableCell', 'tableHeaderCell'], {
+            default: { type: 'tableCell' },
+            min: 1,
+          }),
+        },
+      },
+      'tableRow'
+    ),
+  ],
 });
 
-const CustomTableRowPlugin = definePlugin('tr', {
-  schema: {
-    element: {
-      content: schema.content.types(['td', 'th'], {
-        default: { type: 'td' },
-        min: 1,
-      }),
-    },
-  },
-});
-
-const CustomTableCellPlugin = definePlugin('td', {
-  schema: {
-    element: {
-      content: schema.content.group('block', {
-        default: { type: 'paragraph' },
-        min: 1,
-      }),
-    },
-  },
+const CustomTableCellPlugin = definePlugin({
+  key: 'tableCell',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: schema.content.group('block', {
+            default: { type: 'paragraph' },
+            min: 1,
+          }),
+        },
+      },
+      'tableCell'
+    ),
+  ],
 });
 ```
 
 A text block that exit should leave before its container, such as a custom code-like block or a single-block notice, declares `ownsExit`. Without it, the text block behaves like a paragraph and exit leaves its container:
 
 ```tsx
-import { definePlugin, schema } from 'platejs';
+import { definePlugin, schema, editingRuleFacet, provide, schemaContribution } from 'platejs';
 
-const NoticePlugin = definePlugin('notice', {
-  rules: { break: { emptyLineEnd: 'deleteExit' } },
-  schema: {
+const NoticePlugin = definePlugin({ key: 'notice', build() { return [schemaContribution({
     element: schema.element.textBlock({ ownsExit: true }),
-  },
-});
+  }, 'notice'), provide(editingRuleFacet, { pluginKey: 'notice', rules: { break: { emptyLineEnd: 'deleteExit' } }, type: 'notice' })]; } });
 ```
 
 Only a text block can declare `ownsExit`; declaring it on a non-text block throws during schema compilation. Voids and objects always own their exit.

@@ -15,11 +15,15 @@ import React, {
 
 import {
   AuthoredPolicyPort,
-  type CompiledKit,
+  type CompiledPlugins,
+  componentFacet,
   DOMHostPort,
   type Editor,
+  facet,
+  injectFacet,
   type NodeKey,
   type Path,
+  slotFacet,
   subscribeEditorViewState,
   type TextNode,
   childrenGet,
@@ -28,7 +32,7 @@ import {
   nodeKey,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
-import { isString } from '../core/plugin-utils';
+import { getOrInit, isString } from '../core/plugin-utils';
 import { setEditorViewComposing } from '../core/view-composition';
 import type { DOMSpec, MountedEditorHandle, WidgetHoleInfo } from '../dom';
 import { withEditorClass } from '../dom/dom-tree';
@@ -47,6 +51,7 @@ import {
   type CompiledStructuralDecorations,
   EditorInspectorContext,
   EditorReadOnlyContext,
+  EMPTY_MARK_HOSTS,
   HiddenBoundaryRegistryContext,
   isTargetInEl,
   LazyExternalTextBridgeContext,
@@ -68,6 +73,8 @@ import {
   resolveNodeSelectionFocusElement,
   resolveViewStages,
   restoreDOMSelectionIfDisturbed,
+  revealStaticHiddenContentDOM,
+  sameMarkHostSnap,
   snapshotDOMSelectionInSubtree,
   subscribeSet,
   syncAttr,
@@ -143,10 +150,6 @@ const RET_TRUE = () => true;
 const RET_FALSE = () => false;
 const refBox = <T,>(current: T) => ({ current });
 
-const EMPTY_MARK_HOSTS: MarkHostSnapshot =
-  /*#__PURE__*/
-  Object.freeze({ hosts: Object.freeze([]), version: -1 });
-
 interface HydrationStoreSnap {
   readonly ctrl: NativeHydrationControllerLike | null;
   readonly version: number;
@@ -164,13 +167,7 @@ function createMarkHostStore(): MarkHostStoreLike & {
   return {
     getSnapshot: () => snap,
     publish(hosts, version) {
-      if (
-        snap.version === version &&
-        snap.hosts.length === hosts.length &&
-        hosts.every((h, i) => h === snap.hosts[i])
-      ) {
-        return;
-      }
+      if (sameMarkHostSnap(snap, hosts, version)) return;
       snap = { hosts, version };
       notifySetSafe(listeners);
     },
@@ -230,11 +227,6 @@ const emptyPortalState = (editor: Editor) => ({
   redrawKeyGens: EMPTY_MAP as ReadonlyMap<string, number>,
 });
 
-const STATIC_HIDE_ATTRS = [
-  'data-widget-static-hidden',
-  'data-widget-static-prev-display',
-] as const;
-
 const clearStaticFallbackNodes = (c: HTMLElement) => {
   const host = c.parentElement;
   if (c.getAttribute('data-widget-static') === 'true') {
@@ -261,21 +253,15 @@ const clearStaticFallbackNodes = (c: HTMLElement) => {
     }
     c.removeAttribute('data-widget-static');
     if (c.getAttribute('data-widget-static-ce') === 'true') {
-      c.removeAttribute('contenteditable');
-      c.removeAttribute('data-widget-static-ce');
+      clearAttrs(c, ['contenteditable', 'data-widget-static-ce']);
     }
   }
   if (!host) return;
   for (const el of host.querySelectorAll<HTMLElement>(
     '[data-widget-static-hidden="true"]'
   )) {
-    if (el.closest('[data-widget-key]') !== host) continue;
-    el.hidden = false;
-    const prev = el.getAttribute(STATIC_HIDE_ATTRS[1]);
-    clearAttrs(el, STATIC_HIDE_ATTRS);
-    if (el.style.display === 'none') {
-      el.style.display =
-        prev ?? (el.hasAttribute('data-editor-spacer') ? 'block' : 'contents');
+    if (el.closest('[data-widget-key]') === host) {
+      revealStaticHiddenContentDOM(el, true);
     }
   }
 };
@@ -315,7 +301,7 @@ const hasPlaceholderUi = (p: {
   );
 
 const getSlotDecoOps = (editor: Editor) =>
-  editor.kit.slots.get('runtimeDecorators')?.[0]?.component as
+  facet(editor, slotFacet).get('runtimeDecorators')?.[0]?.component as
     | import('../dom').MountOptions['runtimeDecoratorOps']
     | undefined;
 
@@ -415,12 +401,13 @@ const getSt = (ref: React.RefObject<SurfaceState | null>, editor: Editor) =>
 
 const compileWidgets = (
   editor: Editor,
-  kit: CompiledKit,
+  kit: CompiledPlugins,
   registry: ResolvedViewProps['registry'],
   opts: Pick<ResolvedViewProps, 'components' | 'widgetConfigs' | 'widgets'>
 ) => {
   const map = compileWidgetMap(
     kit,
+    editor.state.schema,
     registry,
     opts.widgets,
     opts.components,
@@ -486,7 +473,7 @@ type ViewFacetSnap = readonly [
 ];
 
 function collectViewFacetSnap(
-  ext: CompiledKit['extensions'] | undefined
+  ext: CompiledPlugins | undefined
 ): ViewFacetSnap | null {
   if (!ext?.facetValues.size) return null;
   let tokens: unknown[] | null = null;
@@ -533,8 +520,7 @@ function useStableValue<T>(next: T, same: (a: T, b: T) => boolean): T {
 function useViewSession(input: PlateViewProps) {
   const editor = useEditor();
   const kit = useEditorKit(editor);
-  const ext =
-    EDITOR_INTERNALS.get(editor)?.getExtensions?.() ?? kit?.extensions;
+  const ext = EDITOR_INTERNALS.get(editor)?.getPlugins?.() ?? kit ?? undefined;
   const shared = useContext(EditorViewStages);
 
   const activeExtState = useStableValue(
@@ -742,7 +728,7 @@ function PlateSurface({
   const ctxInspect = useContext(EditorInspectorContext);
   const inspect = props.inspect ?? ctxInspect;
   const hasPh = hasPlaceholderUi(props);
-  const customMarks = registry?.hasReactMarks(editor.kit) ?? false;
+  const customMarks = registry?.hasReactMarks(editor.state.plugins) ?? false;
   const { boundaryController, createHiddenBoundaryRegistry, nestedRoots } =
     props;
   const resolvedCreateHbr =
@@ -808,7 +794,7 @@ function PlateSurface({
     emptyPortalState(editor)
   );
 
-  const { kit } = editor;
+  const kit = editor.state.plugins;
   const { widgetConfigs } = props;
   const compiled = useMemo(
     () =>
@@ -823,7 +809,7 @@ function PlateSurface({
   const needsReg = Boolean(
     components ||
     typeof unknownWidget === 'function' ||
-    (registry && kit.components?.size) ||
+    (registry && kit.getFacet(componentFacet).size) ||
     hasWrap
   );
 
@@ -929,7 +915,7 @@ function PlateSurface({
           el &&
           !hasAuthored &&
           !p.nodeSelectionFocus &&
-          !editor.kit.injects.length &&
+          !facet(editor, injectFacet).length &&
           computeEffectiveRo(editor, ownPortRef.current, p.readOnly) ===
             roRef.current
         ) {
@@ -958,8 +944,7 @@ function PlateSurface({
         return true;
       },
       (key, fn) => {
-        let set = ls.get(key);
-        if (!set) ls.set(key, (set = new Set()));
+        const set = getOrInit(ls, key, () => new Set());
         const u = subscribeSet(set, fn);
         return () => {
           u();
@@ -1110,10 +1095,10 @@ function PlateSurface({
       st.g += 1;
       const mountGen = st.g;
       const getLiveMap = () => {
-        if (liveRef.current.w[0] !== editor.kit) {
+        if (liveRef.current.w[0] !== editor.state.plugins) {
           liveRef.current.w = compileWidgets(
             editor,
-            editor.kit,
+            editor.state.plugins,
             registry,
             curP()
           );
@@ -1206,7 +1191,7 @@ function PlateSurface({
         if (hasLivePh()) setComposingPh(active);
       };
       const syncCompInjects = () => {
-        if (!editor.kit.injects.length) return;
+        if (!facet(editor, injectFacet).length) return;
         chrome?.[10]?.(editor);
         S.syncNativeInjectNodePropsRef.current?.(true);
       };
@@ -1294,13 +1279,15 @@ function PlateSurface({
       const isFast = () => !hasCustom() && !curP().domSpec?.element;
 
       const markHosts = new Set<HTMLElement>();
+      const isOwnMarkHost = (h: HTMLElement) =>
+        h.closest('[data-editor]') === el;
       const flushMarkHosts = (seedFromAdopt = false) => {
         if (!liveRef.current.s.native?.portals.length) return;
         if (seedFromAdopt) {
           for (const h of el.querySelectorAll<HTMLElement>(
             '[data-editor-dom-sync-reason]'
           )) {
-            if (h.closest('[data-editor]') === el) markHosts.add(h);
+            if (isOwnMarkHost(h)) markHosts.add(h);
           }
         }
         const active: HTMLElement[] = [];
@@ -1308,12 +1295,10 @@ function PlateSurface({
           if (
             h.isConnected &&
             h.hasAttribute('data-editor-dom-sync-reason') &&
-            h.closest('[data-editor]') === el
+            isOwnMarkHost(h)
           ) {
             active.push(h);
-          } else {
-            markHosts.delete(h);
-          }
+          } else markHosts.delete(h);
         }
         markHostStore.publish(active, editor.state.docVersion);
       };
@@ -1365,7 +1350,7 @@ function PlateSurface({
         ),
         hasWidgets: () =>
           getLiveMap().size > 0 ||
-          Boolean(registry && editor.kit.components?.size) ||
+          Boolean(registry && facet(editor, componentFacet).size) ||
           hasDynamicWidgetPreds(editor, getPredOpts(true)),
         isCleanTextOnlyWidget: (nodeEl) =>
           !hasCustom() &&
@@ -1877,7 +1862,6 @@ function PlateSurface({
         mountedF.set(k, { cleanup: f.mount(view), feature: f });
       }
     }
-
     const desiredO = new Map(
       (nativeOverlayList ?? []).map((o) => [o.renderer, o] as const)
     );

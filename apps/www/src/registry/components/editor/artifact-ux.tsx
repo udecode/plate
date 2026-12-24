@@ -17,6 +17,9 @@ import {
   type Editor,
   type EditorDocumentValue,
   valueGet,
+  recordPatch,
+  recordSet,
+  schemaContribution,
 } from 'platejs';
 import {
   ARTIFACT_DESIGN_ACCENTS,
@@ -103,11 +106,19 @@ export const artifactDesignStateSet = defineRecordSet(
 );
 
 /** Installs the typed `artifactDesignState` record set on an artifact editor. */
-export const ArtifactDesignPlugin = definePlugin('artifactDesign', {
-  schema: {
-    records: {
-      [ARTIFACT_DESIGN_RECORD_SET]: artifactDesignStateSet,
-    },
+export const ArtifactDesignPlugin = definePlugin({
+  key: 'artifactDesign',
+  build() {
+    return [
+      schemaContribution(
+        {
+          records: {
+            [ARTIFACT_DESIGN_RECORD_SET]: artifactDesignStateSet,
+          },
+        },
+        'artifactDesign'
+      ),
+    ];
   },
 });
 
@@ -140,12 +151,12 @@ export function applyArtifactDesignRecordUpdate(
       if (patch.surface !== undefined) nextFields.surface = patch.surface;
       if (patch.tone !== undefined) nextFields.tone = patch.tone;
       if (Object.keys(nextFields).length > 0) {
-        tx.records.patch(artifactDesignStateSet, targetId, {
+        recordPatch(tx, artifactDesignStateSet, targetId, {
           set: nextFields,
         });
       }
     } else {
-      tx.records.put(artifactDesignStateSet, targetId, validation.record);
+      recordSet(tx, artifactDesignStateSet, targetId, validation.record);
     }
   });
 

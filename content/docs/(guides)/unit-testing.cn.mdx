@@ -147,6 +147,7 @@ it('should collapse selection on backspace', () => {
 要测试插件的键盘处理程序会在按键时运行：
 
 ```typescript
+import { domEventFacet, provide } from 'platejs';
 import { createTestEditor } from '@platejs/test/react';
 import { definePlugin } from 'platejs/react';
 
@@ -162,11 +163,9 @@ it('should call the keyDown handler', async () => {
   // Create a mock handler to verify it's called
   const keyDownMock = jest.fn();
 
-  const TestPlugin = definePlugin('test', {
-    on: {
-      keyDown: keyDownMock,
-    },
-  });
+  const TestPlugin = definePlugin({ key: 'test', build() { return [provide(domEventFacet, { on: {
+        keyDown: keyDownMock,
+      }, pluginKey: 'test' })]; } });
 
   const [, actions] = await createTestEditor({
     initialValue: input.children,

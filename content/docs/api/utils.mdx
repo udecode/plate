@@ -43,7 +43,7 @@ plugin author can declare a different value at creation.
 
 | Export | Contains | Use |
 | --- | --- | --- |
-| `PLUGINS` | First-party capability names such as `paragraph`, `codeBlock`, `bold`, and `fixedToolbar` | Plugin lookup, dependencies, targets, and copied registry plugin references. Persisted identities come from `editor.plugin(Plugin).schema.type`, `editor.plugin(Plugin).schema.key`, generated schema handles, or explicit document literals. |
+| `PLUGINS` | First-party capability names such as `paragraph`, `codeBlock`, `bold`, and `fixedToolbar` | Plugin lookup, dependencies, targets, and copied registry plugin references. Persisted identities come from `pluginElementType(editor, Plugin)`, generated schema handles, or explicit document literals. |
 
 ```ts title="Use one identity"
 const value = [
@@ -129,11 +129,12 @@ targets only a focused, editable, collapsed empty block. Configure `placeholder`
 as a static string or a per-block resolver callback.
 
 ```tsx title="components/editor/block-placeholder.tsx"
+import type { Path } from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
   initialState: {
-    placeholder: ({ path, type }) =>
+    placeholder: ({ path, type }: { path: Path; type: string }) =>
       path.length === 1 && type === 'paragraph'
         ? 'Type something...'
         : undefined,

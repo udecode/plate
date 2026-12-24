@@ -1,4 +1,4 @@
-import type { Editor } from '../../../core';
+import { type Editor, hasPlugin } from '../../../core';
 import { DEFAULT_PAGE_GAP, DEFAULT_PAGE_SETTINGS } from '../../../pagination';
 import {
   getPaginationStore,
@@ -11,7 +11,7 @@ import { NOOP, type PaginationState } from './types';
 export function readPaginationPluginState(
   editor: Editor | null
 ): PaginationState {
-  if (!editor || !editor.kit.pluginsByKey.has('pagination')) {
+  if (!editor || !hasPlugin(editor, 'pagination')) {
     return {
       enabled: true,
       page: DEFAULT_PAGE_SETTINGS,
@@ -30,7 +30,7 @@ export function subscribePaginationPluginStore(
   listener: () => void
 ): () => void {
   if (!editor) return NOOP;
-  const unsubStore = editor.kit.pluginsByKey.has('pagination')
+  const unsubStore = hasPlugin(editor, 'pagination')
     ? getPaginationStore(editor).subscribe(() => listener())
     : null;
   const unsubCommit = editor.subscribe((commit) => {

@@ -1,7 +1,6 @@
 import {
   cloneValue,
   createEditor,
-  createKit,
   type DocumentValue,
   type Editor,
   persistedGet,
@@ -12,7 +11,6 @@ import {
   nodesInsert,
   nodesReplaceChildren,
 } from '../../core';
-import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import type {
   DocUrl,
   Workspace,
@@ -232,13 +230,11 @@ export function createWorkspaceBranch<TEditor = Editor>(
     if (!createdIds.has(docId) && !baseSnapshots.has(docId)) {
       baseSnapshots.set(docId, cloneValue(clonedInitial));
     }
-    const kit =
-      parentEd?.kit ??
-      createKit([], { surfaces: StandardSurfacesPlugin.spec.surfaces });
-    const isolated = createEditor(
-      kit,
-      cloneValue(clonedInitial)
-    ) as unknown as TEditor;
+    const plugins = parentEd ? parentEd.state.plugins.rawPlugins : [];
+    const isolated = createEditor({
+      plugins,
+      value: cloneValue(clonedInitial),
+    }) as unknown as TEditor;
     stagedEditors.set(docId, isolated);
     return isolated;
   };

@@ -18,7 +18,8 @@ export {
   matchShortcut,
   shouldHandleShortcut,
 } from './shortcuts';
-export { type AnyPlugin as PluginInput } from '../../core';
+export { definePlugin, type Plugin as PluginInput } from '../../core';
+export { createView, createView as createEditorView } from './view';
 export { EditorPreview, type EditorPreviewProps } from '../preview/react';
 export { schema, serializePlainText } from '../root';
 export {
@@ -77,16 +78,12 @@ export {
   useIsomorphicLayoutEffect,
   ReactUpdatePolicy,
 } from './dom-state';
-export * from '../authored/react/view';
 export {
-  definePlugin,
-  type PluginCodecSpec,
   type ReactPluginConfigOptions,
-  type ReactPluginExtendInput,
   type ReactPluginHandle,
   type ReactPluginRuleEntry,
   toReactPlugin,
-} from './plugin';
+} from './react-plugin-compat';
 export * from '../basic/react/plugins';
 export * from '../code-block/react/highlight';
 export * from '../list/react/markers';

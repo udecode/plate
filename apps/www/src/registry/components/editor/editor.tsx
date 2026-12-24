@@ -3,6 +3,7 @@
 import type { VariantProps } from 'class-variance-authority';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
+import { hasPlugin } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
   externalText,
@@ -167,8 +168,9 @@ export function Editor({
   const readOnly = useEditorReadOnly();
   const isAuthoredPreview = useEditorSelector(
     (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      const view = authored.installed ? authoredView(current) : null;
+      const view = hasPlugin(current, AuthoredPlugin)
+        ? authoredView(current)
+        : null;
 
       return view !== null && 'preview' in view;
     },

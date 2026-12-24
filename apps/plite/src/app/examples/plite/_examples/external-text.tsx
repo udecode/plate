@@ -2,10 +2,11 @@
 
 import {
   HtmlPlugin,
+  InsertBreak,
   defineEditorSchema,
   definePlugin,
   type DecorationSource,
-  editorCommands,
+  override,
   schema,
   isTextNode,
   selectionGet,
@@ -48,21 +49,21 @@ const textSchema = defineEditorSchema('externalTextExampleSchema', {
   version: 1,
 });
 
-const externalTextLines = definePlugin('externalTextExampleLines', {
-  commands: ({ handle }) => [
-    handle(editorCommands.insertBreak, ({ state }) => {
-      const selection = selectionGet(state);
+const externalTextLines = definePlugin({
+  key: 'externalTextExampleLines',
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      const selection = selectionGet(tx);
 
       if (
         !selection ||
-        !nodesAbove(state, { at: selection, type: 'external-text' })
+        !nodesAbove(tx, { at: selection, type: 'external-text' })
       ) {
-        return false;
+        return next();
       }
 
-      return state.transaction((tx) => {
-        textInsert(tx, '\n', { at: selection });
-      });
+      textInsert(tx, '\n', { at: selection });
+      return true;
     }),
   ],
 });

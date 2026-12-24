@@ -139,7 +139,7 @@ export function CalloutElementStatic({
               className="mt-3 flex flex-wrap items-center gap-2"
               data-slot="callout-actions"
             >
-              {element.actions.map((action) => (
+              {element.actions.map((action: { id: string; label: string }) => (
                 <span
                   key={action.id}
                   className="inline-flex h-7 items-center rounded-md border bg-background/80 px-2.5 text-xs font-medium text-foreground"

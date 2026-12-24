@@ -1,69 +1,121 @@
-import { snapshotDocument } from './chunk-list';
 import {
-  DESTROYED_DOC_VALUE,
-  DESTROYED_READ_VIEW,
-  READ_NODE_LOOKUPS,
-} from './commit-pipeline';
-import type { EditorRead } from './editor-types';
-import { SET_EXTENSIONS_SYMBOL } from './extension-core';
+  type ChunkedList,
+  getDocMainChunks,
+  snapshotDocument,
+} from './chunk-list';
+import { DESTROYED_DOC_VALUE, DESTROYED_READ_VIEW } from './commit-pipeline';
+import { persistedFieldKey, readPersistedStateField } from './persistence';
+import type { CompiledPlugins } from './plugin-core';
+import { SET_PLUGINS_SYMBOL } from './plugin-core';
 import {
   type EditorState,
+  type EditorView,
   type Reader,
   type ReadState,
   readStateOf,
 } from './read-state';
+import type { CompiledSchema } from './schema';
 import type { EditorSurfaceRuntime } from './surface-runtime';
-import type { NodeKey, Selection } from './types';
+import type { Descendant, DocumentValue, NodeKey, Selection } from './types';
 
-export { type EditorState, type Reader, type ReadState, readStateOf };
+export {
+  type EditorState,
+  type EditorView,
+  type Reader,
+  type ReadState,
+  readStateOf,
+};
 
 /** Creates a frozen `EditorState` snapshot implementing `Reader`. */
 export function createEditorState(state: ReadState): EditorState {
-  const frozen: ReadState = Object.freeze({ ...state });
+  const { editor: _ed, ...clean } = state;
+  const frozen: ReadState = Object.freeze(clean);
   return Object.freeze({ ...frozen, '~state': frozen });
 }
 
-/** Attaches non-enumerable `~state`, `state`, and extension-setter properties to an editor surface. */
+/** Attaches non-enumerable `~state`, `state`, and plugin-setter properties to an editor surface. */
 export function attachSurfaceReaderProps<T extends object>(
   target: T,
   surface: EditorSurfaceRuntime,
-  getRead: () => EditorRead,
   getSession: () =>
     | {
         readonly docVersion: number;
         readonly getNodeKey?: (node: object) => NodeKey;
         readonly selectionVersion: number;
+        readonly stateFields: Map<object, unknown>;
+        readonly valueRef: DocumentValue;
         readonly version: number;
       }
     | null
     | undefined,
-  getFacet: () => ReadState['getFacet'],
-  onSetExtensions: (next: any) => void,
+  getSchema: () => CompiledSchema,
+  getPlugins: () => CompiledPlugins,
+  onSetPlugins: (next: any) => void,
   useChunks = false,
-  getSelection?: () => Selection | null
+  getSelection?: () => Selection | null,
+  findNodeEntry?: ReadState['findNodeEntry']
 ): T & Reader & { readonly state: EditorState } {
+  const getField = <F = unknown>(field: {
+    readonly collab?: string;
+    readonly initial: () => F;
+    readonly key?: string;
+    readonly persist?: {
+      readonly decode?: (raw: unknown) => F;
+      readonly encode?: (value: F) => unknown;
+    };
+  }): F => {
+    if (surface.isDestroyed()) return field.initial();
+    const key = persistedFieldKey(field);
+    if (key) {
+      return readPersistedStateField(
+        surface.getProjectedRead(),
+        key,
+        field,
+        'read'
+      );
+    }
+    const session = getSession();
+    return session?.stateFields.has(field)
+      ? (session.stateFields.get(field) as F)
+      : field.initial();
+  };
+
+  const getChunks = (root?: string): ChunkedList<Descendant> | null => {
+    const targetRoot = root ?? surface.rootName();
+    if (
+      surface.isDestroyed() ||
+      surface.isProjected() ||
+      (targetRoot !== undefined && targetRoot !== 'main')
+    ) {
+      return null;
+    }
+    const session = getSession();
+    return session ? getDocMainChunks(session.valueRef) : null;
+  };
+
   const build = (snapshot: boolean): ReadState => {
     const dead = surface.isDestroyed();
     const projected = !dead && surface.isProjected();
     const view = dead ? DESTROYED_READ_VIEW : surface.getProjectedRead();
     const rawDoc = dead ? DESTROYED_DOC_VALUE : surface.getDocValue();
-    const read = getRead();
     const session = getSession();
+    const plugins = getPlugins();
     return {
       destroyed: dead,
       doc: snapshot ? snapshotDocument(rawDoc) : rawDoc,
       docVersion: dead ? 0 : (session?.docVersion ?? 0),
-      findNodeEntry:
-        !snapshot && !dead ? READ_NODE_LOOKUPS.get(read) : undefined,
+      ...(!snapshot ? { editor: surface.getEditor() } : {}),
+      findNodeEntry: !snapshot && !dead ? findNodeEntry : undefined,
       getChunks:
-        useChunks && !snapshot && !dead && !projected ? read.chunks : undefined,
-      getFacet: getFacet(),
-      getField: read.getField,
+        useChunks && !snapshot && !dead && !projected ? getChunks : undefined,
+      getFacet: plugins.getFacet,
+      getField,
       getNodeKey: session?.getNodeKey,
       isProjected: projected,
+      plugins,
       readOnly: surface.isReadOnly(),
       root: surface.rootName(),
-      schema: surface.getEditor().kit.schema,
+      schema: getSchema(),
       selection: dead ? null : getSelection ? getSelection() : view.selection,
       selectionVersion: dead ? 0 : (session?.selectionVersion ?? 0),
       storedMarks: view.storedMarks,
@@ -71,10 +123,10 @@ export function attachSurfaceReaderProps<T extends object>(
     };
   };
   Object.defineProperties(target, {
-    [SET_EXTENSIONS_SYMBOL]: {
+    [SET_PLUGINS_SYMBOL]: {
       configurable: false,
       enumerable: false,
-      value: onSetExtensions,
+      value: onSetPlugins,
     },
     state: {
       configurable: true,

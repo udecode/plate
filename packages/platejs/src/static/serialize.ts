@@ -1,7 +1,15 @@
-import { childrenGet, nodeKey, rootGet } from '../core';
+import {
+  childrenGet,
+  componentFacet,
+  domElementSpecFacet,
+  injectFacet,
+  nodeKey,
+  renderStaticFacet,
+  rootGet,
+  slotFacet,
+} from '../core';
 import { isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
-import type { CompiledKit } from '../core/plugins';
 import {
   type Descendant,
   type DocumentValue,
@@ -11,7 +19,7 @@ import {
   type Path,
 } from '../core/types';
 import {
-  applyKitInjectsToSpec,
+  applyInjectsToSpec,
   defaultElementSpec,
   escapeHtmlAttr,
   type HtmlRenderSpec,
@@ -30,11 +38,16 @@ import {
 import { renderStaticReactNodeToHtml } from './html-nodes';
 import {
   collectPresentationComponents,
+  compileStaticKit,
   createStaticElement,
   escapeHtmlText,
+  isLiveEditor,
   isReactHookContextError,
   STATIC_RAW_CHILDREN_MARKER,
+  type StaticKit,
+  staticKitFromEditor,
   stripEditOnlyInjects,
+  withOverriddenFacet,
 } from './kit';
 import {
   collectStaticMarkRenderConfigs,
@@ -49,14 +62,16 @@ type StaticSerializeContext = Readonly<{
   componentRenderers: ReadonlyMap<string, StaticComponentRenderer>;
   editorRef: Editor | undefined;
   inertRemoteMedia: boolean;
-  kit: CompiledKit | undefined;
-  kitWithoutWrapSlots: CompiledKit | undefined;
+  kit: StaticKit | undefined;
+  kitWithoutWrapSlots: StaticKit | undefined;
   options: SerializeStaticOptions;
   sanitizeCustomHtml: (raw: string) => string;
   source: Editor | DocumentValue | readonly Descendant[];
   staticDecorateNode: ReturnType<typeof createStaticDecorateNode>;
   staticDecorateTextLeaf: HtmlRenderSpec['decorateTextLeaf'];
-  wrapChildrenSlots: ReturnType<CompiledKit['slots']['get']>;
+  wrapChildrenSlots:
+    | ReadonlyArray<{ readonly component: unknown; readonly pluginKey: string }>
+    | undefined;
 }>;
 
 function resolveSerializeSource(
@@ -64,13 +79,18 @@ function resolveSerializeSource(
   options: SerializeStaticOptions
 ): {
   editorRef: Editor | undefined;
-  kit: CompiledKit | undefined;
+  kit: StaticKit | undefined;
   nodes: readonly Descendant[];
   readOnly: boolean | undefined;
   resolveKey: SerializeStaticOptions['resolveKey'];
 } {
   let nodes: readonly Descendant[];
   let { kit, readOnly, resolveKey } = options;
+  if (!kit && options.plugins?.length) {
+    kit = compileStaticKit(
+      options.plugins as ReadonlyArray<import('../core').Plugin>
+    );
+  }
   let editorRef: Editor | undefined = options.editor;
 
   if (Array.isArray(source)) {
@@ -78,11 +98,11 @@ function resolveSerializeSource(
     if (!editorRef) {
       editorRef = createStaticReadEditor({ children: source }, kit);
     }
-  } else if ('read' in source && 'kit' in source) {
+  } else if (isLiveEditor(source)) {
     const ed = source;
     editorRef = ed;
     nodes = childrenGet(ed, options.root);
-    kit ??= ed.kit;
+    kit ??= staticKitFromEditor(ed);
     readOnly ??= ed.state.readOnly;
     if (options.includeEditorAttrs && !resolveKey) {
       resolveKey = (n) =>
@@ -119,7 +139,7 @@ function resolveSerializeSource(
 
 function collectComponentRenderers(
   options: SerializeStaticOptions,
-  kit: CompiledKit | undefined
+  kit: StaticKit | undefined
 ): Map<string, StaticComponentRenderer> {
   const componentRenderers = new Map<string, StaticComponentRenderer>();
   if (options.presentation !== undefined) {
@@ -129,10 +149,13 @@ function collectComponentRenderers(
     for (const [elType, comp] of presentationComponents.entries()) {
       componentRenderers.set(elType, comp);
     }
-  } else if (kit?.components && kit.components.size > 0) {
-    for (const [elType, comp] of kit.components.entries()) {
-      if (typeof comp === 'function') {
-        componentRenderers.set(elType, comp as StaticComponentRenderer);
+  } else {
+    const kitComponents = kit?.plugins.getFacet(componentFacet);
+    if (kitComponents && kitComponents.size > 0) {
+      for (const [elType, comp] of kitComponents.entries()) {
+        if (typeof comp === 'function') {
+          componentRenderers.set(elType, comp as StaticComponentRenderer);
+        }
       }
     }
   }
@@ -140,13 +163,17 @@ function collectComponentRenderers(
 }
 
 function stripWrapNodeChildrenSlot(
-  staticKit: CompiledKit | undefined
-): CompiledKit | undefined {
+  staticKit: StaticKit | undefined
+): StaticKit | undefined {
   if (!staticKit) return undefined;
-  if (!staticKit.slots.has('wrapNodeChildren')) return staticKit;
-  const filteredSlots = new Map(staticKit.slots);
+  const curSlots = staticKit.plugins.getFacet(slotFacet);
+  if (!curSlots.has('wrapNodeChildren')) return staticKit;
+  const filteredSlots = new Map(curSlots);
   filteredSlots.delete('wrapNodeChildren');
-  return { ...staticKit, slots: filteredSlots };
+  return {
+    ...staticKit,
+    plugins: withOverriddenFacet(staticKit.plugins, slotFacet, filteredSlots),
+  };
 }
 
 function getChildRootNodes(
@@ -371,7 +398,9 @@ function renderStaticNode(
   }
 
   const schema = ctx.kit?.schema;
-  const kitElementFn = ctx.kit?.domElementSpecs.get(el.type);
+  const kitElementFn = ctx.kit?.plugins
+    .getFacet(domElementSpecFacet)
+    .get(el.type);
   const baseSpec = kitElementFn
     ? kitElementFn(el, path)
     : defaultElementSpec(el, {
@@ -380,12 +409,14 @@ function renderStaticNode(
         schema,
       });
   const injectedSpec =
-    ctx.kitWithoutWrapSlots && ctx.kitWithoutWrapSlots.injects.length > 0
-      ? applyKitInjectsToSpec(
+    ctx.kitWithoutWrapSlots &&
+    ctx.kitWithoutWrapSlots.plugins.getFacet(injectFacet).length > 0
+      ? applyInjectsToSpec(
           baseSpec,
           el,
           path,
-          ctx.kitWithoutWrapSlots,
+          ctx.kitWithoutWrapSlots.plugins,
+          ctx.kitWithoutWrapSlots.schema,
           ctx.editorRef
         )
       : baseSpec;
@@ -450,7 +481,9 @@ function renderStaticNode(
     }
   }
 
-  const customStatic = ctx.kit?.renderStaticByType.get(el.type);
+  const customStatic = ctx.kit?.plugins
+    .getFacet(renderStaticFacet)
+    .get(el.type);
   if (customStatic) {
     const rendered = customStatic.render(
       el,
@@ -488,7 +521,9 @@ export function serializeToHtml(
   const { editorRef, kit, nodes, readOnly, resolveKey } =
     resolveSerializeSource(source, options);
   const componentRenderers = collectComponentRenderers(options, kit);
-  const wrapChildrenSlots = kit?.slots.get('wrapNodeChildren');
+  const wrapChildrenSlots = kit?.plugins
+    .getFacet(slotFacet)
+    .get('wrapNodeChildren');
   const hasWrapSlots = Boolean(
     wrapChildrenSlots && wrapChildrenSlots.length > 0
   );
@@ -512,7 +547,9 @@ export function serializeToHtml(
             ? {
                 element: (el, path) => {
                   const base =
-                    staticKit?.domElementSpecs.get(el.type)?.(el, path) ??
+                    staticKit?.plugins
+                      .getFacet(domElementSpecFacet)
+                      .get(el.type)?.(el, path) ??
                     defaultElementSpec(el, {
                       includeEditorAttrs: options.includeEditorAttrs === true,
                       insideInline: Boolean(
@@ -556,11 +593,12 @@ export function serializeToHtml(
           externalTextFallback: options.externalTextFallback,
           includeEditorAttrs: options.includeEditorAttrs === true,
           inertRemoteMedia,
-          kit: staticKit,
+          plugins: staticKit?.plugins,
           readOnly,
           renderWidgetStatic: options.renderWidgetStatic,
           resolveKey,
           sanitizeCustomHtml,
+          schema: staticKit?.schema,
           widgetTypes: options.widgetTypes,
         },
         false,

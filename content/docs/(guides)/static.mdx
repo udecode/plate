@@ -208,7 +208,7 @@ checking `isInertRemoteMedia` keep remote URLs inert:
 `EditorPreview` accepts the same `document`, `fragment`, `presentation`, and
 `inertRemoteMedia` props, and copying from it copies the rendered content.
 Pass a stable `presentation` array, because each new array compiles again.
-The editor validates a document from `editor.read.value()` once and any other
+The editor validates a document from `valueGet(editor)` once and any other
 document or fragment object on first projection per object reference.
 
 Each render reads the decorations of every top-level block, so rendering again
@@ -223,14 +223,14 @@ const preview = useMemo(
 );
 ```
 
-Everything read through the rendered editor sees the document: `editor.read`,
-plugin reads such as `editor.plugin(TocPlugin).read.headings()`, and plugin
-APIs. Plugins get that editor from their render, decorate, read or API
-context. An editor captured when a plugin was created, as in
-`.extend(({ editor }) => …)`, is the editor you passed and still holds its own
-value. Reading it from plugin code that reads, decorates or renders the
-document throws an error that names the fix. React runs component bodies after
-that code returns, so a component reads through its `editor` prop.
+Everything read through the rendered editor sees the document: standalone reads
+such as `valueGet(editor)`, plugin reads such as `tocHeadings(editor)`, and
+plugin helpers. Plugins get that editor from their render, decorate, or helper
+context. An editor captured outside that render or read context is the editor
+you passed and still holds its own value. Reading it from plugin code that
+reads, decorates or renders the document throws an error that names the fix.
+React runs component bodies after that code returns, so a component reads
+through its `editor` prop.
 
 ## Client-side alternative: `EditorPreview`
 
@@ -497,7 +497,7 @@ Renders one document snapshot to an HTML string and returns `{ data, diagnostics
 | --- | --- | --- |
 | `component` | `React.ComponentType<T>` | Static root component. Defaults to `EditorStatic`. |
 | `renderToStaticMarkup` | `(element: StaticReactElement) => string` | Renders static components through React DOM Server for this call. |
-| `document` | `EditorDocumentValue` | Live-editor mode only. Document snapshot to render instead of `editor.read.value()`. Throws `TypeError` in detached mode. |
+| `document` | `EditorDocumentValue` | Live-editor mode only. Document snapshot to render instead of `valueGet(editor)`. Throws `TypeError` in detached mode. |
 | `plugins` | `readonly RuntimePluginReference[]` | Detached mode only (required). Plugins used to validate and render the document on a dormant per-call owner. Throws `TypeError` in live-editor mode. |
 | `presentation` | `readonly BasePluginInput[]` | Static plugins supplying element, mark, and wrapper drawings while the owner keeps the document and plugin settings. |
 | `projection` | `'accepted' \| 'proposed'` | Required when pending authored changes exist; `'accepted'` drops pending changes and `'proposed'` applies them as plain content. |

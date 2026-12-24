@@ -13,8 +13,11 @@ import {
 import {
   type Anchor,
   captureTextQuoteAnchor,
+  type Descendant,
+  type Path,
   type Range,
   relocateTextQuoteAnchor,
+  type StateStore,
   type TextQuoteAnchor,
   isTextNode,
   nodeText,
@@ -29,6 +32,11 @@ import {
   revealEditorTarget,
   scrollEditorIntoView,
   selectionGet,
+  decorationFacet,
+  hasPlugin,
+  pluginStoreFacet,
+  provide,
+  getPluginStore,
 } from 'platejs';
 import {
   definePlugin,
@@ -438,13 +446,12 @@ export const resolvePinnableRange = (
 };
 
 const getPinRuntime = (editor: Editor): PinStoreRuntime | null => {
-  const portal = editor.plugin(PinsPlugin);
-  if (!portal.installed) return null;
+  if (!hasPlugin(editor, PinsPlugin)) return null;
 
   return getOrCreatePinRuntime(editor, {
-    activePinId: portal.store.get('activePinId'),
-    initialPins: portal.store.get('initialPins'),
-    onPinsChange: portal.store.get('onPinsChange'),
+    activePinId: getPluginStore(editor, PinsPlugin).get('activePinId'),
+    initialPins: getPluginStore(editor, PinsPlugin).get('initialPins'),
+    onPinsChange: getPluginStore(editor, PinsPlugin).get('onPinsChange'),
   });
 };
 
@@ -634,112 +641,147 @@ export function updateDocumentPin(
  * Out-of-band Pins plugin backed by Plite `TextQuoteAnchor`, live `editor.anchor`,
  * and view-aware `DecorationSource`. Never mutates the document AST or undo history.
  */
-export const PinsPlugin = definePlugin('pins', {
-  initialState: {
-    activePinId: null as string | null,
-    initialPins: [] as readonly DocumentPin[],
-    onPinsChange: null as ((pins: readonly DocumentPin[]) => void) | null,
-  },
-  decorate: {
-    observe: ({ editor: view, refresh, store }) => {
-      const runtime = getOrCreatePinRuntime(view, {
-        activePinId: store.get('activePinId'),
-        initialPins: store.get('initialPins'),
-        onPinsChange: store.get('onPinsChange'),
-      });
-      const triggerRefresh = () => {
-        if (runtime.entries.length > 0 || runtime.draftPin) {
-          refresh({ nodeKeys: 'all' });
-        } else {
-          refresh({ clear: true, nodeKeys: [] });
-        }
-      };
+export const PinsPlugin = definePlugin({
+  key: 'pins',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'pins',
+        initialState: {
+          activePinId: null as string | null,
+          initialPins: [] as readonly DocumentPin[],
+          onPinsChange: null as ((pins: readonly DocumentPin[]) => void) | null,
+        },
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            editor: view,
+            refresh,
+            store,
+          }: {
+            readonly editor: Editor;
+            readonly refresh: (opts?: {
+              readonly clear?: boolean;
+              readonly nodeKeys?: readonly string[] | 'all';
+            }) => void;
+            readonly store: StateStore<{
+              activePinId: string | null;
+              initialPins: readonly DocumentPin[];
+              onPinsChange: ((pins: readonly DocumentPin[]) => void) | null;
+            }>;
+          }) => {
+            const runtime = getOrCreatePinRuntime(view, {
+              activePinId: store.get('activePinId'),
+              initialPins: store.get('initialPins'),
+              onPinsChange: store.get('onPinsChange'),
+            });
+            const triggerRefresh = () => {
+              if (runtime.entries.length > 0 || runtime.draftPin) {
+                refresh({ nodeKeys: 'all' });
+              } else {
+                refresh({ clear: true, nodeKeys: [] });
+              }
+            };
 
-      runtime.paintRefreshers.add(triggerRefresh);
-      triggerRefresh();
+            runtime.paintRefreshers.add(triggerRefresh);
+            triggerRefresh();
 
-      return () => {
-        runtime.paintRefreshers.delete(triggerRefresh);
-        if (
-          runtime.paintRefreshers.size === 0 &&
-          runtime.listeners.size === 0 &&
-          runtime.entries.length === 0 &&
-          !runtime.draftPin
-        ) {
-          runtime.commitUnsubscribe?.();
-          runtime.commitUnsubscribe = null;
-          pinRuntimesById.delete(view.id);
-        }
-      };
-    },
-    read: ({ editor: view, entry: [node, path] }) => {
-      if (!isTextNode(node)) return EMPTY_DECORATIONS;
-
-      const runtime = pinRuntimesById.get(view.id);
-
-      if (!runtime || (runtime.entries.length === 0 && !runtime.draftPin)) {
-        return EMPTY_DECORATIONS;
-      }
-
-      const textRange = rangesGet(view, path);
-
-      if (!textRange) return EMPTY_DECORATIONS;
-
-      const leafKey = view.key(path) ?? path.join('.');
-      const decorations: ReactDecoration[] = [];
-
-      for (const entry of runtime.entries) {
-        if (!entry.anchor) continue;
-
-        const resolved = entry.anchor.resolve(view);
-
-        if (!resolved || rangeIsCollapsed(resolved)) continue;
-
-        const intersection = rangeIntersection(resolved, textRange);
-
-        if (!intersection || rangeIsCollapsed(intersection)) continue;
-
-        const isActive = runtime.activePinId === entry.pin.id;
-        const meta = PIN_COLOR_META[entry.pin.color];
-
-        decorations.push({
-          attributes: {
-            className: meta.highlight,
-            'data-pin-active': isActive ? 'true' : undefined,
-            'data-pin-color': entry.pin.color,
-            'data-pin-id': entry.pin.id,
-            'data-pin-source': entry.pin.source,
+            return () => {
+              runtime.paintRefreshers.delete(triggerRefresh);
+              if (
+                runtime.paintRefreshers.size === 0 &&
+                runtime.listeners.size === 0 &&
+                runtime.entries.length === 0 &&
+                !runtime.draftPin
+              ) {
+                runtime.commitUnsubscribe?.();
+                runtime.commitUnsubscribe = null;
+                pinRuntimesById.delete(view.id);
+              }
+            };
           },
-          key: `pin:${entry.pin.id}:${leafKey}`,
-          range: intersection,
-        });
-      }
+          read: ({
+            editor: view,
+            entry: [node, path],
+          }: {
+            readonly editor: Editor;
+            readonly entry: readonly [Descendant, Path];
+          }) => {
+            if (!isTextNode(node)) return EMPTY_DECORATIONS;
 
-      if (runtime.draftPin && !rangeIsCollapsed(runtime.draftPin.range)) {
-        const intersection = rangeIntersection(
-          runtime.draftPin.range,
-          textRange
-        );
+            const runtime = pinRuntimesById.get(view.id);
 
-        if (intersection && !rangeIsCollapsed(intersection)) {
-          const meta = PIN_COLOR_META[runtime.draftPin.color];
+            if (
+              !runtime ||
+              (runtime.entries.length === 0 && !runtime.draftPin)
+            ) {
+              return EMPTY_DECORATIONS;
+            }
 
-          decorations.push({
-            attributes: {
-              className: meta.highlight,
-              'data-pin-active': 'true',
-              'data-pin-color': runtime.draftPin.color,
-              'data-pin-draft': 'true',
-            },
-            key: `pin:draft:${leafKey}`,
-            range: intersection,
-          });
-        }
-      }
+            const textRange = rangesGet(view, path);
 
-      return decorations.length > 0 ? decorations : EMPTY_DECORATIONS;
-    },
-    static: false,
+            if (!textRange) return EMPTY_DECORATIONS;
+
+            const leafKey = view.key(path) ?? path.join('.');
+            const decorations: ReactDecoration[] = [];
+
+            for (const entry of runtime.entries) {
+              if (!entry.anchor) continue;
+
+              const resolved = entry.anchor.resolve(view);
+
+              if (!resolved || rangeIsCollapsed(resolved)) continue;
+
+              const intersection = rangeIntersection(resolved, textRange);
+
+              if (!intersection || rangeIsCollapsed(intersection)) continue;
+
+              const isActive = runtime.activePinId === entry.pin.id;
+              const meta = PIN_COLOR_META[entry.pin.color];
+
+              decorations.push({
+                attributes: {
+                  className: meta.highlight,
+                  'data-pin-active': isActive ? 'true' : undefined,
+                  'data-pin-color': entry.pin.color,
+                  'data-pin-id': entry.pin.id,
+                  'data-pin-source': entry.pin.source,
+                },
+                key: `pin:${entry.pin.id}:${leafKey}`,
+                range: intersection,
+              });
+            }
+
+            if (runtime.draftPin && !rangeIsCollapsed(runtime.draftPin.range)) {
+              const intersection = rangeIntersection(
+                runtime.draftPin.range,
+                textRange
+              );
+
+              if (intersection && !rangeIsCollapsed(intersection)) {
+                const meta = PIN_COLOR_META[runtime.draftPin.color];
+
+                decorations.push({
+                  attributes: {
+                    className: meta.highlight,
+                    'data-pin-active': 'true',
+                    'data-pin-color': runtime.draftPin.color,
+                    'data-pin-draft': 'true',
+                  },
+                  key: `pin:draft:${leafKey}`,
+                  range: intersection,
+                });
+              }
+            }
+
+            return decorations.length > 0 ? decorations : EMPTY_DECORATIONS;
+          },
+          static: false,
+        },
+        pluginKey: 'pins',
+      }),
+    ];
   },
 });
 
@@ -748,9 +790,7 @@ export const capturePinAtSelection = (
   editor: Editor,
   options?: CapturePinOptions
 ): DocumentPin | null => {
-  const pins = editor.plugin(PinsPlugin);
-
-  if (!pins.installed) return null;
+  if (!hasPlugin(editor, PinsPlugin)) return null;
 
   const targetRange = resolvePinnableRange(editor, options?.range);
 
@@ -783,9 +823,7 @@ export const pinQuoteFromText = (
   editor: Editor,
   input: PinQuoteInput
 ): DocumentPin | null => {
-  const pins = editor.plugin(PinsPlugin);
-
-  if (!pins.installed || !input.exact.trim()) return null;
+  if (!hasPlugin(editor, PinsPlugin) || !input.exact.trim()) return null;
 
   const relocated = relocateTextQuoteAnchor(
     editor,
@@ -830,7 +868,7 @@ export const pinQuoteFromText = (
  * `navigationFeedbackFlashTarget(editor, { range })`.
  */
 export const jumpToPin = (editor: Editor, pinId: string): boolean => {
-  if (!editor.plugin(PinsPlugin).installed) return false;
+  if (!hasPlugin(editor, PinsPlugin)) return false;
 
   const resolved = getDocumentPins(editor).find(
     (item) => item.pin.id === pinId
@@ -854,10 +892,7 @@ export const jumpToPin = (editor: Editor, pinId: string): boolean => {
       block: 'center',
       scrollMode: 'always',
     });
-
-    const navigation = editor.plugin(NavigationFeedbackPlugin);
-
-    if (navigation.installed) {
+    if (hasPlugin(editor, NavigationFeedbackPlugin)) {
       navigationFeedbackFlashTarget(editor, { range: liveRange });
     }
   };
@@ -922,7 +957,6 @@ function MountedPinToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
 ) {
   const editor = useEditor();
-  const pinsPortal = editor.plugin(PinsPlugin);
   const [open, setOpen] = React.useState(false);
   const [color, setColor] = React.useState<PinColor>('amber');
   const [label, setLabel] = React.useState('');
@@ -932,9 +966,10 @@ function MountedPinToolbarButton(
   const [tooltipOpen, setTooltipOpen] = React.useState(false);
   const [previewText, setPreviewText] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
+  const pinsInstalled = hasPlugin(editor, PinsPlugin);
 
   React.useEffect(() => {
-    if (!pinsPortal.installed) return undefined;
+    if (!pinsInstalled) return undefined;
 
     if (open && capturedRangeRef.current && previewText) {
       setDraftDocumentPin(editor, {
@@ -948,9 +983,9 @@ function MountedPinToolbarButton(
     return () => {
       setDraftDocumentPin(editor, null);
     };
-  }, [color, editor, open, pinsPortal.installed, previewText]);
+  }, [color, editor, open, pinsInstalled, previewText]);
 
-  if (!pinsPortal.installed) return null;
+  if (!pinsInstalled) return null;
 
   const captureCurrentSelection = () => {
     const range = resolvePinnableRange(editor);

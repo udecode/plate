@@ -6,7 +6,14 @@ import {
   ChevronRightIcon,
   SlidersHorizontalIcon,
 } from 'lucide-react';
-import { definePlugin, type ElementNode, property } from 'platejs';
+import {
+  definePlugin,
+  type ElementNode,
+  property,
+  pluginStoreFacet,
+  provide,
+  schemaContribution,
+} from 'platejs';
 import {
   EditorElement,
   type EditorElementProps,
@@ -49,20 +56,40 @@ export const INITIAL_NOTEBOOK_STATE = {
   viewMode: 'notebook' as 'markdown' | 'notebook',
 };
 
+export type SqlNotebookState = typeof INITIAL_NOTEBOOK_STATE;
+
 export const SqlNotebookPlugin = toReactPlugin(
-  definePlugin('sqlNotebook', { initialState: INITIAL_NOTEBOOK_STATE })
+  definePlugin({
+    key: 'sqlNotebook',
+    build() {
+      return [
+        provide(pluginStoreFacet, {
+          key: 'sqlNotebook',
+          initialState: INITIAL_NOTEBOOK_STATE,
+        }),
+      ];
+    },
+  })
 );
 const QueryCellPlugin = toReactPlugin(
-  definePlugin('sqlQueryCell', {
-    schema: {
-      element: {
-        properties: {
-          cellId: property.string({ required: true }),
-          collapsed: property.boolean(),
-          sql: property.string({ required: true }),
-        },
-        void: 'block',
-      },
+  definePlugin({
+    key: 'sqlQueryCell',
+    build() {
+      return [
+        schemaContribution(
+          {
+            element: {
+              properties: {
+                cellId: property.string({ required: true }),
+                collapsed: property.boolean(),
+                sql: property.string({ required: true }),
+              },
+              void: 'block',
+            },
+          },
+          'sqlQueryCell'
+        ),
+      ];
     },
   })
 );
@@ -145,7 +172,7 @@ function InsightBlock(props: EditorElementProps) {
     status,
     summary: s,
     table,
-  } = usePluginStore(SqlNotebookPlugin, (st) => st);
+  } = usePluginStore(SqlNotebookPlugin, (st: SqlNotebookState) => st);
   const [pRes, sRes] = [results.revenue_by_month, results.segment_breakdown];
   const format = eng.chartFormatOf(table.columns);
   const text = pRes
@@ -170,7 +197,10 @@ function InsightBlock(props: EditorElementProps) {
 }
 
 function FilterBarBlock(props: EditorElementProps) {
-  const { ctrl, filters, table } = usePluginStore(SqlNotebookPlugin, (s) => s);
+  const { ctrl, filters, table } = usePluginStore(
+    SqlNotebookPlugin,
+    (s: SqlNotebookState) => s
+  );
   const [moreOpen, setMoreOpen] = React.useState(false);
   const { dimensions, hasMinMrr } = eng.filterControlsOf(table);
   const fill = (filters.minMrr / MAX_MIN_MRR) * 100;
@@ -302,7 +332,7 @@ function ChartBlock(props: EditorElementProps) {
     status,
     summary: s,
     table,
-  } = usePluginStore(SqlNotebookPlugin, (st) => st);
+  } = usePluginStore(SqlNotebookPlugin, (st: SqlNotebookState) => st);
   const isMobile = useIsMobile();
   const [activeIdx, setActiveIdx] = React.useState<number | null>(null);
   const boot = status === 'booting';
@@ -681,12 +711,15 @@ export function highlightNotebookMarkdown(md: string): React.ReactNode[] {
 }
 
 function QueryCellBlock(props: EditorElementProps<typeof QueryCellPlugin>) {
-  const { ctrl, results } = usePluginStore(SqlNotebookPlugin, (s) => s);
-  const { cellId, collapsed, sql } = props.element;
+  const { ctrl, results } = usePluginStore(
+    SqlNotebookPlugin,
+    (s: SqlNotebookState) => s
+  );
+  const { cellId, collapsed, sql } = props.element as SqlCellNode;
   const res = results[cellId];
   const [draft, setDraft] = React.useState<[string, string] | null>(null);
   const [open, setOpen] = React.useState(!collapsed);
-  const draftSql = draft?.[0] === sql ? draft[1] : sql;
+  const draftSql = draft && draft[0] === sql ? draft[1] : sql;
   const err = res?.error;
   const run = () => ctrl?.runCell(cellId, draftSql);
   const stCls = err
@@ -806,7 +839,10 @@ const voidBlock = (
   component: React.ComponentType<EditorElementProps>
 ) =>
   toReactPlugin(
-    definePlugin(id, { schema: { element: { void: 'block' } } })
+    definePlugin({
+      key: id,
+      build: () => [schemaContribution({ element: { void: 'block' } }, id)],
+    })
   ).configure({ component });
 
 export const SqlNotebookKit = [

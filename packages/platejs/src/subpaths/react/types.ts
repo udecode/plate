@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 
-import type { Editor as CoreEditor } from '../../core';
+import type { Editor } from '../../core';
 import type {
   Decoration,
   DecorationSource,
@@ -27,8 +27,7 @@ declare module '../../core/editor-types' {
   }
 }
 
-/** Plate React editor instance type aliased from the core editor. */
-export type Editor<_T = any, _U = any, _V = any> = CoreEditor<_T, _U, _V>;
+export type { Editor };
 
 /** React-specific decoration descriptor supporting range attributes, inline/block replaces, and widgets. */
 export type ReactDecoration = Decoration<ReactNode>;

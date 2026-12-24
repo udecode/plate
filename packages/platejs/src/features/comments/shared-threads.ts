@@ -1,8 +1,11 @@
 import {
   type Editor,
+  recordEntries,
+  recordGet,
+  recordHas,
+  recordsGet,
   sameValue,
   type Transaction,
-  recordsGet,
 } from '../../core';
 import {
   getCommentBodyText,
@@ -15,12 +18,12 @@ import type { CommentAnchor, CommentThread } from './types';
 
 // A message is a separate record so concurrent replies never overwrite the conversation.
 export function deleteSharedThread(tx: Transaction, id: string) {
-  const prior = tx.records.get('comments', id);
+  const prior = recordGet(tx, 'comments', id);
   if (typeof prior?.generation === 'string') {
-    for (const [key, row] of tx.records.entries('commentMessages')) {
+    for (const [key, row] of recordEntries(tx, 'commentMessages')) {
       if (row?.threadId !== id || row.generation !== prior.generation) continue;
       tx.deleteRecord('commentMessages', key);
-      if (tx.records.has('commentMessageData', key)) {
+      if (recordHas(tx, 'commentMessageData', key)) {
         tx.deleteRecord('commentMessageData', key);
       }
     }
@@ -34,7 +37,7 @@ export function storeSharedThread(
   anchor?: CommentAnchor
 ) {
   const { id, messages, resolution, ...properties } = thread;
-  const prior = tx.records.get('comments', id);
+  const prior = recordGet(tx, 'comments', id);
   const generation =
     typeof prior?.generation === 'string'
       ? prior.generation
@@ -54,7 +57,7 @@ export function storeSharedThread(
     const key = JSON.stringify([generation, message.id]);
     retained.add(key);
     const { data, ...content } = message;
-    const previous = tx.records.get('commentMessages', key);
+    const previous = recordGet(tx, 'commentMessages', key);
     const order =
       typeof previous?.order === 'number' ? previous.order : nextOrder;
     nextOrder = Math.max(nextOrder, order + 1);
@@ -62,20 +65,20 @@ export function storeSharedThread(
     if (!sameValue(previous, row)) {
       tx.setRecord('commentMessages', key, row);
     }
-    const previousData = tx.records.get('commentMessageData', key);
+    const previousData = recordGet(tx, 'commentMessageData', key);
     if (data && !sameValue(previousData, data)) {
       tx.setRecord('commentMessageData', key, data);
     }
     if (!data && previousData) tx.deleteRecord('commentMessageData', key);
   }
-  for (const [key, row] of tx.records.entries('commentMessages')) {
+  for (const [key, row] of recordEntries(tx, 'commentMessages')) {
     if (
       row?.generation === generation &&
       row?.threadId === id &&
       !retained.has(key)
     ) {
       tx.deleteRecord('commentMessages', key);
-      if (tx.records.has('commentMessageData', key)) {
+      if (recordHas(tx, 'commentMessageData', key)) {
         tx.deleteRecord('commentMessageData', key);
       }
     }

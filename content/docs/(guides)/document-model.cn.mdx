@@ -27,7 +27,7 @@ type EditorDocumentValue = {
 
 ## 应用 Schema
 
-持久化通过 `editor.read.persisted()` 读取命名信封：
+持久化通过 `persistedGet(editor)` 读取命名信封：
 
 ~~~ts
 type PersistedDocument = {
@@ -312,7 +312,7 @@ type VideoElement = {
 };
 ~~~
 
-listStart 保存条件作者意图：仅在该项是有序序列第一项时生效，被忽略时仍保留。listRestart 强制该项开启新序列。editor.read.list.ordinal(element) 计算显示编号，普通编辑不会重写后续节点。
+listStart 保存条件作者意图：仅在该项是有序序列第一项时生效，被忽略时仍保留。listRestart 强制该项开启新序列。`listOrdinal(editor, element)` 计算显示编号，普通编辑不会重写后续节点。
 
 列表起始值和重启值是有符号安全整数。元素 `id` 标识一个持久化节点实例，`ref` 表示持久化关联，运行时身份继续使用 `NodeKey`。
 

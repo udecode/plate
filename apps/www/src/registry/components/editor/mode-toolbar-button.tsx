@@ -19,6 +19,7 @@ import {
   selectionNodeEntries,
   selectionNodeMode,
   selectionRanges,
+  hasPlugin,
 } from 'platejs';
 import {
   type AuthoredView,
@@ -78,7 +79,7 @@ const proposes = (view: AuthoredView) =>
 
 export function ModeToolbarButton() {
   const suggestionsAvailable = useEditorSelector(
-    (editor) => editor.plugin(AuthoredReactPlugin).installed,
+    (editor) => hasPlugin(editor, AuthoredReactPlugin),
     { dependsOn: 'configuration' }
   );
 

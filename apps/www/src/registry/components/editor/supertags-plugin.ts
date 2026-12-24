@@ -1,10 +1,12 @@
 import {
+  type Editor,
   type EditorDocumentValue,
-  type Reader,
   definePlugin,
   defineRecordSet,
   property,
   recordGet,
+  recordSet,
+  schemaContribution,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -76,55 +78,70 @@ export interface ActionButtonNodeProps {
  * Inline `#supertag` element plugin attaching composable object schemas to a
  * document while keeping canonical typed properties replicated in `#1` records.
  */
-export const BaseSupertagPlugin = definePlugin(SUPERTAG_ELEMENT_TYPE, {
-  schema: {
-    element: {
-      properties: {
-        tag: property.string({ required: true }),
+export const BaseSupertagPlugin = definePlugin({
+  key: SUPERTAG_ELEMENT_TYPE,
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            tag: property.string({ required: true }),
+          },
+          void: 'inline',
+        },
+        records: {
+          [SUPERTAG_PROPS_RECORD_SET]: supertagPropsRecordSet,
+          [SUPERTAG_TAGS_RECORD_SET]: supertagTagsRecordSet,
+        },
       },
-      void: 'inline',
-    },
-    records: {
-      [SUPERTAG_PROPS_RECORD_SET]: supertagPropsRecordSet,
-      [SUPERTAG_TAGS_RECORD_SET]: supertagTagsRecordSet,
-    },
-  },
+      SUPERTAG_ELEMENT_TYPE
+    ),
+  ],
 });
 
 /**
  * Inline `/=` computed formula element plugin rendering bounded deterministic
  * calculations over the current document or multi-doc workspace.
  */
-export const BaseInlineFormulaPlugin = definePlugin(
-  INLINE_FORMULA_ELEMENT_TYPE,
-  {
-    schema: {
-      element: {
-        properties: {
-          expression: property.string({ required: true }),
+export const BaseInlineFormulaPlugin = definePlugin({
+  key: INLINE_FORMULA_ELEMENT_TYPE,
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            expression: property.string({ required: true }),
+          },
+          void: 'inline',
         },
-        void: 'inline',
       },
-    },
-  }
-);
+      INLINE_FORMULA_ELEMENT_TYPE
+    ),
+  ],
+});
 
 /**
  * Inline `/button` workspace action element plugin declaring typed record or
  * supertag mutations with optional `disableIf` expressions.
  */
-export const BaseActionButtonPlugin = definePlugin(ACTION_BUTTON_ELEMENT_TYPE, {
-  schema: {
-    element: {
-      properties: {
-        action: property.json({ required: true }),
-        buttonId: property.string({ required: true }),
-        disableIf: property.string(),
-        label: property.string({ required: true }),
+export const BaseActionButtonPlugin = definePlugin({
+  key: ACTION_BUTTON_ELEMENT_TYPE,
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            action: property.json({ required: true }),
+            buttonId: property.string({ required: true }),
+            disableIf: property.string(),
+            label: property.string({ required: true }),
+          },
+          void: 'inline',
+        },
       },
-      void: 'inline',
-    },
-  },
+      ACTION_BUTTON_ELEMENT_TYPE
+    ),
+  ],
 });
 
 const projectAcceptedDoc = (
@@ -227,29 +244,7 @@ export function extractSupertagRecordFromDocument(
   };
 }
 
-type SupertagRecordSet = ReturnType<typeof defineRecordSet>;
-
-export interface SupertagRecordWritableEditor extends Reader {
-  readonly read: {
-    readonly records: {
-      readonly get: (
-        set: SupertagRecordSet,
-        key: string
-      ) => Record<string, unknown> | undefined;
-    };
-  };
-  readonly update: (
-    fn: (tx: {
-      readonly records: {
-        readonly put: (
-          set: SupertagRecordSet,
-          key: string,
-          value: Record<string, unknown>
-        ) => void;
-      };
-    }) => void
-  ) => void;
-}
+export type SupertagRecordWritableEditor = Editor;
 
 /**
  * Writes a typed supertag property into the document's canonical replicated
@@ -268,7 +263,7 @@ export function patchDocSupertagProperty(
     SUPERTAG_PROPS_RECORD_KEY
   );
   editor.update((tx) => {
-    tx.records.put(supertagPropsRecordSet, SUPERTAG_PROPS_RECORD_KEY, {
+    recordSet(tx, supertagPropsRecordSet, SUPERTAG_PROPS_RECORD_KEY, {
       ...current,
       [key]: nextValue,
     });
@@ -300,7 +295,7 @@ export function toggleDocSupertag(
   if (present) next.add(tag);
   else next.delete(tag);
   editor.update((tx) => {
-    tx.records.put(supertagTagsRecordSet, SUPERTAG_TAGS_RECORD_KEY, {
+    recordSet(tx, supertagTagsRecordSet, SUPERTAG_TAGS_RECORD_KEY, {
       tags: [...next].sort(),
     });
   });

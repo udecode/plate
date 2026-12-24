@@ -178,7 +178,9 @@ export function InlineCaptionStatic(
   props: EditorElementProps<typeof BaseInlineCaptionPlugin>
 ) {
   const { editor, element, path } = props;
-  const kind = isInlineCaptionKind(element.captionKind)
+  const kind: 'equation' | 'figure' | 'listing' | 'table' = isInlineCaptionKind(
+    element.captionKind
+  )
     ? element.captionKind
     : 'figure';
   const number = getCaptionNumber(valueGet(editor).children, path);
@@ -246,7 +248,8 @@ export function TableOfCaptionsStatic(
   props: EditorElementProps<typeof BaseTableOfCaptionsPlugin>
 ) {
   const { editor, element } = props;
-  const kind = element.captionKind ?? 'all';
+  const kind: 'all' | 'equation' | 'figure' | 'listing' | 'table' =
+    isInlineCaptionKind(element.captionKind) ? element.captionKind : 'all';
   const entries = readPageChromeIndex(
     valueGet(editor).children
   ).captions.filter(

@@ -1,5 +1,10 @@
 import { HistoryReplayPort } from '../../core';
-import { canRedo, canUndo, historyRegister } from '../../core/queries/editor';
+import {
+  canRedo,
+  canUndo,
+  hasPlugin,
+  historyRegister,
+} from '../../core/queries/editor';
 import { type Editor, type EditorEffectType, HistoryPlugin } from '../root';
 import type { DocumentReplayResult } from './document-mutations';
 
@@ -102,10 +107,8 @@ export const attachSyncedEditorHistory = ({
   editor: Editor;
   sync?: WorkspaceSyncApiLike;
 }>): (() => void) => {
-  const hasLiveHistory = () => {
-    const history = editor.plugin(HistoryPlugin);
-    return history.installed && (canUndo(editor) || canRedo(editor));
-  };
+  const hasLiveHistory = () =>
+    hasPlugin(editor, HistoryPlugin) && (canUndo(editor) || canRedo(editor));
 
   if (
     !sync ||
@@ -206,8 +209,7 @@ export const createDocumentHistoryEffectHandler = <TStep>(
 ): DocumentHistoryEffectHandler => ({
   key: effect.key,
   register: (editor, isReadOnly, getLatest) => {
-    const history = editor.plugin(HistoryPlugin);
-    if (!history.installed) return () => {};
+    if (!hasPlugin(editor, HistoryPlugin)) return () => {};
     const port = editor.getPort(HistoryReplayPort);
     if (
       !port ||

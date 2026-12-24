@@ -1,5 +1,6 @@
 import {
   applyStepsToValue,
+  capabilityFacet,
   type CapabilitySlot,
   cloneValue,
   type Commit,
@@ -12,6 +13,8 @@ import {
   HOOK_PREPARE_COMMIT,
   invertSteps,
   pathEquals,
+  type PluginHandle,
+  provide,
   sameValue,
   type SchemaIdentity,
   type SessionHost,
@@ -177,7 +180,24 @@ export const SYNC_CAPABILITY_ID = Symbol.for('platejs.vnext.sync');
 /** Internal editor port token exposing the sync controller API. */
 export const SYNC_INTERNAL_PORT =
   createPortToken<SyncControllerApi>('SyncInternalPort');
-const DEFAULT_SYNC_OPTIONS: SyncPluginOptions = {};
+const DEFAULT_SYNC_OPTIONS: SyncPluginOptions = {
+  actor: undefined,
+  actorId: undefined,
+  cipher: undefined,
+  correct: undefined,
+  delegatedActors: undefined,
+  dualBucket: undefined,
+  initial: undefined,
+  initialState: undefined,
+  locks: undefined,
+  maxBufferedEnvelopes: undefined,
+  maxLogSize: undefined,
+  readOnly: undefined,
+  room: undefined,
+  storage: undefined,
+  token: undefined,
+  transport: undefined,
+};
 
 let nextDefaultActorCounter = 0;
 const DEFAULT_CLIENT_MAX_LOG_SIZE = 5000;
@@ -3006,81 +3026,10 @@ export function createSyncCapability(
   };
 }
 
-const BaseSyncPlugin = definePlugin({
-  api: ({ editor }) => {
-    const getCtrl = (): SyncControllerApi | undefined =>
-      editor.getPort(SYNC_INTERNAL_PORT);
-    return {
-      acknowledgeServerEnvelope: (envelope: WireEnvelopeV4) => {
-        getCtrl()?.acknowledgeServerEnvelope(envelope);
-      },
-      applyRemoteEnvelope: (envelope: WireEnvelopeV4, cipher?: E2EECipher) =>
-        getCtrl()?.applyRemoteEnvelope(envelope, cipher) ?? null,
-      flushOutbound: (): readonly WireEnvelopeV4[] =>
-        getCtrl()?.flushOutbound() ?? [],
-      getActorId: (): string => getCtrl()?.getActorId() ?? '',
-      getCommittedLog: (): readonly WireEnvelopeV4[] =>
-        getCtrl()?.getCommittedLog() ?? [],
-      getDualBucketState: () =>
-        getCtrl()?.getDualBucketState() ?? {
-          nextUpdate: null,
-          openUpdate: null,
-        },
-      getPendingOutbound: (): readonly WireEnvelopeV4[] =>
-        getCtrl()?.getPendingOutbound() ?? [],
-      getPersistedState: (): PersistedClientSyncState | null =>
-        getCtrl()?.getPersistedState() ?? null,
-      getRevision: (): number => getCtrl()?.getRevision() ?? 0,
-      kept: (): readonly SyncKeptItem[] => getCtrl()?.kept() ?? [],
-      mergeOfflineBranch: (
-        remoteDag: SerializedEgWalkerDag,
-        mergeOptions?: EgWalkerMergeOptions
-      ): Promise<EgWalkerMergeResult> | null =>
-        getCtrl()?.mergeOfflineBranch(remoteDag, mergeOptions) ?? null,
-      receiveRemote: (envelope: WireEnvelopeV4, cipher?: E2EECipher) =>
-        getCtrl()?.receiveRemote(envelope, cipher) ?? null,
-      rejectPendingEnvelope: (actorId: string, clientSeq: number) =>
-        getCtrl()?.rejectPendingEnvelope(actorId, clientSeq) ?? {
-          rejected: false,
-          steps: [],
-        },
-      remoteCursor: (peer: string): SyncRemoteCursor | null =>
-        getCtrl()?.remoteCursor(peer) ?? null,
-      remoteCursors: (): readonly SyncRemoteCursor[] =>
-        getCtrl()?.remoteCursors() ?? [],
-      resolveKept: (id: string): boolean => getCtrl()?.resolveKept(id) ?? false,
-      selectiveUndoForActor: (actorId: string): boolean =>
-        getCtrl()?.selectiveUndoForActor(actorId) ?? false,
-      sendableUpdate: (): WireEnvelopeV4 | null =>
-        getCtrl()?.sendableUpdate() ?? null,
-      setOnline: (online: boolean): void => {
-        getCtrl()?.setOnline(online);
-      },
-      setPresenceMeta: (meta: SyncPresenceMeta | null): void => {
-        getCtrl()?.setPresenceMeta(meta);
-      },
-      status: (): SyncStatus =>
-        getCtrl()?.status() ??
-        Object.freeze({
-          connection: 'offline',
-          stalled: false,
-          unsent: 0,
-          version: null,
-        }),
-      subscribeEvent: (
-        listener: (event: SyncRoomEvent) => void
-      ): (() => void) => getCtrl()?.subscribeEvent(listener) ?? (() => {}),
-      subscribeKept: (listener: () => void): (() => void) =>
-        getCtrl()?.subscribeKept(listener) ?? (() => {}),
-      subscribeRemoteCursors: (listener: () => void): (() => void) =>
-        getCtrl()?.subscribeRemoteCursors(listener) ?? (() => {}),
-      subscribeStatus: (listener: () => void): (() => void) =>
-        getCtrl()?.subscribeStatus(listener) ?? (() => {}),
-      whenSynced: (): Promise<void> =>
-        getCtrl()?.whenSynced() ?? Promise.resolve(),
-    };
-  },
-  capabilities: (options) => [createSyncCapability(options)],
+const BaseSyncPlugin = definePlugin<SyncPluginOptions>({
+  build: ({ options }) => [
+    provide(capabilityFacet, createSyncCapability(options)),
+  ],
   key: 'sync',
   options: DEFAULT_SYNC_OPTIONS,
 });
@@ -3090,12 +3039,28 @@ export function sync(options?: SyncPluginOptions) {
   return options ? BaseSyncPlugin.configure(options) : BaseSyncPlugin;
 }
 
+function createSyncPluginExport(base: PluginHandle<SyncPluginOptions>) {
+  const out = [base] as unknown as PluginHandle<SyncPluginOptions> & {
+    readonly base: PluginHandle<SyncPluginOptions>;
+    readonly create: typeof sync;
+  };
+  Object.defineProperties(out, {
+    base: { enumerable: true, value: base },
+    configure: { enumerable: true, value: base.configure },
+    create: { enumerable: true, value: sync },
+    defaultOptions: { enumerable: true, value: base.defaultOptions },
+    key: { enumerable: true, value: base.key },
+  });
+  return Object.freeze(out);
+}
+
 /** Frozen Plate sync plugin bundle with `base` and `create` helpers. */
-export const SyncPlugin = Object.freeze({
-  ...BaseSyncPlugin,
-  base: BaseSyncPlugin,
-  create: sync,
-});
+export const SyncPlugin: PluginHandle<SyncPluginOptions> & {
+  readonly base: PluginHandle<SyncPluginOptions>;
+  readonly create: typeof sync;
+} =
+  /*#__PURE__*/
+  createSyncPluginExport(BaseSyncPlugin);
 
 /** Wraps a sync transport for coordinated multi-tab connection sharing. */
 export function coordinatedSyncTransport(

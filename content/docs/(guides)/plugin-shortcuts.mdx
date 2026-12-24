@@ -24,11 +24,8 @@ When a shortcut has no `handler`, Plate looks for a same-named plugin method:
 An explicit target must name an existing route. A custom `handler` owns dispatch
 itself, so it cannot also set `target`.
 
-Declare handlerless shortcuts after the method they link to. TypeScript validates
-the capabilities already carried by that plugin descriptor, so the constructor
-contribution with `update` or `api` comes before the
-`.extend({ shortcuts })` call. This real type dependency is why the example
-uses a later stage. Custom handlers do not need a linked method.
+Contribute key bindings directly from `build()` with `keymap(...)`. A binding
+can call any standalone command or custom handler receiving `{ editor, event }`.
 
 | Field | Meaning |
 | --- | --- |
@@ -50,62 +47,68 @@ such as `mod+alt+digit1`.
 
 ## Linked update shortcuts
 
-Use a linked update method when the shortcut and plugin update method share a
-name.
+Declare shortcuts with `keymap` inside `build()` and run document edits in the handler:
 
 ```tsx title="plugins/signature-plugin.tsx" showLineNumbers
-import { definePlugin } from 'platejs/react';
-import { textInsert } from 'platejs';
+import { definePlugin, keymap, textInsert } from 'platejs';
 
-export const SignaturePlugin = definePlugin('signature', {
-  update: ({ tx }) => ({
-    insertSignature: () => {
-      textInsert(tx, ' - EditorRoot');
-    },
-  }),
-})
-  .extend({
-    shortcuts: {
+export const SignaturePlugin = definePlugin({
+  key: 'signature',
+  build: () => [
+    keymap('signature', {
       insertSignature: {
+        handler: ({ editor }) => {
+          editor.update((tx) => {
+            textInsert(tx, ' - Signed');
+          });
+          return true;
+        },
         keys: 'mod+shift+s',
       },
-    },
-  });
+    }),
+  ],
+});
 ```
 
-Pressing `Mod+Shift+S` runs `editor.update((tx) => tx.signature.insertSignature())`.
+Pressing `Mod+Shift+S` runs the `insertSignature` handler inside `editor.update(...)`.
 
 ## Linked API shortcuts
 
 When only the matching API method exists, Plate infers the API route.
 
 ```tsx title="plugins/inspect-plugin.tsx" showLineNumbers
-import { DebugPlugin, textString, debugInfo } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import {
+  type Editor,
+  debugInfo,
+  definePlugin,
+  keymap,
+  textString,
+} from 'platejs';
 
-export const InspectPlugin = definePlugin('inspect', {
-  api: ({ editor }) => ({
-    logText: () => {
-      debugInfo(editor, 'Editor text', undefined, textString(editor, []));
-    },
-  }),
-})
-  .extend({
-    shortcuts: {
+export const logEditorText = (editor: Editor) => {
+  debugInfo(editor, 'Editor text', undefined, textString(editor, []));
+};
+
+export const InspectPlugin = definePlugin({
+  key: 'inspect',
+  build: () => [
+    keymap('inspect', {
       logText: {
+        handler: ({ editor }) => {
+          logEditorText(editor);
+        },
         keys: 'mod+alt+l',
       },
-    },
-  });
+    }),
+  ],
+});
 ```
 
-Pressing `Mod+Alt+L` calls
-`editor.plugin(InspectPlugin).api.logText()`.
+Pressing `Mod+Alt+L` calls `logEditorText(editor)`.
 
-<Callout type="info" title="Disambiguate collisions">
-  If an update method and API method share a name, set `target: 'update'` or
-  `target: 'api'`. Plate never changes route silently when a second method is
-  added. Call plugin-owned APIs through `editor.plugin(Plugin).api`.
+<Callout type="info" title="Reuse standalone helpers">
+  Export standalone functions (such as `logEditorText(editor)`) and call them
+  directly from `keymap` handlers and toolbar buttons.
 </Callout>
 
 ## Custom handlers
@@ -115,11 +118,10 @@ or work that should not live as a plugin API or update method. Do not set
 `target` on a handler shortcut.
 
 ```tsx title="plugins/draft-plugin.tsx" showLineNumbers
-import { DebugPlugin, textString, debugInfo } from 'platejs';
+import { DebugPlugin, textString, debugInfo, keymap } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const DraftPlugin = definePlugin('draft', {
-  shortcuts: {
+export const DraftPlugin = definePlugin({ key: 'draft', build() { return [keymap('draft', {
     saveDraft: {
       keys: 'mod+s',
       handler: ({ editor }) => {
@@ -132,8 +134,7 @@ export const DraftPlugin = definePlugin('draft', {
         return true;
       },
     },
-  },
-});
+  })]; } });
 ```
 
 | Handler returns | Behavior |
@@ -151,28 +152,29 @@ keyup action, use the plugin's `on.keyUp` handler.
 
 A handled shortcut always prevents the browser's own action, and the first
 matching shortcut whose handler does not return `false` takes the key. Every
-plugin that binds the key must let it through. To keep the browser's action on
-every key press, set each of those shortcuts to `null`. To keep it only in some
-places, wrap each plugin's handler with `extend` and return `false` there.
+plugin that binds the key must let it through. To keep the browser's action on every key press, disable that shortcut with
+`null` via `.configure({ shortcuts: { tab: null } })`. To keep it only in some
+places, override the shortcut handler and return `false` when the browser
+should handle the key:
 
 ```tsx title="plugins/indent-plugin.tsx" showLineNumbers
+import { indentIncrease, nodesBlock } from 'platejs';
 import { IndentPlugin } from 'platejs/react';
-import { nodesBlock } from 'platejs';
 
-export const AppIndentPlugin = IndentPlugin.extend(({ plugin }) => ({
+export const AppIndentPlugin = IndentPlugin.configure({
   shortcuts: {
     tab: {
       keys: 'tab',
-      handler: (context) => {
-        const block = nodesBlock(context.editor);
+      handler: ({ editor }) => {
+        const block = nodesBlock(editor);
 
         if (block?.[1][0] === 0) return false;
 
-        return plugin.shortcuts.tab?.handler?.(context);
+        return indentIncrease(editor);
       },
     },
   },
-}));
+});
 ```
 
 With `IndentPlugin` as the only Tab owner, Tab in the first block is left to
@@ -240,7 +242,7 @@ The `null` value removes `italic.toggle` from the compiled shortcut set.
 
 ## Show a shortcut in UI
 
-Read a plugin's keys from `editor.plugin(plugin).shortcuts` instead of writing
+Read a plugin's keys from `pluginShortcuts(editor, plugin)` instead of writing
 them again, so a rebound shortcut changes its label and a removed one shows
 none.
 
@@ -252,10 +254,13 @@ shortcut to the tooltip after mount:
 ```tsx title="components/clear-formatting-button.tsx" showLineNumbers
 'use client';
 
+import { hasPlugin, pluginShortcuts } from 'platejs';
 import {
   FormattingPlugin,
   useEditor,
-  useEditorReadOnly, formattingClear } from 'platejs/react';
+  useEditorReadOnly,
+  formattingClear,
+} from 'platejs/react';
 
 import { useShortcutProps } from '@/hooks/use-shortcut-props';
 import { ToolbarButton } from '@/components/editor/toolbar';
@@ -263,12 +268,11 @@ import { ToolbarButton } from '@/components/editor/toolbar';
 export function ClearFormattingButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const formatting = editor.plugin(FormattingPlugin);
-  const disabled = readOnly || !formatting.installed;
+  const disabled = readOnly || !hasPlugin(editor, FormattingPlugin);
   const tooltipProps = { tooltip: 'Clear formatting' };
   const shortcutProps = useShortcutProps(
     tooltipProps,
-    disabled ? undefined : formatting.shortcuts.clear?.keys
+    disabled ? undefined : pluginShortcuts(editor, FormattingPlugin).clear?.keys
   );
 
   return (
@@ -294,14 +298,14 @@ AltGr-safe matcher that plugin shortcuts use:
 ```tsx title="components/bold-button.tsx" showLineNumbers
 'use client';
 
+import { hasPlugin, pluginShortcuts } from 'platejs';
 import { ariaKeyShortcuts, isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
 import { BoldPlugin, useEditor, boldToggle } from 'platejs/react';
 import * as React from 'react';
 
 export function BoldButton() {
   const editor = useEditor();
-  const bold = editor.plugin(BoldPlugin);
-  const keys = bold.installed ? bold.shortcuts.toggle?.keys : undefined;
+  const keys = hasPlugin(editor, BoldPlugin) ? pluginShortcuts(editor, BoldPlugin).toggle?.keys : undefined;
   const [platform, setPlatform] = React.useState<'apple' | 'other'>();
 
   React.useEffect(() => {
@@ -315,7 +319,7 @@ export function BoldButton() {
     <button
       type="button"
       aria-keyshortcuts={shortcuts}
-      disabled={!bold.installed}
+      disabled={!hasPlugin(editor, BoldPlugin)}
       title={shortcuts ? `Bold (${shortcuts})` : 'Bold'}
       onClick={() => boldToggle(editor)}
       onKeyDown={(event) => {
@@ -343,25 +347,23 @@ uses `useShortcutProps` for every mark button and shows the keys as `⇧⌘X` on
 A plugin can declare multiple shortcut names. Keep each name aligned with the method it should call.
 
 ```tsx title="plugins/review-plugin.tsx" showLineNumbers
-import { definePlugin } from 'platejs/react';
-import { textInsert } from 'platejs';
+import { definePlugin, keymap } from 'platejs';
 
-export const ReviewPlugin = definePlugin('review', {
-  update: ({ tx }) => ({
-    accept: () => textInsert(tx, 'Accepted'),
-    reject: () => textInsert(tx, 'Rejected'),
-  }),
-})
-  .extend({
-    shortcuts: {
+export const ReviewPlugin = definePlugin({
+  key: 'review',
+  build: () => [
+    keymap('review', {
       accept: {
+        handler: () => true,
         keys: 'mod+alt+a',
       },
       reject: {
+        handler: () => true,
         keys: 'mod+alt+r',
       },
-    },
-  });
+    }),
+  ],
+});
 ```
 
 This creates the compiled shortcut IDs `review.accept` and `review.reject`.
@@ -372,11 +374,10 @@ Shortcut priority defaults to `0`. Set it on a shortcut when two handlers use
 the same key combination and one should win.
 
 ```tsx title="plugins/priority-plugin.tsx" showLineNumbers
-import { DebugPlugin, debugInfo } from 'platejs';
+import { DebugPlugin, debugInfo, keymap } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
-export const PriorityPlugin = definePlugin('commandMenu', {
-  shortcuts: {
+export const PriorityPlugin = definePlugin({ key: 'commandMenu', build() { return [keymap('commandMenu', {
     openCommandMenu: {
       keys: 'mod+k',
       priority: 200,
@@ -386,8 +387,7 @@ export const PriorityPlugin = definePlugin('commandMenu', {
         return true;
       },
     },
-  },
-});
+  })]; } });
 ```
 
 Plate orders the compiled table by shortcut priority, plugin application order, then
@@ -402,11 +402,10 @@ app that binds both gives the symbol's shortcut a higher `priority`.
 An editor-wide command that belongs to no feature plugin goes in a small app plugin.
 
 ```tsx title="editor.ts" showLineNumbers
-import { DebugPlugin, textString, debugInfo } from 'platejs';
+import { DebugPlugin, textString, debugInfo, keymap } from 'platejs';
 import { createEditor, definePlugin } from 'platejs/react';
 
-const WordCountPlugin = definePlugin('wordCount', {
-  shortcuts: {
+const WordCountPlugin = definePlugin({ key: 'wordCount', build() { return [keymap('wordCount', {
     reportWordCount: {
       keys: 'mod+shift+c',
       handler: ({ editor }) => {
@@ -420,8 +419,7 @@ const WordCountPlugin = definePlugin('wordCount', {
         return true;
       },
     },
-  },
-});
+  })]; } });
 
 export const editor = createEditor({ plugins: [WordCountPlugin] });
 ```

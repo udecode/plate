@@ -60,8 +60,7 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
       if (editor.state.readOnly) {
         return false;
       }
-      const historyEntry = editor.kit.pluginsByKey.get('history');
-      if (historyEntry?.options.enabled === false) {
+      if (editor.state.plugins.disabledPluginKeys?.includes('history')) {
         return false;
       }
       return getPort()?.canRewind?.(target) ?? false;

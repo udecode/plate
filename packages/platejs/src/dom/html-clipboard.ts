@@ -48,8 +48,10 @@ export function renderClipboardElement(
     el,
     path,
     false,
-    editor.kit,
-    sanitizeHtmlFragment
+    editor.state.plugins,
+    sanitizeHtmlFragment,
+    false,
+    editor.state.schema
   ).replaceAll('\uFEFF', '');
 }
 
@@ -73,7 +75,10 @@ export function serializeClipboardSliceHtml(
             node,
             path,
             false,
-            editor.kit
+            editor.state.plugins,
+            undefined,
+            false,
+            editor.state.schema
           ).replaceAll('\uFEFF', '');
         }
         return renderClipboardElement(editor, node, path);

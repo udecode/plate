@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { type Range, rangeStart, focusEditor } from 'platejs';
+import { type Range, rangeStart, focusEditor, hasPlugin } from 'platejs';
 import {
   AuthoredPlugin,
   authoredGroupOf,
@@ -26,6 +26,7 @@ import {
 import {
   type EditableSiblingProps,
   NavigationFeedbackPlugin,
+  type ReactPluginConfigOptions,
   requestMeasure,
   useEditor,
   useEditorSelector,
@@ -867,9 +868,9 @@ function FloatingColumn({
               createdAt={new Date(item.group.createdAt)}
               group={item.group}
               onDecisionApplied={() => {
-                const navigation = editor.plugin(NavigationFeedbackPlugin);
-
-                if (navigation.installed) navigationFeedbackClear(editor);
+                if (hasPlugin(editor, NavigationFeedbackPlugin)) {
+                  navigationFeedbackClear(editor);
+                }
                 if (activeId === item.id) setActiveSuggestionId?.(null);
                 if (!focusEditor(editor, { preventScroll: true })) {
                   editableRef.current?.focus({ preventScroll: true });
@@ -944,8 +945,8 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
   const suggestions = useEditorSelector(
     (current) =>
-      current.plugin(AuthoredPlugin).installed &&
-      current.plugin(AuthoredReactPlugin).installed
+      hasPlugin(current, AuthoredPlugin) &&
+      hasPlugin(current, AuthoredReactPlugin)
   );
   const openThreadIds = useOpenCommentThreadIds();
   const items = useFloatingItems(editor, openThreadIds, suggestions);
@@ -1037,7 +1038,7 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
 export const FloatingDiscussionSlots = {
   ...DiscussionSlots,
   afterEditable: FloatingDiscussion,
-} satisfies typeof CommentsPlugin.slots;
+} satisfies NonNullable<ReactPluginConfigOptions['slots']>;
 
 const DiscussionRoot =
   FloatingDiscussionSlots.wrapRoot as React.ComponentType<React.PropsWithChildren>;

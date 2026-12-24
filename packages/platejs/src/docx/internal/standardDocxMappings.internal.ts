@@ -1131,6 +1131,7 @@ export const getStandardDocxMappingsForPlugin = (
           encode: ({
             document,
             key,
+            pluginState,
             readPlugin,
             registry,
             root,
@@ -1157,6 +1158,13 @@ export const getStandardDocxMappingsForPlugin = (
               schema,
             });
             const rawLiveHeadings = tocRead?.headings?.();
+            const filterHeadings =
+              root === MAIN_ROOT_KEY &&
+              typeof pluginState.filterHeadings === 'function'
+                ? (pluginState.filterHeadings as (
+                    headings: typeof detachedHeadings
+                  ) => typeof detachedHeadings)
+                : undefined;
             const headings =
               rawLiveHeadings !== undefined
                 ? rawLiveHeadings.map((h) => {
@@ -1175,7 +1183,9 @@ export const getStandardDocxMappingsForPlugin = (
                     }
                     return h;
                   })
-                : detachedHeadings;
+                : filterHeadings
+                  ? filterHeadings(detachedHeadings)
+                  : detachedHeadings;
 
             return {
               children:

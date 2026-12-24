@@ -363,10 +363,10 @@ Comments publishes only after commit. Rejection, abort, or a thrown error preser
 Comments records each thread, reply, edit, and resolution as the author of the editor or view the action runs through. To comment as someone other than the editor's user, such as an AI, run the action through a view that names that author:
 
 ```ts
-import { createEditorView } from "platejs";
+import { createView } from "platejs";
 import { commentsCreateThread } from 'platejs/comments';
 
-const ai = createEditorView(editor, { authorId: "ai" });
+const ai = createView(editor, { authorId: "ai" });
 
 await commentsCreateThread(ai, {
   body,

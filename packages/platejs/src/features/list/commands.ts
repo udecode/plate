@@ -1,19 +1,22 @@
 import {
-  type Editor,
-  pathEquals,
-  type Path,
-  isElementNode,
-  type Transaction,
-  type ElementNode,
-  type Descendant,
-  pathCompare,
   childrenGet,
+  contributionFacet,
+  type Descendant,
+  type Editor,
+  type ElementNode,
+  facet,
+  isElementNode,
   nodeGet,
   nodesGet,
+  nodesSet,
+  type Path,
+  pathCompare,
+  pathEquals,
+  pluginOptions,
   pointsStart,
   selectionGet,
   textString,
-  nodesSet,
+  type Transaction,
 } from '../../core';
 import { getIndentStoreOptions, indentDecrease } from './api';
 import { lockedIndentTarget, indentTargetTypes } from './indent-commands';
@@ -100,23 +103,18 @@ export function prepareListReleases(
   root?: string
 ) {
   const handlers: ReleaseBlock[] = [];
-  for (const entry of editor.kit.pluginsOrdered) {
-    for (const raw of (
-      editor.plugin(entry.handle) as { contributions?: readonly unknown[] }
-    ).contributions ?? []) {
-      const handler = raw as { point?: { id: string }; value?: ReleaseBlock };
-      if (handler.point?.id === 'block-release' && handler.value) {
-        handlers.push(handler.value);
-      }
+  for (const raw of facet(editor, contributionFacet)) {
+    if (raw.id === 'block-release' && typeof raw.value === 'function') {
+      handlers.push(raw.value as ReleaseBlock);
     }
   }
   const releases: Array<BlockRelease & { depth: number; count: number }> = [];
   if (!handlers.length) return releases;
   const listTargets = indentTargetTypes(
-    editor.kit.pluginsByKey.get('list')?.options ?? {}
+    pluginOptions<Record<string, unknown>>(editor, 'list') ?? {}
   );
   const indentTargets = indentTargetTypes(
-    editor.kit.pluginsByKey.get('indent')?.options ?? {}
+    pluginOptions<Record<string, unknown>>(editor, 'indent') ?? {}
   );
   const { indentMax } = resolveIndentOptions(getIndentStoreOptions(editor));
   const byParent = new Map<string, BlockRelease[]>();
@@ -175,7 +173,7 @@ export function prepareListReleases(
     const fits = group.flatMap((r) => r.fit);
     if (parent && isElementNode(parent)) {
       if (
-        !editor.kit.schema.canPlace(fits, {
+        !editor.state.schema.canPlace(fits, {
           parent: { ...parent, children: children.slice(group.length) },
         })
       ) {
@@ -185,10 +183,10 @@ export function prepareListReleases(
       fits.some(
         (n) =>
           isElementNode(n) &&
-          !editor.kit.schema.allowsElementType('root', n.type)
+          !editor.state.schema.allowsElementType('root', n.type)
       ) ||
       children.length - group.length + fits.length >
-        (editor.kit.schema.rootMax ?? Infinity)
+        (editor.state.schema.rootMax ?? Infinity)
     ) {
       return null;
     }

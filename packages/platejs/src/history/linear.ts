@@ -1,5 +1,13 @@
+import {
+  capabilityFacet,
+  definePlugin,
+  keymap,
+  lifecycleFacet,
+  pluginStoreFacet,
+  provide,
+} from '../core';
 import { pathEquals, pathStartsWith } from '../core/clone';
-import { definePlugin } from '../core/define-plugin';
+import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import type { Editor } from '../core/editor-types';
 import {
   type CapabilitySlot,
@@ -13,6 +21,7 @@ import { runWithTrustedInternalOrigin } from '../core/trusted-remote';
 import type { HistoryEntryView, Step } from '../core/types';
 import {
   HISTORY_CAPABILITY_ID,
+  type HistoryConfig,
   type HistoryOptions,
   HistoryRuntimePort,
   type LinearEffect,
@@ -21,10 +30,12 @@ import {
   liveHistoryConfig,
 } from './runtime';
 
-const STRUCTURAL = new Set(
-  'moveNode spliceChildren splitNode joinNodes rootOp'.split(' ')
-);
+const STRUCTURAL =
+  /*#__PURE__*/
+  new Set('moveNode spliceChildren splitNode joinNodes rootOp'.split(' '));
 const structural = (step: Step) => !step.kind || STRUCTURAL.has(step.kind);
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v && typeof v === 'object');
 
 type TextStep = Extract<Step, { kind: 'spliceText' }>;
 type PropsStep = Extract<Step, { kind: 'setProps' }>;
@@ -50,47 +61,33 @@ function stepConflictsWithSplice(
   skipPath: readonly number[],
   skipRoot: string | undefined
 ) {
-  switch (step.kind) {
-    case 'spliceChildren':
-    case 'splitNode': {
-      return step.root === skipRoot && pathStartsWith(step.path, skipPath);
-    }
-    case 'joinNodes': {
-      if (step.root !== skipRoot) return false;
-      if (pathStartsWith(step.path, skipPath)) {
-        return true;
-      }
-      if (!step.path.length) return false;
-      const prevSibling = [
-        ...step.path.slice(0, -1),
-        (step.path.at(-1) ?? 0) - 1,
-      ];
-      return pathStartsWith(prevSibling, skipPath);
-    }
-    case 'spliceText':
-    case 'setProps':
-    case 'setLeafMarks': {
-      return step.root === skipRoot && isStrictDescendant(step.path, skipPath);
-    }
-    case 'moveNode': {
-      return (
-        (step.fromRoot === skipRoot &&
-          isStrictDescendant(step.from, skipPath)) ||
-        (step.toRoot === skipRoot && isStrictDescendant(step.to, skipPath))
-      );
-    }
-    case 'rootOp': {
-      return step.root === skipRoot;
-    }
-    case 'recordOp':
-    case 'setMeta':
-    case 'setSelection': {
-      return false;
-    }
-    default: {
-      return true;
-    }
+  const k = step.kind;
+  if (k === 'recordOp' || k === 'setMeta' || k === 'setSelection') return false;
+  if (k === 'moveNode') {
+    return (
+      (step.fromRoot === skipRoot && isStrictDescendant(step.from, skipPath)) ||
+      (step.toRoot === skipRoot && isStrictDescendant(step.to, skipPath))
+    );
   }
+  if (!k) return true;
+  if (k === 'rootOp') return step.root === skipRoot;
+  if (step.root !== skipRoot) return false;
+  if (k === 'spliceChildren' || k === 'splitNode') {
+    return pathStartsWith(step.path, skipPath);
+  }
+  if (k === 'joinNodes') {
+    return (
+      pathStartsWith(step.path, skipPath) ||
+      (step.path.length > 0 &&
+        pathStartsWith(
+          [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) - 1],
+          skipPath
+        ))
+    );
+  }
+  return k === 'spliceText' || k === 'setProps' || k === 'setLeafMarks'
+    ? isStrictDescendant(step.path, skipPath)
+    : true;
 }
 
 function applySkippedTarget(
@@ -305,6 +302,9 @@ function linearHistory(
       let pending: 'undo' | 'redo' | null = null;
       let separate = false;
       let id = 0;
+      const inv = host.steps.invertSteps;
+      const maxLimit = (v?: number) =>
+        Math.max(0, Math.floor(v ?? options.maxDepth ?? 100));
       const invoke = (fn: () => void) => {
         try {
           fn();
@@ -332,9 +332,7 @@ function linearHistory(
         pending = undo ? 'undo' : 'redo';
         try {
           const next = undo ? entry.selectionBefore : entry.selectionAfter;
-          const steps = undo
-            ? host.steps.invertSteps(entry.steps)
-            : entry.steps.slice();
+          const steps = undo ? inv(entry.steps) : entry.steps.slice();
           steps.push({ kind: 'setSelection', next, prev: host.getSelection() });
           const origin = `history:${pending}`;
           if (
@@ -409,7 +407,7 @@ function linearHistory(
         ...(v.origin !== undefined && { origin: v.origin }),
         selectionAfter,
         selectionBefore,
-        steps: invert ? host.steps.invertSteps(steps) : steps,
+        steps: invert ? inv(steps) : steps,
         timestamp: v.timestamp,
         ...(v.userId !== undefined && { userId: v.userId }),
       });
@@ -430,24 +428,16 @@ function linearHistory(
         },
         redo: () => replay(false),
         restore(snapshot: unknown) {
-          const snap = snapshot as { redos?: unknown; undos?: unknown } | null;
           if (
-            !snap ||
-            typeof snap !== 'object' ||
-            !Array.isArray(snap.undos) ||
-            !Array.isArray(snap.redos)
+            !isRec(snapshot) ||
+            !Array.isArray(snapshot.undos) ||
+            !Array.isArray(snapshot.redos)
           ) {
             return false;
           }
-          const limit = Math.max(
-            0,
-            Math.floor(getCfg()?.maxDepth ?? options.maxDepth ?? 100)
-          );
+          const limit = maxLimit(getCfg()?.maxDepth);
           const toEntry = (raw: unknown, invert: boolean): LinearEntry => {
-            const r = (raw && typeof raw === 'object' ? raw : {}) as Record<
-              string,
-              unknown
-            >;
+            const r = isRec(raw) ? raw : {};
             const rawSteps = Array.isArray(r.steps)
               ? (r.steps as Step[]).slice()
               : [];
@@ -458,7 +448,7 @@ function linearHistory(
                 (r.selectionAfter as LinearEntry['selectionAfter']) ?? null,
               selectionBefore:
                 (r.selectionBefore as LinearEntry['selectionBefore']) ?? null,
-              steps: invert ? host.steps.invertSteps(rawSteps) : rawSteps,
+              steps: invert ? inv(rawSteps) : rawSteps,
               view: {
                 id,
                 origin: typeof r.origin === 'string' ? r.origin : undefined,
@@ -470,10 +460,10 @@ function linearHistory(
           resetStacks();
           if (limit > 0) {
             undoStack.push(
-              ...snap.undos.slice(-limit).map((e) => toEntry(e, true))
+              ...snapshot.undos.slice(-limit).map((e) => toEntry(e, true))
             );
             redoStack.push(
-              ...snap.redos.slice(-limit).map((e) => toEntry(e, false))
+              ...snapshot.redos.slice(-limit).map((e) => toEntry(e, false))
             );
           }
           const baseCopies = Object.keys(
@@ -485,9 +475,7 @@ function linearHistory(
           ] as const) {
             const copies = new Set(baseCopies);
             for (let i = stack.length - 1; i >= 0; i -= 1) {
-              const steps = isUndo
-                ? host.steps.invertSteps(stack[i].steps)
-                : stack[i].steps;
+              const steps = isUndo ? inv(stack[i].steps) : stack[i].steps;
               let invalid = false;
               for (const step of steps) {
                 if (step.kind !== 'recordOp') continue;
@@ -546,8 +534,12 @@ function linearHistory(
             return;
           }
           const { meta, tags, selectionBefore, selectionAfter } = commit;
-          const records = (host.getEditor?.() as Editor | undefined)?.kit
-            .schemaConfig?.records as
+          const hostEditor = host.getEditor?.() as Editor | undefined;
+          const records = (
+            hostEditor
+              ? EDITOR_INTERNALS.get(hostEditor)?.getSchemaConfig?.()
+              : undefined
+          )?.records as
             | Record<string, { readonly history?: string }>
             | undefined;
           const steps = commit.steps.filter((step) => {
@@ -658,7 +650,7 @@ function linearHistory(
             });
           }
           separate = isolate;
-          const limit = Math.max(0, Math.floor(maxDepth));
+          const limit = maxLimit(maxDepth);
           if (undoStack.length > limit) {
             undoStack.splice(0, undoStack.length - limit);
           }
@@ -672,32 +664,48 @@ function linearHistory(
   };
 }
 
-const undo = ({ editor }: { editor: Editor }) =>
-  editor.getPort(HistoryReplayPort)?.undo() ?? false;
-const redo = ({ editor }: { editor: Editor }) =>
-  editor.getPort(HistoryReplayPort)?.redo() ?? false;
+const replayKey =
+  (m: 'redo' | 'undo') =>
+  ({ editor }: { editor: Editor }) =>
+    editor.getPort(HistoryReplayPort)?.[m]() ?? false;
 
 /** Group adjacent edits into a bounded, session-owned undo and redo history. */
 export const HistoryPlugin =
   /*#__PURE__*/
-  definePlugin({
+  definePlugin<HistoryOptions>({
+    build: ({ options }) => {
+      const redo = replayKey('redo');
+      const cfgInit = {
+        maxDepth: options.maxDepth ?? 100,
+        newBatchDelay: options.mergeWindowMs ?? 500,
+        ...options.initialState,
+      };
+      return [
+        provide(capabilityFacet, linearHistory(options)),
+        provide(pluginStoreFacet, {
+          initialState: {
+            ignoredOrigins: null as readonly string[] | null,
+            trackedOrigins: null as readonly string[] | null,
+            ...cfgInit,
+          },
+          key: 'history',
+        }),
+        provide(lifecycleFacet, {
+          key: 'history',
+          mount: ({ editor, getStore }) => {
+            const store = getStore?.<HistoryConfig>('history');
+            if (!store) return;
+            liveHistoryConfig.set(editor, store);
+            store.set(cfgInit);
+          },
+        }),
+        keymap('history', {
+          'Mod+Shift+z': redo,
+          'Mod+y': redo,
+          'Mod+z': replayKey('undo'),
+        }),
+      ];
+    },
     key: 'history',
     options: defaults,
-    capabilities: (options) => [linearHistory(options)],
-    commands: (ctx) => ({ undo: () => undo(ctx), redo: () => redo(ctx) }),
-    api: ({ editor }) => {
-      const current = () => editor.getPort(HistoryReplayPort);
-      return {
-        canRedo: () => current()?.canRedo() ?? false,
-        canUndo: () => current()?.canUndo() ?? false,
-        clear: () => current()?.clear(),
-        getSnapshot: () => current()?.getSnapshot?.(),
-        recordEffect: (label: string, onUndo: () => void, onRedo: () => void) =>
-          current()?.recordEffect?.(label, onUndo, onRedo),
-        redo: () => redo({ editor }),
-        undo: () => undo({ editor }),
-        subscribe: (fn: () => void) => current()?.subscribe?.(fn),
-      };
-    },
-    shortcuts: { 'Mod+z': undo, 'Mod+Shift+z': redo, 'Mod+y': redo },
   });

@@ -225,9 +225,7 @@ export function createDOMObserver(): DOMObserver {
       const prevY = win?.scrollY;
       const wrote = obs.ignore(() =>
         writeEditableDOMSelection(target, aN, aO, fN, fO, {
-          assoc: options?.assoc,
-          backward: options?.backward,
-          foreignSurfaces: options?.foreignSurfaces,
+          ...options,
           resetRanges: options?.force,
         })
       );

@@ -1,6 +1,13 @@
 import type * as React from 'react';
 
-import { isElementNode, nodesGet, selectionGet, nodesSet } from '../../../core';
+import {
+  hasPlugin,
+  isElementNode,
+  nodesGet,
+  pluginOptions,
+  selectionGet,
+  nodesSet,
+} from '../../../core';
 import type {
   BoardPlace,
   BoardRestackDirection,
@@ -916,9 +923,7 @@ export const takeTextTab = (
   }
 
   const editor = core.mounted;
-  const indentEntry = editor.kit?.pluginsOrdered?.find(
-    (entry) => entry.handle.spec.key === 'indent'
-  );
+  const indentEntry = hasPlugin(editor, 'indent');
   if (
     indentEntry &&
     edited.kind === 'shape' &&
@@ -945,9 +950,9 @@ export const takeTextTab = (
             aPath[shapePath.length] ?? 0,
             fPath[shapePath.length] ?? 0
           );
-          const opts = (indentEntry.options ?? {}) as {
-            readonly indentMax?: number;
-          };
+          const opts =
+            pluginOptions<{ readonly indentMax?: number }>(editor, 'indent') ??
+            {};
           const indentMax =
             typeof opts.indentMax === 'number' &&
             Number.isFinite(opts.indentMax)

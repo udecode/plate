@@ -1,7 +1,7 @@
-import type { Editor, Range } from '../../core';
+import { type Editor, hasPlugin, type Range } from '../../core';
 import { composeLenses, defineLens } from '../../lens';
 import {
-  createAIEditorView as createEditorView,
+  createAIEditorView,
   type MutationBudget,
 } from './aiDraftRuntime.internal';
 import {
@@ -431,7 +431,7 @@ export const createSyncServerAgentInternal = (
     effectiveAccess: EditorAgentAccess
   ) => {
     const targetEditor =
-      root !== undefined ? createEditorView(roomView, { root }) : roomView;
+      root !== undefined ? createAIEditorView(roomView, { root }) : roomView;
     // Mint a fresh lens handle per server turn so live external ACL revocations
     // re-evaluate immediately instead of reusing a cached LensSession across turns.
     const turnLens =
@@ -587,7 +587,7 @@ export const createSyncServerAgentInternal = (
 
           if (
             effectiveAccess === 'suggest' &&
-            !roomView.kit.pluginsByKey.has('authored')
+            !hasPlugin(roomView, 'authored')
           ) {
             return {
               presenceRange: null,

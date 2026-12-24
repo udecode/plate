@@ -1,6 +1,6 @@
 'use client';
 
-import { createEditorView, textDelete, textInsert } from 'platejs';
+import { createView, textDelete, textInsert } from 'platejs';
 import { authoredPropose } from 'platejs/authored';
 import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
@@ -73,7 +73,7 @@ function SuggestionBasicTab() {
         at: { offset: 7, path: [0, 0] },
       });
     });
-    createEditorView(current, { authorId: 'bob' }).update((tx) => {
+    createView(current, { authorId: 'bob' }).update((tx) => {
       tx.history.skip();
       authoredPropose(tx, {
         changeId: 'removed-phrase',

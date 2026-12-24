@@ -6,12 +6,16 @@ import {
   nodesBlocks,
   nodesById,
   nodesGet,
+  recordDelete,
+  recordPatch,
+  recordSet,
   valueGet,
 } from '../../../core';
 import { recordInkDigitization } from '../../../core/ink-admission';
 import {
   inkNanoid as nanoid,
   type Editor,
+  type EditorCoreStateView,
   getRecordSetVersion,
   getValueRecords,
   type InkSchemaLike,
@@ -137,7 +141,7 @@ const addTxMark = (
 };
 
 const readTxInkSets = (tx: Transaction) => {
-  const store = getValueRecords(tx.value());
+  const store = getValueRecords(tx.getValue());
 
   return {
     copies: getRecordSetVersion(store, COPIES),
@@ -342,14 +346,14 @@ export const createBaseInkRead = (editor: Editor) => {
   const version = (set: string) =>
     getRecordSetVersion(readShownRecords(editor), set);
   const copy = (id: string) => copyIn(version(COPIES), id);
-  const getState = () => ({
+  const getState = (): EditorCoreStateView => ({
     nodes: {
       blocks: (options?: any) => nodesBlocks(editor, options),
-      byId: (id: string) => nodesById(editor, id),
+      byId: (id: string) => nodesById(editor, id) ?? undefined,
       children: (root?: string) => childrenGet(editor, root),
       get: (target: any, options?: any) => nodesGet(editor, target, options),
-    } as unknown as Editor['read']['nodes'],
-    schema: editor.state.schema as InkSchemaLike,
+    },
+    schema: editor.state.schema,
     value: () => valueGet(editor),
   });
   const getPlaceRead = () => ({ copy, editor, state: getState() });
@@ -648,7 +652,7 @@ const createBaseInkTxMethods = (
       const textSnapshot = input.textSnapshot ?? nodeText(entry.node);
       const id = input.id ?? input.blockId;
 
-      tx.records.put(INK_STROKE_TEXT_RECORD_SET, id, {
+      recordSet(tx, INK_STROKE_TEXT_RECORD_SET, id, {
         blockId: input.blockId,
         blobUri: input.blobUri,
         endMs: input.endMs,
@@ -711,12 +715,12 @@ const createBaseInkTxMethods = (
       }
 
       for (const id of toDrop) {
-        tx.records.drop(MARKS, id);
-        tx.records.drop(DIGITIZED, id);
+        recordDelete(tx, MARKS, id);
+        recordDelete(tx, DIGITIZED, id);
       }
       pruneUnreferencedCopies(tx, candidateCopies);
       for (const roundId of staleRounds) {
-        tx.records.drop(ROUNDS, roundId);
+        recordDelete(tx, ROUNDS, roundId);
       }
 
       return toDrop;
@@ -746,7 +750,7 @@ const createBaseInkTxMethods = (
         );
         const nextId = `m_${nanoid()}`;
 
-        tx.records.put(MARKS, nextId, {
+        recordSet(tx, MARKS, nextId, {
           ...record,
           at: Date.now(),
           author,
@@ -826,8 +830,8 @@ const createBaseInkTxMethods = (
         const record = readRecord(marks, id);
 
         if (!record || !canRemoveMarkAuthor(editor, record.author)) continue;
-        tx.records.drop(MARKS, id);
-        if (readRecord(digitized, id)) tx.records.drop(DIGITIZED, id);
+        recordDelete(tx, MARKS, id);
+        if (readRecord(digitized, id)) recordDelete(tx, DIGITIZED, id);
       }
     });
   },
@@ -847,31 +851,31 @@ const createBaseInkTxMethods = (
         const has = readRecord(digitized, id) !== undefined;
 
         if (metaPayload !== null) {
-          tx.records.put(DIGITIZED, id, metaPayload);
-          recordInkDigitization(tx.value(), id);
+          recordSet(tx, DIGITIZED, id, metaPayload);
+          recordInkDigitization(tx.getValue(), id);
         } else if (value === true) {
           if (
             !has ||
             readEffectiveDigitized(editor, digitized, id) === undefined
           ) {
-            tx.records.put(DIGITIZED, id, {});
+            recordSet(tx, DIGITIZED, id, {});
           }
         } else if (value === false && has) {
-          tx.records.drop(DIGITIZED, id);
+          recordDelete(tx, DIGITIZED, id);
         }
       }
     });
   },
   setStrokeTextMode: (blockId: string, mode: InkStrokeTextMode): boolean =>
     runInTx((tx) => {
-      const store = getValueRecords(tx.value());
+      const store = getValueRecords(tx.getValue());
       const set = getRecordSetVersion(store, INK_STROKE_TEXT_RECORD_SET);
       const ids = readStrokeTextRecordIdsByBlock(set, blockId);
       const recordId = ids[0];
 
       if (!recordId) return false;
 
-      tx.records.patch(INK_STROKE_TEXT_RECORD_SET, recordId, {
+      recordPatch(tx, INK_STROKE_TEXT_RECORD_SET, recordId, {
         set: { mode },
       });
 
@@ -884,7 +888,7 @@ const createBaseInkTxMethods = (
     runInTx((tx) => {
       const status: 'approved' | 'pending' =
         options?.status === 'approved' ? 'approved' : 'pending';
-      const store = getValueRecords(tx.value());
+      const store = getValueRecords(tx.getValue());
       const marks = getRecordSetVersion(store, MARKS);
       const validMarkIds = [...new Set(markIds)].filter(
         (id) => readRecord(marks, id) !== undefined
@@ -896,7 +900,7 @@ const createBaseInkTxMethods = (
       const submittedAt = Date.now();
       const id = `r_${nanoid()}`;
 
-      tx.records.put(ROUNDS, id, {
+      recordSet(tx, ROUNDS, id, {
         author,
         markIds: validMarkIds,
         status,
@@ -913,12 +917,12 @@ const createBaseInkTxMethods = (
     }),
   unbindStrokeText: (blockId: string): boolean =>
     runInTx((tx) => {
-      const store = getValueRecords(tx.value());
+      const store = getValueRecords(tx.getValue());
       const set = getRecordSetVersion(store, INK_STROKE_TEXT_RECORD_SET);
       const ids = readStrokeTextRecordIdsByBlock(set, blockId);
 
       if (ids.length === 0) return false;
-      for (const id of ids) tx.records.drop(INK_STROKE_TEXT_RECORD_SET, id);
+      for (const id of ids) recordDelete(tx, INK_STROKE_TEXT_RECORD_SET, id);
 
       return true;
     }),
@@ -939,7 +943,7 @@ const createBaseInkTxMethods = (
         if (!canMutateLiveMark(editor, digitized, id, readRecord(marks, id))) {
           continue;
         }
-        tx.records.patch(MARKS, id, {
+        recordPatch(tx, MARKS, id, {
           ...(Object.keys(set).length > 0 ? { set } : {}),
           ...(unset.length > 0 ? { unset } : {}),
         });

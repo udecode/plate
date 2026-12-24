@@ -1,36 +1,47 @@
 import {
+  blocksInsert,
   cloneValue,
   type CodecEntry,
-  definePlugin,
+  Delete,
   type Descendant,
+  domElementSpecFacet,
   type Editor,
   type EditorJsonValue,
   type ElementNode,
   escapeHtmlAttr,
+  htmlRule,
+  InsertBreak,
   isElementNode,
   isTextNode,
   LockPolicyPort,
-  pathCompare,
-  pathEquals,
-  type Point,
-  type NodeSelectionType,
-  type Path,
-  pluginNodeType,
-  type Transaction,
-  blocksInsert,
-  nodeGet,
+  type NodeKey,
+  type Selection,
+  nodeSchema,
   nodesAbove,
   nodesBlock,
   nodesGet,
-  pointsStart,
-  selectionGet,
-  selectionSet,
   nodesInsert,
   nodesMove,
   nodesReplaceChildren,
   nodesSet,
+  type NodeSelectionType,
+  override,
+  type Path,
+  pathCompare,
+  pathEquals,
+  type Point,
+  pointsStart,
+  provide,
+  renderStaticFacet,
+  selectionGet,
+  selectionSet,
+  type Transaction,
 } from '../../core';
-import { runBlockUpdate } from '../../core/tx-internal';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import {
+  resolveEditorFromTarget,
+  runBlockUpdate,
+} from '../../core/tx-internal';
 
 /** Interactive action button descriptor rendered inside a callout block. */
 export type CalloutAction = Readonly<{
@@ -386,7 +397,15 @@ const canReplaceCalloutAt = (
 export function calloutInsert(
   target: Editor | Transaction,
   props: CalloutProps = {},
-  options?: Parameters<Transaction['blocks']['insert']>[1]
+  options?: {
+    readonly after?: string | Path | Point | Selection | NodeKey;
+    readonly at?: string | Path | Point | Selection | NodeKey;
+    readonly before?: string | Path | Point | Selection | NodeKey;
+    readonly match?: (node: ElementNode) => boolean;
+    readonly replaceEmpty?: boolean;
+    readonly root?: string;
+    readonly select?: boolean;
+  }
 ): boolean {
   if (options?.before !== undefined && options.replaceEmpty) {
     throw new Error('replaceEmpty applies only to an after landing');
@@ -552,311 +571,234 @@ export function calloutUpsert(
   });
 }
 
-/** Headless plugin providing callout block nodes, commands, and codecs. */
-export const BaseCalloutPlugin = definePlugin({
-  __nodeType: pluginNodeType<CalloutElement>(),
-  commands: ({ editor }) => ({
-    insertCallout: (
-      index: number,
-      props?: {
-        readonly actions?: readonly CalloutAction[];
-        readonly backgroundColor?: string;
-        readonly icon?: string;
-        readonly variant?: string;
-      },
-      children: readonly Descendant[] = [
-        { children: [{ text: '' }], type: 'paragraph' },
-      ]
-    ) => {
-      const node: CalloutElement = {
-        ...props,
-        children,
-        type: 'callout',
-      };
-      return (
-        editor.tx((tx) => {
-          nodesInsert(tx, [node], { at: [index] });
-        }) !== null
-      );
-    },
-    setCalloutProps: (
-      path: Path,
-      props: Partial<Omit<CalloutElement, 'children' | 'type'>>
-    ) => {
-      const existing = nodeGet(editor, path);
-      if (
-        !existing ||
-        !isElementNode(existing) ||
-        existing.type !== 'callout'
-      ) {
-        return false;
-      }
-      return (
-        editor.tx((tx) => {
-          nodesSet(tx, props, { at: path });
-        }) !== null
-      );
-    },
-  }),
-  dom: {
-    element: (el) => ({
-      attrs: {
-        'data-callout-icon': typeof el.icon === 'string' ? el.icon : undefined,
-        'data-callout-variant':
-          typeof el.variant === 'string' ? el.variant : undefined,
-        'data-editor-html-callout': 'true',
-      },
-      tag: 'aside',
-    }),
-  },
-  formats: {
-    html: {
-      prepareDocument: prepareCalloutHtmlDocument,
-      decode: ({
-        element,
-        preserve,
-      }: {
-        element: Pick<Element, 'getAttribute'>;
-        preserve: (...attrs: string[]) => void;
-      }) => {
-        preserve(
-          'data-editor-html-callout',
-          'data-editor-html-callout-background-color',
-          'data-editor-html-callout-icon',
-          'data-editor-html-callout-variant'
-        );
-        const rawActions = element.getAttribute(
-          'data-editor-html-callout-actions'
-        );
-        let actions: readonly CalloutAction[] | undefined;
-
-        if (rawActions !== null) {
-          try {
-            const parsed: unknown = JSON.parse(rawActions);
-
-            if (isCalloutActions(parsed)) {
-              preserve('data-editor-html-callout-actions');
-              actions = parsed;
-            }
-          } catch {
-            // Malformed action JSON stays unclaimed and is omitted on decode.
-          }
-        }
-
-        const backgroundColor = element.getAttribute(
-          'data-editor-html-callout-background-color'
-        );
-        const icon = element.getAttribute('data-editor-html-callout-icon');
-        const variant = element.getAttribute(
-          'data-editor-html-callout-variant'
-        );
-
-        return {
-          ...(actions !== undefined ? { actions } : {}),
-          ...(backgroundColor !== null ? { backgroundColor } : {}),
-          ...(icon !== null ? { icon } : {}),
-          ...(variant !== null ? { variant } : {}),
-        };
-      },
-      encode: ({
-        content,
-        node,
-        preserve,
-      }: {
-        content: unknown;
-        node: CalloutElement;
-        preserve: (...keys: string[]) => void;
-      }) => {
-        preserve('actions', 'backgroundColor', 'icon', 'variant');
-
-        return {
-          attributes: {
-            'data-editor-html-callout': 'true',
-            'data-editor-html-callout-actions': node.actions
-              ? JSON.stringify(node.actions)
-              : undefined,
-            'data-editor-html-callout-background-color': node.backgroundColor,
-            'data-editor-html-callout-icon': node.icon,
-            'data-editor-html-callout-variant': node.variant,
-          },
-          children: content,
-          tag: 'div',
-        };
-      },
-      match: [
-        { attributes: { 'data-editor-html-callout': true }, tag: 'div' },
-        { attributes: { 'data-editor-html-callout': true }, tag: 'aside' },
-      ],
-      priority: 24,
-    } as unknown as CodecEntry,
-  },
-  key: 'callout',
-  node: {
-    content: 'block+',
-    type: 'callout',
-    properties: {
-      icon: { placement: 'element', value: { kind: 'string' } },
-      variant: { placement: 'element', value: { kind: 'string' } },
-      actions: { kind: 'json', validate: isCalloutActions },
-    },
-  },
-  options: defaultCalloutOptions,
-  renderStatic: (node, childrenHtml) => {
-    const el = node as CalloutElement;
-    const attrs = [
-      'data-editor-html-callout="true"',
-      el.variant ? `data-callout-variant="${escapeHtmlAttr(el.variant)}"` : '',
-      el.icon ? `data-callout-icon="${escapeHtmlAttr(el.icon)}"` : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-    return `<aside ${attrs}>${childrenHtml}</aside>`;
-  },
-  update: (ctx) => {
-    const tx = ctx.tx as Transaction;
-    return {
-      insert: (
-        props: CalloutProps = {},
-        options?: Parameters<Transaction['blocks']['insert']>[1]
-      ) => calloutInsert(tx, props, options),
-      toggle: (input?: CalloutProps & CalloutTarget) =>
-        calloutToggle(tx, input),
-      unwrap: (opts?: CalloutTarget) => calloutUnwrap(tx, opts),
-      upsert: (
-        props?: Partial<Omit<CalloutElement, 'children' | 'type'>>,
-        opts?: CalloutUpsertOptions
-      ): boolean => calloutUpsert(tx, props, opts),
-      wrap: (input: CalloutProps & CalloutTarget = {}, opts?: CalloutTarget) =>
-        calloutWrap(tx, input, opts),
-    };
-  },
-}).extend(() => {
-  const unwrapCalloutOnBackwardDelete = (cmdEditor: Editor): boolean => {
-    const sel = selectionGet(cmdEditor);
+const unwrapCalloutOnBackwardDelete = (
+  tx: Transaction,
+  cmdEditor: Editor
+): boolean => {
+  const sel = tx.selection() ?? selectionGet(cmdEditor);
+  if (
+    !sel ||
+    sel.kind !== 'text' ||
+    sel.anchor.offset !== 0 ||
+    sel.focus.offset !== 0 ||
+    sel.anchor.path.length !== sel.focus.path.length ||
+    sel.anchor.path.some((v, i) => v !== sel.focus.path[i])
+  ) {
+    return false;
+  }
+  const root = typeof sel.root === 'string' ? sel.root : undefined;
+  // Walk up past inline elements while staying at offset 0 of every ancestor.
+  let blockPath: Path = sel.anchor.path.slice(0, -1);
+  if (sel.anchor.path.at(-1) !== 0) return false;
+  while (blockPath.length > 2) {
+    const candidate = nodesGet(tx, blockPath, root)?.[0];
     if (
-      !sel ||
-      sel.kind !== 'text' ||
-      sel.anchor.offset !== 0 ||
-      sel.focus.offset !== 0 ||
-      sel.anchor.path.length !== sel.focus.path.length ||
-      sel.anchor.path.some((v, i) => v !== sel.focus.path[i])
+      !candidate ||
+      !isElementNode(candidate) ||
+      !cmdEditor.state.schema.isInline(candidate.type)
     ) {
-      return false;
+      break;
     }
-    const root = typeof sel.root === 'string' ? sel.root : undefined;
-    // Walk up past inline elements while staying at offset 0 of every ancestor.
-    let blockPath: Path = sel.anchor.path.slice(0, -1);
-    if (sel.anchor.path.at(-1) !== 0) return false;
-    while (blockPath.length > 2) {
-      const candidate = nodeGet(cmdEditor, blockPath, root);
-      if (
-        !candidate ||
-        !isElementNode(candidate) ||
-        !cmdEditor.state.schema.isInline(candidate.type)
-      ) {
-        break;
-      }
-      if ((blockPath.at(-1) ?? 0) !== 0) return false;
-      blockPath = blockPath.slice(0, -1);
-    }
-    if (blockPath.length < 2) return false;
-    const childIdx = blockPath.at(-1) ?? -1;
-    if (childIdx !== 0) return false;
-    const parentPath = blockPath.slice(0, -1);
-    const parentNode = nodeGet(cmdEditor, parentPath, root);
-    if (
-      !parentNode ||
-      !isElementNode(parentNode) ||
-      parentNode.type !== 'callout' ||
-      parentNode.children.length === 0
-    ) {
-      return false;
-    }
-    const firstChild = parentNode.children[0];
-    if (
-      !firstChild ||
-      !isElementNode(firstChild) ||
-      firstChild.type !== 'paragraph'
-    ) {
-      return false;
-    }
-    const outerParentPath = parentPath.slice(0, -1);
-    const calloutIdx = parentPath.at(-1) ?? 0;
-    const liftedChildren = parentNode.children.map((child) =>
-      cloneValue(child)
-    );
-    const relLeafPath = sel.anchor.path.slice(blockPath.length);
-    const caretPath: Path = [
-      ...outerParentPath,
-      calloutIdx,
-      ...(relLeafPath.length > 0 ? relLeafPath : [0]),
-    ];
-    let applied = false;
-    cmdEditor.tx(
-      (tx) => {
-        nodesReplaceChildren(tx, [], {
-          at: outerParentPath,
-          count: 1,
-          index: calloutIdx,
-          root,
-        });
-        nodesInsert(tx, liftedChildren, {
-          at: [...outerParentPath, calloutIdx],
-          root,
-        });
-        const pt = {
-          offset: 0,
-          path: caretPath,
-          ...(root ? { root } : {}),
-        };
-        tx.setSelection({
-          anchor: pt,
-          focus: pt,
-          kind: 'text',
-          ...(root ? { root } : {}),
-        });
-        applied = true;
-      },
-      { origin: 'input:deleteBackward' }
-    );
-    return applied;
+    if ((blockPath.at(-1) ?? 0) !== 0) return false;
+    blockPath = blockPath.slice(0, -1);
+  }
+  if (blockPath.length < 2) return false;
+  const childIdx = blockPath.at(-1) ?? -1;
+  if (childIdx !== 0) return false;
+  const parentPath = blockPath.slice(0, -1);
+  const parentNode = nodesGet(tx, parentPath, root)?.[0];
+  if (
+    !parentNode ||
+    !isElementNode(parentNode) ||
+    parentNode.type !== 'callout' ||
+    parentNode.children.length === 0
+  ) {
+    return false;
+  }
+  const firstChild = parentNode.children[0];
+  if (
+    !firstChild ||
+    !isElementNode(firstChild) ||
+    firstChild.type !== 'paragraph'
+  ) {
+    return false;
+  }
+  const outerParentPath = parentPath.slice(0, -1);
+  const calloutIdx = parentPath.at(-1) ?? 0;
+  const liftedChildren = parentNode.children.map((child) => cloneValue(child));
+  const relLeafPath = sel.anchor.path.slice(blockPath.length);
+  const caretPath: Path = [
+    ...outerParentPath,
+    calloutIdx,
+    ...(relLeafPath.length > 0 ? relLeafPath : [0]),
+  ];
+  nodesReplaceChildren(tx, [], {
+    at: outerParentPath,
+    count: 1,
+    index: calloutIdx,
+    root,
+  });
+  nodesInsert(tx, liftedChildren, {
+    at: [...outerParentPath, calloutIdx],
+    root,
+  });
+  const pt = {
+    offset: 0,
+    path: caretPath,
+    ...(root ? { root } : {}),
   };
+  tx.setSelection({
+    anchor: pt,
+    focus: pt,
+    kind: 'text',
+    ...(root ? { root } : {}),
+  });
+  return true;
+};
 
-  return {
-    commands: ({ around }) => [
-      around('delete', ({ editor: cmdEditor, input, next }) => {
-        if (
-          input &&
-          typeof input === 'object' &&
-          'at' in input &&
-          (input as { readonly at?: unknown }).at !== undefined
-        ) {
+/** Headless plugin providing callout block nodes, commands, and codecs. */
+export const BaseCalloutPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<BaseCalloutPluginOptions>({
+    build: ({ options }) => [
+      nodeSchema(
+        {
+          content: 'block+',
+          properties: {
+            actions: { kind: 'json', validate: isCalloutActions },
+            backgroundColor: {
+              placement: 'element',
+              value: { kind: 'string' },
+            },
+            icon: { placement: 'element', value: { kind: 'string' } },
+            variant: { placement: 'element', value: { kind: 'string' } },
+          },
+          type: 'callout',
+        },
+        'callout'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: (el) => ({
+          attrs: {
+            'data-callout-icon':
+              typeof el.icon === 'string' ? el.icon : undefined,
+            'data-callout-variant':
+              typeof el.variant === 'string' ? el.variant : undefined,
+            'data-editor-html-callout': 'true',
+          },
+          tag: 'aside',
+        }),
+        type: 'callout',
+      }),
+      htmlRule('callout', {
+        decode: ({
+          element,
+          preserve,
+        }: {
+          element: Pick<Element, 'getAttribute'>;
+          preserve: (...attrs: string[]) => void;
+        }) => {
+          preserve(
+            'data-editor-html-callout',
+            'data-editor-html-callout-background-color',
+            'data-editor-html-callout-icon',
+            'data-editor-html-callout-variant'
+          );
+          const rawActions = element.getAttribute(
+            'data-editor-html-callout-actions'
+          );
+          let actions: readonly CalloutAction[] | undefined;
+
+          if (rawActions !== null) {
+            try {
+              const parsed: unknown = JSON.parse(rawActions);
+
+              if (isCalloutActions(parsed)) {
+                preserve('data-editor-html-callout-actions');
+                actions = parsed;
+              }
+            } catch {
+              // Malformed action JSON stays unclaimed and is omitted on decode.
+            }
+          }
+
+          const backgroundColor = element.getAttribute(
+            'data-editor-html-callout-background-color'
+          );
+          const icon = element.getAttribute('data-editor-html-callout-icon');
+          const variant = element.getAttribute(
+            'data-editor-html-callout-variant'
+          );
+
+          return {
+            ...(actions !== undefined ? { actions } : {}),
+            ...(backgroundColor !== null ? { backgroundColor } : {}),
+            ...(icon !== null ? { icon } : {}),
+            ...(variant !== null ? { variant } : {}),
+          };
+        },
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: {
+          content: unknown;
+          node: CalloutElement;
+          preserve: (...keys: string[]) => void;
+        }) => {
+          preserve('actions', 'backgroundColor', 'icon', 'variant');
+
+          return {
+            attributes: {
+              'data-editor-html-callout': 'true',
+              'data-editor-html-callout-actions': node.actions
+                ? JSON.stringify(node.actions)
+                : undefined,
+              'data-editor-html-callout-background-color': node.backgroundColor,
+              'data-editor-html-callout-icon': node.icon,
+              'data-editor-html-callout-variant': node.variant,
+            },
+            children: content,
+            tag: 'div',
+          };
+        },
+        match: [
+          { attributes: { 'data-editor-html-callout': true }, tag: 'div' },
+          { attributes: { 'data-editor-html-callout': true }, tag: 'aside' },
+        ],
+        prepareDocument: prepareCalloutHtmlDocument,
+        priority: 24,
+      } as unknown as CodecEntry),
+      provide(renderStaticFacet, {
+        options,
+        render: (node, childrenHtml) => {
+          const el = node as CalloutElement;
+          const attrs = [
+            'data-editor-html-callout="true"',
+            el.variant
+              ? `data-callout-variant="${escapeHtmlAttr(el.variant)}"`
+              : '',
+            el.icon ? `data-callout-icon="${escapeHtmlAttr(el.icon)}"` : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          return `<aside ${attrs}>${childrenHtml}</aside>`;
+        },
+        type: 'callout',
+      }),
+      override(Delete, ({ input, next, tx }) => {
+        if (input?.at !== undefined) return next();
+        if (input?.direction === 'forward' || input?.reverse === false) {
           return next();
         }
-        const direction =
-          input && typeof input === 'object' && 'direction' in input
-            ? (input as { readonly direction?: string }).direction
-            : undefined;
-        const reverse =
-          input && typeof input === 'object' && 'reverse' in input
-            ? (input as { readonly reverse?: boolean }).reverse
-            : undefined;
-        if (direction === 'forward' || reverse === false) {
-          return next();
-        }
-        if (unwrapCalloutOnBackwardDelete(cmdEditor)) {
+        if (unwrapCalloutOnBackwardDelete(tx, resolveEditorFromTarget(tx))) {
           return true;
         }
         return next();
       }),
-      around('deleteBackward', ({ editor: cmdEditor, next }) => {
-        if (unwrapCalloutOnBackwardDelete(cmdEditor)) {
-          return true;
-        }
-        return next();
-      }),
-      around('insertBreak', ({ editor: cmdEditor, next }) => {
-        const sel = selectionGet(cmdEditor);
+      override(InsertBreak, ({ next, tx }) => {
+        const cmdEditor = resolveEditorFromTarget(tx);
+        const sel = tx.selection() ?? selectionGet(cmdEditor);
         if (
           !sel ||
           sel.kind !== 'text' ||
@@ -870,7 +812,7 @@ export const BaseCalloutPlugin = definePlugin({
         const blockPath = sel.anchor.path.slice(0, -1);
         if (blockPath.length < 2) return next();
         const parentPath = blockPath.slice(0, -1);
-        const parentNode = nodeGet(cmdEditor, parentPath, root);
+        const parentNode = nodesGet(tx, parentPath, root)?.[0];
         if (
           !parentNode ||
           !isElementNode(parentNode) ||
@@ -893,38 +835,32 @@ export const BaseCalloutPlugin = definePlugin({
         const outerParentPath = parentPath.slice(0, -1);
         const calloutIdx = parentPath.at(-1) ?? 0;
         const nextBlockPath: Path = [...outerParentPath, calloutIdx + 1];
-        let applied = false;
-        cmdEditor.tx(
-          (tx) => {
-            nodesReplaceChildren(tx, [], {
-              at: parentPath,
-              count: 1,
-              index: childIdx,
-              root,
-            });
-            nodesInsert(tx, [{ children: [{ text: '' }], type: 'paragraph' }], {
-              at: [...outerParentPath, calloutIdx + 1],
-              root,
-            });
-            const pt = {
-              offset: 0,
-              path: [...nextBlockPath, 0],
-              ...(root ? { root } : {}),
-            };
-            tx.setSelection({
-              anchor: pt,
-              focus: pt,
-              kind: 'text',
-              ...(root ? { root } : {}),
-            });
-            applied = true;
-          },
-          { origin: 'input:insertParagraph' }
-        );
-        return applied;
+        nodesReplaceChildren(tx, [], {
+          at: parentPath,
+          count: 1,
+          index: childIdx,
+          root,
+        });
+        nodesInsert(tx, [{ children: [{ text: '' }], type: 'paragraph' }], {
+          at: [...outerParentPath, calloutIdx + 1],
+          root,
+        });
+        const pt = {
+          offset: 0,
+          path: [...nextBlockPath, 0],
+          ...(root ? { root } : {}),
+        };
+        tx.setSelection({
+          anchor: pt,
+          focus: pt,
+          kind: 'text',
+          ...(root ? { root } : {}),
+        });
+        return true;
       }),
     ],
-  };
-});
+    key: 'callout',
+    options: defaultCalloutOptions,
+  });
 
 export { BaseCalloutPlugin as CalloutPlugin };

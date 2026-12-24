@@ -1,17 +1,20 @@
+import { getSurfaceClipboard } from './clipboard';
 import {
   type Command,
   COMMAND_NORMALIZE,
   type CommandOverrideMap,
+  defineCommand,
   normalizeInsertData,
   runCommand,
 } from './command';
-import { runNormalizedCommandMiddleware } from './command-middleware';
 import {
+  EDITOR_INTERNALS,
   type EditorSurfaceRuntime,
   getSurfaceRuntime,
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
-import { BUILTIN_CMD, BUILTIN_CMD_RUNNER } from './extension-core';
+import { facet } from './facet';
+import { inputRuleFacet } from './facets';
 import {
   armRevert,
   dispatchInput,
@@ -20,7 +23,9 @@ import {
   runKitInputRules,
 } from './input-rules';
 import { findInTxDraft } from './node-index';
+import { BUILTIN_CMD, BUILTIN_CMD_RUNNER } from './plugin-core';
 import { isObj, isString } from './plugin-utils';
+import { pluginElementType } from './queries/editor';
 import { getTxScope, RAW_ROOT_PATH } from './scope-coords';
 import {
   explicitRootOf,
@@ -28,7 +33,7 @@ import {
   trySelectionRoot,
 } from './selection-root';
 import { normalizeRoot } from './step-validate';
-import type { Range } from './tree-api';
+import type { Range } from './tree';
 import { isPointLike, isRangeExpanded, isRangeLike } from './tx-delete';
 import { getTxDraft, TX_SURFACE_EDITOR } from './tx-internal';
 import {
@@ -160,7 +165,6 @@ export interface RemoveNodesInput {
   readonly options?: NodeCommandOptions;
 }
 
-const TX_CMD_HANDLER = Symbol.for('platejs.txCommand');
 const BLOCKED_CMD = Symbol('blockedCmd');
 
 const txEditor = (tx: Transaction, d = getTxDraft(tx)): Editor | undefined =>
@@ -197,7 +201,10 @@ const lowerTextCmdInput = (
       ...optRoot(effRoot === 'main' ? undefined : effRoot),
     };
   }
-  const sel = rt?.isProjected() ? tx.selection() : 0;
+  const isView = Boolean(
+    EDITOR_INTERNALS.get(ed)?.getViewScopeChain?.()?.length
+  );
+  const sel = isView || (sr && sr !== 'main') ? tx.selection() : 0;
   return sel === 0 ||
     (sel && (resolveSelectionRoot(sel) ?? 'main') === (sr ?? 'main'))
     ? raw
@@ -209,7 +216,7 @@ const lowerNodeCmdInput = (ed: Editor, tx: Transaction, raw: any) => {
   const r = getTxScope(tx)?.defaultRoot ?? ed.state.root;
   const res = (t: any) =>
     isObj(t) && isString(t.key)
-      ? (ed.kit.pluginsByKey.get(t.key)?.elementType ?? t.key)
+      ? (pluginElementType(ed, t as { readonly key: string }) ?? t.key)
       : t;
   if (
     r &&
@@ -240,15 +247,10 @@ const runBuiltinTxCommand = <In, Out>(
     return runCommand(targetTx, command, raw, ov);
   }
   const surfaceRt = getSurfaceRuntime(ed);
-  const delegatesClipboardMw =
-    name === 'insertData' &&
-    isObj(raw) &&
-    typeof raw.getData === 'function' &&
-    Boolean(surfaceRt && ed.kit.surfaces.editor?.getClipboard?.(surfaceRt));
-  const rt = name !== 'toggleMark' && !delegatesClipboardMw && surfaceRt;
+  const rt = name !== 'toggleMark' ? surfaceRt : undefined;
   const normalizedRaw =
     name === 'insertText' || name === 'delete'
-      ? lowerTextCmdInput(ed, rt || undefined, targetTx, raw)
+      ? lowerTextCmdInput(ed, rt, targetTx, raw)
       : name.endsWith('Nodes')
         ? lowerNodeCmdInput(ed, targetTx, raw)
         : raw;
@@ -277,18 +279,6 @@ const runBuiltinTxCommand = <In, Out>(
       });
       return out;
     }
-    const h =
-      name !== 'insertData' && ed.kit?.pluginsByKey.has('table')
-        ? (
-            surfaceRt?.resolveInstalledPluginApi(['table']) as
-              | Record<symbol, ((...a: any[]) => unknown) | undefined>
-              | undefined
-          )?.[TX_CMD_HANDLER]
-        : 0;
-    if (h) {
-      const r = h(tx, name, v);
-      if (r !== undefined) return r as Out;
-    }
     return runCommand(
       tx,
       command,
@@ -298,15 +288,7 @@ const runBuiltinTxCommand = <In, Out>(
       ov
     );
   };
-  return rt
-    ? runNormalizedCommandMiddleware(
-        rt.runWithCommandMiddleware,
-        name,
-        normalizedRaw,
-        runBase,
-        ed
-      )
-    : runBase(normalizedRaw);
+  return runBase(normalizedRaw);
 };
 
 const builtinCmd = <In, Out>(
@@ -390,7 +372,7 @@ export function insertPlainPasteText(
 
 const activeRuleCtx = (tx: Transaction) => {
   const c = txSurface(tx);
-  return c && c.ed.kit.inputRules.length && !isInputRuleActive(c.ed)
+  return c && facet(c.ed, inputRuleFacet).length > 0 && !isInputRuleActive(c.ed)
     ? c
     : undefined;
 };
@@ -489,7 +471,7 @@ export const InsertData: Command<InsertDataInput> =
           : undefined;
       if (getData) {
         const ctx = txSurface(tx);
-        const cb = ctx?.ed.kit.surfaces.editor?.getClipboard?.(ctx.rt);
+        const cb = ctx ? getSurfaceClipboard(ctx.ed) : undefined;
         if (cb) {
           tx.tags.add('paste');
           return Boolean(cb.insertData(obj));
@@ -583,3 +565,18 @@ export const SetNodes: Command<SetNodesInput> =
 export const RemoveNodes: Command<RemoveNodesInput | undefined> =
   /*#__PURE__*/
   boolCmd('removeNodes', (tx, i) => nodesRemove(tx, i?.options));
+
+/** Overridable command token toggling blockquote wrapping around selected blocks. */
+export const BlockquoteToggle: Command =
+  /*#__PURE__*/
+  defineCommand('blockquote.toggle', () => false);
+
+/** Overridable command token toggling selected blocks between code blocks and paragraphs. */
+export const CodeBlockToggle: Command =
+  /*#__PURE__*/
+  defineCommand('codeBlock.toggle', () => false);
+
+/** Overridable command token applying list type, indent, style, or checked state to targeted blocks. */
+export const ListSet: Command<any> =
+  /*#__PURE__*/
+  defineCommand<any>('list.set', () => false);

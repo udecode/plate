@@ -1,19 +1,20 @@
 import {
-  type AnyPlugin,
-  type CompiledKit,
+  type CompiledPlugins,
+  compilePlugins,
+  compileSchema,
   createEditor,
-  createKit,
-  createStateStore,
   type Descendant,
   type DocumentValue,
   type Editor,
   type EditorJsonValue,
-  getPluginExtendFns,
   isElementNode,
+  isPlugin,
   isTextNode,
   type NodeSchema,
+  type Plugin,
+  schemaFacet,
 } from '../core';
-import { assertAuthoringKit } from '../core/authoring-kit';
+import { assertAuthoringPlugins } from '../core/authoring-kit';
 import { parseContentExpression } from '../core/content-expression';
 import {
   computeSchemaPropertyId,
@@ -21,7 +22,7 @@ import {
   type SchemaPropertyKey,
   type SchemaTarget,
 } from '../core/schema-targets';
-import { StandardSurfacesPlugin } from '../core/standard-surfaces';
+import { collectSchemaContributions } from '../core/validate';
 
 export {
   computeSchemaPropertyId,
@@ -117,14 +118,17 @@ type CollectPluginConfigs<
   ? never
   : TPlugins extends ReadonlyArray<infer P>
     ? UnwrapPluginConfig<P> extends infer C
-      ? C extends { readonly dependencies?: readonly unknown[] }
-        ?
-            | C
-            | CollectPluginConfigs<
-                NonNullable<C['dependencies']>,
-                [...TDepth, 1]
-              >
-        : C
+      ?
+          | C
+          | (C extends { readonly dependencies?: readonly unknown[] }
+              ? CollectPluginConfigs<
+                  NonNullable<C['dependencies']>,
+                  [...TDepth, 1]
+                >
+              : never)
+          | (C extends { readonly requires?: readonly unknown[] }
+              ? CollectPluginConfigs<NonNullable<C['requires']>, [...TDepth, 1]>
+              : never)
       : never
     : never;
 
@@ -561,6 +565,7 @@ export type CompiledPluginBinding = Readonly<{
 
 /** Checks whether a value is a nominal or configured Plate plugin descriptor. */
 export function isNominalPluginDescriptor(value: unknown): boolean {
+  if (isPlugin(value)) return true;
   if (typeof value !== 'object' || value === null) return false;
   const rec = value as {
     readonly __configured?: unknown;
@@ -1095,7 +1100,7 @@ interface RawPluginElementDraft {
 }
 
 function buildContractFromPlugins(
-  plugins: readonly AnyPlugin[],
+  plugins: readonly Plugin[],
   schemaConfig?: {
     readonly id?: string;
     readonly overrides?: readonly unknown[];
@@ -1108,7 +1113,7 @@ function buildContractFromPlugins(
 ): {
   readonly bindings: readonly CompiledPluginBinding[];
   readonly contract: EditorSchemaContract;
-  readonly kit: CompiledKit;
+  readonly plugins: CompiledPlugins;
 } {
   // Validate application schema root contract up front (matches CLI contract).
   if (
@@ -1135,71 +1140,93 @@ function buildContractFromPlugins(
     }
   }
 
-  const kit = createKit(plugins, {
-    surfaces: StandardSurfacesPlugin.spec.surfaces,
-    ...(schemaConfig && typeof schemaConfig === 'object'
-      ? { schema: schemaConfig }
-      : {}),
-  });
-  assertAuthoringKit(kit);
+  const compiledPlugins = compilePlugins(plugins);
+  assertAuthoringPlugins(compiledPlugins);
+  const schemaItems = compiledPlugins.getFacet(schemaFacet);
+  const collected = collectSchemaContributions(
+    schemaItems,
+    schemaConfig && typeof schemaConfig === 'object' ? schemaConfig : undefined,
+    compiledPlugins.pluginKeys,
+    compiledPlugins.pluginOptions
+  );
+  const compiledSchema = compileSchema(
+    collected.defs,
+    collected.schemaConfig,
+    collected.aliases
+  );
   const unknownPolicy: 'preserve' | 'reject' =
     schemaConfig?.unknown === 'reject' ? 'reject' : 'preserve';
 
-  // Evaluate each plugin's `.extend(fn)` callback exactly once without activating plugins.
-  const compilerEditorStub = {
-    api: Object.create(null),
-    getPort: () => undefined,
-    id: 'compiler',
-    plugin: () => undefined,
-    read: Object.create(null),
-    update: Object.create(null),
-  };
   const effectiveSchemas = new Map<string, Record<string, unknown>>();
-  for (const entry of kit.pluginsOrdered) {
-    const extendFns = getPluginExtendFns(entry.handle);
-    const initialState = extendFns.length
-      ? entry.handle.spec.initialState
-      : undefined;
-    const baseInitialState =
-      typeof initialState === 'function' ? initialState() : initialState;
-    const mergedState = {
-      ...(isRecord(baseInitialState) ? baseInitialState : {}),
-      ...(isRecord(entry.options?.initialState)
-        ? entry.options.initialState
-        : {}),
-    };
-    const mergedSchema: Record<string, unknown> = {
-      ...entry.schemaDeclaration,
-    };
-    const store = extendFns.length ? createStateStore(mergedState) : undefined;
-    for (const fn of extendFns) {
-      const nodeType = entry.elementType ?? entry.key;
-      const rawMarkKey = isRecord(mergedSchema.mark)
-        ? mergedSchema.mark.key
-        : undefined;
-      const schemaKey =
-        typeof rawMarkKey === 'string' && rawMarkKey.length > 0
-          ? rawMarkKey
-          : entry.key;
-      const extResult = fn({
-        editor: compilerEditorStub,
-        options: entry.options,
-        plugin: entry.handle,
-        schema: {
-          element: kit.schema.element(nodeType) ?? {},
-          key: schemaKey,
-          mark: {},
-          property: {},
-          type: nodeType,
-        },
-        state: store,
-        store,
-      });
-      if (isRecord(extResult) && isRecord(extResult.schema)) {
-        Object.assign(mergedSchema, extResult.schema);
-      }
+  const rawNodesByPlugin = new Map<string, Record<string, unknown>>();
+  const mergeSchemaFor = (key: string, patch: Record<string, unknown>) => {
+    const prev = effectiveSchemas.get(key) ?? {};
+    const next = { ...prev, ...patch };
+    if (isRecord(prev.properties) && isRecord(patch.properties)) {
+      next.properties = { ...prev.properties, ...patch.properties };
     }
-    effectiveSchemas.set(entry.key, mergedSchema);
+    effectiveSchemas.set(key, next);
+  };
+  for (const item of schemaItems) {
+    if (item.kind === 'node') {
+      const pKey = item.pluginKey ?? item.node.type;
+      rawNodesByPlugin.set(
+        pKey,
+        item.node as unknown as Record<string, unknown>
+      );
+    } else if (item.kind === 'mark') {
+      mergeSchemaFor(item.key, {
+        mark: { key: item.key, ...item.schema },
+      });
+    } else if (item.kind === 'property') {
+      const pKey = item.pluginKey ?? item.key;
+      mergeSchemaFor(pKey, {
+        properties: {
+          [item.key]: {
+            ...item.property,
+            key: item.key,
+            placement: item.placement ?? 'element',
+          },
+        },
+      });
+    } else if (item.kind === 'raw') {
+      const pKey = item.pluginKey ?? '<schema>';
+      let raw: Record<string, unknown> | null = null;
+      if (typeof item.schema === 'function') {
+        try {
+          const opts = compiledPlugins.pluginOptions.get(pKey) ?? {};
+          const res = (
+            item.schema as (ctx: Record<string, unknown>) => unknown
+          )({
+            initialState: isRecord(opts.initialState) ? opts.initialState : {},
+            name: pKey,
+            options: opts,
+            plugins: {
+              blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
+              inlineContent: () => ({ allowed: { kind: 'inline' } }),
+              options: (k: string) => compiledPlugins.pluginOptions.get(k),
+              targetType: (k: string) =>
+                compiledPlugins.pluginKeys.has(k)
+                  ? (collected.aliases.get(k) ?? k)
+                  : undefined,
+            },
+            targetElementTypes: Array.isArray(opts.targetPlugins)
+              ? opts.targetPlugins.map((p: any) =>
+                  typeof p === 'string'
+                    ? p
+                    : (collected.aliases.get(p?.key) ?? p?.key ?? '')
+                )
+              : [],
+          });
+          raw = isRecord(res) ? res : null;
+        } catch {
+          raw = null;
+        }
+      } else if (isRecord(item.schema)) {
+        raw = item.schema;
+      }
+      if (raw) mergeSchemaFor(pKey, raw);
+    }
   }
 
   // First pass: discover all declared elements + implicit core paragraph if absent.
@@ -1208,13 +1235,16 @@ function buildContractFromPlugins(
   const pluginElementType = new Map<string, string>();
   let hasParagraph = false;
 
-  for (const entry of kit.pluginsOrdered) {
-    const effSchema = effectiveSchemas.get(entry.key);
+  const pluginOrder = new Set<string>([
+    ...compiledPlugins.pluginOrder,
+    ...effectiveSchemas.keys(),
+    ...rawNodesByPlugin.keys(),
+  ]);
+  for (const pluginKey of pluginOrder) {
+    const effSchema = effectiveSchemas.get(pluginKey);
     const rawElement =
       effSchema && isRecord(effSchema.element) ? effSchema.element : null;
-    const rawNode = isRecord(entry.handle.spec.node)
-      ? (entry.handle.spec.node as Record<string, unknown>)
-      : null;
+    const rawNode = rawNodesByPlugin.get(pluginKey) ?? null;
     const declare = (
       type: string,
       element: Record<string, unknown> | null,
@@ -1223,11 +1253,11 @@ function buildContractFromPlugins(
       if (declaredTypes.has(type)) return;
       if (type === 'paragraph') hasParagraph = true;
       declaredTypes.add(type);
-      if (!pluginElementType.has(entry.key)) {
-        pluginElementType.set(entry.key, type);
+      if (!pluginElementType.has(pluginKey)) {
+        pluginElementType.set(pluginKey, type);
       }
       elementDrafts.push({
-        pluginName: entry.key,
+        pluginName: pluginKey,
         rawElement: element,
         rawNode: node,
         type,
@@ -1239,7 +1269,7 @@ function buildContractFromPlugins(
           ? rawElement.type
           : typeof rawNode?.type === 'string'
             ? rawNode.type
-            : entry.key,
+            : pluginKey,
         rawElement,
         rawNode
       );
@@ -1449,15 +1479,15 @@ function buildContractFromPlugins(
   }
 
   // 2b. Plugin-level marks and schema.properties
-  for (const entry of kit.pluginsOrdered) {
-    const effSchema = effectiveSchemas.get(entry.key);
+  for (const pluginKey of pluginOrder) {
+    const effSchema = effectiveSchemas.get(pluginKey);
     if (!effSchema) continue;
 
     if (isRecord(effSchema.mark)) {
       const { mark } = effSchema;
       const key =
-        typeof mark.key === 'string' && mark.key ? mark.key : entry.key;
-      pluginPropertyKey.set(entry.key, key);
+        typeof mark.key === 'string' && mark.key ? mark.key : pluginKey;
+      pluginPropertyKey.set(pluginKey, key);
       const descriptor = normalizePropertyDescriptor(
         mark.property ?? (mark.kind ? mark : { kind: 'boolean' })
       );
@@ -1472,7 +1502,7 @@ function buildContractFromPlugins(
         id,
         key,
         lifecycle: {},
-        owner: entry.key,
+        owner: pluginKey,
         placement: 'text',
         role: 'content',
         target: null,
@@ -1485,8 +1515,8 @@ function buildContractFromPlugins(
         const placement: 'element' | 'text' =
           rawProp.placement === 'text' ? 'text' : 'element';
         const key = normalizePropertyKey(rawProp.key, localId);
-        if (typeof key === 'string' && key === entry.key) {
-          pluginPropertyKey.set(entry.key, key);
+        if (typeof key === 'string' && key === pluginKey) {
+          pluginPropertyKey.set(pluginKey, key);
         }
         const target = normalizeSchemaTarget(rawProp.target);
         const descriptor = normalizePropertyDescriptor(
@@ -1509,7 +1539,7 @@ function buildContractFromPlugins(
           id,
           key,
           lifecycle: isRecord(rawProp.lifecycle) ? rawProp.lifecycle : {},
-          owner: entry.key,
+          owner: pluginKey,
           placement,
           ...(role !== undefined ? { role } : {}),
           target,
@@ -1607,7 +1637,7 @@ function buildContractFromPlugins(
       : compileContentProgram(
           rawEl?.content ?? rawNode?.content,
           compileEnv,
-          kit.schema.nodes.get(draft.type)
+          compiledSchema.nodes.get(draft.type)
         );
 
     const contentRoots: Array<
@@ -1711,8 +1741,8 @@ function buildContractFromPlugins(
         };
 
   const namedRootsMap = new Map<string, EditorSchemaContractRoot>();
-  for (const entry of kit.pluginsOrdered) {
-    const effSchema = effectiveSchemas.get(entry.key);
+  for (const pluginKey of pluginOrder) {
+    const effSchema = effectiveSchemas.get(pluginKey);
     if (!effSchema || !isRecord(effSchema.roots)) continue;
     for (const [rootName, rawRootContent] of Object.entries(effSchema.roots)) {
       namedRootsMap.set(rootName, {
@@ -1732,8 +1762,7 @@ function buildContractFromPlugins(
   // Fifth pass: bindings array
   const bindings: CompiledPluginBinding[] = [];
   const seenBindingNames = new Set<string>();
-  for (const entry of kit.pluginsOrdered) {
-    const name = entry.key;
+  for (const name of compiledPlugins.pluginOrder) {
     if (seenBindingNames.has(name)) continue;
     seenBindingNames.add(name);
     const type = pluginElementType.get(name);
@@ -1760,13 +1789,13 @@ function buildContractFromPlugins(
     );
   }
 
-  // Sixth pass: deterministic fingerprint unified with createKit/createEditor schema identity
+  // Sixth pass: deterministic fingerprint unified with createEditor schema identity
   const elementsPayload = { byType, groups: contractGroups };
   const propertiesPayload = {
     byId: propertiesById,
     textAllowedByParentType,
   };
-  const schemaIdentity = kit.schema.identity();
+  const schemaIdentity = compiledSchema.identity();
   const { fingerprint } = schemaIdentity;
 
   const identity: EditorSchemaContractIdentity =
@@ -1803,21 +1832,10 @@ function buildContractFromPlugins(
     version: 1,
   };
 
-  const finalKit =
-    schemaConfig && typeof schemaConfig === 'object'
-      ? createKit(plugins, {
-          surfaces: StandardSurfacesPlugin.spec.surfaces,
-          schema: {
-            ...(schemaConfig as Record<string, unknown>),
-            fingerprint,
-          },
-        })
-      : kit;
-
   return {
     bindings: Object.freeze(bindings),
     contract,
-    kit: finalKit,
+    plugins: compiledPlugins,
   };
 }
 
@@ -1908,9 +1926,9 @@ function parseJsonSchemaContract(input: unknown): EditorSchemaContract | null {
 
 /** Extracts the compiled schema contract from a list of editor plugins. */
 export function readEditorSchemaContract(
-  plugins: readonly AnyPlugin[]
+  plugins: readonly Plugin[]
 ): EditorSchemaContract;
-/** Extracts the compiled schema contract from an editor, kit, or plugin input. */
+/** Extracts the compiled schema contract from an editor or plugin input. */
 export function readEditorSchemaContract(
   input: unknown
 ): EditorSchemaContract | null;
@@ -1918,7 +1936,7 @@ export function readEditorSchemaContract(
   input: unknown
 ): EditorSchemaContract | null {
   if (Array.isArray(input)) {
-    return buildContractFromPlugins(input as readonly AnyPlugin[]).contract;
+    return buildContractFromPlugins(input as readonly Plugin[]).contract;
   }
   return parseJsonSchemaContract(input);
 }
@@ -2083,32 +2101,32 @@ export function diffEditorSchemaContracts(
   };
 }
 
-/** Compiled editor bundle containing its kit, schema contract, bindings, and factory. */
+/** Compiled editor bundle containing its plugins, schema contract, bindings, and factory. */
 export interface CompiledEditorResult {
   readonly bindings: readonly CompiledPluginBinding[];
   readonly contract: EditorSchemaContract;
   readonly create: (value?: DocumentValue | readonly Descendant[]) => Editor;
-  readonly kit: CompiledKit;
+  readonly plugins: CompiledPlugins;
   readonly schema: EditorSchemaContract;
 }
 
 /** Compiles a plugin list and optional initial value into a reusable editor factory. */
 export function compileEditor(
-  plugins: readonly AnyPlugin[],
+  plugins: readonly Plugin[],
   initialValue?: DocumentValue | readonly Descendant[]
 ): CompiledEditorResult;
 /** Compiles an options object with plugins and optional schema into a reusable editor factory. */
 export function compileEditor(options: {
   readonly initialValue?: DocumentValue | readonly Descendant[];
-  readonly plugins: readonly AnyPlugin[];
+  readonly plugins: readonly Plugin[];
   readonly schema?: any;
 }): CompiledEditorResult;
 export function compileEditor(
   pluginsOrOptions:
-    | readonly AnyPlugin[]
+    | readonly Plugin[]
     | {
         readonly initialValue?: DocumentValue | readonly Descendant[];
-        readonly plugins: readonly AnyPlugin[];
+        readonly plugins: readonly Plugin[];
         readonly schema?: any;
       },
   initialValueArg?: DocumentValue | readonly Descendant[]
@@ -2120,25 +2138,31 @@ export function compileEditor(
     'plugins' in pluginsOrOptions;
   const plugins = isOptionsObj
     ? pluginsOrOptions.plugins
-    : (pluginsOrOptions as readonly AnyPlugin[]);
+    : (pluginsOrOptions as readonly Plugin[]);
   const initialValue = isOptionsObj
     ? (pluginsOrOptions.initialValue ?? initialValueArg)
     : initialValueArg;
   const schemaConfig = isOptionsObj ? pluginsOrOptions.schema : undefined;
-  const { bindings, contract, kit } = buildContractFromPlugins(
-    plugins,
-    schemaConfig
-  );
+  const {
+    bindings,
+    contract,
+    plugins: compiledPlugins,
+  } = buildContractFromPlugins(plugins, schemaConfig);
+  const resolvedSchema =
+    schemaConfig && typeof schemaConfig === 'object'
+      ? { ...schemaConfig, fingerprint: contract.fingerprint }
+      : undefined;
   return {
     bindings,
     contract,
     create: (value) =>
-      createEditor(
-        kit,
-        value ??
-          initialValue ?? [{ children: [{ text: '' }], type: 'paragraph' }]
-      ),
-    kit,
+      createEditor({
+        plugins,
+        ...(resolvedSchema ? { schema: resolvedSchema } : {}),
+        value: value ??
+          initialValue ?? [{ children: [{ text: '' }], type: 'paragraph' }],
+      }),
+    plugins: compiledPlugins,
     schema: contract,
   };
 }

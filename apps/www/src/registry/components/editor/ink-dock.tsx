@@ -20,6 +20,8 @@ import {
   getEditorRuntimeOwner,
   focusEditor,
   isEditorFocused,
+  getPluginViewStore,
+  hasPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -951,8 +953,7 @@ const patchEraserTool = (
   editor: Editor,
   patch: Partial<Omit<EraseTool, 'type'>>
 ) => {
-  const ink = editor.plugin(InkPlugin);
-  const current = ink.viewStore.get('tool');
+  const current = getPluginViewStore(editor, InkPlugin).get('tool');
 
   if (current?.type !== 'erase') return;
   inkSetTool(editor, {
@@ -1104,12 +1105,10 @@ function InkLassoBar({
 
   const remove = () => {
     if (!canEdit) return;
-
-    const ink = editor.plugin(InkPlugin);
     const shown = new Set(inkShownMarks(editor).map((mark) => mark.id));
-    const ids = ink.viewStore
-      .get('picked')
-      .filter((id) => shown.has(id) && inkCanRemoveMark(editor, id));
+    const ids = (
+      getPluginViewStore(editor, InkPlugin).get('picked') as readonly string[]
+    ).filter((id) => shown.has(id) && inkCanRemoveMark(editor, id));
 
     if (ids.length === 0) return;
     editor.update((tx) => {
@@ -1250,8 +1249,7 @@ function InkLassoBar({
 }
 
 const patchDrawBrush = (editor: Editor, patch: Partial<InkBrush>) => {
-  const ink = editor.plugin(InkPlugin);
-  const current = ink.viewStore.get('tool');
+  const current = getPluginViewStore(editor, InkPlugin).get('tool');
 
   if (current?.type !== 'draw') return;
   inkSetTool(editor, { brush: { ...current.brush, ...patch }, type: 'draw' });
@@ -1820,9 +1818,7 @@ export function InkDock() {
   const canEdit = useEditorSelector(
     (current) => {
       if (current.state.readOnly) return false;
-
-      const authored = current.plugin(AuthoredPlugin);
-      const authoredView = authored.installed
+      const authoredView = hasPlugin(current, AuthoredPlugin)
         ? plateAuthoredView(current)
         : null;
 
@@ -2022,7 +2018,7 @@ export function InkDock() {
   // does not pop back open when Draw returns.
   React.useEffect(
     () =>
-      editor.plugin(InkPlugin).viewStore.subscribe((state) => {
+      getPluginViewStore(editor, InkPlugin).subscribe((state) => {
         if (!state.tool || state.hidden) {
           setFlyoutOpen(false);
         }
@@ -2095,12 +2091,9 @@ export function InkDock() {
             !!editorContainerOf(editableRef.current)?.contains(target)));
 
       if (!ours) return;
-
-      const ink = editor.plugin(InkPlugin);
-
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (ink.viewStore.get('picked').length > 0) {
+        if (getPluginViewStore(editor, InkPlugin).get('picked').length > 0) {
           inkSetPicked(editor, []);
         } else {
           pendingExitFocusRef.current = true;
@@ -2126,7 +2119,7 @@ export function InkDock() {
 
       if (event.key.toLowerCase() === 'r') {
         event.preventDefault();
-        const current = ink.viewStore.get('ruler');
+        const current = getPluginViewStore(editor, InkPlugin).get('ruler');
 
         inkSetRuler(editor, { visible: !current.visible });
 
@@ -2134,7 +2127,7 @@ export function InkDock() {
       }
 
       if (event.key === '[' || event.key === ']') {
-        const current = ink.viewStore.get('tool');
+        const current = getPluginViewStore(editor, InkPlugin).get('tool');
 
         if (!current || current.type === 'lasso' || current.type === 'laser') {
           return;
@@ -2218,7 +2211,7 @@ export function InkDock() {
   };
 
   const handleCycleDigitizedMode = () => {
-    const next = NEXT_DIGITIZED_MODE[digitizedMode];
+    const next = NEXT_DIGITIZED_MODE[digitizedMode as InkDigitizedMode];
 
     userMutedDimRef.current = next === 'hide';
     inkSetDigitizedMode(editor, next);

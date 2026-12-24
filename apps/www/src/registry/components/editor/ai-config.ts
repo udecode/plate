@@ -1,5 +1,5 @@
 import {
-  createEditorView,
+  createView,
   type Descendant,
   type Editor,
   EditorLensError,
@@ -14,6 +14,7 @@ import {
   selectionNodeEntries,
   textString,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import type { AIVisibilityLens } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -216,7 +217,7 @@ export const resolveAIVisibleView = (editor: Editor): Editor | null => {
   const { root } = editor.state;
 
   try {
-    return createEditorView(editor, {
+    return createView(editor, {
       lens: aiVisibilityLens,
       ...(root && root !== 'main' ? { root } : {}),
     });
@@ -240,10 +241,7 @@ export const serializeAIVisibleMarkdown = (
   const view = resolveAIVisibleView(editor);
 
   if (!view) return '';
-
-  const markdown = view.plugin(MarkdownPlugin);
-
-  if (!markdown.installed) return '';
+  if (!hasPlugin(view, MarkdownPlugin)) return '';
 
   const { root } = view.state;
   const children: ElementNode[] = [];
@@ -313,7 +311,7 @@ export const serializeAIVisibleMarkdown = (
       ...(roots ? { roots } : {}),
     },
     lossPolicy: 'allow',
-    ...(view.plugin(AuthoredPlugin).installed
+    ...(hasPlugin(view, AuthoredPlugin)
       ? { projection: 'proposed' as const }
       : {}),
   });

@@ -1,9 +1,10 @@
 import { parseAsBoolean, useQueryStates } from 'nuqs';
 import {
   HtmlPlugin,
+  InsertBreak,
   definePlugin,
   definePluginCompartment,
-  editorCommands,
+  override,
   schema,
   type ElementNode,
   isElementNode,
@@ -20,6 +21,8 @@ import {
   nodesAbove,
   nodesParent,
   selectionGet,
+  schemaContribution,
+  reconfigurePlugins,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -67,18 +70,29 @@ const sectionBodyHidden: Partial<Record<string, keyof HiddenBoundaryState>> = {
   section: 'outerHidden',
 };
 
-const isolateHiddenContent = definePlugin('domCoverageIsolating', {
-  schema: {
-    elements: {
-      'deep-section': { content: schema.content.openBlocks(), isolating: true },
-      footer: schema.element.textBlock({ isolating: true }),
-      header: schema.element.textBlock({ isolating: true }),
-      'nested-section': {
-        content: schema.content.openBlocks(),
-        isolating: true,
-      },
-      section: { content: schema.content.openBlocks(), isolating: true },
-    },
+const isolateHiddenContent = definePlugin({
+  key: 'domCoverageIsolating',
+  build() {
+    return [
+      schemaContribution(
+        {
+          elements: {
+            'deep-section': {
+              content: schema.content.openBlocks(),
+              isolating: true,
+            },
+            footer: schema.element.textBlock({ isolating: true }),
+            header: schema.element.textBlock({ isolating: true }),
+            'nested-section': {
+              content: schema.content.openBlocks(),
+              isolating: true,
+            },
+            section: { content: schema.content.openBlocks(), isolating: true },
+          },
+        },
+        'domCoverageIsolating'
+      ),
+    ];
   },
 });
 
@@ -87,42 +101,41 @@ const hiddenSectionEnterSlot = definePluginCompartment(
 );
 
 const exitHiddenSectionOnEnter = (hidden: HiddenBoundaryState) =>
-  definePlugin('domCoverageHiddenEnter', {
-    commands: ({ handle }) => [
-      handle(editorCommands.insertBreak, ({ state }) => {
-        const selection = selectionGet(state);
+  definePlugin({
+    key: 'domCoverageHiddenEnter',
+    build: () => [
+      override(InsertBreak, ({ next, tx }) => {
+        const selection = selectionGet(tx);
 
-        if (!selection || !rangeIsCollapsed(selection)) return false;
+        if (!selection || !rangeIsCollapsed(selection)) return next();
 
-        const summary = nodesAbove(state, {
+        const summary = nodesAbove(tx, {
           match: (node) => isElementNode(node) && node.type === 'summary',
         });
-        const section = summary && nodesParent(state, summary[1]);
+        const section = summary && nodesParent(tx, summary[1]);
         const hiddenKey =
           section && isElementNode(section[0])
             ? sectionBodyHidden[section[0].type]
             : undefined;
 
-        if (!section || !hiddenKey || !hidden[hiddenKey]) return false;
+        if (!section || !hiddenKey || !hidden[hiddenKey]) return next();
 
-        return state.transaction((tx) => {
-          const nextPath = pathNext(section[1]);
-          const point = nodesGet(tx, nextPath)
-            ? pointsStart(tx, nextPath)
-            : undefined;
+        const nextPath = pathNext(section[1]);
+        const point = nodesGet(tx, nextPath)
+          ? pointsStart(tx, nextPath)
+          : undefined;
 
-          if (point) {
-            selectionSet(tx, point);
+        if (point) {
+          selectionSet(tx, point);
+          return true;
+        }
 
-            return;
-          }
-
-          nodesInsert(
-            tx,
-            { children: [{ text: '' }], type: 'paragraph' },
-            { at: nextPath, select: true }
-          );
-        });
+        nodesInsert(
+          tx,
+          { children: [{ text: '' }], type: 'paragraph' },
+          { at: nextPath, select: true }
+        );
+        return true;
       }),
     ],
   });
@@ -225,7 +238,8 @@ const DomCoverageBoundariesExample = () => {
   });
 
   useEffect(() => {
-    editor.update.plugins.reconfigure(
+    reconfigurePlugins(
+      editor,
       hiddenSectionEnterSlot,
       exitHiddenSectionOnEnter(hiddenBoundaries)
     );

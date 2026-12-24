@@ -19,6 +19,10 @@ import {
   listClear,
   listSet,
   headingLevel,
+  hasPlugin,
+  getPluginStore,
+  pluginShortcuts,
+  pluginElementType,
 } from 'platejs';
 import { defineCommand } from 'platejs/core';
 import type { Editor } from 'platejs/react';
@@ -53,11 +57,10 @@ export const getLeafFormatLabel = (format: LeafFormat | undefined) =>
 
 export const getConfiguredHeadingLevels = (
   editor: Editor
-): readonly number[] => {
-  const heading = editor.plugin(BaseHeadingPlugin);
-
-  return heading.installed ? heading.store.get().levels : EMPTY_HEADING_LEVELS;
-};
+): readonly number[] =>
+  hasPlugin(editor, BaseHeadingPlugin)
+    ? getPluginStore(editor, BaseHeadingPlugin).get().levels
+    : EMPTY_HEADING_LEVELS;
 
 export const getHeadingLeafFormats = (
   levels: readonly number[],
@@ -78,28 +81,23 @@ export const getHeadingLeafFormats = (
 
 export const isWrappedInBlockquote = (
   editor: Editor,
-  entries: ReturnType<Editor['read']['nodes']['blocks']>
-) => {
-  const quote = editor.plugin(BaseBlockquotePlugin);
-
-  return (
-    quote.installed &&
-    entries.length > 0 &&
-    entries.every(
-      ([node, path]) =>
-        node.type === quote.schema.type ||
-        !!nodesAbove(editor, {
-          at: path,
-          type: BaseBlockquotePlugin,
-        })
-    )
+  entries: ReturnType<typeof nodesBlocks>
+) =>
+  hasPlugin(editor, BaseBlockquotePlugin) &&
+  entries.length > 0 &&
+  entries.every(
+    ([node, path]) =>
+      node.type === pluginElementType(editor, BaseBlockquotePlugin) ||
+      !!nodesAbove(editor, {
+        at: path,
+        type: BaseBlockquotePlugin,
+      })
   );
-};
 
 export const readBlocks = (
   editor: Editor,
   mode: 'highest' | 'lowest' = 'highest'
-): ReturnType<Editor['read']['nodes']['blocks']> => {
+): ReturnType<typeof nodesBlocks> => {
   const selection = selectionGet(editor);
 
   if (
@@ -116,17 +114,15 @@ export const getLeafFormat = (
   editor: Editor,
   node: ElementNode
 ): LeafFormat => {
-  const list = editor.plugin(BaseListPlugin);
-
-  if (list.installed && node.listType) {
+  if (hasPlugin(editor, BaseListPlugin) && node.listType) {
     if (node.listType === 'numbered') return 'numbered';
     if (node.listType === 'task') return 'task';
 
     return 'bulleted';
   }
-
-  const heading = editor.plugin(BaseHeadingPlugin);
-  const level = heading.installed ? headingLevel(editor, node) : undefined;
+  const level = hasPlugin(editor, BaseHeadingPlugin)
+    ? headingLevel(editor, node)
+    : undefined;
 
   return level !== undefined && level >= 1 && level <= 6
     ? `heading-${level as 1 | 2 | 3 | 4 | 5 | 6}`
@@ -209,20 +205,20 @@ export const turnIntoLeaf = defineCommand<
 );
 
 export const isLeafFormatAvailable = (editor: Editor, format: LeafFormat) => {
-  if (isListFormat(format)) return editor.plugin(BaseListPlugin).installed;
+  if (isListFormat(format)) return hasPlugin(editor, BaseListPlugin);
 
   const level = headingLevelOf(format);
 
   if (level === undefined) return true;
-
-  const heading = editor.plugin(BaseHeadingPlugin);
-
-  return heading.installed && heading.store.get().levels.includes(level);
+  return (
+    hasPlugin(editor, BaseHeadingPlugin) &&
+    getPluginStore(editor, BaseHeadingPlugin).get().levels.includes(level)
+  );
 };
 
 const leafInput = (editor: Editor, format: LeafFormat) => ({
   format,
-  listInstalled: editor.plugin(BaseListPlugin).installed,
+  listInstalled: hasPlugin(editor, BaseListPlugin),
 });
 
 export const setLeafFormat = (
@@ -276,22 +272,20 @@ export const getLeafFormatShortcutKeys = (
   format: LeafFormat
 ) => {
   if (format === 'text') {
-    const paragraph = editor.plugin(BaseParagraphPlugin);
-
-    return paragraph.installed ? paragraph.shortcuts.toggle?.keys : undefined;
+    return hasPlugin(editor, BaseParagraphPlugin)
+      ? pluginShortcuts(editor, BaseParagraphPlugin).toggle?.keys
+      : undefined;
   }
 
   const level = headingLevelOf(format);
-  const heading = editor.plugin(BaseHeadingPlugin);
-
-  return level !== undefined && heading.installed
-    ? heading.shortcuts[`toggleHeading${level}`]?.keys
+  return level !== undefined && hasPlugin(editor, BaseHeadingPlugin)
+    ? pluginShortcuts(editor, BaseHeadingPlugin)[`toggleHeading${level}`]?.keys
     : undefined;
 };
 
 export const toggleBlockquote = (editor: Editor) => {
   editor.update((tx) => {
-    if (blockquoteToggle(tx) && editor.plugin(BaseListPlugin).installed) {
+    if (blockquoteToggle(tx) && hasPlugin(editor, BaseListPlugin)) {
       listClear(tx, { preserveProps: true });
     }
   });

@@ -414,7 +414,7 @@ function readDomBlocks(
   readonly totalModelBlocks: number;
 } {
   const { editable, editor, root } = ctx;
-  const { schema } = editor.kit;
+  const { schema } = editor.state;
   const totalModelBlocks = blockCount(editor, root);
   const container = getContentContainer(editable);
 

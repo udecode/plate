@@ -1,7 +1,7 @@
 import type { Editor } from './editor-types';
 import { EditorHtmlApiPort, type EditorHtmlPortApi } from './ports';
 import { valueGet } from './queries/roots';
-import type { ContentSlice, RootKey } from './tree-api';
+import type { ContentSlice, RootKey } from './tree';
 import type { Descendant, DocumentValue } from './types';
 
 /** Resource limits enforced when parsing HTML into Plate documents or slices. */
@@ -191,23 +191,15 @@ export type HtmlSerializeResult =
       ok: false;
     }>;
 
-/** Branch editors skip plugin activation, so fall back to the plugin API. */
-export const resolveHtmlApi = (
-  editor: Editor
-): EditorHtmlPortApi | undefined => {
-  const port = editor.getPort(EditorHtmlApiPort);
-  if (port) return port;
-  const entry = editor.kit.pluginsByKey.get('html');
-  return (entry && editor._resolvePlugin('html', entry.handle).api) as
-    | EditorHtmlPortApi
-    | undefined;
-};
+/** Resolves the installed HTML port API on `editor`, if any. */
+export const resolveHtmlApi = (editor: Editor): EditorHtmlPortApi | undefined =>
+  editor.getPort(EditorHtmlApiPort);
 
 const requireHtmlPort = (editor: Editor) => {
   const port = resolveHtmlApi(editor);
   if (!port) {
     throw new Error(
-      'HtmlPlugin is not installed on this editor. Add HtmlPlugin to plugins/extensions first.'
+      'HtmlPlugin is not installed on this editor. Add HtmlPlugin to plugins first.'
     );
   }
   return port;
@@ -249,16 +241,22 @@ export const htmlParseSlice = (
 /** Serializes `editor`'s document (or provided nodes) to HTML via the installed `HtmlPlugin`. */
 export const htmlSerialize = (
   editor: Editor,
-  options?: Record<string, unknown>
+  options?: Record<string, unknown> | readonly Descendant[]
 ): HtmlSerializeResult => {
-  const isDirect =
-    options !== undefined &&
-    (Array.isArray(options) ||
-      (typeof options === 'object' && 'children' in options));
+  if (options === undefined) {
+    return requireHtmlPort(editor).serialize({
+      document: valueGet(editor),
+    }) as HtmlSerializeResult;
+  }
+  if (Array.isArray(options)) {
+    return requireHtmlPort(editor).serialize(
+      options as unknown as Record<string, unknown>
+    ) as HtmlSerializeResult;
+  }
+  const optsRecord = options as Record<string, unknown>;
   const resolved =
-    isDirect ||
-    (options && 'document' in options && options.document !== undefined)
-      ? options
-      : { ...options, document: valueGet(editor) };
+    'children' in optsRecord || optsRecord.document !== undefined
+      ? optsRecord
+      : { ...optsRecord, document: valueGet(editor) };
   return requireHtmlPort(editor).serialize(resolved) as HtmlSerializeResult;
 };

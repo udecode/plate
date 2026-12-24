@@ -1,15 +1,26 @@
 import {
   AuthoredPolicyPort,
-  definePlugin,
+  capabilityFacet,
   type Descendant,
   type DocumentValue,
   type Editor,
   type ElementNode,
+  hasPlugin,
+  injectFacet,
+  InsertData,
+  lifecycleFacet,
+  override,
+  pluginOptions,
+  propertySchema,
+  provide,
+  recordSetSchema,
+  slotFacet,
   type TextNode,
   valueGet,
 } from '../core';
 import { getRawDocumentValue } from '../core/commit-pipeline';
 import { inputStages } from '../core/input-stages';
+import { defineBuiltinPlugin } from '../core/plugin';
 import {
   getEditorViewAuthored,
   isEditorViewComposing,
@@ -20,15 +31,13 @@ import { createAuthoredCapability } from './capability/create-capability';
 import {
   type AuthoredApi,
   type AuthoredOptions,
-  type AuthoredProposeOptions,
   DEFAULT_AUTHORED_OPTIONS,
   suggestionColorOf,
 } from './contracts';
-import { resolveAuthoredDecisions } from './decide/resolve';
 import { proposeAuthoredComparison } from './diff-propose/propose-comparison';
 import { inspectAuthoredParts } from './inspect/inspect-parts';
 import { compositionPoint } from './node-helpers';
-import { createInsertDataMiddleware } from './overrides/insert-data';
+import { authoredInsertDataOverride } from './overrides/insert-data';
 import {
   filterRecordsSuggestions,
   mapSafeRoots,
@@ -50,19 +59,16 @@ import {
 import { createReviewApi } from './review/review-api';
 import { subscribeAuthoredChanges } from './review/subscribe';
 import type {
-  AuthoredChange,
   AuthoredChangeDetails,
   AuthoredChangeGroup,
   AuthoredChangeMember,
   AuthoredChangesDelta,
   AuthoredComparisonImportResult,
-  AuthoredDecision,
   AuthoredGroupDetails,
   AuthoredGroupQuery,
   AuthoredMark,
   AuthoredOutcome,
   AuthoredRefusal,
-  AuthoredResult,
   AuthoredReview,
   AuthoredView,
   AuthoredViewBlock,
@@ -324,176 +330,169 @@ export const getAuthoredEditorRuntime = (
   return rt;
 };
 
-/** Editor plugin enabling tracked authored changes and inline suggestion review. */
-export const AuthoredPlugin = definePlugin({
-  api: ({ editor }) => getAuthoredEditorRuntime(editor),
-  capabilities: (options) => [createAuthoredCapability(options)],
-  commands: ({ around, editor }) => {
-    const getPort = () =>
-      editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-    const insertDataMiddleware = createInsertDataMiddleware(editor, around);
-    const commandMap = {
-      decide: (input: AuthoredDecision | readonly AuthoredDecision[]) =>
-        resolveAuthoredDecisions(editor, AuthoredPlugin, input, 'decide'),
-      propose: (opts?: AuthoredProposeOptions): string =>
-        getPort()?.activateTxPropose?.(opts) ??
-        opts?.changeId ??
-        opts?.id ??
-        `chg_${Date.now().toString(36)}`,
-      withdraw: (
-        changes: readonly AuthoredChange[]
-      ): AuthoredResult | undefined =>
-        resolveAuthoredDecisions(
-          editor,
-          AuthoredPlugin,
-          { action: 'reject', changes },
-          'withdraw'
-        ),
-    };
-    return insertDataMiddleware
-      ? Object.assign([insertDataMiddleware], commandMap)
-      : commandMap;
-  },
-  inject: {
-    nodeProps: {
-      nodeKey: 'authored',
-      textScope: 'nodeKey',
-      transformProps: ({
-        editor,
-        element,
-        nodeValue,
-        text,
-      }: {
-        readonly editor?: Editor;
-        readonly element?: ElementNode;
-        readonly nodeValue?: unknown;
-        readonly text?: TextNode;
-      }) => {
-        if (!nodeValue || !editor) return {};
-        const inst = editor.plugin(AuthoredPlugin);
-        if (!inst.installed) return {};
-        const target = element ?? text;
-        if (!target) return {};
-        const runtime = getAuthoredEditorRuntime(editor);
-        const review = runtime.reviewOf(target);
-        const { marks } = review;
-        if (marks.length === 0) return {};
+const authoredInjectNodeProps = {
+  nodeProps: {
+    nodeKey: 'authored',
+    textScope: 'nodeKey',
+    transformProps: ({
+      editor,
+      element,
+      nodeValue,
+      text,
+    }: {
+      readonly editor?: Editor;
+      readonly element?: ElementNode;
+      readonly nodeValue?: unknown;
+      readonly text?: TextNode;
+    }) => {
+      if (!nodeValue || !editor) return {};
+      if (!hasPlugin(editor, AuthoredPlugin)) return {};
+      const target = element ?? text;
+      if (!target) return {};
+      const runtime = getAuthoredEditorRuntime(editor);
+      const review = runtime.reviewOf(target);
+      const { marks } = review;
+      if (marks.length === 0) return {};
 
-        const markTime = (m: AuthoredMark): number =>
-          typeof m.at === 'number'
-            ? m.at
-            : typeof m.createdAt === 'number'
-              ? m.createdAt
-              : 0;
-        const markChange = (m: AuthoredMark): string => m.change ?? m.id ?? '';
-        const joinUnique = (values: readonly string[]): string =>
-          [...new Set(values.filter((v) => v.length > 0))].join(' ');
+      const markTime = (m: AuthoredMark): number =>
+        typeof m.at === 'number'
+          ? m.at
+          : typeof m.createdAt === 'number'
+            ? m.createdAt
+            : 0;
+      const markChange = (m: AuthoredMark): string => m.change ?? m.id ?? '';
+      const joinUnique = (values: readonly string[]): string =>
+        [...new Set(values.filter((v) => v.length > 0))].join(' ');
 
-        const youngest = marks.reduce((left, right) => {
-          const lt = markTime(left);
-          const rt = markTime(right);
-          return rt > lt || (rt === lt && markChange(right) > markChange(left))
-            ? right
-            : left;
-        });
+      const youngest = marks.reduce((left, right) => {
+        const lt = markTime(left);
+        const rt = markTime(right);
+        return rt > lt || (rt === lt && markChange(right) > markChange(left))
+          ? right
+          : left;
+      });
 
-        const seenChangeIds = new Set<string>();
-        const cards: string[] = [];
-        for (const mark of [youngest, ...marks]) {
-          const cid = markChange(mark);
-          if (cid) {
-            if (seenChangeIds.has(cid)) continue;
-            seenChangeIds.add(cid);
-            const groupId = runtime.groupOf(cid)?.id ?? mark.groupId ?? cid;
-            if (groupId) cards.push(groupId);
-          } else if (mark.groupId) {
-            cards.push(mark.groupId);
-          }
+      const seenChangeIds = new Set<string>();
+      const cards: string[] = [];
+      for (const mark of [youngest, ...marks]) {
+        const cid = markChange(mark);
+        if (cid) {
+          if (seenChangeIds.has(cid)) continue;
+          seenChangeIds.add(cid);
+          const groupId = runtime.groupOf(cid)?.id ?? mark.groupId ?? cid;
+          if (groupId) cards.push(groupId);
+        } else if (mark.groupId) {
+          cards.push(mark.groupId);
         }
+      }
 
-        const elRec = element as Readonly<Record<string, unknown>> | undefined;
-        const urlBefore =
-          elRec &&
-          marks.some(
-            (mark) =>
-              (mark.kind === 'format' || mark.kind === 'update') &&
-              (mark.key === 'url' || typeof review.accepted.url === 'string')
-          ) &&
-          typeof review.accepted.url === 'string'
-            ? review.accepted.url
-            : undefined;
-        const urlAfter =
-          elRec && typeof elRec.url === 'string' ? elRec.url : undefined;
-        const urlDiff =
-          urlBefore !== undefined &&
-          urlAfter !== undefined &&
-          urlBefore !== urlAfter
-            ? {
-                'data-editor-authored-url-after': urlAfter,
-                'data-editor-authored-url-before': urlBefore,
-                title: `${urlBefore} → ${urlAfter}`,
-              }
-            : {};
+      const elRec = element as Readonly<Record<string, unknown>> | undefined;
+      const urlBefore =
+        elRec &&
+        marks.some(
+          (mark) =>
+            (mark.kind === 'format' || mark.kind === 'update') &&
+            (mark.key === 'url' || typeof review.accepted.url === 'string')
+        ) &&
+        typeof review.accepted.url === 'string'
+          ? review.accepted.url
+          : undefined;
+      const urlAfter =
+        elRec && typeof elRec.url === 'string' ? elRec.url : undefined;
+      const urlDiff =
+        urlBefore !== undefined &&
+        urlAfter !== undefined &&
+        urlBefore !== urlAfter
+          ? {
+              'data-editor-authored-url-after': urlAfter,
+              'data-editor-authored-url-before': urlBefore,
+              title: `${urlBefore} → ${urlAfter}`,
+            }
+          : {};
 
-        const opts = inst.options as AuthoredOptions | undefined;
-        const rawAuthorOpt =
-          typeof opts?.authorId === 'function'
-            ? opts.authorId()
-            : opts?.authorId;
-        const userId =
-          (typeof editor.userId === 'string' && editor.userId.length > 0
-            ? editor.userId
-            : undefined) ??
-          (typeof rawAuthorOpt === 'string' && rawAuthorOpt.length > 0
-            ? rawAuthorOpt
-            : undefined);
+      const opts = pluginOptions<AuthoredOptions>(editor, AuthoredPlugin);
+      const rawAuthorOpt =
+        typeof opts?.authorId === 'function' ? opts.authorId() : opts?.authorId;
+      const userId =
+        (typeof editor.userId === 'string' && editor.userId.length > 0
+          ? editor.userId
+          : undefined) ??
+        (typeof rawAuthorOpt === 'string' && rawAuthorOpt.length > 0
+          ? rawAuthorOpt
+          : undefined);
 
-        const groups = joinUnique(cards);
-        const authors = joinUnique(marks.map((mark) => mark.author));
-        const changes = joinUnique(marks.map((mark) => markChange(mark)));
-        const kinds = joinUnique(
-          marks.flatMap((mark) =>
-            'move' in mark && mark.move !== undefined
-              ? [mark.kind, mark.kind === 'delete' ? 'moveFrom' : 'moveTo']
-              : [mark.kind]
-          )
-        );
+      const groups = joinUnique(cards);
+      const authors = joinUnique(marks.map((mark) => mark.author));
+      const changes = joinUnique(marks.map((mark) => markChange(mark)));
+      const kinds = joinUnique(
+        marks.flatMap((mark) =>
+          'move' in mark && mark.move !== undefined
+            ? [mark.kind, mark.kind === 'delete' ? 'moveFrom' : 'moveTo']
+            : [mark.kind]
+        )
+      );
 
-        return {
-          'data-editor-authored-color': String(
-            suggestionColorOf(youngest.author, {
-              ...(userId !== undefined ? { userId } : {}),
-            })
-          ),
-          ...(groups ? { 'data-editor-authored-groups': groups } : {}),
-          ...(authors ? { 'data-editor-authored-author': authors } : {}),
-          ...(changes ? { 'data-editor-authored-change': changes } : {}),
-          ...(kinds ? { 'data-editor-authored-kind': kinds } : {}),
-          ...urlDiff,
-        };
-      },
+      return {
+        'data-editor-authored-color': String(
+          suggestionColorOf(youngest.author, {
+            ...(userId !== undefined ? { userId } : {}),
+          })
+        ),
+        ...(groups ? { 'data-editor-authored-groups': groups } : {}),
+        ...(authors ? { 'data-editor-authored-author': authors } : {}),
+        ...(changes ? { 'data-editor-authored-change': changes } : {}),
+        ...(kinds ? { 'data-editor-authored-kind': kinds } : {}),
+        ...urlDiff,
+      };
     },
   },
+};
+
+const authoredInputStages = inputStages(
+  { feature: 'compositionPoint', intent: compositionPoint },
+  { feature: 'requireModelInput', intent: isSuggestingModeActive },
+  { feature: 'applyModelEdit', intent: applyAuthoredEdit }
+).inputStages;
+
+/** Editor plugin enabling tracked authored changes and inline suggestion review. */
+export const AuthoredPlugin = defineBuiltinPlugin<AuthoredOptions>({
+  build: ({ options }) => [
+    provide(capabilityFacet, createAuthoredCapability(options)),
+    provide(lifecycleFacet, {
+      mount: ({ editor }) => {
+        const port = editor.getPort(AuthoredPolicyPort) as
+          | (AuthoredApi & {
+              reviewBridge?: ReturnType<typeof createAuthoredEditorRuntime>;
+            })
+          | undefined;
+        if (port) port.reviewBridge = getAuthoredEditorRuntime(editor);
+      },
+    }),
+    override(InsertData, authoredInsertDataOverride),
+    provide(injectFacet, {
+      inject: authoredInjectNodeProps,
+      pluginKey: 'authored',
+    }),
+    provide(slotFacet, {
+      component: authoredInputStages,
+      name: 'inputStages',
+      pluginKey: 'authored',
+    }),
+    propertySchema(
+      'authored',
+      { role: 'metadata', target: { kind: 'all' } },
+      'element',
+      'authored'
+    ),
+    propertySchema('authored', { role: 'metadata' }, 'text', 'authored'),
+    recordSetSchema({
+      names: ['suggestions'],
+      pluginKey: 'authored',
+      prefixes: ['authored-'],
+    }),
+  ],
   key: 'authored',
   options: DEFAULT_AUTHORED_OPTIONS,
-  slots: inputStages(
-    { feature: 'compositionPoint', intent: compositionPoint },
-    { feature: 'requireModelInput', intent: isSuggestingModeActive },
-    { feature: 'applyModelEdit', intent: applyAuthoredEdit }
-  ),
-  schema: {
-    properties: [
-      {
-        key: 'authored',
-        placement: 'element',
-        target: { kind: 'all' },
-      },
-      {
-        key: 'authored',
-        placement: 'text',
-      },
-    ],
-  },
 });
 
 /** Configures `AuthoredPlugin` with inline review enabled by default. */

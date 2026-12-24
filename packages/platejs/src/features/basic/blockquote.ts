@@ -1,32 +1,48 @@
 import {
   AuthoredPolicyPort,
+  BlockquoteToggle,
+  contributionFacet,
+  correctionFacet,
+  Delete,
   type Descendant,
-  definePlugin,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   getPlainText,
+  inputRuleFacet,
+  InsertBreak,
   isElementNode,
   isTextNode,
-  type Path,
-  type Transaction,
-  selectionRoot,
+  keymap,
+  lifecycleFacet,
+  nodeSchema,
   nodesAbove,
   nodesBlock,
   nodesGet,
-  nodesUnwrap,
-  pointsStart,
-  selectionSet,
-  valueGet,
   nodesInsert,
   nodesReplaceChildren,
+  nodesUnwrap,
+  override,
+  type Path,
+  type PluginInputRule,
+  pointsStart,
+  provide,
+  selectionRoot,
+  selectionSet,
+  type Transaction,
+  valueGet,
 } from '../../core';
 import { comparePoints } from '../../core/clone';
+import { runCommandWithBase } from '../../core/command';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import type { BaseInputRule } from '../../core/public-types';
+import { getTxDraft } from '../../core/tx-internal';
 import {
   blockRuns,
   type BlockUpsertOptions,
   canRetype,
+  resolveEditorFromTarget,
   runBlockUpdate,
-  runCommandWithMiddleware,
   selectedBlocks,
   upsertBlockInTx,
 } from './block-utils';
@@ -177,7 +193,7 @@ const normalizeBlockquoteChildren = (
 };
 
 const normalizeBlockquotesInEditor = (editor: Editor): void => {
-  const isInlineType = (t: string) => editor.kit.schema.isInline(t);
+  const isInlineType = (t: string) => editor.state.schema.isInline(t);
   const targets: Array<{
     readonly count: number;
     readonly path: Path;
@@ -273,12 +289,13 @@ export function blockquoteInsert(
 
 /** Toggles blockquote wrapping around the selected blocks on `target`. */
 export function blockquoteToggle(target: Editor | Transaction): boolean {
-  return Boolean(
-    runCommandWithMiddleware(target, 'blockquote.toggle', undefined, () =>
-      runBlockUpdate(
-        target,
-        (tx, editor) => liftQuote(tx, editor) || wrapQuote(tx)
-      )
+  return runBlockUpdate(target, (tx, editor) =>
+    runCommandWithBase(
+      tx,
+      BlockquoteToggle,
+      undefined,
+      getTxDraft(tx)?.params.plugins?.commandOverrides,
+      () => liftQuote(tx, editor) || wrapQuote(tx)
     )
   );
 }
@@ -296,31 +313,35 @@ export function blockquoteWrap(
   return runBlockUpdate(target, (tx) => wrapQuote(tx, opts));
 }
 
-/** Headless plugin providing blockquote container blocks and toggle commands. */
-const QuotePlugin =
+/** Wrap blocks in quotes and exit the quote on an empty line. */
+export const BlockquotePlugin =
   /*#__PURE__*/
-  definePlugin({
-    activate: ({ editor }) => {
-      normalizeBlockquotesInEditor(editor as Editor);
-    },
-    corrections: [
-      {
-        correct: ({
-          editor,
-          node,
-          path,
-          root,
-          tx,
-        }: {
-          readonly editor: Editor;
-          readonly node: Descendant;
-          readonly path: Path;
-          readonly root?: string;
-          readonly tx: Transaction;
-        }) => {
+  defineBuiltinPlugin<{
+    readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  }>({
+    build: ({ options }) => [
+      nodeSchema({ content: 'block+', type: 'blockquote' }, 'blockquote'),
+      ...(options.inputRules ?? []).map((rule) =>
+        provide(inputRuleFacet, {
+          ...(rule as PluginInputRule),
+          plugin: { key: 'blockquote' },
+        })
+      ),
+      provide(domElementSpecFacet, {
+        renderer: () => ({ tag: 'blockquote' }),
+        type: 'blockquote',
+      }),
+      provide(lifecycleFacet, {
+        key: 'blockquote',
+        mount: ({ editor }) => {
+          normalizeBlockquotesInEditor(editor);
+        },
+      }),
+      provide(correctionFacet, {
+        correct: ({ editor, node, path, root, tx }) => {
           if (!isElementNode(node) || node.type !== 'blockquote') return;
           const wrapped = normalizeBlockquoteChildren(node, (t) =>
-            editor.kit.schema.isInline(t)
+            editor.state.schema.isInline(t)
           );
           if (!wrapped) return;
           const sel = tx.selection();
@@ -353,50 +374,21 @@ const QuotePlugin =
             if (pt) selectionSet(tx, pt);
           }
         },
-      },
-    ],
-    contributions: [
-      {
-        point: { id: 'indent.blockquote-lift' },
+        pluginKey: 'blockquote',
+      }),
+      provide(contributionFacet, {
+        id: 'indent.blockquote-lift',
+        pluginKey: 'blockquote',
         value: true,
-      },
-    ],
-    dependencies: [ParagraphPlugin],
-    dom: { element: () => ({ tag: 'blockquote' }) },
-    key: 'blockquote',
-    node: { content: 'block+', type: 'blockquote' },
-    shortcuts: {
-      untab: {
-        handler: ({ editor }) => blockquoteUntab(editor),
-        keys: 'shift+tab',
-        priority: -1,
-      },
-    },
-    update: (ctx) => {
-      const tx = ctx.tx as Transaction;
-      return {
-        insert: (
-          props?: Readonly<Record<string, unknown>>,
-          opts?: BlockUpsertOptions
-        ): boolean => blockquoteInsert(tx, props, opts),
-        toggle: (): boolean => blockquoteToggle(tx),
-        untab: (): boolean => blockquoteUntab(tx),
-        upsert: (
-          props?: Readonly<Record<string, unknown>>,
-          opts?: BlockUpsertOptions
-        ): boolean => blockquoteUpsert(tx, props, opts),
-        wrap: (opts?: { readonly at?: Path; readonly root?: string }) =>
-          blockquoteWrap(tx, opts),
-      };
-    },
-  });
-
-/** Wrap blocks in quotes and exit the quote on an empty line. */
-export const BlockquotePlugin =
-  /*#__PURE__*/
-  QuotePlugin.extend(() => ({
-    commands: ({ around }) => [
-      around('insertBreak', ({ editor, next, tx }) => {
+      }),
+      keymap('blockquote', {
+        untab: {
+          handler: ({ editor }) => blockquoteUntab(editor),
+          keys: 'shift+tab',
+          priority: -1,
+        },
+      }),
+      override(InsertBreak, ({ next, tx }) => {
         const block = nodesBlock(tx);
         if (
           !block ||
@@ -409,9 +401,9 @@ export const BlockquotePlugin =
         ) {
           return next();
         }
-        return liftQuote(tx, editor) || next();
+        return liftQuote(tx, resolveEditorFromTarget(tx)) || next();
       }),
-      around('delete', ({ editor, input, next, tx }) => {
+      override(Delete, ({ input, next, tx }) => {
         const sel = tx.selection();
         if (
           input?.at !== undefined ||
@@ -423,7 +415,10 @@ export const BlockquotePlugin =
         ) {
           return next();
         }
-        return liftQuote(tx, editor) || next();
+        return liftQuote(tx, resolveEditorFromTarget(tx)) || next();
       }),
     ],
-  }));
+    key: 'blockquote',
+    options: { inputRules: undefined },
+    requires: [ParagraphPlugin],
+  });

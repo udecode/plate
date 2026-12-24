@@ -3,17 +3,19 @@ import {
   type Editor as CoreEditor,
   type ElementNode,
   type Path,
+  getPluginStore,
   isElementNode,
   type Descendant,
   isTextNode,
   type NodeKey,
+  pluginOptions,
   childrenGet,
   nodeGet,
   selectionGet,
   valueGet,
 } from '../../../core';
 import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
-import { toReactPlugin } from '../../react/plugin';
+import { toReactPlugin } from '../../react/react-plugin-compat';
 import { BaseCodeHighlightPlugin } from '../../root/base';
 
 type FastCodeHighlightToken = Readonly<{
@@ -422,7 +424,7 @@ function computeFastCodeBlockDecorations(
 /** React plugin providing fast syntax-highlight decorations inside code blocks. */
 export const CodeHighlightPlugin =
   /*#__PURE__*/
-  toReactPlugin(BaseCodeHighlightPlugin).extend({
+  toReactPlugin(BaseCodeHighlightPlugin, {
     slots: { runtimeDecorators: runtimeDecoratorOps },
     decorate: {
       observe: ({
@@ -432,8 +434,8 @@ export const CodeHighlightPlugin =
         readonly editor: CoreEditor;
         readonly refresh: (opts?: unknown) => void;
       }) => {
-        const inst = editor.plugin(BaseCodeHighlightPlugin);
-        return inst.state.subscribe(() => {
+        const store = getPluginStore(editor, BaseCodeHighlightPlugin);
+        return store.subscribe(() => {
           FAST_CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
           const nodeKeys: NodeKey[] = [];
           const collectSubtreeKeys = (node: Descendant): void => {
@@ -474,14 +476,16 @@ export const CodeHighlightPlugin =
         readonly editor: CoreEditor;
         readonly entry: readonly [Descendant, Path];
       }): readonly FastCodeHighlightDecoration[] => {
-        const inst = editor.plugin(BaseCodeHighlightPlugin);
-        const st = inst.state.snapshot() as
+        const st = getPluginStore(
+          editor,
+          BaseCodeHighlightPlugin
+        ).snapshot() as
           | {
               readonly defaultLanguage?: string | null;
               readonly lowlight?: unknown;
             }
           | undefined;
-        const opts = inst.options as
+        const opts = pluginOptions(editor, BaseCodeHighlightPlugin) as
           | {
               readonly defaultLanguage?: string | null;
               readonly lowlight?: unknown;

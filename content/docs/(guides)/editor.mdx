@@ -118,16 +118,14 @@ Omit `schema.root` for Plate's standard nonempty paragraph root. Declare it
 only when the application needs a different top-level grammar.
 
 ```ts
-import { schema } from "platejs";
+import { schema, schemaContribution } from "platejs";
 import { createEditor, definePlugin, ParagraphPlugin } from "platejs/react";
 
-const SectionPlugin = definePlugin("section", {
-  schema: {
+const SectionPlugin = definePlugin({ key: "section", build() { return [schemaContribution({
     element: {
       content: schema.content.element(ParagraphPlugin, { min: 1 }),
     },
-  },
-});
+  }, "section")]; } });
 
 const editor = createEditor({
   plugins: [SectionPlugin],
@@ -389,8 +387,9 @@ Installed code reads final identities from schema handles:
 
 ```ts
 import { schema as generatedSchema } from "./editor.generated";
+import { pluginElementType } from 'platejs';
 
-editor.plugin(HeadingPlugin).schema.type; // 'headingOne'
+pluginElementType(editor, HeadingPlugin); // 'headingOne'
 generatedSchema.properties.reviewState.key; // 'reviewState'
 ```
 
@@ -630,7 +629,7 @@ elements store one ID. An insert or update that stores an ID another element
 holds lands with a fresh one, so read the ID back from the landed element. A
 collaboration peer's concurrent edit can change it again the same way. Editor
 readers type every returned element's `id` as `string`, while detached inputs
-(`ElementIn`, `InitialValue`) and element guards (`ElementApi.isElement`) keep
+(`ElementIn`, `InitialValue`) and element guards (`isElementNode`) keep
 `id` optional. A suggested Enter stores the new element's ID when it records, so
 [previews and decisions](/docs/authored-changes#configure-a-view) show that ID.
 
@@ -666,10 +665,9 @@ application's own generated element metadata with `unique: true` when two equal
 values would mean one copied identity:
 
 ```ts
-import { definePlugin, property, schema, target } from "platejs";
+import { definePlugin, property, schema, target, schemaContribution } from "platejs";
 
-const AnchorPlugin = definePlugin("anchor", {
-  schema: {
+const AnchorPlugin = definePlugin({ key: "anchor", build() { return [schemaContribution({
     properties: {
       anchorId: schema.elementProperty(
         property.string({ generate: () => crypto.randomUUID() }),
@@ -681,8 +679,7 @@ const AnchorPlugin = definePlugin("anchor", {
         }
       ),
     },
-  },
-});
+  }, "anchor")]; } });
 ```
 
 A generated element property that declares no `split` rule drops its value on
@@ -820,15 +817,11 @@ A package plugin may need to adapt another installed package without importing
 it or controlling the consumer's editor kit:
 
 ```ts
-import { PLUGINS } from "platejs";
-import { definePlugin } from "platejs/react";
+import { TrailingBlockPlugin, definePlugin } from 'platejs';
 
-const SingleBlockPlugin = definePlugin(PLUGINS.singleBlock, {
-  override: {
-    [PLUGINS.trailingBlock]: {
-      enabled: false,
-    },
-  },
+const SingleBlockPlugin = definePlugin({
+  key: 'singleBlock',
+  build: () => [TrailingBlockPlugin.configure({ enabled: false })],
 });
 ```
 
@@ -916,16 +909,20 @@ APIs takes the plain `Editor` from `platejs/react`. For one exact recursive
 [Exact generated editor types](#exact-generated-editor-types) at storage and
 collaboration boundaries.
 
-A component reads the current editor from context without repeating its plugin
-tuple:
+A component reads the current editor from context and queries installed plugins
+through standalone helpers without repeating its plugin tuple:
 
 ```ts
+import { hasPlugin, pluginElementType, pluginOptions } from "platejs";
 import { useEditor } from "platejs/react";
 import { TablePlugin } from "platejs/table/react";
 
 const editor = useEditor();
-const table = editor.plugin(TablePlugin);
+const installed = hasPlugin(editor, TablePlugin);
+const tableType = pluginElementType(editor, TablePlugin);
+const tableOpts = pluginOptions(editor, TablePlugin);
 ```
 
-Use `useEditor().plugin(Plugin)` when the component needs an exact plugin
-capability. Generated application types stay at explicit static boundaries.
+Use `hasPlugin`, `pluginOptions`, `pluginElementType`, `getPluginStore`, and
+`facet` with `useEditor()` when a component needs plugin state or configuration.
+Generated application types stay at explicit static boundaries.

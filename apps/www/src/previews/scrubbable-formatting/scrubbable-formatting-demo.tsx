@@ -10,8 +10,11 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import {
+  type Descendant,
   definePlugin,
+  domLeafSpecFacet,
   type Editor as PlateEditor,
+  type Path,
   property,
   isElementNode,
   isTextNode,
@@ -24,6 +27,9 @@ import {
   selectionGet,
   valueGet,
   valueReplace,
+  decorationFacet,
+  provide,
+  schemaContribution,
 } from 'platejs';
 import {
   EditorRoot,
@@ -124,48 +130,66 @@ const textNumber = (d: number) => ({
   value: property.number({ default: d, omitDefault: true }),
 });
 
-export const ScrubFormattingPlugin = definePlugin('scrubFormatting', {
-  decorate: {
-    read: ({ entry: [n, path] }) => {
-      const deg = isTextNode(n) ? num(n.scrubSlant, 0) : 0;
-      return deg
-        ? [...(n as { text: string }).text.matchAll(/\S+/gu)].map((m) => ({
-            attributes: {
-              'data-scrub-slant': `${deg}`,
-              style:
-                deg > 0
-                  ? {
-                      '--ss': `${-deg}deg`,
-                      '--sx': `${round(-deg * 0.0038, 4)}em`,
-                    }
-                  : { '--ss': `${-deg}deg` },
-            },
-            key: `s:${path.join(',')}:${m.index}`,
-            range: {
-              anchor: { offset: m.index, path },
-              focus: { offset: m.index + m[0].length, path },
-            },
-          }))
-        : [];
-    },
-  },
-  dom: {
-    leaf: ({ scrubUnderline: u, scrubWeight: w }: Record<string, unknown>) => {
-      const s: Record<string, string | number> = {};
-      if (typeof w === 'number') s['--sw'] = `${(s.fontWeight = w)}`;
-      if (typeof u === 'number' && u > 0) {
-        s['--su'] = `${u}px`;
-        s['--su-n'] = `${u}`;
-      }
-      return s['--sw'] || s['--su'] ? { style: s, tags: ['span'] } : {};
-    },
-  },
-  schema: {
-    properties: {
-      scrubSlant: textNumber(DEFAULTS.slant),
-      scrubUnderline: textNumber(DEFAULTS.underline),
-      scrubWeight: textNumber(DEFAULTS.weight),
-    },
+export const ScrubFormattingPlugin = definePlugin({
+  key: 'scrubFormatting',
+  build() {
+    return [
+      schemaContribution(
+        {
+          properties: {
+            scrubSlant: textNumber(DEFAULTS.slant),
+            scrubUnderline: textNumber(DEFAULTS.underline),
+            scrubWeight: textNumber(DEFAULTS.weight),
+          },
+        },
+        'scrubFormatting'
+      ),
+      provide(
+        domLeafSpecFacet,
+        ({ scrubUnderline: u, scrubWeight: w }: Record<string, unknown>) => {
+          const s: Record<string, string | number> = {};
+          if (typeof w === 'number') s['--sw'] = `${(s.fontWeight = w)}`;
+          if (typeof u === 'number' && u > 0) {
+            s['--su'] = `${u}px`;
+            s['--su-n'] = `${u}`;
+          }
+          return s['--sw'] || s['--su'] ? { style: s, tags: ['span'] } : {};
+        }
+      ),
+      provide(decorationFacet, {
+        decorate: {
+          read: ({
+            entry: [n, path],
+          }: {
+            entry: readonly [Descendant, Path];
+          }) => {
+            const deg = isTextNode(n) ? num(n.scrubSlant, 0) : 0;
+            return deg
+              ? [...(n as { text: string }).text.matchAll(/\S+/gu)].map(
+                  (m) => ({
+                    attributes: {
+                      'data-scrub-slant': `${deg}`,
+                      style:
+                        deg > 0
+                          ? {
+                              '--ss': `${-deg}deg`,
+                              '--sx': `${round(-deg * 0.0038, 4)}em`,
+                            }
+                          : { '--ss': `${-deg}deg` },
+                    },
+                    key: `s:${path.join(',')}:${m.index}`,
+                    range: {
+                      anchor: { offset: m.index, path },
+                      focus: { offset: m.index + m[0].length, path },
+                    },
+                  })
+                )
+              : [];
+          },
+        },
+        pluginKey: 'scrubFormatting',
+      }),
+    ];
   },
 });
 

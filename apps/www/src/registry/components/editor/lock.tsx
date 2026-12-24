@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  type DecorationAttributes,
   type ElementNode,
   type Location,
   type NodeKey,
@@ -20,6 +19,7 @@ import {
   schemaGet,
   selectionGet,
   selectionNodeEntries,
+  hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
@@ -90,89 +90,89 @@ export type LockKitOptions = Readonly<{
 const isInheritedSelectionRefusal = (
   editor: ReturnType<typeof useEditor>,
   ownLockedKeys: readonly NodeKey[]
-): boolean =>
-  editor.read((state) => {
-    const selection = selectionGet(state);
+): boolean => {
+  const state = editor;
+  const selection = selectionGet(state);
 
-    if (!selection) return false;
+  if (!selection) return false;
 
-    const ownLockedSet = new Set(ownLockedKeys.map(String));
-    const selectedKeys = new Set<NodeKey>();
-    const addLowestBlock = (at: Location) => {
-      const entry = nodesAbove(state, {
-        at,
-        match: (node): node is ElementNode =>
-          isElementNode(node) && schemaGet(state).isBlock(node),
+  const ownLockedSet = new Set(ownLockedKeys.map(String));
+  const selectedKeys = new Set<NodeKey>();
+  const addLowestBlock = (at: Location) => {
+    const entry = nodesAbove(state, {
+      at,
+      match: (node): node is ElementNode =>
+        isElementNode(node) && schemaGet(state).isBlock(node),
+      mode: 'lowest',
+    });
+
+    if (entry) {
+      const key = nodeKey(state, entry[0]);
+
+      if (key) selectedKeys.add(key);
+    }
+  };
+  const addRangeBlocks = (range: Location) => {
+    if (isRange(range) && rangeIsExpanded(range)) {
+      for (const [node] of nodesBlocks(state, {
+        at: range,
         mode: 'lowest',
-      });
-
-      if (entry) {
-        const key = nodeKey(state, entry[0]);
+      })) {
+        const key = nodeKey(state, node);
 
         if (key) selectedKeys.add(key);
       }
-    };
-    const addRangeBlocks = (range: Location) => {
-      if (isRange(range) && rangeIsExpanded(range)) {
-        for (const [node] of nodesBlocks(state, {
-          at: range,
-          mode: 'lowest',
-        })) {
-          const key = nodeKey(state, node);
+    } else {
+      addLowestBlock(range);
+    }
+  };
 
-          if (key) selectedKeys.add(key);
-        }
+  const selectedNodes = selectionNodeEntries(state);
+
+  if (selectedNodes.length > 0) {
+    for (const [node, path] of selectedNodes) {
+      if (isElementNode(node) && schemaGet(state).isBlock(node)) {
+        const key = nodeKey(state, node);
+
+        if (key) selectedKeys.add(key);
       } else {
-        addLowestBlock(range);
+        addLowestBlock(path);
       }
-    };
-
-    const selectedNodes = selectionNodeEntries(state);
-
-    if (selectedNodes.length > 0) {
-      for (const [node, path] of selectedNodes) {
-        if (isElementNode(node) && schemaGet(state).isBlock(node)) {
-          const key = nodeKey(state, node);
-
-          if (key) selectedKeys.add(key);
-        } else {
-          addLowestBlock(path);
-        }
-      }
-    } else if (isMultiRangeSelection(selection)) {
-      for (const range of selection.ranges) {
-        addRangeBlocks(range);
-      }
-    } else if (isRange(selection)) {
-      addRangeBlocks(selection);
     }
-
-    if (selectedKeys.size === 0) return false;
-
-    for (const key of selectedKeys) {
-      if (ownLockedSet.has(String(key))) return false;
-
-      const hasStrictLockedAncestor = Boolean(
-        nodesAbove(state, {
-          at: key,
-          match: (node): node is ElementNode => {
-            if (!isElementNode(node)) return false;
-            const ancestorKey = nodeKey(state, node);
-
-            return (
-              ancestorKey !== null &&
-              ancestorKey !== key &&
-              ownLockedSet.has(String(ancestorKey))
-            );
-          },
-        })
-      );
-
-      if (!hasStrictLockedAncestor) return false;
+  } else if (isMultiRangeSelection(selection)) {
+    for (const range of selection.ranges) {
+      addRangeBlocks(range);
     }
+  } else if (isRange(selection)) {
+    addRangeBlocks(selection);
+  }
 
-    return true;
-  });
+  if (selectedKeys.size === 0) return false;
+
+  for (const key of selectedKeys) {
+    if (ownLockedSet.has(String(key))) return false;
+
+    const hasStrictLockedAncestor = Boolean(
+      nodesAbove(state, {
+        at: key,
+        match: (node): node is ElementNode => {
+          if (!isElementNode(node)) return false;
+          const ancestorKey = nodeKey(state, node);
+
+          return (
+            ancestorKey !== null &&
+            ancestorKey !== key &&
+            ownLockedSet.has(String(ancestorKey))
+          );
+        },
+      })
+    );
+
+    if (!hasStrictLockedAncestor) return false;
+  }
+
+  return true;
+};
 
 const nodeAtPath = (
   nodes: readonly unknown[],
@@ -200,9 +200,7 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
   const pulsedElementsRef = React.useRef<HTMLElement[]>([]);
 
   React.useEffect(() => {
-    const lock = editor.plugin(BaseLockPlugin);
-
-    if (!lock.installed) return undefined;
+    if (!hasPlugin(editor, BaseLockPlugin)) return undefined;
 
     const clearPulse = () => {
       if (pulseTimerRef.current !== null) {
@@ -216,9 +214,7 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
     };
 
     const isSuggestingMode = () => {
-      const authored = editor.plugin(AuthoredPlugin);
-
-      if (!authored.installed) return false;
+      if (!hasPlugin(editor, AuthoredPlugin)) return false;
 
       const view = authoredView(editor);
 
@@ -376,7 +372,13 @@ export const createLockKit = (options: LockKitOptions = {}) => {
         isBlock: true,
         nodeProps: {
           nodeKey: 'locked',
-          transformProps: ({ element, nodeValue }) =>
+          transformProps: ({
+            element,
+            nodeValue,
+          }: {
+            element?: { type: string };
+            nodeValue?: unknown;
+          }) =>
             nodeValue === true &&
             element &&
             element.type !== 'tableCell' &&
@@ -390,7 +392,7 @@ export const createLockKit = (options: LockKitOptions = {}) => {
           className: LOCK_CONTENT_CLASS,
           style: {
             '--lock-corner-icon': LOCKED_BLOCK_ICON_IMAGE,
-          } as NonNullable<DecorationAttributes['style']>,
+          },
         },
       },
       slots: {

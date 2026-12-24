@@ -24,6 +24,8 @@ import {
   fieldGet,
   indexGet,
   valueGet,
+  hasPlugin,
+  getPluginStore,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { getActiveElement, isComposingKeyEvent } from 'platejs/dom';
@@ -157,7 +159,7 @@ import {
 
 export const SectionBreakPlugin = toReactPlugin(BaseSectionBreakPlugin);
 export const PageFlowPlugin = PlatePageFlowPlugin;
-export const BookmarkPlugin = PlateBookmarkPlugin.extend({
+export const BookmarkPlugin = PlateBookmarkPlugin.configure({
   inject: {
     isBlock: true,
     nodeProps: {
@@ -171,9 +173,15 @@ export const BookmarkPlugin = PlateBookmarkPlugin.extend({
   },
   targetPlugins: [...PAGE_CHROME_BOOKMARK_TARGET_PLUGINS],
 });
-export const InlineCaptionPlugin = toReactPlugin(BaseInlineCaptionPlugin);
-export const CrossRefPlugin = toReactPlugin(BaseCrossRefPlugin);
-export const TableOfCaptionsPlugin = toReactPlugin(BaseTableOfCaptionsPlugin);
+export const InlineCaptionPlugin = toReactPlugin(BaseInlineCaptionPlugin, {
+  render: { readsDocument: true },
+});
+export const CrossRefPlugin = toReactPlugin(BaseCrossRefPlugin, {
+  render: { readsDocument: true },
+});
+export const TableOfCaptionsPlugin = toReactPlugin(BaseTableOfCaptionsPlugin, {
+  render: { readsDocument: true },
+});
 
 type StoryArea = 'footer' | 'header';
 export type StoryActivationPoint = Readonly<{
@@ -291,10 +299,9 @@ const NOOP_SUBSCRIBE = () => () => {};
 
 const usePageSettings = (): PageSettings => {
   const editor = useEditor();
-  const pagination = editor.plugin(PaginationPlugin);
   const persisted = useEditorSelector(
     (e) => {
-      if (!e.plugin(PaginationPlugin).installed) return null;
+      if (!hasPlugin(e, PaginationPlugin)) return null;
       try {
         return fieldGet(e, paginationPageField);
       } catch {
@@ -304,14 +311,16 @@ const usePageSettings = (): PageSettings => {
     { dependsOn: paginationPageField }
   );
   const storePage = React.useSyncExternalStore(
-    pagination.installed ? pagination.store.subscribe : NOOP_SUBSCRIBE,
+    hasPlugin(editor, PaginationPlugin)
+      ? getPluginStore(editor, PaginationPlugin).subscribe
+      : NOOP_SUBSCRIBE,
     () =>
-      pagination.installed
-        ? pagination.store.get('page')
+      hasPlugin(editor, PaginationPlugin)
+        ? getPluginStore(editor, PaginationPlugin).get('page')
         : DEFAULT_PAGE_SETTINGS,
     () =>
-      pagination.installed
-        ? pagination.store.get('page')
+      hasPlugin(editor, PaginationPlugin)
+        ? getPluginStore(editor, PaginationPlugin).get('page')
         : DEFAULT_PAGE_SETTINGS
   );
   return persisted ?? storePage;
@@ -323,12 +332,11 @@ export function ensureStoryRoots(
   slot: 'default' | 'even' | 'first',
   patch: Partial<PageSettings> = {}
 ) {
-  const pagination = editor.plugin(PaginationPlugin);
-  if (!pagination.installed) return;
+  if (!hasPlugin(editor, PaginationPlugin)) return;
   const fallback = paginationGetPage(editor);
   editor.update((tx) => {
     const page = tx.getField(paginationPageField) ?? fallback;
-    const roots = tx.value().roots ?? {};
+    const roots = tx.getValue().roots ?? {};
     for (const area of ['header', 'footer'] as const) {
       const key = `${area}:${slot}` as const;
       if (roots[key] === undefined) {
@@ -391,11 +399,11 @@ export function PageChromeStoryEditor({
 
     modelEditor.update((tx) => {
       const selection = tx.selection();
-      if (selection && tx.view.root() === rootKey) {
+      if (selection && (selection.root ?? tx['~state'].root) === rootKey) {
         nodesInsert(tx, token);
         return;
       }
-      const existing = tx.value().roots?.[rootKey];
+      const existing = tx.getValue().roots?.[rootKey];
       const next = Array.isArray(existing)
         ? (structuredClone(existing) as Array<Record<string, unknown>>)
         : [];
@@ -564,8 +572,7 @@ export function PageChromeStoryEditor({
                     differentFirstPage: true,
                   });
                 } else {
-                  const pagination = editor.plugin(PaginationPlugin);
-                  if (!pagination.installed) return;
+                  if (!hasPlugin(editor, PaginationPlugin)) return;
                   const current = paginationGetPage(editor);
                   paginationSetPage(editor, {
                     ...current,
@@ -615,8 +622,7 @@ export function PageChromeStoryEditor({
               <DropdownMenuItem
                 variant="destructive"
                 onSelect={() => {
-                  const pagination = editor.plugin(PaginationPlugin);
-                  const current = pagination.installed
+                  const current = hasPlugin(editor, PaginationPlugin)
                     ? paginationGetPage(editor)
                     : DEFAULT_PAGE_SETTINGS;
                   removeStoryArea(editor, area, slot, current);
@@ -661,8 +667,9 @@ export function PageChromeStoryBand({
   const editor = useEditor();
   const isAuthoredPreview = useEditorSelector(
     (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      const view = authored.installed ? authoredView(current) : null;
+      const view = hasPlugin(current, AuthoredPlugin)
+        ? authoredView(current)
+        : null;
 
       return view !== null && 'preview' in view;
     },
@@ -1322,9 +1329,8 @@ export function PageSetupPopover({
   const { chrome, setActive, setChrome, setPageNumbersOpen } = usePageChrome();
   const page = usePageSettings();
   const paged = usePageLayout() !== null;
-  const pagination = editor.plugin(PaginationPlugin);
   const setPage = (patch: Partial<PageSettings>) => {
-    if (!pagination.installed) return;
+    if (!hasPlugin(editor, PaginationPlugin)) return;
     paginationSetPage(editor, { ...page, ...patch });
   };
 
@@ -1349,13 +1355,15 @@ export function PageSetupPopover({
           <Button
             aria-pressed={paged}
             className="h-7"
-            disabled={!pagination.installed}
+            disabled={!hasPlugin(editor, PaginationPlugin)}
             size="sm"
             type="button"
             variant={paged ? 'secondary' : 'ghost'}
             onClick={() => {
               setActive(null);
-              if (pagination.installed) paginationSetEnabled(editor, true);
+              if (hasPlugin(editor, PaginationPlugin)) {
+                paginationSetEnabled(editor, true);
+              }
             }}
           >
             <FileTextIcon /> Paged
@@ -1368,7 +1376,9 @@ export function PageSetupPopover({
             variant={!paged ? 'secondary' : 'ghost'}
             onClick={() => {
               setActive(null);
-              if (pagination.installed) paginationSetEnabled(editor, false);
+              if (hasPlugin(editor, PaginationPlugin)) {
+                paginationSetEnabled(editor, false);
+              }
             }}
           >
             <ScrollTextIcon /> Pageless
@@ -1701,7 +1711,8 @@ export function InlineCaptionElement(
         className="me-1.5 inline-flex items-center gap-1 align-baseline"
       >
         <span className="rounded-md bg-foreground px-1.5 py-px text-xs font-semibold text-background tabular-nums">
-          {INLINE_CAPTION_LABELS[kind]} {number}
+          {INLINE_CAPTION_LABELS[kind as keyof typeof INLINE_CAPTION_LABELS]}{' '}
+          {number}
         </span>
         {explicit && (
           <span
@@ -1803,7 +1814,11 @@ export function TableOfCaptionsElement(
   const readOnly = useEditorReadOnly();
   const page = usePageSettings();
   const { element } = props;
-  const kind = element.captionKind ?? 'all';
+  const kind: 'all' | keyof typeof INLINE_CAPTION_LABELS = isInlineCaptionKind(
+    element.captionKind
+  )
+    ? element.captionKind
+    : 'all';
   const entries = useEditorSelector(
     (e) =>
       readPageChromeIndex(valueGet(e).children).captions.filter(

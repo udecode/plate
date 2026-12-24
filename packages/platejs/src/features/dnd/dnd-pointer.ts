@@ -92,7 +92,7 @@ export function dragRuntime() {
 
 function mountPointer(m: PointerMount): Transfer {
   const { editor, editable, doc } = m;
-  const { schema } = editor.kit;
+  const { schema } = editor.state;
   const ps: InputPointerState = {
     lastDragClientX: 0,
     lastDragClientY: 0,

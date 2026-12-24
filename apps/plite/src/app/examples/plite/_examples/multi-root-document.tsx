@@ -43,8 +43,11 @@ const documentTitle = defineStateField({
   },
 });
 
-const documentTitlePlugin = definePlugin('documentTitle', {
-  stateFields: [documentTitle],
+const documentTitlePlugin = definePlugin({
+  key: 'documentTitle',
+  build() {
+    return [];
+  },
 });
 
 const rootText = (reader: Reader) =>

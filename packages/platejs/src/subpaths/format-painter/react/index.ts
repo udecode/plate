@@ -15,7 +15,7 @@ import {
 } from '../../../features/basic-styles/format-painter';
 import { useEditor } from '../../react/controller';
 import type { EditableSiblingProps } from '../../react/elements';
-import { toReactPlugin } from '../../react/plugin';
+import { toReactPlugin } from '../../react/react-plugin-compat';
 import { useEditorReadOnly } from '../../react/selectors';
 import { useViewStore } from '../../store/react/hooks';
 
@@ -231,10 +231,8 @@ function useFormatPainter(
  * selection, then make a pointer selection: the brush paints it, or the word
  * under a click or tap, and a once brush goes down.
  */
-export const FormatPainterPlugin = toReactPlugin(
-  BaseFormatPainterPlugin.extend({
-    slots: {
-      afterEditable: FormatPainterHostAttribute,
-    },
-  })
-);
+export const FormatPainterPlugin = toReactPlugin(BaseFormatPainterPlugin, {
+  slots: {
+    afterEditable: FormatPainterHostAttribute,
+  },
+});

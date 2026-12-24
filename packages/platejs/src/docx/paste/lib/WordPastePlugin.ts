@@ -1,9 +1,11 @@
 import {
-  compileHtmlToNodes,
+  dataTransferFormatFacet,
   definePlugin,
   type Descendant,
   type Editor,
   type ElementNode as EditorElement,
+  type PluginDataTransferFormatDeclaration,
+  provide,
 } from '../../../core';
 import {
   getHtmlComments,
@@ -530,16 +532,16 @@ const wordPasteDataTransferFormats = [
       const blockType =
         hasRegistry && registry.has('equation')
           ? registry.type('equation')
-          : editor?.kit.pluginsByKey.has('equation')
+          : editor?.state.plugins.pluginKeys.has('equation')
             ? 'equation'
             : undefined;
       const inlineType =
         hasRegistry && registry.has('inlineEquation')
           ? registry.type('inlineEquation')
-          : editor?.kit.pluginsByKey.has('inlineEquation')
+          : editor?.state.plugins.pluginKeys.has('inlineEquation')
             ? 'inlineEquation'
             : undefined;
-      const compiledSchema = editor?.kit.schema;
+      const compiledSchema = editor?.state.schema;
       const rootAdmission = new Map<string, boolean>();
       const allowsChild = (
         parentType: string | undefined,
@@ -582,12 +584,12 @@ const wordPasteDataTransferFormats = [
 
 /** Normalizes Word clipboard payloads before the installed HTML parser runs. */
 export const WordPastePlugin = definePlugin({
-  api: () => ({
-    parseWordHtml: (html: string) =>
-      compileHtmlToNodes(normalizeWordClipboardHtml(html)),
-  }),
-  ...({
-    dataTransferFormats: wordPasteDataTransferFormats,
-  } as Record<string, unknown>),
+  build: () =>
+    wordPasteDataTransferFormats.map((format) =>
+      provide(
+        dataTransferFormatFacet,
+        format as PluginDataTransferFormatDeclaration
+      )
+    ),
   key: 'wordPaste',
 });

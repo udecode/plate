@@ -14,7 +14,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { rangeIsExpanded, selectionGet } from 'platejs';
+import { rangeIsExpanded, selectionGet, hasPlugin } from 'platejs';
 import {
   AUTHORED_COLOR_COUNT,
   type AuthoredChangeGroup,
@@ -29,6 +29,7 @@ import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
   type EditableSiblingProps,
+  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
@@ -890,7 +891,7 @@ function SuggestionHoverPill({
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { activeId, setActiveId } = useActiveAuthored();
-  const commentsInstalled = editor.plugin(CommentsPlugin).installed;
+  const commentsInstalled = hasPlugin(editor, CommentsPlugin);
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
@@ -1198,11 +1199,11 @@ export function SuggestionHoverActions({
   const { activeId } = useActiveAuthored();
   const quiet = useEditorSelector(
     (editor) => {
-      const authored = editor.plugin(AuthoredPlugin);
       const selection = selectionGet(editor);
 
       return (
-        (authored.installed && 'preview' in authoredView(editor)) ||
+        (hasPlugin(editor, AuthoredPlugin) &&
+          'preview' in authoredView(editor)) ||
         (!!selection && rangeIsExpanded(selection))
       );
     },
@@ -1467,7 +1468,7 @@ export function createSuggestionKit({
   }
 
   return [
-    AuthoredReactPlugin.configure(() => ({
+    toReactPlugin(AuthoredReactPlugin).configure({
       render: {
         contentAttributes: {
           className: [
@@ -1479,8 +1480,8 @@ export function createSuggestionKit({
         },
       },
       slots: { afterEditable: SuggestionSiblings },
-    })),
-  ];
+    }),
+  ] as const;
 }
 
 export const SuggestionKit = createSuggestionKit();

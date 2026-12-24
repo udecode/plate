@@ -51,7 +51,7 @@ import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-to
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 const ExportKit = [
-  ...EditorKit.filter((plugin) => plugin.name !== FixedToolbarPlugin.name),
+  ...EditorKit.filter((plugin) => plugin.key !== FixedToolbarPlugin.key),
   ...DiscussionKit,
 ] as const;
 

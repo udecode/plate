@@ -1,26 +1,45 @@
 import {
   AuthoredPolicyPort,
   type CapabilitySlot,
+  capabilityFacet,
+  type CodecEntry,
+  commitListener,
+  defineCommand,
   definePlugin,
   type Descendant,
   DetailsPolicyPort,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   escapeHtmlAttr,
   getNodeAtDoc,
+  getPluginStore,
+  hasPlugin,
   HOOK_BEFORE_COMMIT,
+  htmlRule,
+  inputRuleFacet,
+  InsertData,
   isElementNode,
   isTextNode,
+  lifecycleFacet,
   LockPolicyPort,
   mapPath,
   type NodeKey,
+  nodeSchema,
+  override,
   type Path,
-  type PortToken,
   pathEquals,
   pathIsAncestor,
+  type Plugin,
+  pluginElementType,
   type PluginInputRule,
-  pluginNodeType,
+  pluginOptions,
+  pluginStoreFacet,
   type Point,
+  type PortToken,
+  provide,
+  renderStaticFacet,
+  ReplaceSlice,
   type StateStore,
   type Step,
   type Transaction,
@@ -34,14 +53,19 @@ import {
   nodesRemove,
   nodesReplace,
   nodesReplaceChildren,
-  rootGet,
   selectionGet,
   textDeleteAt,
   valueGet,
   nodesInsert,
   nodesSet,
 } from '../../core';
-import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
+import {
+  EDITOR_INTERNALS,
+  getRawSession,
+  getSurfaceRuntime,
+} from '../../core/commit-pipeline';
+import { defineEffect } from '../../core/effect';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import { getTxScope } from '../../core/scope-coords';
 import { selectionRoot } from '../../core/tree-selection';
 import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
@@ -312,7 +336,7 @@ function mediaPasteRule(
         selection?.kind !== 'text' ||
         !editsPlainly(editor) ||
         enabled?.(editor) === false ||
-        data?.types?.some((x) => x.startsWith('application/x-editor'))
+        data?.types?.some((x: string) => x.startsWith('application/x-editor'))
       ) {
         return undefined;
       }
@@ -338,7 +362,7 @@ function mediaPasteRule(
         !block ||
         block.type !== paragraph ||
         !block.children.every(
-          (child) => isTextNode(child) && child.text === ''
+          (child: unknown) => isTextNode(child) && child.text === ''
         ) ||
         Object.keys(block).some((k) => !['type', 'id', 'children'].includes(k))
       ) {
@@ -371,7 +395,7 @@ function mediaPasteRule(
         (originalPath ? nodesGet(tx, originalPath, root) : undefined);
       if (!entry || !editsPlainly(editor)) return;
       const [line, path] = entry;
-      const lineKey = tx.key(line, root);
+      const lineKey = tx.key(line);
       if (
         !isElementNode(line) ||
         line.type !== paragraph ||
@@ -383,7 +407,7 @@ function mediaPasteRule(
       if (
         selection?.kind === 'node' &&
         (selection.root ?? undefined) === root &&
-        selection.paths.some((p) => pathIsAncestor(path, p))
+        selection.paths.some((p: Path) => pathIsAncestor(path, p))
       ) {
         return;
       }
@@ -547,11 +571,17 @@ export const MediaEmbedRules = Object.freeze({
 /** Configuration options for headless media element plugins. */
 export interface BaseMediaPluginOptions {
   readonly initialState?: Partial<MediaPluginState>;
+  readonly inputRules?: readonly PluginInputRule[];
   readonly isUrl?: ((text: string) => boolean) | null;
   readonly transformUrl?: ((url: string) => string) | null;
+  readonly type?: string;
 }
 
-const DEFAULT_MEDIA_OPTIONS: BaseMediaPluginOptions = {};
+const DEFAULT_MEDIA_OPTIONS: BaseMediaPluginOptions = {
+  inputRules: undefined,
+  isUrl: undefined,
+  transformUrl: undefined,
+};
 const createMediaInitialState = (): MediaPluginState => ({
   isUrl: null,
   transformUrl: null,
@@ -590,17 +620,7 @@ const resolveMediaTarget = (
 };
 
 function resolvePluginNodeType(editor: Editor, key: string): string {
-  const entry = editor.kit?.pluginsByKey?.get(key);
-  if (!entry) return key;
-  if (entry.elementType) return entry.elementType;
-  const specNode = (
-    entry.handle?.spec as
-      | { readonly node?: { readonly type?: string } }
-      | undefined
-  )?.node;
-  const optType = (entry.options as { readonly type?: string } | undefined)
-    ?.type;
-  return optType ?? specNode?.type ?? key;
+  return pluginElementType(editor, key) ?? key;
 }
 
 const MEDIA_NORMALIZE_PORT: PortToken<
@@ -666,19 +686,20 @@ function resolveMediaEffectiveOptions(
   explicitState?: { readonly get: () => Partial<MediaPluginState> }
 ): BaseMediaPluginOptions {
   const saved = MEDIA_PLUGIN_CONFIGS.get(getRawSession(editor))?.get(type);
-  const kitOptions = editor.kit?.pluginsByKey?.get(type)?.options as
-    | BaseMediaPluginOptions
-    | undefined;
+  const installedOptions = hasPlugin(editor, type)
+    ? pluginOptions<BaseMediaPluginOptions>(editor, type)
+    : undefined;
   const opts =
-    explicitOptions ?? saved?.options ?? kitOptions ?? DEFAULT_MEDIA_OPTIONS;
-  const entry = editor.kit?.pluginsByKey?.get(type);
+    explicitOptions ??
+    saved?.options ??
+    installedOptions ??
+    DEFAULT_MEDIA_OPTIONS;
   const s =
     explicitState?.get?.() ??
     saved?.state?.get?.() ??
-    (entry &&
-      (editor._resolvePlugin?.(type, entry.handle).state.get() as
-        | Partial<MediaPluginState>
-        | undefined));
+    (hasPlugin(editor, type)
+      ? getPluginStore<MediaPluginState>(editor, type).get()
+      : undefined);
   const isEmbed = type === 'mediaEmbed' || type === 'media_embed';
   const defaultTransform = isEmbed ? extractMediaEmbedInput : null;
   return {
@@ -697,9 +718,7 @@ function resolveMediaEffectiveOptions(
 function resolveMediaGuardOptions(editor: Editor): MediaGuardPluginOptions {
   return (
     MEDIA_GUARD_OPTIONS_BY_SESSION.get(getRawSession(editor)) ??
-    (editor.kit?.pluginsByKey?.get(MediaGuardPlugin.key)?.options as
-      | MediaGuardPluginOptions
-      | undefined) ??
+    pluginOptions<MediaGuardPluginOptions>(editor, MediaGuardPlugin) ??
     DEFAULT_MEDIA_GUARD_OPTIONS
   );
 }
@@ -1026,6 +1045,91 @@ function mediaSetUrlInTx(
   return true;
 }
 
+/** Input payload for overridable media insertion commands. */
+export interface InsertMediaCommandInput<
+  TInput = MediaInsertInput & Readonly<Record<string, unknown>>,
+> {
+  readonly input: string | TInput;
+  readonly options?: MediaInsertOptions;
+}
+
+/** Overridable command inserting an image element into a transaction. */
+export const InsertImage =
+  /*#__PURE__*/
+  defineCommand<InsertMediaCommandInput<ImageInsertInput>>(
+    'media.insertImage',
+    (tx, { input, options }) =>
+      mediaInsertInTx(
+        resolveMediaTarget(tx).editor,
+        tx,
+        'image',
+        input,
+        options
+      )
+  );
+
+/** Overridable command inserting a video element into a transaction. */
+export const InsertVideo =
+  /*#__PURE__*/
+  defineCommand<InsertMediaCommandInput<ProviderMediaInsertInput>>(
+    'media.insertVideo',
+    (tx, { input, options }) =>
+      mediaInsertInTx(
+        resolveMediaTarget(tx).editor,
+        tx,
+        'video',
+        input,
+        options
+      )
+  );
+
+/** Overridable command inserting an audio element into a transaction. */
+export const InsertAudio =
+  /*#__PURE__*/
+  defineCommand<InsertMediaCommandInput<AlignedMediaInsertInput>>(
+    'media.insertAudio',
+    (tx, { input, options }) =>
+      mediaInsertInTx(
+        resolveMediaTarget(tx).editor,
+        tx,
+        'audio',
+        input,
+        options
+      )
+  );
+
+/** Overridable command inserting a file element into a transaction. */
+export const InsertFile =
+  /*#__PURE__*/
+  defineCommand<InsertMediaCommandInput<FileInsertInput>>(
+    'media.insertFile',
+    (tx, { input, options }) =>
+      mediaInsertInTx(resolveMediaTarget(tx).editor, tx, 'file', input, options)
+  );
+
+/** Overridable command inserting a media embed element into a transaction. */
+export const InsertMediaEmbed =
+  /*#__PURE__*/
+  defineCommand<InsertMediaCommandInput<ProviderMediaInsertInput>>(
+    'media.insertMediaEmbed',
+    (tx, { input, options }) =>
+      mediaInsertInTx(
+        resolveMediaTarget(tx).editor,
+        tx,
+        'mediaEmbed',
+        input,
+        options
+      )
+  );
+
+const MEDIA_INSERT_COMMANDS = {
+  audio: InsertAudio,
+  file: InsertFile,
+  image: InsertImage,
+  mediaEmbed: InsertMediaEmbed,
+  video: InsertVideo,
+} as const;
+
 function runMediaInsert(
   target: Editor | Transaction,
   type: string,
@@ -1033,10 +1137,21 @@ function runMediaInsert(
   insertOptions?: MediaInsertOptions
 ): boolean {
   const { editor, tx } = resolveMediaTarget(target);
-  if (tx) return mediaInsertInTx(editor, tx, type, input, insertOptions);
+  const cmd = MEDIA_INSERT_COMMANDS[type as keyof typeof MEDIA_INSERT_COMMANDS];
+  const exec = (activeTx: Transaction): boolean => {
+    if (cmd) {
+      const result: unknown = activeTx.run(cmd, {
+        input,
+        options: insertOptions,
+      });
+      return Boolean(result);
+    }
+    return mediaInsertInTx(editor, activeTx, type, input, insertOptions);
+  };
+  if (tx) return exec(tx);
   let ok = false;
   const committed = editor.tx((innerTx) => {
-    ok = mediaInsertInTx(editor, innerTx, type, input, insertOptions);
+    ok = exec(innerTx);
   });
   return committed !== null && ok;
 }
@@ -1071,37 +1186,6 @@ function runMediaSetUrl(
     ok = mediaSetUrlInTx(editor, innerTx, type, input, setOptions);
   });
   return committed !== null && ok;
-}
-
-function createMediaPluginUpdate(type: string) {
-  return (ctx: Record<string, unknown>) => {
-    const editor = ctx.editor as Editor;
-    const tx = ctx.tx as Transaction;
-    const options = (ctx.options ??
-      DEFAULT_MEDIA_OPTIONS) as BaseMediaPluginOptions;
-    const state = ctx.state as
-      | { readonly get: () => Partial<MediaPluginState> }
-      | undefined;
-
-    return {
-      insert: (
-        input: string | (MediaInsertInput & Readonly<Record<string, unknown>>),
-        insertOptions?: MediaInsertOptions
-      ): boolean =>
-        mediaInsertInTx(editor, tx, type, input, insertOptions, options, state),
-      set: (
-        patchInput: Readonly<Record<string, unknown>>,
-        setOptions?: MediaSetOptions
-      ): boolean => mediaSetInTx(tx, type, patchInput, setOptions),
-      setUrl: (
-        input:
-          | string
-          | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
-        setOptions?: MediaSetOptions
-      ): boolean =>
-        mediaSetUrlInTx(editor, tx, type, input, setOptions, options, state),
-    };
-  };
 }
 
 /** Placement and caption options for async media URL insertion via `*InsertUrl`. */
@@ -1177,7 +1261,7 @@ function captureMediaTarget(
     if (
       !parent ||
       !isElementNode(parent) ||
-      !editor.kit.schema.canInsert(parent.type, type)
+      !editor.state.schema.canInsert(parent.type, type)
     ) {
       return undefined;
     }
@@ -1216,21 +1300,6 @@ async function runMediaInsertUrl(
     root,
     select: opts.select,
   };
-  const entry = editor.kit?.pluginsByKey?.get(type);
-  if (entry) {
-    const resolved = editor.plugin(entry.handle);
-    const updateSurface = Reflect.get(resolved, 'update') as
-      | {
-          readonly insert?: (
-            input: unknown,
-            options?: MediaInsertOptions
-          ) => boolean;
-        }
-      | undefined;
-    if (typeof updateSurface?.insert === 'function') {
-      return updateSurface.insert(insertInput, insertOpts);
-    }
-  }
   return runMediaInsert(editor, type, insertInput, insertOpts);
 }
 
@@ -1251,7 +1320,7 @@ function runMediaNormalizeUrl(
   );
   if (!normalized) return undefined;
   const role = resolveMediaInterchangeRole(type);
-  if (role !== 'embed' && editor.kit.pluginsByKey.has(MediaGuardPlugin.key)) {
+  if (role !== 'embed' && hasPlugin(editor, MediaGuardPlugin)) {
     const { isAllowedUrl } = resolveMediaGuardPolicy(
       resolveMediaGuardOptions(editor)
     );
@@ -1260,91 +1329,95 @@ function runMediaNormalizeUrl(
   return normalized;
 }
 
-function createMediaPluginApi(type: string) {
-  return ({
-    editor,
-    options,
-    state,
-  }: {
-    readonly editor: Editor;
-    readonly options: BaseMediaPluginOptions;
-    readonly state?: { readonly get: () => MediaPluginState };
-  }) => ({
-    insertUrl: (
-      resolve: () =>
-        | string
-        | null
-        | undefined
-        | Promise<string | null | undefined>,
-      opts: MediaUrlOptions = {}
-    ): Promise<boolean> => runMediaInsertUrl(editor, type, resolve, opts),
-    normalizeUrl: (rawUrl: string): NormalizedMediaUrl | undefined =>
-      runMediaNormalizeUrl(editor, type, rawUrl, options, state),
+function buildMediaFacets(
+  type: 'audio' | 'file' | 'image' | 'mediaEmbed' | 'video',
+  options: BaseMediaPluginOptions,
+  extra: readonly Plugin[] = []
+): Plugin[] {
+  const nodeType = options.type ?? type;
+  const defaultState = (): MediaPluginState => ({
+    ...createMediaInitialState(),
+    ...(type === 'mediaEmbed' ? { transformUrl: extractMediaEmbedInput } : {}),
+    ...(options.isUrl !== undefined ? { isUrl: options.isUrl } : {}),
+    ...(options.transformUrl !== undefined
+      ? { transformUrl: options.transformUrl }
+      : {}),
+    ...options.initialState,
   });
+  const baseSchema = mediaNode(type);
+  const schemaDef =
+    nodeType === type ? baseSchema : { ...baseSchema, type: nodeType };
+  const facets: Plugin[] = [
+    nodeSchema(schemaDef, type),
+    htmlRule(type, mediaFormats(type)().html as unknown as CodecEntry),
+    provide(pluginStoreFacet, {
+      initialState: defaultState,
+      key: type,
+    }),
+    provide(lifecycleFacet, {
+      key: type,
+      mount: ({ editor }) =>
+        registerMediaPluginConfig(
+          editor,
+          type,
+          options,
+          getPluginStore<MediaPluginState>(editor, type)
+        ),
+    }),
+    ...extra,
+  ];
+  if (options.inputRules?.length) {
+    for (const rule of options.inputRules) {
+      if (rule) {
+        facets.push(
+          provide(inputRuleFacet, {
+            ...rule,
+            plugin: rule.plugin ?? { key: type, name: type },
+          })
+        );
+      }
+    }
+  }
+  return facets;
 }
 
-type MediaCommands<Input> = Omit<
-  ReturnType<ReturnType<typeof createMediaPluginUpdate>>,
-  'insert'
-> & {
-  insert: (
-    input: Input,
-    options?: Parameters<
-      ReturnType<ReturnType<typeof createMediaPluginUpdate>>['insert']
-    >[1]
-  ) => boolean;
-};
-
-type MediaApi = ReturnType<ReturnType<typeof createMediaPluginApi>>;
-
 /** Headless plugin providing image blocks, commands, and URL sanitization. */
-export const BaseImagePlugin = definePlugin<
-  'image',
-  BaseMediaPluginOptions,
-  ImageElement,
-  MediaCommands<ImageInsertInput>,
-  MediaApi,
-  MediaPluginState
->({
-  __nodeType: pluginNodeType<ImageElement>(),
-  activate: ({ editor, onCleanup, options, state }) => {
-    (onCleanup as (fn: () => void) => void)(
-      registerMediaPluginConfig(
-        editor as Editor,
-        'image',
-        options as BaseMediaPluginOptions,
-        state as StateStore<MediaPluginState> | undefined
-      )
-    );
-  },
-  api: createMediaPluginApi('image'),
-  dom: {
-    element: (el) => ({
-      attrs: {
-        alt: typeof el.alt === 'string' ? el.alt : undefined,
-        src:
-          typeof el.url === 'string'
-            ? (sanitizeInterchangeUrl(el.url, 'image') ?? undefined)
-            : undefined,
-      },
-      tag: 'img',
-    }),
-  },
-  initialState: createMediaInitialState,
-  key: 'image',
-  node: mediaNode('image'),
-  formats: mediaFormats('image'),
-  options: DEFAULT_MEDIA_OPTIONS,
-  renderStatic: (node, childrenHtml) => {
-    const el = node as ImageElement;
-    const safe = sanitizeInterchangeUrl(el.url ?? '', 'image') ?? '';
-    const image = `<img src="${escapeHtmlAttr(safe)}" alt="${escapeHtmlAttr(el.alt ?? '')}" />`;
-    return hasNonEmptyMediaChildren(el.children)
-      ? `<figure>${image}<figcaption>${childrenHtml}</figcaption></figure>`
-      : image;
-  },
-  update: createMediaPluginUpdate('image'),
-});
+export const BaseImagePlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<BaseMediaPluginOptions>({
+    build: ({ options }) => {
+      const nodeType = options.type ?? 'image';
+      return buildMediaFacets('image', options, [
+        provide(domElementSpecFacet, {
+          renderer: (el) => ({
+            attrs: {
+              alt: typeof el.alt === 'string' ? el.alt : undefined,
+              src:
+                typeof el.url === 'string'
+                  ? (sanitizeInterchangeUrl(el.url, 'image') ?? undefined)
+                  : undefined,
+            },
+            tag: 'img',
+          }),
+          type: nodeType,
+        }),
+        provide(renderStaticFacet, {
+          options: options as Readonly<Record<string, unknown>>,
+          render: (node, childrenHtml) => {
+            const el = node as ImageElement;
+            const safe = sanitizeInterchangeUrl(el.url ?? '', 'image') ?? '';
+            const image = `<img src="${escapeHtmlAttr(safe)}" alt="${escapeHtmlAttr(el.alt ?? '')}" />`;
+            return hasNonEmptyMediaChildren(el.children)
+              ? `<figure>${image}<figcaption>${childrenHtml}</figcaption></figure>`
+              : image;
+          },
+          type: nodeType,
+        }),
+      ]);
+    },
+    key: 'image',
+    options: DEFAULT_MEDIA_OPTIONS,
+  });
 
 /** Element node representing an embedded video block. */
 export interface VideoElement extends ElementNode {
@@ -1378,123 +1451,40 @@ export interface FileElement extends ElementNode {
 }
 
 /** Headless plugin providing video block elements and insertion commands. */
-export const BaseVideoPlugin = definePlugin<
-  'video',
-  BaseMediaPluginOptions,
-  VideoElement,
-  MediaCommands<ProviderMediaInsertInput>,
-  MediaApi,
-  MediaPluginState
->({
-  __nodeType: pluginNodeType<VideoElement>(),
-  activate: ({ editor, onCleanup, options, state }) => {
-    (onCleanup as (fn: () => void) => void)(
-      registerMediaPluginConfig(
-        editor as Editor,
-        'video',
-        options as BaseMediaPluginOptions,
-        state as StateStore<MediaPluginState> | undefined
-      )
-    );
-  },
-  api: createMediaPluginApi('video'),
-  initialState: createMediaInitialState,
-  key: 'video',
-  node: mediaNode('video'),
-  formats: mediaFormats('video'),
-  options: DEFAULT_MEDIA_OPTIONS,
-  update: createMediaPluginUpdate('video'),
-});
+export const BaseVideoPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<BaseMediaPluginOptions>({
+    build: ({ options }) => buildMediaFacets('video', options),
+    key: 'video',
+    options: DEFAULT_MEDIA_OPTIONS,
+  });
 
 /** Headless plugin providing audio block elements and insertion commands. */
-export const BaseAudioPlugin = definePlugin<
-  'audio',
-  BaseMediaPluginOptions,
-  AudioElement,
-  MediaCommands<AlignedMediaInsertInput>,
-  MediaApi,
-  MediaPluginState
->({
-  __nodeType: pluginNodeType<AudioElement>(),
-  activate: ({ editor, onCleanup, options, state }) => {
-    (onCleanup as (fn: () => void) => void)(
-      registerMediaPluginConfig(
-        editor as Editor,
-        'audio',
-        options as BaseMediaPluginOptions,
-        state as StateStore<MediaPluginState> | undefined
-      )
-    );
-  },
-  api: createMediaPluginApi('audio'),
-  initialState: createMediaInitialState,
-  key: 'audio',
-  node: mediaNode('audio'),
-  formats: mediaFormats('audio'),
-  options: DEFAULT_MEDIA_OPTIONS,
-  update: createMediaPluginUpdate('audio'),
-});
+export const BaseAudioPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<BaseMediaPluginOptions>({
+    build: ({ options }) => buildMediaFacets('audio', options),
+    key: 'audio',
+    options: DEFAULT_MEDIA_OPTIONS,
+  });
 
 /** Headless plugin providing file attachment elements and insertion commands. */
-export const BaseFilePlugin = definePlugin<
-  'file',
-  BaseMediaPluginOptions,
-  FileElement,
-  MediaCommands<FileInsertInput>,
-  MediaApi,
-  MediaPluginState
->({
-  __nodeType: pluginNodeType<FileElement>(),
-  activate: ({ editor, onCleanup, options, state }) => {
-    (onCleanup as (fn: () => void) => void)(
-      registerMediaPluginConfig(
-        editor as Editor,
-        'file',
-        options as BaseMediaPluginOptions,
-        state as StateStore<MediaPluginState> | undefined
-      )
-    );
-  },
-  api: createMediaPluginApi('file'),
-  initialState: createMediaInitialState,
-  key: 'file',
-  node: mediaNode('file'),
-  formats: mediaFormats('file'),
-  options: DEFAULT_MEDIA_OPTIONS,
-  update: createMediaPluginUpdate('file'),
-});
+export const BaseFilePlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<BaseMediaPluginOptions>({
+    build: ({ options }) => buildMediaFacets('file', options),
+    key: 'file',
+    options: DEFAULT_MEDIA_OPTIONS,
+  });
 
 /** Headless plugin providing third-party media embed blocks and commands. */
-export const BaseMediaEmbedPlugin = definePlugin<
-  'mediaEmbed',
-  BaseMediaPluginOptions,
-  MediaEmbedElement,
-  MediaCommands<ProviderMediaInsertInput>,
-  MediaApi,
-  MediaEmbedPluginState
->({
-  __nodeType: pluginNodeType<MediaEmbedElement>(),
-  activate: ({ editor, onCleanup, options, state }) => {
-    (onCleanup as (fn: () => void) => void)(
-      registerMediaPluginConfig(
-        editor as Editor,
-        'mediaEmbed',
-        options as BaseMediaPluginOptions,
-        state as StateStore<MediaPluginState> | undefined
-      )
-    );
-  },
-  api: createMediaPluginApi('mediaEmbed'),
-  initialState: () => ({
-    ...createMediaInitialState(),
-    transformUrl: extractMediaEmbedInput,
-  }),
-  key: 'mediaEmbed',
-  node: mediaNode('mediaEmbed'),
-  formats: mediaFormats('mediaEmbed'),
-  options: { ...DEFAULT_MEDIA_OPTIONS, transformUrl: extractMediaEmbedInput },
-  update: createMediaPluginUpdate('mediaEmbed'),
-});
+export const BaseMediaEmbedPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<BaseMediaPluginOptions>({
+    build: ({ options }) => buildMediaFacets('mediaEmbed', options),
+    key: 'mediaEmbed',
+    options: { ...DEFAULT_MEDIA_OPTIONS, transformUrl: extractMediaEmbedInput },
+  });
 
 /** Element node representing a third-party media embed block. */
 export type MediaEmbedElement = ElementNode & {
@@ -1570,10 +1560,12 @@ const IMAGE_ONLY_PROPS = new Set([
 
 const LOCAL_MEDIA_URL_RE = /^data:|^blob:(?:null\/|[a-z][\d+.a-z-]*:)/iu;
 
-const MEDIA_GUARD_EFFECT_TYPE = Object.freeze({
-  history: 'skip',
-  key: 'mediaGuard',
-});
+const MEDIA_GUARD_EFFECT_TYPE =
+  /*#__PURE__*/
+  defineEffect<MediaGuardCommitEffect>({
+    history: 'skip',
+    key: 'mediaGuard',
+  });
 
 type QueuedMediaImport = Readonly<{
   caption: readonly Descendant[];
@@ -2030,408 +2022,439 @@ function createMediaGuardCapability(
   };
 }
 
-const DEFAULT_MEDIA_GUARD_OPTIONS: MediaGuardPluginOptions = {};
+const DEFAULT_MEDIA_GUARD_OPTIONS: MediaGuardPluginOptions = {
+  canRehostImage: undefined,
+  isAllowedUrl: undefined,
+  isMediaElement: undefined,
+  maxRemoteImports: undefined,
+  onReject: undefined,
+  refillContainers: undefined,
+  rehostImage: undefined,
+  urlFields: undefined,
+};
+
+interface MediaGuardRuntime {
+  closed: boolean;
+  readonly inFlight: Map<NodeKey, AbortController>;
+  insertDataDepth: number;
+}
+
+const MEDIA_GUARD_RUNTIMES =
+  /*#__PURE__*/
+  new WeakMap<Editor, MediaGuardRuntime>();
+
+function getMediaGuardRuntime(editor: Editor): MediaGuardRuntime {
+  let rt = MEDIA_GUARD_RUNTIMES.get(editor);
+  if (!rt) {
+    rt = { closed: false, inFlight: new Map(), insertDataDepth: 0 };
+    MEDIA_GUARD_RUNTIMES.set(editor, rt);
+  }
+  return rt;
+}
+
+const isImageElement = (el: ElementNode): boolean =>
+  el.type === 'image' || el.type === 'img';
+
+const collectMatchingImages = (
+  nodesReader: (rootName: string) => readonly Descendant[],
+  getKey: (el: ElementNode) => NodeKey | null | undefined,
+  roots: readonly string[],
+  urls: ReadonlySet<string>
+): Array<{ element: ElementNode; key: NodeKey; url: string }> => {
+  const found: Array<{ element: ElementNode; key: NodeKey; url: string }> = [];
+  const walk = (nodes: readonly Descendant[]) => {
+    for (const n of nodes) {
+      if (!isElementNode(n)) continue;
+      const rec = n as Record<string, unknown>;
+      const url = typeof rec.url === 'string' ? rec.url : '';
+      if (isImageElement(n) && urls.has(url)) {
+        const key = getKey(n);
+        if (key) found.push({ element: n, key, url });
+      }
+      if (n.children.length > 0) walk(n.children);
+    }
+  };
+  for (const rootName of roots) {
+    walk(nodesReader(rootName));
+  }
+  return found;
+};
 
 /** Headless plugin enforcing media URL allowlists and remote image rehosting. */
-export const MediaGuardPlugin = definePlugin({
-  api: ({ options }) => {
-    const { isAllowedUrl } = resolveMediaGuardPolicy(options);
-    return {
-      validateUrl: (url: string): MediaGuardUrlValidation =>
-        checkMediaUrl(url, isAllowedUrl),
-    };
-  },
-  capabilities: (options) => [createMediaGuardCapability(options)],
-  key: 'media_guard',
-  options: DEFAULT_MEDIA_GUARD_OPTIONS,
-}).extend(({ editor, options }) => {
-  const ed = editor;
-  const settings = resolveMediaGuardPolicy(options ?? {});
-  let closed = false;
-  let insertDataDepth = 0;
-  const inFlight = new Map<NodeKey, AbortController>();
+export const MediaGuardPlugin =
+  /*#__PURE__*/
+  definePlugin<MediaGuardPluginOptions>({
+    build: ({ options }) => {
+      const settings = resolveMediaGuardPolicy(options ?? {});
 
-  const isImageElement = (el: ElementNode): boolean =>
-    el.type === 'image' || el.type === 'img';
+      const isLiveDraft = (ed: Editor, key: NodeKey): boolean =>
+        isImageUploadDraft(nodesGet(ed, key)?.[0]);
 
-  const isLiveDraft = (key: NodeKey): boolean =>
-    isImageUploadDraft(nodesGet(ed, key)?.[0]);
+      const isProposingOrPreview = (ed: Editor): boolean => {
+        const authored = ed.getPort(AuthoredPolicyPort);
+        if (authored?.getMode() === 'suggesting') return true;
+        const viewAuthored = getEditorViewAuthored(ed);
+        return Boolean(
+          viewAuthored &&
+          (viewAuthored.intent === 'propose' || 'preview' in viewAuthored)
+        );
+      };
 
-  const isProposingOrPreview = (): boolean => {
-    const authored = ed.getPort(AuthoredPolicyPort);
-    if (authored?.getMode() === 'suggesting') return true;
-    const viewAuthored = getEditorViewAuthored(ed);
-    return Boolean(
-      viewAuthored &&
-      (viewAuthored.intent === 'propose' || 'preview' in viewAuthored)
-    );
-  };
-
-  const applyEditUpdate = (fn: (tx: Transaction) => void): boolean => {
-    if (closed || ed.state.readOnly) return false;
-    const authored = ed.getPort(AuthoredPolicyPort) as
-      | {
-          readonly withViewAuthored?: <T>(
-            view: { readonly intent: 'edit' | 'propose' },
-            cb: () => T
-          ) => T;
-        }
-      | undefined;
-    const runTx = () =>
-      ed.tx(fn, {
-        history: 'skip',
-        origin: 'media-guard:complete',
-        save: false,
-        tags: ['history-absorb-deleted'],
-      });
-    try {
-      const committed =
-        typeof authored?.withViewAuthored === 'function'
-          ? authored.withViewAuthored({ intent: 'edit' }, runTx)
-          : runTx();
-      return committed !== null;
-    } catch (error) {
-      if (error instanceof Error && error.name === 'EditorReadOnlyError') {
-        return false;
-      }
-      throw error;
-    }
-  };
-
-  const runImportBatch = (batch: readonly QueuedMediaImport[]) => {
-    const { isAllowedUrl, onReject, rehostImage } = settings;
-    if (!rehostImage || batch.length === 0) return;
-
-    const byUrl = new Map<string, QueuedMediaImport[]>();
-    for (const item of batch) {
-      const list = byUrl.get(item.url);
-      if (list) list.push(item);
-      else byUrl.set(item.url, [item]);
-    }
-
-    const failedUrls: string[] = [];
-    const tasks = [...byUrl.entries()].map(async ([url, items]) => {
-      const controller = new AbortController();
-      for (const item of items) inFlight.set(item.draftKey, controller);
-
-      try {
-        let importedUrl: string;
+      const applyEditUpdate = (
+        ed: Editor,
+        rt: MediaGuardRuntime,
+        fn: (tx: Transaction) => void
+      ): boolean => {
+        if (rt.closed || ed.state.readOnly) return false;
+        const authored = ed.getPort(AuthoredPolicyPort) as
+          | {
+              readonly withViewAuthored?: <T>(
+                view: { readonly intent: 'edit' | 'propose' },
+                cb: () => T
+              ) => T;
+            }
+          | undefined;
+        const runTx = () =>
+          ed.tx(fn, {
+            history: 'skip',
+            origin: 'media-guard:complete',
+            save: false,
+            tags: ['history-absorb-deleted'],
+          });
         try {
-          importedUrl = await rehostImage(url, { signal: controller.signal });
-          if (
-            typeof importedUrl !== 'string' ||
-            !importedUrl.trim() ||
-            (isAllowedUrl && !isAllowedUrl(importedUrl))
-          ) {
-            throw new Error('Rehosted image URL did not satisfy media policy');
+          const committed =
+            typeof authored?.withViewAuthored === 'function'
+              ? authored.withViewAuthored({ intent: 'edit' }, runTx)
+              : runTx();
+          return committed !== null;
+        } catch (error) {
+          if (error instanceof Error && error.name === 'EditorReadOnlyError') {
+            return false;
           }
-        } catch {
-          if (closed || controller.signal.aborted) return;
-          const live = items.filter((item) => isLiveDraft(item.draftKey));
-          if (live.length === 0) return;
-          const removed = applyEditUpdate((tx) => {
-            for (const item of live) {
-              if (isImageUploadDraft(nodesGet(tx, item.draftKey)?.[0])) {
-                safeRemoveOrRefillDraft(tx, item.draftKey, 'paragraph');
+          throw error;
+        }
+      };
+
+      const runImportBatch = (
+        ed: Editor,
+        rt: MediaGuardRuntime,
+        batch: readonly QueuedMediaImport[]
+      ) => {
+        const { isAllowedUrl, onReject, rehostImage } = settings;
+        if (!rehostImage || batch.length === 0) return;
+
+        const byUrl = new Map<string, QueuedMediaImport[]>();
+        for (const item of batch) {
+          const list = byUrl.get(item.url);
+          if (list) list.push(item);
+          else byUrl.set(item.url, [item]);
+        }
+
+        const failedUrls: string[] = [];
+        const tasks = [...byUrl.entries()].map(async ([url, items]) => {
+          const controller = new AbortController();
+          for (const item of items) rt.inFlight.set(item.draftKey, controller);
+
+          try {
+            let importedUrl: string;
+            try {
+              importedUrl = await rehostImage(url, {
+                signal: controller.signal,
+              });
+              if (
+                typeof importedUrl !== 'string' ||
+                !importedUrl.trim() ||
+                (isAllowedUrl && !isAllowedUrl(importedUrl))
+              ) {
+                throw new Error(
+                  'Rehosted image URL did not satisfy media policy'
+                );
+              }
+            } catch {
+              if (rt.closed || controller.signal.aborted) return;
+              const live = items.filter((item) =>
+                isLiveDraft(ed, item.draftKey)
+              );
+              if (live.length === 0) return;
+              const removed = applyEditUpdate(ed, rt, (tx) => {
+                for (const item of live) {
+                  if (isImageUploadDraft(nodesGet(tx, item.draftKey)?.[0])) {
+                    safeRemoveOrRefillDraft(tx, item.draftKey, 'paragraph');
+                  }
+                }
+              });
+              if (removed) failedUrls.push(url);
+              return;
+            }
+
+            if (rt.closed || controller.signal.aborted) return;
+
+            applyEditUpdate(ed, rt, (tx) => {
+              for (const item of items) {
+                const target = nodesGet(tx, item.draftKey);
+                if (!target || !isImageUploadDraft(target[0])) continue;
+                nodesSet(
+                  tx,
+                  {
+                    ...item.properties,
+                    kind: undefined,
+                    type: item.elementType,
+                    url: importedUrl,
+                  },
+                  { at: target[1] }
+                );
+                if (hasNonEmptyMediaChildren(item.caption)) {
+                  nodesReplaceChildren(tx, item.caption, { at: target[1] });
+                }
+              }
+            });
+          } finally {
+            for (const item of items) {
+              if (rt.inFlight.get(item.draftKey) === controller) {
+                rt.inFlight.delete(item.draftKey);
               }
             }
-          });
-          if (removed) failedUrls.push(url);
-          return;
-        }
+          }
+        });
 
-        if (closed || controller.signal.aborted) return;
+        void Promise.allSettled(tasks).then(() => {
+          if (!rt.closed && failedUrls.length > 0) {
+            onReject?.({
+              reason: 'import-failed',
+              urls: failedUrls,
+            });
+          }
+        });
+      };
 
-        applyEditUpdate((tx) => {
-          for (const item of items) {
-            const target = nodesGet(tx, item.draftKey);
-            if (!target || !isImageUploadDraft(target[0])) continue;
-            nodesSet(
-              tx,
-              {
-                ...item.properties,
-                kind: undefined,
-                type: item.elementType,
-                url: importedUrl,
-              },
-              { at: target[1] }
-            );
-            if (hasNonEmptyMediaChildren(item.caption)) {
-              nodesReplaceChildren(tx, item.caption, { at: target[1] });
+      return [
+        provide(capabilityFacet, createMediaGuardCapability(options)),
+        provide(lifecycleFacet, {
+          key: 'media_guard',
+          mount: ({ editor: ed }) => {
+            const session = getRawSession(ed);
+            const rt = getMediaGuardRuntime(ed);
+            rt.closed = false;
+            MEDIA_GUARD_OPTIONS_BY_SESSION.set(session, options ?? {});
+            return () => {
+              if (
+                MEDIA_GUARD_OPTIONS_BY_SESSION.get(session) === (options ?? {})
+              ) {
+                MEDIA_GUARD_OPTIONS_BY_SESSION.delete(session);
+              }
+              rt.closed = true;
+              for (const ac of new Set(rt.inFlight.values())) ac.abort();
+              rt.inFlight.clear();
+            };
+          },
+        }),
+        override(InsertData, ({ next, tx }) => {
+          const { editor: ed } = resolveMediaTarget(tx);
+          const rt = getMediaGuardRuntime(ed);
+          rt.insertDataDepth += 1;
+          try {
+            return next();
+          } finally {
+            rt.insertDataDepth -= 1;
+          }
+        }),
+        override(ReplaceSlice, ({ input, next, tx }) => {
+          const { isAllowedUrl } = settings;
+          if (!isAllowedUrl) return next();
+
+          const rawSlice = input?.slice as
+            | {
+                readonly content?: unknown;
+                readonly fragment?: unknown;
+                readonly openEnd?: unknown;
+                readonly openStart?: unknown;
+                readonly roots?: unknown;
+              }
+            | null
+            | undefined;
+          if (!rawSlice || typeof rawSlice !== 'object') return next();
+          const sliceContent: readonly Descendant[] = Array.isArray(
+            rawSlice.content
+          )
+            ? rawSlice.content
+            : Array.isArray(rawSlice.fragment)
+              ? rawSlice.fragment
+              : [];
+          const sliceRoots =
+            rawSlice.roots && typeof rawSlice.roots === 'object'
+              ? (rawSlice.roots as Readonly<
+                  Record<string, readonly Descendant[]>
+                >)
+              : undefined;
+
+          const { editor: ed } = resolveMediaTarget(tx);
+          const rt = getMediaGuardRuntime(ed);
+          const readOnly = Boolean(
+            ed.state.readOnly || getSurfaceRuntime(ed)?.isReadOnly()
+          );
+          const proposing = isProposingOrPreview(ed);
+          const hasUploadPlugin = hasPlugin(ed, 'upload');
+          const canRehost =
+            hasUploadPlugin &&
+            Boolean(settings.rehostImage) &&
+            !rt.closed &&
+            !readOnly &&
+            !proposing;
+          const deferLocal =
+            !readOnly &&
+            !proposing &&
+            rt.insertDataDepth > 0 &&
+            hasUploadPlugin;
+          const isMedia =
+            settings.isMediaElement ?? isDefaultGuardedMediaElement;
+          const canRehostUrl =
+            settings.canRehostImage ?? isDefaultRehostableImageUrl;
+          const { maxRemoteImports } = settings;
+          const refillContainers = new Set(settings.refillContainers);
+
+          const classify = (el: ElementNode): MediaSliceAction => {
+            if (!isMedia(el)) return { kind: 'keep' };
+            const rec = el as Record<string, unknown>;
+            const bad: string[] = [];
+            for (const field of settings.urlFields) {
+              const value = rec[field];
+              if (
+                typeof value === 'string' &&
+                value.trim() &&
+                !isAllowedUrl(value)
+              ) {
+                bad.push(value);
+              }
             }
-          }
-        });
-      } finally {
-        for (const item of items) {
-          if (inFlight.get(item.draftKey) === controller) {
-            inFlight.delete(item.draftKey);
-          }
-        }
-      }
-    });
+            if (bad.length === 0) return { kind: 'keep' };
+            const url = typeof rec.url === 'string' ? rec.url : '';
+            if (
+              deferLocal &&
+              isImageElement(el) &&
+              bad.length === 1 &&
+              LOCAL_MEDIA_URL_RE.test(url)
+            ) {
+              return { kind: 'keep' };
+            }
+            if (
+              canRehost &&
+              isImageElement(el) &&
+              bad.length === 1 &&
+              url &&
+              canRehostUrl(url)
+            ) {
+              return { kind: 'rehost', url };
+            }
+            return { kind: 'drop', url: bad[0] };
+          };
 
-    void Promise.allSettled(tasks).then(() => {
-      if (!closed && failedUrls.length > 0) {
-        onReject?.({
-          reason: 'import-failed',
-          urls: failedUrls,
-        });
-      }
-    });
-  };
-
-  const collectMatchingImages = (
-    nodesReader: (rootName: string) => readonly Descendant[],
-    getKey: (el: ElementNode) => NodeKey | null | undefined,
-    roots: readonly string[],
-    urls: ReadonlySet<string>
-  ): Array<{ element: ElementNode; key: NodeKey; url: string }> => {
-    const found: Array<{ element: ElementNode; key: NodeKey; url: string }> =
-      [];
-    const walk = (nodes: readonly Descendant[]) => {
-      for (const n of nodes) {
-        if (!isElementNode(n)) continue;
-        const rec = n as Record<string, unknown>;
-        const url = typeof rec.url === 'string' ? rec.url : '';
-        if (isImageElement(n) && urls.has(url)) {
-          const key = getKey(n);
-          if (key) found.push({ element: n, key, url });
-        }
-        if (n.children.length > 0) walk(n.children);
-      }
-    };
-    for (const rootName of roots) {
-      walk(nodesReader(rootName));
-    }
-    return found;
-  };
-
-  return {
-    activate: ({
-      onCleanup,
-    }: {
-      readonly onCleanup: (fn: () => void) => void;
-    }) => {
-      const session = getRawSession(ed);
-      MEDIA_GUARD_OPTIONS_BY_SESSION.set(session, options ?? {});
-      onCleanup(() => {
-        if (MEDIA_GUARD_OPTIONS_BY_SESSION.get(session) === (options ?? {})) {
-          MEDIA_GUARD_OPTIONS_BY_SESSION.delete(session);
-        }
-        closed = true;
-        for (const ac of new Set(inFlight.values())) ac.abort();
-        inFlight.clear();
-      });
-    },
-    commands: ({
-      around,
-    }: {
-      readonly around: (cmd: string, fn: (ctx: any) => any) => any;
-    }) => [
-      around('insertData', ({ next }) => {
-        insertDataDepth += 1;
-        try {
-          return next();
-        } finally {
-          insertDataDepth -= 1;
-        }
-      }),
-      around('replaceSlice', ({ input, next, state }) => {
-        const { isAllowedUrl } = settings;
-        if (!isAllowedUrl) return next();
-
-        const rawSlice = input?.slice;
-        if (!rawSlice || typeof rawSlice !== 'object') return next();
-        const sliceContent: readonly Descendant[] = Array.isArray(
-          rawSlice.content
-        )
-          ? rawSlice.content
-          : Array.isArray(rawSlice.fragment)
-            ? rawSlice.fragment
-            : [];
-        const sliceRoots =
-          rawSlice.roots && typeof rawSlice.roots === 'object'
-            ? (rawSlice.roots as Readonly<
-                Record<string, readonly Descendant[]>
-              >)
+          const scan = {
+            droppedUrls: [] as string[],
+            importCount: 0,
+            importUrls: new Set<string>(),
+            overCapUrls: [] as string[],
+          };
+          const sanitizeOpts = {
+            maxRemoteImports,
+            paragraphType: 'paragraph',
+            refillContainers,
+          };
+          const contentRes = sanitizeMediaNodes(
+            sliceContent,
+            classify,
+            sanitizeOpts,
+            scan
+          );
+          let rootsChanged = false;
+          const nextRoots = sliceRoots
+            ? Object.fromEntries(
+                Object.entries(sliceRoots).map(([k, nodes]) => {
+                  const res = sanitizeMediaNodes(
+                    nodes,
+                    classify,
+                    sanitizeOpts,
+                    scan
+                  );
+                  if (res.changed) rootsChanged = true;
+                  return [k, res.nodes];
+                })
+              )
             : undefined;
 
-        const readOnly = Boolean(
-          ed.state.readOnly || state?.view?.isReadOnly?.()
-        );
-        const proposing = isProposingOrPreview();
-        const hasUploadPlugin = Boolean(ed.kit?.pluginsByKey?.has('upload'));
-        const canRehost =
-          hasUploadPlugin &&
-          Boolean(settings.rehostImage) &&
-          !closed &&
-          !readOnly &&
-          !proposing;
-        const deferLocal =
-          !readOnly && !proposing && insertDataDepth > 0 && hasUploadPlugin;
-        const isMedia = settings.isMediaElement ?? isDefaultGuardedMediaElement;
-        const canRehostUrl =
-          settings.canRehostImage ?? isDefaultRehostableImageUrl;
-        const { maxRemoteImports } = settings;
-        const refillContainers = new Set(settings.refillContainers);
-
-        const classify = (el: ElementNode): MediaSliceAction => {
-          if (!isMedia(el)) return { kind: 'keep' };
-          const rec = el as Record<string, unknown>;
-          const bad: string[] = [];
-          for (const field of settings.urlFields) {
-            const value = rec[field];
-            if (
-              typeof value === 'string' &&
-              value.trim() &&
-              !isAllowedUrl(value)
-            ) {
-              bad.push(value);
-            }
-          }
-          if (bad.length === 0) return { kind: 'keep' };
-          const url = typeof rec.url === 'string' ? rec.url : '';
           if (
-            deferLocal &&
-            isImageElement(el) &&
-            bad.length === 1 &&
-            LOCAL_MEDIA_URL_RE.test(url)
+            !contentRes.changed &&
+            !rootsChanged &&
+            scan.importUrls.size === 0
           ) {
-            return { kind: 'keep' };
+            return next();
           }
-          if (
-            canRehost &&
-            isImageElement(el) &&
-            bad.length === 1 &&
-            url &&
-            canRehostUrl(url)
-          ) {
-            return { kind: 'rehost', url };
-          }
-          return { kind: 'drop', url: bad[0] };
-        };
 
-        const scan = {
-          droppedUrls: [] as string[],
-          importCount: 0,
-          importUrls: new Set<string>(),
-          overCapUrls: [] as string[],
-        };
-        const sanitizeOpts = {
-          maxRemoteImports,
-          paragraphType: 'paragraph',
-          refillContainers,
-        };
-        const contentRes = sanitizeMediaNodes(
-          sliceContent,
-          classify,
-          sanitizeOpts,
-          scan
-        );
-        let rootsChanged = false;
-        const nextRoots = sliceRoots
-          ? Object.fromEntries(
-              Object.entries(sliceRoots).map(([k, nodes]) => {
-                const res = sanitizeMediaNodes(
-                  nodes,
-                  classify,
-                  sanitizeOpts,
-                  scan
-                );
-                if (res.changed) rootsChanged = true;
-                return [k, res.nodes];
-              })
-            )
-          : undefined;
-
-        if (
-          !contentRes.changed &&
-          !rootsChanged &&
-          scan.importUrls.size === 0
-        ) {
-          return next();
-        }
-
-        const txHost = state as {
-          readonly transaction: ((fn: (tx: Transaction) => void) => unknown) & {
-            readonly extend: (
-              base: unknown,
-              fn: (tx: Transaction) => void
-            ) => unknown;
-          };
-        };
-
-        if (contentRes.nodes.length === 0) {
-          txHost.transaction((tx) => {
-            tx.effects.emit(MEDIA_GUARD_EFFECT_TYPE, {
+          if (contentRes.nodes.length === 0) {
+            tx.emit(MEDIA_GUARD_EFFECT_TYPE, {
               droppedUrls: scan.droppedUrls,
               imports: [],
               maxRemoteImports,
               overCapUrls: scan.overCapUrls,
             });
-          });
-          return true;
-        }
+            return true;
+          }
 
-        const sliceArg =
-          contentRes.changed || rootsChanged
-            ? {
-                ...input,
-                slice: {
-                  content: contentRes.nodes,
-                  openEnd: contentRes.lastRemoved
-                    ? 0
-                    : Math.min(
-                        typeof rawSlice.openEnd === 'number'
-                          ? rawSlice.openEnd
-                          : 0,
-                        maxMediaEdgeDepth(contentRes.nodes, 'end')
-                      ),
-                  openStart: contentRes.firstRemoved
-                    ? 0
-                    : Math.min(
-                        typeof rawSlice.openStart === 'number'
-                          ? rawSlice.openStart
-                          : 0,
-                        maxMediaEdgeDepth(contentRes.nodes, 'start')
-                      ),
-                  ...(nextRoots ? { roots: nextRoots } : {}),
-                },
-              }
-            : input;
+          const sliceArg =
+            contentRes.changed || rootsChanged
+              ? {
+                  ...input,
+                  slice: {
+                    content: contentRes.nodes,
+                    openEnd: contentRes.lastRemoved
+                      ? 0
+                      : Math.min(
+                          typeof rawSlice.openEnd === 'number'
+                            ? rawSlice.openEnd
+                            : 0,
+                          maxMediaEdgeDepth(contentRes.nodes, 'end')
+                        ),
+                    openStart: contentRes.firstRemoved
+                      ? 0
+                      : Math.min(
+                          typeof rawSlice.openStart === 'number'
+                            ? rawSlice.openStart
+                            : 0,
+                          maxMediaEdgeDepth(contentRes.nodes, 'start')
+                        ),
+                    ...(nextRoots ? { roots: nextRoots } : {}),
+                  },
+                }
+              : input;
 
-        if (scan.importUrls.size === 0) {
+          if (scan.importUrls.size === 0) {
+            const pasted = next(sliceArg);
+            if (!pasted) return false;
+            tx.emit(MEDIA_GUARD_EFFECT_TYPE, {
+              droppedUrls: scan.droppedUrls,
+              imports: [],
+              maxRemoteImports,
+              overCapUrls: scan.overCapUrls,
+            });
+            return pasted;
+          }
+
+          const sel = tx.selection();
+          const targetRoot = sel?.kind === 'text' ? sel.root : undefined;
+          const roots: string[] = [
+            targetRoot && targetRoot !== 'main' ? targetRoot : 'main',
+            ...(sliceRoots ? Object.keys(sliceRoots) : []),
+          ];
+          const existing = new Set(
+            collectMatchingImages(
+              (r) => (r === 'main' ? tx.children() : tx.children(r)),
+              (el) => tx.key(el) as NodeKey,
+              roots,
+              scan.importUrls
+            ).map((m) => m.key)
+          );
           const pasted = next(sliceArg);
-          return pasted === false
-            ? false
-            : txHost.transaction.extend(pasted, (tx: Transaction) => {
-                tx.effects.emit(MEDIA_GUARD_EFFECT_TYPE, {
-                  droppedUrls: scan.droppedUrls,
-                  imports: [],
-                  maxRemoteImports,
-                  overCapUrls: scan.overCapUrls,
-                });
-              });
-        }
+          if (!pasted) return false;
 
-        const sel = state.selection?.();
-        const targetRoot = sel?.kind === 'text' ? sel.root : undefined;
-        const roots: string[] = [
-          targetRoot && targetRoot !== 'main' ? targetRoot : 'main',
-          ...(sliceRoots ? Object.keys(sliceRoots) : []),
-        ];
-        const existing = new Set(
-          collectMatchingImages(
-            (r) => (r === 'main' ? childrenGet(ed) : (rootGet(ed, r) ?? [])),
-            (el) => nodeKey(ed, el),
-            roots,
-            scan.importUrls
-          ).map((m) => m.key)
-        );
-        const pasted = next(sliceArg);
-        if (pasted === false) return false;
-
-        return txHost.transaction.extend(pasted, (tx: Transaction) => {
           const added = collectMatchingImages(
             (r) => (r === 'main' ? tx.children() : tx.children(r)),
             (el) => tx.key(el) as NodeKey,
@@ -2487,59 +2510,53 @@ export const MediaGuardPlugin = definePlugin({
             }
           }
 
-          tx.effects.emit(MEDIA_GUARD_EFFECT_TYPE, {
+          tx.emit(MEDIA_GUARD_EFFECT_TYPE, {
             droppedUrls,
             imports: imports.reverse(),
             maxRemoteImports,
             overCapUrls: scan.overCapUrls,
           });
-        });
-      }),
-    ],
-    on: {
-      commit({
-        commit,
-      }: {
-        readonly commit: {
-          readonly effects?: ReadonlyArray<{
-            readonly type: unknown;
-            readonly value: unknown;
-          }>;
-        };
-      }) {
-        if (closed) return;
-        for (const [key, ac] of inFlight) {
-          if (!isLiveDraft(key)) {
-            inFlight.delete(key);
-            if (![...inFlight.values()].includes(ac)) ac.abort();
+          return pasted;
+        }),
+        provide(commitListener, ({ commit, editor: ed }) => {
+          const rt = getMediaGuardRuntime(ed);
+          if (rt.closed) return;
+          for (const [key, ac] of rt.inFlight) {
+            if (!isLiveDraft(ed, key)) {
+              rt.inFlight.delete(key);
+              if (![...rt.inFlight.values()].includes(ac)) ac.abort();
+            }
           }
-        }
-        const effects = commit.effects ?? [];
-        for (const eff of effects) {
-          if (eff.type !== MEDIA_GUARD_EFFECT_TYPE) continue;
-          const guardEffect = eff.value as MediaGuardCommitEffect;
-          const { droppedUrls, imports, maxRemoteImports, overCapUrls } =
-            guardEffect;
-          if (droppedUrls.length > 0) {
-            settings.onReject?.({ reason: 'not-allowed', urls: droppedUrls });
+          const effects = commit.effects ?? [];
+          for (const eff of effects) {
+            if (eff.type !== MEDIA_GUARD_EFFECT_TYPE) continue;
+            const guardEffect = eff.value as MediaGuardCommitEffect;
+            const { droppedUrls, imports, maxRemoteImports, overCapUrls } =
+              guardEffect;
+            if (droppedUrls.length > 0) {
+              settings.onReject?.({ reason: 'not-allowed', urls: droppedUrls });
+            }
+            if (overCapUrls.length > 0) {
+              settings.onReject?.({
+                maxRemoteImports,
+                reason: 'over-cap',
+                urls: overCapUrls,
+              });
+            }
+            if (imports.length > 0) {
+              runImportBatch(
+                ed,
+                rt,
+                imports.filter((item) => isLiveDraft(ed, item.draftKey))
+              );
+            }
           }
-          if (overCapUrls.length > 0) {
-            settings.onReject?.({
-              maxRemoteImports,
-              reason: 'over-cap',
-              urls: overCapUrls,
-            });
-          }
-          if (imports.length > 0) {
-            runImportBatch(
-              imports.filter((item) => isLiveDraft(item.draftKey))
-            );
-          }
-        }
-      },
+        }),
+      ];
     },
-  };
-});
+    key: 'media_guard',
+    options: DEFAULT_MEDIA_GUARD_OPTIONS,
+  });
 
 /** Media embed element extended with React alignment styling. */
 export interface MediaEmbedReactElement extends MediaEmbedElement {
@@ -2553,12 +2570,7 @@ export interface MediaEmbedReactElement extends MediaEmbedElement {
 }
 
 /** Media descriptors accepted by shared media controls. */
-export type MediaPlugin =
-  | typeof BaseAudioPlugin
-  | typeof BaseFilePlugin
-  | typeof BaseImagePlugin
-  | typeof BaseMediaEmbedPlugin
-  | typeof BaseVideoPlugin;
+export type MediaPlugin = typeof BaseAudioPlugin;
 
 export {
   BaseImagePlugin as ImagePlugin,

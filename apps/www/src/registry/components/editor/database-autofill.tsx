@@ -182,7 +182,7 @@ export function useDatabaseAutofill(
 
     void adapter
       .run(input)
-      .then((result) => {
+      .then((result: Parameters<typeof applyDatabaseAutofillResult>[2]) => {
         const { current } = latest;
 
         if (controller.signal.aborted || !current.database || !current.edit) {

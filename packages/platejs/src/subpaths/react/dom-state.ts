@@ -8,15 +8,27 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { CompiledKit, Editor as CoreEditor } from '../../core';
-import { getEditableElement } from '../../core';
+import {
+  type CompiledPlugins,
+  componentFacet,
+  type Editor as CoreEditor,
+  getEditableElement,
+  injectFacet,
+  slotFacet,
+} from '../../core';
 import { unwrapParentEditor } from '../../core/commit-pipeline';
-import { isObj } from '../../core/plugin-utils';
+import { getOrInit, isObj } from '../../core/plugin-utils';
 import type { MountedEditorHandle } from '../../dom';
 import { setLastFocusedModelEditor } from '../../react';
-import { assignRef, subscribeSet } from '../../react/plate-view-shared';
+import {
+  assignRef,
+  isInsideNonEditableDescendant,
+  subscribeSet,
+  syncAttr,
+} from '../../react/plate-view-shared';
 import { useContextOrControllerEditor } from './controller';
 import type { EditorRootProps } from './provider';
+import { reactContentRuntimeFacet } from './react-facets';
 
 interface EditorDomRuntimeState {
   readonly anchors: Map<string, HTMLElement>;
@@ -38,13 +50,12 @@ export { assignRef, isObj, unwrapParentEditor as unwrapModelEditor };
 export const NOOP = () => {};
 const RET_FALSE = () => false;
 
-export const CONTENT_RUNTIME = Symbol('react.content');
-export const configuredRuntimes =
-  /*#__PURE__*/
-  new WeakMap<object, ContentRuntime>();
 export const editorProviders =
   /*#__PURE__*/
   new WeakMap<object, typeof import('./provider').ScopedEditorRoot>();
+export const anchorTrackingHooks =
+  /*#__PURE__*/
+  new WeakMap<object, (view: CoreEditor) => void>();
 
 export interface ContentRuntime {
   readonly registry?: import('../../react').PlateViewStage;
@@ -63,33 +74,31 @@ export function registerDefaultRegistry(
 
 /** Collects optional React rendering capabilities attached by configured plugins. */
 export function findContentRuntime(
-  kit?: CompiledKit
+  plugins?: CompiledPlugins
 ): ContentRuntime | undefined {
   let registry: ContentRuntime['registry'];
   let Root: ContentRuntime['Root'];
   let wrapAttributes: ContentRuntime['wrapAttributes'];
-  for (const { source } of kit?.pluginsOrdered ?? []) {
-    if (!source) continue;
-    const rt =
-      CONTENT_RUNTIME in source
-        ? (source[CONTENT_RUNTIME] as ContentRuntime)
-        : configuredRuntimes.get(source);
-    if (!rt) continue;
-    registry ??= rt.registry;
-    Root ??= rt.Root;
-    wrapAttributes ??= rt.wrapAttributes;
-    if (registry && Root && wrapAttributes) break;
-  }
-  if (
-    !registry &&
-    defaultRegistryFactory &&
-    kit &&
-    (kit.components?.size ||
-      kit.slots?.has('wrapNode') ||
-      kit.slots?.has('wrapNodeChildren') ||
-      kit.injects?.length)
-  ) {
-    registry = defaultRegistryFactory();
+  if (plugins) {
+    for (const rt of plugins.getFacet(reactContentRuntimeFacet)) {
+      registry ??= rt.registry;
+      Root ??= rt.Root;
+      wrapAttributes ??= rt.wrapAttributes;
+      if (registry && Root && wrapAttributes) break;
+    }
+    if (!registry && defaultRegistryFactory) {
+      const comps = plugins.getFacet(componentFacet);
+      const slots = plugins.getFacet(slotFacet);
+      const injects = plugins.getFacet(injectFacet);
+      if (
+        comps.size ||
+        slots.has('wrapNode') ||
+        slots.has('wrapNodeChildren') ||
+        injects.length
+      ) {
+        registry = defaultRegistryFactory();
+      }
+    }
   }
   return registry || Root || wrapAttributes
     ? { registry, Root, wrapAttributes }
@@ -152,31 +161,23 @@ export const NAV_CLEANUP_BY_ROOT =
   /*#__PURE__*/
   new WeakMap<HTMLElement, () => void>();
 
-export function getOrCreateDomRuntime(
+export const getOrCreateDomRuntime = (
   editor: CoreEditor
-): EditorDomRuntimeState {
-  let state = EDITOR_DOM_RUNTIME.get(editor);
-  if (!state) {
-    EDITOR_DOM_RUNTIME.set(
-      editor,
-      (state = {
-        anchors: new Map(),
-        authored: undefined,
-        composing: false,
-        containerRef: { current: null },
-        editableElement: null,
-        editableRef: { current: null },
-        explicitScrollElement: null,
-        focused: false,
-        listeners: new Set(),
-        overlayOpen: false,
-        rootElement: null,
-        scrollElement: null,
-      })
-    );
-  }
-  return state;
-}
+): EditorDomRuntimeState =>
+  getOrInit(EDITOR_DOM_RUNTIME, editor, () => ({
+    anchors: new Map(),
+    authored: undefined,
+    composing: false,
+    containerRef: { current: null },
+    editableElement: null,
+    editableRef: { current: null },
+    explicitScrollElement: null,
+    focused: false,
+    listeners: new Set(),
+    overlayOpen: false,
+    rootElement: null,
+    scrollElement: null,
+  }));
 
 export function notifyDomRuntime(editor: CoreEditor): void {
   const state = EDITOR_DOM_RUNTIME.get(editor);
@@ -235,11 +236,12 @@ export const ReactUpdatePolicy =
 
 export function isDomElementEditorFocused(dom: HTMLElement | null): boolean {
   const active = dom?.ownerDocument.activeElement;
-  if (!dom || !active || (active !== dom && !dom.contains(active))) {
-    return false;
-  }
-  const ce = active === dom ? null : active.closest?.('[contenteditable]');
-  return !ce || ce === dom || ce.getAttribute('contenteditable') !== 'false';
+  return Boolean(
+    dom &&
+    active &&
+    (active === dom ||
+      (dom.contains(active) && !isInsideNonEditableDescendant(dom, active)))
+  );
 }
 
 export function useDomRuntimeValue<T>(
@@ -259,8 +261,9 @@ export function useDomRuntimeValue<T>(
 
 export const isEditorLike = (value: unknown): value is CoreEditor =>
   isObj(value) &&
-  typeof value.plugin === 'function' &&
-  typeof value.subscribe === 'function';
+  typeof value.update === 'function' &&
+  typeof value.subscribe === 'function' &&
+  'state' in value;
 
 export const subscribeOptionalEditor = (
   editor: CoreEditor | null,
@@ -271,20 +274,19 @@ type OverlayRec = readonly [Set<() => void>, Set<symbol>];
 const OVERLAY_RECS =
   /*#__PURE__*/
   new WeakMap<object, OverlayRec>();
-const getOverlayRec = (editor: object) => {
-  let rec = OVERLAY_RECS.get(editor);
-  if (!rec) OVERLAY_RECS.set(editor, (rec = [new Set(), new Set()]));
-  return rec;
-};
+const getOverlayRec = (editor: object) =>
+  getOrInit(OVERLAY_RECS, editor, (): OverlayRec => [new Set(), new Set()]);
 
 const syncOverlay = (editor: CoreEditor, [listeners, tokens]: OverlayRec) => {
   const open = tokens.size > 0;
   const rt = getOrCreateDomRuntime(editor);
   rt.overlayOpen = open;
-  const el = rt.editableElement;
-  if (el) {
-    if (open) el.setAttribute('data-editor-overlay-open', 'true');
-    else el.removeAttribute('data-editor-overlay-open');
+  if (rt.editableElement) {
+    syncAttr(
+      rt.editableElement,
+      'data-editor-overlay-open',
+      open ? 'true' : null
+    );
   }
   for (const fn of listeners) fn();
 };

@@ -25,6 +25,31 @@ import {
 import type { WidgetHoleInfo } from '../dom/types';
 
 const stripWs = (s: string) => s.replace(/\s+/g, '');
+const STATIC_PORTAL_SEL = `[${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`;
+const DIRECT_STATIC_PORTAL_SEL = `:scope > ${STATIC_PORTAL_SEL}`;
+const directStaticPortal = (host: HTMLElement | null | undefined) =>
+  host?.querySelector<HTMLElement>(DIRECT_STATIC_PORTAL_SEL) ?? null;
+const nodeToEl = (n: Node | null | undefined): HTMLElement | null =>
+  n ? (n.nodeType === 1 ? (n as HTMLElement) : n.parentElement) : null;
+const isVisibleMirroredPortal = (
+  portal: HTMLElement | null,
+  content: HTMLElement | null,
+  editable: HTMLElement
+) =>
+  Boolean(
+    portal &&
+    content &&
+    !isHiddenContentNode(portal, editable, true) &&
+    staticPortalMirrorsContent(portal, content)
+  );
+const edgeLeafPoint = (
+  model: ElementNode,
+  path: Path,
+  fromEnd: boolean
+): Point =>
+  fromEnd
+    ? findLastLeafPoint(model, path)
+    : { offset: 0, path: findFirstLeafPath(model.children, path) };
 
 function collectAllTextNodes(root: Node, out: Text[]): void {
   for (const child of root.childNodes) {
@@ -150,12 +175,8 @@ export function canCrossStaticWidget(
     return false;
   }
   const win = editable.ownerDocument.defaultView;
-  const domEl = (pt: Point) => {
-    const n = toDOM(pt)?.[0];
-    return n ? (n.nodeType === 1 ? (n as HTMLElement) : n.parentElement) : null;
-  };
-  const curEl = domEl(cur);
-  const nextEl = domEl(next);
+  const curEl = nodeToEl(toDOM(cur)?.[0]);
+  const nextEl = nodeToEl(toDOM(next)?.[0]);
   if (
     !nextEl?.isConnected ||
     !editable.contains(nextEl) ||
@@ -167,16 +188,15 @@ export function canCrossStaticWidget(
   }
   if (!isHiddenContentNode(nextEl, editable, true)) return true;
   const host = nextEl.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`);
-  const portal = host?.querySelector<HTMLElement>(
-    `:scope > [${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`
-  );
-  const content = host ? getWidgetContentEl(host) : null;
+  const portal = directStaticPortal(host);
   return Boolean(
     portal &&
-    content &&
     portal.getAttribute(ATTR_CE) !== 'false' &&
-    !isHiddenContentNode(portal, editable, true) &&
-    staticPortalMirrorsContent(portal, content)
+    isVisibleMirroredPortal(
+      portal,
+      host ? getWidgetContentEl(host) : null,
+      editable
+    )
   );
 }
 
@@ -185,19 +205,14 @@ export function isStaticWidgetNodeHidden(
   node: Node,
   editable: HTMLElement
 ): boolean {
-  const host = (
-    node.nodeType === 1 ? (node as HTMLElement) : node.parentElement
-  )?.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`);
-  const portal = host?.querySelector<HTMLElement>(
-    `:scope > [${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`
-  );
+  const host = nodeToEl(node)?.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`);
+  const portal = directStaticPortal(host);
   if (!host || !portal || !editable.contains(host)) return false;
   const content = getWidgetContentEl(host);
   return Boolean(
     content &&
     isHiddenContentNode(content, editable, true) &&
-    (!staticPortalMirrorsContent(portal, content) ||
-      isHiddenContentNode(portal, editable, true))
+    !isVisibleMirroredPortal(portal, content, editable)
   );
 }
 
@@ -209,9 +224,7 @@ export function resolveStaticWidgetTextPoint(
   node: Text,
   offset: number
 ): Point | null {
-  const sp = node.parentElement?.closest<HTMLElement>(
-    `[${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`
-  );
+  const sp = node.parentElement?.closest<HTMLElement>(STATIC_PORTAL_SEL);
   if (!sp || sp.closest(`[${ATTR_WIDGET_KEY}]`) !== ownerDomEl) return null;
   const content = getWidgetContentEl(ownerDomEl);
   if (
@@ -370,10 +383,9 @@ export function resolveVisibleStaticPoint(
     curPath: Path
   ): Point | null => {
     if (curDom.getAttribute('data-editor-void') === 'true') {
-      if (isHiddenContentNode(curDom, editable, true)) return null;
-      return fromEnd
-        ? findLastLeafPoint(curModel, curPath)
-        : { offset: 0, path: findFirstLeafPath(curModel.children, curPath) };
+      return isHiddenContentNode(curDom, editable, true)
+        ? null
+        : edgeLeafPoint(curModel, curPath, fromEnd);
     }
     if (curDom.hasAttribute(ATTR_WIDGET_KEY)) {
       const content = getWidgetContentEl(curDom);
@@ -384,22 +396,13 @@ export function resolveVisibleStaticPoint(
         return null;
       }
       if (content && isHiddenContentNode(content, editable, true)) {
-        const portal = curDom.querySelector<HTMLElement>(
-          `:scope > [${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`
-        );
-        if (
-          portal &&
-          !isHiddenContentNode(portal, editable, true) &&
-          staticPortalMirrorsContent(portal, content)
-        ) {
-          return fromEnd
-            ? findLastLeafPoint(curModel, curPath)
-            : {
-                offset: 0,
-                path: findFirstLeafPath(curModel.children, curPath),
-              };
-        }
-        return null;
+        return isVisibleMirroredPortal(
+          directStaticPortal(curDom),
+          content,
+          editable
+        )
+          ? edgeLeafPoint(curModel, curPath, fromEnd)
+          : null;
       }
     } else if (isHiddenContentNode(curDom, editable, true)) {
       return null;
@@ -466,7 +469,7 @@ export function syncStaticWidgetNav(
     if (!block.firstElementChild) return false;
     let marked = false;
     for (const portal of block.querySelectorAll<HTMLElement>(
-      `[${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`
+      STATIC_PORTAL_SEL
     )) {
       if (portal === skipPortal) continue;
       const host = portal.parentElement;
@@ -490,9 +493,7 @@ export function syncStaticWidgetNav(
     const block = getBlockEl(idx);
     if (!block) break;
     const portal = block.hasAttribute(ATTR_WIDGET_KEY)
-      ? block.querySelector<HTMLElement>(
-          `:scope > [${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`
-        )
+      ? directStaticPortal(block)
       : null;
     if (
       portal &&

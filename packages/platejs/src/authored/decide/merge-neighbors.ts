@@ -41,7 +41,7 @@ export function mergeNeighborsInTx(
         afterEmpty.type === left.type &&
         (left.type === 'link' ||
           left.type === 'a' ||
-          editor.kit.schema.isInline(left.type))
+          editor.state.schema.isInline(left.type))
       ) {
         tx.removeNodes(parentPath, rightIdx, 1, root);
         const updatedParent = getNodeAtDoc(tx.getValue(), parentPath, root);
@@ -57,7 +57,7 @@ export function mergeNeighborsInTx(
       left.type === right.type &&
       (left.type === 'link' ||
         left.type === 'a' ||
-        editor.kit.schema.isInline(left.type))
+        editor.state.schema.isInline(left.type))
     ) {
       const leftUrl = (left as Record<string, unknown>).url;
       const rightUrl = (right as Record<string, unknown>).url;

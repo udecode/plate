@@ -22,7 +22,6 @@ export interface EditorSurfaceRuntime {
   readonly getLastRefusal?: () => unknown;
   readonly getProjectedRead: () => ReadView;
   readonly getSession: () => InternalSession;
-  readonly hasReadMiddleware: (readName: string) => boolean;
   readonly historyMetaStack?: Array<{
     readonly merge?: boolean;
     readonly save?: boolean;
@@ -33,20 +32,7 @@ export interface EditorSurfaceRuntime {
   readonly isReadOnly: () => boolean;
   readonly isViewing: () => boolean;
   readonly isWriteBlocked: () => boolean;
-  readonly resolveInstalledPluginApi: (
-    keys: readonly string[]
-  ) => Record<string, unknown> | undefined;
   readonly rootName: () => string | undefined;
-  readonly runWithCommandMiddleware: <T>(
-    cmdName: string,
-    initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
-  ) => T;
-  readonly runWithReadMiddleware: <T>(
-    readName: string,
-    initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
-  ) => T;
   readonly scopedRoot?: string;
   readonly setFocused: (focused: boolean) => void;
   readonly tx: (

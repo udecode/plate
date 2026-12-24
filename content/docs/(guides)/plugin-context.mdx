@@ -1,226 +1,226 @@
 ---
 title: Plugin Context
-description: Use editor, plugin, store, API, and transaction context inside Plate plugins.
+description: Access editor instances, plugin options, element types, facets, and stores inside Plate plugins.
 ---
 
-Plugin context is the object Plate passes to plugin configuration callbacks,
-events, native capabilities, transaction commands, and render callbacks. It
-provides the resolved editor, current plugin name and schema handles, `api`,
-plugin store, and per-view state without reaching through global state. Use it
-inside plugin-owned code; use editor methods or React hooks when code runs
-outside a plugin callback.
+Plugins built with `definePlugin({ key, options?, requires?, conflicts?, build })`
+receive `{ options }` in `build()` and contribute facets and command overrides.
+At runtime, event handlers, lifecycle hooks, commands, and standalone helper
+functions access plugin state, options, element types, and facets through pure
+functions imported from `platejs` and React hooks imported from `platejs/react`.
 
-## Context shape
+## Runtime helpers
 
-`PluginContext` from `platejs/react` exposes the React `Editor` alongside the
-plugin's capabilities. Headless plugins created with `definePlugin` from
-`platejs` receive `BasePluginContext`, which exposes the same helper names with
-the headless `Editor` type from `platejs`.
+Every plugin lookup takes the editor (or transaction `tx`) and the plugin
+handle (or plugin key):
 
-| Property | Use for |
+| Helper | Use for |
 | --- | --- |
-| `editor` | The resolved editor instance. |
-| `plugin` | The resolved plugin configuration for the current plugin. |
-| `installed` | Whether this plugin is installed and enabled in the target editor. Check it on portals for optional plugins. |
-| `name` | Capability identity and API or update namespace. Never use it as an element type or property key. |
-| `schema.type` | Persisted element type for an element-owning plugin (`schema.element`). |
-| `schema.key` | Persisted mark key for a mark-owning plugin (`schema.mark`). |
-| `schema.properties` | Compiled handles for additional properties declared by the current plugin (`schema.properties`). |
-| `api` | API owned by the current plugin. |
-| `read` | State-bound reads owned by the current plugin. |
-| `update` | One-shot updates owned by the current plugin. |
-| `store` | Read, update, or subscribe to the current plugin's editor-local state. |
-| `viewStore` | Read, update, or subscribe to the current plugin's state in one view. Available in the `api` factory (`PluginApiContext` and `BasePluginApiContext`) and on the plugin portal. |
-| `viewStoreOf(state)`, `viewStoreOf(tx)` | Read or write the current plugin's state in the view a read state or transaction runs in. Available in capability factories (`read`, `update`, `on`, `decorate`) and `.extend` callbacks. |
-| `defineFormats(map)` | Bind self-owned HTML, Markdown, plain-text, and DOCX mappings to this plugin's inferred schema. |
-| `defineFormats(TargetPlugin, map)` | Bind a foreign mapping to an exact descriptor and inject its target. |
+| `hasPlugin(editor, Plugin)` | Check whether a plugin is installed and enabled on the editor. |
+| `pluginOptions(editor, Plugin)` | Read the merged options object for an installed plugin. |
+| `pluginElementType(editor, Plugin)` | Read the schema element type registered for a plugin (falling back to its `key`). |
+| `getPluginStore(editor, Plugin)` | Read, update, or subscribe to a plugin's per-editor reactive store. |
+| `getPluginViewStore(editor, Plugin)` | Read, update, or subscribe to a plugin's per-view reactive store. |
+| `facet(editor, MyFacet)` | Read the combined value contributed to any `Facet`. |
+| `usePluginStore(Plugin, key \| selector)` | Subscribe a React component to a plugin's per-editor store. |
+| `useViewStore(Plugin, key \| selector)` | Subscribe a React component to a plugin's per-view store. |
 
-## Plugin methods
+## Event and lifecycle handlers
 
-Event callbacks receive context plus the event or lifecycle payload. Use the
-context helpers instead of closing over editor state.
+DOM event handlers registered through `domEventFacet` receive the active
+`editor`, DOM `event`, and plugin `store`:
 
 ```ts title="counter-plugin.ts" showLineNumbers
-import { definePlugin } from 'platejs/react';
+import {
+  type StateStore,
+  definePlugin,
+  domEventFacet,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
 export type CounterPluginState = {
   count: number;
   enabled: boolean;
 };
 
-export const CounterPlugin = definePlugin('counter', {
-  initialState: {
-    count: 0,
-    enabled: true,
-  } satisfies CounterPluginState,
-  on: {
-    keyDown: ({ event, name, store }) => {
-      if (!store.get('enabled')) return;
+export const CounterPlugin = definePlugin({
+  key: 'counter',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: {
+        count: 0,
+        enabled: true,
+      } satisfies CounterPluginState,
+      key: 'counter',
+    }),
+    provide(domEventFacet, {
+      on: {
+        keyDown: ({
+          event,
+          store,
+        }: {
+          event: KeyboardEvent;
+          store: StateStore<CounterPluginState>;
+        }) => {
+          if (!store.get('enabled')) return;
 
-      if (event.key === '+') {
-        store.set((state) => {
-          state.count += 1;
-        });
-        console.info(`${name} count incremented`);
-      }
-    },
-  },
+          if (event.key === '+') {
+            store.set((state) => ({
+              count: state.count + 1,
+            }));
+          }
+        },
+      },
+      pluginKey: 'counter',
+    }),
+  ],
 });
 ```
 
 `store` is scoped to `CounterPlugin` in this example.
 
-## Plugin callbacks
+## Standalone helpers
 
-Configuration, native capability, selector, API, transaction, and editor
-override callbacks also receive plugin context.
+Pair a plugin with standalone functions that read `getPluginStore` or run
+transactions through `editor.update((tx) => ...)`:
 
 ```ts title="counter-plugin.ts" showLineNumbers
-import { definePlugin } from 'platejs/react';
+import {
+  type Editor,
+  definePlugin,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
 export type CounterPluginState = {
   count: number;
 };
 
-export const CounterPlugin = definePlugin('counter', {
-  initialState: {
-    count: 0,
-  } satisfies CounterPluginState,
-  api: ({ store }) => ({
-    isEmpty: () => store.get('count') === 0,
-  }),
-  selectors: {
-    label: (state) => `Count: ${state.count}`,
-  },
+export const CounterPlugin = definePlugin({
+  key: 'counter',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { count: 0 } satisfies CounterPluginState,
+      key: 'counter',
+    }),
+  ],
 });
+
+export const isCounterEmpty = (editor: Editor) =>
+  getPluginStore<CounterPluginState>(editor, CounterPlugin).get('count') === 0;
 ```
 
-Selectors are readable through `store.get` and subscribable through
-`usePluginStore`. They are pure state-first functions and cannot read the
-editor or another plugin.
+## Schema contributions
 
-## Property mutations
-
-Inside `update`, pass a property patch object. Plate infers each key and value
-from the current plugin and its required dependencies:
+Contribute element, mark, and property schemas inside `build()` using
+`schemaContribution`, `nodeSchema`, `markSchema`, or `propertySchema`:
 
 ```ts showLineNumbers
 import {
-  BaseParagraphPlugin,
   definePlugin,
   property,
   schema,
+  schemaContribution,
   target,
-  txLocate, nodesSet, nodesUnset } from 'platejs';
+} from 'platejs';
 
-export const LineHeightPlugin = definePlugin('lineHeight', {
-  schema: ({ targetElementTypes }) => ({
-    properties: {
-      lineHeight: schema.elementProperty(property.number(), {
-        target: target.types(targetElementTypes),
+export const LineHeightPlugin = definePlugin({
+  key: 'lineHeight',
+  build: () => [
+    schemaContribution(
+      ({ targetElementTypes }: { targetElementTypes: readonly string[] }) => ({
+        properties: {
+          lineHeight: schema.elementProperty(property.number(), {
+            target: target.types(targetElementTypes),
+          }),
+        },
       }),
-    },
-  }),
-  targetPlugins: [BaseParagraphPlugin],
-  update: ({ tx }) => ({
-    set: txLocate(false, (value: number) =>
-      nodesSet(tx, { lineHeight: value })
+      'lineHeight'
     ),
-    unset: () => nodesUnset(tx, 'lineHeight'),
-  }),
+  ],
 });
 ```
 
-Use the property handle's exact key as a computed object key for an aliased
-property. Prefix families and cross-node behavior belong in a semantic plugin
-update method.
-
-## Native capability inference
-
-Declare editor fields directly in the constructor or a staged `.extend()`
-callback. Their capability-specific helpers and Plate plugin context are
-inferred together. Extract domain inputs instead of passing the whole plugin
-context around.
-
-Use `definePlugin` from `platejs` for independently reusable headless Plate
-descriptors. See [Plugin Methods](/docs/plugin-methods#commands).
-
-## Format mapping inference
-
-Use `defineFormats` in the constructor's `formats` callback. That callback has
-its own narrow authoring context with `defineFormats` and the plugin's static
-`schema` bindings. It cannot read a live editor or store. Runtime mapping
-callbacks receive a frozen `pluginState`, mapping `registry`, schema view, and
-the context for that conversion operation.
+For a boolean text mark:
 
 ```ts title="strong-plugin.ts" showLineNumbers
-import { definePlugin, property } from 'platejs';
+import { definePlugin, property, schemaContribution } from 'platejs';
 
-export const StrongPlugin = definePlugin('strong', {
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        decode: () => true,
-        decodeOnly: true,
-        match: [{ tag: 'strong' }],
-      },
-    }),
-  schema: { mark: property.boolean() },
+export const StrongPlugin = definePlugin({
+  key: 'strong',
+  build: () => [
+    schemaContribution({ mark: property.boolean() }, 'strong'),
+  ],
 });
 ```
 
-The one-argument form owns self mappings. For a foreign contribution, call
-`defineFormats(TargetPlugin, map)`, and Plate injects the target into every
-HTML rule. The semantic keys are `html`, `markdown`, `plainText`, and `docx`.
-Use one HTML rule or a non-empty ordered rule tuple. Register whole-payload
-browser MIME handling through `dataTransferFormats`, not `defineFormats`. Do
-not annotate mapping callback parameters.
+Register format codecs through `htmlRule`, `markdownRule`, `docxRule`, and
+`plainTextRule` (which provide into `formatFacet`), and whole-payload browser
+MIME handlers through `dataTransferFormatFacet`.
 
-## Another plugin
+## Reading another plugin
 
-Use `editor.plugin(Plugin)` when plugin-owned code needs another plugin's
-consumer portal.
+Use `hasPlugin`, `pluginOptions`, `pluginElementType`, and `getPluginStore`
+when one plugin inspects another installed plugin:
 
 ```ts title="link-aware-plugin.ts" showLineNumbers
-import { definePlugin, LinkPlugin } from 'platejs/react';
+import {
+  type Editor,
+  definePlugin,
+  domEventFacet,
+  hasPlugin,
+  pluginElementType,
+  provide,
+} from 'platejs';
+import { LinkPlugin } from 'platejs/react';
 
-export const LinkAwarePlugin = definePlugin('linkAware', {
-  dependencies: [LinkPlugin],
-  on: {
-    keyDown: ({ editor, event }) => {
-      if (event.key !== 'Enter') return;
+export const LinkAwarePlugin = definePlugin({
+  key: 'linkAware',
+  requires: [LinkPlugin],
+  build: () => [
+    provide(domEventFacet, {
+      on: {
+        keyDown: ({ editor, event }: { editor: Editor; event: KeyboardEvent }) => {
+          if (event.key !== 'Enter') return;
+          if (!hasPlugin(editor, LinkPlugin)) return;
 
-      const link = editor.plugin(LinkPlugin);
-
-      console.info(`Link element type: ${link.schema.type}`);
-    },
-  },
+          console.info(
+            `Link element type: ${pluginElementType(editor, LinkPlugin)}`
+          );
+        },
+      },
+      pluginKey: 'linkAware',
+    }),
+  ],
 });
 ```
 
-Declare a dependency when the plugin cannot work without that capability. Plate
-installs dependencies before their dependents, so the portal is available in
-the handler. For optional integrations, check `editor.plugin(Plugin).installed`
+List mandatory dependencies in `requires` so Plate installs them before the
+dependent plugin. For optional integrations, check `hasPlugin(editor, Plugin)`
 first. Keep cross-plugin writes rare because they couple two plugins tightly.
 
 ## React components
 
-Use `useEditor()` inside a component rendered under `<EditorRoot>`, then call
-`editor.plugin(Plugin)` on the returned editor. The combined expression
-`useEditor().plugin(Plugin)` opens the plugin's flat consumer portal.
+Use `useEditor()` inside `<EditorRoot>` together with `hasPlugin`,
+`pluginOptions`, `usePluginStore`, and `useViewStore`:
 
 ```tsx title="counter-badge.tsx" showLineNumbers
+import { hasPlugin } from 'platejs';
 import { useEditor, usePluginStore } from 'platejs/react';
 
 import { CounterPlugin } from './counter-plugin';
 
 export function CounterBadge() {
-  const { name } = useEditor().plugin(CounterPlugin);
+  const editor = useEditor();
   const count = usePluginStore(CounterPlugin, 'count');
   const label = usePluginStore(CounterPlugin, 'label');
 
+  if (!hasPlugin(editor, CounterPlugin)) return null;
+
   return (
-    <span data-plugin-name={name}>
+    <span data-plugin-key={CounterPlugin.key}>
       {label} ({count})
     </span>
   );
@@ -228,7 +228,7 @@ export function CounterBadge() {
 ```
 
 Use a selector callback when a component needs a derived value from several
-state fields.
+state fields:
 
 ```tsx title="counter-status.tsx" showLineNumbers
 import { usePluginStore } from 'platejs/react';
@@ -268,93 +268,95 @@ export function CounterBadge({ editor }: { editor: Editor }) {
 ## Store state
 
 Plugin state is stored per editor. Updating one editor's plugin store does not
-update another editor.
+update another editor. Override default state for an app editor with
+`.configure({ initialState })`:
 
 ```ts title="counter-plugin.ts" showLineNumbers
-export const CounterPluginWithInitialCount = CounterPlugin.extend(
-  ({ store }) => ({
-    initialState: {
-      count: store.get().count + 1,
-    },
-  })
-);
+export const CounterPluginWithInitialCount = CounterPlugin.configure({
+  initialState: {
+    count: 1,
+    enabled: true,
+  },
+});
 ```
 
-`store.set` accepts either a partial object or a draft callback.
+`store.set` accepts a key/value pair, a partial object, or a draft callback:
 
 ```ts title="counter-actions.ts" showLineNumbers
-import type { Editor } from 'platejs/react';
+import { type Editor, getPluginStore } from 'platejs';
 
 import { CounterPlugin } from './counter-plugin';
 
+type CounterPluginState = {
+  count: number;
+  enabled: boolean;
+};
+
 export function resetCounter(editor: Editor) {
-  const { store } = editor.plugin(CounterPlugin);
+  const store = getPluginStore<CounterPluginState>(editor, CounterPlugin);
 
   store.set({
     count: 1,
   });
 
-  store.set((draft) => {
-    draft.count += 1;
-  });
+  store.set((draft) => ({
+    count: draft.count + 1,
+  }));
 }
 ```
 
-Plate throws when `store.get` or `usePluginStore` targets a missing state field
-or selector.
-
-Always pass the plugin descriptor to `usePluginStore`. A name-only object has
-no state contract for TypeScript to infer.
+Always pass the plugin handle to `usePluginStore` so TypeScript and runtime
+lookup target the exact plugin key.
 
 ## View state
 
-Every view of an editor shares its plugin state. When two `EditorRoot`
+Every view of an editor shares its plugin store. When two `EditorRoot`
 instances render one editor, state that belongs to one view, such as which
 sections are collapsed, goes in the plugin's view store instead. Declare it
-with `initialViewState`. Plate creates one copy for each view and one for the
-base editor.
+with `initialViewState` on `pluginStoreFacet`. Plate creates one copy for each
+view and one for the base editor.
 
 ```ts title="focus-mode-plugin.ts" showLineNumbers
-import { definePlugin } from 'platejs/react';
+import {
+  type Editor,
+  definePlugin,
+  getPluginViewStore,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
 export type FocusModeViewState = {
   enabled: boolean;
 };
 
-export const FocusModePlugin = definePlugin('focusMode', {
-  initialViewState: (): FocusModeViewState => ({
-    enabled: false,
-  }),
-  api: ({ viewStore }) => ({
-    isEnabled: () => viewStore.get('enabled'),
-  }),
-  read: ({ state, viewStoreOf }) => ({
-    isEnabled: () => viewStoreOf(state).get('enabled'),
-  }),
-  update: ({ tx, viewStoreOf }) => ({
-    toggle: () => {
-      viewStoreOf(tx).set((draft) => {
-        draft.enabled = !draft.enabled;
-      });
-    },
-  }),
+export const FocusModePlugin = definePlugin({
+  key: 'focusMode',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialViewState: (): FocusModeViewState => ({
+        enabled: false,
+      }),
+      key: 'focusMode',
+    }),
+  ],
 });
+
+export const isFocusModeEnabled = (editor: Editor) =>
+  getPluginViewStore<FocusModeViewState>(editor, FocusModePlugin).get(
+    'enabled'
+  );
+
+export const toggleFocusMode = (editor: Editor) => {
+  getPluginViewStore<FocusModeViewState>(editor, FocusModePlugin).set(
+    (draft) => ({
+      enabled: !draft.enabled,
+    })
+  );
+};
 ```
 
-The `api` factory receives `viewStore`, bound to the view the API is built for.
-The plugin portal exposes the same store as
-`editor.plugin(FocusModePlugin).viewStore`.
-
-A `.extend` callback and shared capability factories (`read`, `update`, `on`,
-`decorate`) have no `viewStore` because one plugin definition serves every
-view. A read or update reaches its view through `viewStoreOf`:
-`viewStoreOf(state)` returns a reader for the view that state belongs to, and
-`viewStoreOf(tx)` returns a writer for the view the transaction runs in.
-`viewStoreOf` does not accept an editor.
-
-A view store write takes effect immediately, so a later read in the same update
-sees it. It notifies only that view's subscribers and adds no history entry.
-Reconfiguring plugins resets every view's state to `initialViewState`.
+A view store write takes effect immediately, notifies only that view's
+subscribers, and adds no history entry.
 
 Every `EditorRoot` is one view. The `EditorContent` areas inside one
 `EditorRoot` share its view, so they share one caret and one view state. Two
@@ -369,12 +371,20 @@ selector from the view store of the active editor (or an explicit editor passed
 as the first argument). A write in another view runs no selector here.
 
 ```tsx title="focus-mode-button.tsx" showLineNumbers
+import { getPluginViewStore } from 'platejs';
 import { useEditor, useViewStore } from 'platejs/react';
 
 import { FocusModePlugin } from './focus-mode-plugin';
 
+type FocusModeViewState = {
+  enabled: boolean;
+};
+
 export function FocusModeButton() {
-  const { viewStore } = useEditor().plugin(FocusModePlugin);
+  const viewStore = getPluginViewStore<FocusModeViewState>(
+    useEditor(),
+    FocusModePlugin
+  );
   const enabled = useViewStore(FocusModePlugin, 'enabled');
 
   return (
@@ -382,9 +392,9 @@ export function FocusModeButton() {
       aria-pressed={enabled}
       type="button"
       onClick={() =>
-        viewStore.set((draft) => {
-          draft.enabled = !draft.enabled;
-        })
+        viewStore.set((draft) => ({
+          enabled: !draft.enabled,
+        }))
       }
     >
       Focus mode
@@ -397,11 +407,14 @@ export function FocusModeButton() {
 
 | Helper | Scope | Notes |
 | --- | --- | --- |
-| `editor.plugin(plugin)` | Any editor code. | Opens the installed plugin's typed consumer portal. |
-| `useEditor().plugin(plugin)` | React under `<EditorRoot>`. | Returns the installed plugin's flat consumer portal. |
-| `usePluginStore(plugin, key, ...args)` | React under `<EditorRoot>`, `<EditorController>`, or `<EditorProvider>`. | Subscribes to one state field or named selector. Pass `usePluginStore(editor, plugin, key, ...args)` for an explicit editor. |
-| `usePluginStore(plugin, selector, options?)` | React under `<EditorRoot>`, `<EditorController>`, or `<EditorProvider>`. | Subscribes to a value derived from plugin state on the provider's selected editor. Pass `usePluginStore(editor, plugin, selector, options?)` for an explicit editor. |
-| `useViewStore(plugin, key \| selector, options?)` | React under `<EditorRoot>`, `<EditorController>`, or `<EditorProvider>`. | Subscribes to one view-state field or derived selector in the selected view (no named selectors). Pass `useViewStore(editor, plugin, keyOrSelector, options?)` for an explicit editor. |
+| `hasPlugin(editor, plugin)` | Any editor or transaction code. | Returns `true` when the plugin is installed and enabled. |
+| `pluginOptions(editor, plugin)` | Any editor or transaction code. | Returns the merged options object for the installed plugin. |
+| `pluginElementType(editor, plugin)` | Any editor or transaction code. | Returns the element type registered for the plugin, falling back to `plugin.key`. |
+| `getPluginStore(editor, plugin)` | Any editor code. | Returns the per-editor reactive `StateStore`. |
+| `getPluginViewStore(editor, plugin)` | Any editor or view code. | Returns the per-view reactive `StateStore`. |
+| `facet(editor, token)` | Any editor or transaction code. | Reads the combined output of a `Facet`. |
+| `usePluginStore(plugin, key \| selector, options?)` | React under `<EditorRoot>`, `<EditorController>`, or `<EditorProvider>`. | Subscribes to one state field or derived value. Pass `usePluginStore(editor, plugin, ...)` for an explicit editor. |
+| `useViewStore(plugin, key \| selector, options?)` | React under `<EditorRoot>`, `<EditorController>`, or `<EditorProvider>`. | Subscribes to one view-state field or derived value in the selected view. Pass `useViewStore(editor, plugin, ...)` for an explicit editor. |
 
 For plugin methods, see [Plugin Methods](/docs/plugin-methods). For plugin
 configuration, see [Plugin](/docs/plugin).

@@ -1,15 +1,15 @@
 import { isSafeObjectKey } from './clone';
-import { isNumber, isString } from './plugin-utils';
-import type {
-  CompiledKit,
-  DOMElementSpecHint,
-  DOMLeafSpecHint,
-} from './plugins';
+import { editOnly } from './edit-only';
 import {
-  applyKitInjectsToSpecRich,
-  forEachInjectPropRich,
-  injectPropsRich,
-} from './plugins-rich';
+  type DOMElementSpecHint,
+  type DOMLeafSpecHint,
+  editOnlyFacet,
+  injectFacet,
+  slotFacet,
+} from './facets';
+import { injectedAnchors } from './injected-anchor';
+import type { CompiledPlugins } from './plugin-core';
+import { failErr, isFunction, isNumber, isObj, isString } from './plugin-utils';
 import {
   decodeUrlEntities,
   hasAsciiControl,
@@ -437,9 +437,18 @@ export function defaultElementSpec(
   };
 }
 
+const runSafe = <T>(fn: () => T): T | undefined => {
+  try {
+    return fn();
+  } catch {
+    return undefined;
+  }
+};
+
 /** Visit the props that installed plugins contribute to a rendered element or text leaf. */
 export function forEachInjectProp(
-  kit: CompiledKit,
+  plugins: CompiledPlugins,
+  schema: CompiledSchema,
   node: Descendant,
   path: Path,
   isEl: boolean,
@@ -448,17 +457,79 @@ export function forEachInjectProp(
   getBaseProps: () => Record<string, unknown>,
   onEntry: (k: string, v: unknown) => void
 ): void {
-  if (kit.injects.length) {
-    forEachInjectPropRich(
-      kit,
+  const injects = plugins.getFacet(injectFacet);
+  if (!injects.length) return;
+  const editOnlyMap = plugins.getFacet(editOnlyFacet);
+  for (const entry of injects) {
+    if (
+      (readOnly &&
+        entry.pluginKey &&
+        editOnly(editOnlyMap, entry.pluginKey, 'inject')) ||
+      (isEl ? entry.inject.isLeaf === true : entry.inject.isElement === true)
+    ) {
+      continue;
+    }
+    const targetPlugins =
+      entry.targetPlugins ??
+      (entry.inject.targetPlugins as readonly string[] | undefined);
+    if (
+      Array.isArray(targetPlugins) &&
+      targetPlugins.length &&
+      (!isEl || !targetPlugins.includes((node as ElementNode).type))
+    ) {
+      continue;
+    }
+    const cfg = entry.inject.nodeProps as
+      | ((ctx: Record<string, unknown>) => unknown)
+      | {
+          readonly nodeKey?: string;
+          readonly query?: (ctx: Record<string, unknown>) => boolean;
+          readonly styleKey?: string;
+          readonly transformProps?: (ctx: Record<string, unknown>) => unknown;
+        }
+      | undefined;
+    if (!cfg) continue;
+    const cfgObj = isObj(cfg) ? cfg : null;
+    const nk = cfgObj && isString(cfgObj.nodeKey) ? cfgObj.nodeKey : undefined;
+    const nodeValue = nk ? (node as Record<string, unknown>)[nk] : undefined;
+    if (nk && nodeValue === undefined) continue;
+    const baseProps = getBaseProps();
+    const roleProps = isEl ? { element: node } : { leaf: node, text: node };
+    const ctx: Record<string, unknown> = {
+      ...(editor !== undefined && { editor }),
+      ...roleProps,
       node,
+      nodeProps: { ...baseProps, ...roleProps, node, path },
+      nodeValue,
+      ...(entry.options && { options: entry.options }),
       path,
-      isEl,
-      readOnly,
-      editor,
-      getBaseProps,
-      onEntry
-    );
+      props: baseProps,
+      schema,
+    };
+    const queryFn = cfgObj?.query;
+    if (isFunction(queryFn) && !runSafe(() => queryFn(ctx))) {
+      continue;
+    }
+    if (cfgObj?.styleKey && nodeValue != null && !cfgObj.transformProps) {
+      onEntry('style', { [cfgObj.styleKey]: nodeValue });
+    }
+    const fn = isFunction(cfg) ? cfg : cfgObj?.transformProps;
+    const extra = isFunction(fn) ? runSafe(() => fn(ctx)) : null;
+    if (!isObj(extra) || Array.isArray(extra)) continue;
+    for (const [k, v] of Object.entries(extra)) {
+      if (
+        v == null ||
+        (v === false && k !== 'contentEditable' && k !== 'spellCheck') ||
+        !isSafeObjectKey(k) ||
+        !isSafeObjectKey(k.toLowerCase())
+      ) {
+        continue;
+      }
+      if (/^data-editor-(selected|selection-mode)$/i.test(k)) {
+        failErr(`${k} is reserved by the editor`);
+      }
+      onEntry(k, v === false ? 'false' : v);
+    }
   }
 }
 
@@ -466,39 +537,142 @@ export function injectProps(
   spec: DOMLeafSpecHint,
   node: Descendant,
   path: Path,
-  kit: CompiledKit,
+  plugins: CompiledPlugins,
+  schema: CompiledSchema,
   editor: unknown,
   readOnly: boolean | undefined,
   leafAttr?: (key: string, value: unknown) => boolean
 ) {
-  return kit.injects.length
-    ? injectPropsRich(spec, node, path, kit, editor, readOnly, leafAttr)
-    : {
-        attrs: undefined as Record<string, string | undefined> | undefined,
-        className: spec.className,
-        modified: false,
-        style: undefined as
-          | Record<string, string | number | undefined>
-          | undefined,
-      };
+  let attrs: Record<string, string | undefined> | undefined;
+  let { className } = spec;
+  let style: Record<string, string | number | undefined> | undefined;
+  let modified = false;
+  if (!plugins.getFacet(injectFacet).length) {
+    return { attrs, className, modified, style };
+  }
+  forEachInjectProp(
+    plugins,
+    schema,
+    node,
+    path,
+    !leafAttr,
+    readOnly,
+    editor,
+    () => ({
+      ...spec.attrs,
+      ...attrs,
+      ...(className && { className }),
+      ...((spec.style || style) && { style: { ...spec.style, ...style } }),
+    }),
+    (k, v) => {
+      if (leafAttr && isFunction(v)) {
+        leafAttr(k, v);
+        return;
+      }
+      if (k === 'className' || k === 'class') {
+        if (isString(v) && v) {
+          className = leafAttr
+            ? joinCls(className ?? '', v)
+            : !className || v === className || v.startsWith(`${className} `)
+              ? v
+              : className.includes(v)
+                ? className
+                : `${className} ${v}`;
+          modified = true;
+        }
+      } else if (k === 'style') {
+        if (isString(v)) {
+          attrs ??= { ...spec.attrs };
+          attrs.style = attrs.style ? `${attrs.style};${v}` : v;
+          modified = true;
+        } else if (typeof v === 'object' && !Array.isArray(v)) {
+          style ??= { ...spec.style };
+          for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
+            if (isSafeObjectKey(sk) && (isString(sv) || isNumber(sv))) {
+              style[sk] = sv;
+              modified = true;
+            }
+          }
+        }
+      } else if (v === true || isString(v) || isNumber(v)) {
+        if (leafAttr?.(k, v)) return;
+        attrs ??= { ...spec.attrs };
+        attrs[k] = String(v);
+        if (!leafAttr && k === 'id') {
+          if (isString(v) && /^[a-zA-Z]\w{0,31}-[\w-]{1,80}$/.test(v)) {
+            injectedAnchors.set(attrs, v);
+          } else injectedAnchors.delete(attrs);
+        }
+        modified = true;
+      }
+    }
+  );
+  return { attrs, className, modified, style };
 }
 
-/** Applies kit.injects `nodeProps.transformProps` to a DOMElementSpecHint safely. */
-export function applyKitInjectsToSpec(
+/** Applies plugin inject `nodeProps.transformProps` and `wrapNodeChildren` slots to a DOMElementSpecHint safely. */
+export function applyInjectsToSpec(
   spec: DOMElementSpecHint,
   el: ElementNode,
   path: Path,
-  kit?: CompiledKit,
+  plugins?: CompiledPlugins,
+  schema?: CompiledSchema,
   editor?: unknown,
   readOnly?: boolean
 ): DOMElementSpecHint {
-  if (
-    !kit ||
-    (!kit.injects.length && !kit.slots.get('wrapNodeChildren')?.length)
-  ) {
-    return spec;
+  if (!plugins || !schema) return spec;
+  const injects = plugins.getFacet(injectFacet);
+  const wrapSlots = plugins.getFacet(slotFacet).get('wrapNodeChildren') ?? [];
+  if (!injects.length && !wrapSlots.length) return spec;
+  const {
+    attrs,
+    className,
+    style,
+    modified: initMod,
+  } = injectProps(spec, el, path, plugins, schema, editor, readOnly);
+  let modified = initMod;
+  let wrappers = spec.wrappers ? [...spec.wrappers] : undefined;
+  if (wrapSlots.length && editor !== undefined) {
+    const editOnlyMap = plugins.getFacet(editOnlyFacet);
+    for (let i = wrapSlots.length - 1; i >= 0; i -= 1) {
+      const slot = wrapSlots[i];
+      if (
+        readOnly &&
+        slot.pluginKey &&
+        editOnly(editOnlyMap, slot.pluginKey, 'slots')
+      ) {
+        continue;
+      }
+      const comp = slot.component as
+        | { readonly domSpec?: (ctx: Record<string, unknown>) => unknown }
+        | undefined;
+      const domSpecFn = comp?.domSpec;
+      const res = isFunction(domSpecFn)
+        ? runSafe(() => domSpecFn({ editor, element: el, path }))
+        : null;
+      if (Array.isArray(res)) {
+        for (const w of res) {
+          if (isObj(w) && isString(w.tag)) {
+            (wrappers ??= []).push(
+              w as unknown as NonNullable<
+                DOMElementSpecHint['wrappers']
+              >[number]
+            );
+            modified = true;
+          }
+        }
+      }
+    }
   }
-  return applyKitInjectsToSpecRich(spec, el, path, kit, editor, readOnly);
+  return modified
+    ? {
+        ...spec,
+        ...(attrs !== undefined && { attrs }),
+        ...(className !== undefined && { className }),
+        ...(style !== undefined && { style }),
+        ...(wrappers !== undefined && { wrappers }),
+      }
+    : spec;
 }
 
 /** Allowed block text-alignment attribute values. */

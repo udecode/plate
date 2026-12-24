@@ -1,6 +1,7 @@
 'use client';
 
 import { FileTextIcon, RotateCcwIcon, XIcon } from 'lucide-react';
+import { getPluginStore } from 'platejs';
 import {
   parseFrontmatterRecord,
   type WorkspaceRecord,
@@ -77,9 +78,10 @@ function RecordsWorkbench({
   );
 
   React.useEffect(() => {
-    editor
-      .plugin(RecordsQueryPlugin)
-      .store.set({ onRecordsChange: handleRecordsChange, records });
+    getPluginStore(editor, RecordsQueryPlugin).set({
+      onRecordsChange: handleRecordsChange,
+      records,
+    });
   }, [editor, handleRecordsChange, records]);
 
   const activeNote = notes[selectedNoteIdx] ?? notes[0] ?? preset.notes[0];

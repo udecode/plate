@@ -3,6 +3,7 @@ import {
   type Editor,
   EditorMarkdownApiPort,
   type ElementNode,
+  hasPlugin,
   sameValue,
   type TextNode,
   isElementNode,
@@ -23,7 +24,7 @@ import {
   tryResolveAILensView,
 } from '../../../features/ai/aiPolicy.internal';
 import {
-  createAIEditorView as createEditorView,
+  createAIEditorView,
   markdownSerialize,
 } from '../../../features/ai/copilotRuntime.internal';
 
@@ -522,9 +523,7 @@ const serializeFIMBlocks = (
   const result = markdownSerialize(view, {
     document: buildSerializeDocument(view, nodes),
     lossPolicy: 'allow',
-    ...(view.kit.pluginsByKey.has('authored')
-      ? { projection: 'proposed' as const }
-      : {}),
+    ...(hasPlugin(view, 'authored') ? { projection: 'proposed' as const } : {}),
   });
 
   if (!result.ok) return '';
@@ -548,7 +547,7 @@ export const buildCopilotFIMPrompt = (
   const selectionRoot = plateSelectionRoot(rawSelection);
   const rootScoped =
     selectionRoot !== undefined && selectionRoot !== editor.state.root
-      ? createEditorView(editor, { root: selectionRoot })
+      ? createAIEditorView(editor, { root: selectionRoot })
       : editor;
   const view = tryResolveAILensView(rootScoped, lens, 'buildCopilotFIMPrompt');
 

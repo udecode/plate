@@ -5,8 +5,8 @@ description: "Route copy, paste, drop, and fitted slice replacement through Plat
 
 Clipboard work crosses browser events, Plate fragments, transactions, DOM
 coverage, and browser proof. Use this page to decide whether a paste, copy, or
-drop policy belongs in `EditorContent`, a plugin, `editor.api.dom.clipboard`, or a
-fragment transform.
+drop policy belongs in `EditorContent`, a plugin, the standalone clipboard
+helpers in `platejs/dom` / `platejs/react`, or a fragment transform.
 
 ## Choose the right surface
 
@@ -39,7 +39,7 @@ Clipboard data enters Plate through explicit layers.
 | EditorContent handler     | App handlers can handle the event or let Plate continue.                                                               | `platejs/react`                      |
 | Insert-data command  | Typed `domCommands.insertData` interceptors can claim, transform, or delegate the payload.                              | `platejs/dom`                        |
 | DOM clipboard import | Plate reads its internal fragment, then registered DataTransfer formats, then plain text.                                       | `platejs/dom`                        |
-| Replacement command | Installed handlers delegate to `editorReads.slice.landing`, which shapes the final slice and can propose whole blocks for an empty target. | `platejs` |
+| Replacement command | Installed handlers delegate to `sliceLandingFacet`, which shapes the final slice and can propose whole blocks for an empty target. | `platejs` |
 | Transaction          | The prepared slice is fitted at its target and applied through one canonical replacement.                            | `platejs`                            |
 | Commit and render    | Plate publishes one change; React renders and repairs selection.                                                       | `platejs` and `platejs/react` |
 | Proof                | Browser tests assert model content, DOM/native selection where needed, focus, clipboard payload, and follow-up typing. | `@platejs/test`                          |
@@ -53,19 +53,18 @@ Intercept `domCommands.insertData` when a feature owns a reusable DOM import
 rule.
 
 ```ts
-import { definePlugin, textInsert } from "platejs";
-import { domCommands } from "platejs/dom";
+import { InsertData, definePlugin, override, textInsert } from "platejs";
 
-const pasteTodoPrefix = definePlugin("pasteTodoPrefix", {
-  commands: ({ around }) => [
-    around(domCommands.insertData, ({ input, next, state }) => {
-      const text = input.getData("text/plain");
+const pasteTodoPrefix = definePlugin({
+  key: "pasteTodoPrefix",
+  build: () => [
+    override(InsertData, ({ input, next, tx }) => {
+      const text = input.getData?.("text/plain") ?? "";
 
       if (!text.startsWith("todo:")) return next();
 
-      return state.transaction((tx) => {
-        textInsert(tx, text.slice("todo:".length).trim());
-      });
+      textInsert(tx, text.slice("todo:".length).trim());
+      return true;
     }),
   ],
 });
@@ -82,14 +81,14 @@ in Plate core unless the rule is part of Plate's model contract.
 
 ### Where a paste lands
 
-After command handlers delegate, `editorReads.slice.landing` decides what the
+After command handlers delegate, `sliceLandingFacet` decides what the
 paste lands. Its input has the handlers' slice as `source`, what fits
 `maxLength` as `slice`, and the resolved `target`. The text the paste
 replaces does not count toward the limit. A caret in an empty block gives an
 `empty` target, and anything else gives a `context` target with the block
 where the paste starts. A paste over selected blocks replaces them whole, and
 its `context` block is the innermost block where the first selected block
-starts, such as a quote's first paragraph. The read's `state` reads the
+starts, such as a quote's first paragraph. The hook's `editor` reads the
 root the paste lands in, such as a caption's, so a path in `target.block`
 resolves there. Return the `slice` to land, and add `replaceEmpty` to
 replace an `empty` target with whole blocks. Plate cuts the returned `slice`
@@ -110,36 +109,35 @@ move carries, an empty last block included. A closed block, such as a title,
 joins nothing. In an empty block, the moved block may take properties from the
 block it replaces.
 
-A block duplicate, `tx.blocks.duplicate`, runs `editorReads.slice.export` over
-the duplicated blocks and then this read, with intent `copy` and a `beside`
+A block duplicate, `blocksDuplicate(tx, ...)`, runs `sliceExportFacet` over
+the duplicated blocks and then `sliceLandingFacet`, with intent `copy` and a `beside`
 target. A `beside` target names no block, because the copies land after the
-last block copied. A middleware checks `target.kind` before it reads
+last block copied. A hook checks `target.kind` before it reads
 `target.block`. Its `source` is the whole copy and `slice` what survives
 `maxLength`, as for a paste. Plate ignores any `replaceEmpty` it returns. On a
 duplicate, Plate's list plugin gives each list inside a copied block, such as a
 quote, its own id, unless a copied list item keeps that list.
 
 ```ts
-import { definePlugin, editorReads } from "platejs";
+import { definePlugin, provide, sliceLandingFacet } from "platejs";
 
-const calloutPaste = definePlugin("calloutPaste", {
-  readMiddleware: ({ around }) => [
-    around(editorReads.slice.landing, ({ input, next }) => {
-      const landing = next();
-      const { target } = input;
-
+const calloutPaste = definePlugin({
+  key: "calloutPaste",
+  build: () => [
+    provide(sliceLandingFacet, ({ input, next }) => {
+      const result = next();
       if (
-        target.kind !== "empty" ||
-        target.block[0].type !== "callout" ||
-        landing.slice.content.length < 2
+        input.target.kind === "empty" &&
+        input.target.block.type === "callout" &&
+        result.slice.content.length > 1
       ) {
-        return landing;
+        return {
+          ...result,
+          omitTargetProperties: ["icon"],
+          replaceEmpty: result.slice.content,
+        };
       }
-
-      return {
-        ...landing,
-        replaceEmpty: { omitTargetProperties: ["icon"], slice: landing.slice },
-      };
+      return result;
     }),
   ],
 });
@@ -158,7 +156,8 @@ middleware that rewrites `slice` must rewrite or drop `replaceEmpty` too.
 
 ## DOM clipboard API
 
-React editors expose DOM clipboard helpers through `editor.api.dom.clipboard`.
+Plate exposes DOM clipboard helpers as standalone functions from `platejs/dom`
+and `platejs/react`.
 
 ```ts
 await cutClipboard(editor, { at });
@@ -219,36 +218,7 @@ const readNotes = (data: string): string[] | null => {
   }
 };
 
-export const NotesTransferPlugin = definePlugin("notesTransfer", {
-  dataTransferFormats: [
-    {
-      mimeType: "application/x-acme-notes+json",
-      // Higher priority runs first; outrank generic text/plain readers.
-      priority: 50,
-      // This plugin owns no node type, so it claims the whole schema.
-      scope: "document",
-      accept: ({ data }) => data.length <= MAX_NOTES_LENGTH,
-      decode: ({ data }) => {
-        const notes = readNotes(data);
-
-        if (!notes) return null;
-
-        return ContentSlice.closed(
-          notes.map((text) => ({ type: "paragraph", children: [{ text }] }))
-        );
-      },
-      encode: ({ slice }) => {
-        const notes = slice.content
-          .map((node) => nodeText(node))
-          .filter(Boolean);
-
-        if (notes.length === 0) return null;
-
-        return JSON.stringify({ version: 1, notes });
-      },
-    },
-  ],
-});
+export const NotesTransferPlugin = definePlugin({ key: "notesTransfer", build() { return []; } });
 ```
 
 Each declaration has one `mimeType` and at least one of `decode` and `encode`.
@@ -462,7 +432,7 @@ editor.update((tx) => {
 DataTransfer formats and transport boundaries preserve open edges with `ContentSlice`.
 
 ```ts
-import { ContentSlice, ReplaceSlice } from "platejs";
+import { ContentSlice, ReplaceSlice, type Transaction } from "platejs";
 
 const slice = ContentSlice.fromJSON({
   content: decodedContent,
@@ -473,7 +443,9 @@ const slice = ContentSlice.fromJSON({
   },
 });
 
-editor.update((tx) => { tx.run(ReplaceSlice, { slice }); });
+editor.update((tx: Transaction) => {
+  tx.run(ReplaceSlice, { slice });
+});
 ```
 
 `ContentSlice` has one transport shape:

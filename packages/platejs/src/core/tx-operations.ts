@@ -37,7 +37,6 @@ import { INVALID_ROOT, isRangeLike } from './tx-delete';
 import type { RecordCollectionRef, TxDraft } from './tx-types';
 import {
   EMPTY_META,
-  STRUCTURAL_KEYS,
   setContentRootsCache,
   resolveCollectionKey,
   copyOwnSafeProps,
@@ -617,7 +616,7 @@ export const setLeafMarks = (
     leaf,
     marks,
     'mark key',
-    (k) => !STRUCTURAL_KEYS.has(k)
+    (k) => k !== 'children' && k !== 'text' && k !== 'type'
   );
   if (!diff.hasChanges) return;
   pushRootStep(

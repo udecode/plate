@@ -10,6 +10,11 @@ import {
   nodesGet,
   resolveWindow,
   selectionSetNodes,
+  pluginStoreFacet,
+  provide,
+  slotFacet,
+  getPluginViewStore,
+  hasPlugin,
 } from 'platejs';
 import { isHotkey } from 'platejs/dom';
 import { BaseImagePlugin } from 'platejs/media';
@@ -90,15 +95,26 @@ const resetZoom = {
 };
 
 /** A full-screen preview of the images of one view, opened from an image. */
-export const MediaPreviewPlugin = definePlugin('mediaPreview', {
-  initialViewState: () => createInitialPreviewState(),
-  slots: { afterEditable: MediaPreviewDialog },
+export const MediaPreviewPlugin = definePlugin({
+  key: 'mediaPreview',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'mediaPreview',
+        initialViewState: () => createInitialPreviewState(),
+      }),
+      provide(slotFacet, {
+        component: MediaPreviewDialog,
+        name: 'afterEditable',
+        pluginKey: 'mediaPreview',
+      }),
+    ];
+  },
 });
 
 export function closeMediaPreview(editor: Editor): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  const { viewStore } = portal;
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
   const currentPreview = viewStore.get('currentPreview');
 
   viewStore.set(createInitialPreviewState());
@@ -125,9 +141,11 @@ export function closeMediaPreview(editor: Editor): void {
 }
 
 export function nextMediaPreview(editor: Editor): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  const { viewStore } = portal;
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  const viewStore = getPluginViewStore<{
+    currentPreview: PreviewItem | null;
+    previewList: readonly PreviewItem[];
+  }>(editor, MediaPreviewPlugin);
   const preview = viewStore.get();
   const index = findPreviewIndex(preview);
 
@@ -148,9 +166,8 @@ export function openMediaPreview(
   at: Path,
   resolvedUrl: string
 ): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  const { viewStore } = portal;
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
   const currentKey = editor.key(at);
   const current = nodesGet(editor, at, { type: BaseImagePlugin });
   const blocked = (url: unknown, node: ElementNode) =>
@@ -178,9 +195,11 @@ export function openMediaPreview(
 }
 
 export function previousMediaPreview(editor: Editor): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  const { viewStore } = portal;
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  const viewStore = getPluginViewStore<{
+    currentPreview: PreviewItem | null;
+    previewList: readonly PreviewItem[];
+  }>(editor, MediaPreviewPlugin);
   const index = findPreviewIndex(viewStore.get());
 
   if (index > 0) {
@@ -195,27 +214,24 @@ export function setMediaPreviewBoundingClientRect(
   editor: Editor,
   boundingClientRect: DOMRect
 ): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  portal.viewStore.set({ boundingClientRect });
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  getPluginViewStore(editor, MediaPreviewPlugin).set({ boundingClientRect });
 }
 
 export function setMediaPreviewEditingScale(
   editor: Editor,
   isEditingScale: boolean
 ): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  portal.viewStore.set({ isEditingScale });
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  getPluginViewStore(editor, MediaPreviewPlugin).set({ isEditingScale });
 }
 
 export function setMediaPreviewScale(
   editor: Editor,
   scaleOrUpdater: number | ((current: number) => number)
 ): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  const { viewStore } = portal;
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
   const next =
     typeof scaleOrUpdater === 'function'
       ? scaleOrUpdater(viewStore.get('scale'))
@@ -232,15 +248,13 @@ export function setMediaPreviewTranslate(
   editor: Editor,
   translate: { x: number; y: number }
 ): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  portal.viewStore.set({ translate });
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  getPluginViewStore(editor, MediaPreviewPlugin).set({ translate });
 }
 
 export function zoomInMediaPreview(editor: Editor): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  const { viewStore } = portal;
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
   const current = viewStore.get('scale');
   const scale = ZOOM_LEVELS.find((target) => current < target);
 
@@ -248,9 +262,8 @@ export function zoomInMediaPreview(editor: Editor): void {
 }
 
 export function zoomOutMediaPreview(editor: Editor): void {
-  const portal = editor.plugin(MediaPreviewPlugin);
-  if (!portal.installed) return;
-  const { viewStore } = portal;
+  if (!hasPlugin(editor, MediaPreviewPlugin)) return;
+  const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
   const current = viewStore.get('scale');
   const scale = [...ZOOM_LEVELS].reverse().find((target) => current > target);
 
@@ -275,14 +288,14 @@ export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
     const mounted = editableRef.current;
 
     return () => {
-      const current = editor.plugin(MediaPreviewPlugin);
-
       if (
         mounted !== null &&
-        current.installed &&
-        current.viewStore.get('host') === mounted
+        hasPlugin(editor, MediaPreviewPlugin) &&
+        getPluginViewStore(editor, MediaPreviewPlugin).get('host') === mounted
       ) {
-        current.viewStore.set(createInitialPreviewState());
+        getPluginViewStore(editor, MediaPreviewPlugin).set(
+          createInitialPreviewState()
+        );
       }
     };
   }, [editableRef, editor]);
@@ -294,7 +307,7 @@ export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
 
 function MediaPreviewDialogContent() {
   const editor = useEditor();
-  const { viewStore } = editor.plugin(MediaPreviewPlugin);
+  const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
   const currentPreview = useViewStore(
     MediaPreviewPlugin,
     (state) => state.currentPreview

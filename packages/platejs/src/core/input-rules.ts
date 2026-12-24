@@ -1,17 +1,21 @@
 import { pathCompare, sameValue } from './clone';
 import type { EditorSurfaceRuntime } from './commit-pipeline';
-import { inputSteps } from './commit-pipeline';
+import { inputSteps, pendingInputCommits } from './commit-pipeline';
 import type { Editor } from './editor-types';
+import { facet } from './facet';
+import {
+  contributionFacet,
+  inputRuleFacet,
+  type PluginInputRule,
+} from './facets';
 import { isFunction, isObj, isString } from './plugin-utils';
-import type { PluginInputRule } from './plugins';
 import { valueGet } from './queries/roots';
 import { marksGet } from './queries/selection';
 import { normalizeRoot } from './step-validate';
 import { getNodeAtDoc, invertStep } from './steps';
-import type { Range } from './tree-api';
+import type { Range } from './tree';
 import { createTransactionHandle, type Transaction } from './tx';
 import {
-  type Commit,
   type ElementNode,
   isElementNode,
   isTextNode,
@@ -32,21 +36,16 @@ export const hasInputRuleVeto = (
 ): boolean =>
   !!target &&
   ((!isString(target) && Boolean(target.code || target.kbd)) ||
-    editor.kit.pluginsOrdered.some(({ handle }) =>
-      editor.plugin(handle).contributions?.some((item: unknown) => {
-        const e = item as {
-          point?: { id?: unknown };
-          value?: { element?: string; mark?: string };
-        };
-        return !!(
-          e?.point?.id === 'input-rules.veto' &&
-          e.value &&
-          (isString(target)
-            ? e.value.element === target
-            : e.value.mark && target[e.value.mark])
-        );
-      })
-    ));
+    facet(editor, contributionFacet).some((item) => {
+      if (item.id !== 'input-rules.veto' || !isObj(item.value)) return false;
+      const v = item.value as {
+        readonly element?: string;
+        readonly mark?: string;
+      };
+      return Boolean(
+        isString(target) ? v.element === target : v.mark && target[v.mark]
+      );
+    }));
 
 function isVetoedInputAncestor(
   editor: Editor,
@@ -55,7 +54,7 @@ function isVetoedInputAncestor(
   root?: string,
   legacyCode = false
 ): boolean {
-  const { schema } = editor.kit;
+  const { schema } = editor.state;
   for (let i = path.length - 1; i > 0; i--) {
     const anc = getNodeAtDoc(doc, path.slice(0, i), root);
     if (!anc || !isElementNode(anc)) continue;
@@ -148,9 +147,6 @@ export function inputContext(
 const ACTIVE_INPUT_RULE_EDITORS =
   /*#__PURE__*/
   new WeakSet<object>();
-const pending =
-  /*#__PURE__*/
-  new WeakMap<Step, (commit: Commit) => void>();
 
 function runKitInputRules(
   editor: Editor,
@@ -160,7 +156,7 @@ function runKitInputRules(
   overrideText?: string,
   tx?: Transaction
 ): boolean {
-  const rules = editor.kit.inputRules;
+  const rules = facet(editor, inputRuleFacet);
   if (!rules.length || ACTIVE_INPUT_RULE_EDITORS.has(editor)) return false;
   const doc = tx ? tx.getValue() : valueGet(editor);
   if (isVetoedInputAncestor(editor, doc, point.path, root, true)) {
@@ -209,16 +205,6 @@ function runKitInputRules(
     ACTIVE_INPUT_RULE_EDITORS.delete(editor);
   }
 }
-function afterInputCommit(commit: Commit) {
-  if (!commit.tags.includes('paste')) return;
-  for (const step of commit.steps) {
-    const cb = pending.get(step);
-    if (cb) {
-      pending.delete(step);
-      cb(commit);
-    }
-  }
-}
 
 function syncOnly(
   value: unknown,
@@ -244,7 +230,7 @@ function dispatchInput(
   targetRoot?: string
 ) {
   const editor = rt.getEditor();
-  const rules = editor.kit.inputRules;
+  const rules = facet(editor, inputRuleFacet);
   if (!rules.length) {
     proceed();
     return;
@@ -317,12 +303,13 @@ function dispatchInput(
   if (taking) {
     const { rule, match } = taking;
     const draft = createTransactionHandle({
-      kit: editor.kit,
-      beforeValue: tx.getValue(),
       beforeSel: context.selection,
       beforeStoredMarks: marks,
+      beforeValue: tx.getValue(),
       editor,
       onReplaceNode: () => {},
+      plugins: editor.state.plugins,
+      schema: editor.state.schema,
     });
     let declined = false;
     let continued = false;
@@ -362,12 +349,15 @@ function dispatchInput(
     .slice(start)
     .find((s) => s.kind !== 'setSelection' && 'path' in s && s.root === root);
   if (!change) return;
-  pending.set(change, (commit) => {
+  pendingInputCommits.set(change, (commit) => {
+    const histOpts = editor.state.plugins.pluginOptions.get('history') as
+      | { readonly enabled?: boolean }
+      | undefined;
     if (
       rt.isWriteBlocked() ||
       rt.isDestroyed() ||
       !rt.getHistoryPort() ||
-      editor.kit.pluginsByKey.get('history')?.options.enabled === false ||
+      histOpts?.enabled === false ||
       commit.tags.some((t) =>
         /^(?:collaboration|replace-range|skip-collab|history-skip)$/.test(t)
       ) ||
@@ -425,10 +415,4 @@ function revertInput(rt: EditorSurfaceRuntime, tx: Transaction) {
 export const isInputRuleActive = (editor: Editor) =>
   ACTIVE_INPUT_RULE_EDITORS.has(editor);
 
-export {
-  afterInputCommit,
-  armRevert,
-  dispatchInput,
-  revertInput,
-  runKitInputRules,
-};
+export { armRevert, dispatchInput, revertInput, runKitInputRules };

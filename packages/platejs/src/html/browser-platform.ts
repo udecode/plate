@@ -1,16 +1,14 @@
 import {
+  blockAt,
   type Descendant,
+  InsertData,
   isElementNode,
   isTextNode,
   type Path,
+  ReplaceSlice,
   type Transaction,
-  blockAt,
 } from '../core';
-import {
-  getEditorPluginRuntime,
-  hasEditorCommandHook,
-  runEditorCommandHook,
-} from '../core/editor-plugins';
+import { hasCommandOverrides, runCommandWithBase } from '../core/command';
 import { inputStages } from '../core/input-stages';
 import { TABLE_CELL_TYPES, TABLE_ROW_TYPES } from '../core/selected-cells';
 import {
@@ -43,9 +41,15 @@ let last: PointerMount['editable'] | null = null;
 export const mountClipboard: MountTransfer = (m) => {
   const { editor, root, editable, readNode, range, getActiveSelection } = m;
   const doc = editable.ownerDocument;
-  const { schema } = editor.kit;
+  const { schema } = editor.state;
   const blockPath = (p: Path) => textBlockPath(p, readNode, schema.isInline);
-  const runtime = getEditorPluginRuntime(editor);
+  const resolveCmd = (name: string) =>
+    editor.state.plugins.builtinCommands?.get(name) ??
+    (name === 'insertData'
+      ? InsertData
+      : name === 'replaceSlice'
+        ? ReplaceSlice
+        : undefined);
   const role =
     (expected: 'cell' | 'grid' | 'row') => (n: Descendant | null) => {
       if (!isElementNode(n)) return false;
@@ -107,7 +111,12 @@ export const mountClipboard: MountTransfer = (m) => {
     getOnPasteResult: () => m.options.onPasteResult,
     getSelectionHintIdx: () => getActiveSelection()?.focus.path[0],
     handledClipboardEvents: new WeakSet<Event>(),
-    hasCmdMw: (name) => hasEditorCommandHook(editor, runtime, name),
+    hasCmdMw: (name) => {
+      const cmd = resolveCmd(name);
+      return Boolean(
+        cmd && hasCommandOverrides(editor.state.plugins.commandOverrides, cmd)
+      );
+    },
     insertTextWithStoredMarks(tx, pt, text, marks) {
       const next = insertMarkedText(tx, pt, text, marks, root);
       m.commitCollapsedSelection(tx, next);
@@ -148,14 +157,39 @@ export const mountClipboard: MountTransfer = (m) => {
       m.slotView
         .getBlockElement(getActiveSelection()?.focus.path[0] ?? 0)
         ?.scrollIntoView?.({ block: 'nearest' }),
-    pluginRuntime: runtime,
+    pluginRuntime: undefined,
     readDOMSelectionRange,
     toDOMPoint,
     resolveBlockPathForPoint: (p) => blockPath(p.path),
     resolveNodeSelectionFocusTarget: (target) =>
       nodeFocusTarget(editable, target),
-    runCmdMw: (name, input, next) =>
-      runEditorCommandHook(editor, runtime, name, input, next),
+    runCmdMw: (name, input, next) => {
+      const cmd = resolveCmd(name);
+      if (
+        !cmd ||
+        !hasCommandOverrides(editor.state.plugins.commandOverrides, cmd)
+      ) {
+        return next(input);
+      }
+      let out: unknown;
+      editor.tx(
+        (tx) => {
+          out = runCommandWithBase(
+            tx,
+            cmd as any,
+            input as any,
+            editor.state.plugins.commandOverrides,
+            (_t, resolved) => next(resolved)
+          );
+        },
+        {
+          merge: false,
+          origin: 'clipboard:paste',
+          tags: ['semantic-command', 'paste'],
+        }
+      );
+      return out;
+    },
     runTx,
     stripReviewMarks,
     withRoot: (pt) => (root ? { ...pt, root } : pt),

@@ -194,7 +194,7 @@ export default async function MyStaticPage() {
 />
 ```
 
-`EditorPreview` 接受相同的 `document`、`fragment`、`presentation` 和 `inertRemoteMedia` 属性，从中复制时复制的是所渲染的内容。请传入稳定的 `presentation` 数组引用，因为每次传入新数组都会重新编译。来自 `editor.read.value()` 的文档只校验一次；其他文档或片段对象按对象引用首次投影时校验。
+`EditorPreview` 接受相同的 `document`、`fragment`、`presentation` 和 `inertRemoteMedia` 属性，从中复制时复制的是所渲染的内容。请传入稳定的 `presentation` 数组引用，因为每次传入新数组都会重新编译。来自 `valueGet(editor)` 的文档只校验一次；其他文档或片段对象按对象引用首次投影时校验。
 
 每次渲染都会读取所有顶层块的装饰，因此重新渲染也是刷新依赖其他状态的装饰的方式。
 因其他原因（例如每个流式分块）而重新渲染的组件，应按其文档缓存该元素：
@@ -207,8 +207,8 @@ const preview = useMemo(
 ```
 
 通过所渲染的 editor 进行的所有读取都看到该文档：`editor.read`、插件读取（例如
-`editor.plugin(TocPlugin).read.headings()`）以及插件 API。插件从其 render、decorate、read 或 API
-上下文中获得该 editor。插件创建时捕获的 editor（例如 `.extend(({ editor }) => …)` 中的 editor）
+`tocHeadings(editor)`）以及插件辅助函数。插件从其 render、decorate 或辅助函数
+上下文中获得该 editor。在渲染或读取上下文之外捕获的 editor
 是你传入的 editor，仍保存其自身的值。在读取、装饰或渲染文档的插件代码中读取它会抛出错误，并说明修复方式。
 React 在这些代码返回后才运行组件函数体，因此组件应通过其 `editor` prop 读取。
 
@@ -460,7 +460,7 @@ interface EditorStaticProps<E = Editor>
 | --- | --- | --- |
 | `component` | `React.ComponentType<T>` | 静态根组件，默认为 `EditorStatic`。 |
 | `renderToStaticMarkup` | `(element: StaticReactElement) => string` | 本次调用使用 React DOM Server 渲染静态组件。 |
-| `document` | `EditorDocumentValue` | 仅限 live editor 模式。要渲染的文档快照，默认为 `editor.read.value()`。独立文档模式下传入会抛出 `TypeError`。 |
+| `document` | `EditorDocumentValue` | 仅限 live editor 模式。要渲染的文档快照，默认为 `valueGet(editor)`。独立文档模式下传入会抛出 `TypeError`。 |
 | `plugins` | `readonly (BasePluginInput \| PluginReference)[]` | 仅限独立文档模式（必传）。用于在休眠按次所有权上下文中校验并渲染文档的插件。live editor 模式下传入会抛出 `TypeError`。 |
 | `presentation` | `readonly BasePluginInput[]` | 提供元素、标记与 wrapper 静态绘制的插件数组，所有权上下文保留文档与插件设置。 |
 | `projection` | `'accepted' \| 'proposed'` | 存在待处理 authored changes 时必传；`'accepted'` 丢弃待处理变更，`'proposed'` 将其作为纯内容应用。 |

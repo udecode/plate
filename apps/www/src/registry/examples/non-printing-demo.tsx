@@ -1,7 +1,7 @@
 'use client';
 
 import { HistoryPlugin } from 'platejs';
-import { NonPrintingPlugin, useNonPrinting } from 'platejs/non-printing/react';
+import { useNonPrinting } from 'platejs/non-printing/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -108,8 +108,7 @@ export default function NonPrintingDemo() {
       ...BasicNodesKit,
       PageFlowPlugin,
       SectionBreakPlugin,
-      ...NonPrintingKit,
-      NonPrintingPlugin.configure({ initialState: { defaultEnabled: true } }),
+      NonPrintingKit[0].configure({ initialState: { defaultEnabled: true } }),
     ],
   });
 

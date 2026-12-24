@@ -2,12 +2,13 @@ import {
   cloneValue,
   type Descendant,
   type Editor,
-  type Point,
-  type Range,
+  hasPlugin,
   isElementNode,
   isTextNode,
-  nodeText,
   nodeGet,
+  nodeText,
+  type Point,
+  type Range,
 } from '../../../core';
 import {
   BaseCommentsPlugin,
@@ -92,9 +93,8 @@ export const fromDocxComments = (
   source: readonly DocxComment[]
 ): ImportedDocxComments => {
   const storedEditor = getStoredDocxCommentEditor(editor);
-  const commentsPortal = storedEditor.plugin(BaseCommentsPlugin);
 
-  if (!commentsPortal.installed || source.length === 0) {
+  if (!hasPlugin(storedEditor, BaseCommentsPlugin) || source.length === 0) {
     return Object.freeze({
       imported: 0,
       originals: new Map(),

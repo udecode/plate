@@ -45,13 +45,13 @@ const LINK_PLACEHOLDERS: Record<string, string> = {
   [PLUGINS.video]: 'Paste the video link...',
 };
 
-const MEDIA_SET_URL = {
+const MEDIA_SET_URL: Readonly<Record<string, typeof audioSetUrl>> = {
   [PLUGINS.audio]: audioSetUrl,
   [PLUGINS.file]: fileSetUrl,
   [PLUGINS.image]: imageSetUrl,
   [PLUGINS.mediaEmbed]: mediaEmbedSetUrl,
   [PLUGINS.video]: videoSetUrl,
-} as const;
+};
 
 function MediaToolbarContent({
   actions,
@@ -94,7 +94,7 @@ function MediaToolbarContent({
     } else if (
       value !== initialLink &&
       !(
-        MEDIA_SET_URL[plugin.name]?.(editor, {
+        MEDIA_SET_URL[plugin.key]?.(editor, {
           element,
           url: value,
         }) ?? false
@@ -129,7 +129,7 @@ function MediaToolbarContent({
             placeholder={
               isInline
                 ? inlineEdit.placeholder
-                : (LINK_PLACEHOLDERS[plugin.name] ?? 'Paste the link...')
+                : (LINK_PLACEHOLDERS[plugin.key] ?? 'Paste the link...')
             }
             onChange={(event) => {
               setValue(event.target.value);

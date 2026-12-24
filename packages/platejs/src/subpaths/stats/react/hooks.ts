@@ -39,7 +39,7 @@ function countDocumentText(
         isElementNode(node) &&
         node.children.some(
           (child) =>
-            isElementNode(child) && !editor.kit.schema.isInline(child.type)
+            isElementNode(child) && !editor.state.schema.isInline(child.type)
         )
       ) {
         count = countDocumentText(node.children, editor, cache);

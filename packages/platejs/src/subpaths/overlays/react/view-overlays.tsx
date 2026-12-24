@@ -8,11 +8,15 @@ import React, {
 import { createPortal } from 'react-dom';
 
 import {
-  type CompiledKit,
+  decorationFacet,
   type Descendant,
   type Editor,
   type ElementNode,
+  facet,
+  hasPlugin,
   HistoryReplayPort,
+  injectFacet,
+  type InjectFacetEntry,
   isElementNode,
   isTextNode,
   type NodeKey,
@@ -293,7 +297,7 @@ function readMergedRuntimeLeafDecorations(
   path: Path,
   root?: string
 ) {
-  const runtimeDecorators = editor._runtimeDecorators ?? [];
+  const runtimeDecorators = facet(editor, decorationFacet);
   if (!runtimeDecorators.length) return [];
   const byPlugin = new Map<string, Attributes>();
   const addPluginAttrs = (key: string, dec: unknown) => {
@@ -306,8 +310,8 @@ function readMergedRuntimeLeafDecorations(
   for (const e of runtimeDecorators) {
     if (e) addPluginAttrs(e.pluginKey, e.decorate);
   }
-  for (const [k, p] of editor.kit.pluginsByKey) {
-    addPluginAttrs(k, asObject(p.options)?.decorate);
+  for (const [k, opts] of editor.state.plugins.pluginOptions) {
+    addPluginAttrs(k, asObject(opts)?.decorate);
   }
 
   let ancestors: Array<readonly [ElementNode, Path]> | null = null;
@@ -1798,7 +1802,7 @@ function attachDecoAndAuthoredHandlers(
       ev.defaultPrevented ||
       !ev.clipboardData ||
       !isEventOwnedByEditable(el, ev.target) ||
-      editor.kit.pluginsByKey.has('html')
+      hasPlugin(editor, 'html')
     ) {
       return;
     }
@@ -1935,7 +1939,7 @@ function createNativeInjectController(ctx: {
     readonly classes: Set<string>;
     readonly styles: Map<string, string>;
   };
-  type Injection = CompiledKit['injects'][number];
+  type Injection = InjectFacetEntry;
   const appliedDynamic = new Map<HTMLElement, AppliedRec>();
   const appliedKeyed = new Map<HTMLElement, AppliedRec>();
 
@@ -2140,7 +2144,7 @@ function createNativeInjectController(ctx: {
       const keyed: Injection[] = [];
       const disabled: Injection[] = [];
       const dynamic: Injection[] = [];
-      for (const entry of editor.kit.injects ?? []) {
+      for (const entry of facet(editor, injectFacet)) {
         const cfg = getCfg(entry);
         if (typeof cfg?.transformProps !== 'function') continue;
         const strip =
@@ -2712,7 +2716,7 @@ function resolveDecorationSources(
   const next: StructuralDecorationSource[] = rawDecorationSources
     ? [...rawDecorationSources]
     : [];
-  for (const entry of editor._runtimeDecorators ?? []) {
+  for (const entry of facet(editor, decorationFacet)) {
     const adapted =
       entry && adaptRuntimeBlockDecorator(entry.decorate, entry.pluginKey);
     if (adapted) next.push(adapted);

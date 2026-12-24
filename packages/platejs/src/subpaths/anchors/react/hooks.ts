@@ -227,9 +227,7 @@ export function useAnchorGeometryFrame(
   const opts = (onGeometry ? rest[1] : rest[0]) as
     | UseAnchorGeometryOptions
     | undefined;
-  const editor = useContextOrControllerEditor(
-    opts?.editor as CoreEditor | null | undefined
-  );
+  const editor = useContextOrControllerEditor(opts?.editor);
   const containerRef = opts?.containerRef;
   const editableRef = opts?.editableRef;
   const hasCallback = onGeometry !== undefined;
@@ -404,9 +402,7 @@ export function useLineBoxAnchors(
   target?: LineBoxAnchorTarget | null,
   options?: UseAnchorGeometryOptions
 ): LineBoxAnchors | null {
-  const editor = useContextOrControllerEditor(
-    options?.editor as CoreEditor | null | undefined
-  );
+  const editor = useContextOrControllerEditor(options?.editor);
   const containerRef = options?.containerRef;
   const editableRef = options?.editableRef;
   const [snapshot, setSnapshot] = useState<LineBoxAnchors | null>(null);
@@ -501,9 +497,7 @@ export function useRangeAnchorGeometry(
   target?: RangeAnchorTarget | Record<string, unknown> | null,
   options?: UseAnchorGeometryOptions
 ): RangeAnchorGeometry | null {
-  const editor = useContextOrControllerEditor(
-    options?.editor as CoreEditor | null | undefined
-  );
+  const editor = useContextOrControllerEditor(options?.editor);
   const containerRef = options?.containerRef;
   const editableRef = options?.editableRef;
   const [geometry, setGeometry] = useState<RangeAnchorGeometry | null>(null);

@@ -4,7 +4,6 @@ import {
   pathStartsWith,
   sameValue,
 } from '../clone';
-import { extractLeafMarks } from '../kernel-read';
 import { findFirstRangeLeaf } from '../node-query';
 import { isFunction } from '../plugin-utils';
 import { type Reader, readStateOf } from '../read-state';
@@ -16,6 +15,7 @@ import {
 } from '../selected-cells';
 import { explicitRootOf } from '../selection-root';
 import { isPointLike, isRangeLike, orderRangePoints } from '../tx-delete';
+import { extractLeafMarks as extractMarksObj } from '../tx-utils';
 import {
   type Descendant,
   isTextNode,
@@ -24,9 +24,17 @@ import {
   type Selection,
 } from '../types';
 import { edgePointAtPath, nodeGet, nodesEntries } from './nodes';
-import { selectionGet, selectionIsValid } from './selection-basic';
+import { selectionGet } from './selection-basic';
 
-export { selectionGet, selectionIsValid };
+export { selectionGet };
+
+function extractLeafMarks(
+  leaf: Descendant | null
+): Record<string, unknown> | null {
+  if (!leaf || !isTextNode(leaf)) return null;
+  const out = extractMarksObj(leaf);
+  return Object.keys(out).length ? out : null;
+}
 
 /** Returns the `{ anchor, focus }` pair when `reader` holds a text selection, else `null`. */
 export const selectionRange = (

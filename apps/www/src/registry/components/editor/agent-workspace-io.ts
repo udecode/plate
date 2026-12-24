@@ -1,5 +1,5 @@
 import type { PluginReference } from 'platejs';
-import { selectionGet, valueGet, valueReplace } from 'platejs';
+import { selectionGet, valueGet, valueReplace, hasPlugin } from 'platejs';
 import {
   type ArtifactReviewComment,
   describeDocumentTarget,
@@ -162,7 +162,7 @@ export const exportArtifact = async (
     if (format === 'docx') {
       const { exportDocx, toDocxComments } = await import('platejs/docx');
       const getAuthor = (userId: string) => users?.[userId];
-      const comments = editor.plugin(CommentsPlugin).installed
+      const comments = hasPlugin(editor, CommentsPlugin)
         ? toDocxComments(editor, { getAuthor, projection: 'review' })
         : null;
       const result = await exportDocx(editor, {
@@ -246,8 +246,7 @@ export const commentOnArtifactCaret = (
     userId: string;
   }>
 ) => {
-  const inlineComments = editor.plugin(CommentsPlugin);
-  if (inlineComments.installed) {
+  if (hasPlugin(editor, CommentsPlugin)) {
     if (!commentsBegin(editor)) {
       options.onNotice('Click into a block, then comment on it.');
     }

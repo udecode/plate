@@ -146,48 +146,47 @@ function Layout() {
 
 The copied `TocElement`, the static `TocElementStatic` and Word export all
 render [`tocHeadings(editor)`](#tocheadings). To
-change which headings they list, extend the plugin's read and filter
-[`readTocHeadings`](#readtocheadings), the plugin's own heading finder. One app
-plugin then serves the live kit, the static kit and Word export. Keep it in a
+change which headings they list, pass `filterHeadings` in `BaseTocPluginOptions`
+(or `readHeadingLevel` for custom heading nodes). Keep shared options in a
 module that imports only `platejs/toc`, so the server-rendered static kit can
-import it.
+import it too.
 
 ```ts title="components/editor/app-toc-plugin.ts"
-import { BaseTocPlugin, readTocHeadings } from 'platejs/toc';
+import type { BaseTocPluginOptions } from 'platejs/toc';
 
-export const AppTocPlugin = BaseTocPlugin.extend({
-  read: ({ editor, state }) => ({
-    headings: () =>
-      readTocHeadings({ editor, state }).filter((heading) => heading.level <= 3),
-  }),
-});
+export const appTocOptions: BaseTocPluginOptions = {
+  filterHeadings: (headings) =>
+    headings.filter((heading) => heading.level <= 3),
+};
 ```
 
-Install it in place of `TocPlugin` in the client `toc` file:
+Configure `TocPlugin` in the client `toc` file and `BaseTocPlugin` in `toc-static` with the same options:
 
 ```tsx title="components/editor/toc.tsx"
-import { toReactPlugin } from 'platejs/react';
-import { AppTocPlugin } from '@/components/editor/app-toc-plugin';
+import type { BaseTocPluginOptions } from 'platejs/toc';
+import { BaseTocPlugin } from 'platejs/toc';
+import { TocPlugin } from 'platejs/toc/react';
+
+import { TocElement } from '@/components/editor/toc';
+import { TocElementStatic } from '@/components/editor/toc-static';
+
+const appTocOptions: BaseTocPluginOptions = {
+  filterHeadings: (headings) =>
+    headings.filter((heading) => heading.level <= 3),
+};
 
 export const TocKit = [
-  toReactPlugin(AppTocPlugin).configure({ component: TocElement }),
+  TocPlugin.configure({ ...appTocOptions, component: TocElement }),
 ];
-```
-
-Install it in place of `BaseTocPlugin` in `toc-static`:
-
-```tsx title="components/editor/toc-static.tsx"
-import { AppTocPlugin } from '@/components/editor/app-toc-plugin';
 
 export const BaseTocKit = [
-  AppTocPlugin.configure({ component: TocElementStatic }),
+  BaseTocPlugin.configure({ ...appTocOptions, component: TocElementStatic }),
 ];
 ```
 
-Pass the read's own `editor` and `state` to `readTocHeadings`, so a static
-render or a document view lists its own headings. The finder walks `state` but
-reads each level through `editor`'s heading plugin, so both must come from the
-same read.
+`tocHeadings(editor)` calls [`readTocHeadings`](#readtocheadings) against the
+active editor or static render, then runs `filterHeadings(headings, editor)`
+when configured.
 
 ## Plugins
 

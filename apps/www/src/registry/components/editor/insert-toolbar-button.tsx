@@ -47,6 +47,8 @@ import {
   headingInsert,
   horizontalRuleInsert,
   listInsert,
+  hasPlugin,
+  pluginElementType,
 } from 'platejs';
 import { BaseBoardPlugin, boardInsert } from 'platejs/board';
 import { BaseCalloutPlugin, calloutInsert } from 'platejs/callout';
@@ -134,35 +136,20 @@ function getGroups(
   const media: Item[] = [];
   const advancedBlocks: Item[] = [];
   const inline: Item[] = [];
-  const paragraph = editor.plugin(BaseParagraphPlugin);
   const headingLevels = getConfiguredHeadingLevels(editor);
-  const list = editor.plugin(BaseListPlugin);
-  const table = editor.plugin(BaseTablePlugin);
-  const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-  const blockquote = editor.plugin(BaseBlockquotePlugin);
-  const callout = editor.plugin(BaseCalloutPlugin);
-  const horizontalRule = editor.plugin(BaseHorizontalRulePlugin);
-  const details = editor.plugin(BaseDetailsPlugin);
-  const image = editor.plugin(BaseImagePlugin);
-  const mediaEmbed = editor.plugin(BaseMediaEmbedPlugin);
-  const toc = editor.plugin(BaseTocPlugin);
-  const column = editor.plugin(BaseColumnGroupPlugin);
-  const equation = editor.plugin(BaseEquationPlugin);
-  const board = editor.plugin(BaseBoardPlugin);
-  const date = editor.plugin(BaseDatePlugin);
-  const footnote = editor.plugin(BaseFootnotePlugin);
-  const inlineEquation = editor.plugin(BaseInlineEquationPlugin);
-
-  if (paragraph.installed) {
+  if (hasPlugin(editor, BaseParagraphPlugin)) {
     basicBlocks.push({
-      blockType: paragraph.schema.type,
+      blockType: pluginElementType(editor, BaseParagraphPlugin),
       icon: <PilcrowIcon />,
       label: 'Paragraph',
       value: PLUGINS.paragraph,
       insert: (tx) =>
         blocksInsert(
           tx,
-          { children: [{ text: '' }], type: paragraph.schema.type },
+          {
+            children: [{ text: '' }],
+            type: pluginElementType(editor, BaseParagraphPlugin),
+          },
           { select: true }
         ),
     });
@@ -170,7 +157,7 @@ function getGroups(
 
   if (headingLevels.length > 0) {
     const allowedHeadingLevels = new Set<number>(headingLevels);
-    const headingType = editor.plugin(BaseHeadingPlugin).schema.type;
+    const headingType = pluginElementType(editor, BaseHeadingPlugin);
 
     (
       [
@@ -191,9 +178,9 @@ function getGroups(
     });
   }
 
-  if (table.installed) {
+  if (hasPlugin(editor, BaseTablePlugin)) {
     basicBlocks.push({
-      blockType: table.schema.type,
+      blockType: pluginElementType(editor, BaseTablePlugin),
       icon: <TableIcon />,
       label: 'Table',
       value: PLUGINS.table,
@@ -201,9 +188,9 @@ function getGroups(
     });
   }
 
-  if (codeBlock.installed) {
+  if (hasPlugin(editor, BaseCodeBlockPlugin)) {
     basicBlocks.push({
-      blockType: codeBlock.schema.type,
+      blockType: pluginElementType(editor, BaseCodeBlockPlugin),
       icon: <FileCodeIcon />,
       label: 'Code',
       value: PLUGINS.codeBlock,
@@ -211,9 +198,9 @@ function getGroups(
     });
   }
 
-  if (blockquote.installed) {
+  if (hasPlugin(editor, BaseBlockquotePlugin)) {
     basicBlocks.push({
-      blockType: blockquote.schema.type,
+      blockType: pluginElementType(editor, BaseBlockquotePlugin),
       icon: <QuoteIcon />,
       label: 'Quote',
       value: PLUGINS.blockquote,
@@ -221,9 +208,9 @@ function getGroups(
     });
   }
 
-  if (callout.installed) {
+  if (hasPlugin(editor, BaseCalloutPlugin)) {
     basicBlocks.push({
-      blockType: callout.schema.type,
+      blockType: pluginElementType(editor, BaseCalloutPlugin),
       icon: <LightbulbIcon />,
       label: 'Callout',
       value: PLUGINS.callout,
@@ -231,9 +218,9 @@ function getGroups(
     });
   }
 
-  if (horizontalRule.installed) {
+  if (hasPlugin(editor, BaseHorizontalRulePlugin)) {
     basicBlocks.push({
-      blockType: horizontalRule.schema.type,
+      blockType: pluginElementType(editor, BaseHorizontalRulePlugin),
       icon: <MinusIcon />,
       label: 'Divider',
       value: PLUGINS.horizontalRule,
@@ -241,9 +228,9 @@ function getGroups(
     });
   }
 
-  if (list.installed) {
-    const listBlockType = paragraph.installed
-      ? paragraph.schema.type
+  if (hasPlugin(editor, BaseListPlugin)) {
+    const listBlockType = hasPlugin(editor, BaseParagraphPlugin)
+      ? pluginElementType(editor, BaseParagraphPlugin)
       : 'paragraph';
     (
       [
@@ -272,9 +259,9 @@ function getGroups(
     });
   }
 
-  if (details.installed) {
+  if (hasPlugin(editor, BaseDetailsPlugin)) {
     lists.push({
-      blockType: details.schema.type,
+      blockType: pluginElementType(editor, BaseDetailsPlugin),
       icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
       label: 'Details',
       value: PLUGINS.details,
@@ -282,9 +269,9 @@ function getGroups(
     });
   }
 
-  if (image.installed) {
+  if (hasPlugin(editor, BaseImagePlugin)) {
     media.push({
-      blockType: image.schema.type,
+      blockType: pluginElementType(editor, BaseImagePlugin),
       focusEditor: false,
       icon: <ImageIcon />,
       label: 'Image',
@@ -297,9 +284,9 @@ function getGroups(
     });
   }
 
-  if (mediaEmbed.installed) {
+  if (hasPlugin(editor, BaseMediaEmbedPlugin)) {
     media.push({
-      blockType: mediaEmbed.schema.type,
+      blockType: pluginElementType(editor, BaseMediaEmbedPlugin),
       focusEditor: false,
       icon: <FilmIcon />,
       label: 'Embed',
@@ -312,9 +299,9 @@ function getGroups(
     });
   }
 
-  if (toc.installed) {
+  if (hasPlugin(editor, BaseTocPlugin)) {
     advancedBlocks.push({
-      blockType: toc.schema.type,
+      blockType: pluginElementType(editor, BaseTocPlugin),
       icon: <TableOfContentsIcon />,
       label: 'Table of contents',
       value: PLUGINS.toc,
@@ -322,10 +309,10 @@ function getGroups(
     });
   }
 
-  if (column.installed) {
+  if (hasPlugin(editor, BaseColumnGroupPlugin)) {
     for (const columns of [2, 3] as const) {
       advancedBlocks.push({
-        blockType: column.schema.type,
+        blockType: pluginElementType(editor, BaseColumnGroupPlugin),
         icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
         label: `${columns} columns`,
         value: columns === 2 ? 'action_two_columns' : 'action_three_columns',
@@ -334,9 +321,9 @@ function getGroups(
     }
   }
 
-  if (equation.installed) {
+  if (hasPlugin(editor, BaseEquationPlugin)) {
     advancedBlocks.push({
-      blockType: equation.schema.type,
+      blockType: pluginElementType(editor, BaseEquationPlugin),
       focusEditor: false,
       icon: <RadicalIcon />,
       label: 'Equation',
@@ -345,9 +332,9 @@ function getGroups(
     });
   }
 
-  if (board.installed) {
+  if (hasPlugin(editor, BaseBoardPlugin)) {
     advancedBlocks.push({
-      blockType: board.schema.type,
+      blockType: pluginElementType(editor, BaseBoardPlugin),
       icon: <PenToolIcon />,
       label: 'Board',
       value: PLUGINS.board,
@@ -371,7 +358,7 @@ function getGroups(
     });
   }
 
-  if (date.installed) {
+  if (hasPlugin(editor, BaseDatePlugin)) {
     inline.push({
       icon: <CalendarIcon />,
       label: 'Date',
@@ -380,7 +367,7 @@ function getGroups(
     });
   }
 
-  if (footnote.installed) {
+  if (hasPlugin(editor, BaseFootnotePlugin)) {
     inline.push({
       icon: <SuperscriptIcon />,
       label: 'Footnote',
@@ -389,7 +376,7 @@ function getGroups(
     });
   }
 
-  if (inlineEquation.installed) {
+  if (hasPlugin(editor, BaseInlineEquationPlugin)) {
     inline.push({
       focusEditor: false,
       icon: <RadicalIcon />,
@@ -626,12 +613,10 @@ export function InsertBlockSheet({
   onOpenChange: (open: boolean) => void;
 }) {
   const editor = useEditor();
-  const mediaUrlInstalled = editor.plugin(MediaUrlPlugin).installed;
+  const mediaUrlInstalled = hasPlugin(editor, MediaUrlPlugin);
   const localUrlDialog = useLocalMediaUrlDialog();
   const openMediaUrl = (plugin: MediaUrlTarget) => {
-    const mediaUrl = editor.plugin(MediaUrlPlugin);
-
-    if (mediaUrl.installed) {
+    if (hasPlugin(editor, MediaUrlPlugin)) {
       openMediaUrlDialog(editor, plugin, { select: true });
     } else {
       localUrlDialog.open(plugin, { select: true });
@@ -661,12 +646,10 @@ export function InsertToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
-  const mediaUrlInstalled = editor.plugin(MediaUrlPlugin).installed;
+  const mediaUrlInstalled = hasPlugin(editor, MediaUrlPlugin);
   const localUrlDialog = useLocalMediaUrlDialog();
   const groups = getGroups(editor, (plugin) => {
-    const mediaUrl = editor.plugin(MediaUrlPlugin);
-
-    if (mediaUrl.installed) {
+    if (hasPlugin(editor, MediaUrlPlugin)) {
       openMediaUrlDialog(editor, plugin, { select: true });
     } else {
       localUrlDialog.open(plugin, { select: true });

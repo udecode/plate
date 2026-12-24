@@ -1,22 +1,25 @@
 import {
-  createStateStore,
+  childrenGet,
   definePlugin,
   type Editor,
   type ElementNode,
+  getPluginViewStore,
   isElementNode,
+  keymap,
+  nodeGet,
   type Path,
   pathEquals,
+  pluginStoreFacet,
   type Point,
-  type Range,
-  type StateStore,
-  type TextNode,
   pointEquals,
+  provide,
+  type Range,
   rangeEdges,
   rangeIsCollapsed,
-  selectionRoot,
-  childrenGet,
-  nodeGet,
   selectionGet,
+  selectionRoot,
+  type StateStore,
+  type TextNode,
 } from '../../core';
 import {
   applyFormattingSnapshot,
@@ -68,7 +71,11 @@ function findLowestBlockForPoint(
   for (let depth = point.path.length - 1; depth >= 1; depth -= 1) {
     const candidate = point.path.slice(0, depth);
     const node = nodeGet(editor, candidate, root);
-    if (node && isElementNode(node) && !editor.kit.schema.isInline(node.type)) {
+    if (
+      node &&
+      isElementNode(node) &&
+      !editor.state.schema.isInline(node.type)
+    ) {
       return [node, candidate];
     }
   }
@@ -141,22 +148,11 @@ function paintFormatInTx(
   return applied && committed !== null;
 }
 
-const FORMAT_PAINTER_VIEW_STORES =
-  /*#__PURE__*/
-  new WeakMap<Editor, StateStore<FormatPainterViewState>>();
-
 /** Returns the per-view state store backing `FormatPainterPlugin` on `editor`. */
 export function getFormatPainterViewStore(
   editor: Editor
 ): StateStore<FormatPainterViewState> {
-  let store = FORMAT_PAINTER_VIEW_STORES.get(editor);
-  if (!store) {
-    store = createStateStore<FormatPainterViewState>(
-      initialFormatPainterState()
-    );
-    FORMAT_PAINTER_VIEW_STORES.set(editor, store);
-  }
-  return store;
+  return getPluginViewStore<FormatPainterViewState>(editor, 'format_painter');
 }
 
 const readFormatPainterState = (
@@ -309,57 +305,34 @@ export function formatPainterPaintFromPointer(
   return true;
 }
 
-const BaseFormatPainterPluginCore = definePlugin({
-  initialViewState: initialFormatPainterState,
-  key: 'format_painter',
-}).extend((extCtx) => {
-  const { editor } = extCtx;
-  const viewStore = (extCtx.viewStore ??
-    extCtx.store) as StateStore<FormatPainterViewState>;
-  const prior = FORMAT_PAINTER_VIEW_STORES.get(editor);
-  if (prior && prior !== viewStore) {
-    const snap = prior.get();
-    if (snap.armed !== 'off' || snap.copied !== null || snap.source !== null) {
-      viewStore.set(snap);
-    }
-  }
-  FORMAT_PAINTER_VIEW_STORES.set(editor, viewStore);
-
-  return {
-    api: () => ({
-      arm: (opts?: Readonly<{ sticky?: boolean }>) =>
-        formatPainterArm(editor, opts),
-      copy: () => formatPainterCopy(editor),
-      disarm: () => formatPainterDisarm(editor),
-      paintFromPointer: (overrideTarget?: Range | null) =>
-        formatPainterPaintFromPointer(editor, overrideTarget),
-      paste: () => formatPainterPaste(editor),
-    }),
-    read: () => ({
-      capture: (opts?: FormatOptions) => formatPainterCapture(editor, opts),
-    }),
-  };
-});
-
 /** Copies formatting from a selection and applies it to text by shortcut or pointer. */
-export const BaseFormatPainterPlugin = BaseFormatPainterPluginCore.extend({
-  shortcuts: {
-    copy: {
-      handler: ({ editor }) => Boolean(formatPainterCopy(editor)),
-      keys: 'mod+alt+keyc',
-      readOnly: true,
-    },
-    disarm: {
-      handler: ({ editor }) => Boolean(formatPainterDisarm(editor)),
-      keys: 'escape',
-      readOnly: true,
-    },
-    paste: {
-      handler: ({ editor }) => Boolean(formatPainterPaste(editor)),
-      keys: 'mod+alt+keyv',
-    },
-  },
-});
+export const BaseFormatPainterPlugin =
+  /*#__PURE__*/
+  definePlugin({
+    build: () => [
+      provide(pluginStoreFacet, {
+        initialViewState: initialFormatPainterState,
+        key: 'format_painter',
+      }),
+      keymap('format_painter', {
+        copy: {
+          handler: ({ editor }) => Boolean(formatPainterCopy(editor)),
+          keys: 'mod+alt+keyc',
+          readOnly: true,
+        },
+        disarm: {
+          handler: ({ editor }) => Boolean(formatPainterDisarm(editor)),
+          keys: 'escape',
+          readOnly: true,
+        },
+        paste: {
+          handler: ({ editor }) => Boolean(formatPainterPaste(editor)),
+          keys: 'mod+alt+keyv',
+        },
+      }),
+    ],
+    key: 'format_painter',
+  });
 
 export function resolveDocumentEdgePoint(
   editor: Editor,

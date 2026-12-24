@@ -25,7 +25,11 @@ export interface TablePluginOptions {
   readonly [key: string]: unknown;
 }
 
-export const defaultTableOptions: TablePluginOptions = {};
+export const defaultTableOptions: TablePluginOptions = {
+  defaultTableWidth: undefined,
+  expandOnPaste: undefined,
+  minColumnWidth: undefined,
+};
 
 /** Options for moving a table row or column to an adjacent or explicit index. */
 export type TableMoveOptions = {

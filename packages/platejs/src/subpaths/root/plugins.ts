@@ -57,6 +57,7 @@ export {
   type LinkUpsertOptions,
   ParagraphPlugin,
   ParagraphPlugin as BaseParagraphPlugin,
+  type ParagraphPluginOptions,
   paragraphRemove,
   type ParagraphRemoveOptions,
   paragraphToggle,

@@ -1,6 +1,6 @@
 export type {
-  PluginFormatRegistry,
   PluginDataTransferFormatDeclaration,
+  PluginFormatRegistry,
 } from './transfer-formats';
 export {
   autoScrollEditorDrag,
@@ -53,83 +53,50 @@ export {
   historyWithoutSaving,
 } from './history-effects';
 export * from './api-html';
+export * from './chunk-list';
 export {
   type ClipboardDataReader,
   type ClipboardDataWriter,
   type ClipboardReadResult,
-  type WriteClipboardSliceOptions,
   cutClipboard,
   insertClipboardData,
   readClipboardSlice,
+  writeClipboardSelection,
+  writeClipboardSlice,
+  type WriteClipboardSliceOptions,
+} from './clipboard';
+export {
+  type SurfaceTransferOps,
+  type TransferActionResult,
   transferCopy,
   transferCut,
   transferMove,
-  writeClipboardSelection,
-  writeClipboardSlice,
-} from './clipboard';
-export * from './chunk-list';
+} from './transfer';
 export {
-  UNSAFE_OBJECT_KEYS,
-  isSafeObjectKey,
   assertSafeObjectKey,
-  createNullProtoRecord,
-  cloneValue,
-  sameValue,
-  pathEquals,
-  pathCompare,
-  pathIsAncestor,
-  pathStartsWith,
-  getNodeAt,
-  getElementAt,
-  getTextAt,
   assertSafeValueGraph,
-  recordProjectedNodeOrigin,
-  getProjectedNodeOrigin,
-  recordProjectedCoalescedLeaves,
+  cloneValue,
+  createNullProtoRecord,
+  getElementAt,
+  getNodeAt,
+  getPlainText,
   getProjectedCoalescedLeaves,
-  type ProjectedMaskSegment,
-  recordProjectedMaskSegments,
   getProjectedMaskLayers,
   getProjectedMaskSegments,
-  getPlainText,
+  getProjectedNodeOrigin,
+  getTextAt,
+  isSafeObjectKey,
+  pathCompare,
+  pathEquals,
+  pathIsAncestor,
+  pathStartsWith,
+  type ProjectedMaskSegment,
+  recordProjectedCoalescedLeaves,
+  recordProjectedMaskSegments,
+  recordProjectedNodeOrigin,
+  sameValue,
+  UNSAFE_OBJECT_KEYS,
 } from './clone';
-export * from './editor';
-export * from '../html/core-html';
-export * from '../html/html-parse';
-export { sanitizeHtmlFragment } from '../html/static-html';
-export * from './plugins';
-export { defineSurface, defineTxExtension } from './surfaces';
-export type { TxCore } from './tx';
-export * from './ports';
-export {
-  type CompiledRootConstraint,
-  type CompiledRootPrefixSlot,
-  type CompiledSchema,
-  type CompiledSchemaIdentity,
-  type NodeSchema,
-  type SchemaIdentity,
-  type SchemaIdentityConfig,
-  type Slice,
-  EditorSchemaValidationError,
-  applyTreePropertyDefaults,
-  clampPathToVoid,
-  compileSchema,
-  computeSchemaFingerprint,
-  extractSlice,
-  normalizeChildren,
-} from './schema';
-export {
-  allocateElementId,
-  type AnchorHandle,
-  AnchorRegistry,
-  createDocumentSession,
-  type DocumentSession,
-  type InternalSession,
-  isDocumentSession,
-  normalizeInitialValue,
-  type RangeAnchorHandle,
-  type StagedNodeTracker,
-} from './session';
 export {
   type Command,
   type CommandOverrideContext,
@@ -138,25 +105,129 @@ export {
   MAX_CMD_DEPTH,
   override,
 } from './command';
+export {
+  AffinityPlugin,
+  joinKeepsPrefixOccupant,
+  OverridePlugin,
+  setEditorTargetRuntime,
+} from './command-plugins';
 export * from './commands';
 export {
-  type CompiledExtensions,
-  compileExtensions,
-  defineExtension,
-  type ExtensionHandle,
-  type ExtensionSpec,
-  isExtension,
-  setExtensions,
-} from './extension';
+  defineFacetSlot,
+  definePluginCompartment,
+  type FacetPrecedence,
+  type FacetSlot,
+} from './compartment';
+export {
+  debugError,
+  debugGetScrubber,
+  debugInfo,
+  debugLog,
+  type DebugLogLevel,
+  DebugPlugin,
+  type DebugPluginState,
+  debugWarn,
+  EditorError,
+  setDebugValueScrubber,
+} from './debug';
+export * from './editor';
+export * from './editor-anchors';
+export {
+  createBranch,
+  createCoreBranch,
+  createSpeculativeDecorationSource,
+  getSpeculativeLane,
+  getSpeculativeLanes,
+  openSpeculativeLane,
+  speculativePromotion,
+  subscribeSpeculativeLanes,
+} from './editor-branch';
 export {
   defineFacet,
-  type Extension,
-  type ExtensionNode,
   type Facet,
   facet,
+  type Plugin,
+  type PluginNode,
   type Precedence,
   provide,
 } from './facet';
+export * from './facets';
+export { schemaContribution } from './schema-dsl';
+export * from '../html/core-html';
+export * from '../html/html-parse';
+export { sanitizeHtmlFragment } from '../html/static-html';
+export {
+  createBlockFenceInputRule,
+  createMarkInputRule,
+  createTextSubstitutionInputRule,
+  defineInputRule,
+  inputRuleVeto,
+  type InsertTextInputRuleReadContext,
+  matchBlockStart,
+  matchDelimitedInline,
+} from './input-rule-builders';
+export {
+  type CompiledPlugins,
+  compilePlugins,
+  definePlugin,
+  isPlugin,
+  type PluginHandle,
+  type PluginSpec,
+  setPlugins,
+} from './plugin';
+export {
+  authoredDirectProperties,
+  authoredVeto,
+  definePluginPoint,
+  documentAdmission,
+  documentProjection,
+  editorSlot,
+  formatting,
+  locateAt,
+  nodeWriteVeto,
+  nonWritableContent,
+  nonWritableRoot,
+  revealTarget,
+  target,
+  transferAccept,
+  transferVeto,
+  txLocate,
+  txSelection,
+} from './plugin-points';
+export {
+  createStateStore,
+  getPluginStore,
+  getPluginViewStore,
+  resetPluginStores,
+} from './plugin-stores';
+export * from './ports';
+export {
+  canCommand,
+  canRedo,
+  canUndo,
+  canUpdate,
+  chunksGet,
+  hasHistory,
+  hasPlugin,
+  historyPending,
+  historySnapshot,
+  indexGet,
+  isEditorProjected,
+  lastCommitGet,
+  persistedGet,
+  pluginElementType,
+  pluginOptions,
+  pluginShortcuts,
+  reconfigurePlugins,
+  redo,
+  settleInput,
+  subscribeTypedText,
+  transferCheck,
+  transferNodes,
+  undo,
+  uniqueHolder,
+  updateResult,
+} from './queries/editor';
 export {
   blockAt,
   blockCount,
@@ -189,28 +260,6 @@ export {
   rootsGet,
   valueGet,
 } from './queries/nodes';
-export {
-  canRedo,
-  canUndo,
-  canUpdate,
-  chunksGet,
-  hasHistory,
-  hasPlugin,
-  historyPending,
-  historySnapshot,
-  indexGet,
-  isEditorProjected,
-  lastCommitGet,
-  persistedGet,
-  reconfigurePlugins,
-  redo,
-  settleInput,
-  subscribeTypedText,
-  transferCheck,
-  transferNodes,
-  undo,
-  uniqueHolder,
-} from './queries/editor';
 export * from './queries/points';
 export * from './queries/ranges';
 export * from './queries/schema';
@@ -233,6 +282,138 @@ export { selectionGet, selectionIsValid } from './queries/selection-basic';
 export * from './queries/slice';
 export * from './queries/text';
 export {
+  type EditorState,
+  type EditorView,
+  type Reader,
+  type ReadState,
+  readStateOf,
+} from './read-state';
+export { createEditorState } from './reader';
+export {
+  applyTreePropertyDefaults,
+  clampPathToVoid,
+  type CompiledRootConstraint,
+  type CompiledRootPrefixSlot,
+  type CompiledSchema,
+  type CompiledSchemaIdentity,
+  compileSchema,
+  computeSchemaFingerprint,
+  EditorSchemaValidationError,
+  extractSlice,
+  normalizeChildren,
+  type NodeSchema,
+  type SchemaIdentity,
+  type SchemaIdentityConfig,
+  type Slice,
+} from './schema';
+export { createView, getEditorRuntimeOwner, rootEditor } from './scope';
+export {
+  allocateElementId,
+  type AnchorHandle,
+  AnchorRegistry,
+  createDocumentSession,
+  type DocumentSession,
+  type InternalSession,
+  isDocumentSession,
+  normalizeInitialValue,
+  type RangeAnchorHandle,
+  type StagedNodeTracker,
+} from './session';
+export * from './steps';
+export {
+  captureTextQuoteAnchorInNodes,
+  ContentSlice,
+  contentSliceFromJSON,
+  type EditorDocumentRecords,
+  type EditorJsonObject,
+  type EditorJsonValue,
+  elementMatches,
+  isContentSlice,
+  isElementList,
+  isElementType,
+  isNode,
+  isNodeList,
+  isPoint,
+  isRange,
+  isTextList,
+  type Location,
+  MAIN_ROOT_KEY,
+  type NamedRootKey,
+  nodeAncestor,
+  nodeAncestors,
+  nodeAt,
+  nodeChild,
+  nodeChildren,
+  nodeCommon,
+  nodeDescendant,
+  nodeDescendants,
+  nodeElements,
+  type NodeEntry,
+  nodeExtractProps,
+  nodeFindTextRanges,
+  nodeFirst,
+  nodeFragment,
+  nodeHas,
+  nodeLast,
+  nodeLeaf,
+  nodeLevels,
+  nodeMatches,
+  nodeNodes,
+  nodeParent,
+  type NodeRoot,
+  type NodeRootLike,
+  type NodeSelection,
+  nodeText,
+  nodeTexts,
+  pathAncestors,
+  pathCommon,
+  pathEndsAfter,
+  pathEndsAt,
+  pathEndsBefore,
+  pathHasPrevious,
+  pathIsAfter,
+  pathIsBefore,
+  pathIsChild,
+  pathIsCommon,
+  pathIsDescendant,
+  pathIsParent,
+  pathIsPath,
+  pathIsSibling,
+  pathLevels,
+  pathNext,
+  pathParent,
+  pathPrevious,
+  pathRelative,
+  pointCompare,
+  type PointEntry,
+  pointEquals,
+  pointIsAfter,
+  pointIsBefore,
+  type Range,
+  rangeEdges,
+  rangeEnd,
+  rangeEquals,
+  rangeIncludes,
+  rangeIntersection,
+  rangeIsBackward,
+  rangeIsCollapsed,
+  rangeIsExpanded,
+  rangeIsForward,
+  rangePoints,
+  rangeStart,
+  rangeSurrounds,
+  relocateTextQuoteAnchorInNodes,
+  type RootKey,
+  type RootPoint,
+  textEquals,
+  textMatches,
+  type TextQuoteAnchor,
+  type TextQuoteRelocation,
+} from './tree';
+export * from './tree-selection';
+export type { Transaction, TxCore } from './tx-types';
+export * from './types';
+export {
   blocksDuplicate,
   blocksInsert,
   blocksReset,
@@ -252,6 +433,15 @@ export {
   marksSetStored,
   toggleMark,
 } from './verbs/marks';
+export {
+  recordDelete,
+  recordEntries,
+  recordGet,
+  recordHas,
+  recordList,
+  recordPatch,
+  recordSet,
+} from './verbs/records';
 export { nodesMerge, nodesMove, nodesRemove } from './verbs/remove';
 export {
   rootsCreate,
@@ -277,89 +467,6 @@ export { textInsert } from './verbs/text';
 export { textDeleteAt, textInsertAt } from './verbs/text-at';
 export { valueRepair, valueReplace } from './verbs/value';
 export { nodesUnwrap, nodesWrap } from './verbs/wrap';
-export {
-  type EditorState,
-  type EditorView,
-  type Reader,
-  type ReadState,
-  readStateOf,
-} from './read-state';
-export { createEditorState } from './reader';
-export * from './steps';
-export {
-  elementMatches,
-  isElementList,
-  isElementType,
-  isNode,
-  isNodeList,
-  isPoint,
-  isRange,
-  isTextList,
-  nodeAncestor,
-  nodeAncestors,
-  nodeAt,
-  nodeChild,
-  nodeChildren,
-  nodeCommon,
-  nodeDescendant,
-  nodeDescendants,
-  nodeElements,
-  nodeExtractProps,
-  nodeFindTextRanges,
-  nodeFirst,
-  nodeFragment,
-  nodeHas,
-  nodeLast,
-  nodeLeaf,
-  nodeLevels,
-  nodeMatches,
-  nodeNodes,
-  nodeParent,
-  type NodeRoot,
-  type NodeRootLike,
-  nodeText,
-  nodeTexts,
-  pathAncestors,
-  pathCommon,
-  pathEndsAfter,
-  pathEndsAt,
-  pathEndsBefore,
-  pathHasPrevious,
-  pathIsAfter,
-  pathIsBefore,
-  pathIsChild,
-  pathIsCommon,
-  pathIsDescendant,
-  pathIsParent,
-  pathIsPath,
-  pathIsSibling,
-  pathLevels,
-  pathNext,
-  pathParent,
-  pathPrevious,
-  pathRelative,
-  pointCompare,
-  pointEquals,
-  pointIsAfter,
-  pointIsBefore,
-  rangeEdges,
-  rangeEnd,
-  rangeEquals,
-  rangeIncludes,
-  rangeIntersection,
-  rangeIsBackward,
-  rangeIsCollapsed,
-  rangeIsExpanded,
-  rangeIsForward,
-  rangePoints,
-  rangeStart,
-  rangeSurrounds,
-  textEquals,
-  textMatches,
-} from './tree';
-export * from './tree-api';
-export * from './tree-selection';
-export * from './types';
 export {
   aliasViewCaret,
   claimViewCaret,

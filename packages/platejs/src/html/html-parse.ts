@@ -276,23 +276,25 @@ export function compileHtmlToNodes(
     readonly tag: string;
   }> = [{ node: root, tag: '__root__' }];
 
+  const { inlineElementTypes, knownMarkKeys, schema, voidElementTypes } =
+    options ?? {};
   const markCodecs: Array<readonly [string, HtmlCodecDescriptor]> = [];
   const elementCodecs: Array<readonly [string, HtmlCodecDescriptor]> = [];
   for (const [key, raw] of options?.htmlCodecs ?? []) {
-    if (!isObj(raw)) continue;
-    const desc = raw as HtmlCodecDescriptor;
+    const entry = Array.isArray(raw) ? raw[0] : raw;
+    if (!isObj(entry)) continue;
+    const desc = entry as HtmlCodecDescriptor;
     if (
       typeof desc.decode === 'function' ||
       typeof desc.deserialize === 'function'
     ) {
-      (desc.__isMark ? markCodecs : elementCodecs).push([
-        desc.__key ?? key,
-        desc,
-      ]);
+      const isMark =
+        Boolean(desc.__isMark) ||
+        (!schema?.nodes.has(key) &&
+          Boolean(schema?.property?.({ key, placement: 'text' })));
+      (isMark ? markCodecs : elementCodecs).push([desc.__key ?? key, desc]);
     }
   }
-  const { inlineElementTypes, knownMarkKeys, schema, voidElementTypes } =
-    options ?? {};
   const allowImages = options?.allowImages !== false;
   const isInlineType = (t: string) =>
     Boolean(inlineElementTypes?.has(t)) || schema?.isInline(t) === true;

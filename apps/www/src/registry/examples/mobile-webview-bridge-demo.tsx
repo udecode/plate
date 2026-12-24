@@ -14,7 +14,12 @@ import {
   UnderlineIcon,
   Undo2Icon,
 } from 'lucide-react';
-import type { Editor as PlateEditor, Value } from 'platejs';
+import {
+  childrenGet,
+  type Editor as PlateEditor,
+  resolveDOMNode,
+  type Value,
+} from 'platejs';
 import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
@@ -139,8 +144,8 @@ export default function MobileWebViewBridgeDemo() {
       },
       // Scrolls the note only: scrollIntoView would also move the host page.
       reveal: (web: PlateEditor) => {
-        const block = web.read.children().at(activeBlock);
-        const node = web.api.dom.resolveDOMNode(block);
+        const block = childrenGet(web).at(activeBlock);
+        const node = block ? resolveDOMNode(web, block) : null;
         const scroller = node?.closest('[data-slot=editor-container]');
         if (!node || !scroller) return;
         const { bottom } = scroller.getBoundingClientRect();

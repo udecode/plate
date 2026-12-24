@@ -1,4 +1,11 @@
-import type { Editor, PluginShortcutHandler } from '../../core';
+import {
+  type Editor,
+  facet,
+  getPluginStore,
+  getPluginViewStore,
+  keymapFacet,
+  type PluginShortcutHandler,
+} from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { asObject } from '../../core/plugin-utils';
 import { usesAppleDOMHotkeys } from '../platform';
@@ -22,9 +29,8 @@ export function runShortcut(
   event: KeyboardEvent,
   readOnly: boolean
 ) {
-  const { shortcuts, pluginsByKey } = editor.kit;
-  const runtime = editor._runtimeShortcuts;
-  if (!shortcuts.size && !runtime?.size) return false;
+  const shortcuts = facet(editor, keymapFacet);
+  if (!shortcuts.size) return false;
   const { altKey, ctrlKey, metaKey, shiftKey } = event;
   const extra = (altKey ? 'Alt+' : '') + (shiftKey ? 'Shift+' : '');
   const heads = [(metaKey ? 'Meta+' : '') + (ctrlKey ? 'Ctrl+' : '')];
@@ -42,25 +48,31 @@ export function runShortcut(
     for (const key of keys) {
       if (!key) continue;
       const combo = head + extra + key;
-      for (const map of [shortcuts, runtime]) {
-        const bindings = map?.get(combo);
-        if (!bindings) continue;
-        for (const { handler, pluginKey, readOnly: viewer } of bindings) {
-          // The controller replays history after React, on keyup for Android.
-          if (
-            (pluginKey === 'history' && historyKey(event) !== undefined) ||
-            seen?.has(handler) ||
-            (!viewer && (readOnly || blocksEdits(editor)))
-          ) {
-            continue;
-          }
-          const plugin = pluginsByKey.get(pluginKey);
-          if (!plugin) continue;
-          const { options, state } = editor.use(plugin.handle);
-          const context = { editor, event, options, state };
-          if (handler(context) !== false) return true;
-          (seen ??= new Set()).add(handler);
+      const bindings = shortcuts.get(combo);
+      if (!bindings) continue;
+      for (const { handler, pluginKey, readOnly: viewer } of bindings) {
+        // The controller replays history after React, on keyup for Android.
+        if (
+          (pluginKey === 'history' && historyKey(event) !== undefined) ||
+          seen?.has(handler) ||
+          (!viewer && (readOnly || blocksEdits(editor)))
+        ) {
+          continue;
         }
+        const store = getPluginStore(editor, pluginKey);
+        if (
+          handler({
+            editor,
+            event,
+            options: editor.state.plugins.pluginOptions.get(pluginKey),
+            state: store,
+            store,
+            viewStore: getPluginViewStore(editor, pluginKey),
+          }) !== false
+        ) {
+          return true;
+        }
+        (seen ??= new Set()).add(handler);
       }
     }
   }

@@ -9,6 +9,7 @@ import {
   isTextNode,
   type Path,
   pathEquals,
+  pluginOptions,
   type Selection,
   type Transaction,
   nodesReplace,
@@ -300,7 +301,7 @@ function buildFallbackChildForEmptyParent(
   parent: ElementNode,
   target: Descendant
 ): Descendant {
-  const { schema } = targetEditor.kit;
+  const { schema } = targetEditor.state;
   if (schema.nodes.has(parent.type) || parent.type === 'paragraph') {
     const candidate = schema.createDefaultChild(parent.type) as
       | Descendant
@@ -376,13 +377,11 @@ function applyPhase1Removals(
           item.removedByAccept &&
           (!item.root || item.root === 'main') &&
           // A shared replacement line needs an identity before peers can type into it.
-          (targetEditor.kit.schema.rootMin ??
-            (targetEditor.kit.pluginsByKey.get('sync')?.options.transport
-              ? 1
-              : 0)) >= 1
+          (targetEditor.state.schema.rootMin ??
+            (pluginOptions(targetEditor, 'sync')?.transport ? 1 : 0)) >= 1
         ) {
           const fallbackType =
-            targetEditor.kit.schema.rootConstraint?.prefix[0]?.type ??
+            targetEditor.state.schema.rootConstraint?.prefix[0]?.type ??
             'paragraph';
           const donatedId = donatedFirstIds.get(`${item.root ?? ''}:`)?.donorId;
           tx.insertNodes(

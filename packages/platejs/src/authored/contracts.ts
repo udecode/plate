@@ -106,8 +106,14 @@ export interface AuthoredApi extends AuthoredPolicyPortApi {
   readonly acceptSuggestion: (id: string) => boolean;
   readonly activateTxPropose?: (opts?: AuthoredProposeOptions) => string;
   readonly canRewind?: (target?: AuthoredRewindTarget) => boolean;
+  readonly clampSelection?: (
+    sel: import('../core').Selection | null,
+    doc: import('../core').DocumentValue,
+    rawDoc?: import('../core').DocumentValue
+  ) => import('../core').Selection | null;
   readonly getSuggestions: () => readonly SuggestionRecord[];
   readonly getViewMode: () => 'accepted' | 'proposed' | 'raw';
+  readonly projectTransaction?: import('../core/commit-pipeline').ProjectedTxWrapper;
   readonly refreshRead?: () => void;
   readonly rejectAll: () => void;
   readonly rejectSuggestion: (id: string) => boolean;
@@ -128,6 +134,12 @@ export interface AuthoredApi extends AuthoredPolicyPortApi {
 export const AUTHORED_CAPABILITY_ID = Symbol.for('platejs.vnext.authored');
 
 export const DEFAULT_AUTHORED_OPTIONS: AuthoredOptions = {
+  authorId: undefined,
+  createChangeId: undefined,
+  inlineReview: undefined,
+  intent: undefined,
   mode: 'editing',
+  now: undefined,
+  vetoes: undefined,
   viewMode: 'raw',
 };

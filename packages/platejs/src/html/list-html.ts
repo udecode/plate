@@ -4,11 +4,16 @@ import {
   EditorHtmlApiPort,
   type EditorHtmlPortApi,
   escapeHtmlAttr,
+  facet,
+  formatFacet,
+  hasPlugin,
   HtmlCodecPort,
   type HtmlCodecPortApi,
   htmlSerialize,
   isElementNode,
+  pluginOptions,
 } from '../core';
+import { getRawSession } from '../core/commit-pipeline';
 import type {
   BaseHtmlCodecDescriptor,
   BaseHtmlRuntimeApi,
@@ -16,32 +21,38 @@ import type {
 } from './list-html-ast';
 import { decodeListAwareHtml } from './list-html-decode';
 import {
+  getBaseEditorHtmlApi,
   type ListMarkerReader,
   num,
   resolveIndentOptions,
 } from './list-shared';
 
 export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
-  const htmlEntry = ed.kit.pluginsByKey.get('html');
-  if (!htmlEntry) return undefined;
+  if (!hasPlugin(ed, 'html')) return undefined;
   type SessionPortHost = {
     readonly getPort?: <T>(token: any) => T | undefined;
     readonly replacePort?: <T>(token: any, impl: T) => void;
     readonly unregisterPort?: <T>(token: any, expectedImpl?: T) => void;
   };
+  const priorHtmlPort = ed.getPort(EditorHtmlApiPort);
+  const htmlApi = {
+    ...priorHtmlPort,
+  } as Record<string | symbol, unknown>;
   const getBaseHtmlApi = (): BaseHtmlRuntimeApi | undefined =>
-    ed._resolvePlugin(htmlEntry.key, htmlEntry.handle).api as
+    (getBaseEditorHtmlApi(ed) ?? priorHtmlPort) as unknown as
       | BaseHtmlRuntimeApi
       | undefined;
-  const portHost = ed.getSession() as unknown as SessionPortHost;
+  const portHost = (getRawSession(ed) ??
+    ed.getSession()) as unknown as SessionPortHost;
   const preparedTypes = new Set<string>();
-  for (const [key, codec] of ed.kit.codecs.get('html') ?? []) {
+  for (const [key, codec] of facet(ed, formatFacet).get('html') ?? []) {
     if ((codec as BaseHtmlCodecDescriptor)?.prepareDocument) {
       preparedTypes.add(key);
     }
   }
-  const usesRoots = ed.kit.pluginsOrdered.some(
-    ({ handle }) => handle.spec.node?.contentRoots
+  const usesRoots = [...ed.state.schema.nodes.values()].some(
+    (nodeSchema) =>
+      nodeSchema.contentRoots && Object.keys(nodeSchema.contentRoots).length > 0
   );
   const hasPreparedElement = (items: readonly Descendant[]): boolean =>
     items.some(
@@ -93,7 +104,7 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
         portHost.unregisterPort?.(HtmlCodecPort, listHtmlCodec);
         try {
           const { offset, unit } = resolveIndentOptions(
-            ed.kit.pluginsByKey.get('indent')?.options
+            pluginOptions(ed, 'indent')
           );
           return nodes
             .map((node) => {
@@ -182,11 +193,6 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
       }
     };
   }
-  const priorHtmlPort = ed.getPort(EditorHtmlApiPort);
-  const htmlApi = {
-    ...priorHtmlPort,
-  } as Record<string | symbol, unknown>;
-
   htmlApi[Symbol.for('platejs.vnext.listAwareHtml')] = true;
   const parse = (html = '', parseOptions?: Record<string, unknown>) => {
     const parsed = parsePrepared(html, parseOptions);

@@ -1,6 +1,11 @@
 import { cn } from 'cn';
 import { EyeOffIcon } from 'lucide-react';
-import { type Editor, type ElementNode, definePlugin } from 'platejs';
+import {
+  type Editor,
+  type ElementNode,
+  definePlugin,
+  hasPlugin,
+} from 'platejs';
 import { AuthoredPlugin, authoredReviewOf } from 'platejs/authored';
 
 /**
@@ -10,11 +15,16 @@ import { AuthoredPlugin, authoredReviewOf } from 'platejs/authored';
  * a model. It is an editor plugin, not a React context, because static media
  * also renders in server components, where React has no context.
  */
-export const InertRemoteMediaPlugin = definePlugin('inertRemoteMedia', {});
+export const InertRemoteMediaPlugin = definePlugin({
+  key: 'inertRemoteMedia',
+  build() {
+    return [];
+  },
+});
 
 /** Whether `editor` renders every remote media URL inert. */
 export const isInertRemoteMediaEditor = (editor: Editor | undefined): boolean =>
-  Boolean(editor?.plugin(InertRemoteMediaPlugin).installed);
+  Boolean(editor && hasPlugin(editor, InertRemoteMediaPlugin));
 
 const REMOTE_URL_SCHEME_RE = /^(?:https?:|[/\\]{2})/i;
 const REMOTE_URL_BASE = 'https://editor.invalid';
@@ -102,10 +112,7 @@ export const isPendingRemoteMediaNode = (
   localUserId?: string | null
 ): boolean => {
   if (!('url' in node) || !isRemoteMediaUrl(node.url)) return false;
-
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return false;
+  if (!hasPlugin(editor, AuthoredPlugin)) return false;
 
   const authors = authoredReviewOf(editor, node).marks.flatMap((mark) =>
     mark.kind === 'insert' || (mark.kind === 'format' && mark.key === 'url')

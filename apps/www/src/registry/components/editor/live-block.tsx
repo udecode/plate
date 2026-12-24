@@ -34,7 +34,15 @@ import {
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import type { Editor } from 'platejs';
-import { indexGet, nodesById, nodesRemove, nodesSet, recordGet } from 'platejs';
+import {
+  indexGet,
+  nodesById,
+  nodesRemove,
+  nodesSet,
+  recordGet,
+  hasPlugin,
+  recordPatch,
+} from 'platejs';
 import {
   AuthoredPlugin,
   authoredReviewOf,
@@ -557,22 +565,22 @@ export function createLiveBlockStore({
     lastText = textPath === undefined ? undefined : { at: now, path: textPath };
 
     editor.update((tx) => {
-      if (editor.plugin(HistoryPlugin).installed) {
+      if (hasPlugin(editor, HistoryPlugin)) {
         if (mergeText) {
           tx.history.merge();
         } else {
           tx.history.newBatch();
         }
       }
-      const existing = tx.records.get(recordSet, blockId);
+      const existing = recordGet(tx, recordSet, blockId);
       const recordVersion =
         typeof existing?.$v === 'number' && Number.isFinite(existing.$v)
           ? existing.$v
           : 1;
       if (!existing || recordVersion !== stateVersion) {
-        tx.records.put(recordSet, blockId, { $v: stateVersion, ...changes });
+        tx.setRecord(recordSet, blockId, { $v: stateVersion, ...changes });
       } else {
-        tx.records.patch(recordSet, blockId, { set: changes, unset });
+        recordPatch(tx, recordSet, blockId, { set: changes, unset });
       }
     });
     notify();
@@ -908,7 +916,7 @@ function DiagramBoardActions({
   const { store } = React.useContext(LiveBlockRuntimeContext);
   const boardFound = useEditorSelector(
     (current) =>
-      current.plugin(BaseBoardPlugin).installed &&
+      hasPlugin(current, BaseBoardPlugin) &&
       nodesById(current, boardId) !== null
   );
 
@@ -1943,9 +1951,7 @@ export function LiveBlockElement(
   const locked = useIsLocked(path);
   const proposing = useEditorSelector(
     (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-
-      if (!authored.installed) return false;
+      if (!hasPlugin(current, AuthoredPlugin)) return false;
 
       const view = authoredView(current);
 
@@ -1954,16 +1960,11 @@ export function LiveBlockElement(
     { dependsOn: 'authored' }
   );
   const pending = useEditorSelector(
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-
-      return (
-        authored.installed &&
-        authoredReviewOf(current, element).marks.some(
-          (mark) => mark.kind === 'insert'
-        )
-      );
-    },
+    (current) =>
+      hasPlugin(current, AuthoredPlugin) &&
+      authoredReviewOf(current, element).marks.some(
+        (mark) => mark.kind === 'insert'
+      ),
     { dependsOn: 'authored' }
   );
 
@@ -2002,8 +2003,9 @@ export function LiveBlockElement(
   // Accepted-preview shows the original document, so bindings read that view.
   const authoredMode = useEditorSelector(
     (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      const view = authored.installed ? authoredView(current) : null;
+      const view = hasPlugin(current, AuthoredPlugin)
+        ? authoredView(current)
+        : null;
 
       return view && 'preview' in view && view.preview === 'accepted'
         ? 'original'

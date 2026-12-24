@@ -9,7 +9,9 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
+  type Editor as PlateEditor,
   type EditorDocumentValue,
+  type ElementNode,
   PLUGINS,
   type Value,
   nodesById,
@@ -1052,14 +1054,23 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
                 size="sm"
               >
                 <SelectValue>
-                  {(element.options ?? []).find(
-                    (option) => option.value === value
-                  )?.label ?? 'Select…'}
+                  {(
+                    (element.options ?? []) as ReadonlyArray<{
+                      readonly label: string;
+                      readonly value: string;
+                    }>
+                  ).find((option) => option.value === value)?.label ??
+                    'Select…'}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={EMPTY_OPTION}>Select…</SelectItem>
-                {(element.options ?? []).map((option) => (
+                {(
+                  (element.options ?? []) as ReadonlyArray<{
+                    readonly label: string;
+                    readonly value: string;
+                  }>
+                ).map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}
                   </SelectItem>
@@ -1072,7 +1083,12 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
               className="inline-flex flex-wrap items-center gap-1.5"
               role="group"
             >
-              {(element.options ?? []).map((option) => {
+              {(
+                (element.options ?? []) as ReadonlyArray<{
+                  readonly label: string;
+                  readonly value: string;
+                }>
+              ).map((option) => {
                 const selected = Array.isArray(value)
                   ? value.includes(option.value)
                   : false;
@@ -1264,9 +1280,20 @@ export function ProcedureRunView({
             isElement: true,
             nodeProps: {
               nodeKey: 'listType',
-              query: ({ nodeProps }) =>
-                nodeProps.element?.listType === 'bulleted',
-              transformProps: ({ editor, element, props }) => {
+              query: ({
+                nodeProps,
+              }: {
+                readonly nodeProps: { readonly element?: ElementNode };
+              }) => nodeProps.element?.listType === 'bulleted',
+              transformProps: ({
+                editor,
+                element,
+                props,
+              }: {
+                readonly editor: PlateEditor;
+                readonly element?: ElementNode;
+                readonly props: React.HTMLAttributes<HTMLElement>;
+              }) => {
                 const marker = element
                   ? listMarker(editor, element)
                   : undefined;

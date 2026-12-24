@@ -55,36 +55,41 @@ const startsHeading = selectionIsAtBlockStart(editor, {
 });
 ```
 
-#### `editor.read(fn) => T`
+#### Direct editor queries
 
-Read a coherent snapshot of editor state when several reads should share the
-same state view.
+Pass `editor` (or `tx` inside an update) directly to query helpers from
+`platejs`:
 
 ```javascript
-const selection = editor.read((state) => selectionGet(state));
+import {
+  marksGet,
+  nodesChildren,
+  nodesGet,
+  pointsStart,
+  rangesGet,
+  selectionGet,
+  selectionIsCollapsed,
+} from "platejs";
+
+const selection = selectionGet(editor);
+const children = nodesChildren(editor);
+const marks = marksGet(editor);
+const first = nodesGet(editor, [0]);
+const isCollapsed = selectionIsCollapsed(editor);
+const start = pointsStart(editor, []);
+const range = rangesGet(editor, []);
 ```
 
-Use `state` for editor-state queries:
+Schema policy is available through `editor.state.schema` or `schemaGet(editor)`:
 
-```javascript
-editor.read((state) => {
-  const children = nodesChildren(state);
-  const marks = marksGet(state);
-  const first = nodesGet(state, [0]);
-  const isCollapsed = selectionIsCollapsed(state);
-  const start = pointsStart(state, []);
-  const range = rangesGet(state, []);
+```ts
+import { type Editor, type ElementNode, schemaGet } from "platejs";
 
-  return { children, first, isCollapsed, marks, range, start };
-});
-```
-
-Schema policy is available through `editor.state.schema` for one-shot checks
-and through `schemaGet(state)` for grouped reads:
-
-```javascript
-const direct = editor.state.schema.isInline(element);
-const grouped = editor.read((state) => schemaGet(state).isInline(element));
+export function isInlineElement(editor: Editor, element: ElementNode) {
+  const direct = editor.state.schema.isInline(element);
+  const viaHelper = schemaGet(editor).isInline(element);
+  return direct && viaHelper;
+}
 ```
 
 ## Locating nodes
@@ -195,18 +200,20 @@ editor.update({ history: "new-batch", tags: "paste" }, (tx) => {
 });
 ```
 
-#### `editor.update.result(policy?, fn) => EditorUpdateResult<R>`
+#### `updateResult(editor, policy?, fn) => EditorUpdateResult<R>`
 
 Run one atomic update and inspect whether it committed, changed nothing, or was
 refused without publishing the refusal to UI refusal listeners.
 
 ```typescript
+import { textInsert, updateResult } from 'platejs';
+
 type EditorUpdateResult<R = void> =
   | Readonly<{ status: "committed"; value: R }>
   | Readonly<{ status: "unchanged"; value: R }>
   | Readonly<{ refusal: unknown; status: "refused" }>;
 
-const outcome = editor.update.result({ history: "new-batch" }, (tx) =>
+const outcome = updateResult(editor, { history: "new-batch" }, (tx) =>
   textInsert(tx, "Saved")
 );
 
@@ -215,7 +222,7 @@ if (outcome.status === "refused") {
 }
 ```
 
-Use `editor.update.result(...)` when UI or programmatic callers present their
+Use `updateResult(...)` when UI or programmatic callers present their
 own refusal state or distinguish a refused write from a no-op.
 
 ```typescript
@@ -336,10 +343,19 @@ const envelopeWithSelection = persistedGet(editor, { selection: true });
 Use `persistedGet(editor)` when saving `{ document, schema, selection? }` envelopes for versioned storage or `migrateDocument`. Pass `{ selection: true }` to include the canonical stored selection (including named roots, `NodeSelection`, and pending marks).
 
 State fields are registered with `defineStateField` and read through
-`state.getField(field)`.
+`fieldGet(editor, field)` (or `tx.getField(field)` inside an update).
 
-```javascript
-const title = editor.read((state) => fieldGet(state, documentTitle));
+```ts
+import { type Editor, defineStateField, fieldGet } from "platejs";
+
+const documentTitle = defineStateField({
+  key: "document.title",
+  initial: () => "Untitled",
+});
+
+export function readDocumentTitle(editor: Editor) {
+  return fieldGet(editor, documentTitle);
+}
 ```
 
 Write state fields with `tx.setField`.
@@ -360,18 +376,22 @@ patterns and comments ownership.
 
 ## Schema behavior
 
-Plugins declare element and property policy. Read the compiled schema through `schemaGet(state)` or `schemaGet(tx)` (or `editor.state.schema`).
+Plugins declare element and property policy. Read the compiled schema through `schemaGet(editor)` or `schemaGet(tx)` (or `editor.state.schema`).
 
 ```ts
-const behavior = editor.read((state) => {
-  const schema = schemaGet(state);
+import { type Editor, type ElementNode, schemaGet } from "platejs";
+
+export function readElementBehavior(editor: Editor, element: ElementNode) {
+  const schema = schemaGet(editor);
+  const meta = schema.getElementBehavior(element);
   return {
-    inline: schema.isInline(element),
-    isolating: schema.isIsolating(element),
-    object: schema.isObject(element),
-    void: schema.isVoid(element),
+    atom: meta.atom,
+    inline: meta.inline,
+    readOnly: meta.readOnly,
+    selectable: meta.selectable,
+    void: meta.void,
   };
-});
+}
 ```
 
 Use [Schema](/docs/schema) for declarations, validation, fitting, and persisted identity.
@@ -486,23 +506,20 @@ instead. Call the returned function to unsubscribe.
 
 ## Installing and reconfiguring plugins
 
-Install Plate plugins when the editor is created. This preserves their
-inferred `read`, `update`, and `api` groups. `editor.install`, plugin
-compartments, and `tx.plugins.reconfigure` take only runtime plugins, never a
-Plate plugin. To switch a Plate plugin's behavior after creation, set its store
-with `editor.plugin(MyPlugin).store.set({ ... })`.
+Install Plate plugins when the editor is created, or swap them later through
+`setPlugins` or named compartments with `reconfigurePlugins`. To switch a
+plugin's reactive state after creation, update its store with
+`getPluginStore(editor, MyPlugin).set({ ... })`.
 
 ```javascript
 const editor = createEditor({ plugins: [myPlugin] as const });
 ```
 
-#### `editor.install(plugin, options?) => (options?) => void`
+#### `editor.install(...plugins) => () => void`
 
 Install a host-selected runtime plugin after creation. Plate compiles and
-validates a detached plugin candidate, publishes and activates it atomically,
-then emits one commit. The commit includes the migrated document when
-`options` provides one. The returned function removes each plugin this call
-added that nothing else still holds, in a commit of its own.
+validates the updated plugin list and emits one commit. The returned disposer
+removes each plugin this call added in a commit of its own.
 
 ```javascript
 const removePlugin = editor.install(runtimePlugin);
@@ -510,50 +527,37 @@ const removePlugin = editor.install(runtimePlugin);
 removePlugin();
 ```
 
-Call `editor.install` and the function it returns outside `editor.update` and
-`editor.read`. Both throw while an update or a read is open, and read-only or
-document-snapshot views refuse both calls. To swap a runtime plugin inside an
-update, use a named compartment with `tx.plugins.reconfigure`, as shown below.
+Call `editor.install` and the returned disposer outside `editor.update`. Both
+throw while a transaction is active. Check `hasPlugin(editor, runtimePlugin)`
+before calling optional runtime plugin helpers.
 
-Pass `options.migrate` when a plugin introduces a schema that rejects the
-current document or an effective equal-schema add, swap, or removal needs to
-convert content in the same commit. It receives the immutable current document
-and candidate schema, and returns the complete document to publish with the
-configuration. When schema identity stays equal, rebound validators check the
-current document first, no-op publications and retained-dependency uninstalls
-skip `migrate`, Suggesting mode refuses equal-schema `migrate`, and non-empty
-equal-schema migration commits carry `history-skip` so prior undo entries map
-through the migration. Validation finishes before publication; failure
-publishes nothing.
+Use a named compartment with `reconfigurePlugins` (or `setPlugins` to replace
+the full plugin list) to swap runtime plugins:
 
-```javascript
-removePlugin({ migrate: ({ document }) => withoutMyNodes(document) });
+```ts
+import {
+  type Plugin,
+  createEditor,
+  definePluginCompartment,
+  reconfigurePlugins,
+} from "platejs";
+
+export function createSwappableEditor(
+  readModeRuntimePlugin: Plugin,
+  writeModeRuntimePlugin: Plugin
+) {
+  const feature = definePluginCompartment("feature");
+  const editor = createEditor({
+    plugins: [feature.of(readModeRuntimePlugin)] as const,
+  });
+
+  reconfigurePlugins(editor, feature, writeModeRuntimePlugin);
+  return editor;
+}
 ```
 
-Use creation-time installation when TypeScript should infer the plugin's
-groups. Dynamic installation and replaceable compartments do not add
-replaceable capabilities to the editor's guaranteed static `api`, `read`, or
-`update` groups; read them through `editor.plugin(runtimePlugin)` after
-checking `installed`.
-
-Use a named compartment to reconfigure a runtime plugin. Reconfiguration is
-part of one atomic editor transaction rather than an immediate registry
-mutation.
-
-```javascript
-const feature = definePluginCompartment("feature");
-const editor = createEditor({
-  plugins: [feature.of(readModeRuntimePlugin)] as const,
-});
-
-editor.update((tx) => {
-  tx.plugins.reconfigure(feature, writeModeRuntimePlugin);
-});
-```
-
-To remove a compartment's plugin and convert its content in the same commit,
-empty the compartment and pass `migrate`:
-`tx.plugins.reconfigure(feature, [], { migrate })`.
+To remove a compartment's plugin, pass an empty array:
+`reconfigurePlugins(editor, feature, [])`.
 
 Standalone feature helpers accept either `editor` for a one-shot update or `tx`
 inside an existing `editor.update((tx) => ...)` transaction.
@@ -593,9 +597,9 @@ rangeIsCollapsed(range);
 DocumentChange.fromJSON(value);
 ```
 
-Use `editor.read(...)` when several state-dependent reads must share one
-snapshot, and `editor.update(...)` for document changes.
+Use direct query helpers for state reads and `editor.update((tx) => ...)` for
+document changes.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['createEditor', 'editorReads', 'getFragmentProp', 'getInjectMatch', 'serializePlainText', 'canonicalDocumentDigest']} />
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'sliceLandingFacet', 'getFragmentProp', 'getInjectMatch', 'serializePlainText', 'canonicalDocumentDigest']} />

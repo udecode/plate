@@ -86,7 +86,7 @@ export function InlineTabGroupElement(
   const storedKey = useViewStore(BaseInlineTabGroupPlugin, (state) =>
     groupKey === undefined ? undefined : state.activeTabs.get(groupKey)
   );
-  const tabKeys = element.children.map((tab) => editor.key(tab));
+  const tabKeys = element.children.map((tab: any) => editor.key(tab));
   const storedIndex = storedKey === undefined ? -1 : tabKeys.indexOf(storedKey);
   const activeIndex = storedIndex === -1 ? 0 : storedIndex;
   const baseId = React.useId();
@@ -147,7 +147,9 @@ export function InlineTabGroupElement(
     });
 
     const survivor = resolveSurvivingTabIndex(index, tabKeys.length - 1);
-    const survivorKey = tabKeys.filter((_, i) => i !== index)[survivor];
+    const survivorKey = tabKeys.filter((_: any, i: number) => i !== index)[
+      survivor
+    ];
 
     if (survivorKey !== undefined) {
       inlineTabGroupSetActiveTab(editor, groupKey, survivorKey);
@@ -196,7 +198,7 @@ export function InlineTabGroupElement(
         data-slot="inline-tabs-list"
         role="tablist"
       >
-        {element.children.map((tab, index) => {
+        {element.children.map((tab: any, index: number) => {
           const isActive = index === activeIndex;
           const title = sanitizeInlineTabTitle(
             typeof tab.title === 'string' ? tab.title : '',
@@ -281,7 +283,7 @@ export function InlineTabGroupElement(
         )}
       </div>
 
-      {element.children.map((_tab, index) => {
+      {element.children.map((_tab: any, index: number) => {
         const isActive = index === activeIndex;
         const tabKey = tabKeys[index];
 

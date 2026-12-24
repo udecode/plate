@@ -18,7 +18,10 @@ import {
   readCell,
   type ValueProperty,
 } from 'platejs/database';
-import { DatabasePlugin } from 'platejs/database/react';
+import {
+  DatabasePlugin,
+  type DatabasePluginState,
+} from 'platejs/database/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import { useId, useRef, useState } from 'react';
@@ -50,7 +53,10 @@ export function DatabaseRowProperties({
   databaseId: string;
   rowId: string;
 }) {
-  const useDatabase = usePluginStore(DatabasePlugin, 'useDatabase');
+  const useDatabase = usePluginStore<
+    typeof DatabasePlugin,
+    DatabasePluginState['useDatabase']
+  >(DatabasePlugin, 'useDatabase');
   const data = useDatabase(databaseId);
   const editor = useEditor();
   const readOnly = useEditorReadOnly();

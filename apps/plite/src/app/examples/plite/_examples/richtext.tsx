@@ -1,15 +1,18 @@
 import {
   HtmlPlugin,
   ContentSlice,
+  InsertBreak,
+  InsertData,
   defineEditorSchema,
   definePlugin,
   type Descendant,
   type Editor,
-  editorCommands,
   type EditorValueFromPlugins,
   type TextNode,
+  override,
   property,
   schema,
+  schemaContribution,
   type SchemaDescendant,
   type SchemaElementFor,
   type SchemaElementTypes,
@@ -35,7 +38,7 @@ import {
   pointsEnd,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
-import { domCommands, isHotkey } from 'platejs/dom';
+import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -245,21 +248,20 @@ const toggleBlock = (editor: Editor, format: RichTextElementFormat) => {
     isAlignType(format) ? 'align' : 'type'
   );
   const isList = isListType(format);
-  const alignBlockPath = isAlignType(format)
-    ? editor.read((state) => {
-        const selection = selectionGet(state);
+  const alignBlockPath = (() => {
+    if (!isAlignType(format)) return null;
+    const selection = selectionGet(editor);
 
-        if (!selection || !rangeIsCollapsed(selection)) {
-          return null;
-        }
+    if (!selection || !rangeIsCollapsed(selection)) {
+      return null;
+    }
 
-        return (
-          nodesBlock(state, {
-            at: selection,
-          })?.[1] ?? null
-        );
-      })
-    : null;
+    return (
+      nodesBlock(editor, {
+        at: selection,
+      })?.[1] ?? null
+    );
+  })();
 
   editor.update((tx) => {
     if (isAlignType(format)) {
@@ -377,24 +379,25 @@ const normalizeRichTextHtmlFragment = (fragment: unknown): RichTextValue => {
     : [{ type: 'paragraph', children: [{ text: '' }] }];
 };
 
-const RichTextPlugin = definePlugin('richtext', {
-  commands: ({ around }) => [
-    around(domCommands.insertData, ({ input, next, state }) => {
-      const html = input.getData('text/html');
+const RichTextPlugin = definePlugin({
+  key: 'richtext',
+  build: () => [
+    override(InsertData, ({ input, next, tx }) => {
+      const html = input.getData?.('text/html');
 
       if (!html) {
         return next();
       }
 
       if (
-        input.getData('application/x-editor-fragment') ||
+        input.getData?.('application/x-editor-fragment') ||
         html.includes('data-editor-fragment=')
       ) {
         return next();
       }
 
-      const hasPlainText = Array.from(input.types).includes('text/plain');
-      const text = hasPlainText ? input.getData('text/plain') : '';
+      const hasPlainText = Array.from(input.types ?? []).includes('text/plain');
+      const text = hasPlainText ? (input.getData?.('text/plain') ?? '') : '';
 
       if (isPlainTextClipboardHtml(html, text)) {
         return next();
@@ -403,15 +406,14 @@ const RichTextPlugin = definePlugin('richtext', {
       const parsed = parseExampleHtml(html);
       const fragment = normalizeRichTextHtmlFragment(deserialize(parsed.body));
 
-      return state.transaction((tx) => {
-        sliceReplace(tx, ContentSlice.closed(fragment));
-      });
+      sliceReplace(tx, ContentSlice.closed(fragment));
+      return true;
     }),
-    around(editorCommands.insertBreak, ({ state, next }) => {
-      const selection = selectionGet(state);
+    override(InsertBreak, ({ next, tx }) => {
+      const selection = selectionGet(tx);
 
       if (selection && rangeIsCollapsed(selection)) {
-        const blockEntry = nodesBlock(state, {
+        const blockEntry = nodesBlock(tx, {
           at: selection,
         });
 
@@ -423,7 +425,7 @@ const RichTextPlugin = definePlugin('richtext', {
             isExitOnEnterType(block.type as RichTextElementType)
           ) {
             const blockText = nodeText(block);
-            const end = pointsEnd(state, blockPath);
+            const end = pointsEnd(tx, blockPath);
 
             if (
               blockText === '' ||
@@ -432,11 +434,10 @@ const RichTextPlugin = definePlugin('richtext', {
               const paragraphPath = pathNext(blockPath);
               const result = next();
 
-              if (result === false) return false;
+              if (!result) return false;
 
-              return state.transaction.extend(result, (tx) => {
-                blocksSet(tx, { type: 'paragraph' }, { at: paragraphPath });
-              });
+              blocksSet(tx, { type: 'paragraph' }, { at: paragraphPath });
+              return result;
             }
           }
         }
@@ -444,8 +445,8 @@ const RichTextPlugin = definePlugin('richtext', {
 
       return next();
     }),
+    schemaContribution(RichTextSchema.schema, 'richtext'),
   ],
-  schema: RichTextSchema.schema,
 });
 
 const handleRichTextKeyDown = (
@@ -483,19 +484,17 @@ const isBlockActive = (
 ) => {
   if (!selectionGet(editor)) return false;
 
-  return editor.read((state) =>
-    nodesSome(state, {
-      match: (n) => {
-        if (isElementNode(n)) {
-          if (blockType === 'align' && typeof n.align === 'string') {
-            return n.align === format;
-          }
-          return n.type === format;
+  return nodesSome(editor, {
+    match: (n) => {
+      if (isElementNode(n)) {
+        if (blockType === 'align' && typeof n.align === 'string') {
+          return n.align === format;
         }
-        return false;
-      },
-    })
-  );
+        return n.type === format;
+      }
+      return false;
+    },
+  });
 };
 
 const handleToolbarButtonClick = (

@@ -193,6 +193,6 @@ const value = [
 | `MentionInsertOptions` | `platejs/mention` | 扩展 `NodeInsertOptions`，增加 `trailingSpace?: boolean`。 |
 | `MentionDefinition`、`MentionElement` | `platejs/mention` | `BaseMentionPlugin` 派生的定义与元素类型。 |
 | `MentionPlugin` | `platejs/mention` | React 提及插件。 |
-| `editor.plugin(MentionPlugin).update.insert({ ref, label? }, options?)` | `BaseMentionPlugin` 更新 | 在当前选区（或 `options.at`）插入提及节点；当 `options.trailingSpace` 为 `true` 且位于块末尾时追加空格。 |
+| `mentionInsert(target, { ref, label? }, options?)` | `platejs/mention` | 在当前选区（或 `options.at`）插入提及节点；当 `options.trailingSpace` 为 `true` 且位于块末尾时追加空格。 |
 | `useCombobox` | `platejs/react` | 在输入 `@` 时打开弹出框并完成查询替换。 |
 | `inline-combobox` | 复制的注册表 UI | 提供提及弹出框的列表框、键盘导航和用于排序的 `rankOptions`。 |

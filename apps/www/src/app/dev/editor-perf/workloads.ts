@@ -1,8 +1,8 @@
 import {
-  BaseHeadingPlugin,
   definePlugin,
   property,
   schema,
+  schemaContribution,
   type Value,
 } from 'platejs';
 
@@ -10,44 +10,79 @@ import { createHugeDocumentValue } from '@/registry/examples/values/huge-documen
 
 import type { EditorPerfPluginSetId } from './plugin-census';
 
-const BenchmarkHeadingSchema = definePlugin('benchmarkHeadingSchema', {
-  schema: {
-    element: {
-      ...schema.element.textBlock(),
-      ...(typeof BaseHeadingPlugin.spec?.schema === 'object' &&
-      BaseHeadingPlugin.spec.schema &&
-      'element' in BaseHeadingPlugin.spec.schema
-        ? (BaseHeadingPlugin.spec.schema.element as Record<string, unknown>)
-        : {}),
-      type: 'heading',
-    },
+const BenchmarkHeadingSchema = definePlugin({
+  key: 'benchmarkHeadingSchema',
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            ...schema.element.textBlock(),
+            properties: {
+              level: property.number({ default: 1 }),
+            },
+            type: 'heading',
+          },
+        },
+        'benchmarkHeadingSchema'
+      ),
+    ];
   },
 });
 
-const BenchmarkBlockquoteSchema = definePlugin('benchmarkBlockquoteSchema', {
-  schema: { element: { ...schema.element.textBlock(), type: 'blockquote' } },
+const BenchmarkBlockquoteSchema = definePlugin({
+  key: 'benchmarkBlockquoteSchema',
+  build() {
+    return [
+      schemaContribution(
+        { element: { ...schema.element.textBlock(), type: 'blockquote' } },
+        'benchmarkBlockquoteSchema'
+      ),
+    ];
+  },
 });
 
-const BenchmarkFallbackSchema = definePlugin('benchmarkFallbackSchema', {
-  schema: { element: { ...schema.element.textBlock(), type: 'quote' } },
+const BenchmarkFallbackSchema = definePlugin({
+  key: 'benchmarkFallbackSchema',
+  build() {
+    return [
+      schemaContribution(
+        { element: { ...schema.element.textBlock(), type: 'quote' } },
+        'benchmarkFallbackSchema'
+      ),
+    ];
+  },
 });
 
-const BenchmarkCodeSchema = definePlugin('benchmarkCodeSchema', {
-  schema: { properties: { code: schema.textProperty(property.boolean()) } },
+const BenchmarkCodeSchema = definePlugin({
+  key: 'benchmarkCodeSchema',
+  build() {
+    return [
+      schemaContribution(
+        { properties: { code: schema.textProperty(property.boolean()) } },
+        'benchmarkCodeSchema'
+      ),
+    ];
+  },
 });
 
-const BenchmarkDenseInlinePropsSchema = definePlugin(
-  'benchmarkDenseInlineProps',
-  {
-    schema: {
-      properties: {
-        commentId: schema.textProperty(property.string()),
-        search: schema.textProperty(property.string()),
-        tokenCount: schema.textProperty(property.number()),
-      },
-    },
-  }
-);
+const BenchmarkDenseInlinePropsSchema = definePlugin({
+  key: 'benchmarkDenseInlineProps',
+  build() {
+    return [
+      schemaContribution(
+        {
+          properties: {
+            commentId: schema.textProperty(property.string()),
+            search: schema.textProperty(property.string()),
+            tokenCount: schema.textProperty(property.number()),
+          },
+        },
+        'benchmarkDenseInlineProps'
+      ),
+    ];
+  },
+});
 
 export function getEditorPerfWorkloadPlugins(
   workloadId: EditorPerfWorkloadId,

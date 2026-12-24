@@ -7,6 +7,7 @@ import {
   nodesSet,
   pointsStart,
   selectionSet,
+  getPluginStore,
 } from 'platejs';
 import {
   type DatabaseSummary,
@@ -210,7 +211,7 @@ export function DatabaseElement(
     if (!entering || !boundary.current) return;
 
     enterDatabase(boundary.current);
-    editor.plugin(DatabasePlugin).store.set({ entering: null });
+    getPluginStore(editor, DatabasePlugin).set({ entering: null });
   }, [editor, entering]);
 
   useEffect(() => {
@@ -614,7 +615,9 @@ export function DatabaseElement(
           </>
         ) : (
           <p className="flex items-center gap-2 border-y border-border px-2 py-1.5 text-sm text-muted-foreground">
-            {data.status === 'ready' ? MESSAGES.loading : MESSAGES[data.status]}
+            {data.status === 'ready'
+              ? MESSAGES.loading
+              : MESSAGES[data.status as keyof typeof MESSAGES]}
             {data.status === 'error' && (
               <button
                 className="min-h-12 min-w-12 underline hover:text-foreground md:min-h-0 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:min-w-12"

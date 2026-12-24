@@ -1,18 +1,19 @@
 import {
   AuthoredPolicyPort,
+  blockAt,
+  blockCount as plateBlockCount,
   type Descendant,
   type ElementNode,
+  hasPlugin,
   isElementNode,
   isTextNode,
+  nodeKey,
+  nodesInsert,
   type Path,
   pathCompare,
   type Point,
   type Selection,
   type TextSelection,
-  blockAt,
-  blockCount as plateBlockCount,
-  nodeKey,
-  nodesInsert,
 } from '../../core';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 import {
@@ -538,8 +539,8 @@ export function captureBottomPaddingPointerDown(
 ): PendingBottomPaddingClick {
   const mEv = event as MouseEvent;
   const hasTrailingBlock =
-    ctx.editor.kit.pluginsByKey.has('trailingBlock') &&
-    !ctx.editor.kit.pluginsByKey.has('singleBlock');
+    hasPlugin(ctx.editor, 'trailingBlock') &&
+    !hasPlugin(ctx.editor, 'singleBlock');
   if (
     !hasTrailingBlock ||
     ctx.isReadOnly() ||
@@ -619,8 +620,7 @@ function handleBottomPaddingPointerUp(
     inEditable(curDomSel.anchorNode)
   );
   const hasTrailingBlock =
-    editor.kit.pluginsByKey.has('trailingBlock') &&
-    !editor.kit.pluginsByKey.has('singleBlock');
+    hasPlugin(editor, 'trailingBlock') && !hasPlugin(editor, 'singleBlock');
   if (
     !hasTrailingBlock ||
     rejectedByEvent ||

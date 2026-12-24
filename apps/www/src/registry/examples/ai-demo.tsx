@@ -9,7 +9,7 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import {
-  createEditorView,
+  createView,
   nodeText,
   textDelete,
   textInsert,
@@ -154,7 +154,7 @@ function createSeededAIValue() {
 
     // Fixed change ids render identically on the server and client and group
     // into one replacement edit with both delete and insert marks.
-    const aiView = createEditorView(seedEditor, { authorId: aiUser.id });
+    const aiView = createView(seedEditor, { authorId: aiUser.id });
     const reason = 'Use 48% October figure';
 
     aiView.update((tx) => {

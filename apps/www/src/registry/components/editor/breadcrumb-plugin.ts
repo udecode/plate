@@ -1,12 +1,14 @@
 import {
+  type CodecEntry,
   definePlugin,
+  docxRule,
   type ElementOf,
-  type Descendant,
-  txLocate,
-  isElementType,
-  blocksInsert,
-  nodesBlock,
-  nodesSome,
+  htmlRule,
+  markdownRule,
+  plainTextRule,
+  pluginStoreFacet,
+  provide,
+  schemaContribution,
 } from 'platejs';
 
 export const BREADCRUMB_BLOCK_TYPE = 'breadcrumb';
@@ -23,66 +25,39 @@ export type BreadcrumbItem = Readonly<{
  * comes from the host (plugin state or a React provider), never from the
  * document, so moving a page never leaves a stale path behind.
  */
-export const BaseBreadcrumbBlockPlugin = definePlugin('breadcrumbBlock', {
-  initialState: {
-    /** The page trail, root first, ending with the current page. */
-    items: [] as readonly BreadcrumbItem[],
-  },
-  schema: {
-    element: {
-      blockContent: true,
-      type: BREADCRUMB_BLOCK_TYPE,
-      void: 'block',
-    },
-  },
-  update: ({ tx }) => {
-    const insert = (options: Readonly<{ select?: boolean }> = {}): boolean => {
-      const block = nodesBlock(tx);
-
-      if (!block) return false;
-
-      const inserted = blocksInsert(
-        tx,
-        { children: [{ text: '' }], type: BREADCRUMB_BLOCK_TYPE },
+export const BaseBreadcrumbBlockPlugin = definePlugin({
+  key: 'breadcrumbBlock',
+  build() {
+    return [
+      schemaContribution(
         {
-          after: block[1],
-          replaceEmpty: true,
-          select: options.select ?? true,
-        }
-      );
-
-      return inserted !== undefined;
-    };
-
-    return {
-      /** Inserts a breadcrumb after the selected block. */
-      insert: txLocate(false, insert),
-      /** Inserts a breadcrumb unless the page already has one. */
-      upsert: txLocate(
-        false,
-        (options: Readonly<{ select?: boolean }> = {}): boolean =>
-          !nodesSome(tx, {
-            at: [],
-            match: (node: Descendant) =>
-              isElementType(node, BREADCRUMB_BLOCK_TYPE),
-          }) && insert(options)
+          element: {
+            blockContent: true,
+            type: BREADCRUMB_BLOCK_TYPE,
+            void: 'block',
+          },
+        },
+        'breadcrumbBlock'
       ),
-    };
-  },
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      docx: {
+      provide(pluginStoreFacet, {
+        key: 'breadcrumbBlock',
+        initialState: {
+          /** The page trail, root first, ending with the current page. */
+          items: [] as readonly BreadcrumbItem[],
+        },
+      }),
+      docxRule(BREADCRUMB_BLOCK_TYPE, {
         dropped:
           'Breadcrumbs show the live page path and are not written to .docx files.',
         text: () => '',
-      },
-      html: {
-        decode: ({ preserve }) => {
+      } as unknown as CodecEntry),
+      htmlRule(BREADCRUMB_BLOCK_TYPE, {
+        decode: ({ preserve }: { preserve: any }) => {
           preserve('data-breadcrumb');
 
           return { children: [{ text: '' }] };
         },
-        encode: ({ content }) => ({
+        encode: ({ content }: { content: any }) => ({
           attributes: {
             'aria-label': 'Breadcrumb',
             'data-breadcrumb': 'true',
@@ -96,22 +71,26 @@ export const BaseBreadcrumbBlockPlugin = definePlugin('breadcrumbBlock', {
           { attributes: { 'data-breadcrumb': true }, tag: 'nav' },
         ],
         priority: 28,
-      },
-      markdown: {
-        decode: () => ({ children: [{ text: '' }], type }),
+      } as unknown as CodecEntry),
+      markdownRule(BREADCRUMB_BLOCK_TYPE, {
+        decode: () => ({
+          children: [{ text: '' }],
+          type: BREADCRUMB_BLOCK_TYPE,
+        }),
         encode: () => ({
           attributes: [],
           children: [],
-          name: type,
+          name: BREADCRUMB_BLOCK_TYPE,
           type: 'mdxJsxFlowElement',
         }),
         priority: 0,
-        tag: type,
-      },
-      plainText: {
+        tag: BREADCRUMB_BLOCK_TYPE,
+      } as unknown as CodecEntry),
+      plainTextRule(BREADCRUMB_BLOCK_TYPE, {
         encode: () => '',
-      },
-    }),
+      }),
+    ];
+  },
 });
 
 export type BreadcrumbBlockElement = ElementOf<

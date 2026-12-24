@@ -128,16 +128,7 @@ formattingClear(editor, {
 ```tsx
 import { definePlugin, formatting } from "platejs";
 
-export const ShadePlugin = definePlugin("shade", {
-  contributions: [
-    formatting.of({
-      block: ["shade"],
-      keeps: {
-        shade: ({ node }) => node.type === "callout",
-      },
-    }),
-  ],
-});
+export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } });
 ```
 
 行高、文本对齐和缩进插件都这样提供自己的属性。列表插件让列表项保留 `indent`。

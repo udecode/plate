@@ -6,6 +6,8 @@ import {
   type Path,
   type Point,
 } from '../../core';
+import { getOrInit } from '../../core/plugin-utils';
+import { normalizeRoot } from '../../core/step-validate';
 import {
   ATTR_WIDGET_CONTENT,
   ATTR_WIDGET_KEY,
@@ -89,7 +91,7 @@ const EXCLUDED_COPY =
   new WeakMap<object, Map<string, ReadonlySet<number>>>();
 
 const normExcludedRoot = (root: string | undefined): string =>
-  !root || root === 'main' ? '' : root;
+  normalizeRoot(root) ?? '';
 
 /** Registers view-scoped excluded block indices so virtualized folds stay excluded on copy/cut. */
 export function setExcludedCopyBlocks(
@@ -98,13 +100,11 @@ export function setExcludedCopyBlocks(
   indices: ReadonlySet<number> | null
 ): void {
   const k = normExcludedRoot(root);
-  let m = EXCLUDED_COPY.get(editor);
   if (!indices?.size) {
-    m?.delete(k);
+    EXCLUDED_COPY.get(editor)?.delete(k);
     return;
   }
-  if (!m) EXCLUDED_COPY.set(editor, (m = new Map()));
-  m.set(k, indices);
+  getOrInit(EXCLUDED_COPY, editor, () => new Map()).set(k, indices);
 }
 
 /** Returns whether a block index is excluded from copy/cut for the given editor view and root. */
@@ -438,7 +438,7 @@ export function fromDOMPoint(
       };
 }
 
-const textLength = (n: Text | number) => {
+export const domTextLength = (n: Text | number) => {
   if (typeof n === 'number') return n;
   const p = n.parentElement;
   if (!p) return n.length;
@@ -457,10 +457,10 @@ function mapOffset(
 ): [number, number] {
   if (from.length === to.length) return [index, offset];
   let local = offset;
-  for (let i = 0; i < index; i++) local += textLength(from[i]);
+  for (let i = 0; i < index; i++) local += domTextLength(from[i]);
   let target = 0;
   while (target + 1 < to.length) {
-    const len = textLength(to[target]);
+    const len = domTextLength(to[target]);
     if (local < len || (local === len && preferLeft)) break;
     local -= len;
     target += 1;
@@ -521,7 +521,7 @@ export function toDOMPointRich(
       const text = group.nodes[target];
       return [
         text,
-        textLength(text) ? Math.min(local, text.length) : text.length,
+        domTextLength(text) ? Math.min(local, text.length) : text.length,
       ];
     }
     const model = descended.model.children;

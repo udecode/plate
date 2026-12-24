@@ -1,11 +1,16 @@
 import {
-  definePlugin,
+  componentFacet,
   type Editor,
   type ElementNode,
+  htmlRule,
   type NodeKey,
-  type Transaction,
+  nodeSchema,
   nodesSet,
+  type Plugin,
+  provide,
+  type Transaction,
 } from '../../core';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import {
   BOARD_FRAME_SIZE,
   BOARD_FRAME_TYPE,
@@ -130,53 +135,37 @@ const insertFrameInTx = (
  * A frame on a board: a void that holds the shapes whose places name it.
  * Frames paint behind every other shape and hold no frame.
  */
-export const BaseBoardFramePlugin = definePlugin<
-  typeof BOARD_FRAME_TYPE,
-  { readonly component?: unknown; readonly [key: string]: unknown },
-  BoardFrameElement,
-  Readonly<{
-    insert: (
-      input: BoardFrameInsertInput,
-      opts: Readonly<{ board: NodeKey | string }>
-    ) => string | undefined;
-  }>
->({
-  commands: ({ editor }) => ({
-    insert: (input, opts) => {
-      let id: string | undefined;
-      editor.tx((tx) => {
-        id = insertFrameInTx(tx, BOARD_FRAME_TYPE, input, opts);
-      });
-
-      return id;
-    },
-  }),
-  formats: {
-    html: createBoardFrameHtmlCodec(),
+export const BaseBoardFramePlugin = defineBuiltinPlugin<{
+  readonly component?: unknown;
+  readonly [key: string]: unknown;
+}>({
+  build({ options }) {
+    const items: Plugin[] = [
+      nodeSchema(
+        {
+          properties: {
+            name: { kind: 'string' },
+          },
+          type: BOARD_FRAME_TYPE,
+          void: true,
+        },
+        BOARD_FRAME_TYPE
+      ),
+      htmlRule(BOARD_FRAME_TYPE, createBoardFrameHtmlCodec()),
+    ];
+    if (options.component != null) {
+      items.push(
+        provide(componentFacet, {
+          component: options.component,
+          pluginKey: BOARD_FRAME_TYPE,
+          type: BOARD_FRAME_TYPE,
+        })
+      );
+    }
+    return items;
   },
   key: BOARD_FRAME_TYPE,
-  node: {
-    properties: {
-      name: { kind: 'string' },
-    },
-    type: BOARD_FRAME_TYPE,
-    void: true,
-  },
   options: {},
-  update: ({ schema, tx }) => {
-    const type =
-      typeof (schema as { readonly type?: unknown } | undefined)?.type ===
-      'string'
-        ? (schema as { readonly type: string }).type
-        : BOARD_FRAME_TYPE;
-
-    return {
-      insert: (
-        input: BoardFrameInsertInput,
-        opts: Readonly<{ board: NodeKey | string }>
-      ) => insertFrameInTx(tx as Transaction, type, input, opts),
-    };
-  },
 });
 
 /** Inserts a grouping frame onto `opts.board` in `target` and returns its `shapeId`. */

@@ -67,7 +67,7 @@ editor.update((tx) => { nodesSet(tx, { icon: "🔥" }, { at: calloutElement }); 
 const path = nodesPath(editor, calloutElement);
 ```
 
-`Location` 仍然只是 `Path | Point | Range`。节点仅在公开编辑器生命周期边界处被接受；纯位置工具函数仍只操作结构化位置。诸如 `tx.nodes.move({ to })` 中的目标字段仍须使用显式路径。
+`Location` 仍然只是 `Path | Point | Range`。节点仅在公开编辑器生命周期边界处被接受；纯位置工具函数仍只操作结构化位置。诸如 `nodesMove(tx, { to })` 中的目标字段仍须使用显式路径。
 
 ## Point
 
@@ -139,7 +139,9 @@ const headerRange = {
 编辑器选区类型为 `EditorSelection | null`：表示单个文本选区或单个带方向的精确节点选区。核心层负责映射、序列化和 DOM 投影。
 
 ```ts
-const selection = editor.read((state) => selectionGet(state));
+import { selectionGet } from "platejs";
+
+const selection = selectionGet(editor);
 ```
 
 ```ts
@@ -162,9 +164,11 @@ editor.update((tx) => {
 使用读取辅助方法获取常见的编辑器派生点与范围。
 
 ```ts
-const start = editor.read((state) => pointsStart(state, [0]));
-const end = editor.read((state) => pointsEnd(state, [0]));
-const blockRange = editor.read((state) => rangesGet(state, [0]));
+import { pointsEnd, pointsStart, rangesGet } from "platejs";
+
+const start = pointsStart(editor, [0]);
+const end = pointsEnd(editor, [0]);
+const blockRange = rangesGet(editor, [0]);
 ```
 
 查看 [Path API](/cn/docs/api/path)、[Point API](/cn/docs/api/point) 和 [Range API](/cn/docs/api/range) 获取完整辅助函数列表。

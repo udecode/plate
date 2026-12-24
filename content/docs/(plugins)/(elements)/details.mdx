@@ -238,7 +238,7 @@ Enter, Backspace, Delete, and blocks inserted from a title follow the open state
 
 Closing a Details node moves the caret out of its body to the end of its Summary when the closing view is writable and holds the caret, or when no view holds it. A close never moves a caret that another view holds. A read-only view's close leaves the selection where it is. Undo restores a removed Details node with its open state.
 
-The base editor, the editor that `createEditor` or `useCreateEditor` returns, is not a view. It keeps its own open state, which no mounted view shows. A section opened in a view reads closed through the base editor and through `editor.api` calls made on it, and `api.setOpen` on the base editor changes no view. In React, call these APIs on the editor that `useEditor()` returns. In headless code with no views, the base editor's state is the only open state.
+The base editor, the editor that `createEditor` or `useCreateEditor` returns, is not a view. It keeps its own open state, which no mounted view shows. A section opened in a view reads closed through the base editor and through `detailsIsOpen(editor, key)` called on it, and `detailsSetOpen(editor, key, open)` on the base editor changes no view. In React, call these helpers on the editor that `useEditor()` returns. In headless code with no views, the base editor's state is the only open state.
 
 ## Serialization
 

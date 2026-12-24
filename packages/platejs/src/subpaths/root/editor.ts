@@ -1,13 +1,10 @@
-import type { Descendant, DocumentValue, Editor, Extension } from '../../core';
-import {
-  createEditor as createCoreConfiguredEditor,
-  type EditorWithPlugins,
-} from '../../core/editor-create';
-import { isObj } from '../../core/plugin-utils';
+import type { CreateEditorOptions, Editor, Plugin } from '../../core';
+import { assertAuthoringPlugins } from '../../core/authoring-kit';
+import { createEditor as createCoreConfiguredEditor } from '../../core/editor-create';
+import { elementIdServices } from '../../core/element-ids';
 import { HistoryPlugin } from '../../history/linear';
 
 export {
-  type EditorWithPlugins,
   getEditorReadOnlyState,
   getEditorRuntimeOwner,
   getEditorViewingState,
@@ -15,41 +12,25 @@ export {
   setEditorViewing,
   subscribeEditorViewState,
 } from '../../core/editor-create';
-export { normalizePluginSpecInput } from '../../core/plugin-definition';
 
-type InitialDocument = DocumentValue | readonly Descendant[];
+/** Type alias preserved for v54 callers referencing `EditorWithPlugins<P>`. */
+export type EditorWithPlugins<_P = readonly Plugin[]> = Editor;
 
 /**
- * Creates an editor with standard reads, commands, and linear undo (`HistoryPlugin`).
+ * Creates a headless Plate editor with linear undo (`HistoryPlugin`) enabled by default.
  * Install `HtmlPlugin` for HTML conversion, and `CollabHistoryPlugin` (from `platejs/history`)
  * or `SyncPlugin` for collaborative OT rebasing and async effect replay.
  */
-export function createEditor<const P extends readonly unknown[]>(options: {
-  readonly plugins: P;
-  readonly [key: string]: unknown;
-}): EditorWithPlugins<P>;
-/** Creates a headless Plate editor instance configured with AX extensions. */
-export function createEditor(options: {
-  readonly extensions: readonly Extension[];
-  readonly [key: string]: unknown;
-}): Editor;
-/** Creates a headless Plate editor instance configured with plugins and initial content. */
-export function createEditor(
-  kitOrOptions?: any,
-  initialValue?: InitialDocument,
-  opts?: Record<string, unknown>
-): Editor;
-export function createEditor(
-  kitOrOptions: any = {},
-  initialValue?: InitialDocument,
-  opts?: Record<string, unknown>
-): Editor {
-  const isKit = isObj(kitOrOptions) && 'pluginsOrdered' in kitOrOptions;
-  if (isKit) {
-    return createCoreConfiguredEditor(kitOrOptions, initialValue, opts);
-  }
-  return createCoreConfiguredEditor(kitOrOptions, initialValue, {
-    ...opts,
+export function createEditor(options: CreateEditorOptions = {}): Editor {
+  const ed = createCoreConfiguredEditor(options, {
     defaultHistoryPlugin: HistoryPlugin,
-  } as Record<string, unknown>);
+    elementIdServices,
+  });
+  try {
+    assertAuthoringPlugins(ed.state.plugins);
+  } catch (error) {
+    ed.destroy();
+    throw error;
+  }
+  return ed;
 }

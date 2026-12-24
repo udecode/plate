@@ -18,9 +18,14 @@ import {
   type Editor,
   type PluginReference,
   type Value,
+  childrenGet,
+  decorationFacet,
+  getPluginStore,
+  hasPlugin,
   isTextNode,
   nodeText,
-  childrenGet,
+  pluginStoreFacet,
+  provide,
   valueGet,
 } from 'platejs';
 import {
@@ -1479,8 +1484,9 @@ export function setActiveCommentTaskAnchor(
   editor: Editor,
   activeId: string | null
 ): void {
-  const portal = editor.plugin(CommentTaskAnchorsPlugin);
-  if (portal.installed) portal.store.set({ activeId });
+  if (hasPlugin(editor, CommentTaskAnchorsPlugin)) {
+    getPluginStore(editor, CommentTaskAnchorsPlugin)?.set({ activeId });
+  }
 }
 
 /**
@@ -1488,43 +1494,50 @@ export function setActiveCommentTaskAnchor(
  * `anchors` (quote by `threadId`) in `initialState`, and the linked thread
  * with `setActiveCommentTaskAnchor`.
  */
-export const CommentTaskAnchorsPlugin = definePlugin('commentTaskAnchors', {
-  api: ({ editor }) => ({
-    setActive: (activeId: string | null) =>
-      setActiveCommentTaskAnchor(editor, activeId),
-  }),
-  decorate: {
-    observe: ({ refresh, store }) =>
-      store.subscribe(() => refresh({ nodeKeys: 'all' })),
-    read: ({ entry: [node, path], store }) =>
-      isTextNode(node)
-        ? Object.entries(store.get('anchors')).flatMap(([threadId, quote]) => {
-            const start = node.text.indexOf(quote);
-            if (start === -1) return [];
-            return [
-              {
-                attributes: {
-                  className:
-                    'cursor-pointer rounded-t-xs rounded-b-none border-b-2 border-highlight/60 bg-highlight/20 transition-colors data-thread-active:border-highlight data-thread-active:bg-highlight/45',
-                  'data-thread-active':
-                    store.get('activeId') === threadId ? '' : undefined,
-                  'data-thread-id': threadId,
-                },
-                key: `${threadId}:${path.join('.')}`,
-                range: {
-                  anchor: { offset: start, path },
-                  focus: { offset: start + quote.length, path },
-                },
-              },
-            ];
-          })
-        : [],
-    static: false,
-  },
-  initialState: {
-    activeId: null as string | null,
-    anchors: EMPTY_ANCHORS,
-  },
+export const CommentTaskAnchorsPlugin = definePlugin({
+  key: 'commentTaskAnchors',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: {
+        activeId: null as string | null,
+        anchors: EMPTY_ANCHORS,
+      },
+      key: 'commentTaskAnchors',
+    }),
+    provide(decorationFacet, {
+      decorate: {
+        observe: ({ refresh, store }: any) =>
+          store.subscribe(() => refresh({ nodeKeys: 'all' })),
+        read: ({ entry: [node, path], store }: any) =>
+          isTextNode(node)
+            ? Object.entries(
+                store.get('anchors') as Record<string, string>
+              ).flatMap(([threadId, quote]) => {
+                const start = node.text.indexOf(quote);
+                if (start === -1) return [];
+                return [
+                  {
+                    attributes: {
+                      className:
+                        'cursor-pointer rounded-t-xs rounded-b-none border-b-2 border-highlight/60 bg-highlight/20 transition-colors data-thread-active:border-highlight data-thread-active:bg-highlight/45',
+                      'data-thread-active':
+                        store.get('activeId') === threadId ? '' : undefined,
+                      'data-thread-id': threadId,
+                    },
+                    key: `${threadId}:${path.join('.')}`,
+                    range: {
+                      anchor: { offset: start, path },
+                      focus: { offset: start + quote.length, path },
+                    },
+                  },
+                ];
+              })
+            : [],
+        static: false,
+      },
+      pluginKey: 'commentTaskAnchors',
+    }),
+  ],
 });
 
 /** Overlapping initials for the people on a document; click one to view as them. */
@@ -2042,8 +2055,7 @@ export function TwoDocCompareDialog({
     setPending(true);
     setFailure(null);
     try {
-      const authored = editor.plugin(AuthoredPlugin);
-      if (!authored.installed) {
+      if (!hasPlugin(editor, AuthoredPlugin)) {
         throw new Error('This editor does not have suggestions enabled.');
       }
       const comparison = await compare({

@@ -219,6 +219,7 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:actions@057b045ae5c0d425",
+            "element:backgroundColor@abc86032ce5e8381",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:icon@b610536939eb3f13",
             "element:indent@ba6152917c42bb11",
@@ -243,6 +244,7 @@
         ],
         "propertyIds": [
           "element:actions@057b045ae5c0d425",
+          "element:backgroundColor@abc86032ce5e8381",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:icon@b610536939eb3f13",
           "element:indent@ba6152917c42bb11",
@@ -2249,6 +2251,23 @@
     "byId": [
       {
         "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:borders@1161f7efe55c616d",
+        "key": "borders",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
           "kind": "number",
           "omitDefault": false,
           "required": false
@@ -2273,23 +2292,6 @@
         "exclusiveGroupIds": [],
         "id": "element:rowSpan@2d38017411f2ba58",
         "key": "rowSpan",
-        "lifecycle": {},
-        "owner": "tableCell",
-        "placement": "element",
-        "target": {
-          "kind": "type",
-          "type": "tableCell"
-        }
-      },
-      {
-        "descriptor": {
-          "kind": "json",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:borders@1161f7efe55c616d",
-        "key": "borders",
         "lifecycle": {},
         "owner": "tableCell",
         "placement": "element",
@@ -2582,6 +2584,40 @@
       },
       {
         "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:actions@057b045ae5c0d425",
+        "key": "actions",
+        "lifecycle": {},
+        "owner": "callout",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:backgroundColor@abc86032ce5e8381",
+        "key": "backgroundColor",
+        "lifecycle": {},
+        "owner": "callout",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
           "kind": "string",
           "omitDefault": false,
           "required": false
@@ -2606,23 +2642,6 @@
         "exclusiveGroupIds": [],
         "id": "element:variant@7ed3805aa01a6807",
         "key": "variant",
-        "lifecycle": {},
-        "owner": "callout",
-        "placement": "element",
-        "target": {
-          "kind": "type",
-          "type": "callout"
-        }
-      },
-      {
-        "descriptor": {
-          "kind": "json",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:actions@057b045ae5c0d425",
-        "key": "actions",
         "lifecycle": {},
         "owner": "callout",
         "placement": "element",
@@ -2943,6 +2962,20 @@
           "required": false
         },
         "exclusiveGroupIds": [],
+        "id": "element:firstLineIndent@8f4a066321ffa983",
+        "key": "firstLineIndent",
+        "lifecycle": {},
+        "owner": "indent",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
         "id": "element:indent@ba6152917c42bb11",
         "key": "indent",
         "lifecycle": {},
@@ -2978,20 +3011,6 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:indentStart@88e35374c6846f1f",
-        "key": "indentStart",
-        "lifecycle": {},
-        "owner": "indent",
-        "placement": "element",
-        "target": null
-      },
-      {
-        "descriptor": {
-          "kind": "number",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
         "id": "element:indentEnd@7dad4d20d879215a",
         "key": "indentEnd",
         "lifecycle": {},
@@ -3006,8 +3025,8 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:firstLineIndent@8f4a066321ffa983",
-        "key": "firstLineIndent",
+        "id": "element:indentStart@88e35374c6846f1f",
+        "key": "indentStart",
         "lifecycle": {},
         "owner": "indent",
         "placement": "element",
@@ -3034,8 +3053,8 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:listStart@9d2d9630c5dceb79",
-        "key": "listStart",
+        "id": "element:listRestart@db6b7d96f88cf10e",
+        "key": "listRestart",
         "lifecycle": {},
         "owner": "list",
         "placement": "element",
@@ -3048,8 +3067,8 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:listRestart@db6b7d96f88cf10e",
-        "key": "listRestart",
+        "id": "element:listStart@9d2d9630c5dceb79",
+        "key": "listStart",
         "lifecycle": {},
         "owner": "list",
         "placement": "element",
@@ -3109,8 +3128,8 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:spaceBefore@7276c544a789aa2c",
-        "key": "spaceBefore",
+        "id": "element:spaceAfter@56c6c02ae5046981",
+        "key": "spaceAfter",
         "lifecycle": {},
         "owner": "lineHeight",
         "placement": "element",
@@ -3123,8 +3142,8 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:spaceAfter@56c6c02ae5046981",
-        "key": "spaceAfter",
+        "id": "element:spaceBefore@7276c544a789aa2c",
+        "key": "spaceBefore",
         "lifecycle": {},
         "owner": "lineHeight",
         "placement": "element",
@@ -3199,6 +3218,21 @@
         "owner": "pageFlow",
         "placement": "element",
         "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:authored@2b7320c75af17567",
+        "key": "authored",
+        "lifecycle": {},
+        "owner": "authored",
+        "placement": "text",
+        "role": "metadata",
+        "target": null
       }
     ],
     "textAllowedByParentType": [
@@ -3214,12 +3248,15 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
         "codeBlock",
-        []
+        [
+          "text:authored@2b7320c75af17567"
+        ]
       ],
       [
         "date",
@@ -3233,7 +3270,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3248,7 +3286,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3263,7 +3302,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3278,7 +3318,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3293,7 +3334,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3308,7 +3350,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3323,7 +3366,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3338,7 +3382,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3353,7 +3398,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3368,7 +3414,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3383,7 +3430,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3398,7 +3446,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3413,7 +3462,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3428,7 +3478,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3443,7 +3494,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ],
       [
@@ -3458,7 +3510,8 @@
           "text:color@6093816ecb087592",
           "text:backgroundColor@cb359bb332a9fb72",
           "text:fontSize@5b3b0f080627a70d",
-          "text:fontFamily@b00b412164ea3c68"
+          "text:fontFamily@b00b412164ea3c68",
+          "text:authored@2b7320c75af17567"
         ]
       ]
     ]

@@ -486,7 +486,7 @@ export function recordCommentHistory(
     },
   });
   try {
-    ctx.ed.tx((tx) => tx.effects.emit(effect, value), {
+    ctx.ed.tx((tx) => tx.emit(effect, value), {
       origin: 'comments:api:history',
       save: false,
     });

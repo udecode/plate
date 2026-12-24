@@ -1,10 +1,12 @@
 import {
+  breakInsert,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
   type Path,
   pathEquals,
   type Point,
+  sliceDelete,
 } from '../../core';
 import { countWork } from '../../core/ports';
 import { normalizeRoot } from '../../core/step-validate';
@@ -28,6 +30,7 @@ import {
   makeInlineMark,
   mintBoundaryKey,
   overrideMethod,
+  overrideVerb,
   readActiveStoredMarks,
 } from './tx-context';
 import {
@@ -222,46 +225,37 @@ function handleEditingJoinNodes(
 }
 
 function installEditingBreakOverride(ctx: AuthoredTxContext): void {
-  if (!ctx.origBreak || typeof ctx.origBreak !== 'object') return;
-  overrideMethod(ctx, 'break', {
-    ...ctx.origBreak,
-    insert: (opts?: { readonly at?: unknown; readonly root?: string }) => {
-      const curSel = ctx.tx.selection();
-      const selRoot = normalizeRoot(
-        opts?.root ??
-          (curSel && 'root' in curSel && typeof curSel.root === 'string'
-            ? curSel.root
-            : undefined)
-      );
-      const curDoc = ctx.tx.getValue();
-      const targetPath = Array.isArray(opts?.at)
-        ? (opts.at as Path)
-        : curSel?.kind === 'text'
-          ? curSel.anchor.path
-          : null;
-      if (targetPath) {
-        if (checkInsideStruckTable(ctx, curDoc, targetPath, selRoot)) {
-          return;
-        }
-        const blockPath = findBlockAncestorPath(
-          ctx,
-          curDoc,
-          targetPath,
-          selRoot
-        );
-        const blockNode = getNodeAtDoc(curDoc, blockPath, selRoot);
-        if (
-          blockNode &&
-          isElementNode(blockNode) &&
-          isStruckNode(blockNode) &&
-          !hasAuthoredKind(blockNode, 'join')
-        ) {
-          applyStruckBlockEnter(ctx, blockPath, selRoot, false);
-          return;
-        }
+  overrideVerb(ctx, breakInsert, (next, tx, opts) => {
+    const curSel = ctx.tx.selection();
+    const selRoot = normalizeRoot(
+      opts?.root ??
+        (curSel && 'root' in curSel && typeof curSel.root === 'string'
+          ? curSel.root
+          : undefined)
+    );
+    const curDoc = ctx.tx.getValue();
+    const targetPath = Array.isArray(opts?.at)
+      ? (opts.at as Path)
+      : curSel?.kind === 'text'
+        ? curSel.anchor.path
+        : null;
+    if (targetPath) {
+      if (checkInsideStruckTable(ctx, curDoc, targetPath, selRoot)) {
+        return;
       }
-      (ctx.origBreak.insert as (o?: unknown) => void)(opts);
-    },
+      const blockPath = findBlockAncestorPath(ctx, curDoc, targetPath, selRoot);
+      const blockNode = getNodeAtDoc(curDoc, blockPath, selRoot);
+      if (
+        blockNode &&
+        isElementNode(blockNode) &&
+        isStruckNode(blockNode) &&
+        !hasAuthoredKind(blockNode, 'join')
+      ) {
+        applyStruckBlockEnter(ctx, blockPath, selRoot, false);
+        return;
+      }
+    }
+    next(tx, opts);
   });
 }
 
@@ -338,25 +332,20 @@ function installEditingNodeMutationOverrides(ctx: AuthoredTxContext): void {
 
 export const installEditingReviewInterception = (ctx: AuthoredTxContext) => {
   countWork('command.baseline');
-  if (ctx.origSlice) {
-    overrideMethod(ctx, 'slice', {
-      ...ctx.origSlice,
-      delete: (opts) => {
-        if (
-          !opts?.at &&
-          ctx.txInitialSel?.kind === 'text' &&
-          tryConsumeInitialSelectAll(
-            ctx,
-            normalizeRoot(ctx.txInitialSel.root),
-            true
-          )
-        ) {
-          return;
-        }
-        ctx.origSlice.delete(opts);
-      },
-    });
-  }
+  overrideVerb(ctx, sliceDelete, (next, tx, opts) => {
+    if (
+      !opts?.at &&
+      ctx.txInitialSel?.kind === 'text' &&
+      tryConsumeInitialSelectAll(
+        ctx,
+        normalizeRoot(ctx.txInitialSel.root),
+        true
+      )
+    ) {
+      return;
+    }
+    next(tx, opts);
+  });
   overrideMethod(ctx, 'setSelection', (sel) => {
     if (ctx.redirectedSelection !== null) {
       const nextSel = ctx.redirectedSelection;

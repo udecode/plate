@@ -17,7 +17,8 @@ import {
   getNodeAtDoc,
   getPlainText,
   getProjectedNodeOrigin,
-  HOOK_PROJECT_READ,
+  hasPlugin,
+  isEditorProjected,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
@@ -48,7 +49,6 @@ import {
   nodesReplaceChildren,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
-import { getLegacyEditorRead } from '../../core/editor-read';
 import { normalizeRoot } from '../../core/step-validate';
 import { serializeMarkdown } from '../../markdown';
 import { clipCitationSnippet } from './citations';
@@ -734,12 +734,10 @@ function projectBlocksForTarget(
   lens?: AIVisibilityLens,
   root?: string
 ) {
-  if ('read' in target) {
+  if ('~state' in target) {
     const rawDoc = getRawDocumentValue(target);
     const readDoc = valueGet(target);
-    const editorHasProjection =
-      ('kit' in target && (target.kit.hookMask & HOOK_PROJECT_READ) !== 0) ||
-      rawDoc !== readDoc;
+    const editorHasProjection = isEditorProjected(target) || rawDoc !== readDoc;
     return projectBlocksWithOrigin(
       rawDoc,
       lens,
@@ -853,7 +851,7 @@ export function decideChange(
   decision: 'accept' | 'reject'
 ): boolean {
   if (!changeId || isEditorReadOnly(editor)) return false;
-  if (editor.kit.pluginsByKey.has('authored')) {
+  if (hasPlugin(editor, 'authored')) {
     const groupChanges = authoredChanges(editor, { group: changeId }).items;
     const singleChange =
       groupChanges.length === 0 ? authoredChange(editor, changeId) : null;
@@ -1453,11 +1451,7 @@ function serializeNodesWithEditorMarkdown(
   nodes: readonly Descendant[],
   lens?: AIVisibilityLens
 ): string {
-  const markdownEntry = editor.kit?.pluginsByKey?.get('markdown');
-  const mdApi = (editor.getPort(EditorMarkdownApiPort) ??
-    (markdownEntry
-      ? editor._resolvePlugin('markdown', markdownEntry.handle).api
-      : undefined)) as
+  const mdApi = editor.getPort(EditorMarkdownApiPort) as
     | {
         readonly serialize?: (
           options?: Readonly<{
@@ -2189,7 +2183,7 @@ export function readWorkspaceAiRecordRefs(
           blockId,
           node,
           path,
-          read: getLegacyEditorRead(editor),
+          read: editor.state,
         });
         if (!extracted) continue;
         for (const ref of Array.isArray(extracted) ? extracted : [extracted]) {

@@ -16,9 +16,7 @@ import {
   nonEmptyString,
 } from './plugin-utils';
 import { words } from './render-values';
-import { compileRichSchema } from './schema-rich';
 import { fnv1a64Hex } from './schema-targets';
-import { setRootStorageContract } from './set-root-storage';
 import type {
   Descendant,
   DocumentValue,
@@ -27,6 +25,7 @@ import type {
   Point,
 } from './types';
 import { isElementNode, isTextNode } from './types';
+import { compileValidatedSchema } from './validate';
 
 /** Error thrown when a document or plugin violates schema validation rules. */
 export class EditorSchemaValidationError extends Error {
@@ -48,7 +47,7 @@ export function assertValidRootKey(key: string) {
   }
 }
 
-/** Optional schema identity configuration passed to `createKit` / `createEditor`. */
+/** Optional schema identity configuration passed to `createEditor`. */
 export interface SchemaIdentityConfig {
   readonly fingerprint?: string;
   readonly id?: string;
@@ -384,14 +383,16 @@ export type StorageContractBuilder = (
   flatTextBlocks?: boolean
 ) => string | undefined;
 
+export const STORAGE_CONTRACT_BUILDER =
+  /*#__PURE__*/
+  Symbol('platejs.storageContract');
+
 /** Compiles node schema definitions into an O(1) CompiledSchema lookup. */
 export function compileSchema(
   defs: readonly NodeSchema[],
   schemaConfig?: SchemaIdentityConfig,
   aliases?: ReadonlyMap<string, string>,
-  buildStorageContract:
-    | StorageContractBuilder
-    | undefined = setRootStorageContract
+  buildStorageContract?: StorageContractBuilder
 ): CompiledSchema {
   const map = new Map<string, NodeSchema>();
   const groupMembers = new Map<string, Set<string>>();
@@ -513,14 +514,14 @@ export function compileSchema(
 
   const resolveElementLookupKey = (input: unknown): string | undefined => {
     const direct = resolveTypeName(input);
-    if (isString(input) || (direct && map.has(direct))) return direct;
+    if (isString(input)) {
+      return map.has(input) ? input : (aliases?.get(input) ?? input);
+    }
+    if (direct && map.has(direct)) return direct;
     if (!isObj(input)) return undefined;
     const key = asString(input.key);
-    const spec = asObject(input.spec);
     return (
       (key !== undefined ? aliases?.get(key) : undefined) ??
-      asString(asObject(spec?.node)?.type) ??
-      asString(asObject(asObject(spec?.schema)?.element)?.type) ??
       (resolveElementLookupKey(input.handle) || key)
     );
   };
@@ -542,7 +543,7 @@ export function compileSchema(
       : {}),
   } as unknown as CompiledSchema;
 
-  return compileRichSchema(
+  return compileValidatedSchema(
     addGroup,
     baseSchema,
     buildStorageContract,

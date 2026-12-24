@@ -9,6 +9,7 @@ import {
   lastCommitGet,
   nodesGet,
   valueGet,
+  reconfigurePlugins,
 } from 'platejs';
 import type { DOMSpec } from 'platejs/dom';
 import { history } from 'platejs/history';
@@ -178,7 +179,7 @@ const SchemaControls = () => {
     JSON.stringify(valueGet(current))
   );
   const applyProfile = (profile: SchemaProfile) => {
-    editor.update.plugins.reconfigure(schemaSlot, createSchema(profile));
+    reconfigurePlugins(editor, schemaSlot, createSchema(profile));
   };
 
   return (

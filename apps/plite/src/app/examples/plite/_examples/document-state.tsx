@@ -64,8 +64,11 @@ const spellcheck = defineStateField({
 });
 
 const HistoryPlugin = history();
-const DocumentStatePlugin = definePlugin('documentState', {
-  stateFields: [documentTitle, spellcheck],
+const DocumentStatePlugin = definePlugin({
+  key: 'documentState',
+  build() {
+    return [];
+  },
 });
 const formatList = (items: readonly string[]) =>
   items.length === 0 ? 'none' : items.join(',');

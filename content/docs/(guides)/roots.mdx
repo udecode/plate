@@ -103,7 +103,7 @@ return (
 Pair `useRootEditor(root)` with `useEditorSelector(rootEditor, selector, options?)`
 for UI that reads one root without subscribing to every editor change. Use
 `useRootEditor(root)` for commands that must run against a specific root. While
-an `EditorContent` shows that root, its `editor.api.dom` calls run in the same
+an `EditorContent` shows that root, its DOM helpers (`focusEditor`, `toDOMNode`, etc.) run in the same
 view of the root as its commands. [Views](/docs/api/dom#views) lists the calls
 that run elsewhere and how the editor `createEditor` returns picks a view.
 
@@ -115,10 +115,10 @@ content lives in `rootGet(editor, rootKey)`. Keep ordinary structural content
 in the element's `children`.
 
 ```tsx
+import { schemaContribution } from 'platejs';
 import { definePlugin, schema } from 'platejs/react';
 
-const SyncedBlockPlugin = definePlugin('syncedBlock', {
-  schema: {
+const SyncedBlockPlugin = definePlugin({ key: 'syncedBlock', build() { return [schemaContribution({
     element: {
       content: schema.content.text({ default: 'text', min: 1 }),
       contentRoots: {
@@ -131,8 +131,7 @@ const SyncedBlockPlugin = definePlugin('syncedBlock', {
         },
       },
     },
-  },
-});
+  }, 'syncedBlock')]; } });
 ```
 
 Install `SyncedBlockPlugin` in the editor's `plugins` array.
@@ -252,10 +251,10 @@ its top-level blocks is a separate item, such as the shapes of a
 set.
 
 ```tsx
+import { schemaContribution } from 'platejs';
 import { definePlugin, schema } from 'platejs/react';
 
-const NotePlugin = definePlugin('note', {
-  schema: {
+const NotePlugin = definePlugin({ key: 'note', build() { return [schemaContribution({
     element: {
       content: schema.content.types(['paragraph'], {
         default: { type: 'paragraph' },
@@ -263,11 +262,9 @@ const NotePlugin = definePlugin('note', {
       }),
       object: true,
     },
-  },
-});
+  }, 'note')]; } });
 
-const CanvasPlugin = definePlugin('canvas', {
-  schema: {
+const CanvasPlugin = definePlugin({ key: 'canvas', build() { return [schemaContribution({
     element: {
       contentRoots: {
         shapes: {
@@ -278,8 +275,7 @@ const CanvasPlugin = definePlugin('canvas', {
       },
       void: 'block',
     },
-  },
-});
+  }, 'canvas')]; } });
 ```
 
 The schema refuses a set root unless its ownership is `'exclusive'`, its owner
@@ -301,20 +297,16 @@ it refuses:
 ```tsx
 import { definePlugin, nodeWriteVeto } from 'platejs';
 
-const SyncedBlockGuardPlugin = definePlugin('syncedBlockGuard', {
-  contributions: [
-    nodeWriteVeto.of(({ node }) => node.type === 'syncedBlock'),
-  ],
-});
+const SyncedBlockGuardPlugin = definePlugin({ key: 'syncedBlockGuard', build() { return []; } });
 ```
 
 The veto receives `{ kind, node, path, root }` and the live `state` (`EditorCoreStateView`) matching `path`. `kind` is `'retype'`,
 `'wrap'`, or `'unwrap'`, and a `'retype'` input also carries the new `type`.
-`tx.nodes.set`, `tx.blocks.set`, `tx.blocks.reset` and `tx.blocks.toggle`
-retype. `tx.nodes.wrap` and a wrapping toggle wrap. `tx.nodes.unwrap` unwraps.
-`tx.nodes.lift` counts as an unwrap of the lifted node's parent, except when it
+`nodesSet`, `blocksSet`, `blocksReset`, and `blocksToggle`
+retype. `nodesWrap` and a wrapping toggle wrap. `nodesUnwrap` unwraps.
+`nodesLift` counts as an unwrap of the lifted node's parent, except when it
 lifts the last of several children, which leaves the parent whole.
-`tx.nodes.merge` counts as an unwrap of the node it merges into the node
+`nodesMerge` counts as an unwrap of the node it merges into the node
 before, unless that node before is empty and the merge removes it instead. A
 merge also counts as an unwrap of each ancestor it empties and removes, such as
 a holder whose only child merges into a block outside it, and a delete that

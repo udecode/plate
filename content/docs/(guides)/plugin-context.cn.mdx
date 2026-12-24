@@ -12,39 +12,58 @@ description: 理解并利用 Plate 插件中的插件上下文。
 插件上下文作为第一个参数在所有插件方法中可用：
 
 ```ts
-const MyPlugin = definePlugin('myPlugin', {
-  on: {
+import { domEventFacet, provide } from 'platejs';
+
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEventFacet, { on: {
     keyDown: (ctx) => {
       // ctx 就是插件上下文
       console.info(ctx.editor, ctx.plugin);
     },
-  },
+  }, pluginKey: 'myPlugin' })]; } });
+```
+
+### 读取其他插件
+
+需要访问其他插件的选项、状态或安装信息时，使用 `hasPlugin`、`pluginOptions`、`pluginElementType` 和 `getPluginStore`：
+
+```ts
+import {
+  definePlugin,
+  domEventFacet,
+  pluginOptions,
+  provide,
+} from 'platejs';
+import { LinkPlugin } from 'platejs/react';
+
+const MyPlugin = definePlugin({
+  key: 'myPlugin',
+  build: () => [
+    provide(domEventFacet, {
+      on: {
+        keyDown: ({ editor }) => {
+          const linkOptions = pluginOptions(editor, LinkPlugin);
+          console.info(linkOptions);
+        },
+      },
+      pluginKey: 'myPlugin',
+    }),
+  ],
 });
 ```
 
-### `editor.plugin`
+### 在 React 组件中访问插件状态
 
-需要访问其他插件时，使用该插件 descriptor 打开类型化 consumer portal。
+在 React 组件中，使用 `useEditor()` 获取编辑器，并通过 `usePluginStore` 或 `pluginElementType` 读取插件数据：
 
-```ts
-const MyPlugin = definePlugin('myPlugin', {
-  on: {
-    keyDown: ({ editor }) => {
-      const linkCtx = editor.plugin(LinkPlugin);
-    },
-  },
-});
-```
+```tsx
+import { pluginElementType } from 'platejs';
+import { useEditor } from 'platejs/react';
 
-### `useEditor().plugin`
-
-在 React 组件中，使用 `useEditor()` 获取编辑器，再调用 `plugin` 访问 consumer portal：
-
-```ts
 const MyComponent = () => {
-  const { name } = useEditor().plugin(MyPlugin);
-  
-  return <div>{name}</div>;
+  const editor = useEditor();
+  const type = pluginElementType(editor, MyPlugin);
+
+  return <div>{type}</div>;
 };
 ```
 
@@ -55,13 +74,13 @@ const MyComponent = () => {
 当前的 `Editor` 实例：
 
 ```ts
-const MyPlugin = definePlugin('myPlugin', {
-  on: {
+import { domEventFacet, provide } from 'platejs';
+
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEventFacet, { on: {
     commit: ({ editor }) => {
       console.info('编辑器内容:', childrenGet(editor));
     },
-  },
-});
+  }, pluginKey: 'myPlugin' })]; } });
 ```
 
 ### `plugin`
@@ -69,13 +88,13 @@ const MyPlugin = definePlugin('myPlugin', {
 当前插件的配置：
 
 ```ts
-const MyPlugin = definePlugin('myPlugin', {
-  on: {
+import { domEventFacet, provide } from 'platejs';
+
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEventFacet, { on: {
     keyDown: ({ plugin }) => {
       console.info('插件名称:', plugin.name);
     },
-  },
-});
+  }, pluginKey: 'myPlugin' })]; } });
 ```
 
 ### `store`
@@ -83,6 +102,8 @@ const MyPlugin = definePlugin('myPlugin', {
 `store` 读取、更新和订阅当前插件的 editor-local state：
 
 ```ts
+import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+
 type MyPluginState = {
   myValue: string;
 };
@@ -91,19 +112,19 @@ const initialState: MyPluginState = {
   myValue: 'default',
 };
 
-const MyPlugin = definePlugin('myPlugin', {
-  initialState,  on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(domEventFacet, { on: {
     click: ({ store }) => {
       const myValue = store.get('myValue');
       console.info('state 值:', myValue);
     },
-  },
-});
+  }, pluginKey: 'myPlugin' })]; } });
 ```
 
 调用 `store.get()` 读取完整 state：
 
 ```ts
+import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+
 type MyPluginState = {
   value1: string;
   value2: string;
@@ -114,18 +135,18 @@ const initialState: MyPluginState = {
   value2: 'b',
 };
 
-const MyPlugin = definePlugin('myPlugin', {
-  initialState,  on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(domEventFacet, { on: {
     click: ({ store }) => {
       console.info('完整 state:', store.get());
     },
-  },
-});
+  }, pluginKey: 'myPlugin' })]; } });
 ```
 
 调用 `store.set(partial)` 合并字段：
 
 ```ts
+import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+
 type MyPluginState = {
   count: number;
 };
@@ -134,18 +155,18 @@ const initialState: MyPluginState = {
   count: 0,
 };
 
-const MyPlugin = definePlugin('myPlugin', {
-  initialState,  on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(domEventFacet, { on: {
     click: ({ store }) => {
       store.set({ count: 1 });
     },
-  },
-});
+  }, pluginKey: 'myPlugin' })]; } });
 ```
 
 调用 `store.set(recipe)` 通过 draft 更新：
 
 ```ts
+import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+
 type MyPluginState = {
   count: number;
 };
@@ -154,15 +175,13 @@ const initialState: MyPluginState = {
   count: 0,
 };
 
-const MyPlugin = definePlugin('myPlugin', {
-  initialState,  on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(domEventFacet, { on: {
     click: ({ store }) => {
       store.set((state) => {
         state.count += 1;
       });
     },
-  },
-});
+  }, pluginKey: 'myPlugin' })]; } });
 ```
 
 ### `name`
@@ -171,13 +190,13 @@ const MyPlugin = definePlugin('myPlugin', {
 的持久化标识来自 `schema.key`：
 
 ```ts
-const MyPlugin = definePlugin('myPlugin', {
-  on: {
+import { domEventFacet, provide } from 'platejs';
+
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEventFacet, { on: {
     keyDown: ({ name }) => {
       console.info('插件标识:', name);
     },
-  },
-});
+  }, pluginKey: 'myPlugin' })]; } });
 ```
 
 ### Property mutation
@@ -186,19 +205,13 @@ const MyPlugin = definePlugin('myPlugin', {
 dependencies 推断每个 key 和 value：
 
 ```ts
-const LineHeightPlugin = definePlugin('lineHeight', {
-  schema: {
+import { schemaContribution } from 'platejs';
+
+const LineHeightPlugin = definePlugin({ key: 'lineHeight', build() { return [schemaContribution({
     properties: {
       lineHeight: schema.elementProperty(property.number()),
     },
-  },
-  update: ({ tx }) => ({
-    set: txLocate(false, (value: number) =>
-      nodesSet(tx, { lineHeight: value })
-    ),
-    unset: () => nodesUnset(tx, 'lineHeight'),
-  }),
-});
+  }, 'lineHeight')]; } });
 ```
 
 Aliased property 使用 property handle 的精确 key 作为 computed object key。Prefix
@@ -212,18 +225,9 @@ mapping callback 接收冻结的 `pluginState`、mapping `registry`、schema vie
 conversion 的 context。
 
 ```ts
-import { definePlugin, property } from 'platejs';
+import { definePlugin, property, schemaContribution } from 'platejs';
 
-const StrongPlugin = definePlugin('strong', {
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        decode: () => true,
-        decodeOnly: true,
-        match: [{ tag: 'strong' }],
-      },
-    }),  schema: { mark: property.boolean() },
-});
+const StrongPlugin = definePlugin({ key: 'strong', build() { return [schemaContribution({ mark: property.boolean() }, 'strong')]; } });
 ```
 
 Self mapping 使用 `defineFormats(map)`。Foreign contribution 使用
@@ -234,7 +238,7 @@ rule tuple。Whole-payload browser MIME 处理通过 `dataTransferFormats` 注�
 
 ### 原生能力推断
 
-编辑器字段直接放在 constructor 或分阶段 `.extend()` callback 中。
+编辑器能力直接放在 `definePlugin({ key, build })` 的 `build()` 返回数组中。
 能力专属 helper 和 Plate plugin context 会一起推断。抽取 domain input，
 不要抽取整个 Plate plugin context。
 
@@ -249,35 +253,42 @@ standalone Plate descriptor。完整示例见
 `initialViewState` 声明它。Plate 为每个视图创建一份，并为基础编辑器单独创建一份。
 
 ```ts title="focus-mode-plugin.ts" showLineNumbers
-import { definePlugin } from 'platejs/react';
+import {
+  type Editor,
+  definePlugin,
+  getPluginViewStore,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
 export type FocusModeViewState = {
   enabled: boolean;
 };
 
-export const FocusModePlugin = definePlugin('focusMode', {
-  initialViewState: (): FocusModeViewState => ({
-    enabled: false,
-  }),
-  api: ({ viewStore }) => ({
-    isEnabled: () => viewStore.get('enabled'),
-  }),
-}).extend(({ viewStoreOf }) => ({
-  read: ({ state }) => ({
-    isEnabled: () => viewStoreOf(state).get('enabled'),
-  }),
-  update: ({ tx }) => ({
-    toggle: () => {
-      viewStoreOf(tx).set((draft) => {
-        draft.enabled = !draft.enabled;
-      });
-    },
-  }),
-}));
+export const FocusModePlugin = definePlugin({
+  key: 'focusMode',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialViewState: (): FocusModeViewState => ({
+        enabled: false,
+      }),
+      key: 'focusMode',
+    }),
+  ],
+});
+
+export const isFocusModeEnabled = (editor: Editor) =>
+  getPluginViewStore<FocusModeViewState>(editor, FocusModePlugin).get('enabled');
+
+export const toggleFocusMode = (editor: Editor) => {
+  getPluginViewStore<FocusModeViewState>(editor, FocusModePlugin).set((draft) => {
+    draft.enabled = !draft.enabled;
+  });
+};
 ```
 
 `api` factory 接收 `viewStore`，它绑定到构建该 API 的视图。插件 portal 以
-`editor.plugin(FocusModePlugin).viewStore` 暴露同一个 store。
+`getPluginViewStore(editor, FocusModePlugin)` 暴露同一个 store。
 
 `.extend` callback 没有 `viewStore`，因为一个插件定义服务所有视图。read 或命令
 通过它接收的 state 或事务访问自己的视图。`viewStoreOf(state)` 返回该 state 所属
@@ -299,12 +310,13 @@ view store 的写入立即生效，因此同一个 update 中之后的读取能�
 视图状态字段或派生值。其他视图中的写入不会在这里运行 selector。
 
 ```tsx title="focus-mode-button.tsx" showLineNumbers
+import { getPluginViewStore } from 'platejs';
 import { useEditor, useViewStore } from 'platejs/react';
 
 import { FocusModePlugin } from './focus-mode-plugin';
 
 export function FocusModeButton() {
-  const { viewStore } = useEditor().plugin(FocusModePlugin);
+  const viewStore = getPluginViewStore(useEditor(), FocusModePlugin);
   const enabled = useViewStore(FocusModePlugin, 'enabled');
 
   return (

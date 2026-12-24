@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { focusEditor } from 'platejs';
+import { focusEditor, hasPlugin, pluginShortcuts } from 'platejs';
 import { AIPlugin, aiShow } from 'platejs/ai/react';
 import {
   type Editor,
@@ -119,14 +119,15 @@ export function AIToolbarButton({
 }: React.ComponentProps<typeof ToolbarButton>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const ai = editor.plugin(AIPlugin);
   const guard = useEditorActionGuard();
   const shortcutProps = useShortcutProps(
     props,
-    ai.installed ? ai.shortcuts.show?.keys : undefined
+    hasPlugin(editor, AIPlugin)
+      ? pluginShortcuts(editor, AIPlugin).show?.keys
+      : undefined
   );
 
-  if (!ai.installed) return null;
+  if (!hasPlugin(editor, AIPlugin)) return null;
 
   return (
     <ToolbarButton

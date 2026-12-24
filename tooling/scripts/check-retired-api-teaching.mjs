@@ -54,7 +54,7 @@ export const RETIRED_SYMBOLS = new Set([
   'createSlateEditor',
   'createSlatePlugin',
   'toPlatePlugin',
-  'toReactPlugin',
+  // toReactPlugin remains shipped in AX-W6-W7 (Cut 1) and retires in AX-W9-W10 (Cut 2).
   'usePlateEditor',
 ]);
 

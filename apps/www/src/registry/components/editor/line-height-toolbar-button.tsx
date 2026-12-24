@@ -14,6 +14,7 @@ import {
   pointsEnd,
   selectionGet,
   selectionSet,
+  hasPlugin,
 } from 'platejs';
 import {
   type Editor,
@@ -86,8 +87,8 @@ export function LineHeightToolbarButton({
 } = {}) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { installed } = editor.plugin(BaseLineHeightPlugin);
-  const pageFlowInstalled = editor.plugin(BasePageFlowPlugin).installed;
+  const installed = hasPlugin(editor, BaseLineHeightPlugin);
+  const pageFlowInstalled = hasPlugin(editor, BasePageFlowPlugin);
   const beforeInputId = React.useId();
   const afterInputId = React.useId();
 

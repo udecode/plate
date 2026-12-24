@@ -1,14 +1,21 @@
 import {
+  type CodecEntry,
+  type Editor,
   type NodeInsertOptions,
   type TextNode,
   defineIndex,
   definePlugin,
-  locateAt,
+  docxRule,
+  htmlRule,
+  injectFacet,
+  markdownRule,
+  plainTextRule,
   property,
+  provide,
   schema,
+  schemaContribution,
   target,
   type Transaction,
-  txLocate,
   isTextNode,
   pathEquals,
   pathIsDescendant,
@@ -23,6 +30,7 @@ import {
   pointsEnd,
   selectionSet,
   textInsert,
+  valueGet,
 } from 'platejs';
 import {
   type CitationDocumentLike,
@@ -105,7 +113,7 @@ const CITATION_TARGET_EXCLUDED_TYPES = new Set([
 
 const citationTargetsIndex = defineIndex('citation.targets', {
   compute: (ctx) =>
-    indexDocumentCitations(ctx.value() as CitationDocumentLike, []).targets,
+    indexDocumentCitations(valueGet(ctx) as CitationDocumentLike, []).targets,
 });
 
 /**
@@ -118,68 +126,87 @@ const citationTargetsIndex = defineIndex('citation.targets', {
  * never clones a unique cross-reference label, and declares
  * `render: { readsDocument: true }` so `EditorStatic` invalidates derived counters.
  */
-export const BaseCitationTargetPlugin = definePlugin(CITATION_TARGET_KEY, {
-  inject: {
-    isBlock: true,
-    nodeProps: {
-      nodeKey: CITATION_TARGET_KEY,
-      transformProps: ({ editor, element, nodeValue }) => {
-        if (
-          !element ||
-          CITATION_TARGET_EXCLUDED_TYPES.has(element.type) ||
-          !isCitationTarget(nodeValue)
-        ) {
-          return {};
-        }
-
-        const resolved = editor
-          ? indexGet(editor, citationTargetsIndex).get(nodeValue.label)
-          : undefined;
-
-        return {
-          ...(resolved?.kind === 'eq'
-            ? { 'data-citation-eq-number': `(${resolved.number})` }
-            : {}),
-          ...(resolved && (resolved.kind === 'tbl' || resolved.kind === 'fig')
-            ? {
-                'data-citation-caption': resolved.caption
-                  ? `${resolved.displayLabel}. ${resolved.caption}`
-                  : resolved.displayLabel,
+export const BaseCitationTargetPlugin = definePlugin({
+  key: CITATION_TARGET_KEY,
+  options: {
+    render: {
+      readsDocument: true,
+    },
+  },
+  build() {
+    return [
+      provide(injectFacet, {
+        inject: {
+          isBlock: true,
+          nodeProps: {
+            nodeKey: CITATION_TARGET_KEY,
+            transformProps: ({
+              editor,
+              element,
+              nodeValue,
+            }: {
+              editor?: Editor;
+              element?: { type: string };
+              nodeValue?: unknown;
+            }) => {
+              if (
+                !element ||
+                CITATION_TARGET_EXCLUDED_TYPES.has(element.type) ||
+                !isCitationTarget(nodeValue)
+              ) {
+                return {};
               }
-            : {}),
-          'data-citation-target': nodeValue.label,
-          id: nodeValue.label,
-        };
-      },
-    },
-  },
-  render: {
-    readsDocument: true,
-  },
-  schema: {
-    properties: {
-      citationTarget: schema.elementProperty(
-        property.json({
-          validate: (value): value is CitationTarget => isCitationTarget(value),
-          validationVersion: 1,
-        }),
+
+              const resolved = editor
+                ? indexGet(editor, citationTargetsIndex).get(nodeValue.label)
+                : undefined;
+
+              return {
+                ...(resolved?.kind === 'eq'
+                  ? { 'data-citation-eq-number': `(${resolved.number})` }
+                  : {}),
+                ...(resolved &&
+                (resolved.kind === 'tbl' || resolved.kind === 'fig')
+                  ? {
+                      'data-citation-caption': resolved.caption
+                        ? `${resolved.displayLabel}. ${resolved.caption}`
+                        : resolved.displayLabel,
+                    }
+                  : {}),
+                'data-citation-target': nodeValue.label,
+                id: nodeValue.label,
+              };
+            },
+          },
+        },
+        pluginKey: CITATION_TARGET_KEY,
+      }),
+      schemaContribution(
         {
-          copy: 'drop',
-          split: 'drop',
-          target: target.group('core:block-content'),
-          typeChange: 'preserve-if-allowed',
-        }
+          properties: {
+            citationTarget: schema.elementProperty(
+              property.json({
+                validate: (value): value is CitationTarget =>
+                  isCitationTarget(value),
+                validationVersion: 1,
+              }),
+              {
+                copy: 'drop',
+                split: 'drop',
+                target: target.group('core:block-content'),
+                typeChange: 'preserve-if-allowed',
+              }
+            ),
+          },
+        },
+        CITATION_TARGET_KEY
       ),
-    },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: {
+      docxRule(CITATION_TARGET_KEY, {
         dropped:
           'Cross-reference target labels require OOXML SEQ/REF compilation for Word export.',
-      },
-      html: {
-        decode: ({ element, preserve }) => {
+      } as unknown as CodecEntry),
+      htmlRule(CITATION_TARGET_KEY, {
+        decode: ({ element, preserve }: { element: any; preserve: any }) => {
           const raw = element.getAttribute(HTML_CITATION_TARGET_ATTR);
           if (!raw) return undefined;
           try {
@@ -191,7 +218,7 @@ export const BaseCitationTargetPlugin = definePlugin(CITATION_TARGET_KEY, {
             return undefined;
           }
         },
-        encode: ({ value }) =>
+        encode: ({ value }: { value: unknown }) =>
           isCitationTarget(value)
             ? {
                 attributes: {
@@ -200,8 +227,9 @@ export const BaseCitationTargetPlugin = definePlugin(CITATION_TARGET_KEY, {
               }
             : null,
         match: [{ attributes: { [HTML_CITATION_TARGET_ATTR]: true } }],
-      },
-    }),
+      } as unknown as CodecEntry),
+    ];
+  },
 });
 
 /**
@@ -249,7 +277,7 @@ export function insertCitation(
   }
 
   const caret = tx.selection();
-  if (!caret) return;
+  if (!caret?.anchor) return;
   const inlinePath = pathParent(caret.anchor.path);
   const inlineNode = nodesGet(tx, inlinePath)?.[0] as
     | { type?: unknown }
@@ -279,52 +307,59 @@ export function insertCitation(
   }
 }
 
-export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
-  render: {
-    readsDocument: true,
-  },
-  schema: {
-    element: {
-      properties: {
-        form: property.string({
-          validate: isCitationForm,
-          validationVersion: 1,
-        }),
-        keys: property.json({
-          required: true,
-          validate: (value): value is readonly string[] =>
-            isValidCitationKeys(value),
-          validationVersion: 1,
-        }),
-        locator: property.string({
-          validate: isValidCitationTextProp,
-          validationVersion: 1,
-        }),
-        prefix: property.string({
-          validate: isValidCitationTextProp,
-          validationVersion: 1,
-        }),
-        suffix: property.string({
-          validate: isValidCitationTextProp,
-          validationVersion: 1,
-        }),
-      },
-      void: 'markable-inline',
+export const BaseCitationPlugin = definePlugin({
+  key: CITATION_TYPE,
+  options: {
+    render: {
+      readsDocument: true,
     },
   },
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      docx: {
-        encode: ({ node }) => ({
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            properties: {
+              form: property.string({
+                validate: isCitationForm,
+                validationVersion: 1,
+              }),
+              keys: property.json({
+                required: true,
+                validate: (value): value is readonly string[] =>
+                  isValidCitationKeys(value),
+                validationVersion: 1,
+              }),
+              locator: property.string({
+                validate: isValidCitationTextProp,
+                validationVersion: 1,
+              }),
+              prefix: property.string({
+                validate: isValidCitationTextProp,
+                validationVersion: 1,
+              }),
+              suffix: property.string({
+                validate: isValidCitationTextProp,
+                validationVersion: 1,
+              }),
+            },
+            type: CITATION_TYPE,
+            void: 'markable-inline',
+          },
+        },
+        CITATION_TYPE
+      ),
+      docxRule(CITATION_TYPE, {
+        encode: ({ node }: { node: any }) => ({
           kind: 'text' as const,
           text: formatCitationFallbackLabel(
             isValidCitationKeys(node.keys) ? node.keys : [],
             isValidCitationTextProp(node.locator) ? node.locator : undefined
           ),
         }),
-      },
-      html: {
-        decode: ({ element, preserve }) => {
+      } as unknown as CodecEntry),
+      htmlRule(CITATION_TYPE, {
+        decode: ({ element, preserve }: { element: any; preserve: any }) => {
           const rawKeys = element.getAttribute(HTML_CITATION_KEYS_ATTR);
           if (!rawKeys) return undefined;
           let parsedKeys: unknown;
@@ -369,7 +404,15 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
             ...(suffix ? { suffix } : {}),
           };
         },
-        encode: ({ content, node, preserve }) => {
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: {
+          content: any;
+          node: any;
+          preserve: any;
+        }) => {
           const keys = isValidCitationKeys(node.keys) ? node.keys : [];
           const form = isCitationForm(node.form) ? node.form : undefined;
           const locator = isValidCitationTextProp(node.locator)
@@ -406,9 +449,17 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
         },
         match: [{ attributes: { [HTML_CITATION_ATTR]: true }, tag: 'span' }],
         priority: 13,
-      },
-      markdown: {
-        decode: ({ decode, marks, node }) => {
+      } as unknown as CodecEntry),
+      markdownRule(CITATION_TYPE, {
+        decode: ({
+          decode,
+          marks,
+          node,
+        }: {
+          decode: any;
+          marks: any;
+          node: any;
+        }) => {
           if (!node.url.startsWith(CITATION_URL_PREFIX)) return undefined;
           const rest = node.url.slice(CITATION_URL_PREFIX.length);
           const qIdx = rest.indexOf('?');
@@ -481,10 +532,18 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
             ...(locator ? { locator } : {}),
             ...(prefix ? { prefix } : {}),
             ...(suffix ? { suffix } : {}),
-            type,
+            type: CITATION_TYPE,
           };
         },
-        encode: ({ encodePhrasing, node, preserve }) => {
+        encode: ({
+          encodePhrasing,
+          node,
+          preserve,
+        }: {
+          encodePhrasing: any;
+          node: any;
+          preserve: any;
+        }) => {
           const keys = isValidCitationKeys(node.keys) ? node.keys : [];
           const form = isCitationForm(node.form) ? node.form : undefined;
           const locator = isValidCitationTextProp(node.locator)
@@ -529,20 +588,14 @@ export const BaseCitationPlugin = definePlugin(CITATION_TYPE, {
         },
         node: 'link',
         priority: 12,
-      },
-      plainText: {
-        encode: ({ node }) =>
+      } as unknown as CodecEntry),
+      plainTextRule(CITATION_TYPE, {
+        encode: ({ node }: { node: any }) =>
           formatCitationFallbackLabel(
             isValidCitationKeys(node.keys) ? node.keys : [],
             isValidCitationTextProp(node.locator) ? node.locator : undefined
           ),
-      },
-    }),
-  update: ({ schema: { type }, tx }) => ({
-    insertCitation: txLocate(
-      locateAt(1),
-      (input: CitationInsertInput, options: CitationInsertOptions = {}) =>
-        insertCitation(tx, input, options, type)
-    ),
-  }),
+      } as unknown as CodecEntry),
+    ];
+  },
 });

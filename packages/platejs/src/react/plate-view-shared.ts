@@ -5,14 +5,15 @@ import {
   type DOMElementSpecHint,
   type Editor,
   type ElementNode,
+  facet,
   isElementNode,
   type NodeKey,
   nodesPath,
   type Path,
   type Point,
+  slotFacet,
 } from '../core';
 import { editOnly } from '../core/edit-only';
-import { getEditorRuntimePluginSlots } from '../core/editor-plugins';
 import { isObj, isString } from '../core/plugin-utils';
 import type {
   DOMSpec,
@@ -462,7 +463,7 @@ export const isBlockElementNode = (
   editor: Editor,
   node: Descendant
 ): node is ElementNode =>
-  isElementNode(node) && !editor.kit.schema.isInline(node.type);
+  isElementNode(node) && !editor.state.schema.isInline(node.type);
 
 export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
   const entries = new Map<string, HiddenBoundaryEntry>();
@@ -585,7 +586,7 @@ export const resolveNodeSelectionFocusElement = (
 export const isInjectEntryDisabledInReadOnly = (
   editor: Editor,
   pluginKey: string
-): boolean => editOnly(editor.kit.pluginsByKey.get(pluginKey), 'inject');
+): boolean => editOnly(editor, pluginKey, 'inject');
 
 export const isStruckAuthoredNode = (
   n: Descendant | null | undefined
@@ -602,6 +603,22 @@ export interface MarkHostSnapshot {
   readonly hosts: readonly HTMLElement[];
   readonly version: number;
 }
+
+export const EMPTY_MARK_HOSTS: MarkHostSnapshot =
+  /*#__PURE__*/
+  Object.freeze({ hosts: Object.freeze([]), version: -1 });
+
+export const sameMarkHostSnap = (
+  a: MarkHostSnapshot | undefined,
+  hosts: readonly HTMLElement[],
+  version: number
+): boolean =>
+  Boolean(
+    a &&
+    a.version === version &&
+    a.hosts.length === hosts.length &&
+    hosts.every((h, i) => h === a.hosts[i])
+  );
 
 export interface MarkHostStoreLike {
   readonly getSnapshot: () => MarkHostSnapshot;
@@ -875,10 +892,7 @@ export function collectNodeWrapperDescriptors(
   const out: NodeWrapperDescriptor[] = [];
   const seen = new Set<unknown>();
   const add = (raw: unknown, pluginKey: string) => {
-    if (
-      !raw ||
-      (readOnly && editOnly(editor.kit.pluginsByKey.get(pluginKey), 'slots'))
-    ) {
+    if (!raw || (readOnly && editOnly(editor, pluginKey, 'slots'))) {
       return;
     }
     const isDirect = isValidReactComponent(raw);
@@ -899,11 +913,8 @@ export function collectNodeWrapperDescriptors(
       pluginKey,
     });
   };
-  for (const item of editor.kit.slots?.get(slotName) ?? []) {
+  for (const item of facet(editor, slotFacet).get(slotName) ?? []) {
     add(item.component, item.pluginKey);
-  }
-  for (const entry of editor.kit.pluginsOrdered) {
-    add(getEditorRuntimePluginSlots(editor, entry)?.[slotName], entry.key);
   }
   return out;
 }
@@ -936,8 +947,8 @@ export const isUnknownPreservedElement = (
   editor: Editor,
   el: ElementNode
 ): boolean =>
-  editor.kit.schema.unknown === 'preserve' &&
-  !editor.kit.schema.nodes.has(el.type);
+  editor.state.schema.unknown === 'preserve' &&
+  !editor.state.schema.nodes.has(el.type);
 
 export function isNativeTextControlElement(el: HTMLElement): boolean {
   if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
@@ -953,7 +964,7 @@ export function isSetContentRootSlot(
   ownerType: string,
   slotName: string
 ): boolean {
-  const slot = editor.kit.schema.getElementContentRoots(ownerType)[slotName];
+  const slot = editor.state.schema.getElementContentRoots(ownerType)[slotName];
   return isObj(slot) && isObj(slot.structure) && slot.structure.kind === 'set';
 }
 
@@ -992,6 +1003,26 @@ export function clearWidgetContentDOMLogicalParent(
 ): void {
   const rec = contentDOM as { __edLogicalParent?: HTMLElement | null };
   if (rec.__edLogicalParent === restoreParent) rec.__edLogicalParent = null;
+}
+
+export function revealStaticHiddenContentDOM(
+  el: HTMLElement,
+  allowSpacerBlock = false
+): void {
+  if (el.getAttribute('data-widget-static-hidden') !== 'true') return;
+  el.hidden = false;
+  const prev = el.getAttribute('data-widget-static-prev-display');
+  clearAttrs(el, [
+    'data-widget-static-hidden',
+    'data-widget-static-prev-display',
+  ]);
+  if (el.style.display === 'none') {
+    el.style.display =
+      prev ??
+      (allowSpacerBlock && el.hasAttribute('data-editor-spacer')
+        ? 'block'
+        : 'contents');
+  }
 }
 
 export interface SavedDOMSelection {

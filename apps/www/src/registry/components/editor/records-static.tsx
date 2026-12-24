@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { childrenGet, nodesAbove, nodeGet } from 'platejs';
+import { childrenGet, nodesAbove, nodeGet, getPluginStore } from 'platejs';
 import {
   type ChartProjection,
   type DocumentWorkbookExtraction,
@@ -847,7 +847,7 @@ function formatStaticSummaryLabel(summaryRef: string): string {
 export function RecordsQueryStatic(
   props: EditorElementProps<typeof BaseRecordsQueryPlugin>
 ) {
-  const { store } = props.editor.plugin(BaseRecordsQueryPlugin);
+  const store = getPluginStore(props.editor, BaseRecordsQueryPlugin);
   const records = store.get('records') ?? [];
   const currentRecord = store.get('currentRecord') ?? null;
   const parsed = parseBasesQuerySpec(props.element.source ?? '');

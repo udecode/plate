@@ -465,6 +465,15 @@ export function attachUnmountedBoundaryEvents(
       dragScrollRaf = null;
     }
   };
+  const edgeStep = (edge: number, dist: number) =>
+    Math.max(8, Math.round((edge - Math.max(0, dist)) * 0.75));
+  const clampY = (box: DOMRect, y: number) =>
+    Math.max(box.top + 4, Math.min(box.bottom - 4, y));
+  const pastDragThreshold = (
+    drag: NonNullable<UnmountedBoundarySharedState['drag']>,
+    x: number,
+    y: number
+  ) => drag.moved || Math.hypot(x - drag.startX, y - drag.startY) >= 4;
   const dragEdgeDelta = (y: number) => {
     const host = ctx.resolvedScrollContainer ?? el;
     const box = host.getBoundingClientRect();
@@ -474,17 +483,16 @@ export function attachUnmountedBoundaryEvents(
     const bottom = box.bottom - y;
     const delta =
       top < edge && host.scrollTop > 0
-        ? -Math.max(8, Math.round((edge - Math.max(0, top)) * 0.75))
+        ? -edgeStep(edge, top)
         : bottom < edge &&
             host.scrollTop + host.clientHeight < host.scrollHeight - 1
-          ? Math.max(8, Math.round((edge - Math.max(0, bottom)) * 0.75))
+          ? edgeStep(edge, bottom)
           : 0;
     return { box, delta, host };
   };
   const syncDragSelectionAt = (x: number, y: number, ev?: MouseEvent) => {
-    if (!state.drag) return;
-    const { anchor, moved, shift, startX, startY } = state.drag;
-    if (!moved && Math.hypot(x - startX, y - startY) < 4) return;
+    if (!state.drag || !pastDragThreshold(state.drag, x, y)) return;
+    const { anchor, moved, shift } = state.drag;
     const next = resolveCoordsToPoint(env, x, y);
     if (
       !next ||
@@ -514,10 +522,7 @@ export function attachUnmountedBoundaryEvents(
       Math.min(host.scrollHeight - host.clientHeight, before + delta)
     );
     if (host.scrollTop !== before) {
-      syncDragSelectionAt(
-        lastX,
-        Math.max(box.top + 4, Math.min(box.bottom - 4, lastY))
-      );
+      syncDragSelectionAt(lastX, clampY(box, lastY));
       dragScrollRaf =
         doc.defaultView?.requestAnimationFrame?.(stepDragEdgeScroll) ?? null;
     }
@@ -528,10 +533,7 @@ export function attachUnmountedBoundaryEvents(
     () => {
       if (state.drag && env.isVirtualized()) {
         const box = (ctx.resolvedScrollContainer ?? el).getBoundingClientRect();
-        syncDragSelectionAt(
-          state.drag.lastX,
-          Math.max(box.top + 4, Math.min(box.bottom - 4, state.drag.lastY))
-        );
+        syncDragSelectionAt(state.drag.lastX, clampY(box, state.drag.lastY));
       }
       if (state.projectedSel || env.isVirtualized()) {
         projection.projectVisibleSelectionForUnmounted();
@@ -553,11 +555,7 @@ export function attachUnmountedBoundaryEvents(
     if (
       env.isVirtualized() &&
       dragScrollRaf === null &&
-      (state.drag.moved ||
-        Math.hypot(
-          ev.clientX - state.drag.startX,
-          ev.clientY - state.drag.startY
-        ) >= 4) &&
+      pastDragThreshold(state.drag, ev.clientX, ev.clientY) &&
       dragEdgeDelta(ev.clientY).delta
     ) {
       dragScrollRaf =

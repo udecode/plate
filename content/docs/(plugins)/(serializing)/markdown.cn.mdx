@@ -479,17 +479,13 @@ Mapping 声明在拥有 node 或 mark 的 plugin 上。大多数 mapping 只是�
 根据 plugin 的 schema 构建 node、转换其 property，并读写其 children。
 
 ```ts
-import { definePlugin, property, schema } from 'platejs';
+import { definePlugin, property, schema, schemaContribution } from 'platejs';
 
-const CalloutPlugin = definePlugin('callout', {
-  schema: {
+const CalloutPlugin = definePlugin({ key: 'callout', build() { return [schemaContribution({
     element: schema.element.textBlock({
       properties: { tone: property.string() },
     }),
-  },
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({ markdown: { tag: type } }),
-});
+  }, 'callout')]; } });
 ```
 
 这个 mapping 读写 `<callout tone="info">Text</callout>`。
@@ -620,10 +616,9 @@ root 的 block。`encode` 可以返回 Markdown node 数组，这些 node 会作
 写在该 element 的位置。
 
 ```ts
-import { definePlugin, schema } from 'platejs';
+import { definePlugin, schema, schemaContribution } from 'platejs';
 
-const AsidePlugin = definePlugin('aside', {
-  schema: {
+const AsidePlugin = definePlugin({ key: 'aside', build() { return [schemaContribution({
     element: {
       contentRoots: {
         body: {
@@ -636,14 +631,7 @@ const AsidePlugin = definePlugin('aside', {
       },
       void: 'block',
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      markdown: {
-        encode: ({ contentRoot, encode }) => encode(contentRoot('body')),
-      },
-    }),
-});
+  }, 'aside')]; } });
 ```
 
 Markdown 没有表示独立 root 的语法，因此解析这段输出时，这些 block 会被读取为

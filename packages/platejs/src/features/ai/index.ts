@@ -7,19 +7,23 @@ import {
 import {
   AuthoredPolicyPort,
   createPortToken,
-  createStateStore,
   definePlugin,
   type Descendant,
   type Editor,
   EditorMarkdownApiPort,
   type ElementNode,
   getPlainText,
+  getPluginStore,
+  hasPlugin,
   isElementNode,
   isTextNode,
+  lifecycleFacet,
   LockPolicyPort,
   type NodeKey,
   type Path,
   pathCompare,
+  pluginStoreFacet,
+  provide,
   type Selection,
   type StateStore,
   type TextNode,
@@ -269,16 +273,7 @@ type InstalledMarkdownApi = {
 };
 
 function getInstalledMarkdownApi(ed: Editor): InstalledMarkdownApi | undefined {
-  const port = ed.getPort(EditorMarkdownApiPort) as
-    | InstalledMarkdownApi
-    | undefined;
-  if (port) return port;
-  const entry = ed.kit?.pluginsByKey?.get('markdown');
-  return entry
-    ? (ed._resolvePlugin('markdown', entry.handle).api as
-        | InstalledMarkdownApi
-        | undefined)
-    : undefined;
+  return ed.getPort(EditorMarkdownApiPort) as InstalledMarkdownApi | undefined;
 }
 
 function parseEditorMarkdown(ed: Editor, text: string): readonly Descendant[] {
@@ -656,7 +651,7 @@ function createHeadlessAIRuntime(
         value: Record<string, unknown>
       ) => unknown;
     }) => {
-      if (mode !== 'replace' || !ed.kit.pluginsByKey.has('authored')) return;
+      if (mode !== 'replace' || !hasPlugin(ed, 'authored')) return;
       const at = Date.now();
       aiSuggestSeq += 1;
       const change = `ai_${aiSuggestSeq}_${at}`;
@@ -914,8 +909,7 @@ function createHeadlessAIRuntime(
     if (ed.state.readOnly) {
       return { refusal: { reason: 'read-only' }, status: 'refused' };
     }
-    const authoredEntry = ed.kit.pluginsByKey.get('authored');
-    if (!authoredEntry) return { status: 'empty' };
+    if (!hasPlugin(ed, 'authored')) return { status: 'empty' };
     const group =
       authoredGroups(ed).find((g) => g.id === currentChangeId) ??
       ({ id: currentChangeId } as unknown as AuthoredChangeGroup);
@@ -984,8 +978,7 @@ function createHeadlessAIRuntime(
         status: 'refused',
       };
     }
-    const authoredEntry = ed.kit.pluginsByKey.get('authored');
-    if (!authoredEntry) {
+    if (!hasPlugin(ed, 'authored')) {
       return {
         refusal: { reason: 'authored-not-installed' },
         status: 'refused',
@@ -1992,9 +1985,7 @@ const getHeadlessAIRuntime = (
   };
   let rt = HEADLESS_AI_RUNTIMES.get(session);
   if (!rt) {
-    const store =
-      state ??
-      createStateStore<HeadlessAIState>({ pending: null, streaming: false });
+    const store = state ?? getPluginStore<HeadlessAIState>(editor, 'ai');
     rt = createHeadlessAIRuntime(editor, store);
     HEADLESS_AI_RUNTIMES.set(session, rt);
     if (!editor.getPort(HEADLESS_AI_PORT)) {
@@ -2113,47 +2104,29 @@ export const aiSetStreaming = (editor: Editor, flag: boolean): void => {
   getHeadlessAIRuntime(editor).setStreaming(flag);
 };
 
+const createInitialAIState = (): HeadlessAIState => ({
+  pending: null,
+  streaming: false,
+});
+
 /**
  * Headless AI streaming & proposal plugin.
  */
 export const AIPlugin = definePlugin({
-  activate: ({ editor, state }) => {
-    getHeadlessAIRuntime(
-      editor as Editor,
-      state as StateStore<HeadlessAIState>
-    );
-  },
-  api: ({ editor, state }) => {
-    const rt = getHeadlessAIRuntime(editor, state);
-    return {
-      accept: rt.accept,
-      apply: rt.apply,
-      discard: rt.discard,
-      exportContextMarkdown: rt.exportContextMarkdown,
-      findCommentRange: rt.findCommentRange,
-      finish: rt.finish,
-      getPendingProposal: rt.getPendingProposal,
-      isStreaming: rt.isStreaming,
-      pushTableCell: rt.pushTableCell,
-      reject: rt.reject,
-      set: rt.set,
-      setError: rt.setError,
-      start: rt.start,
-      suggest: rt.suggest,
-    };
-  },
-  commands: ({ editor, state }) => {
-    const rt = getHeadlessAIRuntime(editor, state);
-    return {
-      acceptProposal: rt.acceptProposal,
-      proposeMarkdown: rt.proposeMarkdown,
-      rejectProposal: rt.rejectProposal,
-      setStreaming: rt.setStreaming,
-    };
-  },
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: createInitialAIState,
+      key: 'ai',
+    }),
+    provide(lifecycleFacet, {
+      key: 'ai',
+      mount: ({ editor }) => {
+        getHeadlessAIRuntime(
+          editor,
+          getPluginStore<HeadlessAIState>(editor, 'ai')
+        );
+      },
+    }),
+  ],
   key: 'ai',
-  stateFields: () => ({
-    pending: null as AIProposal | null,
-    streaming: false as boolean,
-  }),
 });

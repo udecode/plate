@@ -110,7 +110,7 @@ Get whether the current editor is read-only.
 #### `useEditorSelector<T, TEditor>(editor, selector, options?): T`
 
 Subscribe to a derived value from the active editor (from `useEditor()`) or from
-an explicit editor instance. The selector runs inside `editor.read`, so toolbar
+an explicit editor instance. The selector runs inside a read callback (`editor.read(fn)`), so toolbar
 UI does not need to open a read boundary by hand.
 
 ```typescript
@@ -398,8 +398,8 @@ Get the complete document editor owned by the nearest `EditorRoot`. Pass it to
 
 Create a command-capable editor for one root under the active `EditorRoot`,
 `EditorController`, or `EditorProvider`. Its only type argument is the
-root key, inferred from `root`; read a plugin's exact API with
-`editor.plugin(Plugin)`.
+root key, inferred from `root`; call standalone plugin helpers on the returned
+editor or read its store with `getPluginStore(editor, Plugin)`.
 
 Use this for root-specific toolbar or sidebar commands. Pass `{ readOnly:
 true }` to lock a single handle (for example, copy-only drags while sibling
@@ -456,7 +456,7 @@ follows, so it records its edits as proposals in suggesting mode.
 A nested `EditorRoot` is a view of its own, and an editor from a hook outside
 it never acts in it.
 
-Its `editor.api.dom` calls run in the view it follows, so it can focus the
+Its DOM helper calls (`focusEditor`, `toDOMNode`, `getEditableElement`, etc.) run in the view it follows, so it can focus the
 view it edits, even after focus moves to the button:
 
 ```tsx
@@ -687,7 +687,7 @@ or a list. This applies to `useEditorSelector`, `useStateFieldValue`,
   four fields reach the limit. A larger or deeper result counts as changed
   unless the selector returns the same object.
 - A live object inside a result, such as the editor or the plugin handle from
-  `editor.plugin(Plugin)`, counts as unchanged while it is the same object.
+  `getPluginStore(editor, Plugin)`, counts as unchanged while it is the same object.
   Select the fact the component shows instead of the object that holds it.
 
 `equalityFn` replaces this comparison on a hook that takes options. Pass

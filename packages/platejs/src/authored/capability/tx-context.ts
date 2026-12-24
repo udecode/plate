@@ -13,6 +13,7 @@ import {
   cloneValue,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
+import { interceptTxVerb } from '../../core/tx-internal';
 import { getAuthoredEntries, sanitizeStoredMarks } from '../node-helpers';
 import { readSuggestionsFromValue, type SuggestionRecord } from '../projection';
 import { planProposedDeleteOps, resolveProposedInsertTarget } from '../remap';
@@ -37,15 +38,11 @@ export interface AuthoredTxContext {
     readonly prePath: Path;
     readonly root: string | undefined;
   } | null;
-  readonly origAuthoredPropose: ((...args: any[]) => any) | undefined;
-  readonly origBreak: Transaction['break'];
   readonly origDeleteRecord: Transaction['deleteRecord'];
   readonly origDeleteText: Transaction['deleteText'];
   readonly origInsertNodes: Transaction['insertNodes'];
   readonly origInsertText: Transaction['insertText'];
   readonly origJoinNodes: Transaction['joinNodes'];
-  readonly origMarks: Transaction['marks'];
-  readonly origNodes: Transaction['nodes'];
   readonly origPushStep: Transaction['pushStep'];
   readonly origRemoveNodes: Transaction['removeNodes'];
   readonly origSetLeafMarks: Transaction['setLeafMarks'];
@@ -53,11 +50,9 @@ export interface AuthoredTxContext {
   readonly origSetRecord: Transaction['setRecord'];
   readonly origSetSelection: Transaction['setSelection'];
   readonly origSetStoredMarks: Transaction['setStoredMarks'];
-  readonly origSlice: Transaction['slice'];
   readonly origSplitLeaf: Transaction['splitLeaf'];
   readonly origSplitNode: Transaction['splitNode'];
   readonly origTags: Transaction['tags'];
-  readonly origText: Transaction['text'];
   readonly rawTx: Transaction;
   redirectedSelection: Selection | null;
   readonly savedEntries: Map<keyof MutableTx, unknown>;
@@ -79,6 +74,7 @@ export interface AuthoredTxContext {
   txSharedChangeId: string | null;
   txStoredMarks: Record<string, unknown> | null | undefined;
   txTableWidthUpdated: boolean;
+  readonly verbDisposers: Array<() => void>;
   withdrawingColumn: string | null;
 }
 
@@ -87,11 +83,7 @@ export function createTxContext(
   rawTx: Transaction
 ): AuthoredTxContext {
   const tx = rawTx as MutableTx;
-  const origAuthoredPropose =
-    tx.authored && typeof tx.authored.propose === 'function'
-      ? tx.authored.propose.bind(tx.authored)
-      : undefined;
-  const isPaste =
+  const initialIsPaste =
     session.pasteState.active > 0 || session.pasteState.pendingHtml > 0;
   if (session.pasteState.pendingHtml > 0 && session.pasteState.active === 0) {
     session.pasteState.pendingHtml = Math.max(
@@ -104,17 +96,19 @@ export function createTxContext(
 
   return {
     interceptionMode: 'none',
-    isPaste,
+    get isPaste() {
+      return (
+        initialIsPaste ||
+        session.pasteState.active > 0 ||
+        session.pasteState.pendingHtml > 0
+      );
+    },
     lastInlineDeleteRedirect: null,
-    origAuthoredPropose,
-    origBreak: tx.break,
     origDeleteRecord: tx.deleteRecord,
     origDeleteText: tx.deleteText,
     origInsertNodes: tx.insertNodes,
     origInsertText: tx.insertText,
     origJoinNodes: tx.joinNodes,
-    origMarks: tx.marks,
-    origNodes: tx.nodes,
     origPushStep: tx.pushStep,
     origRemoveNodes: tx.removeNodes,
     origSetLeafMarks: tx.setLeafMarks,
@@ -122,11 +116,9 @@ export function createTxContext(
     origSetRecord: tx.setRecord,
     origSetSelection: tx.setSelection,
     origSetStoredMarks: tx.setStoredMarks,
-    origSlice: tx.slice,
     origSplitLeaf: tx.splitLeaf,
     origSplitNode: tx.splitNode,
     origTags: tx.tags,
-    origText: tx.text,
     rawTx,
     redirectedSelection: null,
     savedEntries: new Map<keyof MutableTx, unknown>(),
@@ -145,6 +137,7 @@ export function createTxContext(
     txSharedChangeId: null,
     txStoredMarks: undefined,
     txTableWidthUpdated: false,
+    verbDisposers: [],
     withdrawingColumn: null,
   };
 }
@@ -160,10 +153,22 @@ export function overrideMethod<K extends keyof MutableTx>(
   ctx.tx[key] = fn;
 }
 
+export function overrideVerb<TFn extends (...args: any[]) => any>(
+  ctx: AuthoredTxContext,
+  verb: TFn,
+  wrapper: (next: TFn, ...args: Parameters<TFn>) => ReturnType<TFn>
+): void {
+  ctx.verbDisposers.push(interceptTxVerb(ctx.rawTx, verb, wrapper));
+}
+
 export function restoreSavedEntries(ctx: AuthoredTxContext): void {
   for (const [key, orig] of ctx.savedEntries) {
     (ctx.tx as unknown as Record<string, unknown>)[key] = orig;
   }
+  for (let i = ctx.verbDisposers.length - 1; i >= 0; i -= 1) {
+    ctx.verbDisposers[i]();
+  }
+  ctx.verbDisposers.length = 0;
 }
 
 const collectUsedInlineAuthoredIds = (ctx: AuthoredTxContext): Set<string> => {

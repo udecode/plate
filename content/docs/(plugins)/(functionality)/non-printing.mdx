@@ -97,13 +97,13 @@ Visibility lives in each mounted view's `initialViewState` (`enabled: boolean | 
 
 ## API Reference
 
-In the reference below, `nonPrinting` is `editor.plugin(NonPrintingPlugin)` or `editor.plugin(BaseNonPrintingPlugin)`.
+Import standalone helpers from `platejs` (`nonPrintingIsEnabled`, `nonPrintingSetEnabled`, `nonPrintingToggle`) or `platejs/non-printing/react` (`useNonPrinting`).
 
 | Method | Result | Purpose |
 | --- | --- | --- |
-| `nonPrinting.api.isEnabled()` | `boolean` | Return whether non-printing characters are visible in the current view. |
-| `nonPrinting.api.setEnabled(enabled)` | `boolean` | Show or hide non-printing characters in the current view without mutating the document. |
-| `nonPrinting.api.toggle()` | `boolean` | Toggle non-printing character visibility in the current view and return the new state. |
+| `nonPrintingIsEnabled(editor)` | `boolean` | Return whether non-printing characters are visible in the current view. |
+| `nonPrintingSetEnabled(editor, enabled)` | `boolean` | Show or hide non-printing characters in the current view without mutating the document. |
+| `nonPrintingToggle(editor)` | `boolean` | Toggle non-printing character visibility in the current view and return the new state. |
 | `useNonPrinting()` | `{ enabled, installed, setEnabled, toggle }` | Subscribe to and control visibility for the current React view. When the plugin is not installed, `enabled` and `installed` are `false`, and `setEnabled` and `toggle` return `false`. |
 
 ## Exports

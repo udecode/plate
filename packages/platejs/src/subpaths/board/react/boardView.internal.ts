@@ -1,8 +1,10 @@
 import * as React from 'react';
 
 import {
+  hasPlugin,
   isElementNode,
   pathIsAncestor,
+  pluginOptions,
   selectionRoot,
   childrenGet,
   historySnapshot,
@@ -64,7 +66,7 @@ import {
   commitReshaped,
   commitTopLevelRanges,
   type ContentSlice,
-  createEditorView,
+  createView,
   type Descendant,
   deselectEditor,
   type Editor,
@@ -554,9 +556,7 @@ const findBoardOwnerKey = (
 
   if (ownerBoard) {
     const foundKey = (
-      ownerBoard.root
-        ? createEditorView(editor, { root: ownerBoard.root })
-        : editor
+      ownerBoard.root ? createView(editor, { root: ownerBoard.root }) : editor
     ).key(ownerBoard.path);
 
     if (foundKey) return foundKey;
@@ -564,7 +564,7 @@ const findBoardOwnerKey = (
   if (shownBoard && nodesGet(editor, shownBoard)) {
     return shownBoard;
   }
-  const directKey = editor.read((state) => nodeKey(state, element));
+  const directKey = nodeKey(editor, element);
 
   if (directKey && nodesGet(editor, directKey)) {
     return directKey;
@@ -587,9 +587,7 @@ const findBoardOwnerKey = (
         (root && resolveBoardElementRoot(editor, node) === root) ||
         (element.id && node.id === element.id)
       ) {
-        const view = rootName
-          ? createEditorView(editor, { root: rootName })
-          : editor;
+        const view = rootName ? createView(editor, { root: rootName }) : editor;
 
         return view.key(path);
       }
@@ -626,12 +624,12 @@ export const createBoardView = (
   shapes: Editor
 ) => {
   const keyOf = (node: Descendant): NodeKey => {
-    const raw = editor.read((state) => nodeKey(state, node));
+    const raw = nodeKey(editor, node);
 
     return raw == null ? '' : String(raw);
   };
   const root = resolveBoardElementRoot(editor, element);
-  const rawShownBoard = mounted.read((state) => nodeKey(state, element));
+  const rawShownBoard = nodeKey(mounted, element);
   const shownBoard = (
     rawShownBoard == null ? '' : String(rawShownBoard)
   ) as NodeKey;
@@ -652,7 +650,7 @@ export const createBoardView = (
     });
   };
 
-  const rootView = createEditorView(editor, { root });
+  const rootView = createView(editor, { root });
 
   let shapesReadOnly = false;
   const viewWritable = () => {
@@ -683,17 +681,15 @@ export const createBoardView = (
   };
 
   const takesPictureFiles = () => {
-    if (
-      !writable() ||
-      !editor.kit?.pluginsByKey?.has(BaseBoardImagePlugin.key)
-    ) {
+    if (!writable() || !hasPlugin(editor, BaseBoardImagePlugin)) {
       return false;
     }
-    const plugin = editor.kit.pluginsByKey.get(BaseBoardImagePlugin.key);
-    const targets =
-      plugin?.options.targetPlugins ?? plugin?.handle.spec.targetPlugins;
+    const opts = pluginOptions<{
+      readonly targetPlugins?: ReadonlyArray<string | { readonly key: string }>;
+    }>(editor, BaseBoardImagePlugin);
+    const targets = opts?.targetPlugins;
     const holds = (key: string) =>
-      editor.kit.pluginsByKey.has(key) &&
+      hasPlugin(editor, key) &&
       (!Array.isArray(targets) ||
         targets.some(
           (target) => (typeof target === 'string' ? target : target.key) === key
@@ -776,7 +772,7 @@ export const createBoardView = (
     for (const listener of stateListeners) listener();
   };
 
-  let shownView = createEditorView(mounted, { root });
+  let shownView = createView(mounted, { root });
   let renderedKeyOf = new Map<NodeKey, NodeKey>();
   const index = createBoardIndex({
     children: () => childrenGet(shownView),
@@ -895,9 +891,7 @@ export const createBoardView = (
     historyMode: 'merge' | 'new-batch' = 'new-batch'
   ): T | undefined => {
     if (!writable()) return undefined;
-    const hasHistory = Boolean(
-      mounted.kit?.pluginsByKey?.has(HistoryPlugin.key)
-    );
+    const hasHistory = hasPlugin(mounted, HistoryPlugin);
     let out: T | undefined;
 
     mounted.update(
@@ -1045,7 +1039,7 @@ export const createBoardView = (
     shapeElement: HTMLElement,
     point: Readonly<{ offset: number; path: readonly number[] }>
   ): readonly [globalThis.Node, number] | null => {
-    const fromApi = resolveDOMPoint(shapes as any, {
+    const fromApi = resolveDOMPoint(shapes, {
       ...point,
       root,
     });
@@ -1251,9 +1245,7 @@ export const createBoardView = (
       textFit.flushPendingConfirm();
     }
 
-    const hasHistory = Boolean(
-      mounted.kit?.pluginsByKey?.has(HistoryPlugin.key)
-    );
+    const hasHistory = hasPlugin(mounted, HistoryPlugin);
     const merges =
       change.kind === 'move' &&
       Boolean(change.merge) &&
@@ -1433,7 +1425,7 @@ export const createBoardView = (
       if (!range || !selectionIsCollapsed(editor)) return false;
 
       const path = nodesPath(
-        createEditorView(editor, {
+        createView(editor, {
           root: selectionRoot(range),
         }),
         board
@@ -1944,7 +1936,7 @@ export const createBoardView = (
           if (!wasWritable) cancelInteraction();
           syncLending();
           unsubscribeRootText();
-          shownView = createEditorView(mounted, { root });
+          shownView = createView(mounted, { root });
           unsubscribeRootText = subscribeRootText();
           if (change === 'authored') {
             // A preview switch can detach visible portals before their new refs mount.

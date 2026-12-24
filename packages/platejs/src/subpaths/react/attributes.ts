@@ -6,11 +6,18 @@ import {
   useState,
 } from 'react';
 
-import type { NodeKey, Path, Range } from '../../core';
-import { resolveDOMNode } from '../../core';
+import {
+  editOnlyFacet,
+  facet,
+  type NodeKey,
+  type Path,
+  type Range,
+  resolveDOMNode,
+} from '../../core';
 import { editOnly as isEditOnly } from '../../core/edit-only';
 import { ViewAttributesContext } from '../../react/plate-view-shared';
 import { isObj, UNITLESS_CSS, useIsomorphicLayoutEffect } from './dom-state';
+import { reactRenderFacet } from './react-facets';
 import type { Editor } from './types';
 
 /** Target location, duration, and styling options for flashing a navigated document element. */
@@ -203,17 +210,20 @@ export function wrapViewAttributes(
   node: ReactNode
 ): ReactNode {
   let out = node;
-  for (const entry of editor.kit.pluginsOrdered) {
-    const render: { useViewElementAttributes?: ViewAttributeHook } | undefined =
-      entry.options.render ?? entry.handle.spec.render;
-    if (render?.useViewElementAttributes) {
+  const editOnlyMap = facet(editor, editOnlyFacet);
+  for (const entry of facet(editor, reactRenderFacet)) {
+    const hook = entry.render?.useViewElementAttributes as
+      | ViewAttributeHook
+      | undefined;
+    if (hook) {
       out = createElement(
         ViewAttributeLayer,
         {
-          disabled: readOnly && isEditOnly(entry, 'render'),
+          disabled:
+            readOnly && isEditOnly(editOnlyMap, entry.pluginKey, 'render'),
           editor,
-          hook: render.useViewElementAttributes,
-          key: entry.key,
+          hook,
+          key: entry.pluginKey,
         },
         out
       );

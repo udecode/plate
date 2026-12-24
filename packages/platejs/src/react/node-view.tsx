@@ -11,7 +11,7 @@ import {
   type DOMElementSpecHint,
   type Editor,
   type ElementNode,
-  type Extension,
+  type Plugin,
   type Facet,
   isElementNode,
   type NodeKey,
@@ -37,10 +37,12 @@ import {
   linkWidgetContentDOM,
   type NativeHydrationControllerLike,
   type NativeViewFacetCtx,
+  normalizeRoot,
   PlateViewRenderersContext,
   PortalReadOnlyContext,
   resolveNodePath,
   restoreDOMSelectionIfDisturbed,
+  revealStaticHiddenContentDOM,
   snapshotDOMSelectionInSubtree,
   subscribeSet,
   VIEW_FACET_KIND,
@@ -200,8 +202,8 @@ function createWidgetAdapter<T extends ElementNode>(
     const readOnly = useContext(PortalReadOnlyContext);
     const { root } = renderers;
     const path = resolveNodePath(editor, node, nodeKey, root) ?? [];
-    const isVoid = editor.kit.schema.isVoid(node.type);
-    const isInline = editor.kit.schema.isInline(node.type);
+    const isVoid = editor.state.schema.isVoid(node.type);
+    const isInline = editor.state.schema.isInline(node.type);
 
     const contentSlot =
       isVoid && isInline
@@ -216,7 +218,7 @@ function createWidgetAdapter<T extends ElementNode>(
 
     const dir =
       !isInline && !isVoid
-        ? getTextBlockDirection(node, editor.kit.schema)
+        ? getTextBlockDirection(node, editor.state.schema)
         : undefined;
 
     const attributes: ElementAttributes = {
@@ -266,69 +268,6 @@ function createWidgetAdapter<T extends ElementNode>(
   return AdaptedNodeView;
 }
 
-function addPathAncestors(
-  editor: Editor,
-  root: string | undefined,
-  path: Path,
-  keys: Set<NodeKey>
-): void {
-  for (let len = 1; len <= path.length; len += 1) {
-    const prefix = len === path.length ? path : path.slice(0, len);
-    const key = plateNodeKey(editor, prefix, root);
-    if (key !== null) keys.add(key);
-  }
-}
-
-function addDescendantElementKeys(
-  editor: Editor,
-  root: string | undefined,
-  node: Descendant,
-  path: Path,
-  keys: Set<NodeKey>
-): void {
-  if (!isElementNode(node)) return;
-  const key = plateNodeKey(editor, path, root);
-  if (key !== null) keys.add(key);
-  for (let i = 0; i < node.children.length; i += 1) {
-    const child = node.children[i];
-    if (isElementNode(child)) {
-      addDescendantElementKeys(editor, root, child, [...path, i], keys);
-    }
-  }
-}
-
-function addRangeSelectionKeys(
-  editor: Editor,
-  root: string | undefined,
-  anchor: Path,
-  focus: Path,
-  keys: Set<NodeKey>,
-  ranges: Array<readonly [number, number]>
-): void {
-  addPathAncestors(editor, root, anchor, keys);
-  addPathAncestors(editor, root, focus, keys);
-  const a0 = anchor[0];
-  const f0 = focus[0];
-  if (a0 === undefined || f0 === undefined) return;
-  const lo = Math.min(a0, f0);
-  const hi = Math.max(a0, f0);
-  ranges.push([lo, hi]);
-  if (lo === hi) return;
-  const children = childrenGet(editor, root);
-  const end = Math.min(hi, children.length - 1);
-  // Cap eager per-block enumeration for massive Select-All; `canPark` also enforces O(1) range pins.
-  if (end - lo > 1024) return;
-  for (let i = lo; i <= end; i += 1) {
-    const block = children[i];
-    if (i === lo || i === hi) {
-      const k = plateNodeKey(editor, [i], root);
-      if (k !== null) keys.add(k);
-    } else if (block) {
-      addDescendantElementKeys(editor, root, block, [i], keys);
-    }
-  }
-}
-
 interface SelectionPinSnapshot {
   readonly keys: Set<NodeKey>;
   readonly topBlockRanges: ReadonlyArray<readonly [number, number]>;
@@ -341,48 +280,79 @@ function collectSelectionPins(
   const keys = new Set<NodeKey>();
   const topBlockRanges: Array<readonly [number, number]> = [];
   const sel = selectionGet(editor);
-  if (!sel || sel.kind === 'record') return { keys, topBlockRanges };
-  if (root && root !== 'main' && sel.root !== root) {
+  if (
+    !sel ||
+    sel.kind === 'record' ||
+    normalizeRoot(sel.root) !== normalizeRoot(root)
+  ) {
     return { keys, topBlockRanges };
   }
-  if ((!root || root === 'main') && sel.root && sel.root !== 'main') {
-    return { keys, topBlockRanges };
-  }
-  if (sel.kind === 'node') {
-    for (const p of sel.paths) addPathAncestors(editor, root, p, keys);
-  } else if (sel.kind === 'grid') {
-    addPathAncestors(editor, root, sel.tablePath, keys);
-    if (sel.anchorCellPath) {
-      addPathAncestors(editor, root, sel.anchorCellPath, keys);
-    }
-    if (sel.focusCellPath) {
-      addPathAncestors(editor, root, sel.focusCellPath, keys);
-    }
-  } else if (sel.kind === 'multi-range') {
-    for (const r of sel.ranges) {
-      addRangeSelectionKeys(
+  const addPathKeys = (p: Path) => {
+    for (let len = 1; len <= p.length; len += 1) {
+      const k = plateNodeKey(
         editor,
-        root,
-        r.anchor.path,
-        r.focus.path,
-        keys,
-        topBlockRanges
+        len === p.length ? p : p.slice(0, len),
+        root
       );
+      if (k !== null) keys.add(k);
     }
+  };
+  const addDesc = (node: Descendant, path: Path) => {
+    if (!isElementNode(node)) return;
+    const k = plateNodeKey(editor, path, root);
+    if (k !== null) keys.add(k);
+    for (let i = 0; i < node.children.length; i += 1) {
+      if (isElementNode(node.children[i])) {
+        addDesc(node.children[i], [...path, i]);
+      }
+    }
+  };
+  const add = (p?: Path) => p && addPathKeys(p);
+  const addRange = (a: Path, f: Path) => {
+    addPathKeys(a);
+    addPathKeys(f);
+    if (a[0] === undefined || f[0] === undefined) return;
+    const lo = Math.min(a[0], f[0]);
+    const hi = Math.max(a[0], f[0]);
+    topBlockRanges.push([lo, hi]);
+    if (lo === hi) return;
+    const children = childrenGet(editor, root);
+    const end = Math.min(hi, children.length - 1);
+    // Cap eager per-block enumeration for massive Select-All; `canPark` also enforces O(1) range pins.
+    if (end - lo > 1024) return;
+    for (let i = lo; i <= end; i += 1) {
+      if (i === lo || i === hi) {
+        const k = plateNodeKey(editor, [i], root);
+        if (k !== null) keys.add(k);
+      } else if (children[i]) {
+        addDesc(children[i], [i]);
+      }
+    }
+  };
+  if (sel.kind === 'node') {
+    for (const p of sel.paths) add(p);
+  } else if (sel.kind === 'grid') {
+    add(sel.tablePath);
+    add(sel.anchorCellPath);
+    add(sel.focusCellPath);
+  } else if (sel.kind === 'multi-range') {
+    for (const r of sel.ranges) addRange(r.anchor.path, r.focus.path);
   } else {
-    addRangeSelectionKeys(
-      editor,
-      root,
-      sel.anchor.path,
-      sel.focus.path,
-      keys,
-      topBlockRanges
-    );
+    addRange(sel.anchor.path, sel.focus.path);
   }
   return { keys, topBlockRanges };
 }
 
 const STATIC_SLOT_MARKER = '<span data-static-content-slot="true"></span>';
+
+function replaceStaticPortalHtml(portal: HTMLElement, html: string): void {
+  for (const ch of [...portal.childNodes]) {
+    if (!isReactOwnedDomNode(ch)) ch.remove();
+  }
+  const tpl = portal.ownerDocument.createElement('template');
+  tpl.innerHTML = sanitizeHtmlFragment(html);
+  portal.append(tpl.content);
+}
 
 function hideStaticContentDOM(contentDOM: HTMLElement): void {
   if (contentDOM.getAttribute('data-widget-static-hidden') !== 'true') {
@@ -421,29 +391,15 @@ function applyStaticFallback(
         : (contentDOM?.innerHTML ?? '')
   );
   if (!raw) return;
-  const sanitized = sanitizeHtmlFragment(raw);
-  for (const ch of [...portal.childNodes]) {
-    if (!isReactOwnedDomNode(ch)) ch.remove();
-  }
-  const tpl = portal.ownerDocument.createElement('template');
-  tpl.innerHTML = sanitized;
   portal.setAttribute('data-widget-static', 'true');
-  portal.append(tpl.content);
+  replaceStaticPortalHtml(portal, raw);
 
   if (canEmbedLiveContent && contentDOM) {
     const slotEls = Array.from(
       portal.querySelectorAll<HTMLElement>('[data-static-content-slot="true"]')
     );
     if (slotEls.length > 0) {
-      if (contentDOM.getAttribute('data-widget-static-hidden') === 'true') {
-        contentDOM.hidden = false;
-        contentDOM.removeAttribute('data-widget-static-hidden');
-        const prev = contentDOM.getAttribute('data-widget-static-prev-display');
-        contentDOM.removeAttribute('data-widget-static-prev-display');
-        if (contentDOM.style.display === 'none') {
-          contentDOM.style.display = prev ?? 'contents';
-        }
-      }
+      revealStaticHiddenContentDOM(contentDOM);
       const moveTarget =
         contentDOM.tagName === 'TBODY' &&
         contentDOM.parentElement?.tagName === 'TABLE' &&
@@ -466,14 +422,7 @@ function applyStaticFallback(
       return;
     }
     const fallbackRaw = renderStatic(node, contentDOM.innerHTML);
-    if (fallbackRaw) {
-      for (const ch of [...portal.childNodes]) {
-        if (!isReactOwnedDomNode(ch)) ch.remove();
-      }
-      const fallbackTpl = portal.ownerDocument.createElement('template');
-      fallbackTpl.innerHTML = sanitizeHtmlFragment(fallbackRaw);
-      portal.append(fallbackTpl.content);
-    }
+    if (fallbackRaw) replaceStaticPortalHtml(portal, fallbackRaw);
   }
   if (contentDOM) {
     hideStaticContentDOM(contentDOM);
@@ -532,11 +481,11 @@ function createProgressiveHydrationController(ctx: {
 
   const markHydrated = (
     key: NodeKey,
-    entry: CompiledNodeViewEntry<any>
+    entry?: CompiledNodeViewEntry<any>
   ): boolean => {
     if (hydratedKeys.has(key)) return false;
     hydratedKeys.add(key);
-    if (entry.tier === 'viewport' && entry.parkOffscreen) {
+    if (entry?.tier === 'viewport' && entry.parkOffscreen) {
       parkableHydratedKeys.add(key);
     }
     return true;
@@ -629,39 +578,47 @@ function createProgressiveHydrationController(ctx: {
     parkableHydratedKeys.delete(key);
   };
 
+  const tryParkKey = (
+    key: NodeKey,
+    entry: CompiledNodeViewEntry<any>,
+    hole: WidgetHoleInfo,
+    selPins?: SelectionPinSnapshot
+  ): boolean => {
+    if (!canPark(key, entry, hole, selPins)) return false;
+    const was = hydratedKeys.has(key);
+    parkKey(key, hole);
+    return was && !hydratedKeys.has(key);
+  };
+
   const tryParkIdle = (selPins?: SelectionPinSnapshot): boolean => {
     if (!parkableHydratedKeys.size) return false;
     let changed = false;
     for (const key of [...parkableHydratedKeys]) {
       if (intersectingKeys.has(key)) continue;
       const hole = holesByKey.get(key);
-      if (!hole) {
+      const entry = hole ? currentEntries.get(hole.node.type) : undefined;
+      if (
+        !hole ||
+        !entry ||
+        entry.tier !== 'viewport' ||
+        !entry.parkOffscreen
+      ) {
         parkableHydratedKeys.delete(key);
         continue;
       }
-      const entry = currentEntries.get(hole.node.type);
-      if (!entry || entry.tier !== 'viewport' || !entry.parkOffscreen) {
-        parkableHydratedKeys.delete(key);
-        continue;
-      }
-      if (canPark(key, entry, hole, selPins)) {
-        const wasHydrated = hydratedKeys.has(key);
-        parkKey(key, hole);
-        if (wasHydrated && !hydratedKeys.has(key)) changed = true;
-      }
+      if (tryParkKey(key, entry, hole, selPins)) changed = true;
     }
     return changed;
   };
 
   const hydrateKey = (key: NodeKey): void => {
-    if (destroyed || hydratedKeys.has(key)) return;
+    if (destroyed) return;
     const hole = holesByKey.get(key);
-    const entry = hole ? currentEntries.get(hole.node.type) : undefined;
-    hydratedKeys.add(key);
-    if (entry?.tier === 'viewport' && entry.parkOffscreen) {
-      parkableHydratedKeys.add(key);
+    if (
+      markHydrated(key, hole ? currentEntries.get(hole.node.type) : undefined)
+    ) {
+      notify();
     }
-    notify();
   };
 
   const getObserver = (margin: string): IntersectionObserver | null => {
@@ -680,13 +637,12 @@ function createProgressiveHydrationController(ctx: {
           let changed = false;
           let selPins: SelectionPinSnapshot | undefined;
           for (const ioEntry of ioEntries) {
-            const target = ioEntry.target as HTMLElement;
-            const key = keyByHost.get(target);
-            if (key === undefined) continue;
-            const hole = holesByKey.get(key);
-            if (!hole) continue;
-            const entry = currentEntries.get(hole.node.type);
-            if (!entry || entry.tier !== 'viewport') continue;
+            const key = keyByHost.get(ioEntry.target as HTMLElement);
+            const hole = key !== undefined ? holesByKey.get(key) : undefined;
+            const entry = hole ? currentEntries.get(hole.node.type) : undefined;
+            if (key === undefined || !hole || entry?.tier !== 'viewport') {
+              continue;
+            }
             if (ioEntry.isIntersecting) {
               intersectingKeys.add(key);
               if (markHydrated(key, entry)) changed = true;
@@ -694,20 +650,13 @@ function createProgressiveHydrationController(ctx: {
               intersectingKeys.delete(key);
               if (hydratedKeys.has(key)) {
                 selPins ??= collectSelectionPins(editor, root);
-                if (canPark(key, entry, hole, selPins)) {
-                  const wasHydrated = hydratedKeys.has(key);
-                  parkKey(key, hole);
-                  if (wasHydrated && !hydratedKeys.has(key)) changed = true;
-                }
+                if (tryParkKey(key, entry, hole, selPins)) changed = true;
               }
             }
           }
           if (changed) notify();
         },
-        {
-          root: scrollContainer ?? null,
-          rootMargin: margin,
-        }
+        { root: scrollContainer ?? null, rootMargin: margin }
       );
       observersByMargin.set(margin, observer);
     }
@@ -740,96 +689,96 @@ function createProgressiveHydrationController(ctx: {
     return keys;
   };
 
+  const isProgressiveEntry = (
+    entry: CompiledNodeViewEntry<any> | undefined
+  ): entry is CompiledNodeViewEntry<any> =>
+    Boolean(entry && (entry.tier === 'viewport' || entry.tier === 'interact'));
+
+  const hydrateProgressiveKey = (key: NodeKey): boolean => {
+    if (hydratedKeys.has(key)) return false;
+    const hole = holesByKey.get(key);
+    const entry = hole ? currentEntries.get(hole.node.type) : undefined;
+    return isProgressiveEntry(entry) && markHydrated(key, entry);
+  };
+
+  const applyStaticForHole = (
+    container: HTMLElement,
+    host: HTMLElement,
+    hole: WidgetHoleInfo,
+    entry: CompiledNodeViewEntry<any>
+  ) => {
+    if (!entry.renderStatic) return;
+    applyStaticFallback(
+      container,
+      host,
+      hole.contentDOM,
+      hole.node,
+      editor.state.schema.isVoid(hole.node.type),
+      Boolean(editor.state.readOnly),
+      entry.renderStatic
+    );
+  };
+
   const onInteractEvent = (event: Event) => {
     let changed = false;
     for (const key of collectKeysFromTarget(event.target)) {
-      if (hydratedKeys.has(key)) continue;
-      const hole = holesByKey.get(key);
-      if (!hole) continue;
-      const entry = currentEntries.get(hole.node.type);
-      if (
-        entry &&
-        (entry.tier === 'interact' || entry.tier === 'viewport') &&
-        markHydrated(key, entry)
-      ) {
-        changed = true;
-      }
+      if (hydrateProgressiveKey(key)) changed = true;
     }
     if (changed) notify();
   };
 
-  for (const eventName of [
-    'pointerover',
-    'pointerenter',
-    'pointerdown',
-    'focusin',
-    'focus',
-  ] as const) {
-    editable.addEventListener(eventName, onInteractEvent, {
-      capture: true,
-      signal: ac.signal,
-    });
+  const listenerSpecs: ReadonlyArray<
+    readonly [EventTarget, readonly string[], EventListener, boolean?]
+  > = [
+    [
+      editable,
+      ['pointerover', 'pointerenter', 'pointerdown', 'focusin', 'focus'],
+      onInteractEvent,
+    ],
+    [editable, ['focusout'], () => tryParkIdle() && notify()],
+    [editable, ['dragstart'], () => (draggingActive = true)],
+    [
+      editable.ownerDocument.defaultView ?? editable.ownerDocument,
+      ['dragend', 'drop'],
+      () => {
+        if (!draggingActive) return;
+        draggingActive = false;
+        if (tryParkIdle()) notify();
+      },
+    ],
+    [
+      scrollContainer ?? editable.ownerDocument,
+      ['scroll'],
+      () => {
+        heightLockedKeys.clear();
+        oscillationByKey.clear();
+      },
+      true,
+    ],
+  ];
+  for (const [target, names, fn, passive] of listenerSpecs) {
+    for (const name of names) {
+      target.addEventListener(name, fn, {
+        capture: true,
+        ...(passive && { passive: true }),
+        signal: ac.signal,
+      });
+    }
   }
-  editable.addEventListener(
-    'focusout',
-    () => {
-      if (tryParkIdle()) notify();
-    },
-    { capture: true, signal: ac.signal }
-  );
-  editable.addEventListener(
-    'dragstart',
-    () => {
-      draggingActive = true;
-    },
-    { capture: true, signal: ac.signal }
-  );
-  const onDragEnd = () => {
-    if (!draggingActive) return;
-    draggingActive = false;
-    if (tryParkIdle()) notify();
-  };
-  const dragEndTarget =
-    editable.ownerDocument.defaultView ?? editable.ownerDocument;
-  for (const endEv of ['dragend', 'drop'] as const) {
-    dragEndTarget.addEventListener(endEv, onDragEnd, {
-      capture: true,
-      signal: ac.signal,
-    });
-  }
-  const scrollTarget = scrollContainer ?? editable.ownerDocument;
-  scrollTarget.addEventListener(
-    'scroll',
-    () => {
-      heightLockedKeys.clear();
-      oscillationByKey.clear();
-    },
-    { capture: true, passive: true, signal: ac.signal }
-  );
 
   const hydrateSelectedNodes = (): boolean => {
     const selPins = collectSelectionPins(editor, root);
     let changed = false;
     for (const key of selPins.keys) {
-      if (hydratedKeys.has(key)) continue;
-      const hole = holesByKey.get(key);
-      if (!hole) continue;
-      const entry = currentEntries.get(hole.node.type);
-      if (
-        entry &&
-        (entry.tier === 'interact' || entry.tier === 'viewport') &&
-        markHydrated(key, entry)
-      ) {
-        changed = true;
-      }
+      if (hydrateProgressiveKey(key)) changed = true;
     }
     if (tryParkIdle(selPins)) changed = true;
     return changed;
   };
 
   const unsubCommit = editor.subscribe((commit) => {
-    if (destroyed) return;
     if (
+      !destroyed &&
       (commit.selectionChanged || commit.docChanged || commit.sessionSwapped) &&
       hydrateSelectedNodes()
     ) {
@@ -837,17 +786,27 @@ function createProgressiveHydrationController(ctx: {
     }
   });
 
+  const keyStores: ReadonlyArray<{
+    delete(k: NodeKey): unknown;
+    clear(): void;
+  }> = [
+    hydratedKeys,
+    parkableHydratedKeys,
+    intersectingKeys,
+    parkedHeights,
+    oscillationByKey,
+    restoredMinHeightAt,
+    heightLockedKeys,
+  ];
+
   const syncHolesImpl = (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => {
     if (destroyed) return;
     for (const [key, prevHost] of [...hostByKey]) {
       const nextHole = holes.get(key);
       const nextHost = nextHole ? getHostEl(nextHole) : null;
-      const nextEntry = nextHole
-        ? currentEntries.get(nextHole.node.type)
-        : undefined;
-      const stillProgressive =
-        nextEntry &&
-        (nextEntry.tier === 'viewport' || nextEntry.tier === 'interact');
+      const stillProgressive = Boolean(
+        nextHole && isProgressiveEntry(currentEntries.get(nextHole.node.type))
+      );
       if (!nextHole || !stillProgressive || nextHost !== prevHost) {
         const prevHole = holesByKey.get(key);
         if (prevHole) keyByContainer.delete(prevHole.container);
@@ -855,23 +814,16 @@ function createProgressiveHydrationController(ctx: {
         hostByKey.delete(key);
         holesByKey.delete(key);
         if (!nextHole || !stillProgressive) {
-          hydratedKeys.delete(key);
-          parkableHydratedKeys.delete(key);
-          intersectingKeys.delete(key);
-          parkedHeights.delete(key);
-          oscillationByKey.delete(key);
-          restoredMinHeightAt.delete(key);
-          heightLockedKeys.delete(key);
+          for (const store of keyStores) store.delete(key);
         }
       }
     }
 
     const selPins = collectSelectionPins(editor, root);
-    const readOnly = Boolean(editor.state.readOnly);
     let changed = false;
     for (const [key, hole] of holes) {
       const entry = currentEntries.get(hole.node.type);
-      if (!entry || entry.tier === 'dom' || entry.tier === 'eager') continue;
+      if (!isProgressiveEntry(entry)) continue;
       const prevHole = holesByKey.get(key);
       if (prevHole && prevHole.container !== hole.container) {
         keyByContainer.delete(prevHole.container);
@@ -887,19 +839,10 @@ function createProgressiveHydrationController(ctx: {
       }
       if (!hydratedKeys.has(key)) {
         if (
-          entry.renderStatic &&
           hole.container.getAttribute('data-widget-static') !== 'true' &&
           !hole.container.childNodes.length
         ) {
-          applyStaticFallback(
-            hole.container,
-            host,
-            hole.contentDOM,
-            hole.node,
-            editor.kit.schema.isVoid(hole.node.type),
-            readOnly,
-            entry.renderStatic
-          );
+          applyStaticForHole(hole.container, host, hole, entry);
         }
         applyParkedMinHeight(key, host);
       }
@@ -927,6 +870,13 @@ function createProgressiveHydrationController(ctx: {
     if (changed) notify();
   };
 
+  const isHydratedEntry = (key: NodeKey, entry?: CompiledNodeViewEntry<any>) =>
+    !entry || entry.tier === 'eager'
+      ? true
+      : entry.tier === 'dom'
+        ? false
+        : hydratedKeys.has(key);
+
   return {
     destroy() {
       destroyed = true;
@@ -934,35 +884,25 @@ function createProgressiveHydrationController(ctx: {
       unsubCommit();
       for (const observer of observersByMargin.values()) observer.disconnect();
       for (const [host, prev] of savedMinHeights) host.style.minHeight = prev;
-      savedMinHeights.clear();
-      parkedHeights.clear();
-      observersByMargin.clear();
-      observedHostMargin.clear();
-      keyByHost.clear();
-      keyByContainer.clear();
-      hostByKey.clear();
-      holesByKey.clear();
-      hydratedKeys.clear();
-      parkableHydratedKeys.clear();
-      intersectingKeys.clear();
-      oscillationByKey.clear();
-      restoredMinHeightAt.clear();
-      heightLockedKeys.clear();
-      listeners.clear();
+      for (const store of [
+        savedMinHeights,
+        observersByMargin,
+        observedHostMargin,
+        keyByHost,
+        keyByContainer,
+        hostByKey,
+        holesByKey,
+        listeners,
+        ...keyStores,
+      ]) {
+        store.clear();
+      }
     },
     getSnapshot: () => version,
     hydrateKey,
-    isHydrated(hole) {
-      const entry = currentEntries.get(hole.node.type);
-      if (!entry || entry.tier === 'eager') return true;
-      if (entry.tier === 'dom') return false;
-      return hydratedKeys.has(hole.key);
-    },
-    isHydratedEntry(key, entry) {
-      if (entry.tier === 'dom') return false;
-      if (entry.tier === 'eager') return true;
-      return hydratedKeys.has(key);
-    },
+    isHydrated: (hole) =>
+      isHydratedEntry(hole.key, currentEntries.get(hole.node.type)),
+    isHydratedEntry,
     onPortalMount(container) {
       const key = keyByContainer.get(container);
       if (key === undefined) return;
@@ -977,22 +917,12 @@ function createProgressiveHydrationController(ctx: {
       const key = keyByContainer.get(container);
       if (key === undefined) return;
       const hole = holesByKey.get(key);
-      if (!hole) return;
-      const entry = currentEntries.get(hole.node.type);
-      if (!entry || entry.tier === 'eager' || hydratedKeys.has(key)) return;
-      const host = getHostEl(hole);
-      if (entry.renderStatic) {
-        const readOnly = Boolean(editor.state.readOnly);
-        applyStaticFallback(
-          container,
-          host,
-          hole.contentDOM,
-          hole.node,
-          editor.kit.schema.isVoid(hole.node.type),
-          readOnly,
-          entry.renderStatic
-        );
+      const entry = hole ? currentEntries.get(hole.node.type) : undefined;
+      if (!hole || !entry || entry.tier === 'eager' || hydratedKeys.has(key)) {
+        return;
       }
+      const host = getHostEl(hole);
+      applyStaticForHole(container, host, hole, entry);
       applyParkedMinHeight(key, host);
     },
     subscribe: (listener) => subscribeSet(listeners, listener),
@@ -1062,7 +992,7 @@ function isDevEnvironment(): boolean {
 export function nodeView<T extends ElementNode = ElementNode>(
   view: NodeViewSpec<T>,
   options?: { readonly precedence?: Precedence }
-): Extension {
+): Plugin {
   if (!view.type) {
     throw new Error('nodeView() requires a non-empty element `type`.');
   }

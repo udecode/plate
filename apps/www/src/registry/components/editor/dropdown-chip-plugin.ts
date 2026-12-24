@@ -1,12 +1,16 @@
 import {
+  type CodecEntry,
   type ElementOf,
   type NodeInsertOptions,
   type Path,
   definePlugin,
-  locateAt,
+  docxRule,
+  htmlRule,
+  markdownRule,
+  plainTextRule,
   property,
+  schemaContribution,
   type Transaction,
-  txLocate,
   isElementNode,
   isTextNode,
   pathEquals,
@@ -226,17 +230,51 @@ export function setDropdownChipValue(
   return true;
 }
 
-export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      docx: {
-        encode: ({ node }) => ({
+export const BaseDropdownChipPlugin = definePlugin({
+  key: DROPDOWN_CHIP_TYPE,
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            properties: {
+              label: property.string({
+                validate: (value): value is string =>
+                  typeof value === 'string' && value.length <= 64,
+                validationVersion: 1,
+              }),
+              options: property.json({
+                validate: isDropdownOptionList,
+                validationVersion: 1,
+              }),
+              presetId: property.string({
+                validate: (value): value is string =>
+                  typeof value === 'string' && PRESET_ID_PATTERN.test(value),
+                validationVersion: 1,
+              }),
+              selectedValue: property.string({
+                required: true,
+                validate: (value): value is string =>
+                  typeof value === 'string' &&
+                  value.trim().length > 0 &&
+                  value.length <= 64,
+                validationVersion: 1,
+              }),
+            },
+            type: DROPDOWN_CHIP_TYPE,
+            void: 'markable-inline',
+          },
+        },
+        DROPDOWN_CHIP_TYPE
+      ),
+      docxRule(DROPDOWN_CHIP_TYPE, {
+        encode: ({ node }: { node: any }) => ({
           kind: 'text' as const,
           text: formatDropdownChipText(resolveDropdownChip(node)),
         }),
-      },
-      html: {
-        decode: ({ element, preserve }) => {
+      } as unknown as CodecEntry),
+      htmlRule(DROPDOWN_CHIP_TYPE, {
+        decode: ({ element, preserve }: { element: any; preserve: any }) => {
           const data = decodeUntrustedDropdownChip(
             parseJson(element.getAttribute(HTML_DROPDOWN_CHIP_DATA_ATTR))
           );
@@ -245,7 +283,15 @@ export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
 
           return { ...data, children: [{ text: '' }] };
         },
-        encode: ({ content, node, preserve }) => {
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: {
+          content: any;
+          node: any;
+          preserve: any;
+        }) => {
           const chip = resolveDropdownChip(node);
           const text = formatDropdownChipText(chip);
           const portable = toPortableChipData(chip);
@@ -267,9 +313,9 @@ export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
           { attributes: { [HTML_DROPDOWN_CHIP_ATTR]: true }, tag: 'span' },
         ],
         priority: 16,
-      },
-      markdown: {
-        decode: ({ marks, node }) => {
+      } as unknown as CodecEntry),
+      markdownRule(DROPDOWN_CHIP_TYPE, {
+        decode: ({ marks, node }: { marks: any; node: any }) => {
           if (!node.url.startsWith(MARKDOWN_URL_PREFIX)) return undefined;
           const json = decodeUriComponentSafe(
             node.url.slice(MARKDOWN_URL_PREFIX.length)
@@ -277,9 +323,21 @@ export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
           const data = decodeUntrustedDropdownChip(parseJson(json));
           if (!data) return undefined;
 
-          return { ...data, children: [{ ...marks, text: '' }], type };
+          return {
+            ...data,
+            children: [{ ...marks, text: '' }],
+            type: DROPDOWN_CHIP_TYPE,
+          };
         },
-        encode: ({ encodePhrasing, node, preserve }) => {
+        encode: ({
+          encodePhrasing,
+          node,
+          preserve,
+        }: {
+          encodePhrasing: any;
+          node: any;
+          preserve: any;
+        }) => {
           const chip = resolveDropdownChip(node);
           const text = formatDropdownChipText(chip);
           const first = node.children[0];
@@ -298,52 +356,13 @@ export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
         },
         node: 'link',
         priority: 13,
-      },
-      plainText: {
-        encode: ({ node }) => formatDropdownChipText(resolveDropdownChip(node)),
-      },
-    }),
-  schema: {
-    element: {
-      properties: {
-        label: property.string({
-          validate: (value): value is string =>
-            typeof value === 'string' && value.length <= 64,
-          validationVersion: 1,
-        }),
-        options: property.json({
-          validate: isDropdownOptionList,
-          validationVersion: 1,
-        }),
-        presetId: property.string({
-          validate: (value): value is string =>
-            typeof value === 'string' && PRESET_ID_PATTERN.test(value),
-          validationVersion: 1,
-        }),
-        selectedValue: property.string({
-          required: true,
-          validate: (value): value is string =>
-            typeof value === 'string' &&
-            value.trim().length > 0 &&
-            value.length <= 64,
-          validationVersion: 1,
-        }),
-      },
-      void: 'markable-inline',
-    },
+      } as unknown as CodecEntry),
+      plainTextRule(DROPDOWN_CHIP_TYPE, {
+        encode: ({ node }: { node: any }) =>
+          formatDropdownChipText(resolveDropdownChip(node)),
+      } as unknown as CodecEntry),
+    ];
   },
-  update: ({ schema: { type }, tx }) => ({
-    insertDropdownChip: txLocate(
-      locateAt(1),
-      (input: DropdownChipNodeData, options: DropdownChipInsertOptions = {}) =>
-        insertDropdownChip(tx, input, options, type)
-    ),
-    setDropdownChipValue: txLocate(
-      locateAt(1),
-      (selectedValue: string, options: Readonly<{ at: Path }>) =>
-        setDropdownChipValue(tx, selectedValue, options, type)
-    ),
-  }),
 });
 
 /** Dropdown chip element shape derived from {@link BaseDropdownChipPlugin}. */

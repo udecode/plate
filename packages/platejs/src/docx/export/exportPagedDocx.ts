@@ -25,7 +25,7 @@ import {
   tryDecodePageSettings,
 } from '../../pagination';
 import {
-  createEditorView,
+  createDocxView,
   getPlateRuntime,
   isLiveEditor,
   type EditorDocumentValue,
@@ -108,8 +108,8 @@ const targetEditorForRoot = (editor: Editor, root: string): Editor => {
   if (current === root) return editor;
 
   return root === 'main'
-    ? createEditorView(editor, { root: undefined })
-    : createEditorView(editor, { root });
+    ? createDocxView(editor, { root: undefined })
+    : createDocxView(editor, { root });
 };
 
 const getInstalledPaginationPlugin = (editor: Editor) => {

@@ -37,7 +37,7 @@ import {
   type EditorDocumentValue,
   type EditorLens,
   type EditorViewOptions,
-  createEditorView,
+  createView,
   childrenGet,
   lastCommitGet,
   nodesGet,
@@ -45,6 +45,7 @@ import {
   nodesRemove,
   resolveWindow,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -833,9 +834,8 @@ function resolveProjectedEditorDocument(
   projection: 'accepted' | 'proposed'
 ): EditorDocumentValue {
   const raw = valueGet(editor);
-  const authored = editor.plugin(AuthoredPlugin);
   const hasPendingAuthored =
-    authored.installed &&
+    hasPlugin(editor, AuthoredPlugin) &&
     authoredChanges(editor, { limit: 1 }).items.length > 0;
 
   return projectDocumentForDeck(raw, hasPendingAuthored, editor, projection);
@@ -848,7 +848,7 @@ function resolveProjectedEditorDocument(
 export function useDeckDesignRecord(
   editor: Editor
 ): DeckDesignRecord | undefined {
-  const hasDeckDesignPlugin = editor.plugin(DeckDesignPlugin).installed;
+  const hasDeckDesignPlugin = hasPlugin(editor, DeckDesignPlugin);
 
   return useEditorSelector(
     editor,
@@ -882,11 +882,8 @@ function canReuseDeckOnActiveSlideTextEdit(
   ) {
     return false;
   }
-
-  const authored = editor.plugin(AuthoredPlugin);
-
   if (
-    authored.installed &&
+    hasPlugin(editor, AuthoredPlugin) &&
     authoredChanges(editor, { limit: 1 }).items.length > 0
   ) {
     return false;
@@ -1060,9 +1057,8 @@ export function useProjectedDeck(
 
       const rawValue = valueGet(current);
       const revision = current.state.version;
-      const authored = current.plugin(AuthoredPlugin);
       const hasPendingAuthored =
-        authored.installed &&
+        hasPlugin(current, AuthoredPlugin) &&
         authoredChanges(current, { limit: 1 }).items.length > 0;
       const cached = lastSnapshotRef.current;
 
@@ -1203,11 +1199,8 @@ export function projectEditorDeck(
   );
 }
 
-function hasAuthoredRead(
-  editor: Editor
-): editor is Editor &
-  Readonly<{ read: Editor['read'] & { authored: unknown } }> {
-  return editor.plugin(AuthoredPlugin).installed;
+function hasAuthoredRead(editor: Editor): boolean {
+  return hasPlugin(editor, AuthoredPlugin);
 }
 
 /**
@@ -1227,9 +1220,8 @@ export function createDeckSlideView(
     projection = 'accepted',
     ...lensOptions
   } = options;
-  const authoredPlugin = editor.plugin(AuthoredPlugin);
   const hasPendingAuthored =
-    authoredPlugin.installed &&
+    hasPlugin(editor, AuthoredPlugin) &&
     authoredChanges(editor, { limit: 1 }).items.length > 0;
   const authored =
     authoredOption ??
@@ -1237,14 +1229,14 @@ export function createDeckSlideView(
   const lens = createDeckSlideLens(slide, lensOptions);
 
   if (authored && hasAuthoredRead(editor)) {
-    return createEditorView(editor, {
-      authored,
+    return createView(editor, {
+      authored: authored as any,
       lens,
       ...(lensOptions.readOnly ? { readOnly: true } : {}),
     });
   }
 
-  return createEditorView(editor, {
+  return createView(editor, {
     lens,
     ...(lensOptions.readOnly ? { readOnly: true } : {}),
   });
@@ -1659,11 +1651,8 @@ export function DeckLiveSlide({
     editor,
     (current) => {
       if (authored) return false;
-
-      const plugin = current.plugin(AuthoredPlugin);
-
       return (
-        plugin.installed &&
+        hasPlugin(current, AuthoredPlugin) &&
         authoredChanges(current, { limit: 1 }).items.length > 0
       );
     },
@@ -1716,8 +1705,8 @@ export function DeckLiveSlide({
     if (!slideLens) return null;
     if (!effectiveAuthored || !hasAuthoredRead(editor)) return editor;
 
-    return createEditorView(editor, {
-      authored: effectiveAuthored,
+    return createView(editor, {
+      authored: effectiveAuthored as any,
       lens: slideLens,
       ...(effectiveReadOnly ? { readOnly: true } : {}),
     });
@@ -1955,7 +1944,7 @@ function DeckStaticLiveLensThumbnail({
   const slideView = React.useMemo(
     () =>
       slideLens
-        ? createEditorView(editor, { lens: slideLens, readOnly: true })
+        ? createView(editor, { lens: slideLens, readOnly: true })
         : null,
     [editor, slideLens]
   );
@@ -3108,14 +3097,9 @@ function DeckPresenterModal({
   );
   const hasPendingAuthored = useEditorSelector(
     editor,
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-
-      return (
-        authored.installed &&
-        authoredChanges(current, { limit: 1 }).items.length > 0
-      );
-    },
+    (current) =>
+      hasPlugin(current, AuthoredPlugin) &&
+      authoredChanges(current, { limit: 1 }).items.length > 0,
     { dependsOn: 'authored' }
   );
 
@@ -3148,7 +3132,7 @@ function DeckPresenterModal({
   const [revealedStep, setRevealedStep] = React.useState(0);
   const [overflowPx, setOverflowPx] = React.useState(0);
   const [inkActive, setInkActive] = React.useState(false);
-  const hasInkPlugin = editor.plugin(InkPlugin).installed;
+  const hasInkPlugin = hasPlugin(editor, InkPlugin);
 
   const storedAspectRatio = storedDesign?.aspectRatio;
   const effectiveOptions = React.useMemo<ProjectDeckOptions | undefined>(() => {
@@ -3582,9 +3566,7 @@ function DeckPresenterModal({
 
   const decideAllAuthored = React.useCallback(
     (action: 'accept' | 'reject') => {
-      const authored = editor.plugin(AuthoredPlugin);
-
-      if (!authored.installed) return;
+      if (!hasPlugin(editor, AuthoredPlugin)) return;
       const pending = authoredChanges(editor).items;
 
       if (pending.length === 0) return;

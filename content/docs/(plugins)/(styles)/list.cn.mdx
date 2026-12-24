@@ -83,7 +83,7 @@ const value = [
 ];
 ~~~
 
-第三个块不保存 5。Plate 通过 editor.read.list.ordinal(at) 计算，`at` 是该项的路径、节点或键；已知路径的静态渲染器直接传入路径。
+第三个块不保存 5。Plate 通过 `listOrdinal(editor, at)` 计算，`at` 是该项的路径、节点或键；已知路径的静态渲染器直接传入路径。
 
 ### 编号
 
@@ -104,30 +104,38 @@ listStart 保存潜在作者意图。该项延续所在列表时 Plate 保留它
 ## 命令
 
 ~~~ts
-import { IndentPlugin, ListPlugin } from 'platejs/react';
+import {
+  indentDecrease,
+  indentIncrease,
+  listClear,
+  listContinue,
+  listInsert,
+  listIsActive,
+  listRestart,
+  listSet,
+  listToggle,
+  listUpsert,
+} from 'platejs';
 
-const list = editor.plugin(ListPlugin);
-const indent = editor.plugin(IndentPlugin);
+listSet(editor, { type: 'bulleted', style: 'square' });
+listSet(editor, { type: 'numbered', style: null });
+listSet(editor, { type: 'task', checked: true });
 
-list.update.set({ type: 'bulleted', style: 'square' });
-list.update.set({ type: 'numbered', style: null });
-list.update.set({ type: 'task', checked: true });
+listToggle(editor, { type: 'bulleted' });
+listToggle(editor, { type: 'numbered' });
+listToggle(editor, { type: 'task' });
 
-list.update.toggle({ type: 'bulleted' });
-list.update.toggle({ type: 'numbered' });
-list.update.toggle({ type: 'task' });
+listRestart(editor);
+listRestart(editor, { start: 4 });
+listContinue(editor);
 
-list.update.restart();
-list.update.restart({ start: 4 });
-list.update.continue();
-
-indent.update.increase();
-indent.update.decrease();
-list.update.clear();
-list.update.insert({ type: 'numbered' }, { replaceEmpty: true, select: true });
-list.update.upsert({ type: 'task' });
-list.read.isActive({ type: 'numbered' });
-list.read.isActive({ style: 'upper-roman', type: 'numbered' });
+indentIncrease(editor);
+indentDecrease(editor);
+listClear(editor);
+listInsert(editor, { type: 'numbered' }, { replaceEmpty: true, select: true });
+listUpsert(editor, { type: 'task' });
+listIsActive(editor, { type: 'numbered' });
+listIsActive(editor, { style: 'upper-roman', type: 'numbered' });
 ~~~
 
 `set` 应用列表语义且不会关闭已有列表。省略 `style` 时，同类列表项保留当前 `listStyle`；传入 `style: null` 可重置为默认标记。任务项可通过 `checked` 显式设置勾选状态。传入 `at` 时只更新指定目标，不扩展到同组相邻项。
@@ -140,7 +148,7 @@ list.read.isActive({ style: 'upper-roman', type: 'numbered' });
 
 ## 粘贴列表
 
-原生粘贴与单次 `editor.update.slice.replace` 会应用 List 的深度、编号和空目标规则。
+原生粘贴与单次 `tx.run(ReplaceSlice, ...)` 会应用 List 的深度、编号和空目标规则。
 回调事务中的替换与独立适配不运行这些命令策略。
 
 光标位于空段落或标题中，且目标能容纳完整列表项时，复制文本中 schema 允许的属性会保留。
@@ -186,7 +194,7 @@ MDAST list.ordered 映射到 listType。每个解析出的 Markdown 列表都会
 
 Tab、Shift+Tab 以及 `IndentPlugin` 的 `increase` 和 `decrease` 都会把列表项和它下方的块一起移动，
 直到下一个深度相同或更浅的块为止，包括嵌套列表项和后续段落。最外层列表项执行 `decrease` 时会清除列表属性；
-Shift+Tab 在引用外保留最外层列表项，在引用内则将其提升出列表和引用。拖动和剪切通过 `editor.read.transfer.nodes()` 取得同样的块。
+Shift+Tab 在引用外保留最外层列表项，在引用内则将其提升出列表和引用。拖动和剪切通过 `transferNodes(editor)` 取得同样的块。
 
 在 Details 标题上调用 `set` 或 `toggle` 时，标题变成列表项，正文放在它下面一级。如果某个正文块不能缩进，
 或者结果放不进父级，它们返回 `false`，文档不变，选区中的其他块也不会转换。

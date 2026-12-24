@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import {
-  createEditorView,
+  createView,
   type NodeKey,
   rangeEnd,
   rangeEquals,
@@ -14,6 +14,7 @@ import {
   resolveDOMRange,
   scrollEditorIntoView,
   selectionGet,
+  hasPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -687,9 +688,7 @@ function DiscussionPopover({
   });
   const presentationView = React.useMemo(
     () =>
-      viewRoot === undefined
-        ? editor
-        : createEditorView(editor, { readOnly: true }),
+      viewRoot === undefined ? editor : createView(editor, { readOnly: true }),
     [editor, viewRoot]
   );
   const rootElement = useEditorRootElement(editor);
@@ -742,9 +741,6 @@ function DiscussionPopover({
     (current) => {
       void commentsVersion;
       if (!isPrimaryForRoot || commentsPanel.open) return null;
-
-      const authored = current.plugin(AuthoredPlugin);
-
       for (const id of activeCommentIds) {
         const attachment = commentsAttachment(presentationView, id);
         if (attachment?.type === 'range' && attachment.status === 'attached') {
@@ -758,7 +754,7 @@ function DiscussionPopover({
         }
         if (
           attachment?.type === 'change' &&
-          authored.installed &&
+          hasPlugin(current, AuthoredPlugin) &&
           attachment.status === 'pending'
         ) {
           for (const location of attachment.locations) {
@@ -954,8 +950,6 @@ function DiscussionPopover({
   const targetItems = React.useMemo(() => {
     void targetOrderRevision;
     if (!targetKey) return [];
-
-    const authored = presentationView.plugin(AuthoredPlugin);
     const startOf = (item: DiscussionItem) => {
       if (item.kind === 'comment') {
         return commentAttachmentStart(
@@ -963,7 +957,7 @@ function DiscussionPopover({
         );
       }
 
-      const range = authored.installed
+      const range = hasPlugin(presentationView, AuthoredPlugin)
         ? authoredChanges(presentationView, { group: item.id, limit: 1 })
             .items[0]?.ranges[0]
         : undefined;
@@ -1093,10 +1087,7 @@ function DiscussionPopover({
       const key = snapshot.lastTrigger;
 
       if (!previewHidesRange || !key) return null;
-
-      const authored = current.plugin(AuthoredPlugin);
-
-      if (!authored.installed) return null;
+      if (!hasPlugin(current, AuthoredPlugin)) return null;
 
       const openId = changeId
         ? authoredGroupOf(current, changeId)?.id
@@ -1147,7 +1138,7 @@ function DiscussionPopover({
       }
     } else {
       plateFocusEditor(
-        (root ? nestedView(root) : null) ?? createEditorView(editor, { root })
+        (root ? nestedView(root) : null) ?? createView(editor, { root })
       );
     }
   }, [editableRef, editor, model, nestedView]);
@@ -1271,9 +1262,7 @@ function DiscussionPopover({
 
     const { root } = rangeStart(range);
     const fallbackView =
-      root === viewRoot
-        ? editor
-        : createEditorView(editor, { readOnly: true, root });
+      root === viewRoot ? editor : createView(editor, { readOnly: true, root });
 
     const measureRange = () => {
       const rangeView =
@@ -1429,7 +1418,7 @@ function DiscussionPopover({
         start.root === viewRoot
           ? editor
           : ((start.root ? nestedView(start.root) : null) ??
-            createEditorView(editor, { readOnly: true, root: start.root }));
+            createView(editor, { readOnly: true, root: start.root }));
 
       scrollEditorIntoView(rangeView, start, {
         block: 'nearest',

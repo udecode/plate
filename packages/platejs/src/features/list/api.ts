@@ -1,23 +1,23 @@
 import {
+  childrenGet,
   type Editor,
   type ElementNode,
+  getPluginStore,
   isElementNode,
-  type Location,
-  type NodeKey,
-  type Path,
-  type Selection as CoreSelection,
-  type Transaction,
-  childrenGet,
+  ListSet,
   lastCommitGet,
+  type Location,
   nodeGet,
+  type NodeKey,
   nodesBlocks,
+  type Path,
+  pluginOptions,
+  type Selection as CoreSelection,
   selectionGet,
+  type Transaction,
 } from '../../core';
-import {
-  EDITOR_INTERNALS,
-  getRawSession,
-  getSurfaceRuntime,
-} from '../../core/commit-pipeline';
+import { runCommandWithBase } from '../../core/command';
+import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 import { getSelectionRoot } from '../basic-styles/selection';
 import { createIndentTxActions } from './indent-commands';
@@ -139,8 +139,18 @@ export function registerIndentStoreGetter(
 export function getIndentStoreOptions(editor: Editor): unknown {
   const fromStore = INDENT_STORE_GETTERS.get(getRawSession(editor))?.();
   if (fromStore !== undefined) return fromStore;
-  const opts = editor.kit?.pluginsByKey?.get('indent')?.options;
-  return opts?.initialState ?? opts;
+  const liveStore = getPluginStore<Record<string, unknown>>(
+    editor,
+    'indent'
+  ).get();
+  const opts = pluginOptions<Record<string, unknown>>(editor, 'indent');
+  return {
+    ...opts,
+    ...(opts?.initialState && typeof opts.initialState === 'object'
+      ? opts.initialState
+      : {}),
+    ...liveStore,
+  };
 }
 
 /** Decreases indentation on the current selection or target block in `target`. */
@@ -168,22 +178,18 @@ export function indentDecrease(
 function resolveListDefaultLevelStyles(
   editor: Editor
 ): DefaultListStyleScheme | undefined {
-  const entry = editor.kit?.pluginsByKey?.get('list');
   const fromStore =
     LIST_STORE_GETTERS.get(getRawSession(editor))?.() ??
-    (entry &&
-      (editor._resolvePlugin?.('list', entry.handle).state.get() as
-        | ListStoreSnapshot
-        | undefined));
+    getPluginStore<ListStoreSnapshot>(editor, 'list').get();
   if (fromStore && 'defaultLevelStyles' in fromStore) {
     return fromStore.defaultLevelStyles;
   }
-  const opts = editor.kit?.pluginsByKey?.get('list')?.options as
-    | Readonly<{
-        defaultLevelStyles?: DefaultListStyleScheme;
-        initialState?: ListStoreSnapshot;
-      }>
-    | undefined;
+  const opts = pluginOptions<
+    Readonly<{
+      defaultLevelStyles?: DefaultListStyleScheme;
+      initialState?: ListStoreSnapshot;
+    }>
+  >(editor, 'list');
   return opts?.initialState?.defaultLevelStyles ?? opts?.defaultLevelStyles;
 }
 
@@ -359,18 +365,31 @@ export const listSet = (
   target: Editor | Transaction,
   props?: ListSetProps
 ): boolean => {
-  const editor = 'tx' in target ? target : resolveListTxEditor(target);
-  const rt = getSurfaceRuntime(editor);
-  if (rt?.runWithCommandMiddleware) {
-    return Boolean(
-      rt.runWithCommandMiddleware('list.set', props, (resolved) =>
-        runListTxOp(target, (actions) =>
-          actions.set(resolved as ListSetProps | undefined)
-        )
-      )
+  const runBase = (tx: Transaction) =>
+    runCommandWithBase(
+      tx,
+      ListSet,
+      props,
+      getTxDraft(tx)?.params.plugins?.commandOverrides,
+      () => {
+        const editor = resolveListTxEditor(tx);
+        return editor ? buildListTxActions(tx, editor).set(props) : false;
+      }
     );
+  if (!('tx' in target)) {
+    return runBase(target);
   }
-  return runListTxOp(target, (actions) => actions.set(props));
+  let result = false;
+  const commit = target.tx((tx) => {
+    result = runBase(tx);
+  });
+  if (
+    commit === null &&
+    EDITOR_INTERNALS.get(target)?.getLastRefusal?.() !== undefined
+  ) {
+    return false;
+  }
+  return result;
 };
 
 /** Toggles list formatting on the targeted blocks in `target`. */

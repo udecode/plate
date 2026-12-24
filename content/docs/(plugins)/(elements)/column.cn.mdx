@@ -100,6 +100,7 @@ const editor = createEditor({
 添加一个直接调用 `BaseColumnGroupPlugin` 的结构化操作。仅在选中一个位于分栏外的符合条件的区块时启用。
 
 ```tsx
+import { hasPlugin } from 'platejs';
 import { BaseColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
 
 const turnIntoItem = {
@@ -107,9 +108,7 @@ const turnIntoItem = {
   label: '3栏布局',
   value: 'action_three_columns',
   onSelect: () => {
-    const column = editor.plugin(BaseColumnGroupPlugin);
-
-    if (!column.installed || editor.state.readOnly) return;
+    if (!hasPlugin(editor, BaseColumnGroupPlugin) || editor.state.readOnly) return;
 
     columnGroupToggle(editor, { columns: 3 });
   },
@@ -165,8 +164,7 @@ columnGroupToggle(editor, { columns: 2 });
 columnItemSelectAll(editor);
 ```
 
-组命令也可通过 `editor.update.columnGroup` 使用；项命令通过
-`editor.update.column` 使用。
+组命令也可通过 `platejs/column` 导出的 `columnGroup*` 辅助函数（如 `columnGroupInsert`、`columnGroupSetColumns`）调用；项命令通过 `columnItemInsert` 和 `columnItemSelectAll` 调用。
 
 - `insert` 在当前区块之后插入一组分栏项（拒绝在分栏内嵌套插入）。`select: true` 选中首个段落；
   `replaceEmpty: true` 在同一个撤销步骤中替换空的来源区块。`after` 指定来源区块，
@@ -182,5 +180,5 @@ columnItemSelectAll(editor);
 
 当某栏仅包含一个空白普通段落时，在段落开头按 Backspace 会移除该栏（两栏组会自动展开），并让位给标题、列表、缩进段落以及提及等行内内容。
 
-`ColumnGroupPlugin` 还通过 `editorReads.transfer.side` 构建侧边放置，因此
+`ColumnGroupPlugin` 还通过 `transferAccept` 构建侧边放置，因此
 `transferMove(editor, { nodes, to: { key, side: 'end' } })` 会把区块放到顶层区块旁的新分栏组中，或作为新的一栏放到分栏内区块旁，最多五栏。新加的一栏取分栏组的平均 flex 权重，无需重写其他同级分栏宽度。参见[在区块旁构建](/cn/docs/dnd#在区块旁构建)。

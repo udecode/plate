@@ -7,11 +7,17 @@ import {
   resolveScopeTextPoint,
 } from '../scope-coords';
 import { normalizeRoot } from '../step-validate';
-import { INVALID_ROOT, isRangeExpanded, isRangeLike } from '../tx-delete';
+import {
+  deleteExpandedTextRange,
+  INVALID_ROOT,
+  isRangeExpanded,
+  isRangeLike,
+} from '../tx-delete';
 import {
   draftNode,
   getTxDraft,
-  isTxIntercepted,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
   spliceRawText,
 } from '../tx-internal';
 import {
@@ -22,7 +28,7 @@ import {
 import { setCollapsedSelection } from '../tx-selection';
 import type { Transaction, TxDraft } from '../tx-types';
 import {
-  diffRecordMaps,
+  collectRecordPatch,
   extractLeafMarks,
   optRoot,
   parentAndIndex,
@@ -83,7 +89,8 @@ export const insertTextAtSelection = (
     ) {
       return;
     }
-    collapsedAfterDelete = draft.operations.deleteExpandedTextRange(
+    collapsedAfterDelete = deleteExpandedTextRange(
+      draft,
       rangeToDelete.anchor,
       rangeToDelete.focus,
       targetRoot
@@ -160,6 +167,15 @@ export const insertTextAtSelection = (
         );
       }
     };
+    const pushSplice = (path: Path, offset: number) =>
+      rawTx.pushStep({
+        insert: text,
+        kind: 'spliceText',
+        offset,
+        path,
+        removed: '',
+        ...optRoot(pt.root),
+      });
     const spliceAndFinish = (
       offset: number,
       keepMarks?: Readonly<Record<string, unknown>> | null
@@ -169,14 +185,7 @@ export const insertTextAtSelection = (
         safeOffset === leaf.text.length &&
         Object.keys(keepMarks).some(isNonInclusiveMark)
       );
-      rawTx.pushStep({
-        insert: text,
-        kind: 'spliceText',
-        offset,
-        path: pt.path,
-        removed: '',
-        ...optRoot(pt.root),
-      });
+      pushSplice(pt.path, offset);
       finishInsertion(pt.path, offset);
       if (keep && keepMarks) draft.curStoredMarks = { ...keepMarks };
     };
@@ -184,20 +193,8 @@ export const insertTextAtSelection = (
       const nextMarks = extractLeafMarks(activeStoredMarks);
       const leafMarks = extractLeafMarks(leaf);
       if (leaf.text.length === 0) {
-        const markPatch: Record<string, unknown> = {};
-        diffRecordMaps(
-          leafMarks,
-          nextMarks,
-          (k) => {
-            markPatch[k] = undefined;
-          },
-          (k, v) => {
-            markPatch[k] = v;
-          }
-        );
-        if (Object.keys(markPatch).length > 0) {
-          rawTx.setLeafMarks(pt.path, markPatch, pt.root);
-        }
+        const markPatch = collectRecordPatch(leafMarks, nextMarks);
+        if (markPatch) rawTx.setLeafMarks(pt.path, markPatch, pt.root);
       }
       if (!leaf.text.length || sameValue(leafMarks, nextMarks)) {
         spliceAndFinish(
@@ -246,14 +243,7 @@ export const insertTextAtSelection = (
           isTextNode(nextSib) &&
           hasSameLeafMarks(targetLeaf, nextSib)
         ) {
-          rawTx.pushStep({
-            insert: text,
-            kind: 'spliceText',
-            offset: 0,
-            path: nextSibPath,
-            removed: '',
-            ...optRoot(pt.root),
-          });
+          pushSplice(nextSibPath, 0);
         } else {
           rawTx.insertNodes(parentPath, leafIdx + 1, [targetLeaf], pt.root);
         }
@@ -281,34 +271,6 @@ export const insertTextAtSelection = (
       targetRoot
     );
   }
-};
-
-/** Low-level raw draft text insertion wired into EditorSurface.insertText. */
-export const insertTextRaw = (
-  draft: TxDraft,
-  path: Path | string,
-  offset?:
-    | number
-    | {
-        readonly at?: Path | Point | Selection | null;
-        readonly root?: string;
-      },
-  text?: string,
-  root?: string
-) => {
-  if (isString(path)) {
-    insertTextAtSelection(draft, path, isObj(offset) ? offset : undefined);
-    return;
-  }
-  if (!isString(text) || text.length === 0) return;
-  (draft.basePushStep ?? draft.txHandle.pushStep)({
-    insert: text,
-    kind: 'spliceText',
-    offset: isNumber(offset) ? offset : 0,
-    path,
-    removed: '',
-    ...optRoot(normalizeRoot(root)),
-  });
 };
 
 /** Scope-aware free verb for text insertion (supports string + opts or positional `(path, offset, text)`). */
@@ -348,9 +310,13 @@ export const textInsert = (
   ) {
     return;
   }
-  if (isTxIntercepted(draft, textInsert)) {
-    draft.txHandle.text.insert(str, rawOpts, text, resolveScopeRoot(tx, root));
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, textInsert, [
+    draft.txHandle,
+    str,
+    rawOpts,
+    text,
+    resolveScopeRoot(tx, root),
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   insertTextAtSelection(draft, str, rawOpts);
 };

@@ -1,5 +1,11 @@
 import { cn } from 'cn';
-import { type ElementWith, isElementNode, nodeText } from 'platejs';
+import {
+  type ElementWith,
+  hasPlugin,
+  isElementNode,
+  nodeText,
+  pluginElementType,
+} from 'platejs';
 import {
   BaseBoardArrowPlugin,
   BaseBoardFramePlugin,
@@ -113,7 +119,9 @@ export function BoardNoteElementStatic(
             className="relative rounded-sm p-3 leading-snug"
             style={{
               boxSizing: 'border-box',
-              fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m,
+              fontSize:
+                TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+                TEXT_SIZES.m,
               height: box.height,
               margin: SHADOW_REACH,
               width: box.width,
@@ -164,7 +172,9 @@ export function BoardTextElementStatic(
             className="relative px-1.5 py-0.5 leading-snug text-foreground"
             style={{
               boxSizing: 'border-box',
-              fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m,
+              fontSize:
+                TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+                TEXT_SIZES.m,
               height: box.height,
               width: box.width,
             }}
@@ -196,7 +206,9 @@ export function BoardGeoElementStatic(
 
   if (!box) return <EditorElement {...props} />;
 
-  const width = STROKE_WIDTHS[element.strokeWidth] ?? STROKE_WIDTHS.m;
+  const width =
+    STROKE_WIDTHS[element.strokeWidth as keyof typeof STROKE_WIDTHS] ??
+    STROKE_WIDTHS.m;
   const geo = element.geo ?? 'rectangle';
 
   return (
@@ -232,7 +244,9 @@ export function BoardGeoElementStatic(
           <div
             className="flex flex-col justify-center p-3 text-center leading-snug"
             style={{
-              fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m,
+              fontSize:
+                TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+                TEXT_SIZES.m,
               height: box.height,
               opacity: element.opacity,
               width: box.width,
@@ -310,7 +324,9 @@ export function BoardArrowElementStatic(
   const start = { x: ends.start.x - box.x, y: ends.start.y - box.y };
   const end = { x: ends.end.x - box.x, y: ends.end.y - box.y };
   const angle = (Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI;
-  const width = STROKE_WIDTHS[element.strokeWidth] ?? STROKE_WIDTHS.m;
+  const width =
+    STROKE_WIDTHS[element.strokeWidth as keyof typeof STROKE_WIDTHS] ??
+    STROKE_WIDTHS.m;
 
   return (
     <EditorElement {...placed(props, box)} className="text-foreground">
@@ -348,7 +364,9 @@ export function BoardArrowElementStatic(
           className="absolute min-w-4 -translate-1/2 rounded-sm bg-background px-1 text-center leading-snug whitespace-nowrap"
           data-board-arrow-label=""
           style={{
-            fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.s,
+            fontSize:
+              TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+              TEXT_SIZES.s,
             left: (start.x + end.x) / 2,
             opacity: element.opacity,
             top: (start.y + end.y) / 2,
@@ -403,10 +421,11 @@ export function BoardImageElementStatic(
 ) {
   const { editor, element } = props;
   const box = boxOf(boardShape(editor, element.shapeId ?? ''));
-  const image = editor.plugin(BaseImagePlugin);
   const [child] = element.children;
   const uploaded =
-    image.installed && isElementNode(child) && child.type === image.schema.type
+    hasPlugin(editor, BaseImagePlugin) &&
+    isElementNode(child) &&
+    child.type === pluginElementType(editor, BaseImagePlugin)
       ? (child as ImageElement)
       : undefined;
 

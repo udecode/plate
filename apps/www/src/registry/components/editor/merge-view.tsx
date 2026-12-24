@@ -10,16 +10,20 @@ import {
 import {
   type ContentSlice,
   definePlugin,
+  type Descendant,
   type Editor,
   type EditorDocumentValue,
   type InitialValue,
   nodeText,
+  type Path,
   type PluginReference,
   type Value,
   childrenGet,
   schemaGet,
   valueGet,
   valueReplace,
+  decorationFacet,
+  provide,
 } from 'platejs';
 import {
   type ApplyDiffResult,
@@ -715,31 +719,51 @@ const createMergeHighlight = () => {
   };
 
   return {
-    plugin: definePlugin('mergePreviewHighlight', {
-      decorate: {
-        static: false,
-        observe: ({ refresh }) => {
-          const refreshAll = () => refresh({ nodeKeys: 'all' });
+    plugin: definePlugin({
+      key: 'mergePreviewHighlight',
+      build() {
+        return [
+          provide(decorationFacet, {
+            decorate: {
+              static: false,
+              observe: ({
+                refresh,
+              }: {
+                refresh: (opts?: {
+                  nodeKeys?: 'all' | readonly string[];
+                }) => void;
+              }) => {
+                const refreshAll = () => refresh({ nodeKeys: 'all' });
 
-          refreshers.add(refreshAll);
+                refreshers.add(refreshAll);
 
-          return () => {
-            refreshers.delete(refreshAll);
-          };
-        },
-        read: ({ editor, entry: [node, path] }) =>
-          'text' in node
-            ? (textsOf(childrenGet(editor)).get(path.join(',')) ?? []).map(
-                (range) => ({
-                  attributes: highlightAttributes(range, state.activeId),
-                  key: `${range.id}:${path.join(',')}:${range.start}`,
-                  range: {
-                    anchor: { offset: range.start, path },
-                    focus: { offset: range.end, path },
-                  },
-                })
-              )
-            : [],
+                return () => {
+                  refreshers.delete(refreshAll);
+                };
+              },
+              read: ({
+                editor,
+                entry: [node, path],
+              }: {
+                editor: Editor;
+                entry: readonly [Descendant, Path];
+              }) =>
+                'text' in node
+                  ? (
+                      textsOf(childrenGet(editor)).get(path.join(',')) ?? []
+                    ).map((range) => ({
+                      attributes: highlightAttributes(range, state.activeId),
+                      key: `${range.id}:${path.join(',')}:${range.start}`,
+                      range: {
+                        anchor: { offset: range.start, path },
+                        focus: { offset: range.end, path },
+                      },
+                    }))
+                  : [],
+            },
+            pluginKey: 'mergePreviewHighlight',
+          }),
+        ];
       },
     }),
     setState: (next: typeof state) => {

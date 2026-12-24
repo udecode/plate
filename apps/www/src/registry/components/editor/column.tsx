@@ -24,6 +24,7 @@ import {
   transferCheck,
   transferMove,
   RemoveNodes,
+  hasPlugin,
 } from 'platejs';
 import {
   BaseColumnGroupPlugin,
@@ -74,7 +75,8 @@ import {
 const MIN_PAIR_SHARE = 0.15;
 const KEYBOARD_PAIR_STEP = 0.1;
 
-const weightOf = (column: { width?: number }) => column.width ?? 1;
+const weightOf = (column: Record<string, unknown>) =>
+  typeof column.width === 'number' ? column.width : 1;
 
 const roundWeight = (weight: number) => Math.round(weight * 1000) / 1000;
 
@@ -120,10 +122,8 @@ const readResizePartner = (editor: Editor, element: ElementNode) => {
   if (!next) return null;
 
   const key = editor.key(next);
-  const lock = editor.plugin(BaseLockPlugin);
-
   if (
-    lock.installed &&
+    hasPlugin(editor, BaseLockPlugin) &&
     (containsLocked(editor, editor.key(element)) || containsLocked(editor, key))
   ) {
     return null;
@@ -437,11 +437,11 @@ function ColumnDragHandle({ element }: { element: ElementNode }) {
                   event.currentTarget
                 ).direction === 'rtl'
               );
-
-              const lock = editor.plugin(BaseLockPlugin);
               const key = editor.key(element);
               // A lock on the column, around it or inside it keeps it in place.
-              const locked = lock.installed && containsLocked(editor, key);
+              const locked =
+                hasPlugin(editor, BaseLockPlugin) &&
+                containsLocked(editor, key);
               const admits = (to: 'next' | 'previous') =>
                 !locked && transferCheck(editor, { nodes: [key], to }).admitted;
 
@@ -639,17 +639,18 @@ function ColumnFloatingToolbarControls({
 
       const [group, path] = entry;
       const activePreset = readActivePreset(current, path);
-      const liveColumns = group.children.filter((child) =>
+      const liveColumns = group.children.filter((child: any) =>
         nodesIsContent(current, child)
       );
-      const lock = current.plugin(BaseLockPlugin);
       const groupSelfLocked =
-        lock.installed && isLocked(current, current.key(group));
+        hasPlugin(current, BaseLockPlugin) &&
+        isLocked(current, current.key(group));
       const allColumnsLocked =
         liveColumns.length > 0 &&
         liveColumns.every(
-          (column) =>
-            lock.installed && containsLocked(current, current.key(column))
+          (column: any) =>
+            hasPlugin(current, BaseLockPlugin) &&
+            containsLocked(current, current.key(column))
         );
       const presetDisabled = COLUMN_PRESETS.map(({ label, widths }) => {
         if (groupSelfLocked) return true;

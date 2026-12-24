@@ -1,12 +1,16 @@
 import { chunkedGet, getDocMainChunks } from '../chunk-list';
 import { assertSafeObjectKey } from '../clone';
-import type { Editor } from '../editor-types';
+import { schemaFacet } from '../facets';
 import {
   assertEnvelopeSchema,
   validateSharedStateRecords,
 } from '../persistence';
 import { isObj, nonEmptyString } from '../plugin-utils';
-import { getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  getTxDraft,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import {
   assertOpen,
   createRoot,
@@ -16,7 +20,11 @@ import {
   setRecord,
 } from '../tx-operations';
 import type { Transaction, TxDraft } from '../tx-types';
-import { diffRecordMaps, EMPTY_META } from '../tx-utils';
+import {
+  collectRecordPatch as collectPatch,
+  diffRecordMaps,
+  EMPTY_META,
+} from '../tx-utils';
 import {
   type Descendant,
   type DocumentValue,
@@ -26,25 +34,6 @@ import {
   type Selection,
 } from '../types';
 import { nodesEqual, skipProp, sliceTransformHooks } from './slice-hooks';
-
-const collectPatch = (
-  prev: Readonly<Record<string, unknown>>,
-  next: Readonly<Record<string, unknown>>,
-  skip?: (k: string) => boolean
-) => {
-  const patch: Record<string, unknown> = {};
-  diffRecordMaps(
-    prev,
-    next,
-    (k) => {
-      if (!skip?.(k)) patch[k] = undefined;
-    },
-    (k, v) => {
-      if (!skip?.(k)) patch[k] = v;
-    }
-  );
-  return Object.keys(patch).length ? patch : null;
-};
 
 export const diffChildList = (
   draft: TxDraft,
@@ -214,14 +203,22 @@ export const valueRepair = (tx: Transaction) => {
 /** Replaces the root document children (and optional named roots) in a transaction. */
 export const valueReplace = (
   tx: Transaction,
-  input: Parameters<Transaction['value']['replace']>[0]
+  input:
+    | DocumentValue
+    | readonly Descendant[]
+    | {
+        readonly document: DocumentValue;
+        readonly schema?: unknown;
+        readonly selection?: Selection | null;
+      }
 ) => {
   const draft = getTxDraft(tx);
   assertOpen(draft);
-  if (isTxIntercepted(draft, valueReplace)) {
-    draft.txHandle.value.replace(input);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, valueReplace, [
+    draft.txHandle,
+    input,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const next = 'document' in input ? input.document : input;
   if ('document' in input) {
@@ -275,11 +272,21 @@ export const valueReplace = (
   }
   const prevRecs = draft.curValue.records ?? {};
   const nextRecs = nextDoc.records ?? {};
-  const retained =
+  const retained: Record<string, { onReplace?: string }> | undefined =
     !('document' in input) &&
     !('records' in next) &&
     !rawTx.tags.has?.('collaboration-snapshot')
-      ? (draft.params.editor as Editor | undefined)?.kit.schemaConfig?.records
+      ? (() => {
+          const out: Record<string, { onReplace?: string }> = {};
+          for (const item of draft.params.plugins?.getFacet(schemaFacet) ??
+            []) {
+            if (item.kind === 'raw' && isObj(item.schema)) {
+              const rawRecs = item.schema.records;
+              if (isObj(rawRecs)) Object.assign(out, rawRecs);
+            }
+          }
+          return out;
+        })()
       : undefined;
   for (const col of new Set([
     ...Object.keys(prevRecs),

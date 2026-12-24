@@ -1,11 +1,14 @@
 import isUrl from 'is-url';
 import {
   HtmlPlugin,
+  InsertData,
+  InsertText,
   definePlugin,
   type Descendant,
-  editorCommands,
   type Transaction,
+  override,
   schema,
+  schemaContribution,
   isElementNode,
   rangeIsCollapsed,
   MoveSelection,
@@ -19,7 +22,7 @@ import {
   textInsert,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
-import { domCommands, isHotkey } from 'platejs/dom';
+import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import * as PliteReact from 'platejs/react';
 import {
@@ -157,83 +160,79 @@ const InlinesExample = () => {
 };
 
 const inline = () =>
-  definePlugin('inline', {
-    commands: ({ around, handle }) => [
-      around(domCommands.insertData, ({ input, next, state }) => {
-        const text = input.getData('text/plain');
-        const selection = selectionGet(state);
+  definePlugin({
+    key: 'inline',
+    build: () => [
+      override(InsertData, ({ input, next, tx }) => {
+        const text = input.getData?.('text/plain') ?? '';
+        const selection = selectionGet(tx);
 
         if (!text || !isUrl(text) || !selection) return next();
 
-        let wrapped = true;
-        const transaction = state.transaction((tx) => {
-          const currentSelection = tx.selection();
+        const isCollapsed = rangeIsCollapsed(selection);
+        const link: LinkElement = {
+          type: 'link',
+          url: text,
+          children: isCollapsed ? [{ text }] : [],
+        };
 
-          if (!currentSelection) return;
-
-          const isCollapsed = rangeIsCollapsed(currentSelection);
-          const link: LinkElement = {
-            type: 'link',
-            url: text,
-            children: isCollapsed ? [{ text }] : [],
-          };
-
-          if (isCollapsed) {
-            if (
-              nodesSome(tx, {
-                match: (node) => isElementNode(node) && node.type === 'link',
-              })
-            ) {
-              nodesUnwrap(tx, {
-                match: (node: Descendant) =>
-                  isElementNode(node) && node.type === 'link',
-              });
-            }
-            nodesInsert(tx, link);
-            selectionMove(tx, { unit: 'offset' });
-          } else {
-            wrapped = nodesWrap(tx, link, { replace: true, split: true });
+        if (isCollapsed) {
+          if (
+            nodesSome(tx, {
+              match: (node) => isElementNode(node) && node.type === 'link',
+            })
+          ) {
+            nodesUnwrap(tx, {
+              match: (node: Descendant) =>
+                isElementNode(node) && node.type === 'link',
+            });
           }
-        });
+          nodesInsert(tx, link);
+          selectionMove(tx, { unit: 'offset' });
+          return true;
+        }
 
-        return wrapped ? transaction : next();
+        const wrapped = nodesWrap(tx, link, { replace: true, split: true });
+        return wrapped ? true : next();
       }),
-      handle(editorCommands.insertText, ({ input, state }) => {
-        const selection = selectionGet(state);
-        if (!selection) return false;
+      override(InsertText, ({ input, next, tx }) => {
+        const selection = selectionGet(tx);
+        if (!selection) return next();
         const segments = isUrl(input.text)
           ? [{ text: input.text, url: true }]
           : rangeIsCollapsed(selection)
             ? splitLinkedTextSegments(input.text)
             : null;
-        if (!segments) return false;
+        if (!segments) return next();
 
-        return state.transaction((tx) => {
-          for (const segment of segments) {
-            if (segment.url) insertLinkText(tx, segment.text);
-            else textInsert(tx, segment.text);
-          }
-        });
+        for (const segment of segments) {
+          if (segment.url) insertLinkText(tx, segment.text);
+          else textInsert(tx, segment.text);
+        }
+        return true;
       }),
+      schemaContribution(
+        {
+          elements: {
+            badge: {
+              content: schema.content.text({ default: 'text', min: 1 }),
+              inline: true,
+              readOnly: true,
+              selectable: false,
+            },
+            button: {
+              content: schema.content.text({ default: 'text', min: 1 }),
+              inline: true,
+            },
+            link: {
+              content: schema.content.text({ default: 'text', min: 1 }),
+              inline: true,
+            },
+          },
+        },
+        'inline'
+      ),
     ],
-    schema: {
-      elements: {
-        badge: {
-          content: schema.content.text({ default: 'text', min: 1 }),
-          inline: true,
-          readOnly: true,
-          selectable: false,
-        },
-        button: {
-          content: schema.content.text({ default: 'text', min: 1 }),
-          inline: true,
-        },
-        link: {
-          content: schema.content.text({ default: 'text', min: 1 }),
-          inline: true,
-        },
-      },
-    },
   });
 
 const URL_TEXT_PATTERN = /https?:\/\/[^\s]+/gi;

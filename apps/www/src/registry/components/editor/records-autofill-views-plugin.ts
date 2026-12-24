@@ -1,4 +1,16 @@
-import { type DocxTableRow, definePlugin, property } from 'platejs';
+import {
+  type CodecEntry,
+  type DocxTableRow,
+  definePlugin,
+  docxRule,
+  htmlRule,
+  markdownRule,
+  plainTextRule,
+  pluginStoreFacet,
+  property,
+  provide,
+  schemaContribution,
+} from 'platejs';
 import {
   type DataSourceDefinition,
   formatCellDisplay,
@@ -68,141 +80,181 @@ function projectLinkedViewToGrid(
   };
 }
 
-export const BaseLinkedViewPlugin = definePlugin(LINKED_VIEW_TYPE, {
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      docx: {
-        encode: ({ node, pluginState }) => {
-          const grid = projectLinkedViewToGrid(node.spec ?? '', pluginState);
-          const toRow = (
-            cells: readonly string[],
-            isHeader: boolean
-          ): DocxTableRow => ({
-            cells: cells.map((text) => ({
-              children: [
-                {
-                  children: [
-                    isHeader
-                      ? { bold: true, kind: 'text' as const, text }
-                      : { kind: 'text' as const, text },
-                  ],
-                  kind: 'paragraph' as const,
-                },
-              ],
-              ...(isHeader ? { header: true } : {}),
-            })),
-          });
-          return {
-            kind: 'table' as const,
-            rows: [
-              toRow(grid.header, true),
-              ...grid.rows.map((r) => toRow(r, false)),
-            ],
-          };
+export const BaseLinkedViewPlugin = definePlugin({
+  key: LINKED_VIEW_TYPE,
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            spec: property.string({ default: '' }),
+          },
+          void: 'block',
         },
       },
-      html: {
-        decode: ({ element, preserve }) => {
-          const spec = element.getAttribute(
-            'data-editor-html-linked-view-spec'
-          );
-          if (spec === null) return undefined;
-          preserve('data-editor-html-linked-view-spec');
-          return {
-            children: [{ text: '' }],
-            spec,
-          };
-        },
-        encode: ({ content, node, pluginState, preserve }) => {
-          const spec = typeof node.spec === 'string' ? node.spec : '';
-          const grid = projectLinkedViewToGrid(spec, pluginState);
-          preserve('spec');
-          return {
-            attributes: {
-              'data-editor-html-linked-view-spec': spec,
-              'data-editor-linked-view': 'true',
-            },
+      LINKED_VIEW_TYPE
+    ),
+    provide(pluginStoreFacet, {
+      initialState: {
+        sources: [] as readonly DataSourceDefinition[],
+      },
+      key: LINKED_VIEW_TYPE,
+    }),
+    docxRule(LINKED_VIEW_TYPE, {
+      encode: ({
+        node,
+        pluginState,
+      }: Readonly<{
+        node: Readonly<{ spec?: string }>;
+        pluginState?: LinkedViewPluginState;
+      }>) => {
+        const grid = projectLinkedViewToGrid(node.spec ?? '', pluginState);
+        const toRow = (
+          cells: readonly string[],
+          isHeader: boolean
+        ): DocxTableRow => ({
+          cells: cells.map((text) => ({
             children: [
               {
                 children: [
-                  { children: [{ text: grid.caption }], tag: 'caption' },
-                  {
-                    children: [
-                      {
-                        children: grid.header.map((text) => ({
-                          children: [{ text }],
-                          tag: 'th',
-                        })),
-                        tag: 'tr',
-                      },
-                    ],
-                    tag: 'thead',
-                  },
-                  {
-                    children: grid.rows.map((row) => ({
-                      children: row.map((text) => ({
+                  isHeader
+                    ? { bold: true, kind: 'text' as const, text }
+                    : { kind: 'text' as const, text },
+                ],
+                kind: 'paragraph' as const,
+              },
+            ],
+            ...(isHeader ? { header: true } : {}),
+          })),
+        });
+        return {
+          kind: 'table' as const,
+          rows: [
+            toRow(grid.header, true),
+            ...grid.rows.map((r) => toRow(r, false)),
+          ],
+        };
+      },
+    } as unknown as CodecEntry),
+    htmlRule(LINKED_VIEW_TYPE, {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{ getAttribute: (name: string) => string | null }>;
+        preserve: (...attrs: string[]) => void;
+      }>) => {
+        const spec = element.getAttribute('data-editor-html-linked-view-spec');
+        if (spec === null) return undefined;
+        preserve('data-editor-html-linked-view-spec');
+        return {
+          children: [{ text: '' }],
+          spec,
+        };
+      },
+      encode: ({
+        content,
+        node,
+        pluginState,
+        preserve,
+      }: Readonly<{
+        content: unknown;
+        node: Readonly<{ spec?: unknown }>;
+        pluginState?: LinkedViewPluginState;
+        preserve: (...keys: string[]) => void;
+      }>) => {
+        const spec = typeof node.spec === 'string' ? node.spec : '';
+        const grid = projectLinkedViewToGrid(spec, pluginState);
+        preserve('spec');
+        return {
+          attributes: {
+            'data-editor-html-linked-view-spec': spec,
+            'data-editor-linked-view': 'true',
+          },
+          children: [
+            {
+              children: [
+                { children: [{ text: grid.caption }], tag: 'caption' },
+                {
+                  children: [
+                    {
+                      children: grid.header.map((text) => ({
                         children: [{ text }],
-                        tag: 'td',
+                        tag: 'th',
                       })),
                       tag: 'tr',
+                    },
+                  ],
+                  tag: 'thead',
+                },
+                {
+                  children: grid.rows.map((row) => ({
+                    children: row.map((text) => ({
+                      children: [{ text }],
+                      tag: 'td',
                     })),
-                    tag: 'tbody',
-                  },
-                ],
-                tag: 'table',
-              },
-              content,
-            ],
-            tag: 'div',
-          };
-        },
-        match: [
-          {
-            attributes: { 'data-editor-html-linked-view-spec': true },
-            tag: 'div',
-          },
-        ],
+                    tag: 'tr',
+                  })),
+                  tag: 'tbody',
+                },
+              ],
+              tag: 'table',
+            },
+            content,
+          ],
+          tag: 'div',
+        };
       },
-      markdown: {
-        decode: ({ node }) => {
-          if (node.lang !== 'linked-view') return undefined;
-          return {
-            children: [{ text: '' }],
-            spec: node.value ?? '',
-            type,
-          };
+      match: [
+        {
+          attributes: { 'data-editor-html-linked-view-spec': true },
+          tag: 'div',
         },
-        encode: ({ node, preserve }) => {
-          preserve('spec');
-          return {
-            lang: 'linked-view',
-            type: 'code',
-            value: node.spec ?? '',
-          };
-        },
-        node: 'code',
-        priority: 10,
+      ],
+    } as unknown as CodecEntry),
+    markdownRule(LINKED_VIEW_TYPE, {
+      decode: ({
+        node,
+      }: Readonly<{ node: Readonly<{ lang?: string; value?: string }> }>) => {
+        if (node.lang !== 'linked-view') return undefined;
+        return {
+          children: [{ text: '' }],
+          spec: node.value ?? '',
+          type: LINKED_VIEW_TYPE,
+        };
       },
-      plainText: {
-        encode: ({ node, pluginState }) => {
-          const grid = projectLinkedViewToGrid(node.spec ?? '', pluginState);
-          return [grid.header, ...grid.rows]
-            .map((row) => row.join('\t'))
-            .join('\n');
-        },
+      encode: ({
+        node,
+        preserve,
+      }: Readonly<{
+        node: Readonly<{ spec?: string }>;
+        preserve: (...keys: string[]) => void;
+      }>) => {
+        preserve('spec');
+        return {
+          lang: 'linked-view',
+          type: 'code',
+          value: node.spec ?? '',
+        };
       },
-    }),
-  initialState: {
-    sources: [] as readonly DataSourceDefinition[],
-  },
-  schema: {
-    element: {
-      properties: {
-        spec: property.string({ default: '' }),
+      node: 'code',
+      priority: 10,
+    } as unknown as CodecEntry),
+    plainTextRule(LINKED_VIEW_TYPE, {
+      encode: ({
+        node,
+        pluginState,
+      }: Readonly<{
+        node: Readonly<{ spec?: string }>;
+        pluginState?: LinkedViewPluginState;
+      }>) => {
+        const grid = projectLinkedViewToGrid(node.spec ?? '', pluginState);
+        return [grid.header, ...grid.rows]
+          .map((row) => row.join('\t'))
+          .join('\n');
       },
-      void: 'block',
-    },
-  },
+    } as unknown as CodecEntry),
+  ],
 });
 
 export function createLinkedViewNode(spec: LinkedViewSpec) {

@@ -6,6 +6,7 @@ import {
   isSafeObjectKey,
   isTextNode,
   type Path,
+  pluginElementType,
   sameValue,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
@@ -233,9 +234,10 @@ export const applyInlineSetNodeProps = (
     isElementNode(curNode) &&
     typeof props.type === 'string' &&
     props.type !== curNode.type &&
-    curNode.type !== hostEditor?.kit.pluginsByKey.get('upload')?.elementType &&
+    curNode.type !==
+      (hostEditor ? pluginElementType(hostEditor, 'upload') : undefined) &&
     (isVoidElementLike(hostEditor, curNode) ||
-      hostEditor?.kit.schema.isVoid(props.type))
+      hostEditor?.state.schema.isVoid(props.type))
   ) {
     const nextEl: Record<string, unknown> = {
       children: [{ text: '' }],
@@ -247,7 +249,7 @@ export const applyInlineSetNodeProps = (
       }
       nextEl[k] = v;
     }
-    const targetSchema = hostEditor?.kit.schema;
+    const targetSchema = hostEditor?.state.schema;
     if (
       targetSchema?.validateNodeProps &&
       !targetSchema.validateNodeProps(nextEl as unknown as ElementNode)
@@ -353,7 +355,8 @@ export const applyInlineSetNodeProps = (
   const actor = currentAuthorId(ctx.session);
   if (
     isElementNode(curNode) &&
-    curNode.type === hostEditor?.kit.pluginsByKey.get('field')?.elementType &&
+    curNode.type ===
+      (hostEditor ? pluginElementType(hostEditor, 'field') : undefined) &&
     propKeys.length === 1 &&
     propKeys[0] === 'value'
   ) {
@@ -373,12 +376,58 @@ export const applyInlineSetNodeProps = (
     touchesTableWidths || touchesSpan
       ? getTxSharedGridId(ctx)
       : getTxSharedFormatId(ctx);
+  let effectiveProps: Readonly<Record<string, unknown>> =
+    touchesTableWidths && 'columnWidths' in props && 'colSizes' in props
+      ? { columnWidths: props.columnWidths }
+      : props;
+  if (
+    isElementNode(curNode) &&
+    typeof effectiveProps.type === 'string' &&
+    effectiveProps.type !== curNode.type
+  ) {
+    const schema = hostEditor?.state.schema;
+    if (schema?.property) {
+      let nextPatch: Record<string, unknown> | null = null;
+      for (const k of Object.keys(curNode)) {
+        if (
+          k === 'type' ||
+          k === 'children' ||
+          k === 'authored' ||
+          k === 'id' ||
+          Object.hasOwn(effectiveProps, k)
+        ) {
+          continue;
+        }
+        const prop = schema.property({
+          key: k,
+          placement: 'element',
+          type: curNode.type,
+        }) as
+          | {
+              readonly lifecycle?: { readonly typeChange?: string };
+              readonly typeChange?: string;
+            }
+          | undefined;
+        if (
+          prop &&
+          ((prop.lifecycle?.typeChange ?? prop.typeChange) === 'drop' ||
+            !schema.property({
+              key: k,
+              placement: 'element',
+              type: effectiveProps.type,
+            }))
+        ) {
+          nextPatch ??= { ...effectiveProps };
+          nextPatch[k] = undefined;
+        }
+      }
+      if (nextPatch) effectiveProps = nextPatch;
+    }
+  }
   const { changed, nextAuthored, nextProps } = buildFormatPropMarks(
     ctx,
     curNode,
-    touchesTableWidths && 'columnWidths' in props && 'colSizes' in props
-      ? { columnWidths: props.columnWidths }
-      : props,
+    effectiveProps,
     actor,
     fmtId
   );

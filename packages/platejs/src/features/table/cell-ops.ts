@@ -1,8 +1,8 @@
 import {
   type Descendant,
   type Editor,
-  type ElementNode,
   getNodeAtDoc,
+  hasPlugin,
   isElementNode,
   isTextNode,
   LockPolicyPort,
@@ -19,205 +19,12 @@ import {
   textInsert,
   nodesInsert,
   nodesReplaceChildren,
-  nodesSet,
 } from '../../core';
 import { hasDefaultCellContent } from './grid-ops.internal';
 import { isTableGridLocked } from './presentation.internal';
 import { readTableSelectionInfo } from './queries-selection';
-import {
-  createEmptyCell,
-  getColSpan,
-  inferTableRowAndCellTypes,
-  isCellElement,
-  isTableRowNode,
-  TableMap,
-} from './table-map';
-import type { TableElement, TableSelection } from './types';
-
-function spliceTableColumnWidthsInTx(
-  tx: Transaction,
-  table: ElementNode,
-  tablePath: Path,
-  mode: 'delete' | 'insert',
-  colIndex: number,
-  root: string | undefined
-): void {
-  const tableEl = table as TableElement;
-  const rawWidths = Array.isArray(tableEl.columnWidths)
-    ? tableEl.columnWidths
-    : Array.isArray(tableEl.colSizes)
-      ? tableEl.colSizes
-      : null;
-  if (!rawWidths || rawWidths.length === 0) return;
-  const nextWidths = [...rawWidths];
-  if (mode === 'insert') {
-    const insertAt = Math.max(0, Math.min(colIndex, nextWidths.length));
-    const fallbackW =
-      nextWidths[insertAt] ??
-      nextWidths[Math.max(0, insertAt - 1)] ??
-      nextWidths[0] ??
-      0;
-    nextWidths.splice(insertAt, 0, fallbackW);
-  } else {
-    if (colIndex < 0 || colIndex >= nextWidths.length) return;
-    nextWidths.splice(colIndex, 1);
-  }
-  nodesSet(
-    tx,
-    {
-      columnWidths: nextWidths,
-      ...(Array.isArray(tableEl.colSizes) ? { colSizes: nextWidths } : {}),
-    },
-    { at: tablePath, root }
-  );
-}
-
-export function applyDeleteColumnInTx(
-  tx: Transaction,
-  table: ElementNode,
-  tablePath: Path,
-  colIndex: number,
-  root: string | undefined
-): boolean {
-  const map = TableMap.get(table);
-  if (map.width <= 1 || colIndex < 0 || colIndex >= map.width) return false;
-  let removed = false;
-  let rowIdx = 0;
-  let ordCursor = 0;
-  for (let r = 0; r < table.children.length; r += 1) {
-    const row = table.children[r];
-    if (!isElementNode(row) || !isTableRowNode(row)) continue;
-    while (ordCursor < map.cellCount && map.cellRows[ordCursor] < rowIdx) {
-      ordCursor += 1;
-    }
-    const rowCells: Array<{
-      readonly cell: ElementNode;
-      readonly col: number;
-      readonly colSpan: number;
-      readonly physIdx: number;
-    }> = [];
-    for (let c = 0; c < row.children.length; c += 1) {
-      const child = row.children[c];
-      if (!isElementNode(child)) continue;
-      if (ordCursor < map.cellCount && map.cellRows[ordCursor] === rowIdx) {
-        rowCells.push({
-          cell: child,
-          col: map.cellCols[ordCursor],
-          colSpan: map.cellColSpans[ordCursor],
-          physIdx: c,
-        });
-        ordCursor += 1;
-      }
-    }
-    const hit = rowCells.find(
-      (entry) => entry.col <= colIndex && entry.col + entry.colSpan > colIndex
-    );
-    if (hit) {
-      if (hit.colSpan > 1) {
-        const nextSpan = hit.colSpan - 1;
-        nodesSet(
-          tx,
-          { colSpan: nextSpan > 1 ? nextSpan : undefined },
-          { at: [...tablePath, r, hit.physIdx], root }
-        );
-        removed = true;
-      } else if (row.children.length > 1) {
-        nodesReplaceChildren(tx, [], {
-          at: [...tablePath, r],
-          count: 1,
-          index: hit.physIdx,
-          root,
-        });
-        removed = true;
-      }
-    }
-    rowIdx += 1;
-  }
-  if (removed) {
-    spliceTableColumnWidthsInTx(tx, table, tablePath, 'delete', colIndex, root);
-  }
-  return removed;
-}
-
-export function applyInsertColumnInTx(
-  tx: Transaction,
-  table: ElementNode,
-  tablePath: Path,
-  colIndex: number,
-  root: string | undefined
-): boolean {
-  const { cellType } = inferTableRowAndCellTypes(table);
-  const map = TableMap.get(table);
-  let inserted = false;
-  let rowIdx = 0;
-  let ordCursor = 0;
-  for (let r = 0; r < table.children.length; r += 1) {
-    const row = table.children[r];
-    if (!isElementNode(row) || !isTableRowNode(row)) continue;
-    while (ordCursor < map.cellCount && map.cellRows[ordCursor] < rowIdx) {
-      ordCursor += 1;
-    }
-    const rowCells: Array<{
-      readonly cell: ElementNode;
-      readonly col: number;
-      readonly colSpan: number;
-      readonly physIdx: number;
-    }> = [];
-    for (let c = 0; c < row.children.length; c += 1) {
-      const child = row.children[c];
-      if (!isElementNode(child)) continue;
-      if (ordCursor < map.cellCount && map.cellRows[ordCursor] === rowIdx) {
-        rowCells.push({
-          cell: child,
-          col: map.cellCols[ordCursor],
-          colSpan: map.cellColSpans[ordCursor],
-          physIdx: c,
-        });
-        ordCursor += 1;
-      }
-    }
-    const spanningInRow = rowCells.find(
-      (entry) => entry.col < colIndex && entry.col + entry.colSpan > colIndex
-    );
-    if (spanningInRow) {
-      nodesSet(
-        tx,
-        { colSpan: getColSpan(spanningInRow.cell) + 1 },
-        { at: [...tablePath, r, spanningInRow.physIdx], root }
-      );
-      inserted = true;
-      rowIdx += 1;
-      continue;
-    }
-    const occupyingOrd =
-      colIndex > 0 && colIndex < map.width
-        ? map.ordinalAt(rowIdx, colIndex)
-        : -1;
-    if (
-      occupyingOrd >= 0 &&
-      map.cellRows[occupyingOrd] < rowIdx &&
-      map.cellCols[occupyingOrd] < colIndex &&
-      map.cellCols[occupyingOrd] + map.cellColSpans[occupyingOrd] > colIndex
-    ) {
-      inserted = true;
-      rowIdx += 1;
-      continue;
-    }
-    const firstAfter = rowCells.find((entry) => entry.col >= colIndex);
-    const idx = firstAfter ? firstAfter.physIdx : row.children.length;
-    const rowCellType = row.type === 'tableRow' ? 'tableCell' : cellType;
-    nodesInsert(tx, [createEmptyCell('', rowCellType)], {
-      at: [...tablePath, r, idx],
-      root,
-    });
-    inserted = true;
-    rowIdx += 1;
-  }
-  if (inserted) {
-    spliceTableColumnWidthsInTx(tx, table, tablePath, 'insert', colIndex, root);
-  }
-  return inserted;
-}
+import { isCellElement, isTableRowNode } from './table-map';
+import type { TableSelection } from './types';
 
 export function clearTableCellsInTx(
   tx: Transaction,
@@ -434,7 +241,7 @@ export function deleteBesideTable(
   const trailing =
     !root &&
     index === doc.children.length - 1 &&
-    editor.kit.pluginsByKey.has('trailingBlock');
+    hasPlugin(editor, 'trailingBlock');
   if (empty && !trailing) {
     nodesReplaceChildren(tx, [], { at: [], count: 1, index, root });
   }

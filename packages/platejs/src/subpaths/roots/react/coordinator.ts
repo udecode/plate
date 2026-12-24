@@ -1,12 +1,15 @@
 import {
   type Commit,
   type Descendant,
+  domEventFacet,
   DOMHostPort,
   type DOMHostPortApi,
   type Editor,
+  facet,
   HistoryReplayPort,
   isElementNode,
   isTextNode,
+  keymapFacet,
   mapSelection,
   type Path,
   pathCompare,
@@ -31,7 +34,6 @@ import {
   nodesReplaceChildren,
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
-import { MountedSurfacesPlugin } from '../../../core/input-surfaces';
 import { asObject } from '../../../core/plugin-utils';
 import {
   getBlockBoundaryPointInEditor as blkEdge,
@@ -227,7 +229,7 @@ const isSetBlk = (
 ) => {
   if (blk && isElementNode(blk)) {
     const slots = Object.entries(
-      ed.kit.schema.getElementContentRoots(blk.type)
+      ed.state.schema.getElementContentRoots(blk.type)
     );
     if (
       slots.some(
@@ -710,13 +712,12 @@ function createOverlay(e: Ed, el: El, vk: string, nr: string | undefined) {
 }
 
 function attachNestedPluginEvents(el: El, rv: Ed) {
-  type Fn = (c: { api: unknown; editor: Ed; event: Event }) => unknown;
-  type Src = { base?: unknown; spec?: { on?: Record<string, unknown> } };
+  type Fn = (c: { editor: Ed; event: Event }) => unknown;
   const ac = new AbortController();
   for (const [t, hName, cap] of NESTED_EV) {
     const fn = (ev: Event) => {
-      const plugins = rv.kit?.pluginsOrdered;
-      if (!plugins?.length || !S.descOwned(el, ev.target)) return;
+      const domEvents = facet(rv, domEventFacet);
+      if (!domEvents.length || !S.descOwned(el, ev.target)) return;
       if (t === 'keydown' && ev.defaultPrevented) return;
       let stopped = false;
       const capT = ev.currentTarget;
@@ -742,28 +743,12 @@ function attachNestedPluginEvents(el: El, rv: Ed) {
           return typeof v === 'function' ? v.bind(tgt) : v;
         },
       });
-      for (const entry of plugins) {
-        const list = new Set<Fn>();
-        const add = (m?: Record<string, unknown>) => {
-          const raw = m?.[hName];
-          for (const x of Array.isArray(raw) ? raw : [raw]) {
-            if (typeof x === 'function') list.add(x as Fn);
-          }
-        };
-        add((entry.options as { on?: Record<string, unknown> })?.on);
-        const seen = new Set<unknown>();
-        for (
-          let cur = entry.handle as Src | undefined;
-          cur && !seen.has(cur);
-          cur = cur.base as Src
-        ) {
-          seen.add(cur);
-          add(cur.spec?.on);
-        }
-        if (!list.size) continue;
-        const { api } = rv._resolvePlugin(entry.key, entry.handle);
-        for (const h of list) {
-          if (h({ api, editor: rv, event: synth }) === true) {
+      for (const entry of domEvents) {
+        const raw = entry.on?.[hName];
+        const handlers = Array.isArray(raw) ? raw : [raw];
+        for (const h of handlers) {
+          if (typeof h !== 'function') continue;
+          if ((h as Fn)({ editor: rv, event: synth }) === true) {
             // native-override: nested plugin handler returned true to claim event and cancel default behavior
             ev.preventDefault();
             if (hName === 'keyDown' && (ev as KeyboardEvent).key === 'Escape') {
@@ -912,7 +897,6 @@ export function attachCrossRootController(
   const doc = el.ownerDocument;
   const vk = nr ?? 'main';
   const unregisterRoot = S.registerMountedRootEditable(ed, vk, h);
-  if (!ed.kit.surfaces.editor) model.attach([MountedSurfacesPlugin]);
   let disposed = false;
   let focused = ownFoc(el);
   let savedSel: Sel | null = null;
@@ -1130,7 +1114,7 @@ export function attachCrossRootController(
       if (pt) {
         const bEl = h.getBlockElement(pt.path[0]);
         const b = blk(pt.path[0]);
-        if (bEl && b && isElementNode(b) && !ed.kit.schema.isVoid(b.type)) {
+        if (bEl && b && isElementNode(b) && !ed.state.schema.isVoid(b.type)) {
           const rs = blkRects(bEl).filter(
             (r) => y >= r.top - 4 && y <= r.bottom + 4
           );
@@ -1485,10 +1469,7 @@ export function attachCrossRootController(
     const anchorEp = epOf(aOwner, sel.anchor, aRoot);
     if (isMetaV) {
       const hasSc = (k: string) =>
-        Boolean(
-          ed.kit.shortcuts.get(k)?.length ||
-          ed._runtimeShortcuts?.get(k)?.length
-        );
+        Boolean(facet(ed, keymapFacet).get(k)?.length);
       if (
         shiftKey &&
         (hasSc(`Mod+Shift+${key}`) || hasSc(`Meta+Shift+${key}`))

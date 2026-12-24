@@ -1,40 +1,44 @@
 import type { ChunkedList } from '../chunk-list';
-import { pathCompare, sameValue } from '../clone';
-import { EDITOR_INTERNALS } from '../commit-pipeline';
-import { isEditorFocused, isEditorViewing } from '../dom-focus';
+import { sameValue } from '../clone';
+import type { Command } from '../command';
+import { EDITOR_INTERNALS, resultSessions } from '../commit-pipeline';
+import { getEditorHistoryCoordinator } from '../editor';
+import type { Editor, EditorUpdateResult } from '../editor-types';
+import type { Plugin } from '../facet';
 import {
-  getEditorHistoryCoordinator,
-  reconfigureEditorPlugins,
-} from '../editor';
-import { CMD_STATE_TX } from '../editor-plugins';
-import { evaluateTransferPlan, getSurfaceNodeLookup } from '../editor-read';
-import type { Editor, EditorRead } from '../editor-types';
+  keymapFacet,
+  type KeymapEntry,
+  type PluginShortcutSpec,
+  schemaFacet,
+} from '../facets';
 import {
   historyBlocked,
-  historyClear,
-  historyRecord,
   historyRegister,
-  historyRevert,
   runHistoryMeta,
 } from '../history-effects';
-import { readMiddleware } from '../kernel-read';
+import { setPlugins } from '../plugin';
 import { getOrInit, isFunction, isObj, isString } from '../plugin-utils';
 import { countWork, ReactInputPort } from '../ports';
 import { type Reader, readStateOf } from '../read-state';
 import type { SchemaIdentity } from '../schema';
-import { explicitRootOf } from '../selection-root';
 import { normalizeMappedRoot as normRoot } from '../step-mapping';
+import { isPlainRecord } from '../step-validate';
 import {
   type EditorSurfaceRuntime,
   getSurfaceRuntime,
   writableSurface,
 } from '../surface-runtime';
-import { dedupeNodeSelectionPaths } from '../tx';
+import {
+  collectContributions,
+  evaluateTransferPlan,
+  getSurfaceNodeLookup,
+  resolveTransferNodes,
+} from '../transfer-plan';
 import { getTxDraft, TX_DRAFT } from '../tx-internal';
 import type { Transaction } from '../tx-types';
-import { optRoot } from '../tx-utils';
 import {
   type Commit,
+  type CommitMeta,
   type Descendant,
   type DocumentValue,
   type ElementNode,
@@ -45,20 +49,11 @@ import {
   type Path,
   type Selection,
 } from '../types';
-import { nodeGet, nodeKey, nodesBlocks, nodesEntries } from './nodes';
+import { nodesEntries } from './nodes';
 import { valueGet } from './roots';
-import { selectionNodeEntries } from './selection';
 import { selectionGet } from './selection-basic';
 
-export {
-  historyClear,
-  historyRecord,
-  historyRegister,
-  historyRevert,
-  isEditorFocused,
-  isEditorViewing,
-  runHistoryMeta,
-};
+export { historyRegister, runHistoryMeta };
 
 const NOOP = () => {};
 
@@ -70,14 +65,6 @@ export function canUpdate<T>(
   editor: Reader,
   fn: (tx: Transaction) => T
 ): [T] extends [void] ? Commit | boolean | null : T {
-  const cmdTx = (
-    editor as Reader & {
-      readonly [CMD_STATE_TX]?: (fn: (tx: Transaction) => unknown) => unknown;
-    }
-  )[CMD_STATE_TX];
-  if (cmdTx) {
-    return cmdTx(fn) as [T] extends [void] ? Commit | boolean | null : T;
-  }
   const rt = getSurfaceRuntime(editor);
   const target = EDITOR_INTERNALS.has(editor as Editor)
     ? (editor as Editor)
@@ -89,6 +76,74 @@ export function canUpdate<T>(
   return controls.runReadTransaction(target, fn) as [T] extends [void]
     ? Commit | boolean | null
     : T;
+}
+
+/** Dry-runs a command on `editor` and returns true when it succeeds without refusal. */
+export function canCommand<In, Out>(
+  editor: Editor,
+  command: Command<In, Out>,
+  ...input: [In] extends [void]
+    ? []
+    : undefined extends In
+      ? [input?: In]
+      : [input: In]
+): boolean {
+  const rt = getSurfaceRuntime(editor);
+  if (!rt || rt.isWriteBlocked()) return false;
+  let ok = false;
+  const commit = canUpdate(editor, (tx) => {
+    const res = (tx.run as (c: Command<In, Out>, i?: In) => Out)(
+      command,
+      input[0]
+    );
+    ok = res !== false;
+  });
+  return Boolean(ok && commit !== null);
+}
+
+/** Runs an update transaction on `editor` and returns an `EditorUpdateResult`. */
+export function updateResult<T = void>(
+  editor: Editor,
+  metaOrFn: CommitMeta | ((tx: Transaction) => T),
+  maybeFn?: (tx: Transaction) => T
+): EditorUpdateResult<T> {
+  const rt = getSurfaceRuntime(editor);
+  if (!rt || rt.isWriteBlocked()) {
+    return {
+      reason: !rt || rt.isDestroyed() ? 'destroyed' : 'read-only',
+      status: 'refused',
+    };
+  }
+  let val!: T;
+  const run = typeof metaOrFn === 'function' ? metaOrFn : maybeFn;
+  if (!run) {
+    return { reason: 'policy', status: 'refused' };
+  }
+  const session = rt.getSession();
+  const nested = resultSessions.has(session);
+  resultSessions.add(session);
+  let commit: unknown = null;
+  try {
+    commit =
+      typeof metaOrFn === 'function'
+        ? editor.update((tx) => {
+            val = run(tx);
+          })
+        : editor.update(metaOrFn, (tx) => {
+            val = run(tx);
+          });
+  } finally {
+    if (!nested) resultSessions.delete(session);
+  }
+  if (commit != null) {
+    return { status: 'committed', value: val };
+  }
+  const refusal = rt.getLastRefusal?.();
+  return {
+    ...(refusal !== undefined ? { refusal } : {}),
+    status: refusal !== undefined ? 'refused' : 'unchanged',
+    value: val,
+  };
 }
 
 /** Returns the most recent committed transaction on `editor`, or `null`. */
@@ -142,14 +197,14 @@ const INDEX_CACHES =
 export function indexGet<T>(
   editor: Editor,
   index: {
-    readonly compute?: (ctx: EditorRead, arg?: any) => T;
+    readonly compute?: (ctx: Editor, arg?: any) => T;
     readonly equals?: (a: T, b: T) => boolean;
   },
   arg?: unknown
 ): T {
   if (!isFunction(index?.compute)) return undefined as T;
   const rt = getSurfaceRuntime(editor);
-  if (!rt) return index.compute(editor.read, arg);
+  if (!rt) return index.compute(editor, arg);
   const s = rt.getSession();
   const a = getOrInit(
     getOrInit(
@@ -171,7 +226,7 @@ export function indexGet<T>(
   ) {
     return prev[3] as T;
   }
-  const next = index.compute(editor.read, arg);
+  const next = index.compute(editor, arg);
   const val =
     prev && isFunction(index.equals) && index.equals(prev[3] as T, next)
       ? (prev[3] as T)
@@ -217,7 +272,7 @@ export function uniqueHolder(
     return null;
   }
   countWork('unique.holderQuery');
-  const ed = reader as Editor | EditorRead;
+  const ed = reader as Editor;
   const rt = getSurfaceRuntime(ed);
   const lookup = getSurfaceNodeLookup(ed);
   if (!rt || !lookup || rt.isDestroyed()) return null;
@@ -256,13 +311,17 @@ export const transferCheck = (
   if (!rt || rt.isWriteBlocked()) {
     return { admitted: false, reason: 'read-only-target' };
   }
-  return readMiddleware(rt)('transfer.check', input, (resolved) => {
-    if (resolved == null) return { admitted: true };
-    const p = evaluateTransferPlan(rt, editor.read, resolved, options?.intent);
-    return p.admitted
-      ? { admitted: true, to: p.text ? { point: p.text.point } : p.targetEdge }
-      : { admitted: false, reason: p.reason };
-  });
+  if (input == null) return { admitted: true };
+  for (const accept of collectContributions<any>(editor, 'transfer.accept')) {
+    if (isFunction(accept?.check)) {
+      const res = accept.check(editor, input, options);
+      if (res !== undefined) return res;
+    }
+  }
+  const p = evaluateTransferPlan(rt, editor, input, options?.intent);
+  return p.admitted
+    ? { admitted: true, to: p.text ? { point: p.text.point } : p.targetEdge }
+    : { admitted: false, reason: p.reason };
 };
 
 /** Resolves the draggable/transferable node keys for `options` (or selection) in `editor`. */
@@ -270,60 +329,14 @@ export const transferNodes = (
   editor: Editor,
   options?: Record<string, unknown>
 ): readonly NodeKey[] => {
-  const rt = getSurfaceRuntime(editor);
-  if (!rt) return [];
-  const lookup = getSurfaceNodeLookup(editor)?.findByKeyOrRefWithRoot;
-  return readMiddleware(rt)(
-    'transfer.nodes',
-    options,
-    (): readonly NodeKey[] => {
-      if (rt.isDestroyed()) return [];
-      const sel = selectionGet(editor);
-      const selRoot = explicitRootOf(sel);
-      const nodeArg = options?.node;
-      let targetRoot =
-        explicitRootOf(options) ??
-        (nodeArg === undefined ? (selRoot ?? rt.scopedRoot) : rt.scopedRoot);
-      let resolvedPath: Path | null = null;
-      if (nodeArg !== undefined) {
-        if (Array.isArray(nodeArg)) resolvedPath = nodeArg as Path;
-        else if (lookup) {
-          const hit = lookup(nodeArg, targetRoot);
-          if (hit) {
-            resolvedPath = hit.entry[1];
-            targetRoot ??= hit.root;
-          }
-        }
-        if (!resolvedPath) return [];
-      }
-      const selPaths =
-        sel?.kind === 'node' && (selRoot ?? 'main') === (targetRoot ?? 'main')
-          ? selectionNodeEntries(editor, optRoot(targetRoot)).map(([, p]) => p)
-          : [];
-      const rawPaths = resolvedPath
-        ? selPaths.some((p) => pathCompare(p, resolvedPath) === 0)
-          ? selPaths
-          : [resolvedPath]
-        : selPaths.length
-          ? selPaths
-          : sel?.kind === 'text'
-            ? nodesBlocks(editor, {
-                at: sel,
-                mode: 'lowest',
-                ...optRoot(targetRoot),
-              }).map(([, p]) => p)
-            : sel?.kind === 'grid'
-              ? [sel.tablePath]
-              : [];
-      return dedupeNodeSelectionPaths(rawPaths).flatMap((p) => {
-        const node = nodeGet(editor, p, targetRoot);
-        const key = isElementNode(node)
-          ? nodeKey(editor, node, targetRoot)
-          : null;
-        return key !== null ? [key] : [];
-      });
+  let keys = resolveTransferNodes(editor, options);
+  for (const accept of collectContributions<any>(editor, 'transfer.accept')) {
+    if (isFunction(accept?.nodes)) {
+      const next = accept.nodes(editor, options, keys);
+      if (Array.isArray(next)) keys = next;
     }
-  );
+  }
+  return keys;
 };
 
 /** Returns true when a history controller is active on `editor`. */
@@ -387,40 +400,153 @@ export const redo = (
   options?: Readonly<Record<string, unknown>>
 ): HistoryResult => replayHistory(editor, 'redo', options);
 
-export const HISTORY_QUERY_FNS = {
-  canRedo,
-  canUndo,
-  hasRedo: canRedo,
-  hasUndo: canUndo,
-  pending: historyPending,
-};
-
-/** Reconfigures an installed plugin compartment or slot on `editor`. */
+/** Reconfigures an installed plugin compartment or replaces plugins on `editor`. */
 export const reconfigurePlugins = (
   editor: Editor,
-  slotOrPlugin: unknown,
+  slotOrPlugins: unknown,
   next?: unknown
 ): void => {
   const rt = getSurfaceRuntime(editor);
-  if (!rt?.isWriteBlocked() && next !== undefined) {
-    reconfigureEditorPlugins(editor, slotOrPlugin, next);
+  if (!rt || rt.isWriteBlocked()) return;
+  if (Array.isArray(slotOrPlugins) && next === undefined) {
+    setPlugins(editor, slotOrPlugins as readonly Plugin[]);
+    return;
   }
+  const slotKey = isString(slotOrPlugins)
+    ? slotOrPlugins
+    : isObj(slotOrPlugins) && isString(slotOrPlugins.key)
+      ? slotOrPlugins.key
+      : undefined;
+  if (!slotKey || next === undefined) return;
+  const targetKey = slotKey.startsWith('compartment:')
+    ? slotKey
+    : `compartment:${slotKey}`;
+  const current = editor.state.plugins.rawPlugins;
+  const replacement =
+    isObj(slotOrPlugins) && isFunction(slotOrPlugins.of)
+      ? (slotOrPlugins.of as (v: unknown) => Plugin)(next)
+      : (next as Plugin);
+  let replaced = false;
+  const updated = current.map((p: Plugin) => {
+    const k = isObj(p) && isString(p.key) ? p.key : undefined;
+    if (k === targetKey || k === slotKey) {
+      replaced = true;
+      return replacement;
+    }
+    return p;
+  });
+  setPlugins(editor, replaced ? updated : [...updated, replacement]);
 };
 
-/** Returns true when a plugin key or handle is installed on `reader`'s editor kit. */
+const pluginsOfReader = (reader: Reader) => {
+  if (TX_DRAFT in reader) {
+    return getTxDraft(reader as unknown as Transaction)?.params.plugins;
+  }
+  return readStateOf(reader).plugins;
+};
+
+/** Returns true when a plugin key or handle is installed on `reader`'s editor. */
 export const hasPlugin = (
   reader: Reader,
   keyOrPlugin: string | { readonly key: string }
 ): boolean => {
   const key = isString(keyOrPlugin) ? keyOrPlugin : keyOrPlugin?.key;
   if (!key) return false;
-  const ed =
-    TX_DRAFT in reader
-      ? (getTxDraft(reader as unknown as Transaction)?.params.editor as
-          | Editor
-          | undefined)
-      : (reader as Editor);
-  return Boolean(ed?.kit?.pluginsByKey?.has(key));
+  return Boolean(pluginsOfReader(reader)?.pluginKeys.has(key));
+};
+
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- dynamic plugin options bag default
+type DynamicPluginOptions = Readonly<Record<string, any>>;
+
+/** Returns the merged options for an installed plugin on `reader`, if any. */
+export const pluginOptions = <TOpts = DynamicPluginOptions>(
+  reader: Reader,
+  keyOrPlugin: string | { readonly key: string }
+): TOpts | undefined => {
+  const key = isString(keyOrPlugin) ? keyOrPlugin : keyOrPlugin?.key;
+  if (!key) return undefined;
+  return pluginsOfReader(reader)?.pluginOptions.get(key) as TOpts | undefined;
+};
+
+/** Returns the schema element type registered for `keyOrPlugin`, falling back to its key. */
+export const pluginElementType = (
+  reader: Reader,
+  keyOrPlugin: string | { readonly key: string; readonly type?: string }
+): string => {
+  const key = isString(keyOrPlugin)
+    ? keyOrPlugin
+    : isObj(keyOrPlugin) && isString(keyOrPlugin.key)
+      ? keyOrPlugin.key
+      : '';
+  if (!key) return '';
+  const { schema } = readStateOf(reader);
+  const schemaType =
+    schema.element(keyOrPlugin as any)?.type ?? schema.element(key)?.type;
+  if (isString(schemaType)) return schemaType;
+  if (!isString(keyOrPlugin) && isString(keyOrPlugin.type)) {
+    return keyOrPlugin.type;
+  }
+  const opts = pluginOptions<{ readonly type?: string }>(reader, key);
+  if (isString(opts?.type)) return opts.type;
+  const plugins = pluginsOfReader(reader);
+  if (plugins) {
+    let matched: string | undefined;
+    for (const contrib of plugins.getFacet(schemaFacet)) {
+      if (contrib.kind === 'node' && contrib.pluginKey === key) {
+        matched = contrib.node.type;
+      } else if (
+        contrib.kind === 'raw' &&
+        contrib.pluginKey === key &&
+        isObj(contrib.schema) &&
+        isObj(contrib.schema.element) &&
+        isString(contrib.schema.element.type)
+      ) {
+        matched = contrib.schema.element.type;
+      }
+    }
+    if (matched) return matched;
+  }
+  return key;
+};
+
+/** Resolved shortcut specification returned by `pluginShortcuts` (with cleared bindings omitted). */
+type ResolvedPluginShortcutSpec = Omit<PluginShortcutSpec, 'keys'> & {
+  readonly keys?: string | readonly string[];
+};
+
+/** Returns the resolved named shortcut specs declared by `keyOrPlugin` on `reader`. */
+export const pluginShortcuts = (
+  reader: Reader,
+  keyOrPlugin: string | { readonly key: string }
+): Readonly<Record<string, ResolvedPluginShortcutSpec>> => {
+  const key = isString(keyOrPlugin) ? keyOrPlugin : keyOrPlugin?.key;
+  if (!key) return {};
+  const entries = (pluginsOfReader(reader)?.facetValues.get(keymapFacet) ??
+    []) as readonly KeymapEntry[];
+  const merged: Record<string, ResolvedPluginShortcutSpec> = {};
+  for (const entry of entries) {
+    if (entry.pluginKey !== key || !isPlainRecord(entry.shortcuts)) continue;
+    for (const [name, raw] of Object.entries(entry.shortcuts)) {
+      if (raw === undefined) continue;
+      if (raw === null) {
+        delete merged[name];
+      } else if (isFunction(raw)) {
+        merged[name] = { handler: raw, keys: name };
+      } else {
+        const prev = merged[name];
+        const { keys, ...rest } = raw;
+        if (keys === null) delete merged[name];
+        else {
+          const nextSpec: ResolvedPluginShortcutSpec = {
+            ...rest,
+            ...(keys !== undefined ? { keys } : {}),
+          };
+          merged[name] = prev ? { ...prev, ...nextSpec } : nextSpec;
+        }
+      }
+    }
+  }
+  return merged;
 };
 
 /** Flushes pending React input settlement on `editor`, if mounted. */

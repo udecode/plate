@@ -10,16 +10,21 @@ import {
   nodesGet,
   nodesIsEmpty,
   selectionGet,
+  getPluginStore,
+  pluginElementType,
+  hasPlugin,
 } from 'platejs';
 import {
   type AIPluginState,
   AIPlugin,
   aiShow,
+  aiStop,
   aiToggleShowChanges,
   aiHide,
 } from 'platejs/ai/react';
 import {
   type Editor,
+  toReactPlugin,
   type WrapRootProps,
   useEditor,
   useEditorSelector,
@@ -77,17 +82,17 @@ const isAiActive = (
 ) => state.open || state.status === 'streaming' || hasDetachedDraft(state);
 
 const isTableStructure = (editor: Editor, element: ElementNode) =>
-  [BaseTablePlugin, BaseTableRowPlugin, BaseTableCellPlugin].some((plugin) => {
-    const table = editor.plugin(plugin);
-
-    return table.installed && element.type === table.schema.type;
-  });
+  [BaseTablePlugin, BaseTableRowPlugin, BaseTableCellPlugin].some(
+    (plugin) =>
+      hasPlugin(editor, plugin) &&
+      element.type === pluginElementType(editor, plugin)
+  );
 
 const hostsInlineAI = ({
   editor,
   element,
 }: Readonly<{ editor: Editor; element: ElementNode }>) => {
-  const state = editor.plugin(AIPlugin).store.get();
+  const state = getPluginStore<AIPluginState>(editor, AIPlugin).get();
 
   if (!state.anchorKey || editor.key(element) !== state.anchorKey) {
     return false;
@@ -110,9 +115,7 @@ function PendingAIMenuFallback() {
         ) {
           return;
         }
-
-        const ai = editor.plugin(AIPlugin);
-        const state = ai.store.get();
+        const state = getPluginStore<AIPluginState>(editor, AIPlugin).get();
 
         if (state.open && state.status === 'idle' && state.mode === null) {
           aiHide(editor);
@@ -162,7 +165,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
     const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
     const replacesEmptyParagraph = useEditorSelector((current) => {
       const paragraph = nodesGet(current, element, {
-        type: current.plugin(BaseParagraphPlugin).schema.type,
+        type: pluginElementType(current, BaseParagraphPlugin),
       });
 
       return !!paragraph && nodesIsEmpty(current, paragraph[0]);
@@ -281,9 +284,9 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
     );
   }
 
-  const LazyAIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
+  const LazyAIInlinePlugin = toReactPlugin(AIPlugin, {
     render: {
-      useViewElementAttributes() {
+      useViewElementAttributes: (() => {
         const draft = usePluginStore(AIPlugin, hasDetachedDraft);
         const key = usePluginStore(AIPlugin, (state) =>
           state.open || hasDetachedDraft(state) ? state.anchorKey : null
@@ -299,7 +302,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
             key,
           },
         ];
-      },
+      }) as any,
     },
     shortcuts: {
       show: {
@@ -321,11 +324,9 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
           if (!block) return false;
 
           const [node] = block;
-          const paragraph = editor.plugin(BaseParagraphPlugin);
-
           if (
-            !paragraph.installed ||
-            node.type !== paragraph.schema.type ||
+            !hasPlugin(editor, BaseParagraphPlugin) ||
+            node.type !== pluginElementType(editor, BaseParagraphPlugin) ||
             !nodesIsEmpty(editor, node)
           ) {
             return false;
@@ -336,10 +337,15 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
         keys: 'space',
       },
       stop: {
-        handler: () => {
-          if (store.get().status !== 'streaming') return false;
+        handler: ({ editor }) => {
+          if (
+            getPluginStore<AIPluginState>(editor, AIPlugin).get().status !==
+            'streaming'
+          ) {
+            return false;
+          }
 
-          api.stop();
+          aiStop(editor);
 
           return true;
         },
@@ -355,7 +361,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
       },
       wrapRoot: LazyAIIntegration,
     },
-  }));
+  });
 
   return [LazyAIInlinePlugin] as const;
 }

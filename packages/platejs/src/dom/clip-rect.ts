@@ -289,16 +289,14 @@ export function observeElementAncestorsResize(
   start: Element,
   listener: () => void
 ): () => void {
-  const cleanups: Array<() => void> = [];
+  const targets: Element[] = [];
   const docEl = start.ownerDocument?.documentElement;
   for (
     let cur: Element | null = start;
     cur;
     cur = cur === docEl ? null : getFlatTreeParentElement(cur)
   ) {
-    cleanups.push(observeElementResize(cur, listener));
+    targets.push(cur);
   }
-  return () => {
-    for (const cleanup of cleanups) cleanup();
-  };
+  return observeElementResizeSet(targets, listener);
 }

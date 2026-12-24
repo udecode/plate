@@ -1,4 +1,13 @@
-import { definePlugin, property, schema, target } from 'platejs';
+import {
+  type CodecEntry,
+  definePlugin,
+  docxRule,
+  htmlRule,
+  property,
+  schema,
+  schemaContribution,
+  target,
+} from 'platejs';
 import {
   type TemplateClauseRule,
   isTemplateClauseRule,
@@ -18,59 +27,68 @@ const HTML_TEMPLATE_RULE_ATTR = 'data-editor-html-template-rule';
  * documents are plain Plate JSON accepted by `applyFieldValues`, `EditorStatic`,
  * and `exportDocx`.
  */
-export const BaseTemplateRulePlugin = definePlugin(TEMPLATE_RULE_KEY, {
-  schema: {
-    properties: {
-      templateRule: schema.elementProperty(
-        property.json({
-          validate: (value): value is TemplateClauseRule =>
-            isTemplateClauseRule(value),
-          validationVersion: 1,
-        }),
-        {
-          copy: 'preserve',
-          split: 'drop',
-          target: target.or(
-            target.group('core:block-content'),
-            target.and(
-              target.not(target.group('inline')),
-              target.not(target.group('textBlock')),
-              target.parent(target.group('core:block-content'))
-            )
+export const BaseTemplateRulePlugin = definePlugin({
+  key: TEMPLATE_RULE_KEY,
+  build: () => [
+    schemaContribution(
+      {
+        properties: {
+          templateRule: schema.elementProperty(
+            property.json({
+              validate: (value): value is TemplateClauseRule =>
+                isTemplateClauseRule(value),
+              validationVersion: 1,
+            }),
+            {
+              copy: 'preserve',
+              split: 'drop',
+              target: target.or(
+                target.group('core:block-content'),
+                target.and(
+                  target.not(target.group('inline')),
+                  target.not(target.group('textBlock')),
+                  target.parent(target.group('core:block-content'))
+                )
+              ),
+              typeChange: 'preserve-if-allowed',
+            }
           ),
-          typeChange: 'preserve-if-allowed',
-        }
-      ),
-    },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: {
-        dropped:
-          'Template clause rules are compiled before Word export and are not written to .docx files.',
-      },
-      html: {
-        decode: ({ element, preserve }) => {
-          const raw = element.getAttribute(HTML_TEMPLATE_RULE_ATTR);
-          if (!raw) return undefined;
-          try {
-            const parsed: unknown = JSON.parse(raw);
-            if (!isTemplateClauseRule(parsed)) return undefined;
-            preserve(HTML_TEMPLATE_RULE_ATTR);
-            return parsed;
-          } catch {
-            return undefined;
-          }
         },
-        encode: ({ value }) =>
-          isTemplateClauseRule(value)
-            ? {
-                attributes: {
-                  [HTML_TEMPLATE_RULE_ATTR]: JSON.stringify(value),
-                },
-              }
-            : null,
-        match: [{ attributes: { [HTML_TEMPLATE_RULE_ATTR]: true } }],
       },
-    }),
+      TEMPLATE_RULE_KEY
+    ),
+    docxRule(TEMPLATE_RULE_KEY, {
+      dropped:
+        'Template clause rules are compiled before Word export and are not written to .docx files.',
+    } as unknown as CodecEntry),
+    htmlRule(TEMPLATE_RULE_KEY, {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{ getAttribute: (name: string) => string | null }>;
+        preserve: (...attrs: string[]) => void;
+      }>) => {
+        const raw = element.getAttribute(HTML_TEMPLATE_RULE_ATTR);
+        if (!raw) return undefined;
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (!isTemplateClauseRule(parsed)) return undefined;
+          preserve(HTML_TEMPLATE_RULE_ATTR);
+          return parsed;
+        } catch {
+          return undefined;
+        }
+      },
+      encode: ({ value }: Readonly<{ value: unknown }>) =>
+        isTemplateClauseRule(value)
+          ? {
+              attributes: {
+                [HTML_TEMPLATE_RULE_ATTR]: JSON.stringify(value),
+              },
+            }
+          : null,
+      match: [{ attributes: { [HTML_TEMPLATE_RULE_ATTR]: true } }],
+    } as unknown as CodecEntry),
+  ],
 });

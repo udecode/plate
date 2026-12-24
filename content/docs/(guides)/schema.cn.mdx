@@ -8,18 +8,16 @@ Plate 将已安装的插件与应用 Schema 编译为一份文档合约。该合
 ## 声明元素
 
 ```ts title="notice-plugin.ts" showLineNumbers
-import { createEditor, definePlugin, property, schema } from 'platejs';
+import { createEditor, definePlugin, property, schema, schemaContribution } from 'platejs';
 
-const NoticePlugin = definePlugin('notice', {
-  schema: {
+const NoticePlugin = definePlugin({ key: 'notice', build() { return [schemaContribution({
     element: {
       ...schema.element.textBlock({ ownsExit: true }),
       properties: {
         tone: property.enum(['info', 'warning'], { default: 'info' }),
       },
     },
-  },
-});
+  }, 'notice')]; } });
 
 const editor = createEditor({
   plugins: [NoticePlugin],
@@ -116,10 +114,10 @@ const editor = createEditor({
 当编辑命令不得修改元素内部或其后代时，在元素声明上设置 `readOnly: true`。使用 `editor.state.schema.isReadOnly(element)` 查询编译后的标志。
 
 - **全祖先拒绝：** 文本输入、行与块换行（包括 `tx.break.exit`）、切片编辑、`tx.blocks.*` 以及 `NodeSelection` 删除都会拒绝写入 `readOnly` 元素内部、其任意后代或 `readOnly` 元素所拥有的任何 `contentRoots`。在可写父节点内，`readOnly` 块旁边的兄弟节点插入、复制与退出仍然允许，从外部整体删除该块也同样允许。
-- **Mark：** 扩展选区的 mark 命令（`tx.marks.{add,remove,toggle}`）会跳过 `readOnly` 祖先内的文本叶子，同时更新同一范围内的可写叶子。折叠选区下的待定 mark 写入（`tx.marks.{add,remove,toggle,set}`）在 `readOnly` 子树内会被拒绝。
+- **Mark：** 扩展选区的 mark 命令（`marksAdd`、`marksRemove`、`marksToggle`）会跳过 `readOnly` 祖先内的文本叶子，同时更新同一范围内的可写叶子。折叠选区下的待定 mark 写入（`marksAdd`、`marksRemove`、`marksToggle`、`marksSet`）在 `readOnly` 子树内会被拒绝。
 - **只读行内元素：** 当光标或任一选区边缘位于 `readOnly` 行内元素内部时，Backspace、Delete、剪切、输入、Return 与粘贴都会被拒绝。从行内元素外部的相邻文本按 Backspace 或 Delete 会整体移除该行内元素，而严格跨过其两侧边缘的选区则会整体替换它。
 
-Schema 的 `readOnly` 是一种编辑拒绝机制（空操作或跳过叶子），而非授权边界。底层结构变换（`tx.nodes.*`）、历史记录和远程同步仍会更新文档；需要提交时写锁请使用 `LockPlugin`。
+Schema 的 `readOnly` 是一种编辑拒绝机制（空操作或跳过叶子），而非授权边界。底层结构变换（`nodesInsert`、`nodesSet`、`nodesRemove` 等）、历史记录和远程同步仍会更新文档；需要提交时写锁请使用 `LockPlugin`。
 
 ## 校验文档
 

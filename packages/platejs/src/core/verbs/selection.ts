@@ -25,7 +25,7 @@ import type { ElementNode, Path, Point, Selection } from '../types';
 import { adjacentVoidBlock } from './delete';
 import { enclosingBlock, resolveLocationPath } from './resolve';
 
-export { getSelectionRoot, settleSetRootSelection } from '../tx-selection';
+export { getSelectionRoot } from '../tx-selection';
 
 const commitSel = (
   draft: import('../tx-types').TxDraft,

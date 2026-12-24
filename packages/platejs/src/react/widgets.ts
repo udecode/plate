@@ -1,15 +1,21 @@
 import type { ComponentType, RefCallback } from 'react';
 
-import type {
-  AnyPluginHandle,
-  CompiledKit,
-  DOMElementSpecHint,
-  Editor,
-  ElementNode,
-  NodeKey,
-  Path,
+import {
+  type CompiledPlugins,
+  defineFacet,
+  definePlugin,
+  type DOMElementSpecHint,
+  type Editor,
+  type ElementNode,
+  type Facet,
+  type NodeKey,
+  type Path,
+  type Plugin,
+  type PluginHandle,
+  type PluginNode,
+  provide,
+  renderStaticFacet,
 } from '../core';
-import { getPluginParent } from '../core/plugins';
 
 /** Props passed to a React widget component rendered inside an editor portal hole. */
 export interface WidgetComponentProps<TNode extends ElementNode = ElementNode> {
@@ -41,83 +47,95 @@ export interface BoundWidgetConfig<TNode extends ElementNode = ElementNode> {
   readonly renderStatic?: (node: TNode, childrenHtml: string) => string;
 }
 
+const boundWidgetFacet: Facet<
+  { readonly config: BoundWidgetConfig<any>; readonly type: string },
+  ReadonlyMap<string, BoundWidgetConfig<any>>
+> =
+  /*#__PURE__*/
+  defineFacet('platejs/react:boundWidget', (values) => {
+    const map = new Map<string, BoundWidgetConfig<any>>();
+    for (const v of values) map.set(v.type, v.config);
+    return map;
+  });
+
 const WIDGET_REGISTRY =
   /*#__PURE__*/
-  new WeakMap<AnyPluginHandle, BoundWidgetConfig<any>>();
-const KIT_WIDGET_MAP_CACHE =
-  /*#__PURE__*/
-  new WeakMap<CompiledKit, ReadonlyMap<string, BoundWidgetConfig<any>>>();
+  new WeakMap<object, BoundWidgetConfig<any>>();
 
-/** Binds a React widget component onto a fresh derived PluginHandle (Layer 4 `/react`). */
-export function bindWidget<THandle extends AnyPluginHandle>(
+/** Binds a React widget component onto a fresh derived plugin (Layer 4 `/react`). */
+export function bindWidget<THandle extends PluginHandle<any> & PluginNode>(
   handle: THandle,
   component: ComponentType<WidgetComponentProps<any>>,
   options?: {
     readonly eager?: boolean;
     readonly renderStatic?: (node: ElementNode, childrenHtml: string) => string;
   }
-): THandle {
+): PluginNode & PluginHandle<any> {
   const renderStatic = options?.renderStatic;
   if (!renderStatic && options?.eager !== true) {
     throw new Error(
       `bindWidget("${handle.key}") requires renderStatic unless eager: true is set`
     );
   }
-  // Always derive a fresh handle so the shared base handle is never polluted across kits.
-  const bound = handle.extend(
-    renderStatic
-      ? {
-          renderStatic: (node, html) => renderStatic(node as ElementNode, html),
-        }
-      : {}
-  ) as THandle;
-  WIDGET_REGISTRY.set(bound, {
+  const type = (handle as { readonly type?: string }).type ?? handle.key;
+  const config: BoundWidgetConfig<any> = {
     component,
     eager: options?.eager === true,
     renderStatic,
+  };
+  const bound = definePlugin({
+    build: (): readonly Plugin[] => [
+      provide(boundWidgetFacet, { config, type }),
+      ...(renderStatic
+        ? [
+            provide(renderStaticFacet, {
+              options: {},
+              render: (node, html, opts) =>
+                (
+                  renderStatic as (
+                    node: ElementNode,
+                    html: string,
+                    opts?: any
+                  ) => string
+                )(node as ElementNode, html, opts),
+              type,
+            }),
+          ]
+        : []),
+    ],
+    key: `${handle.key}:widget`,
+    requires: [handle],
   });
+  WIDGET_REGISTRY.set(bound, config);
   return bound;
 }
 
-/** Returns the bound React widget configuration for a plugin handle, walking its inheritance chain. */
+/** Returns the bound React widget configuration for a plugin handle. */
 export function getBoundWidget(
-  handle: AnyPluginHandle,
-  resolvedOptions?: Record<string, unknown>
+  handle: PluginHandle<any> | object
 ): BoundWidgetConfig<any> | undefined {
-  let cur: AnyPluginHandle | undefined = handle;
-  while (cur) {
-    const cfg = WIDGET_REGISTRY.get(cur);
-    if (cfg) {
-      const specRender = handle.spec.renderStatic;
-      if (specRender && (cur !== handle || resolvedOptions)) {
-        const opts =
-          resolvedOptions ?? (handle.defaultOptions as Record<string, unknown>);
-        return {
-          ...cfg,
-          renderStatic: (node, html) => specRender(node, html, opts),
-        };
-      }
-      return cfg;
-    }
-    cur = getPluginParent(cur);
-  }
-  return undefined;
+  return WIDGET_REGISTRY.get(handle);
 }
 
-/** Compiled O(1) Map<nodeType, BoundWidgetConfig> cached per CompiledKit. */
+/** Compiled O(1) Map<nodeType, BoundWidgetConfig> for a `CompiledPlugins` set. */
 export function getBoundWidgetMap(
-  kit: CompiledKit
+  plugins: CompiledPlugins
 ): ReadonlyMap<string, BoundWidgetConfig<any>> {
-  let compiled = KIT_WIDGET_MAP_CACHE.get(kit);
-  if (!compiled) {
-    const map = new Map<string, BoundWidgetConfig<any>>();
-    for (const entry of kit.pluginsOrdered) {
-      const bound = getBoundWidget(entry.handle, entry.options);
-      if (bound) {
-        map.set(entry.handle.spec.node?.type ?? entry.handle.key, bound);
-      }
-    }
-    KIT_WIDGET_MAP_CACHE.set(kit, (compiled = map));
+  const base = plugins.getFacet(boundWidgetFacet);
+  const statics = plugins.getFacet(renderStaticFacet);
+  if (!base.size || !statics.size) return base;
+  let out: Map<string, BoundWidgetConfig<any>> | undefined;
+  for (const [type, cfg] of base) {
+    const stat = statics.get(type);
+    if (!stat) continue;
+    const opts =
+      stat.options && Object.keys(stat.options).length
+        ? stat.options
+        : plugins.pluginOptions.get(type);
+    (out ??= new Map(base)).set(type, {
+      ...cfg,
+      renderStatic: (node, html) => stat.render(node, html, opts),
+    });
   }
-  return compiled;
+  return out ?? base;
 }

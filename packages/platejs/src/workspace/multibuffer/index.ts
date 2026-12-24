@@ -1,8 +1,6 @@
 import {
-  type AnyPlugin,
   cloneValue,
   createEditor,
-  createKit,
   type Descendant,
   type DocumentValue,
   type Editor,
@@ -11,6 +9,7 @@ import {
   isElementNode,
   isSafeObjectKey,
   type Path,
+  type Plugin,
   type Point,
   type PortToken,
   type Range,
@@ -24,7 +23,6 @@ import {
   nodesInsert,
   nodesReplaceChildren,
 } from '../../core';
-import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import type { DocHandleStatus, DocUrl, Workspace } from '../client';
 import type { WorkspaceUndoManager } from '../history';
 import type { DocId } from '../types';
@@ -153,7 +151,7 @@ export interface MultiBufferSnapshot {
 
 /** Context passed to a custom composite editor factory for a multi-buffer. */
 export interface MultiBufferCreateEditorContext {
-  readonly plugins: readonly AnyPlugin[];
+  readonly plugins: readonly Plugin[];
 }
 
 /** Configuration options for creating a multi-document `MultiBuffer` editor. */
@@ -334,12 +332,12 @@ export function createMultiBuffer<
   const compositeEditor = (
     options.createEditor
       ? options.createEditor({ plugins: [] })
-      : createEditor(
-          createKit([], { surfaces: StandardSurfacesPlugin.spec.surfaces }),
-          {
+      : createEditor({
+          plugins: [],
+          value: {
             children: [{ children: [{ text: '' }], type: 'paragraph' }],
-          }
-        )
+          },
+        })
   ) as TCompositeEditor;
   const compEd = compositeEditor as unknown as Editor;
 

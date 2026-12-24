@@ -37,7 +37,6 @@
     ],
     "content/docs/(plugins)/(functionality)/dnd.mdx": [
       "TS1005 | onDragStart={(event) => { | ';' expected.",
-      "TS1109 | ), | Expression expected.",
       "TS1128 | }} | Declaration or statement expected.",
       "TS1136 | onDragStart={(event) => { | Property assignment expected."
     ],
@@ -79,7 +78,6 @@
       "TS2304 | const editor = useEditor();",
       "TS2304 | const outcome = authoredOutcome(editor, changeId, incarnation);",
       "TS2304 | const outcome = authoredOutcome(editor, changeId, incarnation);",
-      "TS2304 | const page = authoredChanges(editor, { authorId: \"alice\", limit: 50 });",
       "TS2304 | const related = result.with.flatMap((id) => authoredChange(editor, id) ?? []);",
       "TS2304 | const result = authoredDecide(editor, {",
       "TS2304 | groups: [card],",
@@ -92,7 +90,6 @@
     "content/docs/(guides)/clipboard.mdx": [
       "TS18004 | await cutClipboard(editor, { at });",
       "TS18004 | writeClipboardSlice(editor, dataTransfer, { slice });",
-      "TS18046 | const notes = slice.content",
       "TS2304 | \"note:1\": decodedNote,",
       "TS2304 | <EditorContent",
       "TS2304 | await cutClipboard(editor, { at });",
@@ -109,7 +106,6 @@
       "TS2304 | writeClipboardSelection(editor, dataTransfer);",
       "TS2304 | writeClipboardSlice(editor, dataTransfer, { slice });",
       "TS2304 | writeClipboardSlice(editor, dataTransfer, { slice });",
-      "TS7006 | .map((node) => nodeText(node))",
       "TS7006 | editor.update((tx) => {",
       "TS7006 | lifecycleErrorSink: (error) => {",
       "TS7031 | if (diagnostics.some(({ impact }) => impact === 'lossy')) {",
@@ -151,17 +147,10 @@
       "TS2304 | children: Descendant[];",
       "TS2304 | const commit = lastCommitGet(editor);",
       "TS2304 | const documentValue = valueGet(editor);",
-      "TS2304 | const editor = useCreateEditor({",
-      "TS2304 | const title = editor.read((state) => fieldGet(state, documentTitle));",
       "TS2304 | document: valueGet(editor),",
       "TS2304 | JSON.stringify(valueGet(editor))",
-      "TS2304 | plugins: [definePlugin(\"documentState\", { stateFields: [documentTitle] })],",
-      "TS2304 | plugins: [definePlugin(\"documentState\", { stateFields: [documentTitle] })],",
       "TS2304 | roots?: Record<string, Descendant[]>;",
       "TS2322 | history: \"skip\",",
-      "TS7006 | const title = editor.read((state) => fieldGet(state, documentTitle));",
-      "TS7006 | editor.update((tx) => {",
-      "TS7006 | editor.update((tx) => {",
       "TS7031 | onCommit={({ commit, editor }) => {",
       "TS7031 | onCommit={({ commit, editor }) => {"
     ],
@@ -236,15 +225,10 @@
       "TS2307 | import { readDocument, saveDocument } from \"./storage\";",
       "TS2307 | import { schema as generatedSchema } from \"./editor.generated\";",
       "TS2307 | import type { Value } from \"./editor.generated\";",
-      "TS2339 | [PLUGINS.trailingBlock]: {",
-      "TS2339 | const SingleBlockPlugin = definePlugin(PLUGINS.singleBlock, {",
       "TS7006 | threadIds: storedThreads.map((thread) => thread.id),",
       "TS7031 | export function DocumentEditor({ initialValue }) {"
     ],
-    "content/docs/(guides)/external-text.mdx": [
-      "TS18004 | adapter,",
-      "TS7006 | fallback: (children) => <code>{children}</code>,"
-    ],
+    "content/docs/(guides)/external-text.mdx": ["TS18004 | adapter,"],
     "content/docs/(guides)/form.mdx": [
       "TS2304 | </FieldDescription>",
       "TS2304 | <FieldDescription>",
@@ -296,14 +280,9 @@
       "TS2304 | | ([Extract<N, ElementNode>] extends [never] ? never : ElementIdTarget);",
       "TS2304 | const [start, end] = rangeEdges(range);",
       "TS2304 | const backward = rangeIsBackward(range);",
-      "TS2304 | const blockRange = editor.read((state) => rangesGet(state, [0]));",
       "TS2304 | const collapsed = rangeIsCollapsed(range);",
-      "TS2304 | const end = editor.read((state) => pointsEnd(state, [0]));",
-      "TS2304 | const fullSelection = editor.read((state) => selectionGet(state));",
       "TS2304 | const path = nodesPath(editor, calloutElement);",
       "TS2304 | const path = nodesPath(editor, calloutElement);",
-      "TS2304 | const range = editor.read((state) => selectionGet(state));",
-      "TS2304 | const start = editor.read((state) => pointsStart(state, [0]));",
       "TS2304 | editor.update((tx) => { nodesSet(tx, { icon: 'info' }, { at: { id: 'callout-1' } }); });",
       "TS2304 | editor.update((tx) => { nodesSet(tx, { icon: 'info' }, { at: calloutElement }); });",
       "TS2304 | editor.update((tx) => { nodesSet(tx, { icon: 'info' }, { at: calloutElement }); });",
@@ -342,20 +321,9 @@
       "TS2307 | import { CounterPlugin } from './counter-plugin';",
       "TS2307 | import { CounterPlugin } from './counter-plugin';",
       "TS2307 | import { CounterPlugin } from './counter-plugin';",
-      "TS2307 | import { FocusModePlugin } from './focus-mode-plugin';",
-      "TS2339 | keyDown: ({ event, name, store }) => {",
-      "TS2339 | keyDown: ({ event, name, store }) => {",
-      "TS2339 | read: ({ state, viewStoreOf }) => ({",
-      "TS2339 | update: ({ tx, viewStoreOf }) => ({",
-      "TS2769 | const enabled = useViewStore(FocusModePlugin, 'enabled');",
-      "TS7006 | (state) => state.count",
-      "TS7006 | const status = usePluginStore(CounterPlugin, (state) =>",
-      "TS7006 | label: (state) => `Count: ${state.count}`,",
-      "TS7006 | store.set((state) => {",
-      "TS7006 | viewStoreOf(tx).set((draft) => {"
+      "TS2307 | import { FocusModePlugin } from './focus-mode-plugin';"
     ],
     "content/docs/(guides)/plugin-input-rules.mdx": [
-      "TS1345 | if (!nodesReplace(tx, {",
       "TS2304 | ) => ReturnType<TransformInputRuleContext['decline']> | undefined;",
       "TS2304 | }): InsertTextInputRule;",
       "TS2304 | }): InsertTextInputRule;",
@@ -378,26 +346,14 @@
       "TS2304 | marks?: readonly (PluginReference | string)[];",
       "TS2304 | path: Path;",
       "TS2339 | if (!tx.list.set({ at: blockPath, type: 'bulleted' })) return decline();",
-      "TS2353 | enabled: ({ editor }) => editor.plugin(BaseCodeBlockPlugin).installed,",
       "TS2391 | function createBlockFenceInputRule<TMatch>(config: {",
       "TS2391 | function createMarkInputRule(config: {",
       "TS2391 | function createTextSubstitutionInputRule(config: {",
       "TS7031 | enabled: ({ editor }) => !isInsideCallout(editor),",
-      "TS7031 | enabled: ({ editor }) => !isInsideSomeCustomContainer(editor),",
-      "TS7031 | enabled: ({ editor }) => editor.plugin(BaseCodeBlockPlugin).installed,"
+      "TS7031 | enabled: ({ editor }) => !isInsideSomeCustomContainer(editor),"
     ],
     "content/docs/(guides)/plugin-methods.mdx": [
-      "TS2304 | editor.update.highlight.clear({ at: bodyBlock }); // clears one primary-document block",
-      "TS2307 | import { CounterPlugin } from './counter-plugin';",
-      "TS2339 | editor.update.highlight.clear(); // clears highlights across the header",
-      "TS2339 | editor.update.highlight.clear({ at: bodyBlock }); // clears one primary-document block",
-      "TS2339 | update: ({ store, tx }) => ({",
-      "TS2769 | const doubled = usePluginStore(CounterPlugin, 'doubled', 2);",
-      "TS2769 | const isEven = usePluginStore(CounterPlugin, 'isEven');",
-      "TS7006 | doubled: (state, factor: number) => state.value * factor,",
-      "TS7006 | isEven: (state) => state.value % 2 === 0,",
-      "TS7006 | locate: (input, place) => {",
-      "TS7006 | locate: (input, place) => {"
+      "TS2307 | import { CounterPlugin } from './counter-plugin';"
     ],
     "content/docs/(guides)/plugin-rules.mdx": [
       "TS2304 | BoldPlugin.configure({",
@@ -461,23 +417,14 @@
       "TS7031 | start: ({ node }) =>"
     ],
     "content/docs/(guides)/plugin-shortcuts.mdx": [
-      "TS2304 | editor: Editor;",
-      "TS2307 | import { useShortcutProps } from '@/hooks/use-shortcut-props';",
-      "TS2339 | return plugin.shortcuts.tab?.handler?.(context);"
+      "TS2307 | import { useShortcutProps } from '@/hooks/use-shortcut-props';"
     ],
     "content/docs/(guides)/plugin.mdx": [
-      "TS18046 | state.count += 1;",
-      "TS2304 | component: NoticeElement,",
-      "TS2304 | const plugins = [CodeBlockPlugin, CodeHighlightPlugin];",
       "TS2304 | const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];",
       "TS2304 | const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];",
       "TS2304 | const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];",
-      "TS2304 | dependencies: [CodeBlockPlugin],",
-      "TS2304 | dependencies: [ParagraphPlugin, ListPlugin],",
-      "TS2304 | dependencies: [ParagraphPlugin, ListPlugin],",
       "TS2304 | editor.state.schema.isBlockContent(element);",
       "TS2322 | initial: false,",
-      "TS2339 | commit: ({ editor, snapshot }) => {",
       "TS2339 | const CustomSyncPlugin = SyncPlugin.require('storage').map({",
       "TS7031 | click: ({ store }) => {",
       "TS7031 | commit: ({ commit }) => {"
@@ -695,7 +642,6 @@
       "TS2304 | uploadSubmit(editor, files, { slot: draftKey });",
       "TS2304 | uploadSubmit(editor, files, { slot: draftKey });",
       "TS2353 | maxBytes: 16 * 1024 * 1024,",
-      "TS7031 | contributions: [transferVeto.of(({ payload }) => payload.kind === 'files')],",
       "TS7031 | dragOver: ({ event }) => {",
       "TS7031 | drop: ({ event }) => {"
     ],
@@ -758,7 +704,6 @@
       "TS2322 | {lane.stablePrefix}",
       "TS2339 | const promoted = commit.annotation(speculativePromotion);",
       "TS2345 | const unsubscribe = subscribeSpeculativeLanes(editor, (lanes) => {",
-      "TS2353 | filter: aiVisibilityFilter,",
       "TS7006 | const unsubscribe = subscribeSpeculativeLanes(editor, (lanes) => {"
     ],
     "content/docs/(plugins)/(ai)/deep-research.mdx": [
@@ -1129,12 +1074,6 @@
       "TS2304 | tableSetBorders(tx, {",
       "TS2345 | tableInsertRow(editor, { at: selected.focus, before: true });"
     ],
-    "content/docs/(plugins)/(elements)/toc.mdx": [
-      "TS2304 | AppTocPlugin.configure({ component: TocElementStatic }),",
-      "TS2307 | import { AppTocPlugin } from '@/components/editor/app-toc-plugin';",
-      "TS2307 | import { AppTocPlugin } from '@/components/editor/app-toc-plugin';",
-      "TS2322 | readTocHeadings({ editor, state }).filter((heading) => heading.level <= 3),"
-    ],
     "content/docs/(plugins)/(functionality)/(combobox)/combobox.mdx": [
       "TS2304 | nodesInsert(tx, {",
       "TS2307 | import { HashtagCombobox, HashtagElement } from './hashtag-components';",
@@ -1159,12 +1098,7 @@
       "TS2304 | to: { edge: 'after', key: editor.key(target) },",
       "TS2304 | transferMove(editor, { announce: 'Moved beside', nodes: [editor.key(element)], to });",
       "TS2304 | transferMove(editor, { announce: 'Moved beside', nodes: [editor.key(element)], to });",
-      "TS2304 | transferMove(editor, { announce: 'Moved down', to: 'next' });",
-      "TS2339 | around(editorReads.transfer.adopt, ({ input, next }) => {",
-      "TS7006 | ...input.payload.nodes.flatMap((dropped, index) =>",
-      "TS7006 | ...input.payload.nodes.flatMap((dropped, index) =>",
-      "TS7031 | transferVeto.of(({ edge, target: [node] }) => edge === 'before' && node.pinned === true),",
-      "TS7031 | transferVeto.of(({ edge, target: [node] }) => edge === 'before' && node.pinned === true),"
+      "TS2304 | transferMove(editor, { announce: 'Moved down', to: 'next' });"
     ],
     "content/docs/(plugins)/(functionality)/find.mdx": [
       "TS18004 | const decorations = createSearchDecorationSource(controller, { viewport });",
@@ -1187,11 +1121,7 @@
     "content/docs/(plugins)/(functionality)/lock.mdx": [
       "TS2304 | const isBlockOwnLocked = useIsOwnLocked(elementKey);",
       "TS2304 | toggleLock(tx, { at: blockKey });",
-      "TS2322 | authorize: ({ token }) => ({ access: 'edit', actor: token, decide: true }),",
-      "TS2339 | lockWriteExemption.of(",
-      "TS7006 | modifications.every((modification) => modification.key === 'checked')",
-      "TS7031 | ({ element, modifications }) =>",
-      "TS7031 | ({ element, modifications }) =>"
+      "TS2322 | authorize: ({ token }) => ({ access: 'edit', actor: token, decide: true }),"
     ],
     "content/docs/(plugins)/(functionality)/navigation-feedback.mdx": [
       "TS2304 | const selection = selectionGet(editor);",
@@ -1201,8 +1131,6 @@
       "TS2304 | const selectedEntry = nodesAbove(editor);",
       "TS2304 | entry.node.type === CUSTOM_ELEMENT ||",
       "TS2304 | nodesSome(editor, {",
-      "TS2345 | editor.state.schema.isVoid(entry.node),",
-      "TS2345 | isTabbable: ({ editor, entry }) => editor.state.schema.isVoid(entry.node),",
       "TS7006 | match: (node) => editor.state.schema.isVoid(node),"
     ],
     "content/docs/(plugins)/(functionality)/toolbar.mdx": [
@@ -1211,8 +1139,6 @@
       "TS2304 | <Editor />",
       "TS2304 | <EditorContainer>",
       "TS2304 | <EditorFrame className=\"h-[650px]\">",
-      "TS2304 | blockquoteToggle(tx);",
-      "TS2304 | const quote = editor.plugin(BaseBlockquotePlugin);",
       "TS2305 | import { CustomIcon } from 'lucide-react';",
       "TS2307 | import { useFloatingRect } from '@/hooks/use-floating-rect';"
     ],
@@ -1227,8 +1153,7 @@
       "TS2304 | getAuthor: (userId) => users[userId],",
       "TS2304 | getAuthor: (userId) => users[userId],",
       "TS2304 | originals: importedOriginals,",
-      "TS2304 | source: importedSource,",
-      "TS7031 | text: ({ node }) => `[${node.label}]`,"
+      "TS2304 | source: importedSource,"
     ],
     "content/docs/(plugins)/(serializing)/html.mdx": [
       "TS2304 | | { ok: false; diagnostics: [HtmlErrorDiagnostic, ...HtmlDiagnostic[]] };",
@@ -1298,15 +1223,13 @@
     ],
     "content/docs/(plugins)/(styles)/clear-formatting.mdx": [
       "TS2304 | formattingClear(editor, {",
-      "TS2304 | formattingClear(editor);",
-      "TS7031 | shade: ({ node }) => node.type === \"callout\","
+      "TS2304 | formattingClear(editor);"
     ],
     "content/docs/(plugins)/(styles)/format-painter.mdx": [
       "TS2304 | const format = formatPainterCapture(editor, { at: source });",
       "TS2304 | const format = formatPainterCapture(editor, { at: source });",
       "TS2304 | formattingApply(editor, format, { at: target });",
-      "TS2304 | formattingApply(editor, format, { at: target });",
-      "TS7031 | type: ({ node }) => node.type === \"callout\","
+      "TS2304 | formattingApply(editor, format, { at: target });"
     ],
     "content/docs/(plugins)/(styles)/indent.mdx": [
       "TS2304 | <ToolbarButton onClick={() => indentDecrease(editor)}>Outdent</ToolbarButton>",
@@ -1325,18 +1248,6 @@
       "TS2304 | pageFlowSetKeepLinesTogether(editor, true);",
       "TS2304 | pageFlowSetKeepWithNext(editor, true);"
     ],
-    "content/docs/(plugins)/(styles)/list.mdx": [
-      "TS2304 | indentDecrease(editor);",
-      "TS2304 | indentIncrease(editor);",
-      "TS2304 | listClear(editor);",
-      "TS2304 | listContinue(editor);",
-      "TS2304 | listInsert(editor, { type: 'numbered' }, { replaceEmpty: true, select: true });",
-      "TS2304 | listIsActive(editor, { style: 'upper-roman', type: 'numbered' });",
-      "TS2304 | listIsActive(editor, { type: 'numbered' });",
-      "TS2304 | listRestart(editor, { start: 4 });",
-      "TS2304 | listRestart(editor);",
-      "TS2304 | listUpsert(editor, { type: 'task' });"
-    ],
     "content/docs/(plugins)/(styles)/text-align.mdx": [
       "TS2304 | textAlignClear(editor, { at: [] });",
       "TS2304 | textAlignSet(editor, \"center\");"
@@ -1344,11 +1255,7 @@
     "content/docs/api/anchor.mdx": [
       "TS1108 | if (!selection) return;",
       "TS2304 | const inOtherView = target.resolve(otherView);",
-      "TS2304 | const selection = selectionGet(editor);",
-      "TS2304 | const target = tx.anchor(range, {",
-      "TS2304 | if (mapped) selectionSet(tx, mapped);",
-      "TS2304 | textDelete(tx, { at: range });",
-      "TS2304 | textDelete(tx, { at: range });"
+      "TS2304 | const selection = selectionGet(editor);"
     ],
     "content/docs/api/compiler.mdx": [
       "TS2304 | const contract = readEditorSchemaContract(storedPayload);",
@@ -1400,21 +1307,7 @@
       "TS2307 | import { QuotePlugin } from \"@/components/editor/quote-plugin\";"
     ],
     "content/docs/api/core/plate-plugin.mdx": [
-      "TS2304 | ) => HandlerReturnType;",
-      "TS2304 | ) => HandlerReturnType;",
-      "TS2304 | ctx: PluginContext & EditorNodeChangeContext<Editor>",
-      "TS2304 | ctx: PluginContext & EditorNodeChangeContext<Editor>",
-      "TS2304 | ctx: PluginContext & EditorNodeChangeContext<Editor>",
-      "TS2304 | ctx: PluginContext & EditorTextChangeContext<Editor>",
-      "TS2304 | ctx: PluginContext & EditorTextChangeContext<Editor>",
-      "TS2304 | ctx: PluginContext & EditorTextChangeContext<Editor>",
-      "TS2304 | HeadingPlugin.configure({",
-      "TS2304 | run: () => selectionCollapse(tx),",
-      "TS2304 | type MyDefinition = DefinitionOf<typeof MyPlugin>;",
-      "TS7006 | (state) => state.active",
-      "TS7031 | useViewElementAttributes({ editor, plugin, view }) {",
-      "TS7031 | useViewElementAttributes({ editor, plugin, view }) {",
-      "TS7031 | useViewElementAttributes({ editor, plugin, view }) {"
+      "TS2304 | HeadingPlugin.configure({"
     ],
     "content/docs/api/document-change.mdx": [
       "TS18046 | const changedBlocks = commit.changed.topLevelRanges();",
@@ -1433,9 +1326,6 @@
       "TS2304 | content: parsedContent,",
       "TS2304 | refreshAnchoredIndexes(movedAnchors, movedRoots);",
       "TS2304 | refreshDocumentConsumers(changedBlocks, changedNodeKeys);",
-      "TS2304 | tx.changes.apply(DocumentChange.fromJSON(message.change));",
-      "TS2304 | tx.changes.apply(DocumentChange.fromJSON(message.change));",
-      "TS2339 | tx.changes.apply(DocumentChange.fromJSON(message.change));",
       "TS7031 | transactionChange: ({ changed }) => {"
     ],
     "content/docs/api/editor-api.mdx": [
@@ -1444,48 +1334,34 @@
       "TS2304 | children: Descendant[];",
       "TS2304 | const body = childrenGet(editor);",
       "TS2304 | const callout = nodesFind(editor, { type: \"callout\" });",
-      "TS2304 | const children = nodesChildren(state);",
       "TS2304 | const containsTitle = selectionContains(editor, [0]);",
-      "TS2304 | const direct = editor.state.schema.isInline(element);",
       "TS2304 | const documentValue = valueGet(editor);",
       "TS2304 | const draftRoots = rootsGet(tx);",
       "TS2304 | const editor = createEditor({ plugins: [myPlugin] as const });",
       "TS2304 | const endsBlock = selectionIsAtBlockEnd(editor);",
       "TS2304 | const envelope = persistedGet(editor);",
       "TS2304 | const envelopeWithSelection = persistedGet(editor, { selection: true });",
-      "TS2304 | const feature = definePluginCompartment(\"feature\");",
-      "TS2304 | const first = nodesGet(state, [0]);",
       "TS2304 | const footer = rootGet(editor, \"footer\");",
-      "TS2304 | const grouped = editor.read((state) => schemaGet(state).isInline(element));",
-      "TS2304 | const grouped = editor.read((state) => schemaGet(state).isInline(element));",
       "TS2304 | const html = htmlParse(editor, source);",
       "TS2304 | const html = htmlParse(editor, source);",
       "TS2304 | const inline = markdownParseInline(editor, source);",
       "TS2304 | const inline = markdownParseInline(editor, source);",
       "TS2304 | const inserted = editor.update((tx) => sliceReplace(tx, importedSlice));",
       "TS2304 | const inserted = editor.update((tx) => sliceReplace(tx, importedSlice));",
-      "TS2304 | const isCollapsed = selectionIsCollapsed(state);",
       "TS2304 | const isExpanded = selectionIsExpanded(editor);",
       "TS2304 | const isInline = editor.state.schema.isInline(element);",
       "TS2304 | const markdown = markdownParse(editor, source);",
       "TS2304 | const markdown = markdownParse(editor, source);",
-      "TS2304 | const marks = marksGet(state);",
       "TS2304 | const output = markdownSerialize(editor, {",
       "TS2304 | const path = nodesPath(editor, element);",
       "TS2304 | const path = nodesPath(editor, element);",
-      "TS2304 | const range = rangesGet(state, []);",
       "TS2304 | const removePlugin = editor.install(runtimePlugin);",
-      "TS2304 | const schema = schemaGet(state);",
-      "TS2304 | const selection = editor.read((state) => selectionGet(state));",
       "TS2304 | const selection = selectionGet(editor);",
       "TS2304 | const spansBlocks = selectionIsAcrossBlocks(editor);",
-      "TS2304 | const start = pointsStart(state, []);",
       "TS2304 | const startsBlock = selectionIsAtBlockStart(editor);",
       "TS2304 | const startsHeading = selectionIsAtBlockStart(editor, {",
       "TS2304 | const tableNode = nodesFind(editor, {",
       "TS2304 | const text = textString(editor, []);",
-      "TS2304 | const title = editor.read((state) => fieldGet(state, documentTitle));",
-      "TS2304 | const title = editor.read((state) => fieldGet(state, documentTitle));",
       "TS2304 | document: valueGet(editor),",
       "TS2304 | DocumentChange.fromJSON(value);",
       "TS2304 | editor.update((tx) => { tx.run(InsertText, { text: \"Title\" }); });",
@@ -1500,33 +1376,26 @@
       "TS2304 | focusEditor(editor);",
       "TS2304 | if (!nodesIsContent(tx, column)) return;",
       "TS2304 | indentIncrease(editor); // indents the selected footer blocks",
-      "TS2304 | inline: schema.isInline(element),",
       "TS2304 | insertClipboardData(editor, dataTransfer);",
       "TS2304 | insertClipboardData(editor, dataTransfer);",
       "TS2304 | isElementNode(value);",
-      "TS2304 | isolating: schema.isIsolating(element),",
       "TS2304 | isTextNode(value);",
       "TS2304 | linkUpsert(editor, { url });",
       "TS2304 | linkUpsert(editor, { url });",
       "TS2304 | linkUpsert(tx, { url });",
       "TS2304 | linkUpsert(tx, { url });",
       "TS2304 | nodesChildren(tx, groupPath).forEach((column, index) => {",
-      "TS2304 | nodesChildren(tx, groupPath).forEach((column, index) => {",
       "TS2304 | nodesSet(tx, { type: \"heading\" });",
       "TS2304 | nodesSet(tx, { width: 1 }, { at: [...groupPath, index] });",
       "TS2304 | nodesSet(tx, { width: 1 }, { at: [...groupPath, index] });",
       "TS2304 | nodeText(node);",
       "TS2304 | nodeText(node);",
-      "TS2304 | object: schema.isObject(element),",
       "TS2304 | pathNext(path);",
-      "TS2304 | plugins: [feature.of(readModeRuntimePlugin)] as const,",
       "TS2304 | pointEquals(point, other);",
       "TS2304 | pointEquals(point, other);",
       "TS2304 | pointEquals(point, other);",
-      "TS2304 | rangeIsCollapsed(range);",
       "TS2304 | rangeIsCollapsed(range);",
       "TS2304 | records?: EditorDocumentRecords;",
-      "TS2304 | removePlugin({ migrate: ({ document }) => withoutMyNodes(document) });",
       "TS2304 | roots?: Readonly<Record<string, Descendant[]>>;",
       "TS2304 | rootsCreate(tx, \"aside:1\", [",
       "TS2304 | save(valueGet(editor));",
@@ -1539,17 +1408,9 @@
       "TS2304 | syncSelection(commit.selectionAfter);",
       "TS2304 | tags?: EditorUpdateTag | readonly EditorUpdateTag[];",
       "TS2304 | tags?: EditorUpdateTag | readonly EditorUpdateTag[];",
-      "TS2304 | textInsert(tx, \"Saved\")",
-      "TS2304 | textInsert(tx, \"Saved\");",
       "TS2304 | textInsert(tx, \"Title\");",
-      "TS2304 | tx.plugins.reconfigure(feature, writeModeRuntimePlugin);",
-      "TS2304 | tx.setField(documentTitle, \"Q3 Launch Brief\");",
       "TS2304 | type NodeTarget<N extends Descendant = Descendant> = Location | N;",
-      "TS2304 | type NodeTarget<N extends Descendant = Descendant> = Location | N;",
-      "TS2304 | void: schema.isVoid(element),",
-      "TS7006 | nodesChildren(tx, groupPath).forEach((column, index) => {",
-      "TS7006 | nodesChildren(tx, groupPath).forEach((column, index) => {",
-      "TS7031 | removePlugin({ migrate: ({ document }) => withoutMyNodes(document) });"
+      "TS2304 | type NodeTarget<N extends Descendant = Descendant> = Location | N;"
     ],
     "content/docs/api/editor-transforms.mdx": [
       "TS2304 | }, { after: calloutElement, select: true }));",
@@ -1576,12 +1437,9 @@
       "TS2304 | selectionSetNodes(tx, blocks);",
       "TS2304 | textDelete(tx, { reverse: true, unit: \"word\" });",
       "TS2304 | textInsert(tx, \"Hello\");",
-      "TS2304 | tx.changes.apply(DocumentChange.fromJSON(remoteChange));",
-      "TS2304 | tx.changes.apply(DocumentChange.fromJSON(remoteChange));",
       "TS2304 | tx.setField(documentTitle, \"Q3 Launch Brief\");",
       "TS2304 | type?: NodeTypeSelector;",
       "TS2304 | valueReplace(tx, {",
-      "TS2339 | tx.changes.apply(DocumentChange.fromJSON(remoteChange));",
       "TS2488 | const [callout] = inserted;",
       "TS7006 | editor.update((tx) => blocksSet(tx, (node) =>"
     ],

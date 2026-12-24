@@ -1,13 +1,19 @@
 import { isSafeObjectKey } from '../core/clone';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
+import type { Facet, Plugin } from '../core/facet';
 import {
-  type AnyPlugin,
-  type CompiledKit,
-  type CompiledPluginEntry,
-  createKit,
-} from '../core/plugins';
+  componentFacet,
+  domElementSpecFacet,
+  editOnlyFacet,
+  injectFacet,
+  schemaFacet,
+  slotFacet,
+} from '../core/facets';
+import { type CompiledPlugins, compilePlugins, isPlugin } from '../core/plugin';
 import {
+  type CompiledSchema,
+  compileSchema,
   EditorSchemaValidationError,
   type SchemaIdentityConfig,
 } from '../core/schema';
@@ -18,6 +24,7 @@ import {
   type Path,
   type TextNode,
 } from '../core/types';
+import { collectSchemaContributions } from '../core/validate';
 import { isUnsafeStyleAttr, VOID_TAGS } from '../html/core-html';
 import type {
   EditorLeafProps,
@@ -26,22 +33,99 @@ import type {
   StaticStyleProperties,
 } from './types';
 
+export interface StaticKit {
+  readonly explicitSchemaConfig?: SchemaIdentityConfig;
+  readonly plugins: CompiledPlugins;
+  readonly schema: CompiledSchema;
+}
+
+export const isLiveEditor = (source: unknown): source is Editor =>
+  Boolean(
+    source &&
+    typeof source === 'object' &&
+    !Array.isArray(source) &&
+    '~state' in source &&
+    'state' in source
+  );
+
+const STATIC_KIT_CACHE =
+  /*#__PURE__*/
+  new WeakMap<CompiledPlugins, StaticKit>();
+
+export const staticKitFromEditor = (editor: Editor): StaticKit => {
+  const { plugins, schema } = editor.state;
+  let kit = STATIC_KIT_CACHE.get(plugins);
+  if (!kit || kit.schema !== schema) {
+    kit = { plugins, schema };
+    STATIC_KIT_CACHE.set(plugins, kit);
+  }
+  return kit;
+};
+
+export function withOverriddenFacet<Out>(
+  plugins: CompiledPlugins,
+  targetFacet: Facet<any, Out>,
+  overrideValue: Out
+): CompiledPlugins {
+  return {
+    ...plugins,
+    getFacet: <T>(token: {
+      readonly combine: (values: readonly any[]) => T;
+    }): T =>
+      (token as unknown) === (targetFacet as unknown)
+        ? (overrideValue as unknown as T)
+        : plugins.getFacet(token),
+  };
+}
+
 export function compileStaticKit(
-  plugins: readonly AnyPlugin[],
+  plugins: readonly Plugin[],
   schema?: SchemaIdentityConfig
-) {
-  return createKit(plugins, { schema });
+): StaticKit {
+  const compiled = compilePlugins(plugins);
+  const inputs = collectSchemaContributions(
+    compiled.getFacet(schemaFacet),
+    schema,
+    compiled.pluginKeys,
+    compiled.pluginOptions
+  );
+  const compiledSchema = compileSchema(inputs.defs, inputs.schemaConfig);
+  return {
+    ...(schema ? { explicitSchemaConfig: schema } : {}),
+    plugins: compiled,
+    schema: compiledSchema,
+  };
 }
 
 export const EMPTY_STATIC_KIT = compileStaticKit([]);
 
-export function staticRender(entry: CompiledPluginEntry) {
-  return editOnly(entry, 'render')
-    ? {}
-    : {
-        ...entry.handle.spec.render,
-        ...(entry.options.render as Record<string, unknown> | undefined),
-      };
+export function staticRender(
+  plugins: CompiledPlugins,
+  key: string
+): Record<string, unknown> {
+  if (editOnly(plugins.getFacet(editOnlyFacet), key, 'render')) return {};
+  const opts = plugins.pluginOptions.get(key);
+  const optRender =
+    opts?.render && typeof opts.render === 'object'
+      ? (opts.render as Record<string, unknown>)
+      : undefined;
+  let facetRender: Record<string, unknown> | undefined;
+  for (const [token, vals] of plugins.facetValues) {
+    if (token.name !== 'platejs:reactRender') continue;
+    for (const entry of vals as ReadonlyArray<{
+      readonly pluginKey?: string;
+      readonly render?: Record<string, unknown>;
+    }>) {
+      if (
+        entry?.pluginKey === key &&
+        entry.render &&
+        typeof entry.render === 'object'
+      ) {
+        Object.assign((facetRender ??= {}), entry.render);
+      }
+    }
+  }
+  return optRender || facetRender ? { ...optRender, ...facetRender } : {};
 }
 
 export function mergeAttributes(
@@ -64,7 +148,7 @@ export function mergeAttributes(
 }
 
 export function validateStaticDocument(
-  kit: CompiledKit,
+  kit: StaticKit,
   doc: DocumentValue,
   fragment = false
 ) {
@@ -141,17 +225,21 @@ export function escapeHtmlText(text: string): string {
 }
 
 export function stripEditOnlyInjects(
-  kit: CompiledKit | undefined
-): CompiledKit | undefined {
-  if (!kit || kit.injects.length === 0) return kit;
-  const filtered = kit.injects.filter((entry) => {
-    const pluginEntry = kit.pluginsByKey.get(entry.pluginKey);
-    if (!pluginEntry) return true;
-    return !editOnly(pluginEntry, 'inject');
-  });
-  return filtered.length === kit.injects.length
+  kit: StaticKit | undefined
+): StaticKit | undefined {
+  if (!kit) return kit;
+  const injects = kit.plugins.getFacet(injectFacet);
+  if (injects.length === 0) return kit;
+  const editOnlyMap = kit.plugins.getFacet(editOnlyFacet);
+  const filtered = injects.filter(
+    (entry) => !editOnly(editOnlyMap, entry.pluginKey, 'inject')
+  );
+  return filtered.length === injects.length
     ? kit
-    : { ...kit, injects: filtered };
+    : {
+        ...kit,
+        plugins: withOverriddenFacet(kit.plugins, injectFacet, filtered),
+      };
 }
 
 export function collectPresentationComponents(
@@ -159,48 +247,22 @@ export function collectPresentationComponents(
 ): Map<string, (props: Record<string, unknown>) => unknown> {
   const map = new Map<string, (props: Record<string, unknown>) => unknown>();
   if (!presentation) return map;
-  const visit = (item: unknown): void => {
-    if (!item) return;
-    if (Array.isArray(item)) {
-      for (const child of item) visit(child);
-      return;
+  const compiled = compilePresentationKit(presentation);
+  if (compiled) {
+    for (const [key, comp] of compiled.plugins.getFacet(componentFacet)) {
+      if (typeof comp === 'function') {
+        map.set(key, comp as (props: Record<string, unknown>) => unknown);
+      }
     }
-    if (typeof item !== 'object') return;
-    const rec = item as Record<string, unknown>;
-    const handle =
-      rec.handle && typeof rec.handle === 'object'
-        ? (rec.handle as Record<string, unknown>)
-        : rec;
-    const spec =
-      handle.spec && typeof handle.spec === 'object'
-        ? (handle.spec as Record<string, unknown>)
-        : handle;
-    const opts =
-      rec.options && typeof rec.options === 'object'
-        ? (rec.options as Record<string, unknown>)
-        : null;
-    const comp =
-      typeof opts?.component === 'function'
-        ? (opts.component as (props: Record<string, unknown>) => unknown)
-        : typeof spec.component === 'function'
-          ? (spec.component as (props: Record<string, unknown>) => unknown)
-          : null;
-    if (!comp) return;
-    const rawNode =
-      spec.node && typeof spec.node === 'object'
-        ? (spec.node as Record<string, unknown>)
-        : null;
-    const elType =
-      typeof rawNode?.type === 'string' && rawNode.type.length > 0
-        ? rawNode.type
-        : typeof spec.key === 'string' && spec.key.length > 0
-          ? spec.key
-          : null;
-    if (elType) {
-      map.set(elType, comp);
+  } else if (typeof presentation === 'object' && !Array.isArray(presentation)) {
+    const rec = presentation as Record<string, unknown>;
+    if (typeof rec.key === 'string' && typeof rec.component === 'function') {
+      map.set(
+        rec.key,
+        rec.component as (props: Record<string, unknown>) => unknown
+      );
     }
-  };
-  visit(presentation);
+  }
   return map;
 }
 
@@ -454,34 +516,26 @@ const STATIC_REACT_ATTR_MAP: Readonly<Record<string, string>> = {
 
 export function compilePresentationKit(
   presentation: unknown
-): CompiledKit | undefined {
+): StaticKit | undefined {
   if (!presentation) return undefined;
   if (
     typeof presentation === 'object' &&
     !Array.isArray(presentation) &&
-    'domElementSpecs' in presentation &&
-    'injects' in presentation &&
-    'slots' in presentation
+    'plugins' in presentation &&
+    'schema' in presentation
   ) {
-    return presentation as CompiledKit;
+    return presentation as StaticKit;
   }
   if (!Array.isArray(presentation)) return undefined;
-  const flat: AnyPlugin[] = [];
+  const flat: Plugin[] = [];
   const collect = (item: unknown): void => {
     if (!item) return;
     if (Array.isArray(item)) {
       for (const child of item) collect(child);
       return;
     }
-    if (typeof item === 'object') {
-      const rec = item as Record<string, unknown>;
-      if (
-        ('spec' in rec && typeof rec.spec === 'object') ||
-        ('handle' in rec && typeof rec.handle === 'object') ||
-        typeof rec.key === 'string'
-      ) {
-        flat.push(item as AnyPlugin);
-      }
+    if (isPlugin(item)) {
+      flat.push(item);
     }
   };
   collect(presentation);
@@ -494,29 +548,34 @@ export function compilePresentationKit(
 }
 
 export function mergeStaticKits(
-  baseKit: CompiledKit | undefined,
-  presentationKit: CompiledKit | undefined
-): CompiledKit | undefined {
+  baseKit: StaticKit | undefined,
+  presentationKit: StaticKit | undefined
+): StaticKit | undefined {
   if (!baseKit) return presentationKit;
   if (!presentationKit) return baseKit;
 
-  const domElementSpecs = new Map(baseKit.domElementSpecs);
-  for (const [k, v] of presentationKit.domElementSpecs) {
+  const domElementSpecs = new Map(
+    baseKit.plugins.getFacet(domElementSpecFacet)
+  );
+  for (const [k, v] of presentationKit.plugins.getFacet(domElementSpecFacet)) {
     domElementSpecs.set(k, v);
   }
 
+  const presInjects = presentationKit.plugins.getFacet(injectFacet);
   const overriddenInjectKeys = new Set(
-    presentationKit.injects.map((entry) => entry.pluginKey)
+    presInjects.map((entry) => entry.pluginKey)
   );
   const injects = [
-    ...baseKit.injects.filter(
-      (entry) => !overriddenInjectKeys.has(entry.pluginKey)
-    ),
-    ...presentationKit.injects,
+    ...baseKit.plugins
+      .getFacet(injectFacet)
+      .filter((entry) => !overriddenInjectKeys.has(entry.pluginKey)),
+    ...presInjects,
   ];
 
-  const slots = new Map(baseKit.slots);
-  for (const [slotName, presEntries] of presentationKit.slots) {
+  const slots = new Map(baseKit.plugins.getFacet(slotFacet));
+  for (const [slotName, presEntries] of presentationKit.plugins.getFacet(
+    slotFacet
+  )) {
     const baseEntries = slots.get(slotName) ?? [];
     const presKeys = new Set(presEntries.map((e) => e.pluginKey));
     slots.set(slotName, [
@@ -525,11 +584,27 @@ export function mergeStaticKits(
     ]);
   }
 
+  const mergedPlugins: CompiledPlugins = {
+    ...baseKit.plugins,
+    getFacet: <T>(token: {
+      readonly combine: (values: readonly any[]) => T;
+    }): T => {
+      if ((token as unknown) === (domElementSpecFacet as unknown)) {
+        return domElementSpecs as unknown as T;
+      }
+      if ((token as unknown) === (injectFacet as unknown)) {
+        return injects as unknown as T;
+      }
+      if ((token as unknown) === (slotFacet as unknown)) {
+        return slots as unknown as T;
+      }
+      return baseKit.plugins.getFacet(token);
+    },
+  };
+
   return {
     ...baseKit,
-    domElementSpecs,
-    injects,
-    slots,
+    plugins: mergedPlugins,
   };
 }
 

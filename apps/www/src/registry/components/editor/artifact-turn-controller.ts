@@ -1,10 +1,11 @@
 'use client';
 
 import {
-  createEditorView,
+  createView,
   type EditorDocumentValue,
   type PluginReference,
   valueGet,
+  hasPlugin,
 } from 'platejs';
 import { decideChange, writeProposal } from 'platejs/ai';
 import {
@@ -621,7 +622,7 @@ export function useArtifactTurnController({
           : []
       );
       if (superseded.length > 0) {
-        createEditorView(liveEditor, { authorId: agentId }).update((tx) => {
+        createView(liveEditor, { authorId: agentId }).update((tx) => {
           tx.history.skip();
           authoredWithdraw(tx, superseded);
         });
@@ -695,8 +696,7 @@ export function useArtifactTurnController({
     let fingerprint = initialFingerprint;
     let editedDocument = false;
     const preTurnChangeIds = new Set<string>();
-    const initialAuthored = liveEditor?.plugin(AuthoredPlugin);
-    if (liveEditor && initialAuthored?.installed) {
+    if (liveEditor && hasPlugin(liveEditor, AuthoredPlugin)) {
       for (const item of authoredChanges(liveEditor).items) {
         preTurnChangeIds.add(item.id);
       }
@@ -849,8 +849,7 @@ export function useArtifactTurnController({
     let activeChangeIds: readonly string[] = [changeId];
     if (!editedDocument && !activeModality) {
       const syncedEditor = getBoundActiveEditor();
-      const authored = syncedEditor?.plugin(AuthoredPlugin);
-      if (syncedEditor && authored?.installed) {
+      if (syncedEditor && hasPlugin(syncedEditor, AuthoredPlugin)) {
         const readNewServerChangeIds = (): string[] => {
           const { items } = authoredChanges(syncedEditor);
           const present = items

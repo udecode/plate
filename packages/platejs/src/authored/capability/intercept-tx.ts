@@ -1,14 +1,39 @@
-import { applyStepsToValue, type Transaction } from '../../core';
+import {
+  applyStepsToValue,
+  blocksDuplicate,
+  blocksInsert,
+  blocksReset,
+  blocksSet,
+  breakExit,
+  breakInsert,
+  marksAdd,
+  marksRemove,
+  nodesInsert,
+  nodesMerge,
+  nodesMove,
+  nodesRemove,
+  nodesReplace,
+  nodesReplaceChildren,
+  nodesSet,
+  nodesSplit,
+  nodesUnwrap,
+  nodesWrap,
+  sliceDelete,
+  sliceReplace,
+  textDelete,
+  textDeleteBackward,
+  textDeleteForward,
+  textInsert,
+  toggleMark,
+  type Transaction,
+  valueReplace,
+} from '../../core';
 import { isTrustedEditorInit } from '../../core/trusted-remote';
+import { getTxDraft } from '../../core/tx-internal';
 import { GRID_UNSUPPORTED_MESSAGE } from '../contracts';
 import type { AuthoredProposeOptions } from '../contracts';
 import { readSuggestionsFromValue } from '../projection';
 import { buildRemapRecordSteps, stepAffectsPositions } from '../remap';
-import type {
-  AuthoredChange,
-  AuthoredDecision,
-  AuthoredResult,
-} from '../types';
 import {
   docHasAnyInlineAuthored,
   hasAnyRecordSuggestions,
@@ -19,7 +44,6 @@ import { installSuggestInterception } from './intercept-suggest';
 import {
   type AuthoredSession,
   effectiveMode,
-  getHostEditor,
   isPreviewViewActive,
   currentAuthorId,
   emitRefusal,
@@ -27,10 +51,40 @@ import {
 import {
   createTxContext,
   overrideMethod,
+  overrideVerb,
   restoreSavedEntries,
   type MutableTx,
   makeSugId,
 } from './tx-context';
+
+const PREVIEW_DROP_VERBS = [
+  textInsert,
+  textDelete,
+  textDeleteBackward,
+  textDeleteForward,
+  sliceDelete,
+  sliceReplace,
+  breakInsert,
+  breakExit,
+  marksAdd,
+  marksRemove,
+  toggleMark,
+  nodesInsert,
+  nodesMerge,
+  nodesMove,
+  nodesRemove,
+  nodesReplace,
+  nodesReplaceChildren,
+  nodesSet,
+  nodesSplit,
+  nodesUnwrap,
+  nodesWrap,
+  blocksDuplicate,
+  blocksInsert,
+  blocksReset,
+  blocksSet,
+  valueReplace,
+] as const;
 
 export function handleInterceptTx(
   session: AuthoredSession,
@@ -58,6 +112,9 @@ export function handleInterceptTx(
 
   const ctx = createTxContext(session, rawTx);
 
+  let activateProposeRef: ((opts?: AuthoredProposeOptions) => string) | null =
+    null;
+
   if (ctx.origTags && typeof ctx.origTags.add === 'function') {
     const origTagsAdd = ctx.origTags.add.bind(ctx.origTags);
     overrideMethod(ctx, 'tags', {
@@ -67,6 +124,12 @@ export function handleInterceptTx(
         if (tag === 'collaboration') {
           ctx.session.txCollaborationBypass = true;
           restoreSavedEntries(ctx);
+        } else if (
+          tag === 'authored:propose' &&
+          !ctx.txProposeActive &&
+          ctx.interceptionMode !== 'full'
+        ) {
+          activateProposeRef?.();
         }
       },
       has: (tag: string) => ctx.origTags.has?.(tag) ?? false,
@@ -117,58 +180,16 @@ export function handleInterceptTx(
     ] as const) {
       overrideMethod(ctx, k, dropMutation as MutableTx[typeof k]);
     }
-    if (ctx.origText && typeof ctx.origText === 'object') {
-      overrideMethod(ctx, 'text', {
-        ...ctx.origText,
-        delete: dropMutation,
-        deleteBackward: dropMutation,
-        deleteForward: dropMutation,
-        insert: dropMutation,
-      });
-    }
-    if (ctx.origSlice && typeof ctx.origSlice === 'object') {
-      overrideMethod(ctx, 'slice', {
-        ...ctx.origSlice,
-        delete: dropMutation,
-        replace: dropMutation,
-      });
-    }
-    if (ctx.origBreak && typeof ctx.origBreak === 'object') {
-      overrideMethod(ctx, 'break', {
-        ...ctx.origBreak,
-        insert: dropMutation,
-      });
-    }
-    if (ctx.origMarks && typeof ctx.origMarks === 'object') {
-      overrideMethod(ctx, 'marks', {
-        ...ctx.origMarks,
-        add: dropMutation,
-        remove: dropMutation,
-        set: dropMutation,
-        setStored: dropMutation,
-      });
-    }
-    if (ctx.origNodes && typeof ctx.origNodes === 'object') {
-      overrideMethod(ctx, 'nodes', {
-        ...ctx.origNodes,
-        insert: dropMutation,
-        move: dropMutation,
-        remove: dropMutation,
-        replace: dropMutation,
-        replaceChildren: dropMutation,
-        set: dropMutation,
-        split: dropMutation,
-        unset: dropMutation,
-        unwrap: dropMutation,
-        wrap: dropMutation,
+    for (const verb of PREVIEW_DROP_VERBS) {
+      overrideVerb(ctx, verb as (...args: any[]) => any, () => {
+        attemptedMutation = true;
+        return false;
       });
     }
     try {
       next();
     } finally {
-      for (const [key, orig] of ctx.savedEntries) {
-        (ctx.tx as unknown as Record<string, unknown>)[key] = orig;
-      }
+      restoreSavedEntries(ctx);
     }
     return undefined;
   }
@@ -181,28 +202,12 @@ export function handleInterceptTx(
           ? opts.id
           : undefined;
     const rawOptsRec = opts as Readonly<Record<string, unknown>> | undefined;
-    const proposeOpts = {
-      ...rawOptsRec,
-      authorId:
-        typeof rawOptsRec?.authorId === 'string' &&
-        rawOptsRec.authorId.length > 0
-          ? rawOptsRec.authorId
-          : currentAuthorId(ctx.session),
-    };
-    const resolvedId =
-      explicit ??
-      (ctx.origAuthoredPropose && !ctx.session.options.createChangeId
-        ? String(ctx.origAuthoredPropose(proposeOpts))
-        : makeSugId(ctx, proposeOpts.authorId));
-    if (
-      ctx.origAuthoredPropose &&
-      (explicit || ctx.session.options.createChangeId)
-    ) {
-      ctx.origAuthoredPropose({
-        ...proposeOpts,
-        id: resolvedId,
-      });
-    }
+    const authorId =
+      typeof rawOptsRec?.authorId === 'string' && rawOptsRec.authorId.length > 0
+        ? rawOptsRec.authorId
+        : currentAuthorId(ctx.session);
+    const resolvedId = explicit ?? makeSugId(ctx, authorId);
+    ctx.origTags?.add?.('authored:propose');
     ctx.txProposeActive = true;
     ctx.txProposeGroupId = resolvedId;
     ctx.txProposeData =
@@ -212,6 +217,7 @@ export function handleInterceptTx(
     }
     return resolvedId;
   };
+  activateProposeRef = activatePropose;
 
   const prevActiveTx = ctx.session.activeTx;
   ctx.session.activeTx = { pushStep: ctx.origPushStep, tx: ctx.rawTx };
@@ -222,76 +228,21 @@ export function handleInterceptTx(
       snapshot.set(key, ctx.tx[key]);
       (ctx.tx as unknown as Record<string, unknown>)[key] = orig;
     }
+    const draft = getTxDraft(ctx.rawTx);
+    const savedInterceptors = draft.verbInterceptors;
+    const savedHasInterceptors = draft.hasInterceptors;
+    draft.verbInterceptors = undefined;
+    draft.hasInterceptors = false;
     return () => {
       for (const [key, fn] of snapshot) {
         (ctx.tx as unknown as Record<string, unknown>)[key] = fn;
       }
+      draft.verbInterceptors = savedInterceptors;
+      draft.hasInterceptors = savedHasInterceptors;
     };
   };
   const prevActivator = ctx.session.activeTxProposeActivator;
   ctx.session.activeTxProposeActivator = activatePropose;
-  const prevAuthoredObj = ctx.tx.authored;
-  if (ctx.tx.authored && typeof ctx.tx.authored === 'object') {
-    ctx.tx.authored = {
-      ...ctx.tx.authored,
-      decide: (
-        id: string | AuthoredDecision,
-        action?: 'accept' | 'reject'
-      ): AuthoredResult | undefined => {
-        const editor = getHostEditor(ctx.session);
-        if (!editor) return { ids: [], status: 'invalid' };
-        const authoredEntry = editor.kit.pluginsByKey.get('authored');
-        if (!authoredEntry) return { ids: [], status: 'invalid' };
-        const plugin = editor.plugin(authoredEntry.handle) as unknown as {
-          readonly commands: {
-            readonly decide: (
-              d: AuthoredDecision | readonly AuthoredDecision[]
-            ) => AuthoredResult | undefined;
-          };
-        };
-        if (typeof id === 'object') {
-          return plugin.commands.decide(id);
-        }
-        if (action !== 'accept' && action !== 'reject') {
-          return { ids: [], status: 'invalid' };
-        }
-        const change = (
-          Reflect.get(plugin, 'api') as {
-            readonly change: (cid: string) => AuthoredChange | null;
-          }
-        ).change(id);
-        if (!change) return { ids: [], status: 'unchanged' };
-        const result = plugin.commands.decide({
-          action,
-          changes: [change],
-        });
-        if (result?.status !== 'applied') return result;
-        const key = JSON.stringify([id, change.createdAt]);
-        const events = ctx.tx.getValue().records?.['authored-events'];
-        if (events?.[key]) return result;
-        let clock = 1;
-        for (const event of Object.values(events ?? {})) {
-          if (
-            typeof event.lamport === 'number' &&
-            Number.isSafeInteger(event.lamport)
-          ) {
-            clock = Math.max(clock, event.lamport + 1);
-          }
-        }
-        ctx.origSetRecord('authored-events', key, {
-          author: change.authorId,
-          clock,
-          id: key,
-          lamport: clock,
-          member: { at: change.createdAt, change: id },
-          scope: 'doc',
-          vv: { doc: clock },
-        });
-        return result;
-      },
-      propose: activatePropose,
-    };
-  }
 
   if (effectiveMode(ctx.session) === 'suggesting') {
     installSuggestInterception(ctx, false);
@@ -307,7 +258,6 @@ export function handleInterceptTx(
       ctx.session.activeTx = prevActiveTx;
       ctx.session.activeRawTxRestorer = prevRawTxRestorer;
       ctx.session.activeTxProposeActivator = prevActivator;
-      ctx.tx.authored = prevAuthoredObj;
       restoreSavedEntries(ctx);
     }
     return undefined;
@@ -318,7 +268,9 @@ export function handleInterceptTx(
   if (ctx.session.sessionHasInlineAuthored === null) {
     ctx.session.sessionHasInlineAuthored = docHasAnyInlineAuthored(beforeValue);
   }
-  if (ctx.session.sessionHasInlineAuthored || hasBeforeSugs) {
+  if (ctx.origTags?.has?.('authored:propose') === true) {
+    activatePropose();
+  } else if (ctx.session.sessionHasInlineAuthored || hasBeforeSugs) {
     installEditingReviewInterception(ctx);
   }
   const beforeSuggestions = hasBeforeSugs
@@ -336,7 +288,6 @@ export function handleInterceptTx(
     ctx.session.activeTx = prevActiveTx;
     ctx.session.activeRawTxRestorer = prevRawTxRestorer;
     ctx.session.activeTxProposeActivator = prevActivator;
-    ctx.tx.authored = prevAuthoredObj;
     restoreSavedEntries(ctx);
   }
   if (ctx.session.allowInternalDecide) {

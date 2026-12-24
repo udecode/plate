@@ -710,22 +710,19 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
   </APIOptions>
 </API>
 
-通过 `const ai = editor.plugin(AIPlugin)` 调用命令：
+通过 `platejs/ai` 导出的独立辅助函数调用命令：
 
 | 方法 | 用途 |
 | --- | --- |
-| `ai.api.show()` | 在可写视图中打开菜单并记录 `anchorKey`，返回 `boolean`。 |
-| `ai.api.hide()` | 关闭菜单、丢弃未接受的草稿或建议并重置状态。 |
-| `ai.api.start(options)` | 在当前调用的根上启动新的草稿会话，并同步将 `status` 设为 `'streaming'`。 |
-| `ai.api.push(delta)` / `ai.api.set(markdown)` | 向活动会话追加 Markdown 增量或替换累计 Markdown。 |
-| `ai.api.pushTableCell(record)` | 按会话 `tableCells` 白名单应用单条 `{ ref, markdown }` 单元格更新。 |
-| `ai.api.finish()` / `ai.api.stop()` | 结束或中止流式传输，若保留了输出则进入 `'reviewing'` 状态。 |
-| `ai.api.apply(options?)` | 提交独立草稿（`mode` 可选 `'insert-below'` 或 `'replace'`），成功时关闭菜单。 |
-| `ai.api.accept()` / `ai.api.reject()` | 接受或拒绝当前待处理建议，成功时关闭菜单。 |
-| `ai.api.discard()` | 丢弃当前草稿或建议，但保持菜单打开。 |
-| `ai.api.setError(message)` | 记录或清空错误消息，并在处于 `'streaming'` 时退出流式状态。 |
-| `ai.api.findCommentRange(match)` | 在会话捕获的选区内定位 `{ content, blockRef? }` 对应的引用范围。 |
-| `ai.api.reset()` | 释放会话、丢弃未接受输出并重置所有 store 字段。 |
+| `aiStart(editor, options)` | 在当前调用的根上启动新的草稿会话，并同步将 `status` 设为 `'streaming'`。 |
+| `aiSet(editor, markdown)` | 替换活动会话中的累计 Markdown。 |
+| `aiPushTableCell(editor, record)` | 按会话 `tableCells` 白名单应用单条 `{ ref, markdown }` 单元格更新。 |
+| `aiFinish(editor)` | 结束流式传输，若保留了输出则进入 `'reviewing'` 状态。 |
+| `aiApply(editor, options?)` | 提交独立草稿（`mode` 可选 `'insert-below'` 或 `'replace'`），成功时关闭菜单。 |
+| `aiAccept(editor)` / `aiReject(editor)` | 接受或拒绝当前待处理建议，成功时关闭菜单。 |
+| `aiDiscard(editor)` | 丢弃当前草稿或建议，但保持菜单打开。 |
+| `aiSetError(editor, message)` | 记录或清空错误消息，并在处于 `'streaming'` 时退出流式状态。 |
+| `aiFindCommentRange(editor, match)` | 在会话捕获的选区内定位 `{ content, blockRef? }` 对应的引用范围。 |
 
 ### `useEditorAgent`
 

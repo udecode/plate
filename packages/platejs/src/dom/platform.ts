@@ -1,3 +1,5 @@
+import { getOrInit, isString } from '../core/plugin-utils';
+
 const appleNavigatorCache =
   /*#__PURE__*/
   new WeakMap<Navigator, boolean>();
@@ -30,22 +32,19 @@ function resolveNavigator(target?: unknown): Navigator | null {
 export function usesAppleDOMHotkeys(target?: unknown): boolean {
   const nav = resolveNavigator(target);
   if (!nav) return false;
-  const cached = appleNavigatorCache.get(nav);
-  if (cached !== undefined) return cached;
-  const ua = typeof nav.userAgent === 'string' ? nav.userAgent : '';
-  let result = false;
-  if (!/android/i.test(ua)) {
-    const navPlatform = typeof nav.platform === 'string' ? nav.platform : '';
-    const platform = (
-      navPlatform ||
-      (nav as { userAgentData?: { platform?: string } }).userAgentData
-        ?.platform ||
-      ua
-    ).toLowerCase();
-    result = /mac|iphone|ipad|ipod/.test(platform);
-  }
-  appleNavigatorCache.set(nav, result);
-  return result;
+  return getOrInit(appleNavigatorCache, nav, () => {
+    const ua = isString(nav.userAgent) ? nav.userAgent : '';
+    if (/android/i.test(ua)) return false;
+    const navPlatform = isString(nav.platform) ? nav.platform : '';
+    return /mac|iphone|ipad|ipod/.test(
+      (
+        navPlatform ||
+        (nav as { userAgentData?: { platform?: string } }).userAgentData
+          ?.platform ||
+        ua
+      ).toLowerCase()
+    );
+  });
 }
 
 /** Returns true when running in an iOS or iPadOS WebKit browser environment. */

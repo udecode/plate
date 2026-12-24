@@ -251,7 +251,7 @@ const BookPaginationContent = (
 // (zero React element fibers per paragraph/heading/blockquote).
 const BOOK_PLUGINS = [
   ParagraphPlugin.configure({
-    component: 'p',
+    component: 'p' as any,
     render: {
       attributes: {
         className: 'm-0 text-justify indent-[1.4em] hyphens-auto',
@@ -259,7 +259,7 @@ const BOOK_PLUGINS = [
     },
   }),
   HeadingPlugin.configure({
-    component: 'h2',
+    component: 'h2' as any,
     render: {
       attributes: {
         className:
@@ -269,7 +269,7 @@ const BOOK_PLUGINS = [
     },
   }),
   BlockquotePlugin.configure({
-    component: 'blockquote',
+    component: 'blockquote' as any,
     render: {
       attributes: {
         className: 'm-0 py-0.5 ps-7 pe-4 italic',
@@ -278,9 +278,9 @@ const BOOK_PLUGINS = [
   }),
   PageFlowPlugin,
   ...BasicMarksKit,
-  AuthoredReactPlugin.configure(() => ({
+  AuthoredReactPlugin.configure({
     render: { contentAttributes: { className: BOOK_DIFF_CLASS } },
-  })),
+  }),
   PaginationPlugin.configure({
     initialState: {
       enabled: true,
@@ -377,15 +377,11 @@ function BookReader({
               };
             });
 
-      const blockKeys = current.read((state) => {
-        const keys = new Array<string | null>(liveCount);
+      const blockKeys = new Array<string | null>(liveCount);
 
-        for (let i = 0; i < liveCount; i += 1) {
-          keys[i] = nodeKey(state, [i]);
-        }
-
-        return keys;
-      });
+      for (let i = 0; i < liveCount; i += 1) {
+        blockKeys[i] = nodeKey(current, [i]);
+      }
 
       return { blockKeys, liveChapters };
     },
@@ -691,7 +687,7 @@ function BookReader({
     const frame = frameRef.current;
 
     if (!frame) return false;
-    const targetKey = editor.read((state) => nodeKey(state, [blockIndex]));
+    const targetKey = nodeKey(editor, [blockIndex]);
     const blockEl = targetKey ? resolveDOMNode(editor, targetKey) : null;
 
     if (!(blockEl instanceof HTMLElement)) return false;
@@ -722,9 +718,7 @@ function BookReader({
 
     if (!pendingJump || !layout || !introspector) return;
 
-    const targetKey = editor.read((state) =>
-      nodeKey(state, [pendingJump.blockIndex])
-    );
+    const targetKey = nodeKey(editor, [pendingJump.blockIndex]);
     const loc = targetKey ? introspector.getPageOfBlock(targetKey) : null;
 
     if (!paged) {
@@ -1056,7 +1050,7 @@ function BookReader({
       selectOffset?: number;
     }
   ) => {
-    const targetKey = editor.read((state) => nodeKey(state, [blockIndex]));
+    const targetKey = nodeKey(editor, [blockIndex]);
     const loc = targetKey ? introspector?.getPageOfBlock(targetKey) : null;
     const targetPage =
       loc?.pageIndex ?? findPageIndexForBlock(slices, blockIndex);
@@ -1216,10 +1210,7 @@ function BookReader({
 
     const sel = selectionGet(editor);
     const idx = sel?.focus.path[0];
-    const blockKey =
-      typeof idx === 'number'
-        ? editor.read((state) => nodeKey(state, [idx]))
-        : null;
+    const blockKey = typeof idx === 'number' ? nodeKey(editor, [idx]) : null;
 
     if (!blockKey) return;
 

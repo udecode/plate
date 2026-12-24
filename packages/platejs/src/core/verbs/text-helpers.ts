@@ -24,7 +24,7 @@ export const rootTextLength = (draft: TxDraft, root?: string) =>
 export const beginSuggestion = (draft: TxDraft) => {
   if (draft.txTags?.has('authored:propose')) return true;
   if (!draft.params.isSuggesting?.()) return false;
-  draft.txHandle.authored?.propose?.();
+  draft.txHandle.tags.add('authored:propose');
   return true;
 };
 

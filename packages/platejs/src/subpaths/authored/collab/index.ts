@@ -6,6 +6,6 @@ import { SyncPlugin } from '../../../sync';
 export const AuthoredCollabPlugin =
   /*#__PURE__*/
   definePlugin({
-    dependencies: [AuthoredPlugin, SyncPlugin],
     key: 'authoredCollab',
+    build: () => [AuthoredPlugin, SyncPlugin],
   });

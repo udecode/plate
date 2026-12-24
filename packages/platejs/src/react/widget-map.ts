@@ -1,7 +1,9 @@
 import { renderViewMarkup } from '#react-markup-source';
 
 import {
-  type CompiledKit,
+  type CompiledPlugins,
+  type CompiledSchema,
+  componentFacet,
   type Descendant,
   type Editor,
   type ElementNode,
@@ -36,7 +38,8 @@ export function shallowEqualObj(
 }
 
 export function compileWidgetMap(
-  kit: CompiledKit,
+  kit: CompiledPlugins,
+  schema: CompiledSchema,
   registry: ResolvedViewProps['registry'],
   widgets: PlateViewProps['widgets'],
   components: ResolvedViewProps['components'],
@@ -47,12 +50,12 @@ export function compileWidgetMap(
   if (
     !entries.length &&
     !widgetConfigs?.size &&
-    !(registry && (kit.components?.size || components))
+    !(registry && (kit.getFacet(componentFacet).size || components))
   ) {
     return kitMap;
   }
   const merged = new Map(kitMap);
-  registry?.mergeComponentsIntoWidgetMap(kit, merged, components);
+  registry?.mergeComponentsIntoWidgetMap(kit, schema, merged, components);
   if (widgetConfigs) {
     for (const [type, cfg] of widgetConfigs) merged.set(type, cfg);
   }
@@ -213,8 +216,8 @@ export function renderInitialEditableHtml(
           }
         : undefined,
       (n) => tokens.get(n) ?? nodeKey(editor, n, root) ?? '0',
-      editor.kit.schema,
-      editor.kit,
+      editor.state.schema,
+      editor.state.plugins,
       readOnly,
       editor
     ),
@@ -244,7 +247,7 @@ export const hasDynamicWidgetPreds = (
 ): boolean =>
   Boolean(
     wild ||
-    reg?.hasDynamicDomSpecRegistryComponent(editor.kit) ||
+    reg?.hasDynamicDomSpecRegistryComponent(editor.state.plugins) ||
     hasPh ||
     hasUnk ||
     decos?.size ||

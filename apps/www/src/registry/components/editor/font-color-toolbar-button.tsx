@@ -22,7 +22,7 @@ import {
   PipetteIcon,
   SlidersHorizontalIcon,
 } from 'lucide-react';
-import { focusEditor, selectionGet } from 'platejs';
+import { focusEditor, selectionGet, hasPlugin } from 'platejs';
 import {
   FontBackgroundColorPlugin,
   FontColorPlugin,
@@ -101,10 +101,10 @@ function computeIsBrightColor(color: string): boolean {
   return (r ?? 0) * 0.299 + (g ?? 0) * 0.587 + (b ?? 0) * 0.114 > 0.51;
 }
 
-type ColorPlugin = typeof FontBackgroundColorPlugin | typeof FontColorPlugin;
+type ColorPlugin = typeof FontBackgroundColorPlugin;
 
 function setColor(editor: Editor, plugin: ColorPlugin, value: string) {
-  if (plugin.name === FontBackgroundColorPlugin.name) {
+  if (plugin.key === FontBackgroundColorPlugin.key) {
     fontBackgroundColorSet(editor, value);
   } else {
     fontColorSet(editor, value);
@@ -112,7 +112,7 @@ function setColor(editor: Editor, plugin: ColorPlugin, value: string) {
 }
 
 function clearColor(editor: Editor, plugin: ColorPlugin) {
-  if (plugin.name === FontBackgroundColorPlugin.name) {
+  if (plugin.key === FontBackgroundColorPlugin.key) {
     fontBackgroundColorClear(editor);
   } else {
     fontColorClear(editor);
@@ -120,7 +120,7 @@ function clearColor(editor: Editor, plugin: ColorPlugin) {
 }
 
 function getColor(editor: Editor, plugin: ColorPlugin) {
-  return plugin.name === FontBackgroundColorPlugin.name
+  return plugin.key === FontBackgroundColorPlugin.key
     ? fontBackgroundColorValue(editor)
     : fontColorValue(editor);
 }
@@ -163,15 +163,15 @@ function MountedFontColorToolbarButton({
   const editor = useEditor();
   const modelEditor = useModelEditor();
   const readOnly = useEditorReadOnly();
-  const { installed } = editor.plugin(plugin);
+  const installed = hasPlugin(editor, plugin);
   const disabled = readOnly || !installed;
-  const isBackground = plugin.name === FontBackgroundColorPlugin.name;
+  const isBackground = plugin.key === FontBackgroundColorPlugin.key;
   const kind: RecentEditorColorKind = isBackground ? 'background' : 'text';
   const colors =
     colorsProp ?? (isBackground ? DEFAULT_BACKGROUND_COLORS : DEFAULT_COLORS);
   const color = useEditorSelector(
     (innerEditor) =>
-      innerEditor.plugin(plugin).installed
+      hasPlugin(innerEditor, plugin)
         ? getColor(innerEditor, plugin)
         : undefined,
     { dependsOn: ['document', 'selection', 'marks'] }
@@ -209,7 +209,7 @@ function MountedFontColorToolbarButton({
 
       if (
         editor.state.readOnly ||
-        !editor.plugin(plugin).installed ||
+        !hasPlugin(editor, plugin) ||
         !selectionGet(editor) ||
         parseColor(next) === null
       ) {
@@ -329,8 +329,8 @@ export function TextColorToolbarButton({
   const recentColors = useRecentEditorColors(modelEditor);
   const installed = useEditorSelector(
     (innerEditor) => ({
-      background: innerEditor.plugin(FontBackgroundColorPlugin).installed,
-      text: innerEditor.plugin(FontColorPlugin).installed,
+      background: hasPlugin(innerEditor, FontBackgroundColorPlugin),
+      text: hasPlugin(innerEditor, FontColorPlugin),
     }),
     {
       dependsOn: 'configuration',
@@ -340,10 +340,10 @@ export function TextColorToolbarButton({
   );
   const current = useEditorSelector(
     (innerEditor) => ({
-      background: innerEditor.plugin(FontBackgroundColorPlugin).installed
+      background: hasPlugin(innerEditor, FontBackgroundColorPlugin)
         ? getColor(innerEditor, FontBackgroundColorPlugin)
         : undefined,
-      text: innerEditor.plugin(FontColorPlugin).installed
+      text: hasPlugin(innerEditor, FontColorPlugin)
         ? getColor(innerEditor, FontColorPlugin)
         : undefined,
     }),
@@ -365,7 +365,7 @@ export function TextColorToolbarButton({
   const apply = (plugin: ColorPlugin, value: string | null, label?: string) => {
     if (
       editor.state.readOnly ||
-      !editor.plugin(plugin).installed ||
+      !hasPlugin(editor, plugin) ||
       !selectionGet(editor)
     ) {
       return;
@@ -378,7 +378,7 @@ export function TextColorToolbarButton({
 
     setColor(editor, plugin, value);
     const kind =
-      plugin.name === FontBackgroundColorPlugin.name ? 'background' : 'text';
+      plugin.key === FontBackgroundColorPlugin.key ? 'background' : 'text';
     recordRecentEditorColor(modelEditor, {
       kind,
       label: label ?? value,

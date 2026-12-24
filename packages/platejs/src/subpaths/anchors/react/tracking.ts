@@ -10,6 +10,7 @@ import {
   type Step,
   childrenGet,
 } from '../../../core';
+import { anchorTrackingHooks } from '../../react/dom-state';
 
 type Assoc = 'after' | 'before' | 'inward' | 'outward';
 type CustomRange = {
@@ -145,6 +146,9 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
     installAnchorCommitTracking(root, root);
   }
   ROOTS.set(target, root);
+  anchorTrackingHooks.set(root, (view) =>
+    installAnchorCommitTracking(view, root)
+  );
   if (INSTALLED.has(target)) return target;
   INSTALLED.add(target);
 

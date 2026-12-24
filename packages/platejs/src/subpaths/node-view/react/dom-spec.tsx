@@ -1,11 +1,17 @@
-import type {
-  CompiledKit,
-  DOMLeafSpecHint,
-  Editor,
-  ElementNode,
-  Path,
+import {
+  type CompiledPlugins,
+  componentFacet,
+  domElementSpecFacet,
+  type DOMLeafSpecHint,
+  editingRuleFacet,
+  type Editor,
+  editOnlyFacet,
+  type ElementNode,
+  facet,
+  injectFacet,
+  nodeKey,
+  type Path,
 } from '../../../core';
-import { nodeKey } from '../../../core';
 import { editOnly } from '../../../core/edit-only';
 import { VOID_TAGS } from '../../../core/render-spec';
 import type { DOMSpec } from '../../../dom';
@@ -15,6 +21,7 @@ import {
   isValidReactComponent,
   matchesInjectTargetPlugin,
 } from '../../../react/plate-view-shared';
+import { reactRenderFacet } from '../../react/react-facets';
 import { readMarkProps } from './marks';
 
 const SKIP_LEAF_ATTRS =
@@ -71,11 +78,11 @@ export function buildElementSpecFn(
   editor: Editor
 ): NonNullable<DOMSpec['element']> {
   return (elNode, path) => {
-    const spec = editor.kit.domElementSpecs.get(elNode.type)?.(
+    const spec = facet(editor, domElementSpecFacet).get(elNode.type)?.(
       elNode,
       path
     ) ?? {
-      tag: editor.kit.schema.isInline(elNode.type) ? 'span' : 'div',
+      tag: editor.state.schema.isInline(elNode.type) ? 'span' : 'div',
     };
     const cls = `editor-${elNode.type.replaceAll('_', '-')}`;
     return {
@@ -84,7 +91,7 @@ export function buildElementSpecFn(
       className: spec.className?.split(' ').includes(cls)
         ? spec.className
         : [cls, spec.className].filter(Boolean).join(' '),
-      style: editor.kit.schema.isInline(elNode.type)
+      style: editor.state.schema.isInline(elNode.type)
         ? spec.style
         : { position: 'relative', ...spec.style },
     };
@@ -126,7 +133,7 @@ export function isRegistryWidgetElement(
   nodeEl: ElementNode,
   resolvedPath: Path
 ): boolean {
-  const regComp = editor.kit.components?.get(nodeEl.type);
+  const regComp = facet(editor, componentFacet).get(nodeEl.type);
   const domSpec = componentDomSpec(regComp);
   if (domSpec) {
     try {
@@ -137,16 +144,20 @@ export function isRegistryWidgetElement(
       return true;
     }
   }
-  const entry = editor.kit.pluginsByKey.get(nodeEl.type);
-  const own = entry?.handle.spec;
+  const renderEntry = facet(editor, reactRenderFacet).find(
+    (r) => r.type === nodeEl.type || r.pluginKey === nodeEl.type
+  );
+  const hasSelectionRule = facet(editor, editingRuleFacet).some(
+    (r) => r.type === nodeEl.type && Boolean(r.selection)
+  );
   if (
     nodeEl.childRoots ||
     nodeEl.contentRoots ||
-    editOnly(entry, 'render') ||
-    own?.render?.attributes ||
-    (own?.rules && 'selection' in own.rules) ||
-    editor.kit.injects.some(
-      ({ pluginKey, inject, targetPlugins }) =>
+    editOnly(facet(editor, editOnlyFacet), nodeEl.type, 'render') ||
+    renderEntry?.render?.attributes ||
+    hasSelectionRule ||
+    facet(editor, injectFacet).some(
+      ({ inject, pluginKey, targetPlugins }) =>
         inject.isElement === true &&
         matchesInjectTargetPlugin(targetPlugins, nodeEl.type) &&
         isInjectEntryDisabledInReadOnly(editor, pluginKey)
@@ -157,23 +168,26 @@ export function isRegistryWidgetElement(
   if (isValidReactComponent(regComp) && !domSpec) {
     return true;
   }
-  const hint = editor.kit.domElementSpecs.get(nodeEl.type)?.(
+  const hint = facet(editor, domElementSpecFacet).get(nodeEl.type)?.(
     nodeEl,
     resolvedPath
   );
   if (
     hint &&
     VOID_TAGS.has(hint.tag) &&
-    !editor.kit.schema.isVoid(nodeEl.type)
+    !editor.state.schema.isVoid(nodeEl.type)
   ) {
     return true;
   }
   return false;
 }
 
-export function hasDynamicDomSpecRegistryComponent(kit: CompiledKit): boolean {
-  if (!kit.components?.size) return false;
-  for (const rawComp of kit.components.values()) {
+export function hasDynamicDomSpecRegistryComponent(
+  plugins: CompiledPlugins
+): boolean {
+  const comps = plugins.getFacet(componentFacet);
+  if (!comps.size) return false;
+  for (const rawComp of comps.values()) {
     if (componentDomSpec(rawComp)) return true;
   }
   return false;

@@ -1,17 +1,26 @@
 import {
   BaseLinkPlugin,
   BaseParagraphPlugin,
+  type CodecEntry,
   type ContentSlice,
   definePlugin,
   type Descendant,
   type Editor,
-  type Transaction,
-  editorReads,
   type ElementNode,
+  htmlRule,
+  InsertData,
+  lifecycleFacet,
+  markdownRule,
+  override,
+  plainTextRule,
   PLUGINS,
   property,
+  rootGet,
   schema,
+  sliceExportFacet,
+  sliceLandingFacet,
   target,
+  type Transaction,
   type Value,
   isElementNode,
   isNodeSelection,
@@ -30,9 +39,13 @@ import {
   sliceReplace,
   valueGet,
   writeClipboardSlice,
+  hasPlugin,
+  pluginStoreFacet,
+  provide,
+  schemaContribution,
+  getPluginStore,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
-import { domCommands } from 'platejs/dom';
 import { BaseReferencePlugin } from 'platejs/reference';
 import {
   type DocId,
@@ -215,9 +228,8 @@ export function buildSyncedBlockCopySlice(
     openStart: 0,
     roots: bodyKey && bodyRoot ? { [bodyKey]: bodyRoot } : {},
   };
-  const plugin = editor.plugin(BaseSyncedBlockPlugin);
-  const sourceDoc = plugin.installed
-    ? plugin.store.get('getSourceDocument')?.()
+  const sourceDoc = hasPlugin(editor, BaseSyncedBlockPlugin)
+    ? getPluginStore(editor, BaseSyncedBlockPlugin).get('getSourceDocument')?.()
     : null;
 
   return sourceDoc?.documentId
@@ -261,18 +273,15 @@ const isTableNode = (node: ElementNode): boolean =>
     node.type === PLUGINS.tableRow);
 
 export function isEditorProposing(editor: SyncedBlockEditor): boolean {
-  const authored = editor.plugin(AuthoredPlugin);
-  if (!authored.installed) return false;
+  if (!hasPlugin(editor, AuthoredPlugin)) return false;
   const view = authoredView(editor);
   return 'intent' in view && view.intent === 'propose';
 }
 
 const mustUnwrapAtSelection = (
   editor: Editor,
-  selection: ReturnType<Editor['read']['selection']>,
-  hasTableAbove: (
-    at: NonNullable<ReturnType<Editor['read']['selection']>>
-  ) => boolean
+  selection: ReturnType<typeof selectionGet>,
+  hasTableAbove: (at: NonNullable<ReturnType<typeof selectionGet>>) => boolean
 ): boolean => {
   if (isEditorProposing(editor)) return true;
   if (!selection) return false;
@@ -442,112 +451,125 @@ const isStructuredComponentKind = (
  * hold canonical Loop Voting Table or Status Tracker state so every portal
  * sharing `synced:<id>` mirrors automatically with one undo history and one ACL.
  */
-export const BaseSyncedComponentStatePlugin = definePlugin(
-  'syncedComponentState',
-  {
-    schema: () => ({
-      element: {
-        type: SYNCED_COMPONENT_STATE_TYPE,
-        void: 'block',
-      },
-      properties: {
-        componentData: schema.elementProperty(
-          property.json({
-            validate: (value): value is StatusTrackerData | VotingTableData =>
-              isVotingTableData(value) || isStatusTrackerData(value),
-            validationVersion: 1,
-          }),
-          {
-            copy: 'preserve',
-            split: 'drop',
-            target: target.types([SYNCED_COMPONENT_STATE_TYPE]),
-            typeChange: 'preserve-if-allowed',
-          }
-        ),
-        componentKind: schema.elementProperty(
-          property.enum(['voting_table', 'status_tracker']),
-          {
-            copy: 'preserve',
-            split: 'drop',
-            target: target.types([SYNCED_COMPONENT_STATE_TYPE]),
-            typeChange: 'preserve-if-allowed',
-          }
-        ),
-      },
-    }),
-    formats: ({ defineFormats }) =>
-      defineFormats({
-        html: {
-          decode: ({ element, preserve }) => {
-            const raw = element.getAttribute(HTML_COMPONENT_STATE_ATTR);
-            if (!raw) return undefined;
-            try {
-              const parsed: unknown = JSON.parse(raw);
-              if (!isPlainObject(parsed)) return undefined;
-              const kind = parsed.componentKind;
-              const data = parsed.componentData;
-              if (
-                !isStructuredComponentKind(kind) ||
-                !isSyncedComponentData(kind, data)
-              ) {
-                return undefined;
-              }
-              preserve(HTML_COMPONENT_STATE_ATTR);
-              return {
-                children: [{ text: '' }],
-                componentData: data as StatusTrackerData | VotingTableData,
-                componentKind: kind,
-                type: SYNCED_COMPONENT_STATE_TYPE,
-              };
-            } catch {
-              return undefined;
-            }
+export const BaseSyncedComponentStatePlugin = definePlugin<{
+  readonly type?: string;
+}>({
+  key: 'syncedComponentState',
+  options: { type: SYNCED_COMPONENT_STATE_TYPE },
+  build() {
+    return [
+      schemaContribution(
+        () => ({
+          element: {
+            type: SYNCED_COMPONENT_STATE_TYPE,
+            void: 'block',
           },
-          encode: ({ node }) => {
-            const kind = (node as Record<string, unknown>).componentKind;
-            const data = (node as Record<string, unknown>).componentData;
+          properties: {
+            componentData: schema.elementProperty(
+              property.json({
+                validate: (
+                  value
+                ): value is StatusTrackerData | VotingTableData =>
+                  isVotingTableData(value) || isStatusTrackerData(value),
+                validationVersion: 1,
+              }),
+              {
+                copy: 'preserve',
+                split: 'drop',
+                target: target.types([SYNCED_COMPONENT_STATE_TYPE]),
+                typeChange: 'preserve-if-allowed',
+              }
+            ),
+            componentKind: schema.elementProperty(
+              property.enum(['voting_table', 'status_tracker']),
+              {
+                copy: 'preserve',
+                split: 'drop',
+                target: target.types([SYNCED_COMPONENT_STATE_TYPE]),
+                typeChange: 'preserve-if-allowed',
+              }
+            ),
+          },
+        }),
+        'syncedComponentState'
+      ),
+      htmlRule(SYNCED_COMPONENT_STATE_TYPE, {
+        decode: ({
+          element,
+          preserve,
+        }: Readonly<{
+          element: Readonly<{ getAttribute: (name: string) => string | null }>;
+          preserve: (...attrs: string[]) => void;
+        }>) => {
+          const raw = element.getAttribute(HTML_COMPONENT_STATE_ATTR);
+          if (!raw) return undefined;
+          try {
+            const parsed: unknown = JSON.parse(raw);
+            if (!isPlainObject(parsed)) return undefined;
+            const kind = parsed.componentKind;
+            const data = parsed.componentData;
             if (
               !isStructuredComponentKind(kind) ||
               !isSyncedComponentData(kind, data)
             ) {
-              return { tag: 'div' };
+              return undefined;
             }
+            preserve(HTML_COMPONENT_STATE_ATTR);
             return {
-              attributes: {
-                [HTML_COMPONENT_STATE_ATTR]: JSON.stringify({
-                  componentData: data,
-                  componentKind: kind,
-                }),
-              },
-              tag: 'div',
+              children: [{ text: '' }],
+              componentData: data as StatusTrackerData | VotingTableData,
+              componentKind: kind,
+              type: SYNCED_COMPONENT_STATE_TYPE,
             };
-          },
-          match: [
-            { attributes: { [HTML_COMPONENT_STATE_ATTR]: true }, tag: 'div' },
-          ],
-          priority: 20,
+          } catch {
+            return undefined;
+          }
         },
-        markdown: {
-          tag: SYNCED_COMPONENT_STATE_TYPE,
+        encode: ({ node }: Readonly<{ node: unknown }>) => {
+          const kind = (node as Record<string, unknown>).componentKind;
+          const data = (node as Record<string, unknown>).componentData;
+          if (
+            !isStructuredComponentKind(kind) ||
+            !isSyncedComponentData(kind, data)
+          ) {
+            return { tag: 'div' };
+          }
+          return {
+            attributes: {
+              [HTML_COMPONENT_STATE_ATTR]: JSON.stringify({
+                componentData: data,
+                componentKind: kind,
+              }),
+            },
+            tag: 'div',
+          };
         },
-        plainText: {
-          encode: ({ node }) => {
-            const kind = (node as Record<string, unknown>).componentKind;
-            const data = (node as Record<string, unknown>).componentData;
-            if (kind === 'voting_table' && isVotingTableData(data)) {
-              const summary = summarizeVotingTable(data);
-              return `${data.title} (${summary.uniqueVoters.length}/${summary.quorum} quorum)`;
-            }
-            if (kind === 'status_tracker' && isStatusTrackerData(data)) {
-              const summary = summarizeStatusTracker(data);
-              return `${data.title} (${summary.completedCount}/${summary.totalItems} completed)`;
-            }
-            return '';
-          },
+        match: [
+          { attributes: { [HTML_COMPONENT_STATE_ATTR]: true }, tag: 'div' },
+        ],
+        priority: 20,
+      } as unknown as CodecEntry),
+      markdownRule(SYNCED_COMPONENT_STATE_TYPE, {
+        tag: SYNCED_COMPONENT_STATE_TYPE,
+      } as unknown as CodecEntry),
+      plainTextRule(SYNCED_COMPONENT_STATE_TYPE, {
+        encode: ({ node }: Readonly<{ node: unknown }>) => {
+          const kind = (node as Record<string, unknown>).componentKind;
+          const data = (node as Record<string, unknown>).componentData;
+          if (kind === 'voting_table' && isVotingTableData(data)) {
+            const summary = summarizeVotingTable(data);
+            return `${data.title} (${summary.uniqueVoters.length}/${summary.quorum} quorum)`;
+          }
+          if (kind === 'status_tracker' && isStatusTrackerData(data)) {
+            const summary = summarizeStatusTracker(data);
+            return `${data.title} (${summary.completedCount}/${summary.totalItems} completed)`;
+          }
+          return '';
         },
-      }),
-  }
-);
+      } as unknown as CodecEntry),
+    ];
+  },
+});
 
 /**
  * Server-safe copied synced-block plugin built directly on Plite's
@@ -572,86 +594,351 @@ const defaultSyncedBlockState: SyncedBlockPluginState = {
   readSyncedBlock: null,
 };
 
-export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
-  dependencies: [BaseParagraphPlugin, BaseSyncedComponentStatePlugin],
-  initialState: defaultSyncedBlockState,
-  schema: ({ initialState, plugins }) => ({
-    element: {
-      contentRoots: {
-        body: {
-          content: schema.content.all(
-            [
-              plugins.blockContent(),
-              schema.content.not(
-                schema.content.types([
-                  SYNCED_BLOCK_TYPE,
-                  ...(initialState?.excludedBodyTypes ?? []),
-                ])
-              ),
-            ],
-            { default: { type: PLUGINS.paragraph }, min: 1 }
-          ),
-          ownership: 'shared',
-        },
-      },
-      type: SYNCED_BLOCK_TYPE,
-      void: 'block',
-    },
-    properties: {
-      docUrl: schema.elementProperty(
-        property.string({
-          validate: (value): value is string =>
-            typeof value === 'string' && parseDocUrl(value) !== null,
-          validationVersion: 1,
+const activeSyncedBlockEditors = new WeakSet<Editor>();
+
+const isSingleSyncedPortalSlice = (slice: ContentSlice): string | null => {
+  if (slice.content.length !== 1) return null;
+  return getSyncedBlockId(slice.content[0]);
+};
+
+const extractPortalMeta = (
+  node: unknown
+): Pick<
+  AttachSyncedBlockPortalInput,
+  'docUrl' | 'sourceTitle' | 'transclusionRole' | 'transclusionScope'
+> => {
+  if (!isPlainObject(node)) return {};
+  return {
+    ...(typeof node.docUrl === 'string' && parseDocUrl(node.docUrl) !== null
+      ? { docUrl: node.docUrl }
+      : {}),
+    ...(typeof node.sourceTitle === 'string' && node.sourceTitle.length > 0
+      ? { sourceTitle: node.sourceTitle }
+      : {}),
+    ...(isValidTransclusionRole(node.transclusionRole)
+      ? { transclusionRole: node.transclusionRole }
+      : {}),
+    ...(isValidTransclusionScope(node.transclusionScope)
+      ? { transclusionScope: node.transclusionScope }
+      : {}),
+  };
+};
+
+const findPortalNode = (
+  nodes: readonly unknown[],
+  syncedId: string
+): unknown => {
+  for (const node of nodes) {
+    if (getSyncedBlockId(node) === syncedId) return node;
+    if (isPlainObject(node) && Array.isArray(node.children)) {
+      const nested = findPortalNode(node.children, syncedId);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+};
+
+const applyMixedSyncedSlice = (
+  tx: Transaction,
+  slice: ContentSlice,
+  existingRoots: ReadonlySet<string>
+): void => {
+  const remainingRoots: Record<string, readonly Descendant[]> = {};
+  let hasRemainingRoots = false;
+
+  if (slice.roots) {
+    for (const [key, rootNodes] of Object.entries(slice.roots)) {
+      if (parseTransclusionRootKey(key) !== null) {
+        if (!existingRoots.has(key)) {
+          rootsCreate(
+            tx,
+            key,
+            rootNodes.length > 0
+              ? cloneJsonValue([...rootNodes])
+              : emptyParagraph()
+          );
+        }
+        continue;
+      }
+      remainingRoots[key] = rootNodes;
+      hasRemainingRoots = true;
+    }
+  }
+
+  const sanitizedSlice: ContentSlice = hasRemainingRoots
+    ? {
+        content: slice.content,
+        openEnd: slice.openEnd,
+        openStart: slice.openStart,
+        roots: remainingRoots,
+      }
+    : {
+        content: slice.content,
+        openEnd: slice.openEnd,
+        openStart: slice.openStart,
+      };
+
+  sliceReplace(tx, sanitizedSlice);
+};
+
+export const BaseSyncedBlockPlugin = definePlugin({
+  key: 'syncedBlock',
+  options: { type: SYNCED_BLOCK_TYPE },
+  requires: [BaseParagraphPlugin, BaseSyncedComponentStatePlugin],
+  build() {
+    const getSyncedStore = (editor: Editor) =>
+      getPluginStore<SyncedBlockPluginState>(editor, 'syncedBlock');
+
+    const getActiveDocId = (editor: Editor): string | undefined =>
+      getSyncedStore(editor).get('getSourceDocument')?.()?.documentId;
+
+    const notifyPortalsAttached = (
+      editor: Editor,
+      slice: ContentSlice,
+      syncedIds: readonly string[]
+    ): void => {
+      if (syncedIds.length === 0) return;
+      const store = getSyncedStore(editor);
+      const onPortalAttached = store.get('onPortalAttached');
+      const landedRoots = valueGet(editor).roots;
+      for (const syncedId of syncedIds) {
+        const content = landedRoots?.[toTransclusionRootKey(syncedId)];
+        if (!onPortalAttached || content === undefined) continue;
+        const info = readTransclusionPortal(
+          findPortalNode(slice.content, syncedId),
+          getActiveDocId(editor)
+        );
+        onPortalAttached({
+          content,
+          ...(info?.docUrl ? { docUrl: info.docUrl } : {}),
+          ...(info?.sourceTitle ? { sourceTitle: info.sourceTitle } : {}),
+          syncedId,
+        });
+      }
+      // Normal sync retries a failed flush; the paste itself already landed.
+      void Promise.resolve(store.get('flushAfterPaste')?.()).catch(() => {});
+    };
+
+    const resolveCrossPagePaste = async (
+      editor: Editor,
+      slice: ContentSlice,
+      sliceIds: readonly string[],
+      missingIds: readonly string[],
+      readSyncedBlock: NonNullable<SyncedBlockPluginState['readSyncedBlock']>
+    ) => {
+      const store = getSyncedStore(editor);
+      let fetched: Array<{ id: string; row: SyncedBlockSnapshot | null }>;
+
+      try {
+        fetched = await Promise.all(
+          missingIds.map(async (id) => ({
+            id,
+            row: await readSyncedBlock(id),
+          }))
+        );
+      } catch {
+        if (!activeSyncedBlockEditors.has(editor)) return;
+        store.get('onPasteError')?.('Could not paste synced block.');
+        return;
+      }
+
+      if (
+        !activeSyncedBlockEditors.has(editor) ||
+        editor.state.readOnly ||
+        !selectionGet(editor)
+      ) {
+        return;
+      }
+
+      const fetchedRows = new Map<string, Value>();
+      const loadedSnapshots: SyncedBlockSnapshot[] = [];
+      const nullIds = new Set<string>();
+
+      for (const { id, row } of fetched) {
+        if (row && !row.detached) {
+          fetchedRows.set(id, row.content);
+          loadedSnapshots.push(row);
+        } else {
+          nullIds.add(id);
+        }
+      }
+
+      const withFetchedRoots = replaceTransclusionSliceRoots(
+        slice,
+        fetchedRows
+      );
+
+      if (mustUnwrapInEditor(editor)) {
+        const unwrapped = unwrapSyncedBlocksInSlice(
+          withFetchedRoots,
+          new Set(sliceIds),
+          (key) => valueGet(editor).roots?.[key]
+        );
+        editor.update((tx) => {
+          tx.run(ReplaceSlice, { slice: unwrapped });
+        });
+        return;
+      }
+
+      const singleId = isSingleSyncedPortalSlice(withFetchedRoots);
+      if (singleId !== null && !nullIds.has(singleId)) {
+        const canonicalContent =
+          fetchedRows.get(singleId) ??
+          withFetchedRoots.roots?.[toTransclusionRootKey(singleId)];
+        const existingBefore = new Set(rootsGet(editor).map((e) => e.root));
+        const portalMeta = extractPortalMeta(withFetchedRoots.content[0]);
+        const attached = attachSyncedBlockPortal(editor, {
+          ...portalMeta,
+          content: canonicalContent,
+          syncedId: singleId,
+        });
+
+        if (!attached) return;
+
+        if (!existingBefore.has(toTransclusionRootKey(singleId))) {
+          const onRowLoaded = store.get('onRowLoaded');
+          const snapshot = loadedSnapshots.find((s) => s.id === singleId);
+          const landedRoot =
+            valueGet(editor).roots?.[toTransclusionRootKey(singleId)];
+          if (onRowLoaded && snapshot && landedRoot !== undefined) {
+            onRowLoaded(snapshot, landedRoot);
+          }
+        }
+        notifyPortalsAttached(editor, withFetchedRoots, [singleId]);
+        return;
+      }
+
+      const resolvedSlice =
+        nullIds.size > 0
+          ? unwrapSyncedBlocksInSlice(
+              withFetchedRoots,
+              nullIds,
+              (key) => valueGet(editor).roots?.[key]
+            )
+          : withFetchedRoots;
+
+      const existingBefore = new Set(rootsGet(editor).map((e) => e.root));
+      const newlyAttached = loadedSnapshots.filter(
+        (snapshot) => !existingBefore.has(toTransclusionRootKey(snapshot.id))
+      );
+
+      editor.update((tx) => {
+        applyMixedSyncedSlice(tx, resolvedSlice, existingBefore);
+      });
+
+      const onRowLoaded = store.get('onRowLoaded');
+      const landedRoots = valueGet(editor).roots;
+      for (const snapshot of newlyAttached) {
+        const landedRoot = landedRoots?.[toTransclusionRootKey(snapshot.id)];
+        if (onRowLoaded && landedRoot !== undefined) {
+          onRowLoaded(snapshot, landedRoot);
+        }
+      }
+      const attachedIds = [
+        ...new Set(
+          extractTransclusionIdsFromSlice(resolvedSlice).filter(
+            (id) => !nullIds.has(id)
+          )
+        ),
+      ];
+      notifyPortalsAttached(editor, resolvedSlice, attachedIds);
+    };
+
+    return [
+      schemaContribution(
+        ({
+          initialState,
+          plugins,
+        }: {
+          readonly initialState?: Partial<SyncedBlockPluginState>;
+          readonly plugins: { readonly blockContent: () => unknown };
+        }) => ({
+          element: {
+            contentRoots: {
+              body: {
+                content: schema.content.all(
+                  [
+                    plugins.blockContent(),
+                    schema.content.not(
+                      schema.content.types([
+                        SYNCED_BLOCK_TYPE,
+                        ...(initialState?.excludedBodyTypes ?? []),
+                      ])
+                    ),
+                  ],
+                  { default: { type: PLUGINS.paragraph }, min: 1 }
+                ),
+                ownership: 'shared',
+              },
+            },
+            type: SYNCED_BLOCK_TYPE,
+            void: 'block',
+          },
+          properties: {
+            docUrl: schema.elementProperty(
+              property.string({
+                validate: (value): value is string =>
+                  typeof value === 'string' && parseDocUrl(value) !== null,
+                validationVersion: 1,
+              }),
+              {
+                copy: 'preserve',
+                role: 'metadata',
+                split: 'drop',
+                target: target.types([SYNCED_BLOCK_TYPE]),
+                typeChange: 'drop',
+              }
+            ),
+            htmlSyncedRoot: schema.elementProperty(property.string(), {
+              copy: 'drop',
+              role: 'metadata',
+              split: 'drop',
+              target: target.types([SYNCED_BLOCK_TYPE]),
+              typeChange: 'drop',
+            }),
+            sourceTitle: schema.elementProperty(property.string(), {
+              copy: 'preserve',
+              role: 'metadata',
+              split: 'drop',
+              target: target.types([SYNCED_BLOCK_TYPE]),
+              typeChange: 'drop',
+            }),
+            transclusionRole: schema.elementProperty(
+              property.enum(['source', 'embed']),
+              {
+                copy: 'preserve',
+                role: 'metadata',
+                split: 'drop',
+                target: target.types([SYNCED_BLOCK_TYPE]),
+                typeChange: 'drop',
+              }
+            ),
+            transclusionScope: schema.elementProperty(
+              property.enum(['block', 'section', 'document']),
+              {
+                copy: 'preserve',
+                role: 'metadata',
+                split: 'drop',
+                target: target.types([SYNCED_BLOCK_TYPE]),
+                typeChange: 'drop',
+              }
+            ),
+          },
         }),
-        {
-          copy: 'preserve',
-          role: 'metadata',
-          split: 'drop',
-          target: target.types([SYNCED_BLOCK_TYPE]),
-          typeChange: 'drop',
-        }
+        'syncedBlock'
       ),
-      htmlSyncedRoot: schema.elementProperty(property.string(), {
-        copy: 'drop',
-        role: 'metadata',
-        split: 'drop',
-        target: target.types([SYNCED_BLOCK_TYPE]),
-        typeChange: 'drop',
+      provide(pluginStoreFacet, {
+        initialState: defaultSyncedBlockState,
+        key: 'syncedBlock',
       }),
-      sourceTitle: schema.elementProperty(property.string(), {
-        copy: 'preserve',
-        role: 'metadata',
-        split: 'drop',
-        target: target.types([SYNCED_BLOCK_TYPE]),
-        typeChange: 'drop',
-      }),
-      transclusionRole: schema.elementProperty(
-        property.enum(['source', 'embed']),
-        {
-          copy: 'preserve',
-          role: 'metadata',
-          split: 'drop',
-          target: target.types([SYNCED_BLOCK_TYPE]),
-          typeChange: 'drop',
-        }
-      ),
-      transclusionScope: schema.elementProperty(
-        property.enum(['block', 'section', 'document']),
-        {
-          copy: 'preserve',
-          role: 'metadata',
-          split: 'drop',
-          target: target.types([SYNCED_BLOCK_TYPE]),
-          typeChange: 'drop',
-        }
-      ),
-    },
-  }),
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      html: {
-        decode: ({ element, preserve }) => {
+      htmlRule(SYNCED_BLOCK_TYPE, {
+        decode: ({
+          element,
+          preserve,
+        }: Readonly<{
+          element: Readonly<{ getAttribute: (name: string) => string | null }>;
+          preserve: (...attrs: string[]) => void;
+        }>) => {
           const rawRoot = element.getAttribute(HTML_SYNCED_ROOT_ATTR);
           const rawDocUrl = element.getAttribute(HTML_SYNCED_DOC_URL_ATTR);
           const rawRole = element.getAttribute(HTML_SYNCED_ROLE_ATTR);
@@ -693,7 +980,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
             type: SYNCED_BLOCK_TYPE,
           };
         },
-        encode: ({ node }) => {
+        encode: ({ node }: Readonly<{ node: unknown }>) => {
           const record = node as Record<string, unknown>;
           const childRoots = isPlainObject(record.childRoots)
             ? record.childRoots
@@ -729,264 +1016,35 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
           { attributes: { [HTML_SYNCED_ROOT_ATTR]: true }, tag: 'section' },
         ],
         priority: 20,
-      },
-      markdown: {
-        tag: type,
-      },
-    }),
-}).extend(({ editor, store }) => {
-  let active = true;
+      } as unknown as CodecEntry),
+      markdownRule(SYNCED_BLOCK_TYPE, {
+        tag: SYNCED_BLOCK_TYPE,
+      } as unknown as CodecEntry),
+      provide(lifecycleFacet, {
+        mount: ({ editor }) => {
+          activeSyncedBlockEditors.add(editor);
+          return () => {
+            activeSyncedBlockEditors.delete(editor);
+          };
+        },
+      }),
+      override(InsertData, ({ input, next, tx }) => {
+        const { editor } = tx['~state'];
+        if (!editor) return next();
 
-  const isSingleSyncedPortalSlice = (slice: ContentSlice): string | null => {
-    if (slice.content.length !== 1) return null;
-    return getSyncedBlockId(slice.content[0]);
-  };
-
-  const extractPortalMeta = (
-    node: unknown
-  ): Pick<
-    AttachSyncedBlockPortalInput,
-    'docUrl' | 'sourceTitle' | 'transclusionRole' | 'transclusionScope'
-  > => {
-    if (!isPlainObject(node)) return {};
-    return {
-      ...(typeof node.docUrl === 'string' && parseDocUrl(node.docUrl) !== null
-        ? { docUrl: node.docUrl }
-        : {}),
-      ...(typeof node.sourceTitle === 'string' && node.sourceTitle.length > 0
-        ? { sourceTitle: node.sourceTitle }
-        : {}),
-      ...(isValidTransclusionRole(node.transclusionRole)
-        ? { transclusionRole: node.transclusionRole }
-        : {}),
-      ...(isValidTransclusionScope(node.transclusionScope)
-        ? { transclusionScope: node.transclusionScope }
-        : {}),
-    };
-  };
-
-  const getActiveDocId = (): string | undefined =>
-    store.get('getSourceDocument')?.()?.documentId;
-
-  const findPortalNode = (
-    nodes: readonly unknown[],
-    syncedId: string
-  ): unknown => {
-    for (const node of nodes) {
-      if (getSyncedBlockId(node) === syncedId) return node;
-      if (isPlainObject(node) && Array.isArray(node.children)) {
-        const nested = findPortalNode(node.children, syncedId);
-        if (nested) return nested;
-      }
-    }
-    return undefined;
-  };
-
-  const notifyPortalsAttached = (
-    slice: ContentSlice,
-    syncedIds: readonly string[]
-  ): void => {
-    if (syncedIds.length === 0) return;
-    const onPortalAttached = store.get('onPortalAttached');
-    const landedRoots = valueGet(editor).roots;
-    for (const syncedId of syncedIds) {
-      const content = landedRoots?.[toTransclusionRootKey(syncedId)];
-      if (!onPortalAttached || content === undefined) continue;
-      const info = readTransclusionPortal(
-        findPortalNode(slice.content, syncedId),
-        getActiveDocId()
-      );
-      onPortalAttached({
-        content,
-        ...(info?.docUrl ? { docUrl: info.docUrl } : {}),
-        ...(info?.sourceTitle ? { sourceTitle: info.sourceTitle } : {}),
-        syncedId,
-      });
-    }
-    // Normal sync retries a failed flush; the paste itself already landed.
-    void Promise.resolve(store.get('flushAfterPaste')?.()).catch(() => {});
-  };
-
-  const applyMixedSyncedSlice = (
-    tx: Transaction,
-    slice: ContentSlice,
-    existingRoots: ReadonlySet<string>
-  ): void => {
-    const remainingRoots: Record<string, readonly Descendant[]> = {};
-    let hasRemainingRoots = false;
-
-    if (slice.roots) {
-      for (const [key, rootNodes] of Object.entries(slice.roots)) {
-        if (parseTransclusionRootKey(key) !== null) {
-          if (!existingRoots.has(key)) {
-            rootsCreate(
-              tx,
-              key,
-              rootNodes.length > 0
-                ? cloneJsonValue([...rootNodes])
-                : emptyParagraph()
-            );
-          }
-          continue;
-        }
-        remainingRoots[key] = rootNodes;
-        hasRemainingRoots = true;
-      }
-    }
-
-    const sanitizedSlice: ContentSlice = hasRemainingRoots
-      ? {
-          content: slice.content,
-          openEnd: slice.openEnd,
-          openStart: slice.openStart,
-          roots: remainingRoots,
-        }
-      : {
-          content: slice.content,
-          openEnd: slice.openEnd,
-          openStart: slice.openStart,
-        };
-
-    sliceReplace(tx, sanitizedSlice);
-  };
-
-  const resolveCrossPagePaste = async (
-    slice: ContentSlice,
-    sliceIds: readonly string[],
-    missingIds: readonly string[],
-    readSyncedBlock: NonNullable<SyncedBlockPluginState['readSyncedBlock']>
-  ) => {
-    let fetched: Array<{ id: string; row: SyncedBlockSnapshot | null }>;
-
-    try {
-      fetched = await Promise.all(
-        missingIds.map(async (id) => ({
-          id,
-          row: await readSyncedBlock(id),
-        }))
-      );
-    } catch {
-      if (!active) return;
-      store.get('onPasteError')?.('Could not paste synced block.');
-      return;
-    }
-
-    if (!active || editor.state.readOnly || !selectionGet(editor)) {
-      return;
-    }
-
-    const fetchedRows = new Map<string, Value>();
-    const loadedSnapshots: SyncedBlockSnapshot[] = [];
-    const nullIds = new Set<string>();
-
-    for (const { id, row } of fetched) {
-      if (row && !row.detached) {
-        fetchedRows.set(id, row.content);
-        loadedSnapshots.push(row);
-      } else {
-        nullIds.add(id);
-      }
-    }
-
-    const withFetchedRoots = replaceTransclusionSliceRoots(slice, fetchedRows);
-
-    if (mustUnwrapInEditor(editor)) {
-      const unwrapped = unwrapSyncedBlocksInSlice(
-        withFetchedRoots,
-        new Set(sliceIds),
-        (key) => valueGet(editor).roots?.[key]
-      );
-      editor.update((tx) => {
-        tx.run(ReplaceSlice, { slice: unwrapped });
-      });
-      return;
-    }
-
-    const singleId = isSingleSyncedPortalSlice(withFetchedRoots);
-    if (singleId !== null && !nullIds.has(singleId)) {
-      const canonicalContent =
-        fetchedRows.get(singleId) ??
-        withFetchedRoots.roots?.[toTransclusionRootKey(singleId)];
-      const existingBefore = new Set(rootsGet(editor).map((e) => e.root));
-      const portalMeta = extractPortalMeta(withFetchedRoots.content[0]);
-      const attached = attachSyncedBlockPortal(editor, {
-        ...portalMeta,
-        content: canonicalContent,
-        syncedId: singleId,
-      });
-
-      if (!attached) return;
-
-      if (!existingBefore.has(toTransclusionRootKey(singleId))) {
-        const onRowLoaded = store.get('onRowLoaded');
-        const snapshot = loadedSnapshots.find((s) => s.id === singleId);
-        const landedRoot =
-          valueGet(editor).roots?.[toTransclusionRootKey(singleId)];
-        if (onRowLoaded && snapshot && landedRoot !== undefined) {
-          onRowLoaded(snapshot, landedRoot);
-        }
-      }
-      notifyPortalsAttached(withFetchedRoots, [singleId]);
-      return;
-    }
-
-    const resolvedSlice =
-      nullIds.size > 0
-        ? unwrapSyncedBlocksInSlice(
-            withFetchedRoots,
-            nullIds,
-            (key) => valueGet(editor).roots?.[key]
-          )
-        : withFetchedRoots;
-
-    const existingBefore = new Set(rootsGet(editor).map((e) => e.root));
-    const newlyAttached = loadedSnapshots.filter(
-      (snapshot) => !existingBefore.has(toTransclusionRootKey(snapshot.id))
-    );
-
-    editor.update((tx) => {
-      applyMixedSyncedSlice(tx, resolvedSlice, existingBefore);
-    });
-
-    const onRowLoaded = store.get('onRowLoaded');
-    const landedRoots = valueGet(editor).roots;
-    for (const snapshot of newlyAttached) {
-      const landedRoot = landedRoots?.[toTransclusionRootKey(snapshot.id)];
-      if (onRowLoaded && landedRoot !== undefined) {
-        onRowLoaded(snapshot, landedRoot);
-      }
-    }
-    const attachedIds = [
-      ...new Set(
-        extractTransclusionIdsFromSlice(resolvedSlice).filter(
-          (id) => !nullIds.has(id)
-        )
-      ),
-    ];
-    notifyPortalsAttached(resolvedSlice, attachedIds);
-  };
-
-  return {
-    activate: ({ onCleanup }) => {
-      onCleanup(() => {
-        active = false;
-      });
-    },
-    commands: ({ around }) => [
-      around(domCommands.insertData, ({ input, next, state }) => {
         const read = readClipboardSlice(editor, input);
         if (read.kind !== 'slice') return next();
 
         const sliceIds = extractTransclusionIdsFromSlice(read.slice);
         if (sliceIds.length === 0) return next();
 
-        const existingRoots = new Set(state.roots().map((entry) => entry.root));
+        const existingRoots = new Set(rootsGet(tx).map((entry) => entry.root));
         const readExistingRoot = (key: string): Value | undefined =>
-          existingRoots.has(key) ? state.root(key) : undefined;
+          existingRoots.has(key) ? rootGet(tx, key) : undefined;
 
         const unwrapTarget = mustUnwrapAtSelection(
           editor,
-          state.selection(),
+          selectionGet(tx),
           (selection) => {
             const at = isNodeSelection(selection)
               ? selection.paths[0]
@@ -1002,16 +1060,15 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
             new Set(sliceIds),
             readExistingRoot
           );
-          return state.transaction((tx) => {
-            sliceReplace(tx, unwrapped);
-          });
+          sliceReplace(tx, unwrapped);
+          return true;
         }
 
         const missingIds = sliceIds.filter(
           (id) => !existingRoots.has(toTransclusionRootKey(id))
         );
         const slice = normalizeTransclusionPasteSlice(read.slice, {
-          activeDocId: getActiveDocId(),
+          activeDocId: getActiveDocId(editor),
           missingIds: new Set(missingIds),
         });
 
@@ -1020,53 +1077,49 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
           if (singleId !== null) {
             const rootKey = toTransclusionRootKey(singleId);
             const portalMeta = extractPortalMeta(slice.content[0]);
-            return state.transaction((tx) => {
-              nodesInsert(tx, {
-                ...portalMeta,
-                childRoots: { body: rootKey },
-                children: [{ text: '' }],
-                type: SYNCED_BLOCK_TYPE,
-              });
+            nodesInsert(tx, {
+              ...portalMeta,
+              childRoots: { body: rootKey },
+              children: [{ text: '' }],
+              type: SYNCED_BLOCK_TYPE,
             });
+            return true;
           }
-          return state.transaction((tx) => {
-            applyMixedSyncedSlice(tx, slice, existingRoots);
-          });
+          applyMixedSyncedSlice(tx, slice, existingRoots);
+          return true;
         }
 
-        const readSyncedBlock = store.get('readSyncedBlock');
+        const readSyncedBlock = getSyncedStore(editor).get('readSyncedBlock');
         if (!readSyncedBlock) {
           const unwrapped = unwrapSyncedBlocksInSlice(
             slice,
             new Set(missingIds),
             readExistingRoot
           );
-          return state.transaction((tx) => {
-            applyMixedSyncedSlice(tx, unwrapped, existingRoots);
-          });
+          applyMixedSyncedSlice(tx, unwrapped, existingRoots);
+          return true;
         }
 
         void resolveCrossPagePaste(
+          editor,
           slice,
           sliceIds,
           missingIds,
           readSyncedBlock
         );
 
-        return state.transaction(() => {});
+        return true;
       }),
-    ],
-    readMiddleware: ({ around }) => [
-      around(editorReads.slice.export, ({ next }) => {
+      provide(sliceExportFacet, ({ editor, next }) => {
         const slice = next();
-        const sourceDoc = store.get('getSourceDocument')?.();
+        const sourceDoc = getSyncedStore(editor).get('getSourceDocument')?.();
         if (!sourceDoc?.documentId) return slice;
         return stampTransclusionSliceOrigin(slice, sourceDoc);
       }),
-      around(editorReads.slice.landing, ({ input, next }) => {
+      provide(sliceLandingFacet, ({ editor, input, next }) => {
         const landing = next();
         if (input.intent !== 'copy') return landing;
-        const activeDocId = getActiveDocId();
+        const activeDocId = getActiveDocId(editor);
         const nextSlice = normalizeTransclusionPasteSlice(landing.slice, {
           activeDocId,
         });
@@ -1095,8 +1148,8 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
           slice: nextSlice,
         };
       }),
-    ],
-  };
+    ];
+  },
 });
 
 export type AttachWorkspaceTransclusionInput = Readonly<{
@@ -1407,8 +1460,8 @@ export function convertUnlinkedMentionToLink(
   if (!targetDocId) return false;
 
   const url = formatDocUrl(targetDocId);
-  const hasLinkPlugin = editor.plugin(BaseLinkPlugin).installed;
-  const hasRefPlugin = editor.plugin(BaseReferencePlugin).installed;
+  const hasLinkPlugin = hasPlugin(editor, BaseLinkPlugin);
+  const hasRefPlugin = hasPlugin(editor, BaseReferencePlugin);
   const mode =
     options?.mode ??
     (hasLinkPlugin ? 'link' : hasRefPlugin ? 'reference' : 'link');

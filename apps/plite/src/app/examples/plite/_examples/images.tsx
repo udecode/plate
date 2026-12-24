@@ -3,13 +3,17 @@ import isUrl from 'is-url';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import {
   HtmlPlugin,
+  InsertData,
   definePlugin,
+  lifecycleFacet,
   nodesInsert,
   nodesPath,
+  override,
+  provide,
   RemoveNodes,
+  schemaContribution,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
-import { domCommands } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
   registryWidgetAdapter,
@@ -163,25 +167,20 @@ const ImagesEditor = ({ exampleCase }: { exampleCase: ImageExampleCase }) => {
 const image = () => {
   const objectUrls: string[] = [];
 
-  return definePlugin('image', {
-    activate(context: {
-      readonly onCleanup: (
-        fn: (info?: { readonly reason?: string }) => void
-      ) => void;
-    }) {
-      context.onCleanup((info) => {
-        if (info?.reason === 'rollback') return;
-
-        for (const url of objectUrls.splice(0)) {
-          URL.revokeObjectURL(url);
-        }
-      });
-    },
-    commands: ({ around }) => [
-      around(domCommands.insertData, ({ input, next, state }) => {
-        const imageFiles = Array.from<File>(input.files ?? []).filter(
-          (file) => file.type.split('/')[0] === 'image'
-        );
+  return definePlugin({
+    key: 'image',
+    build: () => [
+      provide(lifecycleFacet, {
+        mount: () => () => {
+          for (const url of objectUrls.splice(0)) {
+            URL.revokeObjectURL(url);
+          }
+        },
+      }),
+      override(InsertData, ({ input, next, tx }) => {
+        const imageFiles = Array.from<File>(
+          (input.files as Iterable<File> | undefined) ?? []
+        ).filter((file) => file.type.split('/')[0] === 'image');
         let urls: string[] | null = null;
 
         if (imageFiles.length > 0) {
@@ -191,7 +190,7 @@ const image = () => {
             return url;
           });
         } else {
-          const text = input.getData('text/plain');
+          const text = input.getData?.('text/plain') ?? '';
 
           if (isImageUrl(text)) {
             urls = [text];
@@ -200,15 +199,14 @@ const image = () => {
 
         if (!urls) return next();
 
-        return state.transaction((tx) => {
-          for (const url of urls) {
-            nodesInsert(tx, { type: 'image', url, children: [{ text: '' }] });
-            nodesInsert(tx, { type: 'paragraph', children: [{ text: '' }] });
-          }
-        });
+        for (const url of urls) {
+          nodesInsert(tx, { type: 'image', url, children: [{ text: '' }] });
+          nodesInsert(tx, { type: 'paragraph', children: [{ text: '' }] });
+        }
+        return true;
       }),
+      schemaContribution({ elements: { image: { void: 'block' } } }, 'image'),
     ],
-    schema: { elements: { image: { void: 'block' } } },
   });
 };
 

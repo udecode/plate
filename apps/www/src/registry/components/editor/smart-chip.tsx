@@ -24,7 +24,7 @@ import {
   type Editor,
   type Path,
   BaseLinkPlugin,
-  createEditorView,
+  createView,
   getLinkHref,
   IS_APPLE,
   nodeText,
@@ -40,6 +40,7 @@ import {
   selectionGet,
   selectionSet,
   linkUpsert,
+  hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { BaseLockPlugin, isLocked } from 'platejs/lock';
@@ -508,13 +509,11 @@ export function SmartChipProvider({
 
 function canMutateAt(editor: Editor, at: Path, root?: string): boolean {
   if (editor.state.readOnly) return false;
-
-  const lock = editor.plugin(BaseLockPlugin);
   const rootedAt = root ? { offset: 0, path: [...at, 0], root } : at;
-  if (lock.installed && isLocked(editor, rootedAt)) return false;
-
-  const authored = editor.plugin(AuthoredPlugin);
-  if (authored.installed) {
+  if (hasPlugin(editor, BaseLockPlugin) && isLocked(editor, rootedAt)) {
+    return false;
+  }
+  if (hasPlugin(editor, AuthoredPlugin)) {
     const view = authoredView(editor);
     if (view.intent === 'propose') return false;
     if (
@@ -539,12 +538,11 @@ export function convertLinkToSmartChip(
   at?: Path,
   explicitRoot?: string
 ): boolean {
-  const linkPlugin = editor.plugin(BaseLinkPlugin);
-  if (!linkPlugin.installed) return false;
+  if (!hasPlugin(editor, BaseLinkPlugin)) return false;
 
   const selection = selectionGet(editor);
   const root = explicitRoot ?? (at ? undefined : plateSelectionRoot(selection));
-  const view = root ? createEditorView(editor, { root }) : editor;
+  const view = root ? createView(editor, { root }) : editor;
   const lookupAt = at ?? selection?.anchor;
   if (!lookupAt) return false;
 
@@ -595,7 +593,7 @@ export function convertSmartChipToLink(
 ): boolean {
   const selection = selectionGet(editor);
   const root = explicitRoot ?? (at ? undefined : plateSelectionRoot(selection));
-  const view = root ? createEditorView(editor, { root }) : editor;
+  const view = root ? createView(editor, { root }) : editor;
   const chipEntry = at
     ? nodesGet(view, at, { type: BaseSmartChipPlugin })
     : selection
@@ -610,10 +608,9 @@ export function convertSmartChipToLink(
   const [chipNode, chipPath] = chipEntry;
   if (!canMutateAt(editor, chipPath, root)) return false;
 
-  const { url } = chipNode;
+  const url = typeof chipNode.url === 'string' ? chipNode.url : '';
   const parsed = parseSmartChipUrl(url);
   const label = parsed?.fallbackLabel ?? url;
-  const linkPlugin = editor.plugin(BaseLinkPlugin);
   const chipLeaf = chipNode.children[0];
   const preservedMarks: Record<string, boolean> = {};
   if (chipLeaf && typeof chipLeaf === 'object') {
@@ -626,7 +623,7 @@ export function convertSmartChipToLink(
 
   let converted = false;
   view.update((tx) => {
-    if (linkPlugin.installed) {
+    if (hasPlugin(editor, BaseLinkPlugin)) {
       const afterPoint = pointsAfter(tx, chipPath);
       if (!afterPoint) return;
       const result = linkUpsert(tx, {
@@ -798,7 +795,7 @@ function findChipRoot(
   element: unknown
 ): string | undefined {
   const holdsChip = (root: string) =>
-    nodesGet(createEditorView(editor, { root }), path)?.[0] === element;
+    nodesGet(createView(editor, { root }), path)?.[0] === element;
   const selectionRoot = plateSelectionRoot(selectionGet(editor));
   if (selectionRoot && holdsChip(selectionRoot)) return selectionRoot;
 
@@ -1143,7 +1140,7 @@ export function SmartChipElement(
     setOpenMode('closed');
     const root = findChipRoot(editor, path, element);
     if (next === appearance || !canMutateAt(editor, path, root)) return;
-    (root ? createEditorView(editor, { root }) : editor).update((tx) => {
+    (root ? createView(editor, { root }) : editor).update((tx) => {
       setSmartChipAppearance(tx, next, { at: path });
     });
   };
@@ -1563,8 +1560,7 @@ export function SmartChipToolbarButton() {
   const readOnly = useEditorReadOnly();
   const convertibleUrl = useEditorSelector(
     (currentEditor) => {
-      const linkPlugin = currentEditor.plugin(BaseLinkPlugin);
-      if (!linkPlugin.installed) return null;
+      if (!hasPlugin(currentEditor, BaseLinkPlugin)) return null;
       const selection = selectionGet(currentEditor);
       if (!selection) return null;
       const entry = nodesAbove(currentEditor, {

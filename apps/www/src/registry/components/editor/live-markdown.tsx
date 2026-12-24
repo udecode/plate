@@ -5,10 +5,12 @@ import {
   blockAt,
   type ElementNode,
   isElementNode,
+  nodeGet,
   nodeText,
   nodeTexts,
   type Path,
   pathIsBefore,
+  pluginShortcuts,
   type Point,
   rangeEdges,
   rangeIsBackward,
@@ -181,7 +183,7 @@ function toggleTask(editor: Editor, marker: Element) {
     editor,
     marker.closest('[data-editor-node=element]')
   )?.slice(0, 1);
-  const block = path && editor.read.node(path);
+  const block = path && nodeGet(editor, path);
   const boxOffset = Number(
     marker.getAttribute('data-live-markdown-task-offset')
   );
@@ -936,7 +938,7 @@ export function LiveMarkdownModeToolbarButton({
   const editor = useEditor();
   const mode = useViewStore(LiveMarkdownPlugin, 'mode');
   const shortcut = useFormatShortcut()(
-    editor.plugin(LiveMarkdownPlugin).shortcuts.cycleMode?.keys
+    pluginShortcuts(editor, LiveMarkdownPlugin).cycleMode?.keys
   );
 
   return (

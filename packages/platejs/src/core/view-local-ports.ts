@@ -4,7 +4,7 @@ import type { PortToken } from './ports';
 export const VIEW_LOCAL_PORTS =
   /*#__PURE__*/
   new WeakMap<Editor, Map<PortToken<any>, unknown>>();
-export const EDITOR_VIEW_PROXY_TARGET =
+const EDITOR_VIEW_PROXY_TARGET =
   /*#__PURE__*/
   new WeakMap<Editor, Editor>();
 export const VIEW_REVIVERS =

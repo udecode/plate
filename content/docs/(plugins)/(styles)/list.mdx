@@ -87,7 +87,7 @@ const value = [
 ];
 ~~~
 
-The third block does not store 5. Plate derives its marker with `editor.plugin(ListPlugin).read.marker(at)` (or numeric count alone with `read.ordinal(at)`), where `at` is the item's path, node, or key; a static renderer that already knows the path passes it.
+The third block does not store 5. Plate derives its marker with `listMarker(editor, at)` (or numeric count alone with `listOrdinal(editor, at)`), where `at` is the item's path, node, or key; a static renderer that already knows the path passes it.
 
 ### Level styles and compound markers
 
@@ -127,26 +127,34 @@ Both fields are signed safe integers, so zero and negative ordered-list starts r
 ## Commands
 
 ~~~ts
-import { IndentPlugin, ListPlugin } from 'platejs/react';
+import {
+  indentDecrease,
+  indentIncrease,
+  listClear,
+  listContinue,
+  listInsert,
+  listIsActive,
+  listRestart,
+  listSet,
+  listToggle,
+  listUpsert,
+} from 'platejs';
 
-const list = editor.plugin(ListPlugin);
-const indent = editor.plugin(IndentPlugin);
-
-list.update.set({ type: 'bulleted', style: 'square' });
-list.update.set({ type: 'numbered', style: null });
-list.update.set({
+listSet(editor, { type: 'bulleted', style: 'square' });
+listSet(editor, { type: 'numbered', style: null });
+listSet(editor, {
   levels: {
     1: { label: '%1.', style: 'decimal' },
     2: { label: '%1.%2.', style: 'decimal' },
   },
   type: 'numbered',
 });
-list.update.set({ type: 'task', checked: true });
-list.update.set({ style: 'no-strikethrough', type: 'task' });
+listSet(editor, { type: 'task', checked: true });
+listSet(editor, { style: 'no-strikethrough', type: 'task' });
 
-list.update.toggle({ type: 'bulleted' });
-list.update.toggle({ type: 'numbered' });
-list.update.toggle({ type: 'task' });
+listToggle(editor, { type: 'bulleted' });
+listToggle(editor, { type: 'numbered' });
+listToggle(editor, { type: 'task' });
 
 listRestart(editor);
 listRestart(editor, { start: 4 });

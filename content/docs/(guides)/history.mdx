@@ -122,7 +122,7 @@ Apply the local state change before calling `record`, and call `dispose()` on co
 
 Session registration rules:
 
-- **Dynamic admission and LIFO stacking:** `register` admits the session effect on that editor or lens scope without a plugin `effectTypes` declaration, stacks multiple mounts in LIFO order, and returns an idempotent disposer. Root registrations act as fallback for `passthrough` lens views without a local override.
+- **Dynamic admission and LIFO stacking:** `historyRegister` admits the session effect on that editor or lens scope without a separate plugin facet declaration, stacks multiple mounts in LIFO order, and returns an idempotent disposer. Root registrations act as fallback for `passthrough` lens views without a local override.
 - **Pre-replay `flush()`:** At the start of `undo()`, `redo()`, and `revert()`, History synchronously runs all `flush()` callbacks registered on the calling scope before peeking the stack so debounced inputs land on top of undo regardless of trigger. You can also register a flush-only owner (`register(effect, { flush })`) from a separate component.
 - **`skipped` vs `blocked`:** `HistorySettlement` is `"applied" | "blocked" | "empty" | "failed"`. A replay owner returns `{ status: "skipped", reason?, cascade? }` when external state is stale, deleted, or diverged so History drops that stale step and cascades to the next entry (`cascade: false` drops without cascading), settling `undo()`/`redo()` to the next entry's outcome or `{ status: "empty" }`. If a step's `replay` owner was later disposed, the unregistered-owner fallback returns `{ status: "skipped", reason: "history-owner-unregistered" }` with the same drop-and-cascade behavior. Reserve `{ status: "blocked", reason }` for real refusals and conflicts (such as HTTP 409, read-only views, or guard refusals) that keep the step at the branch head.
 - **Session lifetime and serialization:** Live-session steps are local to the current session and never merge with another batch. `History.toJSON` strips only `history: "session"` effects and drops pure effect-only session batches; companion document edits recorded via `options.update` survive serialization and restore as normal document batches.
@@ -178,9 +178,7 @@ const previewReplacement = defineStateField<string | null>({
   key: "local.preview.replacement",
 });
 
-const PreviewPlugin = definePlugin("preview", {
-  stateFields: [previewReplacement],
-});
+const PreviewPlugin = definePlugin({ key: "preview", build() { return []; } });
 
 editor.update((tx) => {
   tx.setField(previewReplacement, null);

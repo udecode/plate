@@ -16,6 +16,7 @@ import {
   resolveWindow,
   selectionSetNodes,
   startEditorDrag,
+  hasPlugin,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { useIsLocked } from 'platejs/lock/react';
@@ -365,7 +366,7 @@ const getWrapElementStyle = (
 export function ImageElement(props: EditorElementProps<typeof ImagePlugin>) {
   const editor = useEditor();
 
-  if (editor.plugin(MediaPreviewPlugin).installed) {
+  if (hasPlugin(editor, MediaPreviewPlugin)) {
     return <PreviewableImageElement {...props} />;
   }
 
@@ -527,9 +528,8 @@ function ImageElementView({
     props.element.width,
     resolvedWrappedWidth !== undefined
   );
-  const preview = editor.plugin(MediaPreviewPlugin);
   const openPreview =
-    inert || !preview.installed || isCropping
+    inert || !hasPlugin(editor, MediaPreviewPlugin) || isCropping
       ? undefined
       : () => {
           if (!editor.state.readOnly) {

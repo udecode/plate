@@ -1,7 +1,8 @@
 import { pathCompare, pathEquals } from '../core/clone';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
-import type { CompiledKit } from '../core/plugins';
+import { decorationFacet, editOnlyFacet } from '../core/facets';
+import { getPluginStore, getPluginViewStore } from '../core/plugin-stores';
 import type { Descendant, Path, Point } from '../core/types';
 import {
   type LeafDecorationSpan,
@@ -13,6 +14,8 @@ import {
   coerceStaticString,
   createStaticElement,
   mergeAttributes,
+  type StaticKit,
+  staticKitFromEditor,
   toStaticReactProps,
 } from './kit';
 import type {
@@ -299,12 +302,11 @@ function addStaticDecoration(items: StaticInterval[], item: StaticDecoration) {
   items.push({ start, end, item });
 }
 
-export function createStaticDecorateTextLeaf(
+function collectStaticDecorators(
   editor: Editor | undefined,
-  kit: CompiledKit | undefined,
-  presentation?: CompiledKit,
-  decorations?: StaticInterval[]
-) {
+  kit: StaticKit | undefined,
+  presentation?: StaticKit
+): Array<{ readonly decorate: unknown; readonly pluginKey: string }> {
   const collected: Array<{
     readonly decorate: unknown;
     readonly pluginKey: string;
@@ -328,29 +330,49 @@ export function createStaticDecorateTextLeaf(
     seen.add(dec);
     collected.push({ decorate: dec, pluginKey });
   };
-  const activeKit = kit ?? editor?.kit;
-  for (const entry of activeKit?.pluginsOrdered ?? []) {
-    if (editOnly(entry, 'decorate')) continue;
-    const peer = presentation?.pluginsByKey.get(entry.key);
-    if (presentation && !peer) continue;
-    const base = entry.handle.spec.decorate;
-    const opts = entry.options.decorate;
-    const peerDec = peer?.options.decorate ?? peer?.handle.spec.decorate;
+  const activeKit = kit ?? (editor ? staticKitFromEditor(editor) : undefined);
+  const editOnlyMap = activeKit?.plugins.getFacet(editOnlyFacet);
+  const presDecorators = new Map<string, unknown>();
+  if (presentation) {
+    for (const d of presentation.plugins.getFacet(decorationFacet)) {
+      presDecorators.set(d.pluginKey, d.decorate);
+    }
+  }
+  for (const entry of activeKit?.plugins.getFacet(decorationFacet) ?? []) {
+    if (editOnly(editOnlyMap, entry.pluginKey, 'decorate')) continue;
+    if (presentation && !presentation.plugins.pluginKeys.has(entry.pluginKey)) {
+      continue;
+    }
+    const peerDec = presDecorators.get(entry.pluginKey);
     if (
       peerDec &&
       typeof peerDec === 'object' &&
       'static' in peerDec &&
-      peerDec.static === false
+      (peerDec as { readonly static?: unknown }).static === false
     ) {
       continue;
     }
+    const base = entry.decorate;
+    const opts = activeKit?.plugins.pluginOptions.get(
+      entry.pluginKey
+    )?.decorate;
     addDecorator(
-      entry.key,
+      entry.pluginKey,
       base && typeof base === 'object' && opts && typeof opts === 'object'
         ? { ...base, ...opts }
         : (opts ?? base)
     );
   }
+  return collected;
+}
+
+export function createStaticDecorateTextLeaf(
+  editor: Editor | undefined,
+  kit: StaticKit | undefined,
+  presentation?: StaticKit,
+  decorations?: StaticInterval[]
+) {
+  const collected = collectStaticDecorators(editor, kit, presentation);
   if (collected.length === 0) return undefined;
 
   return (leaf: Descendant, path: Path) => {
@@ -373,14 +395,14 @@ export function createStaticDecorateTextLeaf(
         if (typeof dec === 'function') {
           rawRanges = dec(leaf, path, { editor });
         } else if (dec && typeof dec.read === 'function') {
-          const plugin = activeKit?.pluginsByKey.get(entry.pluginKey);
-          const portal = plugin ? editor?.plugin(plugin.handle) : undefined;
           rawRanges = dec.read({
             editor,
             entry: [leaf, path],
             static: true,
-            store: portal?.store,
-            viewStore: portal?.viewStore,
+            store: editor ? getPluginStore(editor, entry.pluginKey) : undefined,
+            viewStore: editor
+              ? getPluginViewStore(editor, entry.pluginKey)
+              : undefined,
           });
         }
       } catch {
@@ -568,53 +590,15 @@ export function createStaticDecorateTextLeaf(
 
 export function createStaticDecorateNode(
   editor: Editor | undefined,
-  kit: CompiledKit | undefined,
-  presentation?: CompiledKit
+  kit: StaticKit | undefined,
+  presentation?: StaticKit
 ):
   | ((
       node: Descendant,
       path: Path
     ) => { attrs: Record<string, string>; className?: string } | undefined)
   | undefined {
-  const collected: Array<{
-    readonly decorate: unknown;
-    readonly pluginKey: string;
-  }> = [];
-  const seen = new Set<unknown>();
-  const activeKit = kit ?? editor?.kit;
-  for (const entry of activeKit?.pluginsOrdered ?? []) {
-    if (editOnly(entry, 'decorate')) continue;
-    const peer = presentation?.pluginsByKey.get(entry.key);
-    if (presentation && !peer) continue;
-    const base = entry.handle.spec.decorate;
-    const opts = entry.options.decorate;
-    const peerDec = peer?.options.decorate ?? peer?.handle.spec.decorate;
-    if (
-      peerDec &&
-      typeof peerDec === 'object' &&
-      'static' in peerDec &&
-      peerDec.static === false
-    ) {
-      continue;
-    }
-    const dec =
-      base && typeof base === 'object' && opts && typeof opts === 'object'
-        ? { ...base, ...opts }
-        : (opts ?? base);
-    if (!dec || (typeof dec !== 'function' && typeof dec !== 'object')) {
-      continue;
-    }
-    if (
-      typeof dec === 'object' &&
-      ((dec as { readonly static?: unknown }).static === false ||
-        typeof (dec as { readonly read?: unknown }).read !== 'function')
-    ) {
-      continue;
-    }
-    if (seen.has(dec)) continue;
-    seen.add(dec);
-    collected.push({ decorate: dec, pluginKey: entry.key });
-  }
+  const collected = collectStaticDecorators(editor, kit, presentation);
   if (!collected.length) return undefined;
 
   return (node: Descendant, path: Path) => {
@@ -637,14 +621,14 @@ export function createStaticDecorateNode(
         if (typeof dec === 'function') {
           raw = dec(node, path, { editor, static: true });
         } else if (typeof dec.read === 'function') {
-          const plugin = activeKit?.pluginsByKey.get(entry.pluginKey);
-          const portal = plugin ? editor?.plugin(plugin.handle) : undefined;
           raw = dec.read({
             editor,
             entry: [node, path],
             static: true,
-            store: portal?.store,
-            viewStore: portal?.viewStore,
+            store: editor ? getPluginStore(editor, entry.pluginKey) : undefined,
+            viewStore: editor
+              ? getPluginViewStore(editor, entry.pluginKey)
+              : undefined,
           });
         }
       } catch {

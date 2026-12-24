@@ -130,7 +130,7 @@ function deleteSelectedTableRange(
     erase,
   }: TableDeleteContext
 ): Point | null {
-  const { schema } = editor.kit;
+  const { schema } = editor.state;
   const isInlinePred = schema.isInline;
   const isCell = (el: ElementNode) =>
     schema.element(el.type)?.structure?.role === 'cell' ||

@@ -14,10 +14,10 @@ app-owned 值才使用 terminal configuration。
 
 ### 新建插件
 
-最基本的插件配置只需一个`name`：
+最基本的插件配置只需提供 `key` 和 `build` 函数：
 
 ```ts
-const MyPlugin = definePlugin("minimal", {});
+const MyPlugin = definePlugin({ key: "minimal", build() { return []; } });
 ```
 
 虽然这个插件目前没有任何功能，但它是更复杂配置的起点。
@@ -43,26 +43,21 @@ Schema 插件在 `schema` 下声明持久化文档身份和结构。React compon
 使用 `schema.element` 声明新元素类型：
 
 ```ts
-import { schema } from "platejs";
+import { schema, schemaContribution } from "platejs";
 
-const NoticePlugin = definePlugin("noticeFeature", {
-  schema: {
+const NoticePlugin = definePlugin({ key: "noticeFeature", build() { return [schemaContribution({
     element: { ...schema.element.textBlock(), type: "notice" },
-  },
-});
+  }, "noticeFeature")]; } });
 ```
 
 您可以为元素关联组件。详见[插件组件](/docs/plugin-components)。
 
 ```ts
-import { schema } from "platejs";
+import { schema, componentFacet, provide, schemaContribution } from "platejs";
 
-const NoticePlugin = definePlugin("noticeFeature", {
-  component: NoticeElement,
-  schema: {
+const NoticePlugin = definePlugin({ key: "noticeFeature", build() { return [schemaContribution({
     element: { ...schema.element.textBlock(), type: "notice" },
-  },
-});
+  }, "noticeFeature"), provide(componentFacet, { component: NoticeElement, pluginKey: "noticeFeature", type: "noticeFeature" })]; } });
 ```
 
 ### 块内容
@@ -71,14 +66,14 @@ Plate 默认把每个非行内元素视为普通文档流中的块内容。结�
 声明 `blockContent: false`，而不是用该字段排除仍应可选择的块。
 
 ```ts
-const RowPlugin = definePlugin("row", {
-  schema: {
+import { schemaContribution } from 'platejs';
+
+const RowPlugin = definePlugin({ key: "row", build() { return [schemaContribution({
     element: {
       ...schema.element.textBlock(),
       blockContent: false,
     },
-  },
-});
+  }, "row")]; } });
 ```
 
 通过 Plate schema API 读取编译结果：
@@ -95,26 +90,20 @@ editor.state.schema.isBlockContent(element);
 元素行为位于 `schema.element` 中。使用 `schema.mark` 下的属性描述符声明布尔文本属性：
 
 ```ts
-import { property, schema } from "platejs";
+import { property, schema, schemaContribution } from "platejs";
 
-const CustomLinkPlugin = definePlugin("customLink", {
-  schema: {
+const CustomLinkPlugin = definePlugin({ key: "customLink", build() { return [schemaContribution({
     element: {
       content: schema.content.text({ default: "text", min: 1 }),
       inline: true,
     },
-  },
-});
+  }, "customLink")]; } });
 
-const CustomImagePlugin = definePlugin("customImage", {
-  schema: { element: { void: "block" } },
-});
+const CustomImagePlugin = definePlugin({ key: "customImage", build() { return [schemaContribution({ element: { void: "block" } }, "customImage")]; } });
 
-const CustomBoldPlugin = definePlugin("customBold", {
-  schema: {
+const CustomBoldPlugin = definePlugin({ key: "customBold", build() { return [schemaContribution({
     mark: property.boolean({ default: false, omitDefault: true }),
-  },
-});
+  }, "customBold")]; } });
 ```
 
 ## 行为插件
@@ -141,15 +130,15 @@ HeadingPlugin.configure({
 
 ### 事件处理器 [#event-handlers]
 
-插件的 `on` 字段同时管理 editor lifecycle 和 React DOM 事件。DOM handler
-接收 `PluginContext & { event }` 对象。
+`domEventFacet` 用于注册 DOM 与编辑器事件处理器。DOM handler 接收 `{ editor, event, store }`，通过 `lifecycleFacet` 注册的生命周期回调接收 `{ editor, commit }`。
 
 子项名称不重复 `on` 前缀。Lifecycle handler 使用 `commit`、`nodeChange`
 和 `textChange`；DOM handler 使用 `keyDown`、`paste` 和 `click`。
 
 ```ts showLineNumbers
-const ExamplePlugin = definePlugin("example", {
-  on: {
+import { domEventFacet, provide } from 'platejs';
+
+const ExamplePlugin = definePlugin({ key: "example", build() { return [provide(domEventFacet, { on: {
     commit: ({ editor, snapshot }) => {
       console.info(editor, snapshot.children);
     },
@@ -160,8 +149,7 @@ const ExamplePlugin = definePlugin("example", {
       }
       console.info(`You pressed ${event.key}`);
     },
-  },
-});
+  }, pluginKey: "example" })]; } });
 ```
 
 当插件已处理该按键并需要阻止 Plate 的默认编辑行为、快捷键或后续处理函数时，从 `on.keyDown` 返回 `true`；返回 `undefined` 或 `false` 则继续编辑器处理。
@@ -171,57 +159,34 @@ const ExamplePlugin = definePlugin("example", {
 您可能希望向具有特定属性的任何节点注入类名或 CSS 属性。例如，以下插件为具有 `textAlign` 属性的段落设置 `textAlign` CSS 属性。
 
 ```ts showLineNumbers
-import { PLUGINS, property, schema, target, txLocate, nodesSet } from "platejs";
+import { PLUGINS, property, schema, target, txLocate, nodesSet, injectFacet, provide, schemaContribution } from "platejs";
 
-const TextAlignPlugin = definePlugin("textAlign", {
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        decode: ({ element }) => element.style.textAlign || undefined,
-        encode: ({ value }) => ({ style: { textAlign: value } }),
-        match: [
-          {
-            style: {
-              textAlign: ["start", "left", "center", "right", "end", "justify"],
-            },
-          },
-        ],
-      },
-    }),
-  inject: {
-    isBlock: true,
-    nodeProps: {
-      styleKey: "textAlign",
-    },
-  },
-  schema: ({ targetElementTypes }) => ({
+const TextAlignPlugin = definePlugin({ key: "textAlign", build() { return [schemaContribution(({ targetElementTypes }) => ({
     properties: {
       textAlign: schema.elementProperty(property.string(), {
         target: target.types(targetElementTypes),
         typeChange: "preserve-if-allowed",
       }),
     },
-  }),
-  targetPlugins: [PLUGINS.paragraph],
-  update: ({ tx }) => ({
-    set: txLocate(false, (value: string) =>
-      nodesSet(tx, { textAlign: value })
-    ),
-  }),
-});
+  }), "textAlign"), provide(injectFacet, { inject: {
+    isBlock: true,
+    nodeProps: {
+      styleKey: "textAlign",
+    },
+  }, pluginKey: "textAlign" })]; } });
 ```
 
 `inject.nodeProps` 负责渲染，constructor 的 `formats` callback 把双向 HTML
 声明绑定到插件 schema。`defineFormats` 根据 property 声明推断 `value`。两条
 路径都使用 author callback 的 `schema.properties.textAlign` 编译 handle；consumer
 通过类型化节点字段或插件语义能力访问数据，而不读取该 property 映射。`name`
-只标识能力 namespace。`.configure()` 和 `.extend()` 不更改 schema identity。传给
+只标识能力 namespace。`.configure()` 不更改 schema identity。传给
 `createEditor` 或 `useCreateEditor` 的 `schema` 可以重映射 element type 或关系；
 插件拥有的 property key 保持固定。
 插件 update 传入一个原子 property patch，因此每个 key 和 value 都从插件的 shallow
 schema contract 推断。Alias 使用精确 author handle 的 key 作为 computed object key。
 
-元素属性的 `landing` 选项说明内容的落点能否改变它，默认为 `preserve`。对相对于落点的值（例如 Indent 的 `indent`）声明 `rebase`，对由落点提供的值（例如 List 的 `listId`）声明 `adopt`。移动文本的拖拽只有在其落地读取只改变 `rebase` 和 `adopt` 属性时才会落地，区块副本或被移动区块的 [`editorReads.transfer.adopt`](/cn/docs/dnd#塑造落地区块) 只能设置 `adopt` 属性。文本属性没有 `landing` 选项。
+元素属性的 `landing` 选项说明内容的落点能否改变它，默认为 `preserve`。对相对于落点的值（例如 Indent 的 `indent`）声明 `rebase`，对由落点提供的值（例如 List 的 `listId`）声明 `adopt`。移动文本的拖拽只有在其落地钩子只改变 `rebase` 和 `adopt` 属性时才会落地，区块副本或被移动区块的 [`transferAccept`](/cn/docs/dnd#塑造落地区块) / `sliceLandingFacet` 只能设置 `adopt` 属性。文本属性没有 `landing` 选项。
 
 受该插件影响的段落节点如下：
 
@@ -239,26 +204,23 @@ state-bound query 放在 `read`，immutable service 放在 `api`，文档变更�
 `update`。Constructor callback 直接接收 plugin context。
 
 `initialState` 的每个顶层字段都必须存在，且类型不能包含 `undefined`。
-请使用具体默认值或 `null` 表示空值。工厂返回的 state 和通过 `.extend()`
-添加的字段也遵循此规则。嵌套对象可以包含可选属性；
+请使用具体默认值或 `null` 表示空值。工厂返回的 state 也遵循此规则。嵌套对象可以包含可选属性；
 `.configure({ initialState })` 可以只覆盖部分默认值。
 
 ```ts
-import { type Editor, textInsert } from "platejs";
+import { type Editor, textInsert, getPluginStore, pluginStoreFacet, provide } from "platejs";
 import { definePlugin } from "platejs/react";
 
 export type CustomPluginState = {
   prefix: string;
 };
 
-export const CustomPlugin = definePlugin("custom", {
-  initialState: {
+export const CustomPlugin = definePlugin({ key: "custom", build() { return [provide(pluginStoreFacet, { key: "custom", initialState: {
     prefix: "Note: ",
-  } satisfies CustomPluginState,
-});
+  } satisfies CustomPluginState })]; } });
 
 export function getCustomPrefix(editor: Editor): string {
-  return editor.plugin(CustomPlugin).store.get("prefix");
+  return getPluginStore(editor, CustomPlugin).get("prefix");
 }
 
 export function insertCustomPrefix(editor: Editor): void {
@@ -279,13 +241,10 @@ insertCustomPrefix(editor);
 
 ### 编辑器能力
 
-Plate 插件直接在插件根级声明 Plate 能力。使用 `readMiddleware`、`commands`、
-`corrections`、`stateFields`、`effectTypes`、
-`contributions`、`on`、`activate` 和 `validate`，
-不再添加第二层 wrapper。
+Plate 插件在 `build()` 中通过各类 facet（`schemaContribution`、`nodeSchema`、`markSchema`、`correctionFacet`、`invariantFacet`、`lifecycleFacet`、`domEventFacet`、`keymap`、`inputRuleFacet`、`pluginStoreFacet`、`contributionFacet`）、`provide(...)`、`override(...)`、`defineStateField(...)` 和 `defineEffect(...)` 声明运行时能力，无需额外包装层。
 
 ```ts showLineNumbers
-import { defineStateField } from "platejs";
+import { defineStateField, domEventFacet, provide } from "platejs";
 import { definePlugin } from "platejs/react";
 
 const enabledField = defineStateField({
@@ -293,22 +252,15 @@ const enabledField = defineStateField({
   key: "customState.enabled",
 });
 
-const CustomStatePlugin = definePlugin("customState", {
-  stateFields: [enabledField],
-  read: ({ state }) => ({
-    enabled: () => state.getField(enabledField),
-  }),
-  on: {
+const CustomStatePlugin = definePlugin({ key: "customState", build() { return [provide(domEventFacet, { on: {
     commit: ({ commit }) => {
       console.info(commit.changed);
     },
-  },
-});
+  }, pluginKey: "customState" })]; } });
 ```
 
-<Callout type="info" title="扩展、API 与事务">
-  - 每个独立能力直接放进 constructor。只有 import/prebuilt descriptor、
-  constructor 无法访问的 shared factory 或前一阶段类型才使用 `.extend()`。
+<Callout type="info" title="组合与配置">
+  - 每个独立能力都直接在 `definePlugin({ key, build })` 的 `build()` 中返回，通过 `.configure(...)` 覆盖选项或组件。
 </Callout>
 
 独立复用的 standalone Plate descriptor 使用从 `platejs` import 的
@@ -322,33 +274,34 @@ const CustomStatePlugin = definePlugin("customState", {
 每个插件都有自己的存储，可用于管理插件特定状态。
 
 ```ts
+import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+
 type MyPluginState = {
   count: number;
 };
 
-const MyPlugin = definePlugin("myPlugin", {
-  initialState: {
+const MyPlugin = definePlugin({ key: "myPlugin", build() { return [provide(pluginStoreFacet, { key: "myPlugin", initialState: {
     count: 0,
-  } satisfies MyPluginState,
-  on: {
+  } satisfies MyPluginState }), provide(domEventFacet, { on: {
     click: ({ store }) => {
       store.set({ count: 1 });
     },
-  },
-});
+  }, pluginKey: "myPlugin" })]; } });
 ```
 
 您可以使用以下方法访问和更新存储：
 
 ```ts
+import { getPluginStore } from 'platejs';
+
 // 获取当前值
-const count = editor.plugin(MyPlugin).store.get("count");
+const count = getPluginStore(editor, MyPlugin).get("count");
 
 // 设置新值
-editor.plugin(MyPlugin).store.set({ count: 5 });
+getPluginStore(editor, MyPlugin).set({ count: 5 });
 
 // 基于先前状态更新值
-editor.plugin(MyPlugin).store.set((state) => {
+getPluginStore(editor, MyPlugin).set((state) => {
   state.count += 1;
 });
 ```
@@ -366,32 +319,37 @@ const MyComponent = () => {
 
 ### 依赖项
 
-使用插件对象声明所需依赖项。Plate 会递归安装依赖图，按插件名称去重，并在依赖插件之后加载当前插件。
+在 `requires` 中传入插件句柄声明所需依赖项。Plate 会递归安装依赖图，按插件 `key` 去重，并在依赖插件之后加载当前插件。
 
 ```ts
-const MyPlugin = definePlugin("myPlugin", {
-  dependencies: [ParagraphPlugin, ListPlugin],
+import { definePlugin } from "platejs";
+
+const MyPlugin = definePlugin({
+  key: "myPlugin",
+  requires: [BaseParagraphPlugin],
+  build: () => [],
 });
 ```
 
 ### 启用标志
 
-`enabled`属性允许您有条件地启用或禁用插件：
+向 `.configure()` 传入 `{ enabled: false }` 即可在不移出共享套件的情况下禁用插件：
 
 ```ts
-const MyPlugin = definePlugin("myPlugin", {
-  enabled: true, // 或false禁用
-});
+const DisabledPlugin = MyPlugin.configure({ enabled: false });
 ```
 
 ### 可选能力
 
-可选能力应作为普通插件直接放在使用者的插件数组中。当增强能力需要宿主时，由增强
-能力依赖宿主：
+可选能力应作为普通插件直接放在使用者的插件数组中。当增强能力需要宿主时，在 `requires` 中声明宿主：
 
 ```ts
-const CodeHighlightPlugin = definePlugin("codeHighlight", {
-  dependencies: [CodeBlockPlugin],
+import { definePlugin } from "platejs";
+
+const CodeHighlightPlugin = definePlugin({
+  key: "codeHighlight",
+  requires: [CodeBlockPlugin],
+  build: () => [],
 });
 
 const plugins = [CodeBlockPlugin, CodeHighlightPlugin];
@@ -480,8 +438,18 @@ list 即是如此。运行时在 block 容器上下文中解码该元素的子�
 推断后的 definition 会携带插件 name、state、API、read 和 update：
 
 ```ts
-import { type Editor, nodesInsert, property, schema } from "platejs";
-import { definePlugin } from "platejs/react";
+import {
+  type Editor,
+  definePlugin,
+  getPluginStore,
+  nodesInsert,
+  pluginElementType,
+  pluginStoreFacet,
+  property,
+  provide,
+  schema,
+  schemaContribution,
+} from "platejs";
 
 export type SnippetPluginState = {
   language: string;
@@ -489,33 +457,47 @@ export type SnippetPluginState = {
   syntaxPopularFirst: boolean;
 };
 
-export const SnippetPlugin = definePlugin("snippet", {
-  initialState: {
-    language: "typescript",
-    syntax: true,
-    syntaxPopularFirst: false,
-  } satisfies SnippetPluginState,
-  schema: {
-    element: schema.element.textBlock({
-      properties: { language: property.string() },
+export const SnippetPlugin = definePlugin({
+  key: "snippet",
+  build: () => [
+    schemaContribution(
+      {
+        element: schema.element.textBlock({
+          properties: { language: property.string() },
+        }),
+      },
+      "snippet"
+    ),
+    provide(pluginStoreFacet, {
+      initialState: {
+        language: "typescript",
+        syntax: true,
+        syntaxPopularFirst: false,
+      } satisfies SnippetPluginState,
+      key: "snippet",
     }),
-  },
+  ],
 });
 
 export function getSnippetLanguage(editor: Editor): string {
-  return editor.plugin(SnippetPlugin).store.get("language");
+  return getPluginStore<SnippetPluginState>(editor, SnippetPlugin).get(
+    "language"
+  );
 }
 
 export function getSnippetSyntaxState(editor: Editor): boolean {
-  return editor.plugin(SnippetPlugin).store.get("syntax");
+  return getPluginStore<SnippetPluginState>(editor, SnippetPlugin).get(
+    "syntax"
+  );
 }
 
 export function insertCurrentSnippetLanguage(editor: Editor): void {
-  const { schema: pluginSchema, store } = editor.plugin(SnippetPlugin);
+  const store = getPluginStore<SnippetPluginState>(editor, SnippetPlugin);
+  const type = pluginElementType(editor, SnippetPlugin);
 
   editor.update((tx) => {
     nodesInsert(tx, {
-      type: pluginSchema.type,
+      type,
       language: store.get("language"),
       children: [{ text: "" }],
     });
@@ -528,12 +510,14 @@ export function insertCurrentSnippetLanguage(editor: Editor): void {
 使用类型化插件时，您可以在 store 访问与独立辅助函数之间获得完整的类型检查和自动补全功能：
 
 ```ts
+import { getPluginStore } from 'platejs';
+
 const editor = createEditor({
   plugins: [SnippetPlugin],
 });
 
 // 类型安全的 state 访问
-const state = editor.plugin(SnippetPlugin).store.get();
+const state = getPluginStore(editor, SnippetPlugin).get();
 state.language;
 state.syntax;
 state.syntaxPopularFirst;
@@ -566,7 +550,7 @@ const editor = createEditor({
 
 ### 闭合键校验与 `toReactPlugin`
 
-`definePlugin`、`.extend()`、`.configure()` 和 `toReactPlugin()` 在运行时遇到未知字段会抛出 `TypeError`。在 copied kit 和应用代码中，直接在插件上配置 `component` 或已有字段即可；只有将无头基础插件提升为可复用的 React 层描述符或添加 React 专用字段时，才使用 `toReactPlugin()`。
+`definePlugin`、`.configure()` 和 `toReactPlugin()` 在运行时遇到未知字段会抛出 `TypeError`。在 copied kit 和应用代码中，直接在插件上配置 `component` 或已有字段即可；只有将无头基础插件提升为可复用的 React 层描述符或添加 React 专用字段时，才使用 `toReactPlugin()`。
 
 ## 另请参阅
 

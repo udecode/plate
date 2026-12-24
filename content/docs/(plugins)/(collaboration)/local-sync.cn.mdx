@@ -84,7 +84,7 @@ editor.destroy();
 
 ## 导出、导入与冷合并
 
-通过 `editor.api.localSync`（或直接使用 `createLocalOplog`）在对等端、设备或文件之间交换二进制操作日志载荷：
+通过 `platejs/sync` 导出的 `localSyncExport` / `localSyncImportBatch`（或直接使用 `createLocalOplog`）在对等端、设备或文件之间交换二进制操作日志载荷：
 
 ```ts
 const delta = await localSyncExport(editorA, {

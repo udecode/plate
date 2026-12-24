@@ -46,28 +46,25 @@ const editor = createEditor({
 
 ```tsx
 import { createEditor, definePlugin } from 'platejs/react';
-import { breakExit } from 'platejs';
+import { breakExit, editOnlyFacet, keymap, provide } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...其他插件,
-    definePlugin('exitBreak', {
-      editOnly: true,
-      shortcuts: {
-        insert: {
-          handler: ({ editor }) =>
-            !editor.state.readOnly &&
-            editor.update((tx) => breakExit(tx)) !== false,
-          keys: 'mod+enter',
-        },
-        insertBefore: {
-          handler: ({ editor }) =>
-            !editor.state.readOnly &&
-            editor.update((tx) => breakExit(tx, { before: true })) !== false,
-          keys: 'mod+shift+enter',
-        },
-      },
-    }),
+    definePlugin({ key: 'exitBreak', build() { return [provide(editOnlyFacet, { editOnly: true, pluginKey: 'exitBreak' }), keymap('exitBreak', {
+              insert: {
+                handler: ({ editor }) =>
+                  !editor.state.readOnly &&
+                  editor.update((tx) => breakExit(tx)) !== false,
+                keys: 'mod+enter',
+              },
+              insertBefore: {
+                handler: ({ editor }) =>
+                  !editor.state.readOnly &&
+                  editor.update((tx) => breakExit(tx, { before: true })) !== false,
+                keys: 'mod+shift+enter',
+              },
+            })]; } }),
   ],
 });
 ```
@@ -186,51 +183,42 @@ const editor = createEditor({
 声明每个自定义元素允许的子内容及其默认值。退出会越过其父节点无法容纳段落的祖先（例如行中的单元格），并插入落点父节点声明的默认块：
 
 ```tsx
-import { definePlugin, schema } from 'platejs';
+import { definePlugin, schema, schemaContribution } from 'platejs';
 
 // 表格结构
-const CustomTablePlugin = definePlugin('table', {
-  schema: {
+const CustomTablePlugin = definePlugin({ key: 'table', build() { return [schemaContribution({
     element: {
       content: schema.content.type('tr', { min: 1 }),
     },
-  },
-});
+  }, 'table')]; } });
 
-const CustomTableRowPlugin = definePlugin('tr', {
-  schema: {
+const CustomTableRowPlugin = definePlugin({ key: 'tr', build() { return [schemaContribution({
     element: {
       content: schema.content.types(['td', 'th'], {
         default: { type: 'td' },
         min: 1,
       }),
     },
-  },
-});
+  }, 'tr')]; } });
 
-const CustomTableCellPlugin = definePlugin('td', {
-  schema: {
+const CustomTableCellPlugin = definePlugin({ key: 'td', build() { return [schemaContribution({
     element: {
       content: schema.content.group('block', {
         default: { type: 'paragraph' },
         min: 1,
       }),
     },
-  },
-});
+  }, 'td')]; } });
 ```
 
 如果某个文本块应该先于其容器被退出，例如类似代码块的自定义块，或 Enter 规则会退出的提示框，就声明 `ownsExit`。未声明时，该块的行为与段落相同，退出会离开其容器：
 
 ```tsx
-import { definePlugin, schema } from 'platejs';
+import { definePlugin, schema, editingRuleFacet, provide, schemaContribution } from 'platejs';
 
-const NoticePlugin = definePlugin('notice', {
-  rules: { break: { emptyLineEnd: 'deleteExit' } },
-  schema: {
+const NoticePlugin = definePlugin({ key: 'notice', build() { return [schemaContribution({
     element: schema.element.textBlock({ ownsExit: true }),
-  },
-});
+  }, 'notice'), provide(editingRuleFacet, { pluginKey: 'notice', rules: { break: { emptyLineEnd: 'deleteExit' } }, type: 'notice' })]; } });
 ```
 
 只有文本块可以声明 `ownsExit`。void 和 object 总是自己负责退出。

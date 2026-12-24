@@ -1,5 +1,6 @@
 import type { Descendant, Editor, NodeKey, Path } from '../core';
 import { getRawSession } from '../core/commit-pipeline';
+import { getOrInit } from '../core/plugin-utils';
 import type { DOMSyncTrack } from './types';
 
 export const DRAG_SESSION_MIME = 'application/x-editor-drag-session';
@@ -61,15 +62,13 @@ interface MountedViewsRegistry {
   readonly views: Set<MountedViewEntry>;
 }
 
-function getMountedViewsRegistry(): MountedViewsRegistry {
-  const registry = globalThis as {
-    [MOUNTED_VIEWS_SYMBOL]?: MountedViewsRegistry;
-  };
-  return (registry[MOUNTED_VIEWS_SYMBOL] ??= {
+const getMountedViewsRegistry = (): MountedViewsRegistry =>
+  ((globalThis as Record<symbol, MountedViewsRegistry | undefined>)[
+    MOUNTED_VIEWS_SYMBOL
+  ] ??= {
     lastFocusedByEditor: new WeakMap(),
     views: new Set(),
   });
-}
 
 export function registerMountedView(entry: MountedViewEntry): () => void {
   const reg = getMountedViewsRegistry();
@@ -209,16 +208,14 @@ interface DropIndicatorBus {
   readonly painted: Set<object>;
 }
 
-function getDropIndicatorBus(): DropIndicatorBus {
-  const registry = globalThis as {
-    [DROP_INDICATOR_BUS_SYMBOL]?: DropIndicatorBus;
-  };
-  return (registry[DROP_INDICATOR_BUS_SYMBOL] ??= {
+const getDropIndicatorBus = (): DropIndicatorBus =>
+  ((globalThis as Record<symbol, DropIndicatorBus | undefined>)[
+    DROP_INDICATOR_BUS_SYMBOL
+  ] ??= {
     clear: (target) => publishDropIndicator(target, null),
     entries: new WeakMap(),
     painted: new Set(),
   });
-}
 
 function sameDropIndicator(
   a: DropIndicator | null,
@@ -240,14 +237,11 @@ function sameDropIndicator(
   );
 }
 
-function ensureDropIndicator(bus: DropIndicatorBus, target: object) {
-  let entry = bus.entries.get(target);
-  if (!entry) {
-    entry = { listeners: new Set(), value: null };
-    bus.entries.set(target, entry);
-  }
-  return entry;
-}
+const ensureDropIndicator = (bus: DropIndicatorBus, target: object) =>
+  getOrInit(bus.entries, target, () => ({
+    listeners: new Set<() => void>(),
+    value: null,
+  }));
 
 /** Publishes or clears the active drag drop indicator for a target object. */
 export function publishDropIndicator(

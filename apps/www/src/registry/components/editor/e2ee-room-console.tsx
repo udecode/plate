@@ -409,10 +409,7 @@ type RoomDocSpec = Readonly<{ docId: string; label: string; title: string }>;
 
 type RoomSyncPlugin = ReturnType<typeof LocalSyncPlugin.create>;
 
-type RoomEditor = Editor &
-  Readonly<{
-    api: Readonly<{ localSync: LocalSyncApi }>;
-  }>;
+type RoomEditor = Editor;
 
 /**
  * Boots an E2EE room: one blind relay, one signed genesis epoch per linked

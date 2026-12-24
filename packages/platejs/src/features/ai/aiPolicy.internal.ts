@@ -10,7 +10,7 @@ import {
   valueGet,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { createCoreEditorView } from '../../core/scope';
+import { createView } from '../../core/scope';
 import { type EditorLens, EditorLensError } from '../../lens';
 
 const AI_PLUGINS = Object.freeze({
@@ -132,11 +132,11 @@ const memoizeLensForEditor = (editor: Editor, lens: EditorLens): EditorLens => {
   } as unknown as EditorLens;
 };
 
-const createEditorView = (
+const createMemoizedLensView = (
   editor: Editor,
   options: Readonly<{ lens?: EditorLens; readOnly?: boolean; root?: string }>
 ): Editor =>
-  createCoreEditorView(editor, {
+  createView(editor, {
     ...options,
     ...(options.lens
       ? {
@@ -188,7 +188,7 @@ export const resolveAILensView = (
 
   const currentRoot = editor.state.root;
 
-  return createEditorView(editor, {
+  return createMemoizedLensView(editor, {
     lens,
     ...(currentRoot && currentRoot !== 'main' ? { root: currentRoot } : {}),
   });

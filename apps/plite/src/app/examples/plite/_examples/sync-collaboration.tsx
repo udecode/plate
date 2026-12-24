@@ -1,18 +1,16 @@
 import {
   ContentSlice,
-  type Editor as CoreEditor,
   createEditor,
   defineEditorSchema,
   definePluginCompartment,
   type Descendant,
-  type EditorUpdateTransaction,
   type EditorValueFromPlugins,
   type ElementIn,
   type Path,
-  type PluginCompartmentValue,
   property,
   type Range,
   schema,
+  type schemaIdentity,
   isTextNode,
   nodeText,
   rangeIsCollapsed,
@@ -36,7 +34,9 @@ import {
   textDeleteBackward,
   textInsert,
   toggleMark,
+  type Transaction,
   undo,
+  reconfigurePlugins,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
@@ -73,7 +73,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/utils/cn';
 
 type NamedSchemaIdentity = Extract<
-  ReturnType<CoreEditor['read']['schema']['identity']>,
+  ReturnType<typeof schemaIdentity>,
   { kind: 'named' }
 >;
 
@@ -182,22 +182,9 @@ const createRoomServer = () =>
 
 type RoomServer = ReturnType<typeof createRoomServer>;
 
-type SyncEditor = ReactViewEditor<
-  CollaborationValue,
-  readonly [
-    typeof HistoryPlugin,
-    PluginCompartmentValue<
-      'sync-collaboration-schema',
-      ReturnType<typeof createCollaborationSchema>
-    >,
-    ReturnType<typeof sync>,
-  ]
->;
+type SyncEditor = ReactViewEditor;
 
-type PeerCommandTx =
-  SyncEditor extends CoreEditor<infer V, infer TPlugins>
-    ? EditorUpdateTransaction<V, TPlugins>
-    : never;
+type PeerCommandTx = Transaction;
 
 type PeerCommand = (tx: PeerCommandTx) => void;
 
@@ -323,7 +310,7 @@ const selectHello = (editor: SyncEditor) => {
 };
 
 const appendText = (peer: PeerDefinition, tx: PeerCommandTx) => {
-  const entry = getFirstBlockTextEntry(tx.value().children, 'last');
+  const entry = getFirstBlockTextEntry(childrenGet(tx), 'last');
 
   if (!entry) return;
 
@@ -339,7 +326,7 @@ const appendText = (peer: PeerDefinition, tx: PeerCommandTx) => {
 };
 
 const insertExclamation = (tx: PeerCommandTx) => {
-  const entry = getFirstBlockTextEntry(tx.value().children, 'last');
+  const entry = getFirstBlockTextEntry(childrenGet(tx), 'last');
 
   if (!entry) return;
 
@@ -358,7 +345,7 @@ const toggleBold = (tx: PeerCommandTx) => {
   const selection = tx.selection();
 
   if (!selection || rangeIsCollapsed(selection)) {
-    const entry = getFirstBlockTextEntry(tx.value().children, 'first');
+    const entry = getFirstBlockTextEntry(childrenGet(tx), 'first');
 
     if (entry) {
       selectionSet(tx, {
@@ -382,7 +369,7 @@ const replaceDocument = (peer: PeerDefinition, tx: PeerCommandTx) => {
 };
 
 const splitFirstText = (tx: PeerCommandTx) => {
-  const [block] = tx.value().children;
+  const [block] = childrenGet(tx);
 
   if (!block) return;
 
@@ -406,19 +393,19 @@ const wrapFirstBlock = (tx: PeerCommandTx) => {
 };
 
 const removeSecondBlock = (tx: PeerCommandTx) => {
-  if (tx.value().children.length < 2) return;
+  if (childrenGet(tx).length < 2) return;
 
   nodesRemove(tx, { at: [1] });
 };
 
 const mergeSecondBlock = (tx: PeerCommandTx) => {
-  if (tx.value().children.length < 2) return;
+  if (childrenGet(tx).length < 2) return;
 
   nodesMerge(tx, { at: [1] });
 };
 
 const moveFirstBlockDown = (tx: PeerCommandTx) => {
-  const count = tx.value().children.length;
+  const count = childrenGet(tx).length;
 
   for (let index = count; index < 2; index += 1) {
     nodesInsert(tx, paragraph(`block ${index + 1}`), { at: [index] });
@@ -432,7 +419,7 @@ const setFirstBlockRole = (tx: PeerCommandTx) => {
 };
 
 const unsetFirstBlockRole = (tx: PeerCommandTx) => {
-  const [firstBlock] = tx.value().children;
+  const [firstBlock] = childrenGet(tx);
 
   if (!firstBlock || !('role' in firstBlock)) return;
 
@@ -440,7 +427,7 @@ const unsetFirstBlockRole = (tx: PeerCommandTx) => {
 };
 
 const firstBlockIsQuote = (tx: PeerCommandTx) => {
-  const [firstBlock] = tx.value().children;
+  const [firstBlock] = childrenGet(tx);
 
   return (
     firstBlock !== undefined &&
@@ -456,7 +443,7 @@ const unwrapFirstBlock = (tx: PeerCommandTx) => {
 };
 
 const liftFirstWrappedBlock = (tx: PeerCommandTx) => {
-  const [firstBlock] = tx.value().children;
+  const [firstBlock] = childrenGet(tx);
 
   if (
     !firstBlock ||
@@ -475,7 +462,7 @@ const liftFirstWrappedBlock = (tx: PeerCommandTx) => {
 };
 
 const insertFragmentText = (peer: PeerDefinition, tx: PeerCommandTx) => {
-  const entry = getFirstBlockTextEntry(tx.value().children, 'last');
+  const entry = getFirstBlockTextEntry(childrenGet(tx), 'last');
 
   if (!entry) return;
 
@@ -487,13 +474,13 @@ const insertFragmentText = (peer: PeerDefinition, tx: PeerCommandTx) => {
 };
 
 const moveFirstBlockAfterSecond = (tx: PeerCommandTx) => {
-  if (tx.value().children.length < 2) return;
+  if (childrenGet(tx).length < 2) return;
 
   nodesMove(tx, { at: [0], to: [1] });
 };
 
 const deleteFirstFragment = (tx: PeerCommandTx) => {
-  const entry = getFirstBlockTextEntry(tx.value().children, 'first');
+  const entry = getFirstBlockTextEntry(childrenGet(tx), 'first');
 
   if (!entry) return;
 
@@ -509,7 +496,7 @@ const deleteFirstFragment = (tx: PeerCommandTx) => {
 };
 
 const deleteBackwardFromFirstBlockEnd = (tx: PeerCommandTx) => {
-  const entry = getFirstBlockTextEntry(tx.value().children, 'last');
+  const entry = getFirstBlockTextEntry(childrenGet(tx), 'last');
 
   if (!entry || entry.text.length === 0) return;
 
@@ -718,7 +705,7 @@ const PeerPanelContent = ({
   peer: PeerDefinition;
   room: ExampleRoom;
 }) => {
-  const editor = useEditor() as SyncEditor;
+  const editor = useEditor();
   const status = useSyncStatus(editor);
   const kept = useSyncKept(editor);
   const [incompatibleJoin, setIncompatibleJoin] =
@@ -828,7 +815,8 @@ const PeerPanelContent = ({
             <CommandButton
               onRun={() => {
                 try {
-                  editor.update.plugins.reconfigure(
+                  reconfigurePlugins(
+                    editor,
                     schemaSlot,
                     createCollaborationSchema(2)
                   );

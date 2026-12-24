@@ -1,12 +1,19 @@
+import { extractExcludedContentTypes } from './content-expression';
+import { type PluginNode, provide } from './facet';
+import { schemaFacet } from './facets';
+import { definePlugin } from './plugin';
 import { resolveTargetTypeName } from './plugin-points';
 import {
+  asArr,
   asObject,
+  asString,
+  failErr,
+  failType,
   isFunction,
   isNumber,
   isObj,
   isString,
 } from './plugin-utils';
-import { definePlugin as _defineCorePlugin } from './plugins';
 import type {
   EditorSchemaHandle,
   PropertyJsonDescriptor,
@@ -15,8 +22,14 @@ import type {
 import {
   compileSchema as _compileCoreSchema,
   type CompiledSchema,
+  contentExpression,
+  contentLimit,
+  contentPrefix,
+  contentToken,
+  EditorSchemaValidationError,
   type NodeSchema,
   type SchemaIdentityConfig,
+  STORAGE_CONTRACT_BUILDER,
 } from './schema';
 import {
   computeSchemaPropertyId,
@@ -25,7 +38,8 @@ import {
   type SchemaTarget,
 } from './schema-targets';
 import { setRootStorageContract } from './set-root-storage';
-import type { EditorJsonValue } from './tree-api';
+import type { EditorJsonValue } from './tree';
+import { normalizePropertiesList } from './validate';
 
 const { freeze } = Object;
 type OptRec = Readonly<Record<string, unknown>>;
@@ -57,17 +71,308 @@ export function compileSchema(
   );
 }
 
+function extractContentRuleMeta(raw: unknown): Partial<NodeSchema> {
+  if (isString(raw)) return { content: raw };
+  if (!isObj(raw)) return {};
+  if (Array.isArray(raw.prefix) && raw.prefix.length) {
+    const prefix = contentPrefix(raw.prefix);
+    const rest = extractContentRuleMeta(raw.remainder);
+    return prefix.length ? { ...rest, contentPrefix: prefix } : rest;
+  }
+  const allowed = asObject(raw.allowed) ?? raw;
+  let content = contentExpression(allowed);
+  let excludedChildren: string[] | undefined;
+  if (Array.isArray(allowed.rules)) {
+    if (allowed.kind === 'all') {
+      const pos = allowed.rules.filter((r) => isObj(r) && r.kind !== 'not');
+      if (pos.length === 1) ({ content } = extractContentRuleMeta(pos[0]));
+      const ex = extractExcludedContentTypes(allowed);
+      if (ex.size) excludedChildren = [...ex];
+    } else if (allowed.kind === 'any') {
+      const tokens = allowed.rules
+        .map((r) => (isObj(r) ? contentToken(r) : undefined))
+        .filter(isString);
+      if (tokens.length) content = tokens.join(' | ');
+    }
+  }
+  return {
+    content,
+    contentMax: contentLimit(raw.max),
+    contentMin: contentLimit(raw.min),
+    defaultChild: asString(asObject(raw.default)?.type),
+    excludedChildren,
+  };
+}
+
+function extractNodeSchemaFromRaw(
+  pluginKey: string,
+  rawSchema: Record<string, unknown> | null,
+  baseNode?: Partial<NodeSchema>
+): NodeSchema | null {
+  const el = asObject(rawSchema?.element);
+  if (!baseNode && !el) return null;
+  const result: Record<string, unknown> = { ...baseNode };
+  for (const [k, v] of Object.entries(extractContentRuleMeta(el?.content))) {
+    if (v !== undefined && result[k] == null) result[k] = v;
+  }
+  for (const [k, v] of Object.entries(result)) {
+    if (v === undefined) delete result[k];
+  }
+  const roots = rawSchema?.contentRoots;
+  const groups =
+    baseNode?.groups ??
+    (Array.isArray(el?.groups) ? el.groups.filter(isString) : undefined);
+  const ev = el?.void;
+  const extra: Record<string, unknown> = {
+    blockContent:
+      typeof el?.blockContent === 'boolean'
+        ? el.blockContent
+        : baseNode?.blockContent,
+    contentRoots: Array.isArray(roots)
+      ? Object.fromEntries(
+          roots.filter((r) => isString(r?.slot)).map((r) => [r.slot, r])
+        )
+      : (asObject(el?.contentRoots) ?? baseNode?.contentRoots),
+    group: baseNode?.group ?? asString(el?.group),
+    groups: groups?.length ? groups : undefined,
+    inline:
+      baseNode?.inline === true ||
+      el?.inline === true ||
+      ev === 'inline' ||
+      ev === 'markable-inline' ||
+      el?.kind === 'inline' ||
+      undefined,
+    isolating: el?.isolating === true || undefined,
+    markableVoid: ev === 'markable-inline' || undefined,
+    object: baseNode?.object === true || el?.object === true || undefined,
+    readOnly: el?.readOnly === true || undefined,
+    selectable: typeof el?.selectable === 'boolean' ? el.selectable : undefined,
+    slice: asObject(el?.slice) ?? baseNode?.slice,
+    structure: asObject(el?.structure) ?? baseNode?.structure,
+    void:
+      baseNode?.void === true ||
+      ev === true ||
+      isString(ev) ||
+      el?.kind === 'void' ||
+      undefined,
+  };
+  for (const [k, v] of Object.entries(extra)) {
+    if (v !== undefined) result[k] = v;
+  }
+  const elProps = asObject(el?.properties);
+  const scProps = asObject(rawSchema?.properties);
+  if (elProps || scProps) {
+    result.properties = {
+      ...baseNode?.properties,
+      ...(scProps &&
+        Object.fromEntries(
+          Object.entries(scProps).filter(([, v]) => !isObj(v) || !v.placement)
+        )),
+      ...elProps,
+    };
+  }
+  result.type = asString(el?.type) ?? baseNode?.type ?? pluginKey;
+  return result as unknown as NodeSchema;
+}
+
+function applyRawSchemaContribution(
+  item: { readonly pluginKey?: string; readonly schema: unknown },
+  ctx: {
+    readonly aliases: Map<string, string>;
+    readonly claimOwner: (id: string, pluginKey: string, label: string) => void;
+    readonly markMerged: () => void;
+    readonly mergedDraft: Record<string, unknown>;
+    readonly nodeTypeOwners: Map<string, string>;
+    readonly overrides: Map<string, string>;
+    readonly pluginKeys?: ReadonlySet<string>;
+    readonly pluginOptions?: ReadonlyMap<
+      string,
+      Readonly<Record<string, unknown>>
+    >;
+    readonly recordSetNames: Set<string>;
+    readonly recordSets: Record<string, unknown>;
+    readonly registerNode: (node: NodeSchema, pluginKey: string) => void;
+  }
+): void {
+  const {
+    aliases,
+    claimOwner,
+    markMerged,
+    mergedDraft,
+    nodeTypeOwners,
+    overrides,
+    pluginKeys,
+    pluginOptions,
+    recordSetNames,
+    recordSets,
+    registerNode,
+  } = ctx;
+  const pKey = item.pluginKey ?? '<schema>';
+  let raw: Record<string, unknown> | null = null;
+  if (isFunction(item.schema)) {
+    try {
+      const opts = pluginOptions?.get(pKey) ?? {};
+      const keyOfRef = (ref: unknown): string | undefined =>
+        isString(ref)
+          ? ref
+          : isObj(ref)
+            ? (asString(ref.key) ?? asString(ref.name))
+            : undefined;
+      const resolveRefType = (ref: unknown): string | undefined => {
+        const k = keyOfRef(ref);
+        if (!k || (pluginKeys && !pluginKeys.has(k))) return undefined;
+        return overrides.get(k) ?? aliases.get(k) ?? k;
+      };
+      raw =
+        asObject(
+          (item.schema as (c: Record<string, unknown>) => unknown)({
+            initialState: asObject(opts.initialState) ?? {},
+            name: pKey,
+            options: opts,
+            plugins: {
+              blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
+              elementType: resolveRefType,
+              has: (ref: unknown) => {
+                const k = keyOfRef(ref);
+                return Boolean(k && pluginKeys?.has(k));
+              },
+              inlineContent: () => ({ allowed: { kind: 'inline' } }),
+              options: (ref: unknown) => {
+                const k = keyOfRef(ref);
+                return k ? pluginOptions?.get(k) : undefined;
+              },
+              targetType: resolveRefType,
+              type: resolveRefType,
+              types: (refs?: readonly unknown[]) =>
+                (refs ?? [])
+                  .map(resolveRefType)
+                  .filter((t): t is string => t !== undefined),
+            },
+            targetElementTypes: asArr(opts.targetPlugins).map((p: any) =>
+              isString(p)
+                ? p
+                : (overrides.get(p?.key) ?? aliases.get(p?.key) ?? p?.key ?? '')
+            ),
+          })
+        ) ?? null;
+    } catch (error) {
+      if (error instanceof EditorSchemaValidationError) throw error;
+      raw = null;
+    }
+  } else {
+    raw = asObject(item.schema) ?? null;
+  }
+  if (!raw) return;
+  const schemaNode = extractNodeSchemaFromRaw(pKey, raw);
+  if (schemaNode) registerNode(schemaNode, pKey);
+  if (isObj(raw.records)) {
+    for (const [name, set] of Object.entries(raw.records)) {
+      if (Object.hasOwn(recordSets, name)) {
+        failErr(`Duplicate record set "${name}".`);
+      }
+      recordSets[name] = set;
+      recordSetNames.add(name);
+    }
+  }
+  if (isObj(raw.roots)) {
+    for (const name of Object.keys(raw.roots)) {
+      if (!name || name === 'main') failErr('Invalid named root.');
+      claimOwner(`root:${name}`, pKey, `named root "${name}"`);
+    }
+    mergedDraft.roots = { ...asObject(mergedDraft.roots), ...raw.roots };
+    markMerged();
+  }
+  if (isObj(raw.elements)) {
+    for (const [elType, rawEl] of Object.entries(raw.elements)) {
+      if (!isObj(rawEl) || nodeTypeOwners.has(elType)) continue;
+      const def = extractNodeSchemaFromRaw(elType, {
+        element: { ...rawEl, type: elType },
+      });
+      if (def) registerNode(def, elType);
+    }
+  }
+  for (const patch of asArr(raw.overrides)) {
+    const p = asObject(patch);
+    if (p?.kind === 'element' && p.type && p.type !== p.source) {
+      failType(`Cannot rename plugin element ${String(p.source)}`);
+    }
+  }
+  if (!schemaNode && isObj(raw.mark)) {
+    const m = raw.mark;
+    mergedDraft.properties = [
+      ...asArr(mergedDraft.properties),
+      {
+        key: asString(m.key) || pKey,
+        lifecycle: {
+          inclusive: m.inclusive !== false,
+          split: asString(m.split) ?? 'preserve',
+          typeChange: asString(m.typeChange) ?? 'preserve-if-allowed',
+        },
+        placement: 'text',
+        value: asObject(m.property) ?? (m.kind ? m : { kind: 'boolean' }),
+      },
+    ];
+    markMerged();
+  }
+  const nextProps = normalizePropertiesList(
+    raw.properties,
+    Boolean(schemaNode)
+  );
+  if (nextProps) {
+    for (const prop of nextProps) {
+      if (isObj(prop) && prop.placement === 'element' && isString(prop.key)) {
+        claimOwner(
+          `prop:${prop.key}:${JSON.stringify(prop.target)}`,
+          pKey,
+          'element property'
+        );
+      }
+    }
+    mergedDraft.properties = [...nextProps, ...asArr(mergedDraft.properties)];
+    markMerged();
+  }
+  for (const field of ['id', 'version', 'unknown', 'root'] as const) {
+    const val = raw[field];
+    if (
+      mergedDraft[field] === undefined &&
+      val !== undefined &&
+      (field !== 'id' || isString(val)) &&
+      (field !== 'version' || typeof val === 'number')
+    ) {
+      mergedDraft[field] = val;
+      markMerged();
+    }
+  }
+}
+
+/** Contributes a raw `schema.element` / `schema.document` / `schema.property` descriptor to `schemaFacet`. */
+export function schemaContribution<const TSchema = unknown>(
+  rawSchema: TSchema,
+  pluginKey?: string
+): PluginNode & { readonly __schemaContribution?: TSchema } {
+  return provide(schemaFacet, {
+    applyRaw: applyRawSchemaContribution,
+    kind: 'raw',
+    ...(pluginKey !== undefined ? { pluginKey } : {}),
+    schema: rawSchema,
+    storageContractBuilder: setRootStorageContract,
+  } as any);
+}
+
 /** Defines a named editor schema plugin from element and text property declarations. */
 export function defineEditorSchema<
   const TDefinition extends Record<string, unknown> = Record<string, unknown>,
 >(name: string, definition: TDefinition): DefinedSchema<TDefinition> {
   return Object.assign(
     {},
-    _defineCorePlugin({ key: name, schema: definition }),
+    definePlugin({
+      build: () => [schemaContribution(definition, name)],
+      key: name,
+    }),
     {
       schema: definition,
     }
-  ) as unknown as DefinedSchema<TDefinition>;
+  );
 }
 
 /** Validation, default, and generation options for a schema property field. */
@@ -308,10 +613,17 @@ function schemaProperty<P extends 'element' | 'text'>(placement: P) {
     second?: unknown,
     options?: unknown
   ): Record<string, unknown> {
-    return isString(first) ||
+    const base =
+      isString(first) ||
       (isObj(first) && first.kind === 'prefix' && isString(first.prefix))
-      ? freeze({ ...asObject(options), key: first, placement, value: second })
-      : freeze({ ...asObject(second), placement, value: first });
+        ? { ...asObject(options), key: first, placement, value: second }
+        : { ...asObject(second), placement, value: first };
+    if (placement === 'element') {
+      Object.defineProperty(base, STORAGE_CONTRACT_BUILDER, {
+        value: setRootStorageContract,
+      });
+    }
+    return freeze(base);
   }
   return build;
 }

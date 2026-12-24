@@ -17,6 +17,8 @@ import {
 import {
   type EditorDocumentValue,
   HtmlPlugin,
+  provide,
+  slotFacet,
   TrailingBlockPlugin,
 } from 'platejs';
 import type { PagePreset } from 'platejs/pagination';
@@ -194,8 +196,17 @@ const PagedEditorKit = [
     },
     slots: { wrapContent: PagedEditorChromeContent },
   }),
-  definePlugin('pagedFloatingToolbar', {
-    slots: { caret: PagedFloatingToolbar },
+  definePlugin({
+    key: 'pagedFloatingToolbar',
+    build() {
+      return [
+        provide(slotFacet, {
+          component: PagedFloatingToolbar,
+          name: 'caret',
+          pluginKey: 'pagedFloatingToolbar',
+        }),
+      ];
+    },
   }),
 ] as const;
 

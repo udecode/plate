@@ -1,35 +1,45 @@
 import {
   AuthoredPolicyPort,
+  correctionFacet,
   type Descendant,
-  definePlugin,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   getPlainText,
+  getPluginStore,
+  inputRuleFacet,
+  InsertText,
   isElementNode,
   isTextNode,
+  nodeSchema,
+  nodesBlocks,
+  nodesGet,
+  nodesInsert,
+  nodesRemove,
+  nodesReplaceChildren,
+  nodesSet,
+  override,
   type Path,
   pathCompare,
   pathEquals,
-  pluginNodeType,
+  type PluginInputRule,
+  pluginOptions,
+  pluginStoreFacet,
   type Point,
+  provide,
   type Range,
-  type Selection,
-  type StateStore,
-  type TextNode,
-  type Transaction,
   rangeEdges,
   rangeIsCollapsed,
-  nodesBlocks,
-  nodesGet,
-  nodesRemove,
   rangesGet,
-  nodesInsert,
-  nodesReplaceChildren,
-  nodesSet,
+  type Selection,
+  slotFacet,
+  type TextNode,
+  type Transaction,
 } from '../../core';
 import { hasSameLeafMarks } from '../../core/clone';
-import { getRawSession } from '../../core/commit-pipeline';
 import { inputStages } from '../../core/input-stages';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import type { BaseInputRule } from '../../core/public-types';
 import type { FeatureStage } from '../../dom/input/features';
 import {
   isTransactionTarget,
@@ -63,55 +73,46 @@ export interface LinkUpsertOptions {
   readonly url: string;
 }
 
-interface LinkSessionConfig {
-  readonly options?: Record<string, unknown>;
-  readonly state?: StateStore<Record<string, unknown>>;
-}
-
-const LINK_SESSION_CONFIGS =
-  /*#__PURE__*/
-  new WeakMap<object, LinkSessionConfig>();
-
-const resolveLinkSessionConfig = (
-  editor: Editor
-): LinkSessionConfig | undefined => {
-  const existing = LINK_SESSION_CONFIGS.get(getRawSession(editor));
-  if (existing) return existing;
-  const entry = editor.kit?.pluginsByKey?.get('link');
-  if (!entry) return undefined;
-  const resolved = editor._resolvePlugin?.('link', entry.handle);
-  if (!resolved) return undefined;
-  return {
-    options: resolved.options as Record<string, unknown> | undefined,
-    state: resolved.state as unknown as StateStore<Record<string, unknown>>,
+/** Configuration options for the link plugin. */
+export interface LinkPluginOptions {
+  readonly allowedSchemes?: readonly string[];
+  readonly defaultLinkAttributes?: Readonly<Record<string, unknown>>;
+  readonly getAttributes?: (
+    link: Readonly<{ url: string }>
+  ) => Readonly<Record<string, unknown>>;
+  readonly initialState?: Readonly<Record<string, unknown>>;
+  readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  readonly keepSelectedTextOnPaste?: boolean;
+  readonly parseUrl?: (
+    value: string,
+    fallback: (value: string) => string | undefined
+  ) => string | undefined;
+  readonly rules?: {
+    readonly normalize?: { readonly removeEmpty?: boolean };
   };
-};
+}
 
 /** Reads the active link plugin configuration state/options for `editor` without bag lookups. */
 export function readLinkPluginStateValue<T = unknown>(
   editor: Editor,
   key: string
 ): T | undefined {
-  const cfg = resolveLinkSessionConfig(editor);
-  if (cfg?.state) {
-    const val = cfg.state.get(key);
-    if (val !== undefined) return val as T;
-  }
-  const entry = editor.kit.pluginsByKey.get('link');
-  const initial = entry?.options?.initialState as
+  const store = getPluginStore<Record<string, unknown>>(editor, 'link');
+  const val = store.get(key);
+  if (val !== undefined) return val as T;
+  const opts = pluginOptions<Record<string, unknown>>(editor, 'link');
+  const initial = opts?.initialState as
     | Readonly<Record<string, unknown>>
     | undefined;
   if (initial && key in initial) return initial[key] as T;
-  if (entry?.options && key in entry.options) {
-    return entry.options[key] as T;
-  }
+  if (opts && key in opts) return opts[key] as T;
   return undefined;
 }
 
 const resolveEditorLinkAllowedSchemes = (editor: Editor): readonly string[] => {
-  const cfg = resolveLinkSessionConfig(editor);
-  const entry = editor.kit.pluginsByKey.get('link');
-  return resolveLinkAllowedSchemes(cfg?.state, cfg?.options ?? entry?.options);
+  const store = getPluginStore<Record<string, unknown>>(editor, 'link');
+  const opts = pluginOptions<Record<string, unknown>>(editor, 'link');
+  return resolveLinkAllowedSchemes(store, opts);
 };
 
 /** Computes sanitized DOM anchor attributes for a link element on `editor`. */
@@ -576,72 +577,57 @@ function editLinkRange(
 }
 
 /** Headless plugin providing inline hyperlinks, paste rules, and URL sanitization. */
-const BaseLinkPluginDef =
+export const LinkPlugin =
   /*#__PURE__*/
-  definePlugin({
-    __nodeType:
-      /*#__PURE__*/
-      pluginNodeType<LinkElement>(),
-    activate: ({ editor, options, state }) => {
-      const ed = editor as Editor;
-      LINK_SESSION_CONFIGS.set(getRawSession(ed), {
-        options: options as Record<string, unknown> | undefined,
-        state: state as StateStore<Record<string, unknown>>,
-      });
-    },
-    api: ({ editor, options, state }) => {
-      LINK_SESSION_CONFIGS.set(getRawSession(editor), {
-        options,
-        state: state as unknown as StateStore<Record<string, unknown>>,
-      });
-      return {
-        getAttributes: (link: Readonly<Record<string, unknown>>) =>
-          linkGetAttributes(editor, link),
-        parseDraft: (rawInput: string) => linkParseDraft(editor, rawInput),
-      };
-    },
-    commands: ({ editor, options, state }) => ({
-      setLinkUrl: (path: Path, url: string) => {
-        const safe = admitLinkUrl(
-          url,
-          resolveLinkAllowedSchemes(state, options)
-        );
-        return (
-          Boolean(safe) &&
-          editor.tx((tx) => {
-            nodesSet(tx, { url: safe }, { at: path });
-          }) !== null
-        );
-      },
-    }),
-    corrections: [
-      {
-        correct: ({
-          editor,
-          node,
-          path,
-          root,
-          tx,
-        }: {
-          readonly editor: Editor;
-          readonly node: Descendant;
-          readonly path: Path;
-          readonly root?: string;
-          readonly tx: Transaction;
-        }) => {
+  defineBuiltinPlugin<LinkPluginOptions>({
+    build: ({ options }) => [
+      nodeSchema({ inline: true, type: 'link' }, 'link'),
+      ...(options.inputRules ?? []).map((rule) =>
+        provide(inputRuleFacet, {
+          ...(rule as PluginInputRule),
+          plugin: { key: 'link' },
+        })
+      ),
+      provide(pluginStoreFacet, {
+        initialState: () => ({
+          allowedSchemes:
+            options.allowedSchemes ??
+            (options.initialState?.allowedSchemes as
+              | readonly string[]
+              | undefined) ??
+            DEFAULT_LINK_ALLOWED_SCHEMES,
+          ...options.initialState,
+          ...(options.defaultLinkAttributes !== undefined
+            ? { defaultLinkAttributes: options.defaultLinkAttributes }
+            : {}),
+          ...(options.keepSelectedTextOnPaste !== undefined
+            ? { keepSelectedTextOnPaste: options.keepSelectedTextOnPaste }
+            : {}),
+          ...(options.parseUrl !== undefined
+            ? { parseUrl: options.parseUrl }
+            : {}),
+        }),
+        key: 'link',
+      }),
+      provide(domElementSpecFacet, {
+        renderer: (el) => {
+          const safe = typeof el.url === 'string' ? admitLinkUrl(el.url) : null;
+          return {
+            attrs: {
+              'data-semantic-link': 'true',
+              ...(safe ? { href: safe } : {}),
+            },
+            tag: 'a',
+          };
+        },
+        type: 'link',
+      }),
+      provide(correctionFacet, {
+        correct: ({ editor, node, path, root, tx }) => {
           if (!isElementNode(node) || node.type !== 'link') return;
           if (
             !isEmptyLinkNode(node) ||
-            (
-              editor.kit.pluginsByKey.get('link')?.options?.rules as
-                | { readonly normalize?: { readonly removeEmpty?: boolean } }
-                | undefined
-            )?.normalize?.removeEmpty === false ||
-            (
-              editor.kit.pluginsByKey.get('link')?.handle.spec.rules as
-                | { readonly normalize?: { readonly removeEmpty?: boolean } }
-                | undefined
-            )?.normalize?.removeEmpty === false
+            options.rules?.normalize?.removeEmpty === false
           ) {
             return;
           }
@@ -702,74 +688,55 @@ const BaseLinkPluginDef =
             });
           }
         },
-      },
-    ],
-    dom: {
-      element: (el) => {
-        const safe = typeof el.url === 'string' ? admitLinkUrl(el.url) : null;
-        return {
-          attrs: {
-            'data-semantic-link': 'true',
-            ...(safe ? { href: safe } : {}),
+        pluginKey: 'link',
+      }),
+      provide(slotFacet, {
+        component: inputStages<FeatureStage>(
+          { feature: 'findInlineLinkEndExit', intent: findInlineLinkEndExit },
+          {
+            feature: 'insertTextExitingInlineLink',
+            intent: insertTextExitingInlineLink,
           },
-          tag: 'a',
-        };
-      },
-    },
-    initialState: () => ({
-      allowedSchemes: DEFAULT_LINK_ALLOWED_SCHEMES,
-    }),
-    key: 'link',
-    node: { inline: true, type: 'link' },
-    slots:
-      /*#__PURE__*/
-      inputStages<FeatureStage>(
-        { feature: 'findInlineLinkEndExit', intent: findInlineLinkEndExit },
-        {
-          feature: 'insertTextExitingInlineLink',
-          intent: insertTextExitingInlineLink,
-        },
-        {
-          feature: 'extractSingleUrlMatchingHtml',
-          intent: extractSingleUrlMatchingHtml,
-        },
-        { feature: 'tryPasteSingleUrl', intent: tryPasteSingleUrl }
-      ),
-    update: (ctx) => {
-      const tx = ctx.tx as Transaction;
-      const editor = ctx.editor as Editor;
-      if (ctx.store || ctx.options) {
-        LINK_SESSION_CONFIGS.set(getRawSession(editor), {
-          options: ctx.options as Record<string, unknown> | undefined,
-          state: ctx.store as StateStore<Record<string, unknown>> | undefined,
-        });
-      }
-      return {
-        unwrap: (opts?: LinkUnwrapOptions): boolean => linkUnwrap(tx, opts),
-        upsert: (options: LinkUpsertOptions): boolean | undefined =>
-          linkUpsert(tx, options),
-      };
-    },
-  });
-
-/** Headless plugin providing inline hyperlinks, paste rules, and URL sanitization. */
-export const LinkPlugin =
-  /*#__PURE__*/
-  BaseLinkPluginDef.extend(() => ({
-    commands: ({ around }) => [
-      around('insertText', ({ editor, input, next, tx }) => {
+          {
+            feature: 'extractSingleUrlMatchingHtml',
+            intent: extractSingleUrlMatchingHtml,
+          },
+          { feature: 'tryPasteSingleUrl', intent: tryPasteSingleUrl }
+        ).inputStages,
+        name: 'inputStages',
+        pluginKey: 'link',
+      }),
+      override(InsertText, ({ input, next, tx }) => {
         const sel = tx.selection();
         if (!input?.text || sel?.kind !== 'text' || !rangeIsCollapsed(sel)) {
           return next();
         }
+        const editor = resolveEditorFromTarget(tx);
         const caret = insertTextExitingInlineLink(tx, sel.focus, input.text, {
           commitCollapsedSelection: (transaction, point) =>
             transaction.setSelection({ ...sel, anchor: point, focus: point }),
           editor,
-          isSchemaInline: editor.kit.schema.isInline,
+          isSchemaInline: editor.state.schema.isInline,
           root: sel.root,
         });
         return caret ? true : next();
       }),
     ],
-  }));
+    key: 'link',
+    options: {
+      allowedSchemes: undefined,
+      defaultLinkAttributes: undefined,
+      getAttributes(
+        this: LinkPluginOptions,
+        link: Readonly<{ url: string }>
+      ): Readonly<{ href?: string }> {
+        const allowedSchemes = resolveLinkAllowedSchemes(undefined, this);
+        const safe = admitLinkUrl(link.url, allowedSchemes);
+        return safe ? { href: safe } : {};
+      },
+      inputRules: undefined,
+      keepSelectedTextOnPaste: undefined,
+      parseUrl: undefined,
+      rules: undefined,
+    },
+  });

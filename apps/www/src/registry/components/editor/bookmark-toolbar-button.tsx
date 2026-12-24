@@ -15,6 +15,7 @@ import {
   resolveRange,
   selectionGet,
   selectionSet,
+  hasPlugin,
 } from 'platejs';
 import {
   BookmarkPlugin,
@@ -384,7 +385,6 @@ const findBookmarkDomNode = (
 export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const bookmarkPortal = editor.plugin(BookmarkPlugin);
   const overlayRef = React.useRef<HTMLDivElement>(null);
   const popoverRef = React.useRef<HTMLDivElement>(null);
   const [openBookmark, setOpenBookmark] = React.useState<Readonly<{
@@ -400,9 +400,9 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
   const bookmarks = useEditorSelector(
     (current) => {
-      const portal = current.plugin(BookmarkPlugin);
-
-      if (!portal.installed) return [] as readonly BookmarkListItem[];
+      if (!hasPlugin(current, BookmarkPlugin)) {
+        return [] as readonly BookmarkListItem[];
+      }
 
       return bookmarkList(current).map((entry) => ({
         href: entry.href,
@@ -741,7 +741,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
     };
   }, [editableRef, editor, openSlug]);
 
-  if (!bookmarkPortal.installed || bookmarks.length === 0) return null;
+  if (!hasPlugin(editor, BookmarkPlugin) || bookmarks.length === 0) return null;
 
   const handleRemove = (slug: string) => {
     if (editor.state.readOnly) return;
@@ -969,7 +969,6 @@ function MountedBookmarkToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const bookmarkPlugin = editor.plugin(BookmarkPlugin);
   const inputId = React.useId();
   const [open, setOpen] = React.useState(false);
   const [draftSlug, setDraftSlug] = React.useState('');
@@ -980,9 +979,7 @@ function MountedBookmarkToolbarButton(
 
   const snapshot = useEditorSelector(
     (current) => {
-      const portal = current.plugin(BookmarkPlugin);
-
-      if (!portal.installed) {
+      if (!hasPlugin(current, BookmarkPlugin)) {
         return {
           bookmarks: [] as ReadonlyArray<{
             href: string;
@@ -1014,7 +1011,7 @@ function MountedBookmarkToolbarButton(
     { dependsOn: ['document', 'selection'] }
   );
 
-  if (!bookmarkPlugin.installed) return null;
+  if (!hasPlugin(editor, BookmarkPlugin)) return null;
 
   const syncDomSelectionIfMissing = () => {
     if (selectionGet(editor)) return;

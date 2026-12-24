@@ -65,9 +65,11 @@ export function applyRichHtmlPasteInPlace(params: {
   const open = blocks.length === 1 && blocks[0].type === 'paragraph' ? 1 : 0;
 
   let attempted = false;
+  let innerSteps = 0;
   const committed = editor.tx(
     (tx) => {
       attempted = true;
+      const beforeSteps = tx.steps.length;
       const sel = boundSelection?.root === root ? boundSelection : null;
       const pt =
         sel &&
@@ -86,12 +88,14 @@ export function applyRichHtmlPasteInPlace(params: {
         { content: blocks, openEnd: open, openStart: open },
         root !== undefined ? { root } : undefined
       );
+      innerSteps = tx.steps.length - beforeSteps;
     },
     { merge: false, origin: 'dom:paste-html' }
   );
+  const applied = committed !== null || innerSteps > 0;
   return {
-    applied: committed !== null,
+    applied,
     cancelled: false,
-    vetoed: attempted && committed === null,
+    vetoed: attempted && !applied,
   };
 }

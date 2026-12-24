@@ -1,4 +1,4 @@
-import { toReactPlugin } from '../../react/plugin';
+import { toReactPlugin } from '../../react/react-plugin-compat';
 import {
   BaseParagraphPlugin,
   BaseHeadingPlugin,

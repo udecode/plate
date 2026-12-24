@@ -15,7 +15,11 @@ import {
   isRangeExpanded,
   orderRangePoints,
 } from '../tx-delete';
-import { getTxDraft, isTxIntercepted } from '../tx-internal';
+import {
+  getTxDraft,
+  NOT_INTERCEPTED,
+  runVerbInterceptor,
+} from '../tx-internal';
 import {
   canInsertNodesAt,
   getNode,
@@ -32,6 +36,7 @@ import {
   type Point,
 } from '../types';
 import { resolveLocationPath } from './resolve';
+import { sliceDelete } from './slice';
 import { beginSuggestion, insertInlineAtPoint } from './text-helpers';
 
 export const collapseExpandedRange = (
@@ -46,7 +51,7 @@ export const collapseExpandedRange = (
   proposing: boolean
 ): Point | null => {
   if (proposing) {
-    draft.txHandle.slice.delete({ at: { ...sel, kind: 'text', root } });
+    sliceDelete(draft.txHandle, { at: { ...sel, kind: 'text', root } });
     const collapsed = draft.txHandle.selection();
     return collapsed?.kind === 'text' ? collapsed.anchor : null;
   }
@@ -96,10 +101,12 @@ export const nodesInsert = (
       return;
     }
   }
-  if (isTxIntercepted(draft, nodesInsert)) {
-    draft.txHandle.nodes.insert(inputNodes, effectiveOpts);
-    return;
-  }
+  const intercepted = runVerbInterceptor(draft, nodesInsert, [
+    draft.txHandle,
+    inputNodes,
+    effectiveOpts,
+  ]);
+  if (intercepted !== NOT_INTERCEPTED) return;
   const rawTx = draft.txHandle;
   const list = Array.isArray(inputNodes) ? inputNodes : [inputNodes];
   const targetRoot = resolveTxTarget(

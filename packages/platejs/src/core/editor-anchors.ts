@@ -6,7 +6,7 @@ import {
   type Range,
   relocateTextQuoteAnchorInNodes,
   type TextQuoteAnchor,
-} from './tree-api';
+} from './tree';
 import type { Point, Step } from './types';
 
 /** Captures a resilient text-quote anchor with prefix and suffix context for a range. */

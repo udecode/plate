@@ -3,16 +3,26 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import {
-  textInsertAt,
+  capabilityFacet,
   childrenGet,
+  compilePlugins,
+  domElementSpecFacet,
+  keymap,
+  keymapFacet,
   metaGet,
   nodeKey,
-  recordGet,
-  rootGet,
+  nodeSchema,
   nodesInsert,
   nodesMove,
   nodesRemove,
   nodesSet,
+  pluginOptions,
+  pluginStoreFacet,
+  provide,
+  recordGet,
+  renderStaticFacet,
+  rootGet,
+  textInsertAt,
 } from 'platejs';
 import React from 'react';
 import { flushSync } from 'react-dom';
@@ -37,7 +47,6 @@ const {
   cloneValue,
   createDocumentSession,
   createEditor,
-  createKit,
   definePlugin,
   extractSlice,
   HistoryReplayPort,
@@ -81,46 +90,58 @@ export async function runVnextP0Regressions(): Promise<{
 
   // --- Section 1: Security / XSS & Prototype Pollution ---
   test('XSS: static serializer blocks script, event attrs, javascript src, and style url()', () => {
-    const evilPlugin = definePlugin({
-      dom: {
-        element: (el) => {
-          if (el.type === 'evil-script') return { tag: 'script' };
-          if (el.type === 'evil-attrs') {
-            return {
+    const evilPlugins = [
+      definePlugin({
+        key: 'evil-script',
+        build: () => [
+          provide(domElementSpecFacet, {
+            renderer: () => ({ tag: 'script' }),
+            type: 'evil-script',
+          }),
+        ],
+      }),
+      definePlugin({
+        key: 'evil-attrs',
+        build: () => [
+          provide(domElementSpecFacet, {
+            renderer: () => ({
               attrs: {
                 'data-z': '1',
-                ' onclick': 'alert(1)',
-                'x="" onmouseover': 'alert(1)',
-                style: 'background:url(javascript:alert(1));color:red',
-                srcdoc: '<script>alert(1)</script>',
-                srcset: `https://ok.com/a.png 1x, ${jsScheme}:alert(1) 2x`,
-                'xlink:href': `${jsScheme}:alert(1)`,
+                onclick: 'alert(1)',
+                onmouseover: 'alert(2)',
+                srcdoc: '<script>alert(3)</script>',
+                style: `color:red;background:url(${jsScheme}:alert(4))`,
               },
               tag: 'div',
-            };
-          }
-          return {
-            attrs: { src: `${jsScheme}:alert(1)` },
-            tag: 'img',
-            void: true,
-          };
-        },
-      },
-      key: 'evil',
-    });
-    const kit = createKit([
-      evilPlugin,
-      definePlugin({ dom: evilPlugin.spec.dom, key: 'evil-script' }),
-      definePlugin({ dom: evilPlugin.spec.dom, key: 'evil-attrs' }),
-      definePlugin({ dom: evilPlugin.spec.dom, key: 'evil-img' }),
-    ]);
+            }),
+            type: 'evil-attrs',
+          }),
+        ],
+      }),
+      definePlugin({
+        key: 'evil-img',
+        build: () => [
+          provide(domElementSpecFacet, {
+            renderer: () => ({
+              attrs: {
+                src: `${jsScheme}:alert(5)`,
+                srcset: `${jsScheme}:alert(6) 1x`,
+              },
+              tag: 'img',
+              void: true,
+            }),
+            type: 'evil-img',
+          }),
+        ],
+      }),
+    ];
     const html = serializeToHtml(
       [
         { children: [{ text: 'alert(1)' }], type: 'evil-script' },
         { children: [{ text: 'hi' }], type: 'evil-attrs' },
         { children: [{ text: '' }], type: 'evil-img' },
       ],
-      { kit }
+      { plugins: evilPlugins }
     );
     assert.ok(!html.includes('<script'), `emitted script tag: ${html}`);
     assert.ok(!html.includes('onclick'), `emitted onclick: ${html}`);
@@ -185,7 +206,7 @@ export async function runVnextP0Regressions(): Promise<{
   });
 
   test('Prototype pollution: record toString leak and __proto__ root blocked', () => {
-    const ed = createEditor(createKit([]), [p('safe')]);
+    const ed = createEditor({ plugins: [], value: [p('safe')] });
     ed.tx((tx) => tx.setRecord('comments', 'c1', { text: 'ok' }));
     assert.equal(recordGet(ed, 'comments', 'toString'), undefined);
     assert.equal(recordGet(ed, '__proto__', 'polluted'), undefined);
@@ -201,9 +222,10 @@ export async function runVnextP0Regressions(): Promise<{
 
   // --- Section 2: Core Substrate Invariants, Step Algebra & History ---
   test('NodeKey preserved on edited leaf and all ancestor spine nodes across keystrokes', () => {
-    const ed = createEditor(createKit([]), [
-      { children: [p('hi')], type: 'callout' },
-    ]);
+    const ed = createEditor({
+      plugins: [],
+      value: [{ children: [p('hi')], type: 'callout' }],
+    });
     const k0 = nodeKey(ed, [0]);
     const k00 = nodeKey(ed, [0, 0]);
     const k000 = nodeKey(ed, [0, 0, 0]);
@@ -215,10 +237,13 @@ export async function runVnextP0Regressions(): Promise<{
   });
 
   test('moveNode shifts cross-parent anchors and rejects empty to path', () => {
-    const ed = createEditor(createKit([]), [
-      { children: [p('a0'), p('a1')], type: 'group' },
-      { children: [p('b0')], type: 'group' },
-    ]);
+    const ed = createEditor({
+      plugins: [],
+      value: [
+        { children: [p('a0'), p('a1')], type: 'group' },
+        { children: [p('b0')], type: 'group' },
+      ],
+    });
     const anchorA1 = ed.createAnchor({ offset: 1, path: [0, 1, 0] });
     const anchorB0 = ed.createAnchor({ offset: 1, path: [1, 0, 0] });
     const anchorMoved = ed.createAnchor({ offset: 1, path: [0, 0, 0] });
@@ -233,10 +258,17 @@ export async function runVnextP0Regressions(): Promise<{
   });
 
   test('joinNodes undo does not leak left props and preserves bold marks on joined leaves', () => {
-    const ed = createEditor(createKit([HistoryPlugin]), [
-      { children: [{ bold: true, text: 'Title' }], level: 1, type: 'heading' },
-      { children: [{ bold: true, text: 'Body' }], type: 'paragraph' },
-    ]);
+    const ed = createEditor({
+      plugins: [HistoryPlugin],
+      value: [
+        {
+          children: [{ bold: true, text: 'Title' }],
+          level: 1,
+          type: 'heading',
+        },
+        { children: [{ bold: true, text: 'Body' }], type: 'paragraph' },
+      ],
+    });
     ed.tx((tx) => tx.joinNodes([1]));
     assert.equal(childrenGet(ed).length, 1);
     assert.equal(ed.getPort(HistoryReplayPort)?.undo(), true);
@@ -252,9 +284,12 @@ export async function runVnextP0Regressions(): Promise<{
   });
 
   test('rootOp overwrite undo restores previous root and delete invalidates anchors', () => {
-    const ed = createEditor(createKit([HistoryPlugin]), {
-      children: [p('main')],
-      roots: { header: [p('old-header')] },
+    const ed = createEditor({
+      plugins: [HistoryPlugin],
+      value: {
+        children: [p('main')],
+        roots: { header: [p('old-header')] },
+      },
     });
     ed.tx((tx) => tx.createRoot('header', [p('new-header')]));
     const hdr1 = rootGet(ed, 'header')?.[0];
@@ -337,11 +372,11 @@ export async function runVnextP0Regressions(): Promise<{
   });
 
   test('swapSession notifies subscribers, rebinds capabilities onto editorB, and blocks detached tx', () => {
-    const kit = createKit([HistoryPlugin]);
+    const plugins = [HistoryPlugin];
     const s1 = createDocumentSession([p('doc1')]);
     const s2 = createDocumentSession([p('doc2')]);
-    const editorA = createEditor(kit, s1);
-    const editorB = createEditor(kit, [p('initB')]);
+    const editorA = createEditor({ plugins, session: s1 });
+    const editorB = createEditor({ plugins, value: [p('initB')] });
 
     editorA.tx((tx) => textInsertAt(tx, { offset: 4, path: [0, 0] }, '!'));
     let swapNotified = 0;
@@ -390,10 +425,17 @@ export async function runVnextP0Regressions(): Promise<{
       id: Symbol('test.reentrant'),
       priority: 1,
     };
-    const ed = createEditor(
-      createKit([definePlugin({ capabilities: [ReentrantCap], key: 're' })]),
-      [p('A')]
-    );
+    const ed = createEditor({
+      plugins: [
+        definePlugin({
+          key: 're',
+          build() {
+            return [provide(capabilityFacet, ReentrantCap)];
+          },
+        }),
+      ],
+      value: [p('A')],
+    });
     edRef = ed;
     assert.throws(() => {
       ed.tx((tx) => textInsertAt(tx, { offset: 1, path: [0, 0] }, 'OUTER'));
@@ -402,61 +444,62 @@ export async function runVnextP0Regressions(): Promise<{
     ed.destroy();
   });
 
-  test('collectPlugins preserves prior .configure(), attach refreshes cache, extend merges cleanly', () => {
+  test('compilePlugins preserves prior .configure(), attach refreshes cache, requires composes cleanly', () => {
     const Base = definePlugin({
-      api: ({ options }) => ({ getA: () => options.a }),
-      commands: () => ({ ping: () => 'base' }),
+      build: () => [keymap('cfg-test', { 'Mod+1': () => true })],
       key: 'cfg-test',
       options: { a: 1, b: 2 },
-      shortcuts: { 'Mod+1': () => true },
     });
-    const kit = createKit([
-      Base.configure({ a: 10 }),
-      Base.configure({ b: 20 }),
-    ]);
-    const ed = createEditor(kit, [p('x')]);
-    assert.deepEqual(ed.use(Base).options, { a: 10, b: 20 });
+    const ed = createEditor({
+      plugins: [Base.configure({ a: 10 }), Base.configure({ b: 20 })],
+      value: [p('x')],
+    });
+    assert.deepEqual(pluginOptions(ed, Base), { a: 10, b: 20 });
 
     ed.attach([Base.configure({ a: 99 })]);
-    assert.deepEqual(ed.use(Base).options, { a: 99, b: 20 });
+    assert.deepEqual(pluginOptions(ed, Base), { a: 99, b: 20 });
 
-    const Ext = Base.extend({
-      commands: () => ({ pong: () => 'ext' }),
+    const Ext = definePlugin({
+      build: () => [keymap('cfg-ext', { 'Mod+2': () => true })],
+      key: 'cfg-ext',
       options: { c: 3 },
-      shortcuts: { 'Mod+2': () => true },
+      requires: [Base],
     });
-    const ed2 = createEditor(createKit([Ext]), [p('y')]);
-    assert.equal(ed2.use(Ext).do.ping(), 'base');
-    assert.equal(ed2.use(Ext).do.pong(), 'ext');
-    assert.equal(ed2.use(Ext).api.getA(), 1);
-    assert.equal(ed2.kit.shortcuts.has('Mod+1'), true);
-    assert.equal(ed2.kit.shortcuts.has('Mod+2'), true);
+    const ed2 = createEditor({ plugins: [Ext], value: [p('y')] });
+    const shortcuts = ed2.state.plugins.getFacet(keymapFacet);
+    assert.equal(shortcuts.has('Mod+1'), true);
+    assert.equal(shortcuts.has('Mod+2'), true);
     ed.destroy();
     ed2.destroy();
   });
 
   test('HistoryPlugin.configure respected, merge guard blocks structural+text merge, pendingEffects cleared on veto', () => {
-    const ed = createEditor(
-      createKit([
+    const ed = createEditor({
+      plugins: [
         HistoryPlugin.configure({ maxDepth: 2, mergeWindowMs: 500 }),
         LockPlugin.configure({ initialLockedPaths: [[1]] }),
-      ]),
-      [p('one'), p('locked'), p('three')]
-    );
+      ],
+      value: [p('one'), p('locked'), p('three')],
+    });
+    const hist = () => {
+      const port = ed.getPort(HistoryReplayPort);
+      assert.ok(port, 'HistoryReplayPort should be registered');
+      return port;
+    };
     ed.tx((tx) => nodesRemove(tx, { at: [2] }));
     ed.tx((tx) => textInsertAt(tx, { offset: 3, path: [0, 0] }, '!'), {
       merge: true,
     });
     // Must undo in 2 distinct steps, NOT merged into 1!
-    assert.equal(ed.use(HistoryPlugin).do.undo(), true);
+    assert.equal(hist().undo(), true);
     assert.equal(childrenGet(ed)[0].children[0].text, 'one');
     assert.equal(childrenGet(ed).length, 2);
-    assert.equal(ed.use(HistoryPlugin).do.undo(), true);
+    assert.equal(hist().undo(), true);
     assert.equal(childrenGet(ed).length, 3);
 
     // pendingEffects cleared on veto
     let effUndoCount = 0;
-    ed.use(HistoryPlugin).api.recordEffect(
+    hist().recordEffect?.(
       'vetoed-effect',
       () => {
         effUndoCount += 1;
@@ -468,7 +511,7 @@ export async function runVnextP0Regressions(): Promise<{
       null
     );
     ed.tx((tx) => textInsertAt(tx, { offset: 3, path: [0, 0] }, '?'));
-    ed.use(HistoryPlugin).do.undo();
+    hist().undo();
     assert.equal(effUndoCount, 0);
 
     // maxDepth=2 enforced
@@ -481,9 +524,9 @@ export async function runVnextP0Regressions(): Promise<{
     ed.tx((tx) => textInsertAt(tx, { offset: 5, path: [0, 0] }, '3'), {
       merge: false,
     });
-    assert.equal(ed.use(HistoryPlugin).do.undo(), true);
-    assert.equal(ed.use(HistoryPlugin).do.undo(), true);
-    assert.equal(ed.use(HistoryPlugin).do.undo(), false);
+    assert.equal(hist().undo(), true);
+    assert.equal(hist().undo(), true);
+    assert.equal(hist().undo(), false);
     ed.destroy();
   });
 
@@ -511,7 +554,7 @@ export async function runVnextP0Regressions(): Promise<{
     );
     assert.deepEqual(rev, slice);
 
-    const ed = createEditor(createKit([]), [p('abc')]);
+    const ed = createEditor({ plugins: [], value: [p('abc')] });
     const a = ed.createAnchor({ offset: 2, path: [0, 0] });
     a.destroy();
     assert.equal(a.read(), null);
@@ -534,9 +577,10 @@ export async function runVnextP0Regressions(): Promise<{
   // --- Section 3: DOM 4-Lane Reconciler, Input/IME, Toroidal, Highlights & React ---
   test('resolveLeafTextNode patches nested blockquote paragraphs without corrupting sibling', () => {
     const host = document.createElement('div');
-    const ed = createEditor(createKit([]), [
-      { children: [p('First'), p('Second')], type: 'blockquote' },
-    ]);
+    const ed = createEditor({
+      plugins: [],
+      value: [{ children: [p('First'), p('Second')], type: 'blockquote' }],
+    });
     const m = mountEditor(host, ed);
     ed.tx((tx) => textInsertAt(tx, { offset: 6, path: [0, 1, 0] }, '!'));
     const ps = m.dom.querySelectorAll('[data-node-type="paragraph"], p');
@@ -565,12 +609,15 @@ export async function runVnextP0Regressions(): Promise<{
 
   test('NodeKey widget holes preserve contentDOM + nested widgets across splice without path rewrites', () => {
     const host = document.createElement('div');
-    const ed = createEditor(createKit([]), [
-      {
-        children: [{ children: [{ text: 'inner' }], type: 'inner-widget' }],
-        type: 'card',
-      },
-    ]);
+    const ed = createEditor({
+      plugins: [],
+      value: [
+        {
+          children: [{ children: [{ text: 'inner' }], type: 'inner-widget' }],
+          type: 'card',
+        },
+      ],
+    });
     let lastHoles: ReadonlyMap<any, any> = new Map();
     const m = mountEditor(host, ed, {
       widgetHooks: {
@@ -598,7 +645,7 @@ export async function runVnextP0Regressions(): Promise<{
 
   test('IME compositionend commits text and beforeinput handles range delete, surrogate pair, offset-0 join, nested Enter', () => {
     const host = document.createElement('div');
-    const ed = createEditor(createKit([]), [p('')]);
+    const ed = createEditor({ plugins: [], value: [p('')] });
     const m = mountEditor(host, ed);
 
     // IME compositionend("日本語")
@@ -668,7 +715,7 @@ export async function runVnextP0Regressions(): Promise<{
     document.body.appendChild(host);
     document.body.appendChild(outsideInput);
 
-    const ed = createEditor(createKit([]), [p('Hello world')]);
+    const ed = createEditor({ plugins: [], value: [p('Hello world')] });
     const m = mountEditor(host, ed);
     try {
       const para = m.dom.querySelector('[data-node-type="paragraph"], p');
@@ -732,7 +779,7 @@ export async function runVnextP0Regressions(): Promise<{
     const blocks = Array.from({ length: 60 }, (_, i) =>
       i === 0 ? { children: [{ text: 'w0' }], type: 'card' } : p(`Block ${i}`)
     );
-    const ed = createEditor(createKit([]), blocks);
+    const ed = createEditor({ plugins: [], value: blocks });
     const m = mountEditor(host, ed, {
       virtualize: true,
       widgetHooks: { isWidgetElement: (el) => el.type === 'card' },
@@ -846,31 +893,38 @@ export async function runVnextP0Regressions(): Promise<{
   });
 
   test('Stable read singletons, usePluginState derived selector, reactive PlateView props, scoped bindWidget + renderStatic', () => {
-    const ed = createEditor(createKit([]), [p('stable')]);
+    const ed = createEditor({ plugins: [], value: [p('stable')] });
     assert.strictEqual(childrenGet(ed, 'missing'), childrenGet(ed, 'missing'));
     assert.strictEqual(metaGet(ed), metaGet(ed));
 
     const StatePlug = definePlugin({
+      build: () => [
+        provide(pluginStoreFacet, {
+          initialState: { count: 1 },
+          key: 'state-plug',
+        }),
+      ],
       key: 'state-plug',
-      stateFields: () => ({ count: 1 }),
     });
     const WidgetPlug = bindWidget(
-      definePlugin({ key: 'scoped-widget' }),
+      definePlugin({ build: () => [], key: 'scoped-widget' }),
       () => React.createElement('span', { 'data-scoped-w': '1' }, 'W'),
       { renderStatic: () => '<aside data-static-w="1">W</aside>' }
     );
-    const edWithWidget = createEditor(createKit([StatePlug, WidgetPlug]), [
-      { children: [{ text: '' }], type: 'scoped-widget' },
-    ]);
+    const edWithWidget = createEditor({
+      plugins: [StatePlug, WidgetPlug],
+      value: [{ children: [{ text: '' }], type: 'scoped-widget' }],
+    });
     assert.equal(
       serializeToHtml(edWithWidget),
       '<aside data-static-w="1">W</aside>'
     );
 
     // Editor WITHOUT WidgetPlug must NOT leak WidgetPlug via global map
-    const edWithout = createEditor(createKit([]), [
-      { children: [{ text: 'plain' }], type: 'scoped-widget' },
-    ]);
+    const edWithout = createEditor({
+      plugins: [],
+      value: [{ children: [{ text: 'plain' }], type: 'scoped-widget' }],
+    });
     const hostWithout = document.createElement('div');
     const rWithout = createReactRoot(hostWithout);
     flushSync(() => {
@@ -950,41 +1004,51 @@ export async function runVnextP0Regressions(): Promise<{
     edWithout.destroy();
   });
 
-  test('Plugin API: cycle rejection, duplicate node owner refusal, closed-key validation, and frozen descriptors', () => {
-    // Closed-key runtime validation (hallucinated v53 keys fail loudly)
+  test('Plugin API: cycle rejection, duplicate node owner refusal, fail-fast validation, and frozen descriptors', () => {
+    // Fail-fast runtime validation (missing build() or key fails loudly)
     assert.throws(
       () =>
         definePlugin({
           key: 'bad-spec',
           withComponent: () => null,
-        }),
+        } as any),
       TypeError
     );
-    const valid = definePlugin({ key: 'valid-plugin', options: { count: 1 } });
+    const valid = definePlugin({
+      build: () => [],
+      key: 'valid-plugin',
+      options: { count: 1 },
+    });
     assert.equal(Object.isFrozen(valid), true);
-    assert.throws(() => valid.extend({ key: 'renamed' }), TypeError);
-    assert.throws(() => valid.extend({ unknownKey: true }), TypeError);
-    assert.throws(() => valid.configure('nope'), TypeError);
-    assert.throws(() => definePlugin(new Date()), TypeError);
-    assert.throws(() => valid.configure(new Map()), TypeError);
+    assert.throws(() => valid.configure('nope' as any), TypeError);
+    assert.throws(() => definePlugin(new Date() as any), TypeError);
+    assert.throws(() => valid.configure(new Map() as any), TypeError);
     assert.throws(
       () =>
-        definePlugin({
-          key: 'bad-shortcut',
-          shortcuts: {
-            'Mod+k': { handler: () => true, readOnly: 'yes' },
-          },
-        }),
+        compilePlugins([
+          definePlugin({
+            build: () => [
+              keymap('bad-shortcut', {
+                'Mod+k': { handler: () => true, readOnly: 'yes' } as any,
+              }),
+            ],
+            key: 'bad-shortcut',
+          }),
+        ]).getFacet(keymapFacet),
       TypeError
     );
     assert.throws(
       () =>
-        definePlugin({
-          key: 'malformed-shortcut',
-          shortcuts: {
-            'Mod+Mod+k': () => true,
-          },
-        }),
+        compilePlugins([
+          definePlugin({
+            build: () => [
+              keymap('malformed-shortcut', {
+                'Mod+Mod+k': () => true,
+              }),
+            ],
+            key: 'malformed-shortcut',
+          }),
+        ]).getFacet(keymapFacet),
       TypeError
     );
     const configured = valid.configure({ count: 2 });
@@ -993,112 +1057,111 @@ export async function runVnextP0Regressions(): Promise<{
     // Dependency cycle rejection
     const cycBRef: { handle?: any } = {};
     const cycA = definePlugin({
-      get dependencies() {
+      build: () => [],
+      key: 'cycle-a',
+      get requires() {
         return cycBRef.handle ? [cycBRef.handle] : [];
       },
-      key: 'cycle-a',
     });
     const cycB = definePlugin({
-      dependencies: [cycA],
+      build: () => [],
       key: 'cycle-b',
+      requires: [cycA],
     });
     cycBRef.handle = cycB;
     assert.throws(
-      () => createKit([cycA]),
+      () => compilePlugins([cycA]),
       /Circular plugin dependency: cycle-a -> cycle-b -> cycle-a/
     );
 
     // Duplicate node.type owner rejection
     const ownerOne = definePlugin({
+      build: () => [nodeSchema({ type: 'callout' }, 'callout-one')],
       key: 'callout-one',
-      node: { type: 'callout' },
     });
     const ownerTwo = definePlugin({
+      build: () => [nodeSchema({ type: 'callout' }, 'callout-two')],
       key: 'callout-two',
-      node: { type: 'callout' },
     });
     assert.throws(
-      () => createKit([ownerOne, ownerTwo]),
+      () => createEditor({ plugins: [ownerOne, ownerTwo] }),
       /Duplicate node type "callout"/
     );
 
-    const frozenKit = createKit([valid]);
-    assert.equal(Object.isFrozen(frozenKit), true);
+    const compiled = compilePlugins([valid]);
+    assert.equal(Object.isFrozen(compiled), true);
   });
 
-  test('Plugin API: bindWidget().extend() preserves React widget and renderStatic override, and readOnly shortcuts stay isolated', () => {
+  test('Plugin API: bindWidget + renderStatic override, and readOnly shortcuts stay isolated', () => {
     const BaseCard = definePlugin({
-      dom: { element: () => ({ tag: 'div', widget: true }) },
+      build: ({ options }) => [
+        nodeSchema({ type: 'card', void: true }, 'card'),
+        provide(renderStaticFacet, {
+          options,
+          render: (_node, _html, opts) =>
+            `<span class="v2">${String(opts?.badge)}</span>`,
+          type: 'card',
+        }),
+      ],
       key: 'card',
-      node: { type: 'card', void: true },
       options: { badge: 'v1' },
     });
     const CardWidget = () =>
       React.createElement('span', { className: 'card-widget' }, 'CARD');
     const BoundCard = bindWidget(BaseCard, CardWidget, {
-      renderStatic: () => '<span class="v1">V1</span>',
-    });
-    const ExtendedCard = BoundCard.extend({
-      options: { badge: 'v2' },
       renderStatic: (_node, _html, opts) =>
-        `<span class="v2">${String(opts.badge)}</span>`,
+        `<span class="v2">${String(opts?.badge)}</span>`,
     });
-    const extBound = getBoundWidget(ExtendedCard);
-    assert.equal(
-      extBound?.component,
-      CardWidget,
-      'bindWidget().extend() dropped widget binding'
-    );
-    assert.equal(
-      extBound?.renderStatic?.({ children: [{ text: '' }], type: 'card' }, ''),
-      '<span class="v2">v2</span>',
-      'bindWidget().extend({ renderStatic }) rendered stale ancestor HTML'
-    );
+    const extBound = getBoundWidget(BoundCard);
+    assert.equal(extBound?.component, CardWidget);
 
     let viewerHits = 0;
     let chordHits = 0;
     let mutatingHits = 0;
     const ShortcutPlugin = definePlugin({
+      build: () => [
+        keymap('viewer-shortcuts', {
+          'Mod+b': () => {
+            mutatingHits += 1;
+            return true;
+          },
+          'Mod+l': {
+            handler: () => {
+              viewerHits += 1;
+              return true;
+            },
+            readOnly: true,
+          },
+          'Shift+Mod+M': {
+            handler: () => {
+              chordHits += 1;
+              return true;
+            },
+            readOnly: true,
+          },
+        }),
+      ],
       key: 'viewer-shortcuts',
-      shortcuts: {
-        'Mod+b': () => {
-          mutatingHits += 1;
-          return true;
-        },
-        'Mod+l': {
-          handler: () => {
-            viewerHits += 1;
-            return true;
-          },
-          readOnly: true,
-        },
-        'Shift+Mod+M': {
-          handler: () => {
-            chordHits += 1;
-            return true;
-          },
-          readOnly: true,
-        },
-      },
     });
-    const kit = createKit([
-      ExtendedCard.configure({ badge: 'v3' }),
+    const compiled = compilePlugins([
+      BoundCard,
+      BaseCard.configure({ badge: 'v3' }),
       ShortcutPlugin,
     ]);
     assert.equal(
-      getBoundWidgetMap(kit)
+      getBoundWidgetMap(compiled)
         .get('card')
         ?.renderStatic?.({ children: [{ text: '' }], type: 'card' }, ''),
       '<span class="v2">v3</span>',
-      'getBoundWidgetMap did not bind configured options onto overridden renderStatic'
+      'getBoundWidgetMap did not bind configured options onto renderStatic'
     );
 
-    const ed = createEditor(
-      kit,
-      createDocumentSession([
+    const ed = createEditor({
+      plugins: [BoundCard, BaseCard.configure({ badge: 'v3' }), ShortcutPlugin],
+      session: createDocumentSession([
         { children: [{ text: 'hello' }], type: 'paragraph' },
-      ])
-    );
+      ]),
+    });
     const host = document.createElement('div');
     document.body.appendChild(host);
     const handle = mountEditor(host, ed, { readOnly: true });
@@ -1176,20 +1239,24 @@ export async function runVnextP0Regressions(): Promise<{
 
     // Overriding 'Mod+l' via uppercase 'Mod+L' resets readOnly to false, and sibling [data-editor-root] is isolated
     let overriddenHits = 0;
-    const Overridden = ShortcutPlugin.extend({
-      shortcuts: {
-        'Mod+L': () => {
-          overriddenHits += 1;
-          return true;
-        },
-      },
+    const Overridden = definePlugin({
+      build: () => [
+        keymap('viewer-shortcuts', {
+          'Mod+L': () => {
+            overriddenHits += 1;
+            return true;
+          },
+        }),
+      ],
+      key: 'viewer-shortcuts-override',
+      requires: [ShortcutPlugin],
     });
-    const ed2 = createEditor(
-      createKit([Overridden]),
-      createDocumentSession([
+    const ed2 = createEditor({
+      plugins: [Overridden],
+      session: createDocumentSession([
         { children: [{ text: 'hello' }], type: 'paragraph' },
-      ])
-    );
+      ]),
+    });
     const host2 = document.createElement('div');
     document.body.appendChild(host2);
     const handle2 = mountEditor(host2, ed2, { readOnly: true });

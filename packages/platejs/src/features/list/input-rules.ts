@@ -1,14 +1,15 @@
 import {
-  pathEquals,
-  type ElementNode,
-  type Path,
-  type Point,
-  isElementNode,
   childrenGet,
-  pointsStart,
-  textDeleteAt,
-  selectionGet,
+  type ElementNode,
+  isElementNode,
   nodesSet,
+  type Path,
+  pathEquals,
+  pluginOptions,
+  type Point,
+  pointsStart,
+  selectionGet,
+  textDeleteAt,
 } from '../../core';
 import { prepareListReleases, applyListReleases } from './commands';
 import {
@@ -74,7 +75,7 @@ function listPrefixRule(
         !releases ||
         (!releases.length &&
           !indentTargetTypes(
-            editor.kit.pluginsByKey.get('list')?.options ?? {}
+            pluginOptions<Record<string, unknown>>(editor, 'list') ?? {}
           ).includes(node.type))
       ) {
         decline();

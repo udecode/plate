@@ -1,7 +1,7 @@
 'use client';
 
 import { PencilLineIcon } from 'lucide-react';
-import { isEditorViewing } from 'platejs';
+import { isEditorViewing, hasPlugin } from 'platejs';
 import { authoredView, authoredSetView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
@@ -12,7 +12,7 @@ import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 export function SuggestionToolbarButton({ className }: { className?: string }) {
   const installed = useEditorSelector(
-    (editor) => editor.plugin(AuthoredReactPlugin).installed,
+    (editor) => hasPlugin(editor, AuthoredReactPlugin),
     { dependsOn: 'configuration' }
   );
 

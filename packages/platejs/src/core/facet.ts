@@ -1,30 +1,30 @@
-import { compileExtensions } from './extension';
-import { EXTENSION_COMPILER, EXTENSION_NODE } from './extension-core';
+import { PLUGIN_NODE } from './plugin-core';
 import { type Reader, readStateOf } from './reader';
 
 /** Ordering tier for facet values and command overrides (`highest > high > default > low > lowest`). */
 export type Precedence = 'default' | 'high' | 'highest' | 'low' | 'lowest';
 
-/** Opaque leaf extension node produced by `provide`, `override`, or `defineExtension`. */
-export interface ExtensionNode {
-  readonly [EXTENSION_NODE]: string;
+/** Opaque leaf plugin node produced by `provide`, `override`, or `definePlugin`. */
+export interface PluginNode {
+  readonly [PLUGIN_NODE]: string;
+  readonly key?: string;
 }
 
-/** Declarative editor extension value or nested array of extensions. */
-export type Extension = ExtensionNode | readonly Extension[];
+/** Declarative editor plugin value or nested array of plugins. */
+export type Plugin = PluginNode | readonly Plugin[];
 
-/** Typed facet token combining zero or more extension contributions into one value. */
+/** Typed facet token combining zero or more plugin contributions into one value. */
 export interface Facet<In, Out = readonly In[]> {
   readonly combine: (values: readonly In[]) => Out;
   readonly name: string;
+  readonly validate?: (values: readonly In[], compiled: unknown) => void;
 }
 
-export interface FacetExtensionNode<
+export interface FacetPluginNode<
   In = unknown,
   Out = unknown,
-> extends ExtensionNode {
-  readonly [EXTENSION_COMPILER]: typeof compileExtensions;
-  readonly [EXTENSION_NODE]: 'facet';
+> extends PluginNode {
+  readonly [PLUGIN_NODE]: 'facet';
   readonly facet: Facet<In, Out>;
   readonly precedence: Precedence;
   readonly value: In;
@@ -36,28 +36,42 @@ const defaultCombine = <In, Out>(values: readonly In[]): Out =>
 /** Defines a typed facet token. When `combine` is omitted, values collect into a frozen array. */
 export function defineFacet<In, Out = readonly In[]>(
   name: string,
-  combine?: (values: readonly In[]) => Out
+  combine?: (values: readonly In[]) => Out,
+  validate?: (values: readonly In[], compiled: unknown) => void
 ): Facet<In, Out> {
-  if (!name) throw new Error('Facet name cannot be empty.');
-  return Object.freeze({
-    combine: combine ?? defaultCombine,
-    name,
-  });
+  if (!name) throw new Error('Empty facet name.');
+  return Object.freeze({ combine: combine ?? defaultCombine, name, validate });
 }
 
+type StoreVal<T> = T extends (...args: any[]) => infer R ? R : T;
+type StoreHint<In, V> = In extends {
+  readonly initialState?: unknown;
+  readonly key: string;
+}
+  ? {
+      readonly __storeState?: V extends { readonly initialState: infer S }
+        ? StoreVal<S>
+        : never;
+      readonly __storeViewState?: V extends {
+        readonly initialViewState: infer VS;
+      }
+        ? StoreVal<VS>
+        : never;
+    }
+  : unknown;
+
 /** Contributes `value` to `facet` at the given precedence (`default` when omitted). */
-export function provide<In, Out>(
+export function provide<In, Out, V extends In = In>(
   token: Facet<In, Out>,
-  value: In,
+  value: V,
   options?: { readonly precedence?: Precedence }
-): ExtensionNode {
+): PluginNode & StoreHint<In, V> {
   return Object.freeze({
-    [EXTENSION_COMPILER]: compileExtensions,
-    [EXTENSION_NODE]: 'facet' as const,
+    [PLUGIN_NODE]: 'facet' as const,
     facet: token,
     precedence: options?.precedence ?? 'default',
     value,
-  } satisfies FacetExtensionNode<In, Out>);
+  } satisfies FacetPluginNode<In, Out>);
 }
 
 /** Reads the combined value of `token` from any `Reader` (`Editor`, `EditorView`, `Tx`, `EditorState`). */

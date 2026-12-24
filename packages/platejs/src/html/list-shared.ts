@@ -1,4 +1,28 @@
-import type { Descendant, Editor, ElementNode } from '../core';
+import type {
+  Descendant,
+  Editor,
+  EditorHtmlPortApi,
+  ElementNode,
+} from '../core';
+
+const editorBaseHtmlApis =
+  /*#__PURE__*/
+  new WeakMap<Editor, EditorHtmlPortApi>();
+
+export const setBaseEditorHtmlApi = (
+  editor: Editor,
+  api: EditorHtmlPortApi
+): void => {
+  editorBaseHtmlApis.set(editor, api);
+};
+
+export const deleteBaseEditorHtmlApi = (editor: Editor): void => {
+  editorBaseHtmlApis.delete(editor);
+};
+
+export const getBaseEditorHtmlApi = (
+  editor: Editor
+): EditorHtmlPortApi | undefined => editorBaseHtmlApis.get(editor);
 
 export type ResolvedListLevel = Readonly<{
   label?: string;

@@ -1,30 +1,55 @@
 import {
-  type AnyPluginHandle,
   AuthoredPolicyPort,
   type CapabilitySlot,
+  capabilityFacet,
+  type CodecEntry,
   type CommitAdmission,
   type CommitDraft,
+  componentFacet,
+  contributionFacet,
+  dataTransferFormatFacet,
   definePlugin,
+  definePluginPoint,
   type Descendant,
   type DocumentValue,
+  domElementSpecFacet,
   type Editor,
   type EditorLensPort,
   type ElementNode,
   escapeHtmlAttr,
+  facet,
   getNodeAtDoc,
   getPlainText,
+  getPluginStore,
+  hasPlugin,
   HOOK_BEFORE_COMMIT,
   HOOK_PROJECT_READ,
+  htmlRule,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
+  keymap,
+  markdownRule,
+  nodeSchema,
+  override,
   type Path,
+  type Plugin,
+  type PluginDataTransferFormatDeclaration,
+  type PluginHandle,
+  type PluginNode,
+  pluginOptions,
+  pluginStoreFacet,
   type Point,
+  provide,
   type Range,
   pathEquals,
   type ReadView,
-  pluginNodeType,
+  renderStaticFacet,
+  ReplaceSlice,
+  sliceExportFacet,
+  slotFacet,
   type Transaction,
+  transferVeto,
   rangeEdges,
   rangeIsCollapsed,
   selectionRoot,
@@ -43,10 +68,10 @@ import {
   nodesReplaceChildren,
   nodesSet,
 } from '../../core';
-import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
+import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import { getEditorViewAuthored } from '../../core/scope';
 import { wrapProjectedTransaction } from '../../core/scope-projection';
-import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 
 /** Controls how footnote references and definitions derive their displayed label. */
@@ -158,7 +183,11 @@ export interface BaseFootnotePluginOptions {
   readonly initialState?: Partial<FootnotePluginState>;
   readonly numbering?: FootnoteNumbering;
   readonly numberingFormat?: FootnoteNumberingFormat;
+  readonly render?: Readonly<
+    { readonly readsDocument?: boolean } & Record<string, unknown>
+  >;
   readonly slots?: Readonly<Record<string, unknown>>;
+  readonly type?: string;
 }
 
 /** Anchor identifier linking a footnote reference to its definition. */
@@ -176,7 +205,13 @@ export type FootnoteInsertInput = Readonly<{
 const footnoteProperties = {
   ref: { kind: 'string', validate: (value: string) => value.trim().length > 0 },
 };
-const defaultFootnoteOptions: BaseFootnotePluginOptions = {};
+const defaultFootnoteOptions: BaseFootnotePluginOptions = {
+  dataTransferFormats: undefined,
+  numbering: undefined,
+  numberingFormat: undefined,
+  render: undefined,
+  slots: undefined,
+};
 
 function extractFootnoteRef(node: ElementNode): string {
   if (typeof node.ref === 'string' && node.ref.length > 0) return node.ref;
@@ -209,7 +244,8 @@ function collectFootnoteIndexFromNodes(
   const verdicts = Object.values(records?.['authored-verdicts'] ?? {});
 
   const referenceType =
-    editor?.kit?.pluginsByKey?.get('footnote')?.elementType ??
+    (editor &&
+      pluginOptions<{ readonly type?: string }>(editor, 'footnote')?.type) ??
     'footnoteReference';
   const walk = (list: readonly Descendant[], prefix: Path) => {
     for (let i = 0; i < list.length; i += 1) {
@@ -232,7 +268,10 @@ function collectFootnoteIndexFromNodes(
         walk(node.children, path);
         continue;
       }
-      if (node.type === referenceType || node.type === 'footnote') {
+      if (
+        node.type === referenceType ||
+        (referenceType === 'footnoteReference' && node.type === 'footnote')
+      ) {
         references.push([node as FootnoteElement, path]);
         const ref = extractFootnoteRef(node);
         if (ref && !seenRefs.has(ref)) {
@@ -1264,11 +1303,14 @@ function footnoteActions(tx: Transaction, editor: Editor) {
       if (authoredIntent === 'propose') {
         return false;
       }
-      const syncEntry = editor.kit?.pluginsByKey?.get('sync');
+      const syncOpts = pluginOptions<{
+        readonly room?: unknown;
+        readonly transport?: unknown;
+      }>(editor, 'sync');
       if (
         !options?.allowSynced &&
-        syncEntry &&
-        (syncEntry.options.transport || syncEntry.options.room)
+        syncOpts &&
+        (syncOpts.transport || syncOpts.room)
       ) {
         return false;
       }
@@ -1506,24 +1548,14 @@ const writeLensHostSlot = (target: object, host: Editor | undefined): void => {
   }
 };
 
-const createPluginPoint = <TValue>(id: string) => {
-  const point = Object.freeze({
-    id,
-    of(value: TValue) {
-      return Object.freeze({ point, value });
-    },
-  });
-  return point;
-};
-
 /** Plugin extension point for contributing pagination flow hint indexes. */
-export const paginationFlowSource = createPluginPoint<PagedFlowIndex>(
-  'pagination-flow-source'
-);
+export const paginationFlowSource =
+  /*#__PURE__*/
+  definePluginPoint<PagedFlowIndex>('pagination-flow-source');
 
 /** Plugin extension point for contributing a paged footnotes renderer. */
 export const paginationFootnotesRenderer =
-  createPluginPoint<PagedFootnoteRenderer>('pagination-footnotes-renderer');
+  definePluginPoint<PagedFootnoteRenderer>('pagination-footnotes-renderer');
 
 const EMPTY_PAGED_FLOW: PagedFlowSnapshot = Object.freeze({
   blocks: new Map<string, PagedFlowBlockHint>(),
@@ -1726,19 +1758,9 @@ const collectPluginContributionsByPointId = <T>(
   pointId: string
 ): T[] => {
   const out: T[] = [];
-  const entries = editor.kit?.pluginsOrdered ?? [];
-  for (const entry of entries) {
-    const contribs = entry.handle?.spec?.contributions;
-    if (!Array.isArray(contribs)) continue;
-    for (const item of contribs) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as {
-        readonly point?: { readonly id?: unknown };
-        readonly value?: unknown;
-      };
-      if (rec.point?.id === pointId && rec.value !== undefined) {
-        out.push(rec.value as T);
-      }
+  for (const item of facet(editor, contributionFacet)) {
+    if (item.id === pointId && item.value !== undefined) {
+      out.push(item.value as T);
     }
   }
   return out;
@@ -2017,11 +2039,23 @@ const sameFootnotePageFlow = (
  */
 export const footnotePageFlowIndex: PagedFlowIndex<FootnotePageFlowSnapshot> =
   Object.freeze({
-    compute: (ctx: {
-      readonly children: () => readonly Descendant[];
-      readonly key: (at: Path | Descendant) => string | null;
-    }): FootnotePageFlowSnapshot => {
-      const children = ctx.children();
+    compute: (
+      ctx:
+        | Editor
+        | {
+            readonly children: () => readonly Descendant[];
+            readonly key: (at: Path | Descendant) => string | null;
+          }
+    ): FootnotePageFlowSnapshot => {
+      const readChildren =
+        'children' in ctx && typeof ctx.children === 'function'
+          ? () => ctx.children()
+          : () => childrenGet(ctx as Editor);
+      const readKey =
+        'key' in ctx && typeof ctx.key === 'function'
+          ? (at: Path | Descendant) => ctx.key(at)
+          : (at: Path | Descendant) => nodeKey(ctx as Editor, at);
+      const children = readChildren();
       const index = collectFootnoteIndexFromNodes(children);
       if (index.definitions.length === 0) return EMPTY_FOOTNOTE_PAGE_FLOW;
 
@@ -2032,7 +2066,7 @@ export const footnotePageFlowIndex: PagedFlowIndex<FootnotePageFlowSnapshot> =
         if (defPath.length !== 1) continue;
         const ref = extractFootnoteRef(defNode);
         if (!ref || canonicalDefKeyByRef.has(ref)) continue;
-        const rawDefKey = ctx.key(defNode);
+        const rawDefKey = readKey(defNode);
         if (rawDefKey === null || rawDefKey === undefined) continue;
         const defKey = String(rawDefKey);
         if (!defKey) continue;
@@ -2053,7 +2087,7 @@ export const footnotePageFlowIndex: PagedFlowIndex<FootnotePageFlowSnapshot> =
         const topIndex = refPath[0];
         const topNode = topIndex !== undefined ? children[topIndex] : undefined;
         if (!topNode) continue;
-        const rawBlockKey = ctx.key(topNode);
+        const rawBlockKey = readKey(topNode);
         if (rawBlockKey === null || rawBlockKey === undefined) continue;
         const blockKey = String(rawBlockKey);
         if (!blockKey || blockKey === defKey) continue;
@@ -2125,22 +2159,15 @@ function vetoNestedDefinition({
   );
 }
 
-const FOOTNOTE_STATE_GETTERS =
-  /*#__PURE__*/
-  new WeakMap<object, () => Partial<FootnotePluginState> | undefined>();
-
 function resolveFootnoteState(editor: Editor): Partial<FootnotePluginState> {
-  const entry = editor.kit?.pluginsByKey?.get('footnote');
-  const live =
-    FOOTNOTE_STATE_GETTERS.get(getRawSession(editor))?.() ??
-    (entry &&
-      (editor._resolvePlugin?.('footnote', entry.handle).state.get() as
-        | Partial<FootnotePluginState>
-        | undefined));
-  if (live) return live;
-  const opts = editor.kit?.pluginsByKey?.get('footnote')?.options as
-    | BaseFootnotePluginOptions
-    | undefined;
+  if (hasPlugin(editor, 'footnote')) {
+    const storeState = getPluginStore<FootnotePluginState>(
+      editor,
+      'footnote'
+    ).get();
+    if (storeState) return storeState;
+  }
+  const opts = pluginOptions<BaseFootnotePluginOptions>(editor, 'footnote');
   return {
     numbering: opts?.initialState?.numbering ?? opts?.numbering,
     numberingFormat:
@@ -2393,363 +2420,301 @@ export const footnoteSelectReference = (
     false
   );
 
+const defaultFootnoteTransferFormat: PluginDataTransferFormatDeclaration = {
+  accept: ({ data }) =>
+    typeof data === 'string' &&
+    (data.includes('data-footnote-ref') ||
+      data.includes('data-footnotes') ||
+      data.includes('data-editor-html-footnote-')),
+  decode: ({ data }) =>
+    typeof data === 'string' ? decodeGithubFootnoteHtmlToSlice(data) : null,
+  mimeType: 'text/html',
+  priority: 70,
+};
+
 /** Headless plugin providing inline footnote references, numbering, and commands. */
-export const BaseFootnotePlugin = definePlugin({
-  __nodeType: pluginNodeType<FootnoteElement>(),
-  activate: ({ editor, state }) => {
-    const session = getRawSession(editor as Editor);
-    const st = state as { readonly get: () => Partial<FootnotePluginState> };
-    const getter = () => st.get();
-    FOOTNOTE_STATE_GETTERS.set(session, getter);
-    return () => {
-      if (FOOTNOTE_STATE_GETTERS.get(session) === getter) {
-        FOOTNOTE_STATE_GETTERS.delete(session);
-      }
-    };
-  },
-  api: ({ editor, state }) => {
-    const st = state as { readonly get: () => Partial<FootnotePluginState> };
-    return {
-      anchor: (input: Readonly<{ path: Path; root?: string }>) =>
-        footnoteAnchor(editor, input),
-      definition: (input: Readonly<{ ref: string }>) =>
-        footnoteDefinition(editor, input),
-      definitions: (input?: Readonly<{ ref?: string }>) =>
-        footnoteDefinitions(editor, input),
-      isDuplicateDefinition: (input: Readonly<{ path: Path }>) =>
-        footnoteIsDuplicateDefinition(editor, input),
-      label: (input: Readonly<{ ref: string }>) =>
-        footnoteLabel(editor, input, st.get()),
-      nextRef: () => footnoteNextRef(editor),
-      references: (input?: Readonly<{ ref?: string }>) =>
-        footnoteReferences(editor, input),
-      refs: () => footnoteRefs(editor),
-    };
-  },
-  commands: ({ editor }) => ({
-    insert: (
-      input?: FootnoteInsertInput,
-      options?: Readonly<{ at?: Point | Path | Range; select?: boolean }>
-    ) => footnoteInsert(editor, input, options),
-    createDefinition: (
-      input: Readonly<{
-        focus?: boolean;
-        fragment?: readonly Descendant[];
-        ref: string;
-      }>
-    ) => footnoteCreateDefinition(editor, input),
-    normalizeDuplicateDefinition: (
-      input: Readonly<{ path: Path; ref?: string }>
-    ) => footnoteNormalizeDuplicateDefinition(editor, input),
-    selectDefinition: (input: Readonly<{ ref: string }>) =>
-      footnoteSelectDefinition(editor, input),
-    renumber: (options?: RenumberFootnotesOptions) =>
-      footnoteRenumber(editor, options),
-    refs: () => collectFootnoteIndex(editor).orderedRefs,
-  }),
-  contributions: [
-    paginationFlowSource.of(footnotePageFlowIndex),
-    { point: { id: 'transfer.veto' }, value: vetoNestedDefinition },
-  ],
-  dom: {
-    element: (el) => ({
-      attrs: {
-        'data-editor-html-footnote-ref': extractFootnoteRef(el),
-        'data-footnote-id':
-          typeof el.footnoteId === 'string'
-            ? el.footnoteId
-            : typeof el.ref === 'string'
-              ? el.ref
-              : undefined,
-      },
-      tag: 'sup',
-      void: true,
-    }),
-  },
-  formats: {
-    html: {
-      decode: ({
-        element,
-        preserve,
-      }: Readonly<{
-        element: HtmlElementLike;
-        preserve?: (...attrs: string[]) => void;
-      }>) => {
-        const ref = element.getAttribute('data-editor-html-footnote-ref');
-        if (!isNonBlankFootnoteRef(ref)) return undefined;
-        preserve?.('data-editor-html-footnote-ref');
-        return { children: [{ text: '' }], ref: ref.trim() };
-      },
-      encode: ({
-        content,
-        node,
-        preserve,
-      }: Readonly<{
-        content?: unknown;
-        node: FootnoteElement;
-        preserve?: (...keys: string[]) => void;
-      }>) => {
-        const ref = extractFootnoteRef(node);
-        if (!ref) return null;
-        preserve?.('ref');
-        return {
-          children: [
-            {
-              attributes: {
-                'data-editor-html-footnote-ref': ref,
-              },
-              children:
-                content !== undefined
-                  ? [content, { text: ref }]
-                  : [{ text: ref }],
-              tag: 'a',
+export const BaseFootnotePlugin =
+  defineBuiltinPlugin<BaseFootnotePluginOptions>({
+    build: ({ options }) => {
+      const refType = options.type ?? 'footnoteReference';
+      const plugins: Plugin[] = [
+        nodeSchema(
+          {
+            blockContent: false,
+            inline: true,
+            object: true,
+            properties: footnoteProperties,
+            type: refType,
+            void: true,
+          },
+          'footnote'
+        ),
+        provide(pluginStoreFacet, {
+          initialState: (): FootnotePluginState => ({
+            numbering:
+              options.initialState?.numbering ?? options.numbering ?? 'literal',
+            numberingFormat:
+              options.initialState?.numberingFormat ??
+              options.numberingFormat ??
+              'decimal',
+          }),
+          initialViewState: () => ({}),
+          key: 'footnote',
+        }),
+        paginationFlowSource.of(footnotePageFlowIndex),
+        transferVeto.of(vetoNestedDefinition),
+        provide(domElementSpecFacet, {
+          renderer: (el) => ({
+            attrs: {
+              'data-editor-html-footnote-ref': extractFootnoteRef(el),
+              'data-footnote-id':
+                typeof el.footnoteId === 'string'
+                  ? el.footnoteId
+                  : typeof el.ref === 'string'
+                    ? el.ref
+                    : undefined,
             },
+            tag: 'sup',
+            void: true,
+          }),
+          type: refType,
+        }),
+        htmlRule(refType, {
+          decode: ({
+            element,
+            preserve,
+          }: Readonly<{
+            element: HtmlElementLike;
+            preserve?: (...attrs: string[]) => void;
+          }>) => {
+            const ref = element.getAttribute('data-editor-html-footnote-ref');
+            if (!isNonBlankFootnoteRef(ref)) return undefined;
+            preserve?.('data-editor-html-footnote-ref');
+            return { children: [{ text: '' }], ref: ref.trim() };
+          },
+          encode: ({
+            content,
+            node,
+            preserve,
+          }: Readonly<{
+            content?: unknown;
+            node: FootnoteElement;
+            preserve?: (...keys: string[]) => void;
+          }>) => {
+            const ref = extractFootnoteRef(node);
+            if (!ref) return null;
+            preserve?.('ref');
+            return {
+              children: [
+                {
+                  attributes: {
+                    'data-editor-html-footnote-ref': ref,
+                  },
+                  children:
+                    content !== undefined
+                      ? [content, { text: ref }]
+                      : [{ text: ref }],
+                  tag: 'a',
+                },
+              ],
+              tag: 'sup',
+            };
+          },
+          match: [
+            { attributes: { 'data-editor-html-footnote-ref': true }, tag: 'a' },
           ],
-          tag: 'sup',
-        };
-      },
-      match: [
-        { attributes: { 'data-editor-html-footnote-ref': true }, tag: 'a' },
-      ],
-      prepareDocument: ({
-        document: doc,
-      }: Readonly<{ document: HtmlDocumentLike }>) => {
-        prepareGithubFootnoteHtmlDocument(doc);
-      },
-      priority: 10,
-    } as unknown as import('../../core').CodecEntry,
-    markdown: {
-      encode: ({ node }: Readonly<{ node: FootnoteElement }>) => {
-        const ref = extractFootnoteRef(node);
-        return ref ? `[^${ref}]` : '';
-      },
-    } as unknown as import('../../core').CodecEntry,
-  },
-  ...({
-    dataTransferFormats: [
-      {
-        accept: ({ data }: Readonly<{ data?: string }>) =>
-          typeof data === 'string' &&
-          (data.includes('data-footnote-ref') ||
-            data.includes('data-footnotes') ||
-            data.includes('data-editor-html-footnote-')),
-        decode: ({ data }: Readonly<{ data?: string }>) =>
-          typeof data === 'string'
-            ? decodeGithubFootnoteHtmlToSlice(data)
-            : null,
-        mimeType: 'text/html',
-        priority: 70,
-      },
-    ],
-  } as Record<string, unknown>),
-  key: 'footnote',
-  viewState: {},
-  node: {
-    blockContent: false,
-    inline: true,
-    object: true,
-    type: 'footnoteReference',
-    void: true,
-    properties: footnoteProperties,
-  },
-  options: {
-    ...defaultFootnoteOptions,
-    dataTransferFormats: [
-      {
-        accept: ({ data }: Readonly<{ data?: string }>) =>
-          typeof data === 'string' &&
-          (data.includes('data-footnote-ref') ||
-            data.includes('data-footnotes') ||
-            data.includes('data-editor-html-footnote-')),
-        decode: ({ data }: Readonly<{ data?: string }>) =>
-          typeof data === 'string'
-            ? decodeGithubFootnoteHtmlToSlice(data)
-            : null,
-        mimeType: 'text/html',
-        priority: 70,
-      },
-    ],
-  },
-  renderStatic: (node) => {
-    const id = isElementNode(node)
-      ? typeof node.footnoteId === 'string'
-        ? node.footnoteId
-        : typeof node.ref === 'string'
-          ? node.ref
-          : ''
-      : '';
-    return `<sup data-footnote-id="${escapeHtmlAttr(id)}" data-editor-html-footnote-ref="${escapeHtmlAttr(id)}"></sup>`;
-  },
-  shortcuts: {
-    insert: {
-      handler: ({ editor }: { readonly editor: Editor }): boolean =>
-        footnoteInsert(editor, { focusDefinition: true }),
-      keys: 'mod+alt+f',
-    },
-  },
-  stateFields: (): FootnotePluginState => ({
-    numbering: 'literal',
-    numberingFormat: 'decimal',
-  }),
-  update: ({ tx, editor }) =>
-    footnoteActions(tx as Transaction, editor as Editor),
-}).extend(() => ({
-  readMiddleware: ({ around }) => [
-    around('slice.export', ({ editor, input, next }) => {
-      const base = next();
-      const sel = (input as { selection?: import('../../core').Selection })
-        .selection;
-      if (sel?.kind !== 'text') return base;
-      const [start, end] = rangeEdges(sel);
-      const last = nodeGet(editor, [end.path[0]], sel.root);
-      if (!isElementNode(last) || last.type !== 'footnoteDefinition') {
-        return base;
-      }
-      if (
-        start.path[0] === end.path[0] &&
-        pathEquals(start.path, end.path) &&
-        base.content.length === 1 &&
-        isTextNode(base.content[0])
-      ) {
-        return {
-          ...base,
-          content: [{ type: 'paragraph', children: base.content }],
-          openStart: 1,
-          openEnd: 1,
-        };
-      }
-      const edge = pointsEnd(editor, [end.path[0]], sel.root);
-      if (
-        edge &&
-        pathEquals(edge.path, end.path) &&
-        edge.offset === end.offset
-      ) {
-        const first = pointsStart(editor, [start.path[0]], sel.root);
-        return {
-          ...base,
-          openEnd: 0,
-          openStart:
-            first &&
-            pathEquals(first.path, start.path) &&
-            first.offset === start.offset
-              ? 0
-              : base.openStart,
-        };
-      }
-      return base;
-    }),
-  ],
-  commands: ({ around }) => [
-    around('replaceSlice', ({ editor: cmdEditor, input, next }) => {
-      const slice = (
-        input as {
-          readonly slice?: {
-            readonly content?: readonly Descendant[];
-            readonly openEnd?: number;
-            readonly openStart?: number;
-          };
-        }
-      )?.slice;
-      const content = slice?.content;
-      if (!slice || !Array.isArray(content) || content.length === 0) {
-        return next();
-      }
-
-      const defNodes: ElementNode[] = [];
-      const split = (node: Descendant): Descendant[] => {
-        if (!isElementNode(node)) return [node];
-        if (
-          node.type === 'footnoteDefinition' ||
-          node.type === 'footnote_definition'
-        ) {
-          defNodes.push(node);
-          return [];
-        }
-        const children = node.children.flatMap(split);
-        if (!children.length && node.type === 'tableCell') {
-          children.push({ type: 'paragraph', children: [{ text: '' }] });
-        }
-        return [{ ...node, children }];
-      };
-      const bodyNodes = content.flatMap(split);
-      const sel = selectionGet(cmdEditor);
-      if (
-        !defNodes.length &&
-        !(
-          sel?.kind === 'node' &&
-          sel.paths.length &&
-          slice.openStart === 1 &&
-          slice.openEnd === 1 &&
-          sel.paths.every(
-            (path) => nodeGet(cmdEditor, path, sel.root)?.type === 'tableCell'
-          )
-        )
-      ) {
-        return next();
-      }
-      const selRoot = sel?.root ?? cmdEditor.state.root;
-      const { used } = collectFootnoteIndexFromNodes(
-        childrenGet(cmdEditor, selRoot)
-      );
-      const incoming = new Set(
-        collectFootnoteIndexFromNodes(bodyNodes).references.map(([node]) =>
-          extractFootnoteRef(node)
-        )
-      );
-      const remap = (
-        nodes: readonly Descendant[],
-        mapping: Map<string, string>
-      ): Descendant[] =>
-        nodes.map((node) => {
-          if (!isElementNode(node)) return node;
-          const ref =
-            node.type === 'footnoteReference' ||
-            node.type === 'footnoteDefinition'
-              ? mapping.get(extractFootnoteRef(node))
-              : undefined;
-          return {
-            ...node,
-            ...(ref ? { ref } : {}),
-            children: remap(node.children, mapping),
-          };
-        });
-      const prepare = () => {
-        const mapping = new Map<string, string>();
-        for (const node of defNodes) {
-          const ref = extractFootnoteRef(node);
-          if (!incoming.has(ref) || mapping.has(ref)) continue;
-          let nextRef = ref;
-          if (used.has(ref)) {
-            if (/^\d+$/u.test(ref)) nextRef = nextFootnoteRef(used);
-            else {
-              let n = 2;
-              while (used.has(`${ref}-${n}`)) n += 1;
-              nextRef = `${ref}-${n}`;
-            }
+          prepareDocument: ({
+            document: doc,
+          }: Readonly<{ document: HtmlDocumentLike }>) => {
+            prepareGithubFootnoteHtmlDocument(doc);
+          },
+          priority: 10,
+        } as unknown as CodecEntry),
+        markdownRule('footnote', {
+          encode: ({ node }: Readonly<{ node: FootnoteElement }>) => {
+            const ref = extractFootnoteRef(node);
+            return ref ? `[^${ref}]` : '';
+          },
+        } as unknown as CodecEntry),
+        provide(dataTransferFormatFacet, defaultFootnoteTransferFormat),
+        provide(renderStaticFacet, {
+          options: options as Readonly<Record<string, unknown>>,
+          render: (node) => {
+            const id = isElementNode(node)
+              ? typeof node.footnoteId === 'string'
+                ? node.footnoteId
+                : typeof node.ref === 'string'
+                  ? node.ref
+                  : ''
+              : '';
+            return `<sup data-footnote-id="${escapeHtmlAttr(id)}" data-editor-html-footnote-ref="${escapeHtmlAttr(id)}"></sup>`;
+          },
+          type: refType,
+        }),
+        keymap('footnote', {
+          insert: {
+            handler: ({ editor }: { readonly editor: Editor }): boolean =>
+              footnoteInsert(editor, { focusDefinition: true }),
+            keys: 'mod+alt+f',
+          },
+        }),
+        provide(sliceExportFacet, ({ editor, input, next }) => {
+          const base = next();
+          const sel = (input as { selection?: import('../../core').Selection })
+            .selection;
+          if (sel?.kind !== 'text') return base;
+          const [start, end] = rangeEdges(sel);
+          const last = nodeGet(editor, [end.path[0]], sel.root);
+          if (!isElementNode(last) || last.type !== 'footnoteDefinition') {
+            return base;
           }
-          mapping.set(ref, nextRef);
-          used.add(nextRef);
-        }
-        return {
-          body: remap(bodyNodes, mapping),
-          definitions: remap(defNodes, mapping),
-        };
-      };
-      const isSinglePlainPara = Boolean(
-        bodyNodes.length === 1 &&
-        isElementNode(bodyNodes[0]) &&
-        bodyNodes[0].type === 'paragraph' &&
-        !bodyNodes[0].listStyleType &&
-        !bodyNodes[0].align &&
-        bodyNodes[0].indent === undefined
-      );
+          if (
+            start.path[0] === end.path[0] &&
+            pathEquals(start.path, end.path) &&
+            base.content.length === 1 &&
+            isTextNode(base.content[0])
+          ) {
+            return {
+              ...base,
+              content: [{ type: 'paragraph', children: base.content }],
+              openStart: 1,
+              openEnd: 1,
+            };
+          }
+          const edge = pointsEnd(editor, [end.path[0]], sel.root);
+          if (
+            edge &&
+            pathEquals(edge.path, end.path) &&
+            edge.offset === end.offset
+          ) {
+            const first = pointsStart(editor, [start.path[0]], sel.root);
+            return {
+              ...base,
+              openEnd: 0,
+              openStart:
+                first &&
+                pathEquals(first.path, start.path) &&
+                first.offset === start.offset
+                  ? 0
+                  : base.openStart,
+            };
+          }
+          return base;
+        }),
+        override(ReplaceSlice, ({ input, next, tx }) => {
+          const slice = (
+            input as {
+              readonly slice?: {
+                readonly content?: readonly Descendant[];
+                readonly openEnd?: number;
+                readonly openStart?: number;
+              };
+            }
+          )?.slice;
+          const content = slice?.content;
+          if (!slice || !Array.isArray(content) || content.length === 0) {
+            return next();
+          }
 
-      const committed = cmdEditor.tx(
-        (tx) => {
+          const defNodes: ElementNode[] = [];
+          const split = (node: Descendant): Descendant[] => {
+            if (!isElementNode(node)) return [node];
+            if (
+              node.type === 'footnoteDefinition' ||
+              node.type === 'footnote_definition'
+            ) {
+              defNodes.push(node);
+              return [];
+            }
+            const children = node.children.flatMap(split);
+            if (!children.length && node.type === 'tableCell') {
+              children.push({ type: 'paragraph', children: [{ text: '' }] });
+            }
+            return [{ ...node, children }];
+          };
+          const bodyNodes = content.flatMap(split);
+          const cmdEditor = resolveFootnoteTxEditor(tx);
+          const sel =
+            tx.selection() ?? (cmdEditor ? selectionGet(cmdEditor) : null);
+          if (
+            !defNodes.length &&
+            !(
+              sel?.kind === 'node' &&
+              sel.paths.length &&
+              slice.openStart === 1 &&
+              slice.openEnd === 1 &&
+              sel.paths.every(
+                (path) => nodeGet(tx, path, sel.root)?.type === 'tableCell'
+              )
+            )
+          ) {
+            return next();
+          }
+          const selRoot = input.root ?? sel?.root ?? cmdEditor?.state.root;
+          const { used } = collectFootnoteIndexFromNodes(
+            tx.children(selRoot),
+            cmdEditor
+          );
+          const incoming = new Set(
+            collectFootnoteIndexFromNodes(bodyNodes, cmdEditor).references.map(
+              ([node]) => extractFootnoteRef(node)
+            )
+          );
+          const remap = (
+            nodes: readonly Descendant[],
+            mapping: Map<string, string>
+          ): Descendant[] =>
+            nodes.map((node) => {
+              if (!isElementNode(node)) return node;
+              const ref =
+                node.type === refType ||
+                node.type === 'footnoteReference' ||
+                node.type === 'footnoteDefinition'
+                  ? mapping.get(extractFootnoteRef(node))
+                  : undefined;
+              return {
+                ...node,
+                ...(ref ? { ref } : {}),
+                children: remap(node.children, mapping),
+              };
+            });
+          const prepare = () => {
+            const mapping = new Map<string, string>();
+            for (const node of defNodes) {
+              const ref = extractFootnoteRef(node);
+              if (!incoming.has(ref) || mapping.has(ref)) continue;
+              let nextRef = ref;
+              if (used.has(ref)) {
+                if (/^\d+$/u.test(ref)) nextRef = nextFootnoteRef(used);
+                else {
+                  let n = 2;
+                  while (used.has(`${ref}-${n}`)) n += 1;
+                  nextRef = `${ref}-${n}`;
+                }
+              }
+              mapping.set(ref, nextRef);
+              used.add(nextRef);
+            }
+            return {
+              body: remap(bodyNodes, mapping),
+              definitions: remap(defNodes, mapping),
+            };
+          };
+          const isSinglePlainPara = Boolean(
+            bodyNodes.length === 1 &&
+            isElementNode(bodyNodes[0]) &&
+            bodyNodes[0].type === 'paragraph' &&
+            !bodyNodes[0].listStyleType &&
+            !bodyNodes[0].align &&
+            bodyNodes[0].indent === undefined
+          );
+
+          const beforeSteps = tx.steps.length;
+          tx.tags.add('paste');
           const cells =
             sel?.kind === 'node' &&
             sel.paths.every((path) => {
-              const node = nodeGet(cmdEditor, path, selRoot);
+              const node = nodeGet(tx, path, selRoot);
               return (
                 isElementNode(node) &&
                 (node.type === 'tableCell' || node.type === 'tableCellHeader')
@@ -2858,7 +2823,10 @@ export const BaseFootnotePlugin = definePlugin({
                   openEnd: isSinglePlainPara ? 1 : (slice.openEnd ?? 0),
                   openStart: isSinglePlainPara ? 1 : (slice.openStart ?? 0),
                 },
-                { ...(input as Record<string, unknown>), root: selRoot }
+                {
+                  ...(input as unknown as Record<string, unknown>),
+                  root: selRoot,
+                }
               );
             }
             toInsert.push(...definitions);
@@ -2876,13 +2844,44 @@ export const BaseFootnotePlugin = definePlugin({
               nodesInsert(tx, toInsert, { at: [index], root: selRoot });
             }
           }
-        },
-        { merge: false, origin: 'paste', tags: ['paste'] }
-      );
-      return committed !== null;
-    }),
-  ],
-}));
+          return tx.steps.length > beforeSteps;
+        }),
+      ];
+      if (Array.isArray(options.dataTransferFormats)) {
+        for (const fmt of options.dataTransferFormats) {
+          if (fmt) {
+            plugins.push(
+              provide(
+                dataTransferFormatFacet,
+                fmt as unknown as PluginDataTransferFormatDeclaration
+              )
+            );
+          }
+        }
+      }
+      if (options.component != null) {
+        plugins.push(
+          provide(componentFacet, {
+            component: options.component,
+            pluginKey: 'footnote',
+            type: refType,
+          })
+        );
+      }
+      if (options.slots && typeof options.slots === 'object') {
+        for (const [name, component] of Object.entries(options.slots)) {
+          if (component != null) {
+            plugins.push(
+              provide(slotFacet, { component, name, pluginKey: 'footnote' })
+            );
+          }
+        }
+      }
+      return plugins;
+    },
+    key: 'footnote',
+    options: defaultFootnoteOptions,
+  });
 
 /** Configuration options for the footnote definition block plugin. */
 export interface BaseFootnoteDefinitionPluginOptions {
@@ -2891,107 +2890,149 @@ export interface BaseFootnoteDefinitionPluginOptions {
   readonly slots?: Readonly<Record<string, unknown>>;
 }
 
-const defaultFootnoteDefinitionOptions: BaseFootnoteDefinitionPluginOptions =
-  {};
+const defaultFootnoteDefinitionOptions: BaseFootnoteDefinitionPluginOptions = {
+  slots: undefined,
+};
 
 /** Headless plugin defining footnote definition blocks and HTML codecs. */
-export const BaseFootnoteDefinitionPlugin = definePlugin({
-  __nodeType: pluginNodeType<FootnoteDefinitionElement>(),
-  dom: {
-    element: (el) => ({
-      attrs: {
-        'data-editor-html-footnote-definition': extractFootnoteRef(el),
-        'data-footnote-def':
-          typeof el.footnoteId === 'string'
-            ? el.footnoteId
-            : typeof el.ref === 'string'
-              ? el.ref
-              : undefined,
-      },
-      tag: 'div',
-    }),
-  },
-  formats: {
-    html: {
-      decode: ({
-        element,
-        preserve,
-      }: Readonly<{
-        element: HtmlElementLike;
-        preserve?: (...attrs: string[]) => void;
-      }>) => {
-        const ref = element.getAttribute(
-          'data-editor-html-footnote-definition'
-        );
-        if (!isNonBlankFootnoteRef(ref)) return undefined;
-        preserve?.('data-editor-html-footnote-definition');
-        return { ref: ref.trim() };
-      },
-      encode: ({
-        content,
-        node,
-        preserve,
-      }: Readonly<{
-        content?: unknown;
-        node: FootnoteDefinitionElement;
-        preserve?: (...keys: string[]) => void;
-      }>) => {
-        const ref = extractFootnoteRef(node);
-        if (!ref) return null;
-        preserve?.('ref');
-        return {
-          attributes: {
-            'data-editor-html-footnote-definition': ref,
+export const BaseFootnoteDefinitionPlugin =
+  defineBuiltinPlugin<BaseFootnoteDefinitionPluginOptions>({
+    build: ({ options }) => {
+      const plugins: Plugin[] = [
+        nodeSchema(
+          {
+            content: 'block+',
+            contentMin: 1,
+            defaultChild: 'paragraph',
+            group: 'block',
+            inline: false,
+            properties: footnoteProperties,
+            slice: { endMatter: true },
+            type: 'footnoteDefinition',
           },
-          children: content !== undefined ? [content] : [],
-          tag: 'div',
-        };
-      },
-      match: [
-        {
-          attributes: { 'data-editor-html-footnote-definition': true },
-          tag: 'div',
-        },
-      ],
-      prepareDocument: ({
-        document: doc,
-      }: Readonly<{ document: HtmlDocumentLike }>) => {
-        prepareGithubFootnoteHtmlDocument(doc);
-      },
-      priority: 70,
-    } as unknown as import('../../core').CodecEntry,
-    markdown: {
-      encode: ({ node }: Readonly<{ node: FootnoteDefinitionElement }>) => {
-        const ref = extractFootnoteRef(node);
-        if (!ref) return '';
-        const text = getPlainText(node.children).trim();
-        return text.length > 0 ? `[^${ref}]: ${text}` : `[^${ref}]:`;
-      },
-    } as unknown as import('../../core').CodecEntry,
-  },
-  key: 'footnoteDefinition',
-  node: {
-    content: 'block+',
-    defaultChild: 'paragraph',
-    contentMin: 1,
-    group: 'block',
-    inline: false,
-    properties: footnoteProperties,
-    slice: { endMatter: true },
-    type: 'footnoteDefinition',
-  },
-  options: defaultFootnoteDefinitionOptions,
-  renderStatic: (node, childrenHtml) => {
-    const id = isElementNode(node)
-      ? typeof node.footnoteId === 'string'
-        ? node.footnoteId
-        : typeof node.ref === 'string'
-          ? node.ref
-          : ''
-      : '';
-    return `<div data-footnote-def="${escapeHtmlAttr(id)}" data-editor-html-footnote-definition="${escapeHtmlAttr(id)}">${childrenHtml}</div>`;
-  },
-});
+          'footnoteDefinition'
+        ),
+        provide(domElementSpecFacet, {
+          renderer: (el) => ({
+            attrs: {
+              'data-editor-html-footnote-definition': extractFootnoteRef(el),
+              'data-footnote-def':
+                typeof el.footnoteId === 'string'
+                  ? el.footnoteId
+                  : typeof el.ref === 'string'
+                    ? el.ref
+                    : undefined,
+            },
+            tag: 'div',
+          }),
+          type: 'footnoteDefinition',
+        }),
+        htmlRule('footnoteDefinition', {
+          decode: ({
+            element,
+            preserve,
+          }: Readonly<{
+            element: HtmlElementLike;
+            preserve?: (...attrs: string[]) => void;
+          }>) => {
+            const ref = element.getAttribute(
+              'data-editor-html-footnote-definition'
+            );
+            if (!isNonBlankFootnoteRef(ref)) return undefined;
+            preserve?.('data-editor-html-footnote-definition');
+            return { ref: ref.trim() };
+          },
+          encode: ({
+            content,
+            node,
+            preserve,
+          }: Readonly<{
+            content?: unknown;
+            node: FootnoteDefinitionElement;
+            preserve?: (...keys: string[]) => void;
+          }>) => {
+            const ref = extractFootnoteRef(node);
+            if (!ref) return null;
+            preserve?.('ref');
+            return {
+              attributes: {
+                'data-editor-html-footnote-definition': ref,
+              },
+              children: content !== undefined ? [content] : [],
+              tag: 'div',
+            };
+          },
+          match: [
+            {
+              attributes: { 'data-editor-html-footnote-definition': true },
+              tag: 'div',
+            },
+          ],
+          prepareDocument: ({
+            document: doc,
+          }: Readonly<{ document: HtmlDocumentLike }>) => {
+            prepareGithubFootnoteHtmlDocument(doc);
+          },
+          priority: 70,
+        } as unknown as CodecEntry),
+        markdownRule('footnoteDefinition', {
+          encode: ({ node }: Readonly<{ node: FootnoteDefinitionElement }>) => {
+            const ref = extractFootnoteRef(node);
+            if (!ref) return '';
+            const text = getPlainText(node.children).trim();
+            return text.length > 0 ? `[^${ref}]: ${text}` : `[^${ref}]:`;
+          },
+        } as unknown as CodecEntry),
+        provide(renderStaticFacet, {
+          options: options as Readonly<Record<string, unknown>>,
+          render: (node, childrenHtml) => {
+            const id = isElementNode(node)
+              ? typeof node.footnoteId === 'string'
+                ? node.footnoteId
+                : typeof node.ref === 'string'
+                  ? node.ref
+                  : ''
+              : '';
+            return `<div data-footnote-def="${escapeHtmlAttr(id)}" data-editor-html-footnote-definition="${escapeHtmlAttr(id)}">${childrenHtml}</div>`;
+          },
+          type: 'footnoteDefinition',
+        }),
+      ];
+      if (options.initialState !== undefined) {
+        plugins.push(
+          provide(pluginStoreFacet, {
+            initialState: options.initialState,
+            key: 'footnoteDefinition',
+          })
+        );
+      }
+      if (options.component != null) {
+        plugins.push(
+          provide(componentFacet, {
+            component: options.component,
+            pluginKey: 'footnoteDefinition',
+            type: 'footnoteDefinition',
+          })
+        );
+      }
+      if (options.slots && typeof options.slots === 'object') {
+        for (const [name, component] of Object.entries(options.slots)) {
+          if (component != null) {
+            plugins.push(
+              provide(slotFacet, {
+                component,
+                name,
+                pluginKey: 'footnoteDefinition',
+              })
+            );
+          }
+        }
+      }
+      return plugins;
+    },
+    key: 'footnoteDefinition',
+    options: defaultFootnoteDefinitionOptions,
+  });
 
 /** Configuration options for creating a page-scoped footnotes editor lens. */
 export type PageFootnotesLensOptions = Readonly<{
@@ -3002,6 +3043,7 @@ export type PageFootnotesLensOptions = Readonly<{
 
 type PageFootnotesEditorLens = EditorLensPort & {
   readonly capability: CapabilitySlot<Record<string, never>>;
+  readonly capabilityId: symbol;
   readonly checkWrite: (draft: CommitDraft) => CommitAdmission;
   readonly definition: Readonly<{
     blocks: Readonly<{
@@ -3014,11 +3056,12 @@ type PageFootnotesEditorLens = EditorLensPort & {
     readOnly: boolean;
   }>;
   readonly name: string;
-  readonly plugin: AnyPluginHandle;
+  readonly plugin: PluginNode & PluginHandle;
   readonly project: (
     nodes: readonly Descendant[],
     root?: string
   ) => readonly Descendant[];
+  readonly projectTransaction: typeof wrapProjectedTransaction;
   readonly projectValue: (value: DocumentValue) => DocumentValue;
   readonly readOnly: boolean;
 };
@@ -3183,14 +3226,13 @@ export function createPageFootnotesLens(
   };
 
   const plugin = definePlugin({
-    projectTransaction: wrapProjectedTransaction,
-    dependencies: [StandardSurfacesPlugin],
-    capabilities: [capability],
+    build: () => [provide(capabilityFacet, capability)],
     key: `lens:${lensName}:${uid}`,
   });
 
   return {
     capability,
+    capabilityId: capability.id,
     checkWrite,
     definition,
     getDefinition: (id: string) => definitions.get(id) ?? null,
@@ -3198,6 +3240,7 @@ export function createPageFootnotesLens(
     name: lensName,
     plugin,
     project: projectNodes,
+    projectTransaction: wrapProjectedTransaction,
     projectValue,
     readOnly: isReadOnly,
   };

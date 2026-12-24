@@ -1,10 +1,9 @@
 import {
-  createStateStore,
+  getPluginViewStore,
   type InternalSession,
   type StateStore,
 } from '../../../core';
 import { getRawSession } from '../../../core/commit-pipeline';
-import { getEditorPluginRuntime } from '../../../core/editor-plugins';
 import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import {
   BaseInkPlugin,
@@ -167,17 +166,13 @@ export const getInkViewStore = (ed: Editor): StateStore<InkViewState> => {
   const session = getRawSession(ed);
   const cached = inkViewStoresBySession.get(session)?.get(ed);
   if (cached) return cached as unknown as StateStore<InkViewState>;
-  const resolved = getEditorPluginRuntime(ed)?.resolvePluginForView(
-    ed,
-    'ink',
-    InkPlugin,
-    (s) => s
-  ).viewStore;
-  const store =
-    resolved ??
-    createStateStore(
+  const store = getPluginViewStore<Record<string, unknown>>(ed, 'ink');
+  const cur = store.snapshot();
+  if (!('tool' in cur)) {
+    store.set(
       createDefaultInkViewState() as unknown as Record<string, unknown>
     );
+  }
   return cacheInkViewStore(ed, store) as unknown as StateStore<InkViewState>;
 };
 
@@ -412,19 +407,15 @@ const buildInkReactApi = (
   };
 };
 
-// Use function-form `.extend(...)` so `evaluatePluginSpec` runs `api` with
-// `fullCtx` (which carries the per-view `viewStore`), rather than `isBase` `ctx`
-// (which only carries shared `state`).
-const ReactInkTyped = BaseInkPlugin.extend<
-  Record<never, never>,
-  Record<never, never>,
-  InkReactApi,
-  InkViewState
->({
-  activate: ({ editor, onCleanup }) => {
+/** React plugin for rendering and editing freehand ink overlays on a document. */
+export const InkPlugin = toReactPlugin(BaseInkPlugin, {
+  decorate: createInkStrokeTextDecoration(),
+  initialState: createDefaultInkViewState,
+  initialViewState: createDefaultInkViewState,
+  lifecycle: ({ editor }) => {
     const ed = editor as Editor;
     const rawSession = getRawSession(ed) as InternalSession | undefined;
-    if (!rawSession) return;
+    if (!rawSession) return undefined;
     const renderer = (
       passages: readonly InkPassage[],
       renderOptions: Readonly<{
@@ -433,35 +424,14 @@ const ReactInkTyped = BaseInkPlugin.extend<
       }>
     ) => renderInkPassageImages(ed, passages, renderOptions);
     rawSession.registerPort(INK_IMAGE_RENDERER_PORT, renderer);
-    if (typeof onCleanup === 'function') {
-      onCleanup(() => {
-        rawSession.unregisterPort(INK_IMAGE_RENDERER_PORT, renderer);
-      });
-    }
-  },
-  slots: { runtimeDecorators: runtimeDecoratorOps },
-  decorate: createInkStrokeTextDecoration(),
-  initialState: createDefaultInkViewState,
-  initialViewState: createDefaultInkViewState,
-  stateFields: createDefaultInkViewState,
-});
-
-const ReactInkBase = (
-  ReactInkTyped.extend as (
-    ext: (ctx: any) => Record<string, unknown>
-  ) => typeof ReactInkTyped
-)((extCtx: any) => ({
-  api: (apiCtx: any): InkReactApi => {
-    const ed = (apiCtx.editor ?? extCtx.editor) as Editor;
-    const vs = (apiCtx.viewStore ??
-      extCtx.viewStore ??
-      apiCtx.state) as StateStore<Record<string, unknown>>;
-
-    return buildInkReactApi(ed, vs);
+    return () => {
+      rawSession.unregisterPort(INK_IMAGE_RENDERER_PORT, renderer);
+    };
   },
   on: {
-    keyDown: ({ api, editor, event }: any) => {
+    keyDown: ({ editor, event }: any) => {
       const ed = editor as Editor;
+      const api = getInkReactApi(ed);
 
       return handleInkKeyDown({
         editor: ed,
@@ -476,10 +446,10 @@ const ReactInkBase = (
         : undefined;
     },
   },
-}));
-
-/** React plugin for rendering and editing freehand ink overlays on a document. */
-export const InkPlugin = toReactPlugin(ReactInkBase);
+  slots: {
+    runtimeDecorators: runtimeDecoratorOps,
+  },
+});
 
 const getInkReactApi = (editor: Editor): InkReactApi =>
   buildInkReactApi(editor, getInkViewStore(editor));

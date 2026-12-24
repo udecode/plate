@@ -2,33 +2,45 @@ import {
   applyStep,
   AuthoredPolicyPort,
   type AuthoredPolicyPortApi,
+  capabilityFacet,
   type CapabilitySlot,
   type CodecEntry,
   createPortToken,
   definePlugin,
   type Descendant,
   type DocumentValue,
+  docxRule,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   escapeHtmlAttr,
   escapeHtmlText,
   getNodeAtDoc,
+  getPluginStore,
   HOOK_BEFORE_COMMIT,
   HOOK_INTERCEPT_TX,
   HOOK_ON_COMMIT,
+  htmlRule,
   isElementNode,
   isTextNode,
+  lifecycleFacet,
   LockPolicyPort,
   mapPath,
+  markdownRule,
+  nodesInsert,
+  nodesSet,
   type Path,
-  pluginNodeType,
+  plainTextRule,
+  pluginOptions,
+  pluginStoreFacet,
+  provide,
+  renderStaticFacet,
+  schemaContribution,
   type StateStore,
   type Step,
   type Transaction,
-  nodesInsert,
   uniqueHolder,
   valueGet,
-  nodesSet,
 } from '../../core';
 import { requireParsedIds } from '../../core/element-ids';
 import { EditorSchemaValidationError } from '../../core/schema';
@@ -1101,7 +1113,19 @@ export function createFieldCapability(
             return { allow: false, reason: 'field-fill:replace' };
           }
 
-          if (state.emittedPersistedEffect) {
+          if (
+            state.emittedPersistedEffect ||
+            (Array.isArray(draft.meta.effects) &&
+              draft.meta.effects.some(
+                (effect) =>
+                  typeof effect.type === 'object' &&
+                  effect.type !== null &&
+                  'persist' in effect.type &&
+                  Boolean(
+                    (effect.type as { readonly persist?: unknown }).persist
+                  )
+              ))
+          ) {
             return { allow: false, reason: 'field-fill:persisted-effect' };
           }
 
@@ -1155,14 +1179,9 @@ export function createFieldCapability(
             }
           }
           const origEmit =
-            isOutermost && tx.effects && typeof tx.effects.emit === 'function'
-              ? tx.effects.emit
-              : null;
+            isOutermost && typeof tx.emit === 'function' ? tx.emit : null;
           if (origEmit) {
-            (tx.effects as { emit: typeof origEmit }).emit = (
-              type: unknown,
-              value: unknown
-            ) => {
+            (tx as { emit: Transaction['emit'] }).emit = (type, value) => {
               if (
                 typeof type === 'object' &&
                 type !== null &&
@@ -1171,7 +1190,7 @@ export function createFieldCapability(
               ) {
                 state.emittedPersistedEffect = true;
               }
-              origEmit.call(tx.effects, type, value);
+              origEmit.call(tx, type, value);
             };
           }
           const existingFieldNodes =
@@ -1195,7 +1214,7 @@ export function createFieldCapability(
             }
           } finally {
             if (origEmit) {
-              (tx.effects as { emit: typeof origEmit }).emit = origEmit;
+              (tx as { emit: Transaction['emit'] }).emit = origEmit;
             }
             state.activeTxDepth = Math.max(0, state.activeTxDepth - 1);
           }
@@ -1417,7 +1436,7 @@ function applyFieldUpdate(
 
   if (!located) {
     if (role !== null && !isCollaboration) {
-      tx.effects.emit(refusedFill, fieldId);
+      tx.emit(refusedFill, fieldId);
       return false;
     }
     throw refusal(`no field holds ${JSON.stringify(fieldId)}`);
@@ -1431,7 +1450,7 @@ function applyFieldUpdate(
 
   if (named) {
     if (role !== null && !isCollaboration) {
-      tx.effects.emit(refusedFill, fieldId);
+      tx.emit(refusedFill, fieldId);
       return false;
     }
     throw refusal(`${named} does not fit a ${next.kind} field`);
@@ -1537,7 +1556,7 @@ const fieldNode = {
   void: true,
 } as const;
 
-const defaultFieldOptions: FieldPluginOptions = {};
+const defaultFieldOptions: FieldPluginOptions = { type: undefined };
 
 const EMPTY_FIELD_STORE: StateStore<{ fillRole: string | null }> =
   /*#__PURE__*/
@@ -1572,9 +1591,12 @@ const resolveFieldType = (editor: Editor, explicitType?: string): string => {
   if (explicitType) return explicitType;
   const fromPort = editor.getPort(FIELD_INTERNAL_PORT)?.getFieldType();
   if (fromPort) return fromPort;
-  const fromKit = editor.kit?.pluginsByKey?.get(FIELD_TYPE)?.options?.type;
-  return typeof fromKit === 'string' && fromKit.length > 0
-    ? fromKit
+  const fromPlugin = pluginOptions<{ readonly type?: string }>(
+    editor,
+    FIELD_TYPE
+  )?.type;
+  return typeof fromPlugin === 'string' && fromPlugin.length > 0
+    ? fromPlugin
     : FIELD_TYPE;
 };
 
@@ -1588,7 +1610,11 @@ const resolveFieldStore = (
   ) {
     return store as StateStore<{ fillRole: string | null }>;
   }
-  return editor.getPort(FIELD_INTERNAL_PORT)?.getStore() ?? EMPTY_FIELD_STORE;
+  return (
+    editor.getPort(FIELD_INTERNAL_PORT)?.getStore() ??
+    getPluginStore<{ fillRole: string | null }>(editor, FIELD_TYPE) ??
+    EMPTY_FIELD_STORE
+  );
 };
 
 const txDraftCache = new WeakMap<
@@ -1729,591 +1755,499 @@ const buildFieldReads = (
  * document-wide unique `fieldId`. A field's `condition` names another field
  * by that id, so a paste that copies both names the copy.
  */
-export const BaseFieldPlugin = definePlugin({
-  __nodeType: pluginNodeType<FieldElement>(),
-  activate: (ctx) => {
-    const editor = ctx.editor as Editor;
-    const fieldType = (ctx.options as FieldPluginOptions).type ?? FIELD_TYPE;
-    const store = resolveFieldStore(editor, ctx.store ?? ctx.state);
-    const onCleanup = ctx.onCleanup as (fn: () => void) => void;
-
-    for (const node of collectDocFieldNodes(valueGet(editor), fieldType)) {
-      if (Object.hasOwn(node, 'defaultValue')) {
-        throw new EditorSchemaValidationError(
-          'Unknown element property "defaultValue" on field.'
-        );
-      }
-    }
-    onCleanup(requireParsedIds(editor, fieldType));
-    const port = editor.getPort(FIELD_INTERNAL_PORT);
-    if (port) {
-      onCleanup(port.bindRoleStore(store));
-    }
-
-    onCleanup(
-      registerFieldAccessReader(editor, (reader, fieldId) => {
-        const found = readSingleField(reader, fieldId, fieldType);
-        if (!found) return null;
-
-        const { located, read } = found;
-        const locked = Boolean(
-          reader
-            .getPort(LockPolicyPort)
-            ?.isPathLocked(located.path, located.root)
-        );
-        let waitsForReview = false;
-        const authored = reader.getPort(AuthoredPolicyPort);
-        if (authored) {
-          waitsForReview =
-            getPendingDeletedFieldIds(
-              valueGet(reader),
-              authored,
-              fieldType
-            ).has(fieldId) ||
-            Boolean(
-              authored
-                .reviewOf?.(located.node)
-                ?.marks?.some(
-                  (mark) =>
-                    mark.kind === 'delete' ||
-                    (mark.kind === 'format' && mark.key === 'value')
-                )
-            );
-        }
-
-        return {
-          ...read,
-          locked,
-          waitsForReview,
-        };
-      })
-    );
-  },
-  api: ({ editor, state, options }) =>
-    buildFieldReads(editor, state, options.type),
-  capabilities: (options) => [createFieldCapability(options, options.type)],
-  commands: ({ editor, state, options: config }) => ({
-    clearValue: (fieldId: string): boolean => {
-      let ok = false;
-      const committed = editor.tx((tx) => {
-        ok = applyFieldUpdate(
-          editor,
-          tx,
-          state,
-          fieldId,
-          { value: undefined },
-          config.type
-        );
-      });
-      return committed !== null && ok;
-    },
-    insert: (
-      settings: FieldSettings,
-      options?: Readonly<{
-        at?: unknown;
-        root?: string;
-        select?: boolean;
-        [key: string]: unknown;
-      }>
-    ): string | null => {
-      let fieldId: string | null = null;
-      const committed = editor.tx((tx) => {
-        fieldId = applyFieldInsert(tx, settings, options, config.type);
-      });
-      return committed !== null ? fieldId : null;
-    },
-    set: (fieldId: string, patch: FieldPatch): boolean => {
-      let ok = false;
-      const committed = editor.tx((tx) => {
-        ok = applyFieldUpdate(editor, tx, state, fieldId, patch, config.type);
-      });
-      return committed !== null && ok;
-    },
-    setValue: (fieldId: string, value: FieldValue | undefined): boolean => {
-      let ok = false;
-      const committed = editor.tx((tx) => {
-        ok = applyFieldUpdate(
-          editor,
-          tx,
-          state,
-          fieldId,
-          { value },
-          config.type
-        );
-      });
-      return committed !== null && ok;
-    },
-    update: (fieldId: string, patch: FieldPatch): boolean => {
-      let ok = false;
-      const committed = editor.tx((tx) => {
-        ok = applyFieldUpdate(editor, tx, state, fieldId, patch, config.type);
-      });
-      return committed !== null && ok;
-    },
-  }),
-  contributions: [
-    lockWriteExemption({
-      allow: (rawCtx) => {
-        if (!rawCtx || typeof rawCtx !== 'object') return false;
-        const {
-          editor: ctxEditor,
-          element,
-          modifications,
-        } = rawCtx as {
-          readonly editor?: Editor;
-          readonly element?: Descendant;
-          readonly modifications?: unknown;
-        };
-        if (!isFieldElementNode(element)) return false;
-        const role =
-          ctxEditor?.getPort?.(FIELD_INTERNAL_PORT)?.getFillRole() ?? null;
-        if (role !== null && element.role !== role) return false;
-
-        if (Array.isArray(modifications)) {
-          if (modifications.length === 0) return false;
-          return modifications.every((mod) => {
-            if (!mod || typeof mod !== 'object') return false;
-            const { key, type, value, values } = mod as {
-              readonly key?: unknown;
-              readonly type?: unknown;
-              readonly value?: unknown;
-              readonly values?: unknown;
-            };
-            if (key === 'value') {
-              return (
-                type === 'unset' ||
-                (type === 'set' && fitsField(element, value))
+export const BaseFieldPlugin = definePlugin<FieldPluginOptions>({
+  build: ({ options }) => {
+    const fieldType = options.type ?? FIELD_TYPE;
+    return [
+      provide(pluginStoreFacet, {
+        initialState: () => {
+          const rawInit =
+            typeof options.initialState === 'function'
+              ? (
+                  options.initialState as () => {
+                    readonly fillRole?: string | null;
+                  }
+                )()
+              : options.initialState;
+          return {
+            fillRole: rawInit?.fillRole ?? null,
+          };
+        },
+        key: FIELD_TYPE,
+      }),
+      provide(capabilityFacet, createFieldCapability(options, fieldType)),
+      schemaContribution(
+        {
+          element: { ...fieldNode, type: fieldType },
+        },
+        FIELD_TYPE
+      ),
+      provide(lifecycleFacet, {
+        key: FIELD_TYPE,
+        mount: ({ editor }) => {
+          const store = getPluginStore<{ fillRole: string | null }>(
+            editor,
+            FIELD_TYPE
+          );
+          for (const node of collectDocFieldNodes(
+            valueGet(editor),
+            fieldType
+          )) {
+            if (Object.hasOwn(node, 'defaultValue')) {
+              throw new EditorSchemaValidationError(
+                'Unknown element property "defaultValue" on field.'
               );
             }
-            if (
-              role === null &&
-              key === 'authored' &&
-              typeof type === 'string'
-            ) {
+          }
+          const cleanups: Array<() => void> = [];
+          cleanups.push(requireParsedIds(editor, fieldType));
+          const port = editor.getPort(FIELD_INTERNAL_PORT);
+          if (port) {
+            cleanups.push(port.bindRoleStore(store));
+          }
+
+          cleanups.push(
+            registerFieldAccessReader(editor, (reader, fieldId) => {
+              const found = readSingleField(reader, fieldId, fieldType);
+              if (!found) return null;
+
+              const { located, read } = found;
+              const locked = Boolean(
+                reader
+                  .getPort(LockPolicyPort)
+                  ?.isPathLocked(located.path, located.root)
+              );
+              let waitsForReview = false;
+              const authored = reader.getPort(AuthoredPolicyPort);
+              if (authored) {
+                waitsForReview =
+                  getPendingDeletedFieldIds(
+                    valueGet(reader),
+                    authored,
+                    fieldType
+                  ).has(fieldId) ||
+                  Boolean(
+                    authored
+                      .reviewOf?.(located.node)
+                      ?.marks?.some(
+                        (mark) =>
+                          mark.kind === 'delete' ||
+                          (mark.kind === 'format' && mark.key === 'value')
+                      )
+                  );
+              }
+
+              return {
+                ...read,
+                locked,
+                waitsForReview,
+              };
+            })
+          );
+
+          return () => {
+            for (let i = cleanups.length - 1; i >= 0; i -= 1) {
+              cleanups[i]();
+            }
+          };
+        },
+      }),
+      lockWriteExemption({
+        allow: (rawCtx) => {
+          if (!rawCtx || typeof rawCtx !== 'object') return false;
+          const {
+            editor: ctxEditor,
+            element,
+            modifications,
+          } = rawCtx as {
+            readonly editor?: Editor;
+            readonly element?: Descendant;
+            readonly modifications?: unknown;
+          };
+          if (!isFieldElementNode(element, fieldType)) return false;
+          const role =
+            ctxEditor?.getPort?.(FIELD_INTERNAL_PORT)?.getFillRole() ?? null;
+          if (role !== null && element.role !== role) return false;
+
+          if (Array.isArray(modifications)) {
+            if (modifications.length === 0) return false;
+            return modifications.every((mod) => {
+              if (!mod || typeof mod !== 'object') return false;
+              const { key, type, value, values } = mod as {
+                readonly key?: unknown;
+                readonly type?: unknown;
+                readonly value?: unknown;
+                readonly values?: unknown;
+              };
+              if (key === 'value') {
+                return (
+                  type === 'unset' ||
+                  (type === 'set' && fitsField(element, value))
+                );
+              }
+              if (
+                role === null &&
+                key === 'authored' &&
+                typeof type === 'string'
+              ) {
+                return isAuthoredFormatOnlyPropertyWrite(
+                  element,
+                  { key, type, value, values },
+                  ['value']
+                );
+              }
+              return false;
+            });
+          }
+
+          if (!modifications || typeof modifications !== 'object') return false;
+          const entries = Object.entries(
+            modifications as Readonly<Record<string, unknown>>
+          );
+          if (entries.length === 0) return false;
+          return entries.every(([key, value]) => {
+            if (key === 'value') {
+              return value === undefined || fitsField(element, value);
+            }
+            if (role === null && key === 'authored') {
               return isAuthoredFormatOnlyPropertyWrite(
                 element,
-                { key, type, value, values },
+                { key, type: 'set', value },
                 ['value']
               );
             }
             return false;
           });
-        }
-
-        if (!modifications || typeof modifications !== 'object') return false;
-        const entries = Object.entries(
-          modifications as Readonly<Record<string, unknown>>
-        );
-        if (entries.length === 0) return false;
-        return entries.every(([key, value]) => {
-          if (key === 'value') {
-            return value === undefined || fitsField(element, value);
-          }
-          if (role === null && key === 'authored') {
-            return isAuthoredFormatOnlyPropertyWrite(
-              element,
-              { key, type: 'set', value },
-              ['value']
-            );
-          }
-          return false;
-        });
-      },
-      id: 'field-value',
-    }),
-  ],
-  dom: {
-    element: (el) => ({
-      attrs: {
-        'data-field-id': typeof el.fieldId === 'string' ? el.fieldId : '',
-        'data-field-kind': typeof el.kind === 'string' ? el.kind : 'text',
-        'data-field-name': typeof el.name === 'string' ? el.name : '',
-      },
-      tag: 'span',
-      void: true,
-    }),
-  },
-  formats: {
-    docx: {
-      decode: ({
-        node,
-      }: Readonly<{
-        node: Readonly<{ instruction: string; text?: string }>;
-      }>) => {
-        const instruction = node.instruction.trim();
-        if (!instruction) return undefined;
-        const keyword =
-          instruction.split(/\s+/, 1)[0]?.toUpperCase() ?? 'FIELD';
-
-        return {
-          children: [{ text: '' }],
-          fieldId: fieldNanoid(),
-          kind: 'text' as const,
-          label: keyword,
-          role: 'word',
-          type: FIELD_TYPE,
-          ...(node.text ? { value: node.text } : {}),
-          wordInstruction: instruction,
-        };
-      },
-      encode: ({
-        node,
-        report,
-      }: Readonly<{
-        node: FieldElement;
-        report?: (diag: Readonly<Record<string, unknown>>) => void;
-      }>) => {
-        if (
-          typeof node.wordInstruction === 'string' &&
-          node.wordInstruction.trim()
-        ) {
-          return {
-            instruction: node.wordInstruction.trim(),
-            kind: 'wordField' as const,
-            text: typeof node.value === 'string' ? node.value : '',
-          };
-        }
-        report?.({
-          code: 'property-dropped',
-          feature: 'field',
-          impact: 'lossy',
-          message:
-            'Word keeps each field answer and drops its name and settings.',
-        });
-
-        return {
-          kind: 'text' as const,
-          text: fieldText({ node }),
-        };
-      },
-      node: 'wordField',
-    } as unknown as CodecEntry,
-    html: {
-      decode: ({
-        element,
-        preserve,
-      }: Readonly<{
-        element: Readonly<{ getAttribute: (name: string) => string | null }>;
-        preserve?: (...attrs: string[]) => void;
-      }>) => {
-        const kind = element.getAttribute('data-editor-html-field-kind');
-        const label = element.getAttribute('data-editor-html-field-label');
-        const role = element.getAttribute('data-editor-html-field-role');
-
-        if (!isFieldKind(kind) || label === null || role === null) {
-          return undefined;
-        }
-
-        const fieldId = element.getAttribute('data-editor-html-field-id');
-        const name = element.getAttribute('data-editor-html-field-name');
-        const claimIfValid = <T>(
-          attribute: string,
-          is: (value: unknown) => value is T
-        ) => {
-          let value: unknown;
-          try {
-            value = JSON.parse(element.getAttribute(attribute) ?? '');
-          } catch {
-            return undefined;
-          }
-          if (!is(value)) return undefined;
-          preserve?.(attribute);
-          return value;
-        };
-        const isJsonOne = (raw: string | null) => {
-          if (raw === null) return false;
-          try {
-            return JSON.parse(raw) === 1;
-          } catch {
-            return false;
-          }
-        };
-
-        const condition = claimIfValid(
-          'data-editor-html-field-condition',
-          isFieldCondition
-        );
-        const max = claimIfValid('data-editor-html-field-max', isMaxCount);
-        const minOne =
-          kind === 'multiple' &&
-          isJsonOne(element.getAttribute('data-editor-html-field-min'));
-        if (minOne) preserve?.('data-editor-html-field-min');
-
-        const min = minOne
-          ? undefined
-          : claimIfValid('data-editor-html-field-min', isMinCount);
-        const options = claimIfValid(
-          'data-editor-html-field-options',
-          isFieldOptions
-        );
-        const required = claimIfValid(
-          'data-editor-html-field-required',
-          (value): value is boolean => typeof value === 'boolean'
-        );
-        const value = claimIfValid(
-          'data-editor-html-field-value',
-          isFieldValue
-        );
-        const named = isFieldName(name);
-
-        if (named) preserve?.('data-editor-html-field-name');
-        preserve?.(
-          'data-editor-html-field-id',
-          'data-editor-html-field-kind',
-          'data-editor-html-field-label',
-          'data-editor-html-field-role'
-        );
-
-        return {
-          children: [{ text: '' }],
-          ...(condition === undefined ? {} : { condition }),
-          fieldId: fieldId ?? fieldNanoid(),
-          kind,
-          label,
-          ...(max === undefined ? {} : { max }),
-          ...(min === undefined ? {} : { min }),
-          ...(named ? { name } : {}),
-          ...(options === undefined ? {} : { options }),
-          ...(minOne
-            ? { required: true }
-            : required === undefined
-              ? {}
-              : { required }),
-          role,
-          type: FIELD_TYPE,
-          ...(value === undefined ? {} : { value }),
-        };
-      },
-      encode: ({
-        content,
-        node,
-        preserve,
-      }: Readonly<{
-        content?: unknown;
-        node: FieldElement;
-        preserve?: (...keys: string[]) => void;
-      }>) => {
-        preserve?.(
-          'condition',
-          'fieldId',
-          'kind',
-          'label',
-          'max',
-          'min',
-          'name',
-          'options',
-          'required',
-          'role',
-          'value'
-        );
-
-        return {
-          attributes: serializeFieldHtmlAttributes(node),
-          children:
-            content !== undefined
-              ? [content, { text: fieldText({ node }) }]
-              : [{ text: fieldText({ node }) }],
-          tag: 'span',
-        };
-      },
-      match: [
-        { attributes: { 'data-editor-html-field-kind': true }, tag: 'span' },
-      ],
-      serialize: (node: unknown) => serializeFieldHtml(node as FieldElement),
-    } as unknown as CodecEntry,
-    markdown: {
-      decode: ({
-        node,
-        readTagAttributes,
-        refuse,
-      }: Readonly<{
-        node: Record<string, unknown>;
-        readTagAttributes: (override?: Record<string, unknown>) => {
-          readonly attributes: Record<string, unknown>;
-          readonly properties: Record<string, unknown>;
-        };
-        refuse: (reason: string) => unknown;
-      }>) => {
-        const rawAttrs =
-          'attributes' in node && Array.isArray(node.attributes)
-            ? (node.attributes as Array<Record<string, unknown>>)
-            : [];
-        const readAttrRaw = (attr: Record<string, unknown>) => {
-          if (attr.type !== 'mdxJsxAttribute') return undefined;
-          if (typeof attr.value === 'string') return attr.value;
-          if (
-            typeof attr.value === 'object' &&
-            attr.value !== null &&
-            'value' in attr.value &&
-            typeof (attr.value as { value?: unknown }).value === 'string'
-          ) {
-            return (attr.value as { value: string }).value;
-          }
-          return undefined;
-        };
-        const parseAttrString = (raw: string | undefined) => {
-          if (raw === undefined) return undefined;
-          const trimmed = raw.trim();
-          if (trimmed === 'multiple') return 'multiple';
-          try {
-            const parsed: unknown = JSON.parse(trimmed);
-            return typeof parsed === 'string' ? parsed : undefined;
-          } catch {
-            return trimmed;
-          }
-        };
-        const parseAttrNumber = (raw: string | undefined) => {
-          if (raw === undefined) return undefined;
-          try {
-            const parsed: unknown = JSON.parse(raw.trim());
-            return typeof parsed === 'number' ? parsed : undefined;
-          } catch {
-            return undefined;
-          }
-        };
-
-        let lastKind: string | undefined;
-        let lastMin: number | undefined;
-        for (const attr of rawAttrs) {
-          if (attr.type !== 'mdxJsxAttribute') continue;
-          if (attr.name === 'kind') {
-            lastKind = parseAttrString(readAttrRaw(attr));
-          } else if (attr.name === 'min') {
-            lastMin = parseAttrNumber(readAttrRaw(attr));
-          }
-        }
-
-        const hasMinOne = lastKind === 'multiple' && lastMin === 1;
-        const { attributes, properties } = readTagAttributes(
-          hasMinOne && 'attributes' in node
-            ? {
-                ...node,
-                attributes: rawAttrs.filter(
-                  (attr) =>
-                    !(attr.type === 'mdxJsxAttribute' && attr.name === 'min')
-                ),
-              }
-            : undefined
-        );
-
-        if (
-          !(
-            'kind' in properties &&
-            'label' in properties &&
-            'role' in properties
-          )
-        ) {
-          return refuse('A field tag needs a kind, a label and a role.');
-        }
-
-        return {
-          ...properties,
-          ...(hasMinOne ? { required: true } : {}),
-          ...(typeof attributes.fieldId === 'string'
-            ? { fieldId: attributes.fieldId }
-            : {}),
-          children: [{ text: '' }],
-          type: FIELD_TYPE,
-        };
-      },
-      encode: ({
-        encodeAttributes,
-        encodeNodeAttributes,
-        node,
-      }: Readonly<{
-        encodeAttributes: (
-          attrs: Record<string, unknown>
-        ) => readonly unknown[];
-        encodeNodeAttributes: () => ReadonlyArray<{ name: string }>;
-        node: FieldElement;
-      }>) => ({
-        attributes: [
-          ...encodeNodeAttributes().filter((attr) => attr.name !== 'fieldId'),
-          ...encodeAttributes({ fieldId: node.fieldId }),
-        ],
-        children: [],
-        name: FIELD_TYPE,
-        type: 'mdxJsxTextElement',
+        },
+        id: 'field-value',
       }),
-      tag: FIELD_TYPE,
-    } as unknown as CodecEntry,
-    plainText: {
-      encode: fieldText,
-    } as unknown as CodecEntry,
-  },
-  initialState: () => ({
-    fillRole: null as string | null,
-  }),
-  key: FIELD_TYPE,
-  node: fieldNode,
-  options: defaultFieldOptions,
-  read: ({ editor, store, options }) =>
-    buildFieldReads(editor, store, options.type),
-  schema: ({
-    options = defaultFieldOptions,
-  }: {
-    options?: FieldPluginOptions;
-  }) => ({
-    element: { ...fieldNode, type: options.type ?? FIELD_TYPE },
-  }),
-  renderStatic: (node) => serializeFieldHtml(node as FieldElement),
-  stateFields: () => ({
-    fillRole: null as string | null,
-  }),
-  update: ({ editor, store, tx, options: pluginOptions }) => {
-    const config = pluginOptions as FieldPluginOptions;
-    const fieldStore = resolveFieldStore(editor as Editor, store);
-    const transaction = tx as Transaction;
-
-    return {
-      ...buildFieldReads(
-        editor as Editor,
-        fieldStore,
-        config.type,
-        transaction
-      ),
-      clearValue: (fieldId: string): boolean =>
-        applyFieldUpdate(
-          editor as Editor,
-          transaction,
-          fieldStore,
-          fieldId,
-          {
-            value: undefined,
+      provide(domElementSpecFacet, {
+        renderer: (el: ElementNode) => ({
+          attrs: {
+            'data-field-id': typeof el.fieldId === 'string' ? el.fieldId : '',
+            'data-field-kind': typeof el.kind === 'string' ? el.kind : 'text',
+            'data-field-name': typeof el.name === 'string' ? el.name : '',
           },
-          config.type
-        ),
-      insert: (settings: FieldSettings, options?: FieldInsertOptions): string =>
-        applyFieldInsert(transaction, settings, options, config.type),
-      set: (fieldId: string, patch: FieldPatch): boolean =>
-        applyFieldUpdate(
-          editor as Editor,
-          transaction,
-          fieldStore,
-          fieldId,
-          patch,
-          config.type
-        ),
-      setValue: (fieldId: string, value: FieldValue | undefined): boolean =>
-        applyFieldUpdate(
-          editor as Editor,
-          transaction,
-          fieldStore,
-          fieldId,
-          { value },
-          config.type
-        ),
-      update: (fieldId: string, patch: FieldPatch): boolean =>
-        applyFieldUpdate(
-          editor as Editor,
-          transaction,
-          fieldStore,
-          fieldId,
-          patch,
-          config.type
-        ),
-    };
+          tag: 'span',
+          void: true,
+        }),
+        type: fieldType,
+      }),
+      docxRule(fieldType, {
+        decode: ({
+          node,
+        }: Readonly<{
+          node: Readonly<{ instruction: string; text?: string }>;
+        }>) => {
+          const instruction = node.instruction.trim();
+          if (!instruction) return undefined;
+          const keyword =
+            instruction.split(/\s+/, 1)[0]?.toUpperCase() ?? 'FIELD';
+
+          return {
+            children: [{ text: '' }],
+            fieldId: fieldNanoid(),
+            kind: 'text' as const,
+            label: keyword,
+            role: 'word',
+            type: fieldType,
+            ...(node.text ? { value: node.text } : {}),
+            wordInstruction: instruction,
+          };
+        },
+        encode: ({
+          node,
+          report,
+        }: Readonly<{
+          node: FieldElement;
+          report?: (diag: Readonly<Record<string, unknown>>) => void;
+        }>) => {
+          if (
+            typeof node.wordInstruction === 'string' &&
+            node.wordInstruction.trim()
+          ) {
+            return {
+              instruction: node.wordInstruction.trim(),
+              kind: 'wordField' as const,
+              text: typeof node.value === 'string' ? node.value : '',
+            };
+          }
+          report?.({
+            code: 'property-dropped',
+            feature: 'field',
+            impact: 'lossy',
+            message:
+              'Word keeps each field answer and drops its name and settings.',
+          });
+
+          return {
+            kind: 'text' as const,
+            text: fieldText({ node }),
+          };
+        },
+        node: 'wordField',
+      } as unknown as CodecEntry),
+      htmlRule(fieldType, {
+        decode: ({
+          element,
+          preserve,
+        }: Readonly<{
+          element: Readonly<{ getAttribute: (name: string) => string | null }>;
+          preserve?: (...attrs: string[]) => void;
+        }>) => {
+          const kind = element.getAttribute('data-editor-html-field-kind');
+          const label = element.getAttribute('data-editor-html-field-label');
+          const role = element.getAttribute('data-editor-html-field-role');
+
+          if (!isFieldKind(kind) || label === null || role === null) {
+            return undefined;
+          }
+
+          const fieldId = element.getAttribute('data-editor-html-field-id');
+          const name = element.getAttribute('data-editor-html-field-name');
+          const claimIfValid = <T>(
+            attribute: string,
+            is: (value: unknown) => value is T
+          ) => {
+            let value: unknown;
+            try {
+              value = JSON.parse(element.getAttribute(attribute) ?? '');
+            } catch {
+              return undefined;
+            }
+            if (!is(value)) return undefined;
+            preserve?.(attribute);
+            return value;
+          };
+          const isJsonOne = (raw: string | null) => {
+            if (raw === null) return false;
+            try {
+              return JSON.parse(raw) === 1;
+            } catch {
+              return false;
+            }
+          };
+
+          const condition = claimIfValid(
+            'data-editor-html-field-condition',
+            isFieldCondition
+          );
+          const max = claimIfValid('data-editor-html-field-max', isMaxCount);
+          const minOne =
+            kind === 'multiple' &&
+            isJsonOne(element.getAttribute('data-editor-html-field-min'));
+          if (minOne) preserve?.('data-editor-html-field-min');
+
+          const min = minOne
+            ? undefined
+            : claimIfValid('data-editor-html-field-min', isMinCount);
+          const fieldOptions = claimIfValid(
+            'data-editor-html-field-options',
+            isFieldOptions
+          );
+          const required = claimIfValid(
+            'data-editor-html-field-required',
+            (value): value is boolean => typeof value === 'boolean'
+          );
+          const value = claimIfValid(
+            'data-editor-html-field-value',
+            isFieldValue
+          );
+          const named = isFieldName(name);
+
+          if (named) preserve?.('data-editor-html-field-name');
+          preserve?.(
+            'data-editor-html-field-id',
+            'data-editor-html-field-kind',
+            'data-editor-html-field-label',
+            'data-editor-html-field-role'
+          );
+
+          return {
+            children: [{ text: '' }],
+            ...(condition === undefined ? {} : { condition }),
+            fieldId: fieldId ?? fieldNanoid(),
+            kind,
+            label,
+            ...(max === undefined ? {} : { max }),
+            ...(min === undefined ? {} : { min }),
+            ...(named ? { name } : {}),
+            ...(fieldOptions === undefined ? {} : { options: fieldOptions }),
+            ...(minOne
+              ? { required: true }
+              : required === undefined
+                ? {}
+                : { required }),
+            role,
+            type: fieldType,
+            ...(value === undefined ? {} : { value }),
+          };
+        },
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: Readonly<{
+          content?: unknown;
+          node: FieldElement;
+          preserve?: (...keys: string[]) => void;
+        }>) => {
+          preserve?.(
+            'condition',
+            'fieldId',
+            'kind',
+            'label',
+            'max',
+            'min',
+            'name',
+            'options',
+            'required',
+            'role',
+            'value'
+          );
+
+          return {
+            attributes: serializeFieldHtmlAttributes(node),
+            children:
+              content !== undefined
+                ? [content, { text: fieldText({ node }) }]
+                : [{ text: fieldText({ node }) }],
+            tag: 'span',
+          };
+        },
+        match: [
+          { attributes: { 'data-editor-html-field-kind': true }, tag: 'span' },
+        ],
+        serialize: (node: unknown) => serializeFieldHtml(node as FieldElement),
+      } as unknown as CodecEntry),
+      markdownRule(fieldType, {
+        decode: ({
+          node,
+          readTagAttributes,
+          refuse,
+        }: Readonly<{
+          node: Record<string, unknown>;
+          readTagAttributes: (override?: Record<string, unknown>) => {
+            readonly attributes: Record<string, unknown>;
+            readonly properties: Record<string, unknown>;
+          };
+          refuse: (reason: string) => unknown;
+        }>) => {
+          const rawAttrs =
+            'attributes' in node && Array.isArray(node.attributes)
+              ? (node.attributes as Array<Record<string, unknown>>)
+              : [];
+          const readAttrRaw = (attr: Record<string, unknown>) => {
+            if (attr.type !== 'mdxJsxAttribute') return undefined;
+            if (typeof attr.value === 'string') return attr.value;
+            if (
+              typeof attr.value === 'object' &&
+              attr.value !== null &&
+              'value' in attr.value &&
+              typeof (attr.value as { value?: unknown }).value === 'string'
+            ) {
+              return (attr.value as { value: string }).value;
+            }
+            return undefined;
+          };
+          const parseAttrString = (raw: string | undefined) => {
+            if (raw === undefined) return undefined;
+            const trimmed = raw.trim();
+            if (trimmed === 'multiple') return 'multiple';
+            try {
+              const parsed: unknown = JSON.parse(trimmed);
+              return typeof parsed === 'string' ? parsed : undefined;
+            } catch {
+              return trimmed;
+            }
+          };
+          const parseAttrNumber = (raw: string | undefined) => {
+            if (raw === undefined) return undefined;
+            try {
+              const parsed: unknown = JSON.parse(raw.trim());
+              return typeof parsed === 'number' ? parsed : undefined;
+            } catch {
+              return undefined;
+            }
+          };
+
+          let lastKind: string | undefined;
+          let lastMin: number | undefined;
+          for (const attr of rawAttrs) {
+            if (attr.type !== 'mdxJsxAttribute') continue;
+            if (attr.name === 'kind') {
+              lastKind = parseAttrString(readAttrRaw(attr));
+            } else if (attr.name === 'min') {
+              lastMin = parseAttrNumber(readAttrRaw(attr));
+            }
+          }
+
+          const hasMinOne = lastKind === 'multiple' && lastMin === 1;
+          const { attributes, properties } = readTagAttributes(
+            hasMinOne && 'attributes' in node
+              ? {
+                  ...node,
+                  attributes: rawAttrs.filter(
+                    (attr) =>
+                      !(attr.type === 'mdxJsxAttribute' && attr.name === 'min')
+                  ),
+                }
+              : undefined
+          );
+
+          if (
+            !(
+              'kind' in properties &&
+              'label' in properties &&
+              'role' in properties
+            )
+          ) {
+            return refuse('A field tag needs a kind, a label and a role.');
+          }
+
+          return {
+            ...properties,
+            ...(hasMinOne ? { required: true } : {}),
+            ...(typeof attributes.fieldId === 'string'
+              ? { fieldId: attributes.fieldId }
+              : {}),
+            children: [{ text: '' }],
+            type: fieldType,
+          };
+        },
+        encode: ({
+          encodeAttributes,
+          encodeNodeAttributes,
+          node,
+        }: Readonly<{
+          encodeAttributes: (
+            attrs: Record<string, unknown>
+          ) => readonly unknown[];
+          encodeNodeAttributes: () => ReadonlyArray<{ name: string }>;
+          node: FieldElement;
+        }>) => ({
+          attributes: [
+            ...encodeNodeAttributes().filter((attr) => attr.name !== 'fieldId'),
+            ...encodeAttributes({ fieldId: node.fieldId }),
+          ],
+          children: [],
+          name: fieldType,
+          type: 'mdxJsxTextElement',
+        }),
+        tag: fieldType,
+      } as unknown as CodecEntry),
+      plainTextRule(fieldType, {
+        encode: fieldText,
+      } as unknown as CodecEntry),
+      provide(renderStaticFacet, {
+        options,
+        render: (node) => serializeFieldHtml(node as FieldElement),
+        type: fieldType,
+      }),
+    ];
   },
+  key: FIELD_TYPE,
+  options: defaultFieldOptions,
 });
 
 /** Placement options for inserting a field element via `fieldInsert`. */

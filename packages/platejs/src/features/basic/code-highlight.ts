@@ -1,16 +1,22 @@
 import {
-  type AnyPluginHandle,
+  childrenGet,
+  decorationFacet,
+  definePlugin,
   type Descendant,
-  definePlugin as _defineCorePlugin,
+  domLeafSpecFacet,
   type Editor,
   type ElementNode,
+  getPluginStore,
   isElementNode,
   isTextNode,
+  nodeGet,
   type NodeKey,
   type Path,
   pathEquals,
-  childrenGet,
-  nodeGet,
+  type Plugin,
+  pluginOptions,
+  pluginStoreFacet,
+  provide,
   valueGet,
 } from '../../core';
 import { debugWarn } from '../../core/debug';
@@ -305,155 +311,174 @@ function computeCodeBlockDecorations(
 const EMPTY_CODE_HIGHLIGHT_DECORATIONS: readonly CodeHighlightDecoration[] =
   Object.freeze([]);
 
-const createBaseCodeHighlightPlugin = (codeBlockPlugin: AnyPluginHandle) => {
-  const plugin = _defineCorePlugin({
-    decorate: {
-      observe: ({
-        editor,
-        refresh,
-      }: {
-        readonly editor: Editor;
-        readonly refresh: (opts?: unknown) => void;
-      }) => {
-        const inst = editor.plugin(plugin);
-        highlightObservers.set(
-          editor,
-          (highlightObservers.get(editor) ?? 0) + 1
-        );
-        const unsubscribe = inst.state.subscribe(() => {
-          CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
-          const nodeKeys: NodeKey[] = [];
-          const collectSubtreeKeys = (node: Descendant): void => {
-            const key = editor.key(node);
-            if (key !== null && key !== undefined) nodeKeys.push(key);
-            if (isElementNode(node)) {
-              for (const child of node.children) {
-                collectSubtreeKeys(child);
-              }
-            }
-          };
-          const visit = (nodes: readonly Descendant[]): void => {
-            for (const node of nodes) {
-              if (!isElementNode(node)) continue;
-              if (isCodeBlockElementType(node.type)) {
-                collectSubtreeKeys(node);
-              } else if (node.children.length > 0) {
-                visit(node.children);
-              }
-            }
-          };
-          visit(childrenGet(editor));
-          const docRoots = valueGet(editor).roots;
-          if (docRoots) {
-            for (const rootNodes of Object.values(docRoots)) {
-              if (Array.isArray(rootNodes)) visit(rootNodes);
-            }
-          }
-          if (nodeKeys.length > 0) {
-            refresh({ nodeKeys });
-          }
-        });
-        return () => {
-          unsubscribe();
-          const left = (highlightObservers.get(editor) ?? 1) - 1;
-          if (left === 0) CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
-          highlightObservers.set(editor, left);
-        };
-      },
-      read: ({
-        editor,
-        entry: [node, path],
-      }: {
-        readonly editor: Editor;
-        readonly entry: readonly [Descendant, Path];
-      }): readonly CodeHighlightDecoration[] => {
-        const inst = editor.plugin(plugin);
-        const st = inst.state.snapshot() as
-          | Partial<CodeHighlightPluginState>
-          | undefined;
-        const opts = inst.options as
-          | Partial<CodeHighlightPluginState>
-          | undefined;
-        const lowlight =
-          st?.lowlight ??
-          opts?.lowlight ??
-          (
-            opts as {
-              readonly initialState?: Partial<CodeHighlightPluginState>;
-            }
-          )?.initialState?.lowlight ??
-          null;
-        if (!lowlight || typeof lowlight.highlight !== 'function') {
-          return EMPTY_CODE_HIGHLIGHT_DECORATIONS;
-        }
-        const defaultLanguage =
-          st?.defaultLanguage ?? opts?.defaultLanguage ?? null;
-
-        if (isElementNode(node) && isCodeBlockElementType(node.type)) {
-          const language =
-            (typeof node.language === 'string' && node.language
-              ? node.language
-              : typeof node.lang === 'string' && node.lang
-                ? node.lang
-                : null) ?? defaultLanguage;
-          return computeCodeBlockDecorations(
+const createBaseCodeHighlightPlugin = (codeBlockPlugin: Plugin) => {
+  const plugin = definePlugin<
+    Partial<CodeHighlightPluginState> & {
+      readonly initialState?: Partial<CodeHighlightPluginState>;
+    }
+  >({
+    build: ({ options }) => [
+      provide(pluginStoreFacet, {
+        initialState: () => ({
+          defaultLanguage:
+            options.defaultLanguage ??
+            options.initialState?.defaultLanguage ??
+            null,
+          lowlight: options.lowlight ?? options.initialState?.lowlight ?? null,
+        }),
+        key: 'code-highlight',
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
             editor,
-            node,
-            path,
-            lowlight,
-            language
-          ).all;
-        }
-
-        if (!isTextNode(node) || path.length < 2) {
-          return EMPTY_CODE_HIGHLIGHT_DECORATIONS;
-        }
-
-        for (let len = path.length - 1; len >= 1; len -= 1) {
-          const ancPath = path.slice(0, len);
-          const anc = nodeGet(editor, ancPath);
-          if (!anc || !isElementNode(anc)) continue;
-          if (isCodeBlockElementType(anc.type)) {
-            const language =
-              (typeof anc.language === 'string' && anc.language
-                ? anc.language
-                : typeof anc.lang === 'string' && anc.lang
-                  ? anc.lang
-                  : null) ?? defaultLanguage;
-            const cached = computeCodeBlockDecorations(
+            refresh,
+          }: {
+            readonly editor: Editor;
+            readonly refresh: (opts?: unknown) => void;
+          }) => {
+            const store = getPluginStore<CodeHighlightPluginState>(
               editor,
-              anc,
-              ancPath,
-              lowlight,
-              language
+              'code-highlight'
             );
-            return (
-              cached.byLeafPath.get(path.join(',')) ??
-              EMPTY_CODE_HIGHLIGHT_DECORATIONS
+            highlightObservers.set(
+              editor,
+              (highlightObservers.get(editor) ?? 0) + 1
             );
-          }
-          if (!isCodeLineElementType(anc.type)) break;
-        }
+            const unsubscribe = store.subscribe(() => {
+              CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
+              const nodeKeys: NodeKey[] = [];
+              const collectSubtreeKeys = (node: Descendant): void => {
+                const key = editor.key(node);
+                if (key !== null && key !== undefined) nodeKeys.push(key);
+                if (isElementNode(node)) {
+                  for (const child of node.children) {
+                    collectSubtreeKeys(child);
+                  }
+                }
+              };
+              const visit = (nodes: readonly Descendant[]): void => {
+                for (const node of nodes) {
+                  if (!isElementNode(node)) continue;
+                  if (isCodeBlockElementType(node.type)) {
+                    collectSubtreeKeys(node);
+                  } else if (node.children.length > 0) {
+                    visit(node.children);
+                  }
+                }
+              };
+              visit(childrenGet(editor));
+              const docRoots = valueGet(editor).roots;
+              if (docRoots) {
+                for (const rootNodes of Object.values(docRoots)) {
+                  if (Array.isArray(rootNodes)) visit(rootNodes);
+                }
+              }
+              if (nodeKeys.length > 0) {
+                refresh({ nodeKeys });
+              }
+            });
+            return () => {
+              unsubscribe();
+              const left = (highlightObservers.get(editor) ?? 1) - 1;
+              if (left === 0) CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
+              highlightObservers.set(editor, left);
+            };
+          },
+          read: ({
+            editor,
+            entry: [node, path],
+          }: {
+            readonly editor: Editor;
+            readonly entry: readonly [Descendant, Path];
+          }): readonly CodeHighlightDecoration[] => {
+            const st = getPluginStore<Partial<CodeHighlightPluginState>>(
+              editor,
+              'code-highlight'
+            ).snapshot();
+            const opts = pluginOptions<
+              Partial<CodeHighlightPluginState> & {
+                readonly initialState?: Partial<CodeHighlightPluginState>;
+              }
+            >(editor, 'code-highlight');
+            const lowlight =
+              st?.lowlight ??
+              opts?.lowlight ??
+              opts?.initialState?.lowlight ??
+              null;
+            if (!lowlight || typeof lowlight.highlight !== 'function') {
+              return EMPTY_CODE_HIGHLIGHT_DECORATIONS;
+            }
+            const defaultLanguage =
+              st?.defaultLanguage ?? opts?.defaultLanguage ?? null;
 
-        return EMPTY_CODE_HIGHLIGHT_DECORATIONS;
-      },
-    },
-    dom: {
-      leaf: (marks) =>
+            if (isElementNode(node) && isCodeBlockElementType(node.type)) {
+              const language =
+                (typeof node.language === 'string' && node.language
+                  ? node.language
+                  : typeof node.lang === 'string' && node.lang
+                    ? node.lang
+                    : null) ?? defaultLanguage;
+              return computeCodeBlockDecorations(
+                editor,
+                node,
+                path,
+                lowlight,
+                language
+              ).all;
+            }
+
+            if (!isTextNode(node) || path.length < 2) {
+              return EMPTY_CODE_HIGHLIGHT_DECORATIONS;
+            }
+
+            for (let len = path.length - 1; len >= 1; len -= 1) {
+              const ancPath = path.slice(0, len);
+              const anc = nodeGet(editor, ancPath);
+              if (!anc || !isElementNode(anc)) continue;
+              if (isCodeBlockElementType(anc.type)) {
+                const language =
+                  (typeof anc.language === 'string' && anc.language
+                    ? anc.language
+                    : typeof anc.lang === 'string' && anc.lang
+                      ? anc.lang
+                      : null) ?? defaultLanguage;
+                const cached = computeCodeBlockDecorations(
+                  editor,
+                  anc,
+                  ancPath,
+                  lowlight,
+                  language
+                );
+                return (
+                  cached.byLeafPath.get(path.join(',')) ??
+                  EMPTY_CODE_HIGHLIGHT_DECORATIONS
+                );
+              }
+              if (!isCodeLineElementType(anc.type)) break;
+            }
+
+            return EMPTY_CODE_HIGHLIGHT_DECORATIONS;
+          },
+        },
+        pluginKey: 'code-highlight',
+      }),
+      provide(domLeafSpecFacet, (marks) =>
         typeof marks['code-highlight'] === 'string' && marks['code-highlight']
           ? {
               attrs: { 'data-code-highlight': marks['code-highlight'] },
               className: `hljs-${marks['code-highlight']}`,
               tags: ['span'],
             }
-          : {},
-    },
-    dependencies: [codeBlockPlugin],
+          : {}
+      ),
+    ],
     key: 'code-highlight',
-    stateFields: (): CodeHighlightPluginState => ({
+    options: {
       defaultLanguage: null,
       lowlight: null,
-    }),
+    },
+    requires: [codeBlockPlugin],
   });
   return plugin;
 };

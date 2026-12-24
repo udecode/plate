@@ -5,7 +5,9 @@ import {
   childrenGet,
   focusEditor,
   pointsStart,
+  provide,
   selectionSet,
+  slotFacet,
   startEditorDrag,
 } from 'platejs';
 import { dragRuntime } from 'platejs/dnd';
@@ -77,16 +79,20 @@ const FixtureDropIndicator = () => {
   );
 };
 
-const FixtureDndPlugin = definePlugin('fixtureDnd', {
-  slots: {
-    ...dragRuntime(),
-    afterEditable: FixtureDropIndicator,
-    wrapNode: {
-      component: FixtureDraggable,
-      match: ({ renderPath }: Pick<RenderNodeWrapperProps, 'renderPath'>) =>
-        renderPath.length === 1,
-    },
-  },
+const FixtureDndPlugin = definePlugin({
+  key: 'fixtureDnd',
+  build: () =>
+    Object.entries({
+      ...dragRuntime(),
+      afterEditable: FixtureDropIndicator,
+      wrapNode: {
+        component: FixtureDraggable,
+        match: ({ renderPath }: Pick<RenderNodeWrapperProps, 'renderPath'>) =>
+          renderPath.length === 1,
+      },
+    }).map(([name, component]) =>
+      provide(slotFacet, { component, name, pluginKey: 'fixtureDnd' })
+    ),
 });
 
 const EditorModel = ({ id }: { id: string }) => {

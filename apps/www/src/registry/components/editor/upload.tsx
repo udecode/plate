@@ -10,6 +10,8 @@ import {
   nodesGet,
   nodesSet,
   nodesUnset,
+  hasPlugin,
+  pluginElementType,
 } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
 import {
@@ -195,6 +197,7 @@ const showUploadFailure = (failure: UploadFailure) => {
 
 export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   const { element } = props;
+  const kind = element.kind as UploadKind;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const nodeKey = usePath((path) => editor.key(path));
@@ -203,8 +206,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   }
   const locked = useIsLocked(nodeKey);
   const disabled = readOnly || locked;
-  const media = editor.plugin(MEDIA_PLUGINS[element.kind]);
-  const accept = usePluginStore(UploadPlugin, 'accept', element.kind);
+  const accept = usePluginStore(UploadPlugin, 'accept', kind);
   const task = usePluginStore(UploadPlugin, 'task', nodeKey);
   const state = React.useSyncExternalStore(
     React.useCallback(
@@ -220,17 +222,18 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   const slotRef = React.useRef<HTMLDivElement>(null);
   const pickButtonRef = React.useRef<HTMLButtonElement>(null);
   const restoreSlotFocusRef = React.useRef(false);
-  const currentContent = CONTENT[element.kind];
+  const currentContent = CONTENT[kind];
   const currentFile = task?.file;
   const progress = Math.round((state?.progress.fraction ?? 0) * 100);
   const loading = state?.status === 'uploading';
   const failed = state?.status === 'failed';
   const failureDetail = failed ? describeFailure(state.failure) : undefined;
-  const isImage = element.kind === 'image';
+  const isImage = kind === 'image';
   const canPick = accept !== null;
   const canDrop = !disabled && canPick && !loading;
   const showDragOver = dragOver && canDrop;
-  const canEmbed = !loading && !failed && !disabled && media.installed;
+  const canEmbed =
+    !loading && !failed && !disabled && hasPlugin(editor, MEDIA_PLUGINS[kind]);
   const showEmbedForm = embedding && canEmbed;
   const showImageThumbnail =
     isImage && (loading || failed) && Boolean(currentFile);
@@ -300,7 +303,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   const embedLink = () => {
     const trimmed = link.trim();
     const normalized = trimmed
-      ? MEDIA_NORMALIZE_URL[element.kind](editor, trimmed)
+      ? MEDIA_NORMALIZE_URL[kind](editor, trimmed)
       : undefined;
 
     if (!normalized) {
@@ -309,7 +312,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     }
 
     const fileName =
-      element.kind === 'file' ? deriveFileName(normalized.url) : undefined;
+      kind === 'file' ? deriveFileName(normalized.url) : undefined;
 
     editor.update((tx) => {
       const entry = nodesGet(tx, nodeKey);
@@ -328,7 +331,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
         {
           ...normalized,
           ...(fileName === undefined ? {} : { name: fileName }),
-          type: media.schema.type,
+          type: pluginElementType(editor, MEDIA_PLUGINS[kind]),
         },
         { at: nodeKey }
       );

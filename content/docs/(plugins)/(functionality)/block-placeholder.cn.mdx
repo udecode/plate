@@ -1,17 +1,21 @@
 ---
 title: 块占位符
-description: 当块为空时显示占位内容。
+description: 在当前活动空块上显示上下文相关的占位文本。
 ---
 
-<ComponentPreview name="block-placeholder-demo" />
+块占位符会在当前活动空块上发布临时的 `placeholder` 属性。它属于视图级 UI 状态，不会写入持久化文档数据。如果希望编辑器失焦时也显示占位文本，请使用 `EditorContent` 上的编辑器级 `placeholder` 属性。
+
+<ComponentPreview name="block-placeholder-demo" caption="点击空块并输入 #、> 或 []，可以看到上下文占位符随输入消失。" />
 
 <PackageInfo>
 
 ## 特性
 
-- 为空白块添加可自定义的占位文本
-- 根据块类型显示不同的占位内容
-- 使用查询函数配置可见性规则
+- 从折叠选区以 O(1) 复杂度解析当前活动空块的占位文本。
+- 通过 `placeholder` 支持静态文案或按块解析的回调函数。
+- `BlockPlaceholderKit` 为标题（`Heading 1` 至 `Heading 6`）、折叠块、任务与列表项、引用、提示块和段落提供上下文默认文案。
+- 通过 `className` 自定义占位符样式。
+- 内置聚焦、只读、输入法组合、选区和空编辑器守卫。
 
 </PackageInfo>
 
@@ -19,130 +23,148 @@ description: 当块为空时显示占位内容。
 
 <Steps>
 
-### 安装
+### 添加套件
 
-最快速添加块占位符的方式是使用 `BlockPlaceholderKit`，它包含预配置的 `BlockPlaceholderPlugin`。
+`BlockPlaceholderKit` 为标题、折叠块、任务与列表项、引用、提示块、分栏和根段落配置上下文占位文案，并在表格单元格内保持隐藏。
 
 <ComponentSource name="block-placeholder" />
 
-### 添加套件
-
 ```tsx
 import { createEditor } from 'platejs/react';
+
 import { BlockPlaceholderKit } from '@/components/editor/block-placeholder';
 
-const editor = createEditor({
-  plugins: [
-    // ...其他插件
-    ...BlockPlaceholderKit,
-  ],
+export const editor = createEditor({
+  plugins: BlockPlaceholderKit,
+});
+```
+
+### 设置占位符样式
+
+注册表套件使用不响应指针事件的 `before:` 伪元素读取渲染出的 `placeholder` 属性。
+
+```tsx
+BlockPlaceholderPlugin.configure({
+  initialState: {
+    className:
+      'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
+  },
 });
 ```
 
 </Steps>
+
+## 所有权
+
+| 表面 | 所有者 | 职责 |
+| --- | --- | --- |
+| `BlockPlaceholderPlugin` | `platejs/react` | 按挂载视图追踪活动空块并发布临时渲染属性。 |
+| `BlockPlaceholderKit` | 注册表 | 配置上下文占位文案与伪元素样式。 |
+| `block-placeholder-demo` | 注册表示例 | 在实时编辑器中演示空块上的上下文占位符。 |
+| `EditorContent` 的 `placeholder` 属性 | `platejs/react` | 覆盖全局空编辑器状态（包括失焦状态）。 |
+
+活动目标归属每个挂载的编辑器视图，绝不进入插件状态或文档数据。
 
 ## 手动使用方式
 
 <Steps>
 
-### 安装
-
-块占位符功能已包含在 Plate 核心包中。
-
-```tsx
-import { BlockPlaceholderPlugin } from 'platejs/react';
-```
-
 ### 添加插件
 
-```tsx
-import { BlockPlaceholderPlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+`BlockPlaceholderPlugin` 可直接从 `platejs/react` 导入。
 
-const editor = createEditor({
+```tsx
+import { BlockPlaceholderPlugin, createEditor } from 'platejs/react';
+
+export const editor = createEditor({
   plugins: [
-    // ...其他插件
-    BlockPlaceholderPlugin,
+    BlockPlaceholderPlugin.configure({
+      initialState: {
+        className:
+          'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
+        placeholder: ({ path, type }) =>
+          path.length === 1 && type === 'paragraph'
+            ? '输入内容...'
+            : undefined,
+      },
+    }),
   ],
 });
 ```
 
-### 配置插件
+### 解析上下文块文案
 
-为不同块类型配置占位内容：
+向 `placeholder` 传入解析回调，可检查活动块（`node`）、块类型（`type`）、路径（`path`）以及根作用域的 `editor`。返回 `undefined`、`null` 或 `''` 即可隐藏该块的占位符。
 
 ```tsx
+import { isElementNode, nodesParent } from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 BlockPlaceholderPlugin.configure({
   initialState: {
-    placeholders: {
-      ['paragraph']: '输入内容...',
-      ['h1']: '输入标题...',
-      ['blockquote']: '输入引用...',
-      ['codeBlock']: '输入代码...',
+    placeholder: ({ editor, node, path, type }) => {
+      if (type === 'heading') {
+        return `标题 ${typeof node.level === 'number' ? node.level : 1}`;
+      }
+      if (type === 'summary') {
+        return typeof node.level === 'number'
+          ? `折叠标题 ${node.level}`
+          : '折叠块';
+      }
+      if (type !== 'paragraph') return;
+      if (node.listType === 'task') return '待办事项';
+      if (typeof node.listType === 'string') return '列表';
+      if (path.length === 1) return '输入内容...';
+
+      const parent = nodesParent(editor, path)?.[0];
+
+      if (isElementNode(parent) && parent.type === 'blockquote') {
+        return '引用';
+      }
     },
   },
 });
 ```
 
-### 高级配置
-
-自定义外观和可见性规则：
-
-```tsx
-import { BlockPlaceholderPlugin } from 'platejs/react';
-
-BlockPlaceholderPlugin.configure({
-  initialState: {
-    className: 'before:absolute before:cursor-text before:opacity-30 before:content-[attr(placeholder)]',
-    placeholders: {
-      ['paragraph']: '输入内容...',
-    },
-    query: ({ path }) => {
-      // 仅在最外层块显示占位符
-      return path.length === 1;
-    },
-  },
-});
-```
-
-- `placeholders`: 插件 name 与占位文本的映射
-- `className`: 应用于带占位符块的 CSS 类
-- `query`: 决定哪些块应显示占位符的函数
+对于所有空块共用同一提示文案的单块编辑器，直接传入静态字符串（如 `placeholder: '输入内容...'`）。传入 `placeholder: null` 可关闭已配置的占位符。
 
 </Steps>
 
-## 插件
+## 可见性规则
 
-### `BlockPlaceholderPlugin`
+仅当以下所有条件同时满足时，插件才会显示占位符：
 
-用于在空白块中显示占位文本的插件。
+| 条件 | 要求 |
+| --- | --- |
+| 编辑器模式 | 非只读且未处于输入法组合状态。 |
+| 焦点 | 编辑器已聚焦且存在选区。 |
+| 选区 | 选区处于折叠状态。 |
+| 活动块 | `nodesBlock(editor)` 返回一个空块。 |
+| 整个编辑器 | 当 `EditorContent` 设置了 `placeholder` 时，单块空编辑器（包括单个空容器，如引用块或提示块）只显示编辑器占位符。未设置编辑器 `placeholder` 时，任意聚焦的活动空块均符合条件。 |
+| 解析器 | `placeholder` 解析为非空字符串。 |
 
-当满足以下所有条件时，插件会显示占位符：
+## 样式
 
-1. 块为空（不含内容）
-2. 编辑器不是初始单空块状态；带可见结构状态的空列表项也符合条件，除非编辑器自身的 `placeholder` 已经显示
-3. 编辑器处于聚焦状态
-4. 块符合查询函数条件
-5. 块类型匹配 placeholders 映射中的插件 name
+插件会在目标块上发布两个临时属性：
 
-初始空状态检查会核对元素自身属性，只把 `type`
-和通过 `role: "metadata"` 声明的已编译元素属性视为空状态元数据。编辑器内容设置了
-`placeholder` 时，它覆盖任何单个空块，包括列表项，所以块占位符保持隐藏，只显示一个占位符。
+| 属性 | 来源 |
+| --- | --- |
+| `placeholder` | 从 `initialState.placeholder` 解析出的非空字符串。 |
+| `className` | `initialState.className`。 |
 
-<API name="BlockPlaceholderPlugin">
-<APIOptions>
-  <APIItem name="placeholders" type="Record<string, string>">
-    插件 name 与占位文本字符串的映射
-    - **默认值:** `{ ['paragraph']: '输入内容...' }`
-  </APIItem>
-  <APIItem name="query" type="(context: PluginContext & { node: ElementNode; path: Path }) => boolean">
-    决定块是否应显示占位符的函数
-    - **默认值:** 对最外层块返回 true (`path.length === 1`)
-  </APIItem>
-  <APIItem name="className" type="string" optional>
-    应用于带占位符块的 CSS 类
-  </APIItem>
-</APIOptions>
-</API>
+使用读取 `attr(placeholder)` 的 CSS，让占位文本仅停留在 DOM 属性中而不进入存储文档数据：
+
+```tsx
+className:
+  'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden'
+```
+
+## API 参考
+
+| API | 包 | 用途 |
+| --- | --- | --- |
+| `BlockPlaceholderPlugin` | `platejs/react` | 通过临时渲染属性为活动空块添加占位符。 |
+| `BlockPlaceholderContext` | `platejs/react` | 传给 `BlockPlaceholderResolver` 的上下文对象 `{ editor, node, path, type }`。 |
+| `BlockPlaceholderResolver` | `platejs/react` | 回调函数 `(context: BlockPlaceholderContext) => string \| null \| undefined`。 |
+| `initialState.placeholder` | `string \| BlockPlaceholderResolver \| null` | 任意活动空块的静态文案或按块解析器。包默认值为 `null`；`BlockPlaceholderKit` 配置了上下文文案。 |
+| `initialState.className` | `string \| null` | 仅在占位符激活时应用到该块的类名。包默认值为 `null`。 |

@@ -1,6 +1,7 @@
 import { resolveHtmlApi } from './api-html';
 import { runCommandWithBase } from './command';
 import {
+  InsertData,
   type InsertDataInput,
   insertPlainPasteText,
   normalizeInsertData,
@@ -12,28 +13,26 @@ import {
   getSurfaceRuntime,
   inputSteps,
 } from './commit-pipeline';
-import {
-  getBuiltinCommandOverride,
-  getTransferFormats,
-} from './editor-plugins';
-import { evaluateTransferPlan, findElementEntry } from './editor-read';
 import type { Editor, ResolvedDOMElement } from './editor-types';
-import { SEMANTIC_COMMAND_META } from './editor-update';
+import { facet } from './facet';
+import { formatFacet, inputRuleFacet } from './facets';
 import { dispatchInput, runKitInputRules } from './input-rules';
-import { isFunction, isNumber, isObj, isString } from './plugin-utils';
-import { extractPlainTextRich } from './plugins-rich';
-import { DOMHostPort, EditorMarkdownApiPort } from './ports';
-import { childrenGet, nodeKey, nodesGet } from './queries/nodes';
-import { pointsEnd } from './queries/points';
+import { collectNodeText } from './node-query';
 import {
-  marksGet,
-  selectionGet,
-  selectionIsCollapsed,
-} from './queries/selection';
+  asString,
+  isFunction,
+  isNumber,
+  isObj,
+  isString,
+  nonEmptyString,
+} from './plugin-utils';
+import { DOMHostPort, EditorMarkdownApiPort } from './ports';
+import { SEMANTIC_COMMAND_META } from './publish';
+import { nodeKey, nodesGet } from './queries/nodes';
+import { pointsEnd } from './queries/points';
+import { marksGet, selectionGet } from './queries/selection';
 import { sliceExport } from './queries/slice';
-import { textString } from './queries/text';
 import { decodeHtmlEntities, escapeHtmlAttr } from './render-values';
-import { mapPoint } from './step-mapping';
 import {
   CLIPBOARD_FRAGMENT_MIME,
   CLIPBOARD_SLICE_MIME,
@@ -41,23 +40,21 @@ import {
   editorHtmlTransfers,
   embeddedFragment,
   encodeEditorFragment,
+  getTransferFormats,
   isPlainTextPaste,
   parseFragment,
   readFragmentData,
   reportTransferError,
 } from './transfer-formats';
-import type { ContentSlice } from './tree-api';
+import { findElementEntry } from './transfer-plan';
+import type { ContentSlice } from './tree';
 import { dedupeNodeSelectionPaths, type Transaction } from './tx';
 import { isPointLike } from './tx-delete';
 import { isSetRootInDoc } from './tx-operations';
 import { optRoot } from './tx-utils';
 import type { Descendant, ElementNode, Path, Selection } from './types';
 import { isElementNode, isTextNode } from './types';
-import { blocksDuplicate } from './verbs/blocks';
-import { textDelete } from './verbs/delete';
-import { nodesRemove, nodesMove } from './verbs/remove';
-import { sliceDelete, sliceReplace } from './verbs/slice';
-import { textInsert } from './verbs/text';
+import { nodesRemove } from './verbs/remove';
 
 // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard HTML attribute wire format compatibility; expires 2027-03-15; approved zbeyens
 const CLIPBOARD_SLICE_ATTR = 'data-plate-slice';
@@ -122,28 +119,81 @@ export interface SurfaceClipboardOps {
   ) => void;
 }
 
-/** Result returned by `transferMove` and `transferCopy`. */
-export type TransferActionResult =
-  | {
-      readonly at?: unknown;
-      readonly diagnostics?: readonly unknown[];
-      readonly status: 'copied' | 'moved';
-    }
-  | {
-      readonly diagnostics?: readonly unknown[];
-      readonly reason: string;
-      readonly status: 'refused';
-    };
+const toFiniteInt = (v: unknown) =>
+  isNumber(v) && Number.isFinite(v) ? Math.floor(v) : null;
 
-/** Surface transfer operations bound to an editor runtime. */
-export interface SurfaceTransferOps {
-  readonly copy: (
-    input?: ClipboardDataWriter | Record<string, unknown>
-  ) => TransferActionResult | undefined;
-  readonly cut: (dt?: ClipboardDataWriter) => void;
-  readonly insertData: (dt?: ClipboardDataReader) => void;
-  readonly move: (input?: unknown) => TransferActionResult;
-  readonly paste: (dt?: ClipboardDataReader) => void;
+function extractPlainText(
+  nodes: readonly Descendant[],
+  isInlineLike: (n: Descendant) => boolean,
+  encodeNode?: PlainTextNodeEncoder,
+  parent: ElementNode | null = null,
+  parentPath: readonly number[] = []
+): string {
+  const lines: string[] = [];
+  const counts = new Map<number, number>();
+  let buf = '';
+  const flush = () => {
+    if (buf) {
+      lines.push(buf);
+      buf = '';
+    }
+  };
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    const path = [...parentPath, i];
+    const encoded = isElementNode(n)
+      ? encodeNode?.(n, parent, path)
+      : undefined;
+    if (isInlineLike(n)) {
+      buf +=
+        encoded !== undefined
+          ? encoded
+          : encodeNode && isElementNode(n)
+            ? extractPlainText(n.children, isInlineLike, encodeNode, n, path)
+            : collectNodeText(n);
+      continue;
+    }
+    flush();
+    if (!isElementNode(n)) continue;
+    let body =
+      encoded !== undefined
+        ? encoded
+        : extractPlainText(n.children, isInlineLike, encodeNode, n, path);
+    if (/^(?:image|file|video|audio|mediaEmbed)$/.test(n.type)) {
+      const label = body.trim() || (asString(n.alt ?? n.name) ?? '');
+      const url = asString(n.sourceUrl ?? n.url) ?? '';
+      body = label && url ? `${label} (${url})` : label || url;
+    }
+    const listType =
+      nonEmptyString(n.listType) ?? nonEmptyString(n.listStyleType);
+    if (!listType) {
+      counts.clear();
+      lines.push(body);
+      continue;
+    }
+    const indent = Math.max(0, toFiniteInt(n.indent) ?? 1);
+    for (const d of counts.keys()) if (d > indent) counts.delete(d);
+    let marker: string;
+    if (
+      /^(?:decimal|(?:lower|upper)-(?:alpha|roman)|numbered)$/.test(listType)
+    ) {
+      const next =
+        (!counts.has(indent) ? toFiniteInt(n.listStart) : null) ??
+        (counts.get(indent) ?? 0) + 1;
+      counts.set(indent, next);
+      marker = `${next}. `;
+    } else {
+      counts.delete(indent);
+      marker = /^(?:task|todo)$/.test(listType)
+        ? n.checked === true
+          ? '[x] '
+          : '[ ] '
+        : '- ';
+    }
+    lines.push(`${'  '.repeat(Math.max(0, indent - 1))}${marker}${body}`);
+  }
+  flush();
+  return lines.join('\n');
 }
 
 const resolvePlainTextNodeEncoder = (
@@ -152,35 +202,14 @@ const resolvePlainTextNodeEncoder = (
   activeRoot: string
 ): PlainTextNodeEncoder | undefined => {
   const map = new Map<string, (ctx: Record<string, unknown>) => unknown>();
-  for (const e of ed.kit.pluginsOrdered) {
-    const spec = e.handle.spec as {
-      readonly formats?: unknown;
-      readonly node?: { readonly type?: string };
-    };
-    const raw =
-      (e.options as { readonly formats?: unknown } | undefined)?.formats ??
-      spec.formats;
-    const type = e.elementType ?? spec.node?.type ?? e.key;
-    if (!raw || !type || map.has(type)) continue;
-    try {
-      const res = isFunction(raw)
-        ? raw({
-            defineFormats: <T>(f: T) => f,
-            editor: ed,
-            name: e.key,
-            schema: { key: e.key, type },
-          })
-        : raw;
-      const enc = (
-        res as
-          | { readonly plainText?: { readonly encode?: unknown } }
-          | undefined
-      )?.plainText?.encode;
+  const plainTextCodecs = facet(ed, formatFacet).get('plainText');
+  if (plainTextCodecs) {
+    for (const [nodeType, codec] of plainTextCodecs) {
+      if (map.has(nodeType)) continue;
+      const enc = (codec as { readonly encode?: unknown } | undefined)?.encode;
       if (isFunction(enc)) {
-        map.set(type, enc as (ctx: Record<string, unknown>) => unknown);
+        map.set(nodeType, enc as (ctx: Record<string, unknown>) => unknown);
       }
-    } catch {
-      // Ignore malformed plugin plain-text encoders.
     }
   }
   if (!map.size) return undefined;
@@ -242,23 +271,12 @@ const decodeSlice = (raw: string) =>
     true
   ) as ContentSlice | null;
 
-const refuse = (reason: string) => ({ reason, status: 'refused' as const });
-
-const SURFACE_IO_CACHE =
+const SURFACE_CLIPBOARD_CACHE =
   /*#__PURE__*/
-  new WeakMap<
-    EditorSurfaceRuntime,
-    {
-      readonly clipboard: SurfaceClipboardOps;
-      readonly transfer: SurfaceTransferOps;
-    }
-  >();
+  new WeakMap<EditorSurfaceRuntime, SurfaceClipboardOps>();
 
-export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
-  readonly clipboard: SurfaceClipboardOps;
-  readonly transfer: SurfaceTransferOps;
-} {
-  const cached = SURFACE_IO_CACHE.get(rt);
+function buildSurfaceClipboard(rt: EditorSurfaceRuntime): SurfaceClipboardOps {
+  const cached = SURFACE_CLIPBOARD_CACHE.get(rt);
   if (cached) return cached;
   const { scopedRoot } = rt;
   const ed = () => rt.getEditor();
@@ -275,7 +293,7 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
       }
     }
     const m = /^!\[([^\]]*)\]\(([^)\s]+)\)\s*$/.exec(md.trim());
-    const { nodes } = editor.kit.schema;
+    const { nodes } = editor.state.schema;
     const type = nodes.has('img') ? 'img' : nodes.has('image') ? 'image' : null;
     return m && type
       ? [
@@ -314,7 +332,7 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
         node.children.every(
           (c) =>
             isTextNode(c) ||
-            (isElementNode(c) && editor.kit.schema.isInline(c.type))
+            (isElementNode(c) && editor.state.schema.isInline(c.type))
         )
       ) {
         normalized = { ...slice, openEnd: 1, openStart: para ? 1 : 0 };
@@ -323,8 +341,10 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
     const pt =
       !(tx?.selection() ?? selectionGet(editor)) &&
       pointsEnd(editor, [], scopedRoot);
+    let applied = false;
     const commit = editor.update({ tags: ['paste'] }, (t) => {
-      t.run(
+      const innerBefore = t.steps.length;
+      const res = t.run(
         ReplaceSlice,
         pt
           ? {
@@ -338,9 +358,11 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
             }
           : { slice: normalized }
       );
+      applied = Boolean(res) || t.steps.length !== innerBefore;
     });
     return (
       commit !== null ||
+      applied ||
       steps()?.length !== before ||
       effects() !== beforeEffects
     );
@@ -383,7 +405,7 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
         : [];
     const json = JSON.stringify(slice);
     const editor = ed();
-    const { schema } = editor.kit;
+    const { schema } = editor.state;
     const html = editorHtmlTransfers.get(editor);
     const htmlPort = resolveHtmlApi(editor);
     const baseHtml =
@@ -399,7 +421,7 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
     dt.setData(
       'text/plain',
       formats?.['text/plain'] ??
-        extractPlainTextRich(
+        extractPlainText(
           sliceNodes,
           (n) =>
             isTextNode(n) ||
@@ -436,7 +458,7 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
   };
 
   const isSetRoot = () =>
-    isSetRootInDoc(ed().kit.schema, rt.getProjectedRead(), scopedRoot);
+    isSetRootInDoc(ed().state.schema, rt.getProjectedRead(), scopedRoot);
 
   const ops: SurfaceClipboardOps = {
     cut: async (options) => {
@@ -471,7 +493,7 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
             pushPath(key);
             continue;
           }
-          const found = findElementEntry(rt, cur.read, key, cutRoot);
+          const found = findElementEntry(rt, cur, key, cutRoot);
           if (found?.[1].length) {
             cutRoot = found[2];
             rawPaths.push(found[1]);
@@ -560,134 +582,122 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
       let activePaste: Transaction | undefined;
       const applySlice = (slice: unknown) =>
         replaceClipboardSlice(slice, activePaste);
-      const pasteCore = (dtIn: typeof initialData): boolean =>
-        rt.runWithCommandMiddleware('insertData', dtIn, (resolved) => {
-          const dt = resolved as typeof initialData;
-          const curEditor = rt.getEditor();
-          const plainOnly = isPlainTextPaste(dt);
-          if (!plainOnly) {
-            const pluginSlice = decodePluginTransferFormats(curEditor, dt);
-            if (pluginSlice) return applySlice(pluginSlice);
-          }
-          const rawPlain = dt.getData?.('text/plain') ?? '';
-          const parsed = plainOnly
-            ? rawPlain
-              ? ({ kind: 'text' as const, text: rawPlain } as const)
-              : ({ kind: 'empty' as const } as const)
-            : readSlice(dt);
-          if (parsed.kind === 'slice') return applySlice(parsed.slice);
-          const htmlKind =
-            parsed.kind === 'html'
-              ? clipboardHtmlKind(
-                  parsed.html,
-                  rawPlain,
-                  curEditor.kit.inputRules.length > 0
-                )
-              : 'plain';
+      const pasteCore = (dt: typeof initialData): boolean => {
+        const curEditor = rt.getEditor();
+        const rules = facet(curEditor, inputRuleFacet);
+        const plainOnly = isPlainTextPaste(dt);
+        if (!plainOnly) {
+          const pluginSlice = decodePluginTransferFormats(curEditor, dt);
+          if (pluginSlice) return applySlice(pluginSlice);
+        }
+        const rawPlain = dt.getData?.('text/plain') ?? '';
+        const parsed = plainOnly
+          ? rawPlain
+            ? ({ kind: 'text' as const, text: rawPlain } as const)
+            : ({ kind: 'empty' as const } as const)
+          : readSlice(dt);
+        if (parsed.kind === 'slice') return applySlice(parsed.slice);
+        const htmlKind =
+          parsed.kind === 'html'
+            ? clipboardHtmlKind(parsed.html, rawPlain, rules.length > 0)
+            : 'plain';
+        if (rawPlain && !plainOnly && rules.length > 0 && htmlKind !== 'rich') {
+          const sel = selectionGet(curEditor);
+          const pt =
+            sel?.kind === 'text'
+              ? sel.anchor
+              : pointsEnd(curEditor, [], scopedRoot);
+          const changes = inputSteps.get(rt.getSession());
+          const before = changes?.().length;
           if (
-            rawPlain &&
-            !plainOnly &&
-            curEditor.kit.inputRules.length &&
-            htmlKind !== 'rich'
+            (pt &&
+              runKitInputRules(
+                curEditor,
+                'paste',
+                pt,
+                sel?.kind === 'text' ? (sel.root ?? scopedRoot) : scopedRoot,
+                rawPlain,
+                activePaste
+              )) ||
+            changes?.().length !== before
           ) {
-            const sel = selectionGet(curEditor);
-            const pt =
-              sel?.kind === 'text'
-                ? sel.anchor
-                : pointsEnd(curEditor, [], scopedRoot);
-            const changes = inputSteps.get(rt.getSession());
-            const before = changes?.().length;
-            if (
-              (pt &&
-                runKitInputRules(
-                  curEditor,
-                  'paste',
-                  pt,
-                  sel?.kind === 'text' ? (sel.root ?? scopedRoot) : scopedRoot,
-                  rawPlain,
-                  activePaste
-                )) ||
-              changes?.().length !== before
-            ) {
-              return true;
-            }
+            return true;
           }
-          const applyRich = (
-            nodes: readonly Descendant[],
-            slice?: ContentSlice | null
-          ) =>
-            !nodes.length
-              ? undefined
-              : applySlice({
-                    ...slice,
-                    content: nodes,
-                    openEnd: 0,
-                    openStart: 0,
-                  })
-                ? true
-                : selectionGet(curEditor)?.kind === 'node' || isSetRoot()
-                  ? false
-                  : undefined;
-          if (parsed.kind === 'html' && htmlKind !== 'plain') {
-            const html = editorHtmlTransfers.get(curEditor);
-            let decoded: ContentSlice | null | undefined;
-            if (html) {
-              decoded = html.decode(parsed.html, {
-                files: dt.files,
-                getData: (m) => dt.getData?.(m) ?? '',
-                types: dt.types ?? [],
-              });
-            } else {
-              const s = resolveHtmlApi(curEditor)?.parseSlice(parsed.html);
-              decoded = s?.ok && s.slice ? (s.slice as ContentSlice) : null;
-            }
-            const frag =
-              decoded === undefined
-                ? (html?.parse(parsed.html) ?? [])
-                : (decoded?.content ?? []);
-            const handled = applyRich(
-              frag.length &&
-                frag.every(
-                  (n) => isTextNode(n) || curEditor.kit.schema.isInline(n)
-                )
-                ? [{ children: frag, type: 'paragraph' }]
-                : frag,
-              decoded
-            );
-            if (handled !== undefined) return handled;
+        }
+        const applyRich = (
+          nodes: readonly Descendant[],
+          slice?: ContentSlice | null
+        ) =>
+          !nodes.length
+            ? undefined
+            : applySlice({
+                  ...slice,
+                  content: nodes,
+                  openEnd: 0,
+                  openStart: 0,
+                })
+              ? true
+              : selectionGet(curEditor)?.kind === 'node' || isSetRoot()
+                ? false
+                : undefined;
+        if (parsed.kind === 'html' && htmlKind !== 'plain') {
+          const html = editorHtmlTransfers.get(curEditor);
+          let decoded: ContentSlice | null | undefined;
+          if (html) {
+            decoded = html.decode(parsed.html, {
+              files: dt.files,
+              getData: (m) => dt.getData?.(m) ?? '',
+              types: dt.types ?? [],
+            });
+          } else {
+            const s = resolveHtmlApi(curEditor)?.parseSlice(parsed.html);
+            decoded = s?.ok && s.slice ? (s.slice as ContentSlice) : null;
           }
-          const text =
-            parsed.kind === 'text'
-              ? parsed.text
-              : parsed.kind === 'markdown'
-                ? parsed.markdown
-                : rawPlain;
-          if (
-            !plainOnly &&
-            (parsed.kind === 'markdown' ||
-              (text &&
-                /!\[[^\]]*\]\([^)\s]+\)|(?:^|\n)(?:#{1,6}\s+\S|```)/.test(
-                  text
-                )))
-          ) {
-            const handled = applyRich(parseMdPaste(text) ?? []);
-            if (handled !== undefined) return handled;
-          }
-          if (!text) return false;
-          const sel = activePaste?.selection() ?? selectionGet(curEditor);
-          if (sel?.kind === 'node' || (sel?.kind !== 'text' && isSetRoot())) {
-            return false;
-          }
-          const marks = marksGet(curEditor);
-          let applied = false;
-          const committed = rt.tx((t) => {
-            applied = insertPlainPasteText(t, text, scopedRoot, marks);
-          });
-          return committed !== null || applied;
+          const frag =
+            decoded === undefined
+              ? (html?.parse(parsed.html) ?? [])
+              : (decoded?.content ?? []);
+          const handled = applyRich(
+            frag.length &&
+              frag.every(
+                (n) => isTextNode(n) || curEditor.state.schema.isInline(n)
+              )
+              ? [{ children: frag, type: 'paragraph' }]
+              : frag,
+            decoded
+          );
+          if (handled !== undefined) return handled;
+        }
+        const text =
+          parsed.kind === 'text'
+            ? parsed.text
+            : parsed.kind === 'markdown'
+              ? parsed.markdown
+              : rawPlain;
+        if (
+          !plainOnly &&
+          (parsed.kind === 'markdown' ||
+            (text &&
+              /!\[[^\]]*\]\([^)\s]+\)|(?:^|\n)(?:#{1,6}\s+\S|```)/.test(text)))
+        ) {
+          const handled = applyRich(parseMdPaste(text) ?? []);
+          if (handled !== undefined) return handled;
+        }
+        if (!text) return false;
+        const sel = activePaste?.selection() ?? selectionGet(curEditor);
+        if (sel?.kind === 'node' || (sel?.kind !== 'text' && isSetRoot())) {
+          return false;
+        }
+        const marks = marksGet(curEditor);
+        let applied = false;
+        const committed = rt.tx((t) => {
+          applied = insertPlainPasteText(t, text, scopedRoot, marks);
         });
+        return committed !== null || applied;
+      };
       const paste = (dt: typeof initialData): boolean => {
-        const ax = getBuiltinCommandOverride(ed(), 'insertData');
-        if (!ax) return pasteCore(dt);
+        const overrides = ed().state.plugins.commandOverrides;
+        if (!overrides.get(InsertData)?.length) return pasteCore(dt);
         let result = false;
         const exec = (tx: Transaction) => {
           const prev = activePaste;
@@ -695,9 +705,9 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
           try {
             result = runCommandWithBase(
               tx,
-              ax.cmd,
+              InsertData,
               dt as InsertDataInput,
-              ax.overrides,
+              overrides,
               (_t, d) => pasteCore(d as typeof initialData)
             );
           } finally {
@@ -713,12 +723,13 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
           result && (commit !== null || rt.getLastRefusal?.() === undefined)
         );
       };
-      const { inputRules, pluginsByKey } = ed().kit;
+      const curEditor = ed();
+      const rules = facet(curEditor, inputRuleFacet);
       if (
-        !inputRules.some(
+        !rules.some(
           (r) => r.target === 'insertData' || ('on' in r && r.on === 'paste')
         ) &&
-        !pluginsByKey.has('upload')
+        !curEditor.state.plugins.pluginKeys.has('upload')
       ) {
         return paste(initialData);
       }
@@ -761,147 +772,15 @@ export function buildSurfaceIO(rt: EditorSurfaceRuntime): {
     writeSlice,
   };
 
-  const clipboard = ops;
-
-  const transferCopy = (dt?: ClipboardDataWriter) => {
-    const editor = ed();
-    dt?.setData?.('text/plain', textString(editor));
-    const html = editorHtmlTransfers.get(editor);
-    if (html) dt?.setData?.('text/html', html.serialize(childrenGet(editor)));
-  };
-
-  const runTransfer = <R = TransferActionResult | undefined>(
-    intent: 'copy' | 'move',
-    input: unknown,
-    onNodes: (
-      plan: Extract<ReturnType<typeof evaluateTransferPlan>, { admitted: true }>
-    ) => R
-  ): R =>
-    rt.runWithCommandMiddleware(`transfer.${intent}`, input, (resolved) => {
-      const editor = ed();
-      if (intent === 'copy' && (!isObj(resolved) || !('to' in resolved))) {
-        transferCopy(input as ClipboardDataWriter | undefined);
-        return undefined;
-      }
-      const plan = evaluateTransferPlan(
-        rt,
-        editor.read,
-        resolved,
-        intent,
-        true
-      );
-      if (!plan.admitted) return refuse(plan.reason);
-      if (plan.text) {
-        const { text } = plan;
-        return rt.tx(
-          (t) => {
-            let target = text.point;
-            if (intent === 'move') {
-              textDelete(t, {
-                at: { kind: 'text', ...text.range },
-                root: plan.fromRoot,
-              });
-              if (!t.steps.length) return;
-              for (const step of t.steps) {
-                target = mapPoint(target, step, plan.targetRoot) ?? target;
-              }
-            }
-            if (text.slice?.openEnd === 0) {
-              sliceReplace(t, text.slice, {
-                at: target,
-                root: plan.targetRoot,
-              });
-            } else {
-              textInsert(t, text.value, { at: target, root: plan.targetRoot });
-            }
-          },
-          { merge: false, origin: `transfer:${intent}` }
-        )
-          ? {
-              at: selectionGet(editor),
-              status: intent === 'move' ? 'moved' : 'copied',
-            }
-          : refuse('policy');
-      }
-      return onNodes(plan);
-    }) as R;
-
-  const transferInsertData = (dt?: ClipboardDataReader) => {
-    clipboard.insertData(dt);
-  };
-
-  const transfer: SurfaceTransferOps = {
-    copy: (input) =>
-      runTransfer('copy', input, (plan) => {
-        const to = plan.insertTo;
-        if (!to) return refuse('target-missing');
-        return rt.tx(
-          (t) =>
-            blocksDuplicate(t, {
-              at: {
-                kind: 'node',
-                paths: plan.sourceEntries.map(([, p]) => p),
-              },
-              root: plan.targetRoot,
-              to,
-            }),
-          { merge: false, origin: 'transfer:copy' }
-        )
-          ? { at: to, status: 'copied' }
-          : refuse('policy');
-      }),
-    cut: (dt) => {
-      const curEditor = rt.getEditor();
-      transferCopy(dt);
-      const sel = selectionGet(curEditor);
-      if (
-        !rt.isWriteBlocked() &&
-        sel?.kind === 'text' &&
-        !selectionIsCollapsed(curEditor)
-      ) {
-        rt.tx((t) => sliceDelete(t));
-      }
-    },
-    insertData: transferInsertData,
-    move: (input) =>
-      runTransfer<TransferActionResult>('move', input, (plan) =>
-        !plan.moves.length
-          ? refuse('no-op')
-          : rt.tx(
-                (t) => {
-                  for (const s of plan.moves) {
-                    nodesMove(t, {
-                      adjusted: true,
-                      at: s.from,
-                      fromRoot: plan.fromRoot,
-                      to: s.to,
-                      toRoot: plan.targetRoot,
-                    });
-                  }
-                },
-                { merge: false, origin: 'transfer:move' }
-              )
-            ? { at: selectionGet(ed()), status: 'moved' as const }
-            : refuse('policy')
-      ),
-    paste: transferInsertData,
-  };
-
-  const bundle = { clipboard, transfer };
-  SURFACE_IO_CACHE.set(rt, bundle);
-  return bundle;
+  SURFACE_CLIPBOARD_CACHE.set(rt, ops);
+  return ops;
 }
 
 export const getSurfaceClipboard = (
   editor: Editor
 ): SurfaceClipboardOps | undefined => {
   const rt = getSurfaceRuntime(editor);
-  return rt ? buildSurfaceIO(rt).clipboard : undefined;
-};
-
-const getSurfaceTransfer = (editor: Editor): SurfaceTransferOps | undefined => {
-  const rt = getSurfaceRuntime(editor);
-  return rt ? buildSurfaceIO(rt).transfer : undefined;
+  return rt ? buildSurfaceClipboard(rt) : undefined;
 };
 
 /** Inserts pasted or dropped transfer data through `editor`'s clipboard pipeline. */
@@ -943,28 +822,3 @@ export const cutClipboard = (
   options?: { readonly at?: unknown; readonly root?: string }
 ): Promise<boolean> =>
   getSurfaceClipboard(editor)?.cut(options) ?? Promise.resolve(false);
-
-/** Moves nodes or text via `editor`'s transfer policy. */
-export const transferMove = (
-  editor: Editor,
-  input?: unknown
-): TransferActionResult =>
-  getSurfaceTransfer(editor)?.move(input) ?? {
-    reason: 'read-only-target',
-    status: 'refused',
-  };
-
-/** Copies nodes or text via `editor`'s transfer policy. */
-export const transferCopy = (
-  editor: Editor,
-  input?: ClipboardDataWriter | Record<string, unknown>
-): TransferActionResult =>
-  getSurfaceTransfer(editor)?.copy(input) ?? {
-    reason: 'read-only-target',
-    status: 'refused',
-  };
-
-/** Cuts the active selection via `editor`'s transfer policy. */
-export const transferCut = (editor: Editor, dt?: ClipboardDataWriter): void => {
-  getSurfaceTransfer(editor)?.cut(dt);
-};

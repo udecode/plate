@@ -14,12 +14,12 @@ import React, {
 } from 'react';
 
 import {
+  blockCount,
   type Editor as CoreEditor,
+  editOnlyFacet,
+  facet,
   HistoryReplayPort,
   type Range,
-  blockCount,
-  pointsEnd,
-  selectionSet,
 } from '../../core';
 import { editOnly as isEditOnly } from '../../core/edit-only';
 import type { MountedEditorHandle } from '../../dom';
@@ -55,6 +55,8 @@ import {
   useLatestRef,
 } from './dom-state';
 import type { RenderUnknownElementRenderer } from './elements';
+import { reactRenderFacet } from './react-facets';
+import { selectLastTextPoint } from './trailing-block';
 
 type DivEvent<E> = (event: E, context?: any) => any;
 type OmittedDivAttrs =
@@ -233,23 +235,24 @@ function EditorContentSurface({
     const vp: Record<string, unknown> = {};
     let cls = '';
     let st: Record<string, unknown> | undefined;
-    for (const item of editor?._runtimeContentAttributes ?? []) {
-      const e = editor?.kit.pluginsByKey.get(item.pluginKey);
-      if (
-        e?.options.enabled === false ||
-        (ro && isEditOnly(e, 'render')) ||
-        (isObj(e?.options.render) &&
-          e.options.render.contentAttributes === null)
-      ) {
-        continue;
-      }
-      for (const [k, v] of Object.entries(item.attributes)) {
-        if (v == null || v === false) continue;
-        if (k === 'className' && typeof v === 'string' && v) {
-          cls = cls ? `${cls} ${v}` : v;
-        } else if (k === 'style' && isObj(v) && !Array.isArray(v)) {
-          st = Object.assign(st ?? {}, v);
-        } else if (isPrim(v)) out[k] = v === true ? '' : String(v);
+    if (editor) {
+      const editOnlyMap = facet(editor, editOnlyFacet);
+      for (const entry of facet(editor, reactRenderFacet)) {
+        const contentAttrs = entry.render?.contentAttributes;
+        if (
+          !isObj(contentAttrs) ||
+          (ro && isEditOnly(editOnlyMap, entry.pluginKey, 'render'))
+        ) {
+          continue;
+        }
+        for (const [k, v] of Object.entries(contentAttrs)) {
+          if (v == null || v === false) continue;
+          if (k === 'className' && typeof v === 'string' && v) {
+            cls = cls ? `${cls} ${v}` : v;
+          } else if (k === 'style' && isObj(v) && !Array.isArray(v)) {
+            st = Object.assign(st ?? {}, v);
+          } else if (isPrim(v)) out[k] = v === true ? '' : String(v);
+        }
       }
     }
     for (const [k, v] of Object.entries(attributes ?? {})) {
@@ -411,12 +414,7 @@ function EditorContentSurface({
     if (autoFocusOnEditable && editor && !ro) {
       queueMicrotask(() => {
         if (elRef.current !== el || editor.state.readOnly) return;
-        const end = pointsEnd(editor, [], resolvedRoot);
-        if (end) {
-          editor.update((tx) => {
-            selectionSet(tx, end);
-          });
-        }
+        selectLastTextPoint(editor, resolvedRoot);
         el.focus({ preventScroll: true });
       });
     } else el.focus();

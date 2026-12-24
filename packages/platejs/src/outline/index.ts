@@ -1,5 +1,6 @@
 import {
-  type AnyPluginHandle,
+  type PluginHandle,
+  type PluginNode,
   type CapabilitySlot,
   type CommitAdmission,
   type CommitDraft,
@@ -100,7 +101,7 @@ type OutlineEditorLens = EditorLensPort & {
     scopeTags?: readonly string[];
   }>;
   readonly name: string;
-  readonly plugin: AnyPluginHandle;
+  readonly plugin: PluginNode & PluginHandle<any>;
   readonly project: (
     nodes: readonly Descendant[],
     root?: string

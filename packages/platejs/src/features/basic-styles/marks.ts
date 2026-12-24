@@ -1,8 +1,16 @@
 import {
-  definePlugin as _defineCorePlugin,
+  domLeafSpecFacet,
   type Editor,
+  injectFacet,
+  inputRuleFacet,
+  inputRuleVeto,
+  markSchema,
+  type PluginInputRule,
+  provide,
   type Transaction,
 } from '../../core';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import type { BaseInputRule } from '../../core/public-types';
 import { isSafeStyleValue } from '../../interchange/css-safety';
 import { resolveEditorFromTarget } from '../basic/block-utils';
 import {
@@ -153,13 +161,17 @@ const defineStyleMarkPlugin = <const TKey extends string>(
   key: TKey,
   format?: (v: unknown) => string | undefined
 ) =>
-  _defineCorePlugin({
-    commands: ({ editor }) => ({
-      clear: () => applySelectionMarkValue(editor, key, undefined),
-      set: (val: any) => applySelectionMarkValue(editor, key, val),
-    }),
-    dom: {
-      leaf: (marks) => {
+  defineBuiltinPlugin({
+    build: () => [
+      markSchema(key, {
+        key,
+        property: { kind: 'string', validate: isSafeStyleValue },
+      }),
+      provide(injectFacet, {
+        inject: { nodeProps: { nodeKey: key, styleKey: key } },
+        pluginKey: key,
+      }),
+      provide(domLeafSpecFacet, (marks) => {
         const raw = marks[key];
         const cssVal = format
           ? format(raw)
@@ -173,17 +185,9 @@ const defineStyleMarkPlugin = <const TKey extends string>(
               tags: ['span'],
             }
           : {};
-      },
-    },
-    inject: { nodeProps: { nodeKey: key, styleKey: key } },
-    schema: {
-      mark: { key, property: { kind: 'string', validate: isSafeStyleValue } },
-    },
+      }),
+    ],
     key,
-    read: ({ editor }) => ({
-      isActive: () => Boolean(readSelectionMarkValue(editor, key)),
-      value: () => readSelectionMarkValue(editor, key) as any,
-    }),
   });
 
 /** Core plugin for text background color marks. */
@@ -208,44 +212,45 @@ export const BaseFontSizePlugin =
 /** Core plugin for inline keyboard shortcut marks. */
 export const BaseKbdPlugin =
   /*#__PURE__*/
-  _defineCorePlugin({
-    commands: ({ editor }) => ({
-      toggle: () => kbdToggle(editor),
-    }),
-    contributions: [
-      {
-        point: { id: 'input-rules.veto' },
-        value: { mark: 'kbd' },
-      },
+  defineBuiltinPlugin<{
+    readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  }>({
+    build: ({ options }) => [
+      inputRuleVeto.of({ mark: 'kbd' }),
+      provide(domLeafSpecFacet, (marks) =>
+        marks.kbd ? { tags: ['kbd'] } : {}
+      ),
+      ...(options.inputRules ?? []).map((rule) =>
+        provide(inputRuleFacet, {
+          ...(rule as PluginInputRule),
+          plugin: { key: 'kbd' },
+        })
+      ),
     ],
-    dom: { leaf: (marks) => (marks.kbd ? { tags: ['kbd'] } : {}) },
     key: 'kbd',
-    read: ({ editor }) => ({
-      isActive: () => kbdIsActive(editor),
-    }),
+    options: { inputRules: undefined },
   });
 
 /** Core plugin for subscript and superscript text marks. */
 export const BaseScriptPlugin =
   /*#__PURE__*/
-  _defineCorePlugin({
-    commands: ({ editor }) => ({
-      clear: () => scriptClear(editor),
-      set: (value?: 'sub' | 'sup' | (string & {})) => scriptSet(editor, value),
-      toggle: (value?: 'sub' | 'sup' | (string & {})) =>
-        scriptToggle(editor, value),
-    }),
-    dom: {
-      leaf: (marks) => {
+  defineBuiltinPlugin<{
+    readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  }>({
+    build: ({ options }) => [
+      provide(domLeafSpecFacet, (marks) => {
         const tags: string[] = [];
         if (marks.subscript || marks.script === 'sub') tags.push('sub');
         if (marks.superscript || marks.script === 'sup') tags.push('sup');
         return tags.length > 0 ? { tags } : {};
-      },
-    },
+      }),
+      ...(options.inputRules ?? []).map((rule) =>
+        provide(inputRuleFacet, {
+          ...(rule as PluginInputRule),
+          plugin: { key: 'script' },
+        })
+      ),
+    ],
     key: 'script',
-    read: ({ editor }) => ({
-      isActive: (value?: unknown) => scriptIsActive(editor, value),
-      value: () => scriptValue(editor),
-    }),
+    options: { inputRules: undefined },
   });

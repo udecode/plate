@@ -40,50 +40,43 @@ export {
   usesAppleDOMHotkeys,
 } from './platform';
 
-const CODE_CHAR_TOKENS: Readonly<Record<string, string>> = {
-  add: '+',
-  backquote: '`',
-  backslash: '\\',
-  bracketleft: '[',
-  bracketright: ']',
-  comma: ',',
-  equal: '=',
-  minus: '-',
-  period: '.',
-  plus: '+',
-  quote: "'",
-  semicolon: ';',
-  slash: '/',
+const buildMap = (
+  pairs: string,
+  named = ''
+): Readonly<Record<string, string>> => {
+  const out: Record<string, string> = {};
+  for (const p of pairs.split(' ')) {
+    const [k, v] = p.split(':');
+    out[k] = v;
+  }
+  for (const k of named ? named.split(' ') : []) out[k.toLowerCase()] = k;
+  return out;
 };
 
-const ARIA_NAMED_KEYS: Readonly<Record<string, string>> = {
-  arrowdown: 'ArrowDown',
-  arrowleft: 'ArrowLeft',
-  arrowright: 'ArrowRight',
-  arrowup: 'ArrowUp',
-  backspace: 'Backspace',
-  del: 'Delete',
-  delete: 'Delete',
-  down: 'ArrowDown',
-  end: 'End',
-  enter: 'Enter',
-  esc: 'Escape',
-  escape: 'Escape',
-  home: 'Home',
-  ins: 'Insert',
-  insert: 'Insert',
-  left: 'ArrowLeft',
-  pagedown: 'PageDown',
-  pageup: 'PageUp',
-  return: 'Enter',
-  right: 'ArrowRight',
-  space: 'Space',
-  spacebar: 'Space',
-  tab: 'Tab',
-  up: 'ArrowUp',
-};
+const CODE_CHAR_TOKENS =
+  /*#__PURE__*/
+  buildMap(
+    "add:+ backquote:` backslash:\\ bracketleft:[ bracketright:] comma:, equal:= minus:- period:. plus:+ quote:' semicolon:; slash:/"
+  );
+
+const ARIA_NAMED_KEYS =
+  /*#__PURE__*/
+  buildMap(
+    'del:Delete down:ArrowDown esc:Escape ins:Insert left:ArrowLeft return:Enter right:ArrowRight spacebar:Space up:ArrowUp',
+    'ArrowDown ArrowLeft ArrowRight ArrowUp Backspace Delete End Enter Escape Home Insert PageDown PageUp Space Tab'
+  );
 
 const FUNCTION_KEY_RE = /^f(?:[1-9]|1\d|2[0-4])$/;
+const CTRL_RE = /^(?:ctrl|control|ctl)$/;
+const META_RE = /^(?:meta|cmd|command|win|windows)$/;
+const ALT_RE = /^(?:alt|opt|option)$/;
+
+const stripKeyPrefix = (low: string) =>
+  low.startsWith('key') && low.length === 4
+    ? low.slice(3)
+    : low.startsWith('digit') && low.length === 6
+      ? low.slice(5)
+      : null;
 
 function normalizeKeyToken(token: string): string {
   const low = token.trim().toLowerCase();
@@ -92,9 +85,7 @@ function normalizeKeyToken(token: string): string {
     const k = ARIA_NAMED_KEYS[low];
     return k === 'Space' ? ' ' : k.toLowerCase();
   }
-  if (low.startsWith('key') && low.length === 4) return low.slice(3);
-  if (low.startsWith('digit') && low.length === 6) return low.slice(5);
-  return low;
+  return stripKeyPrefix(low) ?? low;
 }
 
 function formatAriaKeyPart(part: string): string {
@@ -103,20 +94,39 @@ function formatAriaKeyPart(part: string): string {
   if (low === ' ') return 'Space';
   if (Object.hasOwn(CODE_CHAR_TOKENS, low)) return CODE_CHAR_TOKENS[low];
   if (Object.hasOwn(ARIA_NAMED_KEYS, low)) return ARIA_NAMED_KEYS[low];
-  if (low.startsWith('key') && low.length === 4) {
-    return low.slice(3).toUpperCase();
-  }
-  if (low.startsWith('digit') && low.length === 6) return low.slice(5);
+  const stripped = stripKeyPrefix(low);
+  if (stripped) return stripped.toUpperCase();
   if (FUNCTION_KEY_RE.test(low)) return low.toUpperCase();
   return trimmed.length === 1 ? trimmed.toUpperCase() : trimmed;
 }
 
-function splitHotkeyParts(spec: string): string[] {
-  return spec
+type ModWant = boolean | 'any';
+
+function parseHotkeyCombo(spec: string, platform: HotkeyPlatform) {
+  const parts = spec
     .replaceAll('++', '+add')
     .split('+')
     .map((p) => p.trim())
     .filter(Boolean);
+  if (parts.length === 0) return null;
+  let alt: ModWant = false;
+  let ctrl: ModWant = false;
+  let meta: ModWant = false;
+  let shift: ModWant = false;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const raw = parts[i];
+    const optional = raw.endsWith('?') && raw.length > 1;
+    const low = (optional ? raw.slice(0, -1) : raw).toLowerCase();
+    const want: ModWant = optional ? 'any' : true;
+    if (low === 'mod') {
+      if (platform === 'apple') meta = want;
+      else ctrl = want;
+    } else if (CTRL_RE.test(low)) ctrl = want;
+    else if (META_RE.test(low)) meta = want;
+    else if (ALT_RE.test(low)) alt = want;
+    else if (low === 'shift') shift = want;
+  }
+  return { alt, ctrl, key: parts.at(-1) ?? '', meta, shift };
 }
 
 function matchesSingleHotkey(
@@ -125,77 +135,36 @@ function matchesSingleHotkey(
   platform: HotkeyPlatform,
   ignoreModifiers = false
 ): boolean {
-  const parts = splitHotkeyParts(spec);
-  if (parts.length === 0) return false;
-
-  let wantAlt: boolean | 'any' = false;
-  let wantCtrl: boolean | 'any' = false;
-  let wantMeta: boolean | 'any' = false;
-  let wantShift: boolean | 'any' = false;
-  let keyToken = '';
-
-  for (let i = 0; i < parts.length; i += 1) {
-    const raw = parts[i];
-    const optional = raw.endsWith('?') && raw.length > 1;
-    const low = (optional ? raw.slice(0, -1) : raw).toLowerCase();
-    const expected: boolean | 'any' = optional ? 'any' : true;
-    if (i < parts.length - 1) {
-      if (low === 'mod') {
-        if (platform === 'apple') wantMeta = expected;
-        else wantCtrl = expected;
-      } else if (low === 'ctrl' || low === 'control' || low === 'ctl') {
-        wantCtrl = expected;
-      } else if (
-        low === 'meta' ||
-        low === 'cmd' ||
-        low === 'command' ||
-        low === 'win' ||
-        low === 'windows'
-      ) {
-        wantMeta = expected;
-      } else if (low === 'alt' || low === 'opt' || low === 'option') {
-        wantAlt = expected;
-      } else if (low === 'shift') {
-        wantShift = expected;
-      }
-    } else {
-      keyToken = normalizeKeyToken(raw);
+  const parsed = parseHotkeyCombo(spec, platform);
+  if (!parsed) return false;
+  if (!ignoreModifiers) {
+    if (
+      event.ctrlKey &&
+      event.altKey &&
+      !event.metaKey &&
+      event.getModifierState?.('AltGraph')
+    ) {
+      return false;
+    }
+    if (
+      (['alt', 'ctrl', 'meta', 'shift'] as const).some(
+        (m) => parsed[m] !== 'any' && Boolean(event[`${m}Key`]) !== parsed[m]
+      )
+    ) {
+      return false;
     }
   }
-
-  if (
-    !ignoreModifiers &&
-    event.ctrlKey &&
-    event.altKey &&
-    !event.metaKey &&
-    event.getModifierState?.('AltGraph')
-  ) {
-    return false;
-  }
-
-  if (
-    !ignoreModifiers &&
-    ((wantAlt !== 'any' && Boolean(event.altKey) !== wantAlt) ||
-      (wantCtrl !== 'any' && Boolean(event.ctrlKey) !== wantCtrl) ||
-      (wantMeta !== 'any' && Boolean(event.metaKey) !== wantMeta) ||
-      (wantShift !== 'any' && Boolean(event.shiftKey) !== wantShift))
-  ) {
-    return false;
-  }
-
+  const keyToken = normalizeKeyToken(parsed.key);
   const evKey = normalizeKeyToken(event.key ?? '');
   const evCode = normalizeKeyToken(event.code ?? '');
   return evKey === keyToken || (evCode !== '' && evCode === keyToken);
 }
 
-function isHotkeyEventLike(value: unknown): value is HotkeyEventLike {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'key' in value &&
-    typeof (value as { key?: unknown }).key === 'string'
-  );
-}
+const isHotkeyEventLike = (value: unknown): value is HotkeyEventLike =>
+  typeof value === 'object' &&
+  value !== null &&
+  'key' in value &&
+  typeof (value as { key?: unknown }).key === 'string';
 
 function matchHotkeySpec(
   spec: HotkeySpec,
@@ -206,12 +175,9 @@ function matchHotkeySpec(
     options?.platform ?? (usesAppleDOMHotkeys(event) ? 'apple' : 'standard');
   const ignoreModifiers = options?.ignoreModifiers === true;
   const list = typeof spec === 'string' ? [spec] : spec;
-  for (const item of list) {
-    if (matchesSingleHotkey(item, event, platform, ignoreModifiers)) {
-      return true;
-    }
-  }
-  return false;
+  return list.some((item) =>
+    matchesSingleHotkey(item, event, platform, ignoreModifiers)
+  );
 }
 
 /** Matches a keyboard event against one or more normalized hotkey strings (e.g. `mod+b`), or returns a reusable matcher when called without an event. */
@@ -244,8 +210,8 @@ export function isHotkey(
   if (isHotkeyEventLike(optionsOrEvent)) {
     return matchHotkeySpec(spec, optionsOrEvent, eventOrOptions);
   }
-  const opts = eventOrOptions;
-  return (event: HotkeyEventLike) => matchHotkeySpec(spec, event, opts);
+  return (event: HotkeyEventLike) =>
+    matchHotkeySpec(spec, event, eventOrOptions);
 }
 
 /** Formats one or more hotkey specs into an ARIA `aria-keyshortcuts` attribute string. */
@@ -256,59 +222,24 @@ export function ariaKeyShortcuts(
   if (!spec) return undefined;
   const platform =
     options?.platform ?? (usesAppleDOMHotkeys() ? 'apple' : 'standard');
-  const list = typeof spec === 'string' ? [spec] : spec;
   const seen = new Set<string>();
   const formatted: string[] = [];
-  for (const combo of list) {
-    const parts = splitHotkeyParts(combo);
-    if (parts.length === 0) continue;
-    let hasCtrl = false;
-    let hasAlt = false;
-    let hasShift = false;
-    let hasMeta = false;
-    let keyPart = '';
-
-    for (let i = 0; i < parts.length; i += 1) {
-      const raw = parts[i];
-      const low = (
-        raw.endsWith('?') && raw.length > 1 ? raw.slice(0, -1) : raw
-      ).toLowerCase();
-      if (i < parts.length - 1) {
-        if (low === 'mod') {
-          if (platform === 'apple') hasMeta = true;
-          else hasCtrl = true;
-        } else if (low === 'ctrl' || low === 'control' || low === 'ctl') {
-          hasCtrl = true;
-        } else if (
-          low === 'meta' ||
-          low === 'cmd' ||
-          low === 'command' ||
-          low === 'win' ||
-          low === 'windows'
-        ) {
-          hasMeta = true;
-        } else if (low === 'alt' || low === 'opt' || low === 'option') {
-          hasAlt = true;
-        } else if (low === 'shift') {
-          hasShift = true;
-        }
-      } else {
-        keyPart = formatAriaKeyPart(raw);
-      }
-    }
-
+  for (const combo of typeof spec === 'string' ? [spec] : spec) {
+    const parsed = parseHotkeyCombo(combo, platform);
+    if (!parsed) continue;
+    let keyPart = formatAriaKeyPart(parsed.key);
     if (!keyPart) continue;
-    if (hasShift) {
+    if (parsed.shift) {
       if (keyPart === '<') keyPart = ',';
       else if (keyPart === '>') keyPart = '.';
     }
-    const out: string[] = [];
-    if (hasCtrl) out.push('Control');
-    if (hasAlt) out.push('Alt');
-    if (hasShift) out.push('Shift');
-    if (hasMeta) out.push('Meta');
-    out.push(keyPart);
-    const shortcut = out.join('+');
+    const shortcut = [
+      ...(parsed.ctrl ? ['Control'] : []),
+      ...(parsed.alt ? ['Alt'] : []),
+      ...(parsed.shift ? ['Shift'] : []),
+      ...(parsed.meta ? ['Meta'] : []),
+      keyPart,
+    ].join('+');
     if (!seen.has(shortcut)) {
       seen.add(shortcut);
       formatted.push(shortcut);
@@ -320,12 +251,8 @@ export function ariaKeyShortcuts(
 /** Low-level DOM editing command helpers bound to the active document. */
 export const domCommands = {
   blur(target?: HTMLElement | null): void {
-    const el =
-      target ??
-      (getActiveElement() instanceof HTMLElement
-        ? (getActiveElement() as HTMLElement)
-        : null);
-    el?.blur();
+    const active = getActiveElement();
+    (target ?? (active instanceof HTMLElement ? active : null))?.blur();
   },
   focus(target: HTMLElement | null | undefined): boolean {
     if (!target) return false;

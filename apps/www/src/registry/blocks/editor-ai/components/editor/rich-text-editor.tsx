@@ -2,7 +2,13 @@
 
 import { cn } from 'cn';
 import { SettingsIcon } from 'lucide-react';
-import type { EditorDocumentValue, PluginReference } from 'platejs';
+import {
+  type EditorDocumentValue,
+  type PluginReference,
+  hasPlugin,
+  provide,
+  slotFacet,
+} from 'platejs';
 import { AuthoredPlugin, authoredSubscribeChanges } from 'platejs/authored';
 import {
   BaseCommentsPlugin,
@@ -147,11 +153,18 @@ function RichTextSettingsToolbar() {
   );
 }
 
-const RichTextSettingsToolbarPlugin = FixedToolbarPlugin.configure({
-  slots: {
-    beforeContainer: RichTextSettingsToolbar,
-  },
-});
+const RichTextSettingsToolbarPlugin = [
+  FixedToolbarPlugin,
+  provide(
+    slotFacet,
+    {
+      component: RichTextSettingsToolbar,
+      name: 'beforeContainer',
+      pluginKey: FixedToolbarPlugin.key,
+    },
+    { precedence: 'high' }
+  ),
+] as const;
 
 export function RichTextEditor({
   compact = false,
@@ -224,8 +237,7 @@ export function RichTextEditor({
 
   React.useEffect(() => {
     if (!lintEnabled) return;
-    const lint = editor.plugin(BaseLintPlugin);
-    if (!lint.installed) return;
+    if (!hasPlugin(editor, BaseLintPlugin)) return;
     lintRun(editor, lintRules);
   }, [editor, lintEnabled, lintRules]);
 

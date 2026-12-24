@@ -67,18 +67,27 @@ const editor = createEditor({
 ### Configure plugin
 
 ```tsx showLineNumbers
-import { TabbablePlugin } from 'platejs/tabbable/react';
+import { isElementNode, selectionIsExpanded } from 'platejs';
 import { createEditor } from 'platejs/react';
-import { selectionIsExpanded } from 'platejs';
+import {
+  type TabbableEntry,
+  type TabbableEventContext,
+  TabbablePlugin,
+} from 'platejs/tabbable/react';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     TabbablePlugin.configure({
       initialState: {
-        query: ({ editor }) => !selectionIsExpanded(editor),
+        query: ({ editor }: TabbableEventContext) =>
+          !selectionIsExpanded(editor),
         globalEventListener: true,
-        isTabbable: ({ editor, entry }) => editor.state.schema.isVoid(entry.node),
+        isTabbable: ({
+          editor,
+          entry,
+        }: TabbableEventContext & { entry: TabbableEntry }) =>
+          isElementNode(entry.node) && editor.state.schema.isVoid(entry.node),
       },
     }),
   ],
@@ -106,9 +115,11 @@ Indent claims `Tab` and `Shift+Tab` on every paragraph, so `TabbableKit` overrid
 Use `initialState.query` to disable Tabbable in a custom context where no shortcut prevents default, such as while text is selected:
 
 ```tsx
+import type { TabbableEventContext } from 'platejs/tabbable/react';
+
 TabbablePlugin.configure({
   initialState: {
-    query: ({ editor }) => !selectionIsExpanded(editor),
+    query: ({ editor }: TabbableEventContext) => !selectionIsExpanded(editor),
   },
 });
 ```
@@ -116,9 +127,11 @@ TabbablePlugin.configure({
 If you keep Indent's shortcuts enabled, restrict Tabbable to selections containing specific node types such as voids:
 
 ```tsx
+import type { TabbableEventContext } from 'platejs/tabbable/react';
+
 TabbablePlugin.configure({
   initialState: {
-    query: ({ editor }) =>
+    query: ({ editor }: TabbableEventContext) =>
       nodesSome(editor, {
         match: (node) => editor.state.schema.isVoid(node),
       }),
@@ -133,11 +146,17 @@ Tabbable creates one `TabbableEntry` for each tabbable DOM element inside the ed
 By default, `isTabbable` returns `true` only for entries inside void Plate nodes. Override `isTabbable` to include DOM elements inside custom non-void elements:
 
 ```tsx
+import { isElementNode } from 'platejs';
+import type { TabbableEntry, TabbableEventContext } from 'platejs/tabbable/react';
+
 TabbablePlugin.configure({
   initialState: {
-    isTabbable: ({ editor, entry }) =>
+    isTabbable: ({
+      editor,
+      entry,
+    }: TabbableEventContext & { entry: TabbableEntry }) =>
       entry.node.type === CUSTOM_ELEMENT ||
-      editor.state.schema.isVoid(entry.node),
+      (isElementNode(entry.node) && editor.state.schema.isVoid(entry.node)),
   },
 });
 ```
@@ -149,10 +168,12 @@ To let users tab from the editor to a DOM element rendered outside it (such as a
 Set `initialState.globalEventListener` to `true` so Tabbable can return focus from the external DOM element back into the editor. For a popover tied to a selected link, pass the link's path:
 
 ```tsx showLineNumbers
+import type { TabbableEventContext } from 'platejs/tabbable/react';
+
 TabbablePlugin.configure({
   initialState: {
     globalEventListener: true,
-    insertTabbableEntries: ({ editor }) => {
+    insertTabbableEntries: ({ editor }: TabbableEventContext) => {
       const selectedEntry = nodesAbove(editor);
 
       if (!selectedEntry) return [];

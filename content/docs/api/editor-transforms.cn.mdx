@@ -23,7 +23,7 @@ editor.update((tx) => {
 | `nodesInsert`、`nodesRemove`、`nodesMove`、`nodesSplit`、`nodesMerge`、`nodesSet` | 插入、删除、移动、拆分、合并和设置节点属性。 |
 | `selectionSet`、`selectionSetNodes`、`selectionCollapse`、`selectionMove` | 设置、折叠和清空模型选区。 |
 | `fragmentGet`、`sliceReplace`、`sliceDelete` | 读取闭合片段或适配带开放边界的内容。 |
-| `tx.changes.apply` | 导入适配器或历史使用的规范文档变更。 |
+| `editor.applySteps` | 导入适配器或历史使用的规范文档变更步骤。 |
 
 回调必须同步完成。使用 `at` 显式指定其他位置，省略时使用当前选区。
 读取事务内状态时使用 `tx`，以观察同一草稿中的写入。

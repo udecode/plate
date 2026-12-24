@@ -1,30 +1,45 @@
 import {
   AuthoredPolicyPort,
-  definePlugin,
+  contributionFacet,
+  Delete,
+  domElementSpecFacet,
+  editingRuleFacet,
   type Editor,
   getPlainText,
+  getPluginStore,
+  inputRuleFacet,
+  InsertBreak,
   isElementNode,
-  type Path,
-  pathEquals,
-  type StateStore,
-  type Transaction,
-  selectionRoot,
+  nodeSchema,
   nodesAbove,
   nodesBlock,
   nodesGet,
-  pointsStart,
-  selectionGet,
-  selectionSet,
   nodesInsert,
   nodesReplaceChildren,
   nodesSet,
+  override,
+  type Path,
+  pathEquals,
+  pluginElementType,
+  type PluginInputRule,
+  pluginOptions,
+  pluginStoreFacet,
+  pointsStart,
+  provide,
+  selectionGet,
+  selectionRoot,
+  selectionSet,
+  type Transaction,
 } from '../../core';
 import { comparePoints } from '../../core/clone';
-import { getRawSession } from '../../core/commit-pipeline';
+import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import type { BaseInputRule } from '../../core/public-types';
 import {
   type BlockUpsertOptions,
   canRetype,
   nextSiblingPath,
+  resolveEditorFromTarget,
   runBlockUpdate,
   selectedBlocks,
   upsertBlockInTx,
@@ -36,50 +51,83 @@ export interface HeadingInsertProps {
   readonly [key: string]: unknown;
 }
 
+/** Configuration options for the heading plugin. */
+export interface HeadingPluginOptions {
+  readonly initialState?: {
+    readonly levels?: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6>;
+  };
+  readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  readonly levels?: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6>;
+  readonly type?: string;
+}
+
 const DEFAULT_HEADING_LEVELS: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6> =
   /*#__PURE__*/
   Object.freeze([1, 2, 3, 4, 5, 6]);
-
-const HEADING_STATE_STORES =
-  /*#__PURE__*/
-  new WeakMap<
-    object,
-    StateStore<{ levels: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6> }>
-  >();
 
 const clampHeadingLevel = (raw: unknown): number => {
   const n = Number(raw);
   return Number.isFinite(n) ? Math.min(6, Math.max(1, Math.floor(n))) : 1;
 };
 
+const readHeadingOverrideType = (editor: Editor): string | undefined => {
+  const overrides = (
+    EDITOR_INTERNALS.get(editor)?.getSchemaConfig?.() as
+      | { readonly overrides?: readonly unknown[] }
+      | undefined
+  )?.overrides;
+  if (!Array.isArray(overrides)) return undefined;
+  let matched: string | undefined;
+  for (const raw of overrides) {
+    if (!raw || typeof raw !== 'object') continue;
+    const ov = raw as {
+      readonly args?: readonly [
+        unknown,
+        { readonly element?: { readonly type?: string } }?,
+      ];
+      readonly element?: { readonly type?: string };
+      readonly plugin?: unknown;
+      readonly target?: unknown;
+    };
+    const ref = Array.isArray(ov.args) ? ov.args[0] : (ov.plugin ?? ov.target);
+    const refKey =
+      typeof ref === 'string'
+        ? ref
+        : ref &&
+            typeof ref === 'object' &&
+            typeof (ref as { key?: unknown }).key === 'string'
+          ? (ref as { key: string }).key
+          : undefined;
+    if (refKey !== 'heading') continue;
+    const elementType = Array.isArray(ov.args)
+      ? ov.args[1]?.element?.type
+      : ov.element?.type;
+    if (typeof elementType === 'string' && elementType.length > 0) {
+      matched = elementType;
+    }
+  }
+  return matched;
+};
+
 /** Resolves the configured element node type for the heading plugin on `editor`. */
 export const getHeadingNodeType = (editor: Editor): string => {
-  const entry = editor.kit.pluginsByKey.get('heading');
-  if (typeof entry?.elementType === 'string' && entry.elementType.length > 0) {
-    return entry.elementType;
+  const overrideType = readHeadingOverrideType(editor);
+  if (overrideType) return overrideType;
+  const opts = pluginOptions<HeadingPluginOptions>(editor, 'heading');
+  if (typeof opts?.type === 'string' && opts.type.length > 0) {
+    return opts.type;
   }
-  const configuredType = (
-    entry?.options?.node as { readonly type?: unknown } | undefined
-  )?.type;
-  if (typeof configuredType === 'string' && configuredType.length > 0) {
-    return configuredType;
-  }
-  const nodeType = entry?.handle.spec.node?.type;
-  return typeof nodeType === 'string' && nodeType.length > 0
-    ? nodeType
-    : 'heading';
+  return pluginElementType(editor, 'heading') ?? 'heading';
 };
 
 const isHeadingLevelAllowed = (editor: Editor, level: number): boolean => {
-  const store = HEADING_STATE_STORES.get(getRawSession(editor));
-  if (store) {
-    const levels = store.get('levels');
-    if (Array.isArray(levels)) return levels.includes(level);
-  }
-  const entry = editor.kit.pluginsByKey.get('heading');
-  const configured = (
-    entry?.options?.initialState as { readonly levels?: unknown } | undefined
-  )?.levels;
+  const store = getPluginStore<{
+    levels?: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6>;
+  }>(editor, 'heading');
+  const levels = store.get('levels');
+  if (Array.isArray(levels)) return levels.includes(level);
+  const opts = pluginOptions<HeadingPluginOptions>(editor, 'heading');
+  const configured = opts?.levels ?? opts?.initialState?.levels;
   if (Array.isArray(configured)) return configured.includes(level);
   return DEFAULT_HEADING_LEVELS.includes(level as 1);
 };
@@ -163,17 +211,6 @@ export function headingIsActive(
   return false;
 }
 
-const isHeadingPluginHandle = (handle: unknown): boolean => {
-  const seen = new Set<unknown>();
-  let cur = handle as { readonly base?: unknown } | undefined;
-  while (cur && !seen.has(cur)) {
-    if (cur === HeadingPlugin || cur === BaseHeading) return true;
-    seen.add(cur);
-    cur = cur.base as { readonly base?: unknown } | undefined;
-  }
-  return false;
-};
-
 /** Reads the normalized heading level (`1..6`) from a node, or `undefined` if not a heading. */
 export function headingLevel(node: unknown): number | undefined;
 export function headingLevel(editor: Editor, node: unknown): number | undefined;
@@ -181,33 +218,6 @@ export function headingLevel(
   editorOrNode: unknown,
   maybeNode?: unknown
 ): number | undefined {
-  if (
-    maybeNode !== undefined &&
-    editorOrNode &&
-    typeof editorOrNode === 'object' &&
-    'kit' in editorOrNode
-  ) {
-    const editor = editorOrNode as Editor;
-    const entry = editor.kit?.pluginsByKey?.get('heading');
-    if (
-      entry &&
-      entry.handle !== HeadingPlugin &&
-      entry.handle !== BaseHeading
-    ) {
-      const portal =
-        typeof editor.plugin === 'function'
-          ? editor.plugin(entry.handle)
-          : undefined;
-      const readObj = portal ? Reflect.get(portal, 'read') : undefined;
-      const customLevel = readObj ? Reflect.get(readObj, 'level') : undefined;
-      if (typeof customLevel === 'function') {
-        return (customLevel as (n: unknown) => number | undefined)(maybeNode);
-      }
-      if (!isHeadingPluginHandle(entry.handle)) {
-        return undefined;
-      }
-    }
-  }
   const node = maybeNode !== undefined ? maybeNode : editorOrNode;
   if (!node || typeof node !== 'object') return undefined;
   const el = node as {
@@ -302,160 +312,140 @@ export function headingInsert(
   });
 }
 
-/** Set or toggle a common heading level across the selected blocks. */
-const BaseHeading =
-  /*#__PURE__*/
-  definePlugin({
-    activate: ({ editor, state }) => {
-      HEADING_STATE_STORES.set(
-        getRawSession(editor as Editor),
-        state as StateStore<{ levels: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6> }>
-      );
-    },
-    commands: ({ editor }) => ({
-      setHeading: (path: Path, level: 1 | 2 | 3 | 4 | 5 | 6) => {
-        headingSetLevel(editor, level, { at: path });
-      },
-    }),
-    dom: {
-      element: (el) => ({
-        tag: /^h[1-6]$/.test(el.type)
-          ? el.type
-          : `h${clampHeadingLevel(el.level)}`,
-      }),
-    },
-    initialState: () => ({
-      levels: [1, 2, 3, 4, 5, 6] as ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6>,
-    }),
-    key: 'heading',
-    node: { type: 'heading' },
-    read: ({ editor }) => ({
-      canSetLevel: (level: number) => headingCanSetLevel(editor, level),
-      isActive: (opts?: { readonly level?: number }) =>
-        headingIsActive(editor, opts),
-      level: (node: unknown): number | undefined => headingLevel(node),
-    }),
-    rules: { merge: { removeEmpty: true } },
-    update: (ctx) => {
-      const tx = ctx.tx as Transaction;
-      const editor = ctx.editor as Editor;
-      if (ctx.store) {
-        HEADING_STATE_STORES.set(
-          getRawSession(editor),
-          ctx.store as StateStore<{
-            levels: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6>;
-          }>
-        );
-      }
-      return {
-        insert: (props?: HeadingInsertProps, opts?: BlockUpsertOptions) =>
-          headingInsert(tx, props, opts),
-        setLevel: (
-          level: number,
-          opts?: { readonly at?: Path; readonly root?: string }
-        ) => headingSetLevel(tx, level, opts),
-        toggle: (opts?: { readonly level?: number } | number) =>
-          headingToggle(tx, opts),
-        upsert: (props?: HeadingInsertProps, opts?: BlockUpsertOptions) =>
-          headingUpsert(tx, props, opts),
-      };
-    },
-  });
-
 /** Edit heading levels and handle deletion at heading boundaries. */
 export const HeadingPlugin =
   /*#__PURE__*/
-  BaseHeading.extend(() => ({
-    commands: ({ around }) => [
-      around('insertBreak', ({ next, tx }) => {
-        const before = nodesBlock(tx);
-        const result = next();
-        if (before?.[0].type !== 'heading' || before[1].length !== 1) {
+  defineBuiltinPlugin<HeadingPluginOptions>({
+    build: ({ options }) => {
+      const nodeType =
+        (typeof options.type === 'string' && options.type) || 'heading';
+      const levels =
+        options.levels ??
+        options.initialState?.levels ??
+        DEFAULT_HEADING_LEVELS;
+      return [
+        nodeSchema({ type: nodeType }, 'heading'),
+        provide(contributionFacet, { id: 'heading.canonical', value: true }),
+        ...(options.inputRules ?? []).map((rule) =>
+          provide(inputRuleFacet, {
+            ...(rule as PluginInputRule),
+            plugin: { key: 'heading' },
+          })
+        ),
+        provide(domElementSpecFacet, {
+          renderer: (el) => ({
+            tag: /^h[1-6]$/.test(el.type)
+              ? el.type
+              : `h${clampHeadingLevel(el.level)}`,
+          }),
+          type: nodeType,
+        }),
+        provide(pluginStoreFacet, {
+          initialState: () => ({ levels }),
+          key: 'heading',
+        }),
+        provide(editingRuleFacet, {
+          merge: { removeEmpty: true },
+          pluginKey: 'heading',
+          type: nodeType,
+        }),
+        override(InsertBreak, ({ next, tx }) => {
+          const before = nodesBlock(tx);
+          const result = next();
+          if (before?.[0].type !== nodeType || before[1].length !== 1) {
+            return result;
+          }
+          const after = nodesBlock(tx);
+          const root = tx.selection()?.root;
+          if (
+            after?.[0].type === nodeType &&
+            pathEquals(after[1], nextSiblingPath(before[1])) &&
+            !getPlainText(after[0].children) &&
+            canRetype(tx, after[1], 'paragraph', root)
+          ) {
+            nodesSet(
+              tx,
+              { level: undefined, type: 'paragraph' },
+              { at: after[1], root }
+            );
+          }
           return result;
-        }
-        const after = nodesBlock(tx);
-        const root = tx.selection()?.root;
-        if (
-          after?.[0].type === 'heading' &&
-          pathEquals(after[1], nextSiblingPath(before[1])) &&
-          !getPlainText(after[0].children) &&
-          canRetype(tx, after[1], 'paragraph', root)
-        ) {
+        }),
+        override(Delete, ({ input, next, tx }) => {
+          const sel = tx.selection();
+          if (
+            input?.at !== undefined ||
+            input?.direction === 'forward' ||
+            sel?.kind !== 'text' ||
+            comparePoints(sel.anchor, sel.focus) ||
+            sel.anchor.offset ||
+            sel.anchor.path.at(-1)
+          ) {
+            return next();
+          }
+          const block = nodesBlock(tx);
+          if (!block) return next();
+          const [node, path] = block;
+          const editor = resolveEditorFromTarget(tx);
+          if (
+            editor
+              .getPort(AuthoredPolicyPort)
+              ?.reviewOf?.(node)
+              ?.marks?.some((mark) => mark.kind === 'join')
+          ) {
+            return next();
+          }
+          if (
+            path.length === 1 &&
+            path[0] > 0 &&
+            tx.schema.rootConstraint?.prefix[path[0] - 1]?.type === nodeType
+          ) {
+            const prev = nodesGet(tx, [path[0] - 1], sel.root)?.[0];
+            if (
+              prev &&
+              isElementNode(prev) &&
+              !getPlainText(prev.children) &&
+              tx.children(sel.root).length > (tx.schema.rootMin ?? 0)
+            ) {
+              nodesReplaceChildren(tx, [], {
+                at: [],
+                count: 1,
+                index: path[0],
+                root: sel.root,
+              });
+              nodesReplaceChildren(tx, [], {
+                at: [path[0] - 1],
+                count: prev.children.length,
+                index: 0,
+                root: sel.root,
+              });
+              nodesInsert(tx, node.children, {
+                at: [path[0] - 1, 0],
+                root: sel.root,
+              });
+              selectionSet(tx, pointsStart(tx, [path[0] - 1], sel.root));
+              return true;
+            }
+          }
+          if (
+            node.type !== nodeType ||
+            !canRetype(tx, path, 'paragraph', sel.root)
+          ) {
+            return next();
+          }
           nodesSet(
             tx,
             { level: undefined, type: 'paragraph' },
-            { at: after[1], root }
+            { at: path, root: sel.root }
           );
-        }
-        return result;
-      }),
-      around('delete', ({ editor, input, next, tx }) => {
-        const sel = tx.selection();
-        if (
-          input?.at !== undefined ||
-          input?.direction === 'forward' ||
-          sel?.kind !== 'text' ||
-          comparePoints(sel.anchor, sel.focus) ||
-          sel.anchor.offset ||
-          sel.anchor.path.at(-1)
-        ) {
-          return next();
-        }
-        const block = nodesBlock(tx);
-        if (!block) return next();
-        const [node, path] = block;
-        if (
-          editor
-            .getPort(AuthoredPolicyPort)
-            ?.reviewOf?.(node)
-            ?.marks?.some((mark) => mark.kind === 'join')
-        ) {
-          return next();
-        }
-        if (
-          path.length === 1 &&
-          path[0] > 0 &&
-          tx.schema.rootConstraint?.prefix[path[0] - 1]?.type === 'heading'
-        ) {
-          const prev = nodesGet(tx, [path[0] - 1], sel.root)?.[0];
-          if (
-            prev &&
-            isElementNode(prev) &&
-            !getPlainText(prev.children) &&
-            tx.children(sel.root).length > (tx.schema.rootMin ?? 0)
-          ) {
-            nodesReplaceChildren(tx, [], {
-              at: [],
-              count: 1,
-              index: path[0],
-              root: sel.root,
-            });
-            nodesReplaceChildren(tx, [], {
-              at: [path[0] - 1],
-              count: prev.children.length,
-              index: 0,
-              root: sel.root,
-            });
-            nodesInsert(tx, node.children, {
-              at: [path[0] - 1, 0],
-              root: sel.root,
-            });
-            selectionSet(tx, pointsStart(tx, [path[0] - 1], sel.root));
-            return true;
-          }
-        }
-        if (
-          node.type !== 'heading' ||
-          !canRetype(tx, path, 'paragraph', sel.root)
-        ) {
-          return next();
-        }
-        nodesSet(
-          tx,
-          { level: undefined, type: 'paragraph' },
-          { at: path, root: sel.root }
-        );
-        return true;
-      }),
-    ],
-  }));
+          return true;
+        }),
+      ];
+    },
+    key: 'heading',
+    options: {
+      inputRules: undefined,
+      levels: undefined,
+      type: undefined,
+    },
+  });

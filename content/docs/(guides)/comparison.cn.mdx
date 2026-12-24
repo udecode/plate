@@ -34,7 +34,7 @@ docs:
 
 Plate 保留了清晰的纯 JSON 文档模型（嵌套 JSON 节点、路径、点、范围以及由应用定义的 Schema），并在单一 MIT 包 `platejs` 内重建了外围运行时：
 
-- **显式读写边界：** 读取通过 `editor.read`，可执行性检查通过 `editor.can`，写入通过分组事务 `editor.update` 执行，每次提交产出一条带根信息的规范化 `DocumentChange`。
+- **显式读写边界：** 读取通过独立查询辅助函数（`valueGet`、`nodesGet`、`selectionGet`）或 `editor.read(fn)`，可执行性检查通过 `editor.can(fn)`，写入通过事务 `editor.update(fn)` 执行，每次提交产出一条带根信息的规范化 `DocumentChange`。
 - **统一文档形态：** 单个文档值同时承载主正文 `children`、可选命名附加 `roots`（如页眉、页脚、侧栏）、带版本的 `meta` 以及按键索引的 CRDT `records`，让撤销历史、实时同步与持久化共用同一事实来源。
 - **分离的浮层通道：** 瞬态视觉装饰与持久化带 ID 锚点（`editor.anchor`）共享稳定节点身份与变更事实，同时保持各自独立的所有者与存储路径。
 - **无框架 DOM 与选择器优先的 React：** `platejs/dom` 支持在浏览器 DOM 中直接挂载与调和编辑器（`mountEditor`），`platejs/react` 通过细粒度选择器订阅状态，`platejs/compiler` 则可在无 React 环境下校验和比对序列化 Schema 契约。

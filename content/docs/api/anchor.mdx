@@ -76,26 +76,31 @@ projected view. Both methods return `null` for a dropped target or after release
 Use persistent anchors for application-owned runtime state such as local
 annotations. Release them when their owner is removed.
 
-## Transaction anchors
+## Transaction-scoped anchor tracking
 
-#### `tx.anchor(value, options) => EditorTransactionAnchor`
-
-Transaction anchors track a location only while the update or detached
-transaction builder is active.
+Create an anchor with `editor.anchor(value)` before running mutations, resolve its mapped range inside the update, and call `release()` when finished.
 
 ```typescript
-editor.update((tx) => {
-  const target = tx.anchor(range, {
-    association: "inward",
-    deletion: "nearest",
+import {
+  type Editor,
+  type TextSelection,
+  selectionSet,
+  textDelete,
+} from "platejs";
+
+export function trackRange(editor: Editor, range: TextSelection) {
+  const target = editor.anchor(range);
+
+  editor.update((tx) => {
+    textDelete(tx, { at: range });
+
+    const mapped = target.resolve();
+
+    if (mapped) selectionSet(tx, mapped);
   });
 
-  textDelete(tx, { at: range });
-
-  const mapped = target.resolve();
-
-  if (mapped) selectionSet(tx, mapped);
-});
+  target.release();
+}
 ```
 
 `EditorTransactionAnchor` exposes only `resolve()`. The transaction releases

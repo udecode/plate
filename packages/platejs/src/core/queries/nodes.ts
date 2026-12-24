@@ -1,5 +1,4 @@
 import { pathIsAncestor, pathStartsWith } from '../clone';
-import type { ExtractPluginNode } from '../editor-types';
 import {
   extractFilterNodeTypes,
   findAncestor,
@@ -42,6 +41,12 @@ import {
   rootsGet,
   valueGet,
 } from './roots';
+
+type ExtractPluginNode<P> = P extends { readonly __nodeType?: infer N }
+  ? N extends ElementNode
+    ? N
+    : ElementNode
+  : ElementNode;
 
 export {
   blockAt,
@@ -411,11 +416,13 @@ export function nodesById(
     return null;
   }
   const [node, path] = hit.entry;
+  const effectiveRoot =
+    hit.root ?? (state.root && state.root !== 'main' ? state.root : undefined);
   return {
     key: String(state.getNodeKey ? state.getNodeKey(node) : '') as NodeKey,
     node,
     path,
-    ...optRoot(hit.root),
+    ...optRoot(effectiveRoot),
   };
 }
 

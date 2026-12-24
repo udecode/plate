@@ -246,7 +246,7 @@ const allowedSchemes = usePluginStore(LinkPlugin, 'allowedSchemes');
 const href = getLinkHref(url, { allowedSchemes });
 ```
 
-`usePluginStore` throws when the editor does not install `LinkPlugin`. Code that may run without it checks `editor.plugin(LinkPlugin).installed` first, reads the store in a child component when installed, and otherwise calls `getLinkHref(url)` with the default schemes.
+`usePluginStore` throws when the editor does not install `LinkPlugin`. Code that may run without it checks `hasPlugin(editor, LinkPlugin)` first, reads the store in a child component when installed, and otherwise calls `getLinkHref(url)` with the default schemes.
 
 **Parameters**
 
@@ -260,10 +260,9 @@ const href = getLinkHref(url, { allowedSchemes });
 Schema property validation contract for a stored navigation destination. Pass it to `property.string(linkUrlValidation)` (or spread it with `{ required: true, ...linkUrlValidation }`) on custom plugins that store a navigation URL, such as a tag chip, so they enforce the same storage floor and schema `validationVersion` as `LinkPlugin`.
 
 ```tsx
-import { definePlugin, linkUrlValidation, property } from 'platejs';
+import { definePlugin, linkUrlValidation, property, schemaContribution } from 'platejs';
 
-export const TagPlugin = definePlugin('tag', {
-  schema: {
+export const TagPlugin = definePlugin({ key: 'tag', build() { return [schemaContribution({
     element: {
       properties: {
         url: property.string(linkUrlValidation),
@@ -271,8 +270,7 @@ export const TagPlugin = definePlugin('tag', {
       },
       void: 'inline',
     },
-  },
-});
+  }, 'tag')]; } });
 ```
 
 `linkUrlValidation.validate(value)` accepts the empty string, relative URLs outside `//`, and valid absolute URLs outside the script-capable floor (`javascript:`, `vbscript:`, `data:`, `blob:`, `filesystem:`), rejecting control characters and backslashes. Use `getLinkHref` when rendering to enforce `allowedSchemes`.

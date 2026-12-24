@@ -387,7 +387,7 @@ export const findBlockAncestorPath = (
     if (
       cand &&
       isElementNode(cand) &&
-      !editorInst?.kit.schema.isInline(cand.type) &&
+      !editorInst?.state.schema.isInline(cand.type) &&
       cand.type !== 'link' &&
       cand.type !== 'a'
     ) {
@@ -439,7 +439,7 @@ export const isInlineElementNode = (
 ): boolean => {
   if (!isElementNode(node)) return false;
   return (
-    Boolean(getHostEditor(ctx.session)?.kit.schema.isInline(node.type)) ||
+    Boolean(getHostEditor(ctx.session)?.state.schema.isInline(node.type)) ||
     node.type === 'link' ||
     node.type === 'a'
   );
@@ -554,7 +554,7 @@ export const detectCrossContainerBackwardJoin = (
     !isVoidElementLike(edInst, containerNode) &&
     !isTableElement(containerNode) &&
     containerNode.children.every(
-      (c) => isElementNode(c) && !edInst?.kit.schema.isInline(c.type)
+      (c) => isElementNode(c) && !edInst?.state.schema.isInline(c.type)
     )
   );
   if (

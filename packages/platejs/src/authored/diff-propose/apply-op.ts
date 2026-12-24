@@ -409,7 +409,7 @@ export function createApplyComparisonOp(
               isElementNode(child) &&
               isElementNode(next) &&
               child.type === next.type &&
-              !editor.kit.schema.isInline(child.type)
+              !editor.state.schema.isInline(child.type)
             );
           })
         ) {

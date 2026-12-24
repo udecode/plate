@@ -1,7 +1,11 @@
 import {
+  type CodecEntry,
+  type CompiledSchema,
   type Descendant,
   type Editor,
   type ElementNode,
+  facet,
+  formatFacet,
   getPlainText,
   isElementNode,
   isTextNode,
@@ -142,31 +146,25 @@ const extractDefaultBlockSpec = (node: unknown): DefaultBlockSpec | null => {
 type CommentBodyFitContext = Readonly<{
   defaultSpec: DefaultBlockSpec;
   from: Editor | undefined;
-  sourcePlainTextCodecs:
-    | ReadonlyMap<string, Record<string, unknown>>
-    | undefined;
-  sourceSchema: Editor['kit']['schema'] | null;
-  targetPlugins: Editor['kit']['pluginsByKey'];
-  targetSchema: Editor['kit']['schema'];
+  sourcePlainTextCodecs: ReadonlyMap<string, CodecEntry> | undefined;
+  sourceSchema: CompiledSchema | null;
+  targetPlugins: ReadonlySet<string>;
+  targetSchema: CompiledSchema;
 }>;
 
 const createFitContext = (
   from: Editor | undefined,
   to: Editor
 ): CommentBodyFitContext => {
-  const targetSchema = to.kit.schema;
-  let sourceSchema: Editor['kit']['schema'] | null = null;
-  let sourcePlainTextCodecs:
-    | ReadonlyMap<string, Record<string, unknown>>
-    | undefined;
+  const targetSchema = to.state.schema;
+  let sourceSchema: CompiledSchema | null = null;
+  let sourcePlainTextCodecs: ReadonlyMap<string, CodecEntry> | undefined;
   if (from) {
     try {
       const destroyed = EDITOR_INTERNALS.get(from)?.isDestroyed?.() ?? false;
       if (!destroyed) {
-        sourceSchema = from.kit.schema;
-        sourcePlainTextCodecs = from.kit.codecs.get('plainText') as
-          | ReadonlyMap<string, Record<string, unknown>>
-          | undefined;
+        sourceSchema = from.state.schema;
+        sourcePlainTextCodecs = facet(from, formatFacet).get('plainText');
       }
     } catch {
       sourceSchema = null;
@@ -186,7 +184,7 @@ const createFitContext = (
     from,
     sourcePlainTextCodecs,
     sourceSchema,
-    targetPlugins: to.kit.pluginsByKey,
+    targetPlugins: to.state.plugins.pluginKeys,
     targetSchema,
   };
 };

@@ -9,6 +9,7 @@ import {
   isElementNode,
   isTextNode,
   scrollEditorIntoView,
+  hasPlugin,
 } from 'platejs';
 import type {
   AuthoredChangeGroup,
@@ -618,8 +619,10 @@ export function DiscussionPanelSuggestion({
 
   const handleActivate = () => {
     setActiveId(group.id);
-    const comments = editor.plugin(CommentsPlugin);
-    if (comments.installed && commentsActiveIds(editor).length > 0) {
+    if (
+      hasPlugin(editor, CommentsPlugin) &&
+      commentsActiveIds(editor).length > 0
+    ) {
       commentsSetActive(editor, []);
     }
     const range = firstSuggestionGroupRange(editor, group.id);

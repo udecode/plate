@@ -1,19 +1,24 @@
 import {
   type CodecEntry,
-  definePlugin,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   escapeHtmlAttr,
   escapeHtmlText,
   getNodeAtDoc,
+  htmlRule,
   isElementNode,
   isTextNode,
-  pluginNodeType,
-  type Transaction,
   nodesInsert,
+  plainTextRule,
+  provide,
+  renderStaticFacet,
+  schemaContribution,
   selectionGet,
   textInsert,
+  type Transaction,
 } from '../../core';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import {
   isTransactionTarget,
   resolveEditorFromTarget,
@@ -110,43 +115,46 @@ export function mentionInsert(
 }
 
 /** Headless plugin providing inline mention elements and insertion commands. */
-export const BaseMentionPlugin = definePlugin({
-  __nodeType: pluginNodeType<MentionElement>(),
-  commands: ({ editor }) => ({
-    insert: (
-      input?: MentionInsertInput,
-      options?: MentionInsertOptions
-    ): boolean => mentionInsert(editor, input, options),
-  }),
-  update: ({ tx }) => ({
-    insert: (
-      input?: MentionInsertInput,
-      options?: MentionInsertOptions
-    ): boolean => mentionInsert(tx as Transaction, input, options),
-  }),
-  dom: {
-    element: (el) => {
-      const mention = el as MentionElement;
-      const val =
-        typeof mention.label === 'string'
-          ? mention.label
-          : typeof mention.ref === 'string'
-            ? mention.ref
-            : typeof mention.value === 'string'
-              ? mention.value
-              : '';
-      return {
-        attrs: {
-          'data-editor-value': val,
-          'data-mention': val,
+export const BaseMentionPlugin = defineBuiltinPlugin<BaseMentionPluginOptions>({
+  build: ({ options }) => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: {
+            label: { kind: 'string', validate: isNonBlank },
+            ref: { kind: 'string', required: true, validate: isNonBlank },
+            value: { kind: 'string' },
+          },
+          type: 'mention',
+          void: 'markable-inline',
         },
-        tag: 'span',
-        void: true,
-      };
-    },
-  },
-  formats: () => ({
-    html: {
+      },
+      'mention'
+    ),
+    provide(domElementSpecFacet, {
+      renderer: (el: ElementNode) => {
+        const mention = el as MentionElement;
+        const val =
+          typeof mention.label === 'string'
+            ? mention.label
+            : typeof mention.ref === 'string'
+              ? mention.ref
+              : typeof mention.value === 'string'
+                ? mention.value
+                : '';
+        return {
+          attrs: {
+            'data-editor-value': val,
+            'data-mention': val,
+          },
+          tag: 'span',
+          void: true,
+        };
+      },
+      type: 'mention',
+    }),
+    htmlRule('mention', {
       decode: ({
         element,
         preserve,
@@ -211,8 +219,8 @@ export const BaseMentionPlugin = definePlugin({
         { attributes: { 'data-editor-html-mention': true }, tag: 'span' },
       ],
       priority: 10,
-    } as unknown as CodecEntry,
-    plainText: {
+    } as unknown as CodecEntry),
+    plainTextRule('mention', {
       encode: ({ node }: { readonly node: MentionElement }) => {
         const label =
           typeof node.label === 'string' && node.label
@@ -224,38 +232,30 @@ export const BaseMentionPlugin = definePlugin({
                 : '';
         return label ? `@${label}` : '';
       },
-    } as unknown as CodecEntry,
-  }),
-  key: 'mention',
-  schema: {
-    element: {
-      inline: true,
-      properties: {
-        label: { kind: 'string', validate: isNonBlank },
-        ref: { kind: 'string', required: true, validate: isNonBlank },
-        value: { kind: 'string' },
+    } as unknown as CodecEntry),
+    provide(renderStaticFacet, {
+      options,
+      render: (node) => {
+        const mention = node as MentionElement;
+        const ref = typeof mention.ref === 'string' ? mention.ref : '';
+        const labelAttr =
+          typeof mention.label === 'string' ? mention.label : undefined;
+        const val =
+          labelAttr ??
+          (typeof mention.value === 'string' && mention.value
+            ? mention.value
+            : ref);
+        const labelPart =
+          labelAttr !== undefined
+            ? ` data-editor-html-mention-label="${escapeHtmlAttr(labelAttr)}"`
+            : '';
+        return `<span data-editor-html-mention="true"${labelPart} data-editor-html-mention-ref="${escapeHtmlAttr(ref)}" data-mention="${escapeHtmlAttr(val)}">@${escapeHtmlText(val)}</span>`;
       },
       type: 'mention',
-      void: 'markable-inline',
-    },
-  },
+    }),
+  ],
+  key: 'mention',
   options: defaultMentionOptions,
-  renderStatic: (node) => {
-    const mention = node as MentionElement;
-    const ref = typeof mention.ref === 'string' ? mention.ref : '';
-    const labelAttr =
-      typeof mention.label === 'string' ? mention.label : undefined;
-    const val =
-      labelAttr ??
-      (typeof mention.value === 'string' && mention.value
-        ? mention.value
-        : ref);
-    const labelPart =
-      labelAttr !== undefined
-        ? ` data-editor-html-mention-label="${escapeHtmlAttr(labelAttr)}"`
-        : '';
-    return `<span data-editor-html-mention="true"${labelPart} data-editor-html-mention-ref="${escapeHtmlAttr(ref)}" data-mention="${escapeHtmlAttr(val)}">@${escapeHtmlText(val)}</span>`;
-  },
 });
 
 export { BaseMentionPlugin as MentionPlugin };

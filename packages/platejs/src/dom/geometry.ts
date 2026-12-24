@@ -112,16 +112,13 @@ export function cutViewportRects(
 export function unionViewportRects(
   rects: readonly ViewportRect[]
 ): ViewportRect | null {
-  if (rects.length === 0) return null;
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
+  if (!rects.length) return null;
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const r of rects) {
-    if (r.left < left) ({ left } = r);
-    if (r.top < top) ({ top } = r);
-    if (r.right > right) ({ right } = r);
-    if (r.bottom > bottom) ({ bottom } = r);
+    left = Math.min(left, r.left);
+    top = Math.min(top, r.top);
+    right = Math.max(right, r.right);
+    bottom = Math.max(bottom, r.bottom);
   }
   return createViewportRect(left, top, right, bottom);
 }
@@ -178,17 +175,13 @@ export function viewportRectEqual(
   );
 }
 
-export function viewportRectListEqual(
+export const viewportRectListEqual = (
   a: readonly ViewportRect[],
   b: readonly ViewportRect[]
-): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (!viewportRectEqual(a[i] ?? null, b[i] ?? null)) return false;
-  }
-  return true;
-}
+): boolean =>
+  a === b ||
+  (a.length === b.length &&
+    a.every((r, i) => viewportRectEqual(r ?? null, b[i] ?? null)));
 
 export function getOwnerWindow(
   node?: Node | null
@@ -376,61 +369,74 @@ export function bindGeometryDOMObservers({
   onChange,
   onSelectionChange,
 }: BindGeometryDOMObserversOptions): () => void {
-  const extraList: Element[] = [];
-  if (extraTargets) {
-    for (const item of extraTargets) {
-      if (item) extraList.push(item);
-    }
-  }
+  const extraList = extraTargets
+    ? ([...extraTargets].filter(Boolean) as Element[])
+    : [];
   const seed = editable ?? container ?? extraList[0] ?? null;
-  if (!seed) {
-    if (!includeSelection || !fallbackDocument) return NOOP;
-    let disposed = false;
-    const notifySelection = () => {
-      if (!disposed) (onSelectionChange ?? onChange)();
-    };
-    fallbackDocument.addEventListener('selectionchange', notifySelection);
-    return () => {
-      if (disposed) return;
-      disposed = true;
-      fallbackDocument.removeEventListener('selectionchange', notifySelection);
-    };
-  }
-  const doc = seed.ownerDocument;
-  const win = doc?.defaultView ?? null;
-  if (!doc) return NOOP;
-
   let disposed = false;
+  const cleanups: Array<() => void> = [];
+  const listen = (
+    target:
+      | {
+          addEventListener?: (...a: any[]) => void;
+          removeEventListener?: (...a: any[]) => void;
+        }
+      | null
+      | undefined,
+    type: string,
+    fn: () => void,
+    opts?: AddEventListenerOptions | boolean
+  ) => {
+    if (!target?.addEventListener) return;
+    target.addEventListener(type, fn, opts);
+    cleanups.push(() =>
+      target.removeEventListener?.(
+        type,
+        fn,
+        typeof opts === 'boolean' ? opts : opts?.capture
+      )
+    );
+  };
   const notify = () => {
     if (!disposed) onChange();
   };
   const notifySelection = () => {
     if (!disposed) (onSelectionChange ?? onChange)();
   };
+  const disposeAll = () => {
+    if (disposed) return;
+    disposed = true;
+    for (const fn of cleanups) fn();
+    cleanups.length = 0;
+  };
+  if (!seed) {
+    if (!includeSelection || !fallbackDocument) return NOOP;
+    listen(fallbackDocument, 'selectionchange', notifySelection);
+    return disposeAll;
+  }
+  const doc = seed.ownerDocument;
+  const win = doc?.defaultView ?? null;
+  if (!doc) return NOOP;
 
   const resizeTargets = new Set<Element>();
-  const addAncestors = (start: Element | null) => {
-    let cur: Element | null = start;
-    while (cur) {
+  for (const start of [editable, container, ...extraList]) {
+    for (
+      let cur: Element | null = start;
+      cur;
+      cur = getFlatTreeParentElement(cur)
+    ) {
       resizeTargets.add(cur);
       if (cur === doc.documentElement) break;
-      cur = getFlatTreeParentElement(cur);
     }
-  };
-  addAncestors(editable);
-  addAncestors(container);
-  for (const extra of extraList) addAncestors(extra);
+  }
+  if (resizeTargets.size) {
+    cleanups.push(observeElementResizeSet(resizeTargets, notify));
+  }
 
-  const stopResize =
-    resizeTargets.size > 0
-      ? observeElementResizeSet(resizeTargets, notify)
-      : NOOP;
-
-  let mutationObserver: MutationObserver | null = null;
   if (includeMutations && win?.MutationObserver) {
-    mutationObserver = new win.MutationObserver(notify);
+    const mo = new win.MutationObserver(notify);
     if (editable) {
-      mutationObserver.observe(editable, {
+      mo.observe(editable, {
         attributes: true,
         characterData: true,
         childList: true,
@@ -438,64 +444,35 @@ export function bindGeometryDOMObservers({
       });
     }
     const ancestorSeen = new Set<Element>();
-    let anc: Element | null = container ?? editable;
-    let depth = 0;
-    while (
-      anc &&
-      anc !== doc.body &&
-      anc !== doc.documentElement &&
-      depth < 16
+    for (
+      let anc: Element | null = container ?? editable, depth = 0;
+      anc && anc !== doc.body && anc !== doc.documentElement && depth < 16;
+      anc = getFlatTreeParentElement(anc), depth += 1
     ) {
-      depth += 1;
       if (anc !== editable && !ancestorSeen.has(anc)) {
         ancestorSeen.add(anc);
-        mutationObserver.observe(anc, {
+        mo.observe(anc, {
           attributeFilter: ['class', 'style'],
           attributes: true,
         });
       }
-      anc = getFlatTreeParentElement(anc);
     }
+    cleanups.push(() => mo.disconnect());
   }
 
-  doc.addEventListener('scroll', notify, { capture: true, passive: true });
-  doc.addEventListener('load', notify, true);
-  if (includeSelection) {
-    doc.addEventListener('selectionchange', notifySelection);
-  }
-  win?.addEventListener('resize', notify, { passive: true });
-  win?.visualViewport?.addEventListener('resize', notify, { passive: true });
-  win?.visualViewport?.addEventListener('scroll', notify, { passive: true });
-
-  const shadowRoots = collectFlatTreeShadowRoots([
+  listen(doc, 'scroll', notify, { capture: true, passive: true });
+  listen(doc, 'load', notify, true);
+  if (includeSelection) listen(doc, 'selectionchange', notifySelection);
+  listen(win, 'resize', notify, { passive: true });
+  listen(win?.visualViewport, 'resize', notify, { passive: true });
+  listen(win?.visualViewport, 'scroll', notify, { passive: true });
+  for (const sr of collectFlatTreeShadowRoots([
     editable,
     container,
     ...extraList,
-  ]);
-  for (const sr of shadowRoots) {
-    sr.addEventListener('scroll', notify, { capture: true, passive: true });
+  ])) {
+    listen(sr, 'scroll', notify, { capture: true, passive: true });
   }
-
-  const { fonts } = doc;
-  fonts?.addEventListener?.('loadingdone', notify);
-
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    stopResize();
-    mutationObserver?.disconnect();
-    doc.removeEventListener('scroll', notify, true);
-    doc.removeEventListener('load', notify, true);
-    if (includeSelection) {
-      doc.removeEventListener('selectionchange', notifySelection);
-    }
-    win?.removeEventListener('resize', notify);
-    win?.visualViewport?.removeEventListener('resize', notify);
-    win?.visualViewport?.removeEventListener('scroll', notify);
-    for (const sr of shadowRoots) {
-      sr.removeEventListener('scroll', notify, true);
-    }
-    shadowRoots.clear();
-    fonts?.removeEventListener?.('loadingdone', notify);
-  };
+  listen(doc.fonts, 'loadingdone', notify);
+  return disposeAll;
 }

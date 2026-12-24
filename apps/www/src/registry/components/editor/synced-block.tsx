@@ -19,7 +19,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { Editor, ElementNode, Value } from 'platejs';
-import { nodesSet, rootGet, valueGet } from 'platejs';
+import { componentFacet, nodesSet, provide, rootGet, valueGet } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   EditorElement,
@@ -50,6 +50,8 @@ import {
   type StatusTrackerStatus,
   summarizeStatusTracker,
   summarizeVotingTable,
+  SYNCED_BLOCK_TYPE,
+  SYNCED_COMPONENT_STATE_TYPE,
   type UnlinkedMentionCandidate,
   type VoteMutation,
   type VotingTableData,
@@ -1489,8 +1491,18 @@ export const SyncedBlockKit = [
   SyncedComponentStatePlugin.configure({
     component: SyncedComponentStateElement,
   }),
+  provide(componentFacet, {
+    component: SyncedComponentStateElement,
+    pluginKey: BaseSyncedComponentStatePlugin.key,
+    type: SYNCED_COMPONENT_STATE_TYPE,
+  }),
   SyncedBlockPlugin.configure({
     component: SyncedBlockElement,
+  }),
+  provide(componentFacet, {
+    component: SyncedBlockElement,
+    pluginKey: BaseSyncedBlockPlugin.key,
+    type: SYNCED_BLOCK_TYPE,
   }),
 ] as const;
 

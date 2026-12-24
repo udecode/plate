@@ -1,31 +1,38 @@
-import { useMemo, useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 
-import type { Editor as CoreEditor } from '../../../core';
-import { fieldGet, indexGet, isEditorViewing } from '../../../core';
+import type { Editor as CoreEditor, StateStore } from '../../../core';
+import {
+  fieldGet,
+  getPluginStore,
+  getPluginViewStore,
+  hasPlugin,
+  indexGet,
+  isEditorViewing,
+} from '../../../core';
 import { subscribeReactCommits } from '../../../react/context';
 import {
   useContextOrControllerEditor,
   useEditor,
 } from '../../react/controller';
 import {
-  isObj,
+  EDITOR_DOM_RUNTIME,
   isEditorLike,
+  isObj,
   NOOP,
   subscribeDomRuntime,
-  EDITOR_DOM_RUNTIME,
 } from '../../react/dom-state';
 import {
-  useEditorSelector,
   resolveStoreEquality,
   useCachedExternalStore,
+  useEditorSelector,
   type UseEditorSelectorOptions,
 } from '../../react/selectors';
 import type { Editor } from '../../react/types';
 import type { EditorStateField, SpeculativeLaneSnapshot } from '../../root';
 import {
-  subscribeEditorViewState,
   getEditorReadOnlyState,
   getEditorViewingState,
+  subscribeEditorViewState,
 } from '../../root/base';
 
 /** Subscribes to the computed value of a derived editor index. */
@@ -39,7 +46,6 @@ export function useEditorIndex<T>(
     | ((next: T, previous: T) => boolean)
     | { readonly equalityFn?: (next: T, previous: T) => boolean }
 ): T;
-
 export function useEditorIndex(
   index: {
     readonly compute?: (ctx: any, rootKey?: any) => unknown;
@@ -50,7 +56,6 @@ export function useEditorIndex(
     | ((next: any, previous: any) => boolean)
     | { readonly equalityFn?: (next: any, previous: any) => boolean }
 ): any;
-
 export function useEditorIndex<T>(
   index: {
     readonly compute?: (ctx: any, rootKey?: any) => T;
@@ -69,25 +74,6 @@ export function useEditorIndex<T>(
   );
 }
 
-type ResolveReactPluginState<P> = (
-  P extends { readonly base: infer B } ? B : P
-) extends {
-  readonly of: (
-    editor: any
-  ) => import('../../../core').PluginHandleAccess<
-    any,
-    any,
-    any,
-    infer TState extends object
-  >;
-}
-  ? [TState[keyof TState]] extends [never]
-    ? any
-    : string extends keyof TState
-      ? any
-      : TState
-  : any;
-
 export function isPluginHandleLike(
   value: unknown
 ): value is { readonly key: string } {
@@ -96,6 +82,30 @@ export function isPluginHandleLike(
 
 const EMPTY_PLUGIN_STORE_STATE: Readonly<Record<string, unknown>> =
   Object.freeze({});
+
+function resolveStore(
+  editor: CoreEditor,
+  pluginHandle: { readonly key: string },
+  kind: 'store' | 'viewStore'
+): StateStore<any> | undefined {
+  if (kind === 'viewStore') {
+    const vs = getPluginViewStore(editor, pluginHandle);
+    const snap = vs?.get?.();
+    if (snap && typeof snap === 'object' && Object.keys(snap).length === 0) {
+      const ms = getPluginStore(editor, pluginHandle);
+      const msSnap = ms?.get?.();
+      if (
+        msSnap &&
+        typeof msSnap === 'object' &&
+        Object.keys(msSnap).length > 0
+      ) {
+        return ms;
+      }
+    }
+    return vs ?? getPluginStore(editor, pluginHandle);
+  }
+  return getPluginStore(editor, pluginHandle);
+}
 
 function subscribePluginStoreAcrossSessionSwaps(
   targetEditor: CoreEditor,
@@ -112,7 +122,8 @@ function subscribePluginStoreAcrossSessionSwaps(
     (commit) => Boolean(commit.sessionSwapped),
     () => {
       unsubStore();
-      unsubStore = targetEditor.plugin(pluginHandle)[kind].subscribe(notify);
+      const nextStore = resolveStore(targetEditor, pluginHandle, kind);
+      unsubStore = nextStore ? nextStore.subscribe(notify) : NOOP;
       onStoreChange();
     }
   );
@@ -150,31 +161,10 @@ function usePluginOrViewStoreImpl<T>(
 
   const pluginStore = (() => {
     if (!targetEditor || !pluginHandle) return null;
-    const resolved = targetEditor.plugin(pluginHandle);
-    if (!resolved.installed) {
+    if (!hasPlugin(targetEditor, pluginHandle)) {
       throw new Error(`Plate plugin "${pluginHandle.key}" is not installed.`);
     }
-    if (kind === 'viewStore') {
-      const vs = resolved.viewStore;
-      const snap = vs?.get?.();
-      if (
-        snap &&
-        typeof snap === 'object' &&
-        Object.keys(snap).length === 0 &&
-        resolved.store
-      ) {
-        const storeSnap = resolved.store.get?.();
-        if (
-          storeSnap &&
-          typeof storeSnap === 'object' &&
-          Object.keys(storeSnap).length > 0
-        ) {
-          return resolved.store;
-        }
-      }
-      return vs;
-    }
-    return resolved[kind];
+    return resolveStore(targetEditor, pluginHandle, kind) ?? null;
   })();
 
   const subscribe = useCallback(
@@ -239,27 +229,6 @@ function usePluginOrViewStoreImpl<T>(
           }
           return fieldVal as T;
         }
-        if (targetEditor && pluginHandle) {
-          const resolved = targetEditor.plugin(pluginHandle);
-          const apiRecord = resolved.api as
-            | Readonly<Record<string, unknown>>
-            | undefined;
-          const readRecord = resolved.read as
-            | Readonly<Record<string, unknown>>
-            | undefined;
-          const candidate =
-            apiRecord && Object.hasOwn(apiRecord, keyOrSelector)
-              ? apiRecord[keyOrSelector]
-              : readRecord && Object.hasOwn(readRecord, keyOrSelector)
-                ? readRecord[keyOrSelector]
-                : undefined;
-          if (typeof candidate === 'function') {
-            return (candidate as (...values: unknown[]) => T)(...args);
-          }
-          if (candidate !== undefined) {
-            return candidate as T;
-          }
-        }
         if (kind === 'store' && pluginHandle) {
           throw new Error(
             `Plate plugin "${pluginHandle.key}" has no state field or selector "${keyOrSelector}".`
@@ -278,123 +247,42 @@ function usePluginOrViewStoreImpl<T>(
 
 type StorePluginRef = { readonly key?: string; readonly name?: string };
 
-type StoreApi<P extends StorePluginRef> = P extends {
-  readonly of: (editor: any) => { readonly api: infer A };
-}
-  ? string extends keyof A
-    ? import('../../../core').PluginInstanceAccess<P>['api']
-    : A
-  : import('../../../core').PluginInstanceAccess<P>['api'];
-
-type NamedStoreMembers<P extends StorePluginRef> =
-  string extends keyof ResolveReactPluginState<P>
-    ? StoreApi<P>
-    : Omit<StoreApi<P>, keyof ResolveReactPluginState<P>> &
-        ResolveReactPluginState<P>;
-
-type NamedStoreKey<P extends StorePluginRef> = {
-  [K in keyof NamedStoreMembers<P>]-?: NonNullable<
-    NamedStoreMembers<P>[K]
-  > extends (...args: never[]) => unknown
-    ? K
-    : never;
-}[keyof NamedStoreMembers<P>] &
-  string;
-
-type NamedStoreFn<
-  P extends StorePluginRef,
-  K extends NamedStoreKey<P>,
-> = Extract<NamedStoreMembers<P>[K], (...args: never[]) => unknown>;
-
 export type StoreEqOption<T> =
   | ((a: T, b: T) => boolean)
   | { readonly equalityFn?: (a: T, b: T) => boolean };
 
 /** Subscribes to a key or selector from a plugin's shared model store. */
-export function usePluginStore<
-  P extends StorePluginRef,
-  K extends keyof ResolveReactPluginState<P> & string,
->(plugin: P, key: K): ResolveReactPluginState<P>[K];
-
-export function usePluginStore<
-  P extends StorePluginRef,
-  K extends NamedStoreKey<P>,
->(
-  plugin: P,
-  key: K,
-  ...args: Parameters<NamedStoreFn<P, K>>
-): ReturnType<NamedStoreFn<P, K>>;
-
-export function usePluginStore<
-  P extends StorePluginRef,
-  K extends NamedStoreKey<P>,
->(
-  editor: Editor,
-  plugin: P,
-  key: K,
-  ...args: Parameters<NamedStoreFn<P, K>>
-): ReturnType<NamedStoreFn<P, K>>;
-
 export function usePluginStore<P extends StorePluginRef, T = any>(
   plugin: P,
-  selector: (state: ResolveReactPluginState<P>) => T,
-  equalityFn?: StoreEqOption<T>
-): T;
-
-export function usePluginStore<
-  P extends StorePluginRef,
-  K extends keyof ResolveReactPluginState<P> & string,
->(
-  editor: Editor,
-  plugin: P,
-  key: K,
+  keyOrSelector: string | ((state: any) => T),
   ...rest: any[]
-): ResolveReactPluginState<P>[K];
-
+): T;
 export function usePluginStore<P extends StorePluginRef, T = any>(
   editor: Editor,
   plugin: P,
-  selector: (state: ResolveReactPluginState<P>) => T,
-  equalityFn?: StoreEqOption<T>
+  keyOrSelector: string | ((state: any) => T),
+  ...rest: any[]
 ): T;
-
 export function usePluginStore<T = any>(...args: any[]): T {
   return usePluginOrViewStoreImpl<T>('store', ...args);
 }
 
-type ViewStoreKey<P> = string extends keyof ResolveReactPluginState<P>
-  ? never
-  : keyof ResolveReactPluginState<P> & string;
-
 /** Subscribes to a key or selector from a plugin's view-scoped store. */
-export function useViewStore<
-  P extends StorePluginRef,
-  K extends ViewStoreKey<P>,
->(plugin: P, key: K): ResolveReactPluginState<P>[K];
-
 export function useViewStore<P extends StorePluginRef, T = any>(
   plugin: P,
-  selector: (state: ResolveReactPluginState<P>) => T,
-  options?: { readonly equalityFn?: (a: T, b: T) => boolean }
+  keyOrSelector: string | ((state: any) => T),
+  options?: StoreEqOption<T>
 ): T;
-
-export function useViewStore<
-  P extends StorePluginRef,
-  K extends ViewStoreKey<P>,
->(editor: Editor, plugin: P, key: K): ResolveReactPluginState<P>[K];
-
 export function useViewStore<P extends StorePluginRef, T = any>(
   editor: Editor,
   plugin: P,
-  selector: (state: ResolveReactPluginState<P>) => T,
-  options?: { readonly equalityFn?: (a: T, b: T) => boolean }
+  keyOrSelector: string | ((state: any) => T),
+  options?: StoreEqOption<T>
 ): T;
-
 export function useViewStore<T = any>(
   selector: (state: any) => T,
-  equalityFn?: (a: T, b: T) => boolean
+  equalityFn?: StoreEqOption<T>
 ): T;
-
 export function useViewStore<T = any>(...args: any[]): T {
   return usePluginOrViewStoreImpl<T>('viewStore', ...args);
 }

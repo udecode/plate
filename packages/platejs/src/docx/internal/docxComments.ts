@@ -1,6 +1,6 @@
 import type { Editor } from '../../core';
 import {
-  createEditorView,
+  createDocxView,
   getEditorRuntimeOwner,
   isDocumentView,
   readAuthoredView,
@@ -50,7 +50,7 @@ export const getStoredDocxCommentEditor = (editor: Editor): Editor => {
 
   if (!isPreviewing && !isScopedRoot) return owner;
 
-  const view = createEditorView(owner, {
+  const view = createDocxView(owner, {
     ...(isPreviewing ? { authored: { intent: 'edit' } } : {}),
     readOnly: true,
   });

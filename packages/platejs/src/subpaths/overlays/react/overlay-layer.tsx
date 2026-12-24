@@ -16,7 +16,9 @@ import { createPortal } from 'react-dom';
 import {
   AuthoredPolicyPort,
   type Commit,
+  decorationFacet,
   type Editor,
+  facet,
   type NodeKey,
   type Path,
   type TextNode,
@@ -53,35 +55,8 @@ import {
 import { createIsTargetWithinEditable } from '../../roots/react/view-interactions';
 import type { ViewOverlaysHostState } from './view-overlays';
 
-const VIEW_MARKER = '__editor_view_decorations__';
-
-function registerViewDecorationMarker(editor: Editor) {
-  const marker = { decorate: {}, pluginKey: VIEW_MARKER };
-  const existing = editor._runtimeDecorators;
-  const list = Array.isArray(existing) ? existing : [];
-  if (list !== existing) {
-    try {
-      Object.defineProperty(editor, '_runtimeDecorators', {
-        configurable: true,
-        value: list,
-        writable: true,
-      });
-    } catch {
-      return () => {};
-    }
-  }
-  list.push(marker);
-  return () => {
-    const index = list.indexOf(marker);
-    if (index !== -1) list.splice(index, 1);
-    if (
-      list !== existing &&
-      !list.length &&
-      editor._runtimeDecorators === list
-    ) {
-      Reflect.deleteProperty(editor, '_runtimeDecorators');
-    }
-  };
+function registerViewDecorationMarker(_editor: Editor) {
+  return () => {};
 }
 
 export function PaginationBridgeSync({
@@ -355,11 +330,7 @@ function useOverlayState(session: ViewSession) {
   if (previousSources !== decorationSources) {
     setPreviousSources(decorationSources);
   }
-  const hasRuntimeDecorators = Boolean(
-    editor._runtimeDecorators?.some(
-      (entry) => entry && entry.pluginKey !== VIEW_MARKER
-    )
-  );
+  const hasRuntimeDecorators = facet(editor, decorationFacet).length > 0;
   const hasMarkDecoSources = Boolean(
     overlays &&
     (rawDecorationSources?.length ||
@@ -611,7 +582,7 @@ function useOverlayState(session: ViewSession) {
       (initialRoots !== undefined && Object.keys(initialRoots).length > 0) ||
       editor.getPort(AuthoredPolicyPort) ||
       decorationSources.length > 0 ||
-      editor._runtimeDecorators?.length ||
+      facet(editor, decorationFacet).length > 0 ||
       propsRef.current.decorations !== undefined
     ) {
       overlaysHost.ensureDeco();

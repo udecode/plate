@@ -3,23 +3,31 @@ import {
   cloneValue,
   type ContentSlice,
   type Descendant,
-  definePlugin,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   isElementNode,
   isTextNode,
   type NodeKey,
+  nodeSchema,
+  nodesGet,
+  nodesInsert,
+  nodesReplace,
+  nodesReplaceChildren,
+  nodesSet,
   type Path,
-  type PluginExtendResult,
-  pluginNodeType,
+  provide,
+  type ReadHookFn,
   type Selection,
   type Transaction,
-  nodesGet,
-  nodesReplace,
-  nodesInsert,
-  nodesSet,
-  nodesReplaceChildren,
 } from '../../core';
+import { fitNodesToParent } from '../../core/node-query';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import { createDefaultChildForElement, isInline } from '../../core/repair';
+import { mintRawPath } from '../../core/scope-coords';
+import { gridPaths } from '../../core/selected-cells';
+import { getDefaultBlockType, getNode } from '../../core/tx-operations';
+import type { TxDraft } from '../../core/tx-types';
 import { isDeletedTableRow, isTableGridLocked } from './presentation.internal';
 import { readTableSelectionInfo } from './queries-selection';
 import { getTableSpanIndex } from './span-index.internal';
@@ -36,7 +44,6 @@ import {
   defaultTableOptions,
   type TableCellElement,
   type TableElement,
-  type TableRowElement,
 } from './types';
 
 const spanProperty = {
@@ -68,53 +75,69 @@ function validTableBorders(value: unknown) {
 }
 
 /** Headless plugin defining table data and header cell nodes. */
-export const BaseTableCellPlugin = definePlugin({
-  __nodeType: pluginNodeType<TableCellElement>(),
-  dom: {
-    element: (el) => ({
-      tag: el.type === 'th' || el.header === true ? 'th' : 'td',
-      attrs: {
-        ...(getColSpan(el) > 1 ? { colspan: String(getColSpan(el)) } : {}),
-        ...(getRowSpan(el) > 1 ? { rowspan: String(getRowSpan(el)) } : {}),
-      },
-    }),
-  },
-  key: 'tableCell',
-  node: {
-    blockContent: false,
-    content: 'block+',
-    contentMin: 1,
-    defaultChild: 'paragraph',
-    structure: { kind: 'grid', role: 'cell' },
-    type: 'tableCell',
-    properties: {
-      colSpan: spanProperty,
-      rowSpan: spanProperty,
-      borders: {
-        placement: 'element',
-        value: { kind: 'json', validate: validTableBorders },
-      },
-    },
-  },
-  options: defaultTableOptions,
-});
+export const BaseTableCellPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<typeof defaultTableOptions>({
+    build: () => [
+      nodeSchema(
+        {
+          blockContent: false,
+          content: 'block+',
+          contentMin: 1,
+          defaultChild: 'paragraph',
+          properties: {
+            borders: {
+              placement: 'element',
+              value: { kind: 'json', validate: validTableBorders },
+            },
+            colSpan: spanProperty,
+            rowSpan: spanProperty,
+          },
+          structure: { kind: 'grid', role: 'cell' },
+          type: 'tableCell',
+        },
+        'tableCell'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: (el) => ({
+          attrs: {
+            ...(getColSpan(el) > 1 ? { colspan: String(getColSpan(el)) } : {}),
+            ...(getRowSpan(el) > 1 ? { rowspan: String(getRowSpan(el)) } : {}),
+          },
+          tag: el.type === 'th' || el.header === true ? 'th' : 'td',
+        }),
+        type: 'tableCell',
+      }),
+    ],
+    key: 'tableCell',
+    options: defaultTableOptions,
+  });
 
 /** Headless plugin defining table row nodes inside table elements. */
-export const BaseTableRowPlugin = definePlugin({
-  __nodeType: pluginNodeType<TableRowElement>(),
-  dependencies: [BaseTableCellPlugin],
-  dom: { element: () => ({ tag: 'tr' }) },
-  key: 'tableRow',
-  node: {
-    blockContent: false,
-    content: '(tableCell|td|th)*',
-    contentMin: 0,
-    defaultChild: 'tableCell',
-    structure: { kind: 'grid', role: 'row' },
-    type: 'tableRow',
-  },
-  options: defaultTableOptions,
-});
+export const BaseTableRowPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<typeof defaultTableOptions>({
+    build: () => [
+      nodeSchema(
+        {
+          blockContent: false,
+          content: '(tableCell|td|th)*',
+          contentMin: 0,
+          defaultChild: 'tableCell',
+          structure: { kind: 'grid', role: 'row' },
+          type: 'tableRow',
+        },
+        'tableRow'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: () => ({ tag: 'tr' }),
+        type: 'tableRow',
+      }),
+    ],
+    key: 'tableRow',
+    options: defaultTableOptions,
+    requires: [BaseTableCellPlugin],
+  });
 
 const isCellNode = (node: unknown): boolean => isCellElement(node);
 
@@ -126,7 +149,7 @@ const isTableContainerNode = (node: unknown): node is ElementNode =>
     node.type === 'tfoot');
 
 const isTextContainerNode = (editor: Editor, parent: ElementNode): boolean => {
-  const { schema } = editor.kit;
+  const { schema } = editor.state;
   if (schema.isInline(parent.type)) return true;
   const info = schema.element(parent.type) as
     | { readonly groups?: readonly string[] }
@@ -149,8 +172,8 @@ function collectOrphanInlineReplacements(
       if (child.text.length > 0) out.push(child);
     } else if (isElementNode(child)) {
       if (
-        editor.kit.schema.isInline(child.type) &&
-        editor.kit.schema.canPlace([child], { parentType })
+        editor.state.schema.isInline(child.type) &&
+        editor.state.schema.canPlace([child], { parentType })
       ) {
         out.push(child);
       } else {
@@ -186,7 +209,7 @@ function collectOrphanBlockReplacements(
       );
     } else if (
       isTextNode(child) ||
-      (isElementNode(child) && editor.kit.schema.isInline(child.type))
+      (isElementNode(child) && editor.state.schema.isInline(child.type))
     ) {
       if (!isTextNode(child) || child.text.length > 0) {
         inlineRun.push(child);
@@ -355,88 +378,116 @@ export function repairTableGrid({
   }
 }
 
-export const tableClipboard: PluginExtendResult['readMiddleware'] = ({
-  around,
-}) => [
-  around('slice.export', ({ editor, input, next }) => {
-    const { selection } = input as { selection: Selection | null };
-    const view = readTableSelectionInfo(editor, selection);
-    const base: ContentSlice = next();
-    if (
-      selection?.kind === 'text' &&
-      selection.anchor.path[0] !== selection.focus.path[0]
-    ) {
-      const content = base.content.map((block, index) => {
-        if (!isElementNode(block) || block.type !== 'table') return block;
-        const table = block as TableElement;
-        if (!table.columnWidths && !table.colSizes) return block;
-        const widths = TableMap.get(table).width;
-        const start = index === 0 ? -widths : 0;
-        const end = index === base.content.length - 1 ? widths : undefined;
-        return {
-          ...table,
-          ...(table.columnWidths && {
-            columnWidths: table.columnWidths.slice(start, end),
-          }),
-          ...(table.colSizes && { colSizes: table.colSizes.slice(start, end) }),
-        };
-      });
-      return { ...base, content };
+/** Replaces each cell in a grid selection with fitted slice nodes or a default cell child. */
+export function replaceGridSlice(
+  tx: Transaction,
+  draft: TxDraft,
+  targetSel: any,
+  nodes: readonly Descendant[],
+  selRoot: string | undefined,
+  coalesceInline: (list: readonly Descendant[]) => Descendant[]
+): boolean {
+  const cellPaths = gridPaths(targetSel);
+  if (!cellPaths.length) return false;
+  const schema = draft.activeSchema;
+  for (const cellPath of cellPaths) {
+    const cell = getNode(draft, mintRawPath(cellPath), selRoot);
+    if (!isElementNode(cell)) continue;
+    const defChild = createDefaultChildForElement(draft, cell.type);
+    const defType = isElementNode(defChild)
+      ? defChild.type
+      : getDefaultBlockType(draft);
+    const blocks = fitNodesToParent(schema, nodes, cell.type, {
+      coalesceInline,
+      createWrapper: (_t, children) => [{ children, type: defType }],
+      isInline: (n) => isInline(draft, n),
+      recurseAllowed: false,
+    });
+    if (cell.children.length) {
+      tx.removeNodes(cellPath, 0, cell.children.length, selRoot);
     }
-    if (!view?.rectangular || !base.content.length) return base;
-    const projected = base.content[0];
-    const projectedTable =
-      isElementNode(projected) && projected.type === 'table' ? projected : null;
-    if (
-      view.cells.length === 1 &&
-      selection?.kind === 'text' &&
-      projectedTable
-    ) {
-      const row = projectedTable.children[0];
-      const cell = row && isElementNode(row) ? row.children[0] : null;
-      if (
-        cell &&
-        isElementNode(cell) &&
-        isCellElement(cell) &&
-        cell.children.length > 1
-      ) {
-        return {
-          ...base,
-          content: cell.children,
-          openStart: Math.max(0, base.openStart - 3),
-          openEnd: Math.max(0, base.openEnd - 3),
-        };
-      }
-    }
-    if (view.cells.length < 2 && selection?.kind !== 'grid') return base;
-    const [table] = view.table;
-    const { minCol, maxCol, minRow, maxRow } = view.bounds;
-    const selected = new Set(view.cells.map(([cell]) => cell));
-    const rows = table.children.slice(minRow, maxRow + 1).map((row) => {
-      if (!isElementNode(row)) return row;
+    tx.insertNodes(cellPath, 0, blocks.length ? blocks : [defChild], selRoot);
+  }
+  return true;
+}
+
+export const tableSliceExportHook: ReadHookFn<
+  { readonly selection: Selection | null },
+  ContentSlice
+> = ({ editor, input, next }) => {
+  const { selection } = input;
+  const view = readTableSelectionInfo(editor, selection);
+  const base: ContentSlice = next();
+  if (
+    selection?.kind === 'text' &&
+    selection.anchor.path[0] !== selection.focus.path[0]
+  ) {
+    const content = base.content.map((block, index) => {
+      if (!isElementNode(block) || block.type !== 'table') return block;
+      const table = block as TableElement;
+      if (!table.columnWidths && !table.colSizes) return block;
+      const widths = TableMap.get(table).width;
+      const start = index === 0 ? -widths : 0;
+      const end = index === base.content.length - 1 ? widths : undefined;
       return {
-        ...row,
-        children: row.children.filter((cell) =>
-          selected.has(cell as TableCellElement)
-        ),
+        ...table,
+        ...(table.columnWidths && {
+          columnWidths: table.columnWidths.slice(start, end),
+        }),
+        ...(table.colSizes && { colSizes: table.colSizes.slice(start, end) }),
       };
     });
-    const copied = {
-      ...(projectedTable ?? table),
-      children: rows,
-      ...(table.columnWidths
-        ? { columnWidths: table.columnWidths.slice(minCol, maxCol + 1) }
-        : {}),
-      ...(table.colSizes
-        ? { colSizes: table.colSizes.slice(minCol, maxCol + 1) }
-        : {}),
+    return { ...base, content };
+  }
+  if (!view?.rectangular || !base.content.length) return base;
+  const projected = base.content[0];
+  const projectedTable =
+    isElementNode(projected) && projected.type === 'table' ? projected : null;
+  if (view.cells.length === 1 && selection?.kind === 'text' && projectedTable) {
+    const row = projectedTable.children[0];
+    const cell = row && isElementNode(row) ? row.children[0] : null;
+    if (
+      cell &&
+      isElementNode(cell) &&
+      isCellElement(cell) &&
+      cell.children.length > 1
+    ) {
+      return {
+        ...base,
+        content: cell.children,
+        openStart: Math.max(0, base.openStart - 3),
+        openEnd: Math.max(0, base.openEnd - 3),
+      };
+    }
+  }
+  if (view.cells.length < 2 && selection?.kind !== 'grid') return base;
+  const [table] = view.table;
+  const { minCol, maxCol, minRow, maxRow } = view.bounds;
+  const selected = new Set(view.cells.map(([cell]) => cell));
+  const rows = table.children.slice(minRow, maxRow + 1).map((row) => {
+    if (!isElementNode(row)) return row;
+    return {
+      ...row,
+      children: row.children.filter((cell) =>
+        selected.has(cell as TableCellElement)
+      ),
     };
-    const authored = editor.getPort(AuthoredPolicyPort);
-    const content = authored?.project({ children: [copied] }, 'proposed')
-      .children ?? [copied];
-    return { ...base, content, openStart: 0, openEnd: 0 };
-  }),
-];
+  });
+  const copied = {
+    ...(projectedTable ?? table),
+    children: rows,
+    ...(table.columnWidths
+      ? { columnWidths: table.columnWidths.slice(minCol, maxCol + 1) }
+      : {}),
+    ...(table.colSizes
+      ? { colSizes: table.colSizes.slice(minCol, maxCol + 1) }
+      : {}),
+  };
+  const authored = editor.getPort(AuthoredPolicyPort);
+  const content = authored?.project({ children: [copied] }, 'proposed')
+    .children ?? [copied];
+  return { ...base, content, openStart: 0, openEnd: 0 };
+};
 
 export function vetoTableTransfer({
   edge,

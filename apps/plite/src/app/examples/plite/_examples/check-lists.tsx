@@ -1,10 +1,11 @@
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import {
+  Delete,
   definePlugin,
   type Descendant,
-  editorCommands,
   type ElementNode,
   isElementNode,
+  override,
   pointEquals,
   rangeIsCollapsed,
   nodesSet,
@@ -144,39 +145,39 @@ const CheckListsEditor = ({
 };
 
 const checklist = () =>
-  definePlugin('checklists', {
-    commands: ({ handle }) => [
-      handle(editorCommands.delete, ({ input, state }) => {
-        if (input.direction !== 'backward') return false;
+  definePlugin({
+    key: 'checklists',
+    build: () => [
+      override(Delete, ({ input, next, tx }) => {
+        if (input?.direction !== 'backward') return next();
 
-        const selection = selectionGet(state);
+        const selection = selectionGet(tx);
 
         if (selection && rangeIsCollapsed(selection)) {
-          const match = nodesFind(state, {
+          const match = nodesFind(tx, {
             match: (n) => isElementNode(n) && n.type === 'check-list-item',
           });
 
           if (match) {
             const [, path] = match;
-            const start = pointsStart(state, path);
+            const start = pointsStart(tx, path);
 
             if (start && pointEquals(selection.anchor, start)) {
-              return state.transaction((tx) => {
-                nodesSet(
-                  tx,
-                  { type: 'paragraph' } satisfies Partial<ElementNode>,
-                  {
-                    match: (n: Descendant) =>
-                      isElementNode(n) && n.type === 'check-list-item',
-                  }
-                );
-                selectionSet(tx, start);
-              });
+              nodesSet(
+                tx,
+                { type: 'paragraph' } satisfies Partial<ElementNode>,
+                {
+                  match: (n: Descendant) =>
+                    isElementNode(n) && n.type === 'check-list-item',
+                }
+              );
+              selectionSet(tx, start);
+              return true;
             }
           }
         }
 
-        return false;
+        return next();
       }),
     ],
   });

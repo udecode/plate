@@ -1,7 +1,6 @@
-import { valueGet } from '../core';
+import { AuthoredPolicyPort, valueGet } from '../core';
 import { cloneValue, isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
-import type { CompiledKit } from '../core/plugins';
 import {
   type Descendant,
   type DocumentValue,
@@ -11,6 +10,7 @@ import {
   type Path,
   type TextNode,
 } from '../core/types';
+import type { StaticKit } from './kit';
 import { createStaticReadEditor } from './read-editor';
 import type { InlineAuthoredEntryLike } from './types';
 
@@ -424,30 +424,21 @@ type StaticAuthoredReadPort = Readonly<{
 const getStaticAuthoredRead = (
   editor: Editor
 ): StaticAuthoredReadPort | undefined => {
-  const entry = editor.kit?.pluginsByKey?.get('authored');
-  const portal = entry && editor.plugin(entry.handle);
-  if (!portal?.installed) return undefined;
-  const pluginRead = Reflect.get(portal, 'read') as
-    | StaticAuthoredReadPort
-    | undefined;
-  if (pluginRead?.reviewOf) return pluginRead;
-  const pluginApi = Reflect.get(portal, 'api') as
-    | StaticAuthoredReadPort
-    | undefined;
-  return pluginApi?.reviewOf ? pluginApi : undefined;
+  const port = editor.getPort?.(AuthoredPolicyPort);
+  return port?.reviewOf ? port : undefined;
 };
 
 export function collectStaticPendingMedia(
   sourceEditor: Editor | undefined,
   sourceDoc: DocumentValue,
-  kit: CompiledKit | undefined
+  kit: StaticKit | undefined
 ): StaticPendingMediaMap | null {
   let tempEditor: Editor | undefined;
   let authoredRead: StaticAuthoredReadPort | undefined;
   const canUseSource =
     sourceEditor &&
     valueGet(sourceEditor) === sourceDoc &&
-    typeof sourceEditor.plugin === 'function';
+    typeof sourceEditor.getPort === 'function';
   if (canUseSource) {
     authoredRead = getStaticAuthoredRead(sourceEditor);
   } else if (kit) {

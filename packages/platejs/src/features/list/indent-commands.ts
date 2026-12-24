@@ -10,7 +10,9 @@ import {
   isElementNode,
   nodesBlocks,
   nodesGet,
+  nodesPath,
   nodesSet,
+  selectionGet,
 } from '../../core';
 import {
   indentTargetTypes,
@@ -85,9 +87,14 @@ const resolveIndentTargets = (
   root: string | undefined;
   targets: ReadonlyArray<readonly [ElementNode, Path]>;
 }> => {
-  const sel = tx.selection();
+  const sel = selectionGet(tx);
   const root = resolveIndentRoot(opts, sel);
-  const at = opts?.at ?? sel ?? undefined;
+  let at = opts?.at ?? sel ?? undefined;
+  if (typeof at === 'string' || typeof at === 'number') {
+    const resolvedPath = nodesPath(tx, at as unknown as string, root);
+    if (!resolvedPath) return { root, targets: [] };
+    at = resolvedPath;
+  }
   if (at !== undefined) {
     const rawTargets = nodesBlocks(tx, {
       at: at as any,

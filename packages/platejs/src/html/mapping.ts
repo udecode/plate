@@ -1,13 +1,18 @@
 import {
-  type CompiledPluginEntry,
+  type CompiledPlugins,
   type CompiledSchema,
   type Editor,
   type ElementNode,
-  getPluginLineage,
+  formatFacet,
+  getPluginStore,
   nodesPath,
+  type Path,
+  pluginOptions,
+  schemaFacet,
 } from '../core';
-import { getEditorPluginRuntime } from '../core/editor-plugins';
+import { getRawSession } from '../core/commit-pipeline';
 import { reportTransferError } from '../core/transfer-formats';
+import { collectSchemaContributions } from '../core/validate';
 import { compileMatcher, isRecord } from './htmlMatcher.internal';
 import {
   assertStaticConflicts,
@@ -43,7 +48,7 @@ export type SchemaProperty = {
   value: PropertyValueDescriptor;
 };
 export type HtmlMappingContext = {
-  nodes: Editor['read']['nodes'];
+  nodes: { readonly path: (target: any) => Path | null };
   properties: SchemaProperty[];
   property: (args: {
     key: string;
@@ -68,12 +73,137 @@ export function reportEditorLifecycleError(error: {
   key: string;
   phase: string;
 }) {
-  const sink = getEditorPluginRuntime(error.editor)?.lifecycleErrorSink;
-  if (sink) sink(error);
-  else reportTransferError(error.cause);
+  const host = (
+    getRawSession(error.editor) as {
+      readonly getActiveHost?: () => {
+        readonly reportError?: (err: unknown) => unknown;
+      } | null;
+    } | null
+  )?.getActiveHost?.();
+  if (host?.reportError && host.reportError(error) !== false) {
+    return;
+  }
+  reportTransferError(error.cause);
 }
 
 const rec = (v: unknown) => (isRecord(v) ? v : {});
+
+const TARGET_LOWER_SYMBOL =
+  /*#__PURE__*/
+  Symbol.for('platejs.targetLower');
+
+export function evaluateRawSchema(
+  schemaDef: unknown,
+  pluginKey: string,
+  plugins: CompiledPlugins,
+  aliases: ReadonlyMap<string, string>
+): Record<string, unknown> | null {
+  if (typeof schemaDef === 'function') {
+    try {
+      const opts = plugins.pluginOptions.get(pluginKey) ?? {};
+      const keyOfRef = (ref: unknown): string | undefined =>
+        typeof ref === 'string'
+          ? ref
+          : isRecord(ref)
+            ? typeof ref.key === 'string'
+              ? ref.key
+              : typeof ref.name === 'string'
+                ? ref.name
+                : undefined
+            : undefined;
+      const resolveRefType = (ref: unknown): string | undefined => {
+        const k = keyOfRef(ref);
+        if (!k || !plugins.pluginKeys.has(k)) return undefined;
+        return aliases.get(k) ?? k;
+      };
+      const evaluated = (schemaDef as (c: Record<string, unknown>) => unknown)({
+        initialState: isRecord(opts.initialState) ? opts.initialState : {},
+        name: pluginKey,
+        options: opts,
+        plugins: {
+          blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
+          elementType: resolveRefType,
+          has: (ref: unknown) => {
+            const k = keyOfRef(ref);
+            return Boolean(k && plugins.pluginKeys.has(k));
+          },
+          inlineContent: () => ({ allowed: { kind: 'inline' } }),
+          options: (ref: unknown) => {
+            const k = keyOfRef(ref);
+            return k ? plugins.pluginOptions.get(k) : undefined;
+          },
+          targetType: resolveRefType,
+          type: resolveRefType,
+          types: (refs?: readonly unknown[]) =>
+            (refs ?? [])
+              .map(resolveRefType)
+              .filter((t): t is string => t !== undefined),
+        },
+        targetElementTypes: Array.isArray(opts.targetPlugins)
+          ? opts.targetPlugins.map((p: any) =>
+              typeof p === 'string' ? p : (aliases.get(p?.key) ?? p?.key ?? '')
+            )
+          : [],
+      });
+      return isRecord(evaluated) ? evaluated : null;
+    } catch {
+      return null;
+    }
+  }
+  return isRecord(schemaDef) ? schemaDef : null;
+}
+
+export function collectSchemaMarkKeys(
+  plugins: CompiledPlugins,
+  aliases: ReadonlyMap<string, string> = new Map()
+): ReadonlySet<string> {
+  const markKeys = new Set<string>();
+  for (const contrib of plugins.getFacet(schemaFacet)) {
+    if (contrib.kind === 'mark') {
+      markKeys.add(contrib.key);
+      if (isRecord(contrib.schema) && typeof contrib.schema.key === 'string') {
+        markKeys.add(contrib.schema.key);
+      }
+    } else if (contrib.kind === 'raw') {
+      const k = contrib.pluginKey ?? '';
+      const declared = evaluateRawSchema(contrib.schema, k, plugins, aliases);
+      if (declared && isRecord(declared.mark)) {
+        if (k) markKeys.add(k);
+        if (typeof declared.mark.key === 'string') {
+          markKeys.add(declared.mark.key);
+        }
+      }
+    }
+  }
+  return markKeys;
+}
+
+const lowerSchemaTarget = (
+  target: unknown,
+  aliases: ReadonlyMap<string, string>
+): unknown => {
+  if (!isRecord(target)) return target;
+  const fn = (
+    target as Record<
+      PropertyKey,
+      ((resolve: (source: unknown) => string | undefined) => object) | undefined
+    >
+  )[TARGET_LOWER_SYMBOL];
+  return typeof fn === 'function'
+    ? fn((source) => {
+        const sk =
+          isRecord(source) && typeof source.key === 'string'
+            ? source.key
+            : undefined;
+        return sk ? aliases.get(sk) : undefined;
+      })
+    : target;
+};
+
+const pluginLineage = (p: unknown): unknown => {
+  if (!isRecord(p)) return p;
+  return 'definition' in p && isRecord(p.definition) ? p.definition : p;
+};
 
 const applies = (
   target: unknown,
@@ -99,8 +229,36 @@ const applies = (
 };
 
 export function compileMappings(editor: Editor) {
-  const { pluginsByKey, pluginsOrdered, schema } = editor.kit;
-  const runtime = getEditorPluginRuntime(editor);
+  const { plugins, schema } = editor.state;
+  const pluginsByKey = plugins.pluginKeys;
+  const schemaInputs = collectSchemaContributions(
+    plugins.getFacet(schemaFacet),
+    undefined,
+    plugins.pluginKeys,
+    plugins.pluginOptions
+  );
+  const { aliases } = schemaInputs;
+  const installedByKey = new Map<string, unknown>();
+  const collectInstalled = (list: readonly unknown[]) => {
+    for (const item of list) {
+      if (!item) continue;
+      if (Array.isArray(item)) {
+        collectInstalled(item);
+        continue;
+      }
+      if (!isRecord(item)) continue;
+      const def = pluginLineage(item);
+      const spec = isRecord(def) && isRecord(def.spec) ? def.spec : null;
+      if (spec && Array.isArray(spec.requires)) {
+        collectInstalled(spec.requires);
+      }
+      if (typeof item.key === 'string') {
+        installedByKey.set(item.key, def);
+      }
+    }
+  };
+  collectInstalled(plugins.rawPlugins);
+
   const properties: SchemaProperty[] = [];
   const byKey = new Map<string, SchemaProperty[]>();
   const rules: CompiledHtmlRule[] = [];
@@ -120,12 +278,13 @@ export function compileMappings(editor: Editor) {
       const desc = rec(field);
       const raw = rec(desc.value ?? (mark ? desc.property : undefined) ?? desc);
       const placement = mark || desc.placement === 'text' ? 'text' : 'element';
+      const loweredTarget = lowerSchemaTarget(desc.target, aliases);
       const id = JSON.stringify([key, name, placement]);
       const property: SchemaProperty = {
         id,
         key: name,
         matches: (current) =>
-          type ? type === current : applies(desc.target, current, schema),
+          type ? type === current : applies(loweredTarget, current, schema),
         placement,
         role: typeof desc.role === 'string' ? desc.role : 'content',
         value: {
@@ -141,28 +300,74 @@ export function compileMappings(editor: Editor) {
       bucket.push(property);
       bound.push({ id, key: name, property });
     }
-    bindings.set(key, { properties: bound, type });
+    const entry = { properties: bound, type };
+    bindings.set(key, entry);
+    if (type && type !== key && !bindings.has(type)) {
+      bindings.set(type, entry);
+    }
   };
 
   bind('paragraph', 'paragraph', {});
-  for (const entry of pluginsOrdered) {
-    const { handle, key } = entry;
-    const declared = rec(entry.schemaDeclaration);
-    const element = rec(declared.element);
-    const type =
-      entry.elementType ??
-      handle.spec.node?.type ??
-      (declared.element ? key : null);
-    if (declared.mark) {
-      const mark = rec(declared.mark);
+  for (const contrib of plugins.getFacet(schemaFacet)) {
+    if (contrib.kind === 'node') {
+      const key = contrib.pluginKey ?? contrib.node.type;
+      const resolvedType = aliases.get(key) ?? contrib.node.type;
+      bind(key, resolvedType, rec(contrib.node.properties));
+    } else if (contrib.kind === 'mark') {
+      const mark = rec(contrib.schema);
+      bind(
+        contrib.key,
+        null,
+        { [typeof mark.key === 'string' ? mark.key : contrib.key]: mark },
+        true
+      );
+    } else if (contrib.kind === 'property') {
+      const key = contrib.pluginKey ?? contrib.key;
       bind(
         key,
         null,
-        { [typeof mark.key === 'string' ? mark.key : key]: mark },
-        true
+        {
+          [contrib.key]: { ...contrib.property, placement: contrib.placement },
+        },
+        contrib.placement === 'text'
       );
-    } else {
-      bind(key, type, rec(element.properties ?? declared.properties));
+    } else if (contrib.kind === 'raw') {
+      const key = contrib.pluginKey ?? '<schema>';
+      const declared = rec(
+        evaluateRawSchema(contrib.schema, key, plugins, aliases)
+      );
+      const element = rec(declared.element);
+      const type =
+        aliases.get(key) ??
+        (typeof element.type === 'string'
+          ? element.type
+          : declared.element
+            ? key
+            : null);
+      if (declared.mark) {
+        const mark = rec(declared.mark);
+        bind(
+          key,
+          null,
+          { [typeof mark.key === 'string' ? mark.key : key]: mark },
+          true
+        );
+      } else {
+        bind(key, type, rec(element.properties ?? declared.properties));
+      }
+    }
+  }
+  for (const [type, nodeDef] of schema.nodes) {
+    if (!bindings.has(type)) {
+      bind(type, type, rec(nodeDef.properties));
+    }
+  }
+  for (const key of plugins.pluginOrder) {
+    if (!bindings.has(key)) {
+      const opts = plugins.pluginOptions.get(key);
+      const nodeType =
+        aliases.get(key) ?? (typeof opts?.type === 'string' ? opts.type : null);
+      bind(key, nodeType ?? (schema.nodes.has(key) ? key : null), {});
     }
   }
 
@@ -205,50 +410,58 @@ export function compileMappings(editor: Editor) {
   };
 
   let custom = false;
-  for (const entry of pluginsOrdered) {
-    const { handle, key, options } = entry;
-    for (const declaration of [
-      ...(runtime?.extensionFormats(handle) ?? []),
-      entry.formatDeclaration,
-    ]) {
-      const group = rec(declaration);
-      const { html } = rec(group.formats ?? group);
-      if (!html) continue;
-      for (const rule of Array.isArray(html) ? html : [html]) {
-        if (
-          !isRecord(rule) ||
-          rule.serialize ||
-          !Array.isArray(rule.match) ||
-          typeof rule.decode !== 'function'
-        ) {
-          continue;
-        }
-        const { target: localTarget, ...mapping } = rule;
-        const handleTarget = localTarget ?? group.target;
-        const foreign = rec(handleTarget);
-        const target = typeof foreign.key === 'string' ? foreign.key : key;
-        if (target !== key) {
-          const installed = pluginsByKey.get(target);
-          if (!installed) continue;
-          if (
-            getPluginLineage(installed.handle) !==
-            getPluginLineage(handleTarget as CompiledPluginEntry['handle'])
-          ) {
-            throw new Error(
-              'HTML mapping belongs to a different schema family'
-            );
-          }
-        }
-        const targets =
-          rec(options).targetPlugins ?? rec(handle.spec).targetPlugins;
-        add(
-          key,
-          target,
-          mapping,
-          Array.isArray(targets) ? targets[0] : undefined
-        );
-        custom = true;
+  const rawFormatEntries = plugins.facetValues.get(formatFacet) as
+    | ReadonlyArray<{
+        readonly codec: unknown;
+        readonly format: string;
+        readonly key: string;
+      }>
+    | undefined;
+  const htmlRuleEntries: Array<readonly [string, unknown]> = rawFormatEntries
+    ? rawFormatEntries
+        .filter((e) => e.format === 'html' && e.key !== 'html')
+        .map((e) => [e.key, e.codec] as const)
+    : [...(plugins.getFacet(formatFacet).get('html') ?? [])].filter(
+        ([key]) => key !== 'html'
+      );
+  for (const [key, codec] of htmlRuleEntries) {
+    const ruleList = Array.isArray(codec) ? codec : [codec];
+    for (const rule of ruleList) {
+      if (
+        !isRecord(rule) ||
+        rule.serialize ||
+        rule.parse ||
+        rule.deserialize ||
+        rule.compilerCodec ||
+        (rule.decode === undefined &&
+          rule.decodeOnly !== true &&
+          !Array.isArray(rule.match)) ||
+        (rule.decode === undefined &&
+          rule.decodeOnly !== true &&
+          typeof rule.encode === 'function')
+      ) {
+        continue;
       }
+      const { target: localTarget, ...mapping } = rule;
+      const foreign = rec(localTarget);
+      const target = typeof foreign.key === 'string' ? foreign.key : key;
+      if (target !== key) {
+        if (!pluginsByKey.has(target)) continue;
+        const installedDef = installedByKey.get(target);
+        const targetDef = pluginLineage(localTarget);
+        if (installedDef && targetDef && installedDef !== targetDef) {
+          throw new Error('HTML mapping belongs to a different schema family');
+        }
+      }
+      const opts = plugins.pluginOptions.get(key);
+      const targets = rec(opts).targetPlugins;
+      add(
+        key,
+        target,
+        mapping,
+        Array.isArray(targets) ? targets[0] : undefined
+      );
+      custom = true;
     }
   }
 
@@ -282,12 +495,21 @@ export function compileMappings(editor: Editor) {
       );
     }
     add(name, name, {
-      decode: ({ element }: { element: ElementCSSInlineStyle }) =>
-        name === 'color'
-          ? element.style.color || undefined
-          : name === 'bold'
-            ? !/^(?:normal|[1-4]00)$/.test(element.style.fontWeight)
-            : true,
+      decode: ({ element }: { element: ElementCSSInlineStyle }) => {
+        if (name === 'color') {
+          const { color } = element.style;
+          if (!color) return undefined;
+          const norm = color.toLowerCase().replaceAll(/\s/g, '');
+          const computedStyle =
+            element.style.getPropertyValue('-webkit-text-stroke-width') ||
+            element.style.getPropertyValue('font-variant-ligatures');
+          if (computedStyle && norm === 'rgb(0,0,0)') return undefined;
+          return color;
+        }
+        return name === 'bold'
+          ? !/^(?:normal|[1-4]00)$/.test(element.style.fontWeight)
+          : true;
+      },
       encode: ({ value }: { value: unknown }) =>
         name === 'color' ? { style: { color: value }, tag } : { tag },
       match: [
@@ -311,19 +533,47 @@ export function compileMappings(editor: Editor) {
       }) => {
         const url = element.getAttribute('href');
         if (!url) return undefined;
-        const linkEntry = editor.kit.pluginsByKey.get('link');
-        const getLinkAttrs = (
-          linkEntry && Reflect.get(editor.plugin(linkEntry.handle), 'api')
-        )?.getAttributes as
-          | ((link: Readonly<{ url: string }>) => { readonly href?: string })
-          | undefined;
-        if (getLinkAttrs && !getLinkAttrs({ url }).href) {
+        const linkOpts = pluginOptions<{
+          readonly allowedSchemes?: readonly string[];
+          readonly getAttributes?: (link: Readonly<{ url: string }>) => {
+            readonly href?: string;
+          };
+          readonly initialState?: {
+            readonly allowedSchemes?: readonly string[];
+          };
+        }>(editor, 'link');
+        if (linkOpts?.getAttributes && !linkOpts.getAttributes({ url }).href) {
           report({
             action: 'unwrapped',
             kind: 'attribute',
             message: 'Link destination is not allowed.',
           });
           return undefined;
+        }
+        const linkState = pluginsByKey.has('link')
+          ? (getPluginStore(editor, 'link').get() as
+              | { readonly allowedSchemes?: readonly string[] }
+              | undefined)
+          : undefined;
+        const allowedSchemes =
+          linkState?.allowedSchemes ??
+          linkOpts?.allowedSchemes ??
+          linkOpts?.initialState?.allowedSchemes;
+        if (Array.isArray(allowedSchemes)) {
+          const schemeMatch = /^([a-z][a-z\d+.-]*):/i.exec(url.trim());
+          if (
+            schemeMatch &&
+            !allowedSchemes.some(
+              (s) => s.toLowerCase() === schemeMatch[1].toLowerCase()
+            )
+          ) {
+            report({
+              action: 'unwrapped',
+              kind: 'attribute',
+              message: 'Link destination is not allowed.',
+            });
+            return undefined;
+          }
         }
         return { url };
       },
@@ -363,7 +613,7 @@ export function compileMappings(editor: Editor) {
   const state: HtmlMappingContext = {
     nodes: {
       path: (target: any) => nodesPath(editor, target),
-    } as Editor['read']['nodes'],
+    },
     properties,
     property: ({ key, placement, type }) => {
       const bucket = byKey.get(`${placement}:${key}`);
@@ -373,6 +623,7 @@ export function compileMappings(editor: Editor) {
     schema,
   };
   return {
+    aliases,
     artifact: {
       matcherIndex: compileMatcherIndex(rules),
       prepareDocument: rules.filter((r) => r.declaration.prepareDocument),
@@ -383,17 +634,14 @@ export function compileMappings(editor: Editor) {
       ),
     },
     custom,
-    getFormatContext: ((owner, _state, operationKey) => {
-      const entry = pluginsByKey.get(owner);
-      return {
-        editor,
-        operationKey,
-        pluginState: entry
-          ? editor.plugin(entry.handle).store.get()
-          : undefined,
-        schema,
-      };
-    }) as FormatContext,
+    getFormatContext: ((owner, _state, operationKey) => ({
+      editor,
+      operationKey,
+      pluginState: pluginsByKey.has(owner)
+        ? getPluginStore(editor, owner).get()
+        : undefined,
+      schema,
+    })) as FormatContext,
     state,
   };
 }

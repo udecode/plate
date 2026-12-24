@@ -97,41 +97,48 @@ const AUDIENCE_EXCLUDED_TYPES = new Set([
 ]);
 
 export const EmailPressAudiencePlugin = toReactPlugin(
-  BaseEmailPressAudiencePlugin
-).extend({
-  editOnly: { inject: true },
-  inject: {
-    isBlock: true,
-    nodeProps: {
-      nodeKey: 'audience',
-      transformProps: ({ element, nodeValue }) => {
-        if (
-          !element ||
-          AUDIENCE_EXCLUDED_TYPES.has(element.type) ||
-          !isEmailPressAudience(nodeValue)
-        ) {
-          return {};
-        }
+  BaseEmailPressAudiencePlugin,
+  {
+    editOnly: { inject: true },
+    inject: {
+      isBlock: true,
+      nodeProps: {
+        nodeKey: 'audience',
+        transformProps: ({
+          element,
+          nodeValue,
+        }: {
+          element?: { type: string };
+          nodeValue?: unknown;
+        }) => {
+          if (
+            !element ||
+            AUDIENCE_EXCLUDED_TYPES.has(element.type) ||
+            !isEmailPressAudience(nodeValue)
+          ) {
+            return {};
+          }
 
-        const label = formatAudienceLabel(nodeValue);
-        const isPaid = nodeValue.minTier && nodeValue.minTier !== 'public';
+          const label = formatAudienceLabel(nodeValue);
+          const isPaid = nodeValue.minTier && nodeValue.minTier !== 'public';
 
-        return {
-          'aria-label': `Audience: ${label}`,
-          className: cn(
-            'my-3 rounded-r-md py-1.5 pr-2.5 pl-2.5 before:mb-0.5 before:block before:text-[10px] before:font-semibold before:tracking-wider before:uppercase before:select-none before:content-[attr(data-audience-label)]',
-            isPaid
-              ? 'border-l-2 border-amber-500/70 bg-amber-500/5 before:text-amber-700 dark:before:text-amber-300'
-              : nodeValue.channels === 'email'
-                ? 'border-l-2 border-blue-500/70 bg-blue-500/5 before:text-blue-700 dark:before:text-blue-300'
-                : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 before:text-emerald-700 dark:before:text-emerald-300'
-          ),
-          'data-audience-label': label,
-        };
+          return {
+            'aria-label': `Audience: ${label}`,
+            className: cn(
+              'my-3 rounded-r-md py-1.5 pr-2.5 pl-2.5 before:mb-0.5 before:block before:text-[10px] before:font-semibold before:tracking-wider before:uppercase before:select-none before:content-[attr(data-audience-label)]',
+              isPaid
+                ? 'border-l-2 border-amber-500/70 bg-amber-500/5 before:text-amber-700 dark:before:text-amber-300'
+                : nodeValue.channels === 'email'
+                  ? 'border-l-2 border-blue-500/70 bg-blue-500/5 before:text-blue-700 dark:before:text-blue-300'
+                  : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 before:text-emerald-700 dark:before:text-emerald-300'
+            ),
+            'data-audience-label': label,
+          };
+        },
       },
     },
-  },
-});
+  }
+);
 
 function BentoCardBadge({
   accent,
@@ -166,7 +173,7 @@ function BentoCardBadge({
   );
 }
 
-export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin).extend({
+export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin, {
   slots: {
     wrapNodeChildren: ({ element }) => {
       const raw = (element as Record<string, unknown>).bentoCard;

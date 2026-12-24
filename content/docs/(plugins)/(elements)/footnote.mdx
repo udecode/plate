@@ -125,6 +125,7 @@ Stored `ref` strings stay immutable on every edit so collaborative sync peers an
 Configure `numbering` (`'literal' | 'document' | 'page'`) and `numberingFormat` (`'decimal' | 'lower-roman' | 'upper-roman' | 'lower-alpha' | 'upper-alpha' | 'symbol'`) through `initialState`, or update them at runtime via `store.set(...)`:
 
 ```tsx
+import { getPluginStore } from 'platejs';
 import { FootnotePlugin } from 'platejs/footnote/react';
 
 FootnotePlugin.configure({
@@ -135,7 +136,7 @@ FootnotePlugin.configure({
 });
 
 // Switch format at runtime without mutating document nodes:
-editor.plugin(FootnotePlugin).store.set({ numberingFormat: 'lower-roman' });
+getPluginStore(editor, FootnotePlugin).set({ numberingFormat: 'lower-roman' });
 ```
 
 In `'page'` mode with `PaginationPlugin` active, each paginated page restarts numbering at `1` (or `*`), footnotes continuing from the previous page keep their origin ordinal, and Pageless or static views fall back to `'document'` numbering. Raw Markdown surfaces that want literal `[^note]` labels override `FootnotePlugin.configure({ initialState: { numbering: 'literal' } })`.
@@ -164,7 +165,7 @@ editor.update((tx) =>
 
 ### Navigate between reference and definition
 
-`editor.plugin(FootnotePlugin).api.focusDefinition` and `editor.plugin(FootnotePlugin).api.focusReference`
+`footnoteFocusDefinition(editor, ref)` and `footnoteFocusReference(editor, ref)` from `platejs/footnote/react`
 scroll the target into view and flash it through
 [Navigation Feedback](/docs/navigation-feedback). In an editable view they also
 move the selection to the target and focus the view. In a read-only view the

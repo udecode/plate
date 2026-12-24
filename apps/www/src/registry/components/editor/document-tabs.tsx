@@ -20,7 +20,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue, Value } from 'platejs';
-import { valueGet } from 'platejs';
+import { valueGet, hasPlugin } from 'platejs';
 import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
 import {
   PaginationContent,
@@ -320,8 +320,6 @@ export function buildScopedTabExport(
   for (const tab of extracted.flat) {
     pathByTabId.set(tab.tabId, buildTabBundlePath(extracted, tab.tabId, ext));
   }
-
-  const markdownApi = editor.plugin(MarkdownPlugin);
   const files: TabBundleFile[] = [];
 
   for (const tab of targets) {
@@ -347,7 +345,7 @@ export function buildScopedTabExport(
     };
 
     if (options.format === 'markdown') {
-      const serialized = markdownApi.installed
+      const serialized = hasPlugin(editor, MarkdownPlugin)
         ? markdownSerialize(editor, { document: rewrittenDoc })
         : null;
       const md =

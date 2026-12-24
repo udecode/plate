@@ -1,11 +1,12 @@
 'use client';
 
 import { MessageSquareTextIcon, PencilLineIcon } from 'lucide-react';
-import type { NodeKey } from 'platejs';
+import { hasPlugin, type NodeKey } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin, useAuthoredGroups } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
+  type ReactPluginConfigOptions,
   type RenderNodeWrapperDescriptor,
   type RenderNodeWrapperProps,
   useEditor,
@@ -182,8 +183,8 @@ function DiscussionBlockTriggerButton({
   const commentsPanel = useCommentsPanelState(editor);
   const diffCommentsOnly = useEditorSelector(
     (current) =>
-      !current.plugin(AuthoredReactPlugin).installed &&
-      current.plugin(AuthoredPlugin).installed &&
+      !hasPlugin(current, AuthoredReactPlugin) &&
+      hasPlugin(current, AuthoredPlugin) &&
       current.state.readOnly,
     { dependsOn: ['configuration', 'readOnly'] }
   );
@@ -276,7 +277,7 @@ export function DiscussionBlockTrigger({ blockKey }: { blockKey: NodeKey }) {
   const registeredStore = useRegisteredDiscussionStore(editor);
   const store = contextStore ?? registeredStore;
   const suggestions = useEditorSelector(
-    (current) => current.plugin(AuthoredReactPlugin).installed,
+    (current) => hasPlugin(current, AuthoredReactPlugin),
     { dependsOn: 'configuration' }
   );
 
@@ -334,7 +335,7 @@ export const DiscussionSlots = {
   afterEditable: Discussion,
   wrapNode: DiscussionBlockSlot,
   wrapRoot: DiscussionRoot,
-} satisfies typeof CommentsPlugin.slots;
+} satisfies NonNullable<ReactPluginConfigOptions['slots']>;
 
 export const DiscussionKit = [
   ...CommentKit,

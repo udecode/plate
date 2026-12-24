@@ -5,8 +5,15 @@ import {
   matchDelimitedInline,
   textDelete,
   textInsert,
+  editOnlyFacet,
+  inputRuleFacet,
+  provide,
 } from 'platejs';
-import { type EditableSiblingProps, definePlugin } from 'platejs/react';
+import {
+  type EditableSiblingProps,
+  definePlugin,
+  toReactPlugin,
+} from 'platejs/react';
 
 import {
   findExactShortcodeEmoji,
@@ -125,10 +132,17 @@ function EmojiComboboxContent({
   );
 }
 
-export const EmojiPlugin = definePlugin('emoji', {
-  editOnly: true,
-  inputRules: [emojiShortcodeRule],
-});
+export const EmojiPlugin = toReactPlugin(
+  definePlugin({
+    key: 'emoji',
+    build() {
+      return [
+        provide(editOnlyFacet, { key: 'emoji', policy: true }),
+        provide(inputRuleFacet, emojiShortcodeRule),
+      ];
+    },
+  })
+);
 
 export const EmojiKit = [
   EmojiPlugin.configure({ slots: { afterEditable: EmojiCombobox } }),

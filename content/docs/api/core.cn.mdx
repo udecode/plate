@@ -88,13 +88,7 @@ description: \platejs 的 API 参考文档。
 省略 `root` 时保留 Plate 标准的最少一个段落语法。Root 语法参与编译指纹和生成的值
 合约。
 
-当 `schema` 声明应用策略时，`editor.plugin(Plugin).update` 和
-`tx.plugin(Plugin)` 按方法投影元素变更：
-
-- `remove` 和 `set` 在所有应用 schema 策略下保持可用（在 `properties` 或 `overrides` 下 `set` 的属性补丁会放宽）。
-- `insert` 和 `upsert` 在仅含 `root` 的 schema 下保持可用，在 `properties` 或 `overrides` 下省略。
-- `toggle` 在任何应用 schema 策略下都会省略，因为其安全性依赖最终语法。
-- 使用放宽后的 `string` 调用 `tx.plugin(name)` 返回 `unknown`；传入插件描述符可获得类型化访问，否则需收窄返回值。
+当 `schema` 声明应用策略时，事务命令与 schema 校验会在提交时强制执行已编译的 root、属性与覆盖规则。
 
 ### `defineDocumentMigrations`
 
@@ -162,40 +156,37 @@ persisted envelope 始终按自身经验证的 schema 身份迁移；`source: nu
 
 ### `definePlugin`
 
-从一个推断出的 definition 创建 React Plate 插件。
+通过单个规范对象定义可组合、可配置的 Plate 插件句柄。
 
 <API name="definePlugin">
 <APIParameters>
-  <APIItem name="name" type="string">
-    用于插件查询和 API namespace 的稳定 capability name。
-  </APIItem>
-  <APIItem name="definition" type="PluginDefinitionInput">
-    插件 definition。factory 从 name 和该对象推断 initial state、API、read 和
-    update method、schema、dependencies、编辑器能力和 React 字段。
+  <APIItem name="spec" type="PluginSpec<O>">
+    插件规范 `{ key, options?, requires?, conflicts?, build }`。`build({ options })`
+    返回 `Plugin` 数组（通过 `provide(...)` 提供的 facet、通过 `override(...)` 提供的命令覆盖、schema 辅助函数或嵌套插件）。
   </APIItem>
 </APIParameters>
 
-<APIReturns type="Plugin">
-  一个新的插件实例。
+<APIReturns type="PluginNode & PluginHandle<O>">
+  带 `.configure(partial)` 的冻结插件句柄。
 </APIReturns>
 </API>
 
 ### `toReactPlugin`
 
-扩展 BasePlugin 以创建 React Plugin。
+包装无头 `PluginHandle`，为 React 应用与注册表套件挂载组件、插槽、渲染钩子与视图配置。
 
 <API name="toReactPlugin">
 <APIParameters>
-  <APIItem name="basePlugin" type="BasePlugin">
-    要扩展的基础 BasePlugin。
+  <APIItem name="base" type="PluginHandle<TOptions>">
+    要适配到 React 的无头插件句柄。
   </APIItem>
-  <APIItem name="reactFields" type="PlatePluginReactFields | ((ctx: PluginContext) => PlatePluginReactFields)" optional>
-    添加到精确 Base plugin definition 的 React 专属字段。
+  <APIItem name="config" type="ReactPluginConfigOptions<TOptions>" optional>
+    附加到基础插件的 React 配置（例如 `component`、`render`、`slots`、`shortcuts`、`decorate` 或 `on`）。
   </APIItem>
 </APIParameters>
 
-<APIReturns type="Plugin">
-  保留精确 Base definition 并添加所提供 React 字段的新插件 descriptor。
+<APIReturns type="ReactPluginHandle<TOptions>">
+  保留基础插件并附加 React 配置的新插件句柄。
 </APIReturns>
 </API>
 
@@ -303,7 +294,7 @@ return (
 ### `usePath`
 
 获取最近元素的实时路径，或从路径派生的值。在已渲染的元素外调用时抛出错误。不传
-selector 时，hook 用 `PathApi.equals` 比较路径；传入 selector 时，按
+selector 时，hook 用 `pathEquals` 比较路径；传入 selector 时，按
 [选择器结果](/docs/api/react-hooks#selector-results)所述按值比较结果。
 
 <API name="usePath">
@@ -482,11 +473,11 @@ editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
 会拒绝同一 ID 出现两次的文档，因此旧数字 ID、旧属性名或重复 ID 应由历史迁移步骤
 转换，并由应用明确规定冲突处理策略。读取器将返回的每个元素的 `id` 类型定义为
 `string`，而游离输入（`ElementIn`、`InitialValue`）与元素守卫
-（`ElementApi.isElement`）保持 `id` 为可选。
+（`isElementNode`）保持 `id` 为可选。
 
 ### DOM 操作
 
-使用 `editor.api.dom` 进行 DOM 查询、焦点和剪贴板插入操作，使用 `editor.update.dom`
+使用独立 DOM 辅助函数（`focusEditor`、`toDOMNode`、`scrollEditorIntoView`、`insertEditorData` 等）进行 DOM 查询、焦点和剪贴板插入操作，使用 `autoScrollUpdate(editor, fn)`
 在事务中自动滚动。编辑器创建时会配置 DOM 集成。
 
 ### `HistoryPlugin`

@@ -1,10 +1,11 @@
 import {
   type Descendant,
   type Editor,
-  type Range,
+  hasPlugin,
   isElementNode,
   isTextNode,
   pointCompare,
+  type Range,
   rangeEdges,
   rangeEquals,
   rangeIsCollapsed,
@@ -200,9 +201,8 @@ export const toDocxComments = (
   options: ToDocxCommentsOptions
 ): ExportedDocxComments => {
   const storedEditor = getStoredDocxCommentEditor(editor);
-  const commentsPortal = storedEditor.plugin(BaseCommentsPlugin);
 
-  if (!commentsPortal.installed) {
+  if (!hasPlugin(storedEditor, BaseCommentsPlugin)) {
     return Object.freeze({
       comments: Object.freeze([]),
       omittedCount: 0,

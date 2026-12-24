@@ -107,22 +107,14 @@ serialized children and owned content roots automatically, so declare
 `plainText` only when an element needs custom text:
 
 ```ts
-import { definePlugin, property, schema } from 'platejs';
+import { definePlugin, property, schema, schemaContribution } from 'platejs';
 
-const MentionPlugin = definePlugin('mention', {
-  schema: {
+const MentionPlugin = definePlugin({ key: 'mention', build() { return [schemaContribution({
     element: {
       properties: { label: property.string(), ref: property.string({ required: true }) },
       void: 'inline',
     },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      plainText: {
-        encode: ({ node }) => `@${node.label ?? node.ref}`,
-      },
-    }),
-});
+  }, 'mention')]; } });
 ```
 
 `encode` receives `{ children, node, rootText, document, parent, path, previousSibling, root, pluginState, registry, schema }` and returns a string, or `undefined` to fall through to lower-priority mappings (higher `priority` runs first) or default serialization. Mark-only plugins cannot declare `plainText` mappings.

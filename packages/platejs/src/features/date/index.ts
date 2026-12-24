@@ -1,17 +1,22 @@
 import {
   type CodecEntry,
-  definePlugin,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   escapeHtmlAttr,
   escapeHtmlText,
-  type Path,
-  pluginNodeType,
-  type Point,
-  type Transaction,
+  htmlRule,
+  nodeSchema,
   nodesInsert,
+  type Path,
+  plainTextRule,
+  type Point,
+  provide,
+  renderStaticFacet,
   textInsert,
+  type Transaction,
 } from '../../core';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import { runBlockUpdate } from '../../core/tx-internal';
 
 /** Target location options when inserting an inline date node. */
@@ -157,142 +162,142 @@ export function dateInsert(
 }
 
 /** Headless plugin providing inline date elements and HTML codecs. */
-export const BaseDatePlugin = definePlugin({
-  __nodeType: pluginNodeType<DateElement>(),
-  dom: {
-    element: (el) => ({
-      attrs: {
-        'data-editor-html-date': 'true',
-        'data-editor-html-date-value':
-          typeof el.value === 'string' ? el.value : undefined,
-        dateTime:
-          typeof el.value === 'string' &&
-          parseCanonicalDateValue(el.value) !== null
-            ? el.value
-            : undefined,
-      },
-      tag: 'time',
-      void: true,
-    }),
-  },
-  formats: {
-    html: {
-      decode: ({
-        element,
-        preserve,
-      }: Readonly<{
-        element: Readonly<{
-          getAttribute: (name: string) => string | null;
-          hasAttribute?: (name: string) => boolean;
-        }>;
-        preserve?: (...attrs: string[]) => void;
-      }>) => {
-        const chip = element.getAttribute('data-rich-links');
-        const val =
-          chip === null
-            ? (element.getAttribute('data-editor-html-date-value') ??
-              element.getAttribute('datetime'))
-            : googleDocsDate(chip);
-        if (typeof val !== 'string' || val.trim().length === 0) {
-          return undefined;
-        }
-        preserve?.(
-          'data-rich-links',
-          'data-editor-html-date',
-          'data-editor-html-date-value',
-          'datetime'
-        );
-        return {
-          children: [{ text: '' }],
-          type: 'date',
-          value: val,
-        };
-      },
-      encode: ({
-        content,
-        node,
-        preserve,
-      }: Readonly<{
-        content?: unknown;
-        node: DateElement;
-        preserve?: (...keys: string[]) => void;
-      }>) => {
-        if (typeof node.value !== 'string') return null;
-        preserve?.('value');
-        const isCanonical = parseCanonicalDateValue(node.value) !== null;
-        return {
-          attributes: {
-            'data-editor-html-date': 'true',
-            'data-editor-html-date-value': node.value,
-            ...(isCanonical ? { datetime: node.value } : {}),
+export const BaseDatePlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<BaseDatePluginOptions>({
+    build: ({ options }) => [
+      nodeSchema(
+        {
+          inline: true,
+          properties: {
+            value: {
+              placement: 'element',
+              value: {
+                kind: 'string',
+                required: true,
+                validate: (value: string) => value.trim().length > 0,
+              },
+            },
           },
-          children:
-            content !== undefined
-              ? [content, { text: node.value }]
-              : [{ text: node.value }],
-          tag: 'time',
-        };
-      },
-      match: [
-        { attributes: { 'data-editor-html-date': true }, tag: 'time' },
-        { attributes: { 'data-rich-links': true }, tag: 'span' },
-      ],
-      priority: 8,
-      serialize: (node: unknown) => {
-        const val =
-          typeof (node as DateElement).value === 'string'
-            ? (node as DateElement).value
-            : '';
-        const dtPart =
-          parseCanonicalDateValue(val) !== null
-            ? ` datetime="${escapeHtmlAttr(val)}"`
-            : '';
-        return `<time data-editor-html-date="true" data-editor-html-date-value="${escapeHtmlAttr(val)}"${dtPart}>${escapeHtmlText(val)}</time>`;
-      },
-    } as unknown as CodecEntry,
-    plainText: {
-      encode: ({ node }: { readonly node: DateElement }) =>
-        typeof node.value === 'string' ? node.value : '',
-    } as unknown as CodecEntry,
-  },
-  key: 'date',
-  node: {
-    inline: true,
-    properties: {
-      value: {
-        placement: 'element',
-        value: {
-          kind: 'string',
-          required: true,
-          validate: (value: string) => value.trim().length > 0,
+          selectable: false,
+          type: 'date',
+          void: true,
         },
-      },
-    },
-    selectable: false,
-    type: 'date',
-    void: true,
-  },
-  options: defaultDateOptions,
-  renderStatic: (node) => {
-    const val =
-      typeof (node as DateElement).value === 'string'
-        ? (node as DateElement).value
-        : '';
-    const dtPart =
-      parseCanonicalDateValue(val) !== null
-        ? ` datetime="${escapeHtmlAttr(val)}"`
-        : '';
-    return `<time data-editor-html-date="true" data-editor-html-date-value="${escapeHtmlAttr(val)}"${dtPart}>${escapeHtmlText(val)}</time>`;
-  },
-  update: (ctx) => {
-    const tx = ctx.tx as Transaction;
-    return {
-      insert: (
-        input: Readonly<{ value?: Date | string }> = {},
-        opts?: DateInsertOptions
-      ): boolean => dateInsert(tx, input, opts),
-    };
-  },
-});
+        'date'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: (el) => ({
+          attrs: {
+            'data-editor-html-date': 'true',
+            'data-editor-html-date-value':
+              typeof el.value === 'string' ? el.value : undefined,
+            dateTime:
+              typeof el.value === 'string' &&
+              parseCanonicalDateValue(el.value) !== null
+                ? el.value
+                : undefined,
+          },
+          tag: 'time',
+          void: true,
+        }),
+        type: 'date',
+      }),
+      htmlRule('date', {
+        decode: ({
+          element,
+          preserve,
+        }: Readonly<{
+          element: Readonly<{
+            getAttribute: (name: string) => string | null;
+            hasAttribute?: (name: string) => boolean;
+          }>;
+          preserve?: (...attrs: string[]) => void;
+        }>) => {
+          const chip = element.getAttribute('data-rich-links');
+          const val =
+            chip === null
+              ? (element.getAttribute('data-editor-html-date-value') ??
+                element.getAttribute('datetime'))
+              : googleDocsDate(chip);
+          if (typeof val !== 'string' || val.trim().length === 0) {
+            return undefined;
+          }
+          preserve?.(
+            'data-rich-links',
+            'data-editor-html-date',
+            'data-editor-html-date-value',
+            'datetime'
+          );
+          return {
+            children: [{ text: '' }],
+            type: 'date',
+            value: val,
+          };
+        },
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: Readonly<{
+          content?: unknown;
+          node: DateElement;
+          preserve?: (...keys: string[]) => void;
+        }>) => {
+          if (typeof node.value !== 'string') return null;
+          preserve?.('value');
+          const isCanonical = parseCanonicalDateValue(node.value) !== null;
+          return {
+            attributes: {
+              'data-editor-html-date': 'true',
+              'data-editor-html-date-value': node.value,
+              ...(isCanonical ? { datetime: node.value } : {}),
+            },
+            children:
+              content !== undefined
+                ? [content, { text: node.value }]
+                : [{ text: node.value }],
+            tag: 'time',
+          };
+        },
+        match: [
+          { attributes: { 'data-editor-html-date': true }, tag: 'time' },
+          { attributes: { 'data-rich-links': true }, tag: 'span' },
+        ],
+        priority: 8,
+        serialize: (node: unknown) => {
+          const val =
+            typeof (node as DateElement).value === 'string'
+              ? (node as DateElement).value
+              : '';
+          const dtPart =
+            parseCanonicalDateValue(val) !== null
+              ? ` datetime="${escapeHtmlAttr(val)}"`
+              : '';
+          return `<time data-editor-html-date="true" data-editor-html-date-value="${escapeHtmlAttr(val)}"${dtPart}>${escapeHtmlText(val)}</time>`;
+        },
+      } as unknown as CodecEntry),
+      plainTextRule('date', {
+        encode: ({ node }: { readonly node: DateElement }) =>
+          typeof node.value === 'string' ? node.value : '',
+      } as unknown as CodecEntry),
+      provide(renderStaticFacet, {
+        options,
+        render: (node) => {
+          const val =
+            typeof (node as DateElement).value === 'string'
+              ? (node as DateElement).value
+              : '';
+          const dtPart =
+            parseCanonicalDateValue(val) !== null
+              ? ` datetime="${escapeHtmlAttr(val)}"`
+              : '';
+          return `<time data-editor-html-date="true" data-editor-html-date-value="${escapeHtmlAttr(val)}"${dtPart}>${escapeHtmlText(val)}</time>`;
+        },
+        type: 'date',
+      }),
+    ],
+    key: 'date',
+    options: defaultDateOptions,
+  });
 
 export { BaseDatePlugin as DatePlugin };

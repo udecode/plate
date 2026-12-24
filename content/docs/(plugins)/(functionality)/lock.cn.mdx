@@ -105,7 +105,7 @@ editor.update((tx) => {
 });
 ```
 
-直接通过 `tx.nodes.set({ locked: true })` 或 `tx.nodes.unset('locked')` 修改已有区块会被拒绝，锁定状态只能通过插件命令、整篇文档替换或远端协作同步变更。
+直接通过 `nodesSet(tx, { locked: true })` 或 `nodesUnset(tx, 'locked')` 修改已有区块会被拒绝，锁定状态只能通过插件命令、整篇文档替换或远端协作同步变更。
 
 ### 读取生效锁定与自身锁定
 
@@ -133,15 +133,7 @@ const isBlockOwnLocked = useIsOwnLocked(elementKey);
 import { definePlugin } from 'platejs';
 import { lockWriteExemption } from 'platejs/lock';
 
-export const ChecklistWidgetPlugin = definePlugin('checklistWidget', {
-  contributions: [
-    lockWriteExemption.of(
-      ({ element, modifications }) =>
-        element.type === 'checklistWidget' &&
-        modifications.every((modification) => modification.key === 'checked')
-    ),
-  ],
-});
+export const ChecklistWidgetPlugin = definePlugin({ key: 'checklistWidget', build() { return []; } });
 ```
 
 ### AI 安全锁定条款
@@ -150,7 +142,7 @@ export const ChecklistWidgetPlugin = definePlugin('checklistWidget', {
 
 - **文档改写：** 客户端使用 `serializeAIEditContext(editor, { filter })` 序列化选区，为每个选中的锁定区块分配请求级 `<Locked ref="lN" />` 占位符（`LOCKED_BLOCK_PLACEHOLDER_TAG`）并收集只读摘要。`AIPlugin` 缓存流式响应，完成后调用 `markdownParsePlaceholders` 在 Markdown AST 阶段解析占位符，并在单次可审阅提案中仅改写占位符之间的未锁定区块。若模型丢弃、重排、重复或篡改占位符，`finish()` 返回 `{ status: 'refused', refusal }`，界面通过 `AIPlugin` store 的 `error` 展示错误。
 - **全锁定选区：** 当选中的所有区块或单元格均处于锁定或隐藏状态时，`hasEditableAISelection(editor, { filter })` 在发送网络请求前直接返回 `false`。摘要与解释（`generate`）请求使用 `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers: true })` 读取锁定文本，不修改编辑器。
-- **锁定表格单元格：** 多单元格 AI 表格编辑向 `editor.plugin(AIPlugin).api.start(...)` 传入固定的 `tableCells` 白名单，并在 `pushTableCell` 中实时复检可写性。若单元格已锁定或在请求途中被锁定，`pushTableCell` 返回 `{ status: 'refused', refusal }`，不改动锁定单元格。
+- **锁定表格单元格：** 多单元格 AI 表格编辑向 `aiStart(editor, ...)` 传入固定的 `tableCells` 白名单，并在 `aiPushTableCell` 中实时复检可写性。若单元格已锁定或在请求途中被锁定，`aiPushTableCell` 返回 `{ status: 'refused', refusal }`，不改动锁定单元格。
 
 自定义内联 AI 集成直接在客户端的活动编辑器上读取并序列化锁定选区：
 
@@ -292,7 +284,7 @@ const server = createSyncServer({
 
 ### `isLockRefusal(value)`
 
-来自 `platejs/lock` 的类型守卫，当 `editor.update.result()` 或 `onRefusal` 的拒绝载荷为 `LockRefusal`（`reason === 'block-locked'`）时返回 `true`。
+来自 `platejs/lock` 的类型守卫，当 `updateResult(editor, ...)` 或 `onRefusal` 的拒绝载荷为 `LockRefusal`（`reason === 'block-locked'`）时返回 `true`。
 
 ### `markdownParsePlaceholders(editor, source, options)`
 

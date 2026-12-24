@@ -1,4 +1,4 @@
-import { isElementNode, nodeKey } from '../../../core';
+import { isElementNode, nodeKey, valueGet } from '../../../core';
 import {
   type EditorCommit,
   type EditorCoreStateView,
@@ -199,7 +199,11 @@ const placesOf = (read: InkPlaceRead): InkPlaces => {
   const identity = read.state.schema.identity?.() ?? read.state.schema;
   const document =
     readShownDocument(read.editor) ??
-    (getActiveEditorUpdateId(read.editor) ? read.state.value() : null);
+    (getActiveEditorUpdateId(read.editor)
+      ? read.state.value
+        ? read.state.value()
+        : valueGet(read.editor)
+      : null);
 
   if (document) {
     const shown = shownPlaces.get(document);

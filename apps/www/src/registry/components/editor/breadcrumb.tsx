@@ -100,7 +100,10 @@ export function BreadcrumbBlockElement(
   props: EditorElementProps<typeof BreadcrumbBlockPlugin>
 ) {
   const context = React.useContext(BreadcrumbBlockContext);
-  const stateItems = usePluginStore(BreadcrumbBlockPlugin, 'items');
+  const stateItems = usePluginStore<
+    typeof BreadcrumbBlockPlugin,
+    readonly BreadcrumbItem[] | undefined
+  >(BreadcrumbBlockPlugin, 'items');
   const items = context?.items ?? stateItems ?? EMPTY_ITEMS;
 
   return (

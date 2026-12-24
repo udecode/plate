@@ -2,7 +2,7 @@
 
 import { BracesIcon, QuoteIcon, TableIcon, Trash2Icon } from 'lucide-react';
 import type { EditorApplicationSchema, PluginReference, Value } from 'platejs';
-import { valueGet } from 'platejs';
+import { valueGet, getPluginStore } from 'platejs';
 import {
   createMemoryDatabaseStore,
   type DatabaseAutofillAdapter,
@@ -84,7 +84,7 @@ function mutateSheet<T>(
   const box: { value: T | null } = { value: null };
   try {
     editor.update((tx) => {
-      const state = readSheetDatabase(tx.records, databaseId);
+      const state = readSheetDatabase(tx, databaseId);
       if (!state) return;
       const store = createMemoryDatabaseStore([state.snapshot]);
       box.value = run(store, state);
@@ -231,7 +231,7 @@ function updateSheetState(
   update: (state: SheetDatabaseState) => SheetDatabaseState
 ) {
   editor.update((tx) => {
-    const state = readSheetDatabase(tx.records, databaseId);
+    const state = readSheetDatabase(tx, databaseId);
     if (state) writeSheetDatabaseState(tx, update(state));
   });
 }
@@ -518,7 +518,7 @@ function SeedLocalSheet({ enabled }: { enabled: boolean }) {
   React.useEffect(() => {
     if (!enabled || readOnly || readSheetDatabaseFromEditor(editor)) return;
     editor.update((tx) => {
-      if (!readSheetDatabase(tx.records)) {
+      if (!readSheetDatabase(tx)) {
         seedSheetDatabaseRecords(tx, createInitialSheetDatabaseState());
       }
     });
@@ -627,7 +627,9 @@ export function ArtifactSheetsWorkspace({
   });
 
   React.useEffect(() => {
-    editor.plugin(DatabasePlugin).store.set({ aiAutofill: aiAutofill ?? null });
+    getPluginStore(editor, DatabasePlugin).set({
+      aiAutofill: aiAutofill ?? null,
+    });
   }, [aiAutofill, editor]);
 
   const context = React.useMemo(

@@ -247,20 +247,20 @@ const MentionExample = () => {
     <EditorRoot
       editor={editor}
       onCommit={() => {
-        const match = editor.read((state) => {
-          const selection = selectionGet(state);
+        const match = (() => {
+          const selection = selectionGet(editor);
 
           if (selection && rangeIsCollapsed(selection)) {
             const [start] = rangeEdges(selection);
-            const wordBefore = pointsBefore(state, start, { unit: 'word' });
-            const before = wordBefore && pointsBefore(state, wordBefore);
+            const wordBefore = pointsBefore(editor, start, { unit: 'word' });
+            const before = wordBefore && pointsBefore(editor, wordBefore);
             const beforeRange =
-              before && rangesGet(state, { anchor: before, focus: start });
-            const beforeText = beforeRange && textString(state, beforeRange);
+              before && rangesGet(editor, { anchor: before, focus: start });
+            const beforeText = beforeRange && textString(editor, beforeRange);
             const beforeMatch = beforeText?.match(MENTION_BEFORE_PATTERN);
-            const after = pointsAfter(state, start);
-            const afterRange = rangesGet(state, start, after);
-            const afterText = afterRange && textString(state, afterRange);
+            const after = pointsAfter(editor, start);
+            const afterRange = rangesGet(editor, start, after);
+            const afterText = afterRange && textString(editor, afterRange);
             const afterMatch = afterText?.match(MENTION_AFTER_PATTERN);
 
             if (beforeMatch && afterMatch && beforeRange) {
@@ -269,7 +269,7 @@ const MentionExample = () => {
                 offset: start.offset - beforeMatch[1].length - 1,
               };
 
-              const range = rangesGet(state, {
+              const range = rangesGet(editor, {
                 anchor: mentionStart,
                 focus: start,
               });
@@ -279,7 +279,7 @@ const MentionExample = () => {
           }
 
           return null;
-        });
+        })();
 
         if (match) {
           setTarget(match.range);

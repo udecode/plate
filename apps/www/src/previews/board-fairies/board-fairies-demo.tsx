@@ -11,7 +11,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  createEditorView,
+  createView,
   definePlugin,
   type Editor as PlateEditor,
   type NodeKey,
@@ -23,6 +23,10 @@ import {
   textDelete,
   textInsert,
   valueReplace,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
+  hasPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -144,7 +148,17 @@ const initState = () => ({
 });
 
 export const BoardFairiesPlugin = toReactPlugin(
-  definePlugin('boardFairies', { initialState: initState() })
+  definePlugin({
+    key: 'boardFairies',
+    build() {
+      return [
+        provide(pluginStoreFacet, {
+          key: 'boardFairies',
+          initialState: initState(),
+        }),
+      ];
+    },
+  })
 );
 
 const initialDoc = () => ({
@@ -358,8 +372,9 @@ export const decideFairySummary = (
   ed: PlateEditor,
   action: 'accept' | 'reject'
 ) => {
-  const a = ed.plugin(AuthoredPlugin);
-  const c = a.installed ? authoredChange(ed, FAIRY_SUMMARY_CHANGE_ID) : null;
+  const c = hasPlugin(ed, AuthoredPlugin)
+    ? authoredChange(ed, FAIRY_SUMMARY_CHANGE_ID)
+    : null;
   if (!c) return false;
   ed.update({ history: 'new-batch' }, (tx) =>
     authoredDecide(tx, [{ action, changes: [c] }])
@@ -389,7 +404,7 @@ export const writeSummaryDraft = (
   const at = entry && isElementNode(entry.node) && pointsEnd(ed, entry.path);
   if (!at) return false;
   const reason = `Synthesized from ${noteCount} board stickies`;
-  createEditorView(ed, { authorId: 'fairy-sera' }).update(
+  createView(ed, { authorId: 'fairy-sera' }).update(
     { history: merge ? 'merge' : 'new-batch' },
     (tx) => {
       authoredPropose(tx, {
@@ -417,7 +432,7 @@ const stopFairies = (ed: PlateEditor, stop = true, reset = false) => {
   for (const t of rt.timers) window.clearTimeout(t);
   rt.timers = [];
   if (stop) for (const id of IDS) rt.tok[id] += 1;
-  if (reset) ed.plugin(BoardFairiesPlugin).store.set(initState());
+  if (reset) getPluginStore(ed, BoardFairiesPlugin).set(initState());
 };
 
 async function runFlight(
@@ -429,7 +444,7 @@ async function runFlight(
   const bk = findBoardBlockKey(ed);
   if (!bk) return;
   const rt = rtOf(ed);
-  const { store } = ed.plugin(BoardFairiesPlugin);
+  const store = getPluginStore(ed, BoardFairiesPlugin);
   const [px, py] = [FAIRY[id].p, -18];
   const patch = (v: Partial<ReturnType<typeof initState>>) => {
     if (rt.alive) store.set(v);
@@ -545,7 +560,7 @@ const dropFairy = (ed: PlateEditor, id: BoardFairyId, pt?: Pt | null) => {
   const rt = rtOf(ed);
   rt.tok[id] += 1;
   const start = pt ?? { x: FAIRY[id].l, y: 318 };
-  const { store } = ed.plugin(BoardFairiesPlugin);
+  const store = getPluginStore(ed, BoardFairiesPlugin);
   const next: Pose = [start.x, start.y, 'flying', 'launching…', 0];
   store.set({ poses: { ...store.get('poses'), [id]: next } });
   void runFlight(ed, id, start, rt.tok[id]).catch((error: unknown) => {

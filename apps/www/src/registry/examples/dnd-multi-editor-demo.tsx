@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { GripHorizontal, GripVertical } from 'lucide-react';
-import { nodesAbove, nodesGet } from 'platejs';
+import { nodesAbove, nodesGet, provide, slotFacet } from 'platejs';
 import { readDndGutterTop } from 'platejs/dnd/react';
 import {
   type Editor as PlateEditor,
@@ -143,27 +143,53 @@ function TableGrip({
   );
 }
 
-const BlockGripPlugin = definePlugin('demoBlockGrip', {
-  slots: {
-    wrapNode: {
-      component: BlockGrip,
-      match: ({ editor, renderPath }) =>
-        renderPath.length === 1 &&
-        !nodesGet(editor, renderPath, { type: BaseTablePlugin }),
-    },
+const BlockGripPlugin = definePlugin({
+  key: 'demoBlockGrip',
+  build() {
+    return [
+      provide(slotFacet, {
+        component: {
+          component: BlockGrip,
+          match: ({
+            editor,
+            renderPath,
+          }: {
+            readonly editor: PlateEditor;
+            readonly renderPath: readonly number[];
+          }) =>
+            renderPath.length === 1 &&
+            !nodesGet(editor, renderPath, { type: BaseTablePlugin }),
+        },
+        name: 'wrapNode',
+        pluginKey: 'demoBlockGrip',
+      }),
+    ];
   },
 });
 
-const TableGripPlugin = definePlugin('demoTableGrip', {
-  slots: {
-    wrapNode: {
-      component: TableGrip,
-      match: ({ editor, renderPath: [table, row, cell, block, ...rest] }) =>
-        block === 0 &&
-        rest.length === 0 &&
-        (row === 0 || (row > 0 && cell === 0)) &&
-        Boolean(nodesGet(editor, [table], { type: BaseTablePlugin })),
-    },
+const TableGripPlugin = definePlugin({
+  key: 'demoTableGrip',
+  build() {
+    return [
+      provide(slotFacet, {
+        component: {
+          component: TableGrip,
+          match: ({
+            editor,
+            renderPath: [table, row, cell, block, ...rest],
+          }: {
+            readonly editor: PlateEditor;
+            readonly renderPath: readonly number[];
+          }) =>
+            block === 0 &&
+            rest.length === 0 &&
+            (row === 0 || (row > 0 && cell === 0)) &&
+            Boolean(nodesGet(editor, [table], { type: BaseTablePlugin })),
+        },
+        name: 'wrapNode',
+        pluginKey: 'demoTableGrip',
+      }),
+    ];
   },
 });
 

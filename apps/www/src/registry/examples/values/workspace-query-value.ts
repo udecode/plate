@@ -1,4 +1,9 @@
-import { definePlugin, defineRecordSet, property } from 'platejs';
+import {
+  definePlugin,
+  defineRecordSet,
+  property,
+  schemaContribution,
+} from 'platejs';
 import { type DocId, parseDocId } from 'platejs/workspace';
 import type {
   GeneratedColumnSpec,
@@ -50,8 +55,16 @@ export const deliverableRecords = defineRecordSet('deliverables', {
   scope: 'document',
 });
 
-export const DeliverablesPlugin = definePlugin('deliverables', {
-  schema: { records: { deliverables: deliverableRecords } },
+export const DeliverablesPlugin = definePlugin({
+  key: 'deliverables',
+  build() {
+    return [
+      schemaContribution(
+        { records: { deliverables: deliverableRecords } },
+        'deliverables'
+      ),
+    ];
+  },
 });
 
 type DeliverableStatus = 'active' | 'at-risk' | 'shipped';

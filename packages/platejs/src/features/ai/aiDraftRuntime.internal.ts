@@ -8,10 +8,12 @@ import {
   getNodeAtDoc,
   getPlainText,
   getProjectedNodeOrigin,
+  hasPlugin,
   LockPolicyPort,
   type NodeEntry,
   type NodeKey,
   type Path,
+  pluginElementType,
   type Point,
   sameValue,
   type Transaction,
@@ -32,7 +34,7 @@ import {
 } from '../../core/commit-pipeline';
 import { createCoreBranch } from '../../core/editor-branch';
 import type { CoreEditorViewScope } from '../../core/editor-types';
-import { createCoreEditorView, getEditorViewAuthored } from '../../core/scope';
+import { createView, getEditorViewAuthored } from '../../core/scope';
 import { wrapProjectedTransaction } from '../../core/scope-projection';
 import { type EditorLens, EditorLensError } from '../../lens';
 import { isEditorLensView } from './aiPolicy.internal';
@@ -110,7 +112,7 @@ export const createAIEditorView = (
       ? rawProjection
       : undefined;
   const scopedLens = normalizeLensForView(options.lens);
-  return createCoreEditorView(editor, {
+  return createView(editor, {
     ...(scopedLens ? { lens: scopedLens } : {}),
     ...(projectionMode
       ? {
@@ -467,18 +469,13 @@ export const hasHiddenAuthoredChangeOccurrence = (
 };
 
 export const getParagraphType = (editor: Editor): string => {
-  const entry = editor.kit?.pluginsByKey?.get('paragraph');
-  const type = (
-    entry?.handle as { readonly node?: { readonly type?: string } } | undefined
-  )?.node?.type;
+  const type = pluginElementType(editor, 'paragraph');
   return typeof type === 'string' && type.length > 0 ? type : 'paragraph';
 };
 
 export const getHeadingType = (editor: Editor): string | undefined => {
-  const entry = editor.kit?.pluginsByKey?.get('heading');
-  const type = (
-    entry?.handle as { readonly node?: { readonly type?: string } } | undefined
-  )?.node?.type;
+  if (!hasPlugin(editor, 'heading')) return undefined;
+  const type = pluginElementType(editor, 'heading');
   return typeof type === 'string' && type.length > 0 ? type : undefined;
 };
 
@@ -862,7 +859,7 @@ export const readShownPreview = (
   ) {
     return viewAuthored.preview;
   }
-  if (editor.kit.pluginsByKey.has('authored')) {
+  if (hasPlugin(editor, 'authored')) {
     const mode = authoredViewMode(editor);
     if (mode === 'accepted' || mode === 'proposed') return mode;
   }
@@ -901,7 +898,7 @@ export const isEditorBranch = (editor: unknown): editor is EditorBranch =>
 export const getCompiledEditorSchema = (editor: Editor) => editor.state.schema;
 
 export const getEditorAuthoredDocumentCapability = (editor: Editor) => {
-  if (!editor.kit.pluginsByKey.has('authored')) return null;
+  if (!hasPlugin(editor, 'authored')) return null;
   const matchesOriginOrId = (
     projected: Descendant,
     raw: Descendant

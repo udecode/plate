@@ -10,6 +10,7 @@ import {
   pointsStart,
   textDelete,
   textInsert,
+  getPluginStore,
 } from 'platejs';
 import { EditorRoot, useCreateEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
@@ -33,6 +34,7 @@ import {
   type SqlCellNode,
   SqlNotebookKit,
   SqlNotebookPlugin,
+  type SqlNotebookState,
 } from './sql-notebook-blocks';
 import * as eng from './sql-notebook-engine';
 
@@ -56,7 +58,7 @@ const DEFAULT_SOURCE: eng.DatasetSource = {
 };
 
 function createNotebookController(editor: ReturnType<typeof useCreateEditor>) {
-  const { store } = editor.plugin(SqlNotebookPlugin);
+  const store = getPluginStore(editor, SqlNotebookPlugin);
   const dag = eng.createNotebookCalcDag(
     1,
     eng.DEFAULT_NOTEBOOK_FILTERS,
@@ -276,7 +278,11 @@ export function SqlNotebookWorkbench({ className }: { className?: string }) {
   );
   const ctrl = React.useMemo(() => createNotebookController(editor), [editor]);
   React.useEffect(() => ctrl.start(), [ctrl]);
-  const ui = usePluginStore(editor, SqlNotebookPlugin, (s) => s);
+  const ui = usePluginStore(
+    editor,
+    SqlNotebookPlugin,
+    (s: SqlNotebookState) => s
+  );
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const md =
     ui.viewMode === 'markdown'

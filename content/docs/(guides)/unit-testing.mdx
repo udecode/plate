@@ -169,6 +169,7 @@ it('collapses selection on backward delete', () => {
 Mount the editor with `createTestEditor` and drive key presses through `actions.triggerKeyboardEvent`. Substitute `vi.fn()` or `mock()` if you run Vitest or Bun instead of Jest:
 
 ```tsx showLineNumbers
+import { domEventFacet, provide } from 'platejs';
 import { createTestEditor } from '@platejs/test/react';
 import { definePlugin } from 'platejs/react';
 
@@ -183,11 +184,9 @@ it('calls the keyDown handler', async () => {
 
   const keyDownMock = jest.fn();
 
-  const TestPlugin = definePlugin('test', {
-    on: {
-      keyDown: keyDownMock,
-    },
-  });
+  const TestPlugin = definePlugin({ key: 'test', build() { return [provide(domEventFacet, { on: {
+        keyDown: keyDownMock,
+      }, pluginKey: 'test' })]; } });
 
   const [, actions] = await createTestEditor({
     initialValue: input.children,

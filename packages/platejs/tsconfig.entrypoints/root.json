@@ -207,9 +207,6 @@
   "include": ["../src/**/*"],
   "references": [
     {
-      "path": "./authored.json"
-    },
-    {
       "path": "./compiler.json"
     },
     {

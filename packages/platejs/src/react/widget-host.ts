@@ -29,7 +29,7 @@ export function syncWidgetHostElementAttr(
   if (!host || !hasAttr(host, ATTR_WIDGET_KEY)) return;
   const keyStr = String(hole.key);
   const { type } = hole.node;
-  const { schema } = editor.kit;
+  const { schema } = editor.state;
   const isVoid = schema.isVoid(type);
   const isInline = schema.isInline(type);
   syncAttrs(host, [

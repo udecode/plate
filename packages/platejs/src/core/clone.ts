@@ -1,3 +1,5 @@
+import { getOrInit } from './plugin-utils';
+import { words } from './render-values';
 import type {
   Descendant,
   DocumentValue,
@@ -10,12 +12,9 @@ import { isElementNode, isTextNode } from './types';
 /** Property names blocked during cloning to prevent prototype pollution. */
 export const UNSAFE_OBJECT_KEYS: ReadonlySet<string> =
   /*#__PURE__*/
-  (() =>
-    new Set(
-      '__defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ __proto__ constructor hasOwnProperty isPrototypeOf propertyIsEnumerable prototype toLocaleString toString valueOf'.split(
-        ' '
-      )
-    ))();
+  words(
+    '__defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ __proto__ constructor hasOwnProperty isPrototypeOf propertyIsEnumerable prototype toLocaleString toString valueOf'
+  );
 
 /** Returns true when a key is safe to assign on a plain object. */
 export function isSafeObjectKey(key: string): boolean {
@@ -41,7 +40,7 @@ export const getOwn = <T>(
 
 const TYPED_ARRAY_PROTO =
   /*#__PURE__*/
-  (() => Object.getPrototypeOf(Uint8Array.prototype) as object)();
+  Object.getPrototypeOf(Uint8Array.prototype) as object;
 
 const objectTag = (value: object) => Object.prototype.toString.call(value);
 
@@ -219,9 +218,8 @@ function sameInternal(
 ): boolean {
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-  let pairSet = seen.get(a);
-  if (pairSet?.has(b)) return true;
-  if (!pairSet) seen.set(a, (pairSet = new Set()));
+  const pairSet = getOrInit(seen, a, () => new Set());
+  if (pairSet.has(b)) return true;
   pairSet.add(b);
 
   if (objectTag(a) !== objectTag(b)) return false;
@@ -473,12 +471,9 @@ export function getProjectedCoalescedLeaves(
 
 const INLINE_TEXT_ELEMENT_TYPES =
   /*#__PURE__*/
-  (() =>
-    new Set(
-      'a abbr badge cite code comment comment_anchor date em footnote inline_equation kbd link mark mention span strong sub sup tag'.split(
-        ' '
-      )
-    ))();
+  words(
+    'a abbr badge cite code comment comment_anchor date em footnote inline_equation kbd link mark mention span strong sub sup tag'
+  );
 
 function getPlainTextInternal(
   nodes: readonly Descendant[],

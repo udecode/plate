@@ -6,6 +6,8 @@ import {
   PLUGINS,
   TaskListRules,
   listMarker,
+  provide,
+  slotFacet,
 } from 'platejs';
 import { definePlugin, ListPlugin } from 'platejs/react';
 
@@ -28,12 +30,20 @@ export const ListKit = [
       isElement: true,
       nodeProps: {
         nodeKey: 'listType',
-        query: ({ nodeProps }) => {
+        query: ({ nodeProps }: { nodeProps: any }) => {
           const { element } = nodeProps;
 
           return element?.listType === 'bulleted';
         },
-        transformProps: ({ editor, element, props }) => {
+        transformProps: ({
+          editor,
+          element,
+          props,
+        }: {
+          editor: any;
+          element: any;
+          props: any;
+        }) => {
           const marker = element ? listMarker(editor, element) : undefined;
           const indent =
             typeof element?.indent === 'number' && element.indent > 0
@@ -69,7 +79,16 @@ export const ListKit = [
       PLUGINS.upload,
     ],
   }),
-  definePlugin('listMarkerMenuUi', {
-    slots: { afterEditable: ListMarkerContextMenu },
+  definePlugin({
+    key: 'listMarkerMenuUi',
+    build() {
+      return [
+        provide(slotFacet, {
+          component: ListMarkerContextMenu,
+          name: 'afterEditable',
+          pluginKey: 'listMarkerMenuUi',
+        }),
+      ];
+    },
   }),
 ];

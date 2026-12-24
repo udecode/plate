@@ -1,12 +1,13 @@
 import { isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
-import type { CompiledKit } from '../core/plugins';
+import { domLeafSpecFacet, injectFacet } from '../core/facets';
 import type { Path, TextNode } from '../core/types';
 import { type HtmlRenderSpec, resolveSanitizedAttrs } from '../html/core-html';
 import { renderStaticDecoratedText } from './decorate';
 import {
   createStaticElement,
   mergeAttributes,
+  type StaticKit,
   staticRender,
   toStaticReactProps,
 } from './kit';
@@ -25,12 +26,12 @@ interface StaticMarkRenderConfig {
 }
 
 export function collectStaticMarkRenderConfigs(
-  kit: CompiledKit | undefined
+  kit: StaticKit | undefined
 ): Map<string, StaticMarkRenderConfig> {
   const configs = new Map<string, StaticMarkRenderConfig>();
   if (!kit) return configs;
-  for (const entry of kit.pluginsOrdered) {
-    const renderObj = staticRender(entry);
+  for (const key of kit.plugins.pluginOrder) {
+    const renderObj = staticRender(kit.plugins, key);
     const markCfg =
       renderObj.mark && typeof renderObj.mark === 'object'
         ? (renderObj.mark as Record<string, unknown>)
@@ -53,7 +54,7 @@ export function collectStaticMarkRenderConfigs(
       leafComponent ||
       markCfg?.placement !== undefined
     ) {
-      configs.set(entry.key, {
+      configs.set(key, {
         ...(attributes ? { attributes } : {}),
         ...(leafAttributes ? { leafAttributes } : {}),
         ...(leafComponent ? { leafComponent } : {}),
@@ -96,7 +97,7 @@ export function renderStaticTextLeafElement(
     string,
     (props: Record<string, unknown>) => unknown
   >,
-  effectiveKit?: CompiledKit,
+  effectiveKit?: StaticKit,
   readEditor?: Editor,
   includeStringSpan?: boolean,
   includeEditorAttrs = true,
@@ -131,7 +132,8 @@ export function renderStaticTextLeafElement(
   const markConfigs = collectStaticMarkRenderConfigs(effectiveKit);
   const textAttrs: Record<string, unknown> = {};
   const leafAttrs: Record<string, unknown> = {};
-  for (const resolve of effectiveKit?.domLeafSpecs ?? []) {
+  for (const resolve of effectiveKit?.plugins.getFacet(domLeafSpecFacet) ??
+    []) {
     const hint = resolve(leaf, leaf, path);
     if (hint.tags?.length !== 0) continue;
     const safe = resolveSanitizedAttrs(hint.attrs, hint.className, hint.style);
@@ -303,7 +305,7 @@ export function renderStaticTextLeafElement(
     style.backgroundColor = leaf.backgroundColor;
   }
 
-  for (const { inject } of effectiveKit?.injects ?? []) {
+  for (const { inject } of effectiveKit?.plugins.getFacet(injectFacet) ?? []) {
     const prop = inject.nodeProps;
     if (!prop || typeof prop !== 'object' || inject.isElement === true) {
       continue;

@@ -26,7 +26,7 @@ import {
 } from './controller';
 import {
   getOrCreateDomRuntime,
-  isObj,
+  isEditorLike,
   notifyDomRuntime,
   useDomRuntimeValue,
   useIsomorphicLayoutEffect,
@@ -134,10 +134,7 @@ export function useEditorContainerRef(): RefObject<HTMLDivElement | null> {
 export const resolveOptionalTargetEditor = (
   explicit: unknown,
   ctxEditor: CoreEditor | null
-): CoreEditor | null =>
-  isObj(explicit) && 'read' in explicit && 'subscribe' in explicit
-    ? (explicit as unknown as CoreEditor)
-    : ctxEditor;
+): CoreEditor | null => (isEditorLike(explicit) ? explicit : ctxEditor);
 
 const useDomElement = (
   explicit: unknown,

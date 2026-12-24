@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import {
-  createEditorView,
+  createView,
   type ElementNode,
   type Path,
   type Point,
@@ -190,7 +190,7 @@ export function proposeBookRewrite(
 
   if (!hunk) return false;
 
-  createEditorView(editor, { authorId: BOOK_AUTHOR_ID }).update((tx) => {
+  createView(editor, { authorId: BOOK_AUTHOR_ID }).update((tx) => {
     tx.history.newBatch();
     authoredPropose(tx, {
       changeId: BOOK_CHANGE_ID,
@@ -252,15 +252,11 @@ export function resolvePageBlockElements(
 
   if (!range) return [];
 
-  const keys = editor.read((state) => {
-    const result: Array<ReturnType<typeof state.key>> = [];
+  const keys: Array<ReturnType<typeof plateNodeKey>> = [];
 
-    for (let i = range.start; i <= range.end; i += 1) {
-      result.push(plateNodeKey(state, [i]));
-    }
-
-    return result;
-  });
+  for (let i = range.start; i <= range.end; i += 1) {
+    keys.push(plateNodeKey(editor, [i]));
+  }
 
   const elements: HTMLElement[] = [];
 
@@ -1748,7 +1744,7 @@ export type FindMatch = {
 
 export function findBookMatches(
   editor: PlateEditor,
-  value: ReturnType<PlateEditor['read']['value']>,
+  value: ReturnType<typeof valueGet>,
   query: string,
   limit = 60
 ): { matches: FindMatch[]; needleLength: number; total: number } {

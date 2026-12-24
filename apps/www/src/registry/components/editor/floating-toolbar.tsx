@@ -8,6 +8,7 @@ import {
   selectionGet,
   selectionIsCollapsed,
   selectionNodeEntries,
+  hasPlugin,
 } from 'platejs';
 import { BaseDndPlugin, dndHasTableCellSelection } from 'platejs/dnd';
 import {
@@ -43,12 +44,10 @@ import {
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
 export function hasTableCellSelection(editor: Editor): boolean {
-  const dnd = editor.plugin(BaseDndPlugin);
-
-  if (dnd.installed) return dndHasTableCellSelection(editor);
-
-  const table = editor.plugin(BaseTablePlugin);
-  const cells = table.installed ? (tableSelection(editor)?.cells ?? []) : [];
+  if (hasPlugin(editor, BaseDndPlugin)) return dndHasTableCellSelection(editor);
+  const cells = hasPlugin(editor, BaseTablePlugin)
+    ? (tableSelection(editor)?.cells ?? [])
+    : [];
 
   if (cells.length < 2) return false;
 

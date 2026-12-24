@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
+  hasPlugin,
   isElementNode,
   type NodeKey,
   nodeKey,
@@ -100,7 +101,7 @@ export function useSurfaceState(
           ? findTablePathByKeyOrElement(innerEditor, tableNodeKey, element)?.[0]
           : null) ?? element;
       const nextLockState =
-        liveTable && innerEditor.kit.pluginsByKey.has('table')
+        liveTable && hasPlugin(innerEditor, 'table')
           ? tableLockState(innerEditor, { at: liveTable })
           : UNLOCKED_TABLE_LOCK_STATE;
       return {

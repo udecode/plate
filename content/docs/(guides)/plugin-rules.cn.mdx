@@ -615,19 +615,11 @@ const plugins = [
 `reset` 规则负责标准段落重置。功能特有的结构变更应放在插件自己的事务组中，让调用方显式执行。
 
 ```tsx
-import { schema, nodesUnwrap } from 'platejs';
+import { schema, nodesUnwrap, schemaContribution } from 'platejs';
 
-const CodeBlockPlugin = definePlugin('codeBlock', {
-  type: 'codeBlock',
-  schema: {
+const CodeBlockPlugin = definePlugin({ key: 'codeBlock', build() { return [schemaContribution({
     element: { content: schema.content.text({ default: 'text', min: 1 }) },
-  },
-  update: ({ tx, type }) => ({
-    unwrap() {
-      nodesUnwrap(tx, { type });
-    },
-  }),
-});
+  }, 'codeBlock')]; } });
 
 editor.update((tx) => tx.codeBlock.unwrap());
 ```
@@ -704,16 +696,17 @@ Plate command handler。下面的单行插件把结构化
 换行命令转换为软换行：
 
 ```tsx
-import { editorCommands } from 'platejs';
+import { InsertBreak, definePlugin, override, textInsert } from 'platejs';
 
-const SingleLinePlugin = definePlugin('singleLine', {
-  commands: ({ handle }) => [
-    handle(editorCommands.insertBreak, ({ state }) =>
-      state.transaction((tx) => {
-        textInsert(tx, '\n');
-      })
-    ),
-  ],});
+const SingleLinePlugin = definePlugin({
+  key: 'singleLine',
+  build: () => [
+    override(InsertBreak, ({ tx }) => {
+      textInsert(tx, '\n');
+      return true;
+    }),
+  ],
+});
 ```
 
 Command handler 对不属于自己的情况返回 `false`，对已处理的情况返回 `state.transaction(...)`。这样键盘输入、程序化调用和测试共享同一条语义命令链。

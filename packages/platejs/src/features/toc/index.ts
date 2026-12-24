@@ -1,37 +1,42 @@
 import {
-  type EditorRead,
+  blocksInsert,
+  capabilityFacet,
   type CapabilitySlot,
-  HOOK_PROJECT_READ,
-  type DocumentValue,
+  childrenGet,
+  contributionFacet,
   definePlugin,
   type Descendant,
+  type DocumentValue,
   type Editor,
   type ElementNode,
+  facet,
   getPlainText,
+  getPluginStore,
+  hasPlugin,
+  HOOK_PROJECT_READ,
   isElementNode,
   type NodeKey,
-  type Path,
-  pluginNodeType,
-  type Range,
-  type Reader,
-  schemaGet,
-  type Transaction,
-  blocksInsert,
-  childrenGet,
-  nodeGet,
   nodeKey as plateNodeKey,
   nodesBlock,
   nodesGet,
-  pointsStart,
-  selectionGet,
-  selectionSet,
+  nodeSchema,
   nodesInsert,
   nodesSet,
+  type Path,
+  pluginElementType,
+  pluginOptions,
+  pluginStoreFacet,
+  pointsStart,
+  provide,
+  type Range,
+  type Reader,
+  schemaGet,
+  selectionSet,
+  type Transaction,
 } from '../../core';
-import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
+import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { defineBuiltinPlugin } from '../../core/plugin';
 import { EDITOR_PRESENTATIONS } from '../../core/presentation-bindings';
-import { wrapProjectedTransaction } from '../../core/scope-projection';
-import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import {
   buildFoldingRegions,
   createHeadingFoldProvider,
@@ -95,6 +100,16 @@ export interface TocElement extends ElementNode {
 /** Configuration options for the table of contents plugin. */
 export interface BaseTocPluginOptions {
   readonly component?: unknown;
+  readonly filterHeadings?: (
+    headings: TocHeading[],
+    editor: Editor
+  ) => TocHeading[];
+  readonly initialState?: Partial<BaseTocPluginState>;
+  readonly layoutIntrospector?: TocLayoutIntrospector | null;
+  readonly readHeadingLevel?: (node: ElementNode) => number | undefined;
+  readonly render?: Readonly<
+    { readonly readsDocument?: boolean } & Record<string, unknown>
+  >;
   readonly [key: string]: unknown;
 }
 
@@ -604,10 +619,8 @@ function createSectionLens({
     checkWrite: () => ({ allow: true }),
     definition: { name },
     plugin: definePlugin({
+      build: () => [provide(capabilityFacet, capability)],
       key: name,
-      projectTransaction: wrapProjectedTransaction,
-      dependencies: [StandardSurfacesPlugin],
-      capabilities: [capability],
     }),
   };
 }
@@ -833,27 +846,17 @@ const outlines =
     Map<string, { fold: FoldController; hoist: HoistController }>
   >();
 
-const TOC_STATE_GETTERS =
-  /*#__PURE__*/
-  new WeakMap<object, () => BaseTocPluginState | undefined>();
-
 function resolveTocLayoutIntrospector(
   editor: Editor
 ): TocLayoutIntrospector | null {
-  const entry = editor.kit?.pluginsByKey?.get('toc');
-  const live =
-    TOC_STATE_GETTERS.get(getRawSession(editor))?.() ??
-    (entry &&
-      (editor._resolvePlugin?.('toc', entry.handle).state.get() as
-        | BaseTocPluginState
-        | undefined));
-  if (live !== undefined) return live.layoutIntrospector ?? null;
-  const raw = editor.kit?.pluginsByKey?.get('toc')?.options as
-    | Readonly<{
-        initialState?: Partial<BaseTocPluginState>;
-        layoutIntrospector?: TocLayoutIntrospector | null;
-      }>
-    | undefined;
+  const live = getPluginStore<BaseTocPluginState>(editor, 'toc').get();
+  if (
+    live.layoutIntrospector !== undefined &&
+    live.layoutIntrospector !== null
+  ) {
+    return live.layoutIntrospector;
+  }
+  const raw = pluginOptions<BaseTocPluginOptions>(editor, 'toc');
   return (
     raw?.initialState?.layoutIntrospector ?? raw?.layoutIntrospector ?? null
   );
@@ -1156,21 +1159,7 @@ export const tocHeadings = (
   editor: Editor,
   options?: Readonly<{ maxDepth?: number }>
 ): TocHeading[] => {
-  const entry = editor.kit?.pluginsByKey?.get('toc');
-  if (entry && entry.handle !== BaseTocPlugin) {
-    const resolved = editor.plugin(entry.handle);
-    const readSurface = Reflect.get(resolved, 'read') as
-      | {
-          readonly headings?: (
-            opts?: Readonly<{ maxDepth?: number }>
-          ) => TocHeading[];
-        }
-      | undefined;
-    if (typeof readSurface?.headings === 'function') {
-      return readSurface.headings(options);
-    }
-  }
-  return readTocHeadings(
+  const headings = readTocHeadings(
     {
       editor,
       introspector: resolveTocLayoutIntrospector(editor),
@@ -1178,6 +1167,13 @@ export const tocHeadings = (
     },
     options
   );
+  const filterHeadings = pluginOptions<BaseTocPluginOptions>(
+    editor,
+    'toc'
+  )?.filterHeadings;
+  return typeof filterHeadings === 'function'
+    ? filterHeadings(headings, editor)
+    : headings;
 };
 
 /** Inserts a table-of-contents block in `target`. */
@@ -1204,28 +1200,34 @@ export const tocUpsert = (
     'toc:upsert'
   );
 
-const defaultTocOptions: BaseTocPluginOptions = {};
+const defaultTocOptions: BaseTocPluginOptions = {
+  filterHeadings: undefined,
+  initialState: undefined,
+  layoutIntrospector: undefined,
+  readHeadingLevel: undefined,
+  render: undefined,
+};
 
 /** Headless plugin providing table of contents blocks, folding, and hoisting. */
-export const BaseTocPlugin = definePlugin({
-  __nodeType: pluginNodeType<TocElement>(),
-  activate: ({ editor, state }) => {
-    const session = getRawSession(editor as Editor);
-    const st = state as { readonly get: () => BaseTocPluginState };
-    const getter = () => st.get();
-    TOC_STATE_GETTERS.set(session, getter);
-    return () => {
-      if (TOC_STATE_GETTERS.get(session) === getter) {
-        TOC_STATE_GETTERS.delete(session);
-      }
-    };
-  },
-  contributions: [
-    {
-      point: { id: 'pagination-flow-source' },
+export const BaseTocPlugin = defineBuiltinPlugin<BaseTocPluginOptions>({
+  build: ({ options }) => [
+    nodeSchema({ type: 'toc', void: true }, 'toc'),
+    provide(pluginStoreFacet, {
+      initialState: (): BaseTocPluginState => ({
+        autoUnfoldOnSelection:
+          options.initialState?.autoUnfoldOnSelection ?? true,
+        layoutIntrospector:
+          options.initialState?.layoutIntrospector ??
+          options.layoutIntrospector ??
+          null,
+      }),
+      key: 'toc',
+    }),
+    provide(contributionFacet, {
+      id: 'pagination-flow-source',
+      pluginKey: 'toc',
       value: {
-        name: 'toc.pagination',
-        compute: (read: EditorRead) => {
+        compute: (read: Reader) => {
           const blocks = new Map<string, { layoutDependent: true }>();
           for (const node of childrenGet(read)) {
             if (node.type !== 'toc') continue;
@@ -1240,171 +1242,17 @@ export const BaseTocPlugin = definePlugin({
         ) =>
           prev.blocks.size === next.blocks.size &&
           [...prev.blocks.keys()].every((key) => next.blocks.has(key)),
+        name: 'toc.pagination',
       },
-    },
-    { point: { id: 'dom.revealTarget' }, value: revealTocTarget },
+    }),
+    provide(contributionFacet, {
+      id: 'dom.revealTarget',
+      pluginKey: 'toc',
+      value: revealTocTarget,
+    }),
   ],
-  api: ({ editor, state }) => {
-    const st = state as {
-      readonly get: (key?: string) => unknown;
-    };
-    const readIntrospector = (): TocLayoutIntrospector | null =>
-      (st.get('layoutIntrospector') as TocLayoutIntrospector | null) ?? null;
-
-    const getHeadings = (): readonly Heading[] => {
-      const introspector = readIntrospector();
-      return extractOutline(childrenGet(editor)).map((item, idx) => {
-        const level = clampHeadingLevel(item.level);
-        const nodeKey = plateNodeKey(editor, item.path);
-        const key = nodeKey !== null ? String(nodeKey) : `heading-${idx}`;
-        const pageNumber =
-          resolvePageForHeadingEntry(editor, key, item.path, introspector)
-            ?.displayPageNumber ?? undefined;
-        return {
-          depth: level,
-          id: `heading-${idx}`,
-          key,
-          level,
-          ...(pageNumber !== undefined ? { pageNumber } : {}),
-          path: item.path,
-          title: item.text,
-          type: `h${level}`,
-        };
-      });
-    };
-
-    return {
-      collapseAll: (
-        options?: Readonly<{ kind?: string; maxDepth?: number }>
-      ): boolean => tocCollapseAll(editor, options),
-      expandAll: (): boolean => tocExpandAll(editor),
-      fold: (target: FoldTarget) => tocFold(editor, target),
-      unfold: (target: FoldTarget) => tocUnfold(editor, target),
-      unfoldAll: () => tocUnfoldAll(editor),
-      hoistState: () => tocHoistState(editor),
-      zoomOut: () => tocZoomOut(editor),
-      foldController: (): FoldController => tocFoldController(editor),
-      foldRegion: (target: FoldTarget): FoldRegionInfo | null =>
-        tocFoldRegion(editor, target),
-      foldSnapshot: (): FoldSnapshot | null => tocFoldSnapshot(editor),
-      getHeadings,
-      getHoistedId: (): string | null => tocGetHoistedId(editor),
-      headings: (): TocHeading[] =>
-        readTocHeadings({
-          editor,
-          state: editor,
-          introspector: readIntrospector(),
-        }),
-      hoist: (target: NodeKey | string): boolean => tocHoist(editor, target),
-      hoistController: (): HoistController => tocHoistController(editor),
-      isFolded: (target: FoldTarget): boolean => tocIsFolded(editor, target),
-      pageOfHeading: (
-        key: NodeKey | string,
-        introspector?: TocLayoutIntrospector | null
-      ): TocPageBlockLocation | null => {
-        const resolved =
-          introspector === undefined ? readIntrospector() : introspector;
-        return resolvePageForHeadingEntry(editor, key, undefined, resolved);
-      },
-      toggleFold: (target: FoldTarget): boolean =>
-        tocToggleFold(editor, target),
-      unhoist: (): void => {
-        tocUnhoist(editor);
-      },
-    };
-  },
-  commands: ({ editor }) => {
-    const insert = (
-      properties?: Readonly<Record<string, unknown>>,
-      options?: Readonly<Record<string, unknown>>
-    ): boolean => {
-      const children = childrenGet(editor);
-      const rawAt = options?.at;
-      let insertIndex = children.length;
-      if (typeof rawAt === 'number' && Number.isSafeInteger(rawAt)) {
-        insertIndex = Math.max(0, Math.min(children.length, rawAt));
-      } else if (Array.isArray(rawAt) && typeof rawAt[0] === 'number') {
-        insertIndex = Math.max(0, Math.min(children.length, rawAt[0]));
-      } else {
-        const sel = selectionGet(editor);
-        if (sel && 'anchor' in sel && typeof sel.anchor?.path[0] === 'number') {
-          insertIndex = Math.min(children.length, sel.anchor.path[0] + 1);
-        }
-      }
-      const tocNode: TocElement = {
-        ...properties,
-        children: [{ text: '' }],
-        type: 'toc',
-      };
-      const commit = editor.tx(
-        (tx) => {
-          nodesInsert(tx, [tocNode], { at: [insertIndex] });
-        },
-        { merge: false, origin: 'toc:insert' }
-      );
-      return commit !== null;
-    };
-
-    const upsert = (
-      properties?: Readonly<Record<string, unknown>>,
-      options?: Readonly<Record<string, unknown>>
-    ): boolean => {
-      const sel = selectionGet(editor);
-      let currentTocPath: Path | null = null;
-      if (sel) {
-        const candidatePath =
-          sel.kind === 'text'
-            ? sel.anchor.path.slice(0, 1)
-            : sel.kind === 'node' && sel.paths.length > 0
-              ? sel.paths[0]
-              : null;
-        if (candidatePath && candidatePath.length > 0) {
-          const node = nodeGet(editor, candidatePath, sel.root);
-          if (node && isElementNode(node) && node.type === 'toc') {
-            currentTocPath = candidatePath;
-          }
-        }
-      }
-      if (currentTocPath) {
-        if (properties && Object.keys(properties).length > 0) {
-          const commit = editor.tx(
-            (tx) => {
-              nodesSet(tx, properties, { at: currentTocPath, root: sel?.root });
-            },
-            { merge: false, origin: 'toc:upsert' }
-          );
-          return commit !== null;
-        }
-        return true;
-      }
-      return insert(properties, options);
-    };
-
-    return {
-      insert,
-      upsert,
-    };
-  },
   key: 'toc',
-  node: { type: 'toc', void: true },
   options: defaultTocOptions,
-  stateFields: (): BaseTocPluginState => ({
-    autoUnfoldOnSelection: true,
-    layoutIntrospector: null,
-  }),
-  update: (ctx) => {
-    const tx = ctx.tx as Transaction;
-    return {
-      insert: (
-        properties?: Readonly<Record<string, unknown>>,
-        options?: Readonly<Record<string, unknown>>
-      ): boolean => insertTocInTx(tx, properties, options),
-      upsert: (
-        properties?: Readonly<Record<string, unknown>>,
-        options?: Readonly<Record<string, unknown>>
-      ): boolean => upsertTocInTx(tx, properties, options),
-    };
-  },
 });
 
 function revealTocTarget(editor: Editor, target: Range | FoldTarget): boolean {
@@ -1453,7 +1301,7 @@ export function readTocHeadings(
     | Editor
     | {
         editor: Editor;
-        state: EditorRead | Reader;
+        state: Reader;
         introspector?: TocLayoutIntrospector | null;
       },
   options?: Readonly<{ maxDepth?: number }>
@@ -1462,29 +1310,34 @@ export function readTocHeadings(
     'editor' in input && 'state' in input
       ? input
       : { editor: input, state: input as Reader, introspector: null };
-  const entry = editor.kit.pluginsByKey.get('heading');
-  if (!entry) return [];
-  const portal =
-    typeof editor.plugin === 'function' ? editor.plugin(entry.handle) : null;
-  const readObj = portal ? Reflect.get(portal, 'read') : undefined;
-  const customLevel = readObj ? Reflect.get(readObj, 'level') : undefined;
-  const readHeadingLevel =
-    typeof customLevel === 'function'
-      ? (node: ElementNode): number | undefined =>
-          (customLevel as (n: unknown) => number | undefined)(
-            node.type === entry.elementType && node.type !== 'heading'
-              ? { ...node, type: 'heading' }
-              : node
-          )
-      : !portal && entry.handle.spec.read
-        ? (node: ElementNode): number | undefined =>
-            getHeadingLevel(
-              node.type === entry.elementType && node.type !== 'heading'
-                ? { ...node, type: 'heading' }
-                : node
-            ) ?? undefined
-        : null;
-  if (!readHeadingLevel) return [];
+  if (
+    !hasPlugin(editor, 'heading') ||
+    !facet(editor, pluginStoreFacet).has('heading')
+  ) {
+    return [];
+  }
+  const headingType =
+    pluginElementType(editor, { key: 'heading' }) ?? 'heading';
+  const customReadLevel = pluginOptions<BaseTocPluginOptions>(
+    editor,
+    'toc'
+  )?.readHeadingLevel;
+  const readHeadingLevel = (node: ElementNode): number | undefined => {
+    if (typeof customReadLevel === 'function') {
+      return customReadLevel(node);
+    }
+    if (node.type === 'summary') {
+      const raw = Number((node as Record<string, unknown>).level);
+      return Number.isFinite(raw) && raw >= 1 && raw <= 6
+        ? Math.floor(raw)
+        : undefined;
+    }
+    const normalized =
+      node.type === headingType && node.type !== 'heading'
+        ? { ...node, type: 'heading' }
+        : node;
+    return getHeadingLevel(normalized) ?? undefined;
+  };
   const result: TocHeading[] = [];
   const walk = (nodes: readonly Descendant[], top?: Descendant) => {
     for (const node of nodes) {

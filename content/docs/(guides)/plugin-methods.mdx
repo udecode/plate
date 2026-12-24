@@ -9,67 +9,52 @@ registries finish a descriptor with one terminal `.configure()` call, including
 
 ## Method map
 
-| Method | Use it for | Type behavior |
+| Helper | Use it for | Type behavior |
 | --- | --- | --- |
-| `.extend()` | Adapt an imported/prebuilt descriptor, use a constructor-inaccessible shared factory, or consume an earlier-stage type. | Widens the plugin type. |
+| `definePlugin()` | Author a composable plugin from `key`, optional `options`/`requires`/`conflicts`, and `build()`. | Infers the plugin handle and default options. |
 | `.configure()` | Override existing fields for one consumer. | Terminal and non-widening. |
 
-`definePlugin()` owns every independent author contribution:
+`definePlugin()` owns every author contribution through `build()`:
 
-| Field | Owns |
+| Contribution | Owns |
 | --- | --- |
-| `initialState` | The seed for this plugin's editor-local store. |
-| `api` | Factory for immutable plugin-scoped services. |
-| `read` | Snapshot or transaction-local reads. |
-| `selectors` | Pure state-first derivations, including React subscriptions. |
-| `update` | Transaction-bound plugin mutations. |
-| Editor fields | Read middleware, commands, corrections, state fields, effect types, contributions, lifecycle handlers, activation, and validation. |
-| `formats` | Plugin-owned format decoding and encoding. |
+| `provide(pluginStoreFacet, ...)` | Per-editor (`initialState`) and per-view (`initialViewState`) reactive stores. |
+| `nodeSchema` / `markSchema` / `propertySchema` / `schemaContribution` | Document schema elements, marks, properties, and relationships. |
+| `override(Command, ...)` | Overridable command interceptors (`InsertText`, `InsertBreak`, `Delete`, custom `defineCommand`). |
+| `keymap(...)`, `provide(inputRuleFacet, ...)` | Keyboard shortcuts and typing input rules. |
+| `provide(lifecycleFacet, ...)`, `provide(correctionFacet, ...)`, `provide(invariantFacet, ...)` | Editor lifecycle hooks, commit corrections, and admission invariants. |
+| `htmlRule` / `markdownRule` / `docxRule` / `plainTextRule` | Plugin-owned format decoding and encoding. |
 
-Ordinary callbacks receive their inferred [Plugin Context](/docs/plugin-context),
-including the capabilities appropriate to that field. Update contributions get
-the active `tx`. The `formats` field is deliberately narrower: its authoring
-callback receives only `defineFormats` and static schema bindings.
+## Author with `definePlugin`
 
-## Use constructor context
-
-Put independent fields and their context callbacks in the constructor. Use
-`.extend()` for an imported/prebuilt declaration or types introduced by an
-earlier stage.
+Return facet provisions, schema contributions, and command overrides from
+`build({ options })`, and export standalone helper functions alongside the
+plugin:
 
 ```tsx title="counter-plugin.tsx" showLineNumbers
-import { definePlugin, usePluginStore } from 'platejs/react';
-import { textInsert } from 'platejs';
+import { definePlugin, pluginStoreFacet, provide } from 'platejs';
+import { usePluginStore } from 'platejs/react';
 
 export type CounterPluginState = {
   value: number;
 };
 
-export const CounterPlugin = definePlugin('counter', {
-  api: ({ store }) => ({
-    isEmpty: () => store.get('value') === 0,
-  }),
-  initialState: {
-    value: 0,
-  } satisfies CounterPluginState,
-  selectors: {
-    doubled: (state, factor: number) => state.value * factor,
-    isEven: (state) => state.value % 2 === 0,
-  },
-  update: ({ store, tx }) => ({
-    insertLabel: () => {
-      textInsert(tx, `Count: ${store.get('value')}`);
-    },
-  }),
+export const CounterPlugin = definePlugin({
+  key: 'counter',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { value: 0 } satisfies CounterPluginState,
+      key: 'counter',
+    }),
+  ],
 });
 
 export function CounterValue() {
-  const doubled = usePluginStore(CounterPlugin, 'doubled', 2);
-  const isEven = usePluginStore(CounterPlugin, 'isEven');
+  const value = usePluginStore(CounterPlugin, (state) => state.value);
 
   return (
     <span>
-      {doubled} / {isEven ? 'even' : 'odd'}
+      {value * 2} / {value % 2 === 0 ? 'even' : 'odd'}
     </span>
   );
 }
@@ -79,16 +64,16 @@ Export standalone helper functions alongside the plugin so callers can import
 only what they use and compose directly inside transactions:
 
 ```ts title="counter-helpers.ts" showLineNumbers
-import { type Editor, type Transaction, textInsert } from 'platejs';
+import { type Editor, type Transaction, textInsert, getPluginStore } from 'platejs';
 
 import { CounterPlugin } from './counter-plugin';
 
 export function counterIsEmpty(editor: Editor): boolean {
-  return editor.plugin(CounterPlugin).store.get('value') === 0;
+  return getPluginStore(editor, CounterPlugin).get('value') === 0;
 }
 
 export function counterInsertLabel(editor: Editor): void {
-  const count = editor.plugin(CounterPlugin).store.get('value');
+  const count = getPluginStore(editor, CounterPlugin).get('value');
 
   editor.update((tx) => {
     textInsert(tx, `Count: ${count}`);
@@ -111,84 +96,75 @@ corrections, read middleware, state fields, effect types, contributions,
 lifecycle handlers, activation, and validation.
 
 ```ts title="single-line-plugin.ts" showLineNumbers
-import { definePlugin, editorCommands } from 'platejs';
+import { InsertBreak, definePlugin, override } from 'platejs';
 
-export const SingleLinePlugin = definePlugin('singleLine', {
-  commands: ({ handle }) => [
-    handle(editorCommands.insertBreak, ({ state }) =>
-      state.transaction(() => {})
-    ),
+export const SingleLinePlugin = definePlugin({
+  key: 'singleLine',
+  build: () => [override(InsertBreak, () => true)],
+});
+```
+
+Command overrides read transaction state through `tx` (such as `tx.getField(...)`
+for a state field) and delegate with `next()`:
+
+```ts title="trigger-plugin.ts" showLineNumbers
+import {
+  InsertBreak,
+  definePlugin,
+  defineStateField,
+  override,
+} from 'platejs';
+
+const triggerEnabled = defineStateField({
+  key: 'trigger.enabled',
+  history: 'ignore',
+  initial: () => true,
+});
+
+export const TriggerPlugin = definePlugin({
+  key: 'trigger',
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      if (!tx.getField(triggerEnabled)) return next();
+
+      return true;
+    }),
   ],
 });
 ```
 
-Command and correction callbacks receive their declared capability context. When one needs
-an earlier plugin-owned store, read, API, or update group, add one staged
-`.extend()` and close over that capability. Do not pass owner context through a
-new helper parameter:
+For an independently reusable Plate plugin, import `definePlugin` from `platejs`
+and declare dependencies through `requires`.
 
-```ts title="trigger-plugin.ts" showLineNumbers
-import { definePlugin, editorCommands } from 'platejs';
+### Command tokens and overrides
 
-export const TriggerPlugin = definePlugin('trigger', {
-  initialState: { enabled: true },
-}).extend(({ store }) => ({
-  commands: ({ handle }) => [
-    handle(editorCommands.insertBreak, ({ state }) => {
-      if (!store.get('enabled')) return false;
-
-      return state.transaction(() => {});
-    }),
-  ],
-}));
-```
-
-For an independently reusable Plate descriptor, import
-`definePlugin` from `platejs` and list the descriptor in
-`dependencies`.
-
-Plugin-specific and editor-wide host services share the root `api` channel;
-Plate projects that API under the plugin name. Do not publish the same
-implementation twice.
-
-### Pure command builders
-
-Use `defineCommand` from `platejs` when an action needs a typed, reusable intent
-that handlers can intercept. Its builder returns `false` or a frozen
-`TransactionSpec`. `state.transaction(...)` constructs that spec without
-publishing; `tx.run(descriptor, input)` applies the handled spec
-in one update and returns `undefined` when the editor refuses it. A command-backed one-shot update such as `tx.run(InsertText, ...)` runs the installed command handlers, while `tx.run(InsertText, ...)` writes directly inside an atomic transaction and never redispatches a command.
-
-Both `state.transaction(...)` and `state.transaction.extend(...)` callbacks
-must finish synchronously. A returned Promise or thenable throws and discards
-the draft. Complete asynchronous work before building the command.
-
-Use `handle(descriptor, handler)` for fallback policy. Returning `false` runs the
-next handler or descriptor default. Use `around(descriptor, handler)` when the
-policy must rewrite downstream input or compose a prefix. An `around` handler
-delegates only when it calls `next()` or `next.after(prefix)`; returning `false`
-rejects the command and stops fallback. `next.after(prefix)` evaluates downstream
-behavior against the state produced by that prefix. Plugin order determines
-handler order; the descriptor preserves input inference.
+Use `defineCommand(name, (tx, input) => ...)` from `platejs` when an action
+needs a typed, overridable intent. Execute commands inside an update with
+`tx.run(Command, input)`. Register interceptors with
+`override(Command, ({ input, next, tx }) => ...)` inside a plugin's `build()`
+array. Call `next()` (or `next(rewrittenInput)`) to delegate to the next
+override or the command's base implementation, or return directly to claim the
+command. Plugin order and optional `{ precedence }` determine handler order; the
+command token preserves input and return types.
 
 ### Refusals and preflight
 
 When an admission check rejects an update with `EditorRefusalError` (such as
 read-only mode, schema admission, locked blocks, field roles, Suggesting, or
 sync opening), Plate rolls back the draft and publishes no commit.
-`editor.update(...)` and `tx.run(...)` return `undefined` and
-notify refusal listeners instead of throwing. Unexpected faults such as
-`TypeError` are not refusals; they roll back the draft and rethrow.
+`editor.update(...)` returns `undefined` and notifies refusal listeners instead
+of throwing. Unexpected faults such as `TypeError` are not refusals; they roll
+back the draft and rethrow.
 
-Use `editor.update.result(policy?, fn)` when a caller needs to distinguish
+Use `updateResult(editor, fn, policy?)` when a caller needs to distinguish
 `committed`, `unchanged`, and `refused` outcomes without firing UI refusal
 listeners:
 
 ```ts title="refusal-handling.ts" showLineNumbers
 import { isLockRefusal } from 'platejs/lock';
-import { textInsert } from 'platejs';
+import { textInsert, updateResult } from 'platejs';
 
-const outcome = editor.update.result((tx) => {
+const outcome = updateResult(editor, (tx) => {
   textInsert(tx, 'Updated');
 });
 
@@ -200,10 +176,10 @@ if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
 Use `editor.can(fn)` to preflight availability before enabling a control or
 opening a dialog. It runs an isolated dry run through corrections, schema
 admission, and pure admission checks without committing, mutating live state, or
-notifying listeners. It works inside `editor.read(...)` and
-`useEditorSelector(...)`, catches only editor refusals (`EditorRefusalError`,
-schema admission, and read-only refusals), and rethrows programming errors. Pass
-pure transaction callbacks only.
+notifying listeners. It works inside `useEditorSelector(...)`, catches only
+editor refusals (`EditorRefusalError`, schema admission, and read-only
+refusals), and rethrows programming errors. Pass pure transaction callbacks
+only.
 
 ```ts title="preflight.ts" showLineNumbers
 import { InsertBreak, toggleMark } from 'platejs';
@@ -233,30 +209,20 @@ commands and plugins declare theirs.
   declarations have no effect.
 </Callout>
 
-A command declares `locate`. It maps each stored target through
-`place.location(target)` and returns `null` when a target has no place, so the
-command does nothing:
+A command receives `(tx, input)` and runs inside the active transaction:
 
 ```ts title="clear-highlight.ts" showLineNumbers
 import { defineCommand, type Location, nodesUnset } from 'platejs';
 
-export const clearHighlight = defineCommand<{ at?: Location }>(
+export const clearHighlight = defineCommand<{ at?: Location } | undefined>(
   'highlight.clear',
-  {
-    locate: (input, place) => {
-      if (input.at === undefined) return input;
+  (tx, input) => {
+    nodesUnset(tx, 'highlight', {
+      at: input?.at ?? [],
+      match: (node) => Boolean(Reflect.get(node, 'highlight')),
+    });
 
-      const at = place.location(input.at);
-
-      return at === null ? null : { ...input, at };
-    },
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
-        nodesUnset(tx, 'highlight', {
-          at: input.at ?? [],
-          match: (node) => Boolean(Reflect.get(node, 'highlight')),
-        });
-      }),
+    return true;
   }
 );
 ```
@@ -280,22 +246,7 @@ import {
   txSelection,
   type Location, marksAdd, nodesUnset, selectionCollapse } from 'platejs';
 
-export const HighlightPlugin = definePlugin('highlight', {
-  update: ({ tx }) => ({
-    clear: txLocate(locateAt(0), ({ at = [] }: { at?: Location } = {}) => {
-      nodesUnset(tx, 'highlight', {
-        at,
-        match: (node) => Boolean(Reflect.get(node, 'highlight')),
-      });
-    }),
-    setColor: txLocate(false, (color: string) => {
-      marksAdd(tx, 'highlight', color);
-    }),
-    toStart: txSelection(() => {
-      selectionCollapse(tx, { edge: 'start' });
-    }),
-  }),
-});
+export const HighlightPlugin = definePlugin({ key: 'highlight', build() { return []; } });
 ```
 
 | Helper | Use it for |
@@ -304,7 +255,7 @@ export const HighlightPlugin = definePlugin('highlight', {
 | `locateAt(index, ...keys)` | A `locate` for an options argument at `index` whose targets sit under `keys`, `at` by default. |
 | `txLocate(false, method)` | A method whose arguments hold no location. |
 | `txSelection(method)` | A method that only moves the selection. It runs on the stored document and throws if it changes content. |
-| `txOnly(method)` | A control that only changes the active transaction, such as `tx.history.merge()`. Call it on `tx`. A one-shot call through `editor.update.<plugin>` or a plugin portal throws. |
+| `txOnly(method)` | A control that only changes the active transaction, such as `tx.history.merge()`. Call it on `tx`. |
 
 On the review tree, the editor places a method's arguments in the proposed
 document when a call on the editor comes from outside a command or another
@@ -330,9 +281,26 @@ you call. A method called with no target runs in a view's own root, or where
 the caret is when you call it on the editor.
 
 ```ts
+import { type Editor, type Location, defineCommand, nodesUnset } from 'platejs';
+
+const clearHighlight = defineCommand<{ at?: Location } | undefined>(
+  'highlight.clear',
+  (tx, input) => {
+    nodesUnset(tx, 'highlight', {
+      at: input?.at ?? [],
+      match: (node) => Boolean(Reflect.get(node, 'highlight')),
+    });
+    return true;
+  }
+);
+
 // The caret sits in the `header` root.
-editor.update.highlight.clear(); // clears highlights across the header
-editor.update.highlight.clear({ at: bodyBlock }); // clears one primary-document block
+export function clearHeaderAndBody(editor: Editor, bodyBlock: Location) {
+  editor.update((tx) => {
+    tx.run(clearHighlight); // clears highlights across the header
+    tx.run(clearHighlight, { at: bodyBlock }); // clears one primary-document block
+  });
+}
 ```
 
 A call whose targets sit in two roots throws before the method runs.
@@ -343,25 +311,14 @@ function.
 
 ## Declare feature format mappings
 
-`formats` describes how one plugin's schema maps to semantic HTML, Markdown,
-structural plain text, and DOCX. Its narrow authoring callback exposes
-`defineFormats` and static schema bindings only, and works in both the
-constructor and `.extend()`.
+`formatFacet` helpers (`htmlRule`, `markdownRule`, `plainTextRule`, `docxRule`)
+describe how one plugin's schema maps to semantic HTML, Markdown, structural
+plain text, and DOCX inside `definePlugin({ key, build })`.
 
 ```ts title="strong-plugin.ts" showLineNumbers
-import { definePlugin, property } from 'platejs';
+import { definePlugin, property, schemaContribution } from 'platejs';
 
-export const StrongPlugin = definePlugin('strong', {
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      html: {
-        decode: () => true,
-        decodeOnly: true,
-        match: [{ tag: 'strong' }],
-      },
-    }),
-  schema: { mark: property.boolean() },
-});
+export const StrongPlugin = definePlugin({ key: 'strong', build() { return [schemaContribution({ mark: property.boolean() }, 'strong')]; } });
 ```
 
 Use `defineFormats(map)` for self mappings, `defineFormats(TargetPlugin, map)`
@@ -418,19 +375,17 @@ Configure a required dependency on its own descriptor and place that complete
 descriptor beside the owner in the app or registry plugin array.
 
 ```ts
+import { pluginStoreFacet, provide } from 'platejs';
+
 type CellPluginState = {
   padding: number;
 };
 
-const CellPlugin = definePlugin('cell', {
-  initialState: {
+const CellPlugin = definePlugin({ key: 'cell', build() { return [provide(pluginStoreFacet, { key: 'cell', initialState: {
     padding: 12,
-  } satisfies CellPluginState,
-});
+  } satisfies CellPluginState })]; } });
 
-const GridPlugin = definePlugin('grid', {
-  dependencies: [CellPlugin],
-});
+const GridPlugin = definePlugin({ key: 'grid', build() { return []; } });
 
 export const AppGridPlugins = [
   GridPlugin,

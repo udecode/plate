@@ -11,7 +11,10 @@ import {
   isElementNode,
   isTextNode,
   nodeText,
+  InsertData,
   InsertText,
+  override,
+  schemaContribution,
   nodesBlock,
   nodesGet,
   nodesRemove,
@@ -27,7 +30,7 @@ import {
   selectionGet,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
-import { domCommands, isHotkey } from 'platejs/dom';
+import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -60,23 +63,26 @@ const ParagraphType = 'paragraph';
 const CodeBlockType = 'code-block';
 const CodeIndent = '  ';
 
-const CodeBlockTextPastePlugin = definePlugin('codeBlockTextPaste', {
-  schema: {
-    elements: {
-      [CodeBlockType]: { content: schema.content.text({ max: 1, min: 1 }) },
-    },
-  },
-  commands: ({ around }) => [
-    around(domCommands.insertData, ({ input, next, state }) => {
-      const text = input.getData('text/plain');
+const CodeBlockTextPastePlugin = definePlugin({
+  key: 'codeBlockTextPaste',
+  build: () => [
+    schemaContribution(
+      {
+        elements: {
+          [CodeBlockType]: { content: schema.content.text({ max: 1, min: 1 }) },
+        },
+      },
+      'codeBlockTextPaste'
+    ),
+    override(InsertData, ({ input, next, tx }) => {
+      const text = input.getData?.('text/plain');
 
-      if (!text || nodesBlock(state)?.[0].type !== CodeBlockType) {
+      if (!text || nodesBlock(tx)?.[0].type !== CodeBlockType) {
         return next();
       }
 
-      return state.transaction((tx) => {
-        textInsert(tx, text.replace(/\r\n?/g, '\n'));
-      });
+      textInsert(tx, text.replace(/\r\n?/g, '\n'));
+      return true;
     }),
   ],
 });
@@ -234,7 +240,7 @@ const convertSelectionToCodeBlock = (editor: Editor) => {
   editor.update((tx) => {
     const selection = tx.selection();
 
-    if (!selection) return;
+    if (!selection || selection.kind !== 'text') return;
 
     const [start, end] = getOrderedPoints(selection);
     const startBlock = nodesBlock(tx, { at: start });
@@ -405,13 +411,13 @@ const insertCodeBlockBreak = (
     return false;
   }
 
-  const snapshot = editor.read((state) => ({
-    children: childrenGet(state),
-    selection: selectionGet(state),
-  }));
+  const snapshot = {
+    children: childrenGet(editor),
+    selection: selectionGet(editor),
+  };
   const { selection } = snapshot;
 
-  if (!selection) return false;
+  if (!selection || selection.kind !== 'text') return false;
 
   const [start, end] = getOrderedPoints(selection);
   const codeBlockPath = getCodeBlockPath(snapshot.children, start.path);
@@ -457,14 +463,15 @@ const preventLeadingCodeBlockBackspace = (
     return false;
   }
 
-  const snapshot = editor.read((state) => ({
-    children: childrenGet(state),
-    selection: selectionGet(state),
-  }));
+  const snapshot = {
+    children: childrenGet(editor),
+    selection: selectionGet(editor),
+  };
   const { selection } = snapshot;
 
   if (
     !selection ||
+    selection.kind !== 'text' ||
     !isSamePoint(selection.anchor, selection.focus) ||
     selection.anchor.offset !== 0
   ) {
@@ -494,13 +501,13 @@ const preventLeadingCodeBlockBackspace = (
 };
 
 const updateSelectedCode = (editor: CustomEditor, action: CodeIndentAction) => {
-  const snapshot = editor.read((state) => ({
-    children: childrenGet(state),
-    selection: selectionGet(state),
-  }));
+  const snapshot = {
+    children: childrenGet(editor),
+    selection: selectionGet(editor),
+  };
   const { selection } = snapshot;
 
-  if (!selection) {
+  if (!selection || selection.kind !== 'text') {
     return false;
   }
 

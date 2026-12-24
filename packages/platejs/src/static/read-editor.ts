@@ -1,7 +1,7 @@
 import { valueGet } from '../core';
 import { isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
-import type { CompiledKit } from '../core/plugins';
+import { registerStaticStoreOwner } from '../core/plugin-stores';
 import { createEditorState, type ReadState } from '../core/reader';
 import {
   type Descendant,
@@ -10,7 +10,7 @@ import {
   type NodeKey,
   type Path,
 } from '../core/types';
-import { EMPTY_STATIC_KIT } from './kit';
+import { EMPTY_STATIC_KIT, type StaticKit } from './kit';
 import type { StaticReactNode } from './types';
 
 function attachScopedReaderState(
@@ -42,110 +42,18 @@ function attachScopedReaderState(
 export function scopeStaticEditorToRoot(
   baseEditor: Editor | undefined,
   targetRoot: string | undefined,
-  fallbackEditor?: Editor
+  _fallbackEditor?: Editor
 ): Editor | undefined {
   if (!baseEditor) return baseEditor;
   const normalizedTarget =
     targetRoot && targetRoot.length > 0 ? targetRoot : 'main';
   const currentRoot = baseEditor?.state?.root ?? 'main';
-  let scoped: Editor = baseEditor;
-  if (normalizedTarget !== currentRoot) {
-    const baseRead = baseEditor.read as unknown as Record<string, unknown>;
-    const baseView =
-      baseRead?.view && typeof baseRead.view === 'object'
-        ? (baseRead.view as Record<string, unknown>)
-        : {};
-    const baseChildren =
-      typeof baseRead?.children === 'function'
-        ? (baseRead.children as (root?: string) => readonly Descendant[])
-        : undefined;
-    const baseNode =
-      typeof baseRead?.node === 'function'
-        ? (baseRead.node as (at: Path, root?: string) => Descendant | null)
-        : undefined;
-    const baseKey =
-      typeof baseRead?.key === 'function'
-        ? (baseRead.key as (target: unknown, root?: string) => NodeKey | null)
-        : undefined;
-    const baseNodes =
-      baseRead?.nodes && typeof baseRead.nodes === 'object'
-        ? (baseRead.nodes as Record<string, unknown>)
-        : undefined;
-    const scopedNodes = baseNodes
-      ? {
-          ...baseNodes,
-          ...(typeof baseNodes.get === 'function'
-            ? {
-                get: (at: unknown, opts?: Record<string, unknown>) =>
-                  (
-                    baseNodes.get as (
-                      a: unknown,
-                      o?: Record<string, unknown>
-                    ) => unknown
-                  )(
-                    at,
-                    opts?.root !== undefined
-                      ? opts
-                      : { ...opts, root: normalizedTarget }
-                  ),
-              }
-            : {}),
-        }
-      : undefined;
-    scoped = attachScopedReaderState(
-      {
-        ...baseEditor,
-        read: {
-          ...baseRead,
-          ...(baseChildren
-            ? {
-                children: (r?: string) =>
-                  baseChildren.call(baseRead, r ?? normalizedTarget),
-              }
-            : {}),
-          ...(baseNode
-            ? {
-                node: (at: Path, r?: string) =>
-                  baseNode.call(baseRead, at, r ?? normalizedTarget),
-              }
-            : {}),
-          ...(baseKey
-            ? {
-                key: (target: unknown, r?: string) =>
-                  baseKey.call(baseRead, target, r ?? normalizedTarget),
-              }
-            : {}),
-          ...(scopedNodes ? { nodes: scopedNodes } : {}),
-          view: {
-            ...baseView,
-            root: () => normalizedTarget,
-          },
-        },
-      },
-      baseEditor,
-      normalizedTarget === 'main' ? undefined : normalizedTarget
-    );
-  }
-  if (
-    fallbackEditor &&
-    fallbackEditor !== baseEditor &&
-    typeof fallbackEditor.plugin === 'function' &&
-    typeof scoped.plugin === 'function'
-  ) {
-    const scopedForPlugin = scoped;
-    return attachScopedReaderState(
-      {
-        ...scopedForPlugin,
-        plugin: (handle: any) => {
-          const live = fallbackEditor.plugin(handle);
-          return live?.installed ? live : scopedForPlugin.plugin(handle);
-        },
-      },
-      scopedForPlugin,
-      undefined
-    );
-  }
-  return scoped;
+  if (normalizedTarget === currentRoot) return baseEditor;
+  return attachScopedReaderState(
+    { ...baseEditor },
+    baseEditor,
+    normalizedTarget === 'main' ? undefined : normalizedTarget
+  );
 }
 
 type StaticRenderMemo = { deps: readonly unknown[]; result: StaticReactNode };
@@ -175,12 +83,12 @@ export function prefixKey(node: Descendant, previous: object | undefined) {
 
 export function withDocumentRead<T>(source: Editor | undefined, read: () => T) {
   if (!source) return read();
-  const keys = ['read', 'state', '~state'] as const;
+  const keys = ['state', '~state'] as const;
   const saved: Array<readonly [string, PropertyDescriptor]> = [];
   for (const k of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(source, k);
     if (!descriptor) {
-      if (k === 'read') {
+      if (k === 'state') {
         throw new Error(
           'Cannot guard source reads while a document view was reading'
         );
@@ -215,10 +123,10 @@ const staticViews = new WeakMap<Editor, WeakMap<Descendant, Editor>>();
 export function staticView(
   owner: Editor | undefined,
   doc: DocumentValue,
-  kit?: CompiledKit
+  kit?: StaticKit
 ): Editor {
   const first = doc.children[0];
-  if (!owner || !first || kit !== owner.kit) {
+  if (!owner || !first || kit?.plugins !== owner.state.plugins) {
     return createStaticReadEditor(doc, kit);
   }
   let views = staticViews.get(owner);
@@ -263,23 +171,12 @@ export function createStaticNodeKeyResolver() {
 
 export function createStaticReadEditor(
   doc: DocumentValue,
-  kit?: CompiledKit,
+  kit?: StaticKit,
   rootName = 'main',
   owner?: Editor
 ): Editor {
   const effectiveKit = kit ?? EMPTY_STATIC_KIT;
   const recordsMap = doc.records ?? {};
-  const resolveRecordSetName = (setOrName: unknown): string => {
-    if (typeof setOrName === 'string') return setOrName;
-    if (
-      setOrName &&
-      typeof setOrName === 'object' &&
-      typeof (setOrName as { readonly name?: unknown }).name === 'string'
-    ) {
-      return (setOrName as { readonly name: string }).name;
-    }
-    return '';
-  };
   const readChildrenForRoot = (root?: string): readonly Descendant[] =>
     root !== undefined && root !== 'main'
       ? root.length > 0 &&
@@ -302,273 +199,56 @@ export function createStaticReadEditor(
     }
     return cur;
   };
-  const pluginCache = new Map<string, Record<string, unknown>>();
   const nodeKey = createStaticNodeKeyResolver();
   const resolveStaticKey = (target: unknown, root?: string) =>
     nodeKey(Array.isArray(target) ? readNodeAt(target as Path, root) : target);
-  const collectEntries = (
-    nodes: readonly Descendant[],
-    prefix: Path,
-    out: Array<readonly [Descendant, Path]>
-  ): void => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const child = nodes[i];
-      const path = [...prefix, i];
-      out.push([child, path] as const);
-      if (isElementNode(child) && child.children.length > 0) {
-        collectEntries(child.children, path, out);
+  const getField: NonNullable<ReadState['getField']> = (field) => {
+    const f = field as {
+      key?: string;
+      initial: () => unknown;
+      persist?: { decode?: (raw: unknown) => unknown };
+    };
+    if (f.key) {
+      for (const name of ['shared-state', 'v4.registers']) {
+        const bucket = recordsMap[name];
+        if (!bucket || !Object.hasOwn(bucket, f.key)) continue;
+        const record = bucket[f.key];
+        if (!record || typeof record !== 'object' || !('value' in record)) {
+          continue;
+        }
+        const { value } = record;
+        const raw =
+          value && typeof value === 'object' && 'value' in value
+            ? value.value
+            : value;
+        return (f.persist?.decode ? f.persist.decode(raw) : raw) as ReturnType<
+          typeof field.initial
+        >;
       }
     }
+    return f.initial() as ReturnType<typeof field.initial>;
   };
   const readEditorObj: Record<string, unknown> = {
     destroy: () => {},
-    getPort: () => undefined,
+    getPort: (token: any) => owner?.getPort?.(token),
     getSession: () => ({
       selection: null,
       storedMarks: null,
       valueRef: doc,
     }),
     key: (target: unknown) => resolveStaticKey(target),
-    kit: effectiveKit,
     subscribe: () => () => {},
     subscribeCommit: () => () => {},
-    plugin: (handle: any) => {
-      const key =
-        typeof handle === 'string'
-          ? handle
-          : typeof handle?.key === 'string'
-            ? handle.key
-            : '';
-      if (key && pluginCache.has(key)) return pluginCache.get(key);
-      const entry = key ? effectiveKit.pluginsByKey.get(key) : undefined;
-      const rawInit = entry?.handle.spec.initialState;
-      const initStateObj: Record<string, unknown> = {
-        ...(typeof rawInit === 'function'
-          ? rawInit()
-          : rawInit && typeof rawInit === 'object'
-            ? rawInit
-            : {}),
-        ...(entry?.options &&
-        typeof (entry.options as { readonly initialState?: unknown })
-          .initialState === 'object' &&
-        (entry.options as { readonly initialState?: unknown }).initialState !==
-          null
-          ? (
-              entry.options as {
-                readonly initialState: Record<string, unknown>;
-              }
-            ).initialState
-          : {}),
-      };
-      if (owner && entry) {
-        Object.assign(initStateObj, owner.plugin(entry.handle).store.get());
-      }
-      const stateObj = {
-        get: (field?: string) =>
-          field === undefined ? initStateObj : initStateObj[field],
-        set: (patch: Record<string, unknown>) =>
-          Object.assign(initStateObj, patch),
-        snapshot: () => initStateObj,
-        subscribe: () => () => {},
-      };
-      const inst: Record<string, unknown> = {
-        api: {},
-        installed: Boolean(entry),
-        options: entry?.options ?? {},
-        read: {},
-        schema: {
-          type:
-            entry?.handle.spec.node?.type ?? handle?.spec?.node?.type ?? key,
-        },
-        state: stateObj,
-        store: stateObj,
-      };
-      if (entry) {
-        const ctx = {
-          editor: readEditorObj as unknown as Editor,
-          options: entry.options,
-          state: inst.state,
-        };
-        let apiObj: Record<string, unknown> = {};
-        let readObj: Record<string, unknown> = {};
-        if (typeof entry.handle.spec.api === 'function') {
-          try {
-            apiObj =
-              (entry.handle.spec.api(ctx as any) as Record<string, unknown>) ??
-              {};
-          } catch {
-            // Ignore api helpers that require live runtime capabilities
-          }
-        }
-        if (typeof entry.handle.spec.read === 'function') {
-          try {
-            readObj = entry.handle.spec.read(ctx) ?? {};
-          } catch {
-            // Ignore read helpers that require live runtime capabilities
-          }
-        }
-        inst.api = apiObj;
-        inst.read = { ...apiObj, ...readObj };
-      }
-      if (key) pluginCache.set(key, inst);
-      return inst;
-    },
-    read: {
-      children: readChildrenForRoot,
-      revision: () => 0,
-      schema: effectiveKit.schema,
-      view: { root: () => rootName },
-      getField: (field: {
-        key: string;
-        initial: () => unknown;
-        persist?: { decode?: (raw: unknown) => unknown };
-      }) => {
-        for (const name of ['shared-state', 'v4.registers']) {
-          const bucket = recordsMap[name];
-          if (!bucket || !Object.hasOwn(bucket, field.key)) continue;
-          const record = bucket[field.key];
-          if (!record || typeof record !== 'object' || !('value' in record)) {
-            continue;
-          }
-          const { value } = record;
-          const raw =
-            value && typeof value === 'object' && 'value' in value
-              ? value.value
-              : value;
-          return field.persist?.decode ? field.persist.decode(raw) : raw;
-        }
-        return field.initial();
-      },
-      key: (at: unknown, root?: string) => resolveStaticKey(at, root),
-      meta: () => doc.meta ?? {},
-      node: (at: Path, root?: string) => readNodeAt(at, root) ?? null,
-      nodes: {
-        above: (opts?: {
-          readonly at?: unknown;
-          readonly match?: (node: Descendant, path: Path) => boolean;
-          readonly root?: string;
-          readonly type?: unknown;
-        }) => {
-          const at = Array.isArray(opts?.at) ? (opts.at as Path) : null;
-          if (!at || at.length === 0) return undefined;
-          const want =
-            typeof opts?.type === 'string'
-              ? opts.type
-              : opts?.type && typeof opts.type === 'object'
-                ? ((
-                    opts.type as {
-                      readonly key?: string;
-                      readonly spec?: {
-                        readonly node?: { readonly type?: string };
-                      };
-                    }
-                  ).spec?.node?.type ??
-                  (opts.type as { readonly key?: string }).key)
-                : undefined;
-          for (let len = at.length; len >= 1; len -= 1) {
-            const candPath = at.slice(0, len);
-            const cand = readNodeAt(candPath, opts?.root);
-            if (!cand || !isElementNode(cand)) continue;
-            if (want && cand.type !== want) continue;
-            if (opts?.match && !opts.match(cand, candPath)) continue;
-            return [cand, candPath] as const;
-          }
-          return undefined;
-        },
-        blocks: (opts?: { readonly root?: string }) => {
-          const all: Array<readonly [Descendant, Path]> = [];
-          collectEntries(readChildrenForRoot(opts?.root), [], all);
-          return all.filter(([n]) => isElementNode(n));
-        },
-        entries: (opts?: { readonly root?: string }) => {
-          const all: Array<readonly [Descendant, Path]> = [];
-          collectEntries(readChildrenForRoot(opts?.root), [], all);
-          return all;
-        },
-        get: (at: any, opts?: any) => {
-          if (!Array.isArray(at)) return undefined;
-          const cur = readNodeAt(at, opts?.root);
-          if (!cur) return undefined;
-          if (opts?.type && isElementNode(cur)) {
-            const want =
-              typeof opts.type === 'string'
-                ? opts.type
-                : (opts.type?.spec?.node?.type ?? opts.type?.key);
-            if (want && cur.type !== want) return undefined;
-          }
-          return [cur, at] as const;
-        },
-      },
-      readOnly: () => true,
-      records: {
-        all: (setOrName: unknown) => {
-          const name = resolveRecordSetName(setOrName);
-          if (!isSafeObjectKey(name) || !Object.hasOwn(recordsMap, name)) {
-            return {};
-          }
-          return (recordsMap[name] ?? {}) as Record<string, unknown>;
-        },
-        get: (setOrName: unknown, id: string) => {
-          const name = resolveRecordSetName(setOrName);
-          if (
-            !isSafeObjectKey(name) ||
-            !isSafeObjectKey(id) ||
-            !Object.hasOwn(recordsMap, name)
-          ) {
-            return undefined;
-          }
-          const bucket = recordsMap[name] as
-            | Record<string, unknown>
-            | undefined;
-          return bucket && Object.hasOwn(bucket, id) ? bucket[id] : undefined;
-        },
-        has: (setOrName: unknown, id: string) => {
-          const name = resolveRecordSetName(setOrName);
-          if (
-            !isSafeObjectKey(name) ||
-            !isSafeObjectKey(id) ||
-            !Object.hasOwn(recordsMap, name)
-          ) {
-            return false;
-          }
-          const bucket = recordsMap[name] as
-            | Record<string, unknown>
-            | undefined;
-          return Boolean(bucket && Object.hasOwn(bucket, id));
-        },
-        list: (setOrName: unknown) => {
-          const name = resolveRecordSetName(setOrName);
-          if (!isSafeObjectKey(name) || !Object.hasOwn(recordsMap, name)) {
-            return [];
-          }
-          const bucket = recordsMap[name] as
-            | Record<string, unknown>
-            | undefined;
-          return bucket
-            ? Object.entries(bucket).map(([id, value]) => ({ id, value }))
-            : [];
-        },
-      },
-      root: (root: string) =>
-        root.length > 0 &&
-        isSafeObjectKey(root) &&
-        doc.roots &&
-        Object.hasOwn(doc.roots, root)
-          ? doc.roots[root]
-          : [],
-      selection: () => null,
-      value: () => doc,
-    },
-    use: (handle: any) => (readEditorObj.plugin as (h: any) => any)(handle),
   };
   const staticReadState: ReadState = {
     destroyed: false,
     doc,
     docVersion: 0,
-    getField: (readEditorObj.read as { getField: ReadState['getField'] })
-      .getField,
+    getFacet: effectiveKit.plugins.getFacet,
+    getField,
     getNodeKey: nodeKey,
     isProjected: false,
+    plugins: effectiveKit.plugins,
     readOnly: true,
     root: rootName === 'main' ? undefined : rootName,
     schema: effectiveKit.schema,
@@ -590,5 +270,6 @@ export function createStaticReadEditor(
       value: staticReadState,
     },
   });
+  if (owner) registerStaticStoreOwner(readEditorObj, owner);
   return readEditorObj as unknown as Editor;
 }

@@ -12,6 +12,7 @@ import {
   getEditableElement,
   nodesEntries,
   selectionGet,
+  hasPlugin,
 } from 'platejs';
 import {
   type Editor,
@@ -259,14 +260,14 @@ function MountedFontFamilyToolbarButton({
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
   const sharedRecentFonts = useRecentFonts(modelEditor);
-  const { installed } = editor.plugin(FontFamilyPlugin);
+  const installed = hasPlugin(editor, FontFamilyPlugin);
   const disabled = readOnly || !installed;
 
   const fontState = useEditorSelector(
     (current): { mixed: boolean; value: string } => {
-      const plugin = current.plugin(FontFamilyPlugin);
-
-      if (!plugin.installed) return { mixed: false, value: '' };
+      if (!hasPlugin(current, FontFamilyPlugin)) {
+        return { mixed: false, value: '' };
+      }
 
       const selection = selectionGet(current);
 
@@ -346,7 +347,7 @@ function MountedFontFamilyToolbarButton({
   const applyFont = (value: string | null) => {
     if (
       editor.state.readOnly ||
-      !editor.plugin(FontFamilyPlugin).installed ||
+      !hasPlugin(editor, FontFamilyPlugin) ||
       !selectionGet(editor)
     ) {
       return;

@@ -80,7 +80,7 @@ export function EditorContainer({
   }, [node]);
 
   useEffect(() => {
-    if (!node || !editor?.kit.pluginsByKey.has('trailingBlock')) {
+    if (!node || !editor?.state.plugins.pluginKeys.has('trailingBlock')) {
       return undefined;
     }
     let down: TrailingBlockPointerDown | null = null;

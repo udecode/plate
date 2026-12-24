@@ -8,12 +8,11 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  createEditorView,
+  createView,
   getEditorRuntimeOwner,
   type NamedRootKey,
   type NodeKey,
   type Range,
-  type Value,
   rangeStart,
   selectionRoot,
   focusEditor,
@@ -22,6 +21,8 @@ import {
   scrollEditorIntoView,
   selectionGet,
   selectionSet,
+  hasPlugin,
+  pluginShortcuts,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -95,11 +96,9 @@ const TARGET_LABELS: Record<CommentTarget['status'], string> = {
   unavailable: 'Target unavailable in this view',
 };
 
-const isPreviewing = (editor: Editor) => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  return authored.installed && authoredView(editor).preview !== undefined;
-};
+const isPreviewing = (editor: Editor) =>
+  hasPlugin(editor, AuthoredPlugin) &&
+  authoredView(editor).preview !== undefined;
 
 const readCommentTarget = (
   editor: Editor,
@@ -115,9 +114,7 @@ const readCommentTarget = (
   if (attachment?.type === 'change') {
     if (attachment.status === 'pending') {
       if (previewing) {
-        const authored = editor.plugin(AuthoredPlugin);
-
-        if (authored.installed) {
+        if (hasPlugin(editor, AuthoredPlugin)) {
           const blocks = authoredViewBlocks(
             editor,
             attachment.activeChangeId
@@ -161,13 +158,10 @@ const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
     return target.range;
   }
   const storedView = isPreviewing(owner)
-    ? createEditorView(
-        owner as Editor<Value, readonly [typeof AuthoredPlugin]>,
-        {
-          authored: { intent: 'edit' },
-          readOnly: true,
-        }
-      )
+    ? createView(owner, {
+        authored: { intent: 'edit' },
+        readOnly: true,
+      })
     : owner;
   const attachment = commentsAttachment(storedView, id);
   return attachment?.type === 'range' && attachment.status === 'attached'
@@ -184,7 +178,6 @@ export function CommentToolbarButton({
   className?: string;
 }) {
   const editor = useEditor();
-  const comments = editor.plugin(CommentsPlugin);
   const guard = useEditorActionGuard();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
@@ -198,10 +191,12 @@ export function CommentToolbarButton({
 
   const shortcutProps = useShortcutProps(
     { tooltip: 'Comment' },
-    comments.installed ? comments.shortcuts.comment?.keys : undefined
+    hasPlugin(editor, CommentsPlugin)
+      ? pluginShortcuts(editor, CommentsPlugin).comment?.keys
+      : undefined
   );
 
-  if (!comments.installed) return null;
+  if (!hasPlugin(editor, CommentsPlugin)) return null;
 
   return (
     <ToolbarButton
@@ -237,12 +232,10 @@ export function AllCommentsButton({
   // unavailable, so the dialog reads every thread through the page in the
   // same presentation.
   const editor = React.useMemo(
-    () => (readsPage ? current : createEditorView(current, { readOnly: true })),
+    () => (readsPage ? current : createView(current, { readOnly: true })),
     [current, readsPage]
   );
-  const comments = editor.plugin(CommentsPlugin);
-
-  if (!comments.installed) return null;
+  if (!hasPlugin(editor, CommentsPlugin)) return null;
 
   return (
     <AllCommentsButtonImpl className={className} editor={editor}>

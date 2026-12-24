@@ -63,15 +63,36 @@ export type DatabasePluginState = BaseDatabasePluginState & {
   useDatabaseList: () => readonly DatabaseSummary[];
 };
 
+/** Options accepted by `DatabasePlugin.configure(...)`. */
+export interface DatabasePluginOptions {
+  readonly initialState?:
+    | Partial<DatabasePluginState>
+    | (() => Partial<DatabasePluginState>);
+}
+
 /**
  * React database block plugin adding the `useDatabase` data-source injection
  * hook, `useDatabaseList` linked-view picker hook, and focus handoff state onto `BaseDatabasePlugin`.
  */
-export const DatabasePlugin = toReactPlugin(
-  BaseDatabasePlugin.extend({
-    renderStatic: (node, _childrenHtml, options) => {
+export const DatabasePlugin = toReactPlugin<DatabasePluginOptions>(
+  BaseDatabasePlugin as unknown as import('../../../core').PluginHandle<DatabasePluginOptions>,
+  {
+    initialState: (): DatabasePluginState => ({
+      aiAutofill: null,
+      entering: null,
+      exportBaseUrl: null,
+      exportSnapshots: null,
+      useDatabase: useNoDatabase,
+      useDatabaseList: useNoDatabaseList,
+    }),
+    renderStatic: (node: any, _childrenHtml: string, options: any) => {
       const { databaseId } = node;
-      const initialState = options.initialState as
+      const rawInitialState = options?.initialState;
+      const initialState = (
+        typeof rawInitialState === 'function'
+          ? rawInitialState()
+          : rawInitialState
+      ) as
         | {
             useDatabase?: {
               [memorySnapshot]?: MemoryDatabaseStoreLike['getSnapshot'];
@@ -84,15 +105,7 @@ export const DatabasePlugin = toReactPlugin(
           : null;
       return renderDatabaseStatic(node, snapshot);
     },
-    stateFields: (): DatabasePluginState => ({
-      aiAutofill: null,
-      entering: null,
-      exportBaseUrl: null,
-      exportSnapshots: null,
-      useDatabase: useNoDatabase,
-      useDatabaseList: useNoDatabaseList,
-    }),
-  })
+  }
 );
 
 const GROUPABLE_LAYOUTS = new Set<DatabaseLayout>([

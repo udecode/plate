@@ -1,15 +1,15 @@
 import { projectAuthoredDocument } from '../../../authored';
 import {
-  type AnyPlugin,
   type Descendant,
   type ElementNode as EditorElement,
-  type Path,
-  type Point,
-  type Range,
-  type SchemaIdentity,
   isElementNode,
   isTextNode,
+  type Path,
+  type Plugin,
+  type Point,
   pointCompare,
+  type Range,
+  type SchemaIdentity,
 } from '../../../core';
 import { PAGE_SETTINGS_FIELD_KEY } from '../../../pagination';
 import { abortReason, throwIfDocxAborted } from '../../internal/abort';
@@ -222,7 +222,7 @@ export type DocxImportOptions<TRetainSource extends boolean = false> =
     getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined;
     limits?: Partial<DocxImportLimits>;
     lossPolicy?: 'allow' | 'reject';
-    plugins: readonly AnyPlugin[];
+    plugins: readonly Plugin[];
     schema?: EditorApplicationSchema;
     signal?: AbortSignal;
   }> &
@@ -555,7 +555,7 @@ const MARK_FEATURE_NAME = (
 };
 
 const compileDocxImportTarget = <V extends Value>(
-  plugins: readonly AnyPlugin[],
+  plugins: readonly Plugin[],
   schema: EditorApplicationSchema | undefined
 ): DocxImportTarget<V> => {
   const capturedPlugins = Object.freeze([...plugins]);

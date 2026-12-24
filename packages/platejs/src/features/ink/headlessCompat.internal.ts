@@ -6,6 +6,7 @@ import {
   type DocumentValue,
   type Editor as CoreEditor,
   type ElementNode,
+  hasPlugin,
   isElementNode,
   isSafeObjectKey,
   type NodeKey,
@@ -79,9 +80,16 @@ export type {
   TextNode,
 };
 export type EditorCoreStateView = Readonly<{
-  nodes: CoreEditor['read']['nodes'];
+  nodes?: Readonly<{
+    blocks: (options?: any) => Iterable<NodeEntry<ElementNode>>;
+    byId: (
+      id: string
+    ) => Readonly<{ key: NodeKey; node: ElementNode; path: Path }> | undefined;
+    children: (root?: string) => readonly Descendant[];
+    get: (target: any, options?: any) => NodeEntry | undefined;
+  }>;
   schema: InkSchemaLike;
-  value: () => DocumentValue;
+  value?: () => DocumentValue;
 }>;
 export type EditorUpdatePolicy = Readonly<{
   history?: 'isolate' | 'merge' | 'push' | 'skip';
@@ -416,20 +424,7 @@ export const readAuthoredChangeBridge = (
   | undefined => {
   try {
     const owner = getInternalEditorRuntimeOwner(editor);
-    const authoredEntry = owner.kit?.pluginsByKey?.get('authored');
-    const inst = authoredEntry && owner.plugin(authoredEntry.handle);
-    const outcomeFn = inst?.installed
-      ? ((
-          Reflect.get(inst, 'read') as
-            | { readonly outcome?: (id: string) => unknown }
-            | undefined
-        )?.outcome ??
-        (
-          Reflect.get(inst, 'api') as
-            | { readonly outcome?: (id: string) => unknown }
-            | undefined
-        )?.outcome)
-      : undefined;
+    const hasAuthored = hasPlugin(owner, 'authored');
     const rawRecords = getRawDocumentValue(owner).records;
     const hasVerdictRecords = Boolean(
       rawRecords &&
@@ -437,11 +432,18 @@ export const readAuthoredChangeBridge = (
       (Object.hasOwn(rawRecords, 'authored-verdicts') ||
         Object.hasOwn(rawRecords, 'authored-outcomes'))
     );
-    if (!outcomeFn && !hasVerdictRecords) return undefined;
+    if (!hasAuthored && !hasVerdictRecords) return undefined;
     return {
       outcome: (changeId: string) => {
-        const direct = outcomeFn
-          ? normalizeOutcomeValue(outcomeFn(changeId))
+        const port = owner.getPort(AuthoredPolicyPort) as
+          | {
+              readonly reviewBridge?: {
+                readonly outcome?: (id: string) => unknown;
+              };
+            }
+          | undefined;
+        const direct = hasAuthored
+          ? normalizeOutcomeValue(port?.reviewBridge?.outcome?.(changeId))
           : undefined;
         if (direct !== undefined) return direct;
         if (!isSafeObjectKey(changeId)) return undefined;

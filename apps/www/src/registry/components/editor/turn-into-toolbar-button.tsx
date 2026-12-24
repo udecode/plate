@@ -43,6 +43,9 @@ import {
   codeBlockToggle,
   listSet,
   nodesSet,
+  hasPlugin,
+  pluginShortcuts,
+  pluginElementType,
 } from 'platejs';
 import { BaseCalloutPlugin, calloutToggle } from 'platejs/callout';
 import { BaseColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
@@ -135,9 +138,7 @@ type StructuralState = {
   quote: StructuralActionState;
 };
 
-const isContiguousSiblingRun = (
-  entries: ReturnType<Editor['read']['nodes']['blocks']>
-) => {
+const isContiguousSiblingRun = (entries: ReturnType<typeof nodesBlocks>) => {
   if (entries.length === 0) return false;
 
   const paths = entries.map(([, path]) => path).sort(pathCompare);
@@ -156,23 +157,18 @@ const isContiguousSiblingRun = (
 
 const hasWrapper = (
   editor: Editor,
-  entry: ReturnType<Editor['read']['nodes']['blocks']>[number],
+  entry: ReturnType<typeof nodesBlocks>[number],
   plugin:
     | typeof BaseBlockquotePlugin
     | typeof BaseCalloutPlugin
     | typeof BaseDetailsPlugin
-) => {
-  const portal = editor.plugin(plugin);
-
-  return (
-    portal.installed &&
-    (entry[0].type === portal.schema.type ||
-      !!nodesAbove(editor, {
-        at: entry[1],
-        type: plugin,
-      }))
-  );
-};
+) =>
+  hasPlugin(editor, plugin) &&
+  (entry[0].type === pluginElementType(editor, plugin) ||
+    !!nodesAbove(editor, {
+      at: entry[1],
+      type: plugin,
+    }));
 
 const getStructuralState = (editor: Editor): StructuralState => {
   const entries = readBlocks(editor, 'highest');
@@ -182,39 +178,40 @@ const getStructuralState = (editor: Editor): StructuralState => {
   const hasContainerNodeSelection = selectedEntries.some(([, selectedPath]) =>
     leafEntries.some(([, path]) => pathIsAncestor(selectedPath, path))
   );
-  const quote = editor.plugin(BaseBlockquotePlugin);
-  const callout = editor.plugin(BaseCalloutPlugin);
-  const details = editor.plugin(BaseDetailsPlugin);
-  const code = editor.plugin(BaseCodeBlockPlugin);
-  const columns = editor.plugin(BaseColumnGroupPlugin);
   const quoteActive =
-    quote.installed &&
+    hasPlugin(editor, BaseBlockquotePlugin) &&
     hasSelection &&
     entries.every((entry) => hasWrapper(editor, entry, BaseBlockquotePlugin));
-  const calloutMembership = callout.installed
+  const calloutMembership = hasPlugin(editor, BaseCalloutPlugin)
     ? leafEntries.map((entry) => hasWrapper(editor, entry, BaseCalloutPlugin))
     : [];
   const calloutActive =
     leafEntries.length > 0 && calloutMembership.every(Boolean);
   const calloutMixed = calloutMembership.some(Boolean) && !calloutActive;
-  const detailsMembership = details.installed
+  const detailsMembership = hasPlugin(editor, BaseDetailsPlugin)
     ? entries.map((entry) => hasWrapper(editor, entry, BaseDetailsPlugin))
     : [];
   const detailsActive = hasSelection && detailsMembership.every(Boolean);
-  const codeMembership = code.installed
-    ? entries.map(([node]) => !node.listType && node.type === code.schema.type)
+  const codeMembership = hasPlugin(editor, BaseCodeBlockPlugin)
+    ? entries.map(
+        ([node]) =>
+          !node.listType &&
+          node.type === pluginElementType(editor, BaseCodeBlockPlugin)
+      )
     : [];
   const codeActive = hasSelection && codeMembership.every(Boolean);
   const codeMixed = codeMembership.some(Boolean) && !codeActive;
-  const summary = editor.plugin(BaseDetailsSummaryPlugin);
   // codeBlock.toggle converts a Details title only on its own.
   const holdsTitleAndMore =
-    summary.installed &&
+    hasPlugin(editor, BaseDetailsSummaryPlugin) &&
     leafEntries.length > 1 &&
-    leafEntries.some(([node]) => node.type === summary.schema.type);
+    leafEntries.some(
+      ([node]) =>
+        node.type === pluginElementType(editor, BaseDetailsSummaryPlugin)
+    );
   const columnGroup =
-    columns.installed && entries.length === 1
-      ? entries[0][0].type === columns.schema.type
+    hasPlugin(editor, BaseColumnGroupPlugin) && entries.length === 1
+      ? entries[0][0].type === pluginElementType(editor, BaseColumnGroupPlugin)
         ? entries[0][0]
         : nodesAbove(editor, {
             at: entries[0][1],
@@ -227,14 +224,14 @@ const getStructuralState = (editor: Editor): StructuralState => {
     callout: {
       active: calloutActive,
       eligible:
-        callout.installed &&
+        hasPlugin(editor, BaseCalloutPlugin) &&
         !calloutMixed &&
         (calloutActive || !hasContainerNodeSelection),
     },
     code: {
       active: codeActive,
       eligible:
-        code.installed &&
+        hasPlugin(editor, BaseCodeBlockPlugin) &&
         !codeMixed &&
         !holdsTitleAndMore &&
         (selectedEntries.length > 0 || isContiguousSiblingRun(entries)),
@@ -246,19 +243,19 @@ const getStructuralState = (editor: Editor): StructuralState => {
             .length
         : 0,
       eligible:
-        columns.installed &&
+        hasPlugin(editor, BaseColumnGroupPlugin) &&
         (columnActive || (!hasContainerNodeSelection && entries.length === 1)),
     },
     details: {
       active: detailsActive,
       eligible:
-        details.installed &&
+        hasPlugin(editor, BaseDetailsPlugin) &&
         (detailsActive ||
           (!hasContainerNodeSelection && isContiguousSiblingRun(entries))),
     },
     quote: {
       active: quoteActive,
-      eligible: quote.installed && hasSelection,
+      eligible: hasPlugin(editor, BaseBlockquotePlugin) && hasSelection,
     },
   };
 };
@@ -365,7 +362,7 @@ const getRefusedItems = (editor: Editor) => {
         ),
         ...LEAF_FORMATS.filter(isListLeafFormat).filter(
           (format) =>
-            !editor.plugin(BaseListPlugin).installed ||
+            !hasPlugin(editor, BaseListPlugin) ||
             !editor.can((tx) => applyGridListFormat(tx, format))
         ),
       ]
@@ -373,32 +370,32 @@ const getRefusedItems = (editor: Editor) => {
   const state = getStructuralState(editor);
 
   if (
-    editor.plugin(BaseBlockquotePlugin).installed &&
+    hasPlugin(editor, BaseBlockquotePlugin) &&
     !editor.can((tx) => blockquoteToggle(tx))
   ) {
     refused.push('quote');
   }
   if (
-    editor.plugin(BaseCalloutPlugin).installed &&
+    hasPlugin(editor, BaseCalloutPlugin) &&
     !editor.can((tx) => calloutToggle(tx))
   ) {
     refused.push('callout');
   }
   if (
-    editor.plugin(BaseDetailsPlugin).installed &&
+    hasPlugin(editor, BaseDetailsPlugin) &&
     !editor.can((tx) => detailsToggle(tx))
   ) {
     refused.push('details');
   }
   if (
-    editor.plugin(BaseCodeBlockPlugin).installed &&
+    hasPlugin(editor, BaseCodeBlockPlugin) &&
     !editor.can((tx) => {
       codeBlockToggle(tx);
     })
   ) {
     refused.push('code');
   }
-  if (editor.plugin(BaseColumnGroupPlugin).installed) {
+  if (hasPlugin(editor, BaseColumnGroupPlugin)) {
     for (const count of [2, 3] as const) {
       if (state.columns.active && state.columns.count === count) continue;
 
@@ -521,13 +518,8 @@ export function TurnIntoToolbarButton({
   );
   const formatShortcut = useFormatShortcut();
   const headingLevels = useEditorSelector(getConfiguredHeadingLevels);
-  const list = editor.plugin(BaseListPlugin);
-  const quote = editor.plugin(BaseBlockquotePlugin);
-  const callout = editor.plugin(BaseCalloutPlugin);
-  const details = editor.plugin(BaseDetailsPlugin);
-  const code = editor.plugin(BaseCodeBlockPlugin);
-  const columns = editor.plugin(BaseColumnGroupPlugin);
-  const codeActive = code.installed && structural.code.active;
+  const codeActive =
+    hasPlugin(editor, BaseCodeBlockPlugin) && structural.code.active;
   const triggerLabel = codeActive ? 'Code' : getLeafFormatLabel(leafValue);
   const card = variant === 'card';
   const resolvedSide = card
@@ -555,7 +547,7 @@ export function TurnIntoToolbarButton({
     }
   );
 
-  if (list.installed) {
+  if (hasPlugin(editor, BaseListPlugin)) {
     LIST_LEAF_FORMATS.forEach(([type, itemLabel]) => {
       leafItems.push({
         icon: LIST_ICONS[type],
@@ -577,14 +569,16 @@ export function TurnIntoToolbarButton({
   }
 
   const structuralItems = [
-    ...(quote.installed
+    ...(hasPlugin(editor, BaseBlockquotePlugin)
       ? [
           {
             ...structural.quote,
             refused: refused.includes('quote'),
             icon: <QuoteIcon />,
             label: 'Quote',
-            shortcut: formatShortcut(quote.shortcuts.toggle?.keys),
+            shortcut: formatShortcut(
+              pluginShortcuts(editor, BaseBlockquotePlugin).toggle?.keys
+            ),
             onSelect: () => {
               const current = getStructuralState(editor).quote;
 
@@ -595,7 +589,7 @@ export function TurnIntoToolbarButton({
           },
         ]
       : []),
-    ...(callout.installed
+    ...(hasPlugin(editor, BaseCalloutPlugin)
       ? [
           {
             ...structural.callout,
@@ -605,10 +599,8 @@ export function TurnIntoToolbarButton({
             shortcut: undefined,
             onSelect: () => {
               const current = getStructuralState(editor).callout;
-              const portal = editor.plugin(BaseCalloutPlugin);
-
               if (
-                !portal.installed ||
+                !hasPlugin(editor, BaseCalloutPlugin) ||
                 !current.eligible ||
                 editor.state.readOnly
               ) {
@@ -620,7 +612,7 @@ export function TurnIntoToolbarButton({
           },
         ]
       : []),
-    ...(details.installed
+    ...(hasPlugin(editor, BaseDetailsPlugin)
       ? [
           {
             ...structural.details,
@@ -632,30 +624,27 @@ export function TurnIntoToolbarButton({
               const current = getStructuralState(editor).details;
 
               if (!current.eligible || editor.state.readOnly) return;
-
-              const portal = editor.plugin(BaseDetailsPlugin);
-
-              if (!portal.installed) return;
+              if (!hasPlugin(editor, BaseDetailsPlugin)) return;
 
               detailsToggle(editor);
             },
           },
         ]
       : []),
-    ...(code.installed
+    ...(hasPlugin(editor, BaseCodeBlockPlugin)
       ? [
           {
             ...structural.code,
             refused: refused.includes('code'),
             icon: <FileCodeIcon />,
             label: 'Code',
-            shortcut: formatShortcut(code.shortcuts.toggle?.keys),
+            shortcut: formatShortcut(
+              pluginShortcuts(editor, BaseCodeBlockPlugin).toggle?.keys
+            ),
             onSelect: () => {
               const current = getStructuralState(editor).code;
-              const portal = editor.plugin(BaseCodeBlockPlugin);
-
               if (
-                !portal.installed ||
+                !hasPlugin(editor, BaseCodeBlockPlugin) ||
                 !current.eligible ||
                 editor.state.readOnly
               ) {
@@ -667,7 +656,7 @@ export function TurnIntoToolbarButton({
           },
         ]
       : []),
-    ...(columns.installed
+    ...(hasPlugin(editor, BaseColumnGroupPlugin)
       ? ([2, 3] as const).map((count) => ({
           // Inside a group, the other count re-splits it into that many columns.
           active:
@@ -679,10 +668,8 @@ export function TurnIntoToolbarButton({
           shortcut: undefined,
           onSelect: () => {
             const current = getStructuralState(editor).columns;
-            const portal = editor.plugin(BaseColumnGroupPlugin);
-
             if (
-              !portal.installed ||
+              !hasPlugin(editor, BaseColumnGroupPlugin) ||
               !current.eligible ||
               editor.state.readOnly
             ) {

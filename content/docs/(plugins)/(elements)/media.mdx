@@ -342,11 +342,11 @@ a batch, authors keyed draft slots, and starts requests after the document
 transaction commits. A completed slot becomes an image, video, audio, or file node
 through the installed media plugin.
 
-Use `editor.plugin(UploadPlugin).update.submit(files)` for a new batch,
+Use `uploadSubmit(editor, files)` for a new batch,
 `{ slot: key }` for an existing draft, `{ kind }` to require a specific upload kind,
 or block placement options such as `{ after: key }`. Retry a failed live task in place
-with `editor.plugin(UploadPlugin).update.retry(key)` and cancel one task with
-`editor.plugin(UploadPlugin).api.cancel(key)`. Failed live tasks retain their local
+with `uploadRetry(editor, key)` and cancel one task with
+`uploadCancel(editor, key)`. Failed live tasks retain their local
 `File` for an explicit retry. Reloaded drafts have no local file and need a new
 selection. See [Upload files](/docs/upload) for setup, rules, task progress, and
 provider recipes.
@@ -492,11 +492,11 @@ installed `ImagePlugin`'s `isUrl` and `transformUrl` state before inserting.
 
 | Operation | Contract |
 | --- | --- |
-| `editor.plugin(UploadPlugin).update.submit(files, options)` | Validates and inserts one complete batch, then starts its upload requests after commit. |
-| `editor.plugin(UploadPlugin).update.retry(key)` | Retries a failed live task on `key` in place without re-running batch admission; reuses the uploaded URL on `completion-error`. |
-| `editor.plugin(UploadPlugin).api.cancel(key)` | Aborts the task owned by that live draft key. |
-| `editor.plugin(UploadPlugin).store.get('accept', kind)` | Returns effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
-| `editor.plugin(UploadPlugin).store.get('task', key)` | Returns `UploadTask` or `undefined`; its `file`, `getSnapshot`, and `subscribe` support progress and retry UI. |
+| `uploadSubmit(editor, files, options)` | Validates and inserts one complete batch, then starts its upload requests after commit. |
+| `uploadRetry(editor, key)` | Retries a failed live task on `key` in place without re-running batch admission; reuses the uploaded URL on `completion-error`. |
+| `uploadCancel(editor, key)` | Aborts the task owned by that live draft key. |
+| `uploadAccept(editor, kind)` | Returns effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
+| `uploadTask(editor, key)` | Returns `UploadTask` or `undefined`; its `file`, `getSnapshot`, and `subscribe` support progress and retry UI. |
 
 A task remains authoritative while its `NodeKey`, draft type, and `kind`
 remain live. Moving the draft preserves authority. Removal, retagging,

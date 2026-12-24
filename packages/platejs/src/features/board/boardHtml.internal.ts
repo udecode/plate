@@ -262,6 +262,7 @@ const renderBoardHtmlDiv = (
 
 export const createBoardHtmlCodec = (): CodecEntry =>
   ({
+    compilerCodec: true,
     decode: ({
       element,
       preserve = noop,
@@ -310,6 +311,7 @@ export const createBoardHtmlCodec = (): CodecEntry =>
 
 export const createBoardNoteHtmlCodec = (): CodecEntry =>
   ({
+    compilerCodec: true,
     decode: ({
       element,
       preserve = noop,
@@ -346,6 +348,7 @@ export const createBoardNoteHtmlCodec = (): CodecEntry =>
 
 export const createBoardTextHtmlCodec = (): CodecEntry =>
   ({
+    compilerCodec: true,
     decode: ({
       element,
       preserve = noop,
@@ -389,6 +392,7 @@ export const createBoardTextHtmlCodec = (): CodecEntry =>
 
 export const createBoardGeoHtmlCodec = (): CodecEntry =>
   ({
+    compilerCodec: true,
     decode: ({
       element,
       preserve = noop,
@@ -439,6 +443,7 @@ export const createBoardGeoHtmlCodec = (): CodecEntry =>
 
 export const createBoardImageHtmlCodec = (): CodecEntry =>
   ({
+    compilerCodec: true,
     decode: ({ element, preserve = noop }: BoardHtmlDecodeContext) => {
       const shape = decodeBoardShapeAttributes(element);
 
@@ -463,6 +468,7 @@ export const createBoardImageHtmlCodec = (): CodecEntry =>
 
 export const createBoardArrowHtmlCodec = (): CodecEntry =>
   ({
+    compilerCodec: true,
     decode: ({
       element,
       preserve = noop,
@@ -499,6 +505,7 @@ export const createBoardArrowHtmlCodec = (): CodecEntry =>
 
 export const createBoardFrameHtmlCodec = (): CodecEntry =>
   ({
+    compilerCodec: true,
     decode: ({ element, preserve = noop }: BoardHtmlDecodeContext) => {
       const frame = decodeBoardFrameAttributes(element);
 
@@ -520,6 +527,7 @@ export const createBoardFrameHtmlCodec = (): CodecEntry =>
 
 export const createBoardStrokeHtmlCodec = (): CodecEntry =>
   ({
+    compilerCodec: true,
     decode: ({
       element,
       preserve = noop,

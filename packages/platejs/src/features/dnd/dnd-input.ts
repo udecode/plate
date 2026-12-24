@@ -1,24 +1,27 @@
 import {
+  blockCount,
   type Descendant,
+  facet,
   getNodeAtDoc,
+  inputRuleFacet,
+  insertClipboardData,
   isElementNode,
   isTextNode,
-  type Path,
-  pathEquals,
-  type Point,
-  type TextSelection,
-  type Transaction,
-  pointsEnd,
-  pointsStart,
-  sliceReplace,
-  textInsertAt,
-  blockCount,
-  insertClipboardData,
   nodesGet,
-  valueGet,
   nodesInsert,
   nodesMove,
   nodesReplaceChildren,
+  type Path,
+  pathEquals,
+  type Point,
+  pointsEnd,
+  pointsStart,
+  sliceReplace,
+  slotFacet,
+  textInsertAt,
+  type TextSelection,
+  type Transaction,
+  valueGet,
 } from '../../core';
 import { getRawSession } from '../../core/commit-pipeline';
 import { isClipboardNode } from '../../dom/html-clipboard';
@@ -654,7 +657,9 @@ export const insertDroppedRichPayload: InputHandlers['insertDroppedRichPayload']
       (!html && /^https?:\/\/\S+$/i.test(text.trim()) ? text.trim() : null) ??
       (uriListUrl && /^https?:\/\/\S+$/i.test(uriListUrl) ? uriListUrl : null);
     if (droppedUrl) {
-      if (ctx.editor.kit.inputRules.some((r) => r.target === 'insertData')) {
+      if (
+        facet(ctx.editor, inputRuleFacet).some((r) => r.target === 'insertData')
+      ) {
         const rawTypes = Array.from(dt.types ?? []);
         const dropData =
           text && text.trim() === droppedUrl
@@ -815,7 +820,9 @@ export const handleDragOverTextRich: InputHandlers['handleDragOverTextRich'] = (
     return;
   }
   const types = new Set(Array.from(event.dataTransfer?.types ?? []));
-  if (types.has('Files') && ctx.editor.kit.slots.has('dragRuntime')) return;
+  if (types.has('Files') && facet(ctx.editor, slotFacet).has('dragRuntime')) {
+    return;
+  }
   if (
     (types.has('application/x-editor-fragment') ||
       types.has('text/html') ||

@@ -1,45 +1,56 @@
 import {
   AuthoredPolicyPort,
+  blocksInsert,
   cloneValue,
-  pathEquals,
-  pathStartsWith,
-  isTextNode,
-  type NodeSelectionType,
-  definePlugin,
+  correctionFacet,
+  Delete,
   type Descendant,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   escapeHtmlAttr,
   getNodeAtDoc,
   isElementNode,
+  isTextNode,
   LockPolicyPort,
-  type NodeKey,
-  type Path,
-  pluginNodeType,
-  type Transaction,
-  blocksInsert,
   nodeGet,
   nodeKey,
+  nodeSchema,
   nodesAbove,
   nodesBlock,
   nodesGet,
-  nodesIsContent,
-  nodesUnwrap,
-  pointsEnd,
-  pointsStart,
-  selectionGet,
-  selectionSet,
   nodesInsert,
+  nodesIsContent,
   nodesReplaceChildren,
   nodesSet,
+  nodesUnwrap,
+  type NodeKey,
+  type NodeSelectionType,
+  override,
+  type Path,
+  pathEquals,
+  pathStartsWith,
+  pointsEnd,
+  pointsStart,
+  provide,
+  renderStaticFacet,
+  ReplaceSlice,
+  selectionGet,
+  selectionSet,
+  type Transaction,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { evaluateSideTransfer } from '../../core/editor-read';
 import { flattenNestedGroups } from '../../core/flatten-nested-groups';
 import { findAncestor } from '../../core/node-query';
-import { transferVeto } from '../../core/plugin-points';
+import { defineBuiltinPlugin } from '../../core/plugin';
+import { transferAccept, transferVeto } from '../../core/plugin-points';
 import { TABLE_BOUNDARY_TYPES } from '../../core/selected-cells';
-import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
+import { evaluateSideTransfer } from '../../core/transfer-plan';
+import {
+  getTxDraft,
+  resolveEditorFromTarget,
+  TX_SURFACE_EDITOR,
+} from '../../core/tx-internal';
 import { parentAndIndex } from '../../core/tx-utils';
 import { ParagraphPlugin } from '../basic';
 
@@ -598,39 +609,49 @@ export const columnItemSelectAll = (target: Editor | Transaction): boolean =>
   runColumnItemOp(target, (ops) => ops.selectAll());
 
 /** Headless plugin defining individual column nodes inside column groups. */
-export const BaseColumnItemPlugin = definePlugin({
-  __nodeType: pluginNodeType<ColumnItemElement>(),
-  dependencies: [ParagraphPlugin],
-  update: (ctx) => createColumnItemTxOps(ctx.tx as Transaction),
-  dom: {
-    element: (el) => ({
-      attrs: {
-        'data-column-width':
-          typeof el.width === 'number' ? String(el.width) : undefined,
-      },
-      tag: 'div',
-    }),
-  },
-  key: 'column',
-  node: {
-    content: 'block+',
-    defaultChild: 'paragraph',
-    excludedChildren: ['columnGroup'],
-    properties: {
-      width: { kind: 'number', validate: (value: number) => value > 0 },
-    },
-    type: 'column',
-  },
-  options: defaultColumnOptions,
-  renderStatic: (node, childrenHtml) => {
-    const { width } = node as ColumnItemElement;
-    const attr =
-      typeof width === 'number'
-        ? ` data-column-width="${escapeHtmlAttr(String(width))}"`
-        : '';
-    return `<div data-column="true"${attr}>${childrenHtml}</div>`;
-  },
-});
+export const BaseColumnItemPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<BaseColumnPluginOptions>({
+    build: ({ options }) => [
+      nodeSchema(
+        {
+          content: 'block+',
+          defaultChild: 'paragraph',
+          excludedChildren: ['columnGroup'],
+          properties: {
+            width: { kind: 'number', validate: (value: number) => value > 0 },
+          },
+          type: 'column',
+        },
+        'column'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: (el) => ({
+          attrs: {
+            'data-column-width':
+              typeof el.width === 'number' ? String(el.width) : undefined,
+          },
+          tag: 'div',
+        }),
+        type: 'column',
+      }),
+      provide(renderStaticFacet, {
+        options,
+        render: (node, childrenHtml) => {
+          const { width } = node as ColumnItemElement;
+          const attr =
+            typeof width === 'number'
+              ? ` data-column-width="${escapeHtmlAttr(String(width))}"`
+              : '';
+          return `<div data-column="true"${attr}>${childrenHtml}</div>`;
+        },
+        type: 'column',
+      }),
+    ],
+    key: 'column',
+    options: defaultColumnOptions,
+    requires: [ParagraphPlugin],
+  });
 
 const NON_COLUMN_WRAPPABLE =
   /*#__PURE__*/
@@ -807,203 +828,210 @@ function isSideDropInput(input: unknown): input is Record<string, unknown> {
   );
 }
 
-/** Headless plugin providing multi-column layout blocks and commands. */
-export const BaseColumnGroupPlugin = definePlugin({
-  __nodeType: pluginNodeType<ColumnGroupElement>(),
-  contributions: [transferVeto.of(vetoColumnGroupInColumn)],
-  dependencies: [BaseColumnItemPlugin],
-  dom: {
-    element: () => ({
-      attrs: { 'data-column-group': 'true' },
-      tag: 'div',
-    }),
-  },
-  key: 'columnGroup',
-  node: { content: 'column+', contentMin: 2, type: 'columnGroup' },
-  options: defaultColumnOptions,
-  renderStatic: (_node, childrenHtml) =>
-    `<div data-column-group="true">${childrenHtml}</div>`,
-}).extend(() => ({
-  readMiddleware: ({ around }) => [
-    around('transfer.check', ({ editor, input, next }) => {
-      if (!isSideDropInput(input)) return next();
-      const plan = planSideDrop(editor, input, false);
-      return plan.admitted
-        ? { admitted: true, to: plan.targetEdge }
-        : { admitted: false, reason: plan.reason };
-    }),
-  ],
-  commands: ({ around }) => [
-    around('transfer.move', ({ editor, input, next }) => {
-      if (!isSideDropInput(input)) return next();
-      const plan = planSideDrop(editor, input, true);
-      if (!plan.admitted) {
-        return { reason: plan.reason, status: 'refused' as const };
-      }
-      const { column, side, targetEntry } = plan;
-      const [targetNode, targetPath] = targetEntry;
-      const copies = plan.sourceEntries.map(([node]) => cloneValue(node));
-      const pos = side === 'start' ? 0 : 1;
-      const adjusted = (column?.path ?? targetPath).slice();
-      const sameRoot = plan.fromRoot === plan.targetRoot;
-      return editor.tx(
-        (t) => {
-          for (let i = plan.sourceEntries.length - 1; i >= 0; i -= 1) {
-            const src = plan.sourceEntries[i][1];
-            const [parent, srcIdx] = parentAndIndex(src);
-            if (
-              sameRoot &&
-              src.length <= adjusted.length &&
-              pathStartsWith(adjusted, parent) &&
-              srcIdx < adjusted[src.length - 1]
-            ) {
-              adjusted[src.length - 1] -= 1;
-            }
-            nodesReplaceChildren(t, [], {
-              at: parent,
-              count: 1,
-              index: srcIdx,
-              root: plan.fromRoot,
-            });
-          }
-          const [destParent, targetIdx] = parentAndIndex(adjusted);
-          const index = targetIdx + (column ? pos : 0);
-          const weight = column?.weight ?? 50;
-          const moved = {
-            children: copies,
-            type: 'column',
-            ...(weight === 1 ? {} : { width: weight }),
-          };
-          const focusPath = [...destParent, index];
-          if (column) {
-            nodesInsert(t, [moved], {
-              at: [...destParent, index],
-              root: plan.targetRoot,
-            });
-          } else {
-            const kept = {
-              children: [cloneValue(targetNode)],
-              type: 'column',
-              width: 50,
-            };
-            nodesReplaceChildren(t, [], {
-              at: destParent,
-              count: 1,
-              index,
-              root: plan.targetRoot,
-            });
-            nodesInsert(
-              t,
-              [
-                {
-                  children: pos ? [kept, moved] : [moved, kept],
-                  type: 'columnGroup',
-                },
-              ],
-              { at: [...destParent, index], root: plan.targetRoot }
-            );
-            focusPath.push(pos);
-          }
-          const pt = pointsStart(t, [...focusPath, 0], plan.targetRoot);
-          if (pt) selectionSet(t, pt);
-        },
-        { merge: false, origin: 'transfer:move' }
-      )
-        ? { at: selectionGet(editor), status: 'moved' as const }
-        : { reason: 'policy', status: 'refused' as const };
-    }),
-    around('replaceSlice', ({ tx, editor, input, next }) => {
-      const slice = input?.slice;
-      if (
-        !Array.isArray(slice?.content) ||
-        !slice.content.some(containsGroup)
-      ) {
-        return next();
-      }
-      const sel = tx?.selection() ?? selectionGet(editor);
-      const at = input.at ?? (sel?.kind === 'text' ? sel.anchor : undefined);
-      const column =
-        at &&
-        nodesAbove(tx ?? editor, {
-          at,
-          type: 'column',
-          root: input.root ?? sel?.root,
-        });
-      const content = flattenNestedGroups(
-        slice.content,
-        'columnGroup',
-        'column',
-        Boolean(column)
-      );
-      return next({ ...input, slice: { ...slice, content } });
-    }),
-    around('delete', ({ tx, editor, input, next }) => {
-      const sel = tx?.selection() ?? selectionGet(editor);
-      if (
-        input?.at !== undefined ||
-        input?.direction === 'forward' ||
-        sel?.kind !== 'text' ||
-        sel.anchor.offset ||
-        sel.focus.offset ||
-        !pathEquals(sel.anchor.path, sel.focus.path)
-      ) {
-        return next();
-      }
-      const column = nodesAbove(tx ?? editor, {
-        at: sel.anchor,
-        type: 'column',
-        root: sel.root ?? undefined,
-      });
-      if (!column || column[0].children.length !== 1) return next();
-      const block = column[0].children[0];
-      if (
-        !isElementNode(block) ||
-        block.type !== 'paragraph' ||
-        block.listType ||
-        block.indent ||
-        !block.children.every((child) => isTextNode(child) && !child.text)
-      ) {
-        return next();
-      }
-      if (tx) {
-        return createColumnTxOps(tx, editor).removeColumn({ at: column[1] });
-      }
-      return (
-        editor.tx((writer) => {
-          createColumnTxOps(writer, editor).removeColumn({ at: column[1] });
-        }) !== null
-      );
-    }),
-  ],
-  corrections: [
-    {
-      correct: ({ entry: [node, path], tx, root: rawRoot }) => {
+function executeSideDropMove(editor: Editor, input: Record<string, unknown>) {
+  const plan = planSideDrop(editor, input, true);
+  if (!plan.admitted) {
+    return { reason: plan.reason, status: 'refused' as const };
+  }
+  const { column, side, targetEntry } = plan;
+  const [targetNode, targetPath] = targetEntry;
+  const copies = plan.sourceEntries.map(([node]) => cloneValue(node));
+  const pos = side === 'start' ? 0 : 1;
+  const adjusted = (column?.path ?? targetPath).slice();
+  const sameRoot = plan.fromRoot === plan.targetRoot;
+  return editor.tx(
+    (t) => {
+      for (let i = plan.sourceEntries.length - 1; i >= 0; i -= 1) {
+        const src = plan.sourceEntries[i][1];
+        const [parent, srcIdx] = parentAndIndex(src);
         if (
-          !isElementNode(node) ||
-          node.type !== 'columnGroup' ||
-          path.length < 2
+          sameRoot &&
+          src.length <= adjusted.length &&
+          pathStartsWith(adjusted, parent) &&
+          srcIdx < adjusted[src.length - 1]
         ) {
-          return;
+          adjusted[src.length - 1] -= 1;
         }
-        const root = typeof rawRoot === 'string' ? rawRoot : undefined;
-        const column = nodesAbove(tx, { at: path, type: 'column', root });
-        if (!column) return;
-        const parent = path.slice(0, -1);
-        const index = path.at(-1);
-        if (index === undefined) return;
-        const children = flattenNestedGroups(
-          [node],
+        nodesReplaceChildren(t, [], {
+          at: parent,
+          count: 1,
+          index: srcIdx,
+          root: plan.fromRoot,
+        });
+      }
+      const [destParent, targetIdx] = parentAndIndex(adjusted);
+      const index = targetIdx + (column ? pos : 0);
+      const weight = column?.weight ?? 50;
+      const moved = {
+        children: copies,
+        type: 'column',
+        ...(weight === 1 ? {} : { width: weight }),
+      };
+      const focusPath = [...destParent, index];
+      if (column) {
+        nodesInsert(t, [moved], {
+          at: [...destParent, index],
+          root: plan.targetRoot,
+        });
+      } else {
+        const kept = {
+          children: [cloneValue(targetNode)],
+          type: 'column',
+          width: 50,
+        };
+        nodesReplaceChildren(t, [], {
+          at: destParent,
+          count: 1,
+          index,
+          root: plan.targetRoot,
+        });
+        nodesInsert(
+          t,
+          [
+            {
+              children: pos ? [kept, moved] : [moved, kept],
+              type: 'columnGroup',
+            },
+          ],
+          { at: [...destParent, index], root: plan.targetRoot }
+        );
+        focusPath.push(pos);
+      }
+      const pt = pointsStart(t, [...focusPath, 0], plan.targetRoot);
+      if (pt) selectionSet(t, pt);
+    },
+    { merge: false, origin: 'transfer:move' }
+  )
+    ? { at: selectionGet(editor), status: 'moved' as const }
+    : { reason: 'policy', status: 'refused' as const };
+}
+
+/** Headless plugin providing multi-column layout blocks and commands. */
+export const BaseColumnGroupPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<BaseColumnPluginOptions>({
+    build: ({ options }) => [
+      nodeSchema(
+        { content: 'column+', contentMin: 2, type: 'columnGroup' },
+        'columnGroup'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: () => ({
+          attrs: { 'data-column-group': 'true' },
+          tag: 'div',
+        }),
+        type: 'columnGroup',
+      }),
+      provide(renderStaticFacet, {
+        options,
+        render: (_node, childrenHtml) =>
+          `<div data-column-group="true">${childrenHtml}</div>`,
+        type: 'columnGroup',
+      }),
+      transferVeto.of(vetoColumnGroupInColumn),
+      transferAccept.of({
+        check: (editor: Editor, input: unknown) => {
+          if (!isSideDropInput(input)) return undefined;
+          const plan = planSideDrop(editor, input, false);
+          return plan.admitted
+            ? { admitted: true as const, to: plan.targetEdge }
+            : { admitted: false as const, reason: plan.reason };
+        },
+        move: (editor: Editor, input: unknown) => {
+          if (!isSideDropInput(input)) return undefined;
+          return executeSideDropMove(editor, input);
+        },
+      }),
+      override(ReplaceSlice, ({ input, next, tx }) => {
+        const slice = input?.slice as
+          | { readonly content?: readonly Descendant[] }
+          | undefined;
+        if (
+          !Array.isArray(slice?.content) ||
+          !slice.content.some(containsGroup)
+        ) {
+          return next();
+        }
+        const editor = resolveEditorFromTarget(tx);
+        const sel = tx.selection() ?? selectionGet(editor);
+        const at = input.at ?? (sel?.kind === 'text' ? sel.anchor : undefined);
+        const column =
+          at &&
+          nodesAbove(tx, {
+            at,
+            root: input.root ?? sel?.root,
+            type: 'column',
+          });
+        const content = flattenNestedGroups(
+          slice.content,
           'columnGroup',
           'column',
-          true
+          Boolean(column)
         );
-        nodesReplaceChildren(tx, [], { at: parent, count: 1, index, root });
-        nodesInsert(tx, children, { at: [...parent, index], root });
-      },
-    },
-  ],
-  update: ({ tx, editor }) => createColumnTxOps(tx, editor),
-}));
+        return next({ ...input, slice: { ...slice, content } });
+      }),
+      override(Delete, ({ input, next, tx }) => {
+        const editor = resolveEditorFromTarget(tx);
+        const sel = tx.selection() ?? selectionGet(editor);
+        if (
+          input?.at !== undefined ||
+          input?.direction === 'forward' ||
+          sel?.kind !== 'text' ||
+          sel.anchor.offset ||
+          sel.focus.offset ||
+          !pathEquals(sel.anchor.path, sel.focus.path)
+        ) {
+          return next();
+        }
+        const column = nodesAbove(tx, {
+          at: sel.anchor,
+          root: sel.root ?? undefined,
+          type: 'column',
+        });
+        if (!column || column[0].children.length !== 1) return next();
+        const block = column[0].children[0];
+        if (
+          !isElementNode(block) ||
+          block.type !== 'paragraph' ||
+          block.listType ||
+          block.indent ||
+          !block.children.every((child) => isTextNode(child) && !child.text)
+        ) {
+          return next();
+        }
+        return createColumnTxOps(tx, editor).removeColumn({ at: column[1] });
+      }),
+      provide(correctionFacet, {
+        correct: ({ entry: [node, path], root: rawRoot, tx }) => {
+          if (
+            !isElementNode(node) ||
+            node.type !== 'columnGroup' ||
+            path.length < 2
+          ) {
+            return;
+          }
+          const root = typeof rawRoot === 'string' ? rawRoot : undefined;
+          const column = nodesAbove(tx, { at: path, root, type: 'column' });
+          if (!column) return;
+          const parent = path.slice(0, -1);
+          const index = path.at(-1);
+          if (index === undefined) return;
+          const children = flattenNestedGroups(
+            [node],
+            'columnGroup',
+            'column',
+            true
+          );
+          nodesReplaceChildren(tx, [], { at: parent, count: 1, index, root });
+          nodesInsert(tx, children, { at: [...parent, index], root });
+        },
+        pluginKey: 'columnGroup',
+      }),
+    ],
+    key: 'columnGroup',
+    options: defaultColumnOptions,
+    requires: [BaseColumnItemPlugin],
+  });
 
 export {
   BaseColumnGroupPlugin as ColumnGroupPlugin,

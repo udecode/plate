@@ -1,7 +1,7 @@
 import { AuthoredPlugin } from '../authored';
-import { type Descendant, definePlugin, type DocumentValue } from '../core';
+import { definePlugin } from '../core';
 import { createPlateDocProjection } from './projection';
-import { WorkspaceStore } from './store';
+import type { WorkspaceStore } from './store';
 
 export * from './client';
 export {
@@ -102,25 +102,14 @@ export interface WorkspacePluginOptions {
   readonly store?: WorkspaceStore;
 }
 
-const DEFAULT_WORKSPACE_OPTIONS: WorkspacePluginOptions = {};
+const DEFAULT_WORKSPACE_OPTIONS: WorkspacePluginOptions = {
+  store: undefined,
+};
 
 /** Plate plugin exposing document management and search over a `WorkspaceStore`. */
-export const WorkspacePlugin = definePlugin({
-  api: ({ options }) => {
-    const store = options.store ?? new WorkspaceStore();
-    return {
-      close: (id: string) => store.closeDocument(id),
-      getStore: () => store,
-      list: () => store.listDocuments(),
-      open: (
-        id: string,
-        initial: DocumentValue | readonly Descendant[],
-        title?: string
-      ) => store.openDocument(id, initial, title),
-      search: (query: string) => store.query(query),
-    };
-  },
-  dependencies: [AuthoredPlugin],
+export const WorkspacePlugin = definePlugin<WorkspacePluginOptions>({
+  build: () => [],
   key: 'workspace',
   options: DEFAULT_WORKSPACE_OPTIONS,
+  requires: [AuthoredPlugin],
 });

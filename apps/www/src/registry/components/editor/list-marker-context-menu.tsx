@@ -16,6 +16,7 @@ import {
   listContinue,
   listRestart,
   listSet,
+  hasPlugin,
 } from 'platejs';
 import {
   type Editor,
@@ -52,7 +53,7 @@ import {
 
 type MarkerHit = Readonly<{
   listType: Exclude<ListType, 'task'>;
-  node: ReturnType<Editor['api']['dom']['resolveNode']>;
+  node: ReturnType<typeof resolveNode>;
 }>;
 
 const isPointInListMarker = (
@@ -187,14 +188,14 @@ function ListMarkerContextMenuBody({
   const readOnly = useEditorReadOnly();
   const activeStyle = useEditorSelector(
     (current) =>
-      current.plugin(ListPlugin).installed
+      hasPlugin(current, ListPlugin)
         ? readSharedListStyle(current, listType)
         : '',
     { dependsOn: ['document', 'selection'] }
   );
   const activePresetId = useEditorSelector(
     (current) =>
-      current.plugin(ListPlugin).installed
+      hasPlugin(current, ListPlugin)
         ? readActivePresetId(
             current,
             listType,
@@ -370,7 +371,7 @@ export function ListMarkerContextMenu() {
     if (!doc) return undefined;
 
     const resolveHit = (event: MouseEvent) => {
-      if (editor.state.readOnly || !editor.plugin(ListPlugin).installed) {
+      if (editor.state.readOnly || !hasPlugin(editor, ListPlugin)) {
         return null;
       }
 

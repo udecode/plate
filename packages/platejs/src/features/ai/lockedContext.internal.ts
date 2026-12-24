@@ -4,6 +4,7 @@ import {
   type ElementNode,
   type Path,
   type Range,
+  type Selection,
   isElementNode,
   isTextNode,
   pathCommon,
@@ -117,7 +118,7 @@ const isContainerFullyCoveredByRange = (
  */
 export const resolveAISelectedBlocks = (
   editor: Editor,
-  explicitSelection?: ReturnType<Editor['read']['selection']>
+  explicitSelection?: Selection | null
 ): AISelectedBlocksResult => {
   const selectedNodes =
     explicitSelection === undefined ? selectionNodeEntries(editor) : [];
@@ -404,7 +405,7 @@ const trimRangeWhitespace = (editor: Editor, range: Range): Range => {
  */
 export const resolvePartialBlockSelection = (
   editor: Editor,
-  explicitSelection?: ReturnType<Editor['read']['selection']>
+  explicitSelection?: Selection | null
 ): AIPartialBlockSelection | null => {
   if (
     explicitSelection === undefined &&

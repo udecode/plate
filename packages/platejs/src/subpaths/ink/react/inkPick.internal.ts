@@ -1,4 +1,4 @@
-import { redo, undo } from '../../../core';
+import { hasPlugin, redo, undo } from '../../../core';
 import {
   inkAdd,
   inkCanRemoveMark,
@@ -1343,7 +1343,7 @@ export const attachInkRouter = ({
         ) {
           return;
         }
-        if (!editor.kit?.pluginsByKey?.has(HistoryPlugin.key)) return;
+        if (!hasPlugin(editor, HistoryPlugin)) return;
         if (tap.maxFingers === 2) {
           undo(editor);
           onGesture?.('undo');
