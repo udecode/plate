@@ -437,6 +437,7 @@ export const steps = [
     affected: runsScript(
       'tooling/formal/plate-react-trace-suite.tsx',
       'tooling/formal/',
+      'tooling/scripts/check-steps.mjs',
       'packages/platejs/src/react/'
     ),
   },

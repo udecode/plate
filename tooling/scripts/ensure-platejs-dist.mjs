@@ -3,7 +3,7 @@
 // only when dist outputs are missing or stale relative to tracked sources,
 // unless forced via --force, PLATE_FRESH=1, or PLATE_FORCE_BUILD=1.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -135,6 +135,87 @@ export function needsReleasePackagesBuild(
   return newestPlatejsInputMs(root) > distMin;
 }
 
+function touchDirFiles(dir, timestamp) {
+  if (!existsSync(dir)) return 0;
+  let touched = 0;
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const fullPath = join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile()) {
+        utimesSync(fullPath, timestamp, timestamp);
+        touched += 1;
+      }
+    }
+  }
+  return touched;
+}
+
+function newestSimplePackageInputMs(root, pkgDir) {
+  const absPkg = join(root, pkgDir);
+  let newest = walkMtimeBounds(join(absPkg, 'src'), {
+    excludeTests: true,
+  }).maxMs;
+  for (const configName of ['package.json', 'tsconfig.json', 'build.mjs']) {
+    const configPath = join(absPkg, configName);
+    if (existsSync(configPath)) {
+      const { mtimeMs } = statSync(configPath);
+      if (mtimeMs > newest) newest = mtimeMs;
+    }
+  }
+  return newest;
+}
+
+// Turbo cache restores unpack archived dist mtimes that can predate git checkout
+// source mtimes, tripping downstream mtime staleness gates such as
+// consumer-bundle-budget. Refresh restored dist mtimes right after a green build.
+export function refreshRestoredDistMtimes(
+  root = REPO_ROOT,
+  pkgNames = ['platejs', 'cli', 'test'],
+  nowMs = Date.now()
+) {
+  const refreshed = [];
+  const plateInputMs = newestPlatejsInputMs(root);
+
+  if (
+    pkgNames.includes('platejs') &&
+    detectStaleDist(root, { packagesOnly: true }).some(
+      (item) => item.artifact === 'packages/platejs/dist'
+    )
+  ) {
+    const stamp = new Date(Math.max(nowMs, plateInputMs + 1));
+    touchDirFiles(join(root, 'packages/platejs/dist'), stamp);
+    refreshed.push('platejs');
+  }
+  if (pkgNames.includes('cli') && needsCliDistBuild(root, { env: {} })) {
+    const cliInputMs = Math.max(
+      plateInputMs,
+      newestSimplePackageInputMs(root, 'packages/cli')
+    );
+    const stamp = new Date(Math.max(nowMs, cliInputMs + 1));
+    touchDirFiles(join(root, 'packages/cli/dist'), stamp);
+    refreshed.push('cli');
+  }
+  if (
+    pkgNames.includes('test') &&
+    needsReleasePackagesBuild(root, {
+      env: { PLATE_DIST_PREBUILT: 'platejs,cli' },
+    })
+  ) {
+    const testInputMs = Math.max(
+      plateInputMs,
+      newestSimplePackageInputMs(root, 'packages/test')
+    );
+    const stamp = new Date(Math.max(nowMs, testInputMs + 1));
+    touchDirFiles(join(root, 'packages/test/dist'), stamp);
+    refreshed.push('test');
+  }
+  return refreshed;
+}
+
 function runOrExit(command, args, cwd = REPO_ROOT) {
   const result = spawnSync(command, args, {
     cwd,
@@ -157,19 +238,24 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const buildCli = needsCliDistBuild(REPO_ROOT, { force });
       if (!buildPlate && !buildCli) {
         runOrExit('pnpm', ['--filter', '@platejs/test', 'build']);
+        refreshRestoredDistMtimes(REPO_ROOT, ['test']);
       } else {
         runOrExit('pnpm', ['plite:packages:build']);
+        refreshRestoredDistMtimes(REPO_ROOT, ['platejs', 'cli', 'test']);
       }
     }
   } else if (cli) {
     const buildPlate = needsPlateDistBuild(REPO_ROOT, { force });
     if (buildPlate) {
       runOrExit('pnpm', ['--filter', 'platejs', 'build']);
+      refreshRestoredDistMtimes(REPO_ROOT, ['platejs']);
     }
     if (buildPlate || needsCliDistBuild(REPO_ROOT, { force })) {
       runOrExit('bun', ['build.mjs'], join(REPO_ROOT, 'packages/cli'));
+      refreshRestoredDistMtimes(REPO_ROOT, ['cli']);
     }
   } else if (needsPlateDistBuild(REPO_ROOT, { force })) {
     runOrExit('pnpm', ['--filter', 'platejs', 'build']);
+    refreshRestoredDistMtimes(REPO_ROOT, ['platejs']);
   }
 }
