@@ -190,6 +190,8 @@ const nodeAtPath = (
 
 function LockRefusals({ unlockAction = true }: LockKitOptions) {
   const editor = useEditor();
+  const activeToastIdRef = React.useRef<string | null>(null);
+  const toastSeqRef = React.useRef(0);
   const lastToastAtRef = React.useRef(0);
   const lastToastKeyRef = React.useRef('');
   const pulseTimerRef = React.useRef<ReturnType<
@@ -319,6 +321,12 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
             }
           });
 
+        if (activeToastIdRef.current !== null) {
+          toast.dismiss(activeToastIdRef.current);
+        }
+        const nextToastId = `lock-refusal-${(toastSeqRef.current += 1)}`;
+        activeToastIdRef.current = nextToastId;
+
         toast.info(message, {
           action: canOfferUnlock
             ? {
@@ -341,7 +349,7 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
                 },
               }
             : undefined,
-          id: 'lock-refusal',
+          id: nextToastId,
         });
       }
     );

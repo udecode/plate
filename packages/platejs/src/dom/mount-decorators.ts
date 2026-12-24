@@ -73,7 +73,10 @@ export function buildRuntimeDecoratorPluginCtx(
 type RuntimeRead = {
   hasObserve: boolean;
   version: number;
-  values: WeakMap<Descendant, Map<string, readonly unknown[]>>;
+  values: WeakMap<
+    Descendant,
+    WeakMap<Descendant, Map<string, readonly unknown[]>>
+  >;
 };
 const runtimeReads = new WeakMap<Editor, WeakMap<object, RuntimeRead>>();
 const observedDecorators = new WeakMap<Editor, Map<object, number>>();
@@ -87,16 +90,6 @@ const hasObserverHooks = (decorate: unknown): boolean => {
   return (
     typeof obj?.observe === 'function' || typeof obj?.subscribe === 'function'
   );
-};
-
-const clearSubtreeCache = (
-  values: WeakMap<Descendant, Map<string, readonly unknown[]>>,
-  node: Descendant
-) => {
-  values.delete(node);
-  if (isElementNode(node)) {
-    for (const child of node.children) clearSubtreeCache(values, child);
-  }
 };
 
 export function resolveDecoratorRefreshBlocks(
@@ -159,7 +152,7 @@ export const invalidateRuntimeItems = (
   }
   for (const idx of dirtyBlocks) {
     const block = plateBlockAt(editor, idx, root);
-    if (block) clearSubtreeCache(source.values, block);
+    if (block) source.values.delete(block);
   }
 };
 
@@ -262,7 +255,8 @@ export function readRuntimeItems(
   decorate: unknown,
   node: Descendant,
   path: Path,
-  cache = true
+  cache = true,
+  root?: string
 ): readonly unknown[] {
   if (
     !decorate ||
@@ -296,9 +290,14 @@ export function readRuntimeItems(
       );
     }
   }
-  const paths = source
-    ? getOrInit(source.values, node, () => new Map())
+  const blockKey =
+    path.length === 1
+      ? node
+      : (plateBlockAt(editor, path[0], root ?? editor.state.root) ?? node);
+  const byNode = source
+    ? getOrInit(source.values, blockKey, () => new WeakMap())
     : undefined;
+  const paths = byNode ? getOrInit(byNode, node, () => new Map()) : undefined;
   const key = `${pluginKey}:${path.join(',')}`;
   const cached = paths?.get(key);
   if (cached) return cached;
@@ -329,10 +328,19 @@ const readDOMItems = (
   editor: Editor,
   { decorate, pluginKey }: RuntimeDecorator,
   node: Descendant,
-  path: Path
+  path: Path,
+  root?: string
 ) => {
   try {
-    return readRuntimeItems(editor, pluginKey, decorate, node, path, true);
+    return readRuntimeItems(
+      editor,
+      pluginKey,
+      decorate,
+      node,
+      path,
+      true,
+      root
+    );
   } catch {
     return [];
   }
@@ -402,12 +410,31 @@ function flattenDecorationAttrs(
   return { attrs, className: className || undefined };
 }
 
-function resolveDefaultAttributes(
-  decorate: unknown,
+function mergeAttrRecords(
+  base?: Record<string, unknown>,
+  override?: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  if (!base) return override ? { ...override } : undefined;
+  if (!override) return { ...base };
+  const merged: Record<string, unknown> = { ...base, ...override };
+  const cn = [
+    nonEmptyString(base.className),
+    nonEmptyString(override.className),
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (cn) merged.className = cn;
+  if (isObj(base.style) && isObj(override.style)) {
+    merged.style = { ...base.style, ...override.style };
+  }
+  return merged;
+}
+
+function evalAttributesSpec(
+  raw: unknown,
   item: Record<string, unknown>,
   range?: { readonly anchor: Point; readonly focus: Point }
 ): Record<string, unknown> | undefined {
-  const raw = asObject(decorate)?.attributes;
   if (typeof raw === 'function') {
     try {
       return asObject(
@@ -420,6 +447,19 @@ function resolveDefaultAttributes(
     }
   }
   return asObject(raw);
+}
+
+function resolveDefaultAttributes(
+  specs: readonly unknown[],
+  item: Record<string, unknown>,
+  range?: { readonly anchor: Point; readonly focus: Point }
+): Record<string, unknown> | undefined {
+  let merged: Record<string, unknown> | undefined;
+  for (const spec of specs) {
+    const next = evalAttributesSpec(spec, item, range);
+    if (next) merged = mergeAttrRecords(merged, next);
+  }
+  return merged;
 }
 
 interface InlineDecorationHostEntry {
@@ -589,7 +629,7 @@ export function createRuntimeDecorateTextLeaf(
       if (!entry) continue;
       const batches: Array<readonly unknown[]> = [];
       const collect = (node: Descendant, at: Path) => {
-        const items = readDOMItems(editor, entry, node, at);
+        const items = readDOMItems(editor, entry, node, at, root);
         if (items.length) batches.push(items);
       };
       collect(leaf, path);
@@ -597,6 +637,26 @@ export function createRuntimeDecorateTextLeaf(
         for (const [n, p] of getAncestors()) collect(n, p);
       }
       if (!batches.length) continue;
+      const attrSpecs: unknown[] = [];
+      const pushAttrSpec = (raw: unknown) => {
+        if (
+          raw !== undefined &&
+          (typeof raw === 'function' || isObj(raw)) &&
+          !attrSpecs.includes(raw)
+        ) {
+          attrSpecs.push(raw);
+        }
+      };
+      if (entry.pluginKey) {
+        for (const d of editor._runtimeDecorators ?? []) {
+          if (d?.pluginKey === entry.pluginKey) {
+            pushAttrSpec(asObject(d.decorate)?.attributes);
+          }
+        }
+        const plugin = editor.kit.pluginsByKey.get(entry.pluginKey);
+        pushAttrSpec(asObject(asObject(plugin?.options)?.decorate)?.attributes);
+      }
+      pushAttrSpec(asObject(entry.decorate)?.attributes);
       const seen = batches.length > 1 ? new Set<string>() : null;
       for (const batch of batches) {
         for (const item of batch) {
@@ -626,7 +686,7 @@ export function createRuntimeDecorateTextLeaf(
               if (seen.has(dk)) continue;
               seen.add(dk);
             }
-            const defaults = resolveDefaultAttributes(entry.decorate, item);
+            const defaults = resolveDefaultAttributes(attrSpecs, item);
             const { attrs, className } = flattenDecorationAttrs(
               defaults,
               asObject(item.attributes ?? item.attrs),
@@ -688,7 +748,7 @@ export function createRuntimeDecorateTextLeaf(
               if (seen.has(dk)) continue;
               seen.add(dk);
             }
-            const defaults = resolveDefaultAttributes(entry.decorate, item, {
+            const defaults = resolveDefaultAttributes(attrSpecs, item, {
               anchor: start,
               focus: end,
             });
@@ -734,7 +794,7 @@ export function createRuntimeDecorateTextLeaf(
             [aOff, fOff] = sliced;
           }
           const defaults = resolveDefaultAttributes(
-            entry.decorate,
+            attrSpecs,
             item,
             orderedRange
           );
@@ -799,7 +859,7 @@ export function createRuntimeNodeDecoratorSync({
     desired: Map<HTMLElement, Map<string, string>>
   ) => {
     for (const entry of nodeDecorators) {
-      for (const item of readDOMItems(editor, entry, block, [i])) {
+      for (const item of readDOMItems(editor, entry, block, [i], root)) {
         if (!isObj(item) || item.kind !== 'node' || !isObj(item.attributes)) {
           continue;
         }

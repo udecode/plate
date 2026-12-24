@@ -329,7 +329,15 @@ function readMergedRuntimeLeafDecorations(
     const batches: Array<readonly unknown[]> = [];
     const collect = (node: Descendant, at: Path) => {
       try {
-        const items = readRuntimeItems(editor, pluginKey, decorate, node, at);
+        const items = readRuntimeItems(
+          editor,
+          pluginKey,
+          decorate,
+          node,
+          at,
+          true,
+          root
+        );
         if (items.length) batches.push(items);
       } catch {
         // isolate failing plugin decorator

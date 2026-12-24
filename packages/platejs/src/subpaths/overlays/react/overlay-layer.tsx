@@ -309,7 +309,11 @@ function useOverlayState(session: ViewSession) {
     if (!decorationSources.length) return undefined;
     return editor.subscribe((commit) => {
       if (!commit.docChanged) return;
-      if (commit.sessionSwapped || commit.kitChanged) {
+      if (
+        commit.sessionSwapped ||
+        commit.kitChanged ||
+        commit.changed.has('structure')
+      ) {
         bumpDecoVersion(null);
         return;
       }
