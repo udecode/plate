@@ -111,7 +111,11 @@ export function rehypeComponent() {
           }
           if (node.name === 'ComponentSource') {
             try {
+              const titleAttr = getNodeAttributeByName(node, 'title')?.value as
+                | string
+                | undefined;
               let sourcePath: string | undefined = src;
+              let targetPath: string | undefined;
 
               if (!sourcePath) {
                 const component = getRegistryDefinition(name);
@@ -125,6 +129,7 @@ export function rehypeComponent() {
                   sourcePath = firstFile;
                 } else {
                   sourcePath = firstFile?.path;
+                  targetPath = firstFile?.target;
                 }
               }
 
@@ -133,9 +138,20 @@ export function rehypeComponent() {
               }
 
               const file = normalizeRegistryFilePath(sourcePath);
+              const language = path.extname(file).slice(1) || 'tsx';
+              const displayTitle = (
+                titleAttr ??
+                targetPath ??
+                sourcePath.replace(/^src\/registry\//, '') ??
+                path.basename(file)
+              ).replace(/^@(?=(?:components|hooks|lib|ui)\/)/, '');
 
               let source = fs.readFileSync(file, 'utf-8');
               source = fixImport(source);
+
+              const codeMeta = displayTitle
+                ? `title=${JSON.stringify(displayTitle)}`
+                : undefined;
 
               // Add code as children so that rehype can take over at build time.
               node.children?.push(
@@ -144,7 +160,7 @@ export function rehypeComponent() {
                     {
                       name: 'title',
                       type: 'mdxJsxAttribute',
-                      value: path.basename(file),
+                      value: displayTitle,
                     },
                   ],
                   children: [
@@ -155,8 +171,10 @@ export function rehypeComponent() {
                           value: source,
                         },
                       ],
+                      data: codeMeta ? { meta: codeMeta } : undefined,
                       properties: {
-                        className: ['language-tsx'],
+                        className: [`language-${language}`],
+                        ...(codeMeta ? { metastring: codeMeta } : {}),
                       },
                       tagName: 'code',
                     }),

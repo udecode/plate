@@ -17,8 +17,8 @@ export function ComponentSource({
   full: initialFull,
   internal,
   name,
-  src,
-  title,
+  src: _src,
+  title: _title,
   ...props
 }: React.HTMLAttributes<HTMLDivElement> & {
   full?: boolean;
@@ -32,52 +32,40 @@ export function ComponentSource({
   const [config] = useConfig();
   const packageManager = config.packageManager || 'pnpm';
 
-  const displaySrc = title ?? src?.split('/').pop() ?? `${name}.tsx`;
   const installCommand = name
     ? getRegistryInstallCommand(name, packageManager)
     : null;
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
+  const headerActions =
+    !internal && installCommand ? (
+      <Button
+        aria-label={`Copy ${installCommand}`}
+        className="h-7 gap-1.5 rounded-md bg-code px-2 font-mono text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-code-foreground"
+        size="sm"
+        title={installCommand}
+        type="button"
+        variant="ghost"
+        onClick={() => {
+          copyToClipboard(installCommand);
+        }}
+      >
+        {isCopied ? (
+          <Check className="size-3.5" />
+        ) : (
+          <Terminal className="size-3.5" />
+        )}
+        <span className="hidden sm:inline">CLI</span>
+      </Button>
+    ) : null;
+
   return (
     <div className="mt-4 mb-6">
-      <div className="flex">
-        {displaySrc && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="mb-0.5 w-fit px-4 py-1 text-sm font-medium text-foreground select-auto"
-            onClick={() => {
-              copyToClipboard(displaySrc, {
-                tooltip: 'Copied to clipboard',
-              });
-            }}
-          >
-            {displaySrc}
-          </Button>
-        )}
-
-        {!internal && installCommand && (
-          <div className="ml-auto flex items-center gap-2">
-            <Button
-              size="icon"
-              variant="secondary"
-              className={cn('flex h-7 px-1.5 shadow-none xl:w-auto')}
-              onClick={() => {
-                copyToClipboard(installCommand);
-              }}
-            >
-              {isCopied ? <Check /> : <Terminal />}
-
-              <span className="hidden xl:inline">{installCommand}</span>
-            </Button>
-          </div>
-        )}
-      </div>
-
       <CodeBlockWrapper
-        className={cn('overflow-hidden rounded-md', className)}
+        className={cn('overflow-hidden rounded-lg', className)}
         expandButtonTitle="Expand"
         full={full}
+        headerActions={headerActions}
         {...props}
       >
         {children}

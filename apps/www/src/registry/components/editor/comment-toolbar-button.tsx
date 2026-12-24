@@ -589,7 +589,12 @@ function AllCommentsDialog({
           {(['all', 'open', 'resolved', 'mine'] as const).map((value) => (
             <Button
               aria-pressed={filter === value}
-              className="capitalize"
+              className={cn(
+                'capitalize',
+                filter === value
+                  ? 'text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
               disabled={blocked}
               key={value}
               onClick={() => {

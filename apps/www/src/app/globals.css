@@ -519,21 +519,28 @@
   }
 
   [data-rehype-pretty-code-title] {
-    align-items: center;
-    gap: calc(var(--spacing) * 2);
+    position: relative;
     border-bottom: color-mix(in oklab, var(--border) 30%, transparent);
     border-bottom-width: 1px;
     border-bottom-style: solid;
     padding-block: calc(var(--spacing) * 2.5);
-    padding-inline: calc(var(--spacing) * 4);
+    padding-inline: calc(var(--spacing) * 4) calc(var(--spacing) * 12);
     font-size: var(--text-sm);
     font-family: var(--font-mono);
     color: var(--color-code-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  [data-rehype-pretty-code-title][data-file-icon-label],
+  [data-rehype-pretty-code-title][data-callout-title] {
+    padding-left: calc(var(--spacing) * 10);
   }
 
   [data-rehype-pretty-code-fragment]
     > [data-rehype-pretty-code-title][data-theme='light'] {
-    display: flex !important;
+    display: block !important;
   }
 
   [data-rehype-pretty-code-fragment]
@@ -550,16 +557,19 @@
   .dark
     [data-rehype-pretty-code-fragment]
     > [data-rehype-pretty-code-title][data-theme='dark'] {
-    display: flex !important;
+    display: block !important;
   }
 
   [data-rehype-pretty-code-title][data-file-icon-label]::before {
     content: attr(data-file-icon-label);
+    position: absolute;
+    top: 50%;
+    left: calc(var(--spacing) * 4);
+    transform: translateY(-50%);
     display: inline-flex;
     min-width: calc(var(--spacing) * 4);
     height: calc(var(--spacing) * 4);
     padding-inline: 2px;
-    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     border-radius: 1px;
@@ -574,10 +584,13 @@
 
   [data-rehype-pretty-code-title][data-callout-title]::before {
     content: '';
+    position: absolute;
+    top: 50%;
+    left: calc(var(--spacing) * 4);
+    transform: translateY(-50%);
     display: inline-block;
     width: calc(var(--spacing) * 4);
     height: calc(var(--spacing) * 4);
-    flex-shrink: 0;
     background-color: currentColor;
     mask-position: center;
     mask-repeat: no-repeat;

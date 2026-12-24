@@ -117,7 +117,12 @@ function CommentReviewTab() {
             >
               <Button
                 aria-pressed={view === 'comment-only'}
-                className="h-full px-2 text-xs"
+                className={cn(
+                  'h-full px-2 text-xs',
+                  view === 'comment-only'
+                    ? 'text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
                 size="sm"
                 type="button"
                 variant={view === 'comment-only' ? 'secondary' : 'ghost'}
@@ -128,7 +133,12 @@ function CommentReviewTab() {
               <Button
                 aria-label="Static snapshot"
                 aria-pressed={view === 'static'}
-                className="h-full px-2 text-xs"
+                className={cn(
+                  'h-full px-2 text-xs',
+                  view === 'static'
+                    ? 'text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
                 size="sm"
                 type="button"
                 variant={view === 'static' ? 'secondary' : 'ghost'}
@@ -148,33 +158,42 @@ function CommentReviewTab() {
 
 export default function CommentDemo({
   defaultTab = 'basic',
+  hideTabs = false,
 }: {
   defaultTab?: CommentDemoTab;
+  hideTabs?: boolean;
 }) {
   const [activeTab, setActiveTab] = React.useState<CommentDemoTab>(defaultTab);
 
   return (
     <div className="flex w-full flex-col" data-slot="comment-demo">
-      <div
-        aria-label="Comment demo views"
-        className="flex flex-wrap items-center gap-1 border-b bg-muted/30 px-2.5 py-1.5"
-        role="tablist"
-      >
-        {TABS.map((tab) => (
-          <Button
-            key={tab.id}
-            aria-selected={activeTab === tab.id}
-            className="h-7 px-2.5 text-xs"
-            role="tab"
-            size="sm"
-            type="button"
-            variant={activeTab === tab.id ? 'secondary' : 'ghost'}
-            onClick={() => setActiveTab(tab.id)}
-          >
-            {tab.label}
-          </Button>
-        ))}
-      </div>
+      {!hideTabs && (
+        <div
+          aria-label="Comment demo views"
+          className="flex flex-wrap items-center gap-1 border-b bg-muted/30 px-2.5 py-1.5"
+          role="tablist"
+        >
+          {TABS.map((tab) => (
+            <Button
+              key={tab.id}
+              aria-selected={activeTab === tab.id}
+              className={cn(
+                'h-7 px-2.5 text-xs',
+                activeTab === tab.id
+                  ? 'text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              role="tab"
+              size="sm"
+              type="button"
+              variant={activeTab === tab.id ? 'secondary' : 'ghost'}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </Button>
+          ))}
+        </div>
+      )}
       {activeTab === 'basic' && (
         <CommentDocTab ariaLabel="Comments document" snapshot={basicSnapshot} />
       )}

@@ -21,9 +21,9 @@ For comments alongside proposed edits, see [Discussion](/docs/discussion).
 - Session undo and redo for successful local thread creation
 - Overlapping threads and comments spanning text segments
 - Document-level discovery with instant search and **All**, **Open**, **Mine**, and **Resolved** filters
-- Thread rows in your own tables with quote-verified `CommentAnchor` records (`storage: 'external'`, default), or opt-in built-in CRDT record storage (`storage: 'crdt'`) for native real-time sync
-- Incremental remote sync via versioned `applyRemote({ upserts, deletes })` for external storage, or automatic document CRDT sync with `storage: 'crdt'`
-- App data on threads and messages, including per-message emoji reactions in the copied UI
+- Store threads in your own database with quote-verified anchors, or sync them directly inside the document
+- Incremental remote updates for external tables, or automatic convergence with built-in document sync
+- Custom app data on threads and messages, including per-message emoji reactions
 - Comments under another author, such as an AI
 - Read-only and preview-view commenting plus static highlights
 
@@ -112,7 +112,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 Click "up to 24 hours" to open both conversations. Edit the highlighted text, then undo and redo. Use the toolbar comments counter (such as **7 open**) to open **All comments** and find published conversations after their quoted text disappears.
 
-<ComponentPreview name="comment-demo" defaultTab="overlap" height="360px" caption="Edit text inside and around overlapping comment ranges to see anchors expand, contract, and survive undo." />
+<ComponentPreview name="comment-demo" defaultTab="overlap" hideTabs height="360px" caption="Edit text inside and around overlapping comment ranges to see anchors expand, contract, and survive undo." />
 
 Inserting text inside a range expands it; deleting text contracts it. Text inserted at either boundary stays outside. An intentional atomic replacement carries the target to its replacement text. Deleting the target and typing later is a separate edit, so the later text does not inherit the comment. Content that lands between a deleted range's ends can still join it, such as text typed into a paragraph the range emptied or a block moved into that spot. When no range can be shown, `attachment(id)` reports `unavailable`; **All comments** keeps the thread and its original excerpt reachable without a stale block badge. Undo and redo in the live session restore mapped coverage, including backward direction and overlaps.
 
@@ -124,7 +124,7 @@ Save a snapshot, change the document or add a comment, then reload. The fresh ed
 
 After saving, choose **Preview saved** to open the saved document with current conversations and that revision's targets. Threads created after the snapshot remain in the panel with unavailable targets.
 
-<ComponentPreview name="comment-demo" defaultTab="persistence" height="700px" caption="Create or reply to a comment to test async mutation handling, optimistic state, and reload persistence." />
+<ComponentPreview name="comment-demo" defaultTab="persistence" hideTabs height="700px" caption="Create or reply to a comment to test async mutation handling, optimistic state, and reload persistence." />
 
 Await the Comments mutation in `CommentComposer`'s `onSubmit` and treat only `status: 'applied'` as success. Preserve the rich-text input on rejection, abort, or an error, and block duplicate submissions while waiting. Configure persistence and authorization through `initialState.mutate`.
 
@@ -132,7 +132,7 @@ Await the Comments mutation in `CommentComposer`'s `onSubmit` and treat only `st
 
 Open the toolbar comments counter (**All comments**) or select text and click **Comment** in **Comment-only** mode to read, navigate, create threads, and reply. Document read-only prevents text edits and keeps comment creation out of document undo history. Conversation actions still record the editor's `userId`, and `mutate` still authorizes them. Switch to **Static snapshot** to paint the same initial anchors without thread controls.
 
-<ComponentPreview name="comment-demo" defaultTab="review" height="720px" caption="Reply or add comments in Comment-only mode, or switch to Static snapshot for read-only HTML highlights." />
+<ComponentPreview name="comment-demo" defaultTab="review" hideTabs height="720px" caption="Reply or add comments in Comment-only mode, or switch to Static snapshot for read-only HTML highlights." />
 
 Set `readOnly` on both `EditorRoot` and `Editor` to prevent document edits. Comment permissions remain an application decision; this example permits new comments and replies.
 

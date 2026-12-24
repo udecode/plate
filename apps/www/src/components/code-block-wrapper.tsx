@@ -43,12 +43,14 @@ export function CodeBlockWrapper({
   className,
   expandButtonTitle = 'Expand',
   full = false,
+  headerActions,
   onOpenChange,
   open = false,
   ...props
 }: React.HTMLAttributes<HTMLDivElement> & {
   expandButtonTitle?: string;
   full?: boolean;
+  headerActions?: React.ReactNode;
   onOpenChange?: (open: boolean) => void;
   open?: boolean;
 }) {
@@ -62,10 +64,25 @@ export function CodeBlockWrapper({
     setIsOverflowing(el.scrollHeight > 264);
   }, [children, full]);
 
+  const showCollapse = !full && isOverflowing && isOpened;
+  const titlePaddingClass =
+    headerActions && showCollapse
+      ? '[&_[data-rehype-pretty-code-title]]:pr-40 sm:[&_[data-rehype-pretty-code-title]]:pr-48'
+      : showCollapse
+        ? '[&_[data-rehype-pretty-code-title]]:pr-32'
+        : headerActions
+          ? '[&_[data-rehype-pretty-code-title]]:pr-20 sm:[&_[data-rehype-pretty-code-title]]:pr-28'
+          : undefined;
+
   if (full) {
     return (
-      <div className={cn('relative', className)} {...props}>
-        <div className="[&_pre]:my-0 [&>figure]:mt-0 [&>figure]:md:mx-0! [&>pre]:my-0">
+      <div className={cn('relative', titlePaddingClass, className)} {...props}>
+        {headerActions && (
+          <div className="absolute top-1.5 right-10 z-10 flex items-center gap-1">
+            {headerActions}
+          </div>
+        )}
+        <div className="[&_pre]:my-0 [&>[data-rehype-pretty-code-fragment]]:my-0 [&>figure]:mt-0 [&>figure]:md:mx-0! [&>pre]:my-0">
           {children}
         </div>
       </div>
@@ -76,36 +93,38 @@ export function CodeBlockWrapper({
     <Collapsible
       open={isOpened}
       onOpenChange={setOpen}
-      className={cn('group/collapsible relative', className)}
+      className={cn('group/collapsible relative', titlePaddingClass, className)}
       {...props}
     >
-      {isOverflowing && isOpened && (
-        <CollapsibleTrigger asChild>
-          <Button
-            size="sm"
-            variant="ghost"
-            className={cn(
-              'absolute top-3 right-11 z-10',
-              COLLAPSIBLE_BUTTON_CLASSNAME
-            )}
-          >
-            Collapse
-          </Button>
-        </CollapsibleTrigger>
+      {(headerActions || (isOverflowing && isOpened)) && (
+        <div className="absolute top-1.5 right-10 z-10 flex items-center gap-1">
+          {headerActions}
+          {isOverflowing && isOpened && (
+            <CollapsibleTrigger asChild>
+              <Button
+                size="sm"
+                variant="ghost"
+                className={COLLAPSIBLE_BUTTON_CLASSNAME}
+              >
+                Collapse
+              </Button>
+            </CollapsibleTrigger>
+          )}
+        </div>
       )}
       <CollapsibleContent
         ref={contentRef}
         forceMount
         className={cn(
           'relative overflow-hidden data-[state=closed]:max-h-64',
-          '[&>figure]:mt-0 [&>figure]:md:mx-0! [&>pre]:my-0 [&_pre]:my-0 group-data-[state=open]/collapsible:[&_pre]:max-h-[650px] group-data-[state=open]/collapsible:[&_pre]:overflow-y-auto'
+          '[&>[data-rehype-pretty-code-fragment]]:my-0 [&>figure]:mt-0 [&>figure]:md:mx-0! [&>pre]:my-0 [&_pre]:my-0 group-data-[state=open]/collapsible:[&_pre]:max-h-[650px] group-data-[state=open]/collapsible:[&_pre]:overflow-y-auto'
         )}
       >
         {children}
       </CollapsibleContent>
       {isOverflowing && !isOpened && (
         <CollapsibleTrigger
-          className={cn('rounded-b-md', COLLAPSED_CODE_OVERLAY_CLASSNAME)}
+          className={cn('rounded-b-lg', COLLAPSED_CODE_OVERLAY_CLASSNAME)}
         >
           {expandButtonTitle}
         </CollapsibleTrigger>

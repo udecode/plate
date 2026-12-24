@@ -14,12 +14,12 @@ docs:
 
 ## Features
 
-- **Inline Ask AI** (`AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar`) with detached Markdown draft previews for generation and minimal-diff suggestions for selection and multi-cell table edits.
-- **Sidebar `AgentChat`** built with AI SDK v7 `useChat`, `@` block mentions through `PromptEditor`, and tool call markers backed by editor tools.
-- **Headless document tools** (`getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, `parseEditorEdits`, `resolveAIContextRecords`) in `platejs/ai` with zero AI SDK or React dependencies, supporting async tool loops, synchronous `executeSync(...)` snapshots/edits, and staged `commitBranch(...)` merges.
-- **WebMCP registration** (`registerEditorTools`, `useWebMCP`) exposing a multiplexed tool catalog to browser agents and in-app MCP clients.
-- **Refreshable AI blocks and page AI chrome** (`AIBlockKit`, `AiBlockStaticKit`, `PageAiMenu`) for saved block prompts that refresh into tracked `AuthoredPlugin` suggestions and `CloudSafe`-gated Markdown copy/AI actions.
-- **Safety boundaries** including recursive `EditorLens` visibility confinement (`lens`), `<Locked ref="lN" />` placeholders for locked blocks, and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`).
+- **Inline Ask AI:** Generate drafts in a live Markdown preview, or edit selected text and table cells as reviewable suggestions.
+- **Sidebar agent chat:** Converse across turns, mention document blocks with `@`, and jump from tool markers straight to edits or comments.
+- **Headless editor tools:** Read, search, edit, and comment on documents from Node, background jobs, or any model SDK with no React or AI SDK dependency.
+- **Browser and MCP agents:** Expose editor tools to browser agents and in-app MCP clients, confined to suggestions by default.
+- **Refreshable AI blocks and page menu:** Save reusable prompt blocks that refresh as reviewable suggestions, and copy or share page Markdown with privacy checks.
+- **Safety boundaries:** Keep private and locked blocks hidden from the AI and block unapproved remote media URLs by default.
 
 </PackageInfo>
 

@@ -395,7 +395,9 @@ export const Pre = ({
           data-slot="copy-button"
           variant="ghost"
           className={cn(
-            'absolute top-3 right-2 size-7 bg-code text-code-foreground/70 shadow-[-10px_0_8px_2px_var(--color-code),10px_0_0_2px_var(--color-code)] hover:bg-muted hover:text-code-foreground focus-visible:text-code-foreground'
+            'absolute top-3 right-2 size-7 bg-code text-code-foreground/70 hover:bg-muted hover:text-code-foreground focus-visible:text-code-foreground',
+            !__withMeta__ &&
+              'shadow-[-10px_0_8px_2px_var(--color-code),10px_0_0_2px_var(--color-code)]'
           )}
           value={__rawString__}
           event={__event__}
