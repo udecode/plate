@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.147
+
+### Patch Changes
+
+- [`ae242d4`](https://github.com/udecode/plate/commit/ae242d4dfe2d8ca3cbed2c9232289c08b363f5bd) by [@zbeyens](https://github.com/zbeyens) – Avoid creating unused Playwright browser contexts for tests that do not request `page` or `context` while preserving failure-state capture across active contexts.
+
 ## 54.0.0-beta.146
 
 ## 54.0.0-beta.145
