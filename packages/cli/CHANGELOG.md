@@ -1,5 +1,12 @@
 # @platejs/cli
 
+## 54.0.0-beta.154
+
+### Patch Changes
+
+- [`cbf9d74`](https://github.com/udecode/plate/commit/cbf9d74d96de226004a1f16694c39748092d2e76) by [@zbeyens](https://github.com/zbeyens) –
+  - Remove the retired beta-only `plite-to-plate` codemod from `@platejs/cli`; use `plate codemod v53-to-v54` for Plate v53 upgrades.
+
 ## 54.0.0-beta.153
 
 ## 54.0.0-beta.152
