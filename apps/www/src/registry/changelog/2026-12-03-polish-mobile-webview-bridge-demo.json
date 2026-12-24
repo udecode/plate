@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "behavior",
-  "summary": "Redesign mobile WebView bridge demo into a Lisbon weekend note with a single host control bar and activity popover",
+  "summary": "Redesign mobile WebView bridge demo with a docked desktop bridge panel, reload restore proof, and edge-to-edge mobile layout",
   "targets": [
     {
       "name": "mobile-webview-bridge-demo",
@@ -30,7 +30,7 @@
     {
       "id": "2026-12-03-mobile-webview-bridge-redesign-demo-into-lisbon-83b9aa23",
       "kind": "behavior",
-      "summary": "Redesign mobile WebView bridge demo into a Lisbon weekend note with a single host control bar and activity popover",
+      "summary": "Redesign mobile WebView bridge demo into a Lisbon weekend note with a docked desktop Bridge panel, visible WebView reload restore proof, keyboard-dismissing Lock control, home-indicator clearance, and edge-to-edge mobile layout",
       "details": [],
       "migrationNotes": [],
       "targets": ["mobile-webview-bridge-demo"],
