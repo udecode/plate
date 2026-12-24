@@ -33,13 +33,14 @@ export const scenarios = {
     '',
     '<columnGroup>',
     '  <column>',
-    '    **Conversion:** Self-serve trial signups rose 28% after cutting onboarding to two steps.',
+    '    **Growth & conversion**',
+    '',
+    '    Trial signups rose 28% after onboarding dropped to two steps. Mid-market upgrades run 2.4x faster.',
     '  </column>',
     '  <column>',
-    '    **Retention:** Weekly active teams held 91% retention across the 60-day beta cohort.',
-    '  </column>',
-    '  <column>',
-    '    **Expansion:** Mid-market workspaces upgraded 2.4x faster once usage alerts went live.',
+    '    **Retention & scale**',
+    '',
+    '    Weekly active teams held 91% retention across the 60-day beta. Alerts land in under 5 seconds.',
     '  </column>',
     '</columnGroup>',
     '',
@@ -49,7 +50,7 @@ export const scenarios = {
     '2. Monitor alert delivery latency and support volume through Friday.',
     '3. Open general availability and publish the customer webinar replay.',
     '',
-    '**Next step:** sign off on final billing copy before Monday 09:00 UTC.',
+    '**Next step:** sign off on billing copy.',
   ].join('\n'),
   table: [
     '## Cloud Region Comparison',
@@ -138,19 +139,13 @@ export const previewOptions = [
 ] as const;
 
 export type Scenario = keyof typeof scenarios | 'custom';
-export type StreamStatus =
-  | 'finished'
-  | 'idle'
-  | 'paused'
-  | 'stopped'
-  | 'streaming';
+export type StreamStatus = 'finished' | 'idle' | 'paused' | 'streaming';
 export type PreviewMode = 'editable' | 'static';
 
 export const statusLabels: Record<StreamStatus, string> = {
   finished: 'Complete',
   idle: 'Ready',
   paused: 'Paused',
-  stopped: 'Stopped',
   streaming: 'Streaming',
 };
 
@@ -280,7 +275,7 @@ export function useMarkdownStreamPlayer({
     pausedRef.current = false;
   };
 
-  const finalize = (stream: Stream, nextStatus: 'finished' | 'stopped') => {
+  const finalize = (stream: Stream) => {
     if (streamRef.current !== stream) return;
 
     streamRef.current = null;
@@ -292,7 +287,7 @@ export function useMarkdownStreamPlayer({
     }
     publishSnapshot(stream.markdownStream.finish(), stream.markdownStream);
     stream.markdownStream.reset();
-    setStatus(nextStatus);
+    setStatus('finished');
   };
 
   const reset = () => {
@@ -352,7 +347,7 @@ export function useMarkdownStreamPlayer({
       }
     }
 
-    finalize(stream, 'finished');
+    finalize(stream);
   };
 
   // Renders the first `index` chunks at once; the full list parses strictly.
@@ -421,9 +416,6 @@ export function useMarkdownStreamPlayer({
       setScenario(next);
       setSource(scenarios[next]);
       navigate(nextChunks.length, nextChunks);
-    },
-    stop: () => {
-      if (streamRef.current) finalize(streamRef.current, 'stopped');
     },
     togglePlay: () => {
       if (status === 'streaming') {
@@ -513,9 +505,13 @@ const findLastText = (root: Element) => {
   return null;
 };
 
+const hasText = (element: Element) =>
+  Boolean(element.textContent?.replaceAll(/[\u200B\uFEFF]/g, '').trim());
+
 /**
- * Keeps a streaming preview at its end until the reader scrolls away, and
- * marks its last text with `data-editor-streaming-end` only while streaming.
+ * Keeps a streaming preview at its end until the reader scrolls away. Marks
+ * the last text with `data-editor-streaming-end` while streaming, and columns
+ * still waiting for text with `data-stream-empty` while active.
  * `away` says the reader sits above the end, and `scrollToEnd` re-pins.
  */
 export function useStreamFollow(status: StreamStatus) {
@@ -530,6 +526,7 @@ export function useStreamFollow(status: StreamStatus) {
   }>({ lastTop: 0, pinned: true, scroller: null, writtenTop: 0 });
   const previousStatus = useRef(status);
   const streaming = status === 'streaming';
+  const active = streaming || status === 'paused';
 
   // A layout effect, so the marker is gone before a finished preview paints.
   useLayoutEffect(() => {
@@ -545,8 +542,27 @@ export function useStreamFollow(status: StreamStatus) {
     let keyScrollUp = false;
 
     const isUserScrollActive = () => scrollbarDragging || keyScrollUp;
+    const followTargetTop = (scroller: HTMLElement) => {
+      const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      if (!streaming || !marked) return maxTop;
+
+      const scrollerRect = scroller.getBoundingClientRect();
+      const cursorBottom =
+        marked.getBoundingClientRect().bottom -
+        scrollerRect.top +
+        scroller.scrollTop;
+
+      return Math.max(
+        0,
+        Math.min(maxTop, Math.ceil(cursorBottom + 24 - scroller.clientHeight))
+      );
+    };
+    const distanceFromTarget = (scroller: HTMLElement) =>
+      streaming
+        ? Math.max(0, followTargetTop(scroller) - scroller.scrollTop)
+        : distanceToBottom(scroller);
     const scrollToBottom = (scroller: HTMLElement) => {
-      scroller.scrollTop = scroller.scrollHeight;
+      scroller.scrollTop = followTargetTop(scroller);
       state.writtenTop = scroller.scrollTop;
       state.lastTop = state.writtenTop;
     };
@@ -574,6 +590,11 @@ export function useStreamFollow(status: StreamStatus) {
         last?.setAttribute('data-editor-streaming-end', '');
         marked = last;
       }
+      if (active) {
+        for (const column of output.querySelectorAll('[data-slot="column"]')) {
+          column.toggleAttribute('data-stream-empty', !hasText(column));
+        }
+      }
       if (!scroller) return;
       if (streaming && state.pinned) {
         // A reader scroll whose event has not arrived yet still wins, while
@@ -581,20 +602,20 @@ export function useStreamFollow(status: StreamStatus) {
         if (
           isUserScrollActive() &&
           scroller.scrollTop !== state.writtenTop &&
-          distanceToBottom(scroller) > FOLLOW_SLACK
+          distanceFromTarget(scroller) > FOLLOW_SLACK
         ) {
           state.pinned = false;
         } else {
           scrollToBottom(scroller);
         }
       }
-      setAway(distanceToBottom(scroller) > FOLLOW_SLACK);
+      setAway(distanceFromTarget(scroller) > FOLLOW_SLACK);
     };
     const repin = () => {
       const scroller = resolve();
       if (!scroller) return;
 
-      state.pinned = distanceToBottom(scroller) <= FOLLOW_SLACK;
+      state.pinned = distanceFromTarget(scroller) <= FOLLOW_SLACK;
       setAway(!state.pinned);
     };
     const onScroll = (event: Event) => {
@@ -603,7 +624,7 @@ export function useStreamFollow(status: StreamStatus) {
 
       const top = scroller.scrollTop;
       const prevTop = state.lastTop;
-      const distance = distanceToBottom(scroller);
+      const distance = distanceFromTarget(scroller);
 
       state.lastTop = top;
       if (!streaming) {
@@ -707,6 +728,9 @@ export function useStreamFollow(status: StreamStatus) {
     return () => {
       observer.disconnect();
       marked?.removeAttribute('data-editor-streaming-end');
+      for (const column of output.querySelectorAll('[data-stream-empty]')) {
+        column.removeAttribute('data-stream-empty');
+      }
       output.removeEventListener('scroll', onScroll, { capture: true });
       output.removeEventListener('wheel', onWheel);
       output.removeEventListener('touchstart', onTouchStart);
@@ -719,7 +743,7 @@ export function useStreamFollow(status: StreamStatus) {
       win?.removeEventListener('mouseup', clearUserScroll);
       win?.removeEventListener('blur', clearUserScroll);
     };
-  }, [status, streaming]);
+  }, [active, status, streaming]);
 
   return {
     away,
