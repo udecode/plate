@@ -1,0 +1,15 @@
+---
+id: 2026-12-24-polish-line-height-demo
+date: 2026-12-24
+status: draft
+kind: fix
+summary: 'Polish the line height demo and toolbar button cold-open behavior'
+change: { 'type': 'source', 'date': '2026-12-24', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-24-line-height-toolbar-polish-demo-button-cold-4b6d9c76","kind":"fix","migrationNotes":[]} -->
+
+- **`line-height-toolbar-button`**: Fall back to the first block when opened without a selection, keep the active selection visible while the menu is open, align all menu rows and custom point inputs on one left edge inside a `w-70` menu with a `Line height` label, disable `Reset` when no paragraph spacing is set, style `Apply` as the primary button, and support an optional `showLabel` readout (`Spacing <value>`).
+- **`line-height-demo`**: Replace placeholder copy with an editorial draft ("The Reading Room at Low Tide") demonstrating double-spaced body paragraphs, compact `1.2` excerpts and citations, `spaceBefore`/`spaceAfter`, and `keepWithNext`, align the toolbar with the editor column, and seed selection below the open menu for immediate cold-click reflow.

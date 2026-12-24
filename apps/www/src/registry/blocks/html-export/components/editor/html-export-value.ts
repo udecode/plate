@@ -1536,24 +1536,28 @@ export const htmlExportValue: EditorDocumentValue = {
       level: 2,
       children: [
         {
-          text: 'Line Height',
+          text: 'The Reading Room at Low Tide',
         },
       ],
     },
     {
       type: 'paragraph',
+      lineHeight: 1.2,
+      spaceAfter: 16,
       children: [
         {
-          text: 'This paragraph uses the default line height. Select a block and pick a value in the toolbar to change the spacing between its lines.',
+          text: 'Second draft for the spring issue. A former customs house is now a public library, and the tide decides where its readers sit.',
         },
       ],
     },
     {
-      type: 'paragraph',
-      lineHeight: 1.5,
+      type: 'heading',
+      level: 3,
+      keepWithNext: true,
+      spaceBefore: 20,
       children: [
         {
-          text: 'This paragraph uses a line height of 1.5, which gives long text a little more room to breathe.',
+          text: '1. Arriving by water',
         },
       ],
     },
@@ -1562,7 +1566,59 @@ export const htmlExportValue: EditorDocumentValue = {
       lineHeight: 2,
       children: [
         {
-          text: 'This paragraph uses a line height of 2, which doubles the spacing between its lines.',
+          text: 'The ferry still lands where the customs officers once counted barrels, so most visitors meet the library from below. At low water the stone steps run eleven treads down to the mud, and the building looks a full storey taller than it does at noon. The architects kept every tread, including the four that spend half the day under water. A board beside the lowest one gives the time of the next high tide in chalk.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      lineHeight: 1.2,
+      spaceAfter: 12,
+      spaceBefore: 12,
+      children: [
+        {
+          text: 'Field notebook, 6 March, 7:40 a.m. Tide out. Nine people in the room and nobody at the desks. They have pulled their chairs to the north window to watch the channel fill, and the librarian no longer objects.',
+          italic: true,
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      lineHeight: 2,
+      children: [
+        {
+          text: 'The north window is the only large opening in the room, and it was nearly left out. The first scheme lit the shelves from above and treated the estuary as a view to be rationed. A winter of site visits changed that: the water throws a slow, moving light across the ceiling, and readers follow it from table to table as the afternoon goes on.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 3,
+      keepWithNext: true,
+      spaceBefore: 20,
+      children: [
+        {
+          text: 'Works cited',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      lineHeight: 1.2,
+      spaceAfter: 10,
+      children: [
+        {
+          text: 'Alexander, Christopher, Sara Ishikawa, and Murray Silverstein. A Pattern Language: Towns, Buildings, Construction. New York: Oxford University Press, 1977.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      lineHeight: 1.2,
+      spaceAfter: 10,
+      children: [
+        {
+          text: "Tanizaki, Jun'ichirō. In Praise of Shadows. Translated by Thomas J. Harper and Edward G. Seidensticker. New Haven: Leete's Island Books, 1977.",
         },
       ],
     },

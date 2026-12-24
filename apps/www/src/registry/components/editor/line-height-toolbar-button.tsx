@@ -1,16 +1,12 @@
 'use client';
 
 import { WrapText } from 'lucide-react';
+import { BaseLineHeightPlugin, BasePageFlowPlugin } from 'platejs';
 import {
-  BaseLineHeightPlugin,
-  BasePageFlowPlugin,
-  isElementNode,
-} from 'platejs';
-import {
+  type Editor,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useSelectionFragmentProp,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -21,6 +17,7 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -50,7 +47,26 @@ const parsePtInputToPx = (raw: string): number | null | undefined => {
   return Math.round(pt * PX_PER_PT * 100) / 100;
 };
 
-export function LineHeightToolbarButton() {
+const getTargetBlocks = (editor: Editor) =>
+  editor.read.selection()
+    ? editor.read.nodes.blocks({ mode: 'lowest' })
+    : editor.read.nodes.blocks({ at: [0], mode: 'lowest' }).slice(0, 1);
+
+const ensureSelection = (editor: Editor) => {
+  if (editor.read.selection()) return;
+
+  const block = getTargetBlocks(editor)[0];
+  const point = block && editor.read.points.end(block[1]);
+
+  if (point) editor.update.selection.set(point);
+};
+
+export function LineHeightToolbarButton({
+  showLabel = false,
+  ...props
+}: React.ComponentProps<typeof ToolbarButton> & {
+  showLabel?: boolean;
+} = {}) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { installed } = editor.plugin(BaseLineHeightPlugin);
@@ -58,36 +74,40 @@ export function LineHeightToolbarButton() {
   const beforeInputId = React.useId();
   const afterInputId = React.useId();
 
-  const value = useSelectionFragmentProp({
-    getProp: (node) =>
-      isElementNode(node) ? (node.lineHeight ?? 'default') : undefined,
-  });
+  const { canReset, keepWithNext, lineHeight, spaceAfter, spaceBefore } =
+    useEditorSelector(
+      (current) => {
+        const blocks = getTargetBlocks(current).map(([node]) => node);
+        const first = blocks[0];
+        const firstLineHeight = first?.lineHeight ?? 'default';
 
-  const spacingState = useEditorSelector(
-    (current) => {
-      const blocks = current.read.selection()
-        ? current.read.nodes.blocks({ mode: 'lowest' })
-        : [];
-      const first = blocks[0]?.[0];
-
-      if (!first || !isElementNode(first)) {
         return {
-          keepWithNext: false,
-          spaceAfter: undefined as number | undefined,
-          spaceBefore: undefined as number | undefined,
+          canReset: blocks.some(
+            (node) =>
+              node.spaceBefore !== undefined || node.spaceAfter !== undefined
+          ),
+          keepWithNext: first?.keepWithNext === true,
+          lineHeight:
+            first &&
+            (typeof firstLineHeight === 'number' ||
+              firstLineHeight === 'default') &&
+            blocks.every(
+              (node) => (node.lineHeight ?? 'default') === firstLineHeight
+            )
+              ? firstLineHeight
+              : undefined,
+          spaceAfter:
+            typeof first?.spaceAfter === 'number'
+              ? first.spaceAfter
+              : undefined,
+          spaceBefore:
+            typeof first?.spaceBefore === 'number'
+              ? first.spaceBefore
+              : undefined,
         };
-      }
-
-      const spaceBefore =
-        typeof first.spaceBefore === 'number' ? first.spaceBefore : undefined;
-      const spaceAfter =
-        typeof first.spaceAfter === 'number' ? first.spaceAfter : undefined;
-      const keepWithNext = first.keepWithNext === true;
-
-      return { keepWithNext, spaceAfter, spaceBefore };
-    },
-    { dependsOn: ['document', 'selection'] }
-  );
+      },
+      { dependsOn: ['document', 'selection'] }
+    );
 
   const [open, setOpen] = React.useState(false);
   const [draftBefore, setDraftBefore] = React.useState('');
@@ -95,16 +115,17 @@ export function LineHeightToolbarButton() {
 
   if (!installed) return null;
 
-  const hasSpaceBefore =
-    spacingState.spaceBefore !== undefined && spacingState.spaceBefore > 0;
-  const hasSpaceAfter =
-    spacingState.spaceAfter !== undefined && spacingState.spaceAfter > 0;
+  const isDisabled = Boolean(props.disabled || readOnly);
+  const hasSpaceBefore = spaceBefore !== undefined && spaceBefore > 0;
+  const hasSpaceAfter = spaceAfter !== undefined && spaceAfter > 0;
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) {
-      setDraftBefore(pxToPtDisplay(spacingState.spaceBefore));
-      setDraftAfter(pxToPtDisplay(spacingState.spaceAfter));
+      ensureSelection(editor);
+      editor.api.dom.focus({ preventScroll: true });
+      setDraftBefore(pxToPtDisplay(spaceBefore));
+      setDraftAfter(pxToPtDisplay(spaceAfter));
     }
   };
 
@@ -117,64 +138,86 @@ export function LineHeightToolbarButton() {
 
     if (before === undefined || after === undefined) return;
 
+    ensureSelection(editor);
     editor.plugin(BaseLineHeightPlugin).update.setSpacing({ after, before });
     setOpen(false);
-    editor.api.dom.focus();
+    editor.api.dom.focus({ preventScroll: true });
   };
 
   const handleResetSpacing = () => {
     if (editor.read.view.isReadOnly()) return;
 
+    ensureSelection(editor);
     editor.plugin(BaseLineHeightPlugin).update.clearSpacing();
     setDraftBefore('');
     setDraftAfter('');
     setOpen(false);
-    editor.api.dom.focus();
+    editor.api.dom.focus({ preventScroll: true });
   };
 
   return (
     <DropdownMenu open={open} onOpenChange={handleOpenChange} modal={false}>
-      <DropdownMenuTrigger disabled={readOnly}>
+      <DropdownMenuTrigger disabled={isDisabled}>
         <ToolbarButton
-          disabled={readOnly}
+          {...props}
+          disabled={isDisabled}
           pressed={open}
           tooltip="Line & paragraph spacing"
           isDropdown
         >
           <WrapText />
+          {showLabel && (
+            <>
+              <span className="text-xs font-medium">Spacing</span>
+              {lineHeight !== undefined && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {typeof lineHeight === 'number'
+                    ? Number(lineHeight.toFixed(2))
+                    : 'Default'}
+                </span>
+              )}
+            </>
+          )}
         </ToolbarButton>
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
-        className="w-60"
+        className="w-70"
         align="start"
+        data-editor-keep-selection-visible=""
+        sideOffset={6}
         onFinalFocus={(event) => {
           event.preventDefault();
-          editor.api.dom.focus();
+          editor.api.dom.focus({ preventScroll: true });
         }}
       >
         <DropdownMenuRadioGroup
-          value={
-            typeof value === 'number' || value === 'default'
-              ? String(value)
-              : ''
-          }
+          aria-label="Line height"
+          value={lineHeight === undefined ? '' : String(lineHeight)}
           onValueChange={(newValue) => {
             if (editor.read.view.isReadOnly()) return;
 
-            const lineHeight = editor.plugin(BaseLineHeightPlugin);
+            ensureSelection(editor);
 
-            if (newValue === 'default') lineHeight.update.clear();
-            else lineHeight.update.set(Number(newValue));
+            const { update } = editor.plugin(BaseLineHeightPlugin);
+
+            if (newValue === 'default') update.clear();
+            else update.set(Number(newValue));
           }}
         >
-          <DropdownMenuRadioItem className="min-w-[180px]" value="default">
+          <DropdownMenuLabel
+            className="py-1 text-xs font-medium text-muted-foreground"
+            inset
+          >
+            Line height
+          </DropdownMenuLabel>
+          <DropdownMenuRadioItem className="py-1" value="default">
             Default
           </DropdownMenuRadioItem>
           {PRESETS.map((preset) => (
             <DropdownMenuRadioItem
               key={preset}
-              className="min-w-[180px]"
+              className="py-1"
               value={String(preset)}
             >
               {preset}
@@ -185,9 +228,12 @@ export function LineHeightToolbarButton() {
         <DropdownMenuSeparator />
 
         <DropdownMenuItem
+          className="py-1"
+          inset
           onSelect={() => {
             if (editor.read.view.isReadOnly()) return;
 
+            ensureSelection(editor);
             editor.plugin(BaseLineHeightPlugin).update.setSpacing({
               before: hasSpaceBefore ? null : DEFAULT_PARAGRAPH_SPACING_PX,
             });
@@ -198,9 +244,12 @@ export function LineHeightToolbarButton() {
             : 'Add space before paragraph'}
         </DropdownMenuItem>
         <DropdownMenuItem
+          className="py-1"
+          inset
           onSelect={() => {
             if (editor.read.view.isReadOnly()) return;
 
+            ensureSelection(editor);
             editor.plugin(BaseLineHeightPlugin).update.setSpacing({
               after: hasSpaceAfter ? null : DEFAULT_PARAGRAPH_SPACING_PX,
             });
@@ -215,10 +264,12 @@ export function LineHeightToolbarButton() {
           <>
             <DropdownMenuSeparator />
             <DropdownMenuCheckboxItem
-              checked={spacingState.keepWithNext}
+              checked={keepWithNext}
+              className="py-1"
               onCheckedChange={(checked) => {
                 if (editor.read.view.isReadOnly()) return;
 
+                ensureSelection(editor);
                 editor
                   .plugin(BasePageFlowPlugin)
                   .update.setKeepWithNext(checked ? true : null);
@@ -231,7 +282,10 @@ export function LineHeightToolbarButton() {
 
         <DropdownMenuSeparator />
 
-        <form className="flex flex-col gap-2 p-2" onSubmit={handleApplySpacing}>
+        <form
+          className="flex flex-col gap-2 py-2 ps-8 pe-3"
+          onSubmit={handleApplySpacing}
+        >
           <div className="text-xs font-medium text-muted-foreground">
             Custom paragraph spacing (pt)
           </div>
@@ -247,7 +301,7 @@ export function LineHeightToolbarButton() {
                 id={beforeInputId}
                 className="h-7 px-2 text-xs"
                 min={0}
-                placeholder="0"
+                placeholder="—"
                 step="any"
                 type="number"
                 value={draftBefore}
@@ -269,7 +323,7 @@ export function LineHeightToolbarButton() {
                 id={afterInputId}
                 className="h-7 px-2 text-xs"
                 min={0}
-                placeholder="0"
+                placeholder="—"
                 step="any"
                 type="number"
                 value={draftAfter}
@@ -282,6 +336,8 @@ export function LineHeightToolbarButton() {
           </div>
           <div className="flex items-center justify-end gap-1.5 pt-0.5">
             <Button
+              className="h-7 px-2.5 text-xs"
+              disabled={!canReset}
               size="xs"
               type="button"
               variant="ghost"
@@ -289,7 +345,12 @@ export function LineHeightToolbarButton() {
             >
               Reset
             </Button>
-            <Button size="xs" type="submit" variant="secondary">
+            <Button
+              className="h-7 px-2.5 text-xs"
+              size="xs"
+              type="submit"
+              variant="default"
+            >
               Apply
             </Button>
           </div>

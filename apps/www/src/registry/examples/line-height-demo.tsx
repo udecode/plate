@@ -1,5 +1,6 @@
 'use client';
 
+import { nodeText } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { useLocale } from '@/hooks/useLocale';
@@ -23,13 +24,26 @@ export default function LineHeightDemo() {
   const editor = useCreateEditor({
     initialValue,
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...LineHeightKit],
+    selection: {
+      anchor: { offset: 0, path: [5, 0] },
+      focus: {
+        offset: nodeText(initialValue[5]).search(/[.。]/u) + 1,
+        path: [5, 0],
+      },
+    },
   });
 
   return (
     <EditorRoot editor={editor}>
-      <EditorFrame className="h-[420px]">
-        <Toolbar className="border-b p-1" data-slot="fixed-toolbar">
-          <LineHeightToolbarButton />
+      <EditorFrame className="h-[540px]">
+        <Toolbar
+          className="border-b px-3 py-1 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]"
+          data-editor-keep-selection-visible=""
+          data-slot="fixed-toolbar"
+        >
+          <div className="-ms-2 flex items-center">
+            <LineHeightToolbarButton showLabel />
+          </div>
         </Toolbar>
         <EditorContainer>
           <Editor />
