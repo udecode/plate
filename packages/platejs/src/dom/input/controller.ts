@@ -247,6 +247,8 @@ export function attachInputController(
   let pendingComposition: TextSelection | null = null;
   let compParent: Path | null = null;
   let rejectedComposition: Set<number> | null = null;
+  let nodeImeHost: HTMLSpanElement | null = null;
+  let hiddenImeBlocks: HTMLElement[] = [];
   const deferredComp = new Set<number>();
   let terminalText: string | null = null;
   let lastNavDir: 'ArrowLeft' | 'ArrowRight' | null = null;
@@ -437,9 +439,86 @@ export function attachInputController(
   const activeSel = () => selection() ?? readSelection();
 
   const clearEditableSel = () => {
+    clearNodeIme();
     const dom = domSel();
     if (dom?.anchorNode && inEditable(dom.anchorNode)) {
       observer.ignore(() => clearDOMSelection(dom));
+    }
+  };
+
+  const canReplaceNode = (sel: Extract<EditorSelection, { kind: 'node' }>) =>
+    Boolean(
+      sel.paths.length &&
+      inRoot(sel) &&
+      !readOnly &&
+      !isSetRoot() &&
+      !liveOpts.nodeSelectionFocus &&
+      !sel.paths.some((p) => isLocked({ offset: 0, path: p }))
+    );
+
+  const inNodeIme = () => {
+    const dom = nodeImeHost?.isConnected ? domSel() : null;
+    return Boolean(dom?.isCollapsed && nodeImeHost?.contains(dom.anchorNode));
+  };
+
+  const clearNodeIme = () => {
+    const host = nodeImeHost;
+    if (!host) return;
+    const els = hiddenImeBlocks;
+    hiddenImeBlocks = [];
+    nodeImeHost = null;
+    observer.ignore(() => {
+      for (const el of els) el.style.opacity = '';
+      host.remove();
+    });
+  };
+
+  const writeDomSel = (
+    aNode: Node,
+    aOff: number,
+    bNode: Node,
+    bOff: number,
+    opts?: { assoc?: -1 | 1; backward?: boolean; force?: boolean }
+  ) => {
+    writingSelection = true;
+    try {
+      return observer.writeSelection(aNode, aOff, bNode, bOff, {
+        ...opts,
+        foreignSurfaces,
+      });
+    } finally {
+      writingSelection = false;
+    }
+  };
+
+  const parkNodeIme = () => {
+    const dom = domSel();
+    if (
+      dom?.rangeCount &&
+      dom.anchorNode?.isConnected &&
+      !inEditable(dom.anchorNode)
+    ) {
+      return;
+    }
+    let host = nodeImeHost;
+    observer.ignore(() => {
+      if (host?.parentNode !== editable || host.textContent) {
+        host?.remove();
+        host = doc.createElement('span');
+        host.setAttribute('data-editor-root-chrome-ignore', 'true');
+        host.setAttribute('data-editor-node-selection-ime', 'true');
+        host.appendChild(doc.createElement('br'));
+        editable.appendChild(host);
+        nodeImeHost = host;
+      }
+      host.style.cssText = 'position:fixed;pointer-events:none;top:0;opacity:0';
+    });
+    if (
+      host &&
+      !inNodeIme() &&
+      !writeDomSel(host, 0, host, 0, { force: true })
+    ) {
+      clearNodeIme();
     }
   };
 
@@ -470,9 +549,19 @@ export function attachInputController(
       ) {
         focus.focus({ preventScroll: true });
       }
-      clearEditableSel();
+      if (
+        current.kind === 'node' &&
+        canReplaceNode(current) &&
+        isFocused() &&
+        !isPointerPressed()
+      ) {
+        parkNodeIme();
+      } else {
+        clearEditableSel();
+      }
       return;
     }
+    clearNodeIme();
     const sel = override ?? selection();
     if (!sel || (!force && !readOnly && !isFocused())) {
       return;
@@ -480,23 +569,17 @@ export function attachInputController(
     const a = toDom(sel.anchor);
     const b = isCollapsedSelection(sel) ? a : toDom(sel.focus);
     if (!a || !b) return;
-    writingSelection = true;
-    try {
-      if (
-        observer.writeSelection(a[0], a[1], b[0], b[1], {
-          assoc: sel.focus.assoc,
-          backward: comparePoints(sel.anchor, sel.focus) > 0,
-          force,
-          foreignSurfaces,
-        })
-      ) {
-        anchorNode = a[0];
-      }
-      syncedSel = sel;
-      pinEdge(sel);
-    } finally {
-      writingSelection = false;
+    if (
+      writeDomSel(a[0], a[1], b[0], b[1], {
+        assoc: sel.focus.assoc,
+        backward: comparePoints(sel.anchor, sel.focus) > 0,
+        force,
+      })
+    ) {
+      anchorNode = a[0];
     }
+    syncedSel = sel;
+    pinEdge(sel);
   };
 
   const isExtPressed = () =>
@@ -1488,6 +1571,7 @@ export function attachInputController(
     clearKey();
     deferredComp.clear();
     setLease(false);
+    clearNodeIme();
     rejectedComposition = null;
     nativeInsert = null;
     nativeDelete = undefined;
@@ -1499,8 +1583,29 @@ export function attachInputController(
 
   const startComposition = (event: Event) => {
     if (readOnly || lease.active) return;
-    if (curSel()?.kind === 'node') {
-      noteRejectedComposition();
+    const currentSel = curSel();
+    if (currentSel?.kind === 'node') {
+      if (!canReplaceNode(currentSel)) {
+        noteRejectedComposition(event as InputEvent);
+        return;
+      }
+      const idx = currentSel.paths[0]?.[0] ?? 0;
+      if (mobile) keyboard?.reveal();
+      setLease(true, { offset: 0, path: [idx, 0] });
+      if (inNodeIme() && nodeImeHost) {
+        const host = nodeImeHost;
+        observer.ignore(() => {
+          const r = blockEl(idx)?.getBoundingClientRect();
+          host.style.cssText = `position:fixed;pointer-events:none;left:${r?.left ?? 0}px;top:${r?.top ?? 0}px`;
+          for (const p of currentSel.paths) {
+            const b = p.length === 1 ? blockEl(p[0]) : null;
+            if (b) {
+              b.style.opacity = '0';
+              hiddenImeBlocks.push(b);
+            }
+          }
+        });
+      }
       return;
     }
     const current = selection();
@@ -1564,6 +1669,7 @@ export function attachInputController(
     const rawData = (event as CompositionEvent).data;
     const data =
       rawData === '' ? lease.committedData : (rawData ?? lease.bufferedData);
+    const current = curSel();
     const sel =
       pendingComposition ??
       (lease.startPoint ? range(lease.startPoint) : selection());
@@ -1574,7 +1680,14 @@ export function attachInputController(
         lease.blockIndex >= 0 ? lease.blockIndex : (sel?.focus.path[0] ?? -1),
         readSelection()?.anchor.path[0] ?? -1,
       ],
-      data && sel ? () => insert(sel, data, 'input:compositionEnd') : undefined
+      data
+        ? current?.kind === 'node'
+          ? () =>
+              handleSpecialEdit(event, current, null, 'compositionEnd', data)
+          : sel
+            ? () => insert(sel, data, 'input:compositionEnd')
+            : undefined
+        : undefined
     );
     if (ios) observer.flushSoon(20);
   };
@@ -1664,9 +1777,11 @@ export function attachInputController(
       if (current?.kind === 'node') {
         if (text) {
           if (
-            !isSetRoot() &&
+            canReplaceNode(current) &&
             !(event as InputEvent).isComposing &&
-            (type === 'insertText' || type === 'insertReplacementText')
+            (type === 'insertText' ||
+              type === 'insertReplacementText' ||
+              type === 'compositionEnd')
           ) {
             es()?.sliceReplace?.(
               tx,
@@ -1696,7 +1811,7 @@ export function attachInputController(
         }
       }
     };
-    if (fromKey) txSync(run, origin);
+    if (fromKey || current?.kind === 'node') txSync(run, origin);
     else editor.tx(run, { origin });
   };
 
@@ -1718,10 +1833,19 @@ export function attachInputController(
     terminalText = null;
     if (!lease.active && current?.kind !== 'node') peers?.claim();
     if (
+      !readOnly &&
+      !lease.active &&
+      current?.kind === 'node' &&
+      type.includes('Composition')
+    ) {
+      startComposition(event);
+      if (!lease.active) {
+        prevent(event);
+        return;
+      }
+    }
+    if (
       readOnly ||
-      (current?.kind === 'node' &&
-        type.includes('Composition') &&
-        (noteRejectedComposition(event), true)) ||
       (current?.kind === 'text' && locked(current)) ||
       (!lease.active &&
         (type === 'insertFromComposition' ||
@@ -2034,11 +2158,9 @@ export function attachInputController(
       !composingKey &&
       charKey
     ) {
-      if (sel && locked(sel)) {
-        prevent(event);
-        return;
+      if (!inNodeIme()) {
+        handleSpecialEdit(event, current, sel, 'insertText', key, true);
       }
-      handleSpecialEdit(event, current, sel, 'insertText', key, true);
       return;
     }
     const objArrow = () =>
@@ -2370,6 +2492,7 @@ export function attachInputController(
         tripleClickPt = null;
         restoreUnlockedInlineVoids(editable);
         finishRejectedComposition();
+        if (!lease.active) clearNodeIme();
       },
     ],
     [
@@ -2528,6 +2651,7 @@ export function attachInputController(
           return;
         }
         if (lease.active) {
+          if (curSel()?.kind === 'node') return;
           const dom = domSel();
           const tn = dom?.anchorNode;
           if (

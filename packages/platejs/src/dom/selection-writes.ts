@@ -368,6 +368,7 @@ export function writeEditableDOMSelection(
   const domSel = getSelectionForRoot(editable, rn);
   if (
     !domSel ||
+    typeof domSel.addRange !== 'function' ||
     !canWriteSelection(
       editable,
       aNode,

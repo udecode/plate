@@ -277,12 +277,20 @@ function nsClearEditableDOMSelection(
   ) {
     return false;
   }
+  const elOf = (node: Node) =>
+    node.nodeType === 1 ? (node as Element) : node.parentElement;
+  if (
+    policy === 'focused' &&
+    points.anchor[0] === points.focus[0] &&
+    points.anchor[1] === points.focus[1] &&
+    elOf(points.anchor[0])?.closest?.('[data-editor-node-selection-ime]')
+  ) {
+    return true;
+  }
   if (
     policy === 'owned' &&
     [points.anchor, points.focus].some(([node]) =>
-      (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest(
-        '[data-editor]'
-      )
+      elOf(node)?.closest('[data-editor]')
     )
   ) {
     return false;
