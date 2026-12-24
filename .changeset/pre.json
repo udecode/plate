@@ -700,6 +700,7 @@
     "test-playwright-warm-reset-and-poll",
     "test-remove-editor-test-render-result-alias",
     "test-serialize-native-clipboard-capture",
+    "test-state-machine-bfs",
     "test-warm-pool-ignore-pending-reset-errors",
     "test-warm-pool-non-document-routes-and-media-reset",
     "test-warm-pool-same-route-reset-v2",
