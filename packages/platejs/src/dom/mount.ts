@@ -25,7 +25,7 @@ import {
   type TextSelection,
 } from '../core';
 import { EDITOR_INTERNALS, unwrapParentEditor } from '../core/commit-pipeline';
-import { explicitRootOf } from '../core/selection-root';
+import { resolveSelectionRoot } from '../core/selection-root';
 import { normalizeRoot } from '../core/step-validate';
 import { isPointLike, isRangeLike } from '../core/tx-delete';
 import { clearViewLocalPort, setViewLocalPort } from '../core/view-local-ports';
@@ -461,7 +461,7 @@ export function mountEditor(
   const resolveRangeToDOM = (range: unknown): Range | null =>
     isRange(range)
       ? forRoot(
-          explicitRootOf(range),
+          resolveSelectionRoot(range),
           () => {
             const order = comparePoints(range.anchor, range.focus);
             const s = resolveDomPoint(
@@ -569,7 +569,7 @@ export function mountEditor(
         ? { anchor: target, focus: target, kind: 'text' as const }
         : null;
     return forRoot(
-      r ? explicitRootOf(r) : root,
+      r ? resolveSelectionRoot(r) : root,
       () => {
         const path = r?.anchor.path ?? nodePath(target, root);
         if (!path && !r && target != null) {
