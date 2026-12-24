@@ -393,7 +393,14 @@ function advanceLineState(
   }
 
   if (HEADING_RE.test(line)) return ['heading', INITIAL_BLOCK_STATE];
-  if (HR_RE.test(line) && line.trim() !== '****' && line.trim() !== '____') {
+  const trimmedHr = line.trim();
+  if (
+    HR_RE.test(line) &&
+    trimmedHr !== '****' &&
+    trimmedHr !== '____' &&
+    trimmedHr !== '******' &&
+    trimmedHr !== '______'
+  ) {
     return ['hr', INITIAL_BLOCK_STATE];
   }
   if (BLOCKQUOTE_RE.test(line)) return ['blockquote', INITIAL_BLOCK_STATE];
@@ -890,7 +897,11 @@ function scanInline(
     if (ch === '*' || ch === '_') {
       const isUnderscore = ch === '_';
       let run = 1;
-      while (i + run < to && text[i + run] === ch && run < 3) run += 1;
+      while (i + run < to && text[i + run] === ch) run += 1;
+      if (run > 3) {
+        i += run;
+        continue;
+      }
       let matched = false;
       for (const tryLen of run === 3 ? [3, 2, 1] : run === 2 ? [2, 1] : [1]) {
         const delim = ch.repeat(tryLen);
@@ -903,7 +914,13 @@ function scanInline(
           isUnderscore,
           noCloseFrom
         );
-        if (close !== -1 && close > i + tryLen) {
+        if (
+          close !== -1 &&
+          close > i + tryLen &&
+          (run !== 3 ||
+            tryLen !== 2 ||
+            findMatchingDelim(text, i + 3, close, ch, isUnderscore) !== -1)
+        ) {
           const attrs: Record<string, string> =
             tryLen === 3
               ? {

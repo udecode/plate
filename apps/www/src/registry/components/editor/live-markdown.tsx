@@ -246,6 +246,9 @@ const isPunctChar = (ch: string | undefined) =>
 const isWordChar = (ch: string | undefined) =>
   Boolean(ch && WORD_CHAR_RE.test(ch));
 
+const isInlineWordNeighbor = (ch: string | undefined) =>
+  isWordChar(ch) || ch === '_';
+
 function canOpenFlank(
   text: string,
   delimStart: number,
@@ -431,7 +434,11 @@ function scanInlineSpans(
       const isUnderscore = ch === '_';
       let run = 1;
 
-      while (i + run < to && text[i + run] === ch && run < 3) run += 1;
+      while (i + run < to && text[i + run] === ch) run += 1;
+      if (run > 3) {
+        i += run;
+        continue;
+      }
       let matched = false;
 
       for (const tryLen of run === 3 ? [3, 2, 1] : run === 2 ? [2, 1] : [1]) {
@@ -446,7 +453,13 @@ function scanInlineSpans(
           isUnderscore
         );
 
-        if (close !== -1 && close > i + tryLen) {
+        if (
+          close !== -1 &&
+          close > i + tryLen &&
+          (run !== 3 ||
+            tryLen !== 2 ||
+            findMatchingDelim(text, i + 3, close, ch, isUnderscore) !== -1)
+        ) {
           if (tryLen === 3) {
             spans.push(
               {
@@ -529,26 +542,57 @@ function getLineSegment(
   delimiter: Delimiter
 ): Omit<Segment, 'blockIndex'> | null {
   const isCollapsed = from === to;
-  const size = delimiter.length;
   const allSpans = scanInlineSpans(line);
   let start = from;
   let end = to;
 
   if (isCollapsed) {
-    const isEmptyPair =
-      (line.slice(start - size, start) === delimiter &&
-        line.slice(end, end + size) === delimiter) ||
-      (delimiter === '_' &&
-        line.slice(start - 1, start) === '*' &&
-        line.slice(end, end + 1) === '*');
+    const countRun = (index: number, ch: string, step: -1 | 1) => {
+      let n = 0;
+      let i = index;
 
-    if (isEmptyPair) {
+      while (i >= 0 && i < line.length && line[i] === ch) {
+        n += 1;
+        i += step;
+      }
+
+      return n;
+    };
+    let emptyPairLen = 0;
+
+    if (delimiter === '**') {
+      if (
+        (countRun(start - 1, '*', -1) >= 2 && countRun(end, '*', 1) >= 2) ||
+        (countRun(start - 1, '_', -1) >= 2 && countRun(end, '_', 1) >= 2)
+      ) {
+        emptyPairLen = 2;
+      }
+    } else if (delimiter === '_') {
+      for (const ch of ['_', '*']) {
+        const leftRun = countRun(start - 1, ch, -1);
+        const rightRun = countRun(end, ch, 1);
+
+        if (leftRun === rightRun && (leftRun === 1 || leftRun === 3)) {
+          emptyPairLen = 1;
+          break;
+        }
+      }
+    } else {
+      const leftRun = countRun(start - 1, '`', -1);
+      const rightRun = countRun(end, '`', 1);
+
+      if (leftRun >= 1 && leftRun === rightRun) {
+        emptyPairLen = leftRun;
+      }
+    }
+
+    if (emptyPairLen > 0) {
       return {
         close: end,
         end,
         marker: delimiter,
-        open: start - size,
-        removeLen: size,
+        open: start - emptyPairLen,
+        removeLen: emptyPairLen,
         start,
       };
     }
@@ -600,8 +644,8 @@ function getLineSegment(
           false
         );
         const isInsideWord =
-          /\w/.test(line.charAt(wordStart - 1)) ||
-          /\w/.test(line.charAt(wordEnd));
+          isInlineWordNeighbor(line[wordStart - 1]) ||
+          isInlineWordNeighbor(line[wordEnd]);
 
         return {
           caret: start,
@@ -640,7 +684,7 @@ function getLineSegment(
 
   const span = findEnclosingSpan(allSpans, delimiter, start, end, false);
   const isInsideWord =
-    /\w/.test(line.charAt(start - 1)) || /\w/.test(line.charAt(end));
+    isInlineWordNeighbor(line[start - 1]) || isInlineWordNeighbor(line[end]);
 
   return {
     close: span?.close,

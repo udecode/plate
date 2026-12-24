@@ -327,7 +327,8 @@ function readBlockDecorations(
     return [dec];
   }
 
-  if (!isTextNode(node) || mode === 'source') return EMPTY_DECORATIONS;
+  if (!isTextNode(node)) return EMPTY_DECORATIONS;
+  if (mode === 'source' && isStatic) return EMPTY_DECORATIONS;
 
   const block = blockAt(editor, blockIndex);
   if (!block || !isElementNode(block)) return EMPTY_DECORATIONS;
@@ -344,6 +345,38 @@ function readBlockDecorations(
 
   const [leafStart, leafEnd] = getLeafOffsetInBlock(block, path);
   if (leafEnd <= leafStart) return EMPTY_DECORATIONS;
+
+  if (mode === 'source') {
+    const decorations: Decoration[] = [];
+    let keySeq = 0;
+    for (const token of parsed.tokens) {
+      if (token.end <= leafStart || token.start >= leafEnd) continue;
+      let href: string | undefined;
+      for (const m of token.marks) {
+        const candidate = m.attrs['data-live-markdown-href'];
+        if (candidate) {
+          href = candidate;
+          break;
+        }
+      }
+      if (!href) continue;
+      const a = Math.max(token.start, leafStart) - leafStart;
+      const b = Math.min(token.end, leafEnd) - leafStart;
+      if (b <= a) continue;
+      const dec: MarkDecoration = {
+        attributes: { 'data-live-markdown-href': href },
+        key: `lmd-src-href-${blockIndex}-${keySeq}`,
+        kind: 'mark',
+        range: {
+          anchor: { offset: a, path },
+          focus: { offset: b, path },
+        },
+      };
+      keySeq += 1;
+      decorations.push(dec);
+    }
+    return decorations.length ? decorations : EMPTY_DECORATIONS;
+  }
 
   const selSpan =
     mode === 'read' ? null : getBlockSelectionSpan(editor, block, blockIndex);
