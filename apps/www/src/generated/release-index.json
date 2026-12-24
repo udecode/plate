@@ -1609,7 +1609,7 @@
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`platejs`\n\n### Bug Fixes\n\n- Allow `extractDocumentReferences` and `evaluateReferenceDrift` in `platejs/reference` to recognize custom inline element types via `inlineTypes` (plus built-in `field` inline elements), and move `BaseReferencePlugin` HTML decode priority from `11` to `15` so `BaseReferencePlugin` and `BaseInlineEquationPlugin` coexist without HTML priority collision. ([`3566084`](https://github.com/udecode/plate/commit/3566084e482a91b4484d86480d73e0e307911d79))\n\n-   - Forward `schema.roots` in `definePlugin` (`PluginSchemaDeclaration`) so plugins can declare closed-schema named secondary document roots alongside element-owned `contentRoots`. ([`5f5f2ff`](https://github.com/udecode/plate/commit/5f5f2ff72d7aa033f9acf00b86f7b6719e5c66a8))\n  - Add optional `enabled` and `matchRoot` props to `PaginationContentProps` in `platejs/pagination/react` so multi-root documents can paginate matched named roots (such as document tabs) with zero-remount Pageless/Paged toggling while keeping unmatched sub-roots unpaginated.\n\n[`v54.0.0-beta.147...v54.0.0-beta.15`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.147...platejs%4054.0.0-beta.15) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Allow `extractDocumentReferences` and `evaluateReferenceDrift` in `platejs/reference` to recognize custom inline element types via `inlineTypes` (plus built-in `field` inline elements), and move `BaseReferencePlugin` HTML decode priority from `11` to `15` so `BaseReferencePlugin` and `BaseInlineEquationPlugin` coexist without HTML priority collision. ([`3566084`](https://github.com/udecode/plate/commit/3566084e482a91b4484d86480d73e0e307911d79))\n\n-   - Forward `schema.roots` in `definePlugin` (`PluginSchemaDeclaration`) so plugins can declare closed-schema named secondary document roots alongside element-owned `contentRoots`. ([`5f5f2ff`](https://github.com/udecode/plate/commit/5f5f2ff72d7aa033f9acf00b86f7b6719e5c66a8))\n  - Add optional `enabled` and `matchRoot` props to `PaginationContentProps` in `platejs/pagination/react` so multi-root documents can paginate matched named roots (such as document tabs) with zero-remount Pageless/Paged toggling while keeping unmatched sub-roots unpaginated.\n\n[`v54.0.0-beta.148...v54.0.0-beta.15`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.148...platejs%4054.0.0-beta.15) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -1626,7 +1626,24 @@
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`@platejs/test`\n\n### Bug Fixes\n\n- Avoid creating unused Playwright browser contexts for tests that do not request `page` or `context` while preserving failure-state capture across active contexts. ([`ae242d4`](https://github.com/udecode/plate/commit/ae242d4dfe2d8ca3cbed2c9232289c08b363f5bd))\n\n`platejs`\n\n### Bug Fixes\n\n- Speed up board picture export by encoding PNGs synchronously without Blink idle-task stalls, gating the WebKit font-load wait to WebKit with embedded fonts, and caching static CSS property metadata and sRGB lookups. ([`ae242d4`](https://github.com/udecode/plate/commit/ae242d4dfe2d8ca3cbed2c9232289c08b363f5bd))\n\n- Keep `computeStreamedWordDiff` equal and deleted spans fixed while streaming rewrites so words never un-strike or rearrange mid-stream. ([`9628d69`](https://github.com/udecode/plate/commit/9628d69ce31a241efeb765554b510be413f4ef09))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5565) · [`v54.0.0-beta.146...v54.0.0-beta.147`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.146...platejs%4054.0.0-beta.147) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`platejs`\n\n### Bug Fixes\n\n-   - Enforce locked-block checks, list-family continuation protection, `indentMax * offset` clamping, `match` predicates, and target schema guards across `BaseIndentPlugin.update` (`setParagraphIndent`, `setTabStops`, `increase`, `decrease`, `set`) ([`9d34312`](https://github.com/udecode/plate/commit/9d34312fb11d17fec35f0bdf199db769ed46b3c0))\n  - Fix `BaseListPlugin.read.isActive` to enforce `style` matching and return `false` when selection is unset, return actual change status from `update.clear`, respect existing list kind and assign `listId` in `update.upsert`, and skip locked items without partial-write false returns in `update.restart`\n  - Restore `ListType`, `ListStyle`, `ListLevel`, `ListStyleScheme`, `ListMarker`, `IndentChangeOptions`, and `ParagraphIndentInput` public exports and remove unused `BaseListPlugin.commands` (`toggleList`, `toggleTodo`) and `BaseIndentPlugin` `indent`/`outdent` aliases\n\n- Suppress lone trailing `*` markers at line start during Markdown streaming so bold or italic openers do not flash an empty bullet list item before the next token arrives. ([`93a7bd0`](https://github.com/udecode/plate/commit/93a7bd0cda216d98e988efb00d568cfbe72ad4f1))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5567) · [`v54.0.0-beta.147...v54.0.0-beta.148`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.147...platejs%4054.0.0-beta.148) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-24",
+    "packageTag": "platejs@54.0.0-beta.148",
+    "tag": "v54.0.0-beta.148",
+    "title": "v54.0.0-beta.148",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5567",
+    "url": "https://github.com/udecode/plate/pull/5567"
+  },
+  {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
+    "content": "`@platejs/test`\n\n### Bug Fixes\n\n- Avoid creating unused Playwright browser contexts for tests that do not request `page` or `context` while preserving failure-state capture across active contexts. ([`ae242d4`](https://github.com/udecode/plate/commit/ae242d4dfe2d8ca3cbed2c9232289c08b363f5bd))\n\n`platejs`\n\n### Bug Fixes\n\n- Speed up board picture export by encoding PNGs synchronously without Blink idle-task stalls, gating the WebKit font-load wait to WebKit with embedded fonts, and caching static CSS property metadata and sRGB lookups. ([`ae242d4`](https://github.com/udecode/plate/commit/ae242d4dfe2d8ca3cbed2c9232289c08b363f5bd))\n\n- Keep `computeStreamedWordDiff` equal and deleted spans fixed while streaming rewrites so words never un-strike or rearrange mid-stream. ([`9628d69`](https://github.com/udecode/plate/commit/9628d69ce31a241efeb765554b510be413f4ef09))\n\n[`v54.0.0-beta.146...v54.0.0-beta.147`](https://github.com/udecode/plate/compare/v54.0.0-beta.146...v54.0.0-beta.147) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -1639,7 +1656,7 @@
     "title": "v54.0.0-beta.147",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5565",
-    "url": "https://github.com/udecode/plate/pull/5565"
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.147"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
