@@ -642,9 +642,20 @@ function AccountPageContent({
     }
   }, [refreshAccountInPlace]);
 
+  const seatState = account ? resolveAccountSeatState(account) : null;
+  const hasExtraOwnerSeatRow = Boolean(
+    account &&
+    entitlement?.unlimitedOrgDevs &&
+    seatState?.hasOwnerGithubInvite &&
+    !seatState.selfSeatLicense &&
+    seatState.githubUsername
+  );
   const seatActive =
     state.status === 'signed-in'
-      ? (state.data.orgSeats?.active ?? state.data.licenses.length)
+      ? Math.max(
+          state.data.orgSeats?.active ?? state.data.licenses.length,
+          state.data.licenses.length + (hasExtraOwnerSeatRow ? 1 : 0)
+        )
       : 0;
   const seatCap =
     state.status === 'signed-in' ? (state.data.orgSeats?.cap ?? 25) : 0;
@@ -682,7 +693,6 @@ function AccountPageContent({
   const isPendingCheckoutBanner = Boolean(
     isWaitingForCheckoutActivation && !isConfirmingCheckout
   );
-  const seatState = account ? resolveAccountSeatState(account) : null;
   const primaryAction = resolveAccountPrimaryAction({
     hasCreatedToken: Boolean(visibleCreatedToken),
     hasExistingKeys: Boolean(account && account.apiKeys.length > 0),

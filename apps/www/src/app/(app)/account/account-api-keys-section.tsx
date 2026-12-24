@@ -177,7 +177,10 @@ export function AccountApiKeysSection({
               className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 lg:flex-nowrap lg:py-2 lg:pr-2"
             >
               <div className="flex min-w-0 flex-1 flex-col gap-x-3 xl:flex-row xl:items-center">
-                <span className="truncate text-sm font-medium" title={key.name}>
+                <span
+                  className="text-sm font-medium wrap-anywhere sm:truncate"
+                  title={key.name}
+                >
                   {key.name}
                 </span>
                 <code className="shrink-0 font-mono text-xs text-muted-foreground">

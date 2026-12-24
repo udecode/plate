@@ -54,7 +54,7 @@ function SeatRow({
         )}
       >
         <span
-          className="truncate text-sm font-medium sm:flex-1"
+          className="text-sm font-medium wrap-anywhere sm:flex-1 sm:truncate"
           title={`@${handle}`}
         >
           @{handle}
@@ -73,7 +73,7 @@ function SeatRow({
           className={cn(
             'shrink-0',
             stackAcceptOnMobile &&
-              'order-last basis-full sm:order-none sm:basis-auto'
+              'order-2 basis-full sm:order-none sm:basis-auto'
           )}
         >
           <Button asChild size="xs" variant="outline">
@@ -84,7 +84,7 @@ function SeatRow({
           </Button>
         </div>
       )}
-      {action && <div className="shrink-0">{action}</div>}
+      {action}
     </li>
   );
 }
@@ -268,10 +268,12 @@ export function AccountOrgSeatsSection({
                   }
                   handle={lic.githubUsername}
                   status={
-                    lic.invitationSentAt ? (
+                    selfSeatLicense?.id === lic.id ? (
+                      <Badge variant="secondary">{t.ownerSeat}</Badge>
+                    ) : lic.invitationSentAt ? (
                       `${t.invited} ${formatDate(lic.invitationSentAt, locale)}`
                     ) : (
-                      <Badge variant="secondary">{t.pending}</Badge>
+                      t.pending
                     )
                   }
                 />

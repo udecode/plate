@@ -157,7 +157,7 @@ export function CatalogRow({
             )}
           />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5 lg:flex-row lg:items-center lg:gap-4">
-            <code className="font-mono text-[13px] leading-snug wrap-anywhere lg:w-56 lg:shrink-0 lg:truncate">
+            <code className="font-mono text-[13px] leading-snug wrap-anywhere lg:w-72 lg:shrink-0">
               {item.label}
             </code>
             <span className="min-w-0 text-xs text-muted-foreground lg:flex-1 lg:truncate lg:text-sm">

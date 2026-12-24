@@ -156,10 +156,14 @@ export function UnlockedCatalog({
           </Badge>
         )}
         {seatStatus === 'invited-self' && (
-          <Badge variant="secondary">{t.inviteSent}</Badge>
+          <Badge asChild variant="outline">
+            <a href="#seats">{t.inviteSent}</a>
+          </Badge>
         )}
         {seatStatus === 'pending-invite' && (
-          <Badge variant="secondary">{t.invitePending}</Badge>
+          <Badge asChild variant="outline">
+            <a href="#seats">{t.invitePending}</a>
+          </Badge>
         )}
         {(seatStatus === 'needs-github-link' ||
           seatStatus === 'needs-seat') && (
