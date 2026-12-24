@@ -64,8 +64,50 @@
       ]
     },
     "autoformat": {
-      "count": 5,
+      "count": 13,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "AFMT-07",
+              "text": "On Android, typing - item and # hello on the editor demo makes a list item and a heading"
+            }
+          ],
+          "title": "Android-markdown-shortcuts"
+        },
+        {
+          "items": [
+            {
+              "id": "AFMT-08",
+              "text": "Autoformat:native-autolink-"
+            },
+            {
+              "id": "AFMT-05",
+              "text": "Ime substitution trigger"
+            },
+            {
+              "id": "AFMT-03",
+              "text": "Native code block keeps shortcuts"
+            },
+            {
+              "id": "AFMT-03",
+              "text": "Native code block plain paste"
+            },
+            {
+              "id": "AFMT-08",
+              "text": "Native divider"
+            },
+            {
+              "id": "AFMT-08",
+              "text": "Native inline and block math"
+            },
+            {
+              "id": "AFMT-04",
+              "text": "Native inline marks and comparisons"
+            }
+          ],
+          "title": "Autoformat"
+        },
         {
           "items": [
             {
@@ -1145,6 +1187,95 @@
         }
       ]
     },
+    "format-painter": {
+      "count": 16,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "FPT-06",
+              "text": "Copies neither the list type nor the list depth of a list item"
+            },
+            {
+              "id": "FPT-08",
+              "text": "Copies no link and keeps the link of the target"
+            },
+            {
+              "id": "FPT-13",
+              "text": "Keeps a list item a list item when a whole heading is painted onto it"
+            },
+            {
+              "id": "FPT-07",
+              "text": "Leaves a paragraph a paragraph when a whole heading is painted onto its word"
+            },
+            {
+              "id": "FPT-10",
+              "text": "Restores the target with one undo"
+            },
+            {
+              "id": "FPT-05",
+              "text": "Turns a whole centered paragraph into a heading of the source level"
+            },
+            {
+              "id": "FPT-06",
+              "text": "Turns a whole heading into a paragraph with the whole source paragraph settings"
+            }
+          ],
+          "title": "Format painter"
+        },
+        {
+          "items": [
+            {
+              "id": "FPT-02",
+              "text": "Format painter: a click without a drag paints the word under it"
+            },
+            {
+              "id": "FPT-03",
+              "text": "Format painter: a double click keeps the brush up through two paints, a click inside the selected painted text paints only the clicked word, a reverse drag stays selected, and Escape puts it down"
+            },
+            {
+              "id": "FPT-01",
+              "text": "Format painter: a once brush paints a whole centered paragraph from a drag released below the editor, and one undo restores it"
+            },
+            {
+              "id": "FPT-11",
+              "text": "Format painter: Enter on the focused armed button puts the brush down without painting"
+            },
+            {
+              "id": "FPT-04",
+              "text": "Format painter: Mod+Alt+C copies a bold red word and Mod+Alt+V pastes it onto another word"
+            }
+          ],
+          "title": "Format-painter"
+        },
+        {
+          "items": [
+            {
+              "id": "FPT-11",
+              "text": "Format painter marks the editable host and sets crosshair cursor while armed"
+            }
+          ],
+          "title": "Styles-toolbar"
+        },
+        {
+          "items": [
+            {
+              "id": "FPT-01",
+              "text": "Arms from the selection, paints a drag with its look and goes down after one paint"
+            },
+            {
+              "id": "FPT-15",
+              "text": "Paints nothing in a read-only view, keeps the brush up and lets the next plugin hear the press"
+            },
+            {
+              "id": "FPT-14",
+              "text": "Passes %s through to the next key handler"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
     "heading": {
       "count": 2,
       "groups": [
@@ -1162,6 +1293,33 @@
             {
               "id": "EDIT-H-BS-LAST-001",
               "text": "Keeps the heading when Backspace deletes its last character, and resets it on the next Backspace"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "indent": {
+      "count": 3,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "IND-10",
+              "text": "Indent options popover applies continuous left, right, and hanging indents with undo and zero raw <select>"
+            }
+          ],
+          "title": "Styles-toolbar"
+        },
+        {
+          "items": [
+            {
+              "id": "IND-01",
+              "text": "Indents and outdents a paragraph on Tab and Shift+Tab"
+            },
+            {
+              "id": "IND-02",
+              "text": "Outdents an indented paragraph on Backspace at its start before joining it, and in the first paragraph"
             }
           ],
           "title": "Verified behavior"
