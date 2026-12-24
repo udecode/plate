@@ -760,12 +760,14 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
   if (units.length === 0) return 0;
 
   const threads = resolveLintThreads({ cliThreads });
-  const cacheDir = isLintCacheDisabled({ noCache })
-    ? null
-    : resolveUnitCacheDir(root);
-  const hasCacheableUnit =
-    Boolean(cacheDir) &&
-    units.some((unit) => unit.length === 1 && UNIT_DEPENDENCIES.has(unit[0]));
+  const hasKnownUnit = units.some(
+    (unit) => unit.length === 1 && UNIT_DEPENDENCIES.has(unit[0])
+  );
+  const cacheDir =
+    !hasKnownUnit || isLintCacheDisabled({ noCache })
+      ? null
+      : resolveUnitCacheDir(root);
+  const hasCacheableUnit = Boolean(cacheDir) && hasKnownUnit;
 
   if (!hasCacheableUnit) {
     const flatTargets = units.flat();

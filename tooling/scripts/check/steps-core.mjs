@@ -144,7 +144,6 @@ export const steps = [
       'All Oxlint rules (untyped, plate/*, react-doctor, and type-aware) pass in one pass across workspace files and built declarations.',
     affected: lintTypeAwareAffected,
     key: ['date'],
-    filesOnly: true,
     standaloneLockfiles: true,
   },
   {

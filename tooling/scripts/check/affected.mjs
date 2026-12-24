@@ -57,6 +57,13 @@ export {
   TYPED,
 };
 
+export const PRIVATE_FILES_INPUTS = [
+  'tooling/scripts/private-files.mjs',
+  'tooling/scripts/private-files-git.mjs',
+  'tooling/scripts/private-files-history.mjs',
+  'tooling/scripts/private-files-worktree.mjs',
+];
+
 // Resolution never tries a prose extension, and an import that names one by
 // its full path could not resolve before the file was added.
 export const canRetargetImports = (files, retargeted) =>
@@ -66,7 +73,7 @@ export const canRetargetImports = (files, retargeted) =>
     'packages/platejs/scripts/subpath-source-map.json',
     'tooling/scripts/import-graph-store.mjs',
     'tooling/scripts/import-graph.mjs',
-    'tooling/scripts/private-files.mjs'
+    ...PRIVATE_FILES_INPUTS
   )(files) ||
   files.some((file) => RESOLVER_CONFIG.test(file));
 let runtimeImports;

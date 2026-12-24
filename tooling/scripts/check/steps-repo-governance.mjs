@@ -1,4 +1,4 @@
-import { TEST, touches } from './affected.mjs';
+import { PRIVATE_FILES_INPUTS, TEST, touches } from './affected.mjs';
 import { ENSURE_PLATEJS_DIST_INPUTS } from './targets.mjs';
 
 const UI_SLOP_ROOTS = [
@@ -124,7 +124,7 @@ export const steps = [
         'tooling/scripts/check-ui-slop.mjs',
         'tooling/scripts/check-ui-slop-void-flex.mjs',
         'tooling/scripts/check-ui-slop.test.mjs',
-        'tooling/scripts/private-files.mjs'
+        ...PRIVATE_FILES_INPUTS
       )(files) || files.filter(isUiSlopSourceFile),
     key: [],
   },
@@ -199,7 +199,7 @@ export const steps = [
       'skills/plate/',
       'tooling/scripts/check-plate-brand.mjs',
       'tooling/scripts/generate-template-logos.mjs',
-      'tooling/scripts/private-files.mjs'
+      ...PRIVATE_FILES_INPUTS
     ),
     key: [],
   },
@@ -350,7 +350,7 @@ export const steps = [
         'tooling/scripts/playtest.mjs',
         'tooling/scripts/playtest.catalog.mjs',
         'tooling/scripts/playtest.specs-runner.mjs',
-        'tooling/scripts/private-files.mjs',
+        ...PRIVATE_FILES_INPUTS,
         'tooling/scripts/radar/radar.mjs',
         'tooling/scripts/registry-copies.mjs',
         'tooling/scripts/release-channel.mjs',
@@ -384,7 +384,7 @@ export const steps = [
       'packages/',
       'tooling/scripts/check-removed-api-teaching.mjs',
       'tooling/scripts/plate-public-exports.mjs',
-      'tooling/scripts/private-files.mjs',
+      ...PRIVATE_FILES_INPUTS,
       'tooling/scripts/teaching-sweep.mjs'
     ),
     key: [],
@@ -401,7 +401,7 @@ export const steps = [
       files.some(
         (file) =>
           file === 'tooling/scripts/third-party-notices.mjs' ||
-          file === 'tooling/scripts/private-files.mjs' ||
+          PRIVATE_FILES_INPUTS.includes(file) ||
           /^packages\/[^/]+\/(?:src\/|package\.json$|THIRD_PARTY_NOTICES\.md$)/u.test(
             file
           )
@@ -470,7 +470,7 @@ export const steps = [
         '.gitprivate',
         'tooling/scripts/git-private-checks.mjs',
         'tooling/scripts/git-private.mjs',
-        'tooling/scripts/private-files.mjs'
+        ...PRIVATE_FILES_INPUTS
       )(files),
     key: [],
   },

@@ -1,4 +1,4 @@
-import { TEST, touches } from './affected.mjs';
+import { PRIVATE_FILES_INPUTS, TEST, touches } from './affected.mjs';
 import { ENSURE_PLATEJS_DIST_INPUTS, wwwBuildAffected } from './targets.mjs';
 
 export const steps = [
@@ -109,7 +109,7 @@ export const steps = [
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/finding-baseline.mjs',
         'tooling/scripts/plate-public-exports.mjs',
-        'tooling/scripts/private-files.mjs',
+        ...PRIVATE_FILES_INPUTS,
         ...ENSURE_PLATEJS_DIST_INPUTS
       )(files) ||
       files.some(
@@ -147,7 +147,7 @@ export const steps = [
         'packages/platejs/package.json',
         'tooling/entrypoints/',
         'tooling/scripts/docs-sources.mjs',
-        'tooling/scripts/private-files.mjs'
+        ...PRIVATE_FILES_INPUTS
       )(files) ||
       files.some(
         (file) => file.startsWith('packages/platejs/src/') && !TEST.test(file)
@@ -215,7 +215,7 @@ export const steps = [
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/generate-ui-changelog-entries.mjs',
         'tooling/scripts/ui-changelog/',
-        'tooling/scripts/private-files.mjs'
+        ...PRIVATE_FILES_INPUTS
       )(files) ||
       files.some(
         (file) =>
@@ -293,7 +293,7 @@ export const steps = [
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/finding-baseline.mjs',
         'tooling/scripts/plate-public-exports.mjs',
-        'tooling/scripts/private-files.mjs',
+        ...PRIVATE_FILES_INPUTS,
         'tooling/scripts/serving-fingerprint.mjs',
         'tooling/scripts/shared-playwright-browser.d.mts',
         'tooling/scripts/shared-playwright-browser.mjs'

@@ -3,6 +3,7 @@ import {
   canRetargetImports,
   CODE,
   packageDiff,
+  PRIVATE_FILES_INPUTS,
   source,
   TEST,
   touches,
@@ -203,7 +204,7 @@ export const steps = [
       '.gitignore',
       'private-apps/',
       'tooling/scripts/local-ci-store.mjs',
-      'tooling/scripts/private-files.mjs',
+      ...PRIVATE_FILES_INPUTS,
       'tooling/scripts/publish-templates.materialize.mjs',
       'tooling/scripts/template-deploy.guards.mjs'
     ),
