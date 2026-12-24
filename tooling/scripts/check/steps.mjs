@@ -60,6 +60,8 @@ export const manualOnly = {
     'Runs plite:test and Plite browser proof, which the plitejs-test-* shard, platejs-test-* shard, test-package-test and plite-browser-* shard steps cover.',
   'test:profile':
     'Timing report; the owner keeps aggregate timing out of the gate.',
+  'test:slow':
+    'Manual shortcut for all slow root tests; test-slow-* shard steps invoke tooling/scripts/test-suite.mjs --slow --shard <id> directly with Bun.',
   'test:slowest':
     'Timing report; the owner keeps aggregate timing out of the gate.',
   'test:watch': 'Watch mode.',
