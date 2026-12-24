@@ -1242,10 +1242,11 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
           : undefined;
       const isSelectTier =
         typeof props.label === 'string' && props.label.startsWith('Select ');
+      const isTierAction = isSelectTier || props.label === 'Selected';
       const sizeKey = props.size ?? 'sm';
 
       if (inDiffView) {
-        if (isStepIcon || (isSelectTier && !props.active)) return null;
+        if (isStepIcon || isTierAction) return null;
         if (statusBadgeClass) {
           return (
             <span
@@ -1329,7 +1330,9 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
       );
     },
     Card: ({ children, props }) => {
+      const { inDiffView } = React.useContext(LiveBlockRuntimeContext);
       const hasHeader = Boolean(props.title || props.description);
+      const showSelectedBadge = inDiffView && Boolean(props.active);
 
       return (
         <Card
@@ -1345,9 +1348,20 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
           {hasHeader ? (
             <CardHeader className="gap-0.5 px-3.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:min-w-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-1 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:grid-cols-[minmax(0,1fr)] @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:overflow-hidden @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:p-0 @max-[300px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-none">
               {props.title ? (
-                <CardTitle className="text-sm font-medium text-foreground @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:truncate">
-                  {props.title}
-                </CardTitle>
+                <div className="flex h-5 items-center justify-between gap-2">
+                  <CardTitle className="text-sm leading-5 font-medium text-foreground @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:truncate">
+                    {props.title}
+                  </CardTitle>
+                  {showSelectedBadge ? (
+                    <span
+                      className="inline-flex h-4 shrink-0 items-center rounded-full bg-primary/10 px-1.5 text-[11px] leading-none font-medium text-primary"
+                      data-slot="live-block-active-badge"
+                      data-state="active"
+                    >
+                      Selected
+                    </span>
+                  ) : null}
+                </div>
               ) : null}
               {props.description ? (
                 <CardDescription className="text-xs @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:truncate">

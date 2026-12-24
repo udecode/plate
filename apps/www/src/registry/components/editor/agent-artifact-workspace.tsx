@@ -2,6 +2,7 @@
 
 import { LayoutGridIcon } from 'lucide-react';
 import {
+  type ArtifactCheckpoint,
   type ArtifactReviewComment,
   permissionTierToAgentAccess,
 } from 'platejs/ai/artifacts';
@@ -26,6 +27,7 @@ import {
   type AgentWorkspaceApi,
   type AgentWorkspaceMessage,
   type AgentWorkspaceModalityDescriptor,
+  type AgentWorkspaceStarterPrompt,
   type ArtifactFileFormat,
   DEFAULT_KIND_STARTER_PROMPTS,
 } from './agent-workspace-types';
@@ -193,6 +195,76 @@ function AgentArtifactWorkspaceRoot(props: AgentArtifactWorkspaceProps) {
       <AgentArtifactWorkspaceView {...props} />
     </ArtifactWorkspaceProvider>
   );
+}
+
+function filterCompletedStarterPrompts(
+  prompts: readonly AgentWorkspaceStarterPrompt[] | undefined,
+  messages: readonly AgentWorkspaceMessage[],
+  checkpoints: readonly ArtifactCheckpoint[],
+  activeDocId: string,
+  activeModalityId?: string
+): readonly AgentWorkspaceStarterPrompt[] | undefined {
+  if (!prompts || prompts.length === 0) return prompts;
+
+  const checkpointsByArtifact = new Map<string, ArtifactCheckpoint[]>();
+  for (const cp of checkpoints) {
+    const list = checkpointsByArtifact.get(cp.artifactId) ?? [];
+    list.push(cp);
+    checkpointsByArtifact.set(cp.artifactId, list);
+  }
+  const liveCheckpointsByArtifact = new Map<string, Set<string>>();
+  for (const [artifactId, list] of checkpointsByArtifact) {
+    const live = new Set<string>();
+    for (let i = 0; i < list.length; i += 1) {
+      const cp = list[i];
+      if (cp.targetCheckpointId) {
+        const targetIdx = list.findIndex(
+          (item) => item.id === cp.targetCheckpointId
+        );
+        if (targetIdx !== -1) {
+          for (let j = targetIdx + 1; j < i; j += 1) {
+            live.delete(list[j].id);
+          }
+        }
+      }
+      live.add(cp.id);
+    }
+    liveCheckpointsByArtifact.set(artifactId, live);
+  }
+
+  const completed = new Set<string>();
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i];
+    if (msg.role !== 'agent' || !msg.turn) continue;
+    const { artifactId, status } = msg.turn;
+    if (status !== 'approved' && status !== 'applied') continue;
+    if (msg.checkpointId) {
+      const live = liveCheckpointsByArtifact.get(artifactId);
+      if (live && !live.has(msg.checkpointId)) continue;
+    }
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const prev = messages[j];
+      if (prev.role === 'agent') break;
+      if (prev.role === 'user') {
+        const normalized = prev.text.trim();
+        if (normalized) {
+          completed.add(`${artifactId}\0${normalized}`);
+        }
+        break;
+      }
+    }
+  }
+
+  if (completed.size === 0) return prompts;
+  return prompts.filter((item) => {
+    const normalized = item.prompt.trim();
+    const targetArtifact = item.artifactId ?? activeDocId;
+    return (
+      !completed.has(`${targetArtifact}\0${normalized}`) &&
+      (!activeModalityId ||
+        !completed.has(`${activeModalityId}\0${normalized}`))
+    );
+  });
 }
 
 function AgentArtifactWorkspaceView({
@@ -509,10 +581,17 @@ function AgentArtifactWorkspaceView({
       (activeModality
         ? `Ask ${agentName} to work on ${activeModality.title}`
         : `Ask ${agentName} to draft or refine ${active.title}`));
-  const activeStarterPrompts =
+  const rawActiveStarterPrompts =
     !activeContext && activeModality?.starterPrompts
       ? activeModality.starterPrompts
       : starterPrompts;
+  const activeStarterPrompts = filterCompletedStarterPrompts(
+    rawActiveStarterPrompts,
+    state.messages,
+    state.history.checkpoints,
+    active.id,
+    activeModality?.id
+  );
   const emptyStarterPrompts = activeContext
     ? starterPrompts
     : (activeModality?.starterPrompts ??
