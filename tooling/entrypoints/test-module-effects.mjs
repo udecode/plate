@@ -102,6 +102,12 @@ export const testModuleEffects = {
       'packages/platejs/src/features/math/__fixtures__/katex-docs-chrome-copy.html',
     ],
   },
+  'packages/platejs/src/migrations/importExternalDocuments.spec.ts': {
+    reads: [
+      'packages/platejs/src/migrations/__fixtures__/external-import/*.json',
+    ],
+    runs: ['packages/platejs/src/migrations/index.ts'],
+  },
   'packages/platejs/test/list-indent-html-isolation.spec.ts': {
     runs: [
       'packages/platejs/src/features/list/indent-plugin.ts',

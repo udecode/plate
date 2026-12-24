@@ -4442,7 +4442,9 @@
         "src/migrations/**",
         "test/migrations/**",
         "test/migrations.*",
-        "test/migrations-*"
+        "test/migrations-*",
+        "$TURBO_ROOT$/packages/platejs/src/migrations/__fixtures__/external-import/*.json",
+        "$TURBO_ROOT$/packages/platejs/src/migrations/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",
