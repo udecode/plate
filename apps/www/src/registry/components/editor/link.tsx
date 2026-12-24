@@ -305,7 +305,7 @@ const linkFloatingOptions = {
   strategy: 'fixed',
 } satisfies UseFloatingRectOptions;
 
-export { decodeLinkUrl } from '@/registry/lib/link-anchors';
+export { decodeLinkUrl };
 
 export const linkPlugin = LinkPlugin.configure({
   initialState: initialLinkState,

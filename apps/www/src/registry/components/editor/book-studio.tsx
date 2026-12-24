@@ -1952,7 +1952,7 @@ function BookReader({
                 aria-label="Page number"
                 autoFocus
                 className="h-8"
-                defaultValue={activePage + 1}
+                defaultValue={String(activePage + 1)}
                 max={pageCount}
                 min={1}
                 name="page"

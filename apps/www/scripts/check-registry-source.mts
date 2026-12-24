@@ -25,6 +25,8 @@ import {
   toRegistryDependencySpecifier,
 } from './registry-dependencies.mts';
 import {
+  findNonComponentRegistryReexports,
+  findNumericInputValueProps,
   findUnusedReactImports,
   isImportableRegistrySource,
   parseModuleImports,
@@ -660,6 +662,8 @@ const radixOnlyOverlayPropViolations: string[] = [];
 const bigintLiteralViolations: string[] = [];
 const es2023ArrayMethodViolations: string[] = [];
 const unusedReactImportViolations: string[] = [];
+const nonComponentRegistryReexportViolations: string[] = [];
+const numericInputValuePropViolations: string[] = [];
 const checkedBuyerCompatFiles = new Set<string>();
 
 for (const item of normalizedRegistry.items) {
@@ -695,6 +699,19 @@ for (const item of normalizedRegistry.items) {
           for (const unused of findUnusedReactImports(source, file.path)) {
             unusedReactImportViolations.push(
               `${item.name}:${file.path}:${unused.line} has unused \`${unused.localName}\` import from 'react' (fails Vite and TanStack Start default "jsx": "react-jsx" + "noUnusedLocals": true)`
+            );
+          }
+          for (const reexport of findNonComponentRegistryReexports(
+            source,
+            file.path
+          )) {
+            nonComponentRegistryReexportViolations.push(
+              `${item.name}:${file.path}:${reexport.line} re-exports directly from '${reexport.specifier}' (shadcn CLI rewrites export-from declarations to '@/components/...' instead of '@/lib/...' or '@/hooks/...'; import and re-export the local binding instead)`
+            );
+          }
+          for (const prop of findNumericInputValueProps(source, file.path)) {
+            numericInputValuePropViolations.push(
+              `${item.name}:${file.path}:${prop.line} passes a numeric expression to <Input ${prop.propName}={...} /> (@ui-sdk/react Input requires string | undefined; wrap with String(...))`
             );
           }
         }
@@ -886,6 +903,19 @@ for (const base of PLATE_REGISTRY_BASES) {
               `${base} ${item.name}:${file.path}:${unused.line} has unused \`${unused.localName}\` import from 'react' (fails Vite and TanStack Start default "jsx": "react-jsx" + "noUnusedLocals": true)`
             );
           }
+          for (const reexport of findNonComponentRegistryReexports(
+            source,
+            file.path
+          )) {
+            nonComponentRegistryReexportViolations.push(
+              `${base} ${item.name}:${file.path}:${reexport.line} re-exports directly from '${reexport.specifier}' (shadcn CLI rewrites export-from declarations to '@/components/...' instead of '@/lib/...' or '@/hooks/...'; import and re-export the local binding instead)`
+            );
+          }
+          for (const prop of findNumericInputValueProps(source, file.path)) {
+            numericInputValuePropViolations.push(
+              `${base} ${item.name}:${file.path}:${prop.line} passes a numeric expression to <Input ${prop.propName}={...} /> (@ui-sdk/react Input requires string | undefined; wrap with String(...))`
+            );
+          }
         }
       }
       const pending =
@@ -967,6 +997,22 @@ assert(
   [
     'Expected public registry TypeScript files to omit unused default/namespace React imports so clean-room Vite and TanStack Start apps with default `"jsx": "react-jsx"` and `"noUnusedLocals": true` typecheck cleanly:',
     ...unusedReactImportViolations,
+  ].join('\n')
+);
+
+assert(
+  nonComponentRegistryReexportViolations.length === 0,
+  [
+    'Expected public registry TypeScript files to avoid `export ... from "@/registry/lib/..."` and `export ... from "@/registry/hooks/..."` (shadcn CLI mangles export-from paths to `@/components/...`); import first and re-export the local binding instead:',
+    ...nonComponentRegistryReexportViolations,
+  ].join('\n')
+);
+
+assert(
+  numericInputValuePropViolations.length === 0,
+  [
+    'Expected public registry TSX files to pass strings (`String(...)`) to `<Input value={...} />` and `<Input defaultValue={...} />` so default `ui-sdk` installs (`@ui-sdk/react/input`) typecheck cleanly:',
+    ...numericInputValuePropViolations,
   ].join('\n')
 );
 
