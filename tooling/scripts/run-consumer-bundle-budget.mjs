@@ -282,6 +282,13 @@ async function main() {
   for (const appName of maybeSkipApps) {
     inputHashes[appName] = computeAppBuildInputHash(REPO_ROOT, appName);
   }
+  const staleArtifacts =
+    maybeSkipApps.length === 0 || force
+      ? []
+      : detectStaleDist(REPO_ROOT, {
+          plateDistFresh: true,
+          precomputedAppHashes: inputHashes,
+        });
   const appsToBuild =
     maybeSkipApps.length === 0
       ? [...APPS]
@@ -292,9 +299,7 @@ async function main() {
             ...inputHashes,
           },
           root: REPO_ROOT,
-          staleArtifacts: force
-            ? []
-            : detectStaleDist(REPO_ROOT, { precomputedAppHashes: inputHashes }),
+          staleArtifacts,
           syncMutated,
         });
 
@@ -360,6 +365,18 @@ async function main() {
     );
   }
 
+  // Every stale/missing app has just been rebuilt and stamped, and platejs dist
+  // was already verified/built upfront, so pass [] to skip a duplicate filesystem walk.
+  const remainingStale =
+    appsToBuild.length === 0
+      ? staleArtifacts
+      : staleArtifacts.filter(
+          (item) =>
+            !appsToBuild.some(
+              (appName) => item.artifact === appArtifactRel(REPO_ROOT, appName)
+            ) && item.artifact !== 'packages/platejs/dist'
+        );
+
   const exitCode = await runConsumerBundleCheck({
     precomputedAppHashes: inputHashes,
     precomputedAppResults:
@@ -367,6 +384,7 @@ async function main() {
         ? precomputedAppResults
         : null,
     precomputedPackageBundles,
+    precomputedStaleArtifacts: remainingStale,
     root: REPO_ROOT,
     shouldCheck: true,
   });

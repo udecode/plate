@@ -34,6 +34,7 @@ export const ENSURE_PLATEJS_DIST_INPUTS = [
   'tooling/scripts/check-package-build-artifacts.mjs',
   'tooling/scripts/check-package-declaration-brands.mjs',
   'tooling/scripts/consumer-bundle-parsers.mjs',
+  'tooling/scripts/consumer-bundle/',
   'tooling/scripts/ensure-platejs-dist.mjs',
   'tooling/scripts/plite-internal-symbols.mjs',
   'tooling/scripts/template-layout.mjs',

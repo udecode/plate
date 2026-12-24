@@ -74,6 +74,7 @@ export const steps = [
         (file) =>
           file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
+          file.startsWith('tooling/scripts/consumer-bundle/') ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           file === 'packages/platejs/package.json' ||
           file === 'packages/platejs/scripts/subpath-source-map.json' ||
@@ -107,6 +108,7 @@ export const steps = [
           file === 'tooling/scripts/run-consumer-bundle-budget.mjs' ||
           file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
+          file.startsWith('tooling/scripts/consumer-bundle/') ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           PLATEJS_BUILD_INPUTS.includes(file) ||
           file === 'packages/platejs/tsconfig.json' ||
@@ -322,7 +324,7 @@ export const steps = [
     cores: 6,
     reads: ['packages/platejs/dist'],
     private: true,
-    run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(pnpm --dir plate-verify typecheck) & p1=$!; (pnpm --dir plate-verify build && pnpm --dir plate-verify test) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`,
+    run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(node node_modules/typescript/bin/tsc --noEmit -p plate-verify/tsconfig.json) & p1=$!; (node plate-verify/scripts/build.mjs && node plate-verify/scripts/run-tests.mjs) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`,
     fix: 'Fix plate-verify/ typecheck, bundle build, or must-fail canary failures and rerun pnpm check private-plate-verify',
     invariant:
       'plate-verify typechecks, builds dist/plate-verify.mjs, and passes all must-fail mutation-canary and integration tests against built plitejs and platejs dist.',

@@ -250,6 +250,7 @@ export const steps = [
         'packages/cli/',
         'packages/platejs/package.json',
         'tooling/scripts/consumer-bundle-parsers.mjs',
+        'tooling/scripts/consumer-bundle/',
         'tooling/scripts/ensure-platejs-dist.mjs',
         'tooling/scripts/template-layout.mjs'
       )(files) ||
