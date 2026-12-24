@@ -128,7 +128,6 @@ export const runCodemod = async (
   let packageJson: PackageJsonSwapResult = {
     addedPlatejs: false,
     packageJsonPath: null,
-    removedPlitejs: false,
     residualFiles: [],
     updated: false,
   };
@@ -202,7 +201,6 @@ const formatSummary = (
     if (summary.packageJson.updated) {
       const actions: string[] = [];
       if (summary.packageJson.addedPlatejs) actions.push('added platejs');
-      if (summary.packageJson.removedPlitejs) actions.push('removed plitejs');
       if (summary.packageJson.removedPackages?.length) {
         actions.push(
           `removed ${summary.packageJson.removedPackages.join(', ')}`
@@ -257,7 +255,7 @@ export const registerCodemodCommand = (program: Command) => {
   program
     .command('codemod')
     .description('Run automated Plate migration codemods.')
-    .argument('[transform]', 'codemod name (e.g. v53-to-v54, plite-to-plate)')
+    .argument('[transform]', 'codemod name (e.g. v53-to-v54)')
     .argument('[path]', 'target file or directory', '.')
     .option('--dry', 'preview changes without writing files or package.json')
     .option('--print', 'print transformed file contents to stdout')

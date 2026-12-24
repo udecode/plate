@@ -28,11 +28,19 @@ import {
   selectionRoot,
 } from '../core';
 import { validateSharedStateRecords } from '../core/persistence';
+import { fnv1a64Hex } from '../core/schema-targets';
+import {
+  isNonNegativeSafeInt,
+  isPlainRecord,
+  isSafeNonEmptyKey,
+} from '../core/step-validate';
 import {
   BUILTIN_PLUGIN_METADATA,
   type BuiltInElementSpec,
   type BuiltInPropertySpec,
 } from './migration-builtins.internal';
+
+export { isPlainRecord };
 
 export type Value = readonly Descendant[];
 
@@ -81,68 +89,38 @@ export const EDITOR_DOCUMENT_FIELDS = Object.freeze({
   roots: true,
 });
 
+const STATIC_SHAPE_ISSUE_MESSAGES = {
+  children: 'Document field "children" must be an array.',
+  meta: 'Document field "meta" must be an object.',
+  record: 'Document must be a plain object.',
+  records: 'Document field "records" must be an object.',
+  roots: 'Document field "roots" must be an object.',
+} as const;
+
 export const getEditorDocumentShapeIssueMessage = (
   issue: EditorDocumentShapeIssue
 ): string => {
   switch (issue.kind) {
-    case 'record': {
-      return 'Document must be a plain object.';
-    }
-    case 'children': {
-      return 'Document field "children" must be an array.';
-    }
-    case 'meta': {
-      return 'Document field "meta" must be an object.';
-    }
     case 'meta-key': {
       return `Document metadata cannot hold the key "${issue.key}".`;
     }
-    case 'roots': {
-      return 'Document field "roots" must be an object.';
-    }
     case 'root-key': {
       return `Invalid document root key ${issue.key}.`;
-    }
-    case 'records': {
-      return 'Document field "records" must be an object.';
     }
     case 'field': {
       return `document field "${issue.field}" is not supported.`;
     }
     default: {
-      return 'Invalid document.';
+      return STATIC_SHAPE_ISSUE_MESSAGES[issue.kind] ?? 'Invalid document.';
     }
   }
 };
 
-export const isPlainRecord = (
-  value: unknown
-): value is Record<string, unknown> => {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-
-  return proto === Object.prototype || proto === null;
-};
-
-const FNV_OFFSET = 0xcb_f2_9c_e4_84_22_23_25n;
-const FNV_PRIME = 0x1_00_00_00_01_b3n;
-const FNV_MASK = 0xff_ff_ff_ff_ff_ff_ff_ffn;
-
-export const fnv1a64 = (input: string): bigint => {
-  let hash = FNV_OFFSET;
-
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= BigInt(input.charCodeAt(i));
-    hash = (hash * FNV_PRIME) & FNV_MASK;
-  }
-
-  return hash;
-};
+export const fnv1a64 = (input: string): bigint =>
+  BigInt(`0x${fnv1a64Hex(input)}`);
 
 export const fingerprintEditorDocumentValue = (doc: DocumentValue): string =>
-  `doc:${fnv1a64(JSON.stringify(doc)).toString(16).padStart(16, '0')}`;
+  `doc:${fnv1a64Hex(JSON.stringify(doc))}`;
 
 /**
  * Snapshot untrusted input into a frozen JSON-compatible clone.
@@ -399,9 +377,6 @@ export const readPersistedEnvelope = (
   };
 };
 
-const isSafeRootKey = (key: string): boolean =>
-  key.length > 0 && isSafeObjectKey(key);
-
 const readPoint = (
   value: unknown,
   mode: 'saved' | Readonly<{ view: string | undefined }>
@@ -410,37 +385,31 @@ const readPoint = (
   const { offset, path, root } = value;
 
   if (
-    typeof offset !== 'number' ||
-    !Number.isSafeInteger(offset) ||
-    offset < 0
+    !isNonNegativeSafeInt(offset) ||
+    !Array.isArray(path) ||
+    path.length === 0
   ) {
     return null;
   }
-  if (!Array.isArray(path) || path.length === 0) return null;
-  for (let i = 0; i < path.length; i += 1) {
-    if (!Object.hasOwn(path, i)) return null;
-    const seg = path[i];
+  const copiedPath: number[] = [];
 
-    if (typeof seg !== 'number' || !Number.isSafeInteger(seg) || seg < 0) {
-      return null;
-    }
+  for (let i = 0; i < path.length; i += 1) {
+    if (!Object.hasOwn(path, i) || !isNonNegativeSafeInt(path[i])) return null;
+    copiedPath.push(path[i]);
   }
   if (root !== undefined) {
     if (typeof root !== 'string' || root.length === 0) return null;
     if (root === MAIN_ROOT_KEY) {
-      if (mode !== 'saved') return null;
-
-      return { offset, path: [...path] };
+      return mode === 'saved' ? { offset, path: copiedPath } : null;
     }
-    if (!isSafeRootKey(root)) return null;
 
-    return { offset, path: [...path], root };
+    return isSafeNonEmptyKey(root) ? { offset, path: copiedPath, root } : null;
   }
   if (mode !== 'saved' && mode.view !== undefined) {
-    return { offset, path: [...path], root: mode.view };
+    return { offset, path: copiedPath, root: mode.view };
   }
 
-  return { offset, path: [...path] };
+  return { offset, path: copiedPath };
 };
 
 /**
@@ -610,48 +579,46 @@ export interface CompiledMigrationSchema {
   ) => T;
 }
 
+const defaultTextContent = (
+  allowsUnknownElements: boolean
+): CompiledMigrationContent => ({
+  allowedElementTypes: [],
+  allowsText: true,
+  allowsUnknownElements,
+  default: 'text',
+  max: null,
+  min: 1,
+});
+
+const parsePropertyKeySpec = (
+  rawKey: unknown,
+  fallback: string
+): string | Readonly<{ kind: 'prefix'; prefix: string }> =>
+  typeof rawKey === 'string'
+    ? rawKey
+    : isPlainRecord(rawKey) && typeof rawKey.prefix === 'string'
+      ? { kind: 'prefix', prefix: rawKey.prefix }
+      : fallback;
+
 const resolvePluginTypeName = (item: unknown): string | undefined => {
   if (typeof item === 'string') return item;
-  if (!item || typeof item !== 'object') return undefined;
-  const rec = item as Record<string, unknown>;
-  const handle = isConfiguredPlugin(item as AnyPlugin)
-    ? (rec.handle as Record<string, unknown>)
-    : rec;
-  const spec =
-    handle.spec && typeof handle.spec === 'object'
-      ? (handle.spec as Record<string, unknown>)
-      : handle;
-  const rawSchema =
-    spec.schema && typeof spec.schema === 'object'
-      ? (spec.schema as Record<string, unknown>)
-      : null;
+  const entry = extractPluginEntry(item);
+
+  if (!entry) return undefined;
   const rawEl =
-    rawSchema?.element && typeof rawSchema.element === 'object'
-      ? (rawSchema.element as Record<string, unknown>)
+    isPlainRecord(entry.rawSchema) && isPlainRecord(entry.rawSchema.element)
+      ? entry.rawSchema.element
       : null;
+
   if (typeof rawEl?.type === 'string' && rawEl.type.length > 0) {
     return rawEl.type;
   }
-  const rawNode =
-    spec.node && typeof spec.node === 'object'
-      ? (spec.node as Record<string, unknown>)
-      : null;
-  if (typeof rawNode?.type === 'string' && rawNode.type.length > 0) {
-    return rawNode.type;
-  }
-  const key =
-    typeof spec.key === 'string'
-      ? spec.key
-      : typeof handle.key === 'string'
-        ? handle.key
-        : typeof handle.name === 'string'
-          ? handle.name
-          : undefined;
-  if (key && Object.hasOwn(BUILTIN_PLUGIN_METADATA, key)) {
-    return BUILTIN_PLUGIN_METADATA[key].element?.type ?? key;
+  if (entry.nodeType) return entry.nodeType;
+  if (entry.key && Object.hasOwn(BUILTIN_PLUGIN_METADATA, entry.key)) {
+    return BUILTIN_PLUGIN_METADATA[entry.key].element?.type ?? entry.key;
   }
 
-  return key;
+  return entry.key || undefined;
 };
 
 const parsePropertyDescriptor = (
@@ -701,14 +668,7 @@ const parseContentSpec = (
   allBlockTypes: readonly string[]
 ): CompiledMigrationContent => {
   if (!raw || typeof raw !== 'object') {
-    return {
-      allowedElementTypes: [],
-      allowsText: true,
-      allowsUnknownElements: true,
-      default: 'text',
-      max: null,
-      min: 1,
-    };
+    return defaultTextContent(true);
   }
   const spec = raw as Record<string, unknown>;
   const allowed =
@@ -884,6 +844,20 @@ const evaluateSchemaTarget = (
   }
 };
 
+const VALUE_KIND_CHECKERS: Readonly<
+  Record<string, (value: unknown, values?: readonly unknown[]) => boolean>
+> = {
+  array: (value) => Array.isArray(value),
+  boolean: (value) => typeof value === 'boolean',
+  counter: (value) => typeof value === 'number' && Number.isFinite(value),
+  enum: (value, values) =>
+    Array.isArray(values) ? values.includes(value) : true,
+  number: (value) => typeof value === 'number' && Number.isFinite(value),
+  object: (value) => isPlainRecord(value),
+  set: (value) => Array.isArray(value),
+  string: (value) => typeof value === 'string',
+};
+
 const validatePropertyValueStrict = (
   prop: CompiledMigrationProperty,
   value: unknown,
@@ -891,42 +865,9 @@ const validatePropertyValueStrict = (
   nodeKind: 'element' | 'text'
 ): void => {
   const { kind, validate, values } = prop.value;
-  let validType = true;
+  const check = VALUE_KIND_CHECKERS[kind];
 
-  switch (kind) {
-    case 'string': {
-      validType = typeof value === 'string';
-      break;
-    }
-    case 'number':
-    case 'counter': {
-      validType = typeof value === 'number' && Number.isFinite(value);
-      break;
-    }
-    case 'boolean': {
-      validType = typeof value === 'boolean';
-      break;
-    }
-    case 'array':
-    case 'set': {
-      validType = Array.isArray(value);
-      break;
-    }
-    case 'object': {
-      validType = isPlainRecord(value);
-      break;
-    }
-    case 'enum': {
-      validType = Array.isArray(values) ? values.includes(value) : true;
-      break;
-    }
-    default: {
-      validType = true;
-      break;
-    }
-  }
-
-  if (!validType) {
+  if (check && !check(value, values)) {
     throw new Error(
       `Editor ${nodeKind} property "${keyLabel}" must be ${kind}.`
     );
@@ -1106,14 +1047,7 @@ export const compileMigrationSchema = (
         void: false,
         voidKind: null,
       },
-      content: {
-        allowedElementTypes: [],
-        allowsText: true,
-        allowsUnknownElements: false,
-        default: 'text',
-        max: null,
-        min: 1,
-      },
+      content: defaultTextContent(false),
       contentRoots: {},
       groups: new Set(['block', 'element']),
       type: paraEl.type,
@@ -1194,6 +1128,84 @@ export const compileMigrationSchema = (
     }
   }
 
+  const addCompiledProperty = (prop: CompiledMigrationProperty) => {
+    if (prop.placement === 'element') elementProperties.push(prop);
+    else textProperties.push(prop);
+  };
+
+  const registerBuiltInPropertyList = (
+    owner: string,
+    propSpecs: readonly BuiltInPropertySpec[],
+    resolveTarget: (propSpec: BuiltInPropertySpec) => unknown
+  ): readonly string[] =>
+    propSpecs.map((propSpec) => {
+      const id = nextPropId(
+        owner,
+        typeof propSpec.key === 'string' ? propSpec.key : propSpec.key.prefix,
+        propSpec.placement
+      );
+
+      addCompiledProperty({
+        id,
+        key: propSpec.key,
+        owner,
+        placement: propSpec.placement,
+        ...(propSpec.role ? { role: propSpec.role } : {}),
+        target: resolveTarget(propSpec),
+        ...(propSpec.unique ? { unique: true } : {}),
+        value: {
+          ...(propSpec.default !== undefined
+            ? { default: propSpec.default }
+            : {}),
+          kind: propSpec.kind,
+          omitDefault: propSpec.omitDefault,
+          required: propSpec.required,
+          ...(propSpec.validate ? { validate: propSpec.validate } : {}),
+          ...(propSpec.values ? { values: propSpec.values } : {}),
+        },
+      });
+
+      return id;
+    });
+
+  const registerDeclaredProperties = (
+    entries: ReadonlyArray<readonly [string, unknown]>,
+    owner: string,
+    reservedErrorOwner: string,
+    collectIds?: string[]
+  ) => {
+    for (const [propName, rawProp] of entries) {
+      if (!isPlainRecord(rawProp)) continue;
+      const placement = rawProp.placement === 'text' ? 'text' : 'element';
+      const keySpec = parsePropertyKeySpec(rawProp.key, propName);
+
+      if (placement === 'element' && keySpec === 'id') {
+        throw new Error(
+          `${reservedErrorOwner} cannot declare reserved key "id" as an element property.`
+        );
+      }
+      const id = nextPropId(
+        owner,
+        typeof keySpec === 'string' ? keySpec : keySpec.prefix,
+        placement
+      );
+
+      collectIds?.push(id);
+      addCompiledProperty({
+        id,
+        key: keySpec,
+        owner,
+        placement,
+        ...(rawProp.role === 'metadata' || rawProp.role === 'content'
+          ? { role: rawProp.role }
+          : {}),
+        target: rawProp.target ?? null,
+        ...(rawProp.unique === true ? { unique: true } : {}),
+        value: parsePropertyDescriptor(rawProp.value ?? rawProp),
+      });
+    }
+  };
+
   const registerBuiltInElement = (
     spec: BuiltInElementSpec,
     overrideType?: string
@@ -1241,117 +1253,37 @@ export const compileMigrationSchema = (
             max: spec.content.max ?? null,
             min: spec.content.min ?? 0,
           }
-        : {
-            allowedElementTypes: [],
-            allowsText: true,
-            allowsUnknownElements: false,
-            default: 'text',
-            max: null,
-            min: 1,
-          },
+        : defaultTextContent(false),
       contentRoots,
       groups: new Set(spec.groups ?? ['element']),
       type,
     });
 
-    const ids: string[] = [];
-
-    for (const propSpec of spec.properties ?? []) {
-      const id = nextPropId(
-        type,
-        typeof propSpec.key === 'string' ? propSpec.key : propSpec.key.prefix,
-        propSpec.placement
-      );
-
-      ids.push(id);
-      const compiledProp: CompiledMigrationProperty = {
-        id,
-        key: propSpec.key,
-        owner: type,
-        placement: propSpec.placement,
-        ...(propSpec.role ? { role: propSpec.role } : {}),
-        target: { kind: 'type', type },
-        ...(propSpec.unique ? { unique: true } : {}),
-        value: {
-          ...(propSpec.default !== undefined
-            ? { default: propSpec.default }
-            : {}),
-          kind: propSpec.kind,
-          omitDefault: propSpec.omitDefault,
-          required: propSpec.required,
-          ...(propSpec.validate ? { validate: propSpec.validate } : {}),
-          ...(propSpec.values ? { values: propSpec.values } : {}),
-        },
-      };
-
-      if (propSpec.placement === 'element') {
-        elementProperties.push(compiledProp);
-      } else {
-        textProperties.push(compiledProp);
-      }
-    }
-
-    return ids;
+    return registerBuiltInPropertyList(type, spec.properties ?? [], () => ({
+      kind: 'type',
+      type,
+    }));
   };
 
   const registerBuiltInProperties = (
     family: string,
     propSpecs: readonly BuiltInPropertySpec[],
     targetPluginsOption: readonly string[] | undefined
-  ): readonly string[] => {
-    const ids: string[] = [];
-
-    for (const propSpec of propSpecs) {
-      const id = nextPropId(
-        family,
-        typeof propSpec.key === 'string' ? propSpec.key : propSpec.key.prefix,
-        propSpec.placement
-      );
-
-      ids.push(id);
-      let targetObj: unknown = null;
-
-      if (propSpec.placement === 'element') {
-        if (targetPluginsOption) {
-          targetObj = { kind: 'types', types: targetPluginsOption };
-        } else if (propSpec.targetTypes === 'all-blocks') {
-          targetObj = { group: 'block', kind: 'group' };
-        } else if (propSpec.targetTypes === 'all-elements') {
-          targetObj = { kind: 'all' };
-        } else if (Array.isArray(propSpec.targetTypes)) {
-          targetObj = { kind: 'types', types: propSpec.targetTypes };
-        }
+  ): readonly string[] =>
+    registerBuiltInPropertyList(family, propSpecs, (propSpec) => {
+      if (propSpec.placement !== 'element') return null;
+      if (targetPluginsOption) {
+        return { kind: 'types', types: targetPluginsOption };
       }
-
-      const compiledProp: CompiledMigrationProperty = {
-        id,
-        key: propSpec.key,
-        owner: family,
-        placement: propSpec.placement,
-        ...(propSpec.role ? { role: propSpec.role } : {}),
-        target: targetObj,
-        ...(propSpec.unique ? { unique: true } : {}),
-        value: {
-          ...(propSpec.default !== undefined
-            ? { default: propSpec.default }
-            : {}),
-          kind: propSpec.kind,
-          omitDefault: propSpec.omitDefault,
-          required: propSpec.required,
-          ...(propSpec.validate ? { validate: propSpec.validate } : {}),
-          ...(propSpec.values ? { values: propSpec.values } : {}),
-        },
-      };
-
-      if (propSpec.placement === 'element') {
-        elementProperties.push(compiledProp);
-      } else {
-        textProperties.push(compiledProp);
+      if (propSpec.targetTypes === 'all-blocks') {
+        return { group: 'block', kind: 'group' };
       }
-    }
+      if (propSpec.targetTypes === 'all-elements') return { kind: 'all' };
 
-    return ids;
-  };
+      return Array.isArray(propSpec.targetTypes)
+        ? { kind: 'types', types: propSpec.targetTypes }
+        : null;
+    });
 
   for (const depKey of extraBuiltIns) {
     const meta = BUILTIN_PLUGIN_METADATA[depKey];
@@ -1497,23 +1429,7 @@ export const compileMigrationSchema = (
 
       const contentSpec = el.content
         ? parseContentSpec(el.content, allBlockTypes)
-        : isVoidEl
-          ? {
-              allowedElementTypes: [],
-              allowsText: true,
-              allowsUnknownElements: false,
-              default: 'text' as const,
-              max: null,
-              min: 1,
-            }
-          : {
-              allowedElementTypes: [],
-              allowsText: true,
-              allowsUnknownElements: true,
-              default: 'text' as const,
-              max: null,
-              min: 1,
-            };
+        : defaultTextContent(!isVoidEl);
 
       elements.set(elType, {
         behavior: {
@@ -1530,24 +1446,20 @@ export const compileMigrationSchema = (
       });
 
       if (isPlainRecord(el.properties)) {
-        for (const [propKey, propDesc] of Object.entries(el.properties)) {
-          if (propKey === 'id') {
-            throw new Error(
-              `Plugin "${entry.key}" cannot declare reserved key "id" as an element property.`
-            );
-          }
-          const id = nextPropId(entry.key, propKey, 'element');
-
-          ids.push(id);
-          elementProperties.push({
-            id,
-            key: propKey,
-            owner: entry.key,
-            placement: 'element',
-            target: { kind: 'type', type: elType },
-            value: parsePropertyDescriptor(propDesc),
-          });
-        }
+        registerDeclaredProperties(
+          Object.entries(el.properties).map(([propKey, propDesc]) => [
+            propKey,
+            {
+              key: propKey,
+              placement: 'element',
+              target: { kind: 'type', type: elType },
+              value: propDesc,
+            },
+          ]),
+          entry.key,
+          `Plugin "${entry.key}"`,
+          ids
+        );
       }
     } else if (entry.nodeType) {
       elType = entry.nodeType;
@@ -1562,14 +1474,7 @@ export const compileMigrationSchema = (
           void: isVoidEl,
           voidKind: isVoidEl ? (isInlineEl ? 'inline' : 'block') : null,
         },
-        content: {
-          allowedElementTypes: [],
-          allowsText: true,
-          allowsUnknownElements: true,
-          default: 'text',
-          max: null,
-          min: 1,
-        },
+        content: defaultTextContent(true),
         contentRoots: {},
         groups: new Set(
           isInlineEl ? ['inline', 'element'] : ['block', 'element']
@@ -1610,22 +1515,14 @@ export const compileMigrationSchema = (
       const rawMark = schemaObj.mark;
       const isWrapper =
         isPlainRecord(rawMark) && Object.hasOwn(rawMark, 'property');
-      const markKey: string | Readonly<{ kind: 'prefix'; prefix: string }> =
-        isWrapper && typeof rawMark.key === 'string'
-          ? rawMark.key
-          : isWrapper &&
-              isPlainRecord(rawMark.key) &&
-              typeof rawMark.key.prefix === 'string'
-            ? { kind: 'prefix', prefix: rawMark.key.prefix }
-            : entry.key;
-      const markValue = parsePropertyDescriptor(
-        isWrapper ? rawMark.property : rawMark
+      const markKey = parsePropertyKeySpec(
+        isWrapper ? rawMark.key : undefined,
+        entry.key
       );
       const markRole =
         isWrapper && (rawMark.role === 'metadata' || rawMark.role === 'content')
           ? rawMark.role
           : undefined;
-      const markTarget = isWrapper ? (rawMark.target ?? null) : null;
       const id = nextPropId(
         entry.key,
         typeof markKey === 'string' ? markKey : markKey.prefix,
@@ -1639,52 +1536,19 @@ export const compileMigrationSchema = (
         owner: entry.key,
         placement: 'text',
         ...(markRole ? { role: markRole } : {}),
-        target: markTarget,
-        value: markValue,
+        target: isWrapper ? (rawMark.target ?? null) : null,
+        value: parsePropertyDescriptor(isWrapper ? rawMark.property : rawMark),
       });
     }
 
     // schema.properties
     if (schemaObj && isPlainRecord(schemaObj.properties)) {
-      for (const [propName, rawProp] of Object.entries(schemaObj.properties)) {
-        if (!isPlainRecord(rawProp)) continue;
-        const placement = rawProp.placement === 'text' ? 'text' : 'element';
-        const keySpec: string | Readonly<{ kind: 'prefix'; prefix: string }> =
-          typeof rawProp.key === 'string'
-            ? rawProp.key
-            : isPlainRecord(rawProp.key) &&
-                typeof rawProp.key.prefix === 'string'
-              ? { kind: 'prefix', prefix: rawProp.key.prefix }
-              : propName;
-
-        if (placement === 'element' && keySpec === 'id') {
-          throw new Error(
-            `Plugin "${entry.key}" cannot declare reserved key "id" as an element property.`
-          );
-        }
-        const id = nextPropId(
-          entry.key,
-          typeof keySpec === 'string' ? keySpec : keySpec.prefix,
-          placement
-        );
-
-        ids.push(id);
-        const compiled: CompiledMigrationProperty = {
-          id,
-          key: keySpec,
-          owner: entry.key,
-          placement,
-          ...(rawProp.role === 'metadata' || rawProp.role === 'content'
-            ? { role: rawProp.role }
-            : {}),
-          target: rawProp.target ?? null,
-          ...(rawProp.unique === true ? { unique: true } : {}),
-          value: parsePropertyDescriptor(rawProp.value ?? rawProp),
-        };
-
-        if (placement === 'element') elementProperties.push(compiled);
-        else textProperties.push(compiled);
-      }
+      registerDeclaredProperties(
+        Object.entries(schemaObj.properties),
+        entry.key,
+        `Plugin "${entry.key}"`,
+        ids
+      );
     }
 
     // schema.records
@@ -1735,42 +1599,7 @@ export const compileMigrationSchema = (
       ? schemaConfig.properties.map((v, i) => [String(i), v] as const)
       : Object.entries(schemaConfig.properties);
 
-    for (const [propName, rawProp] of entries) {
-      if (!isPlainRecord(rawProp)) continue;
-      const placement = rawProp.placement === 'text' ? 'text' : 'element';
-      const keySpec: string | Readonly<{ kind: 'prefix'; prefix: string }> =
-        typeof rawProp.key === 'string'
-          ? rawProp.key
-          : isPlainRecord(rawProp.key) && typeof rawProp.key.prefix === 'string'
-            ? { kind: 'prefix', prefix: rawProp.key.prefix }
-            : propName;
-
-      if (placement === 'element' && keySpec === 'id') {
-        throw new Error(
-          'Application schema cannot declare reserved key "id" as an element property.'
-        );
-      }
-      const id = nextPropId(
-        'schema',
-        typeof keySpec === 'string' ? keySpec : keySpec.prefix,
-        placement
-      );
-      const compiled: CompiledMigrationProperty = {
-        id,
-        key: keySpec,
-        owner: 'schema',
-        placement,
-        ...(rawProp.role === 'metadata' || rawProp.role === 'content'
-          ? { role: rawProp.role }
-          : {}),
-        target: rawProp.target ?? null,
-        ...(rawProp.unique === true ? { unique: true } : {}),
-        value: parsePropertyDescriptor(rawProp.value ?? rawProp),
-      };
-
-      if (placement === 'element') elementProperties.push(compiled);
-      else textProperties.push(compiled);
-    }
+    registerDeclaredProperties(entries, 'schema', 'Application schema');
   }
 
   // Build text property lookup tables
@@ -1984,7 +1813,7 @@ export const compileMigrationSchema = (
         unknownPolicy === 'reject' ? collectAllowedNamedRoots(doc) : null;
 
       for (const rootKey of Object.keys(doc.roots)) {
-        if (!isSafeRootKey(rootKey)) {
+        if (rootKey.length === 0 || !isSafeObjectKey(rootKey)) {
           throw new Error(`Invalid document root key ${rootKey}.`);
         }
         if (allowedRoots && !allowedRoots.has(rootKey)) {
@@ -2202,29 +2031,20 @@ export const compileMigrationSchema = (
       return aKeys.every((k) => sameValue(a[k], b[k]));
     };
 
-    const normalizeInlineChildren = (
-      children: readonly Descendant[],
-      fromParent: Path,
+    const normalizeInlineItems = (
+      items: ReadonlyArray<Readonly<{ fromPath: Path; node: Descendant }>>,
       toParent: Path,
       root: string,
-      ancestors: readonly string[]
+      ancestors: readonly string[],
+      recordRepairs: boolean
     ): Descendant[] => {
-      // Ensure at least one text leaf if empty
-      if (children.length === 0) {
-        return [{ text: '' }];
-      }
+      if (items.length === 0) return [{ text: '' }];
 
-      // Build normalized children while enforcing Slate/Plate inline text-padding invariant:
-      // every inline element is preceded and followed by a text node, and adjacent equal-mark
-      // text leaves are merged. Inline elements are fitted directly at their final `toPath`
-      // so nested leaf/element path mappings remain exact.
       const out: Descendant[] = [];
       let mergedAny = false;
       let paddedAny = false;
 
-      for (let fromIndex = 0; fromIndex < children.length; fromIndex += 1) {
-        const node = children[fromIndex];
-        const fromPath = [...fromParent, fromIndex];
+      for (const { fromPath, node } of items) {
         const prev = out.at(-1);
 
         if (isTextNode(node)) {
@@ -2243,8 +2063,7 @@ export const compileMigrationSchema = (
             continue;
           }
 
-          const toIndex = out.length;
-          const toPath = [...toParent, toIndex];
+          const toPath = [...toParent, out.length];
 
           if (!pathEquals(fromPath, toPath)) {
             leafMap.set(pk(root, fromPath), { offsetDelta: 0, path: toPath });
@@ -2253,16 +2072,13 @@ export const compileMigrationSchema = (
           continue;
         }
 
-        // Inline element: pad leading/separating empty text leaf if needed
         if (!prev || !isTextNode(prev)) {
           out.push({ text: '' });
           paddedAny = true;
         }
-        const toIndex = out.length;
-        const toPath = [...toParent, toIndex];
-        const fittedEl = fitElement(node, fromPath, toPath, root, ancestors);
+        const toPath = [...toParent, out.length];
 
-        out.push(fittedEl);
+        out.push(fitElement(node, fromPath, toPath, root, ancestors));
       }
 
       const lastOut = out.at(-1);
@@ -2272,15 +2088,32 @@ export const compileMigrationSchema = (
         paddedAny = true;
       }
 
-      if (mergedAny) {
-        repairs.push({ code: 'merge-text', impact: 'lossless' });
-      }
-      if (paddedAny) {
-        repairs.push({ code: 'pad-inline', impact: 'lossless' });
+      if (recordRepairs) {
+        if (mergedAny) {
+          repairs.push({ code: 'merge-text', impact: 'lossless' });
+        }
+        if (paddedAny) {
+          repairs.push({ code: 'pad-inline', impact: 'lossless' });
+        }
       }
 
       return out;
     };
+
+    const normalizeInlineChildren = (
+      children: readonly Descendant[],
+      fromParent: Path,
+      toParent: Path,
+      root: string,
+      ancestors: readonly string[]
+    ): Descendant[] =>
+      normalizeInlineItems(
+        children.map((node, i) => ({ fromPath: [...fromParent, i], node })),
+        toParent,
+        root,
+        ancestors,
+        true
+      );
 
     const ensureElementId = (el: ElementNode): ElementNode => {
       if (elementIds !== 'mint') return el;
@@ -2422,64 +2255,18 @@ export const compileMigrationSchema = (
 
       const flushInline = () => {
         if (pendingInline.length === 0) return;
-        const blockIndex = out.length;
-        const blockPath = [...toParent, blockIndex];
-        const rawChildren = pendingInline.map((p) => p.node);
+        const blockPath = [...toParent, out.length];
+        const mergedChildren = normalizeInlineItems(
+          pendingInline.map(({ fromIndex, node }) => ({
+            fromPath: [...fromParent, fromIndex],
+            node,
+          })),
+          blockPath,
+          root,
+          [wrapType, ...ancestors],
+          false
+        );
 
-        // Merge adjacent text leaves inside the wrapped block while mapping original paths
-        const mergedChildren: Descendant[] = [];
-
-        for (const item of pendingInline) {
-          const fromPath = [...fromParent, item.fromIndex];
-          const prev = mergedChildren.at(-1);
-
-          if (
-            prev &&
-            isTextNode(prev) &&
-            isTextNode(item.node) &&
-            equalTextMarks(prev, item.node)
-          ) {
-            const offsetDelta = prev.text.length;
-
-            mergedChildren[mergedChildren.length - 1] = {
-              ...prev,
-              text: prev.text + item.node.text,
-            };
-            leafMap.set(pk(root, fromPath), {
-              offsetDelta,
-              path: [...blockPath, mergedChildren.length - 1],
-            });
-            continue;
-          }
-
-          if (isTextNode(item.node)) {
-            const targetChildPath = [...blockPath, mergedChildren.length];
-
-            leafMap.set(pk(root, fromPath), {
-              offsetDelta: 0,
-              path: targetChildPath,
-            });
-            mergedChildren.push(item.node);
-          } else {
-            if (!prev || !isTextNode(prev)) {
-              mergedChildren.push({ text: '' });
-            }
-            const targetChildPath = [...blockPath, mergedChildren.length];
-
-            mergedChildren.push(
-              fitElement(item.node, fromPath, targetChildPath, root, [
-                wrapType,
-                ...ancestors,
-              ])
-            );
-          }
-        }
-        const lastMerged = mergedChildren.at(-1);
-
-        if (lastMerged !== undefined && !isTextNode(lastMerged)) {
-          mergedChildren.push({ text: '' });
-        }
-        void rawChildren;
         repairs.push({ code: 'wrap-inline', impact: 'lossless' });
         out.push(
           ensureElementId({
@@ -2721,20 +2508,10 @@ export const compileMigrationSchema = (
     at: Readonly<{ path: Path; root: string; value: DocumentValue }>
   ): Readonly<Record<string, unknown>> => {
     const rootChildren = readDocumentRootChildren(at.value, at.root) ?? [];
-    const ancestors: string[] = [];
-    let current: readonly Descendant[] = rootChildren;
-
-    for (let i = 0; i < at.path.length - 1; i += 1) {
-      const node = current[at.path[i]];
-
-      if (isElementNode(node)) {
-        ancestors.unshift(node.type);
-        current = node.children;
-      } else {
-        break;
-      }
-    }
-    const [parentType, ...restAncestors] = ancestors;
+    const [parentType, ...restAncestors] = collectAncestorTypes(
+      rootChildren,
+      at.path
+    );
     const out: Record<string, unknown> = {};
 
     for (const [k, v] of Object.entries(marks)) {
@@ -2826,6 +2603,24 @@ export const compileMigrationSchema = (
   };
 };
 
+const collectAncestorTypes = (
+  rootChildren: readonly Descendant[],
+  path: Path
+): readonly string[] => {
+  const ancestors: string[] = [];
+  let cur: readonly Descendant[] = rootChildren;
+
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const node = cur[path[i]];
+
+    if (!isElementNode(node)) break;
+    ancestors.unshift(node.type);
+    cur = node.children;
+  }
+
+  return ancestors;
+};
+
 export const assertDetachedSelectionSupported = (
   schema: CompiledMigrationSchema,
   selection: Selection | null,
@@ -2861,20 +2656,10 @@ export const assertDetachedSelectionSupported = (
     const textSel = isTextSelection(selection) ? selection : null;
 
     if (textSel && textSel.marks !== undefined) {
-      const ancestors: string[] = [];
-      let cur: readonly Descendant[] = children;
-
-      for (let i = 0; i < textSel.focus.path.length - 1; i += 1) {
-        const node = cur[textSel.focus.path[i]];
-
-        if (isElementNode(node)) {
-          ancestors.unshift(node.type);
-          cur = node.children;
-        } else {
-          break;
-        }
-      }
-      const [parentType, ...restAncestors] = ancestors;
+      const [parentType, ...restAncestors] = collectAncestorTypes(
+        children,
+        textSel.focus.path
+      );
 
       for (const [k, v] of Object.entries(textSel.marks)) {
         const prop = schema.property({
@@ -2939,11 +2724,14 @@ interface TextRunEntry {
 }
 
 const collectTextRuns = (
+  schema: CompiledMigrationSchema,
   nodes: readonly Descendant[],
   parentPath: Path = [],
   out: TextRunEntry[] = [],
   cursor = { pos: 0 }
 ): TextRunEntry[] => {
+  let sawBlock = false;
+
   nodes.forEach((node, idx) => {
     const path = [...parentPath, idx];
 
@@ -2953,8 +2741,11 @@ const collectTextRuns = (
       cursor.pos += node.text.length;
       out.push({ end: cursor.pos, path, start, text: node.text });
     } else if (isElementNode(node)) {
-      if (parentPath.length === 0 && idx > 0) cursor.pos += 1;
-      collectTextRuns(node.children, path, out, cursor);
+      if (!schema.isInline(node)) {
+        if (sawBlock) cursor.pos += 1;
+        sawBlock = true;
+      }
+      collectTextRuns(schema, node.children, path, out, cursor);
     }
   });
 
@@ -2966,7 +2757,7 @@ const collectTextRuns = (
  * top-level insertions/deletions/replacements and text edits.
  */
 export const mapDetachedSelectionThroughChange = (
-  _schema: CompiledMigrationSchema,
+  schema: CompiledMigrationSchema,
   selection: Exclude<Selection, null>,
   change: StructuralDocumentChange,
   before: DocumentValue,
@@ -3060,9 +2851,27 @@ export const mapDetachedSelectionThroughChange = (
       const newBlock = afterChildren[newTop];
 
       if (!oldBlock || !newBlock) return null;
-      const oldRuns = collectTextRuns([oldBlock], [pt.path[0]]);
+      const oldRuns = isElementNode(oldBlock)
+        ? collectTextRuns(schema, oldBlock.children, [pt.path[0]])
+        : [
+            {
+              end: oldBlock.text.length,
+              path: [pt.path[0]],
+              start: 0,
+              text: oldBlock.text,
+            },
+          ];
       const oldRun = oldRuns.find((r) => pathEquals(r.path, pt.path));
-      const newRuns = collectTextRuns([newBlock], [newTop]);
+      const newRuns = isElementNode(newBlock)
+        ? collectTextRuns(schema, newBlock.children, [newTop])
+        : [
+            {
+              end: newBlock.text.length,
+              path: [newTop],
+              start: 0,
+              text: newBlock.text,
+            },
+          ];
 
       if (newRuns.length === 0) return null;
       const targetOffset = oldRun ? oldRun.start + pt.offset : pt.offset;

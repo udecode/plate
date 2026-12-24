@@ -26,7 +26,7 @@ npm install -D @platejs/cli@beta
 
 ### `plate codemod [transform] [path]`
 
-Run automated Plate migration codemods (`v53-to-v54` or `plite-to-plate`).
+Run automated Plate migration codemods (`v53-to-v54`).
 
 ```bash
 npx @platejs/cli@beta codemod v53-to-v54 --dry

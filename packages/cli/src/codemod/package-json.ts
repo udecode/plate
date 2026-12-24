@@ -35,9 +35,6 @@ const IGNORED_DIRECTORIES = new Set([
   'out',
 ]);
 
-const PLITE_RESIDUAL_PATTERN =
-  /(?:from\s+|import\s*\(\s*|require\s*\(\s*|vi\.mock\s*\(\s*|jest\.mock\s*\(\s*|mock\.module\s*\(\s*)['"]plitejs(?:\/[^'"]*)?['"]/;
-
 const LEGACY_PLATE_PACKAGE_PATTERN =
   /(?:from\s+|import\s*\(\s*|require\s*\(\s*|vi\.mock\s*\(\s*|jest\.mock\s*\(\s*|mock\.module\s*\(\s*)['"](@platejs\/[a-z0-9-]+)(?:\/[^'"]*)?['"]/g;
 
@@ -65,7 +62,6 @@ export type PackageJsonSwapResult = Readonly<{
   legacyUdecodePackages?: readonly string[];
   packageJsonPath: string | null;
   removedPackages?: readonly string[];
-  removedPlitejs: boolean;
   residualFiles: readonly string[];
   updated: boolean;
 }>;
@@ -146,20 +142,6 @@ const readSourceWithOverrides = (
   file: string,
   transformedContents?: ReadonlyMap<string, string>
 ): string => transformedContents?.get(file) ?? readFileSync(file, 'utf-8');
-
-const scanPackageForResidualPlite = (
-  packageRoot: string,
-  transformedContents?: ReadonlyMap<string, string>
-): string[] => {
-  const residual: string[] = [];
-  for (const file of collectSourceFiles(packageRoot)) {
-    const content = readSourceWithOverrides(file, transformedContents);
-    if (PLITE_RESIDUAL_PATTERN.test(content)) {
-      residual.push(file);
-    }
-  }
-  return residual;
-};
 
 const scanPackageForResidualLegacyPlate = (
   packageRoot: string,
@@ -273,7 +255,6 @@ export const inspectOwningPackageJsonForV54 = (
     return {
       addedPlatejs: false,
       packageJsonPath: null,
-      removedPlitejs: false,
       residualFiles: [],
       updated: false,
     };
@@ -288,7 +269,6 @@ export const inspectOwningPackageJsonForV54 = (
     addedPlatejs: false,
     ...(legacyUdecodePackages.length > 0 ? { legacyUdecodePackages } : {}),
     packageJsonPath,
-    removedPlitejs: false,
     residualFiles: [],
     updated: false,
   };
@@ -371,7 +351,6 @@ const updateOwningPackageJsonForV54 = (
     ...(legacyUdecodePackages.length > 0 ? { legacyUdecodePackages } : {}),
     packageJsonPath,
     removedPackages: removedPackages.sort(),
-    removedPlitejs: false,
     residualFiles,
     updated,
   };
@@ -380,7 +359,7 @@ const updateOwningPackageJsonForV54 = (
 export const updateOwningPackageJson = (
   targetPath: string,
   dry: boolean,
-  policy: CodemodPackageJsonPolicy = 'plite-to-plate',
+  _policy: CodemodPackageJsonPolicy = 'v53-to-v54',
   options?: Readonly<{
     targetStats?: Stats;
     transformedContents?: ReadonlyMap<string, string>;
@@ -394,80 +373,14 @@ export const updateOwningPackageJson = (
     return {
       addedPlatejs: false,
       packageJsonPath: null,
-      removedPlitejs: false,
       residualFiles: [],
       updated: false,
     };
   }
 
-  if (policy === 'v53-to-v54') {
-    return updateOwningPackageJsonForV54(
-      packageJsonPath,
-      dry,
-      options?.transformedContents
-    );
-  }
-
-  const packageRoot = dirname(packageJsonPath);
-  const residualFiles = scanPackageForResidualPlite(
-    packageRoot,
+  return updateOwningPackageJsonForV54(
+    packageJsonPath,
+    dry,
     options?.transformedContents
   );
-  const pkg = JSON.parse(
-    readFileSync(packageJsonPath, 'utf-8')
-  ) as PackageJsonDoc;
-
-  const hasExistingPlatejs = DEP_SECTIONS.some(
-    (section) => typeof pkg[section]?.platejs === 'string'
-  );
-  const plitejsSection = DEP_SECTIONS.find(
-    (section) => typeof pkg[section]?.plitejs === 'string'
-  );
-  const plitejsSpec = plitejsSection ? pkg[plitejsSection]?.plitejs : undefined;
-
-  let addedPlatejs = false;
-  let removedPlitejs = false;
-
-  if (!hasExistingPlatejs) {
-    const nextSpec =
-      plitejsSpec &&
-      (plitejsSpec.startsWith('workspace:') ||
-        plitejsSpec.startsWith('catalog:'))
-        ? plitejsSpec
-        : `^${readCliVersion()}`;
-    const targetSection = plitejsSection ?? 'dependencies';
-    pkg[targetSection] = {
-      ...pkg[targetSection],
-      platejs: nextSpec,
-    };
-    addedPlatejs = true;
-  }
-
-  if (residualFiles.length === 0) {
-    for (const section of DEP_SECTIONS) {
-      const deps = pkg[section];
-      if (deps && Object.hasOwn(deps, 'plitejs')) {
-        delete deps.plitejs;
-        removedPlitejs = true;
-      }
-    }
-  }
-
-  const updated = addedPlatejs || removedPlitejs;
-  if (updated && !dry) {
-    sortPackageDeps(pkg);
-    writeFileSync(
-      packageJsonPath,
-      `${JSON.stringify(pkg, null, 2)}\n`,
-      'utf-8'
-    );
-  }
-
-  return {
-    addedPlatejs,
-    packageJsonPath,
-    removedPlitejs,
-    residualFiles,
-    updated,
-  };
 };

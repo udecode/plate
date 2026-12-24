@@ -29,7 +29,7 @@ export type CodemodTransformResult = Readonly<{
   skipped?: boolean;
 }>;
 
-export type CodemodPackageJsonPolicy = 'plite-to-plate' | 'v53-to-v54';
+export type CodemodPackageJsonPolicy = 'v53-to-v54';
 
 export type CodemodDefinition = Readonly<{
   description: string;

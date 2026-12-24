@@ -1758,7 +1758,6 @@
     "source-hash:partition:sync-cloudflare": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:migrations",
         "source-hash:partition:sync-server-core",
         "source-hash:tsconfig"
       ],
@@ -3146,6 +3145,7 @@
         "source-hash:partition:comments",
         "source-hash:partition:hyperscript",
         "source-hash:partition:mention",
+        "source-hash:partition:migrations",
         "source-hash:partition:react",
         "source-hash:partition:sync-server",
         "source-hash:partition:table",
@@ -3176,6 +3176,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:comments-react",
+        "source-hash:partition:migrations",
         "source-hash:partition:sync-server",
         "source-hash:partition:table-react",
         "source-hash:partition:testing",
@@ -3836,6 +3837,7 @@
         "source-hash:partition:hyperscript",
         "source-hash:partition:markdown",
         "source-hash:partition:mention",
+        "source-hash:partition:migrations",
         "source-hash:partition:root",
         "source-hash:partition:sync-server",
         "source-hash:partition:table",
@@ -4695,6 +4697,7 @@
         "source-hash:partition:media",
         "source-hash:partition:meeting-docs",
         "source-hash:partition:mention",
+        "source-hash:partition:migrations",
         "source-hash:partition:non-printing-react",
         "source-hash:partition:pagination",
         "source-hash:partition:pagination-react",
@@ -5407,6 +5410,7 @@
         "source-hash:partition:column",
         "source-hash:partition:field",
         "source-hash:partition:markdown",
+        "source-hash:partition:migrations",
         "source-hash:partition:sync-server",
         "source-hash:partition:table-react",
         "source-hash:partition:testing",

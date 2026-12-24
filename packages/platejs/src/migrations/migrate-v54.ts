@@ -11,10 +11,6 @@ import {
   rangeEquals,
   selectionRoot,
 } from '../core';
-import {
-  type InterchangeUrlRole,
-  sanitizeInterchangeUrl,
-} from '../interchange';
 import type {
   DocumentMigration,
   DocumentMigrationContext,
@@ -56,7 +52,6 @@ import {
   readDocumentRootChildren,
   type StructuralDocumentChange,
 } from './migration-schema.internal';
-import { replayPendingV4, type V4ChangeJson, type V4Step } from './v4-lowering';
 
 type PlateV54Shape = Readonly<{
   document: DocumentValue;
@@ -72,24 +67,14 @@ export interface MigrateV54Options {
   readonly hrType?: 'horizontalRule' | 'hr';
 }
 
-/** Structured input payload for migrating a v54 document and pending v4 changes. */
+/** Structured input payload for migrating a v53/v54 document. */
 export interface MigrateV54Input {
   readonly document: DocumentValue;
   readonly from?: number;
   readonly legacy?: Readonly<Record<string, unknown>>;
-  readonly pendingChanges?: readonly V4ChangeJson[];
-  readonly pendingSteps?: readonly V4Step[];
   readonly plugins?: readonly unknown[];
   readonly target?: DocumentMigrationTarget;
   readonly to?: number;
-}
-
-/** Returns true when a URL uses an allowed safe scheme or relative path for `role`. */
-export function isSafeMigrationUrl(
-  raw: unknown,
-  role: InterchangeUrlRole = 'navigation'
-): raw is string {
-  return typeof raw === 'string' && sanitizeInterchangeUrl(raw, role) !== null;
 }
 
 const DEFAULT_STANDALONE_PLUGIN_KEYS = [
@@ -278,8 +263,7 @@ const shapeDocument = (
 /**
  * Upgrade the frozen first-party Plate v53 document profile to v54. Links and
  * media whose stored URL the current schema rejects keep their label, caption,
- * alt text or file name as ordinary content. Also replays any pending v4 changes
- * or steps via the single v4 lowering engine.
+ * alt text or file name as ordinary content.
  */
 export const migrateV54: DocumentMigration &
   ((input: MigrateV54Input) => DocumentMigrationStepResult) = (
@@ -289,8 +273,19 @@ export const migrateV54: DocumentMigration &
     throw new Error('migrateV54 requires an input object with a document');
   }
 
+  const rawInput = input as Record<string, unknown>;
+
+  if (
+    rawInput.pendingChanges !== undefined ||
+    rawInput.pendingSteps !== undefined
+  ) {
+    throw new TypeError(
+      'migrateV54 no longer accepts removed pendingChanges or pendingSteps fields; apply pending edits before migrating.'
+    );
+  }
+
   const baseDoc: DocumentValue = input.document;
-  const v4Input = input as MigrateV54Input;
+  const standaloneInput = input as MigrateV54Input;
   let target: DocumentMigrationTarget;
   let schema: CompiledMigrationSchema;
 
@@ -304,8 +299,8 @@ export const migrateV54: DocumentMigration &
       );
     }
     schema = registeredSchema;
-  } else if (v4Input.plugins && v4Input.plugins.length > 0) {
-    schema = compileMigrationSchema(v4Input.plugins, {
+  } else if (standaloneInput.plugins && standaloneInput.plugins.length > 0) {
+    schema = compileMigrationSchema(standaloneInput.plugins, {
       id: 'default',
       version: 54,
     });
@@ -330,17 +325,12 @@ export const migrateV54: DocumentMigration &
   const { stages } = shapedSource;
 
   const finish = (
-    base: DocumentValue,
+    document: DocumentValue,
     toDocument?: (
       selection: Selection,
       association: StageAssociation
     ) => Selection | null
   ): DocumentMigrationStepResult => {
-    const { document, map } = replayPendingV4(
-      base,
-      v4Input.pendingChanges,
-      v4Input.pendingSteps
-    );
     const result: DocumentMigrationStepResult = {
       document,
       mapRanges: ({ ranges }) =>
@@ -353,10 +343,9 @@ export const migrateV54: DocumentMigration &
           }
           if (!current) return null;
           const selection = { ...current, kind: 'text' as const };
-          const mapped = map(
-            toDocument ? toDocument(selection, 'inward') : selection,
-            true
-          );
+          const mapped = toDocument
+            ? toDocument(selection, 'inward')
+            : selection;
 
           return isRange(mapped)
             ? { anchor: mapped.anchor, focus: mapped.focus }
@@ -370,10 +359,8 @@ export const migrateV54: DocumentMigration &
           if (!current) break;
           current = stage.mapSelection ? stage.mapSelection(current) : current;
         }
-        const mapped = map(
-          current && toDocument ? toDocument(current, 'backward') : current,
-          false
-        );
+        const mapped =
+          current && toDocument ? toDocument(current, 'backward') : current;
         const marks = retainedSelectionMarks(target, original);
         const unmoved =
           mapped === selection ||

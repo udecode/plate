@@ -6,11 +6,6 @@ import {
   type SchemaIdentity,
 } from '../../core';
 import { isStoredSchemaIdentity } from '../../core/persistence';
-import {
-  applyV4ChangeJsonToDocument,
-  lowerV4ChangeJson,
-  type V4ChangeJson,
-} from '../../migrations/v4-lowering';
 import { utf8ByteLength } from '../local/blind-relay-core';
 import type {
   StoredRoom,
@@ -418,35 +413,45 @@ export function sqliteStorage(
     return decodeBlobParts(partRows);
   };
 
-  type DecodedEntry =
-    | { readonly envelope: WireEnvelopeV4; readonly kind: 'vnext' }
-    | {
-        readonly at: number;
-        readonly change: V4ChangeJson;
-        readonly envelope: WireEnvelopeV4;
-        readonly kind: 'legacy-v4';
-        readonly version: number;
-      };
-
-  const decodeEntryRowDetailed = (
-    row: Record<string, SqlValue>
-  ): DecodedEntry | null => {
-    if (typeof row.change !== 'string' || typeof row.version !== 'number') {
-      return null;
+  const decodeEntryRow = (row: Record<string, SqlValue>): WireEnvelopeV4 => {
+    if (
+      typeof row.change !== 'string' ||
+      typeof row.version !== 'number' ||
+      !Number.isSafeInteger(row.version) ||
+      row.version <= 0
+    ) {
+      throw new TypeError(
+        `Corrupted entry row for room "${roomName}": expected valid version and JSON change payload`
+      );
     }
     const rawJson = readEntryPayload(row.change, row.version);
-    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      throw new TypeError(
+        `Corrupted entry JSON for room "${roomName}" revision ${row.version}`
+      );
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new TypeError(
+        `Unsupported or corrupted entry payload for room "${roomName}" revision ${row.version}: expected WireEnvelopeV4 or valid vNext wire steps`
+      );
+    }
+    const record = parsed as Record<string, unknown>;
     if (
-      parsed &&
-      typeof parsed === 'object' &&
-      parsed.version === 4 &&
-      typeof parsed.actorId === 'string' &&
-      typeof parsed.clientSeq === 'number'
+      record.version === 4 &&
+      typeof record.actorId === 'string' &&
+      typeof record.clientSeq === 'number'
     ) {
-      return {
-        envelope: parsed as unknown as WireEnvelopeV4,
-        kind: 'vnext',
-      };
+      const envelope = record as unknown as WireEnvelopeV4;
+      assertValidStoredEnvelope(envelope);
+      if (envelope.revision !== row.version) {
+        throw new TypeError(
+          `Corrupted entry payload for room "${roomName}" revision ${row.version}: envelope revision ${String(envelope.revision)} does not match row version`
+        );
+      }
+      return envelope;
     }
     const writer =
       typeof row.writer === 'string' && row.writer.length > 0
@@ -472,45 +477,34 @@ export function sqliteStorage(
         entryMeta = undefined;
       }
     }
-    const rawSteps = parsed && Array.isArray(parsed.steps) ? parsed.steps : [];
-    const hasLegacyRecords = Boolean(
-      parsed &&
-      typeof parsed === 'object' &&
-      parsed.records !== undefined &&
-      parsed.records !== null
-    );
-    const envelope: WireEnvelopeV4 = {
-      actorId: writer,
-      baseRevision: Math.max(0, row.version - 1),
-      clientSeq: seq,
-      ...(entryMeta ? { entryMeta } : {}),
-      revision: row.version,
-      steps: rawSteps as WireEnvelopeV4['steps'],
-      timestamp: at,
-      version: 4,
-    };
-    if (!hasLegacyRecords && isValidWireSteps(rawSteps)) {
-      return { envelope, kind: 'vnext' };
+    const hasLegacyRecords =
+      record.records !== undefined && record.records !== null;
+    if (
+      !hasLegacyRecords &&
+      Array.isArray(record.steps) &&
+      isValidWireSteps(record.steps)
+    ) {
+      const envelope: WireEnvelopeV4 = {
+        actorId: writer,
+        baseRevision: Math.max(0, row.version - 1),
+        clientSeq: seq,
+        ...(entryMeta ? { entryMeta } : {}),
+        revision: row.version,
+        steps: record.steps,
+        timestamp: at,
+        version: 4,
+      };
+      assertValidStoredEnvelope(envelope);
+      return envelope;
     }
-    return {
-      at,
-      change: (parsed ?? {}) as unknown as V4ChangeJson,
-      envelope,
-      kind: 'legacy-v4',
-      version: row.version,
-    };
+    throw new TypeError(
+      `Unsupported or legacy entry payload for room "${roomName}" revision ${row.version}: expected WireEnvelopeV4 or valid vNext wire steps`
+    );
   };
 
-  const decodeEntryRowsDetailed = (
+  const decodeEntryRows = (
     rows: Array<Record<string, SqlValue>>
-  ): DecodedEntry[] => {
-    const out: DecodedEntry[] = [];
-    for (const row of rows) {
-      const entry = decodeEntryRowDetailed(row);
-      if (entry) out.push(entry);
-    }
-    return out;
-  };
+  ): WireEnvelopeV4[] => rows.map(decodeEntryRow);
 
   const readStepsSinceSync = (
     targetRoom: string,
@@ -526,7 +520,7 @@ export function sqliteStorage(
         `Invalid sinceRevision "${String(sinceRevision)}": expected non-negative integer`
       );
     }
-    const decoded = decodeEntryRowsDetailed(
+    const decoded = decodeEntryRows(
       sql
         .exec(
           'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? ORDER BY version ASC',
@@ -537,11 +531,8 @@ export function sqliteStorage(
     const cp = loadCheckpointSync();
     let prevRev: number | undefined =
       cp !== null && sinceRevision >= cp.version ? sinceRevision : undefined;
-    for (const item of decoded) {
-      const itemRev =
-        item.kind === 'legacy-v4'
-          ? item.version
-          : (item.envelope.revision ?? 0);
+    for (const envelope of decoded) {
+      const itemRev = envelope.revision ?? 0;
       if (prevRev !== undefined && itemRev !== prevRev + 1) {
         throw new TypeError(
           `Non-contiguous log revision ${itemRev}: expected ${prevRev + 1}`
@@ -549,77 +540,7 @@ export function sqliteStorage(
       }
       prevRev = itemRev;
     }
-    if (decoded.every((entry) => entry.kind === 'vnext')) {
-      return decoded.map((entry) => entry.envelope);
-    }
-    if (!cp) {
-      return decoded.map((entry) => entry.envelope);
-    }
-    const prefix =
-      sinceRevision > cp.version
-        ? decodeEntryRowsDetailed(
-            sql
-              .exec(
-                'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? AND version <= ? ORDER BY version ASC',
-                cp.version,
-                sinceRevision
-              )
-              .toArray()
-          )
-        : [];
-    let curDoc = cloneValue(cp.document);
-    let curRev = cp.version;
-    for (const item of prefix) {
-      const itemRev =
-        item.kind === 'legacy-v4'
-          ? item.version
-          : (item.envelope.revision ?? 0);
-      if (itemRev !== curRev + 1) {
-        throw new TypeError(
-          `Non-contiguous log revision ${itemRev}: expected ${curRev + 1}`
-        );
-      }
-      if (item.kind === 'legacy-v4') {
-        curDoc = applyV4ChangeJsonToDocument(curDoc, item.change);
-      } else if (
-        !isEncryptedEnvelope(item.envelope) &&
-        item.envelope.steps.length > 0
-      ) {
-        curDoc = applyStepsToValue(curDoc, item.envelope.steps);
-      }
-      curRev = itemRev;
-    }
-    const out: WireEnvelopeV4[] = [];
-    for (const item of decoded) {
-      const itemRev =
-        item.kind === 'legacy-v4'
-          ? item.version
-          : (item.envelope.revision ?? 0);
-      if (itemRev <= cp.version) {
-        out.push(item.envelope);
-        continue;
-      }
-      if (itemRev !== curRev + 1) {
-        throw new TypeError(
-          `Non-contiguous log revision ${itemRev}: expected ${curRev + 1}`
-        );
-      }
-      if (item.kind === 'legacy-v4') {
-        const lowered = lowerV4ChangeJson(curDoc, item.change);
-        curDoc = lowered.document;
-        out.push({ ...item.envelope, steps: lowered.steps });
-      } else {
-        if (
-          !isEncryptedEnvelope(item.envelope) &&
-          item.envelope.steps.length > 0
-        ) {
-          curDoc = applyStepsToValue(curDoc, item.envelope.steps);
-        }
-        out.push(item.envelope);
-      }
-      curRev = itemRev;
-    }
-    return out;
+    return decoded;
   };
 
   let cachedSchema = 'vnext';
@@ -1039,23 +960,32 @@ export function sqliteStorage(
     asAsync(() => {
       assertRoomMatch(targetRoom);
       const cp = loadCheckpointSync();
+      const cpVer = cp?.version ?? 0;
       const recentDesc = sql
         .exec(
           'SELECT version, at, writer, seq, change, entry_meta FROM entries ORDER BY version DESC LIMIT ?',
           DEFAULT_LOAD_LOG_WINDOW
         )
         .toArray();
-      let decoded = decodeEntryRowsDetailed(recentDesc.reverse());
-      const cpVer = cp?.version ?? 0;
+      let decoded: WireEnvelopeV4[] = [];
+      for (const row of recentDesc.reverse()) {
+        const rowVer = typeof row.version === 'number' ? row.version : 0;
+        if (cp !== null && rowVer > 0 && rowVer <= cpVer) {
+          try {
+            decoded.push(decodeEntryRow(row));
+          } catch {
+            // Skip pre-vNext rows already covered by the durable checkpoint while
+            // dropping earlier log history so stored.log stays contiguous.
+            decoded = [];
+          }
+        } else {
+          decoded.push(decodeEntryRow(row));
+        }
+      }
       const firstEntry = decoded[0];
-      const firstRev =
-        firstEntry === undefined
-          ? undefined
-          : firstEntry.kind === 'legacy-v4'
-            ? firstEntry.version
-            : firstEntry.envelope.revision;
+      const firstRev = firstEntry?.revision;
       if (firstRev !== undefined && firstRev > cpVer + 1) {
-        const tail = decodeEntryRowsDetailed(
+        const tail = decodeEntryRows(
           sql
             .exec(
               'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? AND version < ? ORDER BY version ASC',
@@ -1074,30 +1004,11 @@ export function sqliteStorage(
       let expectedTailRev = cpVer;
       let effectiveAt = cp?.at ?? 0;
       let lastDecodedRev: number | undefined;
-      let steps: WireEnvelopeV4[] = [];
+      const steps: WireEnvelopeV4[] = [];
 
-      for (const item of decoded) {
-        const itemRev =
-          item.kind === 'legacy-v4'
-            ? item.version
-            : (item.envelope.revision ?? 0);
+      for (const envelope of decoded) {
+        const itemRev = envelope.revision ?? 0;
         if (itemRev > 0) lastDecodedRev = itemRev;
-
-        if (item.kind === 'legacy-v4') {
-          if (item.version > docRevision) {
-            if (item.version !== expectedTailRev + 1) {
-              throw new TypeError(
-                `Non-contiguous legacy log revision ${item.version}: expected ${expectedTailRev + 1}`
-              );
-            }
-            document = applyV4ChangeJsonToDocument(document, item.change);
-            docRevision = item.version;
-            expectedTailRev = item.version;
-            if (item.at > 0) effectiveAt = item.at;
-          }
-          steps = [];
-          continue;
-        }
 
         if (itemRev > expectedTailRev) {
           if (itemRev !== expectedTailRev + 1) {
@@ -1106,17 +1017,17 @@ export function sqliteStorage(
             );
           }
           expectedTailRev = itemRev;
-          if (cp !== null && !isEncryptedEnvelope(item.envelope)) {
-            if (item.envelope.steps.length > 0) {
-              document = applyStepsToValue(document, item.envelope.steps);
+          if (cp !== null && !isEncryptedEnvelope(envelope)) {
+            if (envelope.steps.length > 0) {
+              document = applyStepsToValue(document, envelope.steps);
             }
             docRevision = itemRev;
           }
-          if (item.envelope.timestamp > 0) {
-            effectiveAt = item.envelope.timestamp;
+          if (envelope.timestamp > 0) {
+            effectiveAt = envelope.timestamp;
           }
         }
-        steps.push(item.envelope);
+        steps.push(envelope);
       }
 
       const durableHead =
