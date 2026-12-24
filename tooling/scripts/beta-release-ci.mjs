@@ -11,12 +11,16 @@ import {
   finalizeBetaTags,
   parseFinalizeArgs,
 } from './beta-release-ci-tags.mjs';
-import { runBetaPublish, runBetaVersion } from './beta-release-ci-version.mjs';
+import {
+  runBetaPublish,
+  runBetaSyncReleaseIndex,
+  runBetaVersion,
+} from './beta-release-ci-version.mjs';
 import { makeRunner } from './beta-release.mjs';
 
 export { buildVersionPrBody };
 
-const USAGE = `Usage: node tooling/scripts/beta-release-ci.mjs <plan | version | publish | finalize-tags>`;
+const USAGE = `Usage: node tooling/scripts/beta-release-ci.mjs <plan | version | publish | sync-release-index | finalize-tags>`;
 
 export function runBetaReleaseCi(
   argv,
@@ -43,6 +47,9 @@ export function runBetaReleaseCi(
     }
     if (command === 'publish') {
       return runBetaPublish({ env, runner });
+    }
+    if (command === 'sync-release-index') {
+      return runBetaSyncReleaseIndex({ env, runner });
     }
     if (command === 'finalize-tags' || command === 'finalize-beta-tag') {
       const { dryRun, version } = parseFinalizeArgs(rest);

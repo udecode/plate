@@ -2,13 +2,19 @@
 import {
   appendFileSync,
   existsSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
+  BOT_EMAIL,
+  BOT_NAME,
   buildVersionPrBody,
   configureBotGitUser,
   extractChangelogSection,
@@ -30,6 +36,9 @@ import {
 } from './beta-release.mjs';
 
 const NEW_TAG_RE = /New tag:\s+(@[^/]+\/[^@]+|[^/]+)@([^\s]+)/u;
+const RELEASE_INDEX_PATH = 'apps/www/src/generated/release-index.json';
+const SYNC_SCRIPT_REL = 'tooling/scripts/sync-version-package-releases.mjs';
+const SYNC_RELEASE_INDEX_ATTEMPTS = 3;
 
 const listWorkspacePackages = (cwd) => {
   const packagesDir = join(cwd, 'packages');
@@ -242,37 +251,6 @@ export function runBetaVersion({
     }
   }
 
-  const syncScript = join(
-    runner.cwd,
-    'tooling/scripts/sync-version-package-releases.mjs'
-  );
-  if (existsSync(syncScript)) {
-    const synced = runStreaming(
-      process.execPath,
-      [syncScript, '--pr', prNumber, '--from', 'v49'],
-      { cwd: runner.cwd, env, runner }
-    );
-    if (synced.status !== 0) return synced.status ?? 1;
-    const releaseIndex = 'apps/www/src/generated/release-index.json';
-    const dirty = runner.git(
-      'status',
-      '--porcelain',
-      '--untracked-files=all',
-      '--',
-      releaseIndex
-    );
-    if (dirty) {
-      runner.git('add', releaseIndex);
-      runner.git('commit', '--amend', '--no-edit');
-      runner.git(
-        'push',
-        '--force',
-        remoteUrl(repo, token),
-        `HEAD:${VERSION_BRANCH}`
-      );
-    }
-  }
-
   const headSha =
     runner.revParseCommit('HEAD') ?? runner.git('rev-parse', 'HEAD');
   setOutputs({ headSha, pullRequestNumber: prNumber }, env.GITHUB_OUTPUT);
@@ -280,6 +258,167 @@ export function runBetaVersion({
     `Updated Version Packages PR #${prNumber} at ${headSha.slice(0, 10)} (green tip ${targetSha.slice(0, 10)}).`
   );
   return 0;
+}
+
+const findMergedVersionPrNumber = (runner, { publishCommitSha, repo }) => {
+  if (!publishCommitSha) return null;
+  const result = runner.sh('gh', [
+    'api',
+    `repos/${repo}/commits/${publishCommitSha}/pulls`,
+  ]);
+  if (result.status !== 0) return null;
+  try {
+    const pulls = JSON.parse(result.stdout);
+    const list = Array.isArray(pulls) ? pulls : [];
+    const match =
+      list.find(
+        (pr) =>
+          pr?.head?.ref === VERSION_BRANCH &&
+          pr?.merge_commit_sha === publishCommitSha
+      ) ?? list.find((pr) => pr?.head?.ref === VERSION_BRANCH);
+    return Number.isInteger(match?.number) ? match.number : null;
+  } catch {
+    return null;
+  }
+};
+
+export function runBetaSyncReleaseIndex({
+  env = process.env,
+  runner = makeRunner(),
+} = {}) {
+  const repo = env.GITHUB_REPOSITORY || REPO;
+  const token = env.GH_TOKEN || env.GITHUB_TOKEN || '';
+  const remote = remoteUrl(repo, token);
+  const publishCommitSha = env.PUBLISH_COMMIT_SHA || env.GITHUB_SHA || '';
+  const version = (env.VERSION || '').trim();
+  const prNumber = findMergedVersionPrNumber(runner, {
+    publishCommitSha,
+    repo,
+  });
+  const syncArgs = prNumber
+    ? ['--pr', String(prNumber), '--from', 'v49']
+    : ['--latest', '20', '--from', 'v49'];
+  const syncEnv = token
+    ? {
+        ...env,
+        GH_TOKEN: env.GH_TOKEN || token,
+        GITHUB_TOKEN: env.GITHUB_TOKEN || token,
+      }
+    : env;
+  const stagedSyncScript = join(
+    dirname(fileURLToPath(import.meta.url)),
+    'sync-version-package-releases.mjs'
+  );
+  const commitMessage = version
+    ? `chore(www): sync release index for v${version} [skip ci] [skip release]`
+    : 'chore(www): sync beta release index [skip ci] [skip release]';
+
+  const worktreeBase = mkdtempSync(
+    join(env.RUNNER_TEMP || tmpdir(), 'beta-release-index-')
+  );
+  const worktreeDir = join(worktreeBase, 'next');
+
+  try {
+    runner.git(
+      'fetch',
+      '--quiet',
+      remote,
+      '+refs/heads/next:refs/remotes/origin/next'
+    );
+    runner.git(
+      'worktree',
+      'add',
+      '--quiet',
+      '--detach',
+      worktreeDir,
+      'refs/remotes/origin/next'
+    );
+
+    let lastPushError = '';
+    for (let attempt = 1; attempt <= SYNC_RELEASE_INDEX_ATTEMPTS; attempt++) {
+      if (attempt > 1) {
+        runner.git(
+          'fetch',
+          '--quiet',
+          remote,
+          '+refs/heads/next:refs/remotes/origin/next'
+        );
+        runner.git(
+          '-C',
+          worktreeDir,
+          'reset',
+          '--hard',
+          '--quiet',
+          'refs/remotes/origin/next'
+        );
+      }
+
+      const worktreeSyncScript = join(worktreeDir, SYNC_SCRIPT_REL);
+      const syncScript = existsSync(worktreeSyncScript)
+        ? worktreeSyncScript
+        : stagedSyncScript;
+      if (!existsSync(syncScript)) {
+        console.info('No sync-version-package-releases.mjs found; skipping.');
+        return 0;
+      }
+
+      const synced = runStreaming(process.execPath, [syncScript, ...syncArgs], {
+        cwd: worktreeDir,
+        env: syncEnv,
+        runner,
+      });
+      if (synced.status !== 0) return synced.status ?? 1;
+
+      const dirty = runner.git(
+        '-C',
+        worktreeDir,
+        'status',
+        '--porcelain',
+        '--untracked-files=all',
+        '--',
+        RELEASE_INDEX_PATH
+      );
+      if (!dirty) {
+        console.info('Beta release index already up to date.');
+        return 0;
+      }
+
+      runner.git('-C', worktreeDir, 'add', RELEASE_INDEX_PATH);
+      runner.git(
+        '-C',
+        worktreeDir,
+        '-c',
+        `user.name=${BOT_NAME}`,
+        '-c',
+        `user.email=${BOT_EMAIL}`,
+        'commit',
+        '-m',
+        commitMessage
+      );
+
+      const pushed = runner.sh('git', [
+        '-C',
+        worktreeDir,
+        'push',
+        remote,
+        'HEAD:refs/heads/next',
+      ]);
+      if (pushed.status === 0) {
+        console.info(
+          `Synced ${RELEASE_INDEX_PATH} on next${version ? ` for v${version}` : ''}.`
+        );
+        return 0;
+      }
+      lastPushError = (pushed.stderr || pushed.stdout || '').trim();
+    }
+
+    throw new Error(
+      `Failed to push ${RELEASE_INDEX_PATH} to next after ${SYNC_RELEASE_INDEX_ATTEMPTS} attempts: ${lastPushError}`
+    );
+  } finally {
+    runner.sh('git', ['worktree', 'remove', '--force', worktreeDir]);
+    rmSync(worktreeBase, { force: true, recursive: true });
+  }
 }
 
 export function runBetaPublish({

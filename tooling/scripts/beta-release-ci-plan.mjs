@@ -30,8 +30,9 @@ const RELEASE_TYPE_HEADING_RE =
 const NEXT_VERSION_HEADING_RE = /^##\s+/m;
 const RELEASE_TYPES = ['major', 'minor', 'patch'];
 const RELEASE_TYPE_LABELS = { major: 'Major', minor: 'Minor', patch: 'Patch' };
-const BOT_NAME = 'github-actions[bot]';
-const BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com';
+export const BOT_NAME = 'github-actions[bot]';
+export const BOT_EMAIL =
+  '41898282+github-actions[bot]@users.noreply.github.com';
 const MAX_PR_BODY_LENGTH = 65_536;
 
 export const setOutputs = (outputs, outputFile = process.env.GITHUB_OUTPUT) => {

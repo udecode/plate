@@ -530,6 +530,15 @@ jobs:
           done
           gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/changeset-release/next" || true
 
+      - name: 📝 Sync beta release docs on next
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && steps.beta_publish.outputs.published == 'true' && github.repository == 'udecode/plate' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          PUBLISH_COMMIT_SHA: ${{ github.sha }}
+          VERSION: ${{ steps.raw-notes.outputs.version }}
+        run: node "$RUNNER_TEMP/release-scripts/beta-release-ci.mjs" sync-release-index
+
   sync-release-artifacts:
     name: Sync registry after publish
     runs-on: ubuntu-latest
