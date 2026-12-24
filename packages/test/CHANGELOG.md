@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.151
+
+### Patch Changes
+
+- [`a914cdd`](https://github.com/udecode/plate/commit/a914cdd69d6db115c73098542caad41546649290) by [@zbeyens](https://github.com/zbeyens) – Re-export `browserHandle`, `PHYSICS_CHECK_IDS`, `CRASH_CAPSULE_CAPACITY`, `redactUnicodeClasses`, `redactDocumentValue`, and their physics and crash-capsule types from `@platejs/test`.
+
 ## 54.0.0-beta.150
 
 ### Patch Changes

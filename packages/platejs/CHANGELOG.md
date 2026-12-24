@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.151
+
+### Patch Changes
+
+- [`a914cdd`](https://github.com/udecode/plate/commit/a914cdd69d6db115c73098542caad41546649290) by [@zbeyens](https://github.com/zbeyens) – Add synchronous in-engine physics checks, event-driven `waitForIdle`, and a 64-event zero-PII `CrashCapsuleV1` exporter to `platejs/testing` `browserHandle`.
+
 ## 54.0.0-beta.150
 
 ### Patch Changes
