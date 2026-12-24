@@ -1,0 +1,217 @@
+---
+title: BlockNote
+description: Import BlockNote JSON block arrays into Plate with nested block flattening, toggle headings, tables, media, and custom block mappers.
+docs:
+  - route: /docs/migrate
+    title: Switch from Another Editor
+  - route: /docs/serializing
+    title: Import & Export
+---
+
+Convert BlockNote JSON (`editor.document`, shaped `Block[]`) into canonical Plate documents with `importBlockNote` from `platejs/migrations`.
+
+Try your BlockNote JSON in the browser with the [Document Migration converter pre-selected for BlockNote](/blocks/document-migration?format=blocknote).
+
+## Quick start
+
+```ts title="src/migrations/blocknote-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  HorizontalRulePlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+  createEditor,
+} from 'platejs';
+import { DetailsPlugin } from 'platejs/details';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  VideoPlugin,
+} from 'platejs/media';
+import { MentionPlugin } from 'platejs/mention';
+import { importBlockNote } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openBlockNoteDocument(rawBlocks: unknown) {
+  const result = importBlockNote(rawBlocks);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      TablePlugin,
+      ImagePlugin,
+      VideoPlugin,
+      AudioPlugin,
+      FilePlugin,
+      MentionPlugin,
+      DetailsPlugin,
+    ],
+  });
+}
+```
+
+## Format detection
+
+`detectDocumentFormat` returns `'blocknote'` automatically for non-empty arrays where every block (checked up to 16 items and depth 4) is a plain object with string `id`, string `type`, plain-object `props`, array `children`, optional string/array/object `content`, and no `text` string field.
+
+## Block and inline mapping
+
+### Blocks
+
+| BlockNote block | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `paragraph` (`props.textAlignment`, `props.textColor`, `props.backgroundColor`) | `{ type: 'paragraph', id, indent?, textAlign? }` | `ParagraphPlugin` (`platejs`), `TextAlignPlugin`, `IndentPlugin` (`platejs/react`) | `props.textColor` (non-`'default'`) propagates to child text leaves; `props.backgroundColor` emits `dropped-property`. |
+| `heading` (`props.level`, `props.isToggleable`, `props.textAlignment`, `props.textColor`) | `isToggleable: true` -> `{ type: 'details', id, children: [summary { level }, ...nested] }`; else `{ type: 'heading', id, level, textAlign? }` + flattened `children` | `HeadingPlugin` (`platejs`), `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs/details`) | Indented headings or toggle `textAlignment` emit `dropped-property`. |
+| `bulletListItem`, `numberedListItem` (`props.start`), `checkListItem` (`props.checked`) | Indented `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent: depth + 1`, `listStart?`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | Nested `children` flatten with `indent + 1`. |
+| `toggleListItem` | `{ type: 'details', id, children: [summary, ...nested] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs/details`) | Non-left `textAlignment` or non-default `backgroundColor` emits `dropped-property`. |
+| `quote` | `{ type: 'blockquote', id, children: [paragraph, ...nested] }` | `BlockquotePlugin` (`platejs`) | Nested `children` move inside the blockquote. |
+| `codeBlock` (`props.language`) | `{ type: 'codeBlock', id, language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | Marks inside code content emit `dropped-mark`. |
+| `divider` | `{ type: 'horizontalRule', id, children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | Nested `children` flatten after the rule. |
+| `table` (`content.columnWidths`, `content.headerRows`, `content.headerCols`, `content.rows`) | `{ type: 'table', id, columnWidths?, children: [tableRow -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin` (`platejs/table`) | Supports both `{ type: 'tableCell', content, props }` and legacy cell inline arrays; sets `header: true` when `rowIndex < headerRows \|\| cellIndex < headerCols`; block-level `props.textColor` or `props.backgroundColor` emits `dropped-property`. |
+| `image`, `video`, `audio`, `file` (`props.url`, `props.caption`, `props.name`, `props.previewWidth`, `props.showPreview`) | Matching media element (`url`, `width?`, `alt?` on `image`, `name?` on `file`, caption in `children`) | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin` (`platejs/media`) | `props.name` on `video`/`audio`, `showPreview: false`, `backgroundColor`, and `textAlignment` emit `dropped-property`. |
+
+### Inline content and styles
+
+| BlockNote inline item / style | Plate shape | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `text` (`styles`: `bold`, `italic`, `underline`, `strike`, `code`, `textColor`, `backgroundColor`) | Text leaf with `bold`, `italic`, `underline`, `strikethrough`, `code`, `color`, `backgroundColor` | `BoldPlugin`, `ItalicPlugin`, `UnderlinePlugin`, `StrikethroughPlugin`, `CodePlugin` (`platejs`); `FontColorPlugin`, `FontBackgroundColorPlugin` (`platejs/react`) | `'default'` color values are omitted losslessly; unknown styles emit `dropped-mark`. |
+| `link` (`href`, `content`) | `{ type: 'link', url, children }` | `LinkPlugin` (`platejs`) | Unsafe `href` emits `unsafe-url` and unwraps children. |
+| `mention` (`props.user`, `props.id`, `props.label`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs/mention`) | `ref` resolves `props.user ?? props.id ?? props.label`. |
+
+## Map custom BlockNote blocks
+
+BlockNote blocks carry two separate child slots: inline `content` and nested block `children`. `ctx.convertChildren(node.content)` runs inline conversion and `ctx.convertChildren(node.children)` runs block conversion. Read `props` and convert both slots when present so unread-field tracking stays lossless:
+
+```ts showLineNumbers title="src/migrations/blocknote-custom.ts"
+import { definePlugin, nodeSchema, property } from 'platejs';
+import {
+  importBlockNote,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const AlertBlockPlugin = definePlugin({
+  key: 'alertBlock',
+  build: () => [
+    nodeSchema(
+      {
+        content: 'block+',
+        properties: {
+          tone: property.string({ default: 'info' }),
+        },
+        type: 'alertBlock',
+      },
+      'alertBlock'
+    ),
+  ],
+});
+
+const mapAlertBlock: ExternalNodeMapper = (node, ctx) => {
+  const props = node.props as Record<string, unknown> | undefined;
+  const tone = typeof props?.type === 'string' ? props.type : 'info';
+  const inlineContent = Array.isArray(node.content)
+    ? ctx.convertChildren(node.content)
+    : [{ text: '' }];
+  const nestedBlocks = Array.isArray(node.children)
+    ? ctx.convertChildren(node.children)
+    : [];
+
+  return {
+    children: [
+      { children: inlineContent, type: 'paragraph' },
+      ...nestedBlocks,
+    ],
+    tone,
+    type: 'alertBlock',
+  };
+};
+
+export function importCustomBlockNote(rawBlocks: unknown) {
+  return importBlockNote(rawBlocks, {
+    customNodes: {
+      alert: mapAlertBlock,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## Batch database migration and `migrateDocument`
+
+Convert stored BlockNote arrays with `lossPolicy: 'reject'` first, then pass clean documents to `migrateDocument`:
+
+```ts showLineNumbers title="src/migrations/blocknote-batch.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importBlockNote,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredBlockNoteRow {
+  readonly blocks: unknown;
+  readonly id: string;
+}
+
+const blockNoteMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  schema: { id: 'wiki-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'blocknote' },
+      },
+    }),
+  },
+});
+
+export function migrateBlockNoteRows(rows: readonly StoredBlockNoteRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importBlockNote(row.blocks, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: blockNoteMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

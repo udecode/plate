@@ -1,0 +1,240 @@
+---
+title: Tiptap
+description: Import Tiptap JSON documents into Plate with extension mapping, custom node mappers, and strict batch migration.
+docs:
+  - route: /docs/migrate
+    title: Switch from Another Editor
+  - route: /docs/migrate/prosemirror
+    title: ProseMirror
+  - route: /docs/serializing
+    title: Import & Export
+---
+
+Convert Tiptap JSON (`editor.getJSON()`, shaped `{ type: 'doc', content }`) into canonical Plate documents with `importTiptap` from `platejs/migrations`.
+
+Try your Tiptap JSON in the browser with the [Document Migration converter pre-selected for Tiptap](/blocks/document-migration?format=tiptap).
+
+## Quick start
+
+```ts title="src/migrations/tiptap-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  HorizontalRulePlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+  createEditor,
+} from 'platejs';
+import { CalloutPlugin } from 'platejs/callout';
+import { DetailsPlugin } from 'platejs/details';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
+import { MentionPlugin } from 'platejs/mention';
+import { importTiptap } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openTiptapDocument(rawTiptapJson: unknown) {
+  const result = importTiptap(rawTiptapJson);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      HighlightPlugin,
+      TablePlugin,
+      ImagePlugin,
+      MediaEmbedPlugin,
+      MentionPlugin,
+      EquationPlugin,
+      InlineEquationPlugin,
+      DetailsPlugin,
+      CalloutPlugin,
+    ],
+  });
+}
+```
+
+## Format detection
+
+`detectDocumentFormat` returns `null` for Tiptap documents because Tiptap and ProseMirror share the `{ type: 'doc', content }` envelope. Always call `importTiptap` explicitly or let the user pick Tiptap in an import UI.
+
+## Extension and node mapping
+
+### Block and inline nodes
+
+| Tiptap node / extension | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `paragraph` (`attrs.textAlign`) | `{ type: 'paragraph', textAlign? }` | `ParagraphPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | Unknown `attrs` emit `dropped-property`. |
+| `heading` (`attrs.level`, `attrs.textAlign`) | `{ type: 'heading', level: 1..6, textAlign? }` | `HeadingPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | Invalid levels clamp to `1..6` and emit `dropped-property`. |
+| `blockquote` | `{ type: 'blockquote', children }` | `BlockquotePlugin` (`platejs`) | Inline children wrap in `paragraph`. |
+| `codeBlock` / `code_block` (`attrs.language` or `attrs.params`) | `{ type: 'codeBlock', language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | Marks inside code children emit `dropped-mark`; non-text nodes flatten with `fallback-block`. |
+| `horizontalRule` / `horizontal_rule` | `{ type: 'horizontalRule', children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | Non-empty `content` or `attrs` emit `dropped-property`. |
+| `bulletList`, `orderedList` (`attrs.start` or `attrs.order`), `taskList` + `listItem`, `taskItem` (`attrs.checked`) | Indented `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent`, `listStart?`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | Nested blocks that reject `indent` emit `dropped-property`; `attrs.tight` is validated as boolean. |
+| `table`, `tableRow`, `tableCell`, `tableHeader` (`attrs.colspan`, `attrs.rowspan`, `attrs.colwidth`, `attrs.backgroundColor`) | `{ type: 'table', columnWidths?, children: [tableRow -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin` (`platejs/table`) | `tableHeader` sets `header: true`; `colwidth` entries beyond `colspan` emit `dropped-property`. |
+| `image` (`attrs.src`, `attrs.alt`, `attrs.title`, `attrs.width`) | `{ type: 'image', url, alt?, width?, children: [{ text: title }] }` | `ImagePlugin` (`platejs/media`) | Unsafe `src` emits `unsafe-url` and falls back to title or `alt` text. |
+| `youtube` (`attrs.src`, `attrs.width`) | `{ type: 'mediaEmbed', provider: 'youtube', url, width? }` | `MediaEmbedPlugin` (`platejs/media`) | Non-zero `attrs.start` emits `dropped-property`. |
+| `mention` (`attrs.id`, `attrs.label`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs/mention`) | `ref` reads `attrs.id ?? attrs.label`; non-`@` `attrs.mentionSuggestionChar` emits `dropped-property`. |
+| `inlineMath`, `mathematics` (`attrs.latex`) | `{ type: 'inlineEquation', latex }` | `InlineEquationPlugin` (`platejs/math`) | Non-empty `content` emits `dropped-property`. |
+| `blockMath` (`attrs.latex`) | `{ type: 'equation', latex }` | `EquationPlugin` (`platejs/math`) | Non-empty `content` emits `dropped-property`. |
+| `details` (`attrs.open`) + `detailsSummary` + `detailsContent` | `{ type: 'details', open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs/details`) | Non-`detailsSummary`/`detailsContent` children convert into the body. |
+| `callout` (`attrs.backgroundColor`, `attrs.icon`, `attrs.variant`) | `{ type: 'callout', backgroundColor?, icon?, variant?, children }` | `CalloutPlugin` (`platejs/callout`) | Unsafe `backgroundColor` emits `dropped-property`. |
+| `hardBreak` / `hard_break` | `'\n'` inside text leaf | Built-in text | Preserves attached marks and links. |
+
+### Marks
+
+| Tiptap mark | Plate text mark / inline element | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `bold` / `strong`, `italic` / `em`, `underline`, `strike`, `code`, `kbd` | `{ bold: true }`, `{ italic: true }`, `{ underline: true }`, `{ strikethrough: true }`, `{ code: true }`, `{ kbd: true }` | `BoldPlugin`, `ItalicPlugin`, `UnderlinePlugin`, `StrikethroughPlugin`, `CodePlugin` (`platejs`); `KbdPlugin` (`platejs/react`) | Unexpected `attrs` on boolean marks emit `dropped-property`. |
+| `subscript`, `superscript` | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin` (`platejs/react`) | Both on one text node keeps the last and emits `dropped-mark`. |
+| `highlight` (`attrs.color?`) | `{ highlight: true, backgroundColor? }` | `HighlightPlugin` (`platejs`), `FontBackgroundColorPlugin` (`platejs/react`) | Unsafe `color` emits `dropped-property`. |
+| `textStyle` (`attrs.color`, `attrs.backgroundColor`, `attrs.fontFamily`, `attrs.fontSize`) | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`, `FontBackgroundColorPlugin`, `FontFamilyPlugin`, `FontSizePlugin` (`platejs/react`) | Unknown `textStyle` attrs or unsafe CSS emit `dropped-property`. |
+| `link` (`attrs.href`, `attrs.target`, `attrs.rel`, `attrs.class`) | `{ type: 'link', url, target?, children }` | `LinkPlugin` (`platejs`) | Adjacent links with identical `url` and `target` merge; `class` and non-standard `rel` emit `dropped-property`. |
+
+Unknown block nodes with children or text fall back to paragraphs with `fallback-block`; unknown inline nodes unwrap with `fallback-block`; empty unknown nodes emit `unsupported-node`. Node-level `marks` on non-text blocks emit `dropped-mark`.
+
+## Map custom Tiptap extensions
+
+`customNodes` receives each raw Tiptap node (`{ type, attrs?, content? }`) and is also consulted on list items, table rows, and table cells. Read every meaningful key in `attrs` and convert `node.content` via `ctx.convertChildren` so unread-field tracking stays lossless:
+
+```ts showLineNumbers title="src/migrations/tiptap-custom.ts"
+import { definePlugin, nodeSchema, property } from 'platejs';
+import {
+  importTiptap,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const TicketCardPlugin = definePlugin({
+  key: 'ticketCard',
+  build: () => [
+    nodeSchema(
+      {
+        properties: {
+          status: property.string({ default: 'open' }),
+          ticketId: property.string({ required: true }),
+        },
+        type: 'ticketCard',
+        void: true,
+      },
+      'ticketCard'
+    ),
+  ],
+});
+
+const mapTicketCard: ExternalNodeMapper = (node) => {
+  const attrs = node.attrs as Record<string, unknown> | undefined;
+  const ticketId = typeof attrs?.ticketId === 'string' ? attrs.ticketId : '';
+  const status = typeof attrs?.status === 'string' ? attrs.status : 'open';
+
+  if (!ticketId) return null;
+
+  return {
+    children: [{ text: '' }],
+    status,
+    ticketId,
+    type: 'ticketCard',
+  };
+};
+
+const mapCommentMark: ExternalMarkMapper = (mark) => {
+  const attrs = mark.attrs as Record<string, unknown> | undefined;
+  if (typeof attrs?.threadId !== 'string') return null;
+  return { commentThreadId: attrs.threadId };
+};
+
+export function importCustomTiptap(rawDoc: unknown) {
+  return importTiptap(rawDoc, {
+    customMarks: {
+      comment: mapCommentMark,
+    },
+    customNodes: {
+      ticketCard: mapTicketCard,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## Batch database migration and `migrateDocument`
+
+Run `importTiptap` with `lossPolicy: 'reject'` over stored rows, quarantine any row that reports lossy diagnostics, and pipe clean documents into `migrateDocument` to stamp your Plate schema envelope:
+
+```ts showLineNumbers title="src/migrations/tiptap-batch.ts"
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+} from 'platejs';
+import {
+  defineDocumentMigrations,
+  importTiptap,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredTiptapRow {
+  readonly id: string;
+  readonly payload: unknown;
+}
+
+const docMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, LinkPlugin, BoldPlugin],
+  schema: { id: 'workspace-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'tiptap' },
+      },
+    }),
+  },
+});
+
+export function migrateTiptapRows(rows: readonly StoredTiptapRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importTiptap(row.payload, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: docMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

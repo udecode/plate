@@ -1,0 +1,227 @@
+---
+title: Lexical
+description: Import Lexical JSON editor states into Plate with bitmask formatting, inline CSS styles, tables, collapsibles, and custom node mappers.
+docs:
+  - route: /docs/migrate
+    title: Switch from Another Editor
+  - route: /docs/serializing
+    title: Import & Export
+---
+
+Convert serialized Lexical editor states (`editor.getEditorState().toJSON()`, shaped `{ root: { type: 'root', children } }`) into canonical Plate documents with `importLexical` from `platejs/migrations`.
+
+Try your Lexical JSON in the browser with the [Document Migration converter pre-selected for Lexical](/blocks/document-migration?format=lexical).
+
+## Quick start
+
+```ts title="src/migrations/lexical-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  HorizontalRulePlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+  createEditor,
+} from 'platejs';
+import { DetailsPlugin } from 'platejs/details';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
+import { MentionPlugin } from 'platejs/mention';
+import { importLexical } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openLexicalDocument(rawLexicalJson: unknown) {
+  const result = importLexical(rawLexicalJson);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      HighlightPlugin,
+      TablePlugin,
+      ImagePlugin,
+      MediaEmbedPlugin,
+      MentionPlugin,
+      EquationPlugin,
+      InlineEquationPlugin,
+      DetailsPlugin,
+    ],
+  });
+}
+```
+
+## Format detection
+
+`detectDocumentFormat` returns `'lexical'` automatically when the input is a plain object with `root.type === 'root'` and `Array.isArray(root.children)` and no conflicting top-level keys (`ops`, `blocks`, `children`, `content`, `type`).
+
+## Node and format mapping
+
+### Nodes
+
+| Lexical node | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `paragraph` (`format` alignment `1..6` or string, `indent`) | `{ type: 'paragraph', textAlign?, indent? }` | `ParagraphPlugin` (`platejs`), `TextAlignPlugin`, `IndentPlugin` (`platejs/react`) | Non-`ltr` `direction` emits `dropped-property`; non-zero `textFormat` or `textStyle` on empty paragraphs emits `dropped-property`. |
+| `heading` (`tag: 'h1'..'h6'`, `format`) | `{ type: 'heading', level: 1..6, textAlign? }` | `HeadingPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | Non-zero `indent` emits `dropped-property`. |
+| `quote` | `{ type: 'blockquote', children }` | `BlockquotePlugin` (`platejs`) | Non-zero `format` or `indent` emits `dropped-property`. |
+| `code` (`language`) + `text`, `code-highlight`, `linebreak`, `tab` | `{ type: 'codeBlock', language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | Non-zero `format` on code children emits `dropped-mark`; other child types flatten with `fallback-block`. |
+| `horizontalrule` | `{ type: 'horizontalRule', children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | Unknown properties emit `dropped-property`. |
+| `list` (`listType: 'bullet' \| 'number' \| 'check'`, `start`) + `listitem` (`indent`, `checked`, `format`) | Indented `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent`, `listStart?`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | Nested `list` nodes increment indent; non-`listitem` children emit `fallback-block`. |
+| `table` (`colWidths`), `tablerow` (`height`), `tablecell` (`colSpan`, `rowSpan`, `backgroundColor`, `headerState`) | `{ type: 'table', columnWidths?, children: [tableRow { height? } -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin` (`platejs/table`) | `headerState > 0` sets `header: true`; non-numeric `headerState` emits `dropped-property`. |
+| `link`, `autolink` (`url`, `target`, `rel`, `isUnlinked`) | `{ type: 'link', url, target?, children }` | `LinkPlugin` (`platejs`) | `isUnlinked: true` and non-standard `rel` emit `dropped-property`. |
+| `image` (`src` or `url`, `altText` or `alt`, `width`, `caption`) | `{ type: 'image', url, alt?, width?, children: [{ text: caption }] }` | `ImagePlugin` (`platejs/media`) | Accepts string `caption` or nested `{ editorState: { root } }`; rich formatting inside nested captions flattens to plain text and emits `dropped-mark`. |
+| `mention` (`mentionName` or `ref`, `text`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs/mention`) | `ref` reads `mentionName ?? ref ?? text`; non-empty `format` or `style` emits `dropped-property`. |
+| `equation` (`equation` or `latex`, `inline?: boolean`) | `inline: true` -> `{ type: 'inlineEquation', latex }`, else `{ type: 'equation', latex }` | `EquationPlugin`, `InlineEquationPlugin` (`platejs/math`) | Missing `inline` defaults to block `equation`. |
+| `youtube` (`videoID` or `url`), `embed` (`url`) | `{ type: 'mediaEmbed', provider: 'youtube'?, url }` | `MediaEmbedPlugin` (`platejs/media`) | `videoID` expands to `https://www.youtube.com/watch?v=<videoID>`. |
+| `collapsible-container` (`open`) + `collapsible-title` + `collapsible-content` | `{ type: 'details', open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs/details`) | Non-title/content children convert into the body. |
+| `linebreak`, `tab` | `'\n'` or `'\t'` text leaf | Built-in text | Non-empty `format` or `style` on `tab` emits `dropped-property`. |
+
+### Text format bitmask and inline CSS styles
+
+Lexical stores text formatting in a numeric `format` bitmask and an inline CSS `style` string:
+
+| Lexical `text` field | Plate text mark | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `format` bits `1`, `2`, `4`, `8`, `16`, `128` | `bold`, `italic`, `strikethrough`, `underline`, `code`, `highlight` | `BoldPlugin`, `ItalicPlugin`, `StrikethroughPlugin`, `UnderlinePlugin`, `CodePlugin`, `HighlightPlugin` (`platejs`) | Bits above `255` emit `dropped-mark`. |
+| `format` bits `32` (`subscript`), `64` (`superscript`) | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin` (`platejs/react`) | Setting both `32` and `64` on one text node emits `dropped-mark`. |
+| `style` (`color`, `background-color`, `font-family`, `font-size`) | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`, `FontBackgroundColorPlugin`, `FontFamilyPlugin`, `FontSizePlugin` (`platejs/react`) | Unsupported CSS properties or unsafe CSS values emit `dropped-property`. |
+
+Non-zero `detail` or non-normal `mode` on `text` nodes emits `dropped-property`.
+
+## Map custom Lexical nodes and CSS marks
+
+Lexical custom nodes store fields directly at the node top level alongside `type` and `version`. `customMarks` is consulted for both format bit names (`bold`, `highlight`, etc.) and lowercase CSS property names from `node.style` (`letter-spacing`, `text-transform`, etc.):
+
+```ts showLineNumbers title="src/migrations/lexical-custom.ts"
+import { definePlugin, nodeSchema, property } from 'platejs';
+import {
+  importLexical,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const PollPlugin = definePlugin({
+  key: 'poll',
+  build: () => [
+    nodeSchema(
+      {
+        properties: {
+          options: property.array(),
+          question: property.string({ required: true }),
+        },
+        type: 'poll',
+        void: true,
+      },
+      'poll'
+    ),
+  ],
+});
+
+const mapPollNode: ExternalNodeMapper = (node) => {
+  const question = typeof node.question === 'string' ? node.question : '';
+  const options = Array.isArray(node.options) ? node.options : [];
+  if (!question) return null;
+
+  return {
+    children: [{ text: '' }],
+    options,
+    question,
+    type: 'poll',
+  };
+};
+
+const mapLetterSpacing: ExternalMarkMapper = (mark) => {
+  if (typeof mark.value !== 'string') return null;
+  return { letterSpacing: mark.value };
+};
+
+export function importCustomLexical(rawState: unknown) {
+  return importLexical(rawState, {
+    customMarks: {
+      'letter-spacing': mapLetterSpacing,
+    },
+    customNodes: {
+      poll: mapPollNode,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## Batch database migration and `migrateDocument`
+
+Validate stored Lexical JSON states with `lossPolicy: 'reject'`, quarantine documents with unmapped custom nodes or unsupported CSS, and pass clean documents into `migrateDocument`:
+
+```ts showLineNumbers title="src/migrations/lexical-batch.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importLexical,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredLexicalRow {
+  readonly editorState: unknown;
+  readonly id: string;
+}
+
+const lexicalMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  schema: { id: 'note-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'lexical' },
+      },
+    }),
+  },
+});
+
+export function migrateLexicalRows(rows: readonly StoredLexicalRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importLexical(row.editorState, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: lexicalMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

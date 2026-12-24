@@ -1,0 +1,241 @@
+---
+title: Quill
+description: Import Quill Delta JSON documents into Plate with line-attribute grouping, embed mapping, custom blot handlers, and strict batch migration.
+docs:
+  - route: /docs/migrate
+    title: Switch from Another Editor
+  - route: /docs/serializing
+    title: Import & Export
+---
+
+Convert Quill Delta JSON (`quill.getContents()`, shaped `{ ops }`) into canonical Plate documents with `importQuillDelta` from `platejs/migrations`.
+
+Try your Quill Delta JSON in the browser with the [Document Migration converter pre-selected for Quill](/blocks/document-migration?format=quill).
+
+## Quick start
+
+```ts title="src/migrations/quill-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  HorizontalRulePlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+  createEditor,
+} from 'platejs';
+import { InlineEquationPlugin } from 'platejs/math';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
+import { importQuillDelta } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openQuillDocument(rawDelta: unknown) {
+  const result = importQuillDelta(rawDelta);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      TablePlugin,
+      ImagePlugin,
+      MediaEmbedPlugin,
+      InlineEquationPlugin,
+    ],
+  });
+}
+```
+
+## Format detection
+
+`detectDocumentFormat` returns `'quill'` automatically when the input is a plain object with an `ops` array whose entries (checked up to 16 ops) each carry `insert`, `retain`, or `delete`, and no conflicting top-level keys (`blocks`, `root`, `children`, `content`, `type`).
+
+## Delta op, attribute, and embed mapping
+
+`importQuillDelta` imports insert-only document snapshots. Ops with `retain` or `delete` and no `insert` emit `unsupported-node`.
+
+### Line attributes (attached to `\n`)
+
+| Quill line attribute | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `header: 1..6` | `{ type: 'heading', level: 1..6, textAlign? }` | `HeadingPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | `indent` or `list` combined with `header` emits `dropped-property`. |
+| `list: 'bullet' \| 'ordered' \| 'checked' \| 'unchecked'` + `indent` | Indented `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent: (attrs.indent ?? 0) + 1`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | Unknown `list` values emit `dropped-property`. |
+| `indent` (without `list`) | `{ type: 'paragraph', indent, textAlign? }` | `ParagraphPlugin` (`platejs`), `IndentPlugin` (`platejs/react`) | Non-integer or negative `indent` emits `dropped-property`. |
+| `align` | `textAlign` on `paragraph` or `heading` | `TextAlignPlugin` (`platejs/react`) | Applied to paragraphs, headings, blockquote paragraphs, and table cell paragraphs. |
+| `blockquote: true` | Adjacent blockquote lines merge into `{ type: 'blockquote', children }` | `BlockquotePlugin` (`platejs`) | `header`, `indent`, or `list` on a blockquote line emits `dropped-property`. |
+| `code-block: true \| string` | Adjacent lines with matching language merge into `{ type: 'codeBlock', language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | `'plain'` clears `language`; inline marks inside code lines emit `dropped-mark`. |
+| `table: '<rowId>'` | Consecutive table lines grouped by `rowId` into `table` -> `tableRow` -> `tableCell` | `TablePlugin` (`platejs/table`) | `blockquote`, `header`, `indent`, or `list` on a table line emits `dropped-property`. |
+
+### Inline text attributes
+
+| Quill text attribute | Plate text mark / inline element | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `bold`, `italic`, `underline`, `strike`, `code` | `{ bold: true }`, `{ italic: true }`, `{ underline: true }`, `{ strikethrough: true }`, `{ code: true }` | `BoldPlugin`, `ItalicPlugin`, `UnderlinePlugin`, `StrikethroughPlugin`, `CodePlugin` (`platejs`) | Non-boolean truthy values emit `dropped-mark`. |
+| `script: 'sub' \| 'sup'` | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin` (`platejs/react`) | Invalid values emit `dropped-mark`. |
+| `color`, `background`, `font`, `size` | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`, `FontBackgroundColorPlugin`, `FontFamilyPlugin`, `FontSizePlugin` (`platejs/react`) | Unsafe CSS values emit `dropped-property`. |
+| `link` | `{ type: 'link', url, children }` | `LinkPlugin` (`platejs`) | Adjacent links with identical `url` merge; unsafe URLs emit `unsafe-url`. |
+
+### Embeds (`{ insert: { ... } }`)
+
+| Quill embed | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `{ formula: string }` | `{ type: 'inlineEquation', latex }` | `InlineEquationPlugin` (`platejs/math`) | Extra `attributes` on a formula op emit `dropped-mark`. |
+| `{ image: url }` (`attributes.alt`, `attributes.width`) | `{ type: 'image', url, alt?, width?, children: [{ text: '' }] }` | `ImagePlugin` (`platejs/media`) | Mid-line images split the line with `fallback-block` (`Split mid-line block embed`). |
+| `{ video: url }` (`attributes.width`) | `{ type: 'mediaEmbed', url, width?, children: [{ text: '' }] }` | `MediaEmbedPlugin` (`platejs/media`) | Mid-line embeds split the line with `fallback-block`. |
+| `{ divider: true }` or `{ hr: true }` | `{ type: 'horizontalRule', children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | Standalone divider at start of line consumes an optional trailing `\n`. |
+
+## Map custom Quill embeds and blots
+
+For object inserts (`{ insert: { mention: { id, value } }, attributes? }`), `customNodes` is keyed by the embed name (for example `'mention'`) and receives the full op object. Return an inline element or text leaf to keep the embed inline, or a block element to split it into a block:
+
+```ts showLineNumbers title="src/migrations/quill-custom.ts"
+import { definePlugin, nodeSchema, property } from 'platejs';
+import {
+  importQuillDelta,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const TagChipPlugin = definePlugin({
+  key: 'tagChip',
+  build: () => [
+    nodeSchema(
+      {
+        inline: true,
+        properties: {
+          tagId: property.string({ required: true }),
+          tagLabel: property.string({ required: true }),
+        },
+        type: 'tagChip',
+        void: true,
+      },
+      'tagChip'
+    ),
+  ],
+});
+
+const mapMentionEmbed: ExternalNodeMapper = (op) => {
+  const insert = op.insert as Record<string, unknown> | undefined;
+  const payload = insert?.mention as Record<string, unknown> | undefined;
+  const ref = typeof payload?.id === 'string' ? payload.id : '';
+  const label = typeof payload?.value === 'string' ? payload.value : undefined;
+
+  if (!ref) return null;
+
+  return {
+    children: [{ text: '' }],
+    label,
+    ref,
+    type: 'mention',
+  };
+};
+
+const mapTagEmbed: ExternalNodeMapper = (op) => {
+  const insert = op.insert as Record<string, unknown> | undefined;
+  const payload = insert?.tag as Record<string, unknown> | undefined;
+  if (typeof payload?.id !== 'string' || typeof payload?.label !== 'string') {
+    return null;
+  }
+
+  return {
+    children: [{ text: '' }],
+    tagId: payload.id,
+    tagLabel: payload.label,
+    type: 'tagChip',
+  };
+};
+
+const mapHighlightAttr: ExternalMarkMapper = (mark) => {
+  if (mark.value !== true) return null;
+  return { highlight: true };
+};
+
+export function importCustomQuill(rawDelta: unknown) {
+  return importQuillDelta(rawDelta, {
+    customMarks: {
+      'custom-highlight': mapHighlightAttr,
+    },
+    customNodes: {
+      mention: mapMentionEmbed,
+      tag: mapTagEmbed,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## Batch database migration and `migrateDocument`
+
+Convert stored Quill Deltas under `lossPolicy: 'reject'` to catch non-insert ops (`retain`/`delete`), mid-line block splits, or unknown custom blots before composing into `migrateDocument`:
+
+```ts showLineNumbers title="src/migrations/quill-batch.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importQuillDelta,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredQuillRow {
+  readonly delta: unknown;
+  readonly id: string;
+}
+
+const quillMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  schema: { id: 'post-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'quill' },
+      },
+    }),
+  },
+});
+
+export function migrateQuillRows(rows: readonly StoredQuillRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importQuillDelta(row.delta, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: quillMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

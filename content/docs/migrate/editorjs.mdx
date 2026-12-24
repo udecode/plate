@@ -1,0 +1,221 @@
+---
+title: Editor.js
+description: Import Editor.js JSON block documents into Plate with zero-DOM inline HTML parsing, alignment tunes, warning callouts, and custom tool mappers.
+docs:
+  - route: /docs/migrate
+    title: Switch from Another Editor
+  - route: /docs/serializing
+    title: Import & Export
+---
+
+Convert Editor.js JSON (`editor.save()`, shaped `{ blocks, time?, version? }`) into canonical Plate documents with `importEditorJs` from `platejs/migrations`. Inline HTML tags inside block text fields are parsed with a built-in zero-DOM scanner (`edgeSafe: true`).
+
+Try your Editor.js JSON in the browser with the [Document Migration converter pre-selected for Editor.js](/blocks/document-migration?format=editorjs).
+
+## Quick start
+
+```ts title="src/migrations/editorjs-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  HorizontalRulePlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+  createEditor,
+} from 'platejs';
+import { CalloutPlugin } from 'platejs/callout';
+import { FilePlugin, ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
+import { importEditorJs } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openEditorJsDocument(rawOutput: unknown) {
+  const result = importEditorJs(rawOutput);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      HighlightPlugin,
+      TablePlugin,
+      ImagePlugin,
+      MediaEmbedPlugin,
+      FilePlugin,
+      CalloutPlugin,
+    ],
+  });
+}
+```
+
+## Format detection
+
+`detectDocumentFormat` returns `'editorjs'` automatically when the input is a plain object with a `blocks` array (and no `entityMap` or conflicting keys), where either non-empty blocks each have string `type` and plain-object `data`, or an empty `blocks: []` includes `time` or `version`.
+
+## Block tool and inline HTML mapping
+
+### Block tools
+
+| Editor.js tool (`block.type`) | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `paragraph` (`data.text`, `data.alignment` or `tunes.alignment` / `tunes.anyTuneName`) | `{ type: 'paragraph', id?, textAlign? }` | `ParagraphPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | Unknown `tunes` or `data` keys emit `dropped-property`. |
+| `header` (`data.text`, `data.level`, alignment) | `{ type: 'heading', id?, level: 1..6, textAlign? }` | `HeadingPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | Missing `data.level` defaults to `2`. |
+| `list` (`data.style: 'unordered' \| 'ordered' \| 'checklist'`, `data.items`, `data.meta.start`), `checklist` (`data.items`) | Indented `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent`, `listStart?`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | Handles flat string items and nested `{ content \| text, items, checked, meta.checked }` items; non-`'numeric'` `meta.counterType` emits `dropped-property`. |
+| `quote` (`data.text`, `data.caption`, alignment) | `{ type: 'blockquote', id?, children: [paragraph, captionParagraph?] }` | `BlockquotePlugin` (`platejs`) | Non-empty `data.caption` appends as a second paragraph inside the blockquote. |
+| `code` (`data.code`, `data.language`) | `{ type: 'codeBlock', id?, language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | Plain text only (does not parse HTML inside `data.code`). |
+| `delimiter` | `{ type: 'horizontalRule', id?, children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | Unexpected `data` keys emit `dropped-property`. |
+| `table` (`data.content: string[][]`, `data.withHeadings`) | `{ type: 'table', id?, children: [tableRow -> tableCell { header? }] }` | `TablePlugin` (`platejs/table`) | `withHeadings: true` marks row `0` cells with `header: true`; `data.stretched: true` emits `dropped-property`. |
+| `image`, `simpleImage` (`data.file.url` or `data.url`, `data.caption`) | `{ type: 'image', id?, url, children: captionInline }` | `ImagePlugin` (`platejs/media`) | Truthy `stretched`, `withBackground`, and `withBorder` flags emit `dropped-property`. |
+| `embed` (`data.embed` or `data.source`, `data.service`, `data.width`, `data.caption`) | `{ type: 'mediaEmbed', id?, provider?, url, width?, children: captionInline }` | `MediaEmbedPlugin` (`platejs/media`) | `data.embed` takes precedence over `data.source`. |
+| `attaches` (`data.file.url` or `data.url`, `data.title` or `data.file.name`, `data.caption`) | `{ type: 'file', id?, name?, url, children: captionInline }` | `FilePlugin` (`platejs/media`) | When `data.title` and `data.file.name` differ, `data.title` wins and `data.file.name` emits `dropped-property`. |
+| `warning` (`data.title`, `data.message`) | `{ type: 'callout', id?, variant: 'warning', children: [titleParagraph?, messageParagraph] }` | `CalloutPlugin` (`platejs/callout`) | Parses inline HTML in both `title` and `message`. |
+
+### Inline HTML tags
+
+| Inline HTML tag | Plate text mark / inline element | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<s>`, `<del>`, `<strike>`, `<code>`, `<mark>`, `<kbd>` | `bold`, `italic`, `underline`, `strikethrough`, `code`, `highlight`, `kbd` | `BoldPlugin`, `ItalicPlugin`, `UnderlinePlugin`, `StrikethroughPlugin`, `CodePlugin`, `HighlightPlugin` (`platejs`); `KbdPlugin` (`platejs/react`) | `class="cdx-marker"` on `<mark>` and `class="inline-code"` on `<code>` are accepted losslessly; other attributes emit `dropped-property`. |
+| `<sub>`, `<sup>` | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin` (`platejs/react`) | Nested `sub` inside `sup` (or reverse) emits `dropped-mark`. |
+| `<a href target rel>` | `{ type: 'link', url, target?, children }` | `LinkPlugin` (`platejs`) | Non-standard `rel` or extra attributes emit `dropped-property`; unsafe `href` emits `unsafe-url`. |
+| `<br>` | `'\n'` inside text leaf | Built-in text | Preserves surrounding marks and links. |
+| `<script>`, `<style>`, `<iframe>`, `<object>`, `<embed>`, `<svg>` | Stripped | Security sanitizer | Always stripped with a `lossless` `unsafe-url` diagnostic. |
+
+Unmapped block tools with a non-empty `data.text` string fall back to a `paragraph` with `fallback-block`; other unmapped tools emit `unsupported-node`.
+
+## Map custom Editor.js tools and inline tags
+
+`customNodes` receives the full Editor.js block (`{ id?, type, data, tunes? }`). Pass string arrays to `ctx.convertChildren([htmlString])` to parse inline HTML strings, or pass nested Editor.js block arrays to `ctx.convertChildren(nestedBlocks)` to recurse into blocks. `customMarks` intercepts inline HTML tags by lowercase tag name with `{ type: tag, attrs }`:
+
+```ts showLineNumbers title="src/migrations/editorjs-custom.ts"
+import { definePlugin, nodeSchema, property } from 'platejs';
+import {
+  importEditorJs,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const HeroBannerPlugin = definePlugin({
+  key: 'heroBanner',
+  build: () => [
+    nodeSchema(
+      {
+        content: 'inline*',
+        properties: {
+          theme: property.string({ default: 'light' }),
+        },
+        type: 'heroBanner',
+      },
+      'heroBanner'
+    ),
+  ],
+});
+
+const mapHeroBanner: ExternalNodeMapper = (block, ctx) => {
+  const data = block.data as Record<string, unknown> | undefined;
+  const html = typeof data?.html === 'string' ? data.html : '';
+  const theme = typeof data?.theme === 'string' ? data.theme : 'light';
+
+  return {
+    children: ctx.convertChildren([html]),
+    theme,
+    type: 'heroBanner',
+  };
+};
+
+const mapSpanTag: ExternalMarkMapper = (mark) => {
+  const attrs = mark.attrs as Record<string, unknown> | undefined;
+  if (attrs?.class === 'badge') {
+    return { highlight: true };
+  }
+  return null;
+};
+
+export function importCustomEditorJs(rawOutput: unknown) {
+  return importEditorJs(rawOutput, {
+    customMarks: {
+      span: mapSpanTag,
+    },
+    customNodes: {
+      heroBanner: mapHeroBanner,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## Batch database migration and `migrateDocument`
+
+Convert stored Editor.js rows under `lossPolicy: 'reject'` to flag unmapped tools or dropped layout flags (`stretched`, `withBorder`, unknown inline tags), then run `migrateDocument` on clean rows:
+
+```ts showLineNumbers title="src/migrations/editorjs-batch.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importEditorJs,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredEditorJsRow {
+  readonly id: string;
+  readonly output: unknown;
+}
+
+const editorJsMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  schema: { id: 'cms-entry', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'editorjs' },
+      },
+    }),
+  },
+});
+
+export function migrateEditorJsRows(rows: readonly StoredEditorJsRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importEditorJs(row.output, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: editorJsMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

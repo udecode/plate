@@ -1,0 +1,239 @@
+---
+title: Slate
+description: Import vanilla Slate.js JSON arrays into Plate with alias normalization, nested list flattening, table unwrapping, and custom element mappers.
+docs:
+  - route: /docs/migrate
+    title: Switch from Another Editor
+  - route: /docs/migration-v54
+    title: Upgrade to v54
+  - route: /docs/serializing
+    title: Import & Export
+---
+
+Convert Slate.js JSON (`editor.children`, shaped `Descendant[]` or `{ children }`) into canonical Plate documents with `importSlate` from `platejs/migrations`.
+
+Upgrading an existing Plate v53 app (including Plate v53 comments, suggestions, or Excalidraw blocks)? Use `migrateV54` and the automated codemod in [Upgrade to v54](/docs/migration-v54) instead.
+
+Try your Slate JSON in the browser with the [Document Migration converter pre-selected for Slate](/blocks/document-migration?format=slate).
+
+## Quick start
+
+```ts title="src/migrations/slate-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  HorizontalRulePlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+  createEditor,
+} from 'platejs';
+import { CalloutPlugin } from 'platejs/callout';
+import { DetailsPlugin } from 'platejs/details';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
+} from 'platejs/media';
+import { MentionPlugin } from 'platejs/mention';
+import { importSlate } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openSlateDocument(rawSlateJson: unknown) {
+  const result = importSlate(rawSlateJson);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      HighlightPlugin,
+      TablePlugin,
+      ImagePlugin,
+      VideoPlugin,
+      AudioPlugin,
+      FilePlugin,
+      MediaEmbedPlugin,
+      MentionPlugin,
+      EquationPlugin,
+      InlineEquationPlugin,
+      DetailsPlugin,
+      CalloutPlugin,
+    ],
+  });
+}
+```
+
+## Format detection
+
+`detectDocumentFormat` returns `null` for Slate documents because generic `Descendant[]` arrays and `{ children }` objects share their top-level shape with Plate documents and arbitrary JSON arrays. Always call `importSlate` explicitly or prompt the user to choose Slate in an import UI.
+
+## Element and mark mapping
+
+`importSlate` normalizes common Slate.js conventions (from the official Slate examples and custom Slate apps) into canonical Plate nodes.
+
+### Elements
+
+| Slate element type / alias | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `paragraph`, `p` (`textAlign` or `align`, `indent`, `listType`, `listStart`, `checked`) | `{ type: 'paragraph', id?, textAlign?, indent?, listType?, listStart?, checked? }` | `ParagraphPlugin` (`platejs`), `TextAlignPlugin`, `IndentPlugin`, `ListPlugin` (`platejs/react`) | Invalid `listType`, `indent`, or unknown keys emit `dropped-property`. |
+| `heading` (`level`), `h1`..`h6`, `heading-one`..`heading-six` | `{ type: 'heading', id?, level: 1..6, textAlign? }` | `HeadingPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | Missing `level` defaults to `1`; out-of-range levels clamp with `dropped-property`. |
+| `blockquote`, `block-quote` | `{ type: 'blockquote', id?, children }` | `BlockquotePlugin` (`platejs`) | Inline children wrap into `paragraph`. |
+| `callout` (`backgroundColor`, `icon`, `variant`) | `{ type: 'callout', id?, backgroundColor?, icon?, variant?, children }` | `CalloutPlugin` (`platejs/callout`) | Unsafe `backgroundColor` emits `dropped-property`. |
+| `details` (`open`) + `summary` (`level`) | `{ type: 'details', id?, open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs/details`) | Missing leading `summary` synthesizes an empty one with `schema-repair`; stray `summary` outside `details` falls back with `fallback-block`. |
+| `codeBlock`, `code-block`, `code_block` (`language` or `lang`) | `{ type: 'codeBlock', id?, language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | Flattens nested `code-line` children with `\n`; marks on code text emit `dropped-mark`. |
+| `horizontalRule`, `horizontal-rule`, `hr`, `thematic-break` | `{ type: 'horizontalRule', id?, children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | Non-empty `children` emit `dropped-property`. |
+| `bulleted-list` / `ul`, `numbered-list` / `ordered-list` / `ol` (`start` or `listStart`), `check-list` / `task-list` / `tl` + `list-item` (`checked`) + `lic` / `p`, or standalone `check-list-item` / `todo` | Indented `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent`, `listStart?`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | List container `id` emits `dropped-property`; nested sub-lists increment `indent`. |
+| `table` (`columnWidths` or `colSizes`), optional `thead`/`tbody`/`tfoot`, `tableRow`/`tr` (`height` or `size`), `tableCell`/`table-header`/`td`/`th` (`colSpan`/`colspan`, `rowSpan`/`rowspan`, `backgroundColor`/`background`, `header`) | `{ type: 'table', id?, columnWidths?, children: [tableRow { height? } -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin` (`platejs/table`) | Unwraps `thead`/`tbody`/`tfoot` (their `id`, if set, emits `dropped-property`); `table-header` and `th` set `header: true`. |
+| `link`, `a` (`url` or `href`, `target`) | `{ type: 'link', id?, url, target?, children }` | `LinkPlugin` (`platejs`) | Unsafe `url`/`href` emits `unsafe-url` and unwraps children. |
+| `image` / `img`, `video`, `audio`, `file`, `mediaEmbed` / `media-embed` (`url` or `src`, `alt`, `name`, `provider`, `width`, `caption`) | Matching media element with caption text in `children` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin` (`platejs/media`) | Formatted `caption` arrays flatten to plain text with `dropped-mark`; non-empty `children` alongside `caption` emit `dropped-property`. |
+| `mention` (`ref`, `label`, `character`, `value`, `id`) | `{ type: 'mention', id?, ref, label? }` | `MentionPlugin` (`platejs/mention`) | `ref` resolves `ref ?? character ?? value ?? id`; non-empty `children` emit `dropped-property`. |
+| `equation`, `inlineEquation` / `inline-equation` (`latex`, `texExpression`, or `tex`) | `{ type: 'equation' \| 'inlineEquation', id?, latex }` | `EquationPlugin`, `InlineEquationPlugin` (`platejs/math`) | Non-empty `children` emit `dropped-property`. |
+
+### Text leaf marks
+
+| Slate text leaf property | Plate text mark | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `bold` / `strong` / `b`, `italic` / `em` / `i`, `underline` / `u`, `strikethrough` / `strike` / `s` / `del`, `code`, `highlight` / `mark`, `kbd` | Canonical boolean text marks | `BoldPlugin`, `ItalicPlugin`, `UnderlinePlugin`, `StrikethroughPlugin`, `CodePlugin`, `HighlightPlugin` (`platejs`); `KbdPlugin` (`platejs/react`) | Non-boolean truthy values emit `dropped-mark`. |
+| `sub` / `subscript`, `sup` / `superscript`, `script: 'sub' \| 'sup'` | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin` (`platejs/react`) | Conflicting `sub` and `sup` on one leaf emits `dropped-mark`. |
+| `color`, `background` / `backgroundColor`, `fontFamily`, `fontSize` | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`, `FontBackgroundColorPlugin`, `FontFamilyPlugin`, `FontSizePlugin` (`platejs/react`) | Unsafe CSS values emit `dropped-property`. |
+
+Unknown Slate elements with text fall back to paragraphs with `fallback-block`; empty unknown elements emit `unsupported-node`.
+
+## Map custom Slate elements and leaf marks
+
+Custom Slate schemas vary per app. Use `customNodes` for app-specific elements (reading every custom property and calling `ctx.convertChildren(node.children)` for container elements) and `customMarks` for custom leaf properties:
+
+```ts showLineNumbers title="src/migrations/slate-custom.ts"
+import { definePlugin, nodeSchema, property } from 'platejs';
+import {
+  importSlate,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const StatusBannerPlugin = definePlugin({
+  key: 'statusBanner',
+  build: () => [
+    nodeSchema(
+      {
+        content: 'block+',
+        properties: {
+          severity: property.string({ default: 'info' }),
+        },
+        type: 'statusBanner',
+      },
+      'statusBanner'
+    ),
+  ],
+});
+
+const mapStatusBanner: ExternalNodeMapper = (node, ctx) => {
+  const severity =
+    typeof node.severity === 'string' ? node.severity : 'info';
+  const children = Array.isArray(node.children) ? node.children : [];
+
+  return {
+    children: ctx.convertChildren(children),
+    severity,
+    type: 'statusBanner',
+  };
+};
+
+const mapSpoilerMark: ExternalMarkMapper = (mark) => {
+  if (mark.value !== true) return null;
+  return { spoiler: true };
+};
+
+export function importCustomSlate(rawSlateNodes: unknown) {
+  return importSlate(rawSlateNodes, {
+    customMarks: {
+      spoiler: mapSpoilerMark,
+    },
+    customNodes: {
+      'status-banner': mapStatusBanner,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## Batch database migration and `migrateDocument`
+
+Run `importSlate` with `lossPolicy: 'reject'` over stored Slate rows to surface unmapped custom elements or leaf marks before stamping your Plate schema envelope with `migrateDocument`:
+
+```ts showLineNumbers title="src/migrations/slate-batch.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importSlate,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredSlateRow {
+  readonly id: string;
+  readonly nodes: unknown;
+}
+
+const slateMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  schema: { id: 'slate-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'slate' },
+      },
+    }),
+  },
+});
+
+export function migrateSlateRows(rows: readonly StoredSlateRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importSlate(row.nodes, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: slateMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

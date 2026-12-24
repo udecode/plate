@@ -1,0 +1,233 @@
+---
+title: ProseMirror
+description: Import ProseMirror JSON documents into Plate with snake_case and camelCase schema mapping, custom node handlers, and strict batch migration.
+docs:
+  - route: /docs/migrate
+    title: Switch from Another Editor
+  - route: /docs/migrate/tiptap
+    title: Tiptap
+  - route: /docs/serializing
+    title: Import & Export
+---
+
+Convert ProseMirror JSON (`state.doc.toJSON()`, shaped `{ type: 'doc', content }`) into canonical Plate documents with `importProseMirror` from `platejs/migrations`.
+
+Try your ProseMirror JSON in the browser with the [Document Migration converter pre-selected for ProseMirror](/blocks/document-migration?format=prosemirror).
+
+## Quick start
+
+```ts title="src/migrations/prosemirror-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  HorizontalRulePlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+  createEditor,
+} from 'platejs';
+import { ImagePlugin } from 'platejs/media';
+import { importProseMirror } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openProseMirrorDocument(rawPmJson: unknown) {
+  const result = importProseMirror(rawPmJson);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      TablePlugin,
+      ImagePlugin,
+    ],
+  });
+}
+```
+
+## Format detection
+
+`detectDocumentFormat` returns `null` for ProseMirror documents because ProseMirror and Tiptap share the `{ type: 'doc', content }` envelope. Always invoke `importProseMirror` explicitly (or `importTiptap` if your schema includes Tiptap extensions such as `mention`, `youtube`, `details`, `callout`, or `inlineMath`).
+
+## Schema node and mark mapping
+
+`importProseMirror` accepts both ProseMirror `snake_case` names (`prosemirror-schema-basic`, `prosemirror-schema-list`, `prosemirror-tables`) and `camelCase` equivalents.
+
+### Nodes
+
+| ProseMirror node | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `paragraph` (`attrs.textAlign`) | `{ type: 'paragraph', textAlign? }` | `ParagraphPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | Unknown `attrs` emit `dropped-property`. |
+| `heading` (`attrs.level`, `attrs.textAlign`) | `{ type: 'heading', level: 1..6, textAlign? }` | `HeadingPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | Missing `level` defaults to `1`; out-of-range levels clamp and emit `dropped-property`. |
+| `blockquote` | `{ type: 'blockquote', children }` | `BlockquotePlugin` (`platejs`) | Inline children wrap in `paragraph`. |
+| `code_block` / `codeBlock` (`attrs.params` or `attrs.language`) | `{ type: 'codeBlock', language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | `attrs.language` takes precedence over `attrs.params`; marks on code text emit `dropped-mark`. |
+| `horizontal_rule` / `horizontalRule` | `{ type: 'horizontalRule', children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | Unexpected `attrs` or `content` emit `dropped-property`. |
+| `bullet_list` / `bulletList`, `ordered_list` / `orderedList` (`attrs.order` or `attrs.start`), `taskList` + `list_item` / `listItem` / `li` / `taskItem` (`attrs.checked`) | Indented `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent`, `listStart?`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | Non-indentable child blocks emit `dropped-property`; `attrs.tight` is validated as boolean. |
+| `table`, `table_row` / `tableRow` / `tr`, `table_cell` / `tableCell` / `td`, `table_header` / `tableHeader` (`attrs.colspan`, `attrs.rowspan`, `attrs.colwidth`, `attrs.backgroundColor`) | `{ type: 'table', columnWidths?, children: [tableRow -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin` (`platejs/table`) | Cell types ending in `header` (`table_header`, `tableHeader`) set `header: true`; `colwidth` arrays longer than `colspan` emit `dropped-property`. |
+| `image` (`attrs.src`, `attrs.alt`, `attrs.title`, `attrs.width`) | `{ type: 'image', url, alt?, width?, children: [{ text: title }] }` | `ImagePlugin` (`platejs/media`) | Unsafe `src` emits `unsafe-url` and falls back to title or `alt` text. |
+| `hard_break` / `hardBreak` | `'\n'` inside text leaf | Built-in text | Preserves attached marks and links. |
+
+### Marks
+
+| ProseMirror mark | Plate text mark / inline element | Plate plugin import | Notes and lossy diagnostics |
+| --- | --- | --- | --- |
+| `strong` / `bold` / `b`, `em` / `italic` / `i`, `u` / `underline`, `s` / `del` / `strike` / `strikethrough`, `code`, `kbd` | Boolean text marks (`bold`, `italic`, `underline`, `strikethrough`, `code`, `kbd`) | `BoldPlugin`, `ItalicPlugin`, `UnderlinePlugin`, `StrikethroughPlugin`, `CodePlugin` (`platejs`); `KbdPlugin` (`platejs/react`) | Unexpected mark `attrs` emit `dropped-property`. |
+| `sub` / `subscript`, `sup` / `superscript` | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin` (`platejs/react`) | Simultaneous `sub` and `sup` on one leaf emits `dropped-mark`. |
+| `highlight` (`attrs.color?`) | `{ highlight: true, backgroundColor? }` | `HighlightPlugin` (`platejs`), `FontBackgroundColorPlugin` (`platejs/react`) | Unsafe `color` emits `dropped-property`. |
+| `textStyle` (`attrs.color`, `attrs.backgroundColor`, `attrs.fontFamily`, `attrs.fontSize`) | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`, `FontBackgroundColorPlugin`, `FontFamilyPlugin`, `FontSizePlugin` (`platejs/react`) | Unknown `attrs` or unsafe CSS emit `dropped-property`. |
+| `link` (`attrs.href`, `attrs.target`, `attrs.rel`, `attrs.class`) | `{ type: 'link', url, target?, children }` | `LinkPlugin` (`platejs`) | Adjacent links with matching `url` and `target` merge; `class` and non-standard `rel` emit `dropped-property`. |
+
+ProseMirror schemas beyond `prosemirror-schema-basic` (such as custom callouts, footnotes, or embeds) should be mapped with `customNodes` and `customMarks`. Unmapped nodes with children or text fall back with `fallback-block`; empty unmapped nodes emit `unsupported-node`.
+
+## Map custom ProseMirror schema nodes
+
+ProseMirror schemas store node attributes in `attrs` and child nodes in `content`. Read every attribute your schema writes and convert nested children through `ctx.convertChildren` so unread-field checks pass under `lossPolicy: 'reject'`:
+
+```ts showLineNumbers title="src/migrations/prosemirror-custom.ts"
+import { definePlugin, nodeSchema, property } from 'platejs';
+import {
+  importProseMirror,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const FootnoteRefPlugin = definePlugin({
+  key: 'footnoteRef',
+  build: () => [
+    nodeSchema(
+      {
+        inline: true,
+        properties: {
+          noteId: property.string({ required: true }),
+        },
+        type: 'footnoteRef',
+        void: true,
+      },
+      'footnoteRef'
+    ),
+  ],
+});
+
+const mapFigure: ExternalNodeMapper = (node, ctx) => {
+  const attrs = node.attrs as Record<string, unknown> | undefined;
+  const src = typeof attrs?.src === 'string' ? attrs.src : '';
+  const alt = typeof attrs?.alt === 'string' ? attrs.alt : undefined;
+  const content = Array.isArray(node.content) ? node.content : [];
+
+  return {
+    alt,
+    children: ctx.convertChildren(content),
+    type: 'image',
+    url: src,
+  };
+};
+
+const mapFootnote: ExternalNodeMapper = (node) => {
+  const attrs = node.attrs as Record<string, unknown> | undefined;
+  if (typeof attrs?.id !== 'string') return null;
+  return {
+    children: [{ text: '' }],
+    noteId: attrs.id,
+    type: 'footnoteRef',
+  };
+};
+
+const mapAnnotationMark: ExternalMarkMapper = (mark) => {
+  const attrs = mark.attrs as Record<string, unknown> | undefined;
+  if (typeof attrs?.category !== 'string') return null;
+  return { annotationCategory: attrs.category };
+};
+
+export function importCustomProseMirror(rawDoc: unknown) {
+  return importProseMirror(rawDoc, {
+    customMarks: {
+      annotation: mapAnnotationMark,
+    },
+    customNodes: {
+      figure: mapFigure,
+      footnote: mapFootnote,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## Batch database migration and `migrateDocument`
+
+Convert stored ProseMirror JSON rows with `lossPolicy: 'reject'` first, then hand clean `DocumentValue` trees to `migrateDocument` to stamp your application schema version:
+
+```ts showLineNumbers title="src/migrations/prosemirror-batch.ts"
+import {
+  BlockquotePlugin,
+  HeadingPlugin,
+  ParagraphPlugin,
+} from 'platejs';
+import {
+  defineDocumentMigrations,
+  importProseMirror,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredPmRow {
+  readonly id: string;
+  readonly docJson: unknown;
+}
+
+const pmAppMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BlockquotePlugin],
+  schema: { id: 'article-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, sourceEditor: 'prosemirror' },
+      },
+    }),
+  },
+});
+
+export function migrateProseMirrorRows(rows: readonly StoredPmRow[]) {
+  const ready: Array<{ id: string; persisted: unknown }> = [];
+  const failed: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importProseMirror(row.docJson, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      failed.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const migrated = migrateDocument(imported.document, {
+      migrations: pmAppMigrations,
+      source: 1,
+    });
+    ready.push({ id: row.id, persisted: migrated.output });
+  }
+
+  return { failed, ready };
+}
+```

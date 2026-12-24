@@ -1,0 +1,341 @@
+---
+title: Switch from Another Editor
+description: Convert Tiptap, ProseMirror, Lexical, BlockNote, Quill, Editor.js, and Slate JSON documents into Plate with strict loss reporting.
+docs:
+  - route: /docs/migration-v54
+    title: Upgrade to v54
+  - route: /docs/serializing
+    title: Import & Export
+  - route: /docs/workspace
+    title: Workspace
+---
+
+Import rich-text JSON from Tiptap, ProseMirror, Lexical, BlockNote, Quill, Editor.js, or Slate into canonical Plate documents with `platejs/migrations`. Every importer runs synchronously with zero React or DOM dependencies, works in Node.js, browsers, and edge runtimes (`edgeSafe: true`), sanitizes URLs and CSS values, and reports every structural or property loss with a JSON path.
+
+Test your own JSON in the browser before writing code with the [interactive Document Migration converter](/blocks/document-migration?mode=import).
+
+## Choose a migration path
+
+Pick the entrypoint that matches your source format:
+
+| Source | Entrypoint | Guide |
+| --- | --- | --- |
+| Tiptap JSON (`{ type: 'doc', content }`) | `importTiptap` from `platejs/migrations` | [Tiptap](/docs/migrate/tiptap) |
+| ProseMirror JSON (`{ type: 'doc', content }`) | `importProseMirror` from `platejs/migrations` | [ProseMirror](/docs/migrate/prosemirror) |
+| Lexical JSON (`{ root: { type: 'root', children } }`) | `importLexical` from `platejs/migrations` | [Lexical](/docs/migrate/lexical) |
+| BlockNote JSON (`Block[]`) | `importBlockNote` from `platejs/migrations` | [BlockNote](/docs/migrate/blocknote) |
+| Quill Delta JSON (`{ ops }`) | `importQuillDelta` from `platejs/migrations` | [Quill](/docs/migrate/quill) |
+| Editor.js JSON (`{ blocks }`) | `importEditorJs` from `platejs/migrations` | [Editor.js](/docs/migrate/editorjs) |
+| Slate JSON (`Descendant[]` or `{ children }`) | `importSlate` from `platejs/migrations` | [Slate](/docs/migrate/slate) |
+| Plate v53 app and stored JSON | `migrateV54` + `@platejs/cli codemod v53-to-v54` | [Upgrade to v54](/docs/migration-v54) |
+| Multi-document vaults and archives (Notion, Obsidian, Confluence, Evernote ENEX, Logseq) | `migrateWorkspace` from `platejs/workspace/migrator` | [Workspace](/docs/workspace) |
+| HTML editors (TinyMCE, CKEditor, Notion HTML) | `htmlParseDocument` (`platejs/html`) or `parseHtml` (`platejs/html/server`) | [HTML](/docs/html) |
+| Markdown files and editors | `parseMarkdown` from `platejs/markdown` | [Markdown](/docs/markdown) |
+| Word and Google Docs `.docx` exports | `importDocx` from `platejs/docx` | [DOCX](/docs/docx) |
+
+## Install
+
+Install `platejs` once. All seven JSON importers and `detectDocumentFormat` ship at `platejs/migrations` with no extra peer packages:
+
+```bash
+npm install platejs@beta
+```
+
+## Quick start
+
+Every importer takes raw JSON plus an optional `ImportExternalDocumentOptions` object and returns a discriminated `ImportExternalDocumentResult`. Check `result.ok` before passing `result.document` to `createEditor` or storing it in your database:
+
+```ts title="src/migrations/import-one.ts"
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  createEditor,
+} from 'platejs';
+import { importTiptap } from 'platejs/migrations';
+
+export function openTiptapInPlate(rawJson: unknown) {
+  const result = importTiptap(rawJson, { lossPolicy: 'reject' });
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path} [${d.code}]: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+    ],
+  });
+}
+```
+
+## Shared importer contract
+
+All seven importers share one pipeline, result type, diagnostic catalog, custom mapper protocol, URL sanitizer, and resource budget.
+
+### Loss policy and diagnostics
+
+Each call returns `{ ok: true, document, diagnostics }` on success or `{ ok: false, diagnostics }` on failure. Every `ImportDiagnostic` entry carries five fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `code` | `ImportDiagnosticCode` | Diagnostic category (listed below) |
+| `impact` | `'lossless' \| 'lossy'` | Whether author-visible content or formatting was dropped or altered |
+| `path` | `string` | JSON path in the source document (for example `$.content[2].attrs.class`) |
+| `sourceType` | `string` | Source node, mark, or envelope type name |
+| `message` | `string` | Short description of what changed |
+
+Diagnostic codes:
+
+| Code | When emitted |
+| --- | --- |
+| `custom-node` | A `customNodes` mapper returned `null`, returned an invalid node, left a source field unread, or called `ctx.warn` |
+| `custom-mark` | A `customMarks` mapper returned `null`, returned no mark fields, used a reserved key (`text`, `children`, `type`), or called `ctx.warn` |
+| `dropped-mark` | An unsupported mark, conflicting `sub`/`sup`, or mark inside a code block or plain-text caption was dropped |
+| `dropped-property` | An unknown or invalid property, unsafe CSS value, or unmappable layout flag was dropped |
+| `fallback-block` | An unknown node with text or children fell back to a paragraph or plain text, or a mid-line block embed split a line |
+| `limit-exceeded` | Input exceeded `maxDepth`, `maxNodes`, cyclic references, or the 500-diagnostic cap |
+| `schema-repair` | Output violated the supplied `schema` and was repaired, stripped, or rejected |
+| `unsafe-url` | A URL failed scheme validation (script-capable URLs such as `javascript:` are `lossless`; non-script rejected schemes are `lossy`) or dangerous inline HTML tags were stripped |
+| `unsupported-node` | The root envelope was invalid or an empty unknown node was discarded |
+
+Set `lossPolicy` to control whether lossy conversions abort:
+
+- `'allow'` (default): returns `{ ok: true, document, diagnostics }` even when `lossy` diagnostics exist, unless the envelope is invalid, a limit is exceeded, or `schema.assertDocument` fails.
+- `'reject'`: returns `{ ok: false, diagnostics }` whenever any diagnostic has `impact: 'lossy'`. Security sanitizations (`javascript:` URLs, dangerous CSS `url(...)`, prototype-polluting keys) and schema defaults are marked `lossless` so they do not fail strict migrations.
+
+### Custom nodes and custom marks
+
+Pass `customNodes` and `customMarks` to convert app-specific extensions without forking an importer:
+
+```ts showLineNumbers title="src/migrations/custom-mappers.ts"
+import { definePlugin, nodeSchema, property } from 'platejs';
+import {
+  importTiptap,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const AlertPlugin = definePlugin({
+  key: 'alert',
+  build: () => [
+    nodeSchema(
+      {
+        content: 'block+',
+        properties: {
+          tone: property.string({ default: 'info' }),
+        },
+        type: 'alert',
+      },
+      'alert'
+    ),
+  ],
+});
+
+const mapAlert: ExternalNodeMapper = (node, ctx) => {
+  const attrs = node.attrs as Record<string, unknown> | undefined;
+  const tone = typeof attrs?.tone === 'string' ? attrs.tone : 'info';
+  const content = Array.isArray(node.content) ? node.content : [];
+
+  return {
+    children: ctx.convertChildren(content),
+    tone,
+    type: 'alert',
+  };
+};
+
+const mapBadgeMark: ExternalMarkMapper = (mark) => {
+  const attrs = mark.attrs as Record<string, unknown> | undefined;
+  if (typeof attrs?.label !== 'string') return null;
+  return { badgeLabel: attrs.label };
+};
+
+export function importWithCustomExtensions(rawDoc: unknown) {
+  return importTiptap(rawDoc, {
+    customMarks: {
+      badge: mapBadgeMark,
+    },
+    customNodes: {
+      alertBox: mapAlert,
+      deprecatedWidget: () => null,
+      passthroughNode: () => undefined,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+Mapper return values follow three rules:
+
+1. Return `undefined` to decline handling and fall through to built-in conversion.
+2. Return `null` to omit the node or mark. The pipeline records a `lossy` `custom-node` or `custom-mark` diagnostic unless the mapper already called `ctx.warn(...)`.
+3. Return a Plate `Descendant` or `readonly Descendant[]` from `customNodes`, or a plain mark object from `customMarks`. Reserved keys (`text`, `children`, `type`) are stripped from custom mark results.
+
+`customNodes` receives a property-tracked view of the raw source node. Any non-empty field (outside root `id`, `type`, `version`) or nested child array that the mapper never reads or passes to `ctx.convertChildren(...)` emits a `lossy` `custom-node` diagnostic (`Unread field "..."` or `Unconsumed children`). That catches silent data loss during `lossPolicy: 'reject'` migrations. Call `ctx.warn({ code, impact, message, sourceType })` when you intentionally drop a field and want a specific diagnostic instead of unread-field tracking.
+
+### Schema validation and repair
+
+Pass `schema` (`CompiledSchema` from `compileSchema(...)` or `editor.state.schema`) to validate and repair imported trees against your exact editor schema:
+
+```ts title="src/migrations/schema-bounded.ts"
+import { compileSchema } from 'platejs';
+import { importProseMirror } from 'platejs/migrations';
+
+const commentSchema = compileSchema([
+  {
+    content: 'inline*',
+    group: 'block',
+    marks: ['bold', 'italic'],
+    type: 'paragraph',
+  },
+]);
+
+export function importStrictComment(rawDoc: unknown) {
+  return importProseMirror(rawDoc, {
+    lossPolicy: 'allow',
+    schema: commentSchema,
+  });
+}
+```
+
+Disallowed block elements fall back to plain-text paragraphs when `paragraph` is allowed by the parent; disallowed inline elements unwrap their children; disallowed marks and invalid element properties strip with `schema-repair` diagnostics; and a final `schema.assertDocument(doc)` check returns `{ ok: false, diagnostics }` if the repaired tree still violates the schema.
+
+### URL, CSS, and resource bounds
+
+Every URL (including URLs produced by `customNodes` and `customMarks`) runs through Plate's interchange URL policy:
+
+- `allowedSchemes`: narrows allowed schemes on navigation links above the invariant script-capable floor (`javascript:`, `jscript:`, `livescript:`, `vbscript:`, `data:`, `blob:`, `filesystem:` are always rejected).
+- `origin`: allows same-origin `blob:` URLs on image, video, audio, and file nodes. Content-addressed `blob:<64-hex>` URIs are always allowed; raster base64 `data:image/*` URLs (excluding `image/svg+xml`) are allowed on images; embeds accept `http:` and `https:` only.
+- CSS values (`color`, `backgroundColor`, `fontFamily`, `fontSize`) reject `var(...)`, `url(...)`, `image-set(...)`, `expression(...)`, unbalanced quotes/parentheses, and control characters.
+- `maxDepth`: defaults to `64` and is clamped to `<= 512`.
+- `maxNodes`: defaults to `50_000`.
+- Diagnostic cap: at most `500` diagnostics per call; exceeding `500`, `maxDepth`, `maxNodes`, or hitting cyclic object references aborts with `limit-exceeded` and `{ ok: false, diagnostics }`.
+
+### Auto-detecting external formats
+
+`detectDocumentFormat(input)` inspects an unknown JSON value and returns `'blocknote' | 'editorjs' | 'lexical' | 'quill' | null`:
+
+```ts title="src/migrations/detect.ts"
+import {
+  detectDocumentFormat,
+  importBlockNote,
+  importEditorJs,
+  importLexical,
+  importQuillDelta,
+  type ImportExternalDocumentResult,
+} from 'platejs/migrations';
+
+export function autoImportUnambiguous(
+  input: unknown
+): ImportExternalDocumentResult | null {
+  const format = detectDocumentFormat(input);
+
+  switch (format) {
+    case 'lexical':
+      return importLexical(input);
+    case 'blocknote':
+      return importBlockNote(input);
+    case 'quill':
+      return importQuillDelta(input);
+    case 'editorjs':
+      return importEditorJs(input);
+    default:
+      return null;
+  }
+}
+```
+
+`detectDocumentFormat` returns `null` for **Tiptap**, **ProseMirror**, and **Slate**. Tiptap and ProseMirror share the `{ type: 'doc', content }` envelope, and Slate uses generic `Descendant[]` arrays that collide with Plate and arbitrary JSON arrays. Interactive UIs must prompt the user to select the source editor whenever `detectDocumentFormat` returns `null`.
+
+### Composing with `migrateDocument`
+
+Never pass foreign editor JSON directly into a `defineDocumentMigrations` step. `migrateDocument` validates Plate `DocumentValue` containers before running versioned steps. Always run the external importer first, check `result.ok`, and pass `result.document` into `migrateDocument`:
+
+```ts showLineNumbers title="src/migrations/compose-pipeline.ts"
+import { HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importLexical,
+  migrateDocument,
+} from 'platejs/migrations';
+
+const appMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin],
+  schema: { id: 'knowledge-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, importedFrom: 'lexical' },
+      },
+    }),
+  },
+});
+
+export function importAndMigrateLexical(rawLexicalJson: unknown) {
+  const imported = importLexical(rawLexicalJson, { lossPolicy: 'reject' });
+  if (!imported.ok) {
+    return { diagnostics: imported.diagnostics, ok: false as const };
+  }
+
+  const migrated = migrateDocument(imported.document, {
+    migrations: appMigrations,
+    source: 1,
+  });
+
+  return {
+    diagnostics: imported.diagnostics,
+    ok: true as const,
+    persisted: migrated.output,
+  };
+}
+```
+
+## Format guides
+
+<Cards>
+  <Card
+    href="/docs/migrate/tiptap"
+    title="Tiptap"
+    description="Convert Tiptap StarterKit, tables, mentions, math, YouTube, details, and callouts."
+  />
+  <Card
+    href="/docs/migrate/prosemirror"
+    title="ProseMirror"
+    description="Convert ProseMirror basic schema, snake_case nodes, tables, and custom schema nodes."
+  />
+  <Card
+    href="/docs/migrate/lexical"
+    title="Lexical"
+    description="Convert Lexical root trees, format bitmasks, inline styles, tables, and collapsibles."
+  />
+  <Card
+    href="/docs/migrate/blocknote"
+    title="BlockNote"
+    description="Convert BlockNote block arrays, nested children, toggle headings, tables, and media."
+  />
+  <Card
+    href="/docs/migrate/quill"
+    title="Quill"
+    description="Convert Quill Delta ops, line attributes, embeds, code blocks, and tables."
+  />
+  <Card
+    href="/docs/migrate/editorjs"
+    title="Editor.js"
+    description="Convert Editor.js blocks, inline HTML formatting, alignment tunes, and warning blocks."
+  />
+  <Card
+    href="/docs/migrate/slate"
+    title="Slate"
+    description="Convert custom Slate.js node arrays, legacy aliases, nested lists, and tables."
+  />
+</Cards>

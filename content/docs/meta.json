@@ -17,6 +17,14 @@
     "[MCP Server](/docs/agents/mcp)",
     "---Guides---",
     "[Upgrade to v54](/docs/migration-v54)",
+    "[Switch from Another Editor](/docs/migrate)",
+    "[Tiptap](/docs/migrate/tiptap)",
+    "[ProseMirror](/docs/migrate/prosemirror)",
+    "[Lexical](/docs/migrate/lexical)",
+    "[BlockNote](/docs/migrate/blocknote)",
+    "[Quill](/docs/migrate/quill)",
+    "[Editor.js](/docs/migrate/editorjs)",
+    "[Slate](/docs/migrate/slate)",
     "[Collaboration](/docs/collaboration)",
     "[AI & Editor Agents](/docs/ai-agents)",
     "[Import & Export](/docs/serializing)",
@@ -269,6 +277,96 @@
           "v54",
           "codemod",
           "alias"
+        ]
+      },
+      "/docs/migrate": {
+        "title": "Switch from Another Editor",
+        "titleCn": "从其他编辑器迁移",
+        "keywords": [
+          "migrate",
+          "import",
+          "tiptap",
+          "prosemirror",
+          "lexical",
+          "blocknote",
+          "quill",
+          "editorjs",
+          "slate",
+          "json"
+        ]
+      },
+      "/docs/migrate/tiptap": {
+        "title": "Tiptap",
+        "titleCn": "Tiptap",
+        "keywords": [
+          "migrate",
+          "tiptap",
+          "prosemirror",
+          "importTiptap",
+          "json"
+        ]
+      },
+      "/docs/migrate/prosemirror": {
+        "title": "ProseMirror",
+        "titleCn": "ProseMirror",
+        "keywords": [
+          "migrate",
+          "prosemirror",
+          "importProseMirror",
+          "json"
+        ]
+      },
+      "/docs/migrate/lexical": {
+        "title": "Lexical",
+        "titleCn": "Lexical",
+        "keywords": [
+          "migrate",
+          "lexical",
+          "importLexical",
+          "json"
+        ]
+      },
+      "/docs/migrate/blocknote": {
+        "title": "BlockNote",
+        "titleCn": "BlockNote",
+        "keywords": [
+          "migrate",
+          "blocknote",
+          "importBlockNote",
+          "json"
+        ]
+      },
+      "/docs/migrate/quill": {
+        "title": "Quill",
+        "titleCn": "Quill",
+        "keywords": [
+          "migrate",
+          "quill",
+          "delta",
+          "importQuillDelta",
+          "json"
+        ]
+      },
+      "/docs/migrate/editorjs": {
+        "title": "Editor.js",
+        "titleCn": "Editor.js",
+        "keywords": [
+          "migrate",
+          "editorjs",
+          "editor.js",
+          "importEditorJs",
+          "json"
+        ]
+      },
+      "/docs/migrate/slate": {
+        "title": "Slate",
+        "titleCn": "Slate",
+        "keywords": [
+          "migrate",
+          "slate",
+          "slatejs",
+          "importSlate",
+          "json"
         ]
       },
       "/docs/upload": {
