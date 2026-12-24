@@ -27,7 +27,7 @@ import {
   useEditorSelector,
   useElementSelected,
 } from 'platejs/react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';

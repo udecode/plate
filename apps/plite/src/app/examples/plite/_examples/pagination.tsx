@@ -787,12 +787,9 @@ const PaginationSurfaceView = ({
       createPaginationComponents(controls.mediaHeight, controls.tableRowHeight),
     [controls.mediaHeight, controls.tableRowHeight]
   );
-  const domSpec = useMemo(
+  const domSpec = useMemo<DOMSpec>(
     () => ({
-      element: (
-        element: Parameters<typeof paginationElement>[0],
-        path: number[]
-      ) =>
+      element: (element, path) =>
         Object.hasOwn(components, element.type)
           ? null
           : paginationElement(element, path),
