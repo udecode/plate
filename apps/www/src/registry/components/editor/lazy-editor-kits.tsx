@@ -522,11 +522,15 @@ export function createLazyStandardKits<
   const LazyEmojiComboboxResults = lazyLoader(() =>
     loadEmojiData().then((emojiData) => {
       const EmojiComboboxResults = () => {
+        const match = useInlineComboboxMatch();
         const query = useInlineComboboxQuery();
-        const { results, status } = emojiData.useEmojiSearch(query || null);
+        const { results, status } = emojiData.useEmojiSearch(
+          match ? query : null
+        );
+        const busy = query.length > 0 && status === 'loading';
 
         return (
-          <InlineComboboxContent aria-busy={status === 'loading' || undefined}>
+          <InlineComboboxContent aria-busy={busy || undefined}>
             <InlineComboboxEmpty
               role={status === 'loading' ? 'status' : undefined}
             >
@@ -601,7 +605,6 @@ export function createLazyStandardKits<
 
   function LazyEmojiComboboxBody() {
     const match = useInlineComboboxMatch();
-    const query = useInlineComboboxQuery();
 
     useEffect(() => {
       if (match) {
@@ -609,7 +612,7 @@ export function createLazyStandardKits<
       }
     }, [match]);
 
-    if (!match || !query) return null;
+    if (!match) return null;
 
     return (
       <Suspense
@@ -630,7 +633,6 @@ export function createLazyStandardKits<
     return (
       <InlineCombobox
         editableRef={editableRef}
-        hideWhenNoValue
         queryPattern={EMOJI_QUERY_PATTERN}
         trigger=":"
       >

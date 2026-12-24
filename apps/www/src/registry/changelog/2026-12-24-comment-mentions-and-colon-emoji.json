@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-comment-mentions-and-colon-emoji",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-24-comment-mentions-and-colon-emoji.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-24",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Render structured CommentThread mentions and open default emoji suggestions on bare :",
+  "targets": [
+    {
+      "name": "editor-comment",
+      "files": [
+        "apps/www/src/registry/blocks/editor-comment/components/editor/comment-editor.tsx",
+        "apps/www/src/registry/blocks/editor-comment/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-thread",
+      "files": ["apps/www/src/registry/components/editor/comment-thread.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emoji",
+      "files": ["apps/www/src/registry/components/editor/emoji.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emoji-data",
+      "files": ["apps/www/src/registry/lib/emoji-data.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-editor-comment-render-structured-commentthread-mentions-09a5a4ad",
+      "kind": "fix",
+      "summary": "Render structured CommentThread mentions and open default emoji suggestions on bare :",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-comment", "comment-thread", "emoji", "emoji-data"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-comment-mentions-and-colon-emoji",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

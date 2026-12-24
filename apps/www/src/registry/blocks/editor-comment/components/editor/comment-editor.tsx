@@ -71,9 +71,14 @@ import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { useFileAttachments } from '@/registry/hooks/use-file-attachments';
 
+export type CommentSubmitPart =
+  | Readonly<{ label: string; ref?: string; type: 'mention' }>
+  | Readonly<{ text: string; type: 'text' }>;
+
 export type CommentSubmitPayload = Readonly<{
   attachments: File[];
   nodes: Value;
+  parts: readonly CommentSubmitPart[];
   text: string;
 }>;
 
@@ -94,8 +99,24 @@ const EMPTY_COMMENT_VALUE: Value = [
   { children: [{ text: '' }], type: 'paragraph' },
 ];
 
-const serializeCommentNode = (node: Descendant): string => {
-  if (!isElementNode(node)) return node.text;
+const appendCommentParts = (
+  node: Descendant,
+  out: CommentSubmitPart[]
+): void => {
+  if (!isElementNode(node)) {
+    if (!node.text) return;
+
+    const prev = out.at(-1);
+
+    if (prev?.type === 'text') {
+      out[out.length - 1] = { text: prev.text + node.text, type: 'text' };
+    } else {
+      out.push({ text: node.text, type: 'text' });
+    }
+
+    return;
+  }
+
   if (node.type === MentionPlugin.key) {
     const label =
       typeof node.label === 'string' && node.label
@@ -103,11 +124,74 @@ const serializeCommentNode = (node: Descendant): string => {
         : typeof node.ref === 'string'
           ? node.ref
           : '';
-    return label ? `@${label}` : '';
+    const ref = typeof node.ref === 'string' && node.ref ? node.ref : undefined;
+
+    if (label) {
+      out.push(
+        ref ? { label, ref, type: 'mention' } : { label, type: 'mention' }
+      );
+    }
+
+    return;
   }
 
-  return node.children.map(serializeCommentNode).join('');
+  for (const child of node.children) {
+    appendCommentParts(child, out);
+  }
 };
+
+const extractCommentParts = (
+  nodes: readonly Descendant[]
+): CommentSubmitPart[] => {
+  const parts: CommentSubmitPart[] = [];
+
+  for (let index = 0; index < nodes.length; index += 1) {
+    if (index > 0) {
+      const prev = parts.at(-1);
+
+      if (prev?.type === 'text') {
+        parts[parts.length - 1] = { text: `${prev.text}\n`, type: 'text' };
+      } else {
+        parts.push({ text: '\n', type: 'text' });
+      }
+    }
+
+    appendCommentParts(nodes[index], parts);
+  }
+
+  while (parts[0]?.type === 'text') {
+    const trimmed = parts[0].text.trimStart();
+
+    if (trimmed) {
+      parts[0] = { text: trimmed, type: 'text' };
+      break;
+    }
+
+    parts.shift();
+  }
+
+  while (parts.at(-1)?.type === 'text') {
+    const last = parts.at(-1);
+
+    if (last?.type !== 'text') break;
+
+    const trimmed = last.text.trimEnd();
+
+    if (trimmed) {
+      parts[parts.length - 1] = { text: trimmed, type: 'text' };
+      break;
+    }
+
+    parts.pop();
+  }
+
+  return parts;
+};
+
+const serializeCommentParts = (parts: readonly CommentSubmitPart[]): string =>
+  parts
+    .map((part) => (part.type === 'mention' ? `@${part.label}` : part.text))
+    .join('');
 
 const NARROW_QUERY = '(max-width: 639px)';
 
@@ -270,10 +354,7 @@ function CommentSubmitButton({
   submitLabel: string;
 }) {
   const hasText = useEditorSelector(
-    (current) =>
-      current.read
-        .children()
-        .some((node) => serializeCommentNode(node).trim().length > 0),
+    (current) => extractCommentParts(current.read.children()).length > 0,
     { dependsOn: 'document' }
   );
 
@@ -333,14 +414,12 @@ export function CommentEditor({
 
   const handleSubmit = () => {
     const nodes = editor.read.children();
-    const text = nodes
-      .map((node) => serializeCommentNode(node))
-      .join('\n')
-      .trim();
+    const parts = extractCommentParts(nodes);
+    const text = serializeCommentParts(parts);
 
     if (!text && attachments.length === 0) return;
 
-    onSubmit?.({ attachments, nodes: [...nodes], text });
+    onSubmit?.({ attachments, nodes: [...nodes], parts, text });
     clearFiles();
     editor.update({ history: 'skip' }, (tx) => {
       tx.value.replace({ children: EMPTY_COMMENT_VALUE });

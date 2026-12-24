@@ -15,6 +15,7 @@ import {
   InlineComboboxEmpty,
   InlineComboboxGroup,
   InlineComboboxItem,
+  useInlineComboboxMatch,
   useInlineComboboxQuery,
 } from './inline-combobox';
 
@@ -56,13 +57,11 @@ export function EmojiCombobox({
   /** Preferred Floating UI placement for the popover. */
   placement?: React.ComponentProps<typeof InlineComboboxContent>['placement'];
 }) {
-  const { status } = useEmojiSearch(null);
+  useEmojiSearch(null);
 
   return (
     <InlineCombobox
       editableRef={editableRef}
-      hideWhenNoValue
-      loading={status === 'loading'}
       queryPattern={EMOJI_QUERY_PATTERN}
       trigger=":"
     >
@@ -76,11 +75,13 @@ function EmojiComboboxContent({
 }: {
   placement?: React.ComponentProps<typeof InlineComboboxContent>['placement'];
 }) {
+  const match = useInlineComboboxMatch();
   const query = useInlineComboboxQuery();
-  const { results, status } = useEmojiSearch(query || null);
+  const { results, status } = useEmojiSearch(match ? query : null);
+  const busy = query.length > 0 && status === 'loading';
 
   return (
-    <InlineComboboxContent placement={placement}>
+    <InlineComboboxContent aria-busy={busy || undefined} placement={placement}>
       <InlineComboboxEmpty role={status === 'loading' ? 'status' : undefined}>
         {status === 'loading'
           ? 'Loading emoji…'

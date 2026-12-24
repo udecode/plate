@@ -52,6 +52,90 @@ type EmojiCatalog = EmojiData & {
 type EmojiStatus = 'failed' | 'loading' | 'ready';
 
 const EMPTY_FREQUENT: readonly FrequentEmoji[] = [];
+const DEFAULT_SUGGESTION_LIMIT = 10;
+
+const DEFAULT_EMOJI_ENTRIES: readonly EmojiEntry[] = [
+  {
+    category: 1,
+    emoji: '👍',
+    label: 'Thumbs up',
+    shortcodes: ['+1', 'thumbsup'],
+    tags: ['yes', 'ok'],
+    version: 0.6,
+  },
+  {
+    category: 0,
+    emoji: '❤️',
+    label: 'Red heart',
+    shortcodes: ['heart'],
+    tags: ['love'],
+    version: 0.6,
+  },
+  {
+    category: 5,
+    emoji: '🔥',
+    label: 'Fire',
+    shortcodes: ['fire'],
+    tags: ['hot'],
+    version: 0.6,
+  },
+  {
+    category: 5,
+    emoji: '🎉',
+    label: 'Party popper',
+    shortcodes: ['tada'],
+    tags: ['celebrate'],
+    version: 0.6,
+  },
+  {
+    category: 1,
+    emoji: '👀',
+    label: 'Eyes',
+    shortcodes: ['eyes'],
+    tags: ['look'],
+    version: 0.6,
+  },
+  {
+    category: 7,
+    emoji: '✅',
+    label: 'Check mark button',
+    shortcodes: ['white_check_mark'],
+    tags: ['done', 'yes'],
+    version: 0.6,
+  },
+  {
+    category: 4,
+    emoji: '🚀',
+    label: 'Rocket',
+    shortcodes: ['rocket'],
+    tags: ['ship', 'launch'],
+    version: 0.6,
+  },
+  {
+    category: 0,
+    emoji: '😄',
+    label: 'Grinning face with smiling eyes',
+    shortcodes: ['smile'],
+    tags: ['happy'],
+    version: 0.6,
+  },
+  {
+    category: 1,
+    emoji: '🙏',
+    label: 'Folded hands',
+    shortcodes: ['pray'],
+    tags: ['thanks'],
+    version: 0.6,
+  },
+  {
+    category: 0,
+    emoji: '💯',
+    label: 'Hundred points',
+    shortcodes: ['100'],
+    tags: ['perfect'],
+    version: 0.6,
+  },
+];
 
 const normalizeGlyph = (glyph: string) =>
   glyph.replace(VARIATION_SELECTORS, '');
@@ -451,7 +535,9 @@ export function useFrequentEmojis(limit = 9): readonly EmojiPick[] {
 /**
  * Loads the shared emoji list on mount and returns its status and ranked
  * matches for a non-null query with the user's persisted skin tone applied.
- * After a failure, each new query retries the load.
+ * An empty string query returns frequent picks padded with default emoji so
+ * typing `:` shows suggestions immediately. After a failure, each new query
+ * retries the load.
  */
 export function useEmojiSearch(query: string | null) {
   const current = React.useSyncExternalStore(
@@ -459,9 +545,57 @@ export function useEmojiSearch(query: string | null) {
     () => status,
     () => 'loading' as const
   );
+  const frequent = React.useSyncExternalStore(
+    subscribeFrequent,
+    readFrequentEmojis,
+    () => EMPTY_FREQUENT
+  );
   const [skinTone] = useEmojiSkinTone();
   const results = React.useMemo(() => {
-    if (current !== 'ready' || !catalog || !query) return [];
+    if (query === null) return [];
+
+    if (query === '') {
+      const seen = new Set<string>();
+      const picks: EmojiEntry[] = [];
+      const add = (entry: EmojiEntry) => {
+        const key = normalizeGlyph(entry.emoji);
+
+        if (seen.has(key)) return;
+
+        seen.add(key);
+
+        const resolved =
+          current === 'ready' && catalog
+            ? (catalog.entryByGlyph.get(key) ?? entry)
+            : entry;
+        const toned = applyEmojiSkinTone(resolved, skinTone);
+
+        picks.push(
+          toned === resolved.emoji ? resolved : { ...resolved, emoji: toned }
+        );
+      };
+
+      for (const item of frequent) {
+        add({
+          category: 0,
+          emoji: item.emoji,
+          label: item.label,
+          shortcodes: item.shortcode ? [item.shortcode] : [],
+          tags: [],
+          version: 0.6,
+        });
+        if (picks.length >= DEFAULT_SUGGESTION_LIMIT) return picks;
+      }
+
+      for (const entry of DEFAULT_EMOJI_ENTRIES) {
+        add(entry);
+        if (picks.length >= DEFAULT_SUGGESTION_LIMIT) break;
+      }
+
+      return picks;
+    }
+
+    if (current !== 'ready' || !catalog) return [];
 
     const matched = searchEmojis(catalog.emojis, query);
 
@@ -472,7 +606,7 @@ export function useEmojiSearch(query: string | null) {
 
       return toned === entry.emoji ? entry : { ...entry, emoji: toned };
     });
-  }, [current, query, skinTone]);
+  }, [current, frequent, query, skinTone]);
 
   React.useEffect(() => {
     void loadEmojis();

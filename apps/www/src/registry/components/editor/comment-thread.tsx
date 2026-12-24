@@ -40,6 +40,10 @@ export type CommentThreadAttachment = Readonly<{
   url?: string;
 }>;
 
+export type CommentThreadPart =
+  | Readonly<{ label: string; ref?: string; type: 'mention' }>
+  | Readonly<{ text: string; type: 'text' }>;
+
 export type CommentThreadMessage = Readonly<{
   attachments: readonly CommentThreadAttachment[];
   author: string;
@@ -47,6 +51,7 @@ export type CommentThreadMessage = Readonly<{
   id: string;
   initials: string;
   mine?: boolean;
+  parts?: readonly CommentThreadPart[];
   reactions: readonly CommentThreadReaction[];
   role?: string;
   text: string;
@@ -122,13 +127,44 @@ function avatarTone(
   return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
 }
 
-function MessageText({ text }: { text: string }) {
-  return text.split(/(@[A-Z][a-z]+)/).map((part, index) =>
+const escapeRegExp = (value: string) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const MENTION_PILL_CLASS =
+  'rounded-[4px] bg-sky-500/15 px-0.5 font-medium text-sky-700 dark:text-sky-300';
+
+function MessageText({
+  mentionPattern,
+  parts,
+  text,
+}: {
+  mentionPattern: RegExp;
+  parts?: readonly CommentThreadPart[];
+  text: string;
+}) {
+  if (parts && parts.length > 0) {
+    return parts.map((part, index) =>
+      part.type === 'mention' ? (
+        <span
+          key={index}
+          className={MENTION_PILL_CLASS}
+          data-mention-ref={part.ref}
+          data-slot="comment-thread-mention"
+        >
+          @{part.label}
+        </span>
+      ) : (
+        <React.Fragment key={index}>{part.text}</React.Fragment>
+      )
+    );
+  }
+
+  return text.split(mentionPattern).map((part, index) =>
     index % 2 === 1 ? (
       <span
         // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Split parts of one immutable string.
         key={index}
-        className="rounded-[4px] bg-sky-500/15 px-0.5 font-medium text-sky-700 dark:text-sky-300"
+        className={MENTION_PILL_CLASS}
         data-slot="comment-thread-mention"
       >
         {part}
@@ -370,6 +406,7 @@ function MessageRow({
   editing,
   grouped,
   mentioned,
+  mentionPattern,
   message,
   onDelete,
   onEdit,
@@ -380,6 +417,7 @@ function MessageRow({
   editing: boolean;
   grouped: boolean;
   mentioned: boolean;
+  mentionPattern: RegExp;
   message: CommentThreadMessage;
   onDelete: () => void;
   onEdit: (editing: boolean) => void;
@@ -436,9 +474,13 @@ function MessageRow({
               onSave={onSave}
             />
           ) : (
-            message.text && (
+            (message.parts?.length || message.text) && (
               <p className="leading-5 break-words whitespace-pre-wrap text-foreground">
-                <MessageText text={message.text} />
+                <MessageText
+                  mentionPattern={mentionPattern}
+                  parts={message.parts}
+                  text={message.text}
+                />
                 {message.edited && (
                   <span className="ms-1 text-xs text-muted-foreground">
                     (edited)
@@ -483,6 +525,14 @@ export function CommentThread({
   ...props
 }: CommentThreadProps) {
   const [editingId, setEditingId] = React.useState<string | null>(null);
+  const mentionPattern = React.useMemo(() => {
+    const names = [...new Set(participants)]
+      .filter((name) => name.trim().length > 0)
+      .sort((a, b) => b.length - a.length)
+      .map((name) => `@${escapeRegExp(name)}`);
+
+    return new RegExp(`(${[...names, '@[A-Z][a-z]+'].join('|')})`);
+  }, [participants]);
   const { contentRef, hasTopOverflow, scrollerRef } = useBottomPin({
     pinTrigger: messages.length,
   });
@@ -617,8 +667,18 @@ export function CommentThread({
                 editing={editingId === message.id}
                 grouped={messages[index - 1]?.author === message.author}
                 mentioned={
-                  mentionHandle ? message.text.includes(mentionHandle) : false
+                  mentionHandle
+                    ? Boolean(
+                        message.parts?.some(
+                          (part) =>
+                            part.type === 'mention' &&
+                            (`@${part.label}` === mentionHandle ||
+                              `@${part.label}`.startsWith(`${mentionHandle} `))
+                        )
+                      ) || message.text.includes(mentionHandle)
+                    : false
                 }
+                mentionPattern={mentionPattern}
                 message={message}
                 onDelete={() =>
                   onMessagesChange(
@@ -636,6 +696,7 @@ export function CommentThread({
                   updateMessage(message.id, (current) => ({
                     ...current,
                     edited: current.edited || text !== current.text,
+                    parts: undefined,
                     text,
                   }));
                   setEditingId(null);

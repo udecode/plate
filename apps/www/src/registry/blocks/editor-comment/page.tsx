@@ -81,6 +81,7 @@ export default function Page() {
         attachments: toDownloadableAttachments(payload.attachments),
         id: `c-${nextId.current}`,
         mine: true,
+        parts: payload.parts,
         reactions: [],
         text: payload.text,
         timestamp: 'Just now',
