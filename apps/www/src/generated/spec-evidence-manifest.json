@@ -2138,6 +2138,51 @@
         }
       ]
     },
+    "media": {
+      "count": 5,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "MED-06",
+              "text": "Image chrome selects the owner; caption edits and owner deletion remain distinct"
+            }
+          ],
+          "title": "Media-caption"
+        },
+        {
+          "items": [
+            {
+              "id": "MED-09",
+              "text": "A YouTube link pasted on an empty line embeds above it and keeps the caret there"
+            }
+          ],
+          "title": "Media-embed-paste"
+        },
+        {
+          "items": [
+            {
+              "id": "MED-01",
+              "text": "Insert via URL returns focus to the editor so typing and undo work immediately"
+            },
+            {
+              "id": "MED-02",
+              "text": "Video, Audio, and File Insert via URL insert players and named files, while invalid URLs keep the dialog open"
+            }
+          ],
+          "title": "Media-insert-url-focus"
+        },
+        {
+          "items": [
+            {
+              "id": "MED-07",
+              "text": "A click selects a file, and Preview or a double-click opens it"
+            }
+          ],
+          "title": "Media-select"
+        }
+      ]
+    },
     "mention": {
       "count": 2,
       "groups": [
@@ -2153,6 +2198,20 @@
             }
           ],
           "title": "Verified behavior"
+        }
+      ]
+    },
+    "pagination": {
+      "count": 1,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "PAG-06",
+              "text": "Drags page margins with guide line, readout, live reflow, selection preservation, and single-step undo/redo"
+            }
+          ],
+          "title": "PageRuler interactive browser proofs"
         }
       ]
     },
