@@ -1,4 +1,5 @@
 import { pathEquals, pathIsAncestor, pathStartsWith } from './clone';
+import { isNonNegativeSafeInt } from './step-validate';
 import type { Path, Point, Selection, Step } from './types';
 
 function shiftSibling(path: Path, at: Path, delta: -1 | 1): Path {
@@ -31,7 +32,7 @@ export function mapPath(path: Path, step: Step, root?: string): Path | null {
 
     case 'spliceChildren': {
       if (step.root !== root) return path;
-      if (!Number.isSafeInteger(step.index) || step.index < 0) return path;
+      if (!isNonNegativeSafeInt(step.index)) return path;
       const pLen = step.path.length;
       if (!pathIsAncestor(step.path, path)) return path;
       const idx = path[pLen];
@@ -64,7 +65,7 @@ export function mapPath(path: Path, step: Step, root?: string): Path | null {
     case 'splitNode':
     case 'joinNodes': {
       if (step.root !== root) return path;
-      if (!Number.isSafeInteger(step.position) || step.position < 0) {
+      if (!isNonNegativeSafeInt(step.position)) {
         return path;
       }
       const parentLen = step.path.length - 1;
@@ -135,7 +136,7 @@ export function mapPoint(
   const rootProp = pointRoot ? { root: pointRoot } : {};
   if (step.kind === 'spliceText') {
     if (step.root !== root || !pathEquals(point.path, step.path)) return point;
-    if (!Number.isSafeInteger(step.offset) || step.offset < 0) return point;
+    if (!isNonNegativeSafeInt(step.offset)) return point;
     const nextOffset = mapSpliceOffset(
       point.offset,
       step.offset,
@@ -153,7 +154,7 @@ export function mapPoint(
     step.root === root &&
     pathEquals(point.path, step.path)
   ) {
-    if (!Number.isSafeInteger(step.position) || step.position < 0) return point;
+    if (!isNonNegativeSafeInt(step.position)) return point;
     const split = step.kind === 'splitNode';
     if (
       split &&

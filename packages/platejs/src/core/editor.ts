@@ -56,6 +56,7 @@ import {
   type HistoryCoordinatorBinding,
   type HistoryCoordinatorState,
 } from './history-coordinator-binding';
+import { findEdgeTextPointIn } from './node-query';
 import {
   assertEnvelopeSchema,
   isStoredSchemaIdentity,
@@ -65,6 +66,7 @@ import { compilePlugins } from './plugin';
 import type { CompiledPlugins } from './plugin-core';
 import { getPluginStore, resetPluginStores } from './plugin-stores';
 import {
+  asString,
   failErr as fail,
   failType,
   getOrInit,
@@ -354,27 +356,14 @@ const edgeLeafPoint = (
   basePath: Path,
   edge: 'start' | 'end',
   root?: string
-): Point | null => {
-  const normRoot = normalizeRoot(root);
-  const path = basePath.slice();
-  const pick = (list: readonly Descendant[]) => {
-    if (!list.length) return undefined;
-    const idx = edge === 'start' ? 0 : list.length - 1;
-    path.push(idx);
-    return list[idx];
-  };
-  let cur: Descendant | undefined = path.length
-    ? (getNodeAtDoc(doc, path, normRoot) ?? undefined)
-    : pick(getDocRootNodes(doc, normRoot));
-  while (cur && isElementNode(cur)) cur = pick(cur.children);
-  return isTextNode(cur)
-    ? {
-        offset: edge === 'start' ? 0 : cur.text.length,
-        path,
-        ...(normRoot ? { root: normRoot } : {}),
-      }
-    : null;
-};
+): Point | null =>
+  findEdgeTextPointIn(
+    (p, r) => getNodeAtDoc(doc, p, r),
+    (r) => getDocRootNodes(doc, r),
+    basePath,
+    edge === 'end',
+    normalizeRoot(root)
+  );
 
 function fitSelection(editor: Editor, input: unknown) {
   if (!isSafeJson(input)) {
@@ -1757,6 +1746,7 @@ export function createEditor(
             targetSession.stateFields,
             ids
           );
+        if (meta.tags?.length) runner.txTags = new Set(normTags(meta.tags));
         runnerRef = runner;
         activeTxRunner = runner;
         if (runtime.plugins.getFacet(inputRuleFacet).length) {
@@ -1778,11 +1768,10 @@ export function createEditor(
             bypassCorrections
           );
         } catch (error) {
-          const rawCode =
+          const code =
             error instanceof Error
-              ? (error as Error & { readonly code?: unknown }).code
+              ? asString((error as Error & { readonly code?: unknown }).code)
               : undefined;
-          const code = typeof rawCode === 'string' ? rawCode : undefined;
           if (!hasViewProjector && code?.startsWith('lens-')) {
             abortCapabilities(targetSession);
             lastAdmissionRefusal = { allow: false, reason: code };

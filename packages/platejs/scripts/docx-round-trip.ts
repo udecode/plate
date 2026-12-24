@@ -14,7 +14,9 @@
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import fc from 'fast-check';
 import {
+  type CodecEntry,
   Delete,
+  docxRule,
   InsertText,
   nodesMerge,
   nodesMove,
@@ -112,7 +114,7 @@ import {
   BaseTextAlignPlugin,
   BaseUnderlinePlugin,
   createEditor,
-  type createEditorView,
+  createView,
   definePlugin,
   property,
   type Value,
@@ -2664,6 +2666,11 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     key: 'markableBadge',
     build() {
       return [
+        docxRule('markableBadge', {
+          dropped: 'Word keeps badge labels as plain text.',
+          text: ({ node }: { readonly node: { readonly label?: string } }) =>
+            `[${node.label ?? ''}]`,
+        } as unknown as CodecEntry),
         schemaContribution(
           {
             element: {
@@ -3774,7 +3781,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // 29. Pending blockEquation (insert/delete), horizontalRule (insert/delete), and captioned image (insert/delete) pass strict review round-trip.
   const voidBlockRoundTrips: ReadonlyArray<
     Readonly<{
-      action: (view: ReturnType<typeof createEditorView>) => void;
+      action: (view: ReturnType<typeof createView>) => void;
       initial: Value;
       name: string;
     }>
@@ -4806,7 +4813,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // 39. All 9 AuthoredPlugin proposing edits pass strict review export -> import round-trips.
   const authoredEditCases: ReadonlyArray<
     Readonly<{
-      action: (view: ReturnType<typeof createEditorView>) => void;
+      action: (view: ReturnType<typeof createView>) => void;
       initial: Value;
       name: string;
     }>

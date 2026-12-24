@@ -666,8 +666,11 @@ export function createLockCapability(options?: {
       return {
         api,
         beforeCommit: (draft) => {
-          const draftTags = (draft as { readonly tags?: readonly string[] })
-            .tags;
+          const metaTags = draft.meta.tags;
+          const hasCollaborationTag =
+            typeof metaTags === 'string'
+              ? metaTags === 'collaboration'
+              : Boolean(metaTags?.includes('collaboration'));
           if (
             (draft.meta.origin === 'sync:remote' &&
               isTrustedRemoteActive(host)) ||
@@ -680,7 +683,7 @@ export function createLockCapability(options?: {
                   isNamedRootOwnerLocked(draft.before, step.root)
               )) ||
             draft.meta.origin === 'collaboration' ||
-            draftTags?.includes('collaboration')
+            hasCollaborationTag
           ) {
             return { allow: true };
           }

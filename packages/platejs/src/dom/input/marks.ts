@@ -1,44 +1,22 @@
-import {
-  getNodeAtDoc,
-  isTextNode,
-  type Point,
-  type Transaction,
-  textInsertAt,
-} from '../../core';
-import { sameTextLeafMarks } from '../input-helpers';
+import type { Point, Transaction } from '../../core';
+import { insertTextLeaf, optRoot } from '../../core/tx-utils';
 
 export function insertMarkedText(
   tx: Transaction,
   pt: Point,
   text: string,
-  marks: Readonly<Record<string, unknown>>,
+  marks: Readonly<Record<string, unknown>> | null,
   root?: string
 ): Point {
-  const leaf = getNodeAtDoc(tx.getValue(), pt.path, root);
-  if (!isTextNode(leaf)) return pt;
-  const next = {
-    ...Object.fromEntries(
-      Object.entries(marks).filter(([, v]) => v !== false && v != null)
-    ),
-    text,
-  };
-  tx.setStoredMarks(null);
-  if (!leaf.text || sameTextLeafMarks(leaf, next)) {
-    if (!leaf.text) {
-      const patch: Record<string, unknown> = { ...marks };
-      for (const k in leaf) {
-        if (k !== 'text' && !Object.hasOwn(marks, k)) patch[k] = undefined;
-      }
-      tx.setLeafMarks(pt.path, patch, root);
-    }
-    textInsertAt(tx, pt, text, root);
-    return { path: pt.path, offset: pt.offset + text.length };
-  }
-  const parent = pt.path.slice(0, -1);
-  const index = (pt.path.at(-1) ?? 0) + Number(pt.offset > 0);
-  if (pt.offset && pt.offset < leaf.text.length) {
-    tx.splitLeaf(pt.path, pt.offset, root);
-  }
-  tx.insertNodes(parent, index, [next], root);
-  return { path: [...parent, index], offset: text.length };
+  if (marks !== null) tx.setStoredMarks(null);
+  const res = insertTextLeaf(tx, pt, text, marks, root);
+  if (!res) return pt;
+  tx.setSelection({
+    anchor: res.point,
+    focus: res.point,
+    kind: 'text',
+    ...optRoot(root),
+  });
+  if (res.keepMarks) tx.setStoredMarks(res.keepMarks);
+  return res.point;
 }

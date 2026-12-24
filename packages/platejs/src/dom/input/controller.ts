@@ -45,6 +45,7 @@ import {
   isPlainTextPaste,
   markPlainTextPaste,
 } from '../../core/transfer-formats';
+import { isPointLike, isRangeLike } from '../../core/tx-delete';
 import { extractLeafMarks as extractRawLeafMarks } from '../../core/tx-utils';
 import { isComposingKeyEvent } from '../composing-key';
 import {
@@ -194,12 +195,6 @@ const extractLeafMarks = (node: Descendant | null | undefined) => {
   const m = isTextNode(node) ? extractRawLeafMarks(node) : null;
   return m && Object.keys(m).length ? m : null;
 };
-
-const SEMANTIC_ATTRS = [
-  'data-comment-id',
-  'data-suggestion-id',
-  'data-semantic-link',
-] as const;
 
 /** Connect browser input to the currently mounted model and selection. */
 export function attachInputController(
@@ -1091,82 +1086,72 @@ export function attachInputController(
     const committed = editor.tx(
       (tx) => {
         const beforeSteps = tx.steps.length;
-        const recordSteps = () => {
-          nestedSteps = tx.steps.length - beforeSteps;
-        };
-        if (lease.active) tx.tags.add(DEFER_COMPOSITION_MERGE_TAG);
-        if (origin === 'clipboard:paste') tx.tags.add('paste');
-        if (feats().applyModelEdit?.(editor, tx, sel, text, origin, root)) {
-          recordSteps();
-          return;
-        }
-        let pt = collapsed
-          ? sel.anchor
-          : erase(tx, sel, text ? 'replace' : 'delete');
-        if (
-          collapsed &&
-          typing &&
-          feats().insertTextExitingInlineLink?.(tx, pt, text, inputContext)
-        ) {
-          recordSteps();
-          return;
-        }
-        if (typing && !collapsed && !marks) {
-          marks = extractLeafMarks(txNode(tx, pt.path));
-        }
-        const lines =
-          origin === 'input:insertLineBreak' || typing
-            ? [text]
-            : text.replaceAll('\r\n', '\n').split('\n');
-        for (let i = 0; i < lines.length; i += 1) {
-          const line = lines[i];
-          if (i) {
-            const leaf = txNode(tx, pt.path);
-            if (
-              origin === 'input:insertParagraph' &&
-              isTextNode(leaf) &&
-              leaf.text[pt.offset] === '\n'
-            ) {
-              textDeleteAt(tx, pt, 1, root);
-            }
-            pt = splitBlockAt(tx, pt);
-            setCaret(tx, pt);
+        try {
+          if (lease.active) tx.tags.add(DEFER_COMPOSITION_MERGE_TAG);
+          if (origin === 'clipboard:paste') tx.tags.add('paste');
+          if (feats().applyModelEdit?.(editor, tx, sel, text, origin, root)) {
+            return;
           }
-          if (line) {
-            setCaret(tx, pt);
-            const activeMarks = marks;
-            if (marks) {
-              tx.setStoredMarks(marks);
+          let pt = collapsed
+            ? sel.anchor
+            : erase(tx, sel, text ? 'replace' : 'delete');
+          if (
+            collapsed &&
+            typing &&
+            feats().insertTextExitingInlineLink?.(tx, pt, text, inputContext)
+          ) {
+            return;
+          }
+          if (typing && !collapsed && !marks) {
+            marks = extractLeafMarks(txNode(tx, pt.path));
+          }
+          const lines =
+            origin === 'input:insertLineBreak' || typing
+              ? [text]
+              : text.replaceAll('\r\n', '\n').split('\n');
+          for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i];
+            if (i) {
+              const leaf = txNode(tx, pt.path);
+              if (
+                origin === 'input:insertParagraph' &&
+                isTextNode(leaf) &&
+                leaf.text[pt.offset] === '\n'
+              ) {
+                textDeleteAt(tx, pt, 1, root);
+              }
+              pt = splitBlockAt(tx, pt);
+              setCaret(tx, pt);
+            }
+            if (line) {
+              const activeMarks = marks;
               marks = null;
+              pt = insertMarkedText(tx, pt, line, activeMarks, root);
             }
-            pt = activeMarks
-              ? insertMarkedText(tx, pt, line, activeMarks, root)
-              : (textInsertAt(tx, pt, line, root),
-                { offset: pt.offset + line.length, path: pt.path });
+          }
+          if (!text || text === '\n') {
             setCaret(tx, pt);
-          }
-        }
-        if (!text || text === '\n') {
-          setCaret(tx, pt);
-          const active = txNode(tx, pt.path);
-          const carry = extractLeafMarks(atNode(sel.anchor.path));
-          if (carry) {
-            if (!text && android && !pathEquals(sel.anchor.path, pt.path)) {
-              tx.setStoredMarks(carry);
-            } else if (isTextNode(active) && !active.text) {
-              tx.setLeafMarks(
-                pt.path,
-                Object.fromEntries(
-                  Object.keys(carry).map((k) => [k, undefined])
-                ),
-                root
-              );
-              tx.setStoredMarks(carry);
+            const active = txNode(tx, pt.path);
+            const carry = extractLeafMarks(atNode(sel.anchor.path));
+            if (carry) {
+              if (!text && android && !pathEquals(sel.anchor.path, pt.path)) {
+                tx.setStoredMarks(carry);
+              } else if (isTextNode(active) && !active.text) {
+                tx.setLeafMarks(
+                  pt.path,
+                  Object.fromEntries(
+                    Object.keys(carry).map((k) => [k, undefined])
+                  ),
+                  root
+                );
+                tx.setStoredMarks(carry);
+              }
             }
+            if (initialMarks && text === '\n') tx.setStoredMarks(initialMarks);
           }
-          if (initialMarks && text === '\n') tx.setStoredMarks(initialMarks);
+        } finally {
+          nestedSteps = tx.steps.length - beforeSteps;
         }
-        recordSteps();
       },
       semOpts(
         origin === 'input:compositionStart' ? 'input:compositionEnd' : origin,
@@ -1313,8 +1298,7 @@ export function attachInputController(
                       ? s.focus
                       : erase(tx, s, 'replace')
                     : at.focus;
-                textInsertAt(tx, pt, val, root);
-                setCaret(tx, { offset: pt.offset + val.length, path: pt.path });
+                insertMarkedText(tx, pt, val, null, root);
               }
             }
           );
@@ -1353,13 +1337,10 @@ export function attachInputController(
           ? (value as { at?: unknown; text?: string })
           : undefined;
       const ra = rec?.at;
-      const targetAt =
-        ra && typeof ra === 'object'
-          ? 'anchor' in ra && 'focus' in ra
-            ? (ra as TextSelection)
-            : 'path' in ra && 'offset' in ra
-              ? range(ra as Point)
-              : at
+      const targetAt = isRangeLike(ra)
+        ? (ra as TextSelection)
+        : isPointLike(ra)
+          ? range(ra)
           : at;
       return edit(
         targetAt,
@@ -2625,7 +2606,11 @@ export function attachInputController(
         el && el !== editable;
         el = el.parentElement
       ) {
-        for (const attrName of SEMANTIC_ATTRS) {
+        for (const attrName of [
+          'data-comment-id',
+          'data-suggestion-id',
+          'data-semantic-link',
+        ] as const) {
           const attrValue = getAttr(el, attrName);
           if (attrValue != null) {
             liveOpts.onSemanticClick({

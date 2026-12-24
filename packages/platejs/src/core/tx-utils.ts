@@ -2,6 +2,7 @@ import {
   getOwn,
   assertSafeObjectKey,
   cloneValue,
+  hasSameLeafMarks,
   isSafeObjectKey,
   pathCompare,
   pathStartsWith,
@@ -11,14 +12,16 @@ import { asObject, isNumber, isObj, isString } from './plugin-utils';
 import { countWork } from './ports';
 import { type CompiledSchema, findElement } from './schema';
 import { normalizeMappedRoot as normalizeSelectionRoot } from './step-mapping';
-import type { RecordCollectionRef } from './tx-types';
-import type {
-  Descendant,
-  DocumentValue,
-  ElementNode,
-  Path,
-  Point,
-  Selection,
+import { getNodeAtDoc } from './steps';
+import type { RecordCollectionRef, Transaction } from './tx-types';
+import {
+  type Descendant,
+  type DocumentValue,
+  type ElementNode,
+  isTextNode,
+  type Path,
+  type Point,
+  type Selection,
 } from './types';
 
 export { EMPTY_META } from './commit-pipeline';
@@ -32,15 +35,7 @@ export const setContentRootsCache =
 function allocateSplitId(): string {
   countWork('id.generatorDraw');
   splitPersistedIdCounter += 1;
-  const c = globalThis.crypto;
-  const nonce =
-    c?.randomUUID?.().slice(-12) ??
-    (c?.getRandomValues
-      ? Array.from(c.getRandomValues(new Uint32Array(2)), (n) =>
-          n.toString(36)
-        ).join('')
-      : Math.random().toString(36).slice(2, 10));
-  return `el_${nonce}_${splitPersistedIdCounter.toString(36)}`;
+  return `el_${globalThis.crypto?.randomUUID?.().slice(-12) ?? Math.random().toString(36).slice(2, 10)}_${splitPersistedIdCounter.toString(36)}`;
 }
 
 export function dedupeNodeSelectionPaths(paths: readonly Path[]): Path[] {
@@ -61,36 +56,29 @@ export function normalizeSelectionInput(
   selection: Selection | null
 ): Selection | null {
   if (!selection) return null;
-  const cloned = cloneValue(selection) as unknown as Record<string, unknown>;
-  if (
-    !isString(cloned.kind) &&
-    Array.isArray(cloned.path) &&
-    isNumber(cloned.offset) &&
-    !cloned.anchor &&
-    !cloned.focus
-  ) {
-    const normRoot = normalizeSelectionRoot(cloned.root);
-    const rootProp = normRoot ? { root: normRoot } : {};
-    const anchor: Point = {
-      offset: cloned.offset,
-      path: cloned.path as Path,
-      ...rootProp,
-    };
-    return {
-      anchor,
-      focus: { ...anchor, path: anchor.path.slice() },
-      kind: 'text',
-      ...rootProp,
-    };
-  }
-  if (
-    !isString(cloned.kind) &&
-    cloned.anchor &&
-    cloned.focus &&
-    (cloned.type === undefined || cloned.type === 'text')
-  ) {
-    delete cloned.type;
-    cloned.kind = 'text';
+  let cloned = cloneValue(selection) as unknown as Record<string, unknown>;
+  if (!isString(cloned.kind)) {
+    if (
+      Array.isArray(cloned.path) &&
+      isNumber(cloned.offset) &&
+      !cloned.anchor &&
+      !cloned.focus
+    ) {
+      const anchor = { offset: cloned.offset, path: cloned.path as Path };
+      cloned = {
+        anchor,
+        focus: { ...anchor, path: anchor.path.slice() },
+        kind: 'text',
+        root: cloned.root,
+      };
+    } else if (
+      cloned.anchor &&
+      cloned.focus &&
+      (cloned.type === undefined || cloned.type === 'text')
+    ) {
+      delete cloned.type;
+      cloned.kind = 'text';
+    }
   }
   if (cloned.kind === 'text') {
     const a = cloned.anchor as Record<string, unknown> | undefined;
@@ -191,12 +179,97 @@ export function buildSplitBlockProps(
 export const extractLeafMarks = (source: Readonly<Record<string, unknown>>) => {
   const marks: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(source)) {
-    if (key !== 'text' && value !== undefined && value !== false) {
+    if (key !== 'text' && value != null && value !== false) {
       marks[key] = value;
     }
   }
   return marks;
 };
+
+export function insertTextLeaf(
+  tx: Pick<
+    Transaction,
+    | 'getValue'
+    | 'insertNodes'
+    | 'insertText'
+    | 'schema'
+    | 'setLeafMarks'
+    | 'splitLeaf'
+  >,
+  pt: Point,
+  text: string,
+  marks: Readonly<Record<string, unknown>> | null,
+  root?: string
+) {
+  const getNode = (p: Path) => getNodeAtDoc(tx.getValue(), p, root);
+  const leaf = getNode(pt.path);
+  if (!isTextNode(leaf)) return null;
+  const off = Math.max(0, Math.min(pt.offset, leaf.text.length));
+  const atEnd = leaf.text.length > 0 && off === leaf.text.length;
+  const [parent, idx] = parentAndIndex(pt.path);
+  const nonInc = (k: string) =>
+    tx.schema?.property?.({ key: k, placement: 'text' })?.lifecycle
+      ?.inclusive === false;
+  const insert = (at: number, node: Record<string, unknown>) => {
+    tx.insertNodes(parent, at, [node as Descendant], root);
+    return {
+      keepMarks: null,
+      point: { offset: text.length, path: [...parent, at] },
+    };
+  };
+  if (marks !== null) {
+    const nextMarks = extractLeafMarks(marks);
+    const node = { ...nextMarks, text };
+    const same = hasSameLeafMarks(leaf, node);
+    if (!leaf.text || same) {
+      if (!same) {
+        const patch: Record<string, unknown> = { ...nextMarks };
+        for (const k in leaf) {
+          if (k !== 'text' && !Object.hasOwn(nextMarks, k)) {
+            patch[k] = undefined;
+          }
+        }
+        tx.setLeafMarks(pt.path, patch, root);
+      }
+      const at = leaf.text ? off : 0;
+      tx.insertText(pt.path, at, text, root);
+      return {
+        keepMarks:
+          atEnd && Object.keys(nextMarks).some(nonInc) ? nextMarks : null,
+        point: { offset: at + text.length, path: pt.path },
+      };
+    }
+    if (off > 0 && off < leaf.text.length) tx.splitLeaf(pt.path, off, root);
+    return insert(idx + Number(off > 0), node);
+  }
+  if (atEnd && tx.schema) {
+    const nextPath = [...parent, idx + 1];
+    const nextSib = getNode(nextPath);
+    const kept: Record<string, unknown> = {};
+    let dropped = false;
+    for (const [k, v] of Object.entries(extractLeafMarks(leaf))) {
+      if (nonInc(k) && !(isTextNode(nextSib) && sameValue(nextSib[k], v))) {
+        dropped = true;
+      } else kept[k] = v;
+    }
+    if (dropped) {
+      const target = { ...kept, text };
+      if (!nextSib || !hasSameLeafMarks(target, nextSib)) {
+        return insert(idx + 1, target);
+      }
+      tx.insertText(nextPath, 0, text, root);
+      return {
+        keepMarks: null,
+        point: { offset: text.length, path: nextPath },
+      };
+    }
+  }
+  tx.insertText(pt.path, off, text, root);
+  return {
+    keepMarks: null,
+    point: { offset: off + text.length, path: pt.path },
+  };
+}
 
 export const optRoot = (root?: string): { readonly root?: string } =>
   root !== undefined ? { root } : {};

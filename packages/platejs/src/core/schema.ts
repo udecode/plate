@@ -17,6 +17,7 @@ import {
 } from './plugin-utils';
 import { words } from './render-values';
 import { fnv1a64Hex } from './schema-targets';
+import { isNonNegativeSafeInt } from './step-validate';
 import type {
   Descendant,
   DocumentValue,
@@ -763,25 +764,15 @@ export function applyTreePropertyDefaults(
   nodes: readonly Descendant[],
   schema: CompiledSchema
 ): readonly Descendant[] {
-  if (
-    !nodes.length ||
-    !schema.hasPropertyDefaults ||
-    !schema.applyNodePropertyDefaults
-  ) {
-    return nodes;
-  }
-  const applyDefaults = schema.applyNodePropertyDefaults;
-  let out: Descendant[] | undefined;
-  for (let i = 0; i < nodes.length; i += 1) {
-    const n = nodes[i];
-    if (!isElementNode(n)) continue;
-    const children = applyTreePropertyDefaults(n.children, schema);
-    const next = applyDefaults(
-      children === n.children ? n : { ...n, children }
-    );
-    if (next !== n) (out ??= nodes.slice())[i] = next;
-  }
-  return out ?? nodes;
+  const apply = schema.hasPropertyDefaults
+    ? schema.applyNodePropertyDefaults
+    : undefined;
+  return !nodes.length || !apply
+    ? nodes
+    : mapElements(nodes, (n) => {
+        const children = applyTreePropertyDefaults(n.children, schema);
+        return apply(children === n.children ? n : { ...n, children });
+      });
 }
 
 /** Clamps a descendant path to the first child leaf of an enclosing void node. */
@@ -817,7 +808,7 @@ export function findElement<T>(
 }
 
 export const contentLimit = (v: unknown) =>
-  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
+  isNonNegativeSafeInt(v) ? v : undefined;
 
 export const contentToken = (rule: Record<string, unknown>) =>
   rule.kind === 'inline' || rule.kind === 'text'

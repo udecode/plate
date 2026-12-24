@@ -25,6 +25,7 @@ import {
   type TextSelection,
 } from '../core';
 import { EDITOR_INTERNALS, unwrapParentEditor } from '../core/commit-pipeline';
+import { explicitRootOf } from '../core/selection-root';
 import { normalizeRoot } from '../core/step-validate';
 import { isPointLike, isRangeLike } from '../core/tx-delete';
 import { clearViewLocalPort, setViewLocalPort } from '../core/view-local-ports';
@@ -67,9 +68,6 @@ import {
 
 const isRange = (v: unknown): v is TextSelection =>
   isRangeLike(v) && isPointLike(v.anchor) && isPointLike(v.focus);
-
-const rangeRoot = ({ anchor, focus, root }: TextSelection) =>
-  root ?? anchor.root ?? focus.root;
 
 const findByKey = (scope: HTMLElement, value: string | number) => {
   const k = String(value).replace(/["\\]/g, '\\$&');
@@ -463,7 +461,7 @@ export function mountEditor(
   const resolveRangeToDOM = (range: unknown): Range | null =>
     isRange(range)
       ? forRoot(
-          rangeRoot(range),
+          explicitRootOf(range),
           () => {
             const order = comparePoints(range.anchor, range.focus);
             const s = resolveDomPoint(
@@ -571,7 +569,7 @@ export function mountEditor(
         ? { anchor: target, focus: target, kind: 'text' as const }
         : null;
     return forRoot(
-      r ? rangeRoot(r) : root,
+      r ? explicitRootOf(r) : root,
       () => {
         const path = r?.anchor.path ?? nodePath(target, root);
         if (!path && !r && target != null) {
@@ -947,10 +945,7 @@ export function mountEditor(
     const origin = commit.meta.origin ?? '';
     const isHistory = origin === 'history:undo' || origin === 'history:redo';
     const isLocal =
-      isHistory ||
-      (origin.startsWith('input:') && origin !== 'input:selectAll') ||
-      origin.startsWith('clipboard:') ||
-      origin === 'paste';
+      isHistory || /^input:(?!selectAll$)|^clipboard:|^paste$/.test(origin);
     if (
       slotView.revealBlock &&
       isLocal &&

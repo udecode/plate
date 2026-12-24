@@ -117,11 +117,8 @@ export const mountClipboard: MountTransfer = (m) => {
         cmd && hasCommandOverrides(editor.state.plugins.commandOverrides, cmd)
       );
     },
-    insertTextWithStoredMarks(tx, pt, text, marks) {
-      const next = insertMarkedText(tx, pt, text, marks, root);
-      m.commitCollapsedSelection(tx, next);
-      return next;
-    },
+    insertTextWithStoredMarks: (tx, pt, text, marks) =>
+      insertMarkedText(tx, pt, text, marks, root),
     isInsideNestedEditorRoot,
     isInsidePlainTextBlock: (p) =>
       !!ancestor(

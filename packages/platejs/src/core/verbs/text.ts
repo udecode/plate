@@ -1,4 +1,3 @@
-import { hasSameLeafMarks, sameValue } from '../clone';
 import { isNumber, isObj, isString } from '../plugin-utils';
 import {
   getTxScope,
@@ -27,19 +26,13 @@ import {
 } from '../tx-operations';
 import { setCollapsedSelection } from '../tx-selection';
 import type { Transaction, TxDraft } from '../tx-types';
-import {
-  collectRecordPatch,
-  extractLeafMarks,
-  optRoot,
-  parentAndIndex,
-} from '../tx-utils';
+import { extractLeafMarks, insertTextLeaf } from '../tx-utils';
 import {
   isElementNode,
   isTextNode,
   type Path,
   type Point,
   type Selection,
-  type TextNode,
 } from '../types';
 import { resolveActiveTextPoint } from './resolve';
 import { sliceReplace } from './slice';
@@ -148,113 +141,20 @@ export const insertTextAtSelection = (
       );
   if (pt) {
     if (hasVoidAnc(draft, pt.path, pt.root)) return;
-    const leaf = draftNode(draft, pt.path, pt.root);
-    if (!isTextNode(leaf)) return;
-    const safeOffset = Math.max(0, Math.min(pt.offset, leaf.text.length));
-    const isNonInclusiveMark = (key: string): boolean => {
-      const prop = draft.activeSchema.property?.({ key, placement: 'text' }) as
-        | { readonly lifecycle?: { readonly inclusive?: boolean } }
-        | undefined;
-      return prop?.lifecycle?.inclusive === false;
-    };
-    const finishInsertion = (path: Path, offset: number) => {
-      if (activeStoredMarks !== null) draft.curStoredMarks = null;
-      if (!opts?.at && sel) {
-        setCollapsedSelection(
-          draft,
-          { offset: offset + text.length, path },
-          pt.root
-        );
-      }
-    };
-    const pushSplice = (path: Path, offset: number) =>
-      rawTx.pushStep({
-        insert: text,
-        kind: 'spliceText',
-        offset,
-        path,
-        removed: '',
-        ...optRoot(pt.root),
-      });
-    const spliceAndFinish = (
-      offset: number,
-      keepMarks?: Readonly<Record<string, unknown>> | null
-    ) => {
-      const keep = Boolean(
-        keepMarks &&
-        safeOffset === leaf.text.length &&
-        Object.keys(keepMarks).some(isNonInclusiveMark)
-      );
-      pushSplice(pt.path, offset);
-      finishInsertion(pt.path, offset);
-      if (keep && keepMarks) draft.curStoredMarks = { ...keepMarks };
-    };
-    if (activeStoredMarks !== null) {
-      const nextMarks = extractLeafMarks(activeStoredMarks);
-      const leafMarks = extractLeafMarks(leaf);
-      if (leaf.text.length === 0) {
-        const markPatch = collectRecordPatch(leafMarks, nextMarks);
-        if (markPatch) rawTx.setLeafMarks(pt.path, markPatch, pt.root);
-      }
-      if (!leaf.text.length || sameValue(leafMarks, nextMarks)) {
-        spliceAndFinish(
-          leaf.text.length ? safeOffset : 0,
-          leaf.text.length ? nextMarks : null
-        );
-        return;
-      }
-      const [parentPath, leafIdx] = parentAndIndex(pt.path);
-      if (safeOffset > 0 && safeOffset < leaf.text.length) {
-        rawTx.splitLeaf(pt.path, safeOffset, pt.root);
-      }
-      const insertIdx = safeOffset > 0 ? leafIdx + 1 : leafIdx;
-      rawTx.insertNodes(
-        parentPath,
-        insertIdx,
-        [{ ...nextMarks, text }],
-        pt.root
-      );
-      finishInsertion([...parentPath, insertIdx], 0);
-      return;
-    }
-    if (
-      !collapsedAfterDelete &&
-      leaf.text.length > 0 &&
-      safeOffset === leaf.text.length
-    ) {
-      const leafMarks = extractLeafMarks(leaf);
-      const markKeys = Object.keys(leafMarks);
-      const [parentPath, leafIdx] = parentAndIndex(pt.path);
-      const nextSibPath: Path = [...parentPath, leafIdx + 1];
-      const nextSib = draftNode(draft, nextSibPath, pt.root);
-      const nextMarks =
-        nextSib && isTextNode(nextSib) ? extractLeafMarks(nextSib) : null;
-      const shouldDrop = (k: string) =>
-        isNonInclusiveMark(k) &&
-        !(nextMarks && sameValue(nextMarks[k], leafMarks[k]));
-      if (markKeys.some(shouldDrop)) {
-        const keptMarks: Record<string, unknown> = {};
-        for (const k of markKeys) {
-          if (!shouldDrop(k)) keptMarks[k] = leafMarks[k];
-        }
-        const targetLeaf: TextNode = { ...keptMarks, text };
-        if (
-          nextSib &&
-          isTextNode(nextSib) &&
-          hasSameLeafMarks(targetLeaf, nextSib)
-        ) {
-          pushSplice(nextSibPath, 0);
-        } else {
-          rawTx.insertNodes(parentPath, leafIdx + 1, [targetLeaf], pt.root);
-        }
-        finishInsertion(nextSibPath, 0);
-        return;
-      }
-    }
-    spliceAndFinish(
-      safeOffset,
-      collapsedAfterDelete ? extractLeafMarks(leaf) : null
+    const leaf = collapsedAfterDelete
+      ? draftNode(draft, pt.path, pt.root)
+      : null;
+    const inserted = insertTextLeaf(
+      rawTx,
+      pt,
+      text,
+      activeStoredMarks ?? (isTextNode(leaf) ? extractLeafMarks(leaf) : null),
+      pt.root
     );
+    if (!inserted) return;
+    if (activeStoredMarks !== null) draft.curStoredMarks = null;
+    if (!opts?.at && sel) setCollapsedSelection(draft, inserted.point, pt.root);
+    if (inserted.keepMarks) draft.curStoredMarks = inserted.keepMarks;
   } else if (
     opts?.at === undefined ||
     (Array.isArray(opts.at) && opts.at.length === 0)

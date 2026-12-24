@@ -27,7 +27,7 @@ Copilot ghost text runs on a session-scoped speculative lane (`SpeculativeLane`)
 
 ### Installation
 
-The fastest way to add Copilot is with `CopilotKit`, which includes a configured `CopilotPlugin`, visibility filtering via `aiVisibilityFilter`, its Markdown dependency, and the [Plate UI](/docs/installation/plate-ui) `GhostText` component.
+The fastest way to add Copilot is with `CopilotKit`, which includes a configured `CopilotPlugin`, visibility filtering via `aiVisibilityLens`, its Markdown dependency, and the [Plate UI](/docs/installation/plate-ui) `GhostText` component.
 
 <ComponentSource name="copilot" />
 
@@ -101,7 +101,7 @@ const editor = createEditor({
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { aiVisibilityFilter } from '@/components/editor/ai-config';
+import { aiVisibilityLens } from '@/components/editor/ai-config';
 import { GhostText } from '@/components/editor/copilot';
 
 const plugins = [
@@ -113,7 +113,7 @@ const plugins = [
         api: '/api/ai/copilot',
       },
       debounceDelay: 500,
-      filter: aiVisibilityFilter,
+      lens: aiVisibilityLens,
       renderGhostText: GhostText,
     },
     shortcuts: {
@@ -418,7 +418,7 @@ export async function POST(req: NextRequest) {
 ```
 
 - **Input validation**: Bound prompt length and validate request fields.
-- **Visibility filtering**: Configure `filter` on `CopilotPlugin` so sensitive blocks never leave the client.
+- **Visibility filtering**: Configure `lens` on `CopilotPlugin` so sensitive blocks never leave the client.
 - **Rate limiting**: Throttle per-user completion requests on the server.
 - **API key security**: Keep shared provider credentials out of client bundles and request bodies.
 
