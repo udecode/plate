@@ -20,19 +20,28 @@ import { Toolbar } from '@/registry/components/editor/toolbar';
 import { indentValue as indentValueCn } from './values/cn/indent-value';
 import { indentValue } from './values/indent-value';
 
+const subclauseStart = { offset: 0, path: [5, 0] };
+
 export default function IndentDemo() {
   const initialValue = useLocale() === 'cn' ? indentValueCn : indentValue;
   const editor = useCreateEditor({
     initialValue,
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...IndentKit],
+    selection: { anchor: subclauseStart, focus: subclauseStart },
   });
 
   return (
     <EditorRoot editor={editor}>
-      <EditorFrame className="h-[420px]">
-        <Toolbar className="border-b p-1" data-slot="fixed-toolbar">
-          <OutdentToolbarButton />
-          <IndentToolbarButton />
+      <EditorFrame className="h-[540px]">
+        <Toolbar
+          className="border-b px-3 py-1 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]"
+          data-editor-keep-selection-visible=""
+          data-slot="fixed-toolbar"
+        >
+          <div className="-ms-2 flex items-center gap-0.5">
+            <OutdentToolbarButton />
+            <IndentToolbarButton />
+          </div>
         </Toolbar>
         <EditorContainer>
           <Editor />

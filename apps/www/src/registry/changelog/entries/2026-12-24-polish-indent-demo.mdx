@@ -1,0 +1,15 @@
+---
+id: 2026-12-24-polish-indent-demo
+date: 2026-12-24
+status: draft
+kind: fix
+summary: 'Polish the indent demo and indent toolbar button cold-open behavior'
+change: { 'type': 'source', 'date': '2026-12-24', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-24-indent-polish-demo-toolbar-button-6077dc10","kind":"fix","migrationNotes":[]} -->
+
+- **`indent-toolbar-button`**: Target the first block when clicked without a selection, disable outdent when no selected block can outdent, anchor the options popover to the full split button while keeping selection visible, style `Apply` as the primary action, and default hanging indents to 18pt while ensuring `Left` stays at least as wide as the hanging offset.
+- **`indent-demo`**: Replace placeholder copy with a Services Agreement showing first-line, nested block, hanging, and left/right indents, align the toolbar to the editor column, and seed selection on an indentable sub-clause for immediate cold clicks.

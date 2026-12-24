@@ -1,8 +1,9 @@
 'use client';
 
-import { ChevronDownIcon, IndentIcon, OutdentIcon } from 'lucide-react';
+import { IndentIcon, OutdentIcon } from 'lucide-react';
 import { isElementNode } from 'platejs';
 import {
+  type Editor,
   IndentPlugin,
   useEditor,
   useEditorReadOnly,
@@ -27,7 +28,7 @@ import {
 type SpecialIndentMode = 'first-line' | 'hanging' | 'none';
 
 const PX_PER_PT = 4 / 3;
-const DEFAULT_SPECIAL_INDENT_PT = '36';
+const DEFAULT_SPECIAL_INDENT_PT = '18';
 
 const pxToPtDisplay = (px: number | undefined): string => {
   if (px === undefined || !Number.isFinite(px) || px === 0) return '';
@@ -48,12 +49,69 @@ const parseNonNegativePtToPx = (raw: string): number | null | undefined => {
   return Math.round(pt * PX_PER_PT * 100) / 100;
 };
 
+const getTargetBlocks = (editor: Editor) =>
+  editor.read.selection()
+    ? editor.read.nodes.blocks({ mode: 'lowest' })
+    : editor.read.nodes.blocks({ at: [0], mode: 'lowest' }).slice(0, 1);
+
+const ensureSelection = (editor: Editor) => {
+  if (editor.read.selection()) return;
+
+  const block = getTargetBlocks(editor)[0];
+  const point = block && editor.read.points.end(block[1]);
+
+  if (point) editor.update.selection.set(point);
+};
+
+const useCanShiftIndent = (direction: 'decrease' | 'increase') =>
+  useEditorSelector(
+    (current) => {
+      if (!current.plugin(IndentPlugin).installed) return false;
+
+      const blocks = getTargetBlocks(current)
+        .map(([node]) => node)
+        .filter((node) => isElementNode(node));
+
+      if (blocks.length === 0) return false;
+
+      if (direction === 'decrease') {
+        return blocks.some(
+          (node) =>
+            Boolean(node.listType) ||
+            (typeof node.indent === 'number' && node.indent > 0) ||
+            (typeof node.indentStart === 'number' && node.indentStart > 0)
+        );
+      }
+
+      const { indentMax, offset = 24 } = current
+        .plugin(IndentPlugin)
+        .store.get();
+
+      if (indentMax == null) return true;
+
+      return blocks.some((node) => {
+        const level =
+          typeof node.indent === 'number'
+            ? node.indent
+            : typeof node.indentStart === 'number'
+              ? node.indentStart / offset
+              : 0;
+
+        return level < indentMax;
+      });
+    },
+    {
+      dependsOn: ['selection', 'structure', 'properties', 'readOnly'],
+    }
+  );
+
 export function IndentToolbarButton(
   props: React.ComponentProps<typeof ToolbarSplitButtonPrimary>
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const indent = editor.plugin(IndentPlugin);
+  const canIncrease = useCanShiftIndent('increase');
   const leftInputId = React.useId();
   const rightInputId = React.useId();
   const specialInputId = React.useId();
@@ -64,13 +122,11 @@ export function IndentToolbarButton(
   const [specialMode, setSpecialMode] =
     React.useState<SpecialIndentMode>('none');
   const [draftSpecial, setDraftSpecial] = React.useState('');
+  const leftBeforeHangingRef = React.useRef<string | null>(null);
 
   const indentSnapshot = useEditorSelector(
     (current) => {
-      const blocks = current.read.selection()
-        ? current.read.nodes.blocks({ mode: 'lowest' })
-        : [];
-      const elementBlocks = blocks
+      const elementBlocks = getTargetBlocks(current)
         .map(([node]) => node)
         .filter((node) => isElementNode(node));
       const first = elementBlocks[0];
@@ -119,6 +175,9 @@ export function IndentToolbarButton(
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) {
+      ensureSelection(editor);
+      editor.api.dom.focus({ preventScroll: true });
+      leftBeforeHangingRef.current = null;
       setDraftLeft(pxToPtDisplay(indentSnapshot.indentStartPx));
       setDraftRight(pxToPtDisplay(indentSnapshot.indentEnd));
       if (
@@ -187,13 +246,14 @@ export function IndentToolbarButton(
       <ToolbarSplitButtonPrimary
         {...props}
         aria-label={props['aria-label'] ?? 'Indent'}
-        disabled={isDisabled}
+        disabled={isDisabled || !canIncrease}
         title={props.title ?? 'Indent'}
         onClick={() => {
           if (editor.read.view.isReadOnly()) return;
 
+          ensureSelection(editor);
           indent.update.increase();
-          editor.api.dom.focus();
+          editor.api.dom.focus({ preventScroll: true });
         }}
       >
         <IndentIcon className="[&:dir(rtl)]:-scale-x-100" />
@@ -205,14 +265,15 @@ export function IndentToolbarButton(
             aria-label="Indentation options"
             disabled={isDisabled}
             title="Indentation options"
-          >
-            <ChevronDownIcon className="size-3.5 text-muted-foreground" />
-          </ToolbarSplitButtonSecondary>
+          />
         </DropdownMenuTrigger>
 
         <DropdownMenuContent
           align="start"
+          alignOffset={-34}
           className="w-64 p-3"
+          data-editor-keep-selection-visible=""
+          sideOffset={8}
           onFinalFocus={(event) => {
             event.preventDefault();
             editor.api.dom.focus();
@@ -240,7 +301,10 @@ export function IndentToolbarButton(
                   step="any"
                   type="number"
                   value={draftLeft}
-                  onChange={(event) => setDraftLeft(event.target.value)}
+                  onChange={(event) => {
+                    leftBeforeHangingRef.current = null;
+                    setDraftLeft(event.target.value);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key !== 'Escape') event.stopPropagation();
                   }}
@@ -295,8 +359,32 @@ export function IndentToolbarButton(
                       setSpecialMode(mode);
                       if (mode === 'none') {
                         setDraftSpecial('');
-                      } else if (!draftSpecial) {
-                        setDraftSpecial(DEFAULT_SPECIAL_INDENT_PT);
+                        if (leftBeforeHangingRef.current !== null) {
+                          setDraftLeft(leftBeforeHangingRef.current);
+                          leftBeforeHangingRef.current = null;
+                        }
+
+                        return;
+                      }
+
+                      const nextSpecial =
+                        draftSpecial || DEFAULT_SPECIAL_INDENT_PT;
+
+                      setDraftSpecial(nextSpecial);
+                      if (
+                        mode === 'hanging' &&
+                        Number(draftLeft) < Number(nextSpecial)
+                      ) {
+                        if (leftBeforeHangingRef.current === null) {
+                          leftBeforeHangingRef.current = draftLeft;
+                        }
+                        setDraftLeft(nextSpecial);
+                      } else if (
+                        mode !== 'hanging' &&
+                        leftBeforeHangingRef.current !== null
+                      ) {
+                        setDraftLeft(leftBeforeHangingRef.current);
+                        leftBeforeHangingRef.current = null;
                       }
                     }}
                   >
@@ -332,6 +420,7 @@ export function IndentToolbarButton(
 
             <div className="flex items-center justify-end gap-1.5 pt-0.5">
               <Button
+                className="h-7 px-2.5 text-xs"
                 disabled={!indentSnapshot.canClear}
                 size="xs"
                 type="button"
@@ -340,7 +429,12 @@ export function IndentToolbarButton(
               >
                 Reset
               </Button>
-              <Button size="xs" type="submit" variant="secondary">
+              <Button
+                className="h-7 px-2.5 text-xs"
+                size="xs"
+                type="submit"
+                variant="default"
+              >
                 Apply
               </Button>
             </div>
@@ -357,19 +451,21 @@ export function OutdentToolbarButton(
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const indent = editor.plugin(IndentPlugin);
+  const canDecrease = useCanShiftIndent('decrease');
 
   if (!indent.installed) return null;
 
   return (
     <ToolbarButton
       {...props}
-      disabled={props.disabled || readOnly}
+      disabled={props.disabled || readOnly || !canDecrease}
       tooltip="Outdent"
       onClick={() => {
         if (editor.read.view.isReadOnly()) return;
 
+        ensureSelection(editor);
         indent.update.decrease();
-        editor.api.dom.focus();
+        editor.api.dom.focus({ preventScroll: true });
       }}
     >
       <OutdentIcon className="[&:dir(rtl)]:-scale-x-100" />
