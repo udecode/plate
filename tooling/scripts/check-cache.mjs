@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { inflateSync } from 'node:zlib';
 
 import {
   copyIndex,
@@ -27,8 +28,8 @@ import {
   PRIVATE_LIST,
   privateGit,
   run as runPublicGit,
-  trackedFiles,
   withList,
+  worktreeTrackedAndUntracked,
 } from './private-files.mjs';
 
 const VERSION = 'v2';
@@ -138,7 +139,7 @@ const indexedTree = (git, index, steps) => {
   }
 };
 
-const headOf = (git, withCommonDir = false) => {
+const headOfSlow = (git, withCommonDir = false) => {
   const parsed = lines(
     must(git, [
       'rev-parse',
@@ -153,6 +154,133 @@ const headOf = (git, withCommonDir = false) => {
     return { commonDir: parsed[1], head: parsed[2], index: parsed[0] };
   }
   return { commonDir: null, head: parsed[1], index: parsed[0] };
+};
+
+const commitTreeCache = new Map();
+const trackedPublicCache = new Map();
+const COMMIT_TREE_RE = /^commit \d+\0tree ([0-9a-f]{40,64})\n/u;
+const REF_LINE_RE = /^ref:\s*(.+)$/u;
+
+const resolveGitDirsFast = (root, half) => {
+  const entry = path.join(root, half === 'private' ? '.git-private' : '.git');
+  try {
+    const st = lstatSync(entry);
+    let gitDir = entry;
+    if (st.isFile()) {
+      const match = /^gitdir:\s*(.+)$/mu.exec(readFileSync(entry, 'utf-8'));
+      if (!match) return null;
+      gitDir = path.resolve(path.dirname(entry), match[1].trim());
+    } else if (!st.isDirectory()) {
+      return null;
+    }
+    const commonFile = path.join(gitDir, 'commondir');
+    const commonDir = existsSync(commonFile)
+      ? path.resolve(gitDir, readFileSync(commonFile, 'utf-8').trim())
+      : gitDir;
+    return { commonDir, gitDir, index: path.join(gitDir, 'index') };
+  } catch {
+    return null;
+  }
+};
+
+const readHeadCommitShaFast = (gitDir, commonDir) => {
+  try {
+    const rawHead = readFileSync(path.join(gitDir, 'HEAD'), 'utf-8').trim();
+    if (LOOSE_SHA.test(rawHead)) return rawHead;
+    const match = REF_LINE_RE.exec(rawHead);
+    if (!match) return null;
+    const refName = match[1].trim();
+    const loose =
+      readLooseRef(gitDir, refName) ?? readLooseRef(commonDir, refName);
+    if (loose) return loose;
+    const packedFile = path.join(commonDir, 'packed-refs');
+    if (existsSync(packedFile)) {
+      for (const line of readFileSync(packedFile, 'utf-8').split('\n')) {
+        if (!line || line.startsWith('#') || line.startsWith('^')) continue;
+        const space = line.indexOf(' ');
+        if (space === -1) continue;
+        if (line.slice(space + 1).trim() === refName) {
+          const sha = line.slice(0, space).trim();
+          return LOOSE_SHA.test(sha) ? sha : null;
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+const readCommitTreeFast = (commonDir, commitSha) => {
+  const cached = commitTreeCache.get(commitSha);
+  if (cached) return cached;
+  const objPath = path.join(
+    commonDir,
+    'objects',
+    commitSha.slice(0, 2),
+    commitSha.slice(2)
+  );
+  try {
+    const inflated = inflateSync(readFileSync(objPath)).toString('utf-8');
+    const match = COMMIT_TREE_RE.exec(inflated);
+    if (!match) return null;
+    const treeSha = match[1];
+    if (commitTreeCache.size >= 512) {
+      commitTreeCache.delete(commitTreeCache.keys().next().value);
+    }
+    commitTreeCache.set(commitSha, treeSha);
+    return treeSha;
+  } catch {
+    return null;
+  }
+};
+
+const headOf = (git, withCommonDir = false, root = null, half = 'public') => {
+  if (root) {
+    const dirs = resolveGitDirsFast(root, half);
+    if (dirs) {
+      const commitSha = readHeadCommitShaFast(dirs.gitDir, dirs.commonDir);
+      if (commitSha) {
+        const treeSha = readCommitTreeFast(dirs.commonDir, commitSha);
+        if (treeSha) {
+          return {
+            commonDir: withCommonDir ? dirs.commonDir : null,
+            head: treeSha,
+            index: dirs.index,
+          };
+        }
+        const slow = headOfSlow(git, withCommonDir);
+        if (commitTreeCache.size >= 512) {
+          commitTreeCache.delete(commitTreeCache.keys().next().value);
+        }
+        commitTreeCache.set(commitSha, slow.head);
+        return slow;
+      }
+    }
+  }
+  return headOfSlow(git, withCommonDir);
+};
+
+const readTrackedPublicCached = (root, indexPath) => {
+  let stamp = null;
+  try {
+    const st = statSync(indexPath);
+    stamp = `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+    const hit = trackedPublicCache.get(indexPath);
+    if (hit && hit.stamp === stamp) return hit.files;
+  } catch {
+    stamp = null;
+  }
+  const trackedRes = runPublicGit(root, ['ls-files', '-z', '--']);
+  if (trackedRes.status !== 0) return null;
+  const files = new Set(privateEntries(trackedRes.stdout));
+  if (stamp) {
+    if (trackedPublicCache.size >= 64) {
+      trackedPublicCache.delete(trackedPublicCache.keys().next().value);
+    }
+    trackedPublicCache.set(indexPath, { files, stamp });
+  }
+  return files;
 };
 const statusOf = (git, untracked) => {
   const fields = entries(
@@ -192,10 +320,33 @@ const SNAPSHOT_RETRIES = 4;
 const TRANSIENT_SNAPSHOT_ERR_RE =
   /did not match any files|unable to stat|No such file or directory/u;
 
-const snapshotOnce = (root, listPrivateFiles = newPrivateFiles) => {
+const snapshotOnce = (
+  root,
+  listPrivateFiles = newPrivateFiles,
+  precomputed = null
+) => {
   const pub = gitIn(root, 'public');
-  const publicHalf = headOf(pub, true);
-  const publicStatus = statusOf(pub, 'all');
+  const publicHalf = headOf(pub, true, root, 'public');
+  let publicStatus;
+  if (precomputed && Array.isArray(precomputed.publicUntracked)) {
+    const trackedStatus = statusOf(pub, 'no');
+    const untrackedPaths = precomputed.publicUntracked.filter(
+      (file) =>
+        lstatSync(path.join(root, file), { throwIfNoEntry: false }) !==
+        undefined
+    );
+    publicStatus = {
+      clean: trackedStatus.clean && untrackedPaths.length === 0,
+      index: [
+        ...trackedStatus.index,
+        ...untrackedPaths.map((file) => `?${file}`),
+      ].sort(byCodeUnit),
+      trackedClean: trackedStatus.trackedClean,
+      untrackedPaths,
+    };
+  } else {
+    publicStatus = statusOf(pub, 'all');
+  }
   const work = {
     private: null,
     public: publicStatus.clean
@@ -208,10 +359,21 @@ const snapshotOnce = (root, listPrivateFiles = newPrivateFiles) => {
     return { commonDir: publicHalf.commonDir, head, index, work };
   }
   const side = gitIn(root, 'private');
-  const privateHalf = headOf(side);
+  const privateHalf = headOf(side, false, root, 'private');
   let added;
   let privateStatus;
   if (
+    precomputed &&
+    listPrivateFiles === newPrivateFiles &&
+    Array.isArray(precomputed.newPrivate)
+  ) {
+    added = precomputed.newPrivate.filter(
+      (file) =>
+        lstatSync(path.join(root, file), { throwIfNoEntry: false }) !==
+        undefined
+    );
+    privateStatus = statusOf(side, 'no');
+  } else if (
     listPrivateFiles === newPrivateFiles &&
     existsSync(path.join(root, PRIVATE_LIST))
   ) {
@@ -221,12 +383,14 @@ const snapshotOnce = (root, listPrivateFiles = newPrivateFiles) => {
     );
     privateStatus = { clean: combined.trackedClean, index: trackedIndex };
     let candidates = combined.untrackedPaths;
+    if (candidates.length > 0 && publicStatus.untrackedPaths.length > 0) {
+      const publicUntrackedSet = new Set(publicStatus.untrackedPaths);
+      candidates = candidates.filter((file) => !publicUntrackedSet.has(file));
+    }
     if (candidates.length > 0) {
-      const trackedRes = runPublicGit(root, ['ls-files', '-z', '--']);
       const trackedPublic =
-        trackedRes.status === 0
-          ? new Set(privateEntries(trackedRes.stdout))
-          : null;
+        precomputed?.trackedPublic ??
+        readTrackedPublicCached(root, publicHalf.index);
       candidates = filterNewPrivateCandidates(root, candidates, trackedPublic);
     }
     added = candidates.filter(
@@ -272,10 +436,18 @@ const snapshotOnce = (root, listPrivateFiles = newPrivateFiles) => {
   return { commonDir: publicHalf.commonDir, head, index, work };
 };
 
-const snapshot = (root, listPrivateFiles = newPrivateFiles) => {
+const snapshot = (
+  root,
+  listPrivateFiles = newPrivateFiles,
+  precomputed = null
+) => {
   for (let attempt = 1; attempt <= SNAPSHOT_RETRIES; attempt += 1) {
     try {
-      return snapshotOnce(root, listPrivateFiles);
+      return snapshotOnce(
+        root,
+        listPrivateFiles,
+        attempt === 1 ? precomputed : null
+      );
     } catch (error) {
       if (
         attempt === SNAPSHOT_RETRIES ||
@@ -316,13 +488,15 @@ const statLine = (root, file) => {
 
 // A write moves a file's ctime even when it puts the same bytes back, which
 // the trees cannot show.
-const stamp = (root) =>
-  new Map(
-    trackedFiles(root, { untracked: true }).map((file) => [
-      file,
-      statLine(root, file),
-    ])
-  );
+const stampWithPrecomputed = (root) => {
+  const { newPrivate, publicUntracked, tracked, trackedPublic, untracked } =
+    worktreeTrackedAndUntracked(root);
+  const files = [...new Set([...tracked, ...untracked])].sort(byCodeUnit);
+  return {
+    map: new Map(files.map((file) => [file, statLine(root, file)])),
+    precomputed: { newPrivate, publicUntracked, trackedPublic },
+  };
+};
 
 const stateId = ({ head, index, work }, filesOnly) =>
   sha256(
@@ -617,9 +791,13 @@ export function openCache(
   let dropped = null;
   const diffs = new Map();
 
-  const current = () => {
+  const current = (precomputed = null) => {
     if (state === undefined) {
-      const { commonDir, ...snap } = snapshot(root, listPrivateFiles);
+      const { commonDir, ...snap } = snapshot(
+        root,
+        listPrivateFiles,
+        precomputed
+      );
       state = snap;
       if (commonDir && !store) {
         store = path.join(commonDir, 'plate-check', VERSION);
@@ -627,8 +805,8 @@ export function openCache(
     }
     return state;
   };
-  const sameWork = () => {
-    const { work } = snapshot(root, listPrivateFiles);
+  const sameWork = (precomputed = null) => {
+    const { work } = snapshot(root, listPrivateFiles, precomputed);
     return (
       work.public === current().work.public &&
       work.private === current().work.private
@@ -639,14 +817,15 @@ export function openCache(
   // redundant second snapshot; otherwise `sameWork()` checks for prior writes.
   const watch = () => {
     if (fresh || marked) return;
+    const { map, precomputed } = stampWithPrecomputed(root);
     if (state === undefined) {
-      marked = stamp(root);
-      current();
+      marked = map;
+      current(precomputed);
       faithful = true;
       return;
     }
-    marked = stamp(root);
-    faithful = sameWork();
+    marked = map;
+    faithful = sameWork(precomputed);
   };
   const begin = (name) => {
     running.set(name, { faithful, reason: null });
@@ -657,13 +836,13 @@ export function openCache(
       running.delete(name);
       return `the cache was not watching the files while ${name} ran`;
     }
-    const now = stamp(root);
+    const { map: now, precomputed } = stampWithPrecomputed(root);
     const written =
       [...now].find(([file, line]) => marked.get(file) !== line)?.[0] ??
       [...marked.keys()].find((file) => !now.has(file));
     marked = now;
     if (written !== undefined) {
-      faithful = sameWork();
+      faithful = sameWork(precomputed);
       for (const [other, entry] of running) {
         entry.reason ??= `${written} was written while ${other} ran`;
       }
@@ -675,15 +854,19 @@ export function openCache(
       : `${name} ran on files that changed after the cache opened`;
   };
   const storeDir = () => {
-    store ??= path.join(
-      must(gitIn(root, 'public'), [
-        'rev-parse',
-        '--path-format=absolute',
-        '--git-common-dir',
-      ]).trim(),
-      'plate-check',
-      VERSION
-    );
+    if (!store) {
+      const fastCommon = resolveGitDirsFast(root, 'public')?.commonDir;
+      store = path.join(
+        fastCommon ??
+          must(gitIn(root, 'public'), [
+            'rev-parse',
+            '--path-format=absolute',
+            '--git-common-dir',
+          ]).trim(),
+        'plate-check',
+        VERSION
+      );
+    }
     return store;
   };
   const keyOf = (scope) => {

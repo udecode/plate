@@ -9,6 +9,7 @@ import {
   constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   readFileSync,
   statSync,
   utimesSync,
@@ -121,6 +122,34 @@ const splitTaggedFiles = (output) => {
   return { cached, others };
 };
 
+const hasActiveInfoExclude = (root) => {
+  try {
+    const dotGit = path.join(root, '.git');
+    const st = lstatSync(dotGit);
+    let gitDir = dotGit;
+    if (st.isFile()) {
+      const match = /^gitdir:\s*(.+)$/mu.exec(readFileSync(dotGit, 'utf-8'));
+      if (!match) return true;
+      gitDir = path.resolve(root, match[1].trim());
+    } else if (!st.isDirectory()) {
+      return true;
+    }
+    const commonFile = path.join(gitDir, 'commondir');
+    const commonDir = existsSync(commonFile)
+      ? path.resolve(gitDir, readFileSync(commonFile, 'utf-8').trim())
+      : gitDir;
+    const excludePath = path.join(commonDir, 'info', 'exclude');
+    if (!existsSync(excludePath)) return false;
+    const text = readFileSync(excludePath, 'utf-8');
+    return text.split(/\r?\n/u).some((line) => {
+      const trimmed = line.trim();
+      return trimmed.length > 0 && !trimmed.startsWith('#');
+    });
+  } catch {
+    return true;
+  }
+};
+
 export const filterNewPrivateCandidates = (root, candidates, trackedPublic) => {
   const filtered = trackedPublic
     ? candidates.filter((file) => !trackedPublic.has(file))
@@ -128,6 +157,7 @@ export const filterNewPrivateCandidates = (root, candidates, trackedPublic) => {
   if (filtered.length === 0) return [];
   const listed = ignoredPaths(root, path.join(root, PRIVATE_LIST), filtered);
   if (listed.length === 0) return [];
+  if (!hasActiveInfoExclude(root)) return listed.sort(byCodeUnit);
   const ignoredHere = new Set(ignoredPaths(root, devNull, listed));
   return listed.filter((file) => !ignoredHere.has(file)).sort(byCodeUnit);
 };
@@ -235,13 +265,17 @@ export const worktreeTrackedAndUntracked = (root, pathspecs = []) => {
           ...scope,
         ])
       );
+      const trackedPublic = new Set(pub.cached);
       const newPrivate = filterNewPrivateCandidates(
         root,
         priv.others,
-        new Set(pub.cached)
+        trackedPublic
       );
       return {
+        newPrivate,
+        publicUntracked: pub.others,
         tracked: [...pub.cached, ...priv.cached].sort(byCodeUnit),
+        trackedPublic,
         untracked: [...pub.others, ...newPrivate],
       };
     }

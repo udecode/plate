@@ -1,6 +1,6 @@
 // Private-half status, leak checks, and import-boundary checks extracted from git-private.mjs.
 
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -27,9 +27,117 @@ const UNIT_TEST_RUNNER =
   /^(?:bun:test|node:test|vitest(?:\/.*)?|@vitest\/.+)$/u;
 const AGENT_TOOLING = /^\.(?:agents|claude)\//u;
 
+const SHA_RE = /^[0-9a-f]{40,64}$/u;
+
+const resolveGitMetaFast = (root, entryName) => {
+  const entry = path.join(root, entryName);
+  try {
+    const st = lstatSync(entry);
+    let gitDir = entry;
+    if (st.isFile()) {
+      const match = /^gitdir:\s*(.+)$/mu.exec(readFileSync(entry, 'utf-8'));
+      if (!match) return null;
+      gitDir = path.resolve(path.dirname(entry), match[1].trim());
+    } else if (!st.isDirectory()) {
+      return null;
+    }
+    const commonFile = path.join(gitDir, 'commondir');
+    const commonDir = existsSync(commonFile)
+      ? path.resolve(gitDir, readFileSync(commonFile, 'utf-8').trim())
+      : gitDir;
+    return { commonDir, gitDir };
+  } catch {
+    return null;
+  }
+};
+
+const readRefShaFast = (gitDir, commonDir, fullRef) => {
+  for (const base of [gitDir, commonDir]) {
+    const p = path.join(base, fullRef);
+    if (existsSync(p)) {
+      try {
+        const sha = readFileSync(p, 'utf-8').trim();
+        if (SHA_RE.test(sha)) return sha;
+      } catch {
+        // Ignore transient read error.
+      }
+    }
+  }
+  const packed = path.join(commonDir, 'packed-refs');
+  if (existsSync(packed)) {
+    try {
+      for (const line of readFileSync(packed, 'utf-8').split('\n')) {
+        if (!line || line.startsWith('#') || line.startsWith('^')) continue;
+        const space = line.indexOf(' ');
+        if (space !== -1 && line.slice(space + 1).trim() === fullRef) {
+          const sha = line.slice(0, space).trim();
+          if (SHA_RE.test(sha)) return sha;
+        }
+      }
+    } catch {
+      // Ignore transient read error.
+    }
+  }
+  return null;
+};
+
+const countPrivateAhead = (root) => {
+  const meta = resolveGitMetaFast(root, PRIVATE_DIR);
+  if (meta) {
+    try {
+      const rawHead = readFileSync(
+        path.join(meta.gitDir, 'HEAD'),
+        'utf-8'
+      ).trim();
+      const headSha = SHA_RE.test(rawHead)
+        ? rawHead
+        : /^ref:\s*(.+)$/u.test(rawHead)
+          ? readRefShaFast(
+              meta.gitDir,
+              meta.commonDir,
+              /^ref:\s*(.+)$/u.exec(rawHead)[1].trim()
+            )
+          : null;
+      const upstreamSha = readRefShaFast(meta.gitDir, meta.commonDir, UPSTREAM);
+      if (headSha && upstreamSha && headSha === upstreamSha) return 0;
+    } catch {
+      // Fall back to git rev-list.
+    }
+  }
+  const ahead = privateGit(root, ['rev-list', '--count', `${UPSTREAM}..HEAD`]);
+  return ahead.status === 0 ? Number(ahead.stdout.trim()) : 0;
+};
+
 // init points core.excludesFile at .gitprivate only once .git-private exists,
 // so the setting marks a team clone.
 export const isTeamClone = (root) => {
+  const meta = resolveGitMetaFast(root, '.git');
+  if (meta) {
+    const configPath = path.join(meta.commonDir, 'config');
+    if (existsSync(configPath)) {
+      const text = readFileSync(configPath, 'utf-8');
+      if (!/^\s*\[include/imu.test(text)) {
+        let inCore = false;
+        let found = null;
+        for (const rawLine of text.split(/\r?\n/u)) {
+          const line = rawLine.replace(/[;#].*$/u, '').trim();
+          if (!line) continue;
+          const sec = /^\[([^\]]+)\]$/u.exec(line);
+          if (sec) {
+            inCore = sec[1].trim().toLowerCase() === 'core';
+            continue;
+          }
+          if (!inCore) continue;
+          const kv = /^excludesfile\s*=\s*(.*)$/iu.exec(line);
+          if (kv) found = kv[1].trim().replace(/^"(.*)"$/u, '$1');
+        }
+        if (found !== null) {
+          return found === PRIVATE_LIST || found.endsWith(`/${PRIVATE_LIST}`);
+        }
+        // Only fall back to git config if local config did not set it (global config might).
+      }
+    }
+  }
   const list = run(root, [
     'config',
     '--get',
@@ -70,11 +178,10 @@ export const unsaved = (root) => {
     privateMust(root, ['diff', '-z', '--name-only', 'HEAD'])
   );
   const added = newPrivateFiles(root);
-  const ahead = privateGit(root, ['rev-list', '--count', `${UPSTREAM}..HEAD`]);
   return {
     added,
     edited,
-    unpushed: ahead.status === 0 ? Number(ahead.stdout.trim()) : 0,
+    unpushed: countPrivateAhead(root),
   };
 };
 
@@ -211,8 +318,7 @@ export const checkPrePush = (root, stdinText) => {
 export const privateStatus = (root) => {
   if (!isSplit(root)) return [];
   const added = newPrivateFiles(root);
-  const ahead = privateGit(root, ['rev-list', '--count', `${UPSTREAM}..HEAD`]);
-  const unpushed = ahead.status === 0 ? Number(ahead.stdout.trim()) : 0;
+  const unpushed = countPrivateAhead(root);
   const lines = [
     ...privateMust(root, ['status', '--short'])
       .split('\n')

@@ -2,9 +2,11 @@ import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -64,21 +66,138 @@ const HOOK_MARK = 'tooling/scripts/git-private.mjs hook';
 const PROBED = 'git-private.unreadable';
 const DAY = 24 * 60 * 60 * 1000;
 
-const checkoutRoot = (cwd = process.cwd()) =>
-  must(cwd, ['rev-parse', '--show-toplevel']).trim();
-const mainCheckout = (root) =>
-  path.dirname(
+const resolveGitMetaFast = (root, entryName = '.git') => {
+  const entry = path.join(root, entryName);
+  try {
+    const st = lstatSync(entry);
+    let gitDir = entry;
+    if (st.isFile()) {
+      const match = /^gitdir:\s*(.+)$/mu.exec(readFileSync(entry, 'utf-8'));
+      if (!match) return null;
+      gitDir = path.resolve(path.dirname(entry), match[1].trim());
+    } else if (!st.isDirectory()) {
+      return null;
+    }
+    const commonFile = path.join(gitDir, 'commondir');
+    const commonDir = existsSync(commonFile)
+      ? path.resolve(gitDir, readFileSync(commonFile, 'utf-8').trim())
+      : gitDir;
+    return { commonDir, gitDir };
+  } catch {
+    return null;
+  }
+};
+
+const checkoutRoot = (cwd = process.cwd()) => {
+  if (existsSync(path.join(cwd, '.git'))) {
+    try {
+      return realpathSync(cwd);
+    } catch {
+      return path.resolve(cwd);
+    }
+  }
+  return must(cwd, ['rev-parse', '--show-toplevel']).trim();
+};
+const mainCheckout = (root) => {
+  const meta = resolveGitMetaFast(root, '.git');
+  if (meta) return path.dirname(meta.commonDir);
+  return path.dirname(
     must(root, [
       'rev-parse',
       '--path-format=absolute',
       '--git-common-dir',
     ]).trim()
   );
+};
+
+const readConfigValueFast = (configPath, section, key) => {
+  const text = readOptionalText(configPath);
+  if (text === null || /^\s*\[include/imu.test(text)) return undefined;
+  let currentSection = '';
+  let found = null;
+  for (const rawLine of text.split(/\r?\n/u)) {
+    const line = rawLine.replace(/[;#].*$/u, '').trim();
+    if (!line) continue;
+    const secMatch = /^\[([^\]]+)\]$/u.exec(line);
+    if (secMatch) {
+      currentSection = secMatch[1].trim().toLowerCase();
+      continue;
+    }
+    if (currentSection !== section.toLowerCase()) continue;
+    const kv = /^([a-z0-9-]+)\s*=\s*(.*)$/iu.exec(line);
+    if (kv && kv[1].toLowerCase() === key.toLowerCase()) {
+      found = kv[2].trim().replace(/^"(.*)"$/u, '$1');
+    }
+  }
+  return found;
+};
+
+const readHeadInfoFast = (root, entryName = '.git') => {
+  const meta = resolveGitMetaFast(root, entryName);
+  if (!meta) return null;
+  try {
+    const head = readFileSync(path.join(meta.gitDir, 'HEAD'), 'utf-8').trim();
+    const refMatch = /^ref:\s*(.+)$/u.exec(head);
+    if (refMatch) {
+      const ref = refMatch[1].trim();
+      const branch = ref.startsWith('refs/heads/')
+        ? ref.slice('refs/heads/'.length)
+        : '';
+      const sha = readRefShaFast(meta.gitDir, meta.commonDir, ref);
+      return { branch, commonDir: meta.commonDir, gitDir: meta.gitDir, sha };
+    }
+    if (/^[0-9a-f]{40,64}$/u.test(head)) {
+      return {
+        branch: '',
+        commonDir: meta.commonDir,
+        gitDir: meta.gitDir,
+        sha: head,
+      };
+    }
+  } catch {
+    // Fall back to git.
+  }
+  return null;
+};
+
+const readRefShaFast = (gitDir, commonDir, fullRef) => {
+  for (const base of [gitDir, commonDir]) {
+    const p = path.join(base, fullRef);
+    if (existsSync(p)) {
+      const sha = readOptionalText(p)?.trim();
+      if (sha && /^[0-9a-f]{40,64}$/u.test(sha)) return sha;
+    }
+  }
+  const packed = readOptionalText(path.join(commonDir, 'packed-refs'));
+  if (packed) {
+    for (const line of packed.split('\n')) {
+      if (!line || line.startsWith('#') || line.startsWith('^')) continue;
+      const space = line.indexOf(' ');
+      if (space !== -1 && line.slice(space + 1).trim() === fullRef) {
+        const sha = line.slice(0, space).trim();
+        if (/^[0-9a-f]{40,64}$/u.test(sha)) return sha;
+      }
+    }
+  }
+  return null;
+};
 
 // Git reads a relative path from each worktree's root, so a branch that adds a
 // private entry ignores its file before the entry reaches the main checkout.
-const pointAtOwnList = (root) =>
+const pointAtOwnList = (root) => {
+  const meta = resolveGitMetaFast(root, '.git');
+  if (
+    meta &&
+    readConfigValueFast(
+      path.join(meta.commonDir, 'config'),
+      'core',
+      'excludesFile'
+    ) === PRIVATE_LIST
+  ) {
+    return;
+  }
   must(root, ['config', 'core.excludesFile', PRIVATE_LIST]);
+};
 
 export const restore = (root) => {
   if (!isSplit(root)) return 0;
@@ -90,14 +209,28 @@ export const restore = (root) => {
   return entries(missing).length;
 };
 
-const autosaveRef = (root) =>
-  AUTOSAVE +
-  (privateGit(root, [
-    'symbolic-ref',
-    '--quiet',
-    '--short',
-    'HEAD',
-  ]).stdout.trim() || 'detached');
+const autosaveRef = (root) => {
+  const meta = resolveGitMetaFast(root, PRIVATE_DIR);
+  if (meta) {
+    try {
+      const head = readFileSync(path.join(meta.gitDir, 'HEAD'), 'utf-8').trim();
+      const match = /^ref:\s*refs\/heads\/(.+)$/u.exec(head);
+      if (match) return AUTOSAVE + match[1];
+      if (/^[0-9a-f]{40,64}$/u.test(head)) return `${AUTOSAVE}detached`;
+    } catch {
+      // Fall back to git symbolic-ref.
+    }
+  }
+  return (
+    AUTOSAVE +
+    (privateGit(root, [
+      'symbolic-ref',
+      '--quiet',
+      '--short',
+      'HEAD',
+    ]).stdout.trim() || 'detached')
+  );
+};
 
 // A save never records a deletion, and while HEAD stays put each save starts
 // from the last one, so git commands that removed private files from disk
@@ -255,12 +388,19 @@ const removeStrayLefthookPrepareCommitMsg = (root, folder) => {
 };
 
 const installHooks = (root) => {
-  const folder = must(root, [
-    'rev-parse',
-    '--path-format=absolute',
-    '--git-path',
-    'hooks',
-  ]).trim();
+  const meta = resolveGitMetaFast(root, '.git');
+  const configText = meta
+    ? readOptionalText(path.join(meta.commonDir, 'config'))
+    : null;
+  const folder =
+    meta && configText !== null && !/\bhooksPath\b/iu.test(configText)
+      ? path.join(meta.commonDir, 'hooks')
+      : must(root, [
+          'rev-parse',
+          '--path-format=absolute',
+          '--git-path',
+          'hooks',
+        ]).trim();
   const skipped = [];
   for (const name of HOOKS) {
     const file = path.join(folder, name);
@@ -356,11 +496,18 @@ export const start = (root, { remote = REMOTE } = {}) => {
     pointAtOwnList(main);
     installHooks(main);
   }
-  privateMust(main, [
-    'config',
-    'merge.main-sync.driver',
-    'node tooling/scripts/main-sync.mjs --merge %O %A %B',
-  ]);
+  const mainSyncDriver = 'node tooling/scripts/main-sync.mjs --merge %O %A %B';
+  const privMeta = resolveGitMetaFast(main, PRIVATE_DIR);
+  if (
+    !privMeta ||
+    readConfigValueFast(
+      path.join(privMeta.commonDir, 'config'),
+      'merge "main-sync"',
+      'driver'
+    ) !== mainSyncDriver
+  ) {
+    privateMust(main, ['config', 'merge.main-sync.driver', mainSyncDriver]);
+  }
   if (main === root) return null;
   if (isSplit(root)) followBranch(root);
   return attach(root);
@@ -370,13 +517,19 @@ export const start = (root, { remote = REMOTE } = {}) => {
 // attach gives the private half too, then moves the worktree onto the
 // session's branch at a newer next and leaves the private half behind.
 const followBranch = (root) => {
-  const branch = must(root, ['branch', '--show-current']).trim();
-  const held = privateGit(root, [
-    'symbolic-ref',
-    '--quiet',
-    '--short',
-    'HEAD',
-  ]).stdout.trim();
+  const pubHead = readHeadInfoFast(root, '.git');
+  const privHead = readHeadInfoFast(root, PRIVATE_DIR);
+  const branch = pubHead
+    ? pubHead.branch
+    : must(root, ['branch', '--show-current']).trim();
+  const held = privHead
+    ? privHead.branch
+    : privateGit(root, [
+        'symbolic-ref',
+        '--quiet',
+        '--short',
+        'HEAD',
+      ]).stdout.trim();
   if (!branch || !held || branch === held) return;
   fetchPrivate(root);
   const ownCommit = privateGit(root, [
@@ -390,11 +543,8 @@ const followBranch = (root) => {
   if (ownCommit || !unchanged('--cached') || !unchanged('--diff-filter=d')) {
     return;
   }
-  const base =
-    pairedCommit(
-      mainCheckout(root),
-      must(root, ['rev-parse', 'HEAD']).trim()
-    ) ?? UPSTREAM;
+  const headSha = pubHead?.sha ?? must(root, ['rev-parse', 'HEAD']).trim();
+  const base = pairedCommit(mainCheckout(root), headSha) ?? UPSTREAM;
   privateMust(root, [
     'checkout',
     '--quiet',
@@ -419,29 +569,31 @@ export const attach = (root) => {
   const shared = (args, options) =>
     run(main, [`--git-dir=${folder}`, ...args], options);
   shared(STALL_LIMITED_FETCH);
-  const base =
-    pairedCommit(main, must(root, ['rev-parse', 'HEAD']).trim()) ??
-    (shared(['rev-parse', '--verify', '--quiet', UPSTREAM]).status === 0
-      ? UPSTREAM
-      : BRANCH);
-  const branch = must(root, ['branch', '--show-current']).trim();
+  const pubHead = readHeadInfoFast(root, '.git');
+  const headSha = pubHead?.sha ?? must(root, ['rev-parse', 'HEAD']).trim();
+  const hasUpstream =
+    Boolean(readRefShaFast(folder, folder, UPSTREAM)) ||
+    shared(['rev-parse', '--verify', '--quiet', UPSTREAM]).status === 0;
+  const base = pairedCommit(main, headSha) ?? (hasUpstream ? UPSTREAM : BRANCH);
+  const branch = pubHead
+    ? pubHead.branch
+    : must(root, ['branch', '--show-current']).trim();
   const scratch = mkdtempSync(path.join(tmpdir(), 'git-private-'));
   try {
     const target = path.join(scratch, path.basename(root));
     const known =
       branch &&
-      shared(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
-        .status === 0;
+      (Boolean(readRefShaFast(folder, folder, `refs/heads/${branch}`)) ||
+        shared(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+          .status === 0);
     // Public git keeps one worktree per branch, so a linked private record that
     // holds the branch is stale: its worktree went without detach. The main
     // checkout's private branch does not follow its public one, so it still
     // refuses.
-    const mainBranch = shared([
-      'symbolic-ref',
-      '--quiet',
-      '--short',
-      'HEAD',
-    ]).stdout.trim();
+    const mainPrivHead = readHeadInfoFast(main, PRIVATE_DIR);
+    const mainBranch = mainPrivHead
+      ? mainPrivHead.branch
+      : shared(['symbolic-ref', '--quiet', '--short', 'HEAD']).stdout.trim();
     const added = shared([
       'worktree',
       'add',

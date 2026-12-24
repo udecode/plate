@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { parse } from '@babel/parser';
-
 import { assertNoPrivatePlateDeclarationBrands } from './check-package-declaration-brands.mjs';
+
+let cachedBabelParse;
+const loadBabelParse = () =>
+  (cachedBabelParse ??= createRequire(import.meta.url)('@babel/parser').parse);
 
 const runtimeExtensionPattern = /\.(?:c|m)?js$/;
 const topLevelAwaitBoundaryTypes = new Set([
@@ -476,7 +479,7 @@ function assertRuntimeImportBoundary(
 
 function parseRuntimeModule(source, filePath) {
   try {
-    return parse(source, {
+    return loadBabelParse()(source, {
       allowAwaitOutsideFunction: true,
       allowReturnOutsideFunction: true,
       errorRecovery: false,

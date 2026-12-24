@@ -52,8 +52,18 @@ const DEV_SOURCE_OUTPUTS = [
 ];
 
 const require = createRequire(import.meta.url);
-const nextPackagePath = require.resolve('next/package.json');
-const nextCli = path.join(path.dirname(nextPackagePath), 'dist', 'bin', 'next');
+const resolveNextCli = (appRoot) => {
+  let nextPackagePath;
+  try {
+    nextPackagePath = require.resolve('next/package.json');
+  } catch (error) {
+    if (!appRoot) throw error;
+    nextPackagePath = createRequire(path.join(appRoot, 'package.json')).resolve(
+      'next/package.json'
+    );
+  }
+  return path.join(path.dirname(nextPackagePath), 'dist', 'bin', 'next');
+};
 
 const maxMtimeMs = (targetPath) => {
   let latest = 0;
@@ -537,7 +547,7 @@ export const startManagedWwwServer = async ({
   const child = spawn(
     process.execPath,
     [
-      nextCli,
+      resolveNextCli(appRoot),
       nextSubcommand,
       '--hostname',
       requestedHost,
