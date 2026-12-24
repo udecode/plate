@@ -184,6 +184,7 @@ const KEYBOARD_TOOLBAR_MIN_UPWARD_MENU_SPACE = 120;
 type KeyboardToolbarBounds = {
   insetLeft: number;
   insetRight: number;
+  keyboardOpen: boolean;
   maxWidth: number;
   menuMaxHeight: number;
   menuSide: 'bottom' | 'top';
@@ -209,7 +210,9 @@ function readViewportBottom(view: Window | null) {
 
   const viewport = view.visualViewport;
 
-  return viewport ? viewport.offsetTop + viewport.height : view.innerHeight;
+  return viewport
+    ? Math.max(0, viewport.offsetTop) + viewport.height
+    : view.innerHeight;
 }
 
 function readKeyboardToolbarBounds(
@@ -221,6 +224,7 @@ function readKeyboardToolbarBounds(
     return {
       insetLeft: KEYBOARD_TOOLBAR_INSET_X,
       insetRight: KEYBOARD_TOOLBAR_INSET_X,
+      keyboardOpen: false,
       maxWidth: 0,
       menuMaxHeight: 240,
       menuSide: 'top',
@@ -286,6 +290,7 @@ function readKeyboardToolbarBounds(
   return {
     insetLeft,
     insetRight,
+    keyboardOpen: softKeyboardUp(view.document),
     maxWidth: Math.max(
       0,
       Math.round(boundRight - boundLeft - KEYBOARD_TOOLBAR_INSET_X * 2)
@@ -304,6 +309,7 @@ function sameKeyboardToolbarBounds(
   return (
     a.insetLeft === b.insetLeft &&
     a.insetRight === b.insetRight &&
+    a.keyboardOpen === b.keyboardOpen &&
     a.maxWidth === b.maxWidth &&
     a.menuMaxHeight === b.menuMaxHeight &&
     a.menuSide === b.menuSide &&
@@ -380,68 +386,27 @@ function KeyboardToolbar({
       (!readOnly && hasNodeSelection) ||
       hasDomSelection);
   const canvas = findKeyboardToolbarCanvas(editableElement);
-  const barPressingRef = React.useRef(false);
-  const barPressReleaseTimerRef = React.useRef<
-    ReturnType<typeof globalThis.setTimeout> | undefined
-  >(undefined);
-  const holdAnchorRef = React.useRef(barFocused || ownedOverlayOpen);
   const [bounds, setBounds] = React.useState<KeyboardToolbarBounds>(() =>
     readKeyboardToolbarBounds(ownerView, canvas, null)
   );
-  const keyboardOpen = React.useSyncExternalStore(
-    React.useCallback(
-      (onChange) => subscribeViewport(ownerView, onChange),
-      [ownerView]
-    ),
-    () => softKeyboardUp(ownerDoc ?? undefined),
-    () => false
-  );
-
-  useIsomorphicLayoutEffect(() => {
-    holdAnchorRef.current = barFocused || ownedOverlayOpen;
-  }, [barFocused, ownedOverlayOpen]);
-
-  React.useEffect(
-    () => () => {
-      globalThis.clearTimeout(barPressReleaseTimerRef.current);
-      barPressingRef.current = false;
-    },
-    []
-  );
-
-  const handleBarPressStart = React.useCallback(() => {
-    barPressingRef.current = true;
-    globalThis.clearTimeout(barPressReleaseTimerRef.current);
-
-    if (!ownerView) return;
-
-    const release = () => {
-      ownerView.removeEventListener('pointerup', release, true);
-      ownerView.removeEventListener('pointercancel', release, true);
-      ownerView.removeEventListener('touchend', release, true);
-      ownerView.removeEventListener('touchcancel', release, true);
-      barPressReleaseTimerRef.current = globalThis.setTimeout(() => {
-        barPressingRef.current = false;
-        barPressReleaseTimerRef.current = undefined;
-      }, 0);
-    };
-
-    ownerView.addEventListener('pointerup', release, true);
-    ownerView.addEventListener('pointercancel', release, true);
-    ownerView.addEventListener('touchend', release, true);
-    ownerView.addEventListener('touchcancel', release, true);
-  }, [ownerView]);
 
   useIsomorphicLayoutEffect(() => {
     if (!open || !ownerView || !ownerDoc) {
       return undefined;
     }
 
-    const syncBounds = () => {
-      if (barPressingRef.current || holdAnchorRef.current) {
-        return;
-      }
+    const unwatchViewport = watchViewport(ownerDoc);
+    let settleFrame = 0;
+    const settleTimers = new Set<ReturnType<typeof globalThis.setTimeout>>();
 
+    const clearSettle = () => {
+      ownerView.cancelAnimationFrame(settleFrame);
+      settleFrame = 0;
+      for (const timer of settleTimers) globalThis.clearTimeout(timer);
+      settleTimers.clear();
+    };
+
+    const syncBounds = () => {
       const next = readKeyboardToolbarBounds(ownerView, canvas, barRef.current);
 
       setBounds((prev) =>
@@ -449,9 +414,32 @@ function KeyboardToolbar({
       );
     };
 
-    syncBounds();
+    const scheduleSettle = () => {
+      clearSettle();
+      settleFrame = ownerView.requestAnimationFrame(() => {
+        settleFrame = 0;
+        syncBounds();
+      });
+      for (const delay of [150, 350, 600]) {
+        const timer = globalThis.setTimeout(() => {
+          settleTimers.delete(timer);
+          syncBounds();
+        }, delay);
+        settleTimers.add(timer);
+      }
+    };
 
-    const unsubscribeViewport = subscribeViewport(ownerView, syncBounds);
+    const onViewportChange = () => {
+      syncBounds();
+      scheduleSettle();
+    };
+
+    syncBounds();
+    scheduleSettle();
+
+    const unsubscribeViewport = subscribeViewport(ownerView, onViewportChange);
+    ownerDoc.addEventListener('focusin', scheduleSettle, true);
+    ownerDoc.addEventListener('focusout', scheduleSettle, true);
     const ResizeObserverCtor = ownerView.ResizeObserver ?? ResizeObserver;
     const observer = ResizeObserverCtor
       ? new ResizeObserverCtor(syncBounds)
@@ -463,16 +451,14 @@ function KeyboardToolbar({
     }
 
     return () => {
+      clearSettle();
       unsubscribeViewport();
+      ownerDoc.removeEventListener('focusin', scheduleSettle, true);
+      ownerDoc.removeEventListener('focusout', scheduleSettle, true);
       observer?.disconnect();
+      unwatchViewport?.();
     };
-  }, [barFocused, canvas, open, ownedOverlayOpen, ownerDoc, ownerView]);
-
-  React.useEffect(() => {
-    if (!open || !ownerDoc) return undefined;
-
-    return watchViewport(ownerDoc);
-  }, [open, ownerDoc]);
+  }, [canvas, open, ownerDoc, ownerView]);
 
   React.useEffect(() => {
     const bar = barRef.current;
@@ -762,12 +748,10 @@ function KeyboardToolbar({
           data-editor-keep-selection-visible=""
           data-slot="keyboard-toolbar"
           onOverlayOpenChange={setOwnedOverlayOpen}
-          onPointerDownCapture={handleBarPressStart}
-          onTouchStartCapture={handleBarPressStart}
           style={toolbarStyle}
           className={cn(
             'fixed right-[max(var(--keyboard-toolbar-right,0.5rem),env(safe-area-inset-right))] left-[max(var(--keyboard-toolbar-left,0.5rem),env(safe-area-inset-left))] z-50 mx-auto no-scrollbar w-fit touch-pan-x overflow-x-auto overscroll-none rounded-full border border-border/80 bg-popover/90 px-2 whitespace-nowrap shadow-lg backdrop-blur-md [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden',
-            keyboardOpen
+            bounds.keyboardOpen
               ? '-translate-y-full'
               : '-translate-y-[calc(100%+env(safe-area-inset-bottom))]',
             bounds.shortViewport ? 'min-h-10 py-0.5' : 'min-h-11 py-1'

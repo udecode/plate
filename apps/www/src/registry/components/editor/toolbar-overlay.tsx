@@ -766,12 +766,46 @@ function getFlatTreeParent(element: Element): Element | null {
   return parent instanceof Element ? parent : null;
 }
 
-function clippingBoxes(toolbar: HTMLElement) {
-  const boxes: Element[] = [toolbar];
+function clippingBoxes(toolbar: HTMLElement, host?: Element | null) {
+  const boxes: Element[] = [];
   const doc = toolbar.ownerDocument;
   const view = doc?.defaultView;
 
-  if (!view) return boxes;
+  if (!view) return [toolbar];
+
+  if (host) {
+    let { position } = view.getComputedStyle(host);
+
+    for (
+      let element = getFlatTreeParent(host);
+      element &&
+      element !== toolbar &&
+      element !== doc.body &&
+      element !== doc.documentElement;
+      element = getFlatTreeParent(element)
+    ) {
+      const style = view.getComputedStyle(element);
+      const escapes =
+        (position === 'fixed' ||
+          (position === 'absolute' &&
+            !POSITIONED_PATTERN.test(style.position))) &&
+        !isContainingBlock(style);
+
+      if (escapes) continue;
+
+      ({ position } = style);
+
+      if (
+        style.display !== 'contents' &&
+        style.display !== 'inline' &&
+        CLIPPING_OVERFLOW_PATTERN.test(style.overflowX)
+      ) {
+        boxes.push(element);
+      }
+    }
+  }
+
+  boxes.push(toolbar);
 
   let { position } = view.getComputedStyle(toolbar);
 
@@ -801,6 +835,31 @@ function clippingBoxes(toolbar: HTMLElement) {
   }
 
   return boxes;
+}
+
+function findHorizontalScroller(
+  toolbar: HTMLElement,
+  target: EventTarget | null
+): HTMLElement {
+  if (!isNodeTarget(toolbar, target)) return toolbar;
+
+  const HTMLElementCtor =
+    toolbar.ownerDocument?.defaultView?.HTMLElement ?? HTMLElement;
+  let element: Element | null =
+    target.nodeType === 1 ? (target as Element) : target.parentElement;
+
+  while (element && element !== toolbar) {
+    if (
+      element instanceof HTMLElementCtor &&
+      element.scrollWidth > element.clientWidth + 1
+    ) {
+      return element;
+    }
+
+    element = getFlatTreeParent(element);
+  }
+
+  return toolbar;
 }
 
 function shownShare(boxes: Element[], host: Element | null) {
@@ -919,21 +978,28 @@ export function useToolbarTouchDismiss(
       }
 
       const doc = toolbar.ownerDocument;
+      const scroller = findHorizontalScroller(toolbar, event.target);
       const startX = 'clientX' in event ? Number(event.clientX) : 0;
       const startY = 'clientY' in event ? Number(event.clientY) : 0;
-      const startScrollLeft = toolbar.scrollLeft;
+      const startScrollLeft = scroller.scrollLeft;
+      const startToolbarScrollLeft = toolbar.scrollLeft;
       let moved = false;
 
       const stop = () => {
         doc.removeEventListener('touchmove', onTouchMove, true);
         doc.removeEventListener('touchend', onTouchEnd, true);
         doc.removeEventListener('touchcancel', onTouchCancel, true);
-        toolbar.removeEventListener('scroll', onScroll);
+        toolbar.removeEventListener('scroll', onScroll, true);
         if (cleanupRef.current === stop) cleanupRef.current = null;
       };
 
       const onScroll = () => {
-        if (toolbar.scrollLeft !== startScrollLeft) moved = true;
+        if (
+          scroller.scrollLeft !== startScrollLeft ||
+          toolbar.scrollLeft !== startToolbarScrollLeft
+        ) {
+          moved = true;
+        }
       };
 
       const onTouchMove = (moveEvent: TouchEvent) => {
@@ -949,7 +1015,10 @@ export function useToolbarTouchDismiss(
       };
 
       const onTouchEnd = (endEvent: TouchEvent) => {
-        const didMove = moved || toolbar.scrollLeft !== startScrollLeft;
+        const didMove =
+          moved ||
+          scroller.scrollLeft !== startScrollLeft ||
+          toolbar.scrollLeft !== startToolbarScrollLeft;
 
         stop();
         if (!didMove) onTapDismissRef.current(endEvent);
@@ -965,7 +1034,10 @@ export function useToolbarTouchDismiss(
       });
       doc.addEventListener('touchend', onTouchEnd, true);
       doc.addEventListener('touchcancel', onTouchCancel, true);
-      toolbar.addEventListener('scroll', onScroll, { passive: true });
+      toolbar.addEventListener('scroll', onScroll, {
+        capture: true,
+        passive: true,
+      });
       cleanupRef.current = stop;
 
       return true;
@@ -989,13 +1061,30 @@ export function useToolbarScrollDismiss(
   React.useEffect(() => {
     if (!open || !toolbar) return undefined;
 
-    const boxes = clippingBoxes(toolbar);
+    const boxes = clippingBoxes(toolbar, hostRef.current);
+    const ElementCtor = toolbar.ownerDocument?.defaultView?.Element ?? Element;
     let lastShare = shownShare(boxes, hostRef.current);
-    const onScroll = () => {
-      const share = shownShare(boxes, hostRef.current);
+    const onScroll = (event: Event) => {
+      const host = hostRef.current;
+      const { target } = event;
+
+      if (
+        target !== toolbar &&
+        (!host || !(target instanceof ElementCtor) || !target.contains(host))
+      ) {
+        return;
+      }
+
+      const activeBoxes =
+        target instanceof ElementCtor &&
+        target !== toolbar &&
+        !boxes.includes(target)
+          ? [target, ...boxes]
+          : boxes;
+      const share = shownShare(activeBoxes, host);
 
       if (share < 0.5 && share < lastShare) {
-        toolbar.removeEventListener('scroll', onScroll);
+        toolbar.removeEventListener('scroll', onScroll, true);
         closeRef.current();
 
         return;
@@ -1004,9 +1093,12 @@ export function useToolbarScrollDismiss(
       lastShare = share;
     };
 
-    toolbar.addEventListener('scroll', onScroll, { passive: true });
+    toolbar.addEventListener('scroll', onScroll, {
+      capture: true,
+      passive: true,
+    });
 
-    return () => toolbar.removeEventListener('scroll', onScroll);
+    return () => toolbar.removeEventListener('scroll', onScroll, true);
   }, [hostRef, open, toolbar]);
 
   return toolbar;
@@ -1021,9 +1113,21 @@ export function useToolbarOverlayTrigger(
     props['aria-haspopup'] !== undefined && props['aria-haspopup'] !== false;
   const open =
     props['aria-expanded'] === true || props['aria-expanded'] === 'true';
+  const openRef = React.useRef(open);
   const registeredRef = React.useRef(false);
+  const releaseCleanupRef = React.useRef<(() => void) | null>(null);
+
+  React.useInsertionEffect(() => {
+    openRef.current = open;
+  });
+
+  const clearPendingRelease = React.useCallback(() => {
+    releaseCleanupRef.current?.();
+    releaseCleanupRef.current = null;
+  }, []);
 
   React.useEffect(() => {
+    clearPendingRelease();
     if (ownsOverlay) {
       registeredRef.current = true;
       reportOverlayOpen(overlayId, open);
@@ -1031,21 +1135,49 @@ export function useToolbarOverlayTrigger(
       registeredRef.current = false;
       reportOverlayOpen(overlayId, false);
     }
-  }, [open, overlayId, ownsOverlay, reportOverlayOpen]);
+  }, [clearPendingRelease, open, overlayId, ownsOverlay, reportOverlayOpen]);
 
   React.useEffect(
     () => () => {
+      clearPendingRelease();
       if (registeredRef.current) reportOverlayOpen(overlayId, false);
     },
-    [overlayId, reportOverlayOpen]
+    [clearPendingRelease, overlayId, reportOverlayOpen]
   );
 
   return {
     cancelled: () => {
-      if (ownsOverlay && !open) reportOverlayOpen(overlayId, false);
+      clearPendingRelease();
+      if (ownsOverlay && !openRef.current) reportOverlayOpen(overlayId, false);
     },
-    opening: () => {
-      if (ownsOverlay) reportOverlayOpen(overlayId, true);
+    opening: (view?: Window | null) => {
+      if (!ownsOverlay || openRef.current) return;
+
+      registeredRef.current = true;
+      reportOverlayOpen(overlayId, true);
+      clearPendingRelease();
+
+      const targetView =
+        view ?? (typeof window === 'undefined' ? null : window);
+      let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+      const releaseNow = () => {
+        clearPendingRelease();
+        if (!openRef.current) reportOverlayOpen(overlayId, false);
+      };
+      const onPointerEnd = () => {
+        globalThis.clearTimeout(timer);
+        timer = globalThis.setTimeout(releaseNow, 0);
+      };
+
+      // Release optimistic hold immediately after pointerup (or 250ms fallback) if the press aborted without opening.
+      timer = globalThis.setTimeout(releaseNow, 250);
+      targetView?.addEventListener('pointerup', onPointerEnd, true);
+      targetView?.addEventListener('pointercancel', onPointerEnd, true);
+      releaseCleanupRef.current = () => {
+        globalThis.clearTimeout(timer);
+        targetView?.removeEventListener('pointerup', onPointerEnd, true);
+        targetView?.removeEventListener('pointercancel', onPointerEnd, true);
+      };
     },
   };
 }
@@ -1079,7 +1211,7 @@ export function useToolbarOverlayButtonProps<
   return {
     onKeyDown: (event: TKey) => {
       if (!disabled && ['Enter', ' ', 'ArrowDown'].includes(event.key)) {
-        overlayTrigger.opening();
+        overlayTrigger.opening(getOwnerWindow(event.currentTarget));
       }
 
       onKeyDown?.(event);
@@ -1094,7 +1226,7 @@ export function useToolbarOverlayButtonProps<
     },
     onPointerDown: (event: TPointer) => {
       if (!disabled && event.button === 0 && !event.ctrlKey) {
-        overlayTrigger.opening();
+        overlayTrigger.opening(getOwnerWindow(event.currentTarget));
       }
 
       onPointerDown?.(event);

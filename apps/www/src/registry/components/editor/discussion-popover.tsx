@@ -256,6 +256,8 @@ const sameViewportStyle = (
     left.maxWidth === right.maxWidth &&
     left.paddingBottom === right.paddingBottom &&
     left.right === right.right &&
+    left.top === right.top &&
+    left.transform === right.transform &&
     left.width === right.width);
 
 const isInsideNestedCommentBoundary = (
@@ -349,19 +351,57 @@ function DiscussionSheet({
     openRef.current = onOpen;
   });
 
-  // Pin the top-layer dialog to the visual viewport both horizontally (against
-  // page overflow/pan) and vertically (above mobile soft keyboards, where iOS
-  // leaves fixed bottom:0 and dvh behind the keyboard).
+  // Closing before React removes the node lets the browser restore focus.
+  // Run showModal before viewport measurement so dialog.offsetHeight is readable on frame 1.
+  useIsomorphicLayoutEffect(() => {
+    const dialog = dialogRef.current;
+
+    if (!dialog) return undefined;
+
+    try {
+      if (!dialog.open) dialog.showModal();
+    } catch {
+      dialog.setAttribute('open', '');
+    }
+    ref.current?.focus({ preventScroll: true });
+    openRef.current();
+
+    // The panel fills the dialog, so only a backdrop tap targets the dialog.
+    // Escape is the keyboard path, through `cancel`.
+    const onBackdropClick = (event: MouseEvent) => {
+      if (event.target === dialog) dismissRef.current();
+    };
+
+    dialog.addEventListener('click', onBackdropClick);
+
+    return () => {
+      dialog.removeEventListener('click', onBackdropClick);
+      if (dialog.open) dialog.close();
+    };
+  }, [ref]);
+
+  // Pin the top-layer dialog from visualViewport top instead of fixed bottom,
+  // because iOS viewport-fit=cover anchors fixed bottom:0 to the large viewport
+  // below doc.documentElement.clientHeight and buries the sheet behind the keyboard.
   useIsomorphicLayoutEffect(() => {
     const dialog = dialogRef.current;
     const doc = dialog?.ownerDocument;
     const view = doc?.defaultView;
     const vv = view?.visualViewport;
 
-    if (!doc || !view || !vv) return undefined;
+    if (!dialog || !doc || !view || !vv) return undefined;
 
     const unwatchViewport = watchViewport(doc);
     let revealFrame = 0;
+    let settleFrame = 0;
+    const settleTimers = new Set<ReturnType<typeof globalThis.setTimeout>>();
+
+    const clearSettle = () => {
+      view.cancelAnimationFrame(settleFrame);
+      settleFrame = 0;
+      for (const timer of settleTimers) globalThis.clearTimeout(timer);
+      settleTimers.clear();
+    };
 
     const revealFocusedControl = () => {
       const body = scrollBodyRef.current;
@@ -403,18 +443,34 @@ function DiscussionSheet({
             1 ||
           vv.scale < 1);
 
-      const layoutHeight = doc.documentElement.clientHeight || view.innerHeight;
+      const layoutHeight = Math.max(
+        doc.documentElement.clientHeight || 0,
+        view.innerHeight || 0
+      );
       const visualHeight = Math.floor(vv.height);
       const offsetTop = Math.max(0, Math.round(vv.offsetTop));
-      const bottomInset = Math.max(
-        0,
-        Math.round(layoutHeight - (offsetTop + visualHeight))
-      );
+      const visualBottom = Math.max(0, offsetTop + visualHeight);
+      const bottomInset = Math.max(0, Math.round(layoutHeight - visualBottom));
       const keyboardOpen =
         (vv.scale || 1) <= 1.05 &&
         (softKeyboardUp(doc) || bottomInset > KEYBOARD_BOTTOM_INSET_PX);
       const needsVerticalPin =
         visualHeight > 0 && (keyboardOpen || bottomInset > 1 || offsetTop > 1);
+      const maxHeight = keyboardOpen
+        ? Math.max(SHEET_MIN_HEIGHT_PX, visualHeight - SHEET_TOP_GAP_PX)
+        : Math.max(
+            SHEET_MIN_HEIGHT_PX,
+            Math.min(
+              Math.floor(visualHeight * 0.72),
+              visualHeight - SHEET_TOP_GAP_PX
+            )
+          );
+      const rawDialogHeight =
+        dialog.offsetHeight || dialog.getBoundingClientRect().height;
+      const measuredHeight =
+        rawDialogHeight > 0
+          ? Math.min(Math.ceil(rawDialogHeight), maxHeight)
+          : 0;
 
       const nextStyle: React.CSSProperties | undefined =
         needsHorizontalPin || needsVerticalPin
@@ -428,22 +484,23 @@ function DiscussionSheet({
                   }
                 : undefined),
               ...(needsVerticalPin
-                ? {
-                    bottom: bottomInset,
-                    maxHeight: keyboardOpen
-                      ? Math.max(
-                          SHEET_MIN_HEIGHT_PX,
-                          visualHeight - SHEET_TOP_GAP_PX
-                        )
-                      : Math.max(
-                          SHEET_MIN_HEIGHT_PX,
-                          Math.min(
-                            Math.floor(visualHeight * 0.72),
-                            visualHeight - SHEET_TOP_GAP_PX
-                          )
-                        ),
-                    ...(keyboardOpen ? { paddingBottom: 0 } : undefined),
-                  }
+                ? measuredHeight > 0
+                  ? {
+                      bottom: 'auto',
+                      maxHeight,
+                      top: Math.max(
+                        offsetTop + SHEET_TOP_GAP_PX,
+                        visualBottom - measuredHeight
+                      ),
+                      ...(keyboardOpen ? { paddingBottom: 0 } : undefined),
+                    }
+                  : {
+                      bottom: 'auto',
+                      maxHeight,
+                      top: visualBottom,
+                      transform: 'translateY(-100%)',
+                      ...(keyboardOpen ? { paddingBottom: 0 } : undefined),
+                    }
                 : undefined),
             }
           : undefined;
@@ -455,56 +512,67 @@ function DiscussionSheet({
       if (keyboardOpen) scheduleReveal();
     };
 
+    const scheduleSettle = () => {
+      clearSettle();
+      settleFrame = view.requestAnimationFrame(() => {
+        settleFrame = 0;
+        syncViewport();
+      });
+      for (const delay of [150, 350]) {
+        const timer = globalThis.setTimeout(() => {
+          settleTimers.delete(timer);
+          syncViewport();
+        }, delay);
+        settleTimers.add(timer);
+      }
+    };
+
+    const onViewportChange = () => {
+      syncViewport();
+      scheduleSettle();
+    };
+
+    const onFocusIn = () => {
+      syncViewport();
+      scheduleSettle();
+      scheduleReveal();
+    };
+
+    const ResizeObserverCtor = view.ResizeObserver ?? ResizeObserver;
+    const observer = ResizeObserverCtor
+      ? new ResizeObserverCtor(syncViewport)
+      : null;
+
     syncViewport();
-    vv.addEventListener('resize', syncViewport);
-    vv.addEventListener('scroll', syncViewport);
-    view.addEventListener('resize', syncViewport);
-    view.addEventListener('scroll', syncViewport);
-    dialog.addEventListener('focusin', scheduleReveal);
+    scheduleSettle();
+    observer?.observe(dialog);
+    vv.addEventListener('resize', onViewportChange);
+    vv.addEventListener('scroll', onViewportChange);
+    view.addEventListener('resize', onViewportChange);
+    view.addEventListener('scroll', onViewportChange);
+    dialog.addEventListener('focusin', onFocusIn);
 
     return () => {
+      clearSettle();
       view.cancelAnimationFrame(revealFrame);
+      observer?.disconnect();
       unwatchViewport?.();
-      vv.removeEventListener('resize', syncViewport);
-      vv.removeEventListener('scroll', syncViewport);
-      view.removeEventListener('resize', syncViewport);
-      view.removeEventListener('scroll', syncViewport);
-      dialog.removeEventListener('focusin', scheduleReveal);
+      vv.removeEventListener('resize', onViewportChange);
+      vv.removeEventListener('scroll', onViewportChange);
+      view.removeEventListener('resize', onViewportChange);
+      view.removeEventListener('scroll', onViewportChange);
+      dialog.removeEventListener('focusin', onFocusIn);
     };
   }, []);
-
-  // Closing before React removes the node lets the browser restore focus.
-  useIsomorphicLayoutEffect(() => {
-    const dialog = dialogRef.current;
-
-    if (!dialog) return undefined;
-
-    try {
-      if (!dialog.open) dialog.showModal();
-    } catch {
-      dialog.setAttribute('open', '');
-    }
-    ref.current?.focus({ preventScroll: true });
-    openRef.current();
-
-    // The panel fills the dialog, so only a backdrop tap targets the dialog.
-    // Escape is the keyboard path, through `cancel`.
-    const onBackdropClick = (event: MouseEvent) => {
-      if (event.target === dialog) dismissRef.current();
-    };
-
-    dialog.addEventListener('click', onBackdropClick);
-
-    return () => {
-      dialog.removeEventListener('click', onBackdropClick);
-      if (dialog.open) dialog.close();
-    };
-  }, [ref]);
 
   return createPortal(
     <dialog
       aria-labelledby={titleId}
-      className="fixed inset-x-0 top-auto bottom-0 m-0 hidden max-h-[min(72dvh,calc(100dvh-4.5rem))] w-full max-w-none animate-in flex-col overflow-hidden overscroll-contain rounded-t-2xl border-0 bg-popover p-0 pb-[env(safe-area-inset-bottom)] text-popover-foreground shadow-xl ring-1 ring-border fade-in-0 outline-none [animation-duration:200ms] [animation-timing-function:cubic-bezier(0.32,0.72,0,1)] slide-in-from-bottom-4 backdrop:bg-black/25 open:flex motion-reduce:animate-none"
+      className={cn(
+        'fixed inset-x-0 top-auto bottom-0 m-0 hidden max-h-[min(72dvh,calc(100dvh-4.5rem))] w-full max-w-none flex-col overflow-hidden overscroll-contain rounded-t-2xl border-0 bg-popover p-0 pb-[env(safe-area-inset-bottom)] text-popover-foreground shadow-xl ring-1 ring-border outline-none backdrop:bg-black/25 open:flex motion-reduce:animate-none',
+        !viewportStyle?.transform &&
+          'animate-in fade-in-0 [animation-duration:200ms] [animation-timing-function:cubic-bezier(0.32,0.72,0,1)] slide-in-from-bottom-4'
+      )}
       data-discussion-popover=""
       data-discussion-sheet=""
       data-editor-keep-selection-visible
@@ -520,8 +588,9 @@ function DiscussionSheet({
       }}
       ref={dialogRef}
     >
+      {/* WebKit collapses auto-height column-flex dialogs to 0px when flex children use flex-1 (flex-basis: 0%); flex-auto keeps intrinsic height while still shrinking to scroll under max-height. */}
       <div
-        className="flex min-h-0 flex-1 flex-col outline-none"
+        className="flex min-h-0 flex-auto flex-col outline-none"
         onFocus={onFocus}
         ref={ref}
         tabIndex={-1}
@@ -545,7 +614,7 @@ function DiscussionSheet({
           </Button>
         </div>
         <div
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          className="min-h-0 flex-auto overflow-y-auto overscroll-contain"
           ref={scrollBodyRef}
         >
           {children}

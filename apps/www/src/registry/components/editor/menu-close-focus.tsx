@@ -778,6 +778,44 @@ export function useMenuRoot(
 
   const { keepEditorFocus } = focusRule;
 
+  // Close a touch keyboard-toolbar menu immediately when the editor blurs to body (e.g. iOS Safari Done button), instead of waiting for the soft keyboard animation to finish.
+  React.useEffect(() => {
+    if (!open || !keepEditorFocus || !toolbar) return undefined;
+
+    const ownerDoc =
+      toolbar.ownerDocument ?? triggerRef.current?.ownerDocument ?? null;
+    const ownerView = ownerDoc?.defaultView ?? null;
+
+    if (!ownerDoc || !ownerView) return undefined;
+
+    let pendingFrame = 0;
+    const checkDismiss = () => {
+      if (editor && isEditorFocused(editor)) return;
+
+      const active = getDeepActiveElement(ownerDoc);
+      if (active && active !== ownerDoc.body) return;
+
+      closeWithoutFocus();
+    };
+    const onFocusOut = () => {
+      ownerView.cancelAnimationFrame(pendingFrame);
+      pendingFrame = ownerView.requestAnimationFrame(() => {
+        pendingFrame = 0;
+        checkDismiss();
+      });
+    };
+
+    const vv = ownerView.visualViewport;
+    ownerDoc.addEventListener('focusout', onFocusOut, true);
+    vv?.addEventListener('resize', checkDismiss);
+
+    return () => {
+      ownerView.cancelAnimationFrame(pendingFrame);
+      ownerDoc.removeEventListener('focusout', onFocusOut, true);
+      vv?.removeEventListener('resize', checkDismiss);
+    };
+  }, [closeWithoutFocus, editor, keepEditorFocus, open, toolbar]);
+
   return React.useMemo<MenuRoot>(
     () => ({
       closeWithoutFocus,
