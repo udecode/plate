@@ -218,12 +218,23 @@ const useSurfaceStatistics = (
             }
       );
     };
-    const observer = new MutationObserver(measure);
+    let rafId = 0;
+    const scheduleMeasure = () => {
+      if (rafId !== 0) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        measure();
+      });
+    };
+    const observer = new MutationObserver(scheduleMeasure);
 
     measure();
     observer.observe(root, { childList: true, subtree: true });
 
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== 0) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [isRendering, renderingMode, rootRef, version]);
 
   return statistics;
