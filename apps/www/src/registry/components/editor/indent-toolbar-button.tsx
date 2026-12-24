@@ -1,7 +1,7 @@
 'use client';
 
 import { IndentIcon, OutdentIcon } from 'lucide-react';
-import { isElementNode } from 'platejs';
+import { type ElementNode, isElementNode } from 'platejs';
 import {
   type Editor,
   IndentPlugin,
@@ -68,6 +68,35 @@ const ensureSelection = (editor: Editor) => {
   if (point) editor.update.selection.set(point);
 };
 
+const isLockedTarget = (node: unknown): boolean =>
+  isElementNode(node) &&
+  (node.locked === true || node.children.some(isLockedTarget));
+
+const isIndentTargetBlock = (editor: Editor, block: ElementNode): boolean => {
+  if (editor.read.schema.property(block.type, 'indent')) return true;
+  if (editor.read.schema.element(block.type)) return false;
+
+  return Boolean(block.listType || block.listStyleType);
+};
+
+const getNormalizedTargetBlocks = (editor: Editor): ElementNode[] => {
+  const root = editor.read.selection()?.root;
+
+  return getTargetBlocks(editor).flatMap(([rawNode, rawPath]) => {
+    if (!isElementNode(rawNode)) return [];
+
+    if (rawNode.type === 'summary' && rawPath.length > 1) {
+      const parent = editor.read.node(rawPath.slice(0, -1), root);
+
+      if (parent && isElementNode(parent) && parent.type === 'details') {
+        return [parent];
+      }
+    }
+
+    return [rawNode];
+  });
+};
+
 const noopSubscribe = () => () => undefined;
 
 const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
@@ -78,21 +107,65 @@ const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
     () => indentStore?.get?.()?.indentMax,
     () => indentStore?.get?.()?.indentMax
   );
+  const offset = React.useSyncExternalStore(
+    indentStore?.subscribe ?? noopSubscribe,
+    () => indentStore?.get?.()?.offset,
+    () => indentStore?.get?.()?.offset
+  );
 
   return useEditorSelector(
     (current) => {
-      if (!current.plugin(IndentPlugin).installed) return false;
+      if (
+        !current.plugin(IndentPlugin).installed ||
+        current.read.view.isReadOnly()
+      ) {
+        return false;
+      }
+
       void indentMax;
+      void offset;
 
-      const at = getColdOpenTargetPath(current);
-      const opts = at ? { at } : undefined;
+      const blocks = getNormalizedTargetBlocks(current).filter(
+        (block) => isIndentTargetBlock(current, block) && !isLockedTarget(block)
+      );
 
-      return current.can((tx) => {
-        if (direction === 'decrease') {
-          tx.plugin(IndentPlugin).decrease(opts);
-        } else {
-          tx.plugin(IndentPlugin).increase(opts);
+      if (blocks.length === 0) return false;
+
+      if (direction === 'decrease') {
+        return blocks.some(
+          (node) =>
+            Boolean(node.listType || node.listStyleType) ||
+            (typeof node.indent === 'number' && node.indent > 0) ||
+            (typeof node.indentStart === 'number' && node.indentStart > 0)
+        );
+      }
+
+      const storeState = current.plugin(IndentPlugin).store.get();
+      const maxIndent = storeState?.indentMax;
+      const stepOffset = storeState?.offset ?? 24;
+
+      if (maxIndent == null) return true;
+
+      return blocks.some((node) => {
+        const isList = Boolean(node.listType || node.listStyleType);
+
+        if (
+          !isList &&
+          typeof node.indentStart === 'number' &&
+          node.indentStart >= maxIndent * stepOffset
+        ) {
+          return false;
         }
+
+        const level =
+          typeof node.indentStart === 'number'
+            ? Math.floor(node.indentStart / stepOffset)
+            : Math.max(
+                isList ? 1 : 0,
+                typeof node.indent === 'number' ? node.indent : 0
+              );
+
+        return level < maxIndent;
       });
     },
     {

@@ -56,7 +56,7 @@ export interface AudioElement extends ElementNode {
 }
 
 export interface BlockquoteElement extends ElementNode {
-  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
+  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "blockquote";
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -76,7 +76,7 @@ export interface BlockquoteElement extends ElementNode {
 }
 
 export interface CalloutElement extends ElementNode {
-  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
+  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "callout";
   readonly actions?: EditorJsonValue;
   readonly firstLineIndent?: number;
@@ -119,7 +119,7 @@ export interface CodeBlockElement extends ElementNode {
 }
 
 export interface ColumnElement extends ElementNode {
-  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
+  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "column";
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
@@ -179,7 +179,7 @@ export interface DateElement extends ElementNode {
 }
 
 export interface DetailsElement extends ElementNode {
-  readonly children: readonly [DetailsSummaryElement, ...(AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[]];
+  readonly children: readonly [DetailsSummaryElement, ...(AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[]];
   readonly type: "details";
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -241,7 +241,7 @@ export interface FileElement extends ElementNode {
 }
 
 export interface FootnoteDefinitionElement extends ElementNode {
-  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
+  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "footnoteDefinition";
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
@@ -391,25 +391,6 @@ export interface LinkElement extends ElementNode {
   readonly widowControl?: boolean;
 }
 
-export interface ListElement extends ElementNode {
-  readonly children: readonly (EditorText)[];
-  readonly type: "list";
-  readonly firstLineIndent?: number;
-  readonly indentEnd?: number;
-  readonly indentStart?: number;
-  readonly keepLinesTogether?: boolean;
-  readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
-  readonly listRestart?: number;
-  readonly listStart?: number;
-  readonly pageBreakAfter?: boolean;
-  readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
-  readonly widowControl?: boolean;
-}
-
 export interface MediaEmbedElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "mediaEmbed";
@@ -516,7 +497,7 @@ export interface TableElement extends ElementNode {
 }
 
 export interface TableCellElement extends ElementNode {
-  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
+  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "tableCell";
   readonly borders?: EditorJsonValue;
   readonly colSpan?: number;
@@ -619,8 +600,8 @@ export interface VideoElement extends ElementNode {
   readonly width?: EditorJsonValue;
 }
 
-export type EditorElement = AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnElement | ColumnGroupElement | DateElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | FootnoteElement | HeadingElement | HorizontalRuleElement | ImageElement | InlineEquationElement | LinkElement | ListElement | MediaEmbedElement | MentionElement | ParagraphElement | DetailsSummaryElement | TableElement | TableCellElement | TableRowElement | TocElement | UploadElement | VideoElement;
-export type Value = readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | ListElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
+export type EditorElement = AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnElement | ColumnGroupElement | DateElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | FootnoteElement | HeadingElement | HorizontalRuleElement | ImageElement | InlineEquationElement | LinkElement | MediaEmbedElement | MentionElement | ParagraphElement | DetailsSummaryElement | TableElement | TableCellElement | TableRowElement | TocElement | UploadElement | VideoElement;
+export type Value = readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
 export type Document = EditorDocumentValue<Value>;
 // plate-schema-types:end
 
@@ -664,7 +645,6 @@ export type Schema = Readonly<{
     readonly fontSize: Readonly<{ readonly key: "fontSize"; }>;
     readonly fontFamily: Readonly<{ readonly key: "fontFamily"; }>;
     readonly indent: Readonly<{ readonly key: "indent"; }>;
-    readonly list: Readonly<{ readonly type: "list"; }>;
     readonly textAlign: Readonly<{ readonly key: "textAlign"; }>;
     readonly lineHeight: Readonly<{ readonly key: "lineHeight"; }>;
   }>;
@@ -711,7 +691,6 @@ export const schema = Object.freeze({
     fontSize: Object.freeze({ key: "fontSize" }),
     fontFamily: Object.freeze({ key: "fontFamily" }),
     indent: Object.freeze({ key: "indent" }),
-    list: Object.freeze({ type: "list" }),
     textAlign: Object.freeze({ key: "textAlign" }),
     lineHeight: Object.freeze({ key: "lineHeight" }),
   }),
