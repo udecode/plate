@@ -23,6 +23,7 @@ import {
   nodeKey as plateNodeKey,
   selectionGet,
 } from '../core';
+import { getTextBlockDirection } from '../core/text-direction';
 import type { WidgetHoleHooks, WidgetHoleInfo } from '../dom';
 import {
   ContentHole,
@@ -213,6 +214,11 @@ function createWidgetAdapter<T extends ElementNode>(
             root,
           });
 
+    const dir =
+      !isInline && !isVoid
+        ? getTextBlockDirection(node, editor.kit.schema)
+        : undefined;
+
     const attributes: ElementAttributes = {
       ...(isVoid
         ? {
@@ -221,6 +227,7 @@ function createWidgetAdapter<T extends ElementNode>(
             suppressContentEditableWarning: true,
           }
         : {}),
+      ...(dir ? { dir } : {}),
       'data-editor-node': 'element',
       'data-editor-node-key': String(nodeKey),
     };

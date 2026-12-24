@@ -1,6 +1,8 @@
 // Ported from CodeMirror / Wordgard zero-dep UAX #9 BiDi resolver (MIT License).
 // Provides isolates, reused scratch buffer, and 1-line LTR fast path.
 
+import { RTL_RE } from '../core/text-direction';
+
 const T_L = 1;
 const T_R = 2;
 const T_AL = 4;
@@ -53,8 +55,6 @@ function charType(ch: number): number {
             ? T_NI
             : T_L;
 }
-
-const BIDI_RE = /[\u0590-\u05F4\u0600-\u06FF\u0700-\u08AC\uFB50-\uFDFF]/;
 
 type BidiSpan = readonly [from: number, to: number, level: number];
 
@@ -294,9 +294,11 @@ export function bidiLineBoundaryOffset(
   forward: boolean,
   isolates: readonly Isolate[] = []
 ): { readonly assoc: -1 | 1; readonly offset: number } {
-  if (!line || (ltr && !isolates.length && !BIDI_RE.test(line))) {
-    return { assoc: forward ? -1 : 1, offset: forward ? line.length : 0 };
-  }
+  const edge = {
+    assoc: forward ? -1 : 1,
+    offset: forward ? line.length : 0,
+  } as const;
+  if (!line || (ltr && !isolates.length && !RTL_RE.test(line))) return edge;
   if (isolates.length && line.length > types.length) {
     types.length = line.length;
     types.fill(T_NI);
@@ -305,9 +307,7 @@ export function bidiLineBoundaryOffset(
   const level = ltr ? 0 : 1;
   computeSectionOrder(line, level, level, isolates, 0, line.length, order);
   const span = forward ? order.at(-1) : order[0];
-  if (!span) {
-    return { assoc: forward ? -1 : 1, offset: forward ? line.length : 0 };
-  }
+  if (!span) return edge;
   const atSpanEnd = ((span[2] % 2 === 0) === ltr) === forward;
   return { assoc: atSpanEnd ? -1 : 1, offset: atSpanEnd ? span[1] : span[0] };
 }

@@ -742,7 +742,7 @@ export function TurnIntoToolbarButton({
             className={cn(
               'min-w-0 gap-1 px-2 text-foreground [&_[data-icon]]:text-foreground/70',
               inFixedToolbar && !label
-                ? 'w-auto sm:w-28 [&>div]:min-w-0'
+                ? 'w-auto max-w-[120px] [&>div]:min-w-0'
                 : 'w-auto'
             )}
             disabled={readOnly}

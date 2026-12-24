@@ -7,10 +7,10 @@
   "maxGzipKiB": {
     "coreMin": 64,
     "historyLinear": 5.5,
-    "domMin": 110,
+    "domMin": 111,
     "reactMinPeer": 123,
     "publicDom": 165,
-    "publicReactPeer": 199
+    "publicReactPeer": 200
   },
   "maxLazyChunks": {
     "coreMin": 0,

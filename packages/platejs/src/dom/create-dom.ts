@@ -2,7 +2,6 @@ import {
   applyKitInjectsToSpec,
   type CompiledKit,
   type CompiledSchema,
-  CORE_INTERNAL_EDITOR_ATTRS,
   defaultElementSpec,
   type Descendant,
   type DOMElementSpecHint,
@@ -21,6 +20,8 @@ import {
 } from '../core';
 import { editOnly } from '../core/edit-only';
 import { injectedAnchors } from '../core/injected-anchor';
+import { isExtraEditorAttr } from '../core/render-spec';
+import { getTextBlockDirection } from '../core/text-direction';
 import {
   applyAttrs,
   canRenderPlainText,
@@ -119,14 +120,7 @@ function syncExtraEditorSpecAttrs(el: HTMLElement, spec: DOMElementSpecHint) {
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
       const name = k.toLowerCase();
-      if (
-        v !== undefined &&
-        /^data-editor-[a-z0-9_:-]+$/.test(name) &&
-        name !== 'data-editor-value' &&
-        !CORE_INTERNAL_EDITOR_ATTRS.has(name)
-      ) {
-        set(name, v);
-      }
+      if (v !== undefined && isExtraEditorAttr(name)) set(name, v);
     }
   }
   if (prev) for (const k of prev) if (!next?.has(k)) el.removeAttribute(k);
@@ -302,6 +296,11 @@ export function createBlockElement(
     if (typeof node.align === 'string' && VALID_ALIGNS.has(node.align)) {
       set('data-align', node.align);
     }
+    const dir =
+      !inline && !isVoid && !component && !spec.attrs?.dir
+        ? getTextBlockDirection(node, schema)
+        : undefined;
+    if (dir) set('dir', dir);
     syncExtraEditorSpecAttrs(el, spec);
 
     let container = el;

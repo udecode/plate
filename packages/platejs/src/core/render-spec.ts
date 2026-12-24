@@ -342,6 +342,12 @@ export const CORE_INTERNAL_EDITOR_ATTRS =
     ],
   ]);
 
+export const isExtraEditorAttr = (lower: string): boolean =>
+  lower.startsWith('data-editor-') &&
+  lower !== 'data-editor-value' &&
+  !CORE_INTERNAL_EDITOR_ATTRS.has(lower) &&
+  SAFE_ATTR_NAME_RE.test(lower);
+
 const DEFAULT_TAG_MAP =
   /*#__PURE__*/
   tagMap('blockquote hr li ol table tr ul', {

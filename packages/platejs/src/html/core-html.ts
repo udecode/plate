@@ -11,10 +11,10 @@ import { nodeKey } from '../core/queries/roots';
 import type { Reader } from '../core/reader';
 import {
   applyKitInjectsToSpec,
-  CORE_INTERNAL_EDITOR_ATTRS,
   defaultElementSpec,
   INLINE_CONTENT_TAGS,
   injectProps,
+  isExtraEditorAttr,
   joinCls,
   resolveSanitizedAttrs as resolveCoreSanitizedAttrs,
   type ResolvedSanitizedAttrs,
@@ -31,6 +31,7 @@ import {
   splitSrcsetCandidates,
 } from '../core/render-values';
 import type { CompiledSchema } from '../core/schema';
+import { getTextBlockDirection } from '../core/text-direction';
 import type {
   Descendant,
   ElementNode,
@@ -39,7 +40,13 @@ import type {
   TextNode,
 } from '../core/types';
 import { isTextNode } from '../core/types';
-import { decodeHtmlEntities, LEAF_MARK_TAGS, tagMap, words } from './html-scan';
+import {
+  decodeHtmlEntities,
+  isPlainTextLeaf,
+  LEAF_MARK_TAGS,
+  tagMap,
+  words,
+} from './html-scan';
 
 export {
   applyKitInjectsToSpec,
@@ -248,25 +255,6 @@ export interface UnifiedRenderOptions {
   readonly schema?: CompiledSchema;
   readonly widgetTypes?: ReadonlySet<string>;
   readonly wrapStringSpan?: boolean;
-}
-
-const SIMPLE_LEAF_MARK_KEYS =
-  /*#__PURE__*/
-  new Set(
-    /*#__PURE__*/
-    LEAF_MARK_TAGS.map(([k]) => k)
-  );
-
-function isPlainTextLeaf(leaf: TextNode, allowMarks = false): boolean {
-  for (const key in leaf) {
-    if (key === 'text' || !Object.hasOwn(leaf, key)) continue;
-    const value = leaf[key];
-    if (value === undefined || value === false) continue;
-    if (!allowMarks || value !== true || !SIMPLE_LEAF_MARK_KEYS.has(key)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 const nodeKeyAttribute = (key?: string) =>
@@ -974,7 +962,8 @@ export function renderNodeToHtml(
           : /^(?:heading|h[1-6])$/.test(el.type)
             ? 'editor-heading'
             : '';
-      return `<${fastTag}${fastClass ? ` class="${escapeHtmlAttr(fastClass)}"` : ''} data-editor-node="element"${nodeKeyAttribute(nodeKeyStr)} data-node-type="${el.type}">${inner}</${fastTag}>`;
+      const fastDir = getTextBlockDirection(el, schema);
+      return `<${fastTag}${fastClass ? ` class="${escapeHtmlAttr(fastClass)}"` : ''}${fastDir ? ` dir="${fastDir}"` : ''} data-editor-node="element"${nodeKeyAttribute(nodeKeyStr)} data-node-type="${el.type}">${inner}</${fastTag}>`;
     }
   }
 
@@ -1058,13 +1047,7 @@ export function renderNodeToHtml(
     const lower = k.toLowerCase();
     if (lower.startsWith('data-editor-authored-')) {
       injectedAuthored[k] = v;
-    } else if (
-      includeEditorAttrs &&
-      lower.startsWith('data-editor-') &&
-      lower !== 'data-editor-value' &&
-      !CORE_INTERNAL_EDITOR_ATTRS.has(lower) &&
-      SAFE_ATTR_NAME_RE.test(k)
-    ) {
+    } else if (includeEditorAttrs && isExtraEditorAttr(lower)) {
       injectedExtra[k] = v;
     }
   }
@@ -1089,6 +1072,10 @@ export function renderNodeToHtml(
         'data-foreign-surface': spec.foreignSurface || undefined,
         'data-node-type': el.type,
         'data-widget-key': isWidget ? nodeKeyStr : undefined,
+        dir:
+          !inline && !isVoid && !hasOwnWidgetComp && !spec.attrs?.dir
+            ? getTextBlockDirection(el, schema)
+            : undefined,
         id: spec.attrs && injectedAnchors.get(spec.attrs),
         ...injectedAuthored,
         ...injectedExtra,

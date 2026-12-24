@@ -80,7 +80,7 @@ export function DetailsToolbarButton(
         focusEditor(editor);
       }}
     >
-      <ListCollapseIcon data-icon />
+      <ListCollapseIcon className="[&:dir(rtl)]:-scale-x-100" data-icon />
     </ToolbarButton>
   );
 }

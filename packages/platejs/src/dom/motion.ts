@@ -15,6 +15,7 @@ import {
   blockCount,
   nodeGet,
 } from '../core';
+import { RTL_RE } from '../core/text-direction';
 import { pathRemoveChildren } from '../core/verbs/path-ops';
 import { bidiLineBoundaryOffset } from './bidi';
 import { elOf } from './dom-tree';
@@ -143,8 +144,6 @@ export function resolveBounceFreeMotion(
     ? fallbackLogicalStep()
     : candidate;
 }
-
-const RTL_RE = /[\u0590-\u08FF\uFB1D-\uFDFD\uFE70-\uFEFC]/u;
 
 export function lineEdge(
   editor: Editor,

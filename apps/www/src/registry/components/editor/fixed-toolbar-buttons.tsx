@@ -219,7 +219,7 @@ export function FixedToolbarButtons({
         </>
       )}
 
-      <div className="in-data-[overflow=true]/fixed-toolbar:hidden grow" />
+      <div className="grow group-data-[overflow=true]/fixed-toolbar:hidden" />
 
       <ToolbarGroup>
         {!readOnly && (

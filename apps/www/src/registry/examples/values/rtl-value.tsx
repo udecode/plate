@@ -5,197 +5,270 @@ import type { Value } from 'platejs';
 
 jsx;
 
-const sample = ({
-  align,
-  code,
-  heading,
+const createDoneTask = (text: string) => (
+  <hp checked indent={1} listType="task">
+    {text}
+  </hp>
+);
+
+const createOpenTask = (text: string) => (
+  <hp checked={false} indent={1} listType="task">
+    {text}
+  </hp>
+);
+
+const createSubItem = (text: string) => (
+  <hp indent={2} listType="bulleted">
+    {text}
+  </hp>
+);
+
+const createHeaderCell = (text: string) => (
+  <hth>
+    <hp>
+      <htext bold>{text}</htext>
+    </hp>
+  </hth>
+);
+
+const createCell = (text: string) => (
+  <htd>
+    <hp>{text}</hp>
+  </htd>
+);
+
+const createRow = (cells: string[]) => <htr>{cells.map(createCell)}</htr>;
+
+const createLaunchBrief = ({
+  checklist,
+  closing,
   intro,
-  lists,
-  other,
+  markets,
+  payout,
   quote,
-  table,
+  rollout,
+  title,
 }: {
-  align: { center: string; heading: string; justify: string; start: string };
-  code: { heading: string; text: string };
-  heading: string;
+  checklist: { done: string[]; heading: string; open: string[] };
+  closing: string;
   intro: string;
-  lists: {
-    first: string;
+  markets: { columns: string[]; heading: string; rows: string[][] };
+  payout: {
+    after: string;
+    before: string;
+    code: string;
     heading: string;
-    nested: string;
-    task: string;
-    third: string;
+    terms: string;
   };
-  other: string;
   quote: string;
-  table: {
+  rollout: {
+    everywhere: string;
     heading: string;
-    name: string;
-    nameValue: string;
-    role: string;
-    roleValue: string;
+    next: string;
+    pilot: string;
+    pilotChecks: string[];
   };
+  title: string;
 }): Value => (
   <fragment>
-    <hheading level={2}>{heading}</hheading>
+    <hheading level={2}>{title}</hheading>
     <hp>{intro}</hp>
-    <hp>{other}</hp>
-    <hheading level={3}>{align.heading}</hheading>
-    <hp>{align.start}</hp>
-    <hp textAlign="center">{align.center}</hp>
-    <hp textAlign="justify">{align.justify}</hp>
-    <hheading level={3}>{lists.heading}</hheading>
-    <hp indent={1} listType="bulleted">
-      {lists.first}
-    </hp>
-    <hp indent={2} listType="bulleted">
-      {lists.nested}
-    </hp>
-    <hp indent={3} listType="numbered">
-      {lists.third}
-    </hp>
-    <hp checked={false} indent={1} listType="task">
-      {lists.task}
-    </hp>
-    <hblockquote>{quote}</hblockquote>
-    <hheading level={3}>{code.heading}</hheading>
+    <hblockquote>
+      <hp>{quote}</hp>
+    </hblockquote>
     <hp>
-      <htext>{code.text}</htext>
-      <hinlineequation latex="E=mc^2">
+      <htext />
+    </hp>
+    <hheading level={3}>{checklist.heading}</hheading>
+    {checklist.done.map(createDoneTask)}
+    {checklist.open.map(createOpenTask)}
+    <hheading level={3}>{rollout.heading}</hheading>
+    <hp indent={1} listType="numbered">
+      {rollout.pilot}
+    </hp>
+    {rollout.pilotChecks.map(createSubItem)}
+    <hp indent={1} listType="numbered">
+      {rollout.everywhere}
+    </hp>
+    <hp indent={1} listType="numbered">
+      {rollout.next}
+    </hp>
+    <hheading level={3}>{markets.heading}</hheading>
+    <htable>
+      <htr>{markets.columns.map(createHeaderCell)}</htr>
+      {markets.rows.map(createRow)}
+    </htable>
+    <hheading level={3}>{payout.heading}</hheading>
+    <hp textAlign="justify">{payout.terms}</hp>
+    <hp>
+      <htext>{payout.before}</htext>
+      <hinlineequation latex="N = A(1 - r) - f">
         <htext />
       </hinlineequation>
-      <htext />
+      <htext>{payout.after}</htext>
     </hp>
-    <hcodeblock language="javascript">
-      {'const direction = document.dir;'}
-    </hcodeblock>
-    <hequation latex="\int_a^b f(x)\,dx = F(b) - F(a)">
+    <hequation latex="N = 250 \times (1 - 0.008) - 1.20 = 246.80">
       <htext />
     </hequation>
-    <hheading level={3}>{table.heading}</hheading>
-    <htable columnWidths={[160, 160]}>
-      <htr>
-        <hth>
-          <hp>
-            <htext bold>{table.name}</htext>
-          </hp>
-        </hth>
-        <hth>
-          <hp>
-            <htext bold>{table.role}</htext>
-          </hp>
-        </hth>
-      </htr>
-      <htr>
-        <htd>
-          <hp>{table.nameValue}</hp>
-        </htd>
-        <htd>
-          <hp>{table.roleValue}</hp>
-        </htd>
-      </htr>
-    </htable>
+    <hcodeblock language="javascript">{payout.code}</hcodeblock>
+    <hp textAlign="center">{closing}</hp>
   </fragment>
 );
 
+const ENGLISH_QUOTE =
+  "We used to wait three days for payouts. Now last night's sales land before breakfast.\nPriya Raman, COO at Harbor Grocers";
+
 export const rtlValues = {
-  ar: sample({
-    align: {
-      center: 'فقرة في الوسط.',
-      heading: 'المحاذاة',
-      justify:
-        'فقرة مضبوطة من الجانبين تمتد أسطرها حتى الحافتين، وتعود إلى محاذاة الاتجاه عند اختيار الافتراضي.',
-      start: 'فقرة بلا محاذاة تبدأ من اليمين، وهو الافتراضي في العربية.',
+  ar: createLaunchBrief({
+    checklist: {
+      done: [
+        'اعتماد بطاقات Visa ومدى مع البنك',
+        'ترجمة الإيصالات ورسائل الاسترداد إلى العربية',
+      ],
+      heading: 'قبل الإطلاق',
+      open: [
+        'تشغيل 2,000 عملية تجريبية على بيئة staging',
+        'تدريب فريق الدعم على طلبات الاسترداد فوق 5,000\u00A0ر.س',
+      ],
     },
-    code: {
-      heading: 'الشيفرة والمعادلات',
-      text: 'تبقى الشيفرة والمعادلات من اليسار إلى اليمين: ',
-    },
-    heading: 'التحرير من اليمين إلى اليسار',
+    closing:
+      'موعد الإطلاق: الأحد 17\u00A0يناير، الساعة 9:00 بتوقيت الرياض (UTC+3)',
     intro:
-      'تأخذ كل فقرة اتجاهها من أول حرف فيها، لذلك تبدأ الفقرة العربية من اليمين.',
-    lists: {
-      first: 'العنصر الأول',
-      heading: 'القوائم والإزاحة',
-      nested: 'عنصر متداخل، مُزاح من اليمين',
-      task: 'مهمة مفتوحة',
-      third: 'المستوى الثالث',
+      'يصل الإصدار v2.4 إلى 40 متجرًا في الرياض يوم الأحد 17\u00A0يناير، ثم إلى دبي والكويت. تُحوَّل المبيعات في اليوم نفسه (same-day payout) ابتداءً من 1.20\u00A0ر.س للعملية، والشروط على atlaspay.example/gulf.',
+    markets: {
+      columns: ['السوق', 'المسؤول', 'الحالة'],
+      heading: 'الأسواق',
+      rows: [
+        ['الرياض', 'ليان القحطاني', 'ينطلق في 17\u00A0يناير'],
+        ['دبي', 'عمر حداد', 'قيد الاختبار (v2.4.1)'],
+        ['الكويت', 'نور العنزي', 'بانتظار موافقة البنك'],
+      ],
     },
-    other:
-      'An English paragraph keeps its left-to-right direction inside a right-to-left document.',
-    quote: 'اقتباس بخط على الجانب الأيمن.',
-    table: {
-      heading: 'جدول',
-      name: 'الاسم',
-      nameValue: 'سارة',
-      role: 'الدور',
-      roleValue: 'محررة',
+    payout: {
+      after: ' عن كل عملية. عند بيع بقيمة 250\u00A0ر.س يصله:',
+      before: 'يستلم المتجر ',
+      code: `const payout = new Intl.NumberFormat('ar-SA', {
+  currency: 'SAR',
+  style: 'currency',
+});
+
+payout.format(246.8); // \u200F٢٤٦٫٨٠ ر.س.\u200F`,
+      heading: 'ما يصل إلى المتجر',
+      terms:
+        'الرسوم 0.8 في المئة من قيمة العملية (r) مع مبلغ ثابت قدره 1.20\u00A0ر.س (f). تُعاد الرسوم كاملة عند الاسترداد خلال 14 يومًا، وتُراجع الأسعار مع كل إصدار جديد (الإصدار القادم v2.5).',
     },
+    quote: ENGLISH_QUOTE,
+    rollout: {
+      everywhere: 'فتح الخدمة لكل متاجر الرياض بعد 48 ساعة بلا أعطال',
+      heading: 'خطوات الإطلاق',
+      next: 'الانتقال إلى دبي ثم الكويت',
+      pilot: 'فتح الخدمة لأول 40 متجرًا في الرياض',
+      pilotChecks: [
+        'متابعة العمليات المرفوضة كل ساعة',
+        'إبقاء الإصدار v2.3 جاهزًا للتراجع (rollback)',
+      ],
+    },
+    title: 'إطلاق Atlas Pay v2.4 في الخليج',
   }),
-  en: sample({
-    align: {
-      center: 'A centered paragraph.',
-      heading: 'Alignment',
-      justify:
-        'A justified paragraph stretches its lines to both edges, and Default returns it to the alignment of its direction.',
-      start:
-        'A paragraph with no alignment starts at the left, the default for English.',
+  en: createLaunchBrief({
+    checklist: {
+      done: [
+        'Certify Visa and mada cards with the bank',
+        'Translate receipts and refund emails into Arabic',
+      ],
+      heading: 'Before launch',
+      open: [
+        'Run 2,000 test payments on staging',
+        'Brief support on refunds over SAR 5,000',
+      ],
     },
-    code: {
-      heading: 'Code and equations',
-      text: 'Code and equations stay left-to-right: ',
-    },
-    heading: 'Editing in both directions',
+    closing: 'Go-live: Sunday, 17 January, 9:00 Riyadh time (UTC+3)',
     intro:
-      'Each paragraph takes its direction from its first letter, so an English paragraph starts at the left.',
-    lists: {
-      first: 'First item',
-      heading: 'Lists and indent',
-      nested: 'Nested item, indented from the left',
-      task: 'Open task',
-      third: 'Third level',
+      'Version 2.4 reaches 40 stores in Riyadh (الرياض) on Sunday, 17 January, then Dubai and Kuwait City. Same-day payouts start at SAR 1.20 (terms: atlaspay.example/gulf).',
+    markets: {
+      columns: ['Market', 'Owner', 'Status'],
+      heading: 'Markets',
+      rows: [
+        ['Riyadh', 'Layan Al-Qahtani', 'Live on 17 January'],
+        ['Dubai', 'Omar Haddad', 'In testing (v2.4.1)'],
+        ['Kuwait City', 'Nour Al-Enezi', 'Waiting on the bank'],
+      ],
     },
-    other: 'تبقى الفقرة العربية من اليمين إلى اليسار داخل مستند إنجليزي.',
-    quote: 'A quote with a bar on the left side.',
-    table: {
-      heading: 'Table',
-      name: 'Name',
-      nameValue: 'Sara',
-      role: 'Role',
-      roleValue: 'Editor',
+    payout: {
+      after: ' on each payment. A SAR 250 sale pays out:',
+      before: 'The store receives ',
+      code: `const payout = new Intl.NumberFormat('en-SA', {
+  currency: 'SAR',
+  style: 'currency',
+});
+
+payout.format(246.8); // SAR 246.80`,
+      heading: 'What the store receives',
+      terms:
+        'The fee is 0.8% of the sale (r) plus SAR 1.20 (f). Refunds within 14 days return the whole fee, and rates are reviewed with every release (next: v2.5).',
     },
+    quote:
+      'كنا ننتظر التحويل ثلاثة أيام. الآن تصل مبيعات المساء إلى حسابنا قبل الإفطار.\nهند الشمري، مديرة العمليات في متاجر سدرة',
+    rollout: {
+      everywhere: 'Open to every store in Riyadh after 48 hours without errors',
+      heading: 'Rollout',
+      next: 'Move on to Dubai, then Kuwait City',
+      pilot: 'Open to the first 40 stores in Riyadh',
+      pilotChecks: [
+        'Check declined payments every hour',
+        'Keep v2.3 ready for a rollback',
+      ],
+    },
+    title: 'Atlas Pay v2.4 Gulf launch',
   }),
-  he: sample({
-    align: {
-      center: 'פסקה ממורכזת.',
-      heading: 'יישור',
-      justify:
-        'פסקה מיושרת לשני הצדדים מותחת את שורותיה עד שני הקצוות, וברירת המחדל מחזירה אותה ליישור של הכיוון.',
-      start: 'פסקה ללא יישור מתחילה מימין, ברירת המחדל בעברית.',
+  he: createLaunchBrief({
+    checklist: {
+      done: [
+        'אישור כרטיסי Visa ו-Mastercard מול הבנק',
+        'תרגום קבלות והודעות זיכוי לעברית',
+      ],
+      heading: 'לפני ההשקה',
+      open: [
+        'הרצת 2,000 עסקאות ניסיון בסביבת staging',
+        'תדרוך צוות התמיכה על זיכויים מעל 5,000\u00A0₪',
+      ],
     },
-    code: {
-      heading: 'קוד ונוסחאות',
-      text: 'קוד ונוסחאות נשארים משמאל לימין: ',
-    },
-    heading: 'עריכה מימין לשמאל',
+    closing: 'מועד ההשקה: יום ראשון, 17\u00A0בינואר, 9:00 שעון ישראל (UTC+2)',
     intro:
-      'כל פסקה מקבלת את הכיוון שלה מהאות הראשונה שבה, ולכן פסקה בעברית מתחילה מימין.',
-    lists: {
-      first: 'פריט ראשון',
-      heading: 'רשימות והזחה',
-      nested: 'פריט מקונן, מוזח מימין',
-      task: 'משימה פתוחה',
-      third: 'רמה שלישית',
+      'גרסה v2.4 מגיעה ל-40 חנויות בתל אביב ביום ראשון, 17\u00A0בינואר, ואחר כך לחיפה ולבאר שבע. הכסף מועבר באותו היום (same-day payout) החל מ-1.20\u00A0₪ לעסקה. לתנאים: atlaspay.example/il.',
+    markets: {
+      columns: ['עיר', 'באחריות', 'סטטוס'],
+      heading: 'ערים',
+      rows: [
+        ['תל אביב', 'נועה לוי', 'עולה לאוויר ב-17\u00A0בינואר'],
+        ['חיפה', 'איתי כהן', 'בבדיקות (v2.4.1)'],
+        ['באר שבע', 'מאיה ברק', 'ממתינה לאישור הבנק'],
+      ],
     },
-    other:
-      'An English paragraph keeps its left-to-right direction inside a right-to-left document.',
-    quote: 'ציטוט עם פס בצד ימין.',
-    table: {
-      heading: 'טבלה',
-      name: 'שם',
-      nameValue: 'דנה',
-      role: 'תפקיד',
-      roleValue: 'עורכת',
+    payout: {
+      after: ' על כל עסקה. ממכירה של 250\u00A0₪ יתקבלו:',
+      before: 'החנות מקבלת ',
+      code: `const payout = new Intl.NumberFormat('he-IL', {
+  currency: 'ILS',
+  style: 'currency',
+});
+
+payout.format(246.8); // 246.80 ₪`,
+      heading: 'כמה החנות מקבלת',
+      terms:
+        'העמלה היא 0.8% מסכום העסקה (r) ועוד 1.20\u00A0₪ (f). בזיכוי תוך 14 יום העמלה מוחזרת במלואה, והתעריף נבדק מחדש בכל גרסה (הגרסה הבאה: v2.5).',
     },
+    quote: ENGLISH_QUOTE,
+    rollout: {
+      everywhere: 'פתיחה לכל החנויות בתל אביב אחרי 48 שעות ללא תקלות',
+      heading: 'שלבי ההשקה',
+      next: 'מעבר לחיפה ולאחר מכן לבאר שבע',
+      pilot: 'פתיחה ל-40 החנויות הראשונות בתל אביב',
+      pilotChecks: [
+        'מעקב שעתי אחר עסקאות שנדחו',
+        'שמירת גרסה v2.3 מוכנה לשחזור (rollback)',
+      ],
+    },
+    title: 'השקת Atlas Pay v2.4 בתל אביב',
   }),
 } satisfies Record<string, Value>;

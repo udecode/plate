@@ -15,6 +15,25 @@ export const LEAF_MARK_TAGS =
     highlight: 'mark',
   });
 
+const SIMPLE_LEAF_MARK_KEYS =
+  /*#__PURE__*/
+  new Set(LEAF_MARK_TAGS.map(([k]) => k));
+
+export function isPlainTextLeaf(
+  leaf: Readonly<Record<string, unknown>>,
+  allowMarks = false
+): boolean {
+  for (const key in leaf) {
+    if (key === 'text' || !Object.hasOwn(leaf, key)) continue;
+    const value = leaf[key];
+    if (value === undefined || value === false) continue;
+    if (!allowMarks || value !== true || !SIMPLE_LEAF_MARK_KEYS.has(key)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Tags whose inner content is raw text or non-document markup skipped during scanning. */
 export const RAW_SKIP_HTML_TAGS: ReadonlySet<string> =
   /*#__PURE__*/

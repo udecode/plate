@@ -7,7 +7,7 @@ export function BlockquoteElementStatic(
   return (
     <EditorElement
       as="blockquote"
-      className="my-1 border-s-[3px] border-foreground/80 ps-4"
+      className="my-1 border-s-[3px] border-foreground/80 ps-4 has-[>:first-child[dir=ltr]]:[direction:ltr] has-[>:first-child[dir=rtl]]:[direction:rtl]"
       {...props}
     />
   );

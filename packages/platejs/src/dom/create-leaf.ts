@@ -12,40 +12,17 @@ import {
   sanitizeTag,
   VOID_TAGS,
 } from '../core/render-spec';
+import { isPlainTextLeaf, LEAF_MARK_TAGS } from '../html/html-scan';
 import { ATTR_NODE, ATTR_NODE_KEY } from './dom-tree';
 import type { DOMSpec } from './types';
 
-export const nativeMarks: ReadonlyArray<[string, string]> = [
-  ['code', 'code'],
-  ['bold', 'strong'],
-  ['italic', 'em'],
-  ['underline', 'u'],
-  ['strikethrough', 's'],
-  ['superscript', 'sup'],
-  ['subscript', 'sub'],
-  ['highlight', 'mark'],
-];
+export { isPlainTextLeaf, LEAF_MARK_TAGS as nativeMarks };
 
 export const canRenderPlainText = (spec?: DOMSpec, kit?: CompiledKit) =>
   !spec?.leaf &&
   !spec?.decorateTextLeaf &&
   !kit?.domLeafSpecs.length &&
   !kit?.injects.length;
-
-export function isPlainTextLeaf(leaf: TextNode, allowMarks = false) {
-  for (const key in leaf) {
-    if (key === 'text' || !Object.hasOwn(leaf, key)) continue;
-    const v = leaf[key];
-    if (
-      v !== undefined &&
-      v !== false &&
-      !(allowMarks && v === true && nativeMarks.some(([mark]) => mark === key))
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
 
 type Attrs = Record<string, string | undefined>;
 
@@ -215,8 +192,8 @@ export function createLeafDomNode(
     Object.assign(style, injected.style);
     mergedClass = injected.className ?? mergedClass;
   }
-  for (let i = nativeMarks.length - 1; i >= 0; i--) {
-    const [mark, tag] = nativeMarks[i];
+  for (let i = LEAF_MARK_TAGS.length - 1; i >= 0; i--) {
+    const [mark, tag] = LEAF_MARK_TAGS[i];
     if (leaf[mark] && !tags.some((el) => el.localName === tag)) {
       const el = doc.createElement(tag);
       if (tag === 'code') el.className = 'editor-code';

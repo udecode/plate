@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-polish-rtl-demo-and-toolbar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-24-polish-rtl-demo-and-toolbar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-24",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish RTL demo, bidirectional blockquotes, and RTL toolbar ergonomics",
+  "targets": [
+    {
+      "name": "blockquote",
+      "files": ["apps/www/src/registry/components/editor/blockquote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "blockquote-static",
+      "files": [
+        "apps/www/src/registry/components/editor/blockquote-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "details-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/details-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "fixed-toolbar",
+      "files": ["apps/www/src/registry/components/editor/fixed-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "fixed-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/fixed-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-family-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-family-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "turn-into-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-blockquote-polish-rtl-demo-bidirectional-e8034f4c",
+      "kind": "fix",
+      "summary": "Follow the first child block's resolved `dir` so opposite-script quotes place their border bar on the quote's start edge.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["blockquote", "blockquote-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-rtl-demo-and-toolbar",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-24-polish-rtl-demo-and-toolbar-2",
+      "kind": "behavior",
+      "summary": "Mirror the collapse icon in right-to-left toolbars.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["details-toolbar-button"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-rtl-demo-and-toolbar",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-24-polish-rtl-demo-and-toolbar-3",
+      "kind": "fix",
+      "summary": "Hide the flex spacer and keep the overflow trigger adjacent to the last visible toolbar item when overflowing instead of leaving a gap before `⋯`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["fixed-toolbar", "fixed-toolbar-buttons"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-rtl-demo-and-toolbar",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-24-polish-rtl-demo-and-toolbar-4",
+      "kind": "behavior",
+      "summary": "Size dropdown triggers to content (`w-auto`) so chevrons stay adjacent to their labels in LTR and RTL toolbars.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["font-family-toolbar-button", "turn-into-toolbar-button"],
+      "source": {
+        "line": 17,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-rtl-demo-and-toolbar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

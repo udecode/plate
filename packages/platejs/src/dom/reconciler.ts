@@ -21,6 +21,7 @@ import {
   childrenGet,
   chunksGet,
 } from '../core';
+import { getTextBlockDirection } from '../core/text-direction';
 import {
   type ChildPatch,
   createBlockElement,
@@ -1154,6 +1155,7 @@ export function createDomReconcilerCore(
       const extra = raw.endsWith('\n');
       patchTextNodeMinimal(tn, extra ? `${raw}\n` : raw, track);
       if (extra) wrapTrailingSoftBreak(tn, raw);
+      syncAttr(domEl, 'dir', getTextBlockDirection(node) ?? null);
       domEl.__edNode = node;
       return domEl;
     }
