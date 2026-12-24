@@ -9,13 +9,18 @@ import prompts from 'prompts';
 import { getPackageManager } from '../deps/utils/get-package-manager';
 import {
   buildLegacyUdecodePackageJsonDiagnostic,
+  buildSlateOverridesPackageJsonDiagnostic,
   collectSourceFiles,
   inspectOwningPackageJsonForV54,
   type PackageJsonSwapResult,
   updateOwningPackageJson,
 } from './package-json';
 import { CODEMODS, getCodemod } from './registry';
-import type { CodemodDiagnostic, CodemodJsonOutput } from './types';
+import type {
+  CodemodDiagnostic,
+  CodemodJsonOutput,
+  CodemodTransformResult,
+} from './types';
 
 export type { PackageJsonSwapResult } from './package-json';
 export type { CodemodJsonOutput, CodemodJsonPackageJson } from './types';
@@ -46,6 +51,30 @@ export type RunCodemodSummary = Readonly<{
   printed: ReadonlyArray<Readonly<{ code: string; file: string }>>;
   target: string;
 }>;
+
+const extractSyntaxErrorLocation = (
+  error: unknown
+): { column: number; line: number } => {
+  const candidates = [error, error instanceof Error ? error.cause : undefined];
+  for (const candidate of candidates) {
+    if (
+      candidate &&
+      typeof candidate === 'object' &&
+      'loc' in candidate &&
+      candidate.loc &&
+      typeof candidate.loc === 'object'
+    ) {
+      const loc = candidate.loc as { column?: unknown; line?: unknown };
+      if (typeof loc.line === 'number') {
+        return {
+          column: typeof loc.column === 'number' ? loc.column + 1 : 1,
+          line: loc.line,
+        };
+      }
+    }
+  }
+  return { column: 1, line: 1 };
+};
 
 const getDirtyGitFiles = (cwd: string): string[] | null => {
   try {
@@ -117,7 +146,26 @@ export const runCodemod = async (
 
   for (const file of files) {
     const source = readFileSync(file, 'utf-8');
-    const result = codemod.transform({ filePath: file, source });
+    let result: CodemodTransformResult;
+    try {
+      result = codemod.transform({ filePath: file, source });
+    } catch (error) {
+      const loc = extractSyntaxErrorLocation(error);
+      const reason = error instanceof Error ? error.message : String(error);
+      diagnostics.push({
+        code: 'codemod-syntax-error',
+        column: loc.column,
+        file,
+        hint: 'Fix the syntax error in this file and re-run the codemod.',
+        kind: 'manual',
+        line: loc.line,
+        message: `Skipped file due to syntax error: ${reason}`,
+      });
+      transformedContents?.set(file, source);
+      filesSkipped += 1;
+      continue;
+    }
+
     diagnostics.push(...result.diagnostics);
     transformedContents?.set(file, result.changed ? result.code : source);
 
@@ -187,6 +235,19 @@ export const runCodemod = async (
     );
   }
 
+  if (
+    packageJson.packageJsonPath &&
+    packageJson.slateOverrides &&
+    packageJson.slateOverrides.length > 0
+  ) {
+    diagnostics.push(
+      buildSlateOverridesPackageJsonDiagnostic(
+        packageJson.packageJsonPath,
+        packageJson.slateOverrides
+      )
+    );
+  }
+
   return {
     changedFiles,
     codemod: codemod.id,
@@ -218,7 +279,7 @@ export const toCodemodJsonOutput = (
   filesChanged: summary.filesChanged,
   filesScanned: summary.filesScanned,
   filesSkipped: summary.filesSkipped,
-  ok: true,
+  ok: !summary.diagnostics.some((diag) => diag.code === 'codemod-syntax-error'),
   ...(summary.packageJson.packageJsonPath
     ? {
         packageJson: {
@@ -396,10 +457,15 @@ export const registerCodemodCommand = (program: Command) => {
           yes: cliOptions.yes || cliOptions.json || !process.stdin.isTTY,
         });
 
+        const hasSyntaxError = summary.diagnostics.some(
+          (diag) => diag.code === 'codemod-syntax-error'
+        );
+
         if (cliOptions.json) {
           process.stdout.write(
             `${JSON.stringify(toCodemodJsonOutput(summary), null, 2)}\n`
           );
+          if (hasSyntaxError) process.exitCode = 1;
           return;
         }
 
@@ -415,6 +481,7 @@ export const registerCodemodCommand = (program: Command) => {
             Boolean(cliOptions.dry)
           )
         );
+        if (hasSyntaxError) process.exitCode = 1;
       }
     );
 };

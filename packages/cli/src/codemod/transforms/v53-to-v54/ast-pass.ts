@@ -6,6 +6,7 @@ import {
   getPropertyName,
   isAstNode,
   makeDiagnostic,
+  unwrapTsExpr,
   walkAst,
 } from '../../ast';
 import { detectQuote } from '../../imports';
@@ -22,6 +23,37 @@ import {
 import type { Pass1Result } from './imports-pass';
 
 const LEGACY_HEADING_RE = /^h([1-6])$/;
+const EDITOR_IDENTIFIER_RE = /editor/i;
+const REMOVED_EDITOR_OPTION_METHODS = new Set([
+  'getOption',
+  'getOptions',
+  'setOption',
+]);
+const REMOVED_PLUGIN_HOOKS = new Set([
+  'useEditorPlugin',
+  'usePluginOption',
+  'usePluginOptions',
+]);
+
+const isEditorReceiver = (node: unknown): boolean => {
+  if (!isAstNode(node)) return false;
+  const unwrapped = unwrapTsExpr(node);
+  if (!unwrapped) return false;
+  if (unwrapped.type === 'Identifier' && typeof unwrapped.name === 'string') {
+    return EDITOR_IDENTIFIER_RE.test(unwrapped.name);
+  }
+  if (
+    (unwrapped.type === 'MemberExpression' ||
+      unwrapped.type === 'OptionalMemberExpression') &&
+    !unwrapped.computed &&
+    isAstNode(unwrapped.property) &&
+    unwrapped.property.type === 'Identifier' &&
+    typeof unwrapped.property.name === 'string'
+  ) {
+    return EDITOR_IDENTIFIER_RE.test(unwrapped.property.name);
+  }
+  return false;
+};
 
 export const runPass2 = (
   source: string,
@@ -67,7 +99,10 @@ export const runPass2 = (
   };
 
   walkAst(program, (node, walk) => {
-    if (node.type === 'CallExpression') {
+    if (
+      node.type === 'CallExpression' ||
+      node.type === 'OptionalCallExpression'
+    ) {
       const callee = node.callee as AstNode;
       const args = (node.arguments as AstNode[]) ?? [];
 
@@ -155,6 +190,42 @@ export const runPass2 = (
       }
 
       if (
+        (callee.type === 'MemberExpression' ||
+          callee.type === 'OptionalMemberExpression') &&
+        !callee.computed &&
+        isAstNode(callee.property) &&
+        callee.property.type === 'Identifier' &&
+        typeof callee.property.name === 'string' &&
+        REMOVED_EDITOR_OPTION_METHODS.has(callee.property.name) &&
+        isEditorReceiver(callee.object)
+      ) {
+        const method = callee.property.name;
+        scheduleTodo(
+          node,
+          walk.ancestors,
+          'manual',
+          'editor-options-removed',
+          `editor.${method}(...) was removed in v54; use standalone feature hooks, selectors, or extension state instead.`
+        );
+      }
+
+      if (
+        callee.type === 'Identifier' &&
+        typeof callee.name === 'string' &&
+        REMOVED_PLUGIN_HOOKS.has(callee.name) &&
+        !walk.isShadowed(callee.name)
+      ) {
+        const hookName = callee.name;
+        scheduleTodo(
+          node,
+          walk.ancestors,
+          'manual',
+          'plugin-hooks-removed',
+          `${hookName}(...) was removed in v54; use useEditor(), useEditorSelector(), or standalone feature hooks instead.`
+        );
+      }
+
+      if (
         callee.type === 'Identifier' &&
         callee.name === 'serializePlainText' &&
         !walk.isShadowed('serializePlainText')
@@ -170,6 +241,28 @@ export const runPass2 = (
           )
         );
       }
+      return;
+    }
+
+    if (
+      (node.type === 'MemberExpression' ||
+        node.type === 'OptionalMemberExpression') &&
+      !node.computed &&
+      isAstNode(node.property) &&
+      node.property.type === 'Identifier' &&
+      node.property.name === 'api' &&
+      isEditorReceiver(node.object) &&
+      (walk.parent?.type === 'MemberExpression' ||
+        walk.parent?.type === 'OptionalMemberExpression') &&
+      walk.parent.object === node
+    ) {
+      scheduleTodo(
+        node,
+        walk.ancestors,
+        'manual',
+        'editor-api-removed',
+        'editor.api.* was removed in v54; use standalone queries, tree helpers, or feature helpers from platejs instead.'
+      );
       return;
     }
 

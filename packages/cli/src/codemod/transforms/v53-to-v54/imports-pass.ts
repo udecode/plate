@@ -71,10 +71,11 @@ export const runPass1 = (
   const existingTargetImports = new Map<
     string,
     {
+      addedEntries: SpecifierEntry[];
       defaultLocal?: string;
-      entries: SpecifierEntry[];
-      node: AstNode;
+      nodes: AstNode[];
       quote: "'" | '"';
+      stmtEntries: Map<AstNode, SpecifierEntry[]>;
       touched: boolean;
     }
   >();
@@ -97,17 +98,25 @@ export const runPass1 = (
       source.slice(getNodeStart(sourceNode), getNodeEnd(sourceNode))
     );
     const specifiers = (stmt.specifiers as AstNode[]) ?? [];
-    if (specifiers.some((s) => s.type === 'ImportNamespaceSpecifier')) continue;
+    const declKind = stmt.importKind === 'type' ? 'type' : 'value';
+    const hasDefault = specifiers.some(
+      (s) => s.type === 'ImportDefaultSpecifier'
+    );
+    if (
+      specifiers.length === 0 ||
+      specifiers.some((s) => s.type === 'ImportNamespaceSpecifier') ||
+      (declKind === 'type' && hasDefault)
+    ) {
+      continue;
+    }
 
     if (
-      (mod === 'platejs' ||
-        mod.startsWith('platejs/') ||
-        mod === '@platejs/test/playwright') &&
-      !existingTargetImports.has(mod)
+      mod === 'platejs' ||
+      mod.startsWith('platejs/') ||
+      mod === '@platejs/test/playwright'
     ) {
       let defaultLocal: string | undefined;
       const entries: SpecifierEntry[] = [];
-      const declKind = stmt.importKind === 'type' ? 'type' : 'value';
 
       for (const spec of specifiers) {
         if (spec.type === 'ImportDefaultSpecifier') {
@@ -123,13 +132,22 @@ export const runPass1 = (
         }
       }
 
-      existingTargetImports.set(mod, {
-        defaultLocal,
-        entries,
-        node: stmt,
-        quote,
-        touched: false,
-      });
+      const existing = existingTargetImports.get(mod);
+      if (existing) {
+        if (defaultLocal && existing.defaultLocal) continue;
+        if (defaultLocal) existing.defaultLocal = defaultLocal;
+        existing.nodes.push(stmt);
+        existing.stmtEntries.set(stmt, entries);
+      } else {
+        existingTargetImports.set(mod, {
+          addedEntries: [],
+          defaultLocal,
+          nodes: [stmt],
+          quote,
+          stmtEntries: new Map([[stmt, entries]]),
+          touched: false,
+        });
+      }
     }
   }
 
@@ -140,7 +158,7 @@ export const runPass1 = (
   ) => {
     const existing = existingTargetImports.get(targetModule);
     if (existing) {
-      existing.entries.push(entry);
+      existing.addedEntries.push(entry);
       existing.touched = true;
       return;
     }
@@ -348,17 +366,8 @@ export const runPass1 = (
 
       if (isPlateDirect) {
         const existing = existingTargetImports.get(mod);
-        if (existing) {
-          const addedByRules = existing.entries.filter(
-            (e) =>
-              !specifiers.some(
-                (s) =>
-                  s.type === 'ImportSpecifier' &&
-                  getImportedName(s.imported as AstNode) === e.importedName &&
-                  String((s.local as AstNode).name) === e.localName
-              )
-          );
-          existing.entries = [...keptSpecifiers, ...addedByRules];
+        if (existing?.stmtEntries.has(stmt)) {
+          existing.stmtEntries.set(stmt, keptSpecifiers);
           existing.touched = true;
         }
         continue;
@@ -534,23 +543,38 @@ export const runPass1 = (
 
   for (const [mod, existing] of existingTargetImports) {
     if (!existing.touched) continue;
-    if (existing.entries.length === 0 && !existing.defaultLocal) {
-      edits.push({
-        end: statementDeleteEnd(source, getNodeEnd(existing.node)),
-        replacement: '',
-        start: getNodeStart(existing.node),
-      });
+    const allEntries: SpecifierEntry[] = [];
+    for (const node of existing.nodes) {
+      allEntries.push(...(existing.stmtEntries.get(node) ?? []));
+    }
+    allEntries.push(...existing.addedEntries);
+
+    const primaryNode = existing.nodes[0];
+    if (!primaryNode) continue;
+
+    if (allEntries.length === 0 && !existing.defaultLocal) {
+      for (const node of existing.nodes) {
+        edits.push({
+          end: statementDeleteEnd(source, getNodeEnd(node)),
+          replacement: '',
+          start: getNodeStart(node),
+        });
+      }
     } else {
       edits.push({
-        end: getNodeEnd(existing.node),
-        replacement: formatImportDeclaration(
-          mod,
-          existing.entries,
-          existing.quote,
-          { defaultLocal: existing.defaultLocal }
-        ),
-        start: getNodeStart(existing.node),
+        end: getNodeEnd(primaryNode),
+        replacement: formatImportDeclaration(mod, allEntries, existing.quote, {
+          defaultLocal: existing.defaultLocal,
+        }),
+        start: getNodeStart(primaryNode),
       });
+      for (const extraNode of existing.nodes.slice(1)) {
+        edits.push({
+          end: statementDeleteEnd(source, getNodeEnd(extraNode)),
+          replacement: '',
+          start: getNodeStart(extraNode),
+        });
+      }
     }
   }
 

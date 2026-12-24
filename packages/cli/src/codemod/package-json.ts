@@ -44,6 +44,8 @@ const PLATEJS_IMPORT_PATTERN =
 const isLegacyUdecodePlatePackage = (name: string): boolean =>
   name === '@udecode/plate' || name.startsWith('@udecode/plate-');
 
+const SLATE_OVERRIDE_PACKAGE_RE = /(?:^|[/>])(slate(?:-(?:dom|react))?)(?:@|$)/;
+
 const DEP_SECTIONS = [
   'dependencies',
   'devDependencies',
@@ -53,7 +55,12 @@ const DEP_SECTIONS = [
 type PackageJsonDoc = {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  overrides?: Record<string, unknown>;
   peerDependencies?: Record<string, string>;
+  pnpm?: {
+    overrides?: Record<string, unknown>;
+  };
+  resolutions?: Record<string, unknown>;
   [key: string]: unknown;
 };
 
@@ -64,6 +71,7 @@ export type PackageJsonSwapResult = Readonly<{
   packageJsonPath: string | null;
   removedPackages?: readonly string[];
   residualFiles: readonly string[];
+  slateOverrides?: readonly string[];
   updated: boolean;
 }>;
 
@@ -244,6 +252,66 @@ const findDependencyLine = (
   }
 };
 
+const collectSlateOverridesFromRecord = (
+  record: unknown,
+  found: Set<string>
+) => {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+  for (const [key, value] of Object.entries(record)) {
+    const match = SLATE_OVERRIDE_PACKAGE_RE.exec(key.trim());
+    if (match?.[1]) {
+      found.add(match[1]);
+    }
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      collectSlateOverridesFromRecord(value, found);
+    }
+  }
+};
+
+const collectSlateOverrides = (pkg: PackageJsonDoc): string[] => {
+  const found = new Set<string>();
+  collectSlateOverridesFromRecord(pkg.overrides, found);
+  collectSlateOverridesFromRecord(pkg.pnpm?.overrides, found);
+  collectSlateOverridesFromRecord(pkg.resolutions, found);
+  return [...found].sort();
+};
+
+const findOverrideLine = (
+  packageJsonPath: string,
+  overrides: readonly string[]
+): number => {
+  try {
+    const lines = readFileSync(packageJsonPath, 'utf-8').split(/\r?\n/u);
+    const sectionIdx = lines.findIndex(
+      (line) => line.includes('"overrides"') || line.includes('"resolutions"')
+    );
+    const searchStart = sectionIdx === -1 ? 0 : sectionIdx;
+    for (let i = searchStart; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (!line) continue;
+      if (overrides.some((name) => line.includes(name))) {
+        return i + 1;
+      }
+    }
+    return sectionIdx === -1 ? 1 : sectionIdx + 1;
+  } catch {
+    return 1;
+  }
+};
+
+export const buildSlateOverridesPackageJsonDiagnostic = (
+  packageJsonPath: string,
+  overrides: readonly string[]
+): CodemodDiagnostic => ({
+  code: 'slate-overrides-present',
+  column: 1,
+  file: packageJsonPath,
+  hint: 'Plate v54 does not depend on Slate. Remove stale `slate`, `slate-dom`, and `slate-react` pins from `overrides`, `pnpm.overrides`, or `resolutions` in package.json.',
+  kind: 'warning',
+  line: findOverrideLine(packageJsonPath, overrides),
+  message: `Stale Slate overrides found in package.json: ${overrides.join(', ')}.`,
+});
+
 export const buildLegacyUdecodePackageJsonDiagnostic = (
   packageJsonPath: string,
   packages: readonly string[]
@@ -286,6 +354,7 @@ export const inspectOwningPackageJsonForV54 = (
     readFileSync(packageJsonPath, 'utf-8')
   ) as PackageJsonDoc;
   const legacyUdecodePackages = collectLegacyUdecodeDependencies(pkg);
+  const slateOverrides = collectSlateOverrides(pkg);
   const keptPackages = collectKeptPlatePackages(pkg, new Set());
 
   return {
@@ -295,6 +364,7 @@ export const inspectOwningPackageJsonForV54 = (
     packageJsonPath,
     removedPackages: [],
     residualFiles: [],
+    ...(slateOverrides.length > 0 ? { slateOverrides } : {}),
     updated: false,
   };
 };
@@ -311,6 +381,7 @@ const updateOwningPackageJsonForV54 = (
     readFileSync(packageJsonPath, 'utf-8')
   ) as PackageJsonDoc;
   const legacyUdecodePackages = collectLegacyUdecodeDependencies(pkg);
+  const slateOverrides = collectSlateOverrides(pkg);
 
   const removedPackageSet = new Set<string>();
   for (const section of DEP_SECTIONS) {
@@ -380,6 +451,7 @@ const updateOwningPackageJsonForV54 = (
     packageJsonPath,
     removedPackages,
     residualFiles,
+    ...(slateOverrides.length > 0 ? { slateOverrides } : {}),
     updated,
   };
 };

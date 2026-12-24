@@ -213,6 +213,13 @@ export const collectTopLevelBoundNames = (
       } else if (isAstNode(inner.id) && typeof inner.id.name === 'string') {
         bound.add(inner.id.name);
       }
+    } else if (
+      stmt.type === 'ExportDefaultDeclaration' &&
+      isAstNode(stmt.declaration) &&
+      isAstNode(stmt.declaration.id) &&
+      typeof stmt.declaration.id.name === 'string'
+    ) {
+      bound.add(stmt.declaration.id.name);
     } else if (stmt.type === 'ImportDeclaration') {
       for (const spec of (stmt.specifiers as AstNode[]) ?? []) {
         if (isAstNode(spec.local) && typeof spec.local.name === 'string') {
@@ -239,8 +246,10 @@ export const dedupeSpecifiers = (
       deduped.set(key, entry);
     }
   }
-  return [...deduped.values()].sort((a, b) =>
-    a.importedName.localeCompare(b.importedName)
+  return [...deduped.values()].sort(
+    (a, b) =>
+      a.importedName.localeCompare(b.importedName) ||
+      a.localName.localeCompare(b.localName)
   );
 };
 
