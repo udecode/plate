@@ -530,15 +530,15 @@ async function checkPliteReleaseArtifacts({
               packedPackages,
               stagedDepCache,
             });
-            if (slotResult?.status === 'phase-2a-slot') {
-              console.log(
-                'Skipped intact-tarball Phase 2A external corpus slot (pending Phase 2A adapters).'
-              );
-            } else {
-              console.log(
-                'Verified intact-tarball Phase 2A external corpus slot.'
-              );
-            }
+            const exportSummary = (slotResult?.exports ?? [])
+              .map(
+                ({ gzipBytes, name, rawBytes }) =>
+                  `${name}=${rawBytes}B raw/${gzipBytes}B gz`
+              )
+              .join(', ');
+            console.log(
+              `Verified intact-tarball Phase 2A external corpus (${slotResult?.adaptersChecked ?? 0} adapters${exportSummary ? `: ${exportSummary}` : ''}).`
+            );
           } catch (error) {
             errors.push(
               `intact-tarball Phase 2A external corpus slot failed:\n${error instanceof Error ? error.message : String(error)}`
@@ -550,7 +550,7 @@ async function checkPliteReleaseArtifacts({
         throw new Error(errors.join('\n\n'));
       }
       console.log(
-        'Verified intact-tarball Quickstart consumer and pinned v53 starter fixture.'
+        'Verified intact-tarball Quickstart consumer, pinned v53 starter fixture, and Phase 2A external corpus.'
       );
       return;
     }
@@ -686,13 +686,15 @@ async function checkPliteReleaseArtifacts({
           packedPackages,
           stagedDepCache,
         });
-        if (slotResult?.status === 'phase-2a-slot') {
-          console.log(
-            'Skipped intact-tarball Phase 2A external corpus slot (pending Phase 2A adapters).'
-          );
-        } else {
-          console.log('Verified intact-tarball Phase 2A external corpus slot.');
-        }
+        const exportSummary = (slotResult?.exports ?? [])
+          .map(
+            ({ gzipBytes, name, rawBytes }) =>
+              `${name}=${rawBytes}B raw/${gzipBytes}B gz`
+          )
+          .join(', ');
+        console.log(
+          `Verified intact-tarball Phase 2A external corpus (${slotResult?.adaptersChecked ?? 0} adapters${exportSummary ? `: ${exportSummary}` : ''}).`
+        );
       } catch (error) {
         errors.push(
           `intact-tarball Phase 2A external corpus slot failed:\n${error instanceof Error ? error.message : String(error)}`

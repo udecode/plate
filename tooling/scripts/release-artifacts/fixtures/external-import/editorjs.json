@@ -1,0 +1,32 @@
+{
+  "time": 1735000000000,
+  "version": "2.30.0",
+  "blocks": [
+    {
+      "id": "ej-c-h1",
+      "type": "header",
+      "data": { "text": "Editor.js Corpus", "level": 2 },
+      "tunes": { "alignment": { "alignment": "center" } }
+    },
+    {
+      "id": "ej-c-p1",
+      "type": "paragraph",
+      "data": {
+        "text": "<b>Rich</b> <i><s>Mix</s></i> <a href=\"https://editorjs.io\">Editor.js</a> text"
+      }
+    },
+    {
+      "id": "ej-c-l1",
+      "type": "list",
+      "data": {
+        "style": "unordered",
+        "items": [{ "content": "Editor.js item", "items": [] }]
+      }
+    },
+    {
+      "id": "ej-c-code",
+      "type": "code",
+      "data": { "code": "echo ok", "language": "bash" }
+    }
+  ]
+}

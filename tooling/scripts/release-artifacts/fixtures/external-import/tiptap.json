@@ -1,0 +1,90 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "heading",
+      "attrs": { "level": 1, "textAlign": "center" },
+      "content": [{ "type": "text", "text": "Tiptap Corpus" }]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        { "type": "text", "text": "Hello " },
+        { "type": "text", "marks": [{ "type": "bold" }], "text": "bold" },
+        { "type": "text", "text": " " },
+        {
+          "type": "text",
+          "marks": [{ "type": "italic" }, { "type": "strike" }],
+          "text": "mix"
+        },
+        { "type": "text", "text": " " },
+        {
+          "type": "text",
+          "marks": [
+            { "type": "link", "attrs": { "href": "https://platejs.org" } }
+          ],
+          "text": "Plate"
+        },
+        { "type": "text", "text": " " },
+        { "type": "mention", "attrs": { "id": "ada", "label": "Ada" } }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [{ "type": "text", "text": "Tiptap item" }]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "content": [
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableHeader",
+              "attrs": { "colspan": 1, "rowspan": 1, "colwidth": [120] },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [{ "type": "text", "text": "Name" }]
+                }
+              ]
+            },
+            {
+              "type": "tableCell",
+              "attrs": { "colspan": 1, "rowspan": 1, "colwidth": [200] },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [{ "type": "text", "text": "Plate" }]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "codeBlock",
+      "attrs": { "language": "ts" },
+      "content": [{ "type": "text", "text": "export const ok = true;" }]
+    },
+    {
+      "type": "image",
+      "attrs": {
+        "src": "https://cdn.platejs.org/tiptap.png",
+        "alt": "Tiptap diagram",
+        "width": 480
+      }
+    }
+  ]
+}

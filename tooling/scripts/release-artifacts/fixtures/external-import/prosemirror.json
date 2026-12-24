@@ -1,0 +1,55 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "heading",
+      "attrs": { "level": 2, "textAlign": "center" },
+      "content": [{ "type": "text", "text": "ProseMirror Corpus" }]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        { "type": "text", "marks": [{ "type": "strong" }], "text": "Strong" },
+        { "type": "text", "text": " " },
+        {
+          "type": "text",
+          "marks": [{ "type": "em" }, { "type": "strike" }],
+          "text": "Mix"
+        },
+        { "type": "text", "text": " and " },
+        {
+          "type": "text",
+          "marks": [
+            { "type": "link", "attrs": { "href": "https://prosemirror.net" } }
+          ],
+          "text": "ProseMirror"
+        }
+      ]
+    },
+    {
+      "type": "blockquote",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [{ "type": "text", "text": "Quoted prose" }]
+        }
+      ]
+    },
+    {
+      "type": "ordered_list",
+      "attrs": { "order": 2, "tight": true },
+      "content": [
+        {
+          "type": "list_item",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [{ "type": "text", "text": "Second step" }]
+            }
+          ]
+        }
+      ]
+    },
+    { "type": "horizontal_rule" }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "root": {
+    "type": "root",
+    "version": 1,
+    "direction": "ltr",
+    "format": "",
+    "indent": 0,
+    "children": [
+      {
+        "type": "heading",
+        "tag": "h1",
+        "format": "center",
+        "indent": 0,
+        "version": 1,
+        "children": [
+          {
+            "type": "text",
+            "text": "Lexical Corpus",
+            "format": 0,
+            "style": "",
+            "version": 1
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "format": "",
+        "indent": 0,
+        "textFormat": 1,
+        "textStyle": "color: #2563eb;",
+        "version": 1,
+        "children": [
+          {
+            "type": "text",
+            "text": "Bold",
+            "format": 1,
+            "style": "color: #2563eb;",
+            "version": 1
+          },
+          {
+            "type": "text",
+            "text": " ",
+            "format": 0,
+            "style": "",
+            "version": 1
+          },
+          {
+            "type": "text",
+            "text": "Mix",
+            "format": 6,
+            "style": "",
+            "version": 1
+          },
+          {
+            "type": "text",
+            "text": " ",
+            "format": 0,
+            "style": "",
+            "version": 1
+          },
+          {
+            "type": "link",
+            "url": "https://lexical.dev",
+            "rel": "noreferrer",
+            "version": 1,
+            "children": [
+              {
+                "type": "text",
+                "text": "Lexical",
+                "format": 0,
+                "style": "",
+                "version": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "listType": "check",
+        "start": 1,
+        "tag": "ul",
+        "version": 1,
+        "children": [
+          {
+            "type": "listitem",
+            "checked": true,
+            "indent": 0,
+            "version": 1,
+            "children": [
+              {
+                "type": "text",
+                "text": "Lexical task",
+                "format": 0,
+                "style": "",
+                "version": 1
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

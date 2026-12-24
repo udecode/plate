@@ -1,0 +1,53 @@
+[
+  {
+    "id": "sl-c-h1",
+    "type": "heading-one",
+    "align": "center",
+    "children": [{ "text": "Slate Corpus" }]
+  },
+  {
+    "id": "sl-c-p1",
+    "type": "p",
+    "children": [
+      { "text": "Bold", "bold": true },
+      { "text": " " },
+      { "text": "Mix", "italic": true, "strikethrough": true },
+      { "text": " " },
+      {
+        "type": "a",
+        "href": "https://slatejs.org",
+        "children": [{ "text": "Slate" }]
+      }
+    ]
+  },
+  {
+    "id": "sl-c-todo",
+    "type": "check-list-item",
+    "checked": true,
+    "children": [{ "text": "Slate task" }]
+  },
+  {
+    "id": "sl-c-tbl",
+    "type": "table",
+    "colSizes": [140, 220],
+    "children": [
+      {
+        "type": "table-row",
+        "children": [
+          {
+            "type": "th",
+            "children": [
+              { "type": "paragraph", "children": [{ "text": "Col" }] }
+            ]
+          },
+          {
+            "type": "td",
+            "children": [
+              { "type": "paragraph", "children": [{ "text": "Val" }] }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

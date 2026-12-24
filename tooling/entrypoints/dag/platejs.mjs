@@ -377,9 +377,9 @@ export const platejsEntrypointDag = {
       })
     ),
     interchange: headless(
-      privateDirectory('interchange', ['core', 'lens'], [])
+      privateDirectory('interchange', ['core', 'lens'], [], { edgeSafe: true })
     ),
-    lens: headless(privateDirectory('lens', ['core'], [])),
+    lens: headless(privateDirectory('lens', ['core'], [], { edgeSafe: true })),
     lint: headless(
       directory('features/lint', ['core'], [], { runtimeProof: 'plate-plugin' })
     ),
@@ -425,7 +425,9 @@ export const platejsEntrypointDag = {
         runtimeProof: 'plate-plugin',
       })
     ),
-    migrations: headless(directory('migrations', ['core', 'interchange'], [])),
+    migrations: headless(
+      directory('migrations', ['core', 'interchange'], [], { edgeSafe: true })
+    ),
     'non-printing': headless(
       privateDirectory('features/non-printing', ['core'], [])
     ),

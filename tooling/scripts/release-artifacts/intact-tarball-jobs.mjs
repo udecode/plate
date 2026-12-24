@@ -1,3 +1,4 @@
+import { deepStrictEqual } from 'node:assert/strict';
 import {
   copyFileSync,
   existsSync,
@@ -8,8 +9,10 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 import { DOCS_DIR, PLATE_SKILL_PATH } from '../build-package-docs.mjs';
+import { resolveEsbuildStrict } from '../vnext-esbuild.mjs';
 import { materializeResolvedDependencyClosureAsync } from './peer-proofs.mjs';
 import {
   cloneDirectoryAsync,
@@ -29,6 +32,546 @@ export const V53_STARTER_FIXTURE_DIR = resolve(
   'fixtures',
   'v53-starter'
 );
+
+export const EXTERNAL_IMPORT_FIXTURE_DIR = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  'fixtures',
+  'external-import'
+);
+
+export const EXTERNAL_CORPUS_EXPORTS = [
+  { maxGzipBytes: 1024, name: 'detectDocumentFormat' },
+  { maxGzipBytes: 12_800, name: 'importBlockNote' },
+  { maxGzipBytes: 12_800, name: 'importEditorJs' },
+  { maxGzipBytes: 12_800, name: 'importLexical' },
+  { maxGzipBytes: 12_800, name: 'importProseMirror' },
+  { maxGzipBytes: 12_800, name: 'importQuillDelta' },
+  { maxGzipBytes: 12_800, name: 'importSlate' },
+  { maxGzipBytes: 12_800, name: 'importTiptap' },
+];
+
+export const EXTERNAL_CORPUS_FORBIDDEN_INPUTS = [
+  'core/schema-dsl',
+  'core/schema',
+  'core/plugins',
+  'core/kit',
+  'migrate-v54',
+  'migratePlateV54',
+  'Excalidraw',
+  'migration-builtins',
+  'migration-schema',
+  'document-migrations',
+  'fractional-indexing',
+  'node:',
+  '/react',
+  'parse5',
+];
+
+export const EXTERNAL_CORPUS_FORBIDDEN_DOM_RE =
+  /(?:^|[^\w.$])(?:window|HTMLElement|DOMParser|setHTMLUnsafe)\b|(?:^|[^\w.$])document\b(?!\s*:)|\bglobalThis\s*\.\s*(?:document|window|DOMParser|HTMLElement)\b|\.(?:createElement|innerHTML|outerHTML|setHTMLUnsafe)\b|['"](?:innerHTML|outerHTML|setHTMLUnsafe)['"]/u;
+
+export const EXTERNAL_CORPUS_EXPECTED_DOCS = {
+  blocknote: {
+    children: [
+      {
+        children: [{ text: 'BlockNote Corpus' }],
+        id: 'bn-c-h1',
+        level: 1,
+        textAlign: 'center',
+        type: 'heading',
+      },
+      {
+        children: [
+          { bold: true, text: 'Styled ' },
+          { italic: true, strikethrough: true, text: 'Mix ' },
+          {
+            children: [{ text: 'BlockNote' }],
+            type: 'link',
+            url: 'https://blocknotejs.org',
+          },
+          { text: '' },
+        ],
+        id: 'bn-c-p1',
+        type: 'paragraph',
+      },
+      {
+        checked: true,
+        children: [{ text: 'BlockNote task' }],
+        id: 'bn-c-li',
+        indent: 1,
+        listType: 'task',
+        type: 'paragraph',
+      },
+    ],
+  },
+  editorjs: {
+    children: [
+      {
+        children: [{ text: 'Editor.js Corpus' }],
+        id: 'ej-c-h1',
+        level: 2,
+        textAlign: 'center',
+        type: 'heading',
+      },
+      {
+        children: [
+          { bold: true, text: 'Rich' },
+          { text: ' ' },
+          { italic: true, strikethrough: true, text: 'Mix' },
+          { text: ' ' },
+          {
+            children: [{ text: 'Editor.js' }],
+            type: 'link',
+            url: 'https://editorjs.io',
+          },
+          { text: ' text' },
+        ],
+        id: 'ej-c-p1',
+        type: 'paragraph',
+      },
+      {
+        children: [{ text: 'Editor.js item' }],
+        indent: 1,
+        listType: 'bulleted',
+        type: 'paragraph',
+      },
+      {
+        children: [{ text: 'echo ok' }],
+        id: 'ej-c-code',
+        language: 'bash',
+        type: 'codeBlock',
+      },
+    ],
+  },
+  lexical: {
+    children: [
+      {
+        children: [{ text: 'Lexical Corpus' }],
+        level: 1,
+        textAlign: 'center',
+        type: 'heading',
+      },
+      {
+        children: [
+          { bold: true, color: '#2563eb', text: 'Bold' },
+          { text: ' ' },
+          { italic: true, strikethrough: true, text: 'Mix' },
+          { text: ' ' },
+          {
+            children: [{ text: 'Lexical' }],
+            type: 'link',
+            url: 'https://lexical.dev',
+          },
+          { text: '' },
+        ],
+        type: 'paragraph',
+      },
+      {
+        checked: true,
+        children: [{ text: 'Lexical task' }],
+        indent: 1,
+        listType: 'task',
+        type: 'paragraph',
+      },
+    ],
+  },
+  prosemirror: {
+    children: [
+      {
+        children: [{ text: 'ProseMirror Corpus' }],
+        level: 2,
+        textAlign: 'center',
+        type: 'heading',
+      },
+      {
+        children: [
+          { bold: true, text: 'Strong' },
+          { text: ' ' },
+          { italic: true, strikethrough: true, text: 'Mix' },
+          { text: ' and ' },
+          {
+            children: [{ text: 'ProseMirror' }],
+            type: 'link',
+            url: 'https://prosemirror.net',
+          },
+          { text: '' },
+        ],
+        type: 'paragraph',
+      },
+      {
+        children: [
+          {
+            children: [{ text: 'Quoted prose' }],
+            type: 'paragraph',
+          },
+        ],
+        type: 'blockquote',
+      },
+      {
+        children: [{ text: 'Second step' }],
+        indent: 1,
+        listStart: 2,
+        listType: 'numbered',
+        type: 'paragraph',
+      },
+      {
+        children: [{ text: '' }],
+        type: 'horizontalRule',
+      },
+    ],
+  },
+  quill: {
+    children: [
+      {
+        children: [{ text: 'Quill Corpus' }],
+        level: 1,
+        textAlign: 'center',
+        type: 'heading',
+      },
+      {
+        children: [
+          { bold: true, text: 'Bold' },
+          { text: ' ' },
+          { italic: true, strikethrough: true, text: 'Mix' },
+          { text: ' ' },
+          {
+            children: [{ text: 'Quill' }],
+            type: 'link',
+            url: 'https://quilljs.com',
+          },
+          { text: '' },
+        ],
+        type: 'paragraph',
+      },
+      {
+        children: [{ text: 'Quill bullet' }],
+        indent: 1,
+        listType: 'bulleted',
+        type: 'paragraph',
+      },
+      {
+        children: [{ text: 'const n = 1;' }],
+        language: 'ts',
+        type: 'codeBlock',
+      },
+    ],
+  },
+  slate: {
+    children: [
+      {
+        children: [{ text: 'Slate Corpus' }],
+        id: 'sl-c-h1',
+        level: 1,
+        textAlign: 'center',
+        type: 'heading',
+      },
+      {
+        children: [
+          { bold: true, text: 'Bold' },
+          { text: ' ' },
+          { italic: true, strikethrough: true, text: 'Mix' },
+          { text: ' ' },
+          {
+            children: [{ text: 'Slate' }],
+            type: 'link',
+            url: 'https://slatejs.org',
+          },
+          { text: '' },
+        ],
+        id: 'sl-c-p1',
+        type: 'paragraph',
+      },
+      {
+        checked: true,
+        children: [{ text: 'Slate task' }],
+        id: 'sl-c-todo',
+        indent: 1,
+        listType: 'task',
+        type: 'paragraph',
+      },
+      {
+        children: [
+          {
+            children: [
+              {
+                children: [
+                  {
+                    children: [{ text: 'Col' }],
+                    type: 'paragraph',
+                  },
+                ],
+                header: true,
+                type: 'tableCell',
+              },
+              {
+                children: [
+                  {
+                    children: [{ text: 'Val' }],
+                    type: 'paragraph',
+                  },
+                ],
+                type: 'tableCell',
+              },
+            ],
+            type: 'tableRow',
+          },
+        ],
+        columnWidths: [140, 220],
+        id: 'sl-c-tbl',
+        type: 'table',
+      },
+    ],
+  },
+  tiptap: {
+    children: [
+      {
+        children: [{ text: 'Tiptap Corpus' }],
+        level: 1,
+        textAlign: 'center',
+        type: 'heading',
+      },
+      {
+        children: [
+          { text: 'Hello ' },
+          { bold: true, text: 'bold' },
+          { text: ' ' },
+          { italic: true, strikethrough: true, text: 'mix' },
+          { text: ' ' },
+          {
+            children: [{ text: 'Plate' }],
+            type: 'link',
+            url: 'https://platejs.org',
+          },
+          { text: ' ' },
+          {
+            children: [{ text: '' }],
+            label: 'Ada',
+            ref: 'ada',
+            type: 'mention',
+          },
+          { text: '' },
+        ],
+        type: 'paragraph',
+      },
+      {
+        children: [{ text: 'Tiptap item' }],
+        indent: 1,
+        listType: 'bulleted',
+        type: 'paragraph',
+      },
+      {
+        children: [
+          {
+            children: [
+              {
+                children: [
+                  {
+                    children: [{ text: 'Name' }],
+                    type: 'paragraph',
+                  },
+                ],
+                header: true,
+                type: 'tableCell',
+              },
+              {
+                children: [
+                  {
+                    children: [{ text: 'Plate' }],
+                    type: 'paragraph',
+                  },
+                ],
+                type: 'tableCell',
+              },
+            ],
+            type: 'tableRow',
+          },
+        ],
+        columnWidths: [120, 200],
+        type: 'table',
+      },
+      {
+        children: [{ text: 'export const ok = true;' }],
+        language: 'ts',
+        type: 'codeBlock',
+      },
+      {
+        alt: 'Tiptap diagram',
+        children: [{ text: '' }],
+        type: 'image',
+        url: 'https://cdn.platejs.org/tiptap.png',
+        width: 480,
+      },
+    ],
+  },
+};
+
+export function stripAutoGeneratedIds(node) {
+  if (Array.isArray(node)) return node.map(stripAutoGeneratedIds);
+  if (node && typeof node === 'object') {
+    const out = {};
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'id' && typeof value === 'string' && /^n\d+$/u.test(value)) {
+        continue;
+      }
+      out[key] = stripAutoGeneratedIds(value);
+    }
+    return out;
+  }
+  return node;
+}
+
+export function assertExternalCorpusBundleMetrics({
+  activeInputs,
+  code,
+  gzipBytes,
+  maxGzipBytes,
+  name,
+  rawBytes,
+}) {
+  const leakedInputs = activeInputs.filter((inputPath) =>
+    EXTERNAL_CORPUS_FORBIDDEN_INPUTS.some((token) => inputPath.includes(token))
+  );
+  if (leakedInputs.length > 0) {
+    throw new Error(
+      `Packed platejs/migrations export ${name} leaked forbidden closure inputs: ${leakedInputs.join(', ')}`
+    );
+  }
+  const domMatch = EXTERNAL_CORPUS_FORBIDDEN_DOM_RE.exec(code);
+  if (domMatch) {
+    throw new Error(
+      `Packed platejs/migrations export ${name} references forbidden DOM API "${domMatch[0]}"`
+    );
+  }
+  if (gzipBytes > maxGzipBytes) {
+    throw new Error(
+      `Packed platejs/migrations export ${name} exceeded gzip budget: ${gzipBytes} B > ${maxGzipBytes} B (raw ${rawBytes} B)`
+    );
+  }
+}
+
+export async function auditExternalCorpusExportsAsync({
+  entryPath,
+  resolveDir,
+  exportsList = EXTERNAL_CORPUS_EXPORTS,
+}) {
+  const esbuild = resolveEsbuildStrict(repoRoot);
+  if (!esbuild) {
+    throw new Error(
+      'Unable to resolve esbuild for intact external corpus metafile audit.'
+    );
+  }
+
+  const exportMetrics = [];
+  for (const { maxGzipBytes, name } of exportsList) {
+    const buildResult = await esbuild.build({
+      bundle: true,
+      format: 'esm',
+      metafile: true,
+      minify: true,
+      stdin: {
+        contents: `export { ${name} } from ${JSON.stringify(entryPath)};`,
+        loader: 'js',
+        resolveDir,
+      },
+      treeShaking: true,
+      write: false,
+    });
+
+    const outputFile = buildResult.outputFiles[0];
+    const code = outputFile.text;
+    const rawBytes = outputFile.contents.length;
+    const gzipBytes = gzipSync(outputFile.contents).length;
+    const metaOutput = Object.values(buildResult.metafile.outputs)[0];
+    const activeInputs = Object.entries(metaOutput.inputs)
+      .filter(([, info]) => info.bytesInOutput > 0)
+      .map(([inputPath]) => inputPath);
+
+    assertExternalCorpusBundleMetrics({
+      activeInputs,
+      code,
+      gzipBytes,
+      maxGzipBytes,
+      name,
+      rawBytes,
+    });
+
+    exportMetrics.push({ gzipBytes, maxGzipBytes, name, rawBytes });
+  }
+
+  return exportMetrics;
+}
+
+export function assertExternalCorpusResults({
+  fixtureDirectory = EXTERNAL_IMPORT_FIXTURE_DIR,
+  migrationsModule,
+}) {
+  const load = (name) =>
+    JSON.parse(readFileSync(join(fixtureDirectory, `${name}.json`), 'utf-8'));
+
+  const cases = [
+    { detected: null, fn: migrationsModule.importTiptap, name: 'tiptap' },
+    {
+      detected: null,
+      fn: migrationsModule.importProseMirror,
+      name: 'prosemirror',
+    },
+    {
+      detected: 'lexical',
+      fn: migrationsModule.importLexical,
+      name: 'lexical',
+    },
+    {
+      detected: 'blocknote',
+      fn: migrationsModule.importBlockNote,
+      name: 'blocknote',
+    },
+    {
+      detected: 'quill',
+      fn: migrationsModule.importQuillDelta,
+      name: 'quill',
+    },
+    {
+      detected: 'editorjs',
+      fn: migrationsModule.importEditorJs,
+      name: 'editorjs',
+    },
+    { detected: null, fn: migrationsModule.importSlate, name: 'slate' },
+  ];
+
+  const results = {};
+  for (const entry of cases) {
+    const raw = load(entry.name);
+    const detected = migrationsModule.detectDocumentFormat(raw);
+    if (detected !== entry.detected) {
+      throw new Error(
+        `detectDocumentFormat(${entry.name}) returned ${JSON.stringify(detected)}, expected ${JSON.stringify(entry.detected)}`
+      );
+    }
+    const result = entry.fn(raw, { lossPolicy: 'reject' });
+    if (result.ok !== true) {
+      throw new Error(
+        `${entry.name} import failed under reject: ${JSON.stringify(result.diagnostics)}`
+      );
+    }
+    if (result.diagnostics.length !== 0) {
+      throw new Error(
+        `${entry.name} emitted unexpected diagnostics on clean fixture: ${JSON.stringify(result.diagnostics)}`
+      );
+    }
+    const actualNormalized = stripAutoGeneratedIds(result.document);
+    const expected = EXTERNAL_CORPUS_EXPECTED_DOCS[entry.name];
+    try {
+      deepStrictEqual(actualNormalized, expected);
+    } catch {
+      throw new Error(
+        `${entry.name} imported document mismatch.\nExpected: ${JSON.stringify(expected)}\nReceived: ${JSON.stringify(actualNormalized)}`
+      );
+    }
+    results[entry.name] = result.document;
+  }
+
+  return results;
+}
 
 async function installIntactPackedPackagesAsync({
   directory,
@@ -437,16 +980,207 @@ export async function verifyIntactV53StarterFixtureAsync({
   });
 }
 
-// Phase 2A hook slot: once the 7 standalone external JSON importers land in
-// platejs/migrations, wire their packed-tarball corpus replay runner here.
 export async function verifyIntactExternalCorpusSlotAsync({
   directory,
+  fixtureDirectory = EXTERNAL_IMPORT_FIXTURE_DIR,
   packedPackages,
   runCorpus,
   stagedDepCache,
 } = {}) {
-  if (typeof runCorpus !== 'function') {
-    return { adaptersChecked: 0, status: 'phase-2a-slot' };
+  if (typeof runCorpus === 'function') {
+    return await runCorpus({
+      directory,
+      fixtureDirectory,
+      packedPackages,
+      stagedDepCache,
+    });
   }
-  return await runCorpus({ directory, packedPackages, stagedDepCache });
+
+  ensureDirectory(directory);
+  writeJson(join(directory, 'package.json'), {
+    name: 'plate-intact-external-corpus-consumer',
+    private: true,
+    type: 'module',
+  });
+
+  await installIntactPackedPackagesAsync({
+    directory,
+    packageNames: ['platejs'],
+    packedPackages,
+    stagedDepCache,
+  });
+
+  const installedMigrationsEntry = join(
+    directory,
+    'node_modules',
+    'platejs',
+    'dist',
+    'migrations',
+    'index.js'
+  );
+  if (!existsSync(installedMigrationsEntry)) {
+    throw new Error(
+      `Intact external corpus missing packed migrations entry at ${installedMigrationsEntry}.`
+    );
+  }
+
+  const verifyScript = [
+    "import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';",
+    "import { readFileSync } from 'node:fs';",
+    "import { join } from 'node:path';",
+    'import {',
+    '  BaseFontColorPlugin,',
+    '  BaseListPlugin,',
+    '  BaseTextAlignPlugin,',
+    '  BlockquotePlugin,',
+    '  BoldPlugin,',
+    '  CodeBlockPlugin,',
+    '  CodePlugin,',
+    '  createEditor,',
+    '  HeadingPlugin,',
+    '  HorizontalRulePlugin,',
+    '  ItalicPlugin,',
+    '  LinkPlugin,',
+    '  ParagraphPlugin,',
+    '  serializePlainText,',
+    '  StrikethroughPlugin,',
+    '  valueGet,',
+    "} from 'platejs';",
+    "import { ImagePlugin } from 'platejs/media';",
+    "import { MentionPlugin } from 'platejs/mention';",
+    'import {',
+    '  detectDocumentFormat,',
+    '  importBlockNote,',
+    '  importEditorJs,',
+    '  importLexical,',
+    '  importProseMirror,',
+    '  importQuillDelta,',
+    '  importSlate,',
+    '  importTiptap,',
+    "} from 'platejs/migrations';",
+    "import { TablePlugin } from 'platejs/table';",
+    '',
+    `const fixtureDir = ${JSON.stringify(fixtureDirectory)};`,
+    `const expectedDocs = ${JSON.stringify(EXTERNAL_CORPUS_EXPECTED_DOCS)};`,
+    "const load = (name) => JSON.parse(readFileSync(join(fixtureDir, name + '.json'), 'utf-8'));",
+    'const stripAutoIds = (node) => {',
+    '  if (Array.isArray(node)) return node.map(stripAutoIds);',
+    "  if (node && typeof node === 'object') {",
+    '    const out = {};',
+    '    for (const [k, v] of Object.entries(node)) {',
+    "      if (k === 'id' && typeof v === 'string' && /^n\\d+$/u.test(v)) continue;",
+    '      out[k] = stripAutoIds(v);',
+    '    }',
+    '    return out;',
+    '  }',
+    '  return node;',
+    '};',
+    'const plugins = [',
+    '  ParagraphPlugin,',
+    '  HeadingPlugin,',
+    '  BlockquotePlugin,',
+    '  CodeBlockPlugin,',
+    '  HorizontalRulePlugin,',
+    '  BaseListPlugin,',
+    '  LinkPlugin,',
+    '  ImagePlugin,',
+    '  MentionPlugin,',
+    '  TablePlugin,',
+    '  BoldPlugin,',
+    '  ItalicPlugin,',
+    '  StrikethroughPlugin,',
+    '  CodePlugin,',
+    '  BaseFontColorPlugin,',
+    '  BaseTextAlignPlugin,',
+    '];',
+    '',
+    'const cases = [',
+    "  { detected: null, fn: importTiptap, name: 'tiptap' },",
+    "  { detected: null, fn: importProseMirror, name: 'prosemirror' },",
+    "  { detected: 'lexical', fn: importLexical, name: 'lexical' },",
+    "  { detected: 'blocknote', fn: importBlockNote, name: 'blocknote' },",
+    "  { detected: 'quill', fn: importQuillDelta, name: 'quill' },",
+    "  { detected: 'editorjs', fn: importEditorJs, name: 'editorjs' },",
+    "  { detected: null, fn: importSlate, name: 'slate' },",
+    '];',
+    '',
+    'for (const entry of cases) {',
+    '  const raw = load(entry.name);',
+    "  strictEqual(detectDocumentFormat(raw), entry.detected, 'detectDocumentFormat(' + entry.name + ')');",
+    "  const result = entry.fn(raw, { lossPolicy: 'reject' });",
+    "  strictEqual(result.ok, true, entry.name + ' import failed: ' + JSON.stringify(result.diagnostics));",
+    "  strictEqual(result.diagnostics.length, 0, entry.name + ' unexpected diagnostics');",
+    '  deepStrictEqual(stripAutoIds(result.document), expectedDocs[entry.name], entry.name + " deep document mismatch");',
+    '  const editor = createEditor({ initialValue: result.document, plugins });',
+    '  const doc = valueGet(editor);',
+    '  strictEqual(doc.children.length, result.document.children.length);',
+    '  const plain = serializePlainText(editor);',
+    '  strictEqual(plain.diagnostics.length, 0);',
+    '}',
+    '',
+    '// Script URL stripping is lossless and keeps the label even under reject.',
+    'const scriptUrlDoc = {',
+    "  type: 'doc',",
+    '  content: [',
+    '    {',
+    "      type: 'paragraph',",
+    '      content: [',
+    '        {',
+    "          type: 'text',",
+    "          text: 'click',",
+    "          marks: [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }],",
+    '        },',
+    '      ],',
+    '    },',
+    '  ],',
+    '};',
+    "const strippedScript = importTiptap(scriptUrlDoc, { lossPolicy: 'reject' });",
+    'strictEqual(strippedScript.ok, true);',
+    "ok(strippedScript.diagnostics.some((d) => d.code === 'unsafe-url' && d.impact === 'lossless'));",
+    "ok(!JSON.stringify(strippedScript.document).includes('javascript:'));",
+    'const safeEditor = createEditor({ initialValue: strippedScript.document, plugins });',
+    "strictEqual(serializePlainText(safeEditor).data, 'click');",
+    '',
+    '// Non-script URLs blocked by allowedSchemes are lossy and rejected under reject.',
+    'const blockedSchemeDoc = {',
+    "  type: 'doc',",
+    '  content: [',
+    '    {',
+    "      type: 'paragraph',",
+    '      content: [',
+    '        {',
+    "          type: 'text',",
+    "          text: 'ftp link',",
+    "          marks: [{ type: 'link', attrs: { href: 'ftp://example.com/file' } }],",
+    '        },',
+    '      ],',
+    '    },',
+    '  ],',
+    '};',
+    "const rejectedScheme = importTiptap(blockedSchemeDoc, { allowedSchemes: ['https'], lossPolicy: 'reject' });",
+    'strictEqual(rejectedScheme.ok, false);',
+    "ok(rejectedScheme.diagnostics.some((d) => d.code === 'unsafe-url' && d.impact === 'lossy'));",
+    "const allowedScheme = importTiptap(blockedSchemeDoc, { allowedSchemes: ['https'], lossPolicy: 'allow' });",
+    'strictEqual(allowedScheme.ok, true);',
+    "ok(allowedScheme.diagnostics.some((d) => d.code === 'unsafe-url' && d.impact === 'lossy'));",
+    'const schemeEditor = createEditor({ initialValue: allowedScheme.document, plugins });',
+    "strictEqual(serializePlainText(schemeEditor).data, 'ftp link');",
+    '',
+  ].join('\n');
+
+  writeFileSync(join(directory, 'verify-external-corpus.mjs'), verifyScript);
+  await runCommandAsync(nodeBinary, ['verify-external-corpus.mjs'], {
+    cwd: directory,
+  });
+
+  const exportMetrics = await auditExternalCorpusExportsAsync({
+    entryPath: installedMigrationsEntry,
+    resolveDir: directory,
+  });
+
+  return {
+    adaptersChecked: 7,
+    exports: exportMetrics,
+    status: 'verified',
+  };
 }

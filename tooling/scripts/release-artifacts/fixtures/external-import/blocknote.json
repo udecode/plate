@@ -1,0 +1,49 @@
+[
+  {
+    "id": "bn-c-h1",
+    "type": "heading",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "center",
+      "level": 1
+    },
+    "content": [{ "type": "text", "text": "BlockNote Corpus", "styles": {} }],
+    "children": []
+  },
+  {
+    "id": "bn-c-p1",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      { "type": "text", "text": "Styled ", "styles": { "bold": true } },
+      {
+        "type": "text",
+        "text": "Mix ",
+        "styles": { "italic": true, "strike": true }
+      },
+      {
+        "type": "link",
+        "href": "https://blocknotejs.org",
+        "content": [{ "type": "text", "text": "BlockNote", "styles": {} }]
+      }
+    ],
+    "children": []
+  },
+  {
+    "id": "bn-c-li",
+    "type": "checkListItem",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left",
+      "checked": true
+    },
+    "content": [{ "type": "text", "text": "BlockNote task", "styles": {} }],
+    "children": []
+  }
+]

@@ -1,5 +1,3 @@
-import { BASE_62_DIGITS, generateNKeysBetween } from 'fractional-indexing';
-
 import {
   type Descendant,
   type DocumentValue,
@@ -50,6 +48,40 @@ import {
   type BoardPlace,
 } from './migration-builtins.internal';
 import { deriveDocumentValue, type Value } from './migration-schema.internal';
+
+const BASE_62_DIGITS =
+  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+
+const generateBase62OrderKeys = (count: number): string[] => {
+  if (count <= 0) return [];
+  const keys: string[] = [];
+  let headCode = 97;
+  let digits = [0];
+
+  for (let i = 0; i < count; i += 1) {
+    let key = String.fromCharCode(headCode);
+    for (const digit of digits) {
+      key += BASE_62_DIGITS[digit];
+    }
+    keys.push(key);
+
+    let carry = true;
+    for (let j = digits.length - 1; j >= 0 && carry; j -= 1) {
+      digits[j] += 1;
+      if (digits[j] < 62) {
+        carry = false;
+      } else {
+        digits[j] = 0;
+      }
+    }
+    if (carry) {
+      headCode += 1;
+      digits = new Array<number>(digits.length + 1).fill(0);
+    }
+  }
+
+  return keys;
+};
 
 const BOARD_MIN_HEIGHT = 320;
 const BOARD_DEFAULT_HEIGHT = 480;
@@ -654,7 +686,7 @@ const convertScene = ({
     (left, right) =>
       left.layer - right.layer || left.sourceIndex - right.sourceIndex
   );
-  const keys = generateNKeysBetween(null, null, ordered.length, BASE_62_DIGITS);
+  const keys = generateBase62OrderKeys(ordered.length);
   const shapes: ElementNode[] = ordered.map((item, index) => ({
     ...item.element,
     zIndex: keys[index],
