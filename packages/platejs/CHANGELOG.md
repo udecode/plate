@@ -1,5 +1,41 @@
 # platejs
 
+## 54.0.0-beta.155
+
+### Patch Changes
+
+- [`1df6fc8`](https://github.com/udecode/plate/commit/1df6fc8f0faad7cfe3e1b0fbace0aceaa9e5afce) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Unify plugin authoring across `platejs` and `platejs/core` on `definePlugin({ key, options?, requires?, conflicts?, build })`, `Plugin`, `PluginNode`, `PluginHandle`, `PluginSpec`, `CompiledPlugins`, `compilePlugins`, `setPlugins`, `isPlugin`, and `createEditor({ plugins })`. Invalid plugin specs, unknown keys in `definePlugin()` or `.configure()`, non-plugin entries in `plugins`, non-array `build()` returns, and `createEditor({ extensions })` fail fast at runtime with a `TypeError`.
+  - Remove legacy plugin, extension, and kit exports from `platejs` and `platejs/core`: `defineExtension`, `compileExtensions`, `isExtension`, `setExtensions`, `createKit`, `defineSurface`, `defineTxExtension`, `StandardSurfacesPlugin`, `isConfiguredPlugin`, `normalizePluginSpecInput`, `pluginNodeType`, `getPluginActivateSteps`, `getPluginExtendFns`, `getPluginLineage`, `getPluginParent`, `applyKitInjectsToSpec`, `mergeShortcutsMaps`, `reconfigureEditorPlugins`, `registerEditorAdmissionCheck`, `registerFormatCodecs`, `runNormalizedCommandMiddleware`, `withFullPluginHooks`, `assertCoreEnabled`, `isDescendantHandle`, `extractDualBundle`, `editorCommands`, and `editorReads`. Use `definePlugin`, `compilePlugins`, `setPlugins`, `isPlugin`, `applyInjectsToSpec`, `pluginElementType`, `pluginOptions`, `pluginShortcuts`, facets, and standalone commands instead.
+  - Remove legacy node, path, point, range, and selection namespace bags (`NodeApi`, `ElementApi`, `TextApi`, `PathApi`, `PointApi`, `RangeApi`, `SelectionApi`) from `platejs` and `platejs/core`. Use standalone query and path helpers (`nodeGet`, `nodesFind`, `pathCompare`, `pathEquals`, `pointCompare`, `rangeIncludes`, `selectionGet`).
+  - Remove `usePlugin` from `platejs/react`. Use `hasPlugin`, `pluginOptions`, `usePluginStore`, and `useViewStore` instead.
+  - Remove legacy 45-field plugin definitions, 2-arg `definePlugin(name, spec)`, `.extend()`, the legacy `defineCommand(name, { build })` overload, `editor.api`, `editor.read`, `editor.plugin()`, `editor.commands`, and the `editor.update.<group>` method bag; reject removed v53 plugin keys in `toReactPlugin()` and `.configure()`. Use `editor.update(fn)`, `updateResult`, standalone query and transform functions, and `tx.run(Command, input)`.
+  - Remove legacy plugin, extension, kit, and bag TypeScript types (`AnyPlugin`, `AnyPluginHandle`, `CompiledExtensions`, `CompiledKit`, `CompiledPluginEntry`, `ConfigureOptions`, `ConfiguredPlugin`, `CreateKitOptions`, `EditorApi`, `EditorDomApi`, `EditorRead`, `EditorReadView`, `EditorRuntimeMeta`, `EditorUpdateHelper`, `Extension`, `ExtensionHandle`, `ExtensionNode`, `ExtensionSpec`, `ExtractPluginApi`, `ExtractPluginCommands`, `ExtractPluginNode`, `ExtractPluginOptions`, `ExtractPluginState`, `PluginCapabilitiesInput`, `PluginCodecSpec`, `PluginConfigureExtras`, `PluginContext`, `PluginExtendResult`, `PluginHandleAccess`, `PluginInstanceAccess`, `ReactPluginExtendInput`, `ReadNodesHelper`, `ReadNodesOptions`, `ReadSelectionHelper`, `RootPluginCodecSpec`, `RootPluginFormatMap`, `RootPluginHandle`, `RootPluginRuleEntry`, `RootPluginSpecBase`, `RootPluginSpecInput`, `RootScope`, `RootTransaction`).
+  - Export `createView` as the canonical view factory (`platejs`, `platejs/core`, `platejs/react`, and `platejs/authored/react`), `updateResult`, `rootEditor`, `canCommand`, `getEditorSelection`, `getPluginStore`, `getPluginViewStore`, `resetPluginStores`, `BlockquoteToggle`, `CodeBlockToggle`, `ListSet`, `recordSet`, `recordPatch`, `recordDelete`, `recordHas`, `joinKeepsPrefixOccupant`, and core facets and helpers (`nodeSchema`, `markSchema`, `propertySchema`, `recordSetSchema`, `schemaContribution`, `schemaFacet`, `keymap`, `keymapFacet`, `provide`, `override`, `defineFacet`, `facet`, `capabilityFacet`, `lifecycleFacet`, `commitListener`, `correctionFacet`, `invariantFacet`, `inputRuleFacet`, `formatFacet`, `htmlRule`, `markdownRule`, `docxRule`, `plainTextRule`, `dataTransferFormatFacet`, `decorationFacet`, `injectFacet`, `slotFacet`, `componentFacet`, `domElementSpecFacet`, `domLeafSpecFacet`, `domEventFacet`, `editingRuleFacet`, `editOnlyFacet`, `renderStaticFacet`, `pluginStoreFacet`, `contributionFacet`, `sliceExportFacet`, `sliceImportFacet`, `sliceLandingFacet`, `sliceRebaseFacet`, `gridReplaceFacet`, `nodeSelectableFacet`, `trailingBlockClickFacet`, `runReadHooks`) from `platejs` and `platejs/core`; export `defineStateField`, `defineEffect`, and the deprecated `createEditorView` alias from `platejs` (with `createEditorView` also on `platejs/react`).
+  - Export `boardShapeInsert` from `platejs/board` and media insertion commands (`InsertImage`, `InsertVideo`, `InsertAudio`, `InsertFile`, `InsertMediaEmbed`, and `InsertMediaCommandInput`) from `platejs/media`.
+
+- [`89ba24c`](https://github.com/udecode/plate/commit/89ba24c343003f3b85c9cf9e152225a3c607a1fc) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `Mod+Enter` shortcut in `BaseDetailsPlugin` summary to toggle disclosure open and closed
+  - Guard `BaseCalloutPlugin` backward `Delete` unwrap and trailing empty `InsertBreak` exit against locked and schema-constrained parents
+  - Fix `dateInsert` with an explicit `Point` target so the trailing spacer lands at `at`
+  - Generalize `BaseEquationPlugin` backward `Delete` selection to work when block equations are nested inside containers
+  - Avoid inserting a duplicate space in `referenceInsert` with `trailingSpace: true` when followed by an existing space
+
+- [`3bb79f0`](https://github.com/udecode/plate/commit/3bb79f0df79e819e2bf25e38eb26c8e7c0f9596e) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `useDatabaseView` to filter and sort rows via `applyViewQuery` and seed new rows from active filter defaults via `defaultRowValuesForFilters`.
+  - Fix table column handle drag reordering to delegate to `tableMoveColumn` so rows containing merged cells move in lockstep without corrupting column alignment.
+
+- [`7190a1e`](https://github.com/udecode/plate/commit/7190a1e221da9921f08378b0e561d7dba800ef6d) by [@zbeyens](https://github.com/zbeyens) – Preserve `toReactPlugin` `.configure()` and `.withComponent()` overrides when the unconfigured plugin appears later in the same editor's `plugins` list.
+
+- [`1619e9b`](https://github.com/udecode/plate/commit/1619e9bc0922fb0c99de1a60b93e7c9ef6415446) by [@zbeyens](https://github.com/zbeyens) – Restrict DOCX export `allowRemoteImages` fetches to public HTTP(S) destinations on standard ports with redirect-hop validation, DNS IP pinning in Node runtimes, and a 5 MiB per-image limit.
+
+- [`92c6718`](https://github.com/udecode/plate/commit/92c67189b405aca548e8e8cc18ffe27e10e19990) by [@zbeyens](https://github.com/zbeyens) –
+  - Preserve both `columnWidths` and `colSizes` in lockstep when moving table columns, and align `canMoveTableColumn` with `tableMoveColumn` so moves past `colSpan > 1` spans succeed cleanly.
+  - Route table row menu moves and drag drops through `tableMoveRow` / `tableCanMoveRow` so rows containing `rowSpan > 1` merges cannot be corrupted.
+
 ## 54.0.0-beta.154
 
 ### Patch Changes
