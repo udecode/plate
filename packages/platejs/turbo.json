@@ -4269,6 +4269,7 @@
     "test:partition:math": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:callout",
         "source-hash:partition:footnote",
         "source-hash:partition:math",
         "source-hash:partition:media",

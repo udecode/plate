@@ -574,7 +574,7 @@ export function calloutUpsert(
 const unwrapCalloutOnBackwardDelete = (
   tx: Transaction,
   cmdEditor: Editor
-): boolean => {
+): 'handled' | 'pass' | 'veto' => {
   const sel = tx.selection() ?? selectionGet(cmdEditor);
   if (
     !sel ||
@@ -584,12 +584,12 @@ const unwrapCalloutOnBackwardDelete = (
     sel.anchor.path.length !== sel.focus.path.length ||
     sel.anchor.path.some((v, i) => v !== sel.focus.path[i])
   ) {
-    return false;
+    return 'pass';
   }
   const root = typeof sel.root === 'string' ? sel.root : undefined;
   // Walk up past inline elements while staying at offset 0 of every ancestor.
   let blockPath: Path = sel.anchor.path.slice(0, -1);
-  if (sel.anchor.path.at(-1) !== 0) return false;
+  if (sel.anchor.path.at(-1) !== 0) return 'pass';
   while (blockPath.length > 2) {
     const candidate = nodesGet(tx, blockPath, root)?.[0];
     if (
@@ -599,12 +599,12 @@ const unwrapCalloutOnBackwardDelete = (
     ) {
       break;
     }
-    if ((blockPath.at(-1) ?? 0) !== 0) return false;
+    if ((blockPath.at(-1) ?? 0) !== 0) return 'pass';
     blockPath = blockPath.slice(0, -1);
   }
-  if (blockPath.length < 2) return false;
+  if (blockPath.length < 2) return 'pass';
   const childIdx = blockPath.at(-1) ?? -1;
-  if (childIdx !== 0) return false;
+  if (childIdx !== 0) return 'pass';
   const parentPath = blockPath.slice(0, -1);
   const parentNode = nodesGet(tx, parentPath, root)?.[0];
   if (
@@ -613,7 +613,7 @@ const unwrapCalloutOnBackwardDelete = (
     parentNode.type !== 'callout' ||
     parentNode.children.length === 0
   ) {
-    return false;
+    return 'pass';
   }
   const firstChild = parentNode.children[0];
   if (
@@ -621,7 +621,13 @@ const unwrapCalloutOnBackwardDelete = (
     !isElementNode(firstChild) ||
     firstChild.type !== 'paragraph'
   ) {
-    return false;
+    return 'pass';
+  }
+  if (
+    isCalloutPathLocked(cmdEditor, parentPath, root) ||
+    !canReplaceCalloutAt(tx, parentPath, parentNode.children, root)
+  ) {
+    return 'veto';
   }
   const outerParentPath = parentPath.slice(0, -1);
   const calloutIdx = parentPath.at(-1) ?? 0;
@@ -653,7 +659,7 @@ const unwrapCalloutOnBackwardDelete = (
     kind: 'text',
     ...(root ? { root } : {}),
   });
-  return true;
+  return 'handled';
 };
 
 /** Headless plugin providing callout block nodes, commands, and codecs. */
@@ -791,9 +797,12 @@ export const BaseCalloutPlugin =
         if (input?.direction === 'forward' || input?.reverse === false) {
           return next();
         }
-        if (unwrapCalloutOnBackwardDelete(tx, resolveEditorFromTarget(tx))) {
-          return true;
-        }
+        const outcome = unwrapCalloutOnBackwardDelete(
+          tx,
+          resolveEditorFromTarget(tx)
+        );
+        if (outcome === 'handled') return true;
+        if (outcome === 'veto') return false;
         return next();
       }),
       override(InsertBreak, ({ next, tx }) => {
@@ -833,6 +842,18 @@ export const BaseCalloutPlugin =
           return next();
         }
         const outerParentPath = parentPath.slice(0, -1);
+        const outerParent =
+          outerParentPath.length === 0
+            ? undefined
+            : nodesGet(tx, outerParentPath, root)?.[0];
+        if (
+          isCalloutPathLocked(cmdEditor, parentPath, root) ||
+          (outerParent !== undefined &&
+            (!isElementNode(outerParent) ||
+              !tx.schema.canInsert(outerParent.type, 'paragraph')))
+        ) {
+          return next();
+        }
         const calloutIdx = parentPath.at(-1) ?? 0;
         const nextBlockPath: Path = [...outerParentPath, calloutIdx + 1];
         nodesReplaceChildren(tx, [], {

@@ -2717,6 +2717,27 @@ export const BaseDetailsPlugin =
           keys: ['mod+alt+digit0', 'mod+shift+digit0'],
           priority: 20,
         },
+        toggleOpen: {
+          handler: ({ editor: scEditor }: { readonly editor: Editor }) => {
+            const sel = selectionGet(scEditor);
+            if (!sel || sel.kind !== 'text') return false;
+            const selRoot = normalizeRoot(sel.root);
+            const getNode = (p: Path) => nodeGet(scEditor, p, selRoot);
+            const detailsHit = findLowestDetailsForPath(
+              getNode,
+              sel.anchor.path
+            );
+            if (!detailsHit || sel.anchor.path[detailsHit[1].length] !== 0) {
+              return false;
+            }
+            const key = nodeKey(scEditor, detailsHit[0], selRoot);
+            if (!key) return false;
+            getDetailsRuntime(scEditor).toggleOpen(key);
+            return true;
+          },
+          keys: ['mod+enter'],
+          priority: 20,
+        },
       }),
     ],
     key: 'details',

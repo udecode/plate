@@ -1195,6 +1195,7 @@ function MentionComboboxContent({
       <InlineComboboxContent
         aria-busy={isSearching || undefined}
         className="my-1.5"
+        placement={placement}
       >
         <InlineComboboxEmpty role={isSearching ? 'status' : undefined}>
           {isSearching ? 'Searching…' : 'No results'}

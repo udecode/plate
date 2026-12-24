@@ -656,7 +656,7 @@
       ]
     },
     "details": {
-      "count": 17,
+      "count": 43,
       "groups": [
         {
           "items": [
@@ -670,12 +670,45 @@
         {
           "items": [
             {
-              "id": "BLK-06",
+              "id": "BLK-02",
+              "text": "Typing after a callout icon pick with no caret leaves the first heading alone"
+            }
+          ],
+          "title": "Callout-emoji-focus"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-13",
               "text": "Combobox:a mention completed at a block end keeps typing after it"
             },
             {
-              "id": "BLK-05",
+              "id": "BLK-11",
+              "text": "Combobox:an outside click closes the popup and keeps the query"
+            },
+            {
+              "id": "BLK-12",
+              "text": "Combobox:clicking an option during IME composition completes it"
+            },
+            {
+              "id": "BLK-10",
+              "text": "Combobox:emoji completes a shortcode, shows :shortcode:, and records it as frequent"
+            },
+            {
+              "id": "BLK-11",
+              "text": "Combobox:Escape keeps the query as text without reopening"
+            },
+            {
+              "id": "BLK-12",
+              "text": "Combobox:IME preedit filters without publishing text"
+            },
+            {
+              "id": "BLK-10",
               "text": "Combobox:mention completes typed text and undo restores it"
+            },
+            {
+              "id": "BLK-10",
+              "text": "Combobox:slash Enter picks the best match"
             }
           ],
           "title": "Combobox"
@@ -683,7 +716,15 @@
         {
           "items": [
             {
-              "id": "BLK-03",
+              "id": "BLK-07",
+              "text": "A read-only Date chip is plain text, not a calendar trigger"
+            },
+            {
+              "id": "BLK-07",
+              "text": "One Escape or one click outside closes the Date calendar and Escape returns editor focus"
+            },
+            {
+              "id": "BLK-06",
               "text": "Picking a day closes the Date calendar and hands typing back to the editor after the date"
             }
           ],
@@ -710,8 +751,21 @@
         {
           "items": [
             {
-              "id": "BLK-02",
+              "id": "BLK-04",
+              "text": "Keeps outside a collapsed Details body"
+            }
+          ],
+          "title": "Details-caret"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-05",
               "text": ": unwrap inner Details selected by"
+            },
+            {
+              "id": "BLK-03",
+              "text": "Details-demo: Mod+Enter in a Details summary toggles disclosure open and closed"
             }
           ],
           "title": "Details-disclosure"
@@ -719,11 +773,84 @@
         {
           "items": [
             {
-              "id": "BLK-04",
+              "id": "BLK-05",
+              "text": "Restores expanded nested Details through unwrap undo and redo"
+            }
+          ],
+          "title": "Details-undo"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-02",
+              "text": "Emoji:callout sets its icon from the picker without inserting text"
+            },
+            {
+              "id": "BLK-12",
+              "text": "Emoji:picker ignores the Enter that confirms an IME composition ()"
+            },
+            {
+              "id": "BLK-12",
+              "text": "Emoji:picker stays open on the Escape that cancels an IME composition"
+            }
+          ],
+          "title": "Emoji"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-09",
+              "text": "Selects a preceding block equation on backward Delete even when nested inside a Callout"
+            }
+          ],
+          "title": "Equation HTML"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-09",
+              "text": "Escape from the equation Done button discards the draft and read-only equations stay non-interactive"
+            },
+            {
+              "id": "BLK-08",
+              "text": "Undo and redo after saving a new block equation keep its editor closed and take one step per press"
+            },
+            {
+              "id": "BLK-08",
               "text": "Undo and redo after saving a new inline equation keep its editor closed and take one step per press"
             }
           ],
           "title": "Inline-equation-undo"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-14",
+              "text": "Closing a Reference preview card with Escape returns focus to the editor"
+            },
+            {
+              "id": "BLK-13",
+              "text": "Inline reference pills on /docs/reference keep symmetric padding and preserve arrow/backspace navigation"
+            }
+          ],
+          "title": "Inline-void-chip-padding"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-14",
+              "text": "Inline-void-drag: dragging a DateElement button chip reorders it in one undo step and clicking still opens the calendar"
+            },
+            {
+              "id": "BLK-14",
+              "text": "Inline-void-drag: dragging a MentionElement reorders it in one undo step without copying"
+            },
+            {
+              "id": "BLK-14",
+              "text": "Inline-void-drag: dragging an InlineEquationElement moves it across text and clicking still opens its editor"
+            }
+          ],
+          "title": "Inline-void-drag"
         },
         {
           "items": [
@@ -757,6 +884,10 @@
               "text": "Formats a Summary in place through heading shortcuts and input rules"
             },
             {
+              "id": "BLK-06",
+              "text": "Inserts the date and its trailing spacer at an explicit Point target without mutating an unrelated selection"
+            },
+            {
               "id": "EDIT-DETAILS-BS-AFTER-CLOSED-001",
               "text": "Keeps the caret on the visible Summary after deleting the selected block following closed Details"
             },
@@ -765,8 +896,16 @@
               "text": "Keeps the first of the whole paragraphs deleted after closed Details, with the caret in it"
             },
             {
+              "id": "BLK-14",
+              "text": "Reports target-not-found drift when the cited block is deleted"
+            },
+            {
               "id": "EDIT-DETAILS-BS-AFTER-CLOSED-001",
               "text": "Returns Backspace after closed Details to its visible summary"
+            },
+            {
+              "id": "BLK-13",
+              "text": "Skips duplicate trailingSpace before an existing space mid-sentence"
             }
           ],
           "title": "Verified behavior"

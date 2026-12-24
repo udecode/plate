@@ -545,16 +545,17 @@ const buildMathCommandOverrides = (): readonly Plugin[] => {
       sel?.kind === 'text' &&
       sel.anchor.offset === 0 &&
       sel.focus.offset === 0 &&
-      sel.anchor.path.length === 2 &&
-      sel.focus.path.length === 2 &&
-      sel.anchor.path[0] === sel.focus.path[0] &&
-      sel.anchor.path[1] === 0 &&
-      sel.focus.path[1] === 0 &&
-      sel.anchor.path[0] > 0
+      sel.anchor.path.length >= 2 &&
+      sel.anchor.path.length === sel.focus.path.length &&
+      sel.anchor.path.every((v, i) => v === sel.focus.path[i]) &&
+      sel.anchor.path.at(-1) === 0
     ) {
+      const blockIdx = sel.anchor.path.at(-2) ?? 0;
+      if (blockIdx <= 0) return false;
+      const parentPath = sel.anchor.path.slice(0, -2);
       const selRoot = selectionRoot(sel);
-      const prevIdx = sel.anchor.path[0] - 1;
-      const prevBlock = nodeGet(tx, [prevIdx], selRoot);
+      const prevPath: Path = [...parentPath, blockIdx - 1];
+      const prevBlock = nodeGet(tx, prevPath, selRoot);
       if (
         prevBlock &&
         isElementNode(prevBlock) &&
@@ -562,7 +563,7 @@ const buildMathCommandOverrides = (): readonly Plugin[] => {
       ) {
         const eqPoint: Point = {
           offset: 0,
-          path: [prevIdx, 0],
+          path: [...prevPath, 0],
           ...(selRoot !== undefined ? { root: selRoot } : {}),
         };
         tx.setSelection({

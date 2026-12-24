@@ -5,6 +5,7 @@ import {
   type DocumentValue,
   type Editor,
   type ElementNode,
+  getNodeAtDoc,
   htmlRule,
   isElementNode,
   isTextNode,
@@ -563,8 +564,23 @@ const insertReferenceInTx = (
     type,
   };
   nodesInsert(tx, reference, insertOptions);
-  if (trailingSpace && insertOptions.at === undefined) {
-    textInsert(tx, ' ');
+  if (
+    trailingSpace &&
+    insertOptions.at === undefined &&
+    insertOptions.select !== false
+  ) {
+    const caret = tx.selection();
+    if (caret?.kind === 'text') {
+      const { offset, path } = caret.focus;
+      const parent = getNodeAtDoc(tx.getValue(), path.slice(0, -1), caret.root);
+      if (isElementNode(parent)) {
+        const node = parent.children[path.at(-1) ?? -1];
+        const nextChar = isTextNode(node) ? node.text[offset] : undefined;
+        if (nextChar !== ' ') {
+          textInsert(tx, ' ');
+        }
+      }
+    }
   }
   return true;
 };

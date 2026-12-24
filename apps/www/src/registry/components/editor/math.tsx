@@ -475,6 +475,7 @@ function useEquationPopover({
   // An outside press or focus leaving saves the draft and leaves the
   // selection and focus where the user moved them.
   const onOpenChange = (nextOpen: boolean) => {
+    if (nextOpen && !isWritable()) return;
     if (!nextOpen && !settledRef.current) save();
     setOpen(nextOpen);
   };
@@ -537,51 +538,80 @@ export function EquationElement(
     });
   }, [editor, element]);
 
+  const isOpen = open && !readOnly;
+
   return (
     <EditorElement className="group/selected my-1" {...props}>
-      <FloatingPopover open={open} onOpenChange={onOpenChange} modal={false}>
-        <FloatingPopoverTrigger>
-          <button
-            {...surfaceProps}
-            ref={surfaceAttach}
-            aria-label={
-              element.latex.length > 0 ? 'Edit equation' : 'Add equation'
-            }
-            className={cn(
-              'group flex w-full cursor-pointer select-none items-center justify-center rounded-sm hover:bg-editor-primary/10 group-data-[editor-selection-mode~=text]/selected:bg-editor-primary/10',
-              latex.length === 0 ? 'bg-muted p-3 pe-9' : 'px-2 py-1'
-            )}
-            type="button"
-          >
-            {latex.length > 0 ? (
-              <span
-                ref={katexRef}
-                className="max-w-full min-w-0 overflow-x-auto overflow-y-hidden max-sm:[&_.katex]:text-[0.88em]!"
-                dir="ltr"
-              />
-            ) : (
-              <span className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
-                <RadicalIcon className="size-6 text-muted-foreground/80" />
-                <span>Add a TeX equation</span>
-              </span>
-            )}
-            {lineBreakBadge}
-          </button>
-        </FloatingPopoverTrigger>
+      {readOnly ? (
+        <div
+          className={cn(
+            'group flex w-full select-none items-center justify-center rounded-sm',
+            latex.length === 0 ? 'bg-muted p-3 pe-9' : 'px-2 py-1'
+          )}
+        >
+          {latex.length > 0 ? (
+            <span
+              ref={katexRef}
+              className="max-w-full min-w-0 overflow-x-auto overflow-y-hidden max-sm:[&_.katex]:text-[0.88em]!"
+              dir="ltr"
+            />
+          ) : (
+            <span className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
+              <RadicalIcon className="size-6 text-muted-foreground/80" />
+              <span>Add a TeX equation</span>
+            </span>
+          )}
+          {lineBreakBadge}
+        </div>
+      ) : (
+        <FloatingPopover
+          open={isOpen}
+          onOpenChange={onOpenChange}
+          modal={false}
+        >
+          <FloatingPopoverTrigger>
+            <button
+              {...surfaceProps}
+              ref={surfaceAttach}
+              aria-label={
+                element.latex.length > 0 ? 'Edit equation' : 'Add equation'
+              }
+              className={cn(
+                'group flex w-full cursor-pointer select-none items-center justify-center rounded-sm hover:bg-editor-primary/10 group-data-[editor-selection-mode~=text]/selected:bg-editor-primary/10',
+                latex.length === 0 ? 'bg-muted p-3 pe-9' : 'px-2 py-1'
+              )}
+              type="button"
+            >
+              {latex.length > 0 ? (
+                <span
+                  ref={katexRef}
+                  className="max-w-full min-w-0 overflow-x-auto overflow-y-hidden max-sm:[&_.katex]:text-[0.88em]!"
+                  dir="ltr"
+                />
+              ) : (
+                <span className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
+                  <RadicalIcon className="size-6 text-muted-foreground/80" />
+                  <span>Add a TeX equation</span>
+                </span>
+              )}
+              {lineBreakBadge}
+            </button>
+          </FloatingPopoverTrigger>
 
-        <EquationPopoverContent
-          draft={draft}
-          isInline={false}
-          open={open}
-          placeholder={
-            'f(x) = \\begin{cases}\n  x^2, &\\quad x > 0 \\\\\n  0, &\\quad x = 0 \\\\\n  -x^2, &\\quad x < 0\n\\end{cases}'
-          }
-          setDraft={setDraft}
-          onClose={close}
-          onLeave={leave}
-          onRemove={remove}
-        />
-      </FloatingPopover>
+          <EquationPopoverContent
+            draft={draft}
+            isInline={false}
+            open={isOpen}
+            placeholder={
+              'f(x) = \\begin{cases}\n  x^2, &\\quad x > 0 \\\\\n  0, &\\quad x = 0 \\\\\n  -x^2, &\\quad x < 0\n\\end{cases}'
+            }
+            setDraft={setDraft}
+            onClose={close}
+            onLeave={leave}
+            onRemove={remove}
+          />
+        </FloatingPopover>
+      )}
 
       {props.children}
     </EditorElement>
@@ -598,8 +628,15 @@ export function InlineEquationElement(
   const [open, setOpen] = React.useState(() =>
     isTextSelectedOnMount(editor, element, true)
   );
+  const readOnlyRef = React.useRef(readOnly);
   const openAtPointerDownRef = React.useRef(false);
   const draggedRef = React.useRef(false);
+  const isOpen = open && !readOnly;
+
+  React.useLayoutEffect(() => {
+    readOnlyRef.current = readOnly;
+  });
+
   const {
     close,
     draft,
@@ -609,8 +646,8 @@ export function InlineEquationElement(
     setDraft,
     surfaceAttach,
     surfaceProps,
-  } = useEquationPopover({ isInline: true, open, setOpen });
-  const latex = open ? draft : element.latex;
+  } = useEquationPopover({ isInline: true, open: isOpen, setOpen });
+  const latex = isOpen ? draft : element.latex;
 
   useEquation({ katexRef, latex, options: INLINE_KATEX_OPTIONS });
 
@@ -622,7 +659,7 @@ export function InlineEquationElement(
     return registerInlineEquationSelection(editor, editor.key(entry[0]), {
       element,
       onCollapsedSelect: (byUser) => {
-        if (byUser) setOpen(true);
+        if (byUser && !readOnlyRef.current) setOpen(true);
       },
       onDeselect: () => setOpen(false),
     });
@@ -634,82 +671,111 @@ export function InlineEquationElement(
       attributes={{
         ...props.attributes,
         contentEditable: false,
-        draggable: !readOnly && !open,
+        draggable: !readOnly && !isOpen,
       }}
       className="group/selected mx-1 inline-block rounded-sm select-none"
     >
-      <FloatingPopover open={open} onOpenChange={onOpenChange} modal={false}>
-        <FloatingPopoverTrigger>
-          <button
-            {...surfaceProps}
-            ref={surfaceAttach}
-            aria-label={
-              element.latex.length > 0 ? 'Edit equation' : 'Add equation'
-            }
+      {readOnly ? (
+        <span
+          className={cn(
+            'relative inline-flex h-6 items-center',
+            inlineSuggestionVariants({ on: 'parent' }),
+            latex.length === 0 && 'text-muted-foreground'
+          )}
+        >
+          <span
+            ref={katexRef}
             className={cn(
-              'relative after:-top-0.5 after:-start-1 after:absolute after:inset-0 after:z-1 after:h-[calc(100%+4px)] after:w-[calc(100%+8px)] after:rounded-sm after:content-[""]',
-              'h-6 group-data-[editor-selection-mode~=text]/selected:after:bg-editor-primary/15',
-              inlineSuggestionVariants({ on: 'parent' }),
-              latex.length > 0 &&
-                '[[data-editor-authored-kind~=delete]>&]:before:pointer-events-none [[data-editor-authored-kind~=delete]>&]:before:absolute [[data-editor-authored-kind~=delete]>&]:before:inset-x-0 [[data-editor-authored-kind~=delete]>&]:before:top-1/2 [[data-editor-authored-kind~=delete]>&]:before:z-2 [[data-editor-authored-kind~=delete]>&]:before:h-px [[data-editor-authored-kind~=delete]>&]:before:-translate-y-1/2 [[data-editor-authored-kind~=delete]>&]:before:bg-current [[data-editor-authored-kind~=delete]>&]:before:content-[""]',
-              latex.length > 0 && open && 'after:bg-editor-primary/15',
-              latex.length === 0 &&
-                'text-muted-foreground after:bg-muted-foreground/10'
+              latex.length === 0 && 'hidden',
+              'font-mono leading-none'
             )}
-            draggable={!readOnly && !open}
-            onClick={(event) => {
-              if (draggedRef.current) {
-                draggedRef.current = false;
-                return;
+            dir="ltr"
+          />
+          {latex.length === 0 && (
+            <span>
+              <RadicalIcon className="me-1 inline-block h-[19px] w-4 py-[1.5px] align-text-bottom" />
+              New equation
+            </span>
+          )}
+        </span>
+      ) : (
+        <FloatingPopover
+          open={isOpen}
+          onOpenChange={onOpenChange}
+          modal={false}
+        >
+          <FloatingPopoverTrigger>
+            <button
+              {...surfaceProps}
+              ref={surfaceAttach}
+              aria-label={
+                element.latex.length > 0 ? 'Edit equation' : 'Add equation'
               }
-              if (event.detail === 0 || openAtPointerDownRef.current) return;
-
-              event.preventDefault();
-              setOpen(true);
-            }}
-            onDragStart={() => {
-              draggedRef.current = true;
-              suppressInlineEquationDragOpen(editor, element);
-              setOpen(false);
-            }}
-            onPointerDown={() => {
-              openAtPointerDownRef.current = open;
-              draggedRef.current = false;
-              if (!open) {
-                suppressInlineEquationDragOpen(editor, element);
-              }
-            }}
-            type="button"
-          >
-            <span
-              ref={katexRef}
               className={cn(
-                latex.length === 0 && 'hidden',
-                'font-mono leading-none'
+                'relative after:-top-0.5 after:-start-1 after:absolute after:inset-0 after:z-1 after:h-[calc(100%+4px)] after:w-[calc(100%+8px)] after:rounded-sm after:content-[""]',
+                'h-6 group-data-[editor-selection-mode~=text]/selected:after:bg-editor-primary/15',
+                inlineSuggestionVariants({ on: 'parent' }),
+                latex.length > 0 &&
+                  '[[data-editor-authored-kind~=delete]>&]:before:pointer-events-none [[data-editor-authored-kind~=delete]>&]:before:absolute [[data-editor-authored-kind~=delete]>&]:before:inset-x-0 [[data-editor-authored-kind~=delete]>&]:before:top-1/2 [[data-editor-authored-kind~=delete]>&]:before:z-2 [[data-editor-authored-kind~=delete]>&]:before:h-px [[data-editor-authored-kind~=delete]>&]:before:-translate-y-1/2 [[data-editor-authored-kind~=delete]>&]:before:bg-current [[data-editor-authored-kind~=delete]>&]:before:content-[""]',
+                latex.length > 0 && isOpen && 'after:bg-editor-primary/15',
+                latex.length === 0 &&
+                  'text-muted-foreground after:bg-muted-foreground/10'
               )}
-              dir="ltr"
-            />
-            {latex.length === 0 && (
-              <span>
-                <RadicalIcon className="me-1 inline-block h-[19px] w-4 py-[1.5px] align-text-bottom" />
-                New equation
-              </span>
-            )}
-          </button>
-        </FloatingPopoverTrigger>
+              draggable={!isOpen}
+              onClick={(event) => {
+                if (draggedRef.current) {
+                  draggedRef.current = false;
+                  return;
+                }
+                if (event.detail === 0 || openAtPointerDownRef.current) return;
 
-        <EquationPopoverContent
-          className="my-auto"
-          draft={draft}
-          open={open}
-          placeholder="E = mc^2"
-          setDraft={setDraft}
-          onClose={close}
-          onLeave={leave}
-          onRemove={remove}
-          isInline
-        />
-      </FloatingPopover>
+                event.preventDefault();
+                setOpen(true);
+              }}
+              onDragStart={() => {
+                draggedRef.current = true;
+                suppressInlineEquationDragOpen(editor, element);
+                setOpen(false);
+              }}
+              onPointerDown={() => {
+                openAtPointerDownRef.current = isOpen;
+                draggedRef.current = false;
+                if (!isOpen) {
+                  suppressInlineEquationDragOpen(editor, element);
+                }
+              }}
+              type="button"
+            >
+              <span
+                ref={katexRef}
+                className={cn(
+                  latex.length === 0 && 'hidden',
+                  'font-mono leading-none'
+                )}
+                dir="ltr"
+              />
+              {latex.length === 0 && (
+                <span>
+                  <RadicalIcon className="me-1 inline-block h-[19px] w-4 py-[1.5px] align-text-bottom" />
+                  New equation
+                </span>
+              )}
+            </button>
+          </FloatingPopoverTrigger>
+
+          <EquationPopoverContent
+            className="my-auto"
+            draft={draft}
+            open={isOpen}
+            placeholder="E = mc^2"
+            setDraft={setDraft}
+            onClose={close}
+            onLeave={leave}
+            onRemove={remove}
+            isInline
+          />
+        </FloatingPopover>
+      )}
 
       {props.children}
     </EditorElement>
@@ -771,7 +837,11 @@ function EquationPopoverContent({
       onFinalFocus={(event) => {
         if (isInline) event.preventDefault();
       }}
-      onEscapeKeyDown={(event) => event.preventDefault()}
+      onEscapeKeyDown={(event) => {
+        event.preventDefault();
+        if (isComposingKeyEvent(event)) return;
+        onClose(false);
+      }}
     >
       <div className="flex items-start gap-2">
         <TextareaAutosize

@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import {
   type EditorDocumentValue,
   type ElementNode,
+  focusEditor,
   IS_APPLE,
   nodesBlock,
   nodesSet,
@@ -49,9 +50,9 @@ import { canEditNodeAt } from '@/registry/lib/edit-guard';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
 const DRIFT_REASON_LABELS: Record<string, string> = {
-  'block-missing': 'Cited clause moved or removed',
   'quote-changed': 'Cited clause changed',
   'revision-changed': 'Source revision updated',
+  'target-not-found': 'Cited clause moved or removed',
 };
 
 const HOVER_OPEN_DELAY = 150;
@@ -821,6 +822,7 @@ export function ReferenceElement(
                   event.preventDefault();
                   clearHoverTimer();
                   setOpenedBy(null);
+                  focusEditor(editor);
                 }
               }}
               onMouseEnter={scheduleOpen}
@@ -843,6 +845,12 @@ export function ReferenceElement(
           className="z-50 w-80 rounded-lg border bg-popover p-3.5 text-popover-foreground shadow-md"
           data-slot="reference-preview-card"
           sideOffset={6}
+          onEscapeKeyDown={(event) => {
+            event.preventDefault();
+            clearHoverTimer();
+            setOpenedBy(null);
+            focusEditor(editor);
+          }}
           onFinalFocus={(event) => {
             if (lastOpenedByRef.current === 'hover') {
               event.preventDefault();

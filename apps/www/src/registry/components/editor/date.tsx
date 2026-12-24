@@ -11,6 +11,7 @@ import {
   focusEditor,
   pointsAfter,
   resolveWindow,
+  selectionGet,
   selectionSet,
   SetNodes,
 } from 'platejs';
@@ -263,7 +264,8 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   const readOnly = useEditorReadOnly();
   const openRef = React.useRef(false);
   const openAtPointerDownRef = React.useRef(false);
-  const pickedRef = React.useRef(false);
+  const outsideCloseRef = React.useRef(false);
+  const returnFocusRef = React.useRef(false);
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const [open, setOpen] = React.useState(false);
@@ -317,6 +319,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
         return;
       }
 
+      outsideCloseRef.current = true;
       setOpenState(false);
     };
 
@@ -352,7 +355,8 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
           tx.run(SetNodes, { options: { at: element }, props: { value } });
         });
       }
-      pickedRef.current = true;
+      outsideCloseRef.current = false;
+      returnFocusRef.current = true;
       setOpenState(false);
     },
     [editor, element, setOpenState]
@@ -390,7 +394,19 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
       {readOnly ? (
         <span className={className}>{label}</span>
       ) : (
-        <Popover modal={false} open={open} onOpenChange={setOpenState}>
+        <Popover
+          modal={false}
+          open={open}
+          onOpenChange={(nextOpen) => {
+            if (nextOpen) {
+              outsideCloseRef.current = false;
+              returnFocusRef.current = false;
+            } else if (!outsideCloseRef.current) {
+              returnFocusRef.current = true;
+            }
+            setOpenState(nextOpen);
+          }}
+        >
           <PopoverTrigger
             ref={triggerRef}
             className={cn('cursor-pointer', className)}
@@ -405,15 +421,24 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
               if (beganOpen) return;
 
               event.preventDefault();
-              pickedRef.current = false;
+              outsideCloseRef.current = false;
+              returnFocusRef.current = false;
               setOpenState(true);
             }}
             onFocus={() => {
-              if (!pickedRef.current) return;
+              if (!returnFocusRef.current) return;
 
-              // The popover returns focus to the chip on close; after a
-              // picked day, hand typing back to the caret after the date.
-              pickedRef.current = false;
+              // Return typing focus to the editor after a day pick or Escape
+              // dismissal while leaving outside-click focus targets untouched.
+              returnFocusRef.current = false;
+              if (!selectionGet(editor) && !editor.state.readOnly) {
+                const point = pointsAfter(editor, element);
+                if (point) {
+                  editor.update((tx) => {
+                    selectionSet(tx, point);
+                  });
+                }
+              }
               focusEditor(editor);
             }}
             onPointerDown={() => {

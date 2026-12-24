@@ -149,9 +149,18 @@ export function dateInsert(
       return false;
     }
 
+    if (isPointAt) {
+      const before = tx.getValue();
+      nodesInsert(tx, [dateNode, { text: ' ' }], {
+        at: opts.at,
+        ...(root !== undefined ? { root } : {}),
+        select: opts?.select ?? true,
+      });
+      return tx.getValue() !== before;
+    }
+
     const before = tx.getValue();
     nodesInsert(tx, dateNode, {
-      ...(isPointAt ? { at: opts.at } : {}),
       ...(root !== undefined ? { root } : {}),
       select: false,
     });
