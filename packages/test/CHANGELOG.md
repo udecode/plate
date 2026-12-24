@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.150
+
+### Patch Changes
+
+- [`92eb013`](https://github.com/udecode/plate/commit/92eb0139fbf0169fc1f38cf9327a6a744f5efefb) by [@zbeyens](https://github.com/zbeyens) – Ignore late console and page errors from unmounted warm-pool pages until the next navigation commits or remounts
+
 ## 54.0.0-beta.149
 
 ## 54.0.0-beta.148
