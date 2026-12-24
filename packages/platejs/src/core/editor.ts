@@ -1065,6 +1065,8 @@ export function createEditor(
     const finalTags = resolveTags
       ? resolveTags(meta, rawTags, isHistoryReplay)
       : rawTags;
+    // Commit staged node-key transfers before makeCommit collects changed keys.
+    onPublish?.();
     const commit = makeCommit(
       meta,
       {
@@ -1087,7 +1089,6 @@ export function createEditor(
     if (meta.origin === 'editor:init') {
       consumeTrustedEditorInitForCommit(targetSession, commit);
     }
-    onPublish?.();
     lastCommitRef = commit;
     onViewCaretCommit(editor, commit);
     deliverCommit(targetSession, commit);
