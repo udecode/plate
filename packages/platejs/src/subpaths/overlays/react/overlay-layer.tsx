@@ -18,6 +18,7 @@ import {
   type NodeKey,
   type Path,
   type TextNode,
+  nodesPath,
   selectionGet,
   valueGet,
 } from '../../../core';
@@ -234,9 +235,24 @@ function useOverlayState(session: ViewSession) {
     pagedWidgetPinsRef,
     paginationBridgeRef,
   ]);
-  const [decoVersion, bumpDecoVersion] = useReducer(
-    (version: number) => version + 1,
-    0
+  const [decoSignal, dispatchDeco] = useReducer(
+    (
+      prev: {
+        readonly dirtyBlocks: readonly number[] | null;
+        readonly version: number;
+      },
+      dirtyBlocks: readonly number[] | null
+    ) => ({
+      dirtyBlocks,
+      version: prev.version + 1,
+    }),
+    { dirtyBlocks: null, version: 0 }
+  );
+  const bumpDecoVersion = useCallback(
+    (dirtyBlocks: readonly number[] | null = null) => {
+      dispatchDeco(dirtyBlocks);
+    },
+    []
   );
   const inactiveSelectionDecorationSource =
     useMemo<StructuralDecorationSource | null>(
@@ -284,6 +300,27 @@ function useOverlayState(session: ViewSession) {
   const runtimeDecoRefreshSeqRef = useRef(0);
   const docVersionForDecos =
     decorationSources.length > 0 ? editor.state.docVersion : 0;
+  useEffect(() => {
+    if (!decorationSources.length) return undefined;
+    return editor.subscribe((commit) => {
+      if (!commit.docChanged) return;
+      if (commit.sessionSwapped || commit.kitChanged) {
+        bumpDecoVersion(null);
+        return;
+      }
+      const keys = [...(commit.changed?.nodeKeys?.() ?? [])];
+      if (!keys.length || keys.length > 64) {
+        bumpDecoVersion(null);
+        return;
+      }
+      const blocks = new Set<number>();
+      for (const k of keys) {
+        const p = nodesPath(editor, k, root);
+        if (p && typeof p[0] === 'number') blocks.add(p[0]);
+      }
+      bumpDecoVersion(blocks.size ? Array.from(blocks) : null);
+    });
+  }, [bumpDecoVersion, decorationSources.length, editor, root]);
   const compiledDecorations = useMemo(() => {
     void docVersionForDecos;
     if (!overlays || decorationSources.length === 0) {
@@ -293,10 +330,12 @@ function useOverlayState(session: ViewSession) {
       editor,
       root,
       decorationSources,
-      decoVersion
+      decoSignal.version,
+      decoSignal.dirtyBlocks
     );
   }, [
-    decoVersion,
+    decoSignal.dirtyBlocks,
+    decoSignal.version,
     decorationSources,
     docVersionForDecos,
     editor,
@@ -313,20 +352,28 @@ function useOverlayState(session: ViewSession) {
   useEffect(() => {
     if (!overlays || !decorationSources.length) return undefined;
     const triggerRefresh = (hint?: unknown) => {
-      if (
-        !isComposingRef.current &&
-        compiledDecorationsRef.current === EMPTY_STRUCTURAL_DECORATIONS &&
-        hint &&
-        typeof hint === 'object' &&
-        'nodeKeys' in hint &&
-        Array.isArray(hint.nodeKeys) &&
-        !hint.nodeKeys.length
-      ) {
-        return;
+      const dirtyBlocks: readonly number[] | null =
+        overlays.resolveDecoratorRefreshBlocks?.(editor, root, hint) ?? null;
+      if (dirtyBlocks !== null) {
+        if (!dirtyBlocks.length) return;
+        const current =
+          compiledDecorationsRef.current ?? EMPTY_STRUCTURAL_DECORATIONS;
+        if (
+          !isComposingRef.current &&
+          overlays.shouldBypassOverlayRefresh?.(
+            editor,
+            root,
+            decorationSources,
+            current,
+            dirtyBlocks
+          )
+        ) {
+          return;
+        }
       }
       runtimeDecoRefreshSeqRef.current += 1;
       if (isComposingRef.current) pendingDecoRefreshRef.current = true;
-      else bumpDecoVersion();
+      else bumpDecoVersion(dirtyBlocks);
     };
     const triggerInitialRefresh = () => {
       const current =
@@ -350,6 +397,7 @@ function useOverlayState(session: ViewSession) {
       triggerInitialRefresh
     );
   }, [
+    bumpDecoVersion,
     decorationSources,
     editor,
     root,
@@ -377,6 +425,7 @@ function useOverlayState(session: ViewSession) {
     );
     return overlays?.syncCompiledDecorationsEffect({
       compiledDecorations,
+      dirtyBlockIndices: decoSignal.dirtyBlocks,
       editor,
       el: internalEditableRef.current,
       handle: handleRef.current,
@@ -397,7 +446,8 @@ function useOverlayState(session: ViewSession) {
     internalEditableRef,
     syncNativeInjectNodePropsRef,
     isComposingRef,
-    decoVersion,
+    decoSignal.dirtyBlocks,
+    decoSignal.version,
     editor,
     externalTextRuntime,
     inactiveSelectionStore,

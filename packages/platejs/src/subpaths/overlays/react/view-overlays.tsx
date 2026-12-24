@@ -68,10 +68,13 @@ import {
   buildRuntimeDecoratorPluginCtx,
   hasDecoratorKind,
   invalidateRuntimeItems,
+  isRuntimeDecoratorObserved,
   readRuntimeItems,
   renderDecoratedLeaf,
+  resolveDecoratorRefreshBlocks,
   runtimeDecoratorOps,
   serializeStyleAttr,
+  subscribeRuntimeDecoratorRefresh,
 } from '../../../dom/mount-decorators';
 import { caretPointFromCoords } from '../../../dom/pointer';
 import { toDOMPoint } from '../../../dom/reconciler';
@@ -455,8 +458,13 @@ function adaptRuntimeBlockDecorator(
     ...(typeof dec === 'object' && (dec.observe || dec.subscribe)
       ? {
           observe: ({ editor, refresh }) => {
+            if (isRuntimeDecoratorObserved(editor, decorate)) {
+              return subscribeRuntimeDecoratorRefresh(editor, (src, opts) => {
+                if (src === decorate) refresh(opts);
+              });
+            }
             const invalidate = (opts?: unknown) => {
-              invalidateRuntimeItems(editor, decorate);
+              invalidateRuntimeItems(editor, decorate, opts);
               refresh(opts);
             };
             const c1 = dec.observe?.({
@@ -482,14 +490,79 @@ function adaptRuntimeBlockDecorator(
   return adapted;
 }
 
+function shouldBypassOverlayRefresh(
+  editor: Editor,
+  root: string | undefined,
+  sources: readonly StructuralDecorationSource[],
+  prev: CompiledStructuralDecorations,
+  dirtyBlocks: readonly number[]
+): boolean {
+  if (
+    prev.hasAny ||
+    prev.markSpansByLeafPath.size > 0 ||
+    prev.externalDecorationsByLeafPath.size > 0
+  ) {
+    return false;
+  }
+  for (const idx of dirtyBlocks) {
+    const block = plateBlockAt(editor, idx, root);
+    if (!block) continue;
+    for (const [node, relPath] of nodeNodes([block])) {
+      const path: Path = [idx, ...relPath.slice(1)];
+      for (const source of sources) {
+        if (typeof source.read !== 'function') continue;
+        try {
+          const items = source.read({ editor, entry: [node, path] });
+          if (Array.isArray(items) && items.length > 0) return false;
+        } catch {
+          // ignore failing source
+        }
+      }
+    }
+  }
+  return true;
+}
+
+const LAST_COMPILED_DECORATIONS = new WeakMap<
+  Editor,
+  Map<
+    string,
+    {
+      readonly blockTotal: number;
+      readonly compiled: CompiledStructuralDecorations;
+      readonly sources: readonly StructuralDecorationSource[];
+    }
+  >
+>();
+
 function compileStructuralDecorations(
   editor: Editor,
   root: string | undefined,
   sources: readonly StructuralDecorationSource[],
-  version: number
+  version: number,
+  dirtyBlocks?: readonly number[] | null
 ): CompiledStructuralDecorations {
-  if (!sources.length) return EMPTY_STRUCTURAL_DECORATIONS;
-  const children = childrenGet(editor, root);
+  const cacheKey = normalizeRoot(root) ?? '';
+  const editorCache = getOrInit(
+    LAST_COMPILED_DECORATIONS,
+    editor,
+    () => new Map()
+  );
+  if (!sources.length) {
+    editorCache.delete(cacheKey);
+    return EMPTY_STRUCTURAL_DECORATIONS;
+  }
+  const totalBlocks = blockCount(editor, root);
+  const prevEntry = editorCache.get(cacheKey);
+  const canPatch = Boolean(
+    dirtyBlocks &&
+    dirtyBlocks.length > 0 &&
+    prevEntry &&
+    prevEntry.sources === sources &&
+    prevEntry.blockTotal === totalBlocks &&
+    dirtyBlocks.every((idx) => !prevEntry.compiled.foldByBlockIndex.has(idx))
+  );
+  const children = canPatch ? null : childrenGet(editor, root);
   type Inline = {
     replaces: CompiledInlineReplace[];
     widgets: CompiledInlineWidget[];
@@ -510,13 +583,35 @@ function compileStructuralDecorations(
     string,
     ExternalTextDecoration[]
   >();
+  const dirtySet = canPatch && dirtyBlocks ? new Set(dirtyBlocks) : null;
+  if (dirtySet && prevEntry) {
+    const prev = prevEntry.compiled;
+    for (const [idx, bundle] of prev.blockBundles) {
+      if (!dirtySet.has(idx)) {
+        blockBundles.set(idx, bundle);
+      }
+    }
+    for (const [idx, fold] of prev.foldByBlockIndex) {
+      if (!dirtySet.has(idx)) foldByBlockIndex.set(idx, fold);
+    }
+    for (const [leafKey, spans] of prev.markSpansByLeafPath) {
+      const bi = Number(leafKey.split(',', 1)[0]);
+      if (!dirtySet.has(bi)) markSpansByLeafPath.set(leafKey, [...spans]);
+    }
+    for (const [leafKey, exts] of prev.externalDecorationsByLeafPath) {
+      const bi = Number(leafKey.split(',', 1)[0]);
+      if (!dirtySet.has(bi)) {
+        externalDecorationsByLeafPath.set(leafKey, [...exts]);
+      }
+    }
+  }
   const pending: Array<Mark & { end: Point; start: Point }> = [];
   let autoKey = 0;
   const nextKey = (p: string) => {
     autoKey += 1;
     return `${p}-${autoKey - 1}`;
   };
-  const validIdx = (i: number) => i >= 0 && i < children.length;
+  const validIdx = (i: number) => i >= 0 && i < totalBlocks;
   const blockAt = (i: number) =>
     getOrInit(blockBundles, i, (): Bundle => ({
       afterWidgets: [],
@@ -551,7 +646,26 @@ function compileStructuralDecorations(
     if (ext) getOrInit(externalDecorationsByLeafPath, key, () => []).push(ext);
   };
 
-  for (const [node, path] of nodeNodes(children)) {
+  const entriesToWalk = (function* entriesToWalk(): Generator<
+    readonly [Descendant, Path]
+  > {
+    if (dirtySet) {
+      for (const idx of dirtySet) {
+        const block = plateBlockAt(editor, idx, root);
+        if (!block) continue;
+        for (const [node, relPath] of nodeNodes([block])) {
+          yield [node, [idx, ...relPath.slice(1)]];
+        }
+      }
+      return;
+    }
+    if (children) {
+      for (const entry of nodeNodes(children)) yield entry;
+    }
+  })();
+
+  let needsFullRecompile = false;
+  for (const [node, path] of entriesToWalk) {
     for (const source of sources) {
       if (typeof source.read !== 'function') continue;
       let items: readonly StructuralDecorationItem[] | void;
@@ -569,6 +683,10 @@ function compileStructuralDecorations(
           const atPath = Array.isArray(item.at) ? item.at : path;
           const idx = atPath.length === 1 ? atPath[0] : -1;
           if (!validIdx(idx) || typeof item.render !== 'function') continue;
+          if (dirtySet && !dirtySet.has(idx)) {
+            needsFullRecompile = true;
+            break;
+          }
           const b = blockAt(idx);
           (side < 0 ? b.beforeWidgets : b.afterWidgets).push({
             attributes: item.attributes,
@@ -584,8 +702,12 @@ function compileStructuralDecorations(
           const tp = Array.isArray(item.to) ? item.to : item.range?.focus?.path;
           if (!fp?.length || !tp?.length) continue;
           const fromIndex = Math.max(0, Math.min(fp[0], tp[0]));
-          const toIndex = Math.min(children.length - 1, Math.max(fp[0], tp[0]));
+          const toIndex = Math.min(totalBlocks - 1, Math.max(fp[0], tp[0]));
           if (fromIndex > toIndex) continue;
+          if (dirtySet) {
+            needsFullRecompile = true;
+            break;
+          }
           const fold: CompiledBlockFold = {
             attributes: item.attributes,
             copyPolicy: item.copyPolicy === 'exclude' ? 'exclude' : 'model',
@@ -615,6 +737,10 @@ function compileStructuralDecorations(
           ) {
             continue;
           }
+          if (dirtySet && !dirtySet.has(atPt.path[0])) {
+            needsFullRecompile = true;
+            break;
+          }
           inlineAt(atPt.path).widgets.push({
             attributes: item.attributes,
             key: item.key ?? nextKey('iw'),
@@ -635,6 +761,10 @@ function compileStructuralDecorations(
           ) {
             continue;
           }
+          if (dirtySet && !dirtySet.has(start.path[0])) {
+            needsFullRecompile = true;
+            break;
+          }
           const rep = {
             attributes: item.attributes,
             endOffset: end.offset,
@@ -644,7 +774,6 @@ function compileStructuralDecorations(
             startOffset: start.offset,
           };
           inlineAt(start.path).replaces.push(rep);
-          atomicIntervals.push(rep);
         } else if (kind === undefined || kind === 'mark') {
           const { anchor, focus } = item.range ?? item;
           if (!Array.isArray(anchor?.path) || !Array.isArray(focus?.path)) {
@@ -663,6 +792,13 @@ function compileStructuralDecorations(
             continue;
           }
           const single = pathEquals(start.path, end.path);
+          if (
+            dirtySet &&
+            (!dirtySet.has(start.path[0]) || !dirtySet.has(end.path[0]))
+          ) {
+            needsFullRecompile = true;
+            break;
+          }
           const mark = {
             attrs,
             className,
@@ -676,21 +812,29 @@ function compileStructuralDecorations(
           else pending.push({ ...mark, end, start });
         }
       }
+      if (needsFullRecompile) break;
     }
+    if (needsFullRecompile) break;
+  }
+  if (needsFullRecompile) {
+    return compileStructuralDecorations(editor, root, sources, version, null);
   }
 
-  for (const mark of pending) {
-    for (const [leaf, path] of nodeTexts(children, {
-      from: mark.start.path,
-      to: mark.end.path,
-    })) {
-      const sliced = sliceLeafRange(
-        path,
-        leaf.text.length,
-        mark.start,
-        mark.end
-      );
-      if (sliced) addMark(path, sliced[0], sliced[1], mark);
+  if (pending.length) {
+    const walkChildren = children ?? childrenGet(editor, root);
+    for (const mark of pending) {
+      for (const [leaf, path] of nodeTexts(walkChildren, {
+        from: mark.start.path,
+        to: mark.end.path,
+      })) {
+        const sliced = sliceLeafRange(
+          path,
+          leaf.text.length,
+          mark.start,
+          mark.end
+        );
+        if (sliced) addMark(path, sliced[0], sliced[1], mark);
+      }
     }
   }
 
@@ -700,6 +844,11 @@ function compileStructuralDecorations(
     !markSpansByLeafPath.size &&
     !externalDecorationsByLeafPath.size
   ) {
+    editorCache.set(cacheKey, {
+      blockTotal: totalBlocks,
+      compiled: EMPTY_STRUCTURAL_DECORATIONS,
+      sources,
+    });
     return EMPTY_STRUCTURAL_DECORATIONS;
   }
 
@@ -717,28 +866,30 @@ function compileStructuralDecorations(
     }
   }
 
-  for (const {
-    afterWidgets,
-    beforeWidgets,
-    inlineByRelPath,
-  } of blockBundles.values()) {
-    beforeWidgets.sort((a, b) => a.side - b.side);
-    afterWidgets.sort((a, b) => a.side - b.side);
-    for (const inline of inlineByRelPath.values()) {
-      inline.widgets.sort((a, b) => a.offset - b.offset || a.side - b.side);
-      inline.replaces.sort(
-        (a, b) => a.startOffset - b.startOffset || a.endOffset - b.endOffset
-      );
-      let cursor = -1;
-      inline.replaces = inline.replaces.filter((rep) => {
-        if (rep.startOffset < cursor) return false;
-        cursor = rep.endOffset;
-        return true;
-      });
+  for (const [idx, bundle] of blockBundles) {
+    const shouldSort = !dirtySet || dirtySet.has(idx);
+    if (shouldSort) {
+      bundle.beforeWidgets.sort((a, b) => a.side - b.side);
+      bundle.afterWidgets.sort((a, b) => a.side - b.side);
+    }
+    for (const inline of bundle.inlineByRelPath.values()) {
+      if (shouldSort) {
+        inline.widgets.sort((a, b) => a.offset - b.offset || a.side - b.side);
+        inline.replaces.sort(
+          (a, b) => a.startOffset - b.startOffset || a.endOffset - b.endOffset
+        );
+        let cursor = -1;
+        inline.replaces = inline.replaces.filter((rep) => {
+          if (rep.startOffset < cursor) return false;
+          cursor = rep.endOffset;
+          return true;
+        });
+      }
+      for (const rep of inline.replaces) atomicIntervals.push(rep);
     }
   }
 
-  return {
+  const compiled: CompiledStructuralDecorations = {
     atomicIntervals,
     blockBundles,
     decoratedBlockIndices,
@@ -749,6 +900,12 @@ function compileStructuralDecorations(
     markSpansByLeafPath,
     version,
   };
+  editorCache.set(cacheKey, {
+    blockTotal: totalBlocks,
+    compiled,
+    sources,
+  });
+  return compiled;
 }
 
 function renderDecoratedLeafPieces(
@@ -1317,6 +1474,7 @@ function observeDecorationSources(
 }
 
 type FlushDecoratedEditableCtx = {
+  readonly dirtyBlockIndices?: readonly number[] | null;
   readonly editor: Editor;
   readonly el: HTMLDivElement | null;
   readonly handle: MountedEditorHandle | null;
@@ -1393,8 +1551,13 @@ function flushDecoratedEditable(
       saved = before;
     }
   }
-  handle?.flush();
-  syncNativeInjectNodeProps?.(true);
+  const { dirtyBlockIndices } = ctx;
+  if (dirtyBlockIndices?.length) {
+    handle?.flush({ blockIndices: dirtyBlockIndices });
+  } else {
+    handle?.flush();
+    syncNativeInjectNodeProps?.(true);
+  }
   if (!el || !handle || !saved) return undefined;
 
   const restore = () => {
@@ -2630,12 +2793,17 @@ function syncCompiledDecorationsEffect(
     .join(',');
   const prev = ctx.prevStateRef.current;
   const refreshSeq = ctx.runtimeRefreshSeq;
+  const blocksChanged = blocksKey !== (prev.blocksKey ?? '');
   const changed =
-    blocksKey !== (prev.blocksKey ?? '') ||
+    blocksChanged ||
     markSignature !== (prev.markSig ?? '') ||
     refreshSeq !== prev.refreshSeq;
   ctx.prevStateRef.current = { blocksKey, markSig: markSignature, refreshSeq };
-  return changed && !ctx.isComposing ? flushDecoratedEditable(ctx) : undefined;
+  return changed && !ctx.isComposing
+    ? flushDecoratedEditable(
+        blocksChanged ? { ...ctx, dirtyBlockIndices: null } : ctx
+      )
+    : undefined;
 }
 
 export interface ViewOverlaysHostState {
@@ -2785,8 +2953,10 @@ export const overlayHost = {
   observeDecorationSources,
   renderDecoratedLeaf,
   resolveDecorationSources,
+  resolveDecoratorRefreshBlocks,
   restorePageGaps,
   runtimeDecoratorOps,
+  shouldBypassOverlayRefresh,
   shouldRefreshDecorationsOnCommit,
   snapshotPageGaps,
   subscribePagedRetainedIndexes,

@@ -241,6 +241,7 @@ export interface DecorationDriver {
 /** Wordgard/CM6 sync track recording whether the active caret DOM node was mutated. */
 export interface DOMSyncTrack {
   node: Node | null;
+  spans?: readonly ChunkDiffSpan[];
   structural?: boolean;
   written: boolean;
 }
@@ -493,7 +494,9 @@ export interface MountOptions {
 export interface MountedEditorHandle {
   readonly destroy: () => void;
   readonly dom: HTMLElement;
-  readonly flush: () => void;
+  readonly flush: (opts?: {
+    readonly blockIndices?: readonly number[];
+  }) => void;
   readonly focus: (options?: { readonly preventScroll?: boolean }) => void;
   readonly foreignSurfaces: ForeignSurfaceRegistry;
   readonly getActiveHoles?: () => ReadonlyMap<NodeKey, WidgetHoleInfo>;

@@ -1687,6 +1687,7 @@ export function reconcileCommitToDOM(
       track,
       deferComposingBlock
     ) ?? false;
+  if (track) track.spans = spans;
   if (kitInjectFlags(editor.kit) & KIT_INJECT_SIBLINGS) {
     for (const i of new Set(
       spans.flatMap((s) => [s.nextStart - 1, s.nextEnd])

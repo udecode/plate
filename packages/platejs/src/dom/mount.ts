@@ -275,7 +275,8 @@ export function mountEditor(
   const syncAfterDom = (
     forceRo = isReadOnlyState,
     withDeco = true,
-    init = false
+    init = false,
+    dirtyIndices?: Iterable<number> | null
   ) => {
     for (const [el, dispose] of autoForeign ?? []) {
       if (!el.isConnected || !editable.contains(el)) {
@@ -307,7 +308,7 @@ export function mountEditor(
         );
       }
     }
-    runtimeNodeDecorators?.sync();
+    runtimeNodeDecorators?.sync(dirtyIndices);
     drawCursor?.ensureBlockSeparators();
     if (forceRo) {
       options.widgetHooks?.syncContentReadOnly?.(
@@ -621,7 +622,6 @@ export function mountEditor(
   const refresh = (opts?: {
     readonly blockIndices?: readonly number[];
     readonly filter?: (index: number, block: Descendant) => boolean;
-    readonly keys?: ReadonlyArray<string | number>;
     readonly remount?: boolean;
   }) => {
     if (destroyed) return;
@@ -638,27 +638,14 @@ export function mountEditor(
       inputController.syncView(isElFocused(editable));
       return;
     }
-    const keySet = opts?.keys ? new Set(opts.keys) : null;
-    const pred = keySet
-      ? (_: number, b: Descendant) => keySet.has(resolveKey(b))
-      : opts?.filter;
-    const patch = (i: number, b: Descendant | null | undefined) => {
-      if (!b) return false;
-      if (slotView.isPinned?.(i, 'composition')) {
-        inputController.deferComp(i);
-        return false;
-      }
-      slotView.patchBlock(i, b, SLOT_DIRTY_ALL, resolveKey);
-      return true;
-    };
+    const idxSet = opts?.blockIndices ? new Set(opts.blockIndices) : null;
+    if (idxSet && !idxSet.size) return;
+    const pred = opts?.filter;
     let patched = false;
     let mismatch = false;
-    const blockIndices = Array.isArray(opts?.blockIndices)
-      ? opts.blockIndices
-      : null;
-    const children = blockIndices ? null : childrenGet(editor, root);
+    const children = idxSet ? null : childrenGet(editor, root);
     const mounted =
-      !blockIndices && slotView.isVirtualized
+      !idxSet && slotView.isVirtualized
         ? slotView.getMountedBlockIndices?.()
         : undefined;
     if (
@@ -668,25 +655,23 @@ export function mountEditor(
     ) {
       mismatch = true;
     } else {
-      for (const i of blockIndices
-        ? new Set(blockIndices)
-        : (mounted ?? children?.keys() ?? [])) {
-        const b = blockIndices ? blockAt(i) : children?.[i];
+      for (const i of idxSet ?? mounted ?? children?.keys() ?? []) {
+        const b = idxSet ? blockAt(i) : children?.[i];
         if (
           b &&
-          (!blockIndices || slotView.getBlockElement(i)) &&
-          (!pred || pred(i, b)) &&
-          patch(i, b)
+          (!idxSet || slotView.getBlockElement(i)) &&
+          (!pred || pred(i, b))
         ) {
-          patched = true;
+          if (slotView.isPinned?.(i, 'composition')) {
+            inputController.deferComp(i);
+          } else {
+            slotView.patchBlock(i, b, SLOT_DIRTY_ALL, resolveKey);
+            patched = true;
+          }
         }
       }
     }
-    if (opts?.filter) return;
-    if (keySet) {
-      syncAfterDom();
-      return;
-    }
+    if (pred) return;
     if (mismatch) {
       if (inputController.isComposing()) {
         const curSel = selectionGet(editor);
@@ -700,9 +685,11 @@ export function mountEditor(
     }
     if (patched) {
       syncWidgets();
-      syncAfterDom();
-      if (!inputController.isComposing()) repairTextHosts?.();
-      syncSelectionToDOM();
+      syncAfterDom(isReadOnlyState, true, false, idxSet);
+      if (!inputController.isComposing()) {
+        repairTextHosts?.();
+        syncSelectionToDOM();
+      }
     }
   };
   const revealActive = (t?: unknown, o?: MountScrollIntoViewOptions) => {
@@ -734,7 +721,16 @@ export function mountEditor(
     isFocused,
     isReadOnly: () => !options.localReadOnly && mountReadOnly === true,
     redrawBlocks: (keys?: ReadonlyArray<string | number>) =>
-      refresh(keys?.length ? { keys } : undefined),
+      refresh(
+        keys?.length
+          ? {
+              blockIndices: keys.flatMap((k) => {
+                const p = nodePath(k, root);
+                return p ? [p[0]] : [];
+              }),
+            }
+          : undefined
+      ),
     resolveDOMNode: findDOMNodeForTarget,
     resolveDOMPoint: resolvePointToDOM,
     resolveDOMRange: resolveRangeToDOM,
@@ -917,7 +913,9 @@ export function mountEditor(
           autoForeign?.size))
     ) {
       syncAfterDom(isReadOnlyState, false);
-    } else if (hasDeco && commit.docChanged) runtimeNodeDecorators?.sync();
+    } else if (hasDeco && commit.docChanged) {
+      runtimeNodeDecorators?.sync(track.spans);
+    }
     if (activeDecorations) syncDecorations();
     drawCursor?.ensureBlockSeparators();
     drawCursor?.update();
@@ -988,8 +986,11 @@ export function mountEditor(
   if (hasDeco && adopt) refresh();
   const stopDecorators =
     hasDeco && decoOps
-      ? decoOps.observe(editor, runtimeDecorators, (o) =>
-          refresh(o && typeof o === 'object' ? o : undefined)
+      ? decoOps.observe(
+          editor,
+          runtimeDecorators,
+          (o) => refresh(o && typeof o === 'object' ? o : undefined),
+          root
         )
       : undefined;
 
@@ -1038,7 +1039,7 @@ export function mountEditor(
       }
     },
     dom: editable,
-    flush: () => refresh(),
+    flush: (o) => refresh(o),
     focus: (o) => {
       if (!destroyed) editable.focus(o);
     },

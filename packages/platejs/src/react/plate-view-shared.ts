@@ -111,8 +111,10 @@ interface OverlayHostLike {
   readonly observeDecorationSources: AnyFn;
   readonly renderDecoratedLeaf: AnyFn;
   readonly resolveDecorationSources: AnyFn;
+  readonly resolveDecoratorRefreshBlocks?: AnyFn;
   readonly restorePageGaps: AnyFn;
   readonly runtimeDecoratorOps?: MountOptions['runtimeDecoratorOps'];
+  readonly shouldBypassOverlayRefresh?: AnyFn;
   readonly shouldRefreshDecorationsOnCommit: AnyFn;
   readonly snapshotPageGaps: AnyFn;
   readonly subscribePagedRetainedIndexes: AnyFn;
