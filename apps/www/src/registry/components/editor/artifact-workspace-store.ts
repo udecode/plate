@@ -1027,6 +1027,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
   };
 
   const seenPendingChanges = new Set<string>();
+  const liveSessionChangeIds = new Set<string>();
 
   const updateCheckpointSnapshot = (
     checkpointId: string,
@@ -1126,6 +1127,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       }
       if (!nextStatus) return item;
       seenPendingChanges.delete(item.turn.changeId);
+      const isLiveSessionTurn = liveSessionChangeIds.delete(item.turn.changeId);
       changed = true;
       changedMessageIds.push(item.id);
       if (nextStatus === 'approved') {
@@ -1133,7 +1135,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         // Only rewrite the latest checkpoint when accepted live in this session;
         // reload reconciliation of historical turns must leave prior snapshots intact.
         if (
-          wasPending &&
+          (wasPending || isLiveSessionTurn) &&
           item.checkpointId &&
           item.checkpointId === latestCheckpointId
         ) {
@@ -1348,11 +1350,14 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       text?: string
     ) => {
       update((prev) => ({
-        messages: prev.messages.map((i) =>
-          i.id === messageId && i.turn
-            ? { ...i, text: text ?? i.text, turn: { ...i.turn, ...patch } }
-            : i
-        ),
+        messages: prev.messages.map((i) => {
+          if (i.id !== messageId || !i.turn) return i;
+          const nextTurn = { ...i.turn, ...patch };
+          if (nextTurn.status === 'review' || nextTurn.status === 'approval') {
+            liveSessionChangeIds.add(nextTurn.changeId);
+          }
+          return { ...i, text: text ?? i.text, turn: nextTurn };
+        }),
       }));
       if (patch.status && patch.status !== 'streaming') {
         notifyTurnChange(messageId);

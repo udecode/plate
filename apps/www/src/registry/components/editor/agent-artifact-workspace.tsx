@@ -509,6 +509,10 @@ function AgentArtifactWorkspaceView({
       (activeModality
         ? `Ask ${agentName} to work on ${activeModality.title}`
         : `Ask ${agentName} to draft or refine ${active.title}`));
+  const activeStarterPrompts =
+    !activeContext && activeModality?.starterPrompts
+      ? activeModality.starterPrompts
+      : starterPrompts;
   const emptyStarterPrompts = activeContext
     ? starterPrompts
     : (activeModality?.starterPrompts ??
@@ -644,7 +648,7 @@ function AgentArtifactWorkspaceView({
       renderMessageActions={renderMessageActions}
       renderMessageBody={renderMessageBody}
       showThreadTitle={showThreadTitle}
-      starterPrompts={starterPrompts}
+      starterPrompts={activeStarterPrompts}
       submitLabel={submitLabel}
       threadTitle={title}
     />

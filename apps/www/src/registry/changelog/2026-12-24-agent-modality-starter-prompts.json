@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-agent-modality-starter-prompts",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-24-agent-modality-starter-prompts.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-24",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Match agent starter prompts to the active modality, persist live-accepted checkpoint previews, and suppress redundant workspace decision toasts",
+  "targets": [
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-chat-pane.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-io.ts",
+        "apps/www/src/registry/components/editor/agent-workspace-shell.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-types.ts",
+        "apps/www/src/registry/components/editor/artifact-chrome-menus.tsx",
+        "apps/www/src/registry/components/editor/artifact-doc-pane.tsx",
+        "apps/www/src/registry/components/editor/artifact-hydration.ts",
+        "apps/www/src/registry/components/editor/artifact-turn-controller.ts",
+        "apps/www/src/registry/components/editor/artifact-workspace-store.ts",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-agent-artifact-workspace-match-starter-prompts-active-98427d0b",
+      "kind": "fix",
+      "summary": "Match agent starter prompts to the active modality, key submit/stop buttons separately, invoke `onCheckpointUpdate` on live suggestion accept, and allow suppressing redundant decision toasts inside workspaces",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-artifact-workspace", "suggestion-review-bar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-agent-modality-starter-prompts",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

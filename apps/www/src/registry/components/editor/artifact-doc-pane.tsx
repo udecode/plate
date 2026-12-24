@@ -737,7 +737,10 @@ function DocCanvasBody({
   return (
     <>
       {!streaming ? (
-        <SuggestionReviewBar showViewToggle={layout !== 'inline'} />
+        <SuggestionReviewBar
+          showViewToggle={layout !== 'inline'}
+          suppressDecisionToast
+        />
       ) : null}
       <SyncCanvasViewport
         ariaLabel={title}

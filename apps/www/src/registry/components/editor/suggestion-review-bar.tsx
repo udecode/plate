@@ -700,6 +700,7 @@ export function SuggestionReviewBar({
   scrollMargin = 72,
   showViewToggle = true,
   showWhenProposing = false,
+  suppressDecisionToast = false,
 }: {
   /** Align horizontal padding with the document column (`'editor'`) or full-bleed bar (`'default'`). */
   align?: 'default' | 'editor';
@@ -711,6 +712,8 @@ export function SuggestionReviewBar({
   showViewToggle?: boolean;
   /** Reserve the bar with a `0 suggestions` state while Suggesting mode is active so the first edit never shifts layout. */
   showWhenProposing?: boolean;
+  /** Omit the decision toast when the surrounding workspace already confirms approvals inline. */
+  suppressDecisionToast?: boolean;
 }) {
   const editor = useEditor();
 
@@ -730,6 +733,7 @@ export function SuggestionReviewBar({
       scrollMargin={scrollMargin}
       showViewToggle={showViewToggle}
       showWhenProposing={showWhenProposing}
+      suppressDecisionToast={suppressDecisionToast}
     />
   );
 }
@@ -742,6 +746,7 @@ function SuggestionReviewBarContent({
   scrollMargin,
   showViewToggle,
   showWhenProposing,
+  suppressDecisionToast,
 }: {
   align: 'default' | 'editor';
   className?: string;
@@ -750,6 +755,7 @@ function SuggestionReviewBarContent({
   scrollMargin: number;
   showViewToggle: boolean;
   showWhenProposing: boolean;
+  suppressDecisionToast: boolean;
 }) {
   const areas = useEditorRootAreas(editor);
   const barRef = React.useRef<HTMLDivElement | null>(null);
@@ -998,7 +1004,7 @@ function SuggestionReviewBarContent({
       if (next) {
         scrollToGroup(next.id);
       }
-      if (result.status === 'applied') {
+      if (result.status === 'applied' && !suppressDecisionToast) {
         const rewindChangeId = result.ids[0];
         const canUndoDecision = canRewindSuggestionDecision(
           editor,
@@ -1069,7 +1075,7 @@ function SuggestionReviewBarContent({
       if (authorFilter) {
         setSelectedAuthor(null);
       }
-      if (result.status === 'applied') {
+      if (result.status === 'applied' && !suppressDecisionToast) {
         const remainingInScope = authored.read.groups(
           authorFilter ? { authorId: authorFilter } : undefined
         );

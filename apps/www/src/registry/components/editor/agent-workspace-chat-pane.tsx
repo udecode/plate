@@ -605,6 +605,7 @@ export function AgentWorkspaceChatPane({
 
   const sendButton = !streaming ? (
     <Button
+      key="submit"
       aria-label={submitLabel}
       className={AGENT_COMPOSER_SUBMIT_BUTTON}
       data-slot="agent-composer-submit"
@@ -618,6 +619,7 @@ export function AgentWorkspaceChatPane({
   ) : canSend ? (
     <>
       <Button
+        key="stop"
         aria-label="Stop response"
         className={AGENT_COMPOSER_SUBMIT_BUTTON}
         data-slot="agent-composer-stop"
@@ -630,6 +632,7 @@ export function AgentWorkspaceChatPane({
         <SquareIcon className="size-3 fill-current" />
       </Button>
       <Button
+        key="queue"
         aria-label="Queue follow-up"
         className={AGENT_COMPOSER_SUBMIT_BUTTON}
         data-slot="agent-composer-queue"
@@ -642,6 +645,7 @@ export function AgentWorkspaceChatPane({
     </>
   ) : (
     <Button
+      key="stop"
       aria-label="Stop response"
       className={AGENT_COMPOSER_SUBMIT_BUTTON}
       data-slot="agent-composer-stop"
