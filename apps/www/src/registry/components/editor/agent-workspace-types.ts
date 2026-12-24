@@ -143,11 +143,22 @@ export type AgentTurnModalityContext = Readonly<{
   title: string;
 }>;
 
+export type AgentTurnRoomEdit = Readonly<{
+  artifactId?: string;
+  changeId: string;
+}>;
+
 export type AgentTurnHandler = (
   request: Parameters<ArtifactTurnHandler>[0] &
     Readonly<{
       activeModality?: AgentTurnModalityContext;
       attachments?: readonly PromptStashAttachment[];
+      /** Canonical assistant message ID assigned by the workspace store for this turn. */
+      messageId?: string;
+      /** Reports a server-authored room change ID directly to the active turn without global DOM events. */
+      onRoomEdit?: (edit: AgentTurnRoomEdit) => void;
+      /** Canonical user message ID assigned by the workspace store for this turn. */
+      userMessageId?: string;
     }>
 ) => ReturnType<ArtifactTurnHandler>;
 

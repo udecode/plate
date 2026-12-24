@@ -36,6 +36,7 @@ import * as React from 'react';
 
 import {
   type AgentTurnHandler,
+  type AgentTurnRoomEdit,
   type AgentWorkspaceArtifact,
   type AgentWorkspaceMessage,
   truncateText,
@@ -118,12 +119,15 @@ const executeTurnOutput = async ({
   blockId,
   chips,
   humanTargetLabel,
+  messageId,
+  onRoomEdit,
   onSubmitTurn,
   prompt,
   signal,
   streamIntervalMs,
   turnIndex,
   turnTier,
+  userMessageId,
 }: Readonly<{
   activeModality?: Readonly<{ id: string; title: string }>;
   apply: (
@@ -137,12 +141,15 @@ const executeTurnOutput = async ({
   blockId: string;
   chips: ReadonlyArray<ReturnType<typeof formatReviewCommentChip>>;
   humanTargetLabel?: string;
+  messageId: string;
+  onRoomEdit?: (edit: AgentTurnRoomEdit) => void;
   onSubmitTurn: AgentTurnHandler;
   prompt: string;
   signal: AbortSignal;
   streamIntervalMs: number;
   turnIndex: number;
   turnTier: Parameters<AgentTurnHandler>[0]['tier'];
+  userMessageId: string;
 }>): Promise<string> => {
   const output = onSubmitTurn({
     ...(activeModality ? { activeModality } : {}),
@@ -151,6 +158,8 @@ const executeTurnOutput = async ({
     before,
     blockId,
     chips,
+    messageId,
+    ...(onRoomEdit ? { onRoomEdit } : {}),
     prompt,
     signal,
     ...(humanTargetLabel ? { targetLabel: humanTargetLabel } : {}),
@@ -159,6 +168,7 @@ const executeTurnOutput = async ({
       .join('\n'),
     tier: turnTier,
     turnIndex,
+    userMessageId,
   });
 
   if (isAsyncIterable(output)) {
@@ -687,24 +697,19 @@ export function useArtifactTurnController({
       }
     }
     const serverRoomChangeIds: string[] = [];
-    const onRoomEditEvent = (event: Event) => {
-      const { detail } = event as CustomEvent<{
-        artifactId?: string;
-        changeId?: string;
-      }>;
-      if (
-        !detail?.changeId ||
-        (detail.artifactId && detail.artifactId !== artifact.id)
-      ) {
-        return;
-      }
-      if (!serverRoomChangeIds.includes(detail.changeId)) {
-        serverRoomChangeIds.push(detail.changeId);
-      }
-    };
-    if (!activeModality && typeof window !== 'undefined') {
-      window.addEventListener('artifact-room-edit', onRoomEditEvent);
-    }
+    const onRoomEdit = activeModality
+      ? undefined
+      : (edit: AgentTurnRoomEdit) => {
+          if (
+            !edit.changeId ||
+            (edit.artifactId && edit.artifactId !== artifact.id)
+          ) {
+            return;
+          }
+          if (!serverRoomChangeIds.includes(edit.changeId)) {
+            serverRoomChangeIds.push(edit.changeId);
+          }
+        };
 
     const apply = (
       spans: readonly WordDiffSpan[],
@@ -762,12 +767,15 @@ export function useArtifactTurnController({
       blockId: target.id,
       chips,
       humanTargetLabel,
+      messageId,
+      ...(onRoomEdit ? { onRoomEdit } : {}),
       onSubmitTurn,
       prompt,
       signal: turn.controller.signal,
       streamIntervalMs,
       turnIndex,
       turnTier,
+      userMessageId,
     };
 
     try {
@@ -777,9 +785,6 @@ export function useArtifactTurnController({
         turn.reason = 'failed';
         failure = error instanceof Error && error.message ? error.message : '';
       }
-    }
-    if (!activeModality && typeof window !== 'undefined') {
-      window.removeEventListener('artifact-room-edit', onRoomEditEvent);
     }
 
     if (turnRef.current === turn) turnRef.current = null;

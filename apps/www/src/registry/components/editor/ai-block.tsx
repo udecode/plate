@@ -353,6 +353,39 @@ const subscribeSourceRecords = (listener: () => void) => {
   };
 };
 
+/** Reads the cached refresh record for an AI block from memory or `localStorage`. */
+export const readAiBlockSourceRecord = (
+  pageId: string | undefined,
+  blockId: string
+): AiBlockSourceRecord | null =>
+  readSourceRecord(sourceRecordKey(pageId, blockId));
+
+/** Clears both the in-memory refresh cache and `ai-block-source:*` localStorage keys. */
+export const clearAiBlockSourceRecords = (): void => {
+  sourceRecords.clear();
+
+  try {
+    const ls = globalThis.localStorage;
+    if (ls) {
+      const keys: string[] = [];
+      for (let i = 0; i < ls.length; i += 1) {
+        const key = ls.key(i);
+        if (key?.startsWith('ai-block-source:')) keys.push(key);
+      }
+      for (const key of Object.keys(ls)) {
+        if (key.startsWith('ai-block-source:') && !keys.includes(key)) {
+          keys.push(key);
+        }
+      }
+      for (const key of keys) ls.removeItem(key);
+    }
+  } catch {
+    // Private mode can reject storage access; the in-memory cache is still cleared.
+  }
+
+  for (const listener of [...sourceListeners]) listener();
+};
+
 const toParagraphs = (output: string | readonly string[]): Descendant[] => {
   const lines = (typeof output === 'string' ? output.split(/\n{2,}/) : output)
     .map((line) => line.replace(/^\s*[-*]\s+/, '').trim())

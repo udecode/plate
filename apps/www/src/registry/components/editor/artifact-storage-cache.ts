@@ -17,6 +17,69 @@ export type BrowserLruCache<T> = Readonly<{
   set: (key: string, value: T) => void;
 }>;
 
+type IndexEntry = Readonly<{ bytes: number; key: string }>;
+
+const KNOWN_ARTIFACT_CACHE_PREFIXES: readonly string[] = [
+  'artifact-workspace-snapshot:v1:',
+  'artifact-workspace-version:v1:',
+  'artifact-design-preview:v2:',
+  'artifact-modality-snapshot:v1:',
+];
+
+const registeredCaches = new Set<
+  Readonly<{ clear: () => void; indexKey: string; prefix: string }>
+>();
+let storagePersistenceBlocked = false;
+
+/**
+ * Blocks or unblocks `localStorage` writes across all `createBrowserLruCache`
+ * instances (used during logout and account transitions so signed-in ASTs
+ * cannot be flushed back to `localStorage`).
+ */
+export function setBrowserLruCachePersistenceBlocked(blocked: boolean): void {
+  storagePersistenceBlocked = blocked;
+}
+
+/**
+ * Clears every registered `BrowserLruCache` (in-memory and `localStorage`) and
+ * removes any residual artifact cache keys from prior page loads.
+ */
+export function clearAllBrowserLruCaches(): void {
+  for (const entry of registeredCaches) {
+    entry.clear();
+  }
+  if (typeof window === 'undefined') return;
+  try {
+    const storage = window.localStorage;
+    const prefixes = new Set<string>(KNOWN_ARTIFACT_CACHE_PREFIXES);
+    const exactKeys = new Set<string>();
+    for (const entry of registeredCaches) {
+      prefixes.add(entry.prefix);
+      exactKeys.add(entry.indexKey);
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (!key) continue;
+      if (exactKeys.has(key)) {
+        keysToRemove.push(key);
+        continue;
+      }
+      for (const prefix of prefixes) {
+        if (key.startsWith(prefix)) {
+          keysToRemove.push(key);
+          break;
+        }
+      }
+    }
+    for (const key of keysToRemove) {
+      storage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -80,14 +143,28 @@ const utf8ByteLength = (text: string) => {
   return bytes;
 };
 
-const readStorageIndex = (storage: Storage, indexKey: string): string[] => {
+const readStorageIndex = (storage: Storage, indexKey: string): IndexEntry[] => {
   try {
     const raw = storage.getItem(indexKey);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((entry): entry is string => typeof entry === 'string')
-      : [];
+    if (!Array.isArray(parsed)) return [];
+    const entries: IndexEntry[] = [];
+    for (const item of parsed) {
+      if (typeof item === 'string' && item.length > 0) {
+        entries.push({ bytes: 0, key: item });
+      } else if (
+        isRecord(item) &&
+        typeof item.key === 'string' &&
+        item.key.length > 0 &&
+        typeof item.bytes === 'number' &&
+        Number.isFinite(item.bytes) &&
+        item.bytes >= 0
+      ) {
+        entries.push({ bytes: item.bytes, key: item.key });
+      }
+    }
+    return entries;
   } catch {
     return [];
   }
@@ -95,7 +172,8 @@ const readStorageIndex = (storage: Storage, indexKey: string): string[] => {
 
 /**
  * Bounded in-memory + `localStorage` LRU cache enforcing both maximum entry
- * count and aggregate byte budget across all stored entries.
+ * count and aggregate byte budget without writing `localStorage` on `.get()`
+ * or scanning stored documents on `.set()`.
  */
 export function createBrowserLruCache<T>({
   clone = (value) => structuredClone(value),
@@ -108,6 +186,20 @@ export function createBrowserLruCache<T>({
 }: BrowserLruCacheOptions<T>): BrowserLruCache<T> {
   const memory = new Map<string, { bytes: number; value: T }>();
   let memoryBytes = 0;
+  // Tracks recency order in memory so `.get()` stays read-only on `localStorage`
+  // while the next `.set()` still respects recent reads for eviction order.
+  const recencyOrder: string[] = [];
+
+  const touchMemoryRecency = (key: string) => {
+    const pos = recencyOrder.indexOf(key);
+    if (pos !== -1) recencyOrder.splice(pos, 1);
+    recencyOrder.push(key);
+  };
+
+  const removeMemoryRecency = (key: string) => {
+    const pos = recencyOrder.indexOf(key);
+    if (pos !== -1) recencyOrder.splice(pos, 1);
+  };
 
   const setMemory = (key: string, value: T, bytes: number) => {
     const existing = memory.get(key);
@@ -115,9 +207,13 @@ export function createBrowserLruCache<T>({
       memoryBytes -= existing.bytes;
       memory.delete(key);
     }
-    if (bytes > maxBytes) return;
+    if (bytes > maxBytes) {
+      removeMemoryRecency(key);
+      return;
+    }
     memory.set(key, { bytes, value });
     memoryBytes += bytes;
+    touchMemoryRecency(key);
     while (
       memory.size > maxEntries ||
       (memoryBytes > maxBytes && memory.size > 1)
@@ -126,6 +222,7 @@ export function createBrowserLruCache<T>({
       if (!oldest) break;
       memory.delete(oldest[0]);
       memoryBytes -= oldest[1].bytes;
+      removeMemoryRecency(oldest[0]);
     }
   };
 
@@ -135,7 +232,7 @@ export function createBrowserLruCache<T>({
       const storage = window.localStorage;
       storage.removeItem(`${prefix}${key}`);
       const nextIndex = readStorageIndex(storage, indexKey).filter(
-        (entry) => entry !== key
+        (entry) => entry.key !== key
       );
       if (nextIndex.length > 0) {
         storage.setItem(indexKey, JSON.stringify(nextIndex));
@@ -147,30 +244,16 @@ export function createBrowserLruCache<T>({
     }
   };
 
-  const touchStorageIndex = (key: string) => {
-    if (typeof window === 'undefined') return;
-    try {
-      const storage = window.localStorage;
-      const index = readStorageIndex(storage, indexKey);
-      const pos = index.indexOf(key);
-      if (pos === -1 || pos === index.length - 1) return;
-      index.splice(pos, 1);
-      index.push(key);
-      storage.setItem(indexKey, JSON.stringify(index));
-    } catch {
-      // Ignore storage quota or private-mode restrictions.
-    }
-  };
-
-  return {
+  const cache: BrowserLruCache<T> = {
     clear: () => {
       memory.clear();
       memoryBytes = 0;
+      recencyOrder.length = 0;
       if (typeof window === 'undefined') return;
       try {
         const storage = window.localStorage;
-        for (const key of readStorageIndex(storage, indexKey)) {
-          storage.removeItem(`${prefix}${key}`);
+        for (const entry of readStorageIndex(storage, indexKey)) {
+          storage.removeItem(`${prefix}${entry.key}`);
         }
         storage.removeItem(indexKey);
       } catch {
@@ -184,6 +267,7 @@ export function createBrowserLruCache<T>({
         memoryBytes -= existing.bytes;
         memory.delete(key);
       }
+      removeMemoryRecency(key);
       deleteFromStorage(key);
     },
 
@@ -192,7 +276,7 @@ export function createBrowserLruCache<T>({
       if (hit) {
         memory.delete(key);
         memory.set(key, hit);
-        touchStorageIndex(key);
+        touchMemoryRecency(key);
         return clone(hit.value);
       }
       if (typeof window === 'undefined') return undefined;
@@ -202,7 +286,6 @@ export function createBrowserLruCache<T>({
         const parsed = parse(raw);
         if (parsed === null) return undefined;
         setMemory(key, parsed, utf8ByteLength(raw));
-        touchStorageIndex(key);
         return clone(parsed);
       } catch {
         return undefined;
@@ -210,6 +293,7 @@ export function createBrowserLruCache<T>({
     },
 
     set: (key, value) => {
+      if (storagePersistenceBlocked) return;
       const cloned = clone(value);
       const serialized = serialize(cloned);
       if (serialized === null) return;
@@ -220,6 +304,7 @@ export function createBrowserLruCache<T>({
           memoryBytes -= existing.bytes;
           memory.delete(key);
         }
+        removeMemoryRecency(key);
         deleteFromStorage(key);
         return;
       }
@@ -228,27 +313,56 @@ export function createBrowserLruCache<T>({
       try {
         const storage = window.localStorage;
         const priorIndex = readStorageIndex(storage, indexKey).filter(
-          (entry) => entry !== key
+          (entry) => entry.key !== key
         );
-        const kept: Array<{ bytes: number; key: string }> = [];
-        let totalBytes = bytes;
+        // Reconcile stored index order with in-memory reads without reading
+        // any stored document payload from localStorage.
+        const byKey = new Map<string, IndexEntry>();
         for (const entry of priorIndex) {
-          const raw = storage.getItem(`${prefix}${entry}`);
-          if (raw === null) continue;
-          const entryBytes = utf8ByteLength(raw);
-          kept.push({ bytes: entryBytes, key: entry });
-          totalBytes += entryBytes;
+          const memHit = memory.get(entry.key);
+          byKey.set(entry.key, {
+            bytes: entry.bytes > 0 ? entry.bytes : (memHit?.bytes ?? 0),
+            key: entry.key,
+          });
         }
+        const ordered: IndexEntry[] = [];
+        const placed = new Set<string>();
+        for (const entry of priorIndex) {
+          if (recencyOrder.includes(entry.key)) continue;
+          const item = byKey.get(entry.key);
+          if (item) {
+            ordered.push(item);
+            placed.add(entry.key);
+          }
+        }
+        for (const recentKey of recencyOrder) {
+          if (recentKey === key || placed.has(recentKey)) continue;
+          const item = byKey.get(recentKey);
+          if (item) {
+            ordered.push(item);
+            placed.add(recentKey);
+          }
+        }
+
+        let totalBytes = bytes;
+        for (const item of ordered) totalBytes += item.bytes;
+
         while (
-          kept.length >= maxEntries ||
-          (totalBytes > maxBytes && kept.length > 0)
+          ordered.length >= maxEntries ||
+          (totalBytes > maxBytes && ordered.length > 0)
         ) {
-          const evicted = kept.shift();
+          const evicted = ordered.shift();
           if (!evicted) break;
           storage.removeItem(`${prefix}${evicted.key}`);
           totalBytes -= evicted.bytes;
+          const memEvicted = memory.get(evicted.key);
+          if (memEvicted) {
+            memoryBytes -= memEvicted.bytes;
+            memory.delete(evicted.key);
+            removeMemoryRecency(evicted.key);
+          }
         }
-        const nextIndex = [...kept.map((item) => item.key), key];
+        const nextIndex: IndexEntry[] = [...ordered, { bytes, key }];
         storage.setItem(`${prefix}${key}`, serialized);
         storage.setItem(indexKey, JSON.stringify(nextIndex));
       } catch {
@@ -256,4 +370,7 @@ export function createBrowserLruCache<T>({
       }
     },
   };
+
+  registeredCaches.add({ clear: cache.clear, indexKey, prefix });
+  return cache;
 }
