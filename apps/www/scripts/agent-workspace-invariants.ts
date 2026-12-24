@@ -814,6 +814,7 @@ if (HAS_AGENT_APP) {
   };
 
   const signoutProof = runAgentBehaviorSuite([
+    'src/components/share/share-redemption-and-cache.test.ts',
     'src/components/workspace/workspace-settings-dialog.test.ts',
     'src/lib/session/agent-workspace-session.test.ts',
   ]);
