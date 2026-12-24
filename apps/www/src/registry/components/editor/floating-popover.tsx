@@ -1267,6 +1267,23 @@ export function FloatingPopoverContent({
             '--floating-popover-available-height',
             `${resolvedAvailableHeight}px`
           );
+          if (boundary) {
+            const boundaryWidth = Math.max(
+              0,
+              Math.floor(
+                boundary.getBoundingClientRect().width -
+                  POPOVER_EDGE_PADDING_PX * 2
+              )
+            );
+            elements.floating.style.setProperty(
+              '--floating-popover-boundary-width',
+              `${boundaryWidth}px`
+            );
+          } else {
+            elements.floating.style.removeProperty(
+              '--floating-popover-boundary-width'
+            );
+          }
         },
       }),
       {

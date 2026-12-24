@@ -373,7 +373,11 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
         // indent and sets its rationale smaller. On short screens the thread
         // drops its reply box so both cards fit the tile.
         compact &&
-          '[&_[data-suggestion-review]>div]:ps-0 [&_[data-slot=suggestion-reason]]:py-1.5 [&_[data-slot=suggestion-reason]]:text-[13px] [@media(max-height:1000px)]:[&_[data-comment-thread]>div:nth-of-type(n+2)]:hidden'
+          '[&_[data-suggestion-review]>div]:ps-0 [&_[data-slot=suggestion-reason]]:py-1.5 [&_[data-slot=suggestion-reason]]:text-[13px] [@media(max-height:1000px)]:[&_[data-comment-thread]>div:nth-of-type(n+2)]:hidden',
+        // Keep compact tile tables readable without splitting words mid-word
+        // beside the margin column; narrower panes scroll inside the table.
+        compact &&
+          '[&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 [&_:is(td,th)]:text-[13px] [&_table]:min-w-[252px]'
       )}
       initialComments={homeDocsComments}
       initialUsers={HOME_USERS}

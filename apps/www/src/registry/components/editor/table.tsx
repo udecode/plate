@@ -363,6 +363,10 @@ function TableFloatingToolbarBase({
   const touch = useCoarsePointer(wrapperEl?.ownerDocument);
   const resolvedSide = touch ? 'top' : (props.side ?? 'bottom');
   const dockOnOverflow = !touch && resolvedSide === 'bottom';
+  const boundary =
+    props.boundary ??
+    wrapperEl?.closest<HTMLElement>('[data-slot="editor-container"]') ??
+    undefined;
   const { isOpen, showContent, singleCell } = useTableFloatingToolbar({
     barRef,
     handleMenuOpen,
@@ -423,6 +427,7 @@ function TableFloatingToolbarBase({
           <TableFloatingToolbarContent
             {...props}
             barRef={barRef}
+            boundary={boundary}
             collisionBehavior={
               dockOnOverflow ? 'dock' : props.collisionBehavior
             }
@@ -764,7 +769,7 @@ function TableFloatingToolbarContent({
       sideOffset={8}
       {...props}
     >
-      <div className="relative flex w-auto max-w-[calc(100vw-2rem)] items-center overflow-hidden rounded-md border bg-popover shadow-md sm:max-w-[80vw] print:hidden">
+      <div className="relative flex w-auto max-w-[min(calc(100vw-2rem),var(--floating-popover-boundary-width,100vw))] items-center overflow-hidden rounded-md border bg-popover shadow-md sm:max-w-[min(80vw,var(--floating-popover-boundary-width,80vw))] print:hidden">
         <Toolbar
           ref={toolbarRef}
           className="no-scrollbar flex w-auto max-w-full flex-row overflow-x-auto p-1"

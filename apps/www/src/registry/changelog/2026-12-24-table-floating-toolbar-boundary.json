@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-table-floating-toolbar-boundary",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-24-table-floating-toolbar-boundary.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-24",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep table floating toolbar within its editor container boundary and clamp toolbar width to the container on narrow panes",
+  "targets": [
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-popover",
+      "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-table-keep-floating-toolbar-within-10cf7b92",
+      "kind": "fix",
+      "summary": "Keep table floating toolbar within its editor container boundary and clamp toolbar width to the container on narrow panes",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "floating-popover"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-table-floating-toolbar-boundary",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
