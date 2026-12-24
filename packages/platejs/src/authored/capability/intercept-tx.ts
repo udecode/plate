@@ -1,4 +1,5 @@
 import { applyStepsToValue, type Transaction } from '../../core';
+import { isTrustedEditorInit } from '../../core/trusted-remote';
 import { GRID_UNSUPPORTED_MESSAGE } from '../contracts';
 import type { AuthoredProposeOptions } from '../contracts';
 import { readSuggestionsFromValue } from '../projection';
@@ -38,7 +39,8 @@ export function handleInterceptTx(
 ): any {
   if (
     session.decidingDepth > 0 ||
-    rawTx.tags?.has?.('collaboration') === true
+    rawTx.tags?.has?.('collaboration') === true ||
+    isTrustedEditorInit(session.host)
   ) {
     const wasCollab = rawTx.tags?.has?.('collaboration') === true;
     if (wasCollab) {

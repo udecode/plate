@@ -1,6 +1,7 @@
-// Package-internal trusted-remote gate (NOT re-exported from core/index.ts).
-// Binds each capability SessionHost to its owning DocumentSession so ONLY the
-// built-in Sync capability can mark a synchronous `sync:remote` apply as trusted.
+// Package-internal trusted-origin gate (NOT re-exported from core/index.ts).
+// Binds each capability SessionHost to its owning DocumentSession so only
+// package-internal producers (Sync remote apply, History replay, createEditor
+// init) can mark synchronous transactions or commits as trusted.
 
 const hostToSession =
   /*#__PURE__*/
@@ -8,6 +9,9 @@ const hostToSession =
 const activeOriginDepth =
   /*#__PURE__*/
   new WeakMap<object, Map<string, number>>();
+const trustedEditorInitCommits =
+  /*#__PURE__*/
+  new WeakSet<object>();
 const keyOf = (host: object) => hostToSession.get(host) ?? host;
 
 export const bindHostToSession = (host: object, session: object): void => {
@@ -26,10 +30,11 @@ export function runWithTrustedInternalOrigin<T>(
   try {
     return fn();
   } finally {
-    const next = (counts.get(origin) ?? 1) - 1;
-    if (next <= 0) counts.delete(origin);
-    else counts.set(origin, next);
-    if (!counts.size) activeOriginDepth.delete(key);
+    const current = activeOriginDepth.get(key);
+    const prev = current?.get(origin) ?? 0;
+    if (prev <= 1) current?.delete(origin);
+    else current?.set(origin, prev - 1);
+    if (current && !current.size) activeOriginDepth.delete(key);
   }
 }
 
@@ -39,8 +44,26 @@ export const isTrustedInternalOriginActive = (
 ): boolean =>
   Boolean(origin && (activeOriginDepth.get(keyOf(host))?.get(origin) ?? 0) > 0);
 
+export const consumeTrustedEditorInitForCommit = (
+  host: object,
+  commit: object
+): void => {
+  const key = keyOf(host);
+  const counts = activeOriginDepth.get(key);
+  if (!counts?.delete('editor:init')) return;
+  if (!counts.size) activeOriginDepth.delete(key);
+  trustedEditorInitCommits.add(commit);
+};
+
+export const isTrustedEditorInit = (hostOrCommit: object): boolean =>
+  trustedEditorInitCommits.has(hostOrCommit) ||
+  isTrustedInternalOriginActive(hostOrCommit, 'editor:init');
+
 export const runWithTrustedRemote = <T>(host: object, fn: () => T): T =>
   runWithTrustedInternalOrigin(host, 'sync:remote', fn);
 
 export const isTrustedRemoteActive = (host: object): boolean =>
   isTrustedInternalOriginActive(host, 'sync:remote');
+
+export const runWithTrustedEditorInit = <T>(host: object, fn: () => T): T =>
+  runWithTrustedInternalOrigin(host, 'editor:init', fn);

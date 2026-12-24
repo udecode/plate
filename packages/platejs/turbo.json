@@ -5359,8 +5359,10 @@
       "dependsOn": [
         "source-hash:partition:hyperscript",
         "source-hash:partition:ink",
+        "source-hash:partition:lock",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
+        "source-hash:partition:table",
         "source-hash:test-harness",
         "source-hash:test-inputs:sync"
       ],

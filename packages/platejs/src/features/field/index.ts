@@ -33,7 +33,10 @@ import {
 import { requireParsedIds } from '../../core/element-ids';
 import { EditorSchemaValidationError } from '../../core/schema';
 import { getTxScope } from '../../core/scope-coords';
-import { isTrustedRemoteActive } from '../../core/trusted-remote';
+import {
+  isTrustedEditorInit,
+  isTrustedRemoteActive,
+} from '../../core/trusted-remote';
 import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 import { lockWriteExemption } from '../lock';
 import {
@@ -1041,7 +1044,10 @@ export function createFieldCapability(
             (draft.meta.origin === 'sync:remote' &&
               isTrustedRemoteActive(host)) ||
             Boolean(draft.meta.tags?.includes('collaboration'));
-          if (isRemote || draft.meta.origin === 'editor:init') {
+          if (
+            isRemote ||
+            (draft.meta.origin === 'editor:init' && isTrustedEditorInit(host))
+          ) {
             return { allow: true };
           }
 

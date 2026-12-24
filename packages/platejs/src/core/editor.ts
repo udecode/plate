@@ -124,6 +124,7 @@ import {
 import { normalizeMappedRoot } from './step-mapping';
 import { applyStep, getNodeAtDoc, mapPoint, mapSelection } from './steps';
 import {
+  consumeTrustedEditorInitForCommit,
   isTrustedInternalOriginActive,
   isTrustedRemoteActive,
 } from './trusted-remote';
@@ -1064,7 +1065,6 @@ export function createEditor(
     const finalTags = resolveTags
       ? resolveTags(meta, rawTags, isHistoryReplay)
       : rawTags;
-    onPublish?.();
     const commit = makeCommit(
       meta,
       {
@@ -1084,6 +1084,10 @@ export function createEditor(
         storedMarksChanged,
       }
     );
+    if (meta.origin === 'editor:init') {
+      consumeTrustedEditorInitForCommit(targetSession, commit);
+    }
+    onPublish?.();
     lastCommitRef = commit;
     onViewCaretCommit(editor, commit);
     deliverCommit(targetSession, commit);

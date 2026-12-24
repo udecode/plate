@@ -11,6 +11,7 @@ import {
   valueGet,
 } from '../../core';
 import { validateSharedStateRecords } from '../../core/persistence';
+import { isTrustedEditorInit } from '../../core/trusted-remote';
 import { LOCAL_SYNC_INTERNAL_PORT } from '../api';
 import { buildDocumentDiffSteps } from '../ot-primitives';
 import {
@@ -570,6 +571,7 @@ interface InternalLocalOplog extends LocalOplog {
   readonly getEpochs: () => readonly KeyEpochRecord[];
   readonly hydrateFromStorage: () => Promise<boolean>;
   readonly recordSessionCommit: (nextDoc: DocumentValue) => void;
+  readonly reseedInitialDocument: (nextDoc: DocumentValue) => void;
 }
 
 function createInternalLocalOplog(
@@ -603,7 +605,7 @@ function createInternalLocalOplog(
     options.editor?.state.schema.assertDocument(doc, { unknown: 'preserve' });
   };
   validateDocument(currentDoc);
-  const initial: OplogState = {
+  let initial: OplogState = {
     counter: 0,
     doc: cloneValue(currentDoc),
     vv: {},
@@ -1828,6 +1830,27 @@ function createInternalLocalOplog(
       localCommitCount += 1;
       vv[peer] = Math.max(vv[peer] ?? 0, counter);
     },
+    reseedInitialDocument: (nextDoc) => {
+      if (
+        destroyed ||
+        isAdopting ||
+        counter !== 0 ||
+        localCommitCount !== 0 ||
+        Object.keys(vv).length > 0
+      ) {
+        return;
+      }
+      const next = cloneValue(nextDoc);
+      validateDocument(next);
+      currentDoc = next;
+      initial = {
+        counter: 0,
+        doc: cloneValue(next),
+        vv: {},
+      };
+      base = initial;
+      flushed = initial;
+    },
     versionVector: () => ({ ...vv }),
   };
   return oplog;
@@ -2241,6 +2264,12 @@ function createLocalSyncCapability(
         api,
         onCommit: (commit) => {
           if (commit.meta.origin === 'local-sync:hydrate') return;
+          if (isTrustedEditorInit(commit)) {
+            if (commit.docChanged) {
+              oplog.reseedInitialDocument(host.getValue());
+            }
+            return;
+          }
           if (commit.docChanged) {
             oplog.recordSessionCommit(host.getValue());
           }

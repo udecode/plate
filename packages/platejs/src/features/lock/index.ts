@@ -48,7 +48,10 @@ import {
   resultSessions,
 } from '../../core/commit-pipeline';
 import { getTxScope } from '../../core/scope-coords';
-import { isTrustedRemoteActive } from '../../core/trusted-remote';
+import {
+  isTrustedEditorInit,
+  isTrustedRemoteActive,
+} from '../../core/trusted-remote';
 import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 
 const isLockEditor = (target: Editor | Transaction): target is Editor =>
@@ -651,6 +654,8 @@ export function createLockCapability(options?: {
           if (
             (draft.meta.origin === 'sync:remote' &&
               isTrustedRemoteActive(host)) ||
+            (draft.meta.origin === 'editor:init' &&
+              isTrustedEditorInit(host)) ||
             (draft.replaced &&
               !draft.steps.some(
                 (step) =>
@@ -1146,6 +1151,7 @@ export function createLockCapability(options?: {
           if (pendingCommitTransient?.steps === commit.steps) {
             pendingCommitTransient = null;
           }
+          if (isTrustedEditorInit(commit)) return;
           if (state.lockedEntries.length === 0) return;
           for (const step of commit.steps) {
             for (let i = state.lockedEntries.length - 1; i >= 0; i -= 1) {

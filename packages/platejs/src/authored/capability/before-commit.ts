@@ -10,7 +10,10 @@ import {
   type Selection,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
-import { isTrustedRemoteActive } from '../../core/trusted-remote';
+import {
+  isTrustedEditorInit,
+  isTrustedRemoteActive,
+} from '../../core/trusted-remote';
 import {
   type AuthoredApi,
   type AuthoredState,
@@ -46,6 +49,9 @@ export function handleBeforeCommit(
   draft: BeforeCommitDraft
 ): ReturnType<NonNullable<AuthoredSessionHooks['beforeCommit']>> {
   const { origin } = draft.meta;
+  if (origin === 'editor:init' && isTrustedEditorInit(session.host)) {
+    return { allow: true };
+  }
   const isTrustedRemote =
     origin === 'sync:remote' && isTrustedRemoteActive(session.host);
   const isTrustedRemap = session.inInternalRemap && origin === 'authored:remap';

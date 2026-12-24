@@ -12,6 +12,7 @@ import {
   type Descendant,
   definePlugin as _defineCorePlugin,
 } from '../../core';
+import { isTrustedEditorInit } from '../../core/trusted-remote';
 
 const SINGLE_BLOCK_CAP_ID =
   /*#__PURE__*/
@@ -33,7 +34,13 @@ function createSingleBlockCapability(
     createSessionState: (host) => ({
       api: {},
       onCommit: (commit) => {
-        if (commit.meta.origin === origin || !commit.docChanged) return;
+        if (
+          commit.meta.origin === origin ||
+          !commit.docChanged ||
+          isTrustedEditorInit(commit)
+        ) {
+          return;
+        }
         const touchedMain = commit.steps.some(
           (s) =>
             s.kind !== 'setSelection' &&
@@ -169,7 +176,13 @@ function createTrailingBlockCapability(
     createSessionState: (host) => ({
       api: {},
       onCommit: (commit) => {
-        if (commit.meta.origin === origin || !commit.docChanged) return;
+        if (
+          commit.meta.origin === origin ||
+          !commit.docChanged ||
+          isTrustedEditorInit(commit)
+        ) {
+          return;
+        }
         const commitOrigin = commit.meta.origin;
         if (
           commitOrigin === 'history:undo' ||

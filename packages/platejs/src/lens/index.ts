@@ -26,7 +26,10 @@ import {
 import { wrapProjectedTransaction } from '../core/scope-projection';
 import { projectSelectionForLens } from '../core/scope-selection';
 import { StandardSurfacesPlugin } from '../core/standard-surfaces';
-import { isTrustedRemoteActive } from '../core/trusted-remote';
+import {
+  isTrustedEditorInit,
+  isTrustedRemoteActive,
+} from '../core/trusted-remote';
 import {
   createRegexMaskFn,
   maskInlineLeavesInNodes,
@@ -867,8 +870,9 @@ function createLens<TPrepared>(
       beforeCommit: effectiveAllowWrite
         ? (draft) => {
             if (
-              draft.meta.origin === 'sync:remote' &&
-              isTrustedRemoteActive(host)
+              (draft.meta.origin === 'sync:remote' &&
+                isTrustedRemoteActive(host)) ||
+              (draft.meta.origin === 'editor:init' && isTrustedEditorInit(host))
             ) {
               return { allow: true };
             }

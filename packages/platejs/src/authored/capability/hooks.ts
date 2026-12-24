@@ -1,5 +1,6 @@
 import type { CapabilitySlot, Descendant, ReadView } from '../../core';
 import { invertSteps } from '../../core/steps';
+import { isTrustedEditorInit } from '../../core/trusted-remote';
 import type { AuthoredApi, AuthoredState } from '../contracts';
 import {
   filterRecordsSuggestions,
@@ -71,6 +72,9 @@ export function handleOnCommit(
     session.sessionHasInlineAuthored = null;
   }
   const { origin } = commit.meta;
+  if (isTrustedEditorInit(commit)) {
+    return;
+  }
   if (
     wasCollaboration ||
     origin === 'history:undo' ||

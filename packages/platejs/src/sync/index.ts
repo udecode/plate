@@ -20,7 +20,10 @@ import {
   SyncPolicyPort,
 } from '../core';
 import { cloneDocument } from '../core/clone';
-import { runWithTrustedRemote } from '../core/trusted-remote';
+import {
+  isTrustedEditorInit,
+  runWithTrustedRemote,
+} from '../core/trusted-remote';
 import { registerCollabHistory } from '../history/rebase';
 import { SyncApiPort, SyncApiResolverPort } from './api';
 import type {
@@ -2810,7 +2813,9 @@ export function createSyncCapability(
         beforeCommit: (draft) => {
           const isTrustedRemote =
             draft.meta.origin === 'sync:remote' && activeRemoteApply !== null;
-          if (state.readOnly && !isTrustedRemote) {
+          const isTrustedInit =
+            draft.meta.origin === 'editor:init' && isTrustedEditorInit(host);
+          if (state.readOnly && !isTrustedRemote && !isTrustedInit) {
             return { allow: false, reason: 'sync-read-only' };
           }
           return { allow: true };
@@ -2828,6 +2833,9 @@ export function createSyncCapability(
             const gate = activeRemoteApply;
             activeRemoteApply = null;
             gate.applySyncState();
+            return;
+          }
+          if (isTrustedEditorInit(commit)) {
             return;
           }
           if (stagedOutbound) {
@@ -2964,6 +2972,8 @@ export function createSyncCapability(
           if (
             (draft.meta.origin === 'sync:remote' &&
               activeRemoteApply !== null) ||
+            (draft.meta.origin === 'editor:init' &&
+              isTrustedEditorInit(host)) ||
             draft.meta.origin === 'authored:remap' ||
             draft.meta.origin === 'read:invalidate'
           ) {

@@ -24,6 +24,7 @@ import { resolveSelectionRoot } from './selection-root';
 import { StandardSurfacesPlugin } from './standard-surfaces';
 import { isPlainRecord, isValidSelectionValue } from './step-validate';
 import { getNodeAtDoc } from './steps';
+import { runWithTrustedEditorInit } from './trusted-remote';
 import {
   type Descendant,
   type DocumentValue,
@@ -430,13 +431,16 @@ export function createEditor(
       );
   }
   const initTxOpts = { origin: 'editor:init', save: false } as const;
+  const initTx = (fn: Parameters<Editor['tx']>[0]) => {
+    const run = () => editor.tx(fn, initTxOpts);
+    if (controls) runWithTrustedEditorInit(controls.getRawSession(), run);
+    else run();
+  };
   if (typeof init === 'function') {
     const rawFnDoc = normalizeInitialDocValue(
       init({ editor, schema: editor.kit.schema })
     );
-    if (rawFnDoc !== undefined) {
-      editor.tx((t) => t.value.replace(rawFnDoc), initTxOpts);
-    }
+    if (rawFnDoc !== undefined) initTx((t) => t.value.replace(rawFnDoc));
   }
   const initSel = isKit
     ? undefined
@@ -450,14 +454,13 @@ export function createEditor(
   if (initSel === 'start' || initSel === 'end') {
     const point = editor.read.points[initSel]([]);
     if (point) {
-      editor.tx(
-        (t) => t.setSelection({ anchor: point, focus: point, kind: 'text' }),
-        initTxOpts
+      initTx((t) =>
+        t.setSelection({ anchor: point, focus: point, kind: 'text' })
       );
     }
   } else if (initSel !== undefined) {
     const fitted = fitSelection(editor, initSel);
-    editor.tx((t) => t.command('initializeSelection', fitted), initTxOpts);
+    initTx((t) => t.command('initializeSelection', fitted));
   }
   if (o?.readOnly !== undefined) setEditorReadOnly(editor, o.readOnly);
   return editor;
