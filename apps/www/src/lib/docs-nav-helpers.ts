@@ -34,7 +34,7 @@ const SECTION_CATEGORY_BY_TITLE: Record<string, DocsCategory> = {
   'Visual & Canvas': 'plugin',
 };
 
-const FOLDED_PARENT_HREFS = new Set(['/docs/installation']);
+const FOLDED_PARENT_HREFS = new Set(['/docs/installation', '/docs/migrate']);
 
 export function normalizeDocsHref(href: string) {
   return href.replace(CN_DOCS_PREFIX_REGEX, '');
