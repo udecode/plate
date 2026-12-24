@@ -10,7 +10,7 @@ import { BlocksGallery, BlocksGalleryFallback } from './blocks-gallery';
 
 const title = 'Blocks';
 const description =
-  'Live, interactive Plate editor starters, UI blocks, concept demos, and the Plate Space, Paper, and Plate Agent templates. Install registry blocks with one command and own the code.';
+  'Live, interactive MIT Plate editor starters, UI blocks, and concept demos, plus Plate Pro Space, Paper, and Agent app templates. Install registry blocks with one command and own the code.';
 const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {

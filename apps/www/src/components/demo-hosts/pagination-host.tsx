@@ -1,12 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  FileTextIcon,
-  MoreHorizontalIcon,
-  PrinterIcon,
-  ScrollTextIcon,
-} from 'lucide-react';
+import { FileTextIcon, MoreHorizontalIcon, PrinterIcon } from 'lucide-react';
 import { createEditor, valueGet } from 'platejs';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { PagePreset } from 'platejs/pagination';
@@ -45,6 +40,7 @@ import { UserDirectoryProvider } from '@/registry/components/editor/user-directo
 import {
   PAGE_COUNT_PILL_CLASS,
   PageChromePanel,
+  PageLayoutModeToggle,
   PageZoomSelect,
   type PaginationZoomSetting,
   PaperPresetSelect,
@@ -143,13 +139,15 @@ function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-background px-3 py-2 print:hidden">
         {switcher}
-        <output
-          className={cn(PAGE_COUNT_PILL_CLASS, 'ms-auto sm:ms-0')}
-          data-testid="pagination-page-count"
-        >
-          {paged ? <FileTextIcon /> : <ScrollTextIcon />}
-          {paged ? `${layout.pageCount} pages` : 'Pageless'}
-        </output>
+        {paged && (
+          <output
+            className={cn(PAGE_COUNT_PILL_CLASS, 'ms-auto sm:ms-0')}
+            data-testid="pagination-page-count"
+          >
+            <FileTextIcon />
+            {`${layout.pageCount} pages`}
+          </output>
+        )}
         <div aria-hidden="true" className="-my-0.75 h-0 basis-full sm:hidden" />
         {paged && (
           <>
@@ -216,17 +214,11 @@ function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
             </DropdownMenu>
           </div>
 
-          <Button
-            className="ms-auto rounded-full px-3 text-xs sm:ms-0"
-            data-editor-keep-selection-visible=""
-            data-testid="pagination-toggle"
-            size="sm"
-            onClick={() => paginationToggle(editor)}
-            onMouseDown={(e) => e.preventDefault()}
-          >
-            {paged ? <ScrollTextIcon /> : <FileTextIcon />}
-            {paged ? 'Pageless' : 'Paged'}
-          </Button>
+          <PageLayoutModeToggle
+            paged={paged}
+            testId="pagination-toggle"
+            onSelectPaged={() => paginationToggle(editor)}
+          />
         </div>
       </div>
       <PageRuler scrollContainerRef={canvasRef} zoom={effectiveZoom} />
@@ -316,7 +308,7 @@ export default function PaginationHost({
   const switcher = (
     <div
       aria-label="Pagination demos"
-      className="flex shrink-0 items-center gap-0.5 rounded-full border bg-muted/50 p-0.5"
+      className="flex h-8 shrink-0 items-center gap-0.5 rounded-md border bg-muted/50 p-0.5"
       role="tablist"
     >
       {TABS.map((tab) => {
@@ -327,7 +319,7 @@ export default function PaginationHost({
             key={tab.id}
             aria-selected={active}
             className={cn(
-              'h-7 rounded-full px-2.5 text-xs shadow-none',
+              'h-full rounded-sm px-2.5 text-xs shadow-none',
               active
                 ? 'bg-background font-medium text-foreground shadow-xs hover:bg-background'
                 : 'text-muted-foreground hover:text-foreground'

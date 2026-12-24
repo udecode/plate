@@ -12,7 +12,7 @@ import { createOgImageUrl } from '@/lib/og-signature';
 
 const title = '区块';
 const description =
-  '可交互的 Plate 编辑器起步模板、UI 区块、概念演示，并附带 Plate Space、Paper 与 Plate Agent 模板。注册表区块一条命令安装，代码完全归你所有。';
+  '可交互的 MIT Plate 编辑器起步模板、UI 区块与概念演示，以及 Plate Pro Space、Paper 与 Plate Agent 应用模板。注册表区块一条命令安装，代码完全归你所有。';
 const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {

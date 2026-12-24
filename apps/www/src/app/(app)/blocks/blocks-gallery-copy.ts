@@ -13,7 +13,7 @@ export const BLOCKS_GALLERY_COPY = {
     noMatches: (query: string) => `没有区块、演示或模板匹配 "${query}"。`,
     pricing: 'Pro 与 Business 定价',
     pricingShort: '定价',
-    subtitle: '开源 Plate 编辑器起步模板、UI 区块、演示与应用模板。',
+    subtitle: 'MIT 编辑器起步模板、UI 区块与演示，以及 Pro 应用模板。',
     subtitleDetail: '注册表区块一条命令安装，概念演示附源码。',
     tabs: '区块分类',
     templateDocs: '模板文档',
@@ -33,7 +33,7 @@ export const BLOCKS_GALLERY_COPY = {
     pricing: 'Pro & Business pricing',
     pricingShort: 'Pricing',
     subtitle:
-      'Open-source Plate editor starters, UI blocks, demos, and app templates.',
+      'MIT editor starters, UI blocks, and demos, plus Pro app templates.',
     subtitleDetail:
       'Install registry blocks with one command, or inspect concept source.',
     tabs: 'Block categories',
@@ -53,7 +53,7 @@ export const TAB_DESCRIPTIONS: Readonly<
     starters:
       '六个免费 MIT 编辑器起步模板，一条命令安装或在构建器中自定义样式与基座。',
     templates:
-      '三个可直接克隆上线的完整应用模板：Plate Space、Paper 与 Plate Agent。',
+      '三个完整的 Plate Pro 应用模板（Plate Space、Paper 与 Plate Agent），可直接克隆上线。',
   },
   en: {
     demos:
@@ -61,6 +61,6 @@ export const TAB_DESCRIPTIONS: Readonly<
     starters:
       'Six free MIT editor starters you can install with one command or customize in the builder.',
     templates:
-      'Three full app templates (Plate Space, Paper, and Plate Agent) you can clone and ship.',
+      'Three full Plate Pro app templates (Plate Space, Paper, and Plate Agent) you can clone and ship.',
   },
 };

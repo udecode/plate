@@ -76,7 +76,66 @@ export const PAGINATION_ZOOM_OPTIONS = [
 ] as const;
 
 export const PAGE_COUNT_PILL_CLASS =
-  'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border bg-background px-2.5 text-xs font-medium text-muted-foreground tabular-nums [&>svg]:size-3.5';
+  'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border bg-background px-2.5 text-xs font-medium text-muted-foreground tabular-nums [&>svg]:size-3.5';
+
+export function PageLayoutModeToggle({
+  paged,
+  testId,
+  onSelectPaged,
+}: {
+  paged: boolean;
+  testId?: string;
+  onSelectPaged: (nextPaged: boolean) => void;
+}) {
+  return (
+    <div
+      aria-label="Page layout mode"
+      className="ms-auto flex h-8 shrink-0 items-center gap-0.5 rounded-md border bg-muted/50 p-0.5 sm:ms-0"
+      data-editor-keep-selection-visible=""
+      data-testid={testId}
+      role="group"
+    >
+      <Button
+        aria-pressed={paged}
+        className={cn(
+          'h-full rounded-sm px-2 text-xs shadow-none sm:px-2.5',
+          paged
+            ? 'bg-background font-medium text-foreground shadow-xs hover:bg-background'
+            : 'text-muted-foreground hover:text-foreground'
+        )}
+        size="xs"
+        type="button"
+        variant="ghost"
+        onClick={() => {
+          if (!paged) onSelectPaged(true);
+        }}
+        onMouseDown={(e) => e.preventDefault()}
+      >
+        <FileTextIcon />
+        Paged
+      </Button>
+      <Button
+        aria-pressed={!paged}
+        className={cn(
+          'h-full rounded-sm px-2 text-xs shadow-none sm:px-2.5',
+          !paged
+            ? 'bg-background font-medium text-foreground shadow-xs hover:bg-background'
+            : 'text-muted-foreground hover:text-foreground'
+        )}
+        size="xs"
+        type="button"
+        variant="ghost"
+        onClick={() => {
+          if (paged) onSelectPaged(false);
+        }}
+        onMouseDown={(e) => e.preventDefault()}
+      >
+        <ScrollTextIcon />
+        Pageless
+      </Button>
+    </div>
+  );
+}
 
 export function resolvePageZoomStyles({
   canvasWidth,
@@ -315,10 +374,12 @@ function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
             Acme × Northwind MSA
           </span>
         )}
-        <output className={cn(PAGE_COUNT_PILL_CLASS, 'ms-auto sm:ms-0')}>
-          {paged ? <FileTextIcon /> : <ScrollTextIcon />}
-          {paged ? `${layout.pageCount} pages` : 'Pageless'}
-        </output>
+        {paged && (
+          <output className={cn(PAGE_COUNT_PILL_CLASS, 'ms-auto sm:ms-0')}>
+            <FileTextIcon />
+            {`${layout.pageCount} pages`}
+          </output>
+        )}
         <div aria-hidden="true" className="-my-0.75 h-0 basis-full sm:hidden" />
         {paged && (
           <>
@@ -415,19 +476,13 @@ function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
             </DropdownMenu>
           </div>
 
-          <Button
-            className="ms-auto rounded-full px-3 text-xs sm:ms-0"
-            data-editor-keep-selection-visible=""
-            size="sm"
-            onClick={() => {
+          <PageLayoutModeToggle
+            paged={paged}
+            onSelectPaged={() => {
               setActive(null);
               paginationToggle(editor);
             }}
-            onMouseDown={(e) => e.preventDefault()}
-          >
-            {paged ? <ScrollTextIcon /> : <FileTextIcon />}
-            {paged ? 'Pageless' : 'Paged'}
-          </Button>
+          />
         </div>
       </div>
 
