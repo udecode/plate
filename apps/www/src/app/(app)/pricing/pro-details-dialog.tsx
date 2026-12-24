@@ -2,7 +2,7 @@
 
 import { ArrowRightIcon, LayersIcon } from 'lucide-react';
 import Link from 'next/link';
-import type * as React from 'react';
+import * as React from 'react';
 
 import {
   PRO_SKILLS,
@@ -191,9 +191,21 @@ function StackPanel({ locale }: { locale: PricingLocale }) {
                 <p className="mt-0.5 text-[13px] leading-relaxed text-pretty text-muted-foreground">
                   {step.body}
                 </p>
-                <code className="mt-2 block w-fit max-w-full rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-[11px] leading-4 break-words">
-                  {step.chip}
-                </code>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {step.chip.split(' · ').map((part) => (
+                    <code
+                      key={part}
+                      className="block w-fit max-w-full rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-[11px] leading-4"
+                    >
+                      {part.split(' ').map((token, tokenIndex) => (
+                        <React.Fragment key={`${part}-${tokenIndex}`}>
+                          {tokenIndex > 0 ? ' ' : null}
+                          <span className="whitespace-nowrap">{token}</span>
+                        </React.Fragment>
+                      ))}
+                    </code>
+                  ))}
+                </div>
               </div>
             </li>
           ))}

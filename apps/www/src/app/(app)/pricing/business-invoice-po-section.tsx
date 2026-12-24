@@ -92,7 +92,7 @@ export function BusinessInvoicePoSection({
         `VAT / Tax ID: ${vatId.trim() || 'N/A'}`,
         `Belgian B2B Peppol e-invoice needed: ${showPeppolNote ? 'Yes (BE VAT)' : 'No'}`,
         'Plan: Plate Business Annual ($4,990/yr excl. VAT, 1 org unlimited devs & own apps)',
-        'Terms: Standard click-through Plate Business Terms accepted (prepaid; access provisions on cleared payment; async default).',
+        'Terms: Standard click-through Plate Business Terms accepted (prepaid; access provisions on cleared payment).',
       ].join('\n'),
     [billingEmail, companyLegalName, poNumber, showPeppolNote, vatId]
   );
@@ -172,43 +172,48 @@ export function BusinessInvoicePoSection({
   };
 
   return (
-    <div
-      className="grid md:grid-cols-[18.5rem_minmax(0,1fr)]"
+    <form
+      className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[18.5rem_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)_auto]"
       data-business-invoice-po
       id="business-invoice"
+      noValidate
+      onSubmit={handleSubmit}
     >
-      <div className="flex flex-col border-b bg-muted/30 p-5 md:border-r md:border-b-0 md:p-6">
+      <div className="shrink-0 border-b bg-muted/30 px-5 py-4 md:col-start-1 md:row-start-1 md:border-r md:border-b-0 md:px-6 md:pt-6 md:pb-0">
         <DialogTitle className="pr-8 text-base leading-snug tracking-tight text-balance md:pr-0">
           {t.heading}
         </DialogTitle>
         <DialogDescription className="mt-1.5 text-[13px] leading-relaxed text-pretty">
           {t.description}
         </DialogDescription>
-        <p className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">
-          {formatAnnualPrice('business', locale)}
-        </p>
-        <dl className="mt-3 divide-y border-t text-xs">
-          {t.facts.map((fact) => (
-            <div
-              key={fact.label}
-              className="flex items-baseline justify-between gap-4 py-2"
-            >
-              <dt className="text-muted-foreground">{fact.label}</dt>
-              <dd className="text-right font-medium">{fact.value}</dd>
-            </div>
-          ))}
-        </dl>
-        <Link
-          className="mt-2 inline-flex items-center gap-1 self-start rounded-sm text-xs font-medium text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:min-h-8 md:mt-auto md:pt-2"
-          href={hrefWithLocale('/docs/license', locale)}
-        >
-          {t.termsLink}
-          <ArrowRightIcon aria-hidden className="size-3" />
-        </Link>
       </div>
 
-      <form className="flex flex-col" noValidate onSubmit={handleSubmit}>
-        <div className="grid gap-4 p-5 sm:grid-cols-2 md:p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain md:contents">
+        <div className="flex flex-col border-b bg-muted/30 px-5 py-4 md:col-start-1 md:row-span-2 md:row-start-2 md:border-r md:border-b-0 md:px-6 md:pt-4 md:pb-6">
+          <p className="text-2xl font-semibold tracking-tight tabular-nums md:text-3xl">
+            {formatAnnualPrice('business', locale)}
+          </p>
+          <dl className="mt-3 divide-y border-t text-xs">
+            {t.facts.map((fact) => (
+              <div
+                key={fact.label}
+                className="flex items-baseline justify-between gap-4 py-2"
+              >
+                <dt className="text-muted-foreground">{fact.label}</dt>
+                <dd className="text-right font-medium">{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+          <Link
+            className="mt-2 inline-flex items-center gap-1 self-start rounded-sm text-xs font-medium text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:min-h-8 md:mt-auto md:pt-2"
+            href={hrefWithLocale('/docs/license', locale)}
+          >
+            {t.termsLink}
+            <ArrowRightIcon aria-hidden className="size-3" />
+          </Link>
+        </div>
+
+        <div className="grid content-start gap-4 p-5 sm:grid-cols-2 md:col-start-2 md:row-span-2 md:row-start-1 md:min-h-0 md:overflow-y-auto md:overscroll-contain md:p-6">
           <div className="space-y-2">
             <Label className="text-xs" htmlFor="po-company-name">
               {t.companyLegalName}
@@ -299,39 +304,41 @@ export function BusinessInvoicePoSection({
               {t.acceptTerms}
             </Label>
           </div>
-
-          {error && (
-            <p
-              className="text-xs font-medium text-destructive sm:col-span-2"
-              id="po-form-error"
-              role="alert"
-            >
-              {error}
-            </p>
-          )}
-
-          {mailtoSentPo && (
-            <p
-              className="rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 sm:col-span-2 dark:text-emerald-300"
-              role="status"
-            >
-              {t.mailtoOpened(mailtoSentPo, PLATE_SALES_EMAIL)}
-            </p>
-          )}
-
-          {referenceCode && (
-            <p
-              className="rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 sm:col-span-2 dark:text-emerald-300"
-              role="status"
-            >
-              {t.successPrefix}
-              <code className="font-mono font-semibold">{referenceCode}</code>
-              {t.successSuffix}
-            </p>
-          )}
         </div>
+      </div>
 
-        <div className="mt-auto flex flex-wrap items-center gap-2 border-t px-5 py-4 md:px-6">
+      <div className="flex shrink-0 flex-col gap-2.5 border-t bg-background px-5 py-3.5 md:col-start-2 md:row-start-3 md:px-6 md:py-4">
+        {error && (
+          <p
+            className="text-xs leading-relaxed font-medium text-destructive"
+            id="po-form-error"
+            role="alert"
+          >
+            {error}
+          </p>
+        )}
+
+        {mailtoSentPo && (
+          <p
+            className="rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300"
+            role="status"
+          >
+            {t.mailtoOpened(mailtoSentPo, PLATE_SALES_EMAIL)}
+          </p>
+        )}
+
+        {referenceCode && (
+          <p
+            className="rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300"
+            role="status"
+          >
+            {t.successPrefix}
+            <code className="font-mono font-semibold">{referenceCode}</code>
+            {t.successSuffix}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             className="w-full sm:w-auto"
             disabled={submitting || (stripeLive && Boolean(referenceCode))}
@@ -358,7 +365,7 @@ export function BusinessInvoicePoSection({
             {isCopied ? t.copied : t.copyButton}
           </Button>
         </div>
-      </form>
-    </div>
+      </div>
+    </form>
   );
 }

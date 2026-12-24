@@ -25,7 +25,7 @@ export const COPY = {
       moduleLink: `全部 ${BUSINESS_MODULE_COUNT} 个安全包与 ${BUSINESS_CANARY_COUNT} 项检查（Business 文档）`,
       moduleStrip: `${BUSINESS_MODULE_COUNT} 个独立安全包 + plate verify CI`,
       securityLink: '安全与采购说明',
-      subtitle: `Business 在你自己的同步服务器上安装 ${BUSINESS_MODULE_COUNT} 个安全模块与 plate verify CI。Plate 永远看不到任何文档。`,
+      subtitle: `Business 在你自己的同步服务器上安装 ${BUSINESS_MODULE_COUNT} 个安全包与 plate verify CI。Plate 永远看不到任何文档。`,
       tiles: {
         redaction: {
           description:
@@ -60,14 +60,14 @@ export const COPY = {
           title: '克隆模板或添加源码包',
         },
         {
-          body: '在自有基础设施运行部署技能，或用三路 plate-upgrade 技能跟进上游更新。零 Plate 托管、零客户 PII。',
+          body: '在自有基础设施运行部署技能，或用三路 plate-upgrade 技能跟进上游更新。',
           chip: 'plate-deploy-cloudflare · plate-upgrade',
           title: '在自有基础设施部署与升级',
         },
       ],
     },
     pro: {
-      browseLink: `在 Pro 文档中浏览全部 ${PRO_SLICE_COUNT} 个模块与 ${PRO_SKILL_COUNT} 个技能`,
+      browseLink: 'Pro 文档',
       demoGallery: {
         cta: '在线体验 UI',
         heading: '在线体验非模板源码包界面',
@@ -148,8 +148,8 @@ export const COPY = {
             title: 'Space 跨端伴随应用',
           },
           {
-            body: '自带 LLM 密钥、云账号、EAS 凭据与应用签名。零 Plate 托管，零客户 PII。',
-            title: '买方自管 · 零 PII',
+            body: '自带 LLM 密钥、云账号、EAS 凭据与应用签名。Plate 不托管任何服务，也不接收客户数据。',
+            title: '由你掌控账号',
           },
         ],
       },
@@ -206,7 +206,7 @@ export const COPY = {
       moduleLink: `All ${BUSINESS_MODULE_COUNT} packs & ${BUSINESS_CANARY_COUNT} checks in Business docs`,
       moduleStrip: `${BUSINESS_MODULE_COUNT} standalone security packs + plate verify CI`,
       securityLink: 'Security & Procurement sheet',
-      subtitle: `Business installs ${BUSINESS_MODULE_COUNT} security modules + plate verify CI on your own sync server. Plate never sees a document.`,
+      subtitle: `Business installs ${BUSINESS_MODULE_COUNT} security packs + plate verify CI on your own sync server. Plate never sees a document.`,
       tiles: {
         redaction: {
           description:
@@ -241,14 +241,14 @@ export const COPY = {
           title: 'Clone templates or add packs',
         },
         {
-          body: 'Run a self-host deploy skill or keep customized apps current with the 3-way plate-upgrade skill. Zero Plate hosting or customer PII.',
+          body: 'Run a self-host deploy skill or keep customized apps current with the 3-way plate-upgrade skill.',
           chip: 'plate-deploy-cloudflare · plate-upgrade',
           title: 'Deploy & upgrade on your infra',
         },
       ],
     },
     pro: {
-      browseLink: `Browse all ${PRO_SLICE_COUNT} modules & ${PRO_SKILL_COUNT} skills in Pro docs`,
+      browseLink: 'Pro docs',
       demoGallery: {
         cta: 'Try UI demo',
         heading: 'Try non-template pack UIs live',
@@ -337,8 +337,8 @@ export const COPY = {
             title: 'Space companions',
           },
           {
-            body: 'Buyer-owned LLM keys, cloud accounts, EAS credentials, and app signing. Zero Plate hosting or PII.',
-            title: 'Buyer-owned · Zero PII',
+            body: 'Use your own LLM keys, cloud accounts, EAS credentials, and app signing. Plate hosts nothing and receives no customer data.',
+            title: 'You own the accounts',
           },
         ],
       },

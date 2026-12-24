@@ -1,15 +1,14 @@
 export const COPY = {
   cn: {
     acceptTerms:
-      '我同意标准 Plate Business 年度商业许可条款（$4,990/年预付，默认异步采购，无需强制销售电话；款项到账清算后才开通私有仓库与 API 密钥权限）。',
+      '我同意标准 Plate Business 年度商业许可条款（$4,990/年预付；款项到账清算后才开通私有仓库与 API 密钥权限）。',
     billingEmail: '账单接收邮箱',
     billingEmailPlaceholder: 'ap@company.com',
     companyLegalName: '公司法定全称',
     companyLegalNamePlaceholder: 'Acme Inc.',
     copied: '已复制 PO 申请单',
     copyButton: '复制申请内容',
-    description:
-      '填写采购单号（PO）与税号即可申请发票，默认异步处理，按需可选 15 分钟尽调沟通。',
+    description: '填写采购单号（PO）与可选税号即可申请发票，无需销售电话。',
     emailSubmit: '生成邮件发送发票 / PO 申请',
     facts: [
       { label: '计费', value: '预付年付，不含税' },
@@ -39,7 +38,7 @@ export const COPY = {
   },
   en: {
     acceptTerms:
-      'I accept the standard Plate Business Annual Terms ($4,990/yr prepaid, async default with no required sales calls; private repo and API key access starts only after payment clears).',
+      'I accept the standard Plate Business Annual Terms ($4,990/yr prepaid; private repo and API key access starts only after payment clears).',
     billingEmail: 'Billing / AP email',
     billingEmailPlaceholder: 'ap@company.com',
     companyLegalName: 'Company legal name',
@@ -47,7 +46,7 @@ export const COPY = {
     copied: 'Copied PO request',
     copyButton: 'Copy request',
     description:
-      'Send your PO number and VAT ID to get an invoice. Async default (no redlines or required calls; optional 15-min diligence call).',
+      'Send your PO number (and optional VAT ID) to get an invoice. No sales call needed.',
     emailSubmit: 'Open pre-filled Invoice & PO email',
     facts: [
       { label: 'Billing', value: 'Prepaid annually, excl. VAT' },

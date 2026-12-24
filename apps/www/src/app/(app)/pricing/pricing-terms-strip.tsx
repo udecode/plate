@@ -72,6 +72,7 @@ function StripPopover({
         />
       </PopoverTrigger>
       <PopoverContent
+        align="end"
         aria-labelledby={titleId}
         className={cn(
           'flex max-h-[min(36rem,var(--radix-popover-content-available-height))] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0',

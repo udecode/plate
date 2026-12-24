@@ -90,7 +90,7 @@ export function BusinessInvoicePoDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-h-[90dvh] gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-3xl"
+        className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
         {...restoreFocus}
       >
         <BusinessInvoicePoSection

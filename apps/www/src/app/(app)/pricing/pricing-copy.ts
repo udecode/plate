@@ -114,7 +114,7 @@ export const COPY = {
     deliverables: '包含内容',
     docs: { business: 'Business 文档', pro: 'Pro 文档' },
     earlyPreview: '早期预览',
-    enterpriseNote: '异步书面报价 · 可选 15 分钟尽调沟通',
+    enterpriseNote: '邮件书面报价 · 沟通可选',
     faq: [
       {
         answer:
@@ -236,7 +236,7 @@ export const COPY = {
     deliverables: "What's included",
     docs: { business: 'Business docs', pro: 'Pro docs' },
     earlyPreview: 'Early preview',
-    enterpriseNote: 'Async default · optional 15-min call',
+    enterpriseNote: 'Quote by email · call optional',
     faq: PRICING_FAQ,
     faqHeading: 'Questions',
     faqPrompt: 'Still deciding? Email',

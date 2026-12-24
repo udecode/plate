@@ -124,9 +124,6 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
         </ul>
         <div className="flex flex-col gap-3 bg-muted/30 px-4 py-3 text-xs sm:flex-row sm:flex-wrap sm:items-center md:px-5">
           <ProDetailsDialog className="max-sm:w-full" locale={locale} />
-          <span className="text-muted-foreground tabular-nums">
-            + {t.skills}
-          </span>
           <Link
             className={cn(QUIET_LINK, 'min-h-8 text-xs sm:ml-auto')}
             href={hrefWithLocale('/docs/pro', locale)}
