@@ -94,6 +94,7 @@
   "/docs/examples/list": "/docs/list",
   "/docs/examples/list-focused": "/docs/list",
   "/docs/examples/live-explainer": "/docs/live-block",
+  "/docs/examples/live-markdown": "/docs/live-markdown",
   "/docs/examples/local-sync": "/docs/local-sync",
   "/docs/examples/lock": "/docs/lock",
   "/docs/examples/markdown": "/docs/markdown",
