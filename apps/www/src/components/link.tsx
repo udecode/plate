@@ -58,7 +58,9 @@ export function Link({
     <LinkPrimitive
       className={cn(
         'relative font-medium text-foreground [strong_&]:[font-weight:inherit]',
-        isSection ? 'inline-block h-5' : 'inline underline underline-offset-4',
+        isSection
+          ? 'hidden h-5 sm:inline-block'
+          : 'inline underline underline-offset-4',
         className
       )}
       data-external={isExternal || undefined}
