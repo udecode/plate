@@ -1258,7 +1258,7 @@ function footnoteActions(tx: Transaction, editor: Editor) {
         {
           at: { offset, path },
           ...(root !== undefined ? { root } : {}),
-          select: false,
+          ...(options?.select === false ? { select: false } : {}),
         }
       );
       createDefinition({ ref, fragment, focus: input?.focusDefinition });
