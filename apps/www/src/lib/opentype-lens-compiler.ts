@@ -213,10 +213,21 @@ function calcTableChecksum(bytes: Uint8Array): number {
 
 function parseSfnt(bytes: Uint8Array) {
   // Pure Uint8Array view keeps Node Buffers with non-zero byteOffset aligned.
+  const MAX_FONT_BYTES = 16 * 1024 * 1024;
+  const MAX_SFNT_TABLES = 64;
+  if (bytes.byteLength < 12 || bytes.byteLength > MAX_FONT_BYTES) {
+    throw new Error('Font file exceeds supported size bounds.');
+  }
   const raw = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const view = viewOf(raw);
   const sfntVersion = view.getUint32(0, false);
   const numTables = view.getUint16(4, false);
+  if (numTables === 0 || numTables > MAX_SFNT_TABLES) {
+    throw new Error(`Unsupported SFNT table count (${numTables}).`);
+  }
+  if (12 + numTables * 16 > raw.length) {
+    throw new Error('Truncated SFNT table directory.');
+  }
   const tables = new Map<string, Uint8Array>();
   for (let i = 0; i < numTables; i++) {
     const off = 12 + i * 16;
@@ -228,21 +239,27 @@ function parseSfnt(bytes: Uint8Array) {
     );
     const offset = view.getUint32(off + 8, false);
     const length = view.getUint32(off + 12, false);
-    tables.set(tag, raw.slice(offset, offset + length));
+    if (offset > raw.length || length > raw.length - offset) {
+      throw new Error(`SFNT table "${tag}" points outside font bounds.`);
+    }
+    tables.set(tag, raw.subarray(offset, offset + length));
   }
   return { sfntVersion, tables };
 }
 
 function parseCmap(cmapBytes: Uint8Array): Map<number, number> {
+  if (cmapBytes.length < 4) return new Map<number, number>();
   const view = viewOf(cmapBytes);
-  const numTables = view.getUint16(2, false);
+  const numTables = Math.min(view.getUint16(2, false), 64);
   let fmt12Off = -1;
   let fmt4Off = -1;
   for (let i = 0; i < numTables; i++) {
     const off = 4 + i * 8;
+    if (off + 8 > cmapBytes.length) break;
     const pid = view.getUint16(off, false);
     const eid = view.getUint16(off + 2, false);
     const subOff = view.getUint32(off + 4, false);
+    if (subOff + 2 > cmapBytes.length) continue;
     const fmt = view.getUint16(subOff, false);
     if ((pid === 3 && eid === 10) || (pid === 0 && fmt === 12)) {
       fmt12Off = subOff;
@@ -253,8 +270,13 @@ function parseCmap(cmapBytes: Uint8Array): Map<number, number> {
   }
 
   const map = new Map<number, number>();
-  if (fmt12Off >= 0) {
-    const nGroups = view.getUint32(fmt12Off + 12, false);
+  if (fmt12Off >= 0 && fmt12Off + 16 <= cmapBytes.length) {
+    const rawGroups = view.getUint32(fmt12Off + 12, false);
+    const maxGroups = Math.min(
+      65_536,
+      Math.floor((cmapBytes.length - (fmt12Off + 16)) / 12)
+    );
+    const nGroups = Math.min(rawGroups, maxGroups);
     for (let i = 0; i < nGroups; i++) {
       const gOff = fmt12Off + 16 + i * 12;
       const start = view.getUint32(gOff, false);
@@ -327,10 +349,26 @@ function parseTrueTypeFont(bytes: Uint8Array): ParsedTrueTypeFont | null {
   const headBytes = new Uint8Array(headOrig);
   const hheaBytes = new Uint8Array(hheaOrig);
   const maxpBytes = new Uint8Array(maxpOrig);
+  if (headBytes.length < 54 || hheaBytes.length < 36 || maxpBytes.length < 6) {
+    return null;
+  }
   const headView = viewOf(headBytes);
+  const upm = headView.getUint16(18, false);
+  if (upm < 16 || upm > 16_384) {
+    throw new Error(`Invalid unitsPerEm (${upm}); expected 16..16384.`);
+  }
   const numGlyphs = viewOf(maxpBytes).getUint16(4, false);
   const numHMetrics = viewOf(hheaBytes).getUint16(34, false);
   const indexToLocFormat = headView.getInt16(50, false);
+  if (
+    numGlyphs === 0 ||
+    numHMetrics === 0 ||
+    numHMetrics > numGlyphs ||
+    hmtxOrig.length < numHMetrics * 4 + (numGlyphs - numHMetrics) * 2 ||
+    locaOrig.length < (numGlyphs + 1) * (indexToLocFormat === 0 ? 2 : 4)
+  ) {
+    return null;
+  }
 
   const hmtxView = viewOf(hmtxOrig);
   const adv = new Array<number>(numGlyphs);
@@ -352,11 +390,17 @@ function parseTrueTypeFont(bytes: Uint8Array): ParsedTrueTypeFont | null {
 
   const locaView = viewOf(locaOrig);
   const loca = new Array<number>(numGlyphs + 1);
+  let prevLoca = 0;
   for (let i = 0; i <= numGlyphs; i++) {
-    loca[i] =
+    const offset =
       indexToLocFormat === 0
         ? locaView.getUint16(i * 2, false) * 2
         : locaView.getUint32(i * 4, false);
+    if (offset < prevLoca || offset > glyf.length) {
+      throw new Error('Invalid loca table offsets.');
+    }
+    loca[i] = offset;
+    prevLoca = offset;
   }
 
   return {
@@ -371,7 +415,7 @@ function parseTrueTypeFont(bytes: Uint8Array): ParsedTrueTypeFont | null {
     numGlyphs,
     sfntVersion,
     tables,
-    upm: headView.getUint16(18, false),
+    upm,
   };
 }
 
@@ -460,13 +504,16 @@ function makeWaveGlyph(
   fullCycles: number
 ) {
   // Full integer sine cycles keep slope continuous across adjacent glyphs.
-  const steps = Math.max(8, fullCycles * 8);
+  const safeCycles = Number.isFinite(fullCycles)
+    ? Math.min(256, Math.max(1, Math.floor(fullCycles)))
+    : 1;
+  const steps = Math.max(8, safeCycles * 8);
   const top: Array<readonly [number, number]> = [];
   const bot: Array<readonly [number, number]> = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const x = t * width;
-    const y = yBase + Math.sin(t * 2 * Math.PI * fullCycles) * amp;
+    const y = yBase + Math.sin(t * 2 * Math.PI * safeCycles) * amp;
     top.push([x, y + thickness / 2]);
     bot.push([x, y - thickness / 2]);
   }

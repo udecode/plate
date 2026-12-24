@@ -539,6 +539,13 @@ function OpenTypeFontPanel({
   ]);
 
   const handleFontFile = async (file: File) => {
+    const MAX_CUSTOM_TTF_BYTES = 10 * 1024 * 1024;
+    if (file.size > MAX_CUSTOM_TTF_BYTES) {
+      setFontFileError(
+        'Font file is too large (10 MB maximum for custom .ttf uploads).'
+      );
+      return;
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (!isTrueTypeSfnt(bytes)) {
       setFontFileError(

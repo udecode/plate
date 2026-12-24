@@ -61,6 +61,11 @@ export function useBusinessInvoiceDialog() {
   return { onOpenChange, open };
 }
 
+const createInvoiceRequestKey = () =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
+
 export function BusinessInvoicePoDialog({
   locale,
   onOpenChange,
@@ -70,9 +75,17 @@ export function BusinessInvoicePoDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  // Held here so an accidental close keeps what the buyer typed.
+  // Held here so an accidental close keeps what the buyer typed and their PO reference.
   const [form, setForm] = React.useState(EMPTY_INVOICE_PO_FORM);
+  const [referenceCode, setReferenceCode] = React.useState<string | null>(null);
+  const requestKeyRef = React.useRef<string | null>(null);
+  const [submitting, setSubmitting] = React.useState(false);
   const restoreFocus = useRestoreFocus();
+
+  const getRequestKey = () => {
+    requestKeyRef.current ??= createInvoiceRequestKey();
+    return requestKeyRef.current;
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -82,8 +95,16 @@ export function BusinessInvoicePoDialog({
       >
         <BusinessInvoicePoSection
           form={form}
+          getRequestKey={getRequestKey}
           locale={locale}
           onFormChange={setForm}
+          onReferenceCodeChange={setReferenceCode}
+          onRenewRequestKey={() => {
+            requestKeyRef.current = createInvoiceRequestKey();
+          }}
+          onSubmittingChange={setSubmitting}
+          referenceCode={referenceCode}
+          submitting={submitting}
         />
       </DialogContent>
     </Dialog>

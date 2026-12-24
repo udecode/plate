@@ -1,9 +1,19 @@
 import type { DocumentValue, Range, SchemaIdentity } from '../core';
 import type { WireEnvelopeV4 } from './wire';
 
+/** Persisted local-to-wire sequence binding for an unsent envelope across reload/tabs. */
+export interface SyncPendingWireBinding {
+  readonly actorId: string;
+  readonly clientSeq: number;
+  readonly wireClientSeq: number;
+}
+
 /** Options passed when connecting a sync transport to a document room. */
 export interface SyncTransportConnectOptions {
+  readonly pendingWireBindings?: readonly SyncPendingWireBinding[];
   readonly schemaIdentity?: SchemaIdentity;
+  readonly seqOffset?: number;
+  readonly version?: number | null;
 }
 
 /** Client-side transport interface for sending and receiving sync envelopes and presence. */
@@ -711,7 +721,8 @@ export function webSocketTransport(
   const queue: QueuedFrame[] = [];
   const pendingReceipts = new Map<number, PendingReceipt>();
   const pendingAckQueue: PendingReceipt[] = [];
-  const seqOffset = createTransportSeqOffset();
+  let seqOffset = createTransportSeqOffset();
+  const pendingWireBindingsByKey = new Map<string, SyncPendingWireBinding>();
   const wireSeqByLocalKey = new Map<string, number>();
   const localEnvByWireKey = new Map<
     string,
@@ -1384,6 +1395,20 @@ export function webSocketTransport(
           typeof msg.projectionToken === 'string'
             ? msg.projectionToken
             : undefined;
+        for (const binding of pendingWireBindingsByKey.values()) {
+          const isDelegated = isDelegatedActorMatch(
+            welcomeDelegatedActors,
+            binding.actorId
+          );
+          const resolvedWireActor =
+            welcomeActor && !isDelegated && welcomeActor !== binding.actorId
+              ? welcomeActor
+              : binding.actorId;
+          localEnvByWireKey.set(
+            `${resolvedWireActor}:${binding.wireClientSeq}`,
+            { actorId: binding.actorId, clientSeq: binding.clientSeq }
+          );
+        }
 
         const welcomeRev =
           typeof msg.revision === 'number'
@@ -1513,7 +1538,9 @@ export function webSocketTransport(
         if (
           !awaitingCatchupBatch &&
           snapRev !== null &&
-          (lastKnownRevision === null || snapRev > lastKnownRevision)
+          (awaitingInitialSnapshot ||
+            lastKnownRevision === null ||
+            snapRev > lastKnownRevision)
         ) {
           lastKnownRevision = snapRev;
           if (!awaitingInitialSnapshot && welcomed) {
@@ -1824,7 +1851,44 @@ export function webSocketTransport(
       });
   };
 
-  const connect = () => {
+  const connect = (connectOpts?: SyncTransportConnectOptions) => {
+    const nextSeqOffset = connectOpts?.seqOffset;
+    if (
+      typeof nextSeqOffset === 'number' &&
+      Number.isSafeInteger(nextSeqOffset) &&
+      nextSeqOffset > 0
+    ) {
+      seqOffset = nextSeqOffset;
+    }
+    if (Array.isArray(connectOpts?.pendingWireBindings)) {
+      for (const binding of connectOpts.pendingWireBindings) {
+        if (
+          typeof binding.actorId !== 'string' ||
+          binding.actorId.length === 0 ||
+          typeof binding.clientSeq !== 'number' ||
+          typeof binding.wireClientSeq !== 'number' ||
+          !Number.isSafeInteger(binding.wireClientSeq) ||
+          binding.wireClientSeq <= 0
+        ) {
+          continue;
+        }
+        const localKey = `${binding.actorId}:${binding.clientSeq}`;
+        pendingWireBindingsByKey.set(localKey, binding);
+        wireSeqByLocalKey.set(localKey, binding.wireClientSeq);
+        localEnvByWireKey.set(`${binding.actorId}:${binding.wireClientSeq}`, {
+          actorId: binding.actorId,
+          clientSeq: binding.clientSeq,
+        });
+      }
+    }
+    if (
+      lastKnownRevision === null &&
+      typeof connectOpts?.version === 'number' &&
+      Number.isSafeInteger(connectOpts.version) &&
+      connectOpts.version > 0
+    ) {
+      lastKnownRevision = connectOpts.version;
+    }
     startConnect();
   };
 

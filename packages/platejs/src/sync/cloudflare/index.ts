@@ -908,12 +908,17 @@ export class SyncRoomHost<
       const isEncryptedCatchup = missed.some(
         (env) => 'ciphertext' in env || env.encryptedPayload !== undefined
       );
-      const shouldSendSnapshot =
-        clientVersion === null && snap !== null && !isEncryptedCatchup;
-      const hasCatchup =
-        !shouldSendSnapshot &&
+      const hasCompleteCatchup =
+        currentRev > sinceRev &&
         missed.length > 0 &&
         (missed[0].revision ?? 0) === sinceRev + 1;
+      const shouldSendSnapshot =
+        snap !== null &&
+        !isEncryptedCatchup &&
+        (clientVersion === null ||
+          (currentRev > sinceRev && !hasCompleteCatchup) ||
+          clientVersion > currentRev);
+      const hasCatchup = !shouldSendSnapshot && hasCompleteCatchup;
       const actor = auth.grant?.actor ?? auth.actorId;
       socket.send(
         JSON.stringify({

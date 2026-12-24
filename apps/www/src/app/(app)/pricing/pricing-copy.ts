@@ -168,7 +168,7 @@ export const COPY = {
           title: '30 天书面通知与整改期',
         },
         {
-          body: '正常取消后，已安装到你仓库中的代码仍可永久用于生产环境。停止的只有后续更新、新下载与 plate verify CI。',
+          body: '正常取消后，已安装到你仓库中的代码仍可永久用于生产环境。停止的只有后续更新、新下载、plate-plus GitHub 访问权限与 plate verify CI。',
           title: '永久保留已安装代码',
         },
       ],
@@ -259,7 +259,7 @@ export const COPY = {
           title: '30-day notice and cure',
         },
         {
-          body: 'After an ordinary cancel, the code already in your repos stays licensed for production, for good. Only updates, new downloads, and plate verify CI stop.',
+          body: 'After an ordinary cancel, the code already in your repos stays licensed for production, for good. Only updates, new downloads, plate-plus GitHub access, and plate verify CI stop.',
           title: 'Keep installed code',
         },
       ],

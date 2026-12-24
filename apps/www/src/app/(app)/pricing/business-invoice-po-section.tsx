@@ -38,24 +38,63 @@ export const EMPTY_INVOICE_PO_FORM: BusinessInvoicePoFormInput = {
   vatId: '',
 };
 
+const createLocalRequestKey = () =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
+
 export function BusinessInvoicePoSection({
   form,
+  getRequestKey: controlledGetRequestKey,
   locale,
   onFormChange,
+  onReferenceCodeChange,
+  onRenewRequestKey,
+  onSubmittingChange,
+  referenceCode: controlledReferenceCode,
+  submitting: controlledSubmitting,
 }: {
   form: BusinessInvoicePoFormInput;
+  getRequestKey?: () => string;
   locale: PricingLocale;
   onFormChange: React.Dispatch<
     React.SetStateAction<BusinessInvoicePoFormInput>
   >;
+  onReferenceCodeChange?: React.Dispatch<React.SetStateAction<string | null>>;
+  onRenewRequestKey?: () => void;
+  onSubmittingChange?: React.Dispatch<React.SetStateAction<boolean>>;
+  referenceCode?: string | null;
+  submitting?: boolean;
 }) {
   const t = COPY[locale];
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const { acceptTerms, billingEmail, companyLegalName, poNumber, vatId } = form;
   const [error, setError] = React.useState<string | null>(null);
   const [mailtoSentPo, setMailtoSentPo] = React.useState<string | null>(null);
-  const [referenceCode, setReferenceCode] = React.useState<string | null>(null);
-  const [submitting, setSubmitting] = React.useState(false);
+  const [localReferenceCode, setLocalReferenceCode] = React.useState<
+    string | null
+  >(null);
+  const localRequestKeyRef = React.useRef<string | null>(null);
+  const [localSubmitting, setLocalSubmitting] = React.useState(false);
+  const referenceCode =
+    controlledReferenceCode !== undefined
+      ? controlledReferenceCode
+      : localReferenceCode;
+  const setReferenceCode = onReferenceCodeChange ?? setLocalReferenceCode;
+  const getRequestKey =
+    controlledGetRequestKey ??
+    (() => {
+      localRequestKeyRef.current ??= createLocalRequestKey();
+      return localRequestKeyRef.current;
+    });
+  const renewRequestKey =
+    onRenewRequestKey ??
+    (() => {
+      localRequestKeyRef.current = createLocalRequestKey();
+    });
+  const submitting =
+    controlledSubmitting !== undefined ? controlledSubmitting : localSubmitting;
+  const setSubmitting = onSubmittingChange ?? setLocalSubmitting;
   const companyInputRef = React.useRef<HTMLInputElement>(null);
   const emailInputRef = React.useRef<HTMLInputElement>(null);
   const poInputRef = React.useRef<HTMLInputElement>(null);
@@ -66,6 +105,7 @@ export function BusinessInvoicePoSection({
     setError(null);
     setMailtoSentPo(null);
     setReferenceCode(null);
+    renewRequestKey();
     onFormChange((current) => ({ ...current, ...patch }));
   };
 
@@ -121,6 +161,7 @@ export function BusinessInvoicePoSection({
 
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting || (stripeLive && referenceCode)) return;
     const payload = validate();
     if (!payload) return;
 
@@ -139,6 +180,7 @@ export function BusinessInvoicePoSection({
           billingEmail: payload.billingEmail,
           companyLegalName: payload.companyLegalName,
           poNumber: payload.poNumber,
+          requestKey: getRequestKey(),
           ...(payload.vatId ? { vatId: payload.vatId } : {}),
         }),
         credentials: 'include',
@@ -324,7 +366,7 @@ export function BusinessInvoicePoSection({
         <div className="mt-auto flex flex-wrap items-center gap-2 border-t px-5 py-4 md:px-6">
           <Button
             className="w-full sm:w-auto"
-            disabled={submitting}
+            disabled={submitting || (stripeLive && Boolean(referenceCode))}
             type="submit"
           >
             {submitting

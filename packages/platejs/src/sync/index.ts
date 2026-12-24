@@ -25,6 +25,7 @@ import { registerCollabHistory } from '../history/rebase';
 import { SyncApiPort, SyncApiResolverPort } from './api';
 import type {
   SyncKeptItem,
+  SyncPendingWireBinding,
   SyncPresenceMeta,
   SyncRemoteCursor,
   SyncRoomEvent,
@@ -85,6 +86,7 @@ export interface PersistedClientSyncState {
   readonly clientSeq: number;
   readonly committedLog: readonly WireEnvelopeV4[];
   readonly pendingOutbound: readonly WireEnvelopeV4[];
+  readonly pendingWireBindings?: readonly SyncPendingWireBinding[];
   readonly revision: number;
   readonly selectiveUndoKeys?: readonly string[];
   readonly undoneKeys?: readonly string[];
@@ -424,6 +426,7 @@ function buildHydrateSteps(
 
 interface BinarySyncStorageLike {
   readonly load: (key: readonly string[]) => Promise<Uint8Array | null>;
+  readonly remove?: (key: readonly string[]) => Promise<void>;
   readonly save: (key: readonly string[], data: Uint8Array) => Promise<void>;
 }
 
@@ -485,7 +488,7 @@ export function createSyncCapability(
           : undefined;
       if (seed) initialStateConsumed = true;
 
-      const actorId =
+      const explicitActorId =
         options.actorId ??
         seed?.actorId ??
         (typeof options.actor === 'string' && options.actor.length > 0
@@ -495,8 +498,8 @@ export function createSyncCapability(
         host.userId.length > 0 &&
         host.userId !== 'local'
           ? host.userId
-          : undefined) ??
-        allocateDefaultActorId();
+          : undefined);
+      const actorId = explicitActorId ?? allocateDefaultActorId();
       const isLocalActorId = (candidate: string): boolean =>
         candidate === state.actorId ||
         matchesDelegatedActorList(options.delegatedActors, candidate);
@@ -527,6 +530,33 @@ export function createSyncCapability(
         options.dualBucket ?? options.transport
       );
       let lockedNextKey: string | null = null;
+      const sessionWireSeqOffset = (() => {
+        if (
+          globalThis.crypto !== undefined &&
+          typeof globalThis.crypto.getRandomValues === 'function'
+        ) {
+          const buf = new Uint32Array(1);
+          globalThis.crypto.getRandomValues(buf);
+          return (buf[0] % 900_000_000) + 1_000_000;
+        }
+        return Math.floor(Math.random() * 900_000_000) + 1_000_000;
+      })();
+      const pendingWireSeqByKey = new Map<string, number>();
+      const frozenRestoredKeys = new Set<string>();
+      const getOrAssignWireSeq = (actor: string, seq: number): number => {
+        const k = envelopeKey(actor, seq);
+        const existing = pendingWireSeqByKey.get(k);
+        if (existing !== undefined) return existing;
+        const assigned = sessionWireSeqOffset + seq;
+        pendingWireSeqByKey.set(k, assigned);
+        return assigned;
+      };
+      const collectPendingWireBindings = (): SyncPendingWireBinding[] =>
+        state.pendingOutbound.map((env) => ({
+          actorId: env.actorId,
+          clientSeq: env.clientSeq,
+          wireClientSeq: getOrAssignWireSeq(env.actorId, env.clientSeq),
+        }));
 
       const composeOpenBucket = (
         tail: readonly WireEnvelopeV4[]
@@ -1576,17 +1606,21 @@ export function createSyncCapability(
         getKeptEntry: (id: string) =>
           keptEntries.find((entry) => entry.item.id === id) ?? null,
         getPendingOutbound: () => cloneValue(state.pendingOutbound),
-        getPersistedState: () => ({
-          actorId: state.actorId,
-          clientSeq: state.clientSeq,
-          committedLog: cloneValue(state.committedLog),
-          pendingOutbound: cloneValue(state.pendingOutbound),
-          revision: state.revision,
-          ...(selectiveUndoKeys.size > 0
-            ? { selectiveUndoKeys: [...selectiveUndoKeys] }
-            : {}),
-          ...(undoneKeys.size > 0 ? { undoneKeys: [...undoneKeys] } : {}),
-        }),
+        getPersistedState: () => {
+          const pendingWireBindings = collectPendingWireBindings();
+          return {
+            actorId: state.actorId,
+            clientSeq: state.clientSeq,
+            committedLog: cloneValue(state.committedLog),
+            pendingOutbound: cloneValue(state.pendingOutbound),
+            ...(pendingWireBindings.length > 0 ? { pendingWireBindings } : {}),
+            revision: state.revision,
+            ...(selectiveUndoKeys.size > 0
+              ? { selectiveUndoKeys: [...selectiveUndoKeys] }
+              : {}),
+            ...(undoneKeys.size > 0 ? { undoneKeys: [...undoneKeys] } : {}),
+          };
+        },
         getRevision: () => state.revision,
         isReadOnly: () => state.readOnly,
         kept: (): readonly SyncKeptItem[] => cachedKept,
@@ -1916,18 +1950,19 @@ export function createSyncCapability(
 
       const hydrateSnapshotValue = (
         targetValue: DocumentValue,
-        targetRevision?: number
+        targetRevision?: number,
+        hydrateOptions?: Readonly<{ readonly reset?: boolean }>
       ) => {
+        const shouldAdoptRevision = (rev: number | undefined): rev is number =>
+          typeof rev === 'number' &&
+          (hydrateOptions?.reset === true || rev > state.revision);
         const curDoc = host.getValue();
         if (!sameValue(curDoc, targetValue)) {
           const hydrateSteps = buildHydrateSteps(curDoc, targetValue);
           if (hydrateSteps.length > 0) {
             const gate = {
               applySyncState: () => {
-                if (
-                  typeof targetRevision === 'number' &&
-                  targetRevision > state.revision
-                ) {
+                if (shouldAdoptRevision(targetRevision)) {
                   state.revision = targetRevision;
                 }
               },
@@ -1949,10 +1984,7 @@ export function createSyncCapability(
             return;
           }
         }
-        if (
-          typeof targetRevision === 'number' &&
-          targetRevision > state.revision
-        ) {
+        if (shouldAdoptRevision(targetRevision)) {
           state.revision = targetRevision;
         }
       };
@@ -2271,6 +2303,40 @@ export function createSyncCapability(
         let snapshotLoading = false;
         let snapshotLoaded = false;
 
+        const movePendingEnvelopesToKept = (
+          envelopes: readonly WireEnvelopeV4[],
+          reasonLabel: string
+        ) => {
+          for (const pending of envelopes) {
+            const stepsCopy =
+              !isEncryptedEnvelope(pending) && Array.isArray(pending.steps)
+                ? cloneValue(pending.steps)
+                : [];
+            const text = extractStepsText(stepsCopy);
+            const preview = clipKeptPreview(text) || reasonLabel;
+            const exportPayload = cloneValue({ ...pending });
+            pushKeptEntry(
+              {
+                createdAt: Date.now(),
+                exportChange: () => cloneValue(exportPayload),
+                id: `kept:${envelopeKey(pending.actorId, pending.clientSeq)}`,
+                preview,
+                ...(stepsCopy.length > 0
+                  ? {
+                      recover: () => ({
+                        steps: cloneValue(stepsCopy),
+                        text,
+                      }),
+                    }
+                  : {}),
+                reason: { kind: 'conflict' },
+                text,
+              },
+              stepsCopy.length > 0 ? stepsCopy : undefined
+            );
+          }
+        };
+
         const applyIncomingSnapshot = (snap: {
           readonly revision: number;
           readonly value: DocumentValue;
@@ -2278,23 +2344,102 @@ export function createSyncCapability(
           if (state.pendingOutbound.length === 0) {
             hydrateSnapshotValue(snap.value, snap.revision);
             persistLocalState();
-          } else if (
-            typeof snap.revision === 'number' &&
-            snap.revision > state.revision
-          ) {
-            let merged = cloneDocument(snap.value);
-            for (const pending of state.pendingOutbound) {
-              if (pending.steps && pending.steps.length > 0) {
-                try {
-                  merged = applyStepsToValue(merged, pending.steps);
-                } catch {
-                  // Server OT rebase will resolve conflicting steps on drain
-                }
-              }
-            }
-            hydrateSnapshotValue(merged, snap.revision);
-            persistLocalState();
+            updateSyncStatus();
+            return;
           }
+          if (
+            typeof snap.revision !== 'number' ||
+            snap.revision <= state.revision
+          ) {
+            return;
+          }
+
+          // Recover pre-pending base by inverting local pending steps, diff
+          // against the incoming snapshot, and OT-rebase pending steps so they
+          // never apply at stale offsets or skip server OT.
+          let baseDoc = cloneDocument(host.getValue());
+          let canRebase = true;
+          for (let i = state.pendingOutbound.length - 1; i >= 0; i -= 1) {
+            const pending = state.pendingOutbound[i];
+            if (isEncryptedEnvelope(pending) || !Array.isArray(pending.steps)) {
+              canRebase = false;
+              break;
+            }
+            if (pending.steps.length === 0) continue;
+            try {
+              baseDoc = applyStepsToValue(baseDoc, invertSteps(pending.steps));
+            } catch {
+              canRebase = false;
+              break;
+            }
+          }
+
+          if (!canRebase) {
+            const dropped = state.pendingOutbound.splice(0);
+            for (const env of dropped) {
+              pendingWireSeqByKey.delete(
+                envelopeKey(env.actorId, env.clientSeq)
+              );
+            }
+            movePendingEnvelopesToKept(dropped, 'snapshot-conflict');
+            awaitingHeadKey = null;
+            inFlightKey = null;
+            lockedNextKey = null;
+            syncDualBucketView();
+            hydrateSnapshotValue(snap.value, snap.revision);
+            persistLocalState();
+            updateSyncStatus();
+            return;
+          }
+
+          let curDelta: readonly Step[] = diffDocumentsToSteps(
+            baseDoc,
+            snap.value
+          );
+          let merged = cloneDocument(snap.value);
+          const rebasedPending: WireEnvelopeV4[] = [];
+          const failedPending: WireEnvelopeV4[] = [];
+
+          for (let i = 0; i < state.pendingOutbound.length; i += 1) {
+            const pending = state.pendingOutbound[i];
+            if (isEncryptedEnvelope(pending) || !Array.isArray(pending.steps)) {
+              failedPending.push(...state.pendingOutbound.slice(i));
+              break;
+            }
+            try {
+              const { aPrime, bPrime } = transformStepLists(
+                pending.steps,
+                curDelta,
+                'pending'
+              );
+              merged =
+                aPrime.length > 0 ? applyStepsToValue(merged, aPrime) : merged;
+              curDelta = bPrime;
+              rebasedPending.push({
+                ...pending,
+                baseRevision: snap.revision,
+                steps: aPrime,
+              });
+            } catch {
+              failedPending.push(...state.pendingOutbound.slice(i));
+              break;
+            }
+          }
+
+          state.pendingOutbound.length = 0;
+          state.pendingOutbound.push(...rebasedPending);
+          if (failedPending.length > 0) {
+            for (const env of failedPending) {
+              pendingWireSeqByKey.delete(
+                envelopeKey(env.actorId, env.clientSeq)
+              );
+            }
+            movePendingEnvelopesToKept(failedPending, 'snapshot-conflict');
+          }
+          syncDualBucketView();
+          hydrateSnapshotValue(merged, snap.revision);
+          persistLocalState();
+          updateSyncStatus();
         };
 
         let wsSnapshotApplied = false;
@@ -2304,17 +2449,46 @@ export function createSyncCapability(
               destroyed ||
               manualOffline ||
               syncStatus.connection === 'stopped' ||
-              !snap?.value ||
-              wsSnapshotApplied ||
-              state.pendingOutbound.length > 0 ||
-              state.revision > 0 ||
-              snap.revision < state.revision
+              !snap?.value
+            ) {
+              return;
+            }
+            if (snap.revision < state.revision) {
+              const dropped = state.pendingOutbound.splice(0);
+              if (dropped.length > 0) {
+                movePendingEnvelopesToKept(dropped, 'room-reset');
+              }
+              pendingWireSeqByKey.clear();
+              frozenRestoredKeys.clear();
+              awaitingHeadKey = null;
+              inFlightKey = null;
+              lockedNextKey = null;
+              state.nextUpdate = null;
+              state.openUpdate = null;
+              state.bufferedEnvelopes.clear();
+              state.committedLog.length = 0;
+              state.seenKeys.clear();
+              wsSnapshotApplied = true;
+              hydrateSnapshotValue(snap.value, snap.revision, { reset: true });
+              persistLocalState();
+              updateSyncStatus();
+              return;
+            }
+            if (
+              wsSnapshotApplied &&
+              state.revision > 0 &&
+              snap.revision === state.revision
+            ) {
+              return;
+            }
+            if (
+              state.pendingOutbound.length > 0 &&
+              snap.revision <= state.revision
             ) {
               return;
             }
             wsSnapshotApplied = true;
-            hydrateSnapshotValue(snap.value, snap.revision);
-            persistLocalState();
+            applyIncomingSnapshot(snap);
           }) ?? null;
 
         const loadInitialSnapshot = () => {
@@ -2474,7 +2648,13 @@ export function createSyncCapability(
             }
           }) ?? null;
 
-        transport.connect?.({ schemaIdentity: getLocalSchemaIdentity() });
+        const pendingWireBindings = collectPendingWireBindings();
+        transport.connect?.({
+          ...(pendingWireBindings.length > 0 ? { pendingWireBindings } : {}),
+          schemaIdentity: getLocalSchemaIdentity(),
+          seqOffset: sessionWireSeqOffset,
+          ...(state.revision > 0 ? { version: state.revision } : {}),
+        });
 
         if (!transport.getInitialSnapshot) {
           transportReady = true;
@@ -2516,30 +2696,73 @@ export function createSyncCapability(
                   document?: DocumentValue;
                   syncState?: PersistedClientSyncState;
                 };
-                if (parsed.syncState) {
-                  state.revision = parsed.syncState.revision ?? state.revision;
-                  state.clientSeq =
-                    parsed.syncState.clientSeq ?? state.clientSeq;
-                  if (Array.isArray(parsed.syncState.pendingOutbound)) {
-                    state.pendingOutbound.length = 0;
-                    state.pendingOutbound.push(
-                      ...cloneValue([...parsed.syncState.pendingOutbound])
-                    );
-                  }
-                  if (Array.isArray(parsed.syncState.committedLog)) {
-                    state.committedLog.length = 0;
-                    state.committedLog.push(
-                      ...cloneValue([...parsed.syncState.committedLog])
-                    );
-                    for (const env of state.committedLog) {
-                      state.seenKeys.add(
-                        envelopeKey(env.actorId, env.clientSeq)
+                const persistedActorId = parsed.syncState?.actorId;
+                const persistedActorMismatch =
+                  Boolean(explicitActorId) &&
+                  ((typeof persistedActorId === 'string' &&
+                    persistedActorId.length > 0 &&
+                    !isLocalActorId(persistedActorId)) ||
+                    (Array.isArray(parsed.syncState?.pendingOutbound) &&
+                      parsed.syncState.pendingOutbound.some(
+                        (env) =>
+                          typeof env?.actorId === 'string' &&
+                          env.actorId.length > 0 &&
+                          !isLocalActorId(env.actorId)
+                      )));
+                if (persistedActorMismatch) {
+                  void localStorage.remove?.(localStorageKey).catch(() => {});
+                } else {
+                  if (parsed.syncState) {
+                    state.revision =
+                      parsed.syncState.revision ?? state.revision;
+                    state.clientSeq =
+                      parsed.syncState.clientSeq ?? state.clientSeq;
+                    if (Array.isArray(parsed.syncState.pendingOutbound)) {
+                      state.pendingOutbound.length = 0;
+                      state.pendingOutbound.push(
+                        ...cloneValue([...parsed.syncState.pendingOutbound])
                       );
+                      // Restored pending edits may already be committed on the
+                      // server under their persisted wire seq; keep them frozen
+                      // so new typing never merges into an ack-cleared envelope.
+                      for (const env of state.pendingOutbound) {
+                        frozenRestoredKeys.add(
+                          envelopeKey(env.actorId, env.clientSeq)
+                        );
+                      }
+                    }
+                    if (Array.isArray(parsed.syncState.pendingWireBindings)) {
+                      for (const binding of parsed.syncState
+                        .pendingWireBindings) {
+                        if (
+                          typeof binding?.actorId === 'string' &&
+                          typeof binding?.clientSeq === 'number' &&
+                          typeof binding?.wireClientSeq === 'number' &&
+                          Number.isSafeInteger(binding.wireClientSeq) &&
+                          binding.wireClientSeq > 0
+                        ) {
+                          pendingWireSeqByKey.set(
+                            envelopeKey(binding.actorId, binding.clientSeq),
+                            binding.wireClientSeq
+                          );
+                        }
+                      }
+                    }
+                    if (Array.isArray(parsed.syncState.committedLog)) {
+                      state.committedLog.length = 0;
+                      state.committedLog.push(
+                        ...cloneValue([...parsed.syncState.committedLog])
+                      );
+                      for (const env of state.committedLog) {
+                        state.seenKeys.add(
+                          envelopeKey(env.actorId, env.clientSeq)
+                        );
+                      }
                     }
                   }
-                }
-                if (parsed.document) {
-                  hydrateSnapshotValue(parsed.document, state.revision);
+                  if (parsed.document) {
+                    hydrateSnapshotValue(parsed.document, state.revision);
+                  }
                 }
               } catch {
                 // Ignore corrupt local snapshot
@@ -2622,7 +2845,8 @@ export function createSyncCapability(
               tailKey !== null &&
               (tailKey === inFlightKey ||
                 tailKey === awaitingHeadKey ||
-                tailKey === lockedNextKey);
+                tailKey === lockedNextKey ||
+                frozenRestoredKeys.has(tailKey));
             const useDualBucketCoalesce =
               dualBucketEnabled || lockedNextKey !== null;
             const canCoalesce =
