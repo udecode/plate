@@ -1,0 +1,16 @@
+---
+id: 2026-12-24-suggestion-demo-and-card-polish
+date: 2026-12-24
+status: draft
+kind: fix
+summary: 'Polish suggestion demo, preserve floating hover author colors, and refine suggestion cards'
+change: { 'type': 'source', 'date': '2026-12-24', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-24-suggestion-polish-demo-preserve-floating-f645b6d2","kind":"fix","migrationNotes":[]} -->
+
+- **`suggestion-demo`**: Replace the multi-tab placeholder shell with a Q3 Launch Brief containing insertions, deletions, replacements, bold formatting, and table rows in a single 44px review bar with floating right-margin cards on desktop and single-row bar controls on mobile.
+- **`floating-discussion`**: Keep per-author suggestion foreground colors when hovering floating margin cards instead of falling back to an undefined `--suggestion-active` token.
+- **`discussion`**: Format boolean property suggestions as `Format: <mark>` / `Remove <mark>` and tint suggestion card avatars with each author's suggestion color.
