@@ -31,6 +31,14 @@
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
+    },
+    {
+      "name": "vault-bridge-workbench",
+      "files": [
+        "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
     }
   ],
   "entries": [
@@ -61,6 +69,23 @@
       "source": {
         "line": 18,
         "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-live-markdown",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-24-live-markdown-vault-bridge-workbench-live-pane-8a4c21e0",
+      "kind": "improved",
+      "summary": "Add a `Raw | Live` toggle on the disk `.md` pane to edit raw vault files with `LiveMarkdownKit` while preserving CRLF line endings, trailing newlines, and frontmatter bytes.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["vault-bridge-workbench"],
+      "source": {
+        "line": 22,
+        "row": 3,
         "legacyRelease": {
           "date": "2026-12-24",
           "entry": "2026-12-24-live-markdown",

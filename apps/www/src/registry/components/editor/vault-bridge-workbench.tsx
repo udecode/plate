@@ -43,6 +43,7 @@ import {
   textDelete,
   textInsert,
   valueGet,
+  valueReplace,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -50,7 +51,12 @@ import {
   authoredPropose,
 } from 'platejs/authored';
 import { createMarkdownBridgeCodec, markdownParse } from 'platejs/markdown';
-import { createEditor, EditorRoot } from 'platejs/react';
+import {
+  createEditor,
+  EditorRoot,
+  ParagraphPlugin,
+  useCreateEditor,
+} from 'platejs/react';
 import { memoryStorageAdapter } from 'platejs/sync';
 import {
   createPlateDocProjection,
@@ -93,8 +99,10 @@ import {
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
+import { LiveMarkdownKit } from '@/registry/components/editor/live-markdown';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import { ParagraphElement } from '@/registry/components/editor/paragraph';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ReferenceKit } from '@/registry/components/editor/reference';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
@@ -1299,6 +1307,7 @@ export function VaultBridgeWorkbench({
     null
   );
   const [sidePane, setSidePane] = React.useState<SidePane>(initialSidePane);
+  const [rawView, setRawView] = React.useState<'live' | 'raw'>('raw');
   const [mobileEdit, setMobileEdit] = React.useState(true);
   const [switcherOpen, setSwitcherOpen] = React.useState(false);
   const [groundingState, dispatchGrounding] = React.useReducer(
@@ -2314,29 +2323,59 @@ export function VaultBridgeWorkbench({
                   </Button>
                 )}
               </div>
-              <Badge
-                className="shrink-0 font-normal whitespace-nowrap text-muted-foreground transition-colors duration-200 group-data-[state=written]/raw:border-emerald-500/40 group-data-[state=written]/raw:bg-emerald-500/10 group-data-[state=written]/raw:text-emerald-700 motion-reduce:transition-none dark:group-data-[state=written]/raw:text-emerald-300"
-                data-block-id-tags={blockIds}
-                data-untouched-spans={untouched ?? undefined}
-                title={
-                  untouched !== null ? `${untouched} spans kept` : undefined
-                }
-                variant="outline"
-              >
-                {blockIds === 0 && <CheckIcon />}
-                {blockIds} block id tags
-              </Badge>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <div
+                  aria-label="Disk markdown view"
+                  className="inline-flex h-6 items-center rounded-md border border-border bg-muted/60 p-0.5"
+                  role="group"
+                >
+                  {(['raw', 'live'] as const).map((modeOption) => (
+                    <button
+                      aria-pressed={rawView === modeOption}
+                      className="inline-flex h-5 items-center rounded-xs px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+                      data-vault-raw-mode={modeOption}
+                      key={modeOption}
+                      onClick={() => setRawView(modeOption)}
+                      type="button"
+                    >
+                      {modeOption === 'raw' ? 'Raw' : 'Live'}
+                    </button>
+                  ))}
+                </div>
+                <Badge
+                  className="shrink-0 font-normal whitespace-nowrap text-muted-foreground transition-colors duration-200 group-data-[state=written]/raw:border-emerald-500/40 group-data-[state=written]/raw:bg-emerald-500/10 group-data-[state=written]/raw:text-emerald-700 motion-reduce:transition-none dark:group-data-[state=written]/raw:text-emerald-300"
+                  data-block-id-tags={blockIds}
+                  data-untouched-spans={untouched ?? undefined}
+                  title={
+                    untouched !== null ? `${untouched} spans kept` : undefined
+                  }
+                  variant="outline"
+                >
+                  {blockIds === 0 && <CheckIcon />}
+                  {blockIds} block id tags
+                </Badge>
+              </div>
             </div>
             <div className="relative flex min-h-0 flex-1">
-              <textarea
-                aria-label={`${note.relPath} on disk`}
-                className="min-h-0 w-full flex-1 resize-none bg-transparent px-4 py-3 font-mono text-xs leading-relaxed text-foreground outline-none"
-                onChange={(event) => setDraft(event.target.value)}
-                readOnly={pending}
-                ref={rawField}
-                spellCheck={false}
-                value={draft}
-              />
+              {rawView === 'raw' ? (
+                <textarea
+                  aria-label={`${note.relPath} on disk`}
+                  className="min-h-0 w-full flex-1 resize-none bg-transparent px-4 py-3 font-mono text-xs leading-relaxed text-foreground outline-none"
+                  onChange={(event) => setDraft(event.target.value)}
+                  readOnly={pending}
+                  ref={rawField}
+                  spellCheck={false}
+                  value={draft}
+                />
+              ) : (
+                <VaultLiveMarkdownPane
+                  draft={draft}
+                  key={note.relPath}
+                  onChange={setDraft}
+                  readOnly={pending}
+                  relPath={note.relPath}
+                />
+              )}
               <span
                 aria-hidden
                 className="pointer-events-none absolute inset-0 bg-emerald-500/5 opacity-0 ring-2 ring-emerald-500/40 transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ring-inset group-data-[state=written]/raw:opacity-100 motion-reduce:transition-none"
@@ -2903,5 +2942,100 @@ function VaultGroundingDrawer({
         </div>
       )}
     </section>
+  );
+}
+
+type RawMarkdownByteMeta = Readonly<{
+  lineEnding: '\n' | '\r\n';
+  trailingNewline: boolean;
+}>;
+
+export function splitRawMarkdownPreservingBytes(source: string): Readonly<{
+  blocks: ElementNode[];
+  meta: RawMarkdownByteMeta;
+}> {
+  const lineEnding: '\n' | '\r\n' = source.includes('\r\n') ? '\r\n' : '\n';
+  const normalized =
+    lineEnding === '\r\n' ? source.replaceAll('\r\n', '\n') : source;
+  const trailingNewline = normalized.endsWith('\n');
+  const body = trailingNewline ? normalized.slice(0, -1) : normalized;
+  const lines = body.length === 0 && !trailingNewline ? [''] : body.split('\n');
+
+  return {
+    blocks: lines.map((text) => ({ children: [{ text }], type: 'paragraph' })),
+    meta: { lineEnding, trailingNewline },
+  };
+}
+
+export function joinRawMarkdownPreservingBytes(
+  blocks: readonly Descendant[],
+  meta: RawMarkdownByteMeta
+): string {
+  const body = blocks.map((block) => nodeText(block)).join(meta.lineEnding);
+
+  return meta.trailingNewline ? `${body}${meta.lineEnding}` : body;
+}
+
+function VaultLiveMarkdownPane({
+  draft,
+  onChange,
+  readOnly,
+  relPath,
+}: {
+  draft: string;
+  onChange: (next: string) => void;
+  readOnly: boolean;
+  relPath: string;
+}) {
+  const [initial] = React.useState(() =>
+    splitRawMarkdownPreservingBytes(draft)
+  );
+  const metaRef = React.useRef<RawMarkdownByteMeta>(initial.meta);
+  const lastEmittedRef = React.useRef(draft);
+
+  const liveEditor = useCreateEditor({
+    initialValue: initial.blocks,
+    plugins: [
+      ParagraphPlugin.configure({ component: ParagraphElement }),
+      ...LiveMarkdownKit,
+    ],
+  });
+
+  React.useEffect(() => {
+    if (draft === lastEmittedRef.current) return;
+    const next = splitRawMarkdownPreservingBytes(draft);
+    metaRef.current = next.meta;
+    lastEmittedRef.current = draft;
+    liveEditor.tx(
+      (tx) => {
+        valueReplace(tx, { children: next.blocks });
+      },
+      { origin: 'vault-live-sync', save: false }
+    );
+  }, [draft, liveEditor]);
+
+  return (
+    <EditorRoot
+      editor={liveEditor}
+      onValueChange={() => {
+        const nextDraft = joinRawMarkdownPreservingBytes(
+          valueGet(liveEditor).children,
+          metaRef.current
+        );
+        if (nextDraft !== lastEmittedRef.current) {
+          lastEmittedRef.current = nextDraft;
+          onChange(nextDraft);
+        }
+      }}
+      readOnly={readOnly}
+    >
+      <EditorContainer className="min-h-0 flex-1 overflow-y-auto">
+        <Editor
+          aria-label={`${relPath} live preview`}
+          className="size-full px-4 py-3 text-sm leading-relaxed"
+          variant="none"
+        />
+      </EditorContainer>
+    </EditorRoot>
   );
 }
