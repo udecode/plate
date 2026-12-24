@@ -651,7 +651,54 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
 
 const HAS_AGENT_APP = existsSync(AGENT_SRC_DIR);
 
+const FAILURE_LINE_RE =
+  /(?:error:|Error:|FAIL|\(fail\)|AssertionError|Cannot find|Expected:|Received:)/u;
+
+const summarizeCommandFailure = (output: string, errorMessage?: string) => {
+  const lines = output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const errorLines = lines.filter((line) => FAILURE_LINE_RE.test(line));
+  const tailLines = lines.slice(-6);
+  const combined = [...new Set([...errorLines.slice(0, 6), ...tailLines])];
+  if (errorMessage) combined.unshift(errorMessage);
+  return combined.join(' | ');
+};
+
 if (HAS_AGENT_APP) {
+  const ensureAgentAppSynced = () => {
+    const syncScript = resolve(AGENT_APP_DIR, 'tooling/sync-plate.mjs');
+    if (!existsSync(syncScript)) return { ok: true, summary: '' };
+    const platePrebuilt = (process.env.PLATE_DIST_PREBUILT ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .includes('platejs');
+    const proc = spawnSync(
+      'node',
+      [
+        'tooling/sync-plate.mjs',
+        '--local',
+        '--packages-only',
+        '--allow-unused',
+        ...(platePrebuilt ? ['--no-build'] : []),
+      ],
+      {
+        cwd: AGENT_APP_DIR,
+        encoding: 'utf-8',
+        env: { ...process.env, CI: '1', LEFTHOOK: '0' },
+      }
+    );
+    if (proc.status === 0) return { ok: true, summary: '' };
+    const output = `${proc.stdout ?? ''}\n${proc.stderr ?? ''}`.trim();
+    return {
+      ok: false,
+      summary: summarizeCommandFailure(output, proc.error?.message),
+    };
+  };
+
+  const agentSync = ensureAgentAppSynced();
+
   const relFromAgent = (abs: string) =>
     relative(AGENT_SRC_DIR, abs).replaceAll('\\', '/');
 
@@ -745,8 +792,14 @@ if (HAS_AGENT_APP) {
   );
 
   const runAgentBehaviorSuite = (files: readonly string[]) => {
+    if (!agentSync.ok) {
+      return {
+        ok: false,
+        summary: `sync-plate failed: ${agentSync.summary}`,
+      };
+    }
     const proc = spawnSync(
-      'bun',
+      process.execPath,
       ['test', '--conditions=production', ...files],
       {
         cwd: AGENT_APP_DIR,
@@ -756,7 +809,7 @@ if (HAS_AGENT_APP) {
     const output = `${proc.stdout ?? ''}\n${proc.stderr ?? ''}`.trim();
     return {
       ok: proc.status === 0,
-      summary: output.split('\n').slice(-6).join(' | '),
+      summary: summarizeCommandFailure(output, proc.error?.message),
     };
   };
 

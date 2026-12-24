@@ -397,6 +397,8 @@ export const steps = [
   {
     name: 'agent-workspace-invariants',
     cores: 1,
+    reads: ['packages/platejs/dist'],
+    holds: ['private-apps/agent'],
     private: false,
     land: false,
     light: true,
