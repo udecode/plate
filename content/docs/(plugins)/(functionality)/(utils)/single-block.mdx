@@ -113,6 +113,8 @@ import {
 } from "platejs";
 import { useCreateEditor } from "platejs/react";
 
+import { BasicBlocksKit } from "@/components/editor/basic-blocks";
+
 const titleEditor = useCreateEditor({
   plugins: [...BasicBlocksKit, TrailingBlockPlugin, SingleLinePlugin],
 });

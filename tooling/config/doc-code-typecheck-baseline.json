@@ -1145,7 +1145,6 @@
       "TS2304 | <EmojiPicker onEmojiSelect={setIcon}>"
     ],
     "content/docs/(plugins)/(functionality)/(utils)/single-block.mdx": [
-      "TS2304 | isSingleBlock ? SingleBlockPlugin : SingleLinePlugin,",
       "TS2305 | import { plugins as editorPlugins } from \"@/components/editor/editor\";"
     ],
     "content/docs/(plugins)/(functionality)/block-placeholder.mdx": [
