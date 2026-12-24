@@ -1415,12 +1415,7 @@ const applyPreparedEditItem = (
       minimal = false;
     }
   } else {
-    minimal = applyMinimalTextBlockEdits(
-      tx,
-      [edit.proposed],
-      [currentPath],
-      fitted
-    );
+    minimal = applyMinimalTextBlockEdits(tx, [currentPath], fitted);
   }
   if (minimal === null) {
     const anchor = pointsStart(tx, currentPath);
@@ -2029,7 +2024,6 @@ export const commitEditorBranch = (
                   const nextEl = cloneValue(op.node) as ElementNode;
                   const minimal = applyMinimalTextBlockEdits(
                     tx,
-                    [live[0]],
                     [live[1]],
                     [nextEl]
                   );

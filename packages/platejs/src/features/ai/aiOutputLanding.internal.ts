@@ -3,11 +3,13 @@ import {
   type Editor,
   type ElementNode,
   type Path,
+  type Point,
   sameValue,
+  type TextNode,
   type Transaction,
   isElementNode,
   isTextNode,
-  nodeTexts,
+  nodesGet,
   pathCompare,
   textDelete,
   textInsert,
@@ -183,7 +185,7 @@ export const extractCopiedBlockProps = (
         placement: 'element',
         type: node.type,
       });
-      if (descriptor?.lifecycle.copy === 'drop') continue;
+      if (descriptor?.lifecycle?.copy === 'drop') continue;
     }
     props[key] = value;
   }
@@ -383,59 +385,237 @@ export const suggestionBlocks = (
   });
 };
 
+type MinimalLeafSegment = Readonly<{
+  end: number;
+  path: Path;
+  start: number;
+}>;
+
+type MinimalTextRun = Readonly<{
+  segments: readonly MinimalLeafSegment[];
+  text: string;
+}>;
+
+const isSettledAuthored = (raw: unknown): boolean =>
+  raw === undefined ||
+  (Array.isArray(raw) &&
+    raw.every(
+      (entry) =>
+        Boolean(entry) &&
+        typeof entry === 'object' &&
+        (entry as { kind?: unknown }).kind === 'held'
+    ));
+
+const withoutTextIgnoringHeld = (node: TextNode): Record<string, unknown> => {
+  if (!Object.hasOwn(node, 'authored') || !isSettledAuthored(node.authored)) {
+    return { ...node, text: '' };
+  }
+
+  const { authored: _authored, ...rest } = node;
+
+  return { ...rest, text: '' };
+};
+
+const normalizeBlockForMinimalEdits = (
+  node: Descendant,
+  path: Path,
+  runs: MinimalTextRun[]
+): Descendant => {
+  if (isTextNode(node)) {
+    const props = withoutTextIgnoringHeld(node);
+
+    runs.push({
+      segments: [{ end: node.text.length, path, start: 0 }],
+      text: node.text,
+    });
+
+    return props as TextNode;
+  }
+
+  const { id: _id, ...rest } = node;
+  const normalizedChildren: Descendant[] = [];
+  let activeProps: Record<string, unknown> | null = null;
+  let activeSegments: MinimalLeafSegment[] = [];
+  let activeText = '';
+
+  const flushActiveRun = () => {
+    if (activeProps === null) return;
+    normalizedChildren.push(activeProps as TextNode);
+    runs.push({ segments: activeSegments, text: activeText });
+    activeProps = null;
+    activeSegments = [];
+    activeText = '';
+  };
+
+  for (let childIndex = 0; childIndex < node.children.length; childIndex += 1) {
+    const child = node.children[childIndex];
+
+    if (!child) continue;
+    const childPath = [...path, childIndex];
+
+    if (isTextNode(child) && isSettledAuthored(child.authored)) {
+      const props = withoutTextIgnoringHeld(child);
+
+      if (activeProps !== null && sameValue(activeProps, props)) {
+        const start = activeText.length;
+
+        activeText += child.text;
+        activeSegments.push({
+          end: activeText.length,
+          path: childPath,
+          start,
+        });
+      } else {
+        flushActiveRun();
+        activeProps = props;
+        activeText = child.text;
+        activeSegments = [
+          { end: child.text.length, path: childPath, start: 0 },
+        ];
+      }
+      continue;
+    }
+
+    flushActiveRun();
+    normalizedChildren.push(
+      normalizeBlockForMinimalEdits(child, childPath, runs)
+    );
+  }
+
+  flushActiveRun();
+
+  return { ...rest, children: normalizedChildren };
+};
+
+const resolveRunPoint = (
+  segments: readonly MinimalLeafSegment[],
+  offset: number,
+  affinity: 'end' | 'start'
+): Point | null => {
+  for (let index = 0; index < segments.length; index += 1) {
+    const seg = segments[index];
+
+    if (!seg) continue;
+    const isLast = index === segments.length - 1;
+    const matches =
+      affinity === 'end'
+        ? (offset > seg.start && offset <= seg.end) ||
+          (offset === 0 && seg.start === 0 && seg.end === 0 && isLast)
+        : offset < seg.end || (isLast && offset <= seg.end);
+
+    if (matches) {
+      return {
+        offset: Math.max(0, Math.min(offset - seg.start, seg.end - seg.start)),
+        path: seg.path,
+      };
+    }
+  }
+
+  return null;
+};
+
 /**
  * Apply word-level minimal text edits in reverse document order when `nextNodes`
- * keeps the exact non-text structure of `sourceNodes`. Returns `null` when the
+ * keeps the exact non-text structure of the live nodes at `paths` (coalescing
+ * adjacent leaves split only by settled `held` marks). Returns `null` when the
  * block structure differs and a slice/node replacement is required instead.
  *
  * @internal
  */
 export const applyMinimalTextBlockEdits = (
   tx: Transaction,
-  sourceNodes: readonly ElementNode[],
   paths: readonly Path[],
   nextNodes: readonly Descendant[]
 ): boolean | null => {
-  if (
-    sourceNodes.length !== paths.length ||
-    sourceNodes.length !== nextNodes.length ||
-    !sameValue(sourceNodes.map(withoutText), nextNodes.map(withoutText))
-  ) {
+  if (paths.length !== nextNodes.length) {
     return null;
   }
 
-  const edits = sourceNodes.flatMap((sourceNode, blockIndex) => {
-    const nextNode = nextNodes[blockIndex];
+  const liveRunsByBlock: MinimalTextRun[][] = [];
+  const nextRunsByBlock: MinimalTextRun[][] = [];
+  const liveShapes: Descendant[] = [];
+  const nextShapes: Descendant[] = [];
+
+  for (let blockIndex = 0; blockIndex < paths.length; blockIndex += 1) {
     const blockPath = paths[blockIndex];
+    const nextNode = nextNodes[blockIndex];
 
-    if (!nextNode || !blockPath) return [];
-    const afterTexts = [...nodeTexts(nextNode)];
+    if (!blockPath || !nextNode) return null;
+    const liveEntry = nodesGet(tx, blockPath);
+    const liveNode =
+      liveEntry && isElementNode(liveEntry[0]) ? liveEntry[0] : null;
 
-    return [...nodeTexts(sourceNode)].flatMap(([before, path], textIndex) => {
-      const after = afterTexts[textIndex]?.[0];
+    if (!liveNode) return null;
 
-      return after && before.text !== after.text
-        ? textEdits(before.text, after.text).map((edit) => ({
-            ...edit,
-            path: [...blockPath, ...path],
-          }))
-        : [];
-    });
-  });
+    const liveRuns: MinimalTextRun[] = [];
+    const nextRuns: MinimalTextRun[] = [];
 
-  for (const { from, path, text, to } of edits.toSorted(
-    (left, right) =>
-      pathCompare(right.path, left.path) || right.from - left.from
-  )) {
-    if (to > from) {
-      textDelete(tx, {
-        at: {
-          anchor: { offset: from, path },
-          focus: { offset: to, path },
-        },
-      });
+    liveShapes.push(
+      normalizeBlockForMinimalEdits(liveNode, blockPath, liveRuns)
+    );
+    nextShapes.push(
+      normalizeBlockForMinimalEdits(nextNode, blockPath, nextRuns)
+    );
+    liveRunsByBlock.push(liveRuns);
+    nextRunsByBlock.push(nextRuns);
+  }
+
+  if (!sameValue(liveShapes, nextShapes)) {
+    return null;
+  }
+
+  const edits: Array<{
+    readonly anchor: Point;
+    readonly focus: Point;
+    readonly hasDelete: boolean;
+    readonly text: string;
+  }> = [];
+
+  for (
+    let blockIndex = 0;
+    blockIndex < liveRunsByBlock.length;
+    blockIndex += 1
+  ) {
+    const liveRuns = liveRunsByBlock[blockIndex] ?? [];
+    const nextRuns = nextRunsByBlock[blockIndex] ?? [];
+
+    for (let runIndex = 0; runIndex < liveRuns.length; runIndex += 1) {
+      const before = liveRuns[runIndex];
+      const after = nextRuns[runIndex];
+
+      if (!before || !after || before.text === after.text) continue;
+      for (const edit of textEdits(before.text, after.text)) {
+        const hasDelete = edit.to > edit.from;
+        const anchor = resolveRunPoint(
+          before.segments,
+          edit.from,
+          !hasDelete && edit.from > 0 ? 'end' : 'start'
+        );
+        const focus = hasDelete
+          ? resolveRunPoint(before.segments, edit.to, 'end')
+          : anchor;
+
+        if (!anchor || !focus) return null;
+        edits.push({ anchor, focus, hasDelete, text: edit.text });
+      }
     }
-    if (text) textInsert(tx, text, { at: { offset: from, path } });
+  }
+
+  for (const { anchor, focus, hasDelete, text } of edits.toSorted(
+    (left, right) =>
+      pathCompare(right.anchor.path, left.anchor.path) ||
+      right.anchor.offset - left.anchor.offset
+  )) {
+    // Insert at focus before deleting anchor..focus so direct-mode full-leaf
+    // replacements keep the leaf alive and propose-mode edits never shift anchor.
+    if (text && hasDelete) {
+      textInsert(tx, text, { at: focus });
+      textDelete(tx, { at: { anchor, focus } });
+    } else if (hasDelete) {
+      textDelete(tx, { at: { anchor, focus } });
+    } else if (text) {
+      textInsert(tx, text, { at: anchor });
+    }
   }
 
   return edits.length > 0;

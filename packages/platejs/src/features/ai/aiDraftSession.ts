@@ -1194,7 +1194,6 @@ export const createAIDraftSession = (
   ): void => {
     const minimal = applyMinimalTextBlockEdits(
       tx,
-      sourceRun.map(([node]) => node),
       sourceRun.map(([, path]) => path),
       nextRun
     );
