@@ -11,6 +11,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   AuthoredPolicyPort,
@@ -28,6 +29,10 @@ import {
   DRAG_SESSION_MIME,
   hasActiveDragSession,
 } from '../../../dom/drag-registry';
+import {
+  getInlineDecorationHostStore,
+  syncInlineDecorationPortals,
+} from '../../../dom/mount-decorators';
 import {
   type PaginationViewportBridge,
   PaginationViewportBridgeContext,
@@ -736,6 +741,41 @@ function useOverlayState(session: ViewSession) {
   };
 }
 export type OverlayState = ReturnType<typeof useOverlayState>;
+function DecorationRenderLeaf({
+  render,
+}: Readonly<{ render: () => unknown }>): React.ReactElement | null {
+  return render() as React.ReactElement | null;
+}
+
+function InlineDecorationPortals({
+  editable,
+}: Readonly<{ editable: HTMLElement }>): React.ReactElement | null {
+  const store = useMemo(
+    () => getInlineDecorationHostStore(editable),
+    [editable]
+  );
+  useLayoutEffect(() => {
+    syncInlineDecorationPortals(editable);
+  }, [editable]);
+  const entries = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    () => []
+  );
+  if (!entries.length) return null;
+  return createElement(
+    React.Fragment,
+    null,
+    ...entries.map((entry) =>
+      createPortal(
+        createElement(DecorationRenderLeaf, { render: entry.render }),
+        entry.element,
+        entry.key
+      )
+    )
+  );
+}
+
 export function OverlayLayer({
   session,
   Surface,
@@ -747,5 +787,14 @@ export function OverlayLayer({
   }>;
 }) {
   const overlay = useOverlayState(session);
-  return createElement(Surface, { session, overlay });
+  return createElement(
+    React.Fragment,
+    null,
+    createElement(Surface, { session, overlay }),
+    session.mountedEditable
+      ? createElement(InlineDecorationPortals, {
+          editable: session.mountedEditable,
+        })
+      : null
+  );
 }

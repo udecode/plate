@@ -244,13 +244,14 @@ export interface StructuralDecorationItem {
   readonly anchor?: Point;
   readonly as?: 'div' | 'li' | 'span' | 'tr';
   readonly at?: Path | Point;
+  readonly atomic?: boolean;
   readonly attributes?: Rec;
   readonly block?: boolean;
   readonly copyPolicy?: 'exclude' | 'model';
   readonly focus?: Point;
   readonly from?: Path;
   readonly key?: string;
-  readonly kind?: 'atomic' | 'mark' | 'node' | 'replace' | 'widget';
+  readonly kind?: 'mark' | 'node' | 'replace' | 'widget';
   readonly range?: { readonly anchor: Point; readonly focus: Point };
   readonly render?: () => React.ReactNode;
   readonly side?: number;
@@ -515,12 +516,7 @@ type DecoBase = Readonly<{
   key: string;
   render?: () => React.ReactNode;
 }>;
-export type CompiledMarkSpan = Readonly<{
-  anchorOffset: number;
-  attrs?: Readonly<Record<string, string | undefined>>;
-  className?: string;
-  focusOffset: number;
-}>;
+export type CompiledMarkSpan = import('../core').LeafDecorationSpan;
 export type CompiledBlockWidget = DecoBase &
   Readonly<{ blockIndex: number; render: () => React.ReactNode; side: number }>;
 export type CompiledBlockFold = DecoBase &

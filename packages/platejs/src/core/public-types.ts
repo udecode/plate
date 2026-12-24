@@ -314,23 +314,63 @@ type DecorationBase = ExtraRec & {
   readonly key?: string;
 };
 
-/** Range or widget decoration entry attaching attributes to rendered editor content. */
-export type Decoration<_T = any> =
-  | (DecorationBase & {
-      readonly attributes: DecorationAttributes;
-      readonly kind?: 'mark';
-      readonly range: Range;
-    })
-  | (DecorationBase & {
-      readonly attributes?: DecorationAttributes;
-      readonly kind: 'node' | 'widget';
-      readonly range?: Range;
-    });
+/** Inline mark decoration attaching attributes to a document text range. */
+export type MarkDecoration = DecorationBase & {
+  readonly attributes: DecorationAttributes;
+  readonly className?: string;
+  readonly kind?: 'mark';
+  readonly mark?: string;
+  readonly range: Range;
+};
+
+/** Block or element node decoration attaching attributes to an element host. */
+export type NodeDecoration = DecorationBase & {
+  readonly at?: Path;
+  readonly attributes?: DecorationAttributes;
+  readonly kind: 'node';
+  readonly range?: Range;
+};
+
+/** Inline or block widget decoration inserting rendered UI at a point or path. */
+export type WidgetDecoration<TWidget = any> = DecorationBase & {
+  readonly as?: 'div' | 'li' | 'span' | 'tr';
+  readonly at?: Path | Point;
+  readonly attributes?: DecorationAttributes;
+  readonly block?: boolean;
+  readonly kind: 'widget';
+  readonly range?: Range;
+  readonly render?: () => TWidget;
+  readonly side?: number;
+  readonly value?: unknown;
+};
+
+/** Inline replacement or block fold decoration substituting a range with hidden or custom UI. */
+export type ReplaceDecoration<TWidget = any> = DecorationBase & {
+  readonly as?: 'div' | 'li' | 'span' | 'tr';
+  readonly atomic?: boolean;
+  readonly attributes?: DecorationAttributes;
+  readonly block?: boolean;
+  readonly copyPolicy?: 'exclude' | 'model';
+  readonly from?: Path;
+  readonly kind: 'replace';
+  readonly range?: Range;
+  readonly render?: () => TWidget;
+  readonly side?: number;
+  readonly to?: Path;
+  readonly value?: unknown;
+};
+
+/** Range, node, widget, or replace decoration entry attaching attributes or UI to rendered editor content. */
+export type Decoration<TWidget = any> =
+  | MarkDecoration
+  | NodeDecoration
+  | ReplaceDecoration<TWidget>
+  | WidgetDecoration<TWidget>;
 
 /** Read-only key-value attribute record applied by a decoration. */
 export type DecorationAttributes = Readonly<Record<string, unknown>>;
 /** Observer and reader descriptor that produces decorations for an editor. */
-export type DecorationSource<TEditor = Editor, _TWidget = unknown> = {
+export type DecorationSource<TEditor = Editor, TWidget = any> = {
   readonly getDecorations?: () => readonly unknown[];
   readonly id?: string;
   readonly observe?: (ctx: {
@@ -341,15 +381,11 @@ export type DecorationSource<TEditor = Editor, _TWidget = unknown> = {
   readonly read: (ctx: {
     readonly editor: TEditor;
     readonly entry: readonly [Descendant, Path];
-  }) => ReadonlyArray<Decoration<_TWidget>>;
+  }) => ReadonlyArray<Decoration<TWidget>>;
   readonly subscribe?: (listener: () => void) => () => void;
 };
 /** JSON-serializable editor document value or descendant array. */
 export type JsonEditorValue = DocumentValue | readonly Descendant[];
-/** Decoration targeting an inline range to apply transient mark attributes. */
-export type MarkDecoration = Extract<Decoration, { readonly kind?: 'mark' }> & {
-  readonly mark?: string;
-};
 
 /** Pattern-matching rule that transforms typed or inserted text inside an editor. */
 export interface BaseInputRule<TMatch = any> extends ExtraRec {

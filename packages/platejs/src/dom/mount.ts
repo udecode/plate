@@ -256,7 +256,13 @@ export function mountEditor(
   slotView.setChildrenProvider?.(() => childrenGet(editor, root));
   const runtimeNodeDecorators =
     hasDeco && decoOps
-      ? decoOps.createNodeSync({ editor, root, runtimeDecorators, slotView })
+      ? decoOps.createNodeSync({
+          editable,
+          editor,
+          root,
+          runtimeDecorators,
+          slotView,
+        })
       : null;
 
   const syncWidgets = () => {
@@ -487,6 +493,13 @@ export function mountEditor(
     return p ? nodeGet(editor, p, root) : null;
   };
   const resolvePoint = (domNode: unknown, offset: number) => {
+    const exact = fromDOMPoint(
+      editable,
+      blockAt,
+      domNode as Node | null,
+      offset
+    );
+    if (exact) return exact;
     const p = findPathForDOMNode(domNode);
     return p ? { offset, path: [...p, 0] } : null;
   };

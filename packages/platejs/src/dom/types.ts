@@ -52,7 +52,8 @@ export interface DOMSpec {
     doc: Document,
     text: string,
     spans: ReadonlyArray<import('../core').LeafDecorationSpan>,
-    ids: Set<string>
+    ids: Set<string>,
+    emptyBlock?: boolean
   ) => DocumentFragment;
 }
 
@@ -249,6 +250,7 @@ export interface DOMSyncTrack {
 /** HTML element carrying internal editor block index, key, node, and text caches. */
 export interface EditorDomElement extends HTMLElement {
   __edBlockIdx?: number;
+  __edDecoRender?: () => unknown;
   __edKey?: NodeKey;
   __edNode?: Descendant;
   __edTextNode?: globalThis.Text;

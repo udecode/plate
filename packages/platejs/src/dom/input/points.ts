@@ -7,7 +7,6 @@ import {
   type Point,
 } from '../../core';
 import {
-  ATTR_DECORATED_CONTENT,
   ATTR_WIDGET_CONTENT,
   ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
@@ -40,37 +39,28 @@ import {
 } from '../reconciler';
 import type { WidgetHoleHooks } from '../types';
 
-export const decoratedPoints =
-  /*#__PURE__*/
-  new WeakMap<
-    HTMLElement,
-    {
-      fromDOM: typeof import('./decorated-points').resolveDecoratedDOMPoint;
-      toDOM: (
-        container: HTMLElement,
-        path: Path,
-        offset: number,
-        after: boolean
-      ) => readonly [Node, number] | null;
-    }
-  >();
-
-export function findDecoratedContentContainer(
-  parent: HTMLElement
-): HTMLElement | null {
-  if (getAttr(parent, ATTR_DECORATED_CONTENT) === 'true') return parent;
-  for (const child of parent.children as Iterable<HTMLElement>) {
-    if (
-      isWidgetHost(child) &&
-      getAttr(child, ATTR_DECORATED_CONTENT) !== 'true'
-    ) {
-      continue;
-    }
-    const found = findDecoratedContentContainer(child);
-    if (found) return found;
-  }
-  return null;
+export interface InlineSlicePointOps {
+  readonly fromDOM: (
+    blockEl: HTMLElement,
+    node: Node,
+    offset: number,
+    resolveChain: (
+      startEl: HTMLElement | null
+    ) => { domEl: HTMLElement; model: ElementNode; path: number[] } | null
+  ) => Point | null;
+  readonly toDOM: (
+    container: HTMLElement,
+    model: ElementNode,
+    index: number,
+    offset: number,
+    preferAfter: boolean
+  ) => readonly [Node, number] | null;
 }
+
+let inlineSliceOps: InlineSlicePointOps | null = null;
+export const setInlineSlicePointOps = (ops: InlineSlicePointOps) => {
+  inlineSliceOps = ops;
+};
 
 function elementIndex(children: readonly Descendant[], ordinal: number) {
   for (let i = 0, rem = ordinal; i < children.length; i += 1) {
@@ -121,10 +111,6 @@ export function fromDOMPoint(
   const blockEl = findEnclosingBlockEl(editable, node, hintIdx);
   const blockIdx = blockEl?.__edBlockIdx;
   if (!blockEl || typeof blockIdx !== 'number') return null;
-  const decorated = decoratedPoints
-    .get(blockEl)
-    ?.fromDOM(editable, node, offset);
-  if (decorated) return decorated;
   const blockNode = getBlock(blockIdx);
   if (!blockNode) return null;
 
@@ -274,6 +260,9 @@ export function fromDOMPoint(
     );
     if (owner) return firstLeaf(owner.model, owner.path);
   }
+  const sliceHit = inlineSliceOps?.fromDOM(blockEl, node, offset, resolveChain);
+  if (sliceHit) return sliceHit;
+
   if (isTextDOM(node)) {
     const owner = resolveChain(node.parentElement);
     if (owner) {
@@ -450,20 +439,18 @@ export function toDOMPointRich(
   offset: number,
   preferAfterBoundary: boolean
 ): readonly [Node, number] | null {
-  const mapping = decoratedPoints.get(blockEl);
-  if (mapping) {
-    const point = mapping.toDOM(
-      findDecoratedContentContainer(blockEl) ?? blockEl,
-      relPath,
-      offset,
-      preferAfterBoundary
-    );
-    if (point) return point;
-  }
   const descended = descendDomPath(blockEl, blockModel, relPath, false);
   const finalContainer = getContentContainer(descended?.dom ?? blockEl);
   const index = relPath.at(-1) ?? 0;
   if (descended && isElementNode(descended.model)) {
+    const slicePt = inlineSliceOps?.toDOM(
+      finalContainer,
+      descended.model,
+      index,
+      offset,
+      preferAfterBoundary
+    );
+    if (slicePt) return slicePt;
     const group = textGroups(descended.dom, descended.model).find((g) =>
       g.indices.includes(index)
     );

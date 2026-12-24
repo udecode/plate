@@ -94,7 +94,7 @@ export function createLeafDomNode(
   const host = textHostElement(doc.createElement('span'), nodeKey);
   const { text } = leaf;
   const extra = trailing && text.endsWith('\n');
-  const spans = text ? domSpec?.decorateTextLeaf?.(leaf, path) : undefined;
+  const spans = domSpec?.decorateTextLeaf?.(leaf, path);
   const renderDecorated = domSpec?.renderDecoratedLeaf;
   const decorated = Boolean(spans?.length && renderDecorated);
   const ids = new Set<string>();
@@ -104,15 +104,8 @@ export function createLeafDomNode(
     if (extra) el.setAttribute('data-editor-length', String(text.length));
   };
   let inner: Node;
-  if (!text) {
-    const zw = doc.createElement('span');
-    const block = soleChild && !inline;
-    zw.setAttribute('data-editor-zero-width', block ? 'n' : 'z');
-    zw.setAttribute('data-editor-length', '0');
-    zw.append(block ? doc.createElement('br') : '\uFEFF');
-    inner = zw;
-  } else if (decorated && renderDecorated && spans) {
-    inner = renderDecorated(doc, text, spans, ids);
+  if (decorated && renderDecorated && spans) {
+    inner = renderDecorated(doc, text, spans, ids, soleChild && !inline);
     if (extra) {
       const trail = doc.createElement('span');
       trail.setAttribute('data-editor-string', 'true');
@@ -120,6 +113,13 @@ export function createLeafDomNode(
       trail.textContent = '\n';
       inner.appendChild(trail);
     }
+  } else if (!text) {
+    const zw = doc.createElement('span');
+    const block = soleChild && !inline;
+    zw.setAttribute('data-editor-zero-width', block ? 'n' : 'z');
+    zw.setAttribute('data-editor-length', '0');
+    zw.append(block ? doc.createElement('br') : '\uFEFF');
+    inner = zw;
   } else {
     inner = doc.createTextNode(extra ? `${text}\n` : text);
   }

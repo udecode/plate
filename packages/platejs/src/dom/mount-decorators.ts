@@ -2,14 +2,19 @@ import {
   type ChunkDiffSpan,
   type Descendant,
   type Editor,
+  type ElementNode,
   isElementNode,
   isProtectedEditorAttr,
+  isTextNode,
   type LeafDecorationSpan,
   type NodeKey,
   type Path,
+  pathCompare,
   pathEquals,
+  type Point,
   blockAt as plateBlockAt,
   childrenGet,
+  nodeGet,
   nodesPath,
 } from '../core';
 import {
@@ -18,9 +23,30 @@ import {
   isObj,
   nonEmptyString,
 } from '../core/plugin-utils';
+import { resolveInlineReplaceWinners } from '../html/core-html';
 import { applyAttrs } from './create-leaf';
-import { syncAttr } from './dom-tree';
-import type { DOMSpec, MountedBlockSlotView } from './types';
+import {
+  ATTR_DECORATION_REPLACE,
+  ATTR_DECORATION_WIDGET,
+  ATTR_LEAF_SLICE,
+  clampOffset,
+  collectTextNodesInSubtree,
+  elOf,
+  getAttr,
+  hasAttr,
+  isTextDOM,
+  isTextHost,
+  isZeroWidth,
+  resolveTextHostPoint,
+  syncAttr,
+} from './dom-tree';
+import {
+  type InlineSlicePointOps,
+  isElOrWidgetDom,
+  setInlineSlicePointOps,
+} from './input/points';
+import { getContentContainer } from './reconciler';
+import type { DOMSpec, EditorDomElement, MountedBlockSlotView } from './types';
 
 export function buildRuntimeDecoratorPluginCtx(
   editor: Editor,
@@ -328,53 +354,412 @@ const attrValue = (key: string, value: unknown) =>
       ? JSON.stringify(value)
       : String(value);
 
+const comparePts = (a: Point, b: Point) =>
+  pathCompare(a.path, b.path) || a.offset - b.offset;
+
+const orderPts = (a: Point, b: Point): readonly [Point, Point] =>
+  comparePts(a, b) <= 0 ? [a, b] : [b, a];
+
+function sliceRangeToLeaf(
+  path: Path,
+  textLen: number,
+  start: Point,
+  end: Point
+): readonly [number, number] | null {
+  if (pathCompare(path, start.path) < 0 || pathCompare(path, end.path) > 0) {
+    return null;
+  }
+  const a = pathEquals(path, start.path)
+    ? Math.max(0, Math.min(start.offset, textLen))
+    : 0;
+  const b = pathEquals(path, end.path)
+    ? Math.max(0, Math.min(end.offset, textLen))
+    : textLen;
+  return b > a ? [a, b] : null;
+}
+
+function flattenDecorationAttrs(
+  defaults: Record<string, unknown> | undefined,
+  props: Record<string, unknown> | undefined,
+  extraClass: unknown
+) {
+  const className = [
+    nonEmptyString(defaults?.className),
+    nonEmptyString(extraClass) ?? nonEmptyString(props?.className),
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const merged = { ...defaults, ...props };
+  if (isObj(defaults?.style) && isObj(props?.style)) {
+    merged.style = { ...defaults.style, ...props.style };
+  }
+  let attrs: Record<string, string> | undefined;
+  for (const [k, v] of Object.entries(merged)) {
+    if (k === 'className' || v === undefined) continue;
+    const str = attrValue(k, v);
+    if (str !== undefined) (attrs ??= {})[k] = str;
+  }
+  return { attrs, className: className || undefined };
+}
+
+function resolveDefaultAttributes(
+  decorate: unknown,
+  item: Record<string, unknown>,
+  range?: { readonly anchor: Point; readonly focus: Point }
+): Record<string, unknown> | undefined {
+  const raw = asObject(decorate)?.attributes;
+  if (typeof raw === 'function') {
+    try {
+      return asObject(
+        raw({
+          decoration: range ? { ...item, range } : item,
+        })
+      );
+    } catch {
+      return undefined;
+    }
+  }
+  return asObject(raw);
+}
+
+interface InlineDecorationHostEntry {
+  readonly element: HTMLElement;
+  readonly key: string;
+  readonly render: () => unknown;
+}
+
+interface InlineDecorationHostStore {
+  readonly getSnapshot: () => readonly InlineDecorationHostEntry[];
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+const EMPTY_INLINE_HOSTS: readonly InlineDecorationHostEntry[] =
+  /*#__PURE__*/
+  Object.freeze([]);
+const docsWithInlinePortals = new WeakSet<Document>();
+
+type InternalInlineHostStore = InlineDecorationHostStore & {
+  readonly active: Map<string, InlineDecorationHostEntry>;
+  readonly clear: () => void;
+  readonly publish: () => void;
+};
+
+const inlineHostStores = new WeakMap<HTMLElement, InternalInlineHostStore>();
+
+function getOrCreateInlineHostStore(
+  editable: HTMLElement
+): InternalInlineHostStore {
+  return getOrInit(inlineHostStores, editable, () => {
+    const active = new Map<string, InlineDecorationHostEntry>();
+    const listeners = new Set<() => void>();
+    let snap: readonly InlineDecorationHostEntry[] = EMPTY_INLINE_HOSTS;
+    const notify = () => {
+      for (const fn of [...listeners]) {
+        try {
+          fn();
+        } catch {
+          // isolate subscriber failures
+        }
+      }
+    };
+    const publish = () => {
+      const next = active.size
+        ? Array.from(active.values())
+        : EMPTY_INLINE_HOSTS;
+      if (
+        next.length === snap.length &&
+        next.every(
+          (e, i) =>
+            e.element === snap[i]?.element &&
+            e.key === snap[i]?.key &&
+            e.render === snap[i]?.render
+        )
+      ) {
+        return;
+      }
+      snap = next;
+      notify();
+    };
+    return {
+      active,
+      clear() {
+        if (!active.size && snap === EMPTY_INLINE_HOSTS) return;
+        active.clear();
+        snap = EMPTY_INLINE_HOSTS;
+        notify();
+      },
+      getSnapshot: () => snap,
+      publish,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    };
+  });
+}
+
+export function getInlineDecorationHostStore(
+  editable: HTMLElement
+): InlineDecorationHostStore {
+  return getOrCreateInlineHostStore(editable);
+}
+
+export function syncInlineDecorationPortals(
+  editable: HTMLElement,
+  getBlockElement?: (index: number) => HTMLElement | null,
+  dirtyIndices?: Iterable<number> | null
+): void {
+  const inlineStore = getOrCreateInlineHostStore(editable);
+  if (
+    !inlineStore.active.size &&
+    !docsWithInlinePortals.has(editable.ownerDocument)
+  ) {
+    return;
+  }
+  const { active } = inlineStore;
+  if (dirtyIndices && getBlockElement) {
+    for (const [k, entry] of active) {
+      if (!entry.element.isConnected || !editable.contains(entry.element)) {
+        active.delete(k);
+      }
+    }
+    for (const i of dirtyIndices) {
+      const blockEl = getBlockElement(i);
+      if (!blockEl) continue;
+      const found = new Set<string>();
+      for (const el of blockEl.querySelectorAll<EditorDomElement>(
+        '[data-editor-decoration-portal="true"]'
+      )) {
+        if (el.closest('[data-editor]') !== editable) continue;
+        const k = el.getAttribute('data-editor-decoration-key');
+        const render = el.__edDecoRender;
+        if (!k || typeof render !== 'function') continue;
+        found.add(k);
+        active.set(k, { element: el, key: k, render });
+      }
+      for (const [k, entry] of active) {
+        if (blockEl.contains(entry.element) && !found.has(k)) {
+          active.delete(k);
+        }
+      }
+    }
+  } else {
+    active.clear();
+    for (const el of editable.querySelectorAll<EditorDomElement>(
+      '[data-editor-decoration-portal="true"]'
+    )) {
+      if (el.closest('[data-editor]') !== editable) continue;
+      const k = el.getAttribute('data-editor-decoration-key');
+      const render = el.__edDecoRender;
+      if (!k || typeof render !== 'function') continue;
+      active.set(k, { element: el, key: k, render });
+    }
+  }
+  inlineStore.publish();
+}
+
 /** Builds a `decorateTextLeaf` callback from an editor's installed runtime decorators. */
 export function createRuntimeDecorateTextLeaf(
-  editor: Editor
+  editor: Editor,
+  root?: string
 ): DOMSpec['decorateTextLeaf'] {
   const decorators = editor._runtimeDecorators;
   if (!decorators?.length) return undefined;
   return (leaf, path) => {
     const spans: LeafDecorationSpan[] = [];
+    const acceptedWholeReplaces: Array<{
+      readonly end: Point;
+      readonly start: Point;
+    }> = [];
+    let ancestors: Array<readonly [ElementNode, Path]> | null = null;
+    const getAncestors = () => {
+      if (ancestors) return ancestors;
+      ancestors = [];
+      for (let len = 1; len < path.length; len += 1) {
+        const p = path.slice(0, len);
+        const n = nodeGet(editor, p, root);
+        if (n && isElementNode(n)) ancestors.push([n, p]);
+      }
+      return ancestors;
+    };
+    let autoIdx = 0;
     for (const entry of decorators) {
-      const defaults = asObject(asObject(entry.decorate)?.attributes);
-      for (const item of readDOMItems(editor, entry, leaf, path)) {
-        if (!isObj(item)) continue;
-        const range = asObject(item.range ?? item);
-        const anchor = asObject(range?.anchor);
-        const focus = asObject(range?.focus);
-        if (
-          typeof anchor?.offset !== 'number' ||
-          typeof focus?.offset !== 'number' ||
-          (Array.isArray(anchor.path) &&
-            Array.isArray(focus.path) &&
-            (!pathEquals(anchor.path, path) || !pathEquals(focus.path, path)))
-        ) {
-          continue;
+      if (!entry) continue;
+      const batches: Array<readonly unknown[]> = [];
+      const collect = (node: Descendant, at: Path) => {
+        const items = readDOMItems(editor, entry, node, at);
+        if (items.length) batches.push(items);
+      };
+      collect(leaf, path);
+      if (entry.pluginKey !== 'code-highlight' && path.length > 1) {
+        for (const [n, p] of getAncestors()) collect(n, p);
+      }
+      if (!batches.length) continue;
+      const seen = batches.length > 1 ? new Set<string>() : null;
+      for (const batch of batches) {
+        for (const item of batch) {
+          if (!isObj(item) || item.block === true || item.kind === 'node') {
+            continue;
+          }
+          const { kind } = item;
+          if (kind === 'widget') {
+            const rawAt =
+              isObj(item.at) && 'path' in item.at
+                ? (item.at as unknown as Point)
+                : (asObject(item.range)?.anchor as Point | undefined);
+            if (
+              !rawAt ||
+              !Array.isArray(rawAt.path) ||
+              typeof rawAt.offset !== 'number' ||
+              !pathEquals(rawAt.path, path)
+            ) {
+              continue;
+            }
+            const key =
+              typeof item.key === 'string'
+                ? item.key
+                : `iw:${entry.pluginKey ?? ''}:${path.join('.')}:${rawAt.offset}:${(autoIdx += 1)}`;
+            if (seen) {
+              const dk = `w:${key}`;
+              if (seen.has(dk)) continue;
+              seen.add(dk);
+            }
+            const defaults = resolveDefaultAttributes(entry.decorate, item);
+            const { attrs, className } = flattenDecorationAttrs(
+              defaults,
+              asObject(item.attributes ?? item.attrs),
+              item.className
+            );
+            spans.push({
+              anchorOffset: rawAt.offset,
+              ...(attrs && { attrs }),
+              ...(className && { className }),
+              focusOffset: rawAt.offset,
+              key,
+              kind: 'widget',
+              ...(typeof item.render === 'function' && {
+                render: item.render as () => unknown,
+              }),
+              side: typeof item.side === 'number' ? item.side : 1,
+            });
+            continue;
+          }
+          if (kind === 'replace') {
+            const range = asObject(item.range ?? item);
+            const anchor = asObject(range?.anchor) as Point | undefined;
+            const focus = asObject(range?.focus) as Point | undefined;
+            if (
+              typeof anchor?.offset !== 'number' ||
+              typeof focus?.offset !== 'number'
+            ) {
+              continue;
+            }
+            const startPt: Point = Array.isArray(anchor.path)
+              ? anchor
+              : { offset: anchor.offset, path };
+            const endPt: Point = Array.isArray(focus.path)
+              ? focus
+              : { offset: focus.offset, path };
+            const [start, end] = orderPts(startPt, endPt);
+            if (comparePts(start, end) >= 0) continue;
+            // Whole-range first-writer arbitration prevents orphan cross-leaf tails.
+            let overlaps = false;
+            for (const prev of acceptedWholeReplaces) {
+              if (
+                comparePts(start, prev.end) < 0 &&
+                comparePts(end, prev.start) > 0
+              ) {
+                overlaps = true;
+                break;
+              }
+            }
+            if (overlaps) continue;
+            acceptedWholeReplaces.push({ end, start });
+            const sliced = sliceRangeToLeaf(path, leaf.text.length, start, end);
+            if (!sliced) continue;
+            const key =
+              typeof item.key === 'string'
+                ? item.key
+                : `ir:${entry.pluginKey ?? ''}:${path.join('.')}:${sliced[0]}-${sliced[1]}:${(autoIdx += 1)}`;
+            if (seen) {
+              const dk = `r:${key}`;
+              if (seen.has(dk)) continue;
+              seen.add(dk);
+            }
+            const defaults = resolveDefaultAttributes(entry.decorate, item, {
+              anchor: start,
+              focus: end,
+            });
+            const { attrs, className } = flattenDecorationAttrs(
+              defaults,
+              asObject(item.attributes ?? item.attrs),
+              item.className
+            );
+            spans.push({
+              anchorOffset: sliced[0],
+              atomic: item.atomic !== false,
+              ...(attrs && { attrs }),
+              ...(className && { className }),
+              focusOffset: sliced[1],
+              key,
+              kind: 'replace',
+              ...(typeof item.render === 'function' && {
+                render: item.render as () => unknown,
+              }),
+            });
+            continue;
+          }
+          if (kind !== undefined && kind !== 'mark') continue;
+          const range = asObject(item.range ?? item);
+          const anchor = asObject(range?.anchor) as Point | undefined;
+          const focus = asObject(range?.focus) as Point | undefined;
+          if (
+            typeof anchor?.offset !== 'number' ||
+            typeof focus?.offset !== 'number'
+          ) {
+            continue;
+          }
+          let aOff = anchor.offset;
+          let fOff = focus.offset;
+          let orderedRange:
+            | { readonly anchor: Point; readonly focus: Point }
+            | undefined;
+          if (Array.isArray(anchor.path) && Array.isArray(focus.path)) {
+            const [start, end] = orderPts(anchor, focus);
+            orderedRange = { anchor: start, focus: end };
+            const sliced = sliceRangeToLeaf(path, leaf.text.length, start, end);
+            if (!sliced) continue;
+            [aOff, fOff] = sliced;
+          }
+          const defaults = resolveDefaultAttributes(
+            entry.decorate,
+            item,
+            orderedRange
+          );
+          const { attrs, className } = flattenDecorationAttrs(
+            defaults,
+            asObject(item.attributes ?? item.attrs),
+            item.className
+          );
+          if (seen) {
+            const dk =
+              typeof item.key === 'string'
+                ? `m:${item.key}:${aOff}:${fOff}`
+                : `m:${aOff}:${fOff}:${className ?? ''}:${attrs ? JSON.stringify(attrs) : ''}`;
+            if (seen.has(dk)) continue;
+            seen.add(dk);
+          }
+          spans.push({
+            anchorOffset: aOff,
+            ...(attrs && { attrs }),
+            ...(className && { className }),
+            focusOffset: fOff,
+            ...(typeof item.key === 'string' && { key: item.key }),
+            kind: 'mark',
+          });
         }
-        const props = asObject(item.attributes ?? item.attrs);
-        const className = [
-          nonEmptyString(defaults?.className),
-          nonEmptyString(item.className) ?? nonEmptyString(props?.className),
-        ]
-          .filter(Boolean)
-          .join(' ');
-        const merged = { ...defaults, ...props };
-        if (isObj(defaults?.style) && isObj(props?.style)) {
-          merged.style = { ...defaults.style, ...props.style };
-        }
-        let attrs: Record<string, string> | undefined;
-        for (const [k, v] of Object.entries(merged)) {
-          if (k === 'className' || v === undefined) continue;
-          const str = attrValue(k, v);
-          if (str !== undefined) (attrs ??= {})[k] = str;
-        }
-        spans.push({
-          anchorOffset: anchor.offset,
-          ...(attrs && { attrs }),
-          ...(className && { className }),
-          focusOffset: focus.offset,
-        });
       }
     }
     return spans;
@@ -382,11 +767,13 @@ export function createRuntimeDecorateTextLeaf(
 }
 
 export function createRuntimeNodeDecoratorSync({
+  editable,
   editor,
   root,
   runtimeDecorators,
   slotView,
 }: {
+  readonly editable?: HTMLElement;
   readonly editor: Editor;
   readonly root: string | undefined;
   readonly runtimeDecorators: readonly RuntimeDecorator[];
@@ -395,7 +782,17 @@ export function createRuntimeNodeDecoratorSync({
   const nodeDecorators = runtimeDecorators.filter(({ decorate }) =>
     hasDecoratorKind(decorate, 'node')
   );
+  const inlineStore = editable ? getOrCreateInlineHostStore(editable) : null;
   let applied = new Map<HTMLElement, Map<string, string>>();
+  const syncInlinePortals = (dirtyIndices: Iterable<number> | null) => {
+    if (editable) {
+      syncInlineDecorationPortals(
+        editable,
+        slotView.getBlockElement,
+        dirtyIndices
+      );
+    }
+  };
   const collectBlock = (
     i: number,
     block: Descendant,
@@ -436,9 +833,11 @@ export function createRuntimeNodeDecoratorSync({
     }
   };
   return {
-    clear: () => applied.clear(),
+    clear: () => {
+      applied.clear();
+      inlineStore?.clear();
+    },
     sync(dirty?: Iterable<number> | readonly ChunkDiffSpan[] | null) {
-      if (!nodeDecorators.length) return;
       let dirtyIndices: Iterable<number> | null = null;
       if (Array.isArray(dirty)) {
         if (dirty.length && typeof dirty[0] === 'object') {
@@ -464,6 +863,8 @@ export function createRuntimeNodeDecoratorSync({
       } else if (dirty) {
         dirtyIndices = dirty as Iterable<number>;
       }
+      syncInlinePortals(dirtyIndices);
+      if (!nodeDecorators.length) return;
       if (dirtyIndices) {
         const desired = new Map<HTMLElement, Map<string, string>>();
         const touched = new Set<HTMLElement>();
@@ -516,16 +917,475 @@ export function createRuntimeNodeDecoratorSync({
 }
 
 const commentAttr = /^data-comment(?:-ids?|-active)?$/;
+const BLOCK_OR_HIDDEN_DISPLAY_RE = /(?:^|;)\s*display\s*:\s*(?:block|none)\b/i;
+const BLANK_GIF =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+const createEdgeBuffer = (
+  doc: Document,
+  side: 'after' | 'before',
+  offset: number
+) => {
+  const img = doc.createElement('img');
+  img.setAttribute('data-editor-deco-buffer', side);
+  img.setAttribute('data-editor-slice-offset', String(offset));
+  img.setAttribute('aria-hidden', 'true');
+  img.setAttribute('alt', '');
+  img.src = BLANK_GIF;
+  img.style.cssText =
+    'display:inline;width:0;height:0;vertical-align:top;pointer-events:none';
+  return img;
+};
+
+const createEmptyZeroWidthSpan = (doc: Document, emptyBlock: boolean) => {
+  const zw = doc.createElement('span');
+  zw.setAttribute('data-editor-zero-width', emptyBlock ? 'n' : 'z');
+  zw.setAttribute('data-editor-length', '0');
+  zw.append(emptyBlock ? doc.createElement('br') : '\uFEFF');
+  return zw;
+};
+
+const DECO_INLINE_SEL = `[${ATTR_LEAF_SLICE}],[${ATTR_DECORATION_REPLACE}],[${ATTR_DECORATION_WIDGET}]`;
+
+function leafHostsIn(container: HTMLElement): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const walk = (el: HTMLElement) => {
+    for (const ch of el.children as Iterable<HTMLElement>) {
+      if (isTextHost(ch)) out.push(ch);
+      else if (!isElOrWidgetDom(ch)) walk(ch);
+    }
+  };
+  walk(container);
+  return out;
+}
+
+function textChildIndexAtOrdinal(
+  children: readonly Descendant[],
+  ordinal: number
+): number {
+  for (let i = 0, rem = ordinal; i < children.length; i += 1) {
+    if (!isElementNode(children[i])) {
+      if (rem === 0) return i;
+      rem -= 1;
+    }
+  }
+  return -1;
+}
+
+function textOrdinalForChildIndex(
+  children: readonly Descendant[],
+  childIdx: number
+): number {
+  let ord = 0;
+  for (let i = 0; i < childIdx && i < children.length; i += 1) {
+    if (!isElementNode(children[i])) ord += 1;
+  }
+  return ord;
+}
+
+function numAttr(el: Element, name: string): number {
+  const raw = getAttr(el, name);
+  const v = raw === null ? Number.NaN : Number(raw);
+  return Number.isFinite(v) ? v : -1;
+}
+
+function domTextLen(t: globalThis.Text): number {
+  const p = t.parentElement;
+  if (!p) return t.length;
+  if (isZeroWidth(p)) return 0;
+  const d = getAttr(p, 'data-editor-length');
+  const v = d === null ? -1 : +d;
+  return v >= 0 ? v : t.length;
+}
+
+function resolveSlicePartOffset(part: Element, atEnd: boolean): number {
+  const buf = numAttr(part, 'data-editor-slice-offset');
+  if (buf >= 0) return buf;
+  if (hasAttr(part, ATTR_LEAF_SLICE)) {
+    return numAttr(
+      part,
+      atEnd ? 'data-editor-slice-end' : 'data-editor-slice-start'
+    );
+  }
+  if (hasAttr(part, ATTR_DECORATION_REPLACE)) {
+    return numAttr(
+      part,
+      atEnd ? 'data-editor-replace-end' : 'data-editor-replace-start'
+    );
+  }
+  if (hasAttr(part, ATTR_DECORATION_WIDGET)) {
+    return numAttr(part, 'data-editor-widget-offset');
+  }
+  if (isZeroWidth(part)) return 0;
+  return -1;
+}
+
+function fromSliceHost(
+  host: HTMLElement,
+  node: Node,
+  offset: number
+): number | null {
+  if (node === host) {
+    const kids = host.childNodes;
+    if (!kids.length) return 0;
+    if (offset < kids.length) {
+      const at = kids[offset];
+      if (at.nodeType === 1) {
+        const v = resolveSlicePartOffset(at as Element, false);
+        if (v >= 0) return v;
+      }
+    }
+    if (offset > 0) {
+      const prev = kids[Math.min(offset, kids.length) - 1];
+      if (prev.nodeType === 1) {
+        const v = resolveSlicePartOffset(prev as Element, true);
+        if (v >= 0) return v;
+      }
+    }
+    return 0;
+  }
+  const el = elOf(node);
+  const part = el?.closest<HTMLElement>(DECO_INLINE_SEL);
+  if (!part || !host.contains(part)) return null;
+  if (hasAttr(part, ATTR_LEAF_SLICE)) {
+    const start = numAttr(part, 'data-editor-slice-start');
+    const end = numAttr(part, 'data-editor-slice-end');
+    if (start < 0 || end < 0) return null;
+    if (isTextDOM(node)) {
+      const texts: globalThis.Text[] = [];
+      collectTextNodesInSubtree(part, texts);
+      let acc = 0;
+      for (const t of texts) {
+        if (t === node) {
+          return Math.max(start, Math.min(end, start + acc + offset));
+        }
+        acc += domTextLen(t);
+      }
+      return Math.max(start, Math.min(end, start + offset));
+    }
+    return offset > 0 ? end : start;
+  }
+  const v = resolveSlicePartOffset(part, offset > 0);
+  return v >= 0 ? v : null;
+}
+
+function toSliceHost(
+  host: HTMLElement,
+  offset: number,
+  preferAfter: boolean
+): readonly [Node, number] | null {
+  const kids = host.childNodes;
+  let fallback: readonly [Node, number] | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  const noteFallback = (dist: number, pt: readonly [Node, number]) => {
+    if (dist < bestDist) {
+      bestDist = dist;
+      fallback = pt;
+    }
+  };
+  for (let i = 0; i < kids.length; i += 1) {
+    const ch = kids[i];
+    if (ch.nodeType !== 1) continue;
+    const el = ch as HTMLElement;
+    const bufSide = getAttr(el, 'data-editor-deco-buffer');
+    if (bufSide) {
+      const bo = numAttr(el, 'data-editor-slice-offset');
+      if (bo >= 0) {
+        const pt: readonly [Node, number] = [
+          host,
+          bufSide === 'after' ? i + 1 : i,
+        ];
+        if (offset === bo) {
+          const nextEl =
+            kids[i + 1]?.nodeType === 1 ? (kids[i + 1] as Element) : null;
+          const hasNextSlice = Boolean(
+            preferAfter &&
+            bufSide === 'before' &&
+            nextEl &&
+            hasAttr(nextEl, ATTR_LEAF_SLICE) &&
+            numAttr(nextEl, 'data-editor-slice-start') === bo
+          );
+          if (!hasNextSlice) return pt;
+        }
+        noteFallback(Math.abs(offset - bo), pt);
+      }
+      continue;
+    }
+    if (hasAttr(el, ATTR_LEAF_SLICE)) {
+      const s = numAttr(el, 'data-editor-slice-start');
+      const e = numAttr(el, 'data-editor-slice-end');
+      if (s < 0 || e < 0) continue;
+      const texts: globalThis.Text[] = [];
+      collectTextNodesInSubtree(el, texts);
+      const pointAtLocal = (local: number): readonly [Node, number] => {
+        if (!texts.length) return [el, 0];
+        let rem = local;
+        for (let ti = 0; ti < texts.length; ti += 1) {
+          const t = texts[ti];
+          const len = domTextLen(t);
+          if (
+            rem < len ||
+            (rem === len && (!preferAfter || ti === texts.length - 1))
+          ) {
+            return [t, Math.min(rem, t.length)];
+          }
+          rem -= len;
+        }
+        const last = texts.at(-1);
+        return last ? [last, last.length] : [el, 0];
+      };
+      if (offset >= s && offset <= e) {
+        if (preferAfter && offset === e) {
+          let hasLaterAtEnd = false;
+          for (let j = i + 1; j < kids.length; j += 1) {
+            const k = kids[j];
+            if (
+              k.nodeType === 1 &&
+              hasAttr(k as Element, ATTR_LEAF_SLICE) &&
+              numAttr(k as Element, 'data-editor-slice-start') === e
+            ) {
+              hasLaterAtEnd = true;
+              break;
+            }
+          }
+          if (hasLaterAtEnd) continue;
+        }
+        return pointAtLocal(offset - s);
+      }
+      noteFallback(
+        offset < s ? s - offset : offset - e,
+        pointAtLocal(offset < s ? 0 : e - s)
+      );
+      continue;
+    }
+    if (hasAttr(el, ATTR_DECORATION_REPLACE)) {
+      const rs = numAttr(el, 'data-editor-replace-start');
+      const re = numAttr(el, 'data-editor-replace-end');
+      if (rs >= 0 && re >= 0) {
+        noteFallback(
+          offset < rs ? rs - offset : offset > re ? offset - re : 0,
+          [host, offset <= rs ? i : i + 1]
+        );
+      }
+      continue;
+    }
+    if (isZeroWidth(el)) {
+      const zwPt = resolveTextHostPoint(el, 0);
+      if (zwPt) return zwPt;
+    }
+  }
+  return fallback ?? [host, 0];
+}
+
+const inlineSlicePointOps: InlineSlicePointOps = {
+  fromDOM(blockEl, node, offset, resolveChain) {
+    const directTextHost = elOf(node)?.closest<HTMLElement>(
+      '[data-editor-node="text"]'
+    );
+    if (!directTextHost || !blockEl.contains(directTextHost)) return null;
+    const owner = resolveChain(directTextHost.parentElement);
+    if (!owner) return null;
+    const ord = leafHostsIn(getContentContainer(owner.domEl)).indexOf(
+      directTextHost
+    );
+    const childIdx =
+      ord !== -1 ? textChildIndexAtOrdinal(owner.model.children, ord) : -1;
+    const leaf = childIdx >= 0 ? owner.model.children[childIdx] : null;
+    if (!leaf || !isTextNode(leaf)) return null;
+    if (directTextHost.querySelector(DECO_INLINE_SEL)) {
+      const sliceOff = fromSliceHost(directTextHost, node, offset);
+      if (sliceOff !== null) {
+        return {
+          offset: clampOffset(sliceOff, leaf.text.length),
+          path: [...owner.path, childIdx],
+        };
+      }
+    } else if (isTextDOM(node)) {
+      const hostTexts: globalThis.Text[] = [];
+      collectTextNodesInSubtree(directTextHost, hostTexts);
+      let acc = 0;
+      for (const t of hostTexts) {
+        if (t === node) {
+          return {
+            offset: clampOffset(
+              acc + (domTextLen(t) ? offset : 0),
+              leaf.text.length
+            ),
+            path: [...owner.path, childIdx],
+          };
+        }
+        acc += domTextLen(t);
+      }
+    }
+    return null;
+  },
+  toDOM(container, model, index, offset, preferAfter) {
+    const targetLeaf = model.children[index];
+    if (!targetLeaf || !isTextNode(targetLeaf)) return null;
+    const hosts = leafHostsIn(container);
+    const ord = textOrdinalForChildIndex(model.children, index);
+    const textHost = hosts[ord];
+    if (!textHost) return null;
+    const clamped = clampOffset(offset, targetLeaf.text.length);
+    if (textHost.querySelector(DECO_INLINE_SEL)) {
+      const slicePt = toSliceHost(textHost, clamped, preferAfter);
+      if (slicePt) return slicePt;
+    }
+    const hostTexts: globalThis.Text[] = [];
+    collectTextNodesInSubtree(textHost, hostTexts);
+    if (hostTexts.length) {
+      let rem = clamped;
+      for (let ti = 0; ti < hostTexts.length; ti += 1) {
+        const t = hostTexts[ti];
+        const len = domTextLen(t);
+        if (
+          rem < len ||
+          (rem === len && (!preferAfter || ti === hostTexts.length - 1))
+        ) {
+          return [t, len ? Math.min(rem, t.length) : t.length];
+        }
+        rem -= len;
+      }
+      const last = hostTexts.at(-1);
+      return last ? [last, last.length] : null;
+    }
+    return null;
+  },
+};
 
 export function renderDecoratedLeaf(
   doc: Document,
   text: string,
   spans: readonly LeafDecorationSpan[],
-  ids: Set<string>
+  ids: Set<string>,
+  emptyBlock = false
 ): DocumentFragment {
+  setInlineSlicePointOps(inlineSlicePointOps);
   const frag = doc.createDocumentFragment();
-  const cuts = new Set([0, text.length]);
-  const ranges = spans
+  const markSpans: LeafDecorationSpan[] = [];
+  const rawReplaces: Array<{
+    readonly end: number;
+    readonly key: string;
+    readonly span: LeafDecorationSpan;
+    readonly start: number;
+  }> = [];
+  const rawWidgets: Array<{
+    readonly key: string;
+    readonly offset: number;
+    readonly side: number;
+    readonly span: LeafDecorationSpan;
+  }> = [];
+  let autoKey = 0;
+  for (const span of spans) {
+    if (span.kind === 'replace') {
+      const start = Math.max(0, Math.min(span.anchorOffset, span.focusOffset));
+      const end = Math.min(
+        text.length,
+        Math.max(span.anchorOffset, span.focusOffset)
+      );
+      if (end > start) {
+        autoKey += 1;
+        rawReplaces.push({
+          end,
+          key: span.key ?? `ir-${start}-${end}-${autoKey}`,
+          span,
+          start,
+        });
+      }
+    } else if (span.kind === 'widget') {
+      const offset = Math.max(0, Math.min(text.length, span.anchorOffset));
+      autoKey += 1;
+      rawWidgets.push({
+        key: span.key ?? `iw-${offset}-${autoKey}`,
+        offset,
+        side: typeof span.side === 'number' ? span.side : 1,
+        span,
+      });
+    } else {
+      markSpans.push(span);
+    }
+  }
+
+  const replaces = resolveInlineReplaceWinners(rawReplaces);
+  const hasInlineItems = replaces.length > 0 || rawWidgets.length > 0;
+
+  const widgets = hasInlineItems
+    ? rawWidgets
+        .filter(
+          (w) =>
+            !replaces.some(
+              (r) =>
+                (w.offset > r.start && w.offset < r.end) ||
+                (w.offset === r.start && w.side > 0) ||
+                (w.offset === r.end && w.side < 0)
+            )
+        )
+        .sort((a, b) => a.offset - b.offset || a.side - b.side)
+    : [];
+
+  const createWidgetHost = (w: (typeof widgets)[number]) => {
+    const el = doc.createElement('span') as EditorDomElement;
+    const semantic: Record<string, string | undefined> = {
+      contenteditable: 'false',
+      'data-editor-decoration': 'true',
+      'data-editor-decoration-key': w.key,
+      'data-editor-decoration-side': String(w.side),
+      'data-editor-decoration-widget': 'true',
+      'data-editor-widget-offset': String(w.offset),
+    };
+    if (typeof w.span.render === 'function') {
+      semantic['data-editor-decoration-portal'] = 'true';
+      semantic['data-foreign-surface'] = 'foreign-widget';
+      el.__edKey = w.key;
+      el.__edDecoRender = w.span.render;
+      docsWithInlinePortals.add(doc);
+    }
+    applyAttrs(
+      el,
+      { attrs: w.span.attrs, className: w.span.className },
+      semantic
+    );
+    return el;
+  };
+
+  const createReplaceHost = (r: (typeof replaces)[number]) => {
+    const el = doc.createElement('span') as EditorDomElement;
+    const semantic: Record<string, string | undefined> = {
+      contenteditable: 'false',
+      'data-editor-decoration': 'true',
+      'data-editor-decoration-key': r.key,
+      'data-editor-decoration-replace': 'true',
+      'data-editor-replace-atomic': r.span.atomic === false ? 'false' : 'true',
+      'data-editor-replace-end': String(r.end),
+      'data-editor-replace-start': String(r.start),
+    };
+    if (typeof r.span.render === 'function') {
+      semantic['data-editor-decoration-portal'] = 'true';
+      semantic['data-foreign-surface'] = 'foreign-widget';
+      el.__edKey = r.key;
+      el.__edDecoRender = r.span.render;
+      docsWithInlinePortals.add(doc);
+    }
+    applyAttrs(
+      el,
+      { attrs: r.span.attrs, className: r.span.className },
+      semantic
+    );
+    return el;
+  };
+
+  if (!text) {
+    for (const w of widgets) {
+      if (w.side < 0) frag.append(createWidgetHost(w));
+    }
+    frag.append(createEmptyZeroWidthSpan(doc, emptyBlock));
+    for (const w of widgets) {
+      if (w.side >= 0) frag.append(createWidgetHost(w));
+    }
+    return frag;
+  }
+
+  const markRanges = markSpans
     .flatMap((span, order) => {
       const start = Math.max(0, Math.min(span.anchorOffset, span.focusOffset));
       const end = Math.min(
@@ -533,98 +1393,181 @@ export function renderDecoratedLeaf(
         Math.max(span.anchorOffset, span.focusOffset)
       );
       if (end <= start) return [];
-      cuts.add(start);
-      cuts.add(end);
       const comments =
         span.attrs?.['data-comment-id']?.split(/\s+/).filter(Boolean) ?? [];
       for (const id of comments) ids.add(id);
-      return [{ start, end, span, comments, order }];
+      return [{ comments, end, order, span, start }];
     })
     .sort((a, b) => a.start - b.start);
-  let active: typeof ranges = [];
-  let cursor = 0;
-  let start = 0;
-  for (const end of [...cuts].sort((a, b) => a - b)) {
-    if (end <= start) continue;
-    active = active.filter((r) => r.end > start);
-    while (cursor < ranges.length && ranges[cursor].start <= start) {
-      active.push(ranges[cursor]);
-      cursor += 1;
+
+  const emitMarkSegment = (
+    segStart: number,
+    segEnd: number,
+    annotateSlice: boolean
+  ) => {
+    if (segEnd <= segStart) return;
+    const cuts = new Set([segStart, segEnd]);
+    for (const r of markRanges) {
+      if (r.end <= segStart || r.start >= segEnd) continue;
+      cuts.add(Math.max(segStart, r.start));
+      cuts.add(Math.min(segEnd, r.end));
     }
-    active.sort((a, b) => a.order - b.order);
-    const layers = new Map<
-      string,
-      {
-        attrs: Record<string, string | undefined>;
-        semantic: Record<string, string | undefined>;
-        classes: string[];
-      }
-    >();
-    for (const { span, comments } of active) {
-      for (const id of comments.length ? comments : ['']) {
-        let layer = layers.get(id);
-        if (!layer) {
-          layer = {
-            attrs: {},
-            semantic: { 'data-editor-decoration': 'true' },
-            classes: [],
-          };
-          layers.set(id, layer);
-          if (id) {
-            Object.assign(layer.semantic, {
-              'data-comment': 'true',
-              'data-comment-id': id,
-            });
-          }
+    let start = segStart;
+    for (const end of [...cuts].sort((a, b) => a - b)) {
+      if (end <= start) continue;
+      const active = markRanges
+        .filter((r) => r.start <= start && r.end >= end)
+        .sort((a, b) => a.order - b.order);
+      const layers = new Map<
+        string,
+        {
+          attrs: Record<string, string | undefined>;
+          classes: string[];
+          semantic: Record<string, string | undefined>;
         }
-        if (span.className) layer.classes.push(span.className);
-        for (const [key, value] of Object.entries(span.attrs ?? {})) {
-          if (value === undefined) continue;
-          if (id && commentAttr.test(key)) {
-            if (
-              key === 'data-comment-active' &&
-              (value === 'true' || value === '')
-            ) {
-              layer.semantic[key] = 'true';
+      >();
+      for (const { comments, span } of active) {
+        for (const id of comments.length ? comments : ['']) {
+          let layer = layers.get(id);
+          if (!layer) {
+            layer = {
+              attrs: {},
+              classes: [],
+              semantic: { 'data-editor-decoration': 'true' },
+            };
+            layers.set(id, layer);
+            if (id) {
+              Object.assign(layer.semantic, {
+                'data-comment': 'true',
+                'data-comment-id': id,
+              });
             }
-          } else if (
-            commentAttr.test(key) ||
-            /^data-(editor-(node$|inactive-selection$|authored-)|authored(-|$))/.test(
-              key
-            )
-          ) {
-            const prev = layer.semantic[key];
-            layer.semantic[key] =
-              !id &&
-              prev &&
-              /^data-(editor-authored-(kind|groups|author|change)|authored-changes)$/.test(
+          }
+          if (span.className) layer.classes.push(span.className);
+          for (const [key, value] of Object.entries(span.attrs ?? {})) {
+            if (value === undefined) continue;
+            if (id && commentAttr.test(key)) {
+              if (
+                key === 'data-comment-active' &&
+                (value === 'true' || value === '')
+              ) {
+                layer.semantic[key] = 'true';
+              }
+            } else if (
+              commentAttr.test(key) ||
+              /^data-(editor-(node$|inactive-selection$|authored-)|authored(-|$))/.test(
                 key
               )
-                ? [
-                    ...new Set(`${prev} ${value}`.split(' ').filter(Boolean)),
-                  ].join(' ')
-                : value;
-          } else layer.attrs[key] = value;
+            ) {
+              const prev = layer.semantic[key];
+              layer.semantic[key] =
+                !id &&
+                prev &&
+                /^data-(editor-authored-(kind|groups|author|change)|authored-changes)$/.test(
+                  key
+                )
+                  ? [
+                      ...new Set(`${prev} ${value}`.split(' ').filter(Boolean)),
+                    ].join(' ')
+                  : value;
+            } else layer.attrs[key] = value;
+          }
         }
       }
+      let chunk: Node = doc.createTextNode(text.slice(start, end));
+      const wrap = (id: string) => {
+        const layer = layers.get(id);
+        if (!layer) return;
+        const span = doc.createElement('span');
+        applyAttrs(
+          span,
+          { attrs: layer.attrs, className: layer.classes.join(' ') },
+          layer.semantic
+        );
+        span.append(chunk);
+        chunk = span;
+      };
+      wrap('');
+      for (const id of [...layers.keys()].reverse()) if (id) wrap(id);
+      if (annotateSlice) {
+        const sliceEl =
+          chunk.nodeType === 1
+            ? (chunk as HTMLElement)
+            : (() => {
+                const s = doc.createElement('span');
+                s.append(chunk);
+                return s;
+              })();
+        sliceEl.setAttribute('data-editor-leaf-slice', 'true');
+        sliceEl.setAttribute('data-editor-slice-start', String(start));
+        sliceEl.setAttribute('data-editor-slice-end', String(end));
+        chunk = sliceEl;
+      }
+      frag.append(chunk);
+      start = end;
     }
-    let chunk: Node = doc.createTextNode(text.slice(start, end));
-    const wrap = (id: string) => {
-      const layer = layers.get(id);
-      if (!layer) return;
-      const span = doc.createElement('span');
-      applyAttrs(
-        span,
-        { attrs: layer.attrs, className: layer.classes.join(' ') },
-        layer.semantic
-      );
-      span.append(chunk);
-      chunk = span;
-    };
-    wrap('');
-    for (const id of [...layers.keys()].reverse()) if (id) wrap(id);
-    frag.append(chunk);
-    start = end;
+  };
+
+  if (!hasInlineItems) {
+    emitMarkSegment(0, text.length, false);
+    return frag;
+  }
+
+  const widgetsByOffset = new Map<number, Array<(typeof widgets)[number]>>();
+  for (const w of widgets) {
+    getOrInit(widgetsByOffset, w.offset, () => []).push(w);
+  }
+  const emitWidgetsAt = (offset: number, pred: (side: number) => boolean) => {
+    const list = widgetsByOffset.get(offset);
+    if (!list) return;
+    for (const w of list) {
+      if (pred(w.side)) frag.append(createWidgetHost(w));
+    }
+  };
+  const emitGapWithWidgets = (gapStart: number, gapEnd: number) => {
+    if (gapEnd <= gapStart) return;
+    const cuts = new Set([gapStart, gapEnd]);
+    for (const w of widgets) {
+      if (w.offset > gapStart && w.offset < gapEnd) cuts.add(w.offset);
+    }
+    const sorted = [...cuts].sort((a, b) => a - b);
+    for (let i = 0; i < sorted.length - 1; i += 1) {
+      const a = sorted[i];
+      const b = sorted[i + 1];
+      if (i > 0) emitWidgetsAt(a, () => true);
+      emitMarkSegment(a, b, true);
+    }
+  };
+
+  let cursor = 0;
+  let prevWasReplace = false;
+  for (const r of replaces) {
+    if (r.start > cursor) {
+      if (cursor === 0) emitWidgetsAt(0, () => true);
+      emitGapWithWidgets(cursor, r.start);
+      prevWasReplace = false;
+    }
+    emitWidgetsAt(r.start, (side) =>
+      cursor === 0 && r.start === 0 ? true : side < 0
+    );
+    const blockOrHidden = BLOCK_OR_HIDDEN_DISPLAY_RE.test(
+      r.span.attrs?.style ?? ''
+    );
+    if (!blockOrHidden && (r.start === 0 || prevWasReplace)) {
+      frag.append(createEdgeBuffer(doc, 'before', r.start));
+    }
+    frag.append(createReplaceHost(r));
+    if (!blockOrHidden && r.end === text.length) {
+      frag.append(createEdgeBuffer(doc, 'after', r.end));
+    }
+    emitWidgetsAt(r.end, (side) => (r.end === text.length ? true : side >= 0));
+    cursor = r.end;
+    prevWasReplace = true;
+  }
+  if (cursor < text.length) {
+    if (cursor === 0) emitWidgetsAt(0, () => true);
+    emitGapWithWidgets(cursor, text.length);
+    emitWidgetsAt(text.length, () => true);
   }
   return frag;
 }

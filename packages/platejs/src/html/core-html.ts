@@ -171,12 +171,37 @@ const SIMPLE_FAST_SPEC_TAGS =
   /*#__PURE__*/
   words('blockquote div h1 h2 h3 h4 h5 h6 li ol p pre ul');
 
-/** Inline decoration range rendered inside a text leaf's HTML output. */
+/** Inline decoration range or widget rendered inside a text leaf's DOM or HTML output. */
 export interface LeafDecorationSpan {
   readonly anchorOffset: number;
+  readonly atomic?: boolean;
   readonly attrs?: Readonly<Record<string, string | undefined>>;
   readonly className?: string;
   readonly focusOffset: number;
+  readonly key?: string;
+  readonly kind?: 'mark' | 'replace' | 'widget';
+  readonly render?: () => unknown;
+  readonly side?: number;
+}
+
+/** First-writer non-overlapping arbitration for inline replace intervals, sorted by start offset. */
+export function resolveInlineReplaceWinners<
+  T extends { readonly end: number; readonly start: number },
+>(replaces: readonly T[]): T[] {
+  const winners: T[] = [];
+  for (const item of replaces) {
+    if (item.end <= item.start) continue;
+    let overlaps = false;
+    for (const prev of winners) {
+      if (item.start < prev.end && item.end > prev.start) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (!overlaps) winners.push(item);
+  }
+  winners.sort((a, b) => a.start - b.start || a.end - b.end);
+  return winners;
 }
 
 /** Custom element, leaf, and text decoration callbacks for HTML serialization. */

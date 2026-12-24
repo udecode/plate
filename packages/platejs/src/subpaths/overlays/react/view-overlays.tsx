@@ -63,9 +63,9 @@ import {
   isCollapsedSelection,
   orderedSelectionPoints,
 } from '../../../dom/input-helpers';
-import { bindDecoratedPoints } from '../../../dom/input/decorated-points';
 import {
   buildRuntimeDecoratorPluginCtx,
+  createRuntimeDecorateTextLeaf,
   hasDecoratorKind,
   invalidateRuntimeItems,
   isRuntimeDecoratorObserved,
@@ -75,6 +75,7 @@ import {
   runtimeDecoratorOps,
   serializeStyleAttr,
   subscribeRuntimeDecoratorRefresh,
+  syncInlineDecorationPortals,
 } from '../../../dom/mount-decorators';
 import { caretPointFromCoords } from '../../../dom/pointer';
 import { toDOMPoint } from '../../../dom/reconciler';
@@ -401,9 +402,7 @@ function createPlateRuntimeDecorateTextLeaf(
   editor: Editor,
   root?: string
 ): NonNullable<DOMSpec['decorateTextLeaf']> | undefined {
-  if (!editor._runtimeDecorators?.length) return undefined;
-  return (leaf, path) =>
-    readMergedRuntimeLeafDecorations(editor, leaf, path, root);
+  return createRuntimeDecorateTextLeaf(editor, root);
 }
 
 function createExternalRuntimeDecorationReader(
@@ -483,7 +482,9 @@ function adaptRuntimeBlockDecorator(
     read: ({ editor, entry }) =>
       readRuntimeItems(editor, pluginKey, decorate, ...entry).filter(
         (item): item is StructuralDecorationItem =>
-          isObj(item) && (item.kind === 'widget' || item.kind === 'replace')
+          isObj(item) &&
+          item.block === true &&
+          (item.kind === 'widget' || item.kind === 'replace')
       ),
   };
   byPlugin.set(cacheKey, adapted);
@@ -621,15 +622,6 @@ function compileStructuralDecorations(
       inlineByRelPath: new Map(),
       version,
     }));
-  const inlineAt = (path: Path) => {
-    const b = blockAt(path[0]);
-    b.hasInline = true;
-    return getOrInit(
-      b.inlineByRelPath,
-      path.slice(1).join(','),
-      (): Inline => ({ replaces: [], widgets: [] })
-    );
-  };
   const addMark = (path: Path, start: number, end: number, mark: Mark) => {
     if (end <= start) return;
     const key = path.join(',');
@@ -732,7 +724,6 @@ function compileStructuralDecorations(
             !Array.isArray(atPt.path) ||
             atPt.path.length < 2 ||
             typeof atPt.offset !== 'number' ||
-            typeof item.render !== 'function' ||
             !validIdx(atPt.path[0])
           ) {
             continue;
@@ -741,12 +732,20 @@ function compileStructuralDecorations(
             needsFullRecompile = true;
             break;
           }
-          inlineAt(atPt.path).widgets.push({
-            attributes: item.attributes,
-            key: item.key ?? nextKey('iw'),
-            offset: atPt.offset,
-            path: atPt.path,
-            render: item.render,
+          const { attrs, className } = readMarkAttrs(
+            item.attributes,
+            item.className,
+            true
+          );
+          const key = item.key ?? nextKey('iw');
+          getOrInit(markSpansByLeafPath, atPt.path.join(','), () => []).push({
+            anchorOffset: atPt.offset,
+            ...(attrs && { attrs }),
+            ...(className && { className }),
+            focusOffset: atPt.offset,
+            key,
+            kind: 'widget',
+            ...(typeof item.render === 'function' && { render: item.render }),
             side,
           });
         } else if (kind === 'replace' && !item.block) {
@@ -765,15 +764,33 @@ function compileStructuralDecorations(
             needsFullRecompile = true;
             break;
           }
-          const rep = {
-            attributes: item.attributes,
-            endOffset: end.offset,
-            key: item.key ?? nextKey('ir'),
-            path: start.path,
-            render: item.render,
-            startOffset: start.offset,
-          };
-          inlineAt(start.path).replaces.push(rep);
+          const { attrs, className } = readMarkAttrs(
+            item.attributes,
+            item.className,
+            true
+          );
+          const key = item.key ?? nextKey('ir');
+          const atomic = item.atomic !== false;
+          getOrInit(markSpansByLeafPath, start.path.join(','), () => []).push({
+            anchorOffset: start.offset,
+            atomic,
+            ...(attrs && { attrs }),
+            ...(className && { className }),
+            focusOffset: end.offset,
+            key,
+            kind: 'replace',
+            ...(typeof item.render === 'function' && { render: item.render }),
+          });
+          if (atomic) {
+            atomicIntervals.push({
+              attributes: item.attributes,
+              endOffset: end.offset,
+              key,
+              path: start.path,
+              render: item.render,
+              startOffset: start.offset,
+            });
+          }
         } else if (kind === undefined || kind === 'mark') {
           const { anchor, focus } = item.range ?? item;
           if (!Array.isArray(anchor?.path) || !Array.isArray(focus?.path)) {
@@ -861,7 +878,7 @@ function compileStructuralDecorations(
             .join(',')
         : '';
       parts.push(
-        `${leafKey}:${s.anchorOffset}-${s.focusOffset}:${s.className ?? ''}:${aSig}`
+        `${leafKey}:${s.kind ?? 'm'}:${s.key ?? ''}:${s.anchorOffset}-${s.focusOffset}:${s.side ?? ''}:${s.className ?? ''}:${aSig}`
       );
     }
   }
@@ -908,104 +925,6 @@ function compileStructuralDecorations(
   return compiled;
 }
 
-function renderDecoratedLeafPieces(
-  text: string,
-  relPathStr: string,
-  replaces: readonly CompiledInlineReplace[],
-  widgets: readonly CompiledInlineWidget[]
-): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
-  const emitWidgets = (pos: number, before: boolean) => {
-    for (const w of widgets) {
-      if (w.offset === pos && (before ? w.side < 0 : w.side >= 0)) {
-        out.push(
-          createElement(
-            'span',
-            decoHostProps(w.key, {
-              'data-editor-decoration-offset': w.offset,
-              'data-editor-decoration-side': w.side,
-              'data-editor-decoration-widget': 'true',
-              'data-editor-leaf-rel-path': relPathStr,
-              key: `iw-${w.key}`,
-            }),
-            w.render()
-          )
-        );
-      }
-    }
-  };
-  const pushSlice = (key: string, slice: string, child: React.ReactNode) =>
-    out.push(
-      createElement(
-        'span',
-        {
-          'data-editor-leaf-rel-path': relPathStr,
-          'data-editor-leaf-slice': slice,
-          key,
-        },
-        child
-      )
-    );
-
-  if (!text.length) {
-    emitWidgets(0, true);
-    pushSlice(
-      `sl-${relPathStr}-0`,
-      '0:0',
-      createElement('br', { 'data-editor-br': 'true' })
-    );
-    emitWidgets(0, false);
-    return out;
-  }
-
-  let pos = 0;
-  let repIdx = 0;
-  while (pos < text.length) {
-    emitWidgets(pos, true);
-    const rep =
-      repIdx < replaces.length && replaces[repIdx].startOffset === pos
-        ? replaces[repIdx]
-        : null;
-    if (rep) {
-      repIdx += 1;
-      out.push(
-        createElement(
-          'span',
-          decoHostProps(rep.key, {
-            'data-editor-decoration-replace': 'true',
-            'data-editor-leaf-rel-path': relPathStr,
-            'data-editor-replace-end': rep.endOffset,
-            'data-editor-replace-start': rep.startOffset,
-            key: `ir-${rep.key}`,
-          }),
-          rep.render?.() ?? null
-        )
-      );
-      pos = Math.min(text.length, rep.endOffset);
-      if (pos < text.length) emitWidgets(pos, false);
-      continue;
-    }
-    let next = text.length;
-    if (repIdx < replaces.length && replaces[repIdx].startOffset > pos) {
-      next = Math.min(next, replaces[repIdx].startOffset);
-    }
-    for (const w of widgets) {
-      if (w.offset > pos && w.offset < next) next = w.offset;
-    }
-    if (next <= pos) break;
-    pushSlice(
-      `sl-${relPathStr}-${pos}-${next}`,
-      `${pos}:${next}`,
-      text.slice(pos, next)
-    );
-    pos = next;
-    if (pos < text.length) emitWidgets(pos, false);
-  }
-  emitWidgets(text.length, true);
-  emitWidgets(text.length, false);
-  return out;
-}
-
 const renderBlockWidgetEl = (w: CompiledBlockWidget) =>
   createElement(
     'div',
@@ -1024,7 +943,7 @@ function DecoratedBlockPortal({
   blockIndex,
   editor,
   hole,
-  readOnly,
+  readOnly: _readOnly,
   redrawGen: _redrawGen,
   WidgetComponent,
 }: {
@@ -1036,100 +955,56 @@ function DecoratedBlockPortal({
   readonly redrawGen?: number;
   readonly WidgetComponent: React.ComponentType<WidgetComponentProps<any>>;
 }): React.ReactNode {
-  const { fold, hasInline } = blockDeco;
+  const { fold } = blockDeco;
   const { contentDOM } = hole;
   const hostEl = hole.container.parentElement;
   const isFoldCont = Boolean(fold && blockIndex > fold.fromIndex);
-  const detachContent = Boolean(fold || hasInline);
 
   useLayoutEffect(() => {
-    if (!detachContent) return undefined;
-    const detachable =
-      contentDOM &&
-      contentDOM.getAttribute('data-editor-decorated-content') !== 'true';
-    const prevParent = detachable ? contentDOM.parentNode : null;
-    const prevNext = detachable ? contentDOM.nextSibling : null;
-    if (detachable && prevParent) contentDOM.remove();
+    if (!fold) return undefined;
+    const prevParent = contentDOM ? contentDOM.parentNode : null;
+    const prevNext = contentDOM ? contentDOM.nextSibling : null;
+    if (contentDOM && prevParent) contentDOM.remove();
     let prevDisplay = '';
-    const unbind =
-      hostEl && hasInline && !fold ? bindDecoratedPoints(hostEl) : undefined;
     if (hostEl) {
-      if (fold) {
-        hostEl.setAttribute('data-editor-void', 'true');
-        hostEl.setAttribute('contenteditable', 'false');
-        if (isFoldCont) {
-          prevDisplay = hostEl.style.display;
-          setElementDisplay(hostEl, 'none');
-        }
-      } else if (hasInline) {
-        hostEl.setAttribute('data-editor-decorated-block', 'true');
+      hostEl.setAttribute('data-editor-void', 'true');
+      hostEl.setAttribute('contenteditable', 'false');
+      if (isFoldCont) {
+        prevDisplay = hostEl.style.display;
+        setElementDisplay(hostEl, 'none');
       }
     }
     return () => {
-      unbind?.();
       if (hostEl) {
-        if (fold) {
-          hostEl.removeAttribute('data-editor-void');
-          hostEl.removeAttribute('contenteditable');
-          if (isFoldCont) setElementDisplay(hostEl, prevDisplay);
-        } else if (hasInline) {
-          hostEl.removeAttribute('data-editor-decorated-block');
-        }
+        hostEl.removeAttribute('data-editor-void');
+        hostEl.removeAttribute('contenteditable');
+        if (isFoldCont) setElementDisplay(hostEl, prevDisplay);
       }
       if (contentDOM && prevParent && !contentDOM.parentNode) {
         if (prevNext?.parentNode === prevParent) prevNext.before(contentDOM);
         else prevParent.appendChild(contentDOM);
       }
     };
-  }, [contentDOM, detachContent, fold, hasInline, hostEl, isFoldCont]);
+  }, [contentDOM, fold, hostEl, isFoldCont]);
 
   if (isFoldCont) return null;
-  let content: React.ReactNode;
-  if (fold) {
-    content = createElement(
-      'div',
-      decoHostProps(fold.key, {
-        ...fold.attributes,
-        'data-editor-decoration-block': 'true',
-        'data-editor-decoration-replace': 'true',
-        key: `fold-${fold.key}`,
-      }),
-      fold.render?.() ?? null
-    );
-  } else if (hasInline) {
-    const inlineChildren: React.ReactNode[] = [];
-    for (const [leaf, path] of nodeTexts(hole.node.children)) {
-      const key = path.join(',');
-      const entry = blockDeco.inlineByRelPath.get(key);
-      inlineChildren.push(
-        ...renderDecoratedLeafPieces(
-          leaf.text,
-          key,
-          entry?.replaces ?? [],
-          entry?.widgets ?? []
-        )
-      );
-    }
-    content = createElement(
-      'div',
-      {
-        className:
-          hole.node.type === 'paragraph' ? 'editor-paragraph' : undefined,
-        contentEditable: readOnly ? 'false' : undefined,
-        'data-editor-decorated-content': 'true',
-        'data-widget-content': 'true',
-        suppressContentEditableWarning: true,
-      },
-      ...inlineChildren
-    );
-  } else {
-    content = createElement(WidgetComponent, {
-      contentDOM: hole.contentDOM,
-      editor,
-      node: hole.node,
-      nodeKey: hole.key,
-    });
-  }
+  const content: React.ReactNode = fold
+    ? createElement(
+        'div',
+        decoHostProps(fold.key, {
+          ...fold.attributes,
+          'data-editor-decoration-block': 'true',
+          'data-editor-decoration-replace': 'true',
+          key: `fold-${fold.key}`,
+        }),
+        fold.render?.() ?? null
+      )
+    : createElement(WidgetComponent, {
+        contentDOM: hole.contentDOM,
+        editor,
+        node: hole.node,
+        nodeKey: hole.key,
+      });
   return createElement(
     Fragment,
     null,
@@ -1557,6 +1432,13 @@ function flushDecoratedEditable(
   } else {
     handle?.flush();
     syncNativeInjectNodeProps?.(true);
+  }
+  if (el) {
+    syncInlineDecorationPortals(
+      el,
+      handle ? handle.getBlockElement : undefined,
+      dirtyBlockIndices
+    );
   }
   if (!el || !handle || !saved) return undefined;
 

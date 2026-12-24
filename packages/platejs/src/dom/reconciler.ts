@@ -35,8 +35,6 @@ import {
   isPlainTextLeaf,
 } from './create-leaf';
 import {
-  ATTR_DECORATED_BLOCK,
-  ATTR_DECORATED_CONTENT,
   ATTR_FOREIGN,
   ATTR_NODE,
   ATTR_NODE_KEY,
@@ -369,7 +367,6 @@ const findContent = (parent: HTMLElement, wrapped: boolean) =>
 
 /** Returns the inner DOM element holding a rendered block or widget's direct children. */
 export function getContentContainer(el: HTMLElement): HTMLElement {
-  if (hasAttr(el, ATTR_DECORATED_BLOCK)) return el;
   if (isWidgetHost(el)) {
     const { contentDOM } = findWidgetParts(el);
     if (contentDOM) return contentDOM;
@@ -534,16 +531,9 @@ export function collectOwnLeafTextNodes(
   container: HTMLElement
 ): globalThis.Text[] {
   const out: globalThis.Text[] = [];
-  const decorated = hasAttr(container, ATTR_DECORATED_BLOCK)
-    ? points.findDecoratedContentContainer(container)
-    : getAttr(container, ATTR_DECORATED_CONTENT) === 'true'
-      ? container
-      : null;
-  collectTextNodesInSubtree(decorated ?? getContentContainer(container), out);
+  collectTextNodesInSubtree(getContentContainer(container), out);
   return out;
 }
-
-export { resolveDecoratedDOMPoint } from './input/decorated-points';
 
 /** Follows a block-relative model path through wrappers and widget slots to the leaf's parent. */
 export function descendDomPath(
@@ -656,7 +646,6 @@ export function toDOMPoint(
     : children?.[blockIdx];
   if (
     point.path.length === 2 &&
-    !hasAttr(blockEl, ATTR_DECORATED_BLOCK) &&
     point.path[1] === 0 &&
     blockEl.__edTextNode &&
     blockEl.childNodes.length === 1 &&
@@ -840,7 +829,9 @@ function createChildPatcher(
           child.nodeName === part.nodeName &&
           (child.nodeType === 3 ||
             (!isEditorElementHost(child as Element) &&
-              !isEditorElementHost(part as Element)))
+              !isEditorElementHost(part as Element) &&
+              !(child as EditorDomElement).__edDecoRender &&
+              !(part as EditorDomElement).__edDecoRender))
         ) {
           const sibling = child.nextSibling;
           patchLeaf(child, part, track, markHosts);
@@ -956,7 +947,20 @@ function patchLeaf(
     undefined,
     markHosts
   );
-  for (const part of [...next.childNodes]) children.place(part);
+  for (const part of [...next.childNodes]) {
+    const p = part as EditorDomElement;
+    const hit =
+      p.__edDecoRender && p.__edKey !== undefined
+        ? children.take(p.__edKey)
+        : undefined;
+    if (hit) {
+      patchAttrs(hit, p);
+      hit.__edDecoRender = p.__edDecoRender;
+      children.place(hit);
+    } else {
+      children.place(part);
+    }
+  }
   children.finish();
 }
 
@@ -1172,7 +1176,6 @@ export function createDomReconcilerCore(
           return undefined;
         }
         const widget = hasAttr(el, ATTR_WIDGET_KEY);
-        const decorated = hasAttr(el, ATTR_DECORATED_BLOCK);
         const wrapped = hasAttr(el, ATTR_WRAPPERS);
         if (
           el.nodeName !== shell.nodeName ||
@@ -1181,16 +1184,13 @@ export function createDomReconcilerCore(
           hasAttr(el, 'data-editor-void') !==
             hasAttr(shell, 'data-editor-void') ||
           wrapped !== hasAttr(shell, ATTR_WRAPPERS) ||
-          (decorated && (!widget || model !== oldNode)) ||
           el.tagName === 'FIGURE' ||
-          (!decorated &&
-            widget &&
+          (widget &&
             (el.firstElementChild?.hasAttribute('data-widget-static') ||
               (target === el && content !== shell && shell.contains(content))))
         ) {
           return undefined;
         }
-        if (decorated) return NOOP_PATCH;
         if (wrapped) {
           let from: HTMLElement | null = content;
           let to: HTMLElement | null = target;
