@@ -201,7 +201,10 @@ export function attachInputController(
   editor: Editor,
   slotView: MountedBlockSlotView,
   foreignSurfaces: ForeignSurfaceRegistry,
-  options: MountOptions & TransferMount['options']
+  options: MountOptions &
+    TransferMount['options'] & {
+      readonly onBlockRepaired?: (index: number) => void;
+    }
 ): InputControllerHandle {
   const root = normalizeRoot(options.root ?? editor?.state.root);
   const { peerViews } = options;
@@ -405,7 +408,10 @@ export function attachInputController(
   const repair = (i: number) => {
     const block = getBlock(i);
     if (block) {
-      observer.ignore(() => slotView.patchBlock(i, block, undefined, keyOf));
+      observer.ignore(() => {
+        slotView.patchBlock(i, block, undefined, keyOf);
+        options.onBlockRepaired?.(i);
+      });
     }
   };
 

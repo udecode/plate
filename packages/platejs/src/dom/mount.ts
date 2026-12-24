@@ -359,6 +359,9 @@ export function mountEditor(
         handleDragStart: (e: DragEvent) => dragHandle?.handleDragStart(e),
         resetDrag: () => dragHandle?.resetDrag(),
       },
+      onBlockRepaired: runtimeNodeDecorators
+        ? (i) => runtimeNodeDecorators.sync([i])
+        : undefined,
       readOnly: isReadOnlyState,
       root,
     }
