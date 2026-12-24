@@ -1,77 +1,47 @@
 import type { Value } from 'platejs';
 
 export const previewMdValue: Value = [
-  {
-    type: 'heading',
-    level: 2,
-    children: [
-      {
-        text: '👀 Preview Markdown',
-      },
-    ],
-  },
+  { type: 'paragraph', children: [{ text: '# Release 4.2' }] },
   {
     type: 'paragraph',
     children: [
       {
-        text: 'Plate is flexible enough to add **decorations** that can format text based on its content. For example, this editor has **Markdown** preview decorations on it, to make it _dead_ simple to make an editor with built-in `Markdown` previewing.',
+        text: 'Ships **Thursday** behind the `sync-v2` flag. Rollback stays _manual_ until Monday.',
       },
     ],
+  },
+  { type: 'paragraph', children: [{ text: '## Before we ship' }] },
+  {
+    type: 'paragraph',
+    children: [{ text: '- Run the `orders` migration on staging' }],
+  },
+  {
+    type: 'paragraph',
+    children: [{ text: '- Confirm the export fix with support' }],
+  },
+  {
+    type: 'paragraph',
+    children: [{ text: '> Offline edits now merge instead of overwriting.' }],
   },
   {
     type: 'paragraph',
     children: [
-      {
-        text: '- List item.',
-      },
+      { text: '> > Tested with two devices on a dropped connection.' },
     ],
   },
   {
     type: 'paragraph',
-    children: [
-      {
-        text: '> Blockquote paragraph.',
-      },
-    ],
+    children: [{ text: '> - Keep the fallback banner active through Friday.' }],
   },
+  { type: 'paragraph', children: [{ text: '---' }] },
+  { type: 'paragraph', children: [{ text: '## Known issues' }] },
   {
     type: 'paragraph',
     children: [
       {
-        text: '> > Nested blockquote.',
+        text: 'See the [guide](https://platejs.org/docs/markdown) before retiring ~~legacy sync~~.',
       },
     ],
   },
-  {
-    type: 'paragraph',
-    children: [
-      {
-        text: '> - Quoted list item.',
-      },
-    ],
-  },
-  {
-    type: 'paragraph',
-    children: [
-      {
-        text: '---',
-      },
-    ],
-  },
-  {
-    type: 'paragraph',
-    children: [
-      {
-        text: '## Try it out!',
-      },
-    ],
-  },
-  {
-    type: 'paragraph',
-    children: [
-      {
-        text: 'Try it out for yourself!',
-      },
-    ],
-  },
+  { type: 'paragraph', children: [{ text: '' }] },
 ];

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-polish-preview-markdown-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-24-polish-preview-markdown-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-24",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Rebuild the Preview Markdown demo as a live, non-destructive Markdown source editor",
+  "targets": [
+    {
+      "name": "preview-markdown-demo",
+      "files": [
+        "apps/www/src/registry/examples/preview-markdown-demo.tsx",
+        "apps/www/src/registry/examples/values/preview-md-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-preview-markdown-rebuild-demo-live-non-5c928c14",
+      "kind": "fix",
+      "summary": "Keep every line as plain Markdown text while headings, lists, quotes, rules, links, strikethrough, inline code, bold, and italic style live as you type, add a `Preview`/`Raw` toggle, replace hardcoded colors with theme tokens, and seed a lived-in release brief.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["preview-markdown-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-24",
+          "entry": "2026-12-24-polish-preview-markdown-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
