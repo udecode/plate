@@ -36,6 +36,7 @@ import {
   wordAttr,
   xmlElements,
 } from '../../internal/xmlTree';
+import { fetchSafeRemoteDocxImage } from './remoteImageFetch.internal';
 
 // Raster types Word displays; the writer declares a content type for each.
 const WORD_RASTER_EXTENSIONS: ReadonlyMap<string, string> = new Map([
@@ -171,10 +172,6 @@ export type DocxImageResolution =
   | Readonly<{ image: ResolvedDocxImage; ok: true }>
   | Readonly<{ ok: false; reason: string; unsafeScript: boolean }>;
 
-/**
- * Resolve an image URL or data URL into embedded Word raster bytes, enforcing
- * URL safety and `allowRemoteImages`.
- */
 /** Structural content-addressed blob reader satisfied by `BlobStore` (`platejs/workspace`). */
 export type DocxBlobSource = Readonly<{
   read(
@@ -183,6 +180,10 @@ export type DocxBlobSource = Readonly<{
   ): Promise<Uint8Array | null>;
 }>;
 
+/**
+ * Resolve an image URL or data URL into embedded Word raster bytes, enforcing
+ * URL safety and `allowRemoteImages`.
+ */
 export const resolveDocxImage = async (
   source: string,
   {
@@ -225,22 +226,9 @@ export const resolveDocxImage = async (
         unsafeScript: false,
       };
     }
-    try {
-      const response = await fetch(decision.url, { signal });
-
-      throwIfDocxAborted(signal);
-      if (!response.ok) {
-        return {
-          ok: false,
-          reason: 'its remote source could not be fetched',
-          unsafeScript: false,
-        };
-      }
-      bytes = new Uint8Array(await response.arrayBuffer());
-      throwIfDocxAborted(signal);
-    } catch {
-      if (signal?.aborted) throwIfDocxAborted(signal);
-
+    bytes = await fetchSafeRemoteDocxImage(decision.url, signal);
+    throwIfDocxAborted(signal);
+    if (!bytes) {
       return {
         ok: false,
         reason: 'its remote source could not be fetched',

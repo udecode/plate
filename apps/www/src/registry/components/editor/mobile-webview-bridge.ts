@@ -114,21 +114,22 @@ type WebViewBridgeWindow = Window & {
   webkit?: { messageHandlers?: Record<string, MobileBridgeTransport> };
 };
 
-const MARK_PLUGINS = {
-  bold: BaseBoldPlugin,
-  code: BaseCodePlugin,
-  highlight: BaseHighlightPlugin,
-  italic: BaseItalicPlugin,
-  strikethrough: BaseStrikethroughPlugin,
-  underline: BaseUnderlinePlugin,
-} as const;
+const MARK_PLUGINS = new Map<string, typeof BaseBoldPlugin>([
+  ['bold', BaseBoldPlugin],
+  ['code', BaseCodePlugin],
+  ['highlight', BaseHighlightPlugin],
+  ['italic', BaseItalicPlugin],
+  ['strikethrough', BaseStrikethroughPlugin],
+  ['underline', BaseUnderlinePlugin],
+]);
 
-const LIST_COMMANDS = {
-  bulletedList: 'bulleted',
-  numberedList: 'numbered',
-  todoList: 'task',
-} as const;
+const LIST_COMMANDS = new Map<string, 'bulleted' | 'numbered' | 'task'>([
+  ['bulletedList', 'bulleted'],
+  ['numberedList', 'numbered'],
+  ['todoList', 'task'],
+]);
 
+const HEADING_COMMAND_RE = /^h([1-6])$/;
 const HEADING_LEVELS = [1, 2, 3, 4, 5, 6] as const;
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -290,7 +291,7 @@ export const readMobileEditorState = (
   const selection = selectionGet(editor);
   const active: Record<string, boolean> = {};
 
-  for (const [name, plugin] of Object.entries(MARK_PLUGINS)) {
+  for (const [name, plugin] of MARK_PLUGINS) {
     active[name] = hasPlugin(editor, plugin) && isBasicMarkActive(editor, name);
   }
   const lowest = selection ? nodesBlocks(editor, { mode: 'lowest' }) : [];
@@ -312,7 +313,7 @@ export const readMobileEditorState = (
         node.type === pluginElementType(editor, BaseBlockquotePlugin) ||
         Boolean(nodesAbove(editor, { at: path, type: BaseBlockquotePlugin }))
     );
-  for (const [name, listType] of Object.entries(LIST_COMMANDS)) {
+  for (const [name, listType] of LIST_COMMANDS) {
     active[name] =
       hasPlugin(editor, BaseListPlugin) &&
       listIsActive(editor, { type: listType });
@@ -351,8 +352,9 @@ const runBuiltinCommand = (
     });
     return true;
   }
-  if (name in MARK_PLUGINS) {
-    if (!hasPlugin(editor, MARK_PLUGINS[name as keyof typeof MARK_PLUGINS])) {
+  const markPlugin = MARK_PLUGINS.get(name);
+  if (markPlugin) {
+    if (!hasPlugin(editor, markPlugin)) {
       throw new Error(`Plugin "${name}" is not installed`);
     }
     toggleBasicMark(editor, name);
@@ -367,13 +369,14 @@ const runBuiltinCommand = (
     });
     return true;
   }
+  const headingMatch = HEADING_COMMAND_RE.exec(name);
   const headingRaw =
     name === 'heading'
       ? isRecord(args)
         ? args.level
         : args
-      : name.startsWith('h')
-        ? Number(name.slice(1))
+      : headingMatch
+        ? Number(headingMatch[1])
         : null;
   if (HEADING_LEVELS.includes(headingRaw as (typeof HEADING_LEVELS)[number])) {
     if (!hasPlugin(editor, BaseHeadingPlugin)) {
@@ -391,13 +394,12 @@ const runBuiltinCommand = (
     blockquoteToggle(editor);
     return true;
   }
-  if (name in LIST_COMMANDS) {
+  const listType = LIST_COMMANDS.get(name);
+  if (listType) {
     if (!hasPlugin(editor, BaseListPlugin)) {
       throw new Error('List plugin is not installed');
     }
-    listToggle(editor, {
-      type: LIST_COMMANDS[name as keyof typeof LIST_COMMANDS],
-    });
+    listToggle(editor, { type: listType });
     return true;
   }
   return false;
@@ -413,6 +415,7 @@ export function attachEditorMobileBridge(
   let suppressChange = false;
   let stateTimer: ReturnType<typeof setTimeout> | null = null;
   let lastStateJson = '';
+  let insetTargetApplied: HTMLElement | null = null;
 
   const post = (message: MobileEditorToHostMessage) => {
     if (disposed) return;
@@ -448,7 +451,10 @@ export function attachEditorMobileBridge(
       return;
     }
     try {
-      const custom = options.commands?.[name];
+      const custom =
+        options.commands && Object.hasOwn(options.commands, name)
+          ? options.commands[name]
+          : undefined;
       if (custom) await custom(editor, args);
       else if (!runBuiltinCommand(editor, name, args)) {
         throw new Error(`Unknown command "${name}"`);
@@ -503,8 +509,6 @@ export function attachEditorMobileBridge(
     void handleCommand(message.id, message.name, message.args);
   };
 
-  const onMessageEvent = (event: Event) =>
-    receive((event as MessageEvent).data);
   const unsubscribeCommit = editor.subscribeCommit((commit) => {
     if (!suppressChange && commit.changed.hasAny('document')) {
       const remote = commit.meta?.origin === 'sync:remote';
@@ -523,13 +527,8 @@ export function attachEditorMobileBridge(
   });
 
   const bridgeRef = { receive };
-  let insetTargetApplied: HTMLElement | null = null;
   if (typeof window !== 'undefined') {
     (window as WebViewBridgeWindow).__editorMobileBridge = bridgeRef;
-    window.addEventListener('message', onMessageEvent);
-  }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('message', onMessageEvent);
   }
 
   // Microtask dispatch avoids duplicate `ready` frames in React StrictMode double-mounts
@@ -542,14 +541,10 @@ export function attachEditorMobileBridge(
       if (stateTimer !== null) clearTimeout(stateTimer);
       unsubscribeCommit();
       if (typeof window !== 'undefined') {
-        window.removeEventListener('message', onMessageEvent);
         const hostWindow = window as WebViewBridgeWindow;
         if (hostWindow.__editorMobileBridge === bridgeRef) {
           hostWindow.__editorMobileBridge = undefined;
         }
-      }
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('message', onMessageEvent);
       }
       insetTargetApplied?.style.removeProperty('--editor-mobile-inset-bottom');
       insetTargetApplied = null;

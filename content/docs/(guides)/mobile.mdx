@@ -375,7 +375,7 @@ struct PlateWebView: UIViewRepresentable {
 
 ## Bridge protocol
 
-Every message crosses the WebView boundary as serialized JSON. The bridge ignores unrelated `window` messages and validates every field before touching editor state.
+Every message crosses the WebView boundary as serialized JSON through `window.__editorMobileBridge.receive` (invoked by `encodeHostMessageForInjectJavaScript`) or the returned `bridge.receive` handle, and every field is validated before touching editor state. The bridge does not attach ambient `window` or `document` `message` listeners.
 
 ### Host to editor
 

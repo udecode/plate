@@ -134,7 +134,17 @@ export type {
 
 /** Options for converting one captured editor document to DOCX. */
 export type DocxExportOptions = Readonly<{
-  /** Fetch remote HTTP(S) images during export. @default false */
+  /**
+   * Fetch public HTTP(S) images on standard ports (80/443) during export,
+   * rejecting private, loopback, link-local, or invalid redirect destinations
+   * and capping each image at 5 MiB. Node runtimes resolve DNS and pin
+   * connections to validated public IPs; browser exports omit redirecting
+   * image URLs because `redirect: 'manual'` hides cross-origin redirect
+   * targets, and non-Node server runtimes cannot perform in-process DNS
+   * pinning.
+   *
+   * @default false
+   */
   allowRemoteImages?: boolean;
   /** Optional content-addressed blob store reader resolving `blob:<sha256>` images during export. */
   blobs?: DocxBlobSource;
