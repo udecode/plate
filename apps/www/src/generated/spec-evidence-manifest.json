@@ -1541,6 +1541,69 @@
         }
       ]
     },
+    "lock": {
+      "count": 12,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "LCK-08",
+              "text": "Ai rewrites unlocked clauses and table cells preserving locks"
+            },
+            {
+              "id": "LCK-01",
+              "text": "Collapsed expanded typing and cdp ime rollback"
+            },
+            {
+              "id": "LCK-04",
+              "text": "Enter edge insert and inline field fill"
+            },
+            {
+              "id": "LCK-06",
+              "text": "Handle menu toolbar lock unlock inherited and docs route"
+            },
+            {
+              "id": "LCK-07",
+              "text": "Locked block drag refuses move and copies with modifier"
+            },
+            {
+              "id": "LCK-02",
+              "text": "Native copy paste and refused cut clipboard sentinel"
+            },
+            {
+              "id": "LCK-06",
+              "text": "Shows locked table cell indicators, refusal toast with 1-click Unlock, and Mod+Shift+L toggle"
+            }
+          ],
+          "title": "Lock-demo"
+        },
+        {
+          "items": [
+            {
+              "id": "LCK-01",
+              "text": "Blocks interior edits, deletion, unauthorized locked writes, and structural merge/wrap/unwrap while allowing sibling moves"
+            },
+            {
+              "id": "LCK-05",
+              "text": "Lets BaseFieldPlugin fill inline fields inside locked blocks in Author, mixed, Suggesting, and fillRole modes while preserving fillRole undo batching"
+            },
+            {
+              "id": "LCK-06",
+              "text": "Locks, unlocks, and toggles blocks while distinguishing isLocked from isOwnLocked"
+            },
+            {
+              "id": "LCK-04",
+              "text": "Routes Enter at start or end of a locked block to a sibling insert and refuses Enter in the middle"
+            },
+            {
+              "id": "LCK-02",
+              "text": "Strips locked on clipboard HTML slice paste while emitting Markdown omission and DOCX property-dropped warnings and stripping locked in AI output landing"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
     "math": {
       "count": 4,
       "groups": [
@@ -1592,6 +1655,20 @@
             }
           ],
           "title": "Verified behavior"
+        }
+      ]
+    },
+    "read-only": {
+      "count": 1,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "RO-05",
+              "text": "The HTML export editor pane stays static text after a click and typing"
+            }
+          ],
+          "title": "Read-only-static-text"
         }
       ]
     },
