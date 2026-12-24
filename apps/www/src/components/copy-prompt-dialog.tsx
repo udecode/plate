@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import { useOverlayOpen } from '@/hooks/use-overlay-open';
 import { useLocale } from '@/hooks/useLocale';
 import {
   QUICKSTART_FRAMEWORKS,
@@ -204,6 +205,7 @@ export function CopyPromptDialog({
   const locale = useLocale();
   const content = i18n[locale];
   const pathname = usePathname();
+  const [open, setOpen] = useOverlayOpen();
   const [framework, setFramework] =
     React.useState<QuickstartFrameworkId>('next');
   const [setup, setSetup] = React.useState<QuickstartSetupId>('plate-ui');
@@ -213,7 +215,7 @@ export function CopyPromptDialog({
   }
 
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button
           size={size}
