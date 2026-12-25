@@ -702,6 +702,13 @@ export function useWorkspaceAiDrawerController({
       })
     : baseActionModes;
   const modeNames = new Set<string>(actionModes.map((mode) => mode.value));
+  const hasActiveModeOrSkill = activeMode !== null || activeSkillIds.length > 0;
+  const hasTargetPage = Boolean(
+    (activePage && activeAttached) || attachedPageIds.length > 0
+  );
+  const availableSkills = automations.skills.filter(
+    (skill) => skill.id !== 'page-brief' || hasTargetPage
+  );
   const promptCommands: PromptCommand[] = [
     ...actionModes.map((mode) => ({
       description: mode.description,
@@ -711,18 +718,22 @@ export function useWorkspaceAiDrawerController({
       name: mode.value,
       onRun: () => activateMode(mode.value),
     })),
-    {
-      description: 'Turn off the active mode and skills',
-      group: 'Modes',
-      icon: <XIcon />,
-      label: 'Clear mode',
-      name: 'clear',
-      onRun: () => {
-        setActiveMode(null);
-        setActiveSkillIds([]);
-      },
-    },
-    ...automations.skills
+    ...(hasActiveModeOrSkill
+      ? [
+          {
+            description: 'Turn off the active mode and skills',
+            group: 'Modes',
+            icon: <XIcon />,
+            label: 'Clear mode',
+            name: 'clear',
+            onRun: () => {
+              setActiveMode(null);
+              setActiveSkillIds([]);
+            },
+          },
+        ]
+      : []),
+    ...availableSkills
       .filter((skill) => !modeNames.has(skill.name) && skill.name !== 'clear')
       .map((skill) => ({
         ...(skill.description ? { description: skill.description } : {}),
@@ -735,7 +746,7 @@ export function useWorkspaceAiDrawerController({
           setActiveSkillIds((current) => toggleId(current, skill.id)),
       })),
   ];
-  const promptSkills: PromptSkill[] = automations.skills.map((skill) => ({
+  const promptSkills: PromptSkill[] = availableSkills.map((skill) => ({
     ...(skill.description ? { description: skill.description } : {}),
     group: skill.group ?? 'Skills',
     ...(skill.keywords ? { keywords: skill.keywords } : {}),

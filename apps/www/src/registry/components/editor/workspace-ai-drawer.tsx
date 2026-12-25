@@ -121,6 +121,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     access,
     actionModes,
     activateMode,
+    activeAttached,
     activeConnectors,
     activeMode,
     activeModeOption,
@@ -129,6 +130,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     activeThread,
     agentAccess,
     agentName,
+    attachedPageIds,
     branchIndex,
     busy,
     canReadPage,
@@ -193,7 +195,10 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
       ? formatShortcut(openShortcut)
       : undefined;
 
-  const modeCopy = getModeCopy(entityLabel);
+  const hasTargetPage = Boolean(
+    (activePage && activeAttached) || attachedPageIds.length > 0
+  );
+  const modeCopy = getModeCopy(entityLabel, { hasTargetPage });
 
   const search = (
     <WorkspaceSearchOrAsk

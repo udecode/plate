@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-fix-workspace-ai-prompt-ux",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-fix-workspace-ai-prompt-ux.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix workspace AI slash menu, mention preview, and Slides starter copy",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/chat-turn-metadata.ts",
+        "apps/www/src/registry/components/editor/prompt-cite-dom.ts",
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "apps/www/src/registry/components/editor/prompt-token-chip.tsx",
+        "apps/www/src/registry/components/editor/use-prompt-queue.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-composer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-controls.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-model.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-header.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-panels.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-tools-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-prompt-editor-fix-workspace-ai-slash-3088b5f6",
+      "kind": "fix",
+      "summary": "Fix workspace AI slash menu, mention preview, and Slides starter copy",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor", "workspace-ai-drawer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-fix-workspace-ai-prompt-ux",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

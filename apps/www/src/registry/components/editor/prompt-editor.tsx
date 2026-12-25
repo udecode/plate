@@ -983,6 +983,16 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
     focusEditor(editor);
   };
 
+  const previewDescription =
+    item?.description &&
+    !(
+      item.preview &&
+      item.group &&
+      item.group.toLowerCase() === `${item.description.toLowerCase()}s`
+    )
+      ? item.description
+      : undefined;
+
   return (
     <MentionElement
       {...props}
@@ -990,7 +1000,7 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
       icon={icon}
       loadPreview={runtime?.loadChipPreview}
       prefix={chipPrefix}
-      previewTrigger="hover"
+      previewTrigger="click"
       renderPreview={
         hasPreview
           ? (element, { close }) => (
@@ -1017,15 +1027,15 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
                     </button>
                   )}
                 </div>
-                {item?.description ? (
+                {previewDescription ? (
                   <p className="text-xs [overflow-wrap:anywhere] break-words text-muted-foreground">
-                    {item.description}
+                    {previewDescription}
                   </p>
                 ) : null}
                 {item?.preview ? (
-                  <pre className="max-h-36 overflow-auto rounded-md bg-muted/60 p-2 font-mono text-xs whitespace-pre-wrap text-foreground">
+                  <div className="max-h-36 overflow-auto rounded-md bg-muted/60 px-2.5 py-2 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
                     {item.preview}
-                  </pre>
+                  </div>
                 ) : null}
               </div>
             )
@@ -1639,7 +1649,10 @@ function PromptCommandOptions({
     runtime?.menuPlacement === 'top' ? 'top-start' : 'bottom-start';
 
   return (
-    <InlineComboboxContent className="my-1.5" placement={comboboxPlacement}>
+    <InlineComboboxContent
+      className="my-1.5 w-[min(22rem,calc(100vw-2rem))]"
+      placement={comboboxPlacement}
+    >
       <InlineComboboxEmpty>No commands</InlineComboboxEmpty>
       <InlineComboboxGroup>
         {matched.map((command) => {
@@ -1648,7 +1661,7 @@ function PromptCommandOptions({
           return (
             <InlineComboboxItem
               key={command.name}
-              className="h-auto items-center gap-2 py-1.5"
+              className="h-auto items-start gap-2 py-1.5"
               complete={!hasArgs}
               focusEditor={!hasArgs}
               onClick={
@@ -1670,7 +1683,7 @@ function PromptCommandOptions({
               onSelect={hasArgs ? undefined : createCommandSelect(command)}
             >
               {command.icon ? (
-                <span className="shrink-0 text-muted-foreground">
+                <span className="mt-0.5 shrink-0 text-muted-foreground">
                   {command.icon}
                 </span>
               ) : null}
@@ -1684,7 +1697,7 @@ function PromptCommandOptions({
                   ) : null}
                 </div>
                 {command.description ? (
-                  <div className="truncate text-xs text-muted-foreground">
+                  <div className="text-xs leading-snug whitespace-normal text-muted-foreground">
                     {command.description}
                   </div>
                 ) : null}

@@ -461,9 +461,12 @@ export const MODE_COPY: Readonly<
 };
 
 export const getModeCopy = (
-  entityLabel: WorkspaceEntityLabel = 'page'
+  entityLabel: WorkspaceEntityLabel = 'page',
+  options?: Readonly<{ hasTargetPage?: boolean }>
 ): typeof MODE_COPY => {
-  if (entityLabel === 'page') return MODE_COPY;
+  const hasTargetPage = options?.hasTargetPage ?? true;
+
+  if (entityLabel === 'page' && hasTargetPage) return MODE_COPY;
   const terms = workspaceEntityTerms(entityLabel);
 
   return {
@@ -480,7 +483,9 @@ export const getModeCopy = (
     slides: {
       ...MODE_COPY.slides,
       starters: [
-        `Turn this ${terms.singular} into a 5-slide brief`,
+        hasTargetPage
+          ? `Turn this ${terms.singular} into a 5-slide brief`
+          : 'Draft a 5-slide executive brief',
         'Pitch deck for the next release',
         'Weekly status update for the team',
       ],
@@ -1391,11 +1396,45 @@ export const mentionRefs = (message: string, prefix: string) =>
       : []
   );
 
-export const pageItem = (page: WorkspaceContextPage, description: string) => ({
-  description,
-  label: page.title,
-  ref: `page:${page.pageId}`,
-});
+const formatPagePreview = (
+  markdown: string,
+  title?: string
+): string | undefined => {
+  const lines = markdown
+    .replace(/```[\s\S]*?```/g, '')
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^\s*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)/, '')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/[*_`~]+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter(Boolean);
+
+  const normalizedTitle = title?.trim().toLowerCase();
+  if (normalizedTitle && lines[0]?.toLowerCase() === normalizedTitle) {
+    lines.shift();
+  }
+
+  const body = lines.join('\n').trim();
+  if (!body) return undefined;
+
+  return body.length > 200 ? `${body.slice(0, 199).trimEnd()}…` : body;
+};
+
+export const pageItem = (page: WorkspaceContextPage, description: string) => {
+  const preview = formatPagePreview(page.markdown, page.title);
+
+  return {
+    description,
+    label: page.title,
+    ...(preview ? { preview } : {}),
+    ref: `page:${page.pageId}`,
+  };
+};
 
 export const CUSTOM_CONNECTOR_ACCOUNT = 'custom';
 
