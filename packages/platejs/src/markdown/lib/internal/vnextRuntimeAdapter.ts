@@ -1679,26 +1679,78 @@ const getFallbackMathRevisionKey = (kit: object): object => {
   return key;
 };
 
+interface CachedMarkdownKitArtifacts {
+  fallbackSchema?: ReturnType<typeof createPluginFormatModelView>;
+  readonly pluginsByKey: ReadonlyMap<string, unknown>;
+  readonly propMap: ReadonlyMap<string, readonly KnownPropertyEntry[]>;
+  readonly registry: PluginFormatRegistry;
+  readonly schema: ReturnType<typeof createPluginFormatModelView>;
+}
+
+const markdownKitArtifactsCache = new WeakMap<
+  MarkdownKit,
+  CachedMarkdownKitArtifacts
+>();
+
+const getMarkdownKitArtifacts = (
+  kit: MarkdownKit,
+  schemaConfig?: SchemaIdentityConfig
+): CachedMarkdownKitArtifacts => {
+  if (schemaConfig !== undefined && schemaConfig !== kit.schemaConfig) {
+    const pluginsByKey = augmentImplicitSubPlugins(kit);
+    const propMap = buildKnownPropertyMap(kit);
+    return {
+      pluginsByKey,
+      propMap,
+      registry: createPluginFormatRegistry(
+        (k) => pluginsByKey.has(k),
+        (k) => resolvePluginElementType(kit, k, pluginsByKey)
+      ),
+      schema: createPluginFormatModelView(kit.schema, propMap, schemaConfig),
+    };
+  }
+  let cached = markdownKitArtifactsCache.get(kit);
+  if (!cached) {
+    const pluginsByKey = augmentImplicitSubPlugins(kit);
+    const propMap = buildKnownPropertyMap(kit);
+    cached = {
+      pluginsByKey,
+      propMap,
+      registry: createPluginFormatRegistry(
+        (k) => pluginsByKey.has(k),
+        (k) => resolvePluginElementType(kit, k, pluginsByKey)
+      ),
+      schema: createPluginFormatModelView(
+        kit.schema,
+        propMap,
+        kit.schemaConfig
+      ),
+    };
+    markdownKitArtifactsCache.set(kit, cached);
+  }
+  return cached;
+};
+
 export const buildMarkdownHostFromEditor = (
   editor: Editor,
   options?: Readonly<{ fallbackMath?: boolean }>
 ): CompiledMarkdownHost => {
   const kit = buildMarkdownKitFromEditor(editor);
-  const pluginsByKey = augmentImplicitSubPlugins(kit);
+  const artifacts = getMarkdownKitArtifacts(kit);
+  const { pluginsByKey, propMap, registry } = artifacts;
   const useFallbackMath =
     options?.fallbackMath === true &&
     (!pluginsByKey.has('equation') || !pluginsByKey.has('inlineEquation'));
-  const propMap = buildKnownPropertyMap(kit);
-  const schema = createPluginFormatModelView(
-    editor.state.schema,
-    propMap,
-    kit.schemaConfig,
-    useFallbackMath ? { fallbackMath: true } : undefined
-  );
-  const registry = createPluginFormatRegistry(
-    (k) => pluginsByKey.has(k),
-    (k) => resolvePluginElementType(kit, k, pluginsByKey)
-  );
+  let { schema } = artifacts;
+  if (useFallbackMath) {
+    artifacts.fallbackSchema ??= createPluginFormatModelView(
+      editor.state.schema,
+      propMap,
+      kit.schemaConfig,
+      { fallbackMath: true }
+    );
+    schema = artifacts.fallbackSchema;
+  }
   const markdownState = readMarkdownPluginStateFromHost(editor, kit);
   const readDoc = () => valueGet(editor) as EditorDocumentValue;
   const document = readDoc();
@@ -1729,17 +1781,11 @@ export const buildMarkdownHostFromPlugins = (
   schemaConfig?: unknown
 ): CompiledMarkdownHost => {
   const kit = resolveDetachedKit(plugins, schemaConfig);
-  const pluginsByKey = augmentImplicitSubPlugins(kit);
-  const propMap = buildKnownPropertyMap(kit);
-  const schema = createPluginFormatModelView(
-    kit.schema,
-    propMap,
-    schemaConfig ?? kit.schemaConfig
+  const artifacts = getMarkdownKitArtifacts(
+    kit,
+    schemaConfig as SchemaIdentityConfig | undefined
   );
-  const registry = createPluginFormatRegistry(
-    (k) => pluginsByKey.has(k),
-    (k) => resolvePluginElementType(kit, k, pluginsByKey)
-  );
+  const { pluginsByKey, registry, schema } = artifacts;
   const markdownState = readMarkdownPluginStateFromHost(undefined, kit);
   const emptyDoc: EditorDocumentValue = { children: [] };
   const state: EditorCoreStateView = {
@@ -1773,7 +1819,7 @@ export const createPluginFormatOperationContext = (
   host: CompiledMarkdownHost
 ): MarkdownFormatOperationContextFactory => {
   const byOperation = new WeakMap<object, Map<string, unknown>>();
-  return (pluginKey: string, _state?: unknown, operation?: object) => {
+  return (pluginKey: string, state?: unknown, operation?: object) => {
     let opCache: Map<string, unknown> | undefined;
     if (operation && typeof operation === 'object') {
       opCache = byOperation.get(operation);
@@ -1789,8 +1835,11 @@ export const createPluginFormatOperationContext = (
         };
       }
     }
+    const activeEditor =
+      (state as { readonly editor?: Editor } | undefined)?.editor ??
+      host.editor;
     const pluginState = readPluginRuntimeState(
-      host.editor,
+      activeEditor,
       host.kit,
       pluginKey
     );

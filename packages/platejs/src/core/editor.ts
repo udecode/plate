@@ -84,7 +84,6 @@ import {
   countWork,
   DOMHostPort,
   HistoryReplayPort,
-  type HistoryReplayPortApi,
   HOOK_BEFORE_COMMIT,
   HOOK_INTERCEPT_TX,
   HOOK_ON_COMMIT,
@@ -151,7 +150,6 @@ import type {
   CommitMeta,
   Descendant,
   DocumentValue,
-  HistoryReplayExtensions,
   Path,
   Point,
   ReadView,
@@ -205,6 +203,8 @@ interface CompiledRuntime {
     readonly project: ReadonlyArray<CapabilitySlot<any, any>>;
   };
 }
+
+const RT_CACHE = new WeakMap<object, unknown>();
 
 function buildRuntime(
   plugins: CompiledPlugins,
@@ -538,13 +538,10 @@ export function createEditor(
     );
   }
   if (options.schema) {
-    if (
-      (options.schema.id === undefined) !==
-      (options.schema.version === undefined)
-    ) {
+    const { id, root, version } = options.schema;
+    if ((id === undefined) !== (version === undefined)) {
       failType('Editor schema lineage requires both id and version.');
     }
-    const { root } = options.schema;
     if (
       root !== undefined &&
       (!isPlainRecord(root) ||
@@ -553,7 +550,7 @@ export function createEditor(
           root.prefix.length &&
           root.min === undefined
         ) &&
-          (!Number.isSafeInteger(root.min) || Number(root.min) < 1)))
+          (!Number.isSafeInteger(root.min) || (root.min as number) < 1)))
     ) {
       failType(
         'Editor application schema root min must be a positive integer.'
@@ -584,7 +581,20 @@ export function createEditor(
     }
   }
 
-  let runtime = buildRuntime(compilePlugins(basePlugins), options.schema);
+  const mkRuntime = () =>
+    buildRuntime(compilePlugins(basePlugins), options.schema);
+  let runtime =
+    !options.schema && basePlugins.every((p) => isObj(p) && !Array.isArray(p))
+      ? (getOrInit(
+          basePlugins.reduce(
+            (m, p) =>
+              getOrInit(m, p, () => new WeakMap()) as WeakMap<object, unknown>,
+            RT_CACHE
+          ),
+          RT_CACHE,
+          mkRuntime
+        ) as CompiledRuntime)
+      : mkRuntime();
 
   const idService =
     runtime.schema.unknown === 'reject' && !runtime.schema.property?.('id')
@@ -642,14 +652,17 @@ export function createEditor(
     InternalSession,
     ReturnType<typeof elementIdServices.createElementIdIndex>
   >();
-  if (idService) {
-    idIndexes.set(session, idService.createElementIdIndex(session.valueRef));
-  }
-  const beginIds = (target: InternalSession, origin?: string) =>
+  const getIdIndex =
     idService &&
-    getOrInit(idIndexes, target, () =>
-      idService.createElementIdIndex(target.valueRef)
-    )(origin?.startsWith('authored:') || origin === 'sync:remote');
+    ((target: InternalSession) =>
+      getOrInit(idIndexes, target, () =>
+        idService.createElementIdIndex(target.valueRef)
+      ));
+  getIdIndex?.(session);
+  const beginIds = (target: InternalSession, origin?: string) =>
+    getIdIndex?.(target)(
+      origin?.startsWith('authored:') || origin === 'sync:remote'
+    );
   if (session.destroyed) fail(`Destroyed session "${session.id}"`);
 
   const resolvedUserId = options.userId || 'local';
@@ -836,12 +849,10 @@ export function createEditor(
     canMutate: () => !isWriteBlocked() && !dryRunDepth,
     emitEffectCommit: (payload) => {
       if (isDestroyed() || session.detached) return;
-      const effectCommit = makeCommit(
+      publishStandalone(
         payload.meta ?? { origin: 'history:effect', save: false },
         { effects: payload.effects ?? EMPTY_EFFECTS, tags: payload.tags ?? [] }
       );
-      lastCommitRef = effectCommit;
-      deliverCommit(session, effectCommit, true);
     },
     getEditor,
     getSchemaIdentity: () => runtime.schema.identity(),
@@ -930,8 +941,7 @@ export function createEditor(
     if (deliveringCommit) return;
     deliveringCommit = true;
     try {
-      let firstError: unknown;
-      let failed = false;
+      let err: [unknown] | undefined;
       while (pendingDeliveries.length) {
         if (destroyed) break;
         const d = pendingDeliveries.shift();
@@ -994,17 +1004,23 @@ export function createEditor(
             });
           }
         } catch (error) {
-          if (!failed) {
-            failed = true;
-            firstError = error;
-          }
+          err ??= [error];
         }
       }
-      if (failed) throw firstError;
+      if (err) throw err[0];
     } finally {
       deliveringCommit = false;
       pendingDeliveries.length = 0;
     }
+  };
+
+  const publishStandalone = (
+    originOrMeta: string | CommitMeta,
+    overrides: Partial<Commit>
+  ) => {
+    const commit = makeCommit(originOrMeta, overrides);
+    lastCommitRef = commit;
+    deliverCommit(session, commit, true);
   };
 
   const isSessionOwned = (t: InternalSession) =>
@@ -1018,6 +1034,9 @@ export function createEditor(
     lastAdmissionRefusal = res;
     return false;
   };
+
+  const rejectReason = (reason: string) =>
+    rejectAdmit({ allow: false, reason });
 
   const admitDraft = (
     targetSession: InternalSession,
@@ -1035,14 +1054,14 @@ export function createEditor(
         localAnnotationChecks.get(editor)?.(draft)
       )
     ) {
-      return rejectAdmit({ allow: false, reason: 'read-only' });
+      return rejectReason('read-only');
     }
     if (
       docChanged &&
       includeGuard &&
       !validateStepsSchemaProps(draft.steps, draft.after, runtime.schema)
     ) {
-      return rejectAdmit({ allow: false, reason: 'schema-validation' });
+      return rejectReason('schema-validation');
     }
     lastAdmissionRefusal = undefined;
     for (const check of [...admissionChecks, ...scopedAdmissionChecks]) {
@@ -1333,16 +1352,14 @@ export function createEditor(
     isApplySteps = false,
     isBlocked?: () => boolean
   ): boolean => {
+    const pick = (runner: TxDraft, userTx: Transaction | null) =>
+      isApplySteps ? runner.txHandle : (userTx ?? runner.txHandle);
     if (!isSessionOwned(session) || (isApplySteps && readOnlyGuardDepth > 0)) {
       return false;
     }
     if (dryRunDepth > 0) {
       if (!activeDryRunner) fail(`${label}() in editor.can()`);
-      onNested(
-        isApplySteps
-          ? activeDryRunner.txHandle
-          : (activeDryUserTx ?? activeDryRunner.txHandle)
-      );
+      onNested(pick(activeDryRunner, activeDryUserTx));
       return false;
     }
     if (readOnlyGuardDepth > 0) return false;
@@ -1351,11 +1368,7 @@ export function createEditor(
       return false;
     }
     if (inCommitLock && activeTxRunner) {
-      onNested(
-        isApplySteps
-          ? activeTxRunner.txHandle
-          : (activeUpdateTx ?? activeTxRunner.txHandle)
-      );
+      onNested(pick(activeTxRunner, activeUpdateTx));
       return false;
     }
     return true;
@@ -1724,7 +1737,7 @@ export function createEditor(
               : undefined;
           if (!hasViewProjector && code?.startsWith('lens-')) {
             abortCapabilities(targetSession);
-            lastAdmissionRefusal = { allow: false, reason: code };
+            rejectReason(code);
             return null;
           }
           throw error;
@@ -1788,10 +1801,6 @@ export function createEditor(
     );
   }
 
-  const getHistoryPort = ():
-    | (HistoryReplayPortApi & HistoryReplayExtensions)
-    | undefined => getPort(HistoryReplayPort);
-
   const surface: EditorSurfaceRuntime = {
     canAnnotate,
     getDocValue: () => {
@@ -1799,7 +1808,7 @@ export function createEditor(
       return readCache?.doc ?? session.valueRef;
     },
     getEditor,
-    getHistoryPort,
+    getHistoryPort: () => getPort(HistoryReplayPort),
     getLastCommit: () => lastCommitRef,
     getLastRefusal,
     getProjectedRead,
@@ -2069,11 +2078,11 @@ export function createEditor(
       for (const cleanup of [...lifecycleCleanups.values()].reverse()) {
         bestEffort(cleanup);
       }
-      lifecycleCleanups.clear();
       destroyed = true;
       clearReadCache();
       lastCommitRef = null;
       for (const s of [
+        lifecycleCleanups,
         listeners,
         changeListeners.nodeChange,
         changeListeners.textChange,
@@ -2145,26 +2154,20 @@ export function createEditor(
       clearReadCache();
       resetPluginStores(editor);
       let detachErr: Error | undefined;
-      if (
-        !prev.detached &&
-        !prev.destroyed &&
-        prev.getActiveHost() === sessionHost
-      ) {
+      if (isSessionOwned(prev)) {
         try {
           prev.detach();
         } catch (error) {
           detachErr = error instanceof Error ? error : new Error(String(error));
         }
       }
-      const swapCommit = makeCommit('session:swap', {
+      publishStandalone('session:swap', {
         before: beforeValue,
         docChanged: true,
         selectionBefore: beforeSel,
         selectionChanged: true,
         sessionSwapped: true,
       });
-      lastCommitRef = swapCommit;
-      deliverCommit(session, swapCommit, true);
       if (detachErr !== undefined) throw detachErr;
       return prev;
     },
@@ -2297,13 +2300,14 @@ export function createEditor(
     );
     if (rawFnDoc !== undefined) {
       initTx((t) => {
-        const nextNodes = Array.isArray(rawFnDoc)
+        const isArr = Array.isArray(rawFnDoc);
+        const nextNodes = isArr
           ? rawFnDoc
           : (rawFnDoc as DocumentValue).children;
         const curLen = t.children().length;
         if (curLen > 0) t.removeNodes([], 0, curLen);
         if (nextNodes.length > 0) t.insertNodes([], 0, nextNodes);
-        if (!Array.isArray(rawFnDoc) && isObj(rawFnDoc)) {
+        if (!isArr && isObj(rawFnDoc)) {
           const { meta, records, roots } = rawFnDoc as DocumentValue;
           if (meta) t.setMeta(meta);
           for (const [k, v] of Object.entries(roots ?? {})) {
