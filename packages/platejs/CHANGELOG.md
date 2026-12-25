@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.163
+
+### Patch Changes
+
+- [`23f7a08`](https://github.com/udecode/plate/commit/23f7a08364c5f43e3a5b9719b28533d33304c4eb) by [@zbeyens](https://github.com/zbeyens) – Cancel browser text `dragstart` during desktop drag selection started outside an existing selection so press-and-hold delays do not hijack text selection into drag-and-drop
+
+- [`f9cec78`](https://github.com/udecode/plate/commit/f9cec78d6e28878562b4203acb55821ece940bbc) by [@natamox](https://github.com/natamox) – Fix 6 kernel-law regressions across `columnGroup`, `deleteSlice`, `Delete({ at })`, and `authored` Suggesting mode (`authoredAcceptAll`/`authoredRejectAll`, expanded `breakInsert`, empty non-void heading classification).
+
 ## 54.0.0-beta.162
 
 ### Patch Changes
