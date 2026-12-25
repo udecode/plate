@@ -27,6 +27,7 @@ import {
   projectAuthoredDocument,
   authoredDecide,
   authoredChanges,
+  authoredGroupOf,
 } from 'platejs/authored';
 import {
   type Editor,
@@ -47,6 +48,10 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { observeResize } from '@/registry/lib/resize-observer';
+import {
+  escapeSuggestionCssString,
+  sameStringArray,
+} from '@/registry/lib/suggestion-review';
 
 import { AgentArtifactWorkspaceStatic } from './agent-artifact-workspace-static';
 import { cancelDetachedPreviewMedia } from './agent-workspace-shell';
@@ -101,19 +106,17 @@ export const isLiveSyncPlugin = (plugin: PluginReference) => {
 };
 
 // Insertions read green and deletions red regardless of the author color.
-const TRACKED_COLORS = [
-  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-700)]!',
-  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-bg:color-mix(in_oklab,var(--color-emerald-500)_16%,transparent)]!',
-  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-hover:color-mix(in_oklab,var(--color-emerald-500)_24%,transparent)]!',
-  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-700)]!',
-  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-bg:color-mix(in_oklab,var(--color-rose-500)_14%,transparent)]!',
-  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-hover:color-mix(in_oklab,var(--color-rose-500)_22%,transparent)]!',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-[var(--suggestion-bg)]!',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:hover]:bg-[var(--suggestion-hover)]!',
-  'dark:[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-300)]!',
-  'dark:[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-300)]!',
-].join(' ');
+// Scoped below ReviewTargetStyles's (0,5,0) active highlight rules so the
+// active suggestion keeps a stronger fill and ring without !important fights.
+const TRACKED_CHANGE_CSS = [
+  '[data-slot="artifact-doc-pane"] [data-editor-authored-change][data-editor-authored-kind~=insert]{--suggestion-fg:var(--color-emerald-700);--suggestion-bg:color-mix(in oklab,var(--color-emerald-500) 14%,transparent);--suggestion-hover:color-mix(in oklab,var(--color-emerald-500) 22%,transparent);--suggestion-active-bg:color-mix(in oklab,var(--color-emerald-500) 28%,transparent);--suggestion-active-fg:var(--color-emerald-800);}',
+  '[data-slot="artifact-doc-pane"] [data-editor-node=text][data-editor-authored-change][data-editor-authored-kind~=insert]{--suggestion-fg:var(--color-emerald-700);--suggestion-active-bg:color-mix(in oklab,var(--color-emerald-500) 28%,transparent);--suggestion-active-fg:var(--color-emerald-800);}',
+  ':where(.dark) [data-slot="artifact-doc-pane"] [data-editor-authored-change][data-editor-authored-kind~=insert],:where(.dark) [data-slot="artifact-doc-pane"] [data-editor-node=text][data-editor-authored-change][data-editor-authored-kind~=insert]{--suggestion-fg:var(--color-emerald-300);--suggestion-active-fg:var(--color-emerald-200);}',
+  '[data-slot="artifact-doc-pane"] [data-editor-authored-change][data-editor-authored-kind~=delete]{--suggestion-fg:var(--color-rose-700);--suggestion-bg:color-mix(in oklab,var(--color-rose-500) 12%,transparent);--suggestion-hover:color-mix(in oklab,var(--color-rose-500) 20%,transparent);}',
+  ':where(.dark) [data-slot="artifact-doc-pane"] [data-editor-authored-change][data-editor-authored-kind~=delete]{--suggestion-fg:var(--color-rose-300);}',
+  '[data-slot="artifact-doc-pane"] [data-editor-node=text][data-editor-authored-change][data-editor-authored-kind~=delete]{border-radius:2px;background-color:var(--suggestion-bg);}',
+  '[data-slot="artifact-doc-pane"] [data-editor-node=text][data-editor-authored-change][data-editor-authored-kind~=delete]:hover{background-color:var(--suggestion-hover);}',
+].join('');
 
 const DOC_STOP_MESSAGES: Readonly<Record<string, string>> = {
   auth: 'Your session expired before this document could sync. Recover to reconnect.',
@@ -638,15 +641,20 @@ function AuthoredTurnReconciler({
 }
 
 export function scrollProposedChangeIntoView(
-  pane: HTMLElement | null
+  pane: HTMLElement | null,
+  groupId?: string | null
 ): boolean {
   if (!pane) return false;
   const container = pane.querySelector<HTMLElement>(
     '[data-slot="editor-container"]'
   );
-  const diffEl = (container ?? pane).querySelector<HTMLElement>(
-    '[data-editor-authored-kind]'
-  );
+  const root = container ?? pane;
+  const groupSelector = groupId
+    ? `[data-editor-authored-change][data-editor-authored-groups~="${escapeSuggestionCssString(groupId)}"]`
+    : null;
+  const diffEl =
+    (groupSelector ? root.querySelector<HTMLElement>(groupSelector) : null) ??
+    root.querySelector<HTMLElement>('[data-editor-authored-kind]');
   if (!diffEl) return false;
   const diffRect = diffEl.getBoundingClientRect();
   if (diffRect.height <= 0) return false;
@@ -693,25 +701,71 @@ function DocCanvasBody({
   streaming?: boolean;
   title: string;
 }>) {
+  const editor = useEditor();
   const hasDocContent = useEditorSelector(
     (current) => !isBlankArtifactDocument(valueGet(current)),
     { dependsOn: 'document' }
   );
-  const firstPendingChangeId = useEditorSelector(
+  const pendingChangeIds = useEditorSelector(
     (current) => {
-      if (!hasPlugin(current, AuthoredPlugin)) return null;
-      return authoredChanges(current).items[0]?.id ?? null;
+      if (!hasPlugin(current, AuthoredPlugin)) return [];
+      return authoredChanges(current).items.map((item) => item.id);
     },
-    { dependsOn: 'document' }
+    { dependsOn: 'document', equalityFn: sameStringArray }
   );
-  const lastScrolledChangeIdRef = React.useRef<string | null>(null);
+  const [pendingTracker, setPendingTracker] = React.useState<{
+    focusedGroupId: string | null;
+    initialized: boolean;
+    seenIds: readonly string[];
+  }>({
+    focusedGroupId: null,
+    initialized: false,
+    seenIds: [],
+  });
+
+  if (!streaming) {
+    if (pendingChangeIds.length === 0) {
+      if (
+        pendingTracker.focusedGroupId !== null ||
+        pendingTracker.seenIds.length > 0 ||
+        !pendingTracker.initialized
+      ) {
+        setPendingTracker({
+          focusedGroupId: null,
+          initialized: true,
+          seenIds: [],
+        });
+      }
+    } else if (!sameStringArray(pendingTracker.seenIds, pendingChangeIds)) {
+      const seen = new Set(pendingTracker.seenIds);
+      const addedIds = pendingChangeIds.filter((id) => !seen.has(id));
+      const targetChangeId =
+        addedIds.length > 0
+          ? pendingTracker.initialized
+            ? (addedIds.at(-1) ?? pendingChangeIds[0])
+            : (addedIds[0] ?? pendingChangeIds[0])
+          : null;
+      const nextFocusedGroupId =
+        targetChangeId !== null
+          ? (authoredGroupOf(editor, targetChangeId)?.id ?? targetChangeId)
+          : pendingTracker.focusedGroupId;
+      setPendingTracker({
+        focusedGroupId: nextFocusedGroupId,
+        initialized: true,
+        seenIds: pendingChangeIds,
+      });
+    }
+  }
+
+  const { focusedGroupId } = pendingTracker;
+  const lastScrolledGroupIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    if (!firstPendingChangeId) {
-      lastScrolledChangeIdRef.current = null;
+    if (!focusedGroupId) {
+      lastScrolledGroupIdRef.current = null;
       return undefined;
     }
-    if (streaming || lastScrolledChangeIdRef.current === firstPendingChangeId) {
+    if (streaming || lastScrolledGroupIdRef.current === focusedGroupId) {
       return undefined;
     }
 
@@ -721,8 +775,8 @@ function DocCanvasBody({
 
     const tryScroll = (): boolean => {
       if (cancelled) return true;
-      if (scrollProposedChangeIntoView(paneRef.current)) {
-        lastScrolledChangeIdRef.current = firstPendingChangeId;
+      if (scrollProposedChangeIntoView(paneRef.current, focusedGroupId)) {
+        lastScrolledGroupIdRef.current = focusedGroupId;
         stopResize?.();
         stopResize = null;
         return true;
@@ -750,12 +804,14 @@ function DocCanvasBody({
       }
       stopResize?.();
     };
-  }, [firstPendingChangeId, paneRef, streaming]);
+  }, [focusedGroupId, paneRef, streaming]);
 
   return (
     <>
+      <style data-editor-tracked-colors="">{TRACKED_CHANGE_CSS}</style>
       {!streaming ? (
         <SuggestionReviewBar
+          focusGroupId={focusedGroupId}
           showViewToggle={layout !== 'inline'}
           suppressDecisionToast
         />
@@ -770,7 +826,6 @@ function DocCanvasBody({
         contentClassName={cn(
           'min-h-full outline-none **:data-editor-inactive-selection:bg-editor-primary/20 dark:**:data-editor-inactive-selection:bg-editor-primary/25',
           ARTIFACT_TYPOGRAPHY,
-          TRACKED_COLORS,
           layout === 'inline' ? 'px-4 py-3 ps-9' : ARTIFACT_CANVAS_PADDING
         )}
         frameClassName={cn(

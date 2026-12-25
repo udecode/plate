@@ -70,7 +70,8 @@ export const buildActiveSuggestionCss = ({
   const color = `var(--editor-suggestion-${colorSlot + 1})`;
   const activeBg = `color-mix(in oklab, ${color} 28%, transparent)`;
   const activeFg = `color-mix(in oklab, ${color} 78%, var(--foreground))`;
-  const delBg = 'color-mix(in oklab, var(--destructive) 16%, transparent)';
+  const activeRing = `color-mix(in oklab, var(--suggestion-fg, ${color}) 58%, transparent)`;
+  const delBg = 'color-mix(in oklab, var(--destructive) 20%, transparent)';
   const delRing = 'color-mix(in oklab, var(--destructive) 75%, transparent)';
   const groupSel = `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
   const textSel = `${scope} [data-editor-node=text][data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
@@ -79,8 +80,8 @@ export const buildActiveSuggestionCss = ({
 
   return [
     `${groupSel}{--suggestion-bg:${activeBg};--suggestion-fg:${activeFg};--suggestion-hover:${activeBg};}`,
-    `${textSel}:not([data-editor-authored-kind~=delete]){background-color:var(--suggestion-bg);border-radius:3px;}`,
-    `${textSel}[data-editor-authored-kind~=delete]{background-color:${delBg};border-radius:3px;}`,
+    `${textSel}:not([data-editor-authored-kind~=delete]){color:var(--suggestion-active-fg,var(--suggestion-fg));background-color:var(--suggestion-active-bg,var(--suggestion-bg));box-shadow:0 0 0 1.5px ${activeRing};border-radius:3px;}`,
+    `${textSel}[data-editor-authored-kind~=delete]{background-color:${delBg};box-shadow:0 0 0 1.5px ${delRing};border-radius:3px;}`,
     `${rowSel}>:is(td,th){box-shadow:inset 0 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
     `${rowSel}>:is(td,th):first-child{box-shadow:inset 1.5px 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
     `${rowSel}>:is(td,th):last-child{box-shadow:inset -1.5px 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,

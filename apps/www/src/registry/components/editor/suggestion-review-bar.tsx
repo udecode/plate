@@ -711,6 +711,7 @@ export function SuggestionReviewBar({
   align = 'default',
   className,
   compact = false,
+  focusGroupId = null,
   scrollMargin = 72,
   showDecisionButtons = true,
   showViewToggle = true,
@@ -722,6 +723,8 @@ export function SuggestionReviewBar({
   className?: string;
   /** Compact single-row layout that omits the stepper on single-group queues and surfaces reasons earlier. */
   compact?: boolean;
+  /** Focus this suggestion group in the bar when it arrives without opening an inline discussion popover. */
+  focusGroupId?: string | null;
   scrollMargin?: number;
   /** Show per-suggestion Accept and Reject buttons in the bar. */
   showDecisionButtons?: boolean;
@@ -747,6 +750,7 @@ export function SuggestionReviewBar({
       className={className}
       compact={compact}
       editor={editor}
+      focusGroupId={focusGroupId}
       scrollMargin={scrollMargin}
       showDecisionButtons={showDecisionButtons}
       showViewToggle={showViewToggle}
@@ -761,6 +765,7 @@ function SuggestionReviewBarContent({
   className,
   compact,
   editor,
+  focusGroupId,
   scrollMargin,
   showDecisionButtons,
   showViewToggle,
@@ -771,6 +776,7 @@ function SuggestionReviewBarContent({
   className?: string;
   compact: boolean;
   editor: Editor;
+  focusGroupId: string | null;
   scrollMargin: number;
   showDecisionButtons: boolean;
   showViewToggle: boolean;
@@ -842,6 +848,30 @@ function SuggestionReviewBarContent({
     ? groups.findIndex((group) => group.id === activeId)
     : -1;
   const [lastIndex, setLastIndex] = React.useState(0);
+  const [handledFocusGroupId, setHandledFocusGroupId] = React.useState<
+    string | null
+  >(null);
+
+  if (focusGroupId !== handledFocusGroupId) {
+    if (!focusGroupId) {
+      setHandledFocusGroupId(null);
+    } else {
+      const focusIdx = groups.findIndex((group) => group.id === focusGroupId);
+      if (focusIdx !== -1) {
+        setHandledFocusGroupId(focusGroupId);
+        if (lastIndex !== focusIdx) {
+          setLastIndex(focusIdx);
+        }
+      }
+    }
+  }
+
+  React.useEffect(() => {
+    if (!focusGroupId || !activeId || activeId === focusGroupId) return;
+    if (groups.some((group) => group.id === focusGroupId)) {
+      setActiveId(focusGroupId);
+    }
+  }, [activeId, focusGroupId, groups, setActiveId]);
 
   if (activeIndex >= 0 && lastIndex !== activeIndex) {
     setLastIndex(activeIndex);
@@ -1015,7 +1045,7 @@ function SuggestionReviewBarContent({
       const next = remaining[nextIndex] ?? null;
 
       setLastIndex(Math.max(0, nextIndex));
-      setActiveId(next?.id ?? null);
+      setActiveId(activeId && next ? next.id : null);
       if (next) {
         scrollToGroup(next.id);
       }
@@ -1335,10 +1365,7 @@ function SuggestionReviewBarContent({
     ? `${filterName} (${groups.length})`
     : `All authors (${allGroups.length})`;
 
-  const stepDisabled =
-    groups.length === 0 ||
-    (groups.length === 1 && activeIndex >= 0) ||
-    isPreview;
+  const stepDisabled = groups.length <= 1 || isPreview;
 
   const bulkFlexClass = showViewToggle
     ? '@[56rem]/bar:flex'
