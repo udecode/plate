@@ -505,7 +505,11 @@ const findIsomorphicSeedViolation = (
   resolveLocal: (
     fromFile: string,
     spec: string
-  ) => string | null = resolveAgentImportFile
+  ) => string | null = resolveAgentImportFile,
+  opts: Readonly<{
+    forbidAllRuntimeImports?: boolean;
+    forbidExternalPackages?: boolean;
+  }> = {}
 ): readonly string[] | null => {
   const visited = new Set<string>();
   const queue: Array<{ file: string; trail: readonly string[] }> = [
@@ -521,7 +525,10 @@ const findIsomorphicSeedViolation = (
       return [...current.trail, "'use client'"];
     }
     for (const spec of extractRuntimeSpecifiers(source)) {
+      const isLocal = spec.startsWith('.') || spec.startsWith('@/');
       if (
+        opts.forbidAllRuntimeImports ||
+        (opts.forbidExternalPackages && !isLocal) ||
         FORBIDDEN_ISOMORPHIC_PACKAGES.has(spec) ||
         spec.startsWith('platejs/react/') ||
         spec.startsWith('platejs/sync/react/') ||
@@ -729,7 +736,7 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
   const syntheticClean = scanAgentSourceViolations(`
     // localStorage CustomEvent pointer-coarse:min-h-9 text-foreground/75 focus-visible:ring-0 event.isComposing
     /* import '@/lib/guest-store/threads'; */
-    import { buildInitialAgentDesignDoc } from '@/lib/modality-seed-docs';
+    import { buildInitialAgentDesignDoc } from '@/lib/artifact-seed-docs';
     import { getAgentWorkspaceSession } from '@/lib/session/agent-workspace-session';
     import { isComposingKeyEvent } from 'platejs/dom';
     type KeyLike = { isComposing?: boolean; key: string };
@@ -751,16 +758,31 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
     '/iso/entry-bad.ts': "import { x } from './client-hop';\nexport { x };",
     '/iso/entry-ok.ts':
       "import type { Editor } from 'platejs';\nexport type T = Editor;",
+    '/iso/entry-pkg.ts': "import { z } from './pkg-hop';\nexport { z };",
+    '/iso/pkg-hop.ts': "import { z } from 'zod';\nexport { z };",
   };
   const isoBad = findIsomorphicSeedViolation(
     '/iso/entry-bad.ts',
     (f) => syntheticIsoFiles[f] ?? '',
     (_from, spec) => (spec === './client-hop' ? '/iso/client-hop.ts' : null)
   );
+  const isoPkgBad = findIsomorphicSeedViolation(
+    '/iso/entry-pkg.ts',
+    (f) => syntheticIsoFiles[f] ?? '',
+    (_from, spec) => (spec === './pkg-hop' ? '/iso/pkg-hop.ts' : null),
+    { forbidExternalPackages: true }
+  );
+  const isoLocalBad = findIsomorphicSeedViolation(
+    '/iso/entry-pkg.ts',
+    (f) => syntheticIsoFiles[f] ?? '',
+    (_from, spec) => (spec === './pkg-hop' ? '/iso/pkg-hop.ts' : null),
+    { forbidAllRuntimeImports: true }
+  );
   const isoOk = findIsomorphicSeedViolation(
     '/iso/entry-ok.ts',
     (f) => syntheticIsoFiles[f] ?? '',
-    () => null
+    () => null,
+    { forbidAllRuntimeImports: true, forbidExternalPackages: true }
   );
   check(
     'calibration-agent-app-shell-detectors',
@@ -777,6 +799,10 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
       syntheticRelativeRoomSeed.roomSeedDuplicate &&
       isoBad !== null &&
       isoBad.at(-1) === "'use client'" &&
+      isoPkgBad !== null &&
+      isoPkgBad.at(-1) === 'zod' &&
+      isoLocalBad !== null &&
+      isoLocalBad.at(-1) === './pkg-hop' &&
       isoOk === null &&
       syntheticDynamic.guestStoreImport &&
       syntheticRequire.guestStoreImport &&
@@ -931,12 +957,34 @@ if (HAS_AGENT_APP) {
   );
 
   const seedBoundaryEntries = [
-    'lib/modality-seed-docs.ts',
-    'server/sync/room-seeding.ts',
+    {
+      forbidAllRuntimeImports: true,
+      forbidExternalPackages: true,
+      rel: 'lib/modality-seed-docs.ts',
+    },
+    {
+      forbidAllRuntimeImports: false,
+      forbidExternalPackages: true,
+      rel: 'lib/artifact-seed-docs.ts',
+    },
+    {
+      forbidAllRuntimeImports: false,
+      forbidExternalPackages: false,
+      rel: 'server/sync/room-seeding.ts',
+    },
   ] as const;
   const isomorphicSeedLeaks: string[] = [];
-  for (const relEntry of seedBoundaryEntries) {
-    const leak = findIsomorphicSeedViolation(resolve(AGENT_SRC_DIR, relEntry));
+  for (const {
+    forbidAllRuntimeImports,
+    forbidExternalPackages,
+    rel: relEntry,
+  } of seedBoundaryEntries) {
+    const leak = findIsomorphicSeedViolation(
+      resolve(AGENT_SRC_DIR, relEntry),
+      undefined,
+      undefined,
+      { forbidAllRuntimeImports, forbidExternalPackages }
+    );
     if (leak) {
       isomorphicSeedLeaks.push(
         `${relEntry}: ${leak.map((part) => (part.startsWith(AGENT_SRC_DIR) ? relFromAgent(part) : part)).join(' -> ')}`
@@ -950,8 +998,8 @@ if (HAS_AGENT_APP) {
     roomSeedViolations.length === 0 && isomorphicSeedLeaks.length === 0,
     roomSeedViolations.length > 0
       ? `Server room-seeding.ts imports client preset/sandbox modules or duplicates seeded data: ${roomSeedViolations.join(', ')}`
-      : `Isomorphic seed boundary leaked client/React runtime: ${isomorphicSeedLeaks.join('; ')}`,
-    'Source all seeded artifact and modality documents from pure isomorphic src/lib/modality-seed-docs.ts (and src/lib/slides-deck-plugin.ts) with zero client/React transitive imports.'
+      : `Isomorphic seed boundary leaked runtime dependency: ${isomorphicSeedLeaks.join('; ')}`,
+    'Keep src/lib/modality-seed-docs.ts free of all runtime imports, keep src/lib/artifact-seed-docs.ts free of external runtime package imports, and keep server/sync/room-seeding.ts free of client/React imports.'
   );
 
   const globalsCss = readFileSync(
