@@ -79,12 +79,12 @@ const MONTHS = [
   'Dec',
 ] as const;
 const SERIES_CLASSES = [
-  'bg-sky-500',
-  'bg-violet-500',
-  'bg-emerald-500',
-  'bg-amber-500',
-  'bg-rose-500',
-  'bg-slate-600',
+  'bg-blue-700',
+  'bg-fuchsia-700',
+  'bg-emerald-700',
+  'bg-amber-700',
+  'bg-cyan-700',
+  'bg-slate-700',
 ] as const;
 const AGG_OPTIONS: ReadonlyArray<readonly [LedgerSummaryKind, string]> = [
   ['sum', 'Sum'],
@@ -258,7 +258,7 @@ const ZOOM_PX: Record<TimelineZoomScale, number> = {
   day: 32,
   month: 5,
   quarter: 2,
-  week: 14,
+  week: 16,
 };
 const ZOOM_PAD_DAYS: Record<TimelineZoomScale, number> = {
   day: 2,
@@ -316,7 +316,7 @@ export function RecordsTimelineView({
   const activeId =
     selectedId && projection.items.some((item) => item.id === selectedId)
       ? selectedId
-      : (projection.items[0]?.id ?? null);
+      : null;
   const previewShift = readOnly ? 0 : shiftDays;
   const cascade = React.useMemo(
     () =>
@@ -359,7 +359,7 @@ export function RecordsTimelineView({
   const dataEnd =
     Math.max(...placed.map((entry) => Math.max(entry.end, entry.item.endDay))) +
     padDays;
-  const minSpanDays = Math.ceil(920 / pxPerDay);
+  const minSpanDays = Math.ceil(880 / pxPerDay);
   const rangeEnd = Math.max(dataEnd, rangeStart + minSpanDays - 1);
   const width = (rangeEnd - rangeStart + 1) * pxPerDay;
   const height = placed.length * TIMELINE_ROW_H;
@@ -379,6 +379,7 @@ export function RecordsTimelineView({
   const { todayDay } = projection;
   const showToday =
     todayDay !== null && todayDay >= rangeStart && todayDay <= rangeEnd;
+  const todayX = showToday ? xOf(todayDay) + pxPerDay / 2 : null;
   const activeEntry = activeId ? byId.get(activeId) : undefined;
   const movedCount = cascade ? Object.keys(cascade.shifts).length : 0;
 
@@ -447,33 +448,14 @@ export function RecordsTimelineView({
               : `${projection.violations.length} dependency ${projection.violations.length === 1 ? 'conflict' : 'conflicts'}`}
           </span>
         )}
-        {colorKeys.length > 0 && (
-          <div className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {colorKeys.map((key, idx) => (
-              <span key={key} className="inline-flex items-center gap-1">
-                <span
-                  className={cn(
-                    'size-2 rounded-full',
-                    SERIES_CLASSES[idx % SERIES_CLASSES.length]
-                  )}
-                />
-                {key}
-              </span>
-            ))}
-          </div>
-        )}
-      </ViewToolbar>
-
-      {!readOnly && activeEntry && (
-        <div
-          className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-1.5 text-xs"
-          data-timeline-what-if="true"
-        >
-          <span className="font-medium text-foreground">What-if preview</span>
-          <span className="max-w-48 truncate text-muted-foreground">
-            {activeEntry.item.label}
-          </span>
-          <div className="flex items-center gap-1">
+        {!readOnly && activeEntry && (
+          <div
+            className="flex flex-wrap items-center gap-1.5 border-l border-border pl-2 text-xs"
+            data-timeline-what-if="true"
+          >
+            <span className="max-w-32 truncate font-medium text-foreground">
+              {activeEntry.item.label}
+            </span>
             <Button
               aria-label="Preview shifting the selected task one day earlier"
               className="h-6 px-2 text-xs tabular-nums"
@@ -494,24 +476,56 @@ export function RecordsTimelineView({
             >
               +1d
             </Button>
-            <Button
-              className="h-6 px-2 text-xs"
-              disabled={shiftDays === 0}
-              size="sm"
-              type="button"
-              variant="ghost"
-              onClick={() => setShiftDays(0)}
-            >
-              Reset
-            </Button>
+            {shiftDays !== 0 && (
+              <>
+                <Button
+                  className="h-6 px-2 text-xs"
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setShiftDays(0)}
+                >
+                  Reset
+                </Button>
+                <span
+                  className="text-muted-foreground tabular-nums"
+                  role="status"
+                >
+                  {shiftDays > 0 ? '+' : ''}
+                  {shiftDays}d ({movedCount})
+                </span>
+              </>
+            )}
           </div>
-          <span className="text-muted-foreground tabular-nums" role="status">
-            {shiftDays === 0
-              ? 'Shift the selected task to preview the cascade. Nothing is saved.'
-              : `${shiftDays > 0 ? '+' : ''}${shiftDays}d moves ${movedCount} ${movedCount === 1 ? 'task' : 'tasks'} (preview only)`}
-          </span>
-        </div>
-      )}
+        )}
+        {(colorKeys.length > 0 || showToday) && (
+          <div className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {showToday && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-rose-600 dark:text-rose-400">
+                <span
+                  aria-hidden
+                  className="h-3 w-0.5 rounded-full bg-rose-600"
+                />
+                Today · {shortDate(formatIsoDate(todayDay))}
+              </span>
+            )}
+            {showToday && colorKeys.length > 0 && (
+              <span aria-hidden className="h-3 w-px bg-border" />
+            )}
+            {colorKeys.map((key, idx) => (
+              <span key={key} className="inline-flex items-center gap-1">
+                <span
+                  className={cn(
+                    'size-2 rounded-full',
+                    SERIES_CLASSES[idx % SERIES_CLASSES.length]
+                  )}
+                />
+                {key}
+              </span>
+            ))}
+          </div>
+        )}
+      </ViewToolbar>
 
       <div className="overflow-x-auto">
         <div
@@ -553,26 +567,17 @@ export function RecordsTimelineView({
             >
               {ticks.map((tick) => {
                 const left = xOf(tick.day);
-                const hideLabel = left > width - 48;
+                const hideLabel = left > width - 64;
                 return (
                   <span
                     key={tick.day}
-                    className="absolute top-0 border-l border-border pl-1 leading-7 whitespace-nowrap tabular-nums"
+                    className="absolute inset-y-0 border-l border-border pl-1 leading-7 whitespace-nowrap tabular-nums"
                     style={{ left }}
                   >
                     {hideLabel ? '' : tick.text}
                   </span>
                 );
               })}
-              {showToday && (
-                <span
-                  className="absolute top-1 z-10 -translate-x-1/2 rounded bg-rose-500 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-white shadow-2xs"
-                  data-timeline-today={formatIsoDate(todayDay)}
-                  style={{ left: xOf(todayDay) + pxPerDay / 2 }}
-                >
-                  Today
-                </span>
-              )}
             </div>
             <div className="relative" style={{ height }}>
               {ticks.map((tick) => (
@@ -583,12 +588,21 @@ export function RecordsTimelineView({
                   style={{ left: xOf(tick.day) }}
                 />
               ))}
-              {showToday && (
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute inset-y-0 z-10 w-px bg-rose-500"
-                  style={{ left: xOf(todayDay) + pxPerDay / 2 }}
-                />
+              {showToday && todayX !== null && (
+                <>
+                  <span
+                    aria-label={`Today (${shortDate(formatIsoDate(todayDay))})`}
+                    className="absolute top-0 z-10 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-rose-600"
+                    data-timeline-today={formatIsoDate(todayDay)}
+                    style={{ left: todayX }}
+                    title={`Today · ${shortDate(formatIsoDate(todayDay))}`}
+                  />
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-y-0 z-10 w-px bg-rose-600"
+                    style={{ left: todayX }}
+                  />
+                </>
               )}
               <svg
                 aria-hidden
@@ -667,7 +681,9 @@ export function RecordsTimelineView({
                         title={description}
                         type="button"
                         onClick={() => {
-                          setSelectedId(item.id);
+                          setSelectedId((prev) =>
+                            prev === item.id ? null : item.id
+                          );
                           setShiftDays(0);
                         }}
                       />
@@ -698,7 +714,9 @@ export function RecordsTimelineView({
                         title={description}
                         type="button"
                         onClick={() => {
-                          setSelectedId(item.id);
+                          setSelectedId((prev) =>
+                            prev === item.id ? null : item.id
+                          );
                           setShiftDays(0);
                         }}
                       >

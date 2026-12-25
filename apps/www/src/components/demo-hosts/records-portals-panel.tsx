@@ -135,7 +135,7 @@ export function RecordsPortalsPanel() {
       className="flex min-h-0 flex-1 flex-col"
       data-slot="database-portal-demo"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
         <div
           aria-label="Portals"
           className="flex flex-wrap items-center gap-1"

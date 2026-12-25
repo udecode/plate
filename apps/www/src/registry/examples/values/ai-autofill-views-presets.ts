@@ -1,7 +1,93 @@
-import type {
-  DataSourceDefinition,
-  LinkedViewSpec,
+import {
+  type AutofillProvider,
+  createLocalPreviewAutofillProvider,
+  type DataSourceDefinition,
+  type LinkedViewSpec,
 } from 'platejs/database/records';
+
+const PREVIEW_SUMMARIES: Readonly<Record<string, string>> = {
+  'enterprise renewal ready after security review sign-off':
+    'Security cleared. Ready to send renewal order.',
+  'multi-region enterprise launch expansion on cloudflare workers':
+    'Expansion active on Workers. Confirm seat tier.',
+  'urgent launch migration awaiting sso policy verification':
+    'Blocked on SSO policy. Escalate this week.',
+};
+
+const PREVIEW_FRENCH: Readonly<Record<string, string>> = {
+  'enterprise renewal ready after security review sign-off':
+    'Renouvellement prêt après validation sécurité.',
+  'multi-region enterprise launch expansion on cloudflare workers':
+    'Expansion multi-régions sur Cloudflare Workers.',
+  'urgent launch migration awaiting sso policy verification':
+    'Migration urgente en attente de validation SSO.',
+};
+
+const FALLBACK_AUTOFILL_PROVIDER = createLocalPreviewAutofillProvider();
+
+function parsePromptFields(prompt: string): Map<string, string> {
+  const fields = new Map<string, string>();
+  for (const line of prompt.split('\n')) {
+    if (!line.includes(':') || line.startsWith('<<<')) continue;
+    const idx = line.indexOf(':');
+    if (idx > 0) {
+      fields.set(
+        line.slice(0, idx).trim().toLowerCase(),
+        line.slice(idx + 1).trim()
+      );
+    }
+  }
+  return fields;
+}
+
+export const AI_VIEWS_PREVIEW_PROVIDER: AutofillProvider = {
+  id: 'records-demo-preview',
+  async generate(request) {
+    const fields = parsePromptFields(request.userPrompt);
+    const notes = fields.get('notes') ?? '';
+    const stage = fields.get('stage') ?? '';
+    const noteKey = notes.trim().toLowerCase();
+
+    let output: string | null = null;
+    if (request.column.mode === 'summarize') {
+      const exact = PREVIEW_SUMMARIES[noteKey];
+      if (exact) {
+        output = exact;
+      } else if (notes) {
+        const lower = `${stage} ${notes}`.toLowerCase();
+        const lead =
+          lower.includes('risk') ||
+          lower.includes('blocked') ||
+          lower.includes('urgent') ||
+          lower.includes('awaiting')
+            ? 'Needs attention'
+            : stage || 'On track';
+        const snippet = notes.split(/\s+/u).slice(0, 6).join(' ');
+        output = `${lead}: ${snippet.replace(/[.,;]+$/u, '')}.`;
+      }
+    } else if (request.column.mode === 'translate') {
+      const exact = PREVIEW_FRENCH[noteKey];
+      if (exact) {
+        output = exact;
+      } else {
+        const fallback = await FALLBACK_AUTOFILL_PROVIDER.generate(request);
+        output = fallback.output.replace(/^\[[^\]]+\]\s*/u, '');
+      }
+    }
+
+    if (output !== null) {
+      return {
+        completionChars: output.length,
+        costMicros: 40,
+        model: 'records-demo-preview',
+        output,
+        promptChars: request.systemPrompt.length + request.userPrompt.length,
+      };
+    }
+
+    return FALLBACK_AUTOFILL_PROVIDER.generate(request);
+  },
+};
 
 export const INITIAL_AUTOFILL_SOURCES: readonly DataSourceDefinition[] = [
   {

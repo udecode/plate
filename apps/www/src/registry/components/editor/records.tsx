@@ -130,37 +130,60 @@ const isRateLedgerColumn = (header?: string) =>
   typeof header === 'string' && RATE_COLUMN_RE.test(header);
 
 const LEDGER_VIEWS = [
-  { icon: <TableIcon />, label: 'Table', value: 'table' },
-  { icon: <ChartGanttIcon />, label: 'Timeline', value: 'timeline' },
-  { icon: <CalendarDaysIcon />, label: 'Calendar', value: 'calendar' },
-  { icon: <LayoutGridIcon />, label: 'Gallery', value: 'gallery' },
-  { icon: <Grid3x3Icon />, label: 'Pivot', value: 'pivot' },
-  { icon: <ChartColumnIcon />, label: 'Chart', value: 'chart' },
+  { icon: <TableIcon className="size-3.5" />, label: 'Table', value: 'table' },
+  {
+    icon: <ChartGanttIcon className="size-3.5" />,
+    label: 'Timeline',
+    value: 'timeline',
+  },
+  {
+    icon: <CalendarDaysIcon className="size-3.5" />,
+    label: 'Calendar',
+    value: 'calendar',
+  },
+  {
+    icon: <LayoutGridIcon className="size-3.5" />,
+    label: 'Gallery',
+    value: 'gallery',
+  },
+  {
+    icon: <Grid3x3Icon className="size-3.5" />,
+    label: 'Pivot',
+    value: 'pivot',
+  },
+  {
+    icon: <ChartColumnIcon className="size-3.5" />,
+    label: 'Chart',
+    value: 'chart',
+  },
 ] as const;
 type LedgerView = (typeof LEDGER_VIEWS)[number]['value'];
 
 /**
- * Live views above an inline ledger. The table below stays mounted and
- * editable; every edit re-projects its formula-evaluated rows here.
+ * Live views over an inline ledger. Switching away from Table hides the
+ * editable table frame in place while keeping its Slate nodes mounted.
  */
 function LedgerViewsPanel({
   copiedCsv,
   element,
   evaluation,
   onExportCsv,
+  onViewChange,
   readOnly,
   sheetName,
   showToolbarMeta,
+  view,
 }: {
   copiedCsv?: boolean;
   element: EditorElementProps<typeof TablePlugin>['element'];
   evaluation: LedgerEvaluation;
   onExportCsv?: (event: React.MouseEvent) => void;
+  onViewChange: (view: LedgerView) => void;
   readOnly: boolean;
   sheetName?: string | null;
   showToolbarMeta?: boolean;
+  view: LedgerView;
 }) {
-  const [view, setView] = React.useState<LedgerView>('table');
   const { attach: attachViewsSurface, surfaceProps: viewsSurfaceProps } =
     useForeignSurface({
       at: element,
@@ -212,31 +235,33 @@ function LedgerViewsPanel({
       <div
         aria-label="Ledger views"
         className={cn(
-          'flex flex-nowrap items-center justify-between gap-2 overflow-x-auto px-3 sm:px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-          view === 'table' ? 'pt-3 pb-0' : 'border-b border-border py-2.5'
+          'flex flex-nowrap items-center justify-between gap-2 px-3 py-2',
+          view !== 'table' && 'border-b border-border'
         )}
         role="group"
       >
-        <div className="flex min-w-0 flex-nowrap items-center gap-1">
+        <div className="flex min-w-0 flex-1 [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden">
           {availableViews.map(({ icon, label, value }) => (
-            <button
+            <Button
               key={value}
               aria-label={label}
               aria-pressed={view === value}
               className={cn(
-                'inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:h-7 md:min-w-0 md:px-2 pointer-coarse:h-9 pointer-coarse:min-w-9 @[460px]:px-2.5 [&_svg]:size-3.5',
-                view === value && 'bg-secondary text-foreground'
+                'h-7 shrink-0 gap-1.5 px-2 text-xs has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5',
+                view !== value && 'text-muted-foreground hover:text-foreground'
               )}
               data-ledger-view-option={value}
+              size="sm"
               title={label}
               type="button"
-              onClick={() => setView(value)}
+              variant={view === value ? 'secondary' : 'ghost'}
+              onClick={() => onViewChange(value)}
             >
               {icon}
-              <span className={cn(view !== value && 'hidden @[460px]:inline')}>
+              <span className={cn(view !== value && 'hidden sm:inline')}>
                 {label}
               </span>
-            </button>
+            </Button>
           ))}
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -246,7 +271,7 @@ function LedgerViewsPanel({
           {showToolbarMeta && onExportCsv && (
             <Button
               aria-label="Copy formula-safe CSV"
-              className="h-9 min-w-9 gap-1 px-2 text-xs md:h-7 md:min-w-0 pointer-coarse:h-9 pointer-coarse:min-w-9"
+              className="h-7 gap-1 px-2 text-xs"
               data-ledger-export-csv="true"
               size="sm"
               type="button"
@@ -266,7 +291,7 @@ function LedgerViewsPanel({
         </div>
       </div>
       {view !== 'table' && (
-        <div className="overflow-hidden border-b border-border bg-card text-card-foreground">
+        <div className="overflow-hidden bg-card text-card-foreground">
           {view === 'timeline' && (
             <RecordsTimelineView readOnly={readOnly} rows={rows} />
           )}
@@ -369,6 +394,7 @@ export function LedgerTableElement(
     }
   );
 
+  const [view, setView] = React.useState<LedgerView>('table');
   const [copiedCsv, setCopiedCsv] = React.useState(false);
   const copyTimerRef = React.useRef<number | null>(null);
 
@@ -410,8 +436,9 @@ export function LedgerTableElement(
       <TableElement
         {...props}
         className={cn(
-          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:me-0 [&>[data-editor-root-chrome-ignore]]:ps-0 md:[&>[data-editor-root-chrome-ignore]]:pe-0 [&_[data-table-scroll-frame]]:before:top-3.5 [&_[data-table-scroll-frame]]:before:bottom-3.5 [&_[data-table-scroll-frame]]:before:from-card [&_[data-table-scroll-frame]]:before:via-card/85 [&_[data-table-scroll-frame]]:after:top-3.5 [&_[data-table-scroll-frame]]:after:bottom-3.5 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll]]:pt-3.5 [&_[data-table-scroll]]:pb-3.5 md:[&_[data-table-scroll]]:pe-0 [&_[data-table-wrapper]]:w-fit [&_[data-table-wrapper]]:min-w-full [&_[data-table-wrapper]]:ps-3 [&_[data-table-wrapper]]:pe-3 sm:[&_[data-table-wrapper]]:ps-5 sm:[&_[data-table-wrapper]]:pe-5 [&_[data-table-row-handle-slot]]:start-0.5 [&_[data-table-extend-bar]]:hidden [&_colgroup_col]:max-w-none! [&_colgroup_col]:min-w-0! [&_table]:w-full! [&_table]:min-w-[max(100%,var(--table-min-width,0px))] [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground',
-          evaluation.colCount <= 4 && 'max-sm:[&_:is(td,th)]:px-1.5'
+          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:me-0 [&>[data-editor-root-chrome-ignore]]:ps-0 md:[&>[data-editor-root-chrome-ignore]]:pe-0 [&_[data-table-scroll-frame]]:before:top-0 [&_[data-table-scroll-frame]]:before:bottom-0 [&_[data-table-scroll-frame]]:before:from-card [&_[data-table-scroll-frame]]:before:via-card/85 [&_[data-table-scroll-frame]]:before:shadow-none [&_[data-table-scroll-frame]]:after:top-0 [&_[data-table-scroll-frame]]:after:bottom-0 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll-frame]]:after:shadow-none [&_[data-table-scroll]]:pt-1.5 [&_[data-table-scroll]]:pb-3 md:[&_[data-table-scroll]]:pe-0 [&_[data-table-wrapper]]:w-fit [&_[data-table-wrapper]]:min-w-full [&_[data-table-wrapper]]:ps-3 [&_[data-table-wrapper]]:pe-3 [&_[data-table-row-handle-slot]]:start-0.5 [&_[data-table-extend-bar]]:hidden [&_colgroup_col]:max-w-none! [&_colgroup_col]:min-w-0! [&_table]:w-full! [&_table]:min-w-[max(100%,var(--table-min-width,0px))] [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground',
+          evaluation.colCount <= 4 && 'max-sm:[&_:is(td,th)]:px-1.5',
+          view !== 'table' && '[&_[data-table-scroll-frame]]:hidden'
         )}
         tableMinWidth={
           evaluation.colCount > 4
@@ -427,7 +454,9 @@ export function LedgerTableElement(
               readOnly={!hasControls}
               sheetName={sheetName}
               showToolbarMeta
+              view={view}
               onExportCsv={handleExportCsv}
+              onViewChange={setView}
             />
           ) : null
         }
@@ -490,7 +519,7 @@ export function LedgerTableElement(
                 <td
                   key={summary.col}
                   className={cn(
-                    'overflow-hidden border-e border-b border-border bg-muted/40 px-1.5 py-2 align-middle first:border-s sm:px-2.5',
+                    'overflow-hidden border-e border-b border-border bg-muted/40 py-2 pe-[7px]! ps-2! align-middle first:border-s first:ps-[7px]! sm:pe-[9px]! sm:ps-2.5! sm:first:ps-[9px]!',
                     isNumericSummary &&
                       'text-right whitespace-nowrap sm:min-w-22'
                   )}
@@ -524,12 +553,20 @@ export function LedgerTableElement(
                     )}
                     {idx === 0 && (
                       <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
-                        <Radical className="size-3 shrink-0 sm:size-3.5" />
-                        <span className="truncate">
-                          <span className="hidden sm:inline">Ledger (</span>
-                          {evaluation.formulaCount} fx
-                          <span className="hidden sm:inline">)</span>
-                        </span>
+                        {evaluation.formulaCount > 0 ? (
+                          <>
+                            <Radical className="size-3 shrink-0 sm:size-3.5" />
+                            <span className="truncate">
+                              <span className="hidden sm:inline">Ledger (</span>
+                              {evaluation.formulaCount} fx
+                              <span className="hidden sm:inline">)</span>
+                            </span>
+                          </>
+                        ) : (
+                          <span className="truncate text-muted-foreground">
+                            Summary
+                          </span>
+                        )}
                       </span>
                     )}
                   </div>

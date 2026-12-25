@@ -685,7 +685,7 @@ export function RecordsQueryElement(
   return (
     <EditorElement
       {...props}
-      className="my-4 rounded-lg border border-border bg-card text-card-foreground shadow-xs"
+      className="my-4 overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-xs"
     >
       <div
         {...querySurfaceProps}
@@ -708,7 +708,7 @@ export function RecordsQueryElement(
                   aria-label={view.name}
                   aria-selected={selected}
                   className={cn(
-                    'h-7 shrink-0 gap-1.5 px-2 text-xs sm:px-2.5',
+                    'h-7 shrink-0 gap-1.5 px-2 text-xs has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5',
                     !selected && 'text-muted-foreground hover:text-foreground'
                   )}
                   id={`${tabsId}-tab-${idx}`}
@@ -736,7 +736,7 @@ export function RecordsQueryElement(
               <Input
                 aria-label="Filter records"
                 className={cn(
-                  'h-7 w-32 max-w-full pl-7 text-xs sm:w-36',
+                  'h-7 w-32 max-w-full pl-7 text-xs sm:w-36 md:text-xs',
                   search.length > 0 && 'pr-6'
                 )}
                 placeholder="Filter rows..."
@@ -1181,235 +1181,253 @@ export function RecordsQueryElement(
               )}
             </ul>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-border bg-muted/40">
-                    {result.columns.map((col) => {
-                      const colLabel = readColumnLabel(
-                        result.columnLabels,
-                        col
-                      );
-                      const isNumericColumn =
-                        isCurrencyLedgerColumn(colLabel) ||
-                        result.rows.some((row) => {
-                          const v = readRecordValue(row.values, col);
-                          return typeof v === 'number' || isDecimalValue(v);
-                        });
-                      const isSorted = activeSort?.property === col;
-                      const direction = isSorted ? activeSort.direction : null;
-                      return (
-                        <th
-                          key={col}
-                          aria-sort={
-                            direction === 'asc'
-                              ? 'ascending'
-                              : direction === 'desc'
-                                ? 'descending'
-                                : 'none'
-                          }
-                          className={cn(
-                            'px-3 py-2 font-medium whitespace-nowrap',
-                            isNumericColumn && 'text-right'
-                          )}
-                        >
-                          <button
-                            className={cn(
-                              'inline-flex items-center gap-1 hover:text-foreground',
-                              isNumericColumn && 'justify-end',
-                              isSorted
-                                ? 'text-foreground'
-                                : 'text-muted-foreground'
-                            )}
-                            type="button"
-                            onClick={() => toggleSort(col)}
-                          >
-                            {colLabel}
-                            {direction === 'asc' ? (
-                              <ArrowUpIcon className="size-3" />
-                            ) : direction === 'desc' ? (
-                              <ArrowDownIcon className="size-3" />
-                            ) : (
-                              <ChevronsUpDown className="size-3 opacity-50" />
-                            )}
-                          </button>
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.rows.length === 0 ? (
-                    <tr>
-                      <td
-                        className="p-0"
-                        colSpan={Math.max(1, result.columns.length)}
-                      >
-                        <RecordsEmptyState
-                          hasSearch={search.length > 0}
-                          hasSourceRecords={records.length > 0}
-                          onClear={clearSearch}
-                        />
-                      </td>
-                    </tr>
-                  ) : (
-                    result.rows.map((row) => (
-                      <tr
-                        key={row.id}
-                        className="border-b border-border last:border-b-0 hover:bg-muted/20"
-                      >
-                        {result.columns.map((col, idx) => {
-                          const colLabel = readColumnLabel(
-                            result.columnLabels,
-                            col
-                          );
-                          const value = readRecordValue(row.values, col);
-                          const isNumeric =
-                            typeof value === 'number' || isDecimalValue(value);
-                          const formatted = formatRecordsQueryCell(
-                            value,
-                            colLabel
-                          );
-                          const isStatus =
-                            RECORDS_STATUS_COLUMN_RE.test(colLabel) &&
-                            typeof value === 'string' &&
-                            formatted.length > 0;
-                          return (
-                            <td
-                              key={col}
-                              className={cn(
-                                'px-3 py-2 whitespace-nowrap',
-                                idx === 0 && 'font-medium text-foreground',
-                                isNumeric && 'text-right tabular-nums'
-                              )}
-                            >
-                              {isStatus ? (
-                                <span
-                                  className={cn(
-                                    'inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
-                                    getRecordsStatusTone(formatted)
-                                  )}
-                                >
-                                  {formatted}
-                                </span>
-                              ) : (
-                                formatted
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-                {result.columns.length > 0 && (
-                  <tfoot>
-                    <tr
-                      className="border-t border-border bg-muted/40"
-                      data-records-summary-row="true"
-                    >
+            <div className="relative">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border bg-muted/40">
                       {result.columns.map((col) => {
                         const colLabel = readColumnLabel(
                           result.columnLabels,
                           col
                         );
-                        const isCurrency = isCurrencyLedgerColumn(colLabel);
                         const isNumericColumn =
-                          isCurrency ||
+                          isCurrencyLedgerColumn(colLabel) ||
                           result.rows.some((row) => {
                             const v = readRecordValue(row.values, col);
                             return typeof v === 'number' || isDecimalValue(v);
                           });
-                        const hasSummary = Object.hasOwn(result.summaries, col);
-                        const summaryRef = Object.hasOwn(activeSummaries, col)
-                          ? activeSummaries[col]
-                          : undefined;
-                        const summaryLabel = summaryRef
-                          ? formatSummaryLabel(summaryRef)
+                        const isSorted = activeSort?.property === col;
+                        const direction = isSorted
+                          ? activeSort.direction
                           : null;
-                        const summaryValue = hasSummary
-                          ? formatSummaryDisplay(
-                              result.summaries[col] ?? null,
-                              isCurrency &&
-                                summaryLabel?.toUpperCase() !== 'COUNT'
-                            )
-                          : null;
-                        const activeOption = normalizeSummaryOption(summaryRef);
                         return (
-                          <td
+                          <th
                             key={col}
-                            aria-label={`${colLabel} summary`}
+                            aria-sort={
+                              direction === 'asc'
+                                ? 'ascending'
+                                : direction === 'desc'
+                                  ? 'descending'
+                                  : 'none'
+                            }
                             className={cn(
-                              'group/summary relative h-8 px-2 py-1',
+                              'px-3 py-2 font-medium whitespace-nowrap',
                               isNumericColumn && 'text-right'
                             )}
                           >
-                            <DropdownMenu modal={false}>
-                              <DropdownMenuTrigger>
-                                <button
-                                  aria-label={`Calculate ${colLabel}`}
-                                  className={cn(
-                                    'group inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors hover:bg-accent',
-                                    hasSummary
-                                      ? 'text-foreground'
-                                      : 'absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground/70 opacity-0 transition-opacity group-hover/summary:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100'
-                                  )}
-                                  data-records-summary-trigger={col}
-                                  type="button"
-                                >
-                                  {hasSummary ? (
-                                    <>
-                                      {summaryLabel && (
-                                        <span className="text-[10px] font-medium text-muted-foreground uppercase">
-                                          {summaryLabel}
-                                        </span>
-                                      )}
-                                      <span className="font-medium tabular-nums">
-                                        {summaryValue}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    <span>Calculate</span>
-                                  )}
-                                  <ChevronDownIcon className="size-3 opacity-50 transition-opacity group-hover:opacity-100" />
-                                </button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuPortal>
-                                <DropdownMenuContent align="start">
-                                  <DropdownMenuRadioGroup
-                                    value={activeOption}
-                                    onValueChange={(value) => {
-                                      if (
-                                        SUMMARY_OPTIONS.includes(
-                                          value as SummaryOption
-                                        )
-                                      ) {
-                                        setColumnSummary(
-                                          col,
-                                          value as SummaryOption
-                                        );
-                                      }
-                                    }}
-                                  >
-                                    {SUMMARY_OPTIONS.map((option) => (
-                                      <DropdownMenuRadioItem
-                                        key={option}
-                                        value={option}
-                                      >
-                                        {option}
-                                      </DropdownMenuRadioItem>
-                                    ))}
-                                  </DropdownMenuRadioGroup>
-                                </DropdownMenuContent>
-                              </DropdownMenuPortal>
-                            </DropdownMenu>
-                          </td>
+                            <button
+                              className={cn(
+                                'inline-flex items-center gap-1 hover:text-foreground',
+                                isNumericColumn && 'justify-end',
+                                isSorted
+                                  ? 'text-foreground'
+                                  : 'text-muted-foreground'
+                              )}
+                              type="button"
+                              onClick={() => toggleSort(col)}
+                            >
+                              {colLabel}
+                              {direction === 'asc' ? (
+                                <ArrowUpIcon className="size-3" />
+                              ) : direction === 'desc' ? (
+                                <ArrowDownIcon className="size-3" />
+                              ) : (
+                                <ChevronsUpDown className="size-3 opacity-50" />
+                              )}
+                            </button>
+                          </th>
                         );
                       })}
                     </tr>
-                  </tfoot>
-                )}
-              </table>
+                  </thead>
+                  <tbody>
+                    {result.rows.length === 0 ? (
+                      <tr>
+                        <td
+                          className="p-0"
+                          colSpan={Math.max(1, result.columns.length)}
+                        >
+                          <RecordsEmptyState
+                            hasSearch={search.length > 0}
+                            hasSourceRecords={records.length > 0}
+                            onClear={clearSearch}
+                          />
+                        </td>
+                      </tr>
+                    ) : (
+                      result.rows.map((row) => (
+                        <tr
+                          key={row.id}
+                          className="border-b border-border last:border-b-0 hover:bg-muted/20"
+                        >
+                          {result.columns.map((col, idx) => {
+                            const colLabel = readColumnLabel(
+                              result.columnLabels,
+                              col
+                            );
+                            const value = readRecordValue(row.values, col);
+                            const isNumeric =
+                              typeof value === 'number' ||
+                              isDecimalValue(value);
+                            const formatted = formatRecordsQueryCell(
+                              value,
+                              colLabel
+                            );
+                            const isStatus =
+                              RECORDS_STATUS_COLUMN_RE.test(colLabel) &&
+                              typeof value === 'string' &&
+                              formatted.length > 0;
+                            return (
+                              <td
+                                key={col}
+                                className={cn(
+                                  'px-3 py-2 whitespace-nowrap',
+                                  idx === 0 && 'font-medium text-foreground',
+                                  isNumeric && 'text-right tabular-nums'
+                                )}
+                              >
+                                {isStatus ? (
+                                  <span
+                                    className={cn(
+                                      'inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
+                                      getRecordsStatusTone(formatted)
+                                    )}
+                                  >
+                                    {formatted}
+                                  </span>
+                                ) : (
+                                  formatted
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                  {result.columns.length > 0 && (
+                    <tfoot>
+                      <tr
+                        className="border-t border-border bg-muted/40"
+                        data-records-summary-row="true"
+                      >
+                        {result.columns.map((col, colIdx) => {
+                          const colLabel = readColumnLabel(
+                            result.columnLabels,
+                            col
+                          );
+                          const isCurrency = isCurrencyLedgerColumn(colLabel);
+                          const isNumericColumn =
+                            isCurrency ||
+                            result.rows.some((row) => {
+                              const v = readRecordValue(row.values, col);
+                              return typeof v === 'number' || isDecimalValue(v);
+                            });
+                          const hasSummary = Object.hasOwn(
+                            result.summaries,
+                            col
+                          );
+                          const summaryRef = Object.hasOwn(activeSummaries, col)
+                            ? activeSummaries[col]
+                            : undefined;
+                          const summaryLabel = summaryRef
+                            ? formatSummaryLabel(summaryRef)
+                            : null;
+                          const summaryValue = hasSummary
+                            ? formatSummaryDisplay(
+                                result.summaries[col] ?? null,
+                                isCurrency &&
+                                  summaryLabel?.toUpperCase() !== 'COUNT'
+                              )
+                            : null;
+                          const activeOption =
+                            normalizeSummaryOption(summaryRef);
+                          return (
+                            <td
+                              key={col}
+                              aria-label={`${colLabel} summary`}
+                              className={cn(
+                                'group/summary relative h-8 px-2 py-1',
+                                isNumericColumn && 'text-right'
+                              )}
+                            >
+                              {colIdx === 0 && !hasSummary && (
+                                <span className="px-1 text-xs font-medium text-muted-foreground transition-opacity group-hover/summary:opacity-0">
+                                  Summary
+                                </span>
+                              )}
+                              <DropdownMenu modal={false}>
+                                <DropdownMenuTrigger>
+                                  <button
+                                    aria-label={`Calculate ${colLabel}`}
+                                    className={cn(
+                                      'group inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors hover:bg-accent',
+                                      hasSummary
+                                        ? 'text-foreground'
+                                        : 'absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground/70 opacity-0 transition-opacity group-hover/summary:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100'
+                                    )}
+                                    data-records-summary-trigger={col}
+                                    type="button"
+                                  >
+                                    {hasSummary ? (
+                                      <>
+                                        {summaryLabel && (
+                                          <span className="text-[10px] font-medium text-muted-foreground uppercase">
+                                            {summaryLabel}
+                                          </span>
+                                        )}
+                                        <span className="font-medium tabular-nums">
+                                          {summaryValue}
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <span>Calculate</span>
+                                    )}
+                                    <ChevronDownIcon className="size-3 opacity-50 transition-opacity group-hover:opacity-100" />
+                                  </button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuPortal>
+                                  <DropdownMenuContent align="start">
+                                    <DropdownMenuRadioGroup
+                                      value={activeOption}
+                                      onValueChange={(value) => {
+                                        if (
+                                          SUMMARY_OPTIONS.includes(
+                                            value as SummaryOption
+                                          )
+                                        ) {
+                                          setColumnSummary(
+                                            col,
+                                            value as SummaryOption
+                                          );
+                                        }
+                                      }}
+                                    >
+                                      {SUMMARY_OPTIONS.map((option) => (
+                                        <DropdownMenuRadioItem
+                                          key={option}
+                                          value={option}
+                                        >
+                                          {option}
+                                        </DropdownMenuRadioItem>
+                                      ))}
+                                    </DropdownMenuRadioGroup>
+                                  </DropdownMenuContent>
+                                </DropdownMenuPortal>
+                              </DropdownMenu>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-linear-to-l from-card via-card/85 to-transparent sm:hidden"
+              />
             </div>
           )}
         </div>
@@ -1502,7 +1520,7 @@ function RelationChips({
     return <span className="text-muted-foreground/60">—</span>;
   }
   return (
-    <span className="flex flex-wrap gap-1">
+    <span className="flex flex-nowrap gap-1 whitespace-nowrap">
       {ids.map((id) => (
         <span
           key={id}
@@ -1768,7 +1786,7 @@ export function RelationalWorkspaceView({
   return (
     <div
       className={cn(
-        'rounded-lg border border-border bg-card text-card-foreground',
+        'overflow-hidden rounded-lg border border-border bg-card text-card-foreground',
         className
       )}
       data-relational-workspace={table?.id}
@@ -1841,49 +1859,12 @@ export function RelationalWorkspaceView({
         </div>
       </div>
       {table && (
-        <div className="overflow-x-auto" role="tabpanel">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-border bg-muted/40 text-muted-foreground">
-                {table.columns.map((col) => {
-                  const isNumericCol =
-                    col.kind === 'number' ||
-                    col.kind === 'formula' ||
-                    (col.kind === 'rollup' &&
-                      (col.agg === 'sum' ||
-                        col.agg === 'count' ||
-                        col.agg === 'avg'));
-                  return (
-                    <th
-                      key={col.id}
-                      className={cn(
-                        'px-3 py-2 font-medium whitespace-nowrap',
-                        isNumericCol && 'text-right'
-                      )}
-                    >
-                      {col.name}
-                    </th>
-                  );
-                })}
-                {backlinkColumns.map((backlink) => (
-                  <th key={backlink.columnId} className="px-3 py-2 font-medium">
-                    <span className="inline-flex items-center gap-1">
-                      <Link2Icon className="size-3" />
-                      {evaluation.tables[backlink.sourceTableId]?.name ??
-                        backlink.columnId}
-                    </span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {table.rows.map((row) => (
-                <tr
-                  key={row.id}
-                  className="border-b border-border last:border-b-0 hover:bg-muted/20"
-                  data-relational-row={row.id}
-                >
-                  {table.columns.map((col, idx) => {
+        <div className="relative" role="tabpanel">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-border bg-muted/40 text-muted-foreground">
+                  {table.columns.map((col) => {
                     const isNumericCol =
                       col.kind === 'number' ||
                       col.kind === 'formula' ||
@@ -1892,36 +1873,82 @@ export function RelationalWorkspaceView({
                           col.agg === 'count' ||
                           col.agg === 'avg'));
                     return (
-                      <td
+                      <th
                         key={col.id}
                         className={cn(
-                          'px-3 py-2 align-middle whitespace-nowrap',
-                          idx === 0 && 'font-medium text-foreground',
+                          'px-3 py-2 font-medium whitespace-nowrap',
                           isNumericCol && 'text-right'
                         )}
-                        data-relational-cell={col.id}
                       >
-                        {renderCell(col, row)}
-                      </td>
+                        {col.name}
+                      </th>
                     );
                   })}
                   {backlinkColumns.map((backlink) => (
-                    <td
+                    <th
                       key={backlink.columnId}
-                      className="px-3 py-2 align-middle"
-                      data-relational-cell={backlink.columnId}
+                      className="px-3 py-2 font-medium"
                     >
-                      <RelationChips
-                        ids={row.backlinks[backlink.columnId] ?? []}
-                        labels={labels.get(backlink.sourceTableId)}
-                        variant="backlink"
-                      />
-                    </td>
+                      <span className="inline-flex items-center gap-1">
+                        <Link2Icon className="size-3" />
+                        {evaluation.tables[backlink.sourceTableId]?.name ??
+                          backlink.columnId}
+                      </span>
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {table.rows.map((row) => (
+                  <tr
+                    key={row.id}
+                    className="border-b border-border last:border-b-0 hover:bg-muted/20"
+                    data-relational-row={row.id}
+                  >
+                    {table.columns.map((col, idx) => {
+                      const isNumericCol =
+                        col.kind === 'number' ||
+                        col.kind === 'formula' ||
+                        (col.kind === 'rollup' &&
+                          (col.agg === 'sum' ||
+                            col.agg === 'count' ||
+                            col.agg === 'avg'));
+                      return (
+                        <td
+                          key={col.id}
+                          className={cn(
+                            'px-3 py-2 align-middle whitespace-nowrap',
+                            idx === 0 && 'font-medium text-foreground',
+                            isNumericCol && 'text-right'
+                          )}
+                          data-relational-cell={col.id}
+                        >
+                          {renderCell(col, row)}
+                        </td>
+                      );
+                    })}
+                    {backlinkColumns.map((backlink) => (
+                      <td
+                        key={backlink.columnId}
+                        className="px-3 py-2 align-middle"
+                        data-relational-cell={backlink.columnId}
+                      >
+                        <RelationChips
+                          ids={row.backlinks[backlink.columnId] ?? []}
+                          labels={labels.get(backlink.sourceTableId)}
+                          variant="backlink"
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-linear-to-l from-card via-card/85 to-transparent sm:hidden"
+          />
         </div>
       )}
     </div>

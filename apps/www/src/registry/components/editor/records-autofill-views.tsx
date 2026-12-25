@@ -455,31 +455,41 @@ export function LinkedViewElement(
             )}
 
             {resolved.activeTab.viewType !== 'dashboard' &&
-              autofillButtons.map(({ column, sourceId, staleCount }) => {
-                const btnKey = `${sourceId}:${column.id}`;
-                const isRunning = ctx?.runningColumnKey === btnKey;
-                return (
-                  <Button
-                    className="h-7 gap-1 px-2 text-xs"
-                    data-autofill-column={column.id}
-                    data-stale-count={staleCount}
-                    disabled={isRunning || staleCount === 0}
-                    key={btnKey}
-                    size="sm"
-                    type="button"
-                    variant={staleCount > 0 ? 'default' : 'outline'}
-                    onClick={() => void ctx?.onRunAutofill?.(sourceId, column)}
-                  >
-                    {isRunning ? (
-                      <RefreshCwIcon className="size-3 animate-spin" />
-                    ) : (
-                      <PlateAiIcon className="size-3" />
-                    )}
-                    {column.name}
-                    {staleCount > 0 ? ` (${staleCount})` : ' · Fresh'}
-                  </Button>
+              (() => {
+                const firstStaleIdx = autofillButtons.findIndex(
+                  (btn) => btn.staleCount > 0
                 );
-              })}
+                return autofillButtons.map(
+                  ({ column, sourceId, staleCount }, idx) => {
+                    const btnKey = `${sourceId}:${column.id}`;
+                    const isRunning = ctx?.runningColumnKey === btnKey;
+                    const isPrimary = staleCount > 0 && idx === firstStaleIdx;
+                    return (
+                      <Button
+                        className="h-7 gap-1 px-2 text-xs"
+                        data-autofill-column={column.id}
+                        data-stale-count={staleCount}
+                        disabled={isRunning || staleCount === 0}
+                        key={btnKey}
+                        size="sm"
+                        type="button"
+                        variant={isPrimary ? 'default' : 'outline'}
+                        onClick={() =>
+                          void ctx?.onRunAutofill?.(sourceId, column)
+                        }
+                      >
+                        {isRunning ? (
+                          <RefreshCwIcon className="size-3 animate-spin" />
+                        ) : (
+                          <PlateAiIcon className="size-3" />
+                        )}
+                        {column.name}
+                        {staleCount > 0 ? ` (${staleCount})` : ' · Fresh'}
+                      </Button>
+                    );
+                  }
+                );
+              })()}
 
             {primarySourceId &&
               ctx?.onAddRow &&
@@ -703,22 +713,44 @@ export function LinkedViewElement(
             </div>
           ) : (
             <div className="overflow-x-auto" data-slot="linked-view-table">
-              <table className="w-full border-collapse text-left text-xs">
+              <table className="w-full min-w-[52rem] table-fixed border-collapse text-left text-xs">
+                <colgroup>
+                  {resolved.sourcesUsed.length > 1 && <col className="w-28" />}
+                  {resolved.columns.map((col) => {
+                    const widthClass =
+                      col.kind === 'auto-id'
+                        ? 'w-[84px]'
+                        : col.kind === 'select'
+                          ? 'w-[100px]'
+                          : col.kind === 'number'
+                            ? 'w-[84px]'
+                            : col.kind === 'ai-autofill'
+                              ? 'w-[168px]'
+                              : col.id === 'notes'
+                                ? 'w-[216px]'
+                                : 'w-[134px]';
+                    return <col className={widthClass} key={col.id} />;
+                  })}
+                </colgroup>
                 <thead>
                   <tr className="border-b border-border text-muted-foreground">
                     {resolved.sourcesUsed.length > 1 && (
-                      <th className="px-2 py-1.5 font-medium">Source</th>
+                      <th className="px-2 py-1.5 align-middle font-medium">
+                        <span className="flex h-4 items-center leading-4">
+                          Source
+                        </span>
+                      </th>
                     )}
                     {resolved.columns.map((col) => (
                       <th
-                        className={`px-2 py-1.5 font-medium whitespace-nowrap ${col.kind === 'number' ? 'text-right' : ''}`}
+                        className={`px-2 py-1.5 align-middle font-medium whitespace-nowrap ${col.kind === 'number' ? 'text-right' : ''}`}
                         key={col.id}
                       >
                         <span
-                          className={`inline-flex items-center gap-1 ${col.kind === 'number' ? 'justify-end' : ''}`}
+                          className={`flex h-4 items-center gap-1 leading-4 ${col.kind === 'number' ? 'justify-end' : ''}`}
                         >
                           {col.kind === 'ai-autofill' && (
-                            <PlateAiIcon className="size-3 text-foreground" />
+                            <PlateAiIcon className="size-3 shrink-0 text-foreground" />
                           )}
                           {col.name}
                         </span>
@@ -735,8 +767,8 @@ export function LinkedViewElement(
                       key={row.rowKey}
                     >
                       {resolved.sourcesUsed.length > 1 && (
-                        <td className="px-2 py-1.5">
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                        <td className="px-2 py-2 align-top leading-5">
+                          <span className="inline-flex h-5 items-center rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
                             {row.sourceName}
                           </span>
                         </td>
@@ -760,10 +792,10 @@ export function LinkedViewElement(
                         if (col.kind === 'auto-id') {
                           return (
                             <td
-                              className="px-2 py-1.5 font-mono text-[11px]"
+                              className="px-2 py-2 align-top font-mono text-[11px] leading-5"
                               key={col.id}
                             >
-                              <span className="inline-block rounded border border-border bg-muted/50 px-1.5 py-0.5 whitespace-nowrap">
+                              <span className="inline-flex h-5 items-center rounded border border-border bg-muted/50 px-1.5 whitespace-nowrap">
                                 {display}
                               </span>
                             </td>
@@ -773,7 +805,7 @@ export function LinkedViewElement(
                         if (col.kind === 'ai-autofill') {
                           return (
                             <td
-                              className="max-w-xs px-2 py-1.5 align-top"
+                              className="px-2 py-2 align-top leading-5"
                               data-autofill-state={autofillState ?? undefined}
                               key={col.id}
                             >
@@ -802,10 +834,13 @@ export function LinkedViewElement(
                           col.id === 'notes'
                         ) {
                           return (
-                            <td className="px-2 py-1.5 align-top" key={col.id}>
+                            <td
+                              className="px-2 py-2 align-top leading-5"
+                              key={col.id}
+                            >
                               <textarea
                                 aria-label={`${col.name} for ${row.rowId}`}
-                                className="block [field-sizing:content] w-full min-w-44 resize-none overflow-hidden rounded border border-transparent bg-transparent px-1 py-0.5 text-xs leading-snug text-foreground hover:border-border focus:border-ring focus:bg-background focus:outline-none"
+                                className="-mx-1 block [field-sizing:content] w-[calc(100%+0.5rem)] resize-none overflow-hidden rounded border-0 bg-transparent px-1 py-0 text-xs leading-5 text-foreground ring-1 ring-transparent ring-inset hover:ring-border focus:bg-background focus:ring-ring focus:outline-none"
                                 rows={1}
                                 value={display}
                                 onChange={(e) =>
@@ -824,7 +859,7 @@ export function LinkedViewElement(
                         if (col.kind === 'select' && display) {
                           return (
                             <td
-                              className="px-2 py-1.5 whitespace-nowrap"
+                              className="px-2 py-2 align-top leading-5 whitespace-nowrap"
                               key={col.id}
                             >
                               <span
@@ -838,12 +873,12 @@ export function LinkedViewElement(
 
                         return (
                           <td
-                            className={`px-2 py-1.5 whitespace-nowrap ${col.kind === 'number' ? 'text-right tabular-nums' : ''}`}
+                            className={`px-2 py-2 align-top leading-5 whitespace-nowrap ${col.kind === 'number' ? 'text-right tabular-nums' : 'truncate'}`}
                             key={col.id}
                           >
                             {cellColor ? (
                               <span
-                                className={`inline-block rounded px-1.5 py-0.5 font-medium whitespace-nowrap ${CELL_BADGE[cellColor]}`}
+                                className={`inline-flex h-5 items-center rounded px-1.5 font-medium whitespace-nowrap ${col.kind === 'number' ? '-mr-1.5' : ''} ${CELL_BADGE[cellColor]}`}
                               >
                                 {display}
                               </span>

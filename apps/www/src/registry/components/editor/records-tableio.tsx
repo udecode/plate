@@ -36,7 +36,15 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 import {
@@ -366,9 +374,6 @@ function Panel({
   );
 }
 
-const selectClassName =
-  'h-8 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-xs text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30';
-
 function ColumnMapper({
   draft,
   source,
@@ -462,34 +467,49 @@ function ColumnMapper({
                     </div>
                   </td>
                   <td className="px-2 py-2">
-                    <select
-                      aria-label={`Kind for ${mapping.sourceHeader}`}
-                      className={selectClassName}
-                      disabled={mapping.skip || target !== undefined}
-                      value={target?.kind ?? mapping.targetKind}
-                      onChange={(event) =>
-                        update(index, {
-                          targetKind: event.target.value as ScalarKind,
-                        })
-                      }
-                    >
-                      {SCALAR_KINDS.map((kind) => (
-                        <option key={kind} value={kind}>
-                          {kind}
-                        </option>
-                      ))}
-                    </select>
+                    {target !== undefined ? (
+                      <span className="inline-flex h-8 items-center text-xs text-muted-foreground">
+                        {target.kind}
+                      </span>
+                    ) : (
+                      <Select
+                        disabled={mapping.skip}
+                        value={mapping.targetKind}
+                        onValueChange={(next) =>
+                          update(index, { targetKind: next as ScalarKind })
+                        }
+                      >
+                        <SelectTrigger
+                          aria-label={`Kind for ${mapping.sourceHeader}`}
+                          className="h-8 w-full bg-background px-2 text-xs text-foreground data-[size=sm]:h-8 [&_svg]:size-3.5"
+                          size="sm"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {SCALAR_KINDS.map((kind) => (
+                            <SelectItem
+                              key={kind}
+                              className="text-xs"
+                              value={kind}
+                            >
+                              {kind}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                   </td>
                   <td className="px-4 py-2.5 text-right">
-                    <input
-                      aria-label={`Skip ${mapping.sourceHeader}`}
-                      checked={mapping.skip === true}
-                      className="size-4 accent-primary"
-                      type="checkbox"
-                      onChange={(event) =>
-                        update(index, { skip: event.target.checked })
-                      }
-                    />
+                    <div className="inline-flex h-8 items-center justify-end">
+                      <Checkbox
+                        aria-label={`Skip ${mapping.sourceHeader}`}
+                        checked={mapping.skip === true}
+                        onCheckedChange={(checked) =>
+                          update(index, { skip: checked === true })
+                        }
+                      />
+                    </div>
                   </td>
                 </tr>
               );
@@ -762,20 +782,31 @@ function ImportPanel({
                     </span>
                   </span>
                   {draft.parse.tables.length > 1 && (
-                    <select
-                      aria-label="Source sheet"
-                      className={cn(selectClassName, 'w-auto')}
-                      value={draft.tableIndex}
-                      onChange={(event) =>
-                        redraft({ tableIndex: Number(event.target.value) })
+                    <Select
+                      value={String(draft.tableIndex)}
+                      onValueChange={(next) =>
+                        redraft({ tableIndex: Number(next) })
                       }
                     >
-                      {draft.parse.tables.map((table, index) => (
-                        <option key={table.name} value={index}>
-                          {table.name}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger
+                        aria-label="Source sheet"
+                        className="h-7 w-auto gap-1 bg-background px-2 text-xs text-foreground data-[size=sm]:h-7 [&_svg]:size-3.5"
+                        size="sm"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {draft.parse.tables.map((table, index) => (
+                          <SelectItem
+                            key={table.name}
+                            className="text-xs"
+                            value={String(index)}
+                          >
+                            {table.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   )}
                 </div>
               }
@@ -798,56 +829,75 @@ function ImportPanel({
 
             <Panel title="Merge settings">
               <div className="grid gap-4 p-4">
-                <label className="grid gap-1.5">
+                <div className="grid gap-1.5">
                   <span className="text-xs font-medium text-muted-foreground">
                     Target table
                   </span>
-                  <select
-                    className={selectClassName}
+                  <Select
                     value={targetTable.schema.id}
-                    onChange={(event) =>
-                      redraft({ targetTableId: event.target.value })
-                    }
+                    onValueChange={(next) => redraft({ targetTableId: next })}
                   >
-                    {workspace.tables.map((table) => (
-                      <option key={table.schema.id} value={table.schema.id}>
-                        {table.schema.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <SelectTrigger
+                      aria-label="Target table"
+                      className="h-8 w-full bg-background px-2.5 text-xs text-foreground data-[size=sm]:h-8 [&_svg]:size-3.5"
+                      size="sm"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {workspace.tables.map((table) => (
+                        <SelectItem
+                          key={table.schema.id}
+                          className="text-xs"
+                          value={table.schema.id}
+                        >
+                          {table.schema.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <Segmented
                   label="Mode"
                   options={MODE_OPTIONS}
                   value={mode}
                   onChange={setMode}
                 />
-                <label className="grid gap-1.5">
+                <div className="grid gap-1.5">
                   <span className="text-xs font-medium text-muted-foreground">
                     Primary key
                   </span>
-                  <select
-                    className={selectClassName}
+                  <Select
                     disabled={mode === 'append'}
                     value={draft.primaryKeyColumnId}
-                    onChange={(event) =>
+                    onValueChange={(next) =>
                       setDraft({
                         ...draft,
-                        primaryKeyColumnId: event.target.value,
+                        primaryKeyColumnId: next,
                       })
                     }
                   >
-                    {keyOptions.map((mapping) => (
-                      <option
-                        key={mapping.targetColumnId}
-                        value={mapping.targetColumnId}
-                      >
-                        {columnNames.get(mapping.targetColumnId) ??
-                          mapping.sourceHeader}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <SelectTrigger
+                      aria-label="Primary key"
+                      className="h-8 w-full bg-background px-2.5 text-xs text-foreground data-[size=sm]:h-8 [&_svg]:size-3.5"
+                      size="sm"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {keyOptions.map((mapping) => (
+                        <SelectItem
+                          key={mapping.targetColumnId}
+                          className="text-xs"
+                          value={mapping.targetColumnId}
+                        >
+                          {columnNames.get(mapping.targetColumnId) ??
+                            mapping.sourceHeader}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <Segmented
                   label="Empty cells"
                   options={EMPTY_OPTIONS}
@@ -1008,12 +1058,10 @@ function ExportPanel({
                 key={table.schema.id}
                 className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/50"
               >
-                <input
+                <Checkbox
                   checked={!excluded.has(table.schema.id)}
-                  className="size-4 accent-primary"
-                  type="checkbox"
-                  onChange={(event) =>
-                    toggleTable(table.schema.id, event.target.checked)
+                  onCheckedChange={(checked) =>
+                    toggleTable(table.schema.id, checked === true)
                   }
                 />
                 <span className="flex-1 text-sm text-foreground">
@@ -1200,7 +1248,7 @@ export function TableIoWorkbench({
       )}
       data-slot="table-io-workbench"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <h3 className="text-sm font-semibold text-foreground">{title}</h3>
           <ul aria-label="Workspace tables" className="flex flex-wrap gap-1.5">
@@ -1221,15 +1269,18 @@ export function TableIoWorkbench({
             ))}
           </ul>
         </div>
-        <div className="flex rounded-md bg-muted p-0.5" role="tablist">
+        <div
+          className="inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-muted/50 p-0.5"
+          role="tablist"
+        >
           {WORKBENCH_TABS.map(([value, label]) => (
             <button
               key={value}
               aria-selected={tab === value}
               className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                'inline-flex h-6 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                 tab === value
-                  ? 'bg-background text-foreground shadow-xs'
+                  ? 'bg-background text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground'
               )}
               role="tab"

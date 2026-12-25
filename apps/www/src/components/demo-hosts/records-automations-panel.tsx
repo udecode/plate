@@ -133,7 +133,7 @@ function RowAutomationsDemoWorkbench({
         className="flex min-h-0 flex-1 flex-col"
         data-slot="row-automations-demo"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
           <div
             aria-label="View as"
             className="flex max-w-full [scrollbar-width:none] flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-muted/40 p-0.5 [&::-webkit-scrollbar]:hidden"

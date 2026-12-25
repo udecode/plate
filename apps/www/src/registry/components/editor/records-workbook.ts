@@ -1140,7 +1140,7 @@ export const formatLedgerDisplayValue = (
   const num = Number(trimmed);
   if (!Number.isFinite(num)) return raw;
   if (!currency) return GROUPED_NUMBER_FORMAT.format(num);
-  if (Math.abs(num) >= 1000 || Number.isInteger(num)) {
+  if (Number.isInteger(num)) {
     return WHOLE_CURRENCY_FORMAT.format(num);
   }
   return CENTS_CURRENCY_FORMAT.format(num);

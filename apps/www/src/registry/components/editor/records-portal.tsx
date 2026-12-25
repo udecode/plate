@@ -278,7 +278,7 @@ function EditableCell({
     return (
       <textarea
         aria-label={`${column.name} for ${row.id}`}
-        className="-mx-1.5 block [field-sizing:content] w-full min-w-28 resize-none overflow-hidden rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs leading-snug transition-colors outline-none hover:border-border focus:border-ring focus:bg-background focus:ring-2 focus:ring-ring/30"
+        className="-mx-1.5 block [field-sizing:content] w-full min-w-28 resize-none overflow-hidden rounded-md border-0 bg-transparent px-1.5 py-1 text-xs leading-snug ring-1 ring-transparent transition-colors outline-none ring-inset hover:ring-border focus:bg-background focus:ring-2 focus:ring-ring/40"
         data-slot="database-portal-editable-cell"
         rows={1}
         value={draft}
@@ -304,7 +304,7 @@ function EditableCell({
   return (
     <input
       aria-label={`${column.name} for ${row.id}`}
-      className="-mx-1.5 h-7 w-20 rounded-md border border-transparent bg-transparent px-1.5 text-right text-xs tabular-nums transition-colors outline-none hover:border-border focus:border-ring focus:bg-background focus:ring-2 focus:ring-ring/30"
+      className="-mx-1.5 h-7 w-20 rounded-md border-0 bg-transparent px-1.5 text-right text-xs tabular-nums ring-1 ring-transparent transition-colors outline-none ring-inset hover:ring-border focus:bg-background focus:ring-2 focus:ring-ring/40"
       data-slot="database-portal-editable-cell"
       inputMode="decimal"
       value={focused ? draft : formattedDisplay}
@@ -398,28 +398,32 @@ function RecordPortalTable({
               <th
                 key={column.id}
                 className={cn(
-                  'px-3 py-2 font-medium whitespace-nowrap',
+                  'px-3 py-2 align-middle font-medium whitespace-nowrap',
                   isPortalNumericColumn(column) && 'text-right'
                 )}
               >
                 <span
                   className={cn(
-                    'inline-flex items-center gap-1',
+                    'flex h-4 items-center gap-1.5 leading-4',
                     isPortalNumericColumn(column) && 'justify-end'
                   )}
                 >
                   {COMPUTED_KINDS.has(column.kind) && (
-                    <RadicalIcon className="size-3" />
+                    <RadicalIcon className="size-3 shrink-0" />
                   )}
                   {editableIds.has(column.id) && (
-                    <PencilIcon className="size-3" />
+                    <PencilIcon className="size-3 shrink-0" />
                   )}
                   {column.name}
                 </span>
               </th>
             ))}
             {hasActions && (
-              <th className="px-3 py-2 text-right font-medium">Actions</th>
+              <th className="px-3 py-2 text-right align-middle font-medium">
+                <span className="flex h-4 items-center justify-end leading-4">
+                  Actions
+                </span>
+              </th>
             )}
           </tr>
         </thead>
@@ -637,7 +641,7 @@ export function PortalViewAsBar({
         </span>
         <div
           aria-label="View as"
-          className="flex flex-wrap gap-1"
+          className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-border/60 bg-muted/50 p-0.5"
           role="radiogroup"
         >
           {personas.map((item) => {
@@ -647,10 +651,10 @@ export function PortalViewAsBar({
                 key={item.actor.id}
                 aria-checked={selected}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors',
+                  'inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors',
                   selected
-                    ? 'border-foreground/15 bg-foreground text-background'
-                    : 'border-border bg-background text-foreground hover:bg-accent'
+                    ? 'bg-background text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
                 )}
                 data-portal-persona={item.actor.id}
                 role="radio"

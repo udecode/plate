@@ -96,28 +96,30 @@ function RecordsWorkbench({
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5 text-xs">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-h-11 flex-nowrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <SectorPresetPicker
-            className="max-w-full [scrollbar-width:none] flex-nowrap overflow-x-auto [&::-webkit-scrollbar]:hidden"
+            className="max-w-full [scrollbar-width:none] flex-nowrap overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] sm:[mask-image:none] [&::-webkit-scrollbar]:hidden"
             options={RECORDS_SECTOR_PRESETS}
             value={preset.id}
             onValueChange={onPresetChange}
           />
-          <span className="hidden text-muted-foreground sm:inline">
+          <span className="hidden shrink-0 text-muted-foreground sm:inline">
             {notes.length} linked notes
           </span>
         </div>
         <Button
           aria-expanded={showSourceNotes}
-          className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+          aria-label="Edit source notes"
+          className="h-7 shrink-0 gap-1.5 px-2 text-xs sm:px-2.5"
           size="sm"
+          title="Edit source notes"
           type="button"
           variant={showSourceNotes ? 'secondary' : 'ghost'}
           onClick={() => setShowSourceNotes((open) => !open)}
         >
           <FileTextIcon className="size-3.5" />
-          Edit source notes
+          <span className="hidden sm:inline">Edit source notes</span>
         </Button>
       </div>
 
