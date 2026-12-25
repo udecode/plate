@@ -97,7 +97,7 @@ export function SetupPanel({
               PLATE_API_KEY=<span>{envValue}</span>
             </code>
             <CopyButton
-              className="w-full sm:w-36"
+              className="w-full max-sm:h-11 sm:w-36 pointer-coarse:h-11"
               copiedLabel={t.copied}
               label={t.copyEnv}
               onCopied={onCopied}
@@ -109,7 +109,7 @@ export function SetupPanel({
         <SetupItem title="components.json">
           <div className="flex flex-col gap-2 sm:flex-row sm:gap-0">
             <CopyButton
-              className="w-full sm:w-auto sm:rounded-r-none pointer-coarse:after:inset-x-0"
+              className="w-full max-sm:h-11 sm:w-auto sm:rounded-r-none pointer-coarse:h-11 pointer-coarse:after:inset-x-0"
               copiedLabel={t.copied}
               label={t.copyComponents}
               onCopied={onCopied}
@@ -120,7 +120,7 @@ export function SetupPanel({
             />
             <Button
               aria-expanded={showJson}
-              className="w-full sm:w-auto sm:rounded-l-none sm:border-l-0"
+              className="w-full max-sm:h-11 sm:w-auto sm:rounded-l-none sm:border-l-0 pointer-coarse:h-11"
               onClick={() => setShowJson((open) => !open)}
               size="sm"
               type="button"
@@ -150,7 +150,7 @@ export function SetupPanel({
               {whoamiCommand}
             </code>
             <CopyButton
-              className="w-full sm:w-36"
+              className="w-full max-sm:h-11 sm:w-36 pointer-coarse:h-11"
               copiedLabel={t.copied}
               label={t.copyCommand}
               onCopied={onCopied}

@@ -1,5 +1,3 @@
-import { getCheckoutDisclosure } from '@/lib/pricing';
-
 import {
   BUSINESS_CANARY_COUNT,
   BUSINESS_MODULES,
@@ -31,7 +29,7 @@ export const CATALOG_TOTAL =
 export const COPY = {
   cn: {
     billingNote: (monthly: number, isEmailCheckout: boolean) =>
-      `约 $${monthly}/月 · 按年计费，不含税${isEmailCheckout ? ` · ${getCheckoutDisclosure('contact', 'cn', 'short')}` : ''}`,
+      `约 $${monthly}/月 · 按年计费，不含税${isEmailCheckout ? ' · 通过邮件订购' : ''}`,
     businessDocs: 'Business 文档',
     businessLocked: `升级至 Business 以解锁 ${BUSINESS_MODULES.length} 个安全包、${BUSINESS_CANARY_COUNT} 项可用安全检查与 plate verify CI。`,
     clearFilter: '清除筛选',
@@ -54,16 +52,21 @@ export const COPY = {
     proDocs: 'Pro 文档',
     quickInstall: '快速安装',
     quickInstallLead:
-      '使用 plate-plus GitHub 席位克隆模板。模块与技能命令会读取 .env.local 中的 PLATE_API_KEY。',
-    registryCommandsHeading: '注册表模块、技能与 CI',
+      '使用 plate-plus GitHub 席位克隆模板。源码包与技能命令会读取 .env.local 中的 PLATE_API_KEY。',
+    registryCommandsHeading: '注册表源码包、技能与 CI',
     requires: '依赖',
     seatReady: '席位就绪',
     sync: '增量同步',
-    tabNames: { business: 'Business', modules: '模块', skills: '技能' },
+    tabNames: { business: 'Business', modules: 'Pro 源码包', skills: '技能' },
     templateKinds: {
       agent: 'AI 智能体应用',
       paper: '分页文档',
       space: '协作工作区',
+    },
+    templateNames: {
+      agent: 'Agent',
+      paper: 'Paper',
+      space: 'Space',
     },
     templatesHeading: 'GitHub 模板 (plate-plus)',
     upgradeBusiness: [
@@ -71,12 +74,12 @@ export const COPY = {
       `${BUSINESS_MODULES.length} 个安全包 + plate verify CI`,
       `${BUSINESS_CANARY_COUNT} 项可用安全检查，在自有 CI 中运行`,
     ],
-    upgradeHeading: '解锁组织密钥、模板与模块',
+    upgradeHeading: '解锁组织密钥、模板与源码包',
     upgradeLead:
       '选择方案后，即可在此签发 API 密钥并邀请开发者加入 plate-plus。',
     upgradePro: [
       `${PRO_TEMPLATES.length} 个 Web 应用模板：Space、Paper、Agent`,
-      `${PRO_SLICES.length} 个 @plate-pro 模块 + ${PRO_SKILLS.length} 项部署技能`,
+      `${PRO_SLICES.length} 个 @plate-pro/* 源码包 + ${PRO_SKILLS.length} 项部署与升级技能`,
       '组织 API 密钥，不限开发者人数',
     ],
     verifyDescription: `在你的 CI 中运行基于属性的编辑器模糊测试、对抗性安全探测与 ${BUSINESS_CANARY_COUNT} 项可用安全检查，零客户 PII 离开你的环境。`,
@@ -85,7 +88,7 @@ export const COPY = {
   },
   en: {
     billingNote: (monthly: number, isEmailCheckout: boolean) =>
-      `~$${monthly}/mo equiv · Annual, excl. VAT${isEmailCheckout ? ` · ${getCheckoutDisclosure('contact', 'en', 'short')}` : ''}`,
+      `~$${monthly}/mo equiv · Annual, excl. VAT${isEmailCheckout ? ' · Order by email' : ''}`,
     businessDocs: 'Business docs',
     businessLocked: `Upgrade to Business to unlock ${BUSINESS_MODULES.length} security packs, ${BUSINESS_CANARY_COUNT} available security checks, and plate verify CI.`,
     clearFilter: 'Clear filter',
@@ -108,16 +111,21 @@ export const COPY = {
     proDocs: 'Pro docs',
     quickInstall: 'Quick install',
     quickInstallLead:
-      'Clone templates with your plate-plus GitHub seat. Module and skill commands read PLATE_API_KEY from .env.local.',
-    registryCommandsHeading: 'Registry modules, skills & CI',
+      'Clone templates with your plate-plus GitHub seat. Source pack and skill commands read PLATE_API_KEY from .env.local.',
+    registryCommandsHeading: 'Registry source packs, skills & CI',
     requires: 'Requires',
     seatReady: 'Seat ready',
     sync: 'Upgrade sync',
-    tabNames: { business: 'Business', modules: 'Modules', skills: 'Skills' },
+    tabNames: { business: 'Business', modules: 'Pro packs', skills: 'Skills' },
     templateKinds: {
       agent: 'AI agent app',
       paper: 'Paginated documents',
       space: 'Collaborative workspace',
+    },
+    templateNames: {
+      agent: 'Agent',
+      paper: 'Paper',
+      space: 'Space',
     },
     templatesHeading: 'GitHub templates (plate-plus)',
     upgradeBusiness: [
@@ -125,12 +133,12 @@ export const COPY = {
       `${BUSINESS_MODULES.length} security packs + plate verify CI`,
       `${BUSINESS_CANARY_COUNT} available security checks in your own CI`,
     ],
-    upgradeHeading: 'Unlock org keys, templates, and modules',
+    upgradeHeading: 'Unlock org keys, templates, and source packs',
     upgradeLead:
       'Pick a plan to issue API keys here and invite your developers to plate-plus.',
     upgradePro: [
       `${PRO_TEMPLATES.length} web app templates: Space, Paper, Agent`,
-      `${PRO_SLICES.length} @plate-pro/* modules + ${PRO_SKILLS.length} deploy & upgrade skills`,
+      `${PRO_SLICES.length} @plate-pro/* source packs + ${PRO_SKILLS.length} deploy & upgrade skills`,
       'Org API keys, unlimited developers',
     ],
     verifyDescription: `Run property-based editor fuzzing, adversarial breach probes, and ${BUSINESS_CANARY_COUNT} available security checks in your own CI with zero customer PII leaving your infrastructure.`,

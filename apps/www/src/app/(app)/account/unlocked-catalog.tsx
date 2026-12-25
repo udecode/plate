@@ -245,7 +245,7 @@ export function UnlockedCatalog({
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               aria-label={t.filter}
-              className="px-8.5 text-sm pointer-coarse:text-base"
+              className="px-8.5 text-sm max-sm:h-11 max-sm:text-base pointer-coarse:h-11 pointer-coarse:text-base"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Escape' && query) {

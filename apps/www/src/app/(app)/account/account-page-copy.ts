@@ -90,8 +90,8 @@ export const COPY = {
     keyScopeAll: '全部权限（skills:read + verify:run）',
     keyScopeAllShort: '全部权限',
     keyScopeLabel: '密钥权限范围',
-    keyScopeSkills: '仅技能与模块（skills:read）',
-    keyScopeSkillsShort: '仅技能与模块',
+    keyScopeSkills: '仅技能与源码包（skills:read）',
+    keyScopeSkillsShort: '仅技能与源码包',
     keyScopeVerify: '仅 CI 验证（verify:run）',
     keyScopeVerifyShort: '仅 CI 验证',
     keysHeading: '组织 API 密钥与 60 秒设置',
@@ -111,7 +111,7 @@ export const COPY = {
     ownerSeat: '所有者席位',
     pending: '邀请待发送',
     preview: '预览',
-    proModulesTile: 'Pro 模块',
+    proModulesTile: 'Pro 源码包',
     retry: '重试',
     revoke: '撤销',
     seatsCap: (cap: number) => [
@@ -128,7 +128,7 @@ export const COPY = {
     setupPlaceholderHint:
       '将 <your-api-key> 替换为已保存的密钥，或在上方新建一个。',
     signInCues: {
-      keys: ['组织 API 密钥', '安装私有模块与技能。'],
+      keys: ['组织 API 密钥', '安装私有源码包与技能。'],
       packs: [
         `${PRO_TEMPLATES.length} 个模板与 ${PRO_SLICES.length + BUSINESS_MODULES.length} 个源码包`,
         `Space、Paper 与 Agent，外加 ${PRO_SLICES.length} 个 Pro 源码包和 ${BUSINESS_MODULES.length} 个 Business 安全包。`,
@@ -223,8 +223,8 @@ export const COPY = {
     keyScopeAll: 'All scopes (skills:read + verify:run)',
     keyScopeAllShort: 'All scopes',
     keyScopeLabel: 'API key scope',
-    keyScopeSkills: 'Skills & modules only (skills:read)',
-    keyScopeSkillsShort: 'Skills & modules only',
+    keyScopeSkills: 'Skills & packs only (skills:read)',
+    keyScopeSkillsShort: 'Skills & packs only',
     keyScopeVerify: 'CI verify only (verify:run)',
     keyScopeVerifyShort: 'CI verify only',
     keysHeading: 'Org API keys & 60-second setup',
@@ -246,7 +246,7 @@ export const COPY = {
     ownerSeat: 'Owner seat',
     pending: 'Invite queued',
     preview: 'Preview',
-    proModulesTile: 'Pro modules',
+    proModulesTile: 'Pro packs',
     retry: 'Retry',
     revoke: 'Revoke',
     seatsCap: (cap: number) => [
@@ -266,7 +266,7 @@ export const COPY = {
       keys: ['Org API keys', 'Install private source packs and skills.'],
       packs: [
         `${PRO_TEMPLATES.length} templates and ${PRO_SLICES.length + BUSINESS_MODULES.length} source packs`,
-        `Space, Paper, and Agent, plus ${PRO_SLICES.length} Pro and ${BUSINESS_MODULES.length} Business packs.`,
+        `Space, Paper, and Agent, plus ${PRO_SLICES.length} Pro packs and ${BUSINESS_MODULES.length} Business security packs.`,
       ],
       seats: [
         'Org GitHub seats',

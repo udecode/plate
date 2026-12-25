@@ -54,7 +54,7 @@ export function CatalogTemplateRows({
                       : template.description
                   }
                 >
-                  {template.title}
+                  {t.templateNames[template.name]}
                 </h3>
                 <p className="truncate text-xs text-muted-foreground">
                   {t.templateKinds[template.name]}

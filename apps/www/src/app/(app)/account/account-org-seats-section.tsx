@@ -81,7 +81,7 @@ function SeatRow({
         >
           <Button
             asChild
-            className="extend-touch-target max-sm:h-10 max-sm:w-full"
+            className="extend-touch-target max-sm:h-11 max-sm:w-full pointer-coarse:h-11"
             size="sm"
             variant="outline"
           >

@@ -103,7 +103,7 @@ export function InlineRevokeConfirm({
       {armed ? (
         <>
           <Button
-            className="grow sm:grow-0"
+            className="grow max-sm:h-11 sm:grow-0 pointer-coarse:h-11"
             disabled={disabled}
             onClick={onConfirm}
             onKeyDown={(event) => {
@@ -117,7 +117,7 @@ export function InlineRevokeConfirm({
           </Button>
           <Button
             ref={cancelRef}
-            className="grow sm:grow-0"
+            className="grow max-sm:h-11 sm:grow-0 pointer-coarse:h-11"
             onClick={handleCancel}
             onKeyDown={(event) => {
               if (event.key === 'Escape') handleCancel();
