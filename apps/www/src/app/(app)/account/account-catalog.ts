@@ -159,7 +159,7 @@ export function getPlateVerifyCommand(): string {
 }
 
 export function getWhoamiCommand(apiUrl: string): string {
-  return `curl -sS -H "Authorization: Bearer $PLATE_API_KEY" ${apiUrl}/whoami`;
+  return `curl -sS -w '\\n%{http_code}\\n' -H "Authorization: Bearer $PLATE_API_KEY" ${apiUrl}/whoami`;
 }
 
 export function getComponentsJsonSnippet(

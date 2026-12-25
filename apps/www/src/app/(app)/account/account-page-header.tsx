@@ -44,9 +44,7 @@ export function AccountPageHeader({
           <a href={billingHref}>
             <CreditCardIcon />
             {t.manageBilling}
-            {!showStripeBillingPortal && (
-              <ArrowUpRightIcon aria-hidden className="size-3.5" />
-            )}
+            <ArrowUpRightIcon aria-hidden className="size-3.5" />
           </a>
         ) : (
           <Link href={hrefWithLocale('/pricing', locale)}>

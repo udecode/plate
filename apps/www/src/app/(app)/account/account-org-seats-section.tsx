@@ -41,31 +41,31 @@ function SeatRow({
   slot?: string;
 }) {
   const hasTrailingControl = Boolean(action || acceptHref);
-  const stackAcceptOnMobile = Boolean(action && acceptHref);
 
   return (
     <li
       className={cn(
-        'flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 sm:flex-nowrap sm:py-2',
-        hasTrailingControl && 'pr-2'
+        'flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 sm:flex-nowrap sm:py-2',
+        hasTrailingControl && 'sm:pr-2',
+        action && 'pr-2'
       )}
       data-slot={slot}
     >
       <div
         className={cn(
           'flex min-w-0 flex-1 gap-x-4 gap-y-0.5 sm:flex-row sm:items-center',
-          hasTrailingControl ? 'flex-col' : 'items-center justify-between'
+          action ? 'flex-col' : 'items-center justify-between'
         )}
       >
         <span
-          className="text-sm font-medium wrap-anywhere sm:flex-1 sm:truncate"
+          className="min-w-0 truncate text-sm font-medium sm:flex-1"
           title={`@${handle}`}
         >
           @{handle}
         </span>
         <span
           className={cn(
-            'text-xs whitespace-nowrap text-muted-foreground tabular-nums sm:shrink-0',
+            'shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums',
             hasTrailingControl && 'sm:text-right'
           )}
         >
@@ -75,15 +75,14 @@ function SeatRow({
       {acceptHref && acceptLabel && (
         <div
           className={cn(
-            'shrink-0',
-            stackAcceptOnMobile &&
-              'order-2 basis-full sm:order-none sm:basis-auto'
+            'basis-full sm:basis-auto sm:shrink-0',
+            action && 'order-2 sm:order-none'
           )}
         >
           <Button
             asChild
-            className="extend-touch-target"
-            size="xs"
+            className="extend-touch-target max-sm:h-10 max-sm:w-full"
+            size="sm"
             variant="outline"
           >
             <a
@@ -93,7 +92,7 @@ function SeatRow({
               target="_blank"
             >
               {acceptLabel}
-              <ArrowUpRightIcon aria-hidden className="size-3" />
+              <ArrowUpRightIcon aria-hidden className="size-3.5" />
             </a>
           </Button>
         </div>
@@ -223,14 +222,14 @@ export function AccountOrgSeatsSection({
               </span>
               <Input
                 aria-label={t.inviteLabel}
-                className="pl-7 pointer-coarse:h-11 pointer-coarse:text-base"
+                className="pl-7 max-sm:h-11 max-sm:text-base pointer-coarse:h-11 pointer-coarse:text-base"
                 onChange={(event) => onInviteUsernameChange(event.target.value)}
                 placeholder={t.inviteLabel}
                 value={inviteUsername}
               />
             </div>
             <Button
-              className="shrink-0 sm:min-w-33 pointer-coarse:h-11"
+              className="shrink-0 max-sm:h-11 sm:min-w-33 pointer-coarse:h-11"
               disabled={isInviting}
               type="submit"
               variant={isPrimaryAction ? 'default' : 'outline'}

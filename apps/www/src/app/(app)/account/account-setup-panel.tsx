@@ -51,10 +51,7 @@ export function SetupPanel({
   const [showJson, setShowJson] = React.useState(false);
   const envValue = token ?? KEY_PLACEHOLDER;
   const envLine = `PLATE_API_KEY=${envValue}`;
-  const whoamiTemplate = getWhoamiCommand(PLATE_API_URL);
-  const whoamiCommand = token
-    ? whoamiTemplate.replace('$PLATE_API_KEY', token)
-    : `set -a; . ./.env.local; set +a; ${whoamiTemplate}`;
+  const whoamiCommand = `set -a; . ./.env.local; set +a; ${getWhoamiCommand(PLATE_API_URL)}`;
 
   return (
     <div
@@ -100,6 +97,7 @@ export function SetupPanel({
               PLATE_API_KEY=<span>{envValue}</span>
             </code>
             <CopyButton
+              className="w-full sm:w-36"
               copiedLabel={t.copied}
               label={t.copyEnv}
               onCopied={onCopied}
@@ -152,6 +150,7 @@ export function SetupPanel({
               {whoamiCommand}
             </code>
             <CopyButton
+              className="w-full sm:w-36"
               copiedLabel={t.copied}
               label={t.copyCommand}
               onCopied={onCopied}
