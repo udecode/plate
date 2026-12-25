@@ -11,12 +11,6 @@ import { cn } from '@/lib/utils';
 
 import type { CapabilityId } from './home-capabilities-data';
 
-function Bar({ className }: { className?: string }) {
-  return (
-    <div className={cn('h-1.5 rounded-full bg-foreground/15', className)} />
-  );
-}
-
 export function CapabilitySheet({
   children,
   className,
@@ -54,12 +48,23 @@ const TABLE_ROWS = [
   },
 ];
 
+const PEERS = [
+  { initial: 'F', tone: 'bg-sky-700' },
+  { initial: 'M', tone: 'bg-violet-700' },
+  { initial: 'A', tone: 'bg-emerald-700' },
+] as const;
+
 function Cursor({ color, name }: { color: string; name: string }) {
   return (
-    <span className={cn('relative h-3 w-px shrink-0', color)}>
+    <span
+      className={cn(
+        'relative mx-px inline-block h-3.5 w-0.5 align-text-bottom',
+        color
+      )}
+    >
       <span
         className={cn(
-          'absolute -top-4 left-0 rounded-sm px-1 text-xs leading-4 font-medium text-white',
+          'absolute -top-3.5 left-0 rounded-sm px-1 text-[10px] leading-3.5 font-medium whitespace-nowrap text-white',
           color
         )}
       >
@@ -85,26 +90,34 @@ const SPECIMENS: Record<CapabilityId, React.ReactNode> = {
       </p>
       <div className="grid grid-cols-2 gap-2">
         <div className="flex min-w-0 flex-col gap-1.5 rounded-md border bg-card p-2">
-          <div className="flex items-center gap-1 text-xs font-medium">
-            <span className="size-1.5 animate-pulse rounded-full bg-emerald-500 motion-reduce:animate-none" />
-            Live block
+          <div className="flex items-center justify-between gap-1 text-xs font-medium">
+            <span className="flex min-w-0 items-center gap-1">
+              <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500 motion-reduce:animate-none" />
+              <span className="truncate">Live block</span>
+            </span>
+            <span className="hidden shrink-0 font-mono text-xs text-muted-foreground tabular-nums sm:inline">
+              1.8s p95
+            </span>
           </div>
-          <div className="flex h-6 items-end gap-0.5">
-            {['h-2', 'h-3.5', 'h-2.5', 'h-5', 'h-6'].map((height) => (
-              <span
-                key={height}
-                className={cn('flex-1 rounded-sm bg-foreground/70', height)}
-              />
-            ))}
+          <div className="flex h-6 flex-col justify-center gap-1">
+            <div className="flex items-center justify-between gap-1 text-xs leading-none text-muted-foreground tabular-nums">
+              <span className="truncate">42 pilots</span>
+              <span className="shrink-0 font-medium text-foreground">78%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div className="h-full w-[78%] rounded-full bg-emerald-600/80 dark:bg-emerald-500/80" />
+            </div>
           </div>
         </div>
         <div className="flex min-w-0 flex-col gap-1.5 rounded-md border bg-card p-2">
           <div className="flex items-center gap-1 text-xs font-medium">
-            <ShieldCheckIcon className="size-3 text-sky-600 dark:text-sky-400" />
-            MCP App
+            <ShieldCheckIcon className="size-3 shrink-0 text-sky-600 dark:text-sky-400" />
+            <span className="truncate">MCP App</span>
           </div>
-          <div className="flex h-6 items-center gap-2">
-            <Bar className="min-w-0 flex-1" />
+          <div className="flex h-6 items-center justify-between gap-1">
+            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
+              deploy
+            </span>
             <span className="shrink-0 rounded bg-foreground px-1.5 py-px text-xs font-medium text-background">
               Approve
             </span>
@@ -115,32 +128,48 @@ const SPECIMENS: Record<CapabilityId, React.ReactNode> = {
   ),
   canvas: (
     <>
-      <CapabilitySheet className="left-5 w-[46%]">
-        <div className="flex flex-col gap-2.5">
-          <Bar className="w-full" />
-          <Bar className="w-4/5" />
-          <Bar className="w-11/12" />
-          <Bar className="w-3/5" />
-        </div>
-        <svg
-          className="absolute inset-0 size-full text-sky-600 dark:text-sky-400"
-          fill="none"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          stroke="currentColor"
-          strokeLinecap="round"
-        >
-          <path
-            d="M10 30 C 30 22, 55 36, 88 26"
-            strokeWidth="2"
-            vectorEffect="non-scaling-stroke"
-          />
-          <path
-            d="M70 52 C 84 44, 94 58, 82 66 C 70 74, 62 60, 74 54"
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
+      <CapabilitySheet className="left-5 w-[47%] overflow-hidden">
+        <p className="text-xs leading-4 font-semibold tracking-tight text-foreground">
+          Q4 Architecture
+        </p>
+        <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+          Sync hydrates{' '}
+          <span className="relative inline-block text-foreground">
+            50k rows
+            <svg
+              aria-hidden
+              className="pointer-events-none absolute -bottom-1 left-0 h-1.5 w-full text-sky-600 dark:text-sky-400"
+              fill="none"
+              preserveAspectRatio="none"
+              viewBox="0 0 60 8"
+            >
+              <path
+                d="M1 5 C 18 2, 42 7, 59 3"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="2"
+              />
+            </svg>
+          </span>{' '}
+          <span className="relative inline-block px-1 font-medium text-foreground">
+            under 4s
+            <svg
+              aria-hidden
+              className="pointer-events-none absolute -inset-x-1 -inset-y-0.5 size-[calc(100%+8px)] text-sky-600 dark:text-sky-400"
+              fill="none"
+              preserveAspectRatio="none"
+              viewBox="0 0 80 28"
+            >
+              <path
+                d="M14 5 C 36 1, 74 3, 76 14 C 78 25, 42 27, 14 24 C 2 22, 1 9, 18 6"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="1.75"
+              />
+            </svg>
+          </span>{' '}
+          with local replay.
+        </p>
       </CapabilitySheet>
       <div
         className="absolute top-5 right-5 bottom-0 w-[40%] rounded-t-md border border-b-0 bg-background"
@@ -157,50 +186,70 @@ const SPECIMENS: Record<CapabilityId, React.ReactNode> = {
           viewBox="0 0 160 116"
         >
           <rect
-            className="fill-amber-200 stroke-amber-500/40 dark:fill-amber-400/40"
-            height="32"
-            rx="4"
+            className="fill-amber-100 stroke-amber-500/50 dark:fill-amber-400/25"
+            height="30"
+            rx="5"
             strokeWidth="1.25"
-            width="44"
-            x="14"
+            width="60"
+            x="10"
             y="18"
           />
+          <text
+            className="fill-amber-950 dark:fill-amber-100"
+            dominantBaseline="middle"
+            fontSize="10"
+            fontWeight="600"
+            textAnchor="middle"
+            x="40"
+            y="34"
+          >
+            Sync API
+          </text>
           <path
-            className="stroke-foreground/60"
-            d="M58 34 C 82 34, 82 68, 105 68 M100 64 L106 68 L100 72"
+            className="stroke-foreground/55"
+            d="M70 33 C 86 33, 84 69, 98 69 M93 65 L99 69 L93 73"
             strokeLinecap="round"
             strokeLinejoin="round"
             strokeWidth="1.5"
           />
           <rect
-            className="stroke-foreground/50"
+            className="fill-background stroke-foreground/45"
             height="28"
             rx="14"
-            strokeWidth="2"
-            width="38"
-            x="108"
-            y="54"
+            strokeWidth="1.5"
+            width="50"
+            x="102"
+            y="55"
           />
+          <text
+            className="fill-foreground"
+            dominantBaseline="middle"
+            fontSize="10"
+            fontWeight="500"
+            textAnchor="middle"
+            x="127"
+            y="70"
+          >
+            Client
+          </text>
         </svg>
       </div>
     </>
   ),
   collaboration: (
-    <CapabilitySheet className="inset-x-5">
-      <div className="mb-5 flex items-center justify-between">
+    <CapabilitySheet className="inset-x-5 overflow-hidden">
+      <div className="mb-3 flex items-center justify-between">
         <div className="flex -space-x-1.5">
-          {[
-            'bg-sky-700',
-            'bg-violet-700',
-            'bg-neutral-400 dark:bg-neutral-500',
-          ].map((tone) => (
+          {PEERS.map(({ initial, tone }) => (
             <span
-              key={tone}
+              key={initial}
               className={cn(
-                'size-5 rounded-full border-2 border-background',
+                'flex size-5 items-center justify-center rounded-full border-2 border-background text-[9px] font-semibold text-white',
                 tone
               )}
-            />
+            >
+              {initial}
+            </span>
           ))}
         </div>
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -208,39 +257,38 @@ const SPECIMENS: Record<CapabilityId, React.ReactNode> = {
           E2EE · Synced
         </span>
       </div>
-      <div className="flex flex-col gap-5">
-        <div className="flex items-center gap-1">
-          <Bar className="w-2/5" />
+      <div className="space-y-4 pt-2 text-xs leading-5 text-muted-foreground">
+        <p className="whitespace-nowrap">
+          Clause 8.2 caps liability at{' '}
           <Cursor color="bg-sky-700" name="Felix" />
-          <Bar className="w-1/4" />
-        </div>
-        <div className="flex items-center gap-1">
-          <Bar className="w-3/5" />
-          <Cursor color="bg-violet-700" name="Mia" />
-        </div>
-        <Bar className="w-4/5" />
+          <span className="text-foreground">12 months</span>
+        </p>
+        <p className="whitespace-nowrap">
+          of fees, synced <Cursor color="bg-violet-700" name="Mia" />
+          <span className="text-foreground">across 3 peers.</span>
+        </p>
       </div>
     </CapabilitySheet>
   ),
   export: (
-    <CapabilitySheet className="inset-x-5 flex items-center gap-3">
-      <div className="h-20 w-16 shrink-0 rounded-md border bg-muted/30 p-2">
-        <div className="flex flex-col gap-1.5">
-          <Bar className="w-2/3 bg-foreground/30" />
-          <Bar className="w-full" />
-          <Bar className="w-4/5" />
-          <Bar className="w-full" />
-        </div>
+    <CapabilitySheet className="inset-x-5 flex items-center gap-2 sm:gap-2.5">
+      <div className="flex h-20 w-24 shrink-0 flex-col justify-center overflow-hidden rounded-md border bg-muted/30 p-2 sm:w-[7.25rem]">
+        <p className="truncate text-xs leading-4 font-semibold text-foreground">
+          Q4 Release
+        </p>
+        <p className="mt-0.5 text-xs leading-4 text-muted-foreground">
+          Sync ships Thursday.
+        </p>
       </div>
-      <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" />
+      <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
       <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5">
         {['Email', 'DOCX', 'MD', 'PDF'].map((format) => (
           <span
             key={format}
-            className="flex items-center justify-between gap-1 rounded-md border bg-card px-2 py-1.5 font-mono text-xs"
+            className="flex min-w-0 items-center justify-between gap-1 rounded-md border bg-card px-2 py-1.5 font-mono text-xs"
           >
-            {format}
-            <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
+            <span className="truncate">{format}</span>
+            <CheckIcon className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
           </span>
         ))}
       </div>

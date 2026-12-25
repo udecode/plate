@@ -67,41 +67,37 @@ export function PagedGlimpse() {
             LEGAL_SERIF
           )}
         >
-          <p className="mb-3 border-b pb-1.5 text-[7.5px] font-semibold tracking-[0.14em] text-muted-foreground">
-            MSA-2027-0142 · CONFIDENTIAL
+          <p className="mb-3 border-b pb-1.5 text-[7px] font-semibold tracking-[0.03em] whitespace-nowrap text-muted-foreground">
+            MASTER SERVICES AGREEMENT · CONFIDENTIAL
           </p>
           <h4 className="text-center text-[15px] leading-5 font-semibold tracking-tight text-balance xl:text-[17px] xl:leading-6">
             {HOME_MSA.title}
           </h4>
           <p className="mt-1 text-center text-[10px] leading-4 text-muted-foreground italic">
-            {HOME_MSA.parties}
+            {HOME_MSA.reference}
           </p>
-          <p className="mt-4 text-[10px] font-semibold tracking-[0.12em] uppercase">
+          <p className="mt-3 text-[11px] leading-[1.55] text-pretty">
+            This Master Services Agreement (the &ldquo;Agreement&rdquo;) is
+            entered into between Northwind Analytics, Inc.
+            (&ldquo;Provider&rdquo;) and Halcyon Bank, N.A.
+            (&ldquo;Customer&rdquo;). The parties agree as follows.
+          </p>
+          <p className="mt-3.5 text-[11.5px] font-semibold tracking-tight">
+            1. Services
+          </p>
+          <p className="mt-1 text-[11px] leading-[1.55] text-pretty">
+            <strong className="font-semibold">1.1 Scope.</strong> Provider will
+            deliver the hosted contract-intelligence services described in each
+            Order Form, including clause extraction, page layout, and export to
+            Word and PDF.
+          </p>
+          <p className="mt-3 text-[11.5px] font-semibold tracking-tight">
             8. Limitation of Liability
           </p>
-          <p className="relative mt-1.5 text-[11.5px] leading-[1.6] text-pretty">
-            <span className="absolute top-1 bottom-1 -left-3 w-0.5 rounded-full bg-red-600/70" />
+          <p className="mt-1 text-[11px] leading-[1.55] text-pretty">
             <strong className="font-semibold">8.2 Liability cap.</strong> Each
-            party&apos;s aggregate liability will not exceed{' '}
-            <span className="text-red-700 line-through decoration-red-600/70 dark:text-red-400">
-              {HOME_MSA.cap.before}
-            </span>{' '}
-            <span className="text-emerald-700 underline decoration-emerald-600/60 underline-offset-2 dark:text-emerald-400">
-              the Fees paid in the twelve (12) months preceding the claim
-            </span>
-            .
-          </p>
-          <p className="mt-2 text-[11.5px] leading-[1.6] text-pretty">
-            <strong className="font-semibold">8.3 Excluded claims.</strong> The
-            cap does not apply to breach of Section 9, which is subject to a
-            super-cap of two times (2x) that amount.
-          </p>
-          <p className="mt-4 text-[10px] font-semibold tracking-[0.12em] uppercase">
-            9. Data Protection
-          </p>
-          <p className="mt-1.5 text-[11.5px] leading-[1.6] text-pretty">
-            <strong className="font-semibold">9.4 Breach notice.</strong>{' '}
-            Provider will notify Customer within seventy-two (72) hours.
+            party&apos;s aggregate liability will not exceed the Fees paid in
+            the twelve (12) months preceding the claim.
           </p>
         </div>
       </div>

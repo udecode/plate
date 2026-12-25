@@ -128,15 +128,9 @@ export function createInitialSheetDocument(): Value {
           ),
           type: 'tableRow',
         },
-        ledgerRow('Starter', '42', '15.00', '=qty * rate', '=line_total * 12'),
-        ledgerRow('Pro', '25', '39.00', '=qty * rate', '=line_total * 12'),
-        ledgerRow(
-          'Enterprise',
-          '12',
-          '89.00',
-          '=qty * rate',
-          '=line_total * 12'
-        ),
+        ledgerRow('Core', '42', '15.00', '=qty * rate', '=line_total * 12'),
+        ledgerRow('Growth', '25', '39.00', '=qty * rate', '=line_total * 12'),
+        ledgerRow('Scale', '12', '89.00', '=qty * rate', '=line_total * 12'),
       ],
       columnWidths: [104, 88, 92, 114, 114],
       type: 'table',
@@ -226,7 +220,7 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
     {
       cells: {
         aiSummary:
-          'Wave 2 pilot customer: 35 Pro seats at $39 ($1,365/mo), low risk on live sync.',
+          'Wave 2 pilot customer: 35 Growth seats at $39 ($1,365/mo), low risk on live sync.',
         brief: ['northwind-rollout-plan.pdf', 'sso-config-spec.md'],
         owner: ['priya'],
         rate: 39,

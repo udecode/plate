@@ -49,21 +49,6 @@ export const PRO_BRIDGES: Partial<Record<HomeAppId, ProBridge>> = {
     },
     target: 'space',
   },
-  paged: {
-    copy: {
-      cn: {
-        cta: '体验 Paper',
-        prompt: '需要多作者修订、卷宗与 DOCX 往返？',
-        shortPrompt: '多作者修订与 DOCX 往返？',
-      },
-      en: {
-        cta: 'Try Paper',
-        prompt: 'Need multi-author redlines, dossiers, and DOCX round-trip?',
-        shortPrompt: 'Redlines & DOCX round-trip?',
-      },
-    },
-    target: 'paper',
-  },
   prompt: {
     copy: {
       cn: {

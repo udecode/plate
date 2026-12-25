@@ -39,10 +39,7 @@ export const HOME_MSA = {
   title: 'Master Services Agreement',
 } as const;
 
-const REDLINE_DELETE = { color: '#b42318', strikethrough: true };
-const REDLINE_INSERT = { color: '#067647', underline: true };
-
-/** The Paged starter: a two-page MSA with the Section 8.2 redline. */
+/** The Paged starter: a two-page MSA with headers, footers, table, and DOCX export. */
 export const homePagedValue: EditorDocumentValue = {
   children: [
     h(HOME_MSA.title, 1, { textAlign: 'center' }),
@@ -55,17 +52,10 @@ export const homePagedValue: EditorDocumentValue = {
     h('1. Services', 2, { keepWithNext: true }),
     clause(
       '1.1 Scope.',
-      'Provider will deliver the hosted contract-intelligence services described in each Order Form, including clause extraction, redline drafting, and export to Word and PDF.'
+      'Provider will deliver the hosted contract-intelligence services described in each Order Form, including clause extraction, page layout, and export to Word and PDF.'
     ),
     h('8. Limitation of Liability', 2, { keepWithNext: true }),
-    p(
-      text('8.2 Liability cap. ', { bold: true }),
-      text(HOME_MSA.cap.lead),
-      text(HOME_MSA.cap.before, REDLINE_DELETE),
-      text(' '),
-      text(HOME_MSA.cap.after, REDLINE_INSERT),
-      text('.')
-    ),
+    clause('8.2 Liability cap.', `${HOME_MSA.cap.lead}${HOME_MSA.cap.after}.`),
     clause(
       '8.3 Excluded claims.',
       "The cap in Section 8.2 does not apply to a party's indemnification obligations or to breach of Section 9, which are subject to a super-cap of two times (2x) that amount."

@@ -62,7 +62,7 @@ export const INITIAL_AGENT_SLIDES: readonly AgentSlide[] = [
         h('s1-h', 'Q4 Workspace Sync Launch'),
         p(
           's1-p1',
-          'Replacing nightly batch exports with two-way real-time workspace sync for every Pro and Enterprise team.'
+          'Replacing nightly batch exports with two-way real-time workspace sync for every Growth and Scale team.'
         ),
         p(
           's1-p2',
@@ -101,11 +101,11 @@ export const INITIAL_AGENT_SLIDES: readonly AgentSlide[] = [
         h('s3-h', 'Pricing & Rollout Guardrails'),
         p(
           's3-p1',
-          'Starter: $15/seat · Pro: $39/seat · Enterprise: $89/seat (20% off annual) with Managed Policy & WORM audit.'
+          'Core: $15/seat · Growth: $39/seat · Scale: $89/seat (20% off annual) with Managed Policy & WORM audit.'
         ),
         p(
           's3-p2',
-          'Wave 3 unlocks self-serve Pro and Enterprise teams only after five consecutive days under 4s p95 hydration.'
+          'Wave 3 unlocks self-serve Growth and Scale teams only after five consecutive days under 4s p95 hydration.'
         ),
       ],
     },
