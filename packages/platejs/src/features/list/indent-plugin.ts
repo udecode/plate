@@ -346,9 +346,11 @@ export const handleIndentKey = (
   const selected = blocks.filter(
     ([node]) =>
       isElementNode(node) &&
-      (targets.includes(node.type) ||
-        node.type === 'summary' ||
-        isIndentListBlock(node))
+      (options?.listOnly
+        ? isIndentListBlock(node)
+        : targets.includes(node.type) ||
+          node.type === 'summary' ||
+          isIndentListBlock(node))
   );
   if (!selected.length) return false;
   editor.tx((tx) => {

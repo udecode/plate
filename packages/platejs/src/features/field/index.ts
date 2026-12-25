@@ -29,12 +29,14 @@ import {
   markdownRule,
   nodesInsert,
   nodesSet,
+  override,
   type Path,
   plainTextRule,
   pluginOptions,
   pluginStoreFacet,
   provide,
   renderStaticFacet,
+  ReplaceSlice,
   schemaContribution,
   type StateStore,
   type Step,
@@ -722,6 +724,7 @@ interface FieldInternalPortApi {
   readonly getFieldType: () => string;
   readonly getFillRole: () => string | null;
   readonly getStore: () => StateStore<{ fillRole: string | null }> | null;
+  readonly markReplaceSliceSteps: (start: number, end: number) => void;
 }
 
 const FIELD_INTERNAL_PORT =
@@ -736,6 +739,7 @@ export const FIELD_CAPABILITY_ID =
 interface FieldCapabilityState {
   activeTxDepth: number;
   lastCommittedRole: string | null | typeof UNKNOWN_FILL_MODE;
+  replaceSliceRanges: Array<readonly [number, number]>;
   startRole: string | null;
   switchedMidTx: boolean;
 }
@@ -775,10 +779,16 @@ function isFieldValueOnlySetPropsStep(
 function remapPastedFieldIdsInTx(
   tx: Transaction,
   existingFieldNodes: WeakSet<ElementNode>,
-  fieldType: string
+  fieldType: string,
+  replaceSliceRanges: ReadonlyArray<readonly [number, number]>
 ): void {
   const { steps } = tx;
+  const isStepFromReplaceSlice = (stepIndex: number): boolean =>
+    replaceSliceRanges.some(
+      ([start, end]) => stepIndex >= start && stepIndex < end
+    );
   const spliceStepEntries: Array<{
+    readonly fromReplaceSlice: boolean;
     readonly relPaths: Path[];
     readonly root?: string;
     readonly stepIndex: number;
@@ -828,6 +838,7 @@ function remapPastedFieldIdsInTx(
       }
       if (relPaths.length > 0) {
         spliceStepEntries.push({
+          fromReplaceSlice: isStepFromReplaceSlice(sIdx),
           relPaths,
           ...(step.root !== undefined ? { root: step.root } : {}),
           stepIndex: sIdx,
@@ -898,6 +909,7 @@ function remapPastedFieldIdsInTx(
   // Map each spliceChildren step's inserted field paths forward through later steps
   // so multi-cell grid pastes keep each cell's inserted fields grouped per step.
   const processed = new Set<ElementNode>();
+  const forceRemapNodes = new Set<ElementNode>();
   const stepGroups: WalkedField[][] = [];
 
   for (const entry of spliceStepEntries) {
@@ -913,6 +925,7 @@ function remapPastedFieldIdsInTx(
         continue;
       }
       processed.add(loc.node);
+      if (entry.fromReplaceSlice) forceRemapNodes.add(loc.node);
       group.push(loc);
     }
     if (group.length > 0) stepGroups.push(group);
@@ -957,7 +970,7 @@ function remapPastedFieldIdsInTx(
         const fresh = fieldNanoid();
         claimedIds.add(fresh);
         assigned.set(node, fresh);
-      } else if (claimedIds.has(rawId)) {
+      } else if (claimedIds.has(rawId) || forceRemapNodes.has(node)) {
         const fresh = fieldNanoid();
         claimedIds.add(fresh);
         assigned.set(node, fresh);
@@ -1017,6 +1030,7 @@ export function createFieldCapability(
         activeTxDepth: 0,
         emittedPersistedEffect: false,
         lastCommittedRole: fallbackRole,
+        replaceSliceRanges: [],
         startRole: fallbackRole,
         switchedMidTx: false,
       };
@@ -1045,6 +1059,9 @@ export function createFieldCapability(
         getFieldType: () => fieldType,
         getFillRole,
         getStore: () => boundStore,
+        markReplaceSliceSteps: (start, end) => {
+          if (end > start) state.replaceSliceRanges.push([start, end]);
+        },
       };
 
       host.registerPort(FIELD_INTERNAL_PORT, portApi);
@@ -1172,6 +1189,7 @@ export function createFieldCapability(
           const startRole = getFillRole();
           if (isOutermost) {
             state.emittedPersistedEffect = false;
+            state.replaceSliceRanges = [];
             state.startRole = startRole;
             state.switchedMidTx = false;
             if (startRole !== state.lastCommittedRole) {
@@ -1210,7 +1228,12 @@ export function createFieldCapability(
               getFillRole() === null &&
               !state.switchedMidTx
             ) {
-              remapPastedFieldIdsInTx(tx, existingFieldNodes, fieldType);
+              remapPastedFieldIdsInTx(
+                tx,
+                existingFieldNodes,
+                fieldType,
+                state.replaceSliceRanges
+              );
             }
           } finally {
             if (origEmit) {
@@ -1221,10 +1244,12 @@ export function createFieldCapability(
         },
         onAbort: () => {
           state.emittedPersistedEffect = false;
+          state.replaceSliceRanges = [];
           state.switchedMidTx = false;
         },
         onCommit: (commit) => {
           state.emittedPersistedEffect = false;
+          state.replaceSliceRanges = [];
           state.switchedMidTx = false;
           if (!commit.docChanged) return;
           if (
@@ -1776,6 +1801,22 @@ export const BaseFieldPlugin = definePlugin<FieldPluginOptions>({
         key: FIELD_TYPE,
       }),
       provide(capabilityFacet, createFieldCapability(options, fieldType)),
+      override(
+        ReplaceSlice,
+        ({ next, tx }) => {
+          const start = tx.steps.length;
+          const result = next();
+          const end = tx.steps.length;
+          if (end > start) {
+            const { editor } = resolveFieldTarget(tx);
+            editor
+              .getPort(FIELD_INTERNAL_PORT)
+              ?.markReplaceSliceSteps(start, end);
+          }
+          return result;
+        },
+        { precedence: 'high' }
+      ),
       schemaContribution(
         {
           element: { ...fieldNode, type: fieldType },

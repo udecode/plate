@@ -180,7 +180,7 @@
       ]
     },
     "board": {
-      "count": 34,
+      "count": 42,
       "groups": [
         {
           "items": [
@@ -231,6 +231,23 @@
         {
           "items": [
             {
+              "id": "BRD-02",
+              "text": "Moves a shape with one write on release, which one undo takes back"
+            },
+            {
+              "id": "BRD-02",
+              "text": "Resizes a selected shape from a corner handle"
+            },
+            {
+              "id": "BRD-02",
+              "text": "Resizes a selected shape from a corner handle that %s"
+            }
+          ],
+          "title": "Gestures"
+        },
+        {
+          "items": [
+            {
               "id": "BRD-12",
               "text": "A corner handle dragged with a mouse, then again with Shift held, draws and stores the box at the image shape ratio"
             },
@@ -239,12 +256,20 @@
               "text": "A link pasted with the pointer over empty board lands one selected note holding that link"
             },
             {
+              "id": "BRD-12",
+              "text": "A PNG drawn on a canvas and pasted as HTML through the native clipboard lands as one image shape at the pointer at its own size"
+            },
+            {
               "id": "BRD-13",
               "text": "A PNG file pasted on the focused board lands one image shape centered on the pointer with its longest side at 480 units, drawing the uploaded picture, which one Mod+Z removes, a redo restores and a corner drag resizes at the picture ratio"
             },
             {
               "id": "BRD-13",
               "text": "A PNG file picked through the toolbar image button lands one image shape centered on the view, drawing the uploaded picture, which one Mod+Z removes, a redo restores and a corner drag resizes at the picture ratio"
+            },
+            {
+              "id": "BRD-12",
+              "text": "An image link pasted over the board of the page demo lands as on the main demo"
             },
             {
               "id": "BRD-12",
@@ -259,6 +284,10 @@
               "text": "Narrow Styles popover closes to its trigger on Escape, resets on widen, and navigates 4-column swatches vertically with Home/End"
             },
             {
+              "id": "BRD-12",
+              "text": "One Mod+Z takes back a landed image and leaves the other shapes as they were, and the read-back value applied as a change to a reloaded page draws the same image shape"
+            },
+            {
               "id": "BRD-15",
               "text": "Text pasted with the pointer over empty board lands one note of the note size centered on the pointer, holding the text and selected, which one Mod+Z removes and a redo restores"
             },
@@ -268,6 +297,15 @@
             }
           ],
           "title": "Images on the board"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-12",
+              "text": "Leaves a pasted image link to the note whose text is being edited, with the pointer over the board"
+            }
+          ],
+          "title": "Pasted pictures"
         },
         {
           "items": [
@@ -316,6 +354,10 @@
             {
               "id": "BRD-09",
               "text": "Hand from the toolbar pans from a press on a note and leaves it in place, shows an open hand over its text, keeps the caret of the note being edited, and V after a drag picks Select"
+            },
+            {
+              "id": "BRD-09",
+              "text": "Space with a drag and a middle-button drag pan from a press on a note and leave the note in place"
             }
           ],
           "title": "Selecting and moving around with a pointer"
@@ -1362,7 +1404,7 @@
       ]
     },
     "docx": {
-      "count": 10,
+      "count": 11,
       "groups": [
         {
           "items": [
@@ -1408,14 +1450,6 @@
             {
               "id": "DOCX-04",
               "text": "Closes all seven Vision import honesty laws"
-            },
-            {
-              "id": "DOCX-03",
-              "text": "Imports styled content, links, equations, comments, and revisions with DOMParser and HTMLElement undefined"
-            },
-            {
-              "id": "DOCX-05",
-              "text": "Warns under each policy when a mapping drops an attribute"
             }
           ],
           "title": "ImportDocx"
@@ -1428,11 +1462,28 @@
             }
           ],
           "title": "ImportDocx package parts"
+        },
+        {
+          "items": [
+            {
+              "id": "DOCX-05",
+              "text": "Imports run text and reports dropped font-size, font-family, and double-strike formats"
+            },
+            {
+              "id": "DOCX-03",
+              "text": "Keeps a yellow Word highlight as the highlight mark [R7]"
+            },
+            {
+              "id": "DOCX-03",
+              "text": "Keeps underline, red text, yellow shading, scripts, alignment and a quote from a Word file"
+            }
+          ],
+          "title": "ImportDocx Word formatting"
         }
       ]
     },
     "field": {
-      "count": 26,
+      "count": 27,
       "groups": [
         {
           "items": [
@@ -1568,6 +1619,10 @@
               "text": "Inserts a field at the caret and returns the id it holds"
             },
             {
+              "id": "FLD-03",
+              "text": "Mints a new id when cutting and pasting a target field and flags missing-target until undo restores the original id"
+            },
+            {
               "id": "FLD-14",
               "text": "Writes and reads data-editor-html-field-min, data-editor-html-field-max and array values in HTML and Markdown, and drops legacy data-field-default-value and empty selection label fallback"
             },
@@ -1626,7 +1681,7 @@
       ]
     },
     "footnote": {
-      "count": 10,
+      "count": 12,
       "groups": [
         {
           "items": [
@@ -1680,6 +1735,14 @@
             {
               "id": "FTN-07",
               "text": "DeleteBackward removes the adjacent footnote atom and undo restores it"
+            },
+            {
+              "id": "FTN-02",
+              "text": "Preserves expanded selection text when inserting a reference to an existing definition"
+            },
+            {
+              "id": "FTN-02",
+              "text": "Reuses an existing definition for an explicit ref"
             },
             {
               "id": "EDIT-FOOTNOTE-INSERT-001",
@@ -2439,7 +2502,7 @@
       ]
     },
     "prompt-editor": {
-      "count": 11,
+      "count": 12,
       "groups": [
         {
           "items": [
@@ -2448,12 +2511,12 @@
               "text": "Prompt-editor: a composing Enter and a key code 229 Enter send nothing"
             },
             {
-              "id": "PRM-07",
-              "text": "Prompt-editor: a paste from a Plate document keeps plain lines and only a known chip"
+              "id": "PRM-06",
+              "text": "Prompt-editor: a large plain-text paste folds into a text-file attachment via onPaste"
             },
             {
-              "id": "PRM-06",
-              "text": "Prompt-editor: a pasted file and a dropped file reach the model as file parts"
+              "id": "PRM-07",
+              "text": "Prompt-editor: a paste from a Plate document keeps plain lines and only a known chip"
             },
             {
               "id": "PRM-08",
@@ -2470,6 +2533,10 @@
             {
               "id": "PRM-01",
               "text": "Prompt-editor: Enter sends the typed text with each picked chip as its tag"
+            },
+            {
+              "id": "PRM-06",
+              "text": "Prompt-editor: pasted, dropped, and Attach files picked files reach the model as file parts"
             },
             {
               "id": "PRM-06",
