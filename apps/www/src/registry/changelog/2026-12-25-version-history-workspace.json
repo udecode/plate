@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-version-history-workspace",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-version-history-workspace.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign the version history demo as one document canvas with a version timeline",
+  "targets": [
+    {
+      "name": "version-history-demo",
+      "files": ["apps/www/src/registry/examples/version-history-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-version-history-redesign-demo-one-document-44196b0a",
+      "kind": "behavior",
+      "summary": "Show one document at a time beside a version timeline, and open the restored document with an Undo notice after a restore.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["version-history-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-version-history-workspace",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-25-version-history-split-format-alignment-7c1e90d2",
+      "kind": "fix",
+      "summary": "Keep changed blocks aligned with unchanged blocks in Split view, show affected text previews and human-readable change labels in `Diff`, and keep `Changes only` width stable when pressed.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-version-history-workspace",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

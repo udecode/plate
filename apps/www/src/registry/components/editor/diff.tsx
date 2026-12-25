@@ -360,6 +360,8 @@ const splitDiffClassName = [
   // Outlines instead of rings or borders: no layout shift, and they leave the
   // active hunk's ring (box-shadow) intact on empty and void blocks.
   '[&_[data-diff-block-kind]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  // The negative margin cancels the padding, so marked text stays in line.
+  '[&_[data-diff-block-kind]:not([data-editor-void=true])]:-mx-1.5',
   '[&_[data-diff-block-kind]:not([data-editor-void=true])]:px-1.5',
   '[&_[data-diff-block-kind]]:outline-1',
   '[&_[data-diff-block-kind][data-editor-void=true]:not([data-diff-live-block=true])]:outline-offset-2',
@@ -431,7 +433,7 @@ const effectLabels: Record<ComparisonEffect['kind'], string> = {
   join: 'Join',
   move: 'Move',
   'node-type': 'Type change',
-  property: 'Properties',
+  property: 'Formatting',
   'root-create': 'Root created',
   'root-delete': 'Root deleted',
   split: 'Split',
@@ -724,20 +726,155 @@ const cancelMatchingRecords = (
 // leading `beforeElementCount` / `afterElementCount` entries belonging to the
 // matched or split/joined elements. Cancelling identical records avoids false
 // positives when a split shifts unchanged runs.
+const formatMarkClassName: Readonly<Record<string, string>> = {
+  bold: 'font-semibold',
+  code: 'font-mono text-[0.9em]',
+  italic: 'italic',
+  strikethrough: 'line-through',
+  underline: 'underline',
+};
+
+const formatMarkLabels: Readonly<Record<string, string>> = {
+  bold: 'bold',
+  code: 'code',
+  italic: 'italic',
+  strikethrough: 'strikethrough',
+  underline: 'underline',
+};
+
+const extractSpanPreview = (
+  snapshot: Comparison['after'],
+  spans: ReadonlyArray<
+    Readonly<{ from: number; root: string | null; to: number }>
+  >,
+  changedKeys?: readonly string[],
+  targetRecord?: Readonly<Record<string, unknown>>
+) => {
+  const matched: string[] = [];
+  const fallback: string[] = [];
+
+  for (const span of spans) {
+    const children =
+      span.root === null
+        ? snapshot.document.children
+        : snapshot.document.roots &&
+            Object.hasOwn(snapshot.document.roots, span.root)
+          ? snapshot.document.roots[span.root]
+          : undefined;
+
+    if (!children) continue;
+
+    let position = 0;
+    const visit = (node: unknown) => {
+      if (!node || typeof node !== 'object') return;
+      const record = node as Record<string, unknown>;
+      position += 1;
+
+      if (typeof record.text === 'string') {
+        const start = position;
+        const end = start + record.text.length;
+        position = end;
+
+        const sliceStart = Math.max(span.from, start) - start;
+        const sliceEnd = Math.min(span.to, end) - start;
+        if (sliceStart < sliceEnd) {
+          const text = record.text.slice(sliceStart, sliceEnd);
+          fallback.push(text);
+          if (
+            changedKeys &&
+            changedKeys.length > 0 &&
+            targetRecord &&
+            changedKeys.every(
+              (key) =>
+                canonicalJson(record[key]) === canonicalJson(targetRecord[key])
+            )
+          ) {
+            matched.push(text);
+          }
+        }
+      } else if (Array.isArray(record.children)) {
+        for (const child of record.children) {
+          visit(child);
+        }
+      }
+
+      position += 1;
+    };
+
+    for (const child of children) {
+      visit(child);
+    }
+  }
+
+  const raw = (matched.length > 0 ? matched : fallback)
+    .join('')
+    .replaceAll(/\s+/g, ' ')
+    .trim();
+  const characters = Array.from(raw);
+
+  return characters.length > 120
+    ? `${characters.slice(0, 119).join('').trimEnd()}…`
+    : characters.join('');
+};
+
+const resolvePropertyAffectedText = (
+  comparison: Comparison,
+  afterSpans: ReadonlyArray<
+    Readonly<{ from: number; root: string | null; to: number }>
+  >,
+  beforeSpans: ReadonlyArray<
+    Readonly<{ from: number; root: string | null; to: number }>
+  >,
+  isRun: boolean,
+  keys: readonly string[],
+  afterRecord: Readonly<Record<string, unknown>>,
+  beforeRecord: Readonly<Record<string, unknown>>
+) => {
+  const filterKeys = isRun ? keys : undefined;
+  const afterMatch = isRun ? afterRecord : undefined;
+  const beforeMatch = isRun ? beforeRecord : undefined;
+  const fromAfter = extractSpanPreview(
+    comparison.after,
+    afterSpans,
+    filterKeys,
+    afterMatch
+  );
+
+  if (fromAfter) return fromAfter;
+
+  return extractSpanPreview(
+    comparison.before,
+    beforeSpans,
+    filterKeys,
+    beforeMatch
+  );
+};
+
 function PropertyChanges({
   after,
   afterElementCount,
+  afterSpans,
   before,
   beforeElementCount,
+  beforeSpans,
+  comparison,
 }: {
   after: ReadonlyArray<Readonly<Record<string, unknown>>>;
   afterElementCount: number;
+  afterSpans: ReadonlyArray<
+    Readonly<{ from: number; root: string | null; to: number }>
+  >;
   before: ReadonlyArray<Readonly<Record<string, unknown>>>;
   beforeElementCount: number;
+  beforeSpans: ReadonlyArray<
+    Readonly<{ from: number; root: string | null; to: number }>
+  >;
+  comparison: Comparison;
 }) {
   const sections: Array<{
     afterRecord: Readonly<Record<string, unknown>>;
     beforeRecord: Readonly<Record<string, unknown>>;
+    isRun: boolean;
     keys: string[];
     label: string;
   }> = [];
@@ -761,6 +898,7 @@ function PropertyChanges({
       sections.push({
         afterRecord: afterElement,
         beforeRecord: beforeElement,
+        isRun: false,
         keys,
         label: elementCount > 1 ? `Element ${index + 1}` : 'Element',
       });
@@ -784,6 +922,7 @@ function PropertyChanges({
       sections.push({
         afterRecord: afterRun,
         beforeRecord: beforeRun,
+        isRun: true,
         keys,
         label:
           runCount > 1 ? `Text formatting ${index + 1}` : 'Text formatting',
@@ -801,34 +940,119 @@ function PropertyChanges({
 
   return (
     <div className="space-y-2">
-      {sections.map(({ afterRecord, beforeRecord, keys, label }) => (
-        <div key={label} className="space-y-1">
-          {sections.length > 1 && (
-            <p className="text-xs font-medium text-muted-foreground">{label}</p>
-          )}
-          <dl
-            className={cn(
-              'grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs',
-              noLigaturesClassName
+      {sections.map(({ afterRecord, beforeRecord, isRun, keys, label }) => {
+        const affectedText = resolvePropertyAffectedText(
+          comparison,
+          afterSpans,
+          beforeSpans,
+          isRun,
+          keys,
+          afterRecord,
+          beforeRecord
+        );
+        const isVisualMarkChange =
+          isRun &&
+          Boolean(affectedText) &&
+          keys.every(
+            (key) =>
+              key in formatMarkClassName &&
+              (beforeRecord[key] === undefined ||
+                typeof beforeRecord[key] === 'boolean') &&
+              (afterRecord[key] === undefined ||
+                typeof afterRecord[key] === 'boolean')
+          );
+
+        return (
+          <div key={label} className="space-y-1.5">
+            {sections.length > 1 && (
+              <p className="text-xs font-medium text-muted-foreground">
+                {label}
+              </p>
             )}
-          >
-            {keys.map((key) => (
-              <React.Fragment key={key}>
-                <dt className="font-mono text-muted-foreground">{key}</dt>
-                <dd className="flex min-w-0 flex-wrap items-center gap-1 text-foreground">
-                  <span className="rounded-xs bg-editor-delete/22 px-1 break-all line-through">
-                    {formatPropertyValue(beforeRecord[key])}
+            {isVisualMarkChange ? (
+              <div className="space-y-1">
+                <div
+                  className={cn(
+                    'flex flex-wrap items-center gap-1.5 text-sm text-foreground',
+                    noLigaturesClassName
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'rounded-xs bg-editor-delete/22 px-1',
+                      keys.map((key) =>
+                        beforeRecord[key] === true
+                          ? formatMarkClassName[key]
+                          : ''
+                      )
+                    )}
+                  >
+                    {affectedText}
                   </span>
-                  <span aria-hidden="true">→</span>
-                  <span className="rounded-xs bg-editor-insert/22 px-1 break-all">
-                    {formatPropertyValue(afterRecord[key])}
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    →
                   </span>
-                </dd>
-              </React.Fragment>
-            ))}
-          </dl>
-        </div>
-      ))}
+                  <span
+                    className={cn(
+                      'rounded-xs bg-editor-insert/22 px-1',
+                      keys.map((key) =>
+                        afterRecord[key] === true
+                          ? formatMarkClassName[key]
+                          : ''
+                      )
+                    )}
+                  >
+                    {affectedText}
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {keys
+                    .map((key) => {
+                      const mark = formatMarkLabels[key] ?? key;
+
+                      return afterRecord[key] === true
+                        ? `Added ${mark}`
+                        : `Removed ${mark}`;
+                    })
+                    .join(', ')}
+                </p>
+              </div>
+            ) : (
+              <>
+                {affectedText && (
+                  <p
+                    className="truncate text-sm text-foreground"
+                    title={affectedText}
+                  >
+                    {affectedText}
+                  </p>
+                )}
+                <dl
+                  className={cn(
+                    'grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs',
+                    noLigaturesClassName
+                  )}
+                >
+                  {keys.map((key) => (
+                    <React.Fragment key={key}>
+                      <dt className="font-mono text-muted-foreground">{key}</dt>
+                      <dd className="flex min-w-0 flex-wrap items-center gap-1 text-foreground">
+                        <span className="rounded-xs bg-editor-delete/22 px-1 break-all line-through">
+                          {formatPropertyValue(beforeRecord[key])}
+                        </span>
+                        <span aria-hidden="true">→</span>
+                        <span className="rounded-xs bg-editor-insert/22 px-1 break-all">
+                          {formatPropertyValue(afterRecord[key])}
+                        </span>
+                      </dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+              </>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -952,8 +1176,11 @@ function EffectDetails({
       <PropertyChanges
         after={effect.afterProperties}
         afterElementCount={effect.after.length}
+        afterSpans={effect.after}
         before={effect.beforeProperties}
         beforeElementCount={effect.before.length}
+        beforeSpans={effect.before}
+        comparison={comparison}
       />
     );
   }
@@ -1165,8 +1392,9 @@ export function Diff({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div aria-live="polite" className="text-sm font-medium">
-          {visibleChanges.length} of {comparison.changes.length} groups ·{' '}
-          {visibleEffects} of {totalEffects} effects
+          {activeFilter === 'all'
+            ? `${totalEffects} ${totalEffects === 1 ? 'change' : 'changes'}`
+            : `${visibleEffects} of ${totalEffects} ${totalEffects === 1 ? 'change' : 'changes'}`}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Select
@@ -1181,12 +1409,12 @@ export function Diff({
             <SelectTrigger aria-label="Filter comparison effects" size="sm">
               <SelectValue>
                 {activeFilter === 'all'
-                  ? 'All effects'
+                  ? 'All changes'
                   : effectLabels[activeFilter]}
               </SelectValue>
             </SelectTrigger>
             <SelectContent align="end">
-              <SelectItem value="all">All effects</SelectItem>
+              <SelectItem value="all">All changes</SelectItem>
               {effectKinds.map((kind) => (
                 <SelectItem key={kind} value={kind}>
                   {effectLabels[kind]}
@@ -1225,7 +1453,7 @@ export function Diff({
                 size="sm"
                 variant="outline"
               >
-                Select filtered
+                {activeFilter === 'all' ? 'Select all' : 'Select matching'}
               </Button>
               <Button
                 aria-label="Clear comparison group selection"
@@ -1305,6 +1533,9 @@ export function Diff({
                     type="button"
                   >
                     Change {index + 1}
+                    {visibleChangeEffects.length > 1
+                      ? ` (${visibleChangeEffects.length} edits)`
+                      : ''}
                   </button>
                 </div>
                 <div className="space-y-3">
@@ -5909,7 +6140,10 @@ export function DocumentDiff({
               foldRuns.length > 0 && (
                 <Button
                   aria-pressed={collapsed}
-                  className="h-7 px-2 text-xs"
+                  className={cn(
+                    'h-7 px-2 text-xs',
+                    collapsed && 'border border-transparent'
+                  )}
                   data-slot="document-diff-collapse-toggle"
                   data-state={collapsed ? 'on' : 'off'}
                   onClick={() => changeCollapsed(!collapsed)}
