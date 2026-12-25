@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/e35cf99b9fb764d91b261500edc43d4cfdb1340f/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Unify `isHotkey`, plugin shortcut dispatch, and `<CommandBar>` onto one realm-aware, AltGr-safe hotkey engine with strict platform `Mod+` isolation, typed-character priority over layout fallbacks, literal digit fallback, and narrow Apple `Cmd/Ctrl+Option+<letter>` fallback (preventing AZERTY `Cmd+W` and QWERTZ `Ctrl+Y` from misfiring `Mod+Z`) ([`325120d`](https://github.com/udecode/plate/commit/325120dd26e71ae8e795d5df1bde730be52d2d54))\n- Fix `CodeBlockPlugin.configure({ shortcuts })` so configured `toggle` keys override the default unbound binding\n- Remove unused `preventDefault` and `target` fields from `PluginShortcutSpec` and shortcut compilation\n\n- Prevent decorator block refreshes from stealing focus from nested inputs and non-editable controls inside the editor ([`d189165`](https://github.com/udecode/plate/commit/d1891650cc90c4ee8030a3aefdca3cfcf1ac0afa))\n\n- Preserve block `position` and `min-height` styles when reconciling an empty block that hosts a placeholder anchor so placeholders do not shift on the first keystroke ([`1bca3cb`](https://github.com/udecode/plate/commit/1bca3cb2413baff74089549b2e9bb2ebd604ebaa))\n\n- Fix Safari selection highlight gaps when in-place decorator refreshes reveal new syntax spans inside an expanded selection ([`0e5cb48`](https://github.com/udecode/plate/commit/0e5cb4844a6a1cb536304c09fdb043e84f6a83cc))\n\n- Fix Turkish dotted I (`i\\u0307` / `İ`) hotkey matching and declare HTML rule fields on `CodecEntry` ([`ef201fe`](https://github.com/udecode/plate/commit/ef201fe8a83193abd96be62f693a5fe0a1702197))\n\n[`v54.0.0-beta.161...v54.0.0-beta.162`](https://github.com/udecode/plate/compare/v54.0.0-beta.161...v54.0.0-beta.162) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-25",
+    "packageTag": "platejs@54.0.0-beta.162",
+    "tag": "v54.0.0-beta.162",
+    "title": "v54.0.0-beta.162",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5581",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.162"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/075bde6edf996c18de9679f1ba52a91601d18e98/packages/platejs/CHANGELOG.md",
     "content": "`platejs`\n\n### Bug Fixes\n\n- Add `platejs/markdown/live` zero-remark subpath with `commands: false`, void-chip span isolation, bounded inline scanning, and incremental `isLiveMarkdownCodeContext` ([`92170b1`](https://github.com/udecode/plate/commit/92170b18d11b374c541492788ef6d0f9e97aca45))\n- Unify `<mention>` and `<cite>` wire codecs in `platejs/ai/prompt` with explicit `kind` support, XML entity unescaping, and `escapeSlotPlainText` tag-breakout protection\n- Fix `reducePromptQueue` idle `promote-next`, `inFlightSteer` overwrite guard, recovery item-cap retention, and `stopReachedRun` pause on `run-ended`, and add optional `maxChars` to `classifyPromptPaste`\n- Fix `PromptEditorPlugin` `ReplaceSlice` to preserve inline `promptCite` chips on copy/paste, remove the unused `prompt_chip` schema, and extend `PromptEditorPolicyPort` for `CopilotPlugin`\n- Export `getActiveCombobox` from `platejs/react` to inspect active combobox state without DOM queries\n\n[`v54.0.0-beta.160...v54.0.0-beta.161`](https://github.com/udecode/plate/compare/v54.0.0-beta.160...v54.0.0-beta.161) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
