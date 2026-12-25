@@ -886,7 +886,7 @@ export function createSyncCapability(
         if (!targetActor || targetActor === principal) {
           return baseAccess;
         }
-        if (baseAccess === 'read') return 'read';
+        if (baseAccess === 'read' || baseAccess === 'none') return baseAccess;
         const list = syncStatus.delegatedActors;
         if (!Array.isArray(list) || list.length === 0) return undefined;
         let matchedPrefixLen = -1;
@@ -934,11 +934,16 @@ export function createSyncCapability(
         return matchedPrefixAccess ?? undefined;
       };
 
+      const isReadOnlyAccess = () =>
+        state.readOnly ||
+        syncStatus.access === 'read' ||
+        syncStatus.access === 'none';
+
       registerCollabHistory(host);
       host.registerPort(SyncPolicyPort, {
         getActorAccess: resolveEffectiveActorAccess,
         getRevision: () => state.revision,
-        isReadOnly: () => state.readOnly || syncStatus.access === 'read',
+        isReadOnly: isReadOnlyAccess,
       });
 
       const trimLog = () => {
@@ -1645,7 +1650,7 @@ export function createSyncCapability(
           };
         },
         getRevision: () => state.revision,
-        isReadOnly: () => state.readOnly || syncStatus.access === 'read',
+        isReadOnly: isReadOnlyAccess,
         kept: (): readonly SyncKeptItem[] => cachedKept,
         mergeOfflineBranch: async (remoteDag, mergeOptions) => {
           const currentDoc = host.getValue();
@@ -2835,13 +2840,11 @@ export function createSyncCapability(
             draft.meta.origin === 'sync:remote' && activeRemoteApply !== null;
           const isTrustedInit =
             draft.meta.origin === 'editor:init' && isTrustedEditorInit(host);
-          const isReadOnlyGrant =
-            state.readOnly || syncStatus.access === 'read';
-          if (isReadOnlyGrant && !isTrustedRemote && !isTrustedInit) {
+          if (isReadOnlyAccess() && !isTrustedRemote && !isTrustedInit) {
             const hasDocMutation = draft.steps.some(
               (step) => step.kind !== 'setSelection'
             );
-            if (hasDocMutation || state.readOnly) {
+            if (hasDocMutation) {
               return { allow: false, reason: 'sync-read-only' };
             }
           }

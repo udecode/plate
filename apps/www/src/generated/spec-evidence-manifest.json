@@ -933,7 +933,7 @@
           "items": [
             {
               "id": "COL-09",
-              "text": "Enforces live SyncGrant downgrade to read-only and resumes syncing after upgrade back to edit"
+              "text": "Enforces live SyncGrant downgrade to read/none and static readOnly while keeping selection usable"
             },
             {
               "id": "COL-08",
@@ -958,7 +958,7 @@
       ]
     },
     "comment": {
-      "count": 14,
+      "count": 15,
       "groups": [
         {
           "items": [
@@ -968,11 +968,15 @@
             },
             {
               "id": "CMT-01",
-              "text": "Comment Enter submits once while Shift+Enter keeps a line break (px)"
+              "text": "Comment Enter submits once while Shift+Enter keeps a line break"
             },
             {
               "id": "CMT-09",
               "text": "Comment paint, independent snapshots, invalid loading, and metadata updates stay bounded"
+            },
+            {
+              "id": "CMT-08",
+              "text": "Comments support block-caret creation, rich bodies, actions, and outside close"
             },
             {
               "id": "CMT-05",
@@ -993,7 +997,7 @@
           "items": [
             {
               "id": "CMT-07",
-              "text": "Cutting a commented phrase and pasting it carries its thread, and undo and redo move it back and forth ()"
+              "text": "Cutting a commented phrase and pasting it carries its thread, and undo and redo move it back and forth"
             }
           ],
           "title": "Comment-cut-paste"
@@ -1253,7 +1257,7 @@
             },
             {
               "id": "BLK-12",
-              "text": "Emoji:picker ignores the Enter that confirms an IME composition ()"
+              "text": "Emoji:picker ignores the Enter that confirms an IME composition"
             },
             {
               "id": "BLK-12",
@@ -1853,7 +1857,7 @@
               "text": "TOC jump scrolls outer docs page below sticky header when scrolled past editor top"
             }
           ],
-          "title": "Navigation feedback px"
+          "title": "Navigation feedback"
         },
         {
           "items": [
@@ -3315,7 +3319,7 @@
             },
             {
               "id": "TBL-05",
-              "text": "Table resize previews, commits, and undoes at px"
+              "text": "Table resize previews, commits, and undoes"
             }
           ],
           "title": "Table-resize"

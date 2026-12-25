@@ -34,8 +34,11 @@ const EDIT_ID_REGEX = /\[(EDIT-[A-Z0-9-]+)\]/g;
 const CONTRACT_ID_REGEX = /\[([A-Z][A-Z0-9-]{1,15}-\d{2,4})\]/g;
 const BRACKET_TAG_REGEX =
   /\s*\[(?:EDIT-[A-Z0-9-]+|[A-Z][A-Z0-9-]{1,15}-\d{2,4}|plate-private#\d+|plate#\d+|#\d+)\]/gi;
+const TEMPLATE_PARAM_SENTINEL = '__TEMPLATE_PARAM__';
 const PARAM_SUFFIX_REGEX =
-  /\s*\((?:[^()]*?(?:%[sdifjoO]|\$[A-Za-z0-9_]+)[^()]*?)\)\s*$/g;
+  /\s*\((?:[^()]*?(?:%[sdifjoO]|\$[A-Za-z0-9_]+|__TEMPLATE_PARAM__)[^()]*?)\)\s*$/g;
+const INLINE_TEMPLATE_UNIT_REGEX =
+  /(?:\s+(?:at|on|in|for))?\s*__TEMPLATE_PARAM__(?:px|em|rem|ms|%)\b/gi;
 const INLINE_PARAM_REGEX = /\s*,?\s*with\s+%[sdifjoO]\b/gi;
 const MULTI_SPACE_REGEX = /\s+/g;
 
@@ -204,7 +207,7 @@ function readStaticString(node: ts.Expression | undefined): string | null {
     const parts = [node.head.text];
 
     for (const span of node.templateSpans) {
-      parts.push(span.literal.text);
+      parts.push(TEMPLATE_PARAM_SENTINEL, span.literal.text);
     }
 
     return parts.join('');
@@ -219,6 +222,8 @@ function cleanTitle(raw: string): string {
   let cleaned = raw
     .replace(BRACKET_TAG_REGEX, '')
     .replace(PARAM_SUFFIX_REGEX, '')
+    .replace(INLINE_TEMPLATE_UNIT_REGEX, '')
+    .replaceAll(TEMPLATE_PARAM_SENTINEL, '')
     .replace(INLINE_PARAM_REGEX, '')
     .replace(MULTI_SPACE_REGEX, ' ')
     .trim();
@@ -239,6 +244,9 @@ function cleanGroupTitle(stack: string[]): string {
   for (let i = stack.length - 1; i >= 0; i -= 1) {
     const candidate = stack[i]
       .replace(BRACKET_TAG_REGEX, '')
+      .replace(PARAM_SUFFIX_REGEX, '')
+      .replace(INLINE_TEMPLATE_UNIT_REGEX, '')
+      .replaceAll(TEMPLATE_PARAM_SENTINEL, '')
       .replace(MULTI_SPACE_REGEX, ' ')
       .trim();
 
