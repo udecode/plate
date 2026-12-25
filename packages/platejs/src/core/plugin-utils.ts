@@ -1,6 +1,9 @@
 export const isObj = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object');
 
+export const isPlainObj = (value: unknown): value is Record<string, unknown> =>
+  isObj(value) && !Array.isArray(value);
+
 export const asObject = (value: unknown) => (isObj(value) ? value : undefined);
 export const asString = (value: unknown) =>
   typeof value === 'string' ? value : undefined;

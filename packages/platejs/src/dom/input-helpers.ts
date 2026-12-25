@@ -96,6 +96,25 @@ export function findFirstLeafPath(
   return [...prefix, 0];
 }
 
+export const firstLeafPoint = (
+  children: readonly Descendant[],
+  prefix: Path = []
+): Point => ({
+  offset: 0,
+  path: findFirstLeafPath(children, prefix),
+});
+
+export const lineBounds = (
+  text: string,
+  off: number
+): readonly [number, number] => {
+  const end = text.indexOf('\n', off);
+  return [
+    off ? text.lastIndexOf('\n', off - 1) + 1 : 0,
+    end === -1 ? text.length : end,
+  ];
+};
+
 export function findLastLeafPoint(node: Descendant, prefix: Path): Point {
   if (isTextNode(node)) return { offset: node.text.length, path: prefix };
   if (node.children.length === 0) return { offset: 0, path: [...prefix, 0] };

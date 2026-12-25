@@ -6,16 +6,14 @@ import {
   pathEquals,
 } from './clone';
 import {
-  asArr,
   asObject,
   asString,
   failErr,
-  getOrInit,
   isObj,
+  isPlainObj,
   isString,
   nonEmptyString,
 } from './plugin-utils';
-import { words } from './render-values';
 import { fnv1a64Hex } from './schema-targets';
 import { isNonNegativeSafeInt } from './step-validate';
 import type {
@@ -26,7 +24,8 @@ import type {
   Point,
 } from './types';
 import { isElementNode, isTextNode } from './types';
-import { compileValidatedSchema } from './validate';
+
+export { compileSchema } from './validate';
 
 /** Error thrown when a document or plugin violates schema validation rules. */
 export class EditorSchemaValidationError extends Error {
@@ -205,131 +204,13 @@ export interface CompiledSchema {
 export const resolveTypeName = (v: unknown) =>
   asString(v) ?? asString(asObject(v)?.type);
 
-export const makeCanWrap =
-  (
-    allows: (parentType: string, childType: string) => boolean,
-    isVoid: (type: ElementNode | string) => boolean,
-    isInline: (type: ElementNode | string) => boolean
-  ) =>
-  (
-    wrapperType: string | ElementNode | Record<string, unknown>,
-    childType?: unknown
-  ): boolean => {
-    const w = resolveTypeName(wrapperType);
-    return Boolean(
-      w &&
-      !isVoid(w) &&
-      (childType === undefined
-        ? !isInline(w)
-        : asArr(childType).every((i) => {
-            const c = resolveTypeName(i);
-            return !c || allows(w, c);
-          }))
-    );
-  };
-
-export function parseValidationDoc(
-  doc: unknown,
-  options: Readonly<Record<string, unknown>> | undefined,
-  schemaConfig: SchemaIdentityConfig | undefined,
-  mapSize: number
-): readonly [boolean, DocumentValue] {
-  const candidate = Array.isArray(doc)
-    ? { children: doc }
-    : isObj(doc) && isObj(doc.document) && !Array.isArray(doc.children)
-      ? doc.document
-      : doc;
-  if (
-    !isObj(candidate) ||
-    Array.isArray(candidate) ||
-    !Array.isArray(candidate.children)
-  ) {
-    failErr('Invalid document: expected "children" array');
-  }
-  const policy = (v: unknown) => asObject(v)?.elements ?? v;
-  const up = policy(schemaConfig?.unknown);
-  return [
-    options?.unknown !== 'reject' &&
-      options?.unknownElements !== 'reject' &&
-      up !== 'reject' &&
-      (up === 'preserve' ||
-        policy(options?.unknown) === 'preserve' ||
-        options?.unknownElements === 'preserve' ||
-        !mapSize),
-    candidate as unknown as DocumentValue,
-  ];
-}
-
-export const buildVocabulary = (
-  map: ReadonlyMap<string, NodeSchema>,
-  groupMembers: ReadonlyMap<string, ReadonlySet<string>>
-) =>
-  Object.freeze({
-    elements: Object.freeze(
-      map.has('paragraph') ? [...map.keys()] : ['paragraph', ...map.keys()]
-    ),
-    groups: Object.freeze(
-      Object.fromEntries(
-        [...groupMembers].map(([k, v]) => [k, Object.freeze([...v])])
-      )
-    ),
-    nodes: map,
-  });
-
-export function buildSchemaIdentity(
-  defs: readonly NodeSchema[],
-  map: ReadonlyMap<string, NodeSchema>,
-  vocabulary: { readonly elements: readonly string[] },
-  schemaConfig?: SchemaIdentityConfig,
-  buildStorageContract?: StorageContractBuilder
-): CompiledSchemaIdentity {
-  const hasNamedSchema = isNamed(schemaConfig);
-  const contract =
-    !hasNamedSchema && schemaConfig && buildStorageContract
-      ? buildStorageContract(
-          map,
-          schemaConfig,
-          defs.every((d) => Object.keys(d).every((k) => k === 'type'))
-        )
-      : undefined;
-  let computedFingerprint =
-    nonEmptyString(schemaConfig?.fingerprint) ??
-    (contract ? fnv1a64SchemaHex(contract) : undefined);
-  if (!computedFingerprint) {
-    const base = computeSchemaFingerprint(vocabulary.elements, schemaConfig);
-    const objects = defs
-      .filter((d) => d.object === true)
-      .map((d) => d.type)
-      .sort();
-    computedFingerprint = objects.length
-      ? fnv1a64SchemaHex(`${base}|obj:${objects.join(',')}`)
-      : base;
-  }
-  const identityValue: SchemaIdentity = Object.freeze(
-    hasNamedSchema
-      ? {
-          fingerprint: computedFingerprint,
-          id: schemaConfig.id,
-          kind: 'named' as const,
-          version: schemaVersion(schemaConfig),
-        }
-      : {
-          elements: vocabulary.elements,
-          fingerprint: computedFingerprint,
-          id: 'default',
-          kind: 'derived' as const,
-          version: 1,
-        }
-  );
-  return Object.assign(() => identityValue, identityValue);
-}
-
-const fnv1a64SchemaHex = (input: string) => `fnv1a64:${fnv1a64Hex(input)}`;
-const isNamed = (
+export const fnv1a64SchemaHex = (input: string) =>
+  `fnv1a64:${fnv1a64Hex(input)}`;
+export const isNamedSchemaConfig = (
   config?: SchemaIdentityConfig
 ): config is SchemaIdentityConfig & { id: string } =>
   isObj(config) && !!nonEmptyString(config.id);
-const schemaVersion = (config: SchemaIdentityConfig) =>
+export const schemaVersion = (config: SchemaIdentityConfig) =>
   typeof config.version === 'number' ? config.version : 1;
 
 /** Computes a deterministic `fnv1a64:...` schema fingerprint shared across core and migrations. */
@@ -338,7 +219,7 @@ export function computeSchemaFingerprint(
   schemaConfig?: SchemaIdentityConfig
 ): string {
   const sorted = [...new Set(elements)].sort();
-  const named = isNamed(schemaConfig);
+  const named = isNamedSchemaConfig(schemaConfig);
   const id = named
     ? `${schemaConfig.id}@${schemaVersion(schemaConfig)}`
     : 'derived';
@@ -367,16 +248,12 @@ export function validateRecordSets(
 ) {
   if (!records || !validate) return;
   for (const [col, rows] of Object.entries(records)) {
-    if (!isObj(rows) || Array.isArray(rows)) {
+    if (!isPlainObj(rows)) {
       schemaError('Expected record set.');
     }
     for (const row of Object.values(rows)) validate(col, row);
   }
 }
-
-const STRUCTURAL_BLOCKS =
-  /*#__PURE__*/
-  words('column summary tableCell tableHeader tableRow td th tr');
 
 export type StorageContractBuilder = (
   nodes: ReadonlyMap<string, NodeSchema>,
@@ -387,177 +264,6 @@ export type StorageContractBuilder = (
 export const STORAGE_CONTRACT_BUILDER =
   /*#__PURE__*/
   Symbol('platejs.storageContract');
-
-/** Compiles node schema definitions into an O(1) CompiledSchema lookup. */
-export function compileSchema(
-  defs: readonly NodeSchema[],
-  schemaConfig?: SchemaIdentityConfig,
-  aliases?: ReadonlyMap<string, string>,
-  buildStorageContract?: StorageContractBuilder
-): CompiledSchema {
-  const map = new Map<string, NodeSchema>();
-  const groupMembers = new Map<string, Set<string>>();
-  const groupsByType = new Map<string, string[]>();
-  const structuralTypes = new Set<string>();
-  const addGroup = (g: string, t: string) => {
-    const set = getOrInit(groupMembers, g, () => new Set());
-    if (!set.has(t)) {
-      set.add(t);
-      getOrInit(groupsByType, t, () => []).push(g);
-    }
-  };
-
-  for (const rawDef of defs) {
-    const raw = rawDef as NodeSchema & {
-      readonly isInline?: boolean;
-      readonly isVoid?: boolean;
-    };
-    const def: NodeSchema =
-      raw.isVoid !== undefined || raw.isInline !== undefined
-        ? {
-            ...rawDef,
-            inline: rawDef.inline ?? raw.isInline,
-            void: rawDef.void ?? raw.isVoid,
-          }
-        : rawDef;
-    map.set(def.type, def);
-    const isStructural =
-      def.blockContent === false ||
-      (def.blockContent !== true && STRUCTURAL_BLOCKS.has(def.type));
-    if (isStructural) structuralTypes.add(def.type);
-    if (def.inline === true) addGroup('inline', def.type);
-    else {
-      addGroup('block', def.type);
-      if (!isStructural) addGroup('core:block-content', def.type);
-      if (def.void !== true && !def.content) addGroup('textBlock', def.type);
-    }
-    for (const g of [
-      ...(isString(def.group) ? def.group.split(/\s+/) : []),
-      ...asArr(def.groups),
-    ]) {
-      if (isString(g) && g) addGroup(g, def.type);
-    }
-  }
-  if (!map.has('paragraph')) {
-    for (const g of ['block', 'core:block-content', 'textBlock']) {
-      addGroup(g, 'paragraph');
-    }
-  }
-
-  const typeOf = (input: ElementNode | string): string =>
-    isString(input) ? input : input.type;
-  const hasFlag =
-    (k: 'inline' | 'object' | 'void') => (input: ElementNode | string) =>
-      map.get(typeOf(input))?.[k] === true;
-  const isInline = hasFlag('inline');
-  const isObject = hasFlag('object');
-  const isVoid = hasFlag('void');
-  const isBlock = (input: ElementNode | string) => !isInline(input);
-
-  function getElementContentRoots(
-    input: ElementNode
-  ): Readonly<Record<string, string>>;
-  function getElementContentRoots(
-    input: string
-  ): Readonly<Record<string, unknown>>;
-  function getElementContentRoots(
-    input: ElementNode | string
-  ): Readonly<Record<string, unknown>>;
-  function getElementContentRoots(
-    input: ElementNode | string
-  ): Readonly<Record<string, unknown>> {
-    const cr = map.get(typeOf(input))?.contentRoots;
-    const out: Record<string, unknown> = Array.isArray(cr)
-      ? Object.fromEntries(cr.map((s) => [s, s]))
-      : isObj(cr)
-        ? { ...cr }
-        : {};
-    if (isObj(input) && isObj(input.childRoots)) {
-      for (const [slot, rootName] of Object.entries(input.childRoots)) {
-        if (rootName !== undefined) out[slot] = rootName;
-      }
-    }
-    return out;
-  }
-
-  const getElementBehavior = (input: ElementNode | string) => {
-    const d = map.get(typeOf(input));
-    const v = d?.void === true;
-    const inline = d?.inline === true;
-    const markableVoid = d?.markableVoid === true;
-    return {
-      atom: v,
-      inline,
-      markableVoid,
-      readOnly: d?.readOnly === true,
-      selectable: d?.selectable !== false,
-      void: v,
-      voidKind: v
-        ? markableVoid
-          ? ('markable-inline' as const)
-          : inline
-            ? ('inline' as const)
-            : ('block' as const)
-        : undefined,
-    };
-  };
-
-  const getElementSlicePolicy = (input: ElementNode | string) => {
-    const s = map.get(typeOf(input))?.slice;
-    const preserveContext = s?.preserveContext === true;
-    return {
-      endMatter: s?.endMatter === true,
-      plainText: s?.plainText === true,
-      preserveContext,
-      replaceWhenCovered: s?.replaceWhenCovered ?? !preserveContext,
-    };
-  };
-
-  const resolveElementLookupKey = (input: unknown): string | undefined => {
-    const direct = resolveTypeName(input);
-    if (isString(input)) {
-      return map.has(input) ? input : (aliases?.get(input) ?? input);
-    }
-    if (direct && map.has(direct)) return direct;
-    if (!isObj(input)) return undefined;
-    const key = asString(input.key);
-    return (
-      (key !== undefined ? aliases?.get(key) : undefined) ??
-      (resolveElementLookupKey(input.handle) || key)
-    );
-  };
-
-  const baseSchema = {
-    getElementBehavior,
-    getElementContentRoots,
-    getElementSlicePolicy,
-    isBlock,
-    isElementTypeInGroup: (type: string, group: string) =>
-      groupMembers.get(group)?.has(type) ?? false,
-    isInline,
-    isObject,
-    isVoid,
-    nodes: map,
-    ...(schemaConfig?.roots ? { hasNamedRoots: true } : {}),
-    ...(schemaConfig?.unknown !== undefined
-      ? { unknown: schemaConfig.unknown }
-      : {}),
-  } as unknown as CompiledSchema;
-
-  return compileValidatedSchema(
-    addGroup,
-    baseSchema,
-    buildStorageContract,
-    defs,
-    groupMembers,
-    groupsByType,
-    map,
-    resolveElementLookupKey,
-    schemaConfig,
-    structuralTypes,
-    typeOf
-  );
-}
 
 /** Extracted document fragment with open start and end depths for clipboard ops. */
 export interface Slice {

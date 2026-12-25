@@ -20,8 +20,12 @@ import {
   type PortToken,
 } from './ports';
 import { valueGet } from './queries/roots';
-import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
-import { type InternalSession, isDocumentSession } from './session';
+import type { CompiledSchema } from './schema';
+import {
+  DESTROYED_DOC_VALUE,
+  type InternalSession,
+  isDocumentSession,
+} from './session';
 import { advanceTarget } from './step-mapping';
 import { getNodeAtDoc } from './steps';
 import { walkProto } from './surface-runtime';
@@ -67,11 +71,7 @@ export const DESTROYED_READ_VIEW: ReadView =
     selection: null,
     storedMarks: null,
   });
-export const DESTROYED_DOC_VALUE: DocumentValue =
-  /*#__PURE__*/
-  freeze({
-    children: EMPTY_CHILDREN,
-  });
+export { DESTROYED_DOC_VALUE };
 export const AUTHORED_CAPABILITY_ID =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.authored');
@@ -256,8 +256,9 @@ export const getDocRootNodes = (
       : EMPTY_CHILDREN;
 
 export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
-  if (!hasKeys(doc.meta) || Object.hasOwn(doc, 'metadata')) return doc;
-  const wrapped: Record<string, unknown> = { meta: doc.meta };
+  const { meta } = doc;
+  if (!meta || !hasKeys(meta) || Object.hasOwn(doc, 'metadata')) return doc;
+  const wrapped: Record<string, unknown> = { meta };
   Object.defineProperty(wrapped, 'children', {
     configurable: true,
     enumerable: true,
@@ -265,7 +266,7 @@ export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
   });
   if (doc.roots !== undefined) wrapped.roots = doc.roots;
   if (doc.records !== undefined) wrapped.records = doc.records;
-  if (doc.meta) defineMetadataProp(wrapped, doc.meta);
+  defineMetadataProp(wrapped, meta);
   return wrapped as unknown as DocumentValue;
 }
 
@@ -278,32 +279,6 @@ export function viewToDocumentValue(v: ReadView): DocumentValue {
   };
   if (hasKeys(v.meta)) defineMetadataProp(doc, v.meta);
   return doc as unknown as DocumentValue;
-}
-
-export function normalizeInitialMetadata(
-  initial: DocumentValue | InternalSession | readonly Descendant[]
-): DocumentValue | InternalSession | readonly Descendant[] {
-  if (isDocumentSession(initial) || Array.isArray(initial) || !isObj(initial)) {
-    return initial;
-  }
-  const docVal = initial as DocumentValue;
-  const meta = (
-    initial as { readonly metadata?: Readonly<Record<string, unknown>> }
-  ).metadata;
-  return isObj(meta) && !docVal.meta ? { ...docVal, meta } : initial;
-}
-
-export function applyDocumentPropertyDefaults(
-  initial: DocumentValue | InternalSession | readonly Descendant[],
-  schema: CompiledSchema
-): DocumentValue | InternalSession | readonly Descendant[] {
-  return !schema.hasPropertyDefaults ||
-    !schema.applyNodePropertyDefaults ||
-    isDocumentSession(initial)
-    ? initial
-    : mapInitialTrees(initial, (nodes) =>
-        applyTreePropertyDefaults(nodes, schema)
-      );
 }
 
 export function mapInitialTrees(
@@ -388,13 +363,11 @@ export function visitAllRootRefs(
 
 export function findRootOwner(
   doc: Pick<DocumentValue, 'children' | 'roots'>,
-  rootName: string,
-  slotsByType?: ReadonlyMap<string, ReadonlySet<string>>
+  rootName: string
 ): { ownerType: string; slot: string } | null {
   let found: { ownerType: string; slot: string } | null = null;
   visitAllRootRefs(doc.children, doc.roots, (ref, node, slot, owner) => {
     if (owner === rootName || ref !== rootName) return false;
-    if (slotsByType && !slotsByType.get(node.type)?.has(slot)) return false;
     found = { ownerType: node.type, slot };
     return true;
   });
@@ -454,8 +427,6 @@ export const inputSteps =
 export const pendingInputCommits =
   /*#__PURE__*/
   new WeakMap<Step, (commit: Commit) => void>();
-
-export { validateStepsSchemaProps } from './corrections';
 
 export function isMeaningfulDocStep(step: Step): boolean {
   if (step.kind === 'setSelection') return false;

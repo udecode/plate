@@ -266,9 +266,12 @@ export function mountEditor(
       : null;
 
   const activeHoles = () => slotView.getActiveHoles?.();
+  const hasElSpec = () =>
+    Boolean(domSpec?.element) || facet(editor, domElementSpecFacet).size > 0;
   const syncWidgets = () => {
-    const holes = activeHoles();
-    if (holes) options.widgetHooks?.onSyncHoles?.(holes);
+    const onSync = options.widgetHooks?.onSyncHoles;
+    const holes = onSync && activeHoles();
+    if (holes) onSync(holes);
   };
   const syncDecorations = () =>
     (activeDecorations
@@ -295,7 +298,7 @@ export function mountEditor(
       }
     }
     if (
-      (domSpec?.element || facet(editor, domElementSpecFacet).size > 0) &&
+      hasElSpec() &&
       (init || domSpec?.element || activeHoles()?.size || autoForeign?.size)
     ) {
       for (const el of editable.querySelectorAll<HTMLElement>(
@@ -932,16 +935,15 @@ export function mountEditor(
       (track.structural &&
         (isReadOnlyState ||
           runtimeNodeDecorators ||
-          domSpec?.element ||
-          facet(editor, domElementSpecFacet).size > 0 ||
+          hasElSpec() ||
           autoForeign?.size))
     ) {
       syncAfterDom(isReadOnlyState, false, false, reset ? null : track.spans);
-    } else if (commit.docChanged) {
-      runtimeNodeDecorators?.sync(track.spans);
+    } else {
+      if (commit.docChanged) runtimeNodeDecorators?.sync(track.spans);
+      drawCursor?.ensureBlockSeparators();
     }
     if (activeDecorations) syncDecorations();
-    drawCursor?.ensureBlockSeparators();
     drawCursor?.update();
     const origin = commit.meta.origin ?? '';
     const isHistory = origin === 'history:undo' || origin === 'history:redo';

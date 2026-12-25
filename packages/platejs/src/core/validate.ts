@@ -1,5 +1,5 @@
 import { cloneValue, getOwn, isSafeObjectKey } from './clone';
-import { findRootOwner } from './commit-pipeline';
+import { findRootOwner, visitAllRootRefs } from './commit-pipeline';
 import {
   extractExcludedContentTypes,
   parseContentExpression,
@@ -14,38 +14,43 @@ import {
   getOrInit,
   isFunction,
   isObj,
+  isPlainObj,
   isString,
   nonEmptyString,
   parsePairs,
 } from './plugin-utils';
+import { words } from './render-values';
 import {
   assertValidRootKey,
-  buildSchemaIdentity,
-  buildVocabulary,
   type CompiledRootConstraint,
   type CompiledSchema,
+  type CompiledSchemaIdentity,
+  computeSchemaFingerprint,
   contentExpression,
   contentLimit,
   contentPrefix,
   EditorSchemaValidationError,
   findElement,
-  makeCanWrap,
+  fnv1a64SchemaHex,
+  isNamedSchemaConfig,
   type NodeSchema,
-  parseValidationDoc,
   resolveTypeName,
+  type SchemaIdentity,
   type SchemaIdentityConfig,
   schemaError,
+  schemaVersion,
   STORAGE_CONTRACT_BUILDER,
   type StorageContractBuilder,
   validateRecordSets,
 } from './schema';
-import { targetResolvers } from './schema-targets';
+import { TARGET_LOWER_SYMBOL, targetResolvers } from './schema-targets';
 import type { TxDraft } from './tx-types';
 import type { Descendant, DocumentValue, ElementNode, Step } from './types';
 import { isElementNode, isTextNode } from './types';
 
-const isPlainObj = (v: unknown): v is Record<string, unknown> =>
-  isObj(v) && !Array.isArray(v);
+const STRUCTURAL_BLOCKS =
+  /*#__PURE__*/
+  words('column summary tableCell tableHeader tableRow td th tr');
 
 const propDesc = (raw: Record<string, unknown>) =>
   raw.placement === 'element' || raw.placement === 'text'
@@ -87,10 +92,6 @@ function extractPropertyDefault(raw: unknown) {
   }
   return undefined;
 }
-
-const TARGET_LOWER_SYMBOL =
-  /*#__PURE__*/
-  Symbol.for('platejs.targetLower');
 
 export function normalizePropertiesList(
   rawProps: unknown,
@@ -337,22 +338,145 @@ export function collectSchemaContributions(
   };
 }
 
-export function compileValidatedSchema(
-  addGroup: (group: string, type: string) => void,
-  baseSchema: CompiledSchema,
-  buildStorageContract: StorageContractBuilder | undefined,
+/** Compiles node schema definitions into an O(1) CompiledSchema lookup. */
+export function compileSchema(
   defs: readonly NodeSchema[],
-  groupMembers: Map<string, Set<string>>,
-  groupsByType: Map<string, string[]>,
-  map: Map<string, NodeSchema>,
-  resolveElementLookupKey: (input: unknown) => string | undefined,
-  schemaConfig: SchemaIdentityConfig | undefined,
-  structuralTypes: Set<string>,
-  typeOf: (input: ElementNode | string) => string
+  schemaConfig?: SchemaIdentityConfig,
+  aliases?: ReadonlyMap<string, string>,
+  buildStorageContract?: StorageContractBuilder
 ): CompiledSchema {
   const { freeze } = Object;
-  const { getElementBehavior, getElementContentRoots, isInline, isVoid } =
-    baseSchema;
+  const map = new Map<string, NodeSchema>();
+  const groupMembers = new Map<string, Set<string>>();
+  const groupsByType = new Map<string, string[]>();
+  const structuralTypes = new Set<string>();
+  const addGroup = (g: string, t: string) => {
+    const set = getOrInit(groupMembers, g, () => new Set());
+    if (!set.has(t)) {
+      set.add(t);
+      getOrInit(groupsByType, t, () => []).push(g);
+    }
+  };
+
+  for (const rawDef of defs) {
+    const raw = rawDef as NodeSchema & {
+      readonly isInline?: boolean;
+      readonly isVoid?: boolean;
+    };
+    const def: NodeSchema =
+      raw.isVoid !== undefined || raw.isInline !== undefined
+        ? {
+            ...rawDef,
+            inline: rawDef.inline ?? raw.isInline,
+            void: rawDef.void ?? raw.isVoid,
+          }
+        : rawDef;
+    map.set(def.type, def);
+    const isStructural =
+      def.blockContent === false ||
+      (def.blockContent !== true && STRUCTURAL_BLOCKS.has(def.type));
+    if (isStructural) structuralTypes.add(def.type);
+    if (def.inline === true) addGroup('inline', def.type);
+    else {
+      addGroup('block', def.type);
+      if (!isStructural) addGroup('core:block-content', def.type);
+      if (def.void !== true && !def.content) addGroup('textBlock', def.type);
+    }
+    for (const g of [
+      ...(isString(def.group) ? def.group.split(/\s+/) : []),
+      ...asArr(def.groups),
+    ]) {
+      if (isString(g) && g) addGroup(g, def.type);
+    }
+  }
+  if (!map.has('paragraph')) {
+    for (const g of ['block', 'core:block-content', 'textBlock']) {
+      addGroup(g, 'paragraph');
+    }
+  }
+
+  const typeOf = (input: ElementNode | string): string =>
+    isString(input) ? input : input.type;
+  const hasFlag =
+    (k: 'inline' | 'object' | 'void') => (input: ElementNode | string) =>
+      map.get(typeOf(input))?.[k] === true;
+  const isInline = hasFlag('inline');
+  const isObject = hasFlag('object');
+  const isVoid = hasFlag('void');
+  const isBlock = (input: ElementNode | string) => !isInline(input);
+
+  function getElementContentRoots(
+    input: ElementNode
+  ): Readonly<Record<string, string>>;
+  function getElementContentRoots(
+    input: string
+  ): Readonly<Record<string, unknown>>;
+  function getElementContentRoots(
+    input: ElementNode | string
+  ): Readonly<Record<string, unknown>>;
+  function getElementContentRoots(
+    input: ElementNode | string
+  ): Readonly<Record<string, unknown>> {
+    const cr = map.get(typeOf(input))?.contentRoots;
+    const out: Record<string, unknown> = Array.isArray(cr)
+      ? Object.fromEntries(cr.map((s) => [s, s]))
+      : isObj(cr)
+        ? { ...cr }
+        : {};
+    if (isObj(input) && isObj(input.childRoots)) {
+      for (const [slot, rootName] of Object.entries(input.childRoots)) {
+        if (rootName !== undefined) out[slot] = rootName;
+      }
+    }
+    return out;
+  }
+
+  const getElementBehavior = (input: ElementNode | string) => {
+    const d = map.get(typeOf(input));
+    const v = d?.void === true;
+    const inline = d?.inline === true;
+    const markableVoid = d?.markableVoid === true;
+    return {
+      atom: v,
+      inline,
+      markableVoid,
+      readOnly: d?.readOnly === true,
+      selectable: d?.selectable !== false,
+      void: v,
+      voidKind: v
+        ? markableVoid
+          ? ('markable-inline' as const)
+          : inline
+            ? ('inline' as const)
+            : ('block' as const)
+        : undefined,
+    };
+  };
+
+  const getElementSlicePolicy = (input: ElementNode | string) => {
+    const s = map.get(typeOf(input))?.slice;
+    const preserveContext = s?.preserveContext === true;
+    return {
+      endMatter: s?.endMatter === true,
+      plainText: s?.plainText === true,
+      preserveContext,
+      replaceWhenCovered: s?.replaceWhenCovered ?? !preserveContext,
+    };
+  };
+
+  const resolveElementLookupKey = (input: unknown): string | undefined => {
+    const direct = resolveTypeName(input);
+    if (isString(input)) {
+      return map.has(input) ? input : (aliases?.get(input) ?? input);
+    }
+    if (direct && map.has(direct)) return direct;
+    if (!isObj(input)) return undefined;
+    const key = asString(input.key);
+    return (
+      (key !== undefined ? aliases?.get(key) : undefined) ??
+      (resolveElementLookupKey(input.handle) || key)
+    );
+  };
 
   const contentRules = new Map<string, ParsedContentRule>();
   const propertyMaps = new Map<string, Readonly<Record<string, unknown>>>();
@@ -403,7 +527,15 @@ export function compileValidatedSchema(
       addGroup('textBlock', def.type);
     }
   }
-  const vocabulary = buildVocabulary(map, groupMembers);
+  const vocabulary = freeze({
+    elements: freeze(
+      map.has('paragraph') ? [...map.keys()] : ['paragraph', ...map.keys()]
+    ),
+    groups: freeze(
+      Object.fromEntries([...groupMembers].map(([k, v]) => [k, freeze([...v])]))
+    ),
+    nodes: map,
+  });
 
   const rawRoot = asObject(schemaConfig?.root);
   const extractRuleExpr = (raw: unknown): ParsedContentRule | null => {
@@ -568,7 +700,22 @@ export function compileValidatedSchema(
     });
   };
 
-  const canWrap = makeCanWrap(allowsElementType, isVoid, isInline);
+  const canWrap = (
+    wrapperType: string | ElementNode | Record<string, unknown>,
+    childType?: unknown
+  ): boolean => {
+    const w = resolveTypeName(wrapperType);
+    return Boolean(
+      w &&
+      !isVoid(w) &&
+      (childType === undefined
+        ? !isInline(w)
+        : asArr(childType).every((i) => {
+            const c = resolveTypeName(i);
+            return !c || allowsElementType(w, c);
+          }))
+    );
+  };
 
   const isBlockContent = (input?: ElementNode | string): boolean => {
     if (input === undefined) return true;
@@ -768,12 +915,25 @@ export function compileValidatedSchema(
     options?: Readonly<Record<string, unknown>>,
     fragment = false
   ): DocumentValue => {
-    const [allowUnknown, validDoc] = parseValidationDoc(
-      doc,
-      options,
-      schemaConfig,
-      map.size
-    );
+    const candidate = Array.isArray(doc)
+      ? { children: doc }
+      : isObj(doc) && isObj(doc.document) && !Array.isArray(doc.children)
+        ? doc.document
+        : doc;
+    if (!isPlainObj(candidate) || !Array.isArray(candidate.children)) {
+      failErr('Invalid document: expected "children" array');
+    }
+    const policy = (v: unknown) => asObject(v)?.elements ?? v;
+    const up = policy(schemaConfig?.unknown);
+    const allowUnknown =
+      options?.unknown !== 'reject' &&
+      options?.unknownElements !== 'reject' &&
+      up !== 'reject' &&
+      (up === 'preserve' ||
+        policy(options?.unknown) === 'preserve' ||
+        options?.unknownElements === 'preserve' ||
+        !map.size);
+    const validDoc = candidate as unknown as DocumentValue;
     const ownedRootRules = new Map<string, ParsedContentRule>();
     const checkNodes = (
       nodes: readonly Descendant[],
@@ -1047,16 +1207,50 @@ export function compileValidatedSchema(
       undefined
     );
 
-  const identity = buildSchemaIdentity(
-    defs,
-    map,
-    vocabulary,
-    schemaConfig,
-    resolvedBuilder
+  const hasNamedSchema = isNamedSchemaConfig(schemaConfig);
+  const contract =
+    !hasNamedSchema && schemaConfig && resolvedBuilder
+      ? resolvedBuilder(
+          map,
+          schemaConfig,
+          defs.every((d) => Object.keys(d).every((k) => k === 'type'))
+        )
+      : undefined;
+  let computedFingerprint =
+    nonEmptyString(schemaConfig?.fingerprint) ??
+    (contract ? fnv1a64SchemaHex(contract) : undefined);
+  if (!computedFingerprint) {
+    const base = computeSchemaFingerprint(vocabulary.elements, schemaConfig);
+    const objects = defs
+      .filter((d) => d.object === true)
+      .map((d) => d.type)
+      .sort();
+    computedFingerprint = objects.length
+      ? fnv1a64SchemaHex(`${base}|obj:${objects.join(',')}`)
+      : base;
+  }
+  const identityValue: SchemaIdentity = freeze(
+    hasNamedSchema
+      ? {
+          fingerprint: computedFingerprint,
+          id: schemaConfig.id,
+          kind: 'named' as const,
+          version: schemaVersion(schemaConfig),
+        }
+      : {
+          elements: vocabulary.elements,
+          fingerprint: computedFingerprint,
+          id: 'default',
+          kind: 'derived' as const,
+          version: 1,
+        }
+  );
+  const identity: CompiledSchemaIdentity = Object.assign(
+    () => identityValue,
+    identityValue
   );
 
   return {
-    ...baseSchema,
     allowsElementType,
     applyNodePropertyDefaults,
     assertDocument: validate,
@@ -1076,15 +1270,29 @@ export function compileValidatedSchema(
     createDefaultChild,
     element: getElementInfo,
     findForbiddenContentRootType,
+    getElementBehavior,
+    getElementContentRoots,
+    getElementSlicePolicy,
     getVocabulary: () => vocabulary,
+    ...(schemaConfig?.roots ? { hasNamedRoots: true } : {}),
     hasPropertyDefaults,
     hasPropertyValidators,
     identity,
+    isBlock,
     isBlockContent,
+    isElementTypeInGroup: (type: string, group: string) =>
+      groupMembers.get(group)?.has(type) ?? false,
+    isInline,
+    isObject,
+    isVoid,
+    nodes: map,
     property,
     ...(rootConstraint ? { rootConstraint } : {}),
     ...(rootMax !== undefined ? { rootMax } : {}),
     ...(rootMin !== undefined ? { rootMin } : {}),
+    ...(schemaConfig?.unknown !== undefined
+      ? { unknown: schemaConfig.unknown }
+      : {}),
     validateNodeProps,
     validateRecord,
   };
@@ -1268,25 +1476,17 @@ export function fillMissingContentRoots(
       : { children: emptyPara() };
   const existingRoots = baseDoc.roots ?? {};
   const missingRoots: Record<string, readonly Descendant[]> = {};
-  const scan = (nodes: readonly Descendant[]) =>
-    findElement(nodes, (node) => {
-      if (!isObj(node.childRoots)) return null;
-      const declared = schema.getElementContentRoots(node.type);
-      for (const [slot, key] of Object.entries(node.childRoots)) {
-        if (
-          isString(key) &&
-          isSafeObjectKey(key) &&
-          Object.hasOwn(declared, slot) &&
-          !Object.hasOwn(existingRoots, key) &&
-          !Object.hasOwn(missingRoots, key)
-        ) {
-          missingRoots[key] = emptyPara();
-        }
-      }
-      return null;
-    });
-  scan(baseDoc.children);
-  for (const nodes of Object.values(existingRoots)) scan(nodes);
+  visitAllRootRefs(baseDoc.children, existingRoots, (key, node, slot) => {
+    if (
+      isSafeObjectKey(key) &&
+      Object.hasOwn(schema.getElementContentRoots(node.type), slot) &&
+      !Object.hasOwn(existingRoots, key) &&
+      !Object.hasOwn(missingRoots, key)
+    ) {
+      missingRoots[key] = emptyPara();
+    }
+    return false;
+  });
   return Object.keys(missingRoots).length
     ? { ...baseDoc, roots: { ...existingRoots, ...missingRoots } }
     : doc;

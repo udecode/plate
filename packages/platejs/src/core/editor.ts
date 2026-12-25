@@ -1,13 +1,15 @@
 import { isSnapshotReader } from './chunk-list';
 import { isSafeObjectKey, pathStartsWith } from './clone';
 import {
-  applyDocumentPropertyDefaults,
   attachMetadataAlias,
   AUTHORED_CAPABILITY_ID,
   DESTROYED_READ_VIEW,
   EDITOR_INTERNALS,
   type EditorInternalControls,
   type EditorSurfaceRuntime,
+  EMPTY_META,
+  EMPTY_RECORDS,
+  EMPTY_ROOTS,
   getBranchSourceMeta,
   getDocRootNodes,
   hasActiveReadProjection,
@@ -16,7 +18,6 @@ import {
   isMeaningfulDocStep,
   localAnnotationChecks,
   mapInitialTrees,
-  normalizeInitialMetadata,
   pendingInputCommits,
   projectSessionReadView,
   type ProjectedTxWrapper,
@@ -24,10 +25,9 @@ import {
   runWithInternalReadOnlyBypass,
   SURFACE_RUNTIMES,
   type TxProjectorContext,
-  validateStepsSchemaProps,
   viewToDocumentValue,
 } from './commit-pipeline';
-import { runCorrections } from './corrections';
+import { runCorrections, validateStepsSchemaProps } from './corrections';
 import type {
   CreateEditorOptions,
   Editor,
@@ -73,6 +73,7 @@ import {
   isFunction as isFn,
   isNumber,
   isObj,
+  isPlainObj,
   isPromiseLike,
   isString,
   makeSub,
@@ -90,7 +91,6 @@ import {
   HOOK_PREPARE_COMMIT,
   HOOK_PROJECT_READ,
   type PortToken,
-  type SessionHost,
   SyncPolicyPort,
 } from './ports';
 import {
@@ -108,6 +108,7 @@ import {
   repairRootPrefix,
 } from './repair';
 import {
+  applyTreePropertyDefaults,
   assertValidRootKey,
   type CompiledSchema,
   compileSchema as compileCoreSchema,
@@ -115,15 +116,16 @@ import {
   mapElements,
   normalizeElementChildren,
   schemaError,
-  type SchemaIdentity,
   type SchemaIdentityConfig,
 } from './schema';
 import { resolveSelectionRoot } from './selection-root';
 import {
+  bestEffort,
   createDocumentSession,
   type InternalSession,
+  type InternalSessionHost,
   isDocumentSession,
-  sessionSteps,
+  runCollectingFirstError,
   type StagedNodeTracker,
 } from './session';
 import { normalizeMappedRoot } from './step-mapping';
@@ -176,13 +178,6 @@ const EMPTY_EFFECTS: readonly CommitEffect[] =
   freeze([]);
 
 const noop = () => {};
-const bestEffort = (fn: () => void) => {
-  try {
-    fn();
-  } catch {
-    // isolate rollback / cleanup errors
-  }
-};
 const assertSyncTx = <T>(value: T): T => {
   if (isPromiseLike(value)) failType('Transaction authors must be synchronous');
   return value;
@@ -193,25 +188,6 @@ const isRefusedResult = (res: unknown): boolean =>
   res === false || (isObj(res) && (res.allow === false || res.ok === false));
 const normTags = (tags: unknown): readonly string[] =>
   isString(tags) ? [tags] : Array.isArray(tags) ? tags : EMPTY_STRING_LIST;
-
-const runCollectingFirstError = <T>(
-  items: Iterable<T>,
-  invoke: (item: T) => void
-): void => {
-  let first: unknown;
-  let failed = false;
-  for (const item of items) {
-    try {
-      invoke(item);
-    } catch (error) {
-      if (!failed) {
-        failed = true;
-        first = error;
-      }
-    }
-  }
-  if (failed) throw first;
-};
 
 interface CompiledRuntime {
   readonly capabilities: ReadonlyArray<CapabilitySlot<any, any>>;
@@ -459,15 +435,12 @@ const assertClosedSchemaElementsMatch = (
 };
 
 function normalizeInitialInput(
-  input: DocumentValue | InternalSession | readonly Descendant[],
+  input: DocumentValue | readonly Descendant[],
   rt: CompiledRuntime,
   unknownRecords?: 'omit' | 'reject'
-): DocumentValue | InternalSession | readonly Descendant[] {
-  if (isDocumentSession(input)) return input;
-  let doc = normalizeInitialMetadata(input) as
-    | DocumentValue
-    | readonly Descendant[];
-  if (!Array.isArray(doc) && isObj(doc)) {
+): DocumentValue | readonly Descendant[] {
+  let doc = input;
+  if (isPlainObj(doc)) {
     if (isObj(doc.roots)) {
       for (const k of Object.keys(doc.roots)) assertValidRootKey(k);
     }
@@ -488,22 +461,29 @@ function normalizeInitialInput(
     hasInline ||= d.inline === true;
   }
   if (hasContentRoots) doc = fillMissingContentRoots(doc, schema);
-  doc = applyDocumentPropertyDefaults(doc, schema) as
-    | DocumentValue
-    | readonly Descendant[];
-  if (hasInline) {
+  const applyDefaults =
+    schema.hasPropertyDefaults && schema.applyNodePropertyDefaults;
+  if (applyDefaults || hasInline) {
     doc = mapInitialTrees(
       doc,
-      (nodes) =>
-        mapElements(nodes, (node) => {
-          if (schema.isVoid(node.type) || !node.children.length) return node;
-          const children = normalizeElementChildren(
-            node.children,
-            schema,
-            true
-          );
-          return children === node.children ? node : { ...node, children };
-        }),
+      (nodes) => {
+        const next = applyDefaults
+          ? applyTreePropertyDefaults(nodes, schema)
+          : nodes;
+        return hasInline
+          ? mapElements(next, (node) => {
+              if (schema.isVoid(node.type) || !node.children.length) {
+                return node;
+              }
+              const children = normalizeElementChildren(
+                node.children,
+                schema,
+                true
+              );
+              return children === node.children ? node : { ...node, children };
+            })
+          : next;
+      },
       true
     );
   }
@@ -518,7 +498,7 @@ const UNKNOWN_OPT_KEYS =
 const isEnvelope = (
   raw: unknown
 ): raw is { document: unknown; selection?: unknown } =>
-  isObj(raw) && !Array.isArray(raw) && 'document' in raw;
+  isPlainObj(raw) && 'document' in raw;
 
 const normalizeInitialDocValue = (raw: unknown) =>
   (isEnvelope(raw) && raw.document ? raw.document : raw) as
@@ -606,28 +586,26 @@ export function createEditor(
 
   let runtime = buildRuntime(compilePlugins(basePlugins), options.schema);
 
+  const idService =
+    runtime.schema.unknown === 'reject' && !runtime.schema.property?.('id')
+      ? undefined
+      : (options.elementIdServices ?? defaults?.elementIdServices);
+
   const initArg = options.session ?? options.value ?? options.initialValue;
   const rawInit = isFn(initArg) ? undefined : initArg;
-  if (!isDocumentSession(rawInit)) {
+  let session: InternalSession;
+  if (isDocumentSession(rawInit)) {
+    session = rawInit;
+  } else {
     checkInitialFields(rawInit);
     assertEnvelopeSchema(rawInit, runtime.schema.identity());
-  }
-
-  const envelope =
-    !isDocumentSession(rawInit) && isEnvelope(rawInit)
-      ? (rawInit as { document: DocumentValue; selection?: unknown })
-      : undefined;
-  const persistedSelection = isObj(envelope?.selection)
-    ? (envelope.selection as unknown as Selection)
-    : null;
-
-  let rawInitialDoc: DocumentValue | InternalSession | readonly Descendant[] =
-    isDocumentSession(rawInit)
-      ? rawInit
-      : (normalizeInitialDocValue(rawInit) ?? defaultInitialChildren(runtime));
-
-  if (!isDocumentSession(rawInitialDoc)) {
-    if (isObj(rawInitialDoc) && !Array.isArray(rawInitialDoc)) {
+    const persistedSelection =
+      isEnvelope(rawInit) && isObj(rawInit.selection)
+        ? (rawInit.selection as unknown as Selection)
+        : null;
+    let rawInitialDoc: DocumentValue | readonly Descendant[] =
+      normalizeInitialDocValue(rawInit) ?? defaultInitialChildren(runtime);
+    if (isPlainObj(rawInitialDoc)) {
       validateSharedStateRecords(rawInitialDoc.records);
     }
     if (Array.isArray(rawInitialDoc)) {
@@ -643,30 +621,22 @@ export function createEditor(
       }
     }
     assertClosedSchemaElementsMatch(rawInitialDoc, runtime, options.schema);
-  }
-
-  const fitted = normalizeInitialInput(
-    rawInitialDoc,
-    runtime,
-    options.unknownRecords
-  );
-  const idService =
-    runtime.schema.unknown === 'reject' && !runtime.schema.property?.('id')
-      ? undefined
-      : (options.elementIdServices ?? defaults?.elementIdServices);
-  const normalizedInitial =
-    idService && !isDocumentSession(fitted)
+    const fitted = normalizeInitialInput(
+      rawInitialDoc,
+      runtime,
+      options.unknownRecords
+    );
+    const normalizedInitial = idService
       ? Array.isArray(fitted)
         ? idService.fillElementIds({ children: fitted }).children
         : idService.fillElementIds(fitted as DocumentValue)
       : fitted;
-  if (!isDocumentSession(normalizedInitial)) {
     runtime.schema.assertDocument(normalizedInitial, { unknown: 'preserve' });
+    session = createDocumentSession(normalizedInitial) as InternalSession;
+    if (persistedSelection && session.selection === null) {
+      session.selection = persistedSelection;
+    }
   }
-
-  let session: InternalSession = isDocumentSession(normalizedInitial)
-    ? normalizedInitial
-    : (createDocumentSession(normalizedInitial) as InternalSession);
 
   const idIndexes = new WeakMap<
     InternalSession,
@@ -680,9 +650,6 @@ export function createEditor(
     getOrInit(idIndexes, target, () =>
       idService.createElementIdIndex(target.valueRef)
     )(origin?.startsWith('authored:') || origin === 'sync:remote');
-  if (persistedSelection && session.selection === null) {
-    session.selection = persistedSelection;
-  }
   if (session.destroyed) fail(`Destroyed session "${session.id}"`);
 
   const resolvedUserId = options.userId || 'local';
@@ -861,9 +828,7 @@ export function createEditor(
     }
   };
 
-  const sessionHost: SessionHost & {
-    readonly getSchemaIdentity: () => SchemaIdentity;
-  } = {
+  const sessionHost: InternalSessionHost = {
     applySteps: (steps, meta) =>
       meta?.origin === 'local-sync:hydrate'
         ? runWithInternalReadOnlyBypass(session, () => applySteps(steps, meta))
@@ -879,10 +844,7 @@ export function createEditor(
       deliverCommit(session, effectCommit, true);
     },
     getEditor,
-    getPort,
     getSchemaIdentity: () => runtime.schema.identity(),
-    getSelection: () => session.selection,
-    getValue: () => session.valueRef,
     invalidateRead: () => {
       clearReadCache();
       if (isDestroyed() || session.detached || inCommitLock) return;
@@ -904,13 +866,11 @@ export function createEditor(
         runtime.capabilities,
         new Set([skipCapId])
       ),
-    registerPort: (token, impl) => session.registerPort(token, impl),
     reportError: (error) => {
       if (!options.lifecycleErrorSink) return false;
       options.lifecycleErrorSink(error);
       return true;
     },
-    steps: sessionSteps,
     userId: resolvedUserId,
   };
 
@@ -1058,36 +1018,6 @@ export function createEditor(
     lastAdmissionRefusal = res;
     return false;
   };
-  const checkStepsSchemaProps = (
-    draft: CommitDraft,
-    throwOnFail: boolean,
-    onVeto?: () => void
-  ): boolean => {
-    let invalidProperty: string | undefined;
-    if (
-      validateStepsSchemaProps(
-        draft.steps,
-        draft.after,
-        runtime.schema,
-        throwOnFail
-          ? (p) => {
-              invalidProperty = p;
-            }
-          : undefined
-      )
-    ) {
-      return true;
-    }
-    onVeto?.();
-    if (throwOnFail) {
-      schemaError(
-        invalidProperty
-          ? `Editor element property "${invalidProperty}" fails custom property validation.`
-          : 'Invalid node properties.'
-      );
-    }
-    return false;
-  };
 
   const admitDraft = (
     targetSession: InternalSession,
@@ -1107,7 +1037,11 @@ export function createEditor(
     ) {
       return rejectAdmit({ allow: false, reason: 'read-only' });
     }
-    if (docChanged && includeGuard && !checkStepsSchemaProps(draft, false)) {
+    if (
+      docChanged &&
+      includeGuard &&
+      !validateStepsSchemaProps(draft.steps, draft.after, runtime.schema)
+    ) {
       return rejectAdmit({ allow: false, reason: 'schema-validation' });
     }
     lastAdmissionRefusal = undefined;
@@ -1238,19 +1172,35 @@ export function createEditor(
     const validateDraft = (meta as Record<string, unknown>).__validateDraft;
     if (isFn(validateDraft)) validateDraft(draft);
 
-    if (
-      docChanged &&
-      !checkStepsSchemaProps(
-        draft,
-        !(
-          isTrustedRemote ||
-          (meta.origin === 'sync:selective-undo' &&
-            isTrustedRemoteActive(targetSession))
-        ),
-        veto
-      )
-    ) {
-      return null;
+    if (docChanged) {
+      const throwOnFail = !(
+        isTrustedRemote ||
+        (meta.origin === 'sync:selective-undo' &&
+          isTrustedRemoteActive(targetSession))
+      );
+      let invalidProperty: string | undefined;
+      if (
+        !validateStepsSchemaProps(
+          draft.steps,
+          draft.after,
+          runtime.schema,
+          throwOnFail
+            ? (p) => {
+                invalidProperty = p;
+              }
+            : undefined
+        )
+      ) {
+        veto();
+        if (throwOnFail) {
+          schemaError(
+            invalidProperty
+              ? `Editor element property "${invalidProperty}" fails custom property validation.`
+              : 'Invalid node properties.'
+          );
+        }
+        return null;
+      }
     }
 
     if (
@@ -1556,9 +1506,9 @@ export function createEditor(
           session,
           {
             children: val.children,
-            meta: val.meta ?? {},
-            records: val.records ?? {},
-            roots: val.roots ?? {},
+            meta: val.meta ?? EMPTY_META,
+            records: val.records ?? EMPTY_RECORDS,
+            roots: val.roots ?? EMPTY_ROOTS,
             selection: sel,
             storedMarks: marks,
           },
@@ -2181,12 +2131,7 @@ export function createEditor(
       noTx('editor.swapSession()');
       if (!isDocumentSession(nextArg)) fail('Invalid DocumentSession');
       const next = nextArg;
-      if (next.destroyed) fail(`Destroyed session "${next.id}"`);
-      if (next === session) return session;
-      const nextHost = next.getActiveHost();
-      if (nextHost !== null && nextHost !== sessionHost && !next.detached) {
-        fail(`Session "${next.id}" already attached`);
-      }
+      if (next === session && !next.destroyed) return session;
       const prev = session;
       const prevDomHost = prev.getPort(DOMHostPort);
       const beforeValue = prev.valueRef;

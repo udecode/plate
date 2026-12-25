@@ -20,10 +20,11 @@ import { bidiLineBoundaryOffset } from './bidi';
 import { elOf } from './dom-tree';
 import {
   codePointStep,
-  findFirstLeafPath,
   findLastLeafPoint,
+  firstLeafPoint,
   isCollapsedSelection,
   isInlineTypeName,
+  lineBounds,
   orderedSelectionPoints,
   sameTextLeafMarks,
 } from './input-helpers';
@@ -123,7 +124,7 @@ export function removeInlineAndMergeSiblings(
   return isTextNode(next)
     ? { offset: 0, path: [...enclosingPath, inlineIdx] }
     : fallbackFirstLeaf
-      ? { offset: 0, path: findFirstLeafPath(block.children, enclosingPath) }
+      ? firstLeafPoint(block.children, enclosingPath)
       : fallbackPt;
 }
 
@@ -149,7 +150,6 @@ export function lineEdge(
   dom: Selection | null,
   active: Point,
   block: HTMLElement | null,
-  _extend: boolean,
   forward: boolean,
   adjacent: (point: Point, forward: boolean) => Point | null,
   blockPath: (path: Point['path']) => Point['path'],
@@ -158,24 +158,16 @@ export function lineEdge(
   const path = blockPath(active.path);
   const leafAtActive = nodeGet(editor, active.path, root);
   if (!isTextNode(leafAtActive)) return active;
-  const aStart = active.offset
-    ? leafAtActive.text.lastIndexOf('\n', active.offset - 1) + 1
-    : 0;
-  const nl = leafAtActive.text.indexOf('\n', active.offset);
+  const [aStart, aEnd] = lineBounds(leafAtActive.text, active.offset);
   const segs = [
     {
       off: aStart,
       path: active.path,
-      text: leafAtActive.text.slice(
-        aStart,
-        nl === -1 ? leafAtActive.text.length : nl
-      ),
+      text: leafAtActive.text.slice(aStart, aEnd),
     },
   ];
   const scan = (fwd: boolean) => {
-    let cur: Point = fwd
-      ? { offset: leafAtActive.text.length, path: active.path }
-      : active;
+    let cur = active;
     for (;;) {
       const step = adjacent(cur, fwd);
       if (!step || !pathEquals(blockPath(step.path), path)) break;
@@ -191,11 +183,11 @@ export function lineEdge(
       if (fwd) segs.push(seg);
       else segs.unshift(seg);
       if (idx !== -1) break;
-      cur = { offset: fwd ? leaf.text.length : 0, path: step.path };
+      cur = step;
     }
   };
   if (!aStart) scan(false);
-  if (nl === -1) scan(true);
+  if (aEnd === leafAtActive.text.length) scan(true);
   const dir = block?.ownerDocument.defaultView?.getComputedStyle(
     elOf(dom?.focusNode) ?? block
   ).direction;
@@ -222,9 +214,7 @@ export function lineEdge(
 }
 
 const blockEdge = (node: ElementNode, idx: number, end: boolean): Point =>
-  end
-    ? findLastLeafPoint(node, [idx])
-    : { offset: 0, path: findFirstLeafPath(node.children, [idx]) };
+  end ? findLastLeafPoint(node, [idx]) : firstLeafPoint(node.children, [idx]);
 
 function verticalDecoratedBlockEntry(
   editor: Editor,

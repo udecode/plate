@@ -343,12 +343,6 @@ export function findWidgetParts(el: EditorDomElement): {
   };
 }
 
-const NOOP_PATCH: ChildPatch = {
-  finish() {},
-  place() {},
-  take: () => undefined,
-};
-
 const isIgnoredWrapperSibling = (el: Element): boolean =>
   el.tagName === 'COLGROUP' ||
   isRootChrome(el) ||
@@ -368,12 +362,7 @@ const findContent = (parent: HTMLElement, wrapped: boolean) =>
         : isReparentedCellContent(child)
   );
 
-/** Returns the inner DOM element holding a rendered block or widget's direct children. */
-export function getContentContainer(el: HTMLElement): HTMLElement {
-  if (isWidgetHost(el)) {
-    const { contentDOM } = findWidgetParts(el);
-    if (contentDOM) return contentDOM;
-  }
+function nonWidgetContentContainer(el: HTMLElement): HTMLElement {
   if (hasAttr(el, ATTR_WRAPPERS)) return findContent(el, true) ?? el;
   if (el.tagName === 'TABLE') {
     for (const c of el.children as unknown as Iterable<HTMLElement>) {
@@ -385,6 +374,15 @@ export function getContentContainer(el: HTMLElement): HTMLElement {
     !isReparentedCellContent(el)
     ? (findContent(el, false) ?? el)
     : el;
+}
+
+/** Returns the inner DOM element holding a rendered block or widget's direct children. */
+export function getContentContainer(el: HTMLElement): HTMLElement {
+  if (isWidgetHost(el)) {
+    const { contentDOM } = findWidgetParts(el);
+    if (contentDOM) return contentDOM;
+  }
+  return nonWidgetContentContainer(el);
 }
 
 const domKey = (el: Element) =>
@@ -552,7 +550,7 @@ export function descendDomPath(
   for (let depth = 0; depth < relPath.length - 1; depth += 1) {
     const childIdx = relPath[depth];
     const parts = isWidgetHost(curDom) ? findWidgetParts(curDom) : null;
-    const container = parts?.contentDOM ?? getContentContainer(curDom);
+    const container = parts?.contentDOM ?? nonWidgetContentContainer(curDom);
     let elemOrdinal = childIdx;
     if (isElementNode(curModel)) {
       elemOrdinal = 0;
@@ -776,12 +774,12 @@ const markTrack = (track: DOMSyncTrack | undefined, node?: Node) => {
 function createChildPatcher(
   parent: HTMLElement,
   track?: DOMSyncTrack,
+  markHosts?: Set<HTMLElement>,
   first: ChildNode | null = parent.firstChild,
   end: ChildNode | null = null,
   skip?: (node: ChildNode) => boolean,
   onDetach?: (child: ChildNode) => void,
-  keep?: (child: ChildNode) => boolean,
-  markHosts?: Set<HTMLElement>
+  keep?: (child: ChildNode) => boolean
 ): ChildPatch {
   let child = first;
   let keyed: Map<NodeKey, EditorDomElement> | undefined;
@@ -843,7 +841,7 @@ function createChildPatcher(
       }
       markTrack(track, part);
       const doc = parent.ownerDocument;
-      const active = doc && getActiveElement(doc);
+      const active = getActiveElement(doc);
       const focusedInside = Boolean(
         active && active !== parent && part.contains(active)
       );
@@ -939,16 +937,7 @@ function patchLeaf(
   }
   patchAttrs(host, fresh);
   if (markHosts && hasAttr(host, SYNC_REASON)) markHosts.add(host);
-  const children = createChildPatcher(
-    host,
-    track,
-    host.firstChild,
-    null,
-    undefined,
-    undefined,
-    undefined,
-    markHosts
-  );
+  const children = createChildPatcher(host, track, markHosts);
   for (const part of [...next.childNodes]) {
     const p = part as EditorDomElement;
     const hit =
@@ -1088,12 +1077,12 @@ export function createDomReconcilerCore(
     createChildPatcher(
       parent,
       track,
+      markHosts,
       first === undefined ? parent.firstChild : first,
       end ?? null,
       isSkippableChrome,
       removeHoles,
-      keep,
-      markHosts
+      keep
     );
 
   const buildBlock: DomReconcilerCore['buildBlock'] = (
@@ -1206,7 +1195,9 @@ export function createDomReconcilerCore(
           if (from !== shell || to !== el) return undefined;
         }
         patchAttrs(el, shell);
-        if (widget && !shell.contains(content)) return NOOP_PATCH;
+        if (widget && !shell.contains(content)) {
+          return { finish() {}, place() {}, take: () => undefined };
+        }
         return (
           widgetHooks?.openSliceCursor?.(target, (old) => detach(old, track)) ??
           cursor(target, track)
@@ -1373,14 +1364,22 @@ export function createLinearSlotView(
     if (syncHoles && mutated) emitHolesSynced();
     return mutated;
   };
+  const resetSnapshot = (
+    children: readonly Descendant[],
+    resolveKey?: (node: Descendant) => NodeKey,
+    chunks?: ChunkedList<Descendant> | null
+  ) => {
+    const hadHoles = clearHoles();
+    lastResolveKey = resolveKey;
+    setSnapshot(children, chunks);
+    return hadHoles;
+  };
   const mountAll: MountedBlockSlotView['mountAll'] = (
     children,
     resolveKey,
     chunks
   ) => {
-    const hadHoles = clearHoles();
-    lastResolveKey = resolveKey;
-    setSnapshot(children, chunks);
+    const hadHoles = resetSnapshot(children, resolveKey, chunks);
     editable.replaceChildren(...(spacer ? [spacer] : []));
     draw();
     if (hadHoles && !activeHoles.size) emitHolesSynced(true);
@@ -1456,9 +1455,7 @@ export function createLinearSlotView(
       mountAll(children, resolveKey, chunks);
       return;
     }
-    const hadHoles = clearHoles();
-    lastResolveKey = resolveKey;
-    setSnapshot(children, chunks);
+    const hadHoles = resetSnapshot(children, resolveKey, chunks);
     if (widgets) {
       children.forEach((n, i) =>
         syncHolesInSubtree(kids[i] as HTMLElement, n, widgets)
@@ -1614,7 +1611,6 @@ export function createLinearSlotView(
           draw();
         }
       : undefined,
-    setPrevSnapshot: setSnapshot,
     unpinBlock: pins.unpinBlock,
   };
 }

@@ -23,7 +23,6 @@ import {
   deleteRoot,
   getNode,
   getRootChildren,
-  getValue,
   insertNodes,
   moveNode,
   pushRootStep,
@@ -212,7 +211,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
           ? (params.stateFields.get(field) as T)
           : field.initial();
     },
-    getValue: bind(getValue),
+    getValue: () => draft.curValue,
     history: {
       isolate: () => {
         draft.mergeFlag = false;

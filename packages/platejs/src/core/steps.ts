@@ -107,23 +107,26 @@ const splitPath = (path: Path): readonly [Path, number] => {
 
 function cloneTreeWithDedup(
   node: Descendant,
-  observer: StepNodeObserver | undefined,
+  tracker: NodeLiveTracker | undefined,
+  onReplace: NodeReplaceObserver | undefined,
   seenRefs: Set<object>
 ): Descendant {
-  const tracker = isTracker(observer) ? observer : undefined;
-  const onReplace = getReplaceFn(observer);
   countWork('canonicalNodes');
   countWork('allocatedNodes');
   const isDuplicate = seenRefs.has(node) || Boolean(tracker?.isLiveNode(node));
   seenRefs.add(node);
-  const cloned = isTextNode(node)
-    ? cloneValue(node)
-    : {
-        ...cloneValue(node),
-        children: node.children.map((c) =>
-          cloneTreeWithDedup(c, observer, seenRefs)
-        ),
-      };
+  let cloned: Descendant;
+  if (isTextNode(node)) {
+    cloned = cloneValue(node);
+  } else {
+    const { children, ...props } = node;
+    cloned = {
+      ...cloneValue(props),
+      children: children.map((c) =>
+        cloneTreeWithDedup(c, tracker, onReplace, seenRefs)
+      ),
+    };
+  }
   if (!isDuplicate && onReplace && (!tracker || tracker.hasNodeKey(node))) {
     onReplace(node, cloned);
   }
@@ -326,7 +329,10 @@ function prepareSpliceInsert(
   if (dedupRefs && insert.length > 0) {
     const seen = new Set<object>();
     if (!tracker && fallbackList) collectObjectRefs(fallbackList, seen);
-    out = insert.map((item) => cloneTreeWithDedup(item, observer, seen));
+    const onReplace = getReplaceFn(observer);
+    out = insert.map((item) =>
+      cloneTreeWithDedup(item, tracker, onReplace, seen)
+    );
   }
   if (tracker) {
     for (const item of out) tracker.markLiveTree(item);
@@ -650,28 +656,17 @@ export function applyStep(
 
     case 'rootOp': {
       if (step.root === 'main') fail('Reserved root "main"');
-      if (step.op === 'delete') {
-        if (!isSafeObjectKey(step.root)) fail(`Unsafe root "${step.root}"`);
-      } else {
-        assertSafeObjectKey(step.root, 'root name');
-      }
+      assertSafeObjectKey(step.root, 'root name');
       const nextRoots = copyNullProto(value.roots);
-      const prevRoot = getOwn(value.roots, step.root);
-      if (prevRoot && tracker) {
-        for (const n of prevRoot) tracker.unmarkLiveTree(n);
-      }
-      if (step.op === 'create') {
-        const seen = new Set<object>();
-        const cloned = (step.next ?? []).map((item) =>
-          cloneTreeWithDedup(item, observer, seen)
-        );
-        if (tracker) {
-          for (const n of cloned) tracker.markLiveTree(n);
-        }
-        nextRoots[step.root] = cloned;
-      } else {
-        delete nextRoots[step.root];
-      }
+      const prevRoot = getOwn(value.roots, step.root) ?? [];
+      const prepared = prepareSpliceInsert(
+        step.op === 'create' ? (step.next?.length ? step.next : []) : [],
+        prevRoot,
+        observer,
+        true
+      );
+      if (step.op === 'create') nextRoots[step.root] = prepared;
+      else delete nextRoots[step.root];
       return withDoc(value, { roots: nonEmpty(nextRoots) });
     }
 

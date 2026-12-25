@@ -43,7 +43,6 @@ import {
   ATTR_WIDGET_PORTAL,
   ATTR_WRAPPERS,
   getSingleTextChild,
-  syncAttr,
   withClass,
 } from './dom-tree';
 import { isIOSBrowser, keepsIOSWidgetContents } from './platform';
@@ -117,25 +116,20 @@ export const extraAttrs =
   new WeakMap<HTMLElement, Set<string>>();
 
 function syncExtraEditorSpecAttrs(el: HTMLElement, spec: DOMElementSpecHint) {
-  const prev = extraAttrs.get(el);
   const { attrs } = spec;
-  if (!attrs && !prev) return;
+  if (!attrs) return;
   let next: Set<string> | undefined;
   const set = (k: string, v: string) => {
-    syncAttr(el, k, v);
+    el.setAttribute(k, v);
     (next ??= new Set()).add(k);
   };
-  const anchor = attrs && injectedAnchors.get(attrs);
+  const anchor = injectedAnchors.get(attrs);
   if (anchor) set('id', anchor);
-  if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) {
-      const name = k.toLowerCase();
-      if (v !== undefined && isExtraEditorAttr(name)) set(name, v);
-    }
+  for (const [k, v] of Object.entries(attrs)) {
+    const name = k.toLowerCase();
+    if (v !== undefined && isExtraEditorAttr(name)) set(name, v);
   }
-  if (prev) for (const k of prev) if (!next?.has(k)) el.removeAttribute(k);
   if (next) extraAttrs.set(el, next);
-  else if (prev) extraAttrs.delete(el);
 }
 
 /** Pre-allocates all EditorDomElement expandos in fixed order for a single V8 hidden class. */

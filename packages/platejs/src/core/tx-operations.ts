@@ -254,13 +254,12 @@ export const findEdgeTextPoint = (
   isLast: boolean,
   root?: string
 ): RawPoint | null => {
-  const normRoot = normalizeRoot(root);
   const pt = findEdgeTextPointIn(
     (p, r) => getNodeAtDoc(draft.curValue, p, normalizeRoot(r)),
     (r) => getRootChildren(draft, r),
     targetPath,
     isLast,
-    normRoot
+    normalizeRoot(root)
   );
   return pt ? mintRawPoint(pt) : null;
 };
@@ -601,8 +600,6 @@ export const deleteRoot = (draft: TxDraft, name: string) => {
   pushStep(draft, { kind: 'rootOp', op: 'delete', prev, root: name });
 };
 
-export const getValue = (draft: TxDraft) => draft.curValue;
-
 export const setLeafMarks = (
   draft: TxDraft,
   path: RawPath,
@@ -787,18 +784,13 @@ const pruneRedundantEmptyLeaves = (
   root?: string
 ): void => {
   const normRoot = normalizeRoot(root);
-  const initial = getNode(draft, blockPath, normRoot);
-  if (!isElementNode(initial) || initial.children.length <= 1) return;
-  for (
-    let i = initial.children.length - 1, len = initial.children.length;
-    i >= 0 && len > 1;
-    i -= 1
-  ) {
-    const block = getNode(draft, blockPath, normRoot);
+  let block = getNode(draft, blockPath, normRoot);
+  if (!isElementNode(block) || block.children.length <= 1) return;
+  for (let i = block.children.length - 1; i >= 0; i -= 1) {
     if (!isElementNode(block) || block.children.length <= 1) break;
     if (isRedundantEmptyLeaf(block, i, (n) => isInline(draft, n))) {
       removeNodes(draft, blockPath, i, 1, normRoot);
-      len -= 1;
+      block = getNode(draft, blockPath, normRoot);
     }
   }
 };

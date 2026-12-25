@@ -27,10 +27,11 @@ import {
   resolveContainerPoint,
   resolveTextHostPoint,
 } from '../dom-tree';
+import { findWidgetChild } from '../hole-tracker.internal';
 import {
   findEnclosingBlockEl,
-  findFirstLeafPath,
   findLastLeafPoint,
+  firstLeafPoint,
 } from '../input-helpers';
 import {
   collectDirectChildElements,
@@ -157,8 +158,10 @@ export function fromDOMPoint(
           kids[i],
           hintIdx
         )?.__edBlockIdx;
-        const b = typeof idx === 'number' ? getBlock(idx) : null;
-        if (b && typeof idx === 'number') return findLastLeafPoint(b, [idx]);
+        if (typeof idx === 'number') {
+          const b = getBlock(idx);
+          if (b) return findLastLeafPoint(b, [idx]);
+        }
       }
     }
     return null;
@@ -240,9 +243,7 @@ export function fromDOMPoint(
         curDom
       ).indexOf(targetEl);
       if (ordinal < 0) {
-        const portal = curDom.querySelector<HTMLElement>(
-          `:scope > [${ATTR_WIDGET_PORTAL}]`
-        );
+        const portal = findWidgetChild(curDom, ATTR_WIDGET_PORTAL);
         if (portal) {
           ordinal = collectDirectChildElements(portal, curDom).indexOf(
             targetEl
@@ -279,10 +280,8 @@ export function fromDOMPoint(
     return count;
   };
 
-  const firstLeaf = (m: ElementNode, p: Path): Point => ({
-    offset: 0,
-    path: findFirstLeafPath(m.children, p),
-  });
+  const firstLeaf = (m: ElementNode, p: Path): Point =>
+    firstLeafPoint(m.children, p);
   const visibleEdge = (
     domEl: HTMLElement,
     m: ElementNode,
@@ -379,16 +378,13 @@ export function fromDOMPoint(
             if (point) return point;
           }
           const resolvedLast = resolveChain(lastEl);
-          if (resolvedLast) {
+          if (resolvedLast || isElementNode(blockNode)) {
             return visibleEdge(
-              resolvedLast.domEl,
-              resolvedLast.model,
-              resolvedLast.path,
+              resolvedLast ? resolvedLast.domEl : blockEl,
+              resolvedLast ? resolvedLast.model : (blockNode as ElementNode),
+              resolvedLast ? resolvedLast.path : [blockIdx],
               true
             );
-          }
-          if (isElementNode(blockNode)) {
-            return visibleEdge(blockEl, blockNode, [blockIdx], true);
           }
         }
       } else {
@@ -432,10 +428,7 @@ export function fromDOMPoint(
 
   return isElementNode(blockNode)
     ? visibleEdge(blockEl, blockNode, [blockIdx])
-    : {
-        offset: 0,
-        path: findFirstLeafPath([blockNode], [blockIdx]),
-      };
+    : firstLeafPoint([blockNode], [blockIdx]);
 }
 
 export const domTextLength = (n: Text | number) => {
@@ -527,7 +520,10 @@ export function toDOMPointRich(
     const model = descended.model.children;
     const leaf = model[index];
     if (leaf && isTextNode(leaf) && !leaf.text && model.some(isElementNode)) {
-      const before = model.slice(0, index).filter(isElementNode).length;
+      let before = 0;
+      for (let i = 0; i < index; i += 1) {
+        if (isElementNode(model[i])) before += 1;
+      }
       const ref = collectDirectChildElements(finalContainer, descended.dom)[
         Math.max(0, before - 1)
       ];
