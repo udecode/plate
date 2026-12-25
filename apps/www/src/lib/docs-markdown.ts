@@ -15,6 +15,7 @@ import {
   readTagStringArrayAttribute,
   unmaskTokens,
 } from './docs-markdown-tokens.ts';
+import { DOCS_OWNERSHIP_LAYERS } from './docs-ownership.ts';
 import {
   type EditorComparisonLocale,
   renderEditorComparisonMatrixMarkdown,
@@ -86,6 +87,7 @@ const EDITOR_COMPARISON_TAG_REGEX =
   /<Editor(ComparisonMatrix|WorkspaceComparison|PricingComparison|MythsComparison)\b([^>]*?)\/>/g;
 const PRO_SLICE_INFO_TAG_REGEX = /<ProSliceInfo\b([^>]*?)\/>/g;
 const BUSINESS_MODULE_INFO_TAG_REGEX = /<BusinessModuleInfo\b([^>]*?)\/>/g;
+const OWNERSHIP_TABLE_TAG_REGEX = /<OwnershipTable\s*\/>/g;
 const TIER_CALLOUT_TAG_REGEX = /<TierCallout\b([^>]*?)\/>/g;
 const TIER_TABLE_TAG_REGEX = /<TierTable\s*\/>/g;
 const TEMPLATE_SPOTLIGHT_TAG_REGEX = /<TemplateSpotlight\b([^>]*?)\/>/g;
@@ -337,6 +339,16 @@ export function replaceMdxPrimitives(
           .join(' · '),
       ].join('\n\n');
     })
+    .replace(OWNERSHIP_TABLE_TAG_REGEX, () =>
+      [
+        '| Layer | What it owns | Start here |',
+        '| --- | --- | --- |',
+        ...DOCS_OWNERSHIP_LAYERS.map(
+          ({ href, layer, owns, startHere }) =>
+            `| ${layer.replace(/platejs(?:\/\*)?/u, (match) => `\`${match}\``)} | ${owns} | [${startHere}](${href}) |`
+        ),
+      ].join('\n')
+    )
     .replace(TIER_TABLE_TAG_REGEX, () =>
       [
         '| Plan | Price | Included |',

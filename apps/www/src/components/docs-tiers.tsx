@@ -11,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { DOCS_OWNERSHIP_LAYERS } from '@/lib/docs-ownership';
 import {
   DOCS_TIER_ACTIONS,
   DOCS_TIER_SCOPE,
@@ -18,6 +19,7 @@ import {
   getDocsTier,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
+import { toLinkHref } from '@/lib/withLocale';
 
 import { PlateReleaseLink, REFERENCE_LINK } from './plate-release-link';
 
@@ -90,37 +92,65 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
   );
 }
 
-export function TierTable() {
+interface SummaryTableRow {
+  body: string;
+  href: string;
+  label: string;
+  sublabel: string;
+}
+
+function DocsSummaryTable({
+  bodyHeading,
+  labelHeading,
+  rows,
+  tabularSublabel = false,
+}: {
+  bodyHeading: string;
+  labelHeading: string;
+  rows: readonly SummaryTableRow[];
+  tabularSublabel?: boolean;
+}) {
   return (
     <div className="mt-6 overflow-hidden rounded-xl border bg-card">
       <Table>
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
             <TableHead className="w-36 px-4 text-xs text-muted-foreground sm:w-48">
-              Plan
+              {labelHeading}
             </TableHead>
             <TableHead className="px-4 text-xs text-muted-foreground">
-              Included
+              {bodyHeading}
             </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {DOCS_TIERS.map(({ href, includes, name, price }) => (
-            <TableRow key={href}>
-              <TableHead className="h-auto px-4 py-3.5 align-top" scope="row">
-                <Link className="underline underline-offset-4" href={href}>
-                  {name}
+          {rows.map(({ body, href, label, sublabel }) => (
+            <TableRow key={`${href}:${label}`}>
+              <TableHead
+                className="h-auto px-4 py-3.5 align-top whitespace-normal"
+                scope="row"
+              >
+                <Link
+                  className="underline underline-offset-4"
+                  href={toLinkHref(href)}
+                >
+                  {label}
                 </Link>
-                <span className="mt-1 block font-normal text-muted-foreground tabular-nums">
-                  {price}
+                <span
+                  className={cn(
+                    'mt-1 block font-normal text-muted-foreground',
+                    tabularSublabel && 'tabular-nums'
+                  )}
+                >
+                  {sublabel}
                 </span>
               </TableHead>
               <TableCell className="px-4 py-3.5 align-top leading-relaxed text-pretty whitespace-normal">
-                {includes.split(/(`[^`]+`)/gu).map((part) =>
+                {body.split(/(`[^`]+`)/gu).map((part) =>
                   part.startsWith('`') && part.endsWith('`') ? (
                     <code
                       key={part}
-                      className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.8125rem] whitespace-nowrap"
+                      className="rounded-sm border border-border/60 bg-muted/80 px-[0.22rem] py-[0.1rem] font-mono text-[0.8125rem] whitespace-nowrap"
                     >
                       {part.slice(1, -1)}
                     </code>
@@ -134,5 +164,36 @@ export function TierTable() {
         </TableBody>
       </Table>
     </div>
+  );
+}
+
+export function OwnershipTable() {
+  return (
+    <DocsSummaryTable
+      bodyHeading="What it owns"
+      labelHeading="Layer"
+      rows={DOCS_OWNERSHIP_LAYERS.map(({ href, layer, owns, startHere }) => ({
+        body: owns,
+        href,
+        label: layer,
+        sublabel: startHere,
+      }))}
+    />
+  );
+}
+
+export function TierTable() {
+  return (
+    <DocsSummaryTable
+      bodyHeading="Included"
+      labelHeading="Plan"
+      rows={DOCS_TIERS.map(({ href, includes, name, price }) => ({
+        body: includes,
+        href,
+        label: name,
+        sublabel: price,
+      }))}
+      tabularSublabel
+    />
   );
 }

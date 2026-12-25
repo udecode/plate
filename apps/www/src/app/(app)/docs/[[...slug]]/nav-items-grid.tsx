@@ -96,6 +96,12 @@ const flattenItems = (items: SidebarNavItem[]): SidebarNavItem[] => {
 
 const ASCII_ALNUM_RE = /[a-z0-9]/u;
 
+function splitCamelCase(text: string): string {
+  return text
+    .replaceAll(/([a-z0-9])([A-Z])/gu, '$1 $2')
+    .replaceAll(/([A-Z]+)([A-Z][a-z])/gu, '$1 $2');
+}
+
 function matchesWordStart(text: string, token: string): boolean {
   if (!text || !token) return false;
 
@@ -116,14 +122,28 @@ function matchesWordStart(text: string, token: string): boolean {
   return false;
 }
 
+function matchesFieldWordStart(raw: string, token: string): boolean {
+  if (!raw || !token) return false;
+
+  const lower = raw.toLowerCase();
+
+  if (matchesWordStart(lower, token)) return true;
+
+  const split = splitCamelCase(raw).toLowerCase();
+
+  return split !== lower && matchesWordStart(split, token);
+}
+
 function scoreNavItem(
   item: SidebarNavItem,
   query: string,
   tokens: string[]
 ): number | null {
-  const title = item.title?.toLowerCase() ?? '';
-  const titleCn = item.titleCn?.toLowerCase() ?? '';
-  const description = item.description?.toLowerCase() ?? '';
+  const rawTitle = item.title ?? '';
+  const rawTitleCn = item.titleCn ?? '';
+  const rawDescription = item.description ?? '';
+  const title = rawTitle.toLowerCase();
+  const titleCn = rawTitleCn.toLowerCase();
 
   if (title === query || titleCn === query) return 0;
   if (title.startsWith(query) || titleCn.startsWith(query)) return 1;
@@ -131,7 +151,8 @@ function scoreNavItem(
   if (
     tokens.every(
       (token) =>
-        matchesWordStart(title, token) || matchesWordStart(titleCn, token)
+        matchesFieldWordStart(rawTitle, token) ||
+        matchesFieldWordStart(rawTitleCn, token)
     )
   ) {
     return 2;
@@ -140,9 +161,9 @@ function scoreNavItem(
   if (
     tokens.every(
       (token) =>
-        matchesWordStart(title, token) ||
-        matchesWordStart(titleCn, token) ||
-        matchesWordStart(description, token)
+        matchesFieldWordStart(rawTitle, token) ||
+        matchesFieldWordStart(rawTitleCn, token) ||
+        matchesFieldWordStart(rawDescription, token)
     )
   ) {
     return 3;

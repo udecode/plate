@@ -50,7 +50,7 @@ import { ComponentExample } from './component-example';
 import { ComponentPreview } from './component-preview';
 import { ComponentSource } from './component-source';
 import { QuickstartPrompt } from './copy-prompt-dialog';
-import { TierCallout, TierTable } from './docs-tiers';
+import { OwnershipTable, TierCallout, TierTable } from './docs-tiers';
 import { FrameworkDocs } from './framework-docs';
 import { Link } from './link';
 import { PackageInfo } from './package-info';
@@ -140,6 +140,7 @@ export const mdxComponents = {
   img: Typography.Image,
   li: Typography.LI,
   ol: Typography.OL,
+  OwnershipTable,
   p: Typography.P,
   PackageInfo,
   PlateUiChangelog,
