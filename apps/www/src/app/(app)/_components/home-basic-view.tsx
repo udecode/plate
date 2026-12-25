@@ -246,7 +246,7 @@ export function HomeBasicView() {
                       {label}
                     </label>
                     <input
-                      className="mt-1 w-full min-w-0 rounded-md border border-input bg-background px-1.5 py-1 text-base leading-5 tracking-[-0.03em] text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 sm:px-2.5 sm:py-1.5 sm:text-sm sm:tracking-normal"
+                      className="mt-1 w-full min-w-0 rounded-md border border-input bg-background px-1.5 py-1 text-base leading-5 tracking-[-0.03em] text-foreground transition-[border-color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-2.5 sm:py-1.5 sm:text-sm sm:tracking-normal"
                       id={inputId}
                       type="text"
                       value={fields[key]}

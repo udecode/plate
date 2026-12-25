@@ -457,6 +457,19 @@ const getTurnIntoIcon = (value: LeafFormat | undefined, code: boolean) => {
   return <TypeIcon />;
 };
 
+const COMPACT_LEAF_LABELS: Record<LeafFormat, string> = {
+  bulleted: 'Bullet',
+  'heading-1': 'H1',
+  'heading-2': 'H2',
+  'heading-3': 'H3',
+  'heading-4': 'H4',
+  'heading-5': 'H5',
+  'heading-6': 'H6',
+  numbered: '1. List',
+  task: 'To-do',
+  text: 'Text',
+};
+
 /**
  * `card` renders a full-width row with the current block's icon, label, and a
  * trailing chevron, and opens the menu to the side without animation.
@@ -521,6 +534,11 @@ export function TurnIntoToolbarButton({
   const codeActive =
     hasPlugin(editor, BaseCodeBlockPlugin) && structural.code.active;
   const triggerLabel = codeActive ? 'Code' : getLeafFormatLabel(leafValue);
+  const compactTriggerLabel = codeActive
+    ? 'Code'
+    : leafValue
+      ? (COMPACT_LEAF_LABELS[leafValue] ?? 'Mixed')
+      : 'Mixed';
   const card = variant === 'card';
   const resolvedSide = card
     ? 'right'
@@ -729,7 +747,7 @@ export function TurnIntoToolbarButton({
             className={cn(
               'min-w-0 gap-1 px-2 text-foreground [&_[data-icon]]:text-foreground/70',
               inFixedToolbar && !label
-                ? 'w-auto max-w-[120px] [&>div]:min-w-0'
+                ? 'w-16 sm:w-[7.25rem] [&>div]:min-w-0'
                 : 'w-auto'
             )}
             disabled={readOnly}
@@ -737,7 +755,18 @@ export function TurnIntoToolbarButton({
             tooltip="Turn into"
             isDropdown
           >
-            <span className="truncate">{label ?? triggerLabel}</span>
+            {inFixedToolbar && !label ? (
+              <>
+                <span className="truncate sm:hidden">
+                  {compactTriggerLabel}
+                </span>
+                <span className="hidden truncate sm:inline">
+                  {triggerLabel}
+                </span>
+              </>
+            ) : (
+              <span className="truncate">{label ?? triggerLabel}</span>
+            )}
           </ToolbarButton>
         )}
       </DropdownMenuTrigger>

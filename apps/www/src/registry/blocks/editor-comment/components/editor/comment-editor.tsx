@@ -460,7 +460,7 @@ export function CommentEditor({
       <MentionSourcesContext value={mentionSources}>
         <div
           className={cn(
-            'flex w-full flex-col rounded-xl border bg-background shadow-xs transition-colors focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/20',
+            'flex w-full flex-col rounded-xl border bg-background shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50',
             className
           )}
           data-slot="comment-editor"

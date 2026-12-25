@@ -156,7 +156,7 @@ export function RichTextEditor({
     <TooltipProvider>
       <div
         className={cn(
-          'isolate flex min-h-[360px] w-full flex-col overflow-clip rounded-xl border bg-card text-card-foreground shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:ring-[3px] focus-within:ring-ring/15',
+          'isolate flex min-h-[360px] w-full flex-col overflow-clip rounded-xl border bg-card text-card-foreground shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50',
           className
         )}
         data-slot="basic-editor"

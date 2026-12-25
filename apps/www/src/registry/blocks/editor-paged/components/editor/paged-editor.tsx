@@ -713,10 +713,8 @@ function PagedEditorSurface({
       <EditorContainer
         ref={canvasRef}
         className={cn(
-          'flex-1 overflow-x-auto py-6 print:overflow-visible! print:bg-transparent! print:py-0!',
-          paged
-            ? 'bg-muted/50 dark:bg-muted/20'
-            : 'bg-background [mask-image:linear-gradient(to_bottom,black_calc(100%-2.5rem),transparent)] pb-10'
+          'flex-1 overflow-x-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-2.5rem),transparent)] pt-6 pb-10 print:overflow-visible! print:bg-transparent! print:[mask-image:none]! print:py-0!',
+          paged ? 'bg-muted/50 dark:bg-muted/20' : 'bg-background'
         )}
       >
         <div
