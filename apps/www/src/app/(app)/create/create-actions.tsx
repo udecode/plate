@@ -3,37 +3,17 @@
 import { MenuIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import * as React from 'react';
-import { decodePreset, isPresetCode } from 'shadcn/preset';
+import { decodePreset } from 'shadcn/preset';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { useRestoreFocus } from '@/hooks/use-restore-focus';
-import { isEditableEventTarget } from '@/lib/is-editable-target';
 import {
   getPlateCreateOptions,
   type PlateCreateConfig,
   PLATE_DEFAULT_CREATE_CONFIG,
 } from '@/lib/plate-create';
-import { cn } from '@/lib/utils';
+import {
+  type CreateShortcutAction,
+  getCreateShortcut,
+} from '@/lib/plate-create-shortcuts';
 
 import {
   Picker,
@@ -45,7 +25,8 @@ import {
   PickerTrigger,
 } from './picker';
 
-const PRESET_EXAMPLE = 'b2D0wqNxT';
+export type { CreateShortcutAction };
+export { OpenPreset, ResetDialog } from './create-dialogs';
 
 export type CreateLockField = 'iconLibrary' | 'radius' | 'style' | 'theme';
 
@@ -91,23 +72,6 @@ function shuffle(
     theme: locked.has('theme') ? config.theme : random(fitted.theme),
   };
 }
-
-const PRESET_IN_TEXT = /(?:--preset[\s=]+["']?|[?&]preset=)([A-Za-z0-9]+)/i;
-
-function readPresetInput(value: string) {
-  const input = value.trim();
-  const preset = PRESET_IN_TEXT.exec(input)?.[1] ?? input;
-
-  return isPresetCode(preset) ? preset : null;
-}
-
-export type CreateShortcutAction =
-  | 'open-preset'
-  | 'randomize'
-  | 'redo'
-  | 'reset'
-  | 'toggle-theme'
-  | 'undo';
 
 const APPLE_PLATFORM_REGEX = /Mac|iPhone|iPad|iPod/;
 const emptySubscribe = () => () => {};
@@ -162,34 +126,14 @@ export function useCreateActions({
     }
   });
   const onKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
-    if (isEditableEventTarget(event) || typeof event.key !== 'string') return;
+    const action = getCreateShortcut(event);
 
-    const key = event.key.toLowerCase();
+    // The site-wide ThemeShortcut already toggles this frame on D, and a second
+    // toggle for the same key press would switch the theme straight back.
+    if (!action || action === 'toggle-theme') return;
 
-    if ((event.metaKey || event.ctrlKey) && !event.altKey) {
-      if ((key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey)) {
-        event.preventDefault();
-        runAction('redo');
-      } else if (key === 'z' && !event.shiftKey) {
-        event.preventDefault();
-        runAction('undo');
-      }
-
-      return;
-    }
-
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-
-    if (key === 'o' && !event.shiftKey) {
-      runAction('open-preset');
-    } else if (key === 'r' && !event.shiftKey) {
-      runAction('randomize');
-    } else if (key === 'r') {
-      runAction('reset');
-    } else {
-      return;
-    }
     event.preventDefault();
+    runAction(action);
   });
 
   React.useEffect(() => {
@@ -271,121 +215,5 @@ export function CreateMenu({
         </PickerGroup>
       </PickerContent>
     </Picker>
-  );
-}
-
-export function OpenPreset({
-  onOpen,
-  onOpenChange,
-  open,
-}: {
-  onOpen: (preset: string) => void;
-  onOpenChange: (open: boolean) => void;
-  open: boolean;
-}) {
-  const [input, setInput] = React.useState('');
-  const restoreFocus = useRestoreFocus();
-  const preset = readPresetInput(input);
-  const invalid = input.trim().length > 0 && preset === null;
-  const extracted = preset !== null && preset !== input.trim();
-  const changeOpen = (next: boolean) => {
-    onOpenChange(next);
-    if (!next) setInput('');
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent {...restoreFocus}>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!preset) return;
-            onOpen(preset);
-            changeOpen(false);
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>Open Preset</DialogTitle>
-            <DialogDescription>
-              Paste a preset code, a create command, or a /create link to load a
-              saved configuration.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="py-4">
-            <label className="sr-only" htmlFor="preset-code">
-              Preset code
-            </label>
-            <Input
-              aria-describedby="preset-code-hint"
-              aria-invalid={invalid}
-              autoCapitalize="none"
-              autoCorrect="off"
-              className="h-10 font-mono text-base md:h-8 md:text-sm"
-              id="preset-code"
-              onChange={(event) => setInput(event.target.value)}
-              placeholder={`${PRESET_EXAMPLE} or --preset ${PRESET_EXAMPLE}`}
-              spellCheck={false}
-              value={input}
-            />
-            <p
-              aria-live="polite"
-              className={cn(
-                'mt-2 min-h-4 text-xs',
-                invalid ? 'text-destructive' : 'text-muted-foreground'
-              )}
-              id="preset-code-hint"
-            >
-              {invalid ? (
-                'No preset code found. Codes look like b2D0wqNxT.'
-              ) : extracted ? (
-                <>
-                  Found preset{' '}
-                  <span className="font-mono text-foreground">{preset}</span>
-                </>
-              ) : (
-                'Full commands and ?preset= links work too.'
-              )}
-            </p>
-          </div>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </DialogClose>
-            <Button disabled={!preset} type="submit">
-              Open
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-export function ResetDialog({
-  onOpenChange,
-  onReset,
-  open,
-}: {
-  onOpenChange: (open: boolean) => void;
-  onReset: () => void;
-  open: boolean;
-}) {
-  return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent size="sm">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Reset to defaults?</AlertDialogTitle>
-          <AlertDialogDescription>
-            This will reset all customization options to their default values.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={onReset}>Reset</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

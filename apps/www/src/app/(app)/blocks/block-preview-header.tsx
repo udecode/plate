@@ -56,7 +56,7 @@ export function BlockPreviewHeader({
       <div className="min-w-0 leading-6 text-balance break-words">
         <h3 className="mr-2 inline text-base font-semibold tracking-tight">
           <a
-            className="underline-offset-4 hover:underline"
+            className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
             href={`#${block.slug}`}
           >
             {block.title}

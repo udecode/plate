@@ -7,12 +7,9 @@ import {
   createPreviewPages,
   preloadCreatePreviewPage,
 } from '@/__registry__/create-preview';
-import { isEditableEventTarget } from '@/lib/is-editable-target';
 import {
   getPlateCreatePreset,
-  getPlateCreatePreviewPath,
   type PlateCreateConfig,
-  readPlateCreateConfig,
 } from '@/lib/plate-create';
 import {
   DEFAULT_PLATE_CREATE_THEME,
@@ -34,37 +31,10 @@ import {
   themeCache,
 } from './create-preview-theme';
 import { IconLibraryContext } from './icon-placeholder';
-
-/**
- * Tells `/create` the picked editor is on screen, so it can lift its skeleton.
- * It answers each config too, because `/create` may hydrate after this frame.
- */
-function AnnounceShown() {
-  React.useEffect(() => {
-    if (window.parent === window) return undefined;
-
-    const announce = () =>
-      window.parent.postMessage(
-        { type: 'plate-create-shown' },
-        window.location.origin
-      );
-    const onMessage = (event: MessageEvent) => {
-      if (
-        event.source === window.parent &&
-        event.data?.type === 'plate-create-config'
-      ) {
-        announce();
-      }
-    };
-
-    window.addEventListener('message', onMessage);
-    announce();
-
-    return () => window.removeEventListener('message', onMessage);
-  }, []);
-
-  return null;
-}
+import {
+  AnnounceShown,
+  useCreatePreviewBridge,
+} from './use-create-preview-bridge';
 
 const emptySubscribe = () => () => {};
 const getWindowSearch = () => window.location.search;
@@ -147,41 +117,6 @@ function CreatePreviewBody({
   const themeKey = getPlateCreateThemeKey(config);
   const Page = createPreviewPages[`${base}/${editor}`];
 
-  React.useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      if (
-        event.origin !== window.location.origin ||
-        event.data?.type !== 'plate-create-config'
-      ) {
-        return;
-      }
-
-      const next = readPlateCreateConfig(event.data);
-      const path = getPlateCreatePreviewPath(next);
-
-      if (next.base !== base || next.editor !== editor) {
-        window.location.replace(path);
-
-        return;
-      }
-
-      ensureStyleLoaded(next.style);
-      window.history.replaceState(null, '', path);
-      setConfig(next);
-    };
-
-    window.addEventListener('message', onMessage);
-
-    if (window.parent !== window) {
-      window.parent.postMessage(
-        { type: 'plate-create-ready' },
-        window.location.origin
-      );
-    }
-
-    return () => window.removeEventListener('message', onMessage);
-  }, [base, editor]);
-
   const isDefaultTheme = isDefaultPlateCreateThemeConfig(config);
   const cachedTheme = isDefaultTheme
     ? DEFAULT_PLATE_CREATE_THEME
@@ -192,61 +127,7 @@ function CreatePreviewBody({
   );
   const themeFailed = !cachedTheme && failedThemeKey === themeKey;
 
-  React.useEffect(() => {
-    if (window.parent === window || !activeTheme) return;
-
-    window.parent.postMessage(
-      {
-        preset: activeTheme.preset,
-        theme: activeTheme,
-        type: 'plate-create-theme',
-      },
-      window.location.origin
-    );
-  }, [activeTheme]);
-
-  React.useEffect(() => {
-    if (window.parent === window) return undefined;
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableEventTarget(event) || typeof event.key !== 'string') return;
-
-      const key = event.key.toLowerCase();
-      let action:
-        | 'open-preset'
-        | 'randomize'
-        | 'redo'
-        | 'reset'
-        | 'toggle-theme'
-        | 'undo'
-        | null = null;
-
-      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
-        if ((key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey)) {
-          action = 'redo';
-        } else if (key === 'z' && !event.shiftKey) {
-          action = 'undo';
-        }
-      } else if (!event.metaKey && !event.ctrlKey && !event.altKey) {
-        if (key === 'o' && !event.shiftKey) action = 'open-preset';
-        else if (key === 'r' && !event.shiftKey) action = 'randomize';
-        else if (key === 'r' && event.shiftKey) action = 'reset';
-        else if (key === 'd' && !event.shiftKey) action = 'toggle-theme';
-      }
-
-      if (!action) return;
-
-      event.preventDefault();
-      window.parent.postMessage(
-        { action, type: 'plate-create-shortcut' },
-        window.location.origin
-      );
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, []);
+  useCreatePreviewBridge({ activeTheme, base, editor, onConfig: setConfig });
 
   React.useEffect(() => {
     if (cachedTheme || theme?.themeKey === themeKey || themeFailed) {

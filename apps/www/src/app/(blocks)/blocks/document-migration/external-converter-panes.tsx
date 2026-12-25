@@ -1,16 +1,6 @@
 'use client';
 
-import {
-  CheckIcon,
-  CircleAlertIcon,
-  CopyIcon,
-  EraserIcon,
-  TriangleAlertIcon,
-} from 'lucide-react';
-import type {
-  ExternalDocumentFormat,
-  ImportDiagnostic,
-} from 'platejs/migrations';
+import { CheckIcon, CircleAlertIcon, CopyIcon, EraserIcon } from 'lucide-react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -35,11 +25,15 @@ import { ListKit } from '@/registry/components/editor/list';
 import { MathKit } from '@/registry/components/editor/math';
 import { MediaKit } from '@/registry/components/editor/media';
 import { MentionKit } from '@/registry/components/editor/mention';
-import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { TableKit } from '@/registry/components/editor/table';
 
 import type { Conversion } from './external-conversion';
-import { formatLabel } from './external-import-samples';
+
+export {
+  DiagnosticsPanel,
+  statusPill,
+  UnconvertedMessage,
+} from './conversion-status';
 
 // Every node and mark the importers can emit has a component here.
 const ImportedDocumentKit = [
@@ -64,9 +58,6 @@ export const paneHeader =
 // Copy and Clear drop to icons when the pane cannot hold every label.
 const sourceAction =
   'px-1.5 text-muted-foreground hover:text-foreground has-[>svg]:px-1.5 pointer-coarse:h-9';
-
-export const statusPill =
-  'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-medium tabular-nums data-[tone=amber]:border-amber-500/30 data-[tone=amber]:bg-amber-500/10 data-[tone=amber]:text-amber-800 data-[tone=emerald]:border-emerald-500/30 data-[tone=emerald]:bg-emerald-500/10 data-[tone=emerald]:text-emerald-700 data-[tone=red]:border-red-500/30 data-[tone=red]:bg-red-500/10 data-[tone=red]:text-red-700 dark:data-[tone=amber]:text-amber-300 dark:data-[tone=emerald]:text-emerald-400 dark:data-[tone=red]:text-red-300 [&>svg]:size-3.5';
 
 export function SourcePane({
   error,
@@ -106,59 +97,63 @@ export function SourcePane({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
-      <div className={cn(paneHeader, '@container/source flex-nowrap gap-x-0')}>
+      <div className={cn(paneHeader, '@container/source')}>
         <label
           className="me-auto min-w-0 truncate text-xs font-medium"
           htmlFor={id}
         >
           Source JSON
         </label>
-        <Button
-          className={sourceAction}
-          onClick={() => onLoadSample('clean')}
-          size="xs"
-          variant="ghost"
-        >
-          Load sample
-        </Button>
-        <Button
-          aria-pressed={isLossySample}
-          className={cn(
-            sourceAction,
-            'aria-pressed:bg-accent aria-pressed:text-foreground'
-          )}
-          onClick={() => onLoadSample(isLossySample ? 'clean' : 'lossy')}
-          size="xs"
-          variant="ghost"
-        >
-          Test lossy input
-        </Button>
-        <Button
-          className={sourceAction}
-          disabled={!text}
-          onClick={() => copyToClipboard(text)}
-          size="xs"
-          variant="ghost"
-        >
-          <span className="@max-[22rem]/source:sr-only">
-            {isCopied ? 'Copied' : 'Copy'}
-          </span>
-          {isCopied ? (
-            <CheckIcon className="@[22rem]/source:hidden" />
-          ) : (
-            <CopyIcon className="@[22rem]/source:hidden" />
-          )}
-        </Button>
-        <Button
-          className={sourceAction}
-          disabled={!text}
-          onClick={() => onTextChange('', { isNewDocument: true })}
-          size="xs"
-          variant="ghost"
-        >
-          <span className="@max-[22rem]/source:sr-only">Clear</span>
-          <EraserIcon className="@[22rem]/source:hidden" />
-        </Button>
+        <div className="flex shrink-0 @max-[22rem]/source:order-last @max-[22rem]/source:w-full @max-[22rem]/source:gap-2 @max-[22rem]/source:*:h-8 @max-[22rem]/source:*:flex-1 @max-[22rem]/source:*:border @max-[22rem]/source:*:text-foreground/85">
+          <Button
+            className={sourceAction}
+            onClick={() => onLoadSample('clean')}
+            size="xs"
+            variant="ghost"
+          >
+            Load sample
+          </Button>
+          <Button
+            aria-pressed={isLossySample}
+            className={cn(
+              sourceAction,
+              'aria-pressed:bg-accent aria-pressed:text-foreground'
+            )}
+            onClick={() => onLoadSample(isLossySample ? 'clean' : 'lossy')}
+            size="xs"
+            variant="ghost"
+          >
+            Test lossy input
+          </Button>
+        </div>
+        <div className="-me-1.5 flex shrink-0">
+          <Button
+            className={cn(sourceAction, 'pointer-coarse:min-w-9')}
+            disabled={!text}
+            onClick={() => copyToClipboard(text)}
+            size="xs"
+            variant="ghost"
+          >
+            <span className="@max-[22rem]/source:sr-only">
+              {isCopied ? 'Copied' : 'Copy'}
+            </span>
+            {isCopied ? (
+              <CheckIcon className="@[22rem]/source:hidden" />
+            ) : (
+              <CopyIcon className="@[22rem]/source:hidden" />
+            )}
+          </Button>
+          <Button
+            className={cn(sourceAction, 'pointer-coarse:min-w-9')}
+            disabled={!text}
+            onClick={() => onTextChange('', { isNewDocument: true })}
+            size="xs"
+            variant="ghost"
+          >
+            <span className="@max-[22rem]/source:sr-only">Clear</span>
+            <EraserIcon className="@[22rem]/source:hidden" />
+          </Button>
+        </div>
       </div>
       <textarea
         aria-describedby={error ? `${id}-error` : undefined}
@@ -166,7 +161,7 @@ export function SourcePane({
         autoCapitalize="off"
         autoComplete="off"
         autoCorrect="off"
-        className="h-42 w-full shrink-0 resize-none overflow-auto bg-transparent p-3 font-mono text-base leading-relaxed whitespace-pre outline-none placeholder:whitespace-pre-wrap placeholder:text-muted-foreground focus-visible:bg-muted/30 md:text-xs md:leading-relaxed @xl:h-52 @3xl:h-auto @3xl:min-h-0 @3xl:flex-1"
+        className="h-30 w-full shrink-0 resize-none overflow-auto bg-transparent p-3 font-mono text-base leading-relaxed whitespace-pre outline-none placeholder:whitespace-pre-wrap placeholder:text-muted-foreground focus-visible:bg-muted/30 md:text-xs md:leading-relaxed @sm:h-42 @xl:h-52 @3xl:h-auto @3xl:min-h-0 @3xl:flex-1"
         dir="ltr"
         id={id}
         onChange={(event) => {
@@ -228,19 +223,22 @@ export function ConvertedOutput({
           </EditorFrame>
         </EditorRoot>
       </TabsContent>
-      <TabsContent className="relative min-h-0" value="json">
-        <Button
-          className="absolute end-4 top-2.5 bg-background"
-          onClick={() => copyToClipboard(json)}
-          size="xs"
-          variant="outline"
-        >
-          {isCopied ? <CheckIcon /> : <CopyIcon />}
-          {isCopied ? 'Copied' : 'Copy JSON'}
-        </Button>
+      <TabsContent className="flex min-h-0 flex-col" value="json">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
+          <span className="text-xs text-muted-foreground">Read-only</span>
+          <Button
+            className="shadow-none pointer-coarse:h-9"
+            onClick={() => copyToClipboard(json)}
+            size="xs"
+            variant="outline"
+          >
+            {isCopied ? <CheckIcon /> : <CopyIcon />}
+            {isCopied ? 'Copied' : 'Copy JSON'}
+          </Button>
+        </div>
         <textarea
           aria-label="Plate JSON"
-          className="block size-full resize-none overflow-auto bg-transparent p-3 font-mono text-base leading-relaxed whitespace-pre outline-none focus-visible:bg-muted/30 md:text-xs md:leading-relaxed"
+          className="block min-h-0 w-full flex-1 resize-none overflow-auto bg-transparent p-3 font-mono text-base leading-relaxed whitespace-pre outline-none focus-visible:bg-muted/30 md:text-xs md:leading-relaxed"
           dir="ltr"
           readOnly
           spellCheck={false}
@@ -248,130 +246,5 @@ export function ConvertedOutput({
         />
       </TabsContent>
     </>
-  );
-}
-
-export function UnconvertedMessage({
-  conversion,
-  detected,
-  onConvertAs,
-}: {
-  conversion: Exclude<Conversion, { status: 'converted' }>;
-  detected: ExternalDocumentFormat | null;
-  onConvertAs: (format: ExternalDocumentFormat) => void;
-}) {
-  if (conversion.status === 'rejected' || conversion.status === 'unreadable') {
-    const { diagnostics, format, status } = conversion;
-    const lossy = diagnostics.filter((entry) => entry.impact === 'lossy');
-
-    return (
-      <div
-        className="flex items-start gap-2.5 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-red-800 dark:text-red-200"
-        role="alert"
-      >
-        <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
-        <div className="min-w-0">
-          <p className="font-medium">
-            {status === 'rejected'
-              ? 'Import rejected'
-              : `Cannot read this JSON as ${formatLabel(format)}`}
-          </p>
-          <p className="mt-0.5 text-pretty">
-            {status === 'rejected'
-              ? `${lossy.length} lossy ${lossy.length === 1 ? 'change' : 'changes'} blocked the import, so no document was created.`
-              : 'No document was created. Pick the editor this JSON came from.'}
-          </p>
-          {status === 'unreadable' && detected && detected !== format && (
-            <Button
-              className="mt-2.5 text-foreground"
-              onClick={() => onConvertAs(detected)}
-              size="xs"
-              variant="outline"
-            >
-              Convert as {formatLabel(detected)}
-            </Button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <p className="text-muted-foreground">
-      {conversion.status === 'empty' &&
-        'Paste JSON on the left, or pick a format to load its sample.'}
-      {conversion.status === 'invalid-json' &&
-        'Fix the JSON to see the converted document.'}
-      {conversion.status === 'ambiguous' &&
-        'Several editors export this shape. Choose the one it came from.'}
-    </p>
-  );
-}
-
-export function DiagnosticsPanel({
-  className,
-  diagnostics,
-  failed,
-}: {
-  className?: string;
-  diagnostics: readonly ImportDiagnostic[];
-  failed: boolean;
-}) {
-  const lossy = diagnostics.filter((entry) => entry.impact === 'lossy').length;
-  const tone = failed ? 'red' : lossy > 0 ? 'amber' : 'emerald';
-
-  return (
-    <section
-      aria-label="Diagnostics"
-      className={cn('flex min-h-0 shrink-0 flex-col border-t', className)}
-      data-slot="import-diagnostics"
-    >
-      <div className="flex shrink-0 px-3 py-2">
-        <span className={statusPill} data-tone={tone} role="status">
-          {tone === 'emerald' ? <CheckIcon /> : <TriangleAlertIcon />}
-          {diagnostics.length === 0
-            ? '0 diagnostics · Lossless'
-            : `${diagnostics.length} ${diagnostics.length === 1 ? 'diagnostic' : 'diagnostics'} (${lossy} lossy)`}
-        </span>
-      </div>
-      {diagnostics.length > 0 && (
-        <ul className="min-h-0 divide-y overflow-y-auto border-t text-xs">
-          {diagnostics.map((entry, index) => (
-            <li
-              className="flex flex-col gap-1 px-3 py-2"
-              // oxlint-disable-next-line react-doctor/no-array-index-as-key -- One path can report the same code twice, and rows hold no state.
-              key={index}
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className={cn(statusPill, 'h-5 px-1.5')}
-                  data-tone={
-                    entry.impact === 'lossless'
-                      ? 'emerald'
-                      : failed
-                        ? 'red'
-                        : 'amber'
-                  }
-                >
-                  {entry.impact}
-                </span>
-                <code className="shrink-0 font-mono font-medium">
-                  {entry.code}
-                </code>
-                <span className="min-w-0 truncate text-muted-foreground">
-                  {entry.sourceType}
-                </span>
-                <MiddleTruncate className="ms-auto shrink font-mono text-muted-foreground">
-                  {entry.path}
-                </MiddleTruncate>
-              </div>
-              <p className="break-words text-muted-foreground">
-                {entry.message}
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
   );
 }

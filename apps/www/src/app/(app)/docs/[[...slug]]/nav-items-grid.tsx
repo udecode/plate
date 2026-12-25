@@ -127,7 +127,7 @@ export function NavItemCard({
               showIcon ? 'space-y-0.5' : 'space-y-1'
             )}
           >
-            <CardTitle className="truncate text-sm leading-snug font-medium">
+            <CardTitle className="text-sm leading-snug font-medium wrap-anywhere">
               {title}
             </CardTitle>
             {item.description && (
@@ -236,7 +236,7 @@ export function NavItemsGrid({
         ) : null}
         {showFilter && (
           <div className="mb-4">
-            <InputGroup className="h-10 rounded-lg bg-background shadow-none sm:h-9 sm:max-w-sm">
+            <InputGroup className="h-10 rounded-lg bg-background shadow-none sm:h-9 sm:max-w-sm pointer-coarse:h-10">
               <InputGroupAddon>
                 <SearchIcon aria-hidden />
               </InputGroupAddon>
@@ -245,7 +245,7 @@ export function NavItemsGrid({
                 aria-keyshortcuts="/"
                 aria-label={copy.label}
                 autoComplete="off"
-                className="scroll-mt-32 text-base sm:text-sm"
+                className="scroll-mt-32 text-base md:text-sm pointer-coarse:text-base"
                 placeholder={copy.placeholder}
                 spellCheck={false}
                 value={filter}
@@ -312,7 +312,12 @@ export function NavItemsGrid({
                 {copy.emptyHint}
               </p>
             </div>
-            <Button size="sm" variant="outline" onClick={clearFilter}>
+            <Button
+              className="pointer-coarse:h-9"
+              size="sm"
+              variant="outline"
+              onClick={clearFilter}
+            >
               {copy.clear}
             </Button>
           </div>
@@ -331,21 +336,21 @@ export function NavItemsGrid({
                 {group.title && !hideDuplicateHeading && (
                   <h2
                     id={groupId}
-                    className="group mb-4 scroll-mt-30 font-heading text-xl font-semibold tracking-tight text-balance"
+                    className="group mb-4 flex scroll-mt-30 items-baseline gap-2 font-heading text-xl font-semibold tracking-tight"
                   >
-                    <span className="relative inline-flex items-baseline gap-2">
+                    <span className="min-w-0 text-balance wrap-anywhere">
                       {groupTitle}
-                      <span className="text-sm font-normal tracking-normal text-muted-foreground tabular-nums">
-                        {cards.length}
-                      </span>
-                      <a
-                        aria-label={copy.anchor(groupTitle ?? group.title)}
-                        className="absolute top-1/2 left-full ml-1.5 -translate-y-1/2 rounded-sm p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
-                        href={`#${groupId}`}
-                      >
-                        <Icons.pragma aria-hidden className="size-4" />
-                      </a>
                     </span>
+                    <span className="shrink-0 text-sm font-normal tracking-normal text-muted-foreground tabular-nums">
+                      {cards.length}
+                    </span>
+                    <a
+                      aria-label={copy.anchor(groupTitle ?? group.title)}
+                      className="extend-touch-target mt-0.5 -ml-1 shrink-0 self-start rounded-sm p-1 text-muted-foreground/35 transition-colors outline-none group-hover:text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none pointer-coarse:text-muted-foreground"
+                      href={`#${groupId}`}
+                    >
+                      <Icons.pragma aria-hidden className="size-4" />
+                    </a>
                   </h2>
                 )}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
