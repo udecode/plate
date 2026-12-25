@@ -12,6 +12,7 @@ import {
   computeGlobalConfigHash,
   computeUnitCacheKey,
   isLintCacheDisabled,
+  ownerUnitForFileBatch,
   resolveUnitCacheDir,
   writeCacheMarker,
 } from './lint-type-aware-cache.mjs';
@@ -110,11 +111,18 @@ const cleanTargetList = (rawTargets) => [
 const isFullRepoRun = (cleaned) =>
   cleaned.length === 0 || cleaned.includes('.');
 
-const matchesAnyTarget = (filePath, cleanedTargets) =>
-  cleanedTargets.some(
-    (target) =>
-      target === '.' || filePath === target || filePath.startsWith(`${target}/`)
-  );
+const isSameOrUnder = (child, parent) =>
+  parent === '.' || child === parent || child.startsWith(`${parent}/`);
+
+const collapseScopedTargets = (items) => {
+  const sorted = [...items].sort((a, b) => a.localeCompare(b));
+  const kept = [];
+  for (const item of sorted) {
+    if (kept.some((parent) => isSameOrUnder(item, parent))) continue;
+    kept.push(item);
+  }
+  return kept;
+};
 
 const isExistingFile = (target, root) => {
   try {
@@ -133,8 +141,14 @@ export const resolveScopedDeltaTargets = ({
   root = REPO_ROOT,
 }) => {
   const scoped = new Set();
-  for (const file of deltaTargets) {
-    if (matchesAnyTarget(file, cleanedTargets)) scoped.add(file);
+  for (const delta of deltaTargets) {
+    if (cleanedTargets.some((target) => isSameOrUnder(delta, target))) {
+      scoped.add(delta);
+      continue;
+    }
+    for (const target of cleanedTargets) {
+      if (isSameOrUnder(target, delta)) scoped.add(target);
+    }
   }
   if (!hasKnownUnit) {
     for (const target of flatTargets) {
@@ -143,9 +157,9 @@ export const resolveScopedDeltaTargets = ({
       }
     }
   }
-  const list = [...scoped].sort((a, b) => a.localeCompare(b));
-  const coversAllDelta = deltaTargets.every((file) =>
-    matchesAnyTarget(file, cleanedTargets)
+  const list = collapseScopedTargets(scoped);
+  const coversAllDelta = deltaTargets.every((delta) =>
+    cleanedTargets.some((target) => isSameOrUnder(delta, target))
   );
   return { coversAllDelta, targets: list };
 };
@@ -289,21 +303,24 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
     }
   }
 
-  if (!hasKnownUnit) {
-    const exitCode = await runBunLint(flatTargets, { root, threads });
-    if (exitCode !== 0) {
-      process.stderr.write(
-        `[lint-type-aware] bun lint failed (exit ${exitCode})\n`
-      );
-    }
-    return exitCode;
-  }
-
   const dirtyTargets = [];
   const pendingCacheKeys = [];
   let cachedUnits = 0;
 
   for (const unit of units) {
+    const owner = ownerUnitForFileBatch(unit);
+    if (owner) {
+      const ownerKey = computeUnitCacheKey([owner], {
+        gitSnapshot,
+        globalHash,
+        root,
+        treeCache,
+      });
+      if (ownerKey && existsSync(path.join(cacheDir, `${ownerKey}.ok`))) {
+        cachedUnits += 1;
+        continue;
+      }
+    }
     const key = computeUnitCacheKey(unit, {
       gitSnapshot,
       globalHash,

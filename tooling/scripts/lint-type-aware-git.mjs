@@ -273,7 +273,10 @@ export const digestDirtyFile = (root, filePath, snapshot) => {
     const stat = statSync(absPath);
     if (stat.isFile()) {
       const buf = readFileSync(absPath);
-      digest = `d:${stat.size}:${createHash('sha256').update(buf).digest('hex')}`;
+      digest = createHash('sha1')
+        .update(`blob ${buf.length}\0`)
+        .update(buf)
+        .digest('hex');
     }
   } catch {
     digest = null;
@@ -367,7 +370,7 @@ export const hashFromGitSnapshot = (
     }
     const digest = digestDirtyFile(root, filePath, snapshot);
     if (digest) {
-      hasher.update(`dirty:${filePath}:${digest}\0`);
+      hasher.update(`git:${filePath}:${digest}\0`);
     } else {
       hasher.update(`deleted:${filePath}\0`);
     }

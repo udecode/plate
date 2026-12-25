@@ -3,6 +3,11 @@ import path from 'node:path';
 
 import { canonicalizePackageJson } from './lint-type-aware-cache.mjs';
 import {
+  AMBIENT_TYPE_RE,
+  hasValidGeneratedDirHashes,
+  planGeneratedDirInvalidation,
+} from './lint-type-aware-generated.mjs';
+import {
   hasUnchangedExportSignature,
   importerLeaksTargetIntoExports,
   readGitBlob,
@@ -18,7 +23,11 @@ import {
   targetImportKeysOf,
   writeCleanSnapshot,
 } from './lint-type-aware-snapshot.mjs';
-import { LINTABLE_FILE_RE, TEST_FILE_RE } from './lint-type-aware-units.mjs';
+import {
+  GENERATED_SNAPSHOT_DIRS,
+  LINTABLE_FILE_RE,
+  TEST_FILE_RE,
+} from './lint-type-aware-units.mjs';
 
 export {
   buildFileFingerprintState,
@@ -28,7 +37,6 @@ export {
 };
 
 const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/u;
-const AMBIENT_TYPE_RE = /\bdeclare\s+(?:global|module)\b/u;
 const CONFIG_JSON_BASENAME_RE =
   /^(?:package|tsconfig(?:\.[^.]+)?|jsconfig|turbo|components|oxlintrc|\..+)\.json$/iu;
 const NEXT_CONVENTION_STEMS = new Set([
@@ -52,6 +60,7 @@ const GENERIC_STEMS = new Set([
   'root',
   'server',
   'shared',
+  'source',
   'static',
   'types',
   'utils',
@@ -65,8 +74,29 @@ export const planIncrementalDeltaTargets = ({
   root,
 }) => {
   if (!previousSnapshot) return null;
+  let dirTargets = new Set();
+  const genSeedFiles = new Set();
   if (currentState.generatedHash !== previousSnapshot.generatedHash) {
-    return null;
+    if (
+      !hasValidGeneratedDirHashes(currentState.generatedDirHashes) ||
+      !hasValidGeneratedDirHashes(previousSnapshot.generatedDirHashes)
+    ) {
+      return null;
+    }
+    const changedGenDirs = GENERATED_SNAPSHOT_DIRS.filter(
+      (dir) =>
+        currentState.generatedDirHashes[dir] !==
+        previousSnapshot.generatedDirHashes[dir]
+    );
+    if (changedGenDirs.length === 0) return null;
+    const genPlan = planGeneratedDirInvalidation({
+      changedGenDirs,
+      rgSearch: rgMentioningStems,
+      root,
+    });
+    if (!genPlan) return null;
+    ({ dirTargets } = genPlan);
+    for (const file of genPlan.seedFiles) genSeedFiles.add(file);
   }
   const prevFiles = previousSnapshot.files;
   const curFiles = currentState.files;
@@ -79,11 +109,26 @@ export const planIncrementalDeltaTargets = ({
   for (const filePath of Object.keys(prevFiles)) {
     if (!(filePath in curFiles)) deleted.push(filePath);
   }
-  if (changed.length === 0 && deleted.length === 0) return [];
+  if (
+    changed.length === 0 &&
+    deleted.length === 0 &&
+    dirTargets.size === 0 &&
+    genSeedFiles.size === 0
+  ) {
+    return [];
+  }
   if (changed.length + deleted.length > MAX_DELTA_CHANGED) return null;
 
   const closure = new Set();
   const queue = [];
+  const addClosure = (p) => {
+    closure.add(p);
+    return closure.size <= MAX_DELTA_CLOSURE;
+  };
+  for (const filePath of genSeedFiles) {
+    if (!addClosure(filePath)) return null;
+    if (!TEST_FILE_RE.test(filePath)) queue.push(filePath);
+  }
   for (const filePath of deleted) {
     if (filePath.endsWith('.json')) {
       if (CONFIG_JSON_BASENAME_RE.test(path.basename(filePath))) return null;
@@ -147,11 +192,6 @@ export const planIncrementalDeltaTargets = ({
     }
     queue.push(filePath);
   }
-
-  const addClosure = (p) => {
-    closure.add(p);
-    return closure.size <= MAX_DELTA_CLOSURE;
-  };
 
   while (queue.length > 0) {
     const batch = queue.splice(0);
@@ -263,5 +303,13 @@ export const planIncrementalDeltaTargets = ({
     }
   }
 
-  return [...closure].sort((a, b) => a.localeCompare(b));
+  const dirList = [...dirTargets];
+  const merged = new Set(dirList);
+  for (const file of closure) {
+    if (dirList.some((dir) => file === dir || file.startsWith(`${dir}/`))) {
+      continue;
+    }
+    merged.add(file);
+  }
+  return [...merged].sort((a, b) => a.localeCompare(b));
 };

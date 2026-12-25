@@ -11,6 +11,7 @@ import {
 import path from 'node:path';
 
 import { commonDir } from './check-steps.mjs';
+import { canonicalizeFumadocsSource } from './lint-type-aware-generated.mjs';
 import {
   buildGitTreeSnapshot,
   bunBin,
@@ -30,6 +31,7 @@ import {
   GLOBAL_CONFIG_FILES,
   HASH_SKIP_DIRS,
   LINTABLE_FILE_RE,
+  ownerUnitOf,
   REPO_ROOT,
   ROOT_FILES_DEPS,
   TEST_FILE_RE,
@@ -61,6 +63,14 @@ const hashPathRecursive = (
   if (stat.isFile()) {
     if (prodOnly && TEST_FILE_RE.test(relPrefix)) return;
     if (typesOnly && !DIST_TYPES_ONLY_FILE_RE.test(relPrefix)) return;
+    if (allowSpecialDir) {
+      const raw = readFileSync(absPath, 'utf-8');
+      const canonical = canonicalizeFumadocsSource(raw, relPrefix);
+      if (canonical !== null) {
+        hasher.update(`canon:${relPrefix}:${canonical}\0`);
+        return;
+      }
+    }
     hasher.update(`file:${relPrefix}:${stat.size}\0`);
     hasher.update(readFileSync(absPath));
     hasher.update('\0');
@@ -93,6 +103,16 @@ const hashPathRecursive = (
     if (prodOnly && TEST_FILE_RE.test(childRel)) continue;
     if (typesOnly && !DIST_TYPES_ONLY_FILE_RE.test(childRel)) continue;
     const childAbs = path.join(absPath, entry.name);
+    if (allowSpecialDir) {
+      const canonical = canonicalizeFumadocsSource(
+        readFileSync(childAbs, 'utf-8'),
+        childRel
+      );
+      if (canonical !== null) {
+        hasher.update(`canon:${childRel}:${canonical}\0`);
+        continue;
+      }
+    }
     hasher.update(`file:${childRel}\0`);
     hasher.update(readFileSync(childAbs));
     hasher.update('\0');
@@ -188,6 +208,36 @@ export const isLintCacheDisabled = ({
   env.TURBO_FORCE === '1' ||
   env.FAST_CHECK_SEED === 'random';
 
+const isContainerDirectBatch = (unit) => {
+  for (const container of CONTAINER_ROOT_FILES_DEPS.keys()) {
+    const prefix = `${container}/`;
+    if (
+      unit.every(
+        (entry) =>
+          entry.startsWith(prefix) &&
+          !entry.slice(prefix.length).includes('/') &&
+          LINTABLE_FILE_RE.test(entry)
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const ownerUnitForFileBatch = (unit) => {
+  if (
+    unit.length === 0 ||
+    !unit.every((entry) => entry.includes('/') && LINTABLE_FILE_RE.test(entry))
+  ) {
+    return null;
+  }
+  if (isContainerDirectBatch(unit)) return null;
+  const owner = ownerUnitOf(unit[0]);
+  if (!owner) return null;
+  return unit.every((entry) => ownerUnitOf(entry) === owner) ? owner : null;
+};
+
 export const computeUnitCacheKey = (
   unit,
   { gitSnapshot = null, globalHash, root, treeCache }
@@ -249,6 +299,24 @@ export const computeUnitCacheKey = (
         }
         return `${container.replaceAll('/', '__')}__files-${hasher.digest('hex').slice(0, 32)}`;
       }
+    }
+    const owner = ownerUnitForFileBatch(unit);
+    if (owner) {
+      const sorted = [...unit].sort((a, b) => a.localeCompare(b));
+      const hasher = createHash('sha256');
+      hasher.update(`unit-files:${owner}\0global:${globalHash}\0`);
+      for (const file of sorted) {
+        hasher.update(`target:${file}\0`);
+      }
+      hasher.update(
+        `self=${computeTreeHash(root, owner, treeCache, gitSnapshot)}\0`
+      );
+      for (const dep of UNIT_DEPENDENCIES.get(owner)) {
+        hasher.update(
+          `dep:${dep}=${computeTreeHash(root, dep, treeCache, gitSnapshot, { prodOnly: true })}\0`
+        );
+      }
+      return `${owner.replaceAll('/', '__')}__subset-${hasher.digest('hex').slice(0, 32)}`;
     }
   }
   return null;

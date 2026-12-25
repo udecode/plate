@@ -16,13 +16,15 @@ import {
   digestDirtyFile,
 } from './lint-type-aware-cache.mjs';
 import {
+  GENERATED_HASH_RE,
+  hasValidGeneratedDirHashes,
+  IMPORT_LIKE_RE,
+} from './lint-type-aware-generated.mjs';
+import {
   GENERATED_SNAPSHOT_DIRS,
   LINTABLE_FILE_RE,
 } from './lint-type-aware-units.mjs';
 
-const GENERATED_HASH_RE = /^[0-9a-f]{64}$/u;
-const IMPORT_LIKE_RE =
-  /(?:(?:from|import)\s+|(?:import|require)\s*\(\s*)['"`]([^'"`\n]+)['"`]/gu;
 const EXT_STRIP_RE = /\.(?:[cm]?[jt]sx?|json)$/u;
 const INDEX_FILE_RE = /\/index\.[cm]?[jt]sx?$/u;
 const WORKSPACE_BARE_SPEC_RE = /^(?:platejs(?:\/|$)|@platejs\/|#|~\/)/u;
@@ -49,14 +51,18 @@ const writeStatHash = (
   cacheDir,
   globalHash,
   generatedStatSig,
-  generatedHash
+  generatedHash,
+  generatedDirHashes
 ) => {
   if (!cacheDir) return;
   try {
     mkdirSync(cacheDir, { recursive: true });
     const target = statHashPathFor(cacheDir, globalHash, generatedStatSig);
     const tmp = `${target}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${generatedHash}\n`);
+    writeFileSync(
+      tmp,
+      `${JSON.stringify({ generatedDirHashes, generatedHash })}\n`
+    );
     renameSync(tmp, target);
   } catch {
     // Best-effort stat-index persistence.
@@ -74,9 +80,11 @@ export const resolveGeneratedState = (
     previousSnapshot &&
     typeof previousSnapshot.generatedStatSig === 'string' &&
     previousSnapshot.generatedStatSig === generatedStatSig &&
-    typeof previousSnapshot.generatedHash === 'string'
+    typeof previousSnapshot.generatedHash === 'string' &&
+    hasValidGeneratedDirHashes(previousSnapshot.generatedDirHashes)
   ) {
     return {
+      generatedDirHashes: previousSnapshot.generatedDirHashes,
       generatedHash: previousSnapshot.generatedHash,
       generatedStatSig,
     };
@@ -85,24 +93,39 @@ export const resolveGeneratedState = (
     const statFile = statHashPathFor(cacheDir, globalHash, generatedStatSig);
     if (existsSync(statFile)) {
       try {
-        const cached = readFileSync(statFile, 'utf-8').trim();
-        if (GENERATED_HASH_RE.test(cached)) {
-          return { generatedHash: cached, generatedStatSig };
+        const parsed = JSON.parse(readFileSync(statFile, 'utf-8'));
+        if (
+          typeof parsed?.generatedHash === 'string' &&
+          GENERATED_HASH_RE.test(parsed.generatedHash) &&
+          hasValidGeneratedDirHashes(parsed.generatedDirHashes)
+        ) {
+          return {
+            generatedDirHashes: parsed.generatedDirHashes,
+            generatedHash: parsed.generatedHash,
+            generatedStatSig,
+          };
         }
       } catch {
         // Recompute hash below.
       }
     }
   }
+  const generatedDirHashes = {};
   const genHasher = createHash('sha256');
   for (const dir of GENERATED_SNAPSHOT_DIRS) {
-    genHasher.update(
-      `${dir}=${computeTreeHash(root, dir, treeCache, gitSnapshot)}\0`
-    );
+    const dirHash = computeTreeHash(root, dir, treeCache, gitSnapshot);
+    generatedDirHashes[dir] = dirHash;
+    genHasher.update(`${dir}=${dirHash}\0`);
   }
   const generatedHash = genHasher.digest('hex');
-  writeStatHash(cacheDir, globalHash, generatedStatSig, generatedHash);
-  return { generatedHash, generatedStatSig };
+  writeStatHash(
+    cacheDir,
+    globalHash,
+    generatedStatSig,
+    generatedHash,
+    generatedDirHashes
+  );
+  return { generatedDirHashes, generatedHash, generatedStatSig };
 };
 
 export const buildFileFingerprintState = (
@@ -139,17 +162,24 @@ const snapshotPathFor = (cacheDir, globalHash, generatedHash = null) =>
       )
     : path.join(cacheDir, `snapshot-${globalHash.slice(0, 24)}.json`);
 
-const parseSnapshotFile = (file, globalHash, expectedGeneratedHash = null) => {
+const parseSnapshotFile = (
+  file,
+  globalHash,
+  expectedGeneratedHash = null,
+  { allowDirDiffFallback = false } = {}
+) => {
   if (!existsSync(file)) return null;
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf-8'));
     if (
       parsed?.globalHash === globalHash &&
       typeof parsed.generatedHash === 'string' &&
-      (expectedGeneratedHash === null ||
-        parsed.generatedHash === expectedGeneratedHash) &&
       parsed.files &&
-      typeof parsed.files === 'object'
+      typeof parsed.files === 'object' &&
+      (expectedGeneratedHash === null ||
+        parsed.generatedHash === expectedGeneratedHash ||
+        (allowDirDiffFallback &&
+          hasValidGeneratedDirHashes(parsed.generatedDirHashes)))
     ) {
       return parsed;
     }
@@ -175,25 +205,42 @@ export const readCleanSnapshot = (
   return parseSnapshotFile(
     snapshotPathFor(cacheDir, globalHash),
     globalHash,
-    generatedHash
+    generatedHash,
+    { allowDirDiffFallback: true }
   );
 };
 
 export const writeCleanSnapshot = (
   cacheDir,
   globalHash,
-  { files, generatedHash, generatedStatSig }
+  { files, generatedDirHashes, generatedHash, generatedStatSig }
 ) => {
   try {
     mkdirSync(cacheDir, { recursive: true });
+    const payload = JSON.stringify({
+      files,
+      ...(generatedDirHashes ? { generatedDirHashes } : {}),
+      generatedHash,
+      generatedStatSig,
+      globalHash,
+    });
     const target = snapshotPathFor(cacheDir, globalHash, generatedHash);
     const tmp = `${target}.${process.pid}.tmp`;
-    writeFileSync(
-      tmp,
-      JSON.stringify({ files, generatedHash, generatedStatSig, globalHash })
-    );
+    writeFileSync(tmp, payload);
     renameSync(tmp, target);
-    writeStatHash(cacheDir, globalHash, generatedStatSig, generatedHash);
+    if (hasValidGeneratedDirHashes(generatedDirHashes)) {
+      const latest = snapshotPathFor(cacheDir, globalHash);
+      const latestTmp = `${latest}.${process.pid}.tmp`;
+      writeFileSync(latestTmp, payload);
+      renameSync(latestTmp, latest);
+      writeStatHash(
+        cacheDir,
+        globalHash,
+        generatedStatSig,
+        generatedHash,
+        generatedDirHashes
+      );
+    }
   } catch {
     // Best-effort snapshot persistence.
   }
@@ -277,12 +324,31 @@ const resolveRelativeOrAliasSpec = (importerRel, spec) => {
   return null;
 };
 
+const workspacePackageRootOf = (relPath) => {
+  const parts = relPath.split('/');
+  if ((parts[0] === 'packages' || parts[0] === 'apps') && parts.length >= 2) {
+    return `${parts[0]}/${parts[1]}/`;
+  }
+  return `${parts[0]}/`;
+};
+
 export const specMatchesTarget = (importerRel, spec, needles, targetKeySet) => {
   const resolved = resolveRelativeOrAliasSpec(importerRel, spec);
   if (resolved) {
     return resolved.some((candidate) => targetKeySet.has(candidate));
   }
   if (!WORKSPACE_BARE_SPEC_RE.test(spec)) return false;
+  if (spec.startsWith('#')) {
+    const pkgRoot = workspacePackageRootOf(importerRel);
+    let hasEligibleTarget = false;
+    for (const key of targetKeySet) {
+      if (key.startsWith(pkgRoot) || key.startsWith('packages/platejs/')) {
+        hasEligibleTarget = true;
+        break;
+      }
+    }
+    if (!hasEligibleTarget) return false;
+  }
   for (const needle of needles) {
     if (spec.includes(needle)) return true;
   }

@@ -1,5 +1,19 @@
-// Pure release metadata comparison, semver, changelog merge, and verification
-// helpers extracted from release-branch-prs.mjs.
+import {
+  getMainToNextChangelogResolution,
+  isStableChangelogSection,
+  parseChangelog,
+} from './release-branch-sync-metadata-changelog.mjs';
+import {
+  recordPackageManifestResolution,
+  resolvePackageManifestForMainToNextSync,
+  verifyResolvedPackageManifest,
+} from './release-branch-sync-metadata-manifest.mjs';
+
+export {
+  getMainToNextChangelogResolution,
+  recordPackageManifestResolution,
+  resolvePackageManifestForMainToNextSync,
+};
 
 const compareStrings = (left, right) => {
   if (left < right) return -1;
@@ -8,19 +22,11 @@ const compareStrings = (left, right) => {
   return 0;
 };
 
-const semverPattern = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 const conflictMarkerPattern = /^(?:<<<<<<<|=======|>>>>>>>)(?:\s|$)/m;
 const packageScopePattern = /^@/;
-const numericIdentifierPattern = /^\d+$/;
 const nonPackageFilenameCharacterPattern = /[^a-zA-Z0-9]+/g;
 const surroundingHyphenPattern = /^-+|-+$/g;
 export const mainToNextSyncChangesetPrefix = 'auto-main-to-next-sync-';
-const dependencyFieldNames = [
-  'dependencies',
-  'devDependencies',
-  'optionalDependencies',
-  'peerDependencies',
-];
 
 export function normalizeText(content) {
   return `${String(content).replace(/\r\n/g, '\n').trimEnd()}\n`;
@@ -99,293 +105,6 @@ export function getMainToNextSyncChangesetFiles(packageNames) {
   );
 }
 
-function normalizePackageForVersionOnlyCompare(packageJson) {
-  return JSON.stringify({
-    ...packageJson,
-    version: '__plate_sync_version__',
-  });
-}
-
-function normalizePackageForVersionAndDependenciesCompare(packageJson) {
-  const normalized = {
-    ...packageJson,
-    version: '__plate_sync_version__',
-  };
-
-  for (const field of dependencyFieldNames) {
-    delete normalized[field];
-  }
-
-  return JSON.stringify(normalized);
-}
-
-function validateVersionedDependencyChanges({
-  oursJson,
-  resolvedJson,
-  workspacePackageNames,
-}) {
-  const invalidChanges = [];
-
-  for (const field of dependencyFieldNames) {
-    const oursDependencies = oursJson[field] ?? {};
-    const resolvedDependencies = resolvedJson[field] ?? {};
-    const dependencyNames = new Set([
-      ...Object.keys(oursDependencies),
-      ...Object.keys(resolvedDependencies),
-    ]);
-
-    for (const dependencyName of dependencyNames) {
-      if (
-        oursDependencies[dependencyName] ===
-        resolvedDependencies[dependencyName]
-      ) {
-        continue;
-      }
-
-      if (!workspacePackageNames.has(dependencyName)) {
-        invalidChanges.push(`${field}.${dependencyName}`);
-      }
-    }
-  }
-
-  if (invalidChanges.length > 0) {
-    throw new Error(
-      `Package manifest beta versioning changed non-workspace dependencies: ${invalidChanges.join(', ')}.`
-    );
-  }
-}
-
-export function resolvePackageManifestForMainToNextSync({ ours, theirs }) {
-  const oursJson = JSON.parse(ours);
-  const theirsJson = JSON.parse(theirs);
-
-  if (
-    typeof oursJson.version !== 'string' ||
-    typeof theirsJson.version !== 'string'
-  ) {
-    throw new Error('Package manifest conflict does not include versions.');
-  }
-
-  if (
-    normalizePackageForVersionOnlyCompare(oursJson) !==
-    normalizePackageForVersionOnlyCompare(theirsJson)
-  ) {
-    throw new Error(
-      'Package manifest conflict changed fields other than version.'
-    );
-  }
-
-  return `${JSON.stringify(oursJson, null, 2)}\n`;
-}
-
-export function recordPackageManifestResolution({
-  file,
-  ours,
-  report,
-  theirs,
-}) {
-  const oursJson = JSON.parse(ours);
-  const theirsJson = JSON.parse(theirs);
-
-  report.packageManifests.push({
-    file,
-    keptVersion: oursJson.version,
-    mainVersion: theirsJson.version,
-    packageName: oursJson.name,
-  });
-}
-
-function parseSemver(version) {
-  const match = version.match(semverPattern);
-
-  if (!match) return null;
-
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-    pre: match[4] ?? '',
-  };
-}
-
-function comparePrerelease(left, right) {
-  const leftParts = left.split('.');
-  const rightParts = right.split('.');
-  const length = Math.max(leftParts.length, rightParts.length);
-
-  for (let index = 0; index < length; index++) {
-    const leftPart = leftParts[index];
-    const rightPart = rightParts[index];
-
-    if (leftPart === undefined) return -1;
-    if (rightPart === undefined) return 1;
-    if (leftPart === rightPart) continue;
-
-    const leftNumber = numericIdentifierPattern.test(leftPart)
-      ? Number(leftPart)
-      : null;
-    const rightNumber = numericIdentifierPattern.test(rightPart)
-      ? Number(rightPart)
-      : null;
-
-    if (leftNumber !== null && rightNumber !== null) {
-      return Math.sign(leftNumber - rightNumber);
-    }
-
-    if (leftNumber !== null) return -1;
-    if (rightNumber !== null) return 1;
-
-    return leftPart < rightPart ? -1 : 1;
-  }
-
-  return 0;
-}
-
-function compareSemver(left, right) {
-  const leftVersion = parseSemver(left);
-  const rightVersion = parseSemver(right);
-
-  if (!leftVersion || !rightVersion) {
-    throw new Error(
-      `Cannot compare invalid semver versions: ${left}, ${right}`
-    );
-  }
-
-  for (const key of ['major', 'minor', 'patch']) {
-    if (leftVersion[key] !== rightVersion[key]) {
-      return Math.sign(leftVersion[key] - rightVersion[key]);
-    }
-  }
-
-  if (leftVersion.pre === rightVersion.pre) return 0;
-  if (!leftVersion.pre) return 1;
-  if (!rightVersion.pre) return -1;
-
-  return comparePrerelease(leftVersion.pre, rightVersion.pre);
-}
-
-function isPrereleaseVersion(version) {
-  return !!parseSemver(version)?.pre;
-}
-
-function parseChangelog(content) {
-  const normalized = content.replace(/\r\n/g, '\n');
-  const sectionMatches = [...normalized.matchAll(/^##\s+(.+?)\s*$/gm)];
-
-  if (sectionMatches.length === 0) {
-    return {
-      header: normalized.trimEnd(),
-      sections: [],
-    };
-  }
-
-  const header = normalized.slice(0, sectionMatches[0].index).trimEnd();
-  const sections = sectionMatches.map((match, index) => {
-    const start = match.index;
-    const end =
-      index + 1 < sectionMatches.length
-        ? sectionMatches[index + 1].index
-        : normalized.length;
-    const version = match[1].trim().replace(/^`|`$/g, '');
-
-    return {
-      index,
-      raw: normalized.slice(start, end).trimEnd(),
-      version,
-    };
-  });
-
-  return { header, sections };
-}
-
-function isStableChangelogSection(section) {
-  const version = parseSemver(section.version);
-
-  return !!version && !version.pre;
-}
-
-function collectStableChangelogInsertions({ oursVersions, theirsSections }) {
-  const sectionsByAnchorVersion = new Map();
-  const pendingSections = [];
-  for (const section of theirsSections) {
-    if (!isStableChangelogSection(section)) continue;
-
-    if (!oursVersions.has(section.version)) {
-      pendingSections.push(section);
-      continue;
-    }
-
-    if (pendingSections.length > 0) {
-      sectionsByAnchorVersion.set(section.version, [...pendingSections]);
-      pendingSections.length = 0;
-    }
-  }
-
-  return {
-    sectionsByAnchorVersion,
-    trailingSections: pendingSections,
-  };
-}
-
-export function getMainToNextChangelogResolution({ ours, theirs }) {
-  const oursChangelog = parseChangelog(ours);
-  const theirsChangelog = parseChangelog(theirs);
-  const oursVersions = new Set(
-    oursChangelog.sections.map((section) => section.version)
-  );
-  const theirsByVersion = new Map(
-    theirsChangelog.sections.map((section) => [section.version, section])
-  );
-  const stableInsertions = collectStableChangelogInsertions({
-    oursVersions,
-    theirsSections: theirsChangelog.sections,
-  });
-  const sections = [];
-  const insertedStableVersions = [];
-  const refreshedStableVersions = [];
-
-  for (const section of oursChangelog.sections) {
-    const sectionsToInsert = stableInsertions.sectionsByAnchorVersion.get(
-      section.version
-    );
-    const theirsSection = theirsByVersion.get(section.version);
-
-    if (sectionsToInsert) {
-      sections.push(...sectionsToInsert);
-      insertedStableVersions.push(
-        ...sectionsToInsert.map((sectionToInsert) => sectionToInsert.version)
-      );
-    }
-
-    if (
-      theirsSection &&
-      isStableChangelogSection(section) &&
-      theirsSection.raw !== section.raw
-    ) {
-      refreshedStableVersions.push(section.version);
-    }
-
-    sections.push(
-      theirsSection && isStableChangelogSection(section)
-        ? theirsSection
-        : section
-    );
-  }
-
-  sections.push(...stableInsertions.trailingSections);
-  insertedStableVersions.push(
-    ...stableInsertions.trailingSections.map((section) => section.version)
-  );
-
-  const header = oursChangelog.header || theirsChangelog.header;
-
-  return {
-    content: `${header}\n\n${sections.map((section) => section.raw).join('\n\n')}\n`,
-    insertedStableVersions,
-    refreshedStableVersions,
-  };
-}
-
 export function createMainToNextResolutionReport() {
   return {
     changelogs: [],
@@ -410,75 +129,13 @@ export function verifyMainToNextResolvedFile({
   assertNoConflictMarkers(file, resolved);
 
   if (isPackageManifest(file)) {
-    const oursJson = JSON.parse(ours);
-    const resolvedJson = JSON.parse(resolved);
-    const theirsJson = JSON.parse(theirs);
-    const resolvedAdvancedPrerelease =
-      resolvedJson.name === oursJson.name &&
-      resolvedJson.version !== oursJson.version &&
-      isPrereleaseVersion(resolvedJson.version) &&
-      compareSemver(resolvedJson.version, oursJson.version) > 0;
-
-    if (resolvedJson.name !== oursJson.name) {
-      throw new Error(
-        `${file} changed package name from ${oursJson.name} to ${resolvedJson.name}.`
-      );
-    }
-
-    if (
-      resolvedJson.version !== oursJson.version &&
-      !resolvedAdvancedPrerelease
-    ) {
-      throw new Error(
-        `${file} downgraded next/beta version ${oursJson.version} to ${resolvedJson.version}.`
-      );
-    }
-
-    const normalizedResolved =
-      normalizePackageForVersionOnlyCompare(resolvedJson);
-    const normalizedOurs = normalizePackageForVersionOnlyCompare(oursJson);
-    const normalizedTheirs = normalizePackageForVersionOnlyCompare(theirsJson);
-
-    if (
-      normalizedResolved !== normalizedOurs &&
-      normalizedResolved !== normalizedTheirs
-    ) {
-      if (!resolvedAdvancedPrerelease) {
-        throw new Error(
-          `${file} contains package manifest fields that match neither next nor main.`
-        );
-      }
-
-      const normalizedVersionedResolved =
-        normalizePackageForVersionAndDependenciesCompare(resolvedJson);
-      const normalizedVersionedOurs =
-        normalizePackageForVersionAndDependenciesCompare(oursJson);
-      const normalizedVersionedTheirs =
-        normalizePackageForVersionAndDependenciesCompare(theirsJson);
-
-      if (
-        normalizedVersionedResolved !== normalizedVersionedOurs &&
-        normalizedVersionedResolved !== normalizedVersionedTheirs
-      ) {
-        throw new Error(
-          `${file} contains package manifest fields outside beta versioning that match neither next nor main.`
-        );
-      }
-
-      validateVersionedDependencyChanges({
-        oursJson,
-        resolvedJson,
-        workspacePackageNames: getWorkspacePackageNames(),
-      });
-    }
-
-    return {
+    return verifyResolvedPackageManifest({
       file,
-      message: resolvedAdvancedPrerelease
-        ? `advanced beta package version ${oursJson.version} to ${resolvedJson.version}`
-        : `kept package version ${resolvedJson.version}`,
-      type: 'package-manifest',
-    };
+      getWorkspacePackageNames,
+      ours,
+      resolved,
+      theirs,
+    });
   }
 
   if (file === '.changeset/pre.json') {

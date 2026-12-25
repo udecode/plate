@@ -126,7 +126,13 @@ export const UNIT_DEPENDENCIES = new Map([
   ],
   [
     'business',
-    ['packages/platejs/src', 'packages/platejs/package.json', 'packages/test'],
+    [
+      'packages/platejs/src',
+      'packages/platejs/package.json',
+      'packages/platejs/dist',
+      'packages/test',
+      'business/pnpm-lock.yaml',
+    ],
   ],
   [
     'plate-verify',
@@ -217,6 +223,32 @@ export const CONTAINER_ROOT_FILES_DEPS = new Map([
   ['apps/www', ['packages/platejs/src', 'packages/test', 'apps/www/src']],
   ['packages/platejs', ['packages/platejs/src']],
 ]);
+
+const SORTED_UNIT_NAMES = [...UNIT_DEPENDENCIES.keys()].sort(
+  (a, b) => b.length - a.length
+);
+
+export const ownerUnitOf = (filePath) => {
+  for (const unitName of SORTED_UNIT_NAMES) {
+    if (filePath.startsWith(`${unitName}/`)) return unitName;
+  }
+  return null;
+};
+
+const fileBucketKeyOf = (filePath) => {
+  if (!filePath.includes('/')) return '__root__';
+  for (const container of CONTAINER_ROOT_FILES_DEPS.keys()) {
+    const prefix = `${container}/`;
+    if (
+      filePath.startsWith(prefix) &&
+      !filePath.slice(prefix.length).includes('/')
+    ) {
+      return `${container}__files`;
+    }
+  }
+  const owner = ownerUnitOf(filePath);
+  return owner ? `unit:${owner}` : '__uncached__';
+};
 
 export const GLOBAL_CONFIG_FILES = [
   'oxlint.config.ts',
@@ -356,7 +388,16 @@ export const planLintUnits = (rawTargets, root = REPO_ROOT) => {
 
   const units = [...dirUnits];
   if (files.length > 0) {
-    units.push(files.sort((a, b) => a.localeCompare(b)));
+    const buckets = new Map();
+    for (const file of files) {
+      const bucketKey = fileBucketKeyOf(file);
+      const list = buckets.get(bucketKey);
+      if (list) list.push(file);
+      else buckets.set(bucketKey, [file]);
+    }
+    for (const bucketFiles of buckets.values()) {
+      units.push(bucketFiles.sort((a, b) => a.localeCompare(b)));
+    }
   }
 
   return units.sort(
