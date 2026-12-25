@@ -361,44 +361,98 @@ function findTabDestination(
   return nextEntry ? { domNode: nextEntry.domNode, type: 'dom-node' } : null;
 }
 
-function createTabIndexRestorationQueue() {
-  const pending = new Map<
-    TabbableDOMNode,
-    { oldTabIndex: string | null; timeout: ReturnType<typeof setTimeout> }
-  >();
-  const restore = (domNode: TabbableDOMNode) => {
-    const restoration = pending.get(domNode);
+const TAB_INDEX_RESTORE_FALLBACK_MS = 100;
 
-    if (!restoration) return;
-    if (restoration.oldTabIndex !== null) {
-      domNode.setAttribute('tabindex', restoration.oldTabIndex);
-    } else {
-      domNode.removeAttribute('tabindex');
+function createTabIndexRestorationQueue(
+  editorDOMNode: HTMLElement,
+  ownerDocument: Document
+) {
+  const pending = new Map<TabbableDOMNode, string | null>();
+  let fallbackTimeout: ReturnType<typeof setTimeout> | null = null;
+  let listenersAttached = false;
+  let generation = 0;
+
+  const detachListeners = () => {
+    if (!listenersAttached) return;
+    listenersAttached = false;
+    ownerDocument.removeEventListener('keyup', handleKeyUp, true);
+    ownerDocument.removeEventListener('focusin', handleFocusIn, true);
+    ownerDocument.removeEventListener('pointerdown', restoreAll, true);
+    editorDOMNode.removeEventListener('focusout', handleFocusOut, false);
+    ownerDocument.defaultView?.removeEventListener('blur', restoreAll);
+  };
+
+  const restoreAll = () => {
+    generation += 1;
+    if (fallbackTimeout !== null) {
+      clearTimeout(fallbackTimeout);
+      fallbackTimeout = null;
     }
-    pending.delete(domNode);
+    detachListeners();
+    for (const [domNode, oldTabIndex] of pending) {
+      if (oldTabIndex !== null) {
+        domNode.setAttribute('tabindex', oldTabIndex);
+      } else {
+        domNode.removeAttribute('tabindex');
+      }
+    }
+    pending.clear();
+  };
+
+  const handleKeyUp = (event: KeyboardEvent) => {
+    if (event.key === 'Tab') {
+      restoreAll();
+    }
+  };
+
+  const handleFocusIn = (event: FocusEvent) => {
+    const target =
+      (typeof event.composedPath === 'function'
+        ? event.composedPath()[0]
+        : null) ?? event.target;
+
+    if (isDOMNode(target) && !containsShadowAware(editorDOMNode, target)) {
+      restoreAll();
+    }
+  };
+
+  const handleFocusOut = (event: FocusEvent) => {
+    if (event.relatedTarget === null) {
+      const expected = generation;
+      queueMicrotask(() => {
+        if (generation === expected) restoreAll();
+      });
+    }
+  };
+
+  const attachListeners = () => {
+    if (listenersAttached) return;
+    listenersAttached = true;
+    ownerDocument.addEventListener('keyup', handleKeyUp, true);
+    ownerDocument.addEventListener('focusin', handleFocusIn, true);
+    ownerDocument.addEventListener('pointerdown', restoreAll, true);
+    editorDOMNode.addEventListener('focusout', handleFocusOut, false);
+    ownerDocument.defaultView?.addEventListener('blur', restoreAll);
   };
 
   return {
-    defer(domNode: TabbableDOMNode) {
-      const pendingRestoration = pending.get(domNode);
-      const oldTabIndex = pendingRestoration
-        ? pendingRestoration.oldTabIndex
-        : domNode.getAttribute('tabindex');
-
-      if (pendingRestoration) clearTimeout(pendingRestoration.timeout);
-      domNode.setAttribute('tabindex', '-1');
-
-      const timeout = setTimeout(() => {
-        restore(domNode);
-      }, 0);
-      pending.set(domNode, { oldTabIndex, timeout });
-    },
-    restoreAll() {
-      for (const [domNode, { timeout }] of pending) {
-        clearTimeout(timeout);
-        restore(domNode);
+    deferAll(domNodes: readonly TabbableDOMNode[], skip: Element | null) {
+      let deferred = false;
+      for (const domNode of domNodes) {
+        if (domNode === skip) continue;
+        if (!pending.has(domNode)) {
+          pending.set(domNode, domNode.getAttribute('tabindex'));
+        }
+        domNode.setAttribute('tabindex', '-1');
+        deferred = true;
       }
+      if (!deferred) return;
+      generation += 1;
+      attachListeners();
+      if (fallbackTimeout !== null) clearTimeout(fallbackTimeout);
+      fallbackTimeout = setTimeout(restoreAll, TAB_INDEX_RESTORE_FALLBACK_MS);
     },
+    restoreAll,
   };
 }
 
@@ -417,7 +471,11 @@ function TabbableEffects(): null {
 
     if (!editorDOMNode) return undefined;
 
-    const tabIndexRestorationQueue = createTabIndexRestorationQueue();
+    const { ownerDocument } = editorDOMNode;
+    const tabIndexRestorationQueue = createTabIndexRestorationQueue(
+      editorDOMNode,
+      ownerDocument
+    );
 
     const handleTab = (
       event: KeyboardEvent,
@@ -611,10 +669,7 @@ function TabbableEffects(): null {
         return true;
       }
 
-      for (const domNode of tabbableDOMNodes) {
-        if (domNode === activeElement) continue;
-        tabIndexRestorationQueue.defer(domNode);
-      }
+      tabIndexRestorationQueue.deferAll(tabbableDOMNodes, activeElement);
 
       return false;
     };
@@ -624,7 +679,6 @@ function TabbableEffects(): null {
     };
     editorDOMNode.addEventListener('keydown', editableBubbleHandler, false);
 
-    const { ownerDocument } = editorDOMNode;
     const externalHandler = (event: KeyboardEvent) => {
       handleTab(event, { externalOnly: true });
     };

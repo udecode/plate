@@ -47,6 +47,14 @@ export default function TabbableDemo() {
         <EditorContainer>
           <Editor />
         </EditorContainer>
+        <div className="flex items-center justify-end border-t px-4 py-2">
+          <button
+            className="inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            type="button"
+          >
+            After editor
+          </button>
+        </div>
       </EditorFrame>
     </EditorRoot>
   );
