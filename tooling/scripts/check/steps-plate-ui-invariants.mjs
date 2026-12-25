@@ -21,11 +21,15 @@ export const plateUiInvariantSteps = [
   {
     name: 'ui-focus-invariants',
     cores: 1,
+    run: './node_modules/.bin/bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx',
+    light:
+      './node_modules/.bin/bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx --light',
     invariant:
       'Editor-coupled UI controls (version-history Restore/Restore selected, discussion CommentComposer submit/cancel, UploadElement cancel/embed, Plite linting Apply first fix, and toolbar buttons) never orphan focus onto document.body, detached nodes, or disabled buttons.',
     fix: "Restore focus to the owning editor, active composer, or restored slot control; debug with pnpm check:ui-focus-invariants --case='<id>'",
     affected: runsScript(
       'apps/www/scripts/ui-focus-invariants.tsx',
+      'apps/www/scripts/ui-focus-invariants/',
       'apps/www/scripts/styles-toolbar-invariants-dom.ts',
       'apps/plite/src/app/examples/plite/_examples/linting.tsx',
       'apps/www/src/registry/components/editor/align-toolbar-button.tsx',
@@ -97,13 +101,14 @@ export const plateUiInvariantSteps = [
     cores: 1,
     private: false,
     land: true,
-    run: 'pnpm check:ui-overlay-invariants',
+    run: './node_modules/.bin/bun apps/www/scripts/check-ui-overlay-invariants.mts',
     light: true,
     invariant:
       'Copied range-anchored overlays portal with fixed positioning, floating toolbars subscribe to useFloatingToolbarYielded, base adapters resolve ownerDocument.body without bare () => document.body, HTML export callers use EditorStatic variant="export", tw-animate-css app stylesheets hold --animate-out with forwards fill-mode, tooltip adapters suppress closed exit fades, and suggestion review callers route decisions, withdrawals, refusals, and review-bar sync/layout controls through one suggestion-review owner.',
     fix: 'Fix the reported copied UI overlay, base adapter, stylesheet, HTML export caller, or suggestion review invariant and rerun pnpm check:ui-overlay-invariants',
     affected: runsScript(
       'apps/www/scripts/check-ui-overlay-invariants.mts',
+      'apps/www/scripts/ui-overlay-invariants/',
       'apps/www/src/app/globals.css',
       'apps/www/src/components/ui/menubar.tsx',
       'apps/www/src/registry/hooks/use-floating-rect.ts',

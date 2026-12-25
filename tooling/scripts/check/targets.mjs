@@ -450,7 +450,11 @@ export const wwwBuildAffected = (files) =>
         return false;
       }
       if (file.startsWith('apps/www/scripts/')) {
-        return WWW_BUILD_SCRIPTS.has(file);
+        return (
+          WWW_BUILD_SCRIPTS.has(file) ||
+          file.startsWith('apps/www/scripts/registry-imports/') ||
+          file.startsWith('apps/www/scripts/registry-package-dependencies/')
+        );
       }
       return !PROSE.test(file);
     }

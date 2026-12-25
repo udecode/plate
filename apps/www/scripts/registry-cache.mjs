@@ -54,6 +54,11 @@ const REGISTRY_SCRIPT_INPUTS = [
   'scripts/vendored-shadcn.mts',
 ];
 
+const REGISTRY_SCRIPT_INPUT_DIRS = [
+  'scripts/registry-imports',
+  'scripts/registry-package-dependencies',
+];
+
 const REGISTRY_LIB_INPUTS = [
   'src/lib/plate-create-catalog.ts',
   'src/lib/plate-create-commands.ts',
@@ -129,6 +134,10 @@ export function listRegistryCacheInputs(appRoot) {
     if (existsSync(absPath)) {
       inputs.push({ absPath, key: relPath });
     }
+  }
+
+  for (const relDir of REGISTRY_SCRIPT_INPUT_DIRS) {
+    walkRegistrySourceFiles(appRoot, path.join(appRoot, relDir), inputs);
   }
 
   for (const relPath of REPO_RELATIVE_INPUTS) {
