@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.164
+
+### Patch Changes
+
+- [`a892209`](https://github.com/udecode/plate/commit/a8922098dfa1f1391f9dbe026ff74b9b178c5e90) by [@zbeyens](https://github.com/zbeyens) –
+  - Hide viewport-culled widget hosts in `PlateView` and skip them in portal readiness checks so off-screen board shapes never leak unpositioned text at the board origin.
+  - Subscribe `useEditorHistory` to editor view-state changes so `canUndo` and `canRedo` stay accurate after toggling `readOnly` on and off.
+
 ## 54.0.0-beta.163
 
 ### Patch Changes
