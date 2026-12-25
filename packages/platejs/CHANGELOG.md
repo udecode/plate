@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.158
+
+### Patch Changes
+
+- [`7dc4756`](https://github.com/udecode/plate/commit/7dc47562a0a8a69d67ed5daef117b7cdb0e7bc38) by [@zbeyens](https://github.com/zbeyens) – Add `setModelSelection` to `BrowserHandle` in `platejs/testing` to update or clear model selection without focusing the editable element.
+
 ## 54.0.0-beta.157
 
 ### Patch Changes
