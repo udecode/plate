@@ -1,5 +1,7 @@
 import type { GoldenTestCase } from './helpers';
+import { registerCollabReactGoldenCases } from './suite-collab-react';
 import { registerCoreGoldenCases } from './suite-core';
+import { registerHistoryAuthoredGoldenCases } from './suite-history-authored';
 import { registerPlatformGoldenCases } from './suite-platform';
 import { registerStateGoldenCases } from './suite-state';
 import type { GoldenDriver } from './types';
@@ -18,7 +20,9 @@ export function buildGoldenSuite(): GoldenTestCase[] {
 
   registerCoreGoldenCases(add);
   registerStateGoldenCases(add);
+  registerHistoryAuthoredGoldenCases(add);
   registerPlatformGoldenCases(add);
+  registerCollabReactGoldenCases(add);
 
   return cases;
 }
