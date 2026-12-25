@@ -73,34 +73,51 @@ const REWRITE_CTA_CONTENT = (
     <PlateAiIcon /> Rewrite Page 1 & watch reflow
   </>
 );
-const DARCY_CTA_LABEL = 'Jump to Darcy’s Letter (Ch. XXXV)';
+const FEATURED_CHAPTER_CTA_LABEL = 'Jump to Lady Catherine’s Visit (Ch. LVI)';
 
 function BookTitlePageActions({
   loading,
-  onDarcy,
+  onFeaturedChapter,
+  onInspectReflow,
   onRewrite,
   pending,
+  reflowFollowUpLabel,
 }: {
   loading: boolean;
-  onDarcy?: () => void;
+  onFeaturedChapter?: () => void;
+  onInspectReflow?: () => void;
   onRewrite?: () => void;
   pending: boolean;
+  reflowFollowUpLabel?: string | null;
 }) {
-  const interactive = Boolean(onRewrite && onDarcy);
+  const interactive = Boolean(onRewrite && onFeaturedChapter);
   const rewriteClass =
     'rounded-full bg-(--book-ink) px-4 text-(--book-paper) hover:bg-(--book-ink)/90 has-[>svg]:px-4';
-  const darcyClass =
+  const secondaryClass =
     'rounded-full text-(--book-muted) hover:bg-(--book-ink)/8 hover:text-(--book-ink) dark:hover:bg-(--book-ink)/8';
+
+  if (pending) return null;
 
   return (
     <div
       aria-hidden={!interactive || undefined}
       className="mt-10 flex flex-col items-center gap-2 font-sans"
     >
-      {pending ? (
-        <span className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-(--book-edge) px-4 text-xs font-medium text-(--book-muted)">
-          Review rewrite on Page 1 →
-        </span>
+      {reflowFollowUpLabel ? (
+        interactive ? (
+          <Button
+            className={rewriteClass}
+            size="sm"
+            onClick={onInspectReflow}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {reflowFollowUpLabel}
+          </Button>
+        ) : (
+          <span className={cn(buttonVariants({ size: 'sm' }), rewriteClass)}>
+            {reflowFollowUpLabel}
+          </span>
+        )
       ) : interactive ? (
         <Button
           className={rewriteClass}
@@ -117,22 +134,22 @@ function BookTitlePageActions({
       )}
       {interactive ? (
         <Button
-          className={darcyClass}
+          className={secondaryClass}
           disabled={loading}
           size="sm"
           variant="ghost"
-          onClick={onDarcy}
+          onClick={onFeaturedChapter}
         >
-          {DARCY_CTA_LABEL}
+          {FEATURED_CHAPTER_CTA_LABEL}
         </Button>
       ) : (
         <span
           className={cn(
             buttonVariants({ size: 'sm', variant: 'ghost' }),
-            darcyClass
+            secondaryClass
           )}
         >
-          {DARCY_CTA_LABEL}
+          {FEATURED_CHAPTER_CTA_LABEL}
         </span>
       )}
     </div>
@@ -952,18 +969,26 @@ export function SpineShade({ pageIndex }: { pageIndex: number }) {
 export function Bookplate({
   asset,
   loading,
-  onDarcy,
+  onFeaturedChapter,
+  onInspectReflow,
   onRewrite,
   pending = false,
+  reflowFollowUpLabel = null,
+  totalWords,
 }: {
   asset: BookDocumentAsset;
   loading: boolean;
-  onDarcy?: () => void;
+  onFeaturedChapter?: () => void;
+  onInspectReflow?: () => void;
   onRewrite?: () => void;
   pending?: boolean;
+  reflowFollowUpLabel?: string | null;
+  totalWords?: number;
 }) {
+  const displayWords = totalWords ?? asset.totalWords;
+
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center bg-(--book-paper) px-12 text-center [font-family:var(--book-serif)] text-(--book-ink)">
+    <div className="absolute inset-0 flex flex-col items-center justify-start bg-(--book-paper) px-12 pt-[198px] text-center [font-family:var(--book-serif)] text-(--book-ink)">
       <SpineShade pageIndex={1} />
       <p className="text-[10px] tracking-[0.36em] text-(--book-muted) uppercase">
         Jane Austen · 1813
@@ -979,16 +1004,18 @@ export function Bookplate({
       <p className="text-[13px] text-(--book-muted) tabular-nums">
         {loading
           ? 'Opening the full edition…'
-          : `${asset.chapters.length} Chapters · ${asset.totalWords.toLocaleString('en-US')} Words`}
+          : `${asset.chapters.length} Chapters · ${displayWords.toLocaleString('en-US')} Words`}
       </p>
       <p className="mt-2 text-[9.5px] tracking-[0.26em] text-(--book-muted) uppercase">
         Public Domain · Live Plate Document
       </p>
       <BookTitlePageActions
         loading={loading}
-        onDarcy={onDarcy}
+        onFeaturedChapter={onFeaturedChapter}
+        onInspectReflow={onInspectReflow}
         onRewrite={onRewrite}
         pending={pending}
+        reflowFollowUpLabel={reflowFollowUpLabel}
       />
     </div>
   );
@@ -1640,7 +1667,7 @@ export function ForeEdgeScrubber({
   };
 
   return (
-    <div className="relative mx-auto w-full max-w-[920px] px-4 pt-1 pb-3 print:hidden">
+    <div className="relative z-10 mx-auto w-full max-w-[920px] px-4 pt-1 pb-3 print:hidden">
       <div
         aria-label="Scrub through the book"
         aria-valuemax={pageCount}

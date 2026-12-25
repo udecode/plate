@@ -5,6 +5,8 @@ import {
   BookIcon,
   BookOpenIcon,
   CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CornerUpLeftIcon,
   MoreHorizontalIcon,
   FileTextIcon,
@@ -220,7 +222,6 @@ const BOOK_DIFF_CLASS = [
   '[&_h2+p[data-book-first-authored~=insert]]:first-letter:rounded-xs',
   '[&_h2+p[data-book-first-authored~=insert]]:first-letter:bg-(--book-ins-bg)',
   '[&_h2+p[data-book-first-authored~=insert]]:first-letter:text-(--book-ins)',
-  '[&_p[data-book-has-authored=true]]:pb-10',
 ].join(' ');
 
 function BookFolio({ pageIndex }: { pageIndex: number }) {
@@ -299,6 +300,31 @@ const iconButton =
   'extend-touch-target size-9 shrink-0 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground sm:size-8';
 
 const EMPTY_PAGES: readonly PageLayoutPage[] = [];
+const assetWordCountCache = new WeakMap<BookDocumentAsset, number>();
+
+function countDocumentWords(
+  nodes: ReadonlyArray<{ readonly children?: readonly unknown[] }>
+) {
+  let words = 0;
+
+  for (const node of nodes) {
+    const trimmed = nodePlainText(node).trim();
+
+    if (trimmed) words += trimmed.split(/\s+/u).length;
+  }
+
+  return words;
+}
+
+function getBaseAssetWordCount(asset: BookDocumentAsset) {
+  const cached = assetWordCountCache.get(asset);
+
+  if (cached !== undefined) return cached;
+  const counted = countDocumentWords(asset.nodes);
+
+  assetWordCountCache.set(asset, counted);
+  return counted;
+}
 
 type BookDocumentStructure = {
   blockKeys: ReadonlyArray<string | null>;
@@ -445,14 +471,26 @@ function BookReader({
     null
   );
   const [rewriteSession, setRewriteSession] = React.useState<{
+    baseEndBlockIndex: number;
+    basePageIndex: number;
     basePages: number;
     blockIndex: number;
   } | null>(null);
+  const [acceptedReflow, setAcceptedReflow] = React.useState<{
+    baseEndBlockIndex: number;
+    basePages: number;
+    pageIndex: number;
+  } | null>(null);
+  const [highlightedReflow, setHighlightedReflow] = React.useState<{
+    endBlock: number;
+    pageIndex: number;
+    startBlock: number;
+  } | null>(null);
+  const reflowHighlightRef = React.useRef<HTMLDivElement>(null);
   const [activeOverlay, setActiveOverlay] = React.useState<BookOverlay | null>(
     null
   );
   const [findQuery, setFindQuery] = React.useState('');
-  const inlineReviewRef = React.useRef<HTMLDivElement>(null);
 
   const turn = stage.kind === 'turning' ? stage.turn : null;
   const cover = stage.kind === 'cover' ? stage : null;
@@ -555,7 +593,7 @@ function BookReader({
             1,
             compact
               ? (stageSize.width - 24) / (pagesWidth + 14)
-              : (stageSize.width - 40) / (pagesWidth + 44),
+              : (stageSize.width - 120) / (pagesWidth + 44),
             compact
               ? (stageSize.height - 20) / (pageH + 8)
               : (stageSize.height - 44) / (pageH + 12)
@@ -791,12 +829,20 @@ function BookReader({
     pending && rewriteSession && slices.length > 0
       ? findPageIndexForBlock(slices, rewriteSession.blockIndex)
       : null;
+  const showMobileDockReview =
+    pending &&
+    !spread &&
+    paged &&
+    coverMode === null &&
+    !printing &&
+    (rewritePageIndex === null || rewritePageIndex === activePage);
   const showInlineReview =
     pending &&
     paged &&
     coverMode === null &&
     !printing &&
     !turn &&
+    !showMobileDockReview &&
     (rewritePageIndex === null || rewritePageIndex === activePage);
   const rewritePulse =
     pending &&
@@ -809,6 +855,68 @@ function BookReader({
   const rewritePageDelta = rewritePulse
     ? rewritePulse.to - rewritePulse.from
     : 0;
+  const rewriteCurrentEndBlock =
+    rewritePageIndex !== null
+      ? (slices[rewritePageIndex]?.endBlockIndex ?? -1)
+      : -1;
+  const rewriteMovedBlocks =
+    pending &&
+    rewriteSession &&
+    rewriteSession.baseEndBlockIndex >= 0 &&
+    rewriteCurrentEndBlock >= 0 &&
+    rewriteCurrentEndBlock < rewriteSession.baseEndBlockIndex
+      ? rewriteSession.baseEndBlockIndex - rewriteCurrentEndBlock
+      : 0;
+  const rewriteReflowLabel =
+    rewritePageDelta !== 0
+      ? `${rewritePageDelta > 0 ? '+' : ''}${rewritePageDelta} ${Math.abs(rewritePageDelta) === 1 ? 'page' : 'pages'}`
+      : rewriteMovedBlocks > 0
+        ? `Reflowed → p. ${(rewritePageIndex ?? activePage) + 2}`
+        : null;
+  const acceptedCurrentEndBlock =
+    acceptedReflow !== null
+      ? (slices[acceptedReflow.pageIndex]?.endBlockIndex ?? -1)
+      : -1;
+  const acceptedMovedBlocks =
+    acceptedReflow !== null &&
+    acceptedReflow.baseEndBlockIndex >= 0 &&
+    acceptedCurrentEndBlock >= 0 &&
+    acceptedCurrentEndBlock < acceptedReflow.baseEndBlockIndex
+      ? acceptedReflow.baseEndBlockIndex - acceptedCurrentEndBlock
+      : 0;
+  const acceptedPageDelta = acceptedReflow
+    ? pageCount - acceptedReflow.basePages
+    : 0;
+  const reflowFollowUpLabel =
+    !pending &&
+    acceptedReflow !== null &&
+    acceptedReflow.pageIndex === 0 &&
+    activePage === 0 &&
+    (acceptedMovedBlocks > 0 || acceptedPageDelta !== 0)
+      ? acceptedMovedBlocks > 0
+        ? `See ${acceptedMovedBlocks} ${acceptedMovedBlocks === 1 ? 'paragraph' : 'paragraphs'} on p. 2 →`
+        : 'See what moved to p. 2 →'
+      : null;
+  const liveWordCount = React.useMemo(() => {
+    if (loading || pending || docVersion === 0) return asset.totalWords;
+    const base = getBaseAssetWordCount(asset);
+    const current = countDocumentWords(valueChildren(valueGet(editor)));
+
+    return Math.max(0, asset.totalWords + (current - base));
+  }, [asset, docVersion, editor, loading, pending]);
+
+  const highlightedCount = highlightedReflow
+    ? Math.max(0, highlightedReflow.endBlock - highlightedReflow.startBlock + 1)
+    : 0;
+  const showReflowNote =
+    !pending &&
+    paged &&
+    coverMode === null &&
+    !printing &&
+    !turn &&
+    highlightedReflow !== null &&
+    highlightedCount > 0 &&
+    activePage === highlightedReflow.pageIndex;
 
   React.useLayoutEffect(() => {
     const marked = new Set<HTMLElement>();
@@ -866,54 +974,79 @@ function BookReader({
   }, [editor]);
 
   React.useLayoutEffect(() => {
-    const chip = inlineReviewRef.current;
+    const highlight = reflowHighlightRef.current;
 
-    if (!chip || !showInlineReview) return;
+    if (!highlight) return;
+    if (!showReflowNote || !highlightedReflow || scale <= 0) {
+      highlight.style.display = 'none';
+      return;
+    }
     const livePage = livePageRef.current;
-    const editable = getEditableElement(editor);
 
-    if (!livePage || !editable || scale <= 0) return;
-    const marks = editable.querySelectorAll<HTMLElement>(
-      '[data-editor-authored-kind]'
-    );
+    if (!livePage) {
+      highlight.style.display = 'none';
+      return;
+    }
+    const children = valueChildren(valueGet(editor));
     const liveRect = livePage.getBoundingClientRect();
-    let maxBottom = -1;
+    let minTop = Number.POSITIVE_INFINITY;
+    let maxBottom = Number.NEGATIVE_INFINITY;
 
-    for (const mark of marks) {
-      for (const rect of mark.getClientRects()) {
-        if (rect.width === 0 && rect.height === 0) continue;
-        const relTop = (rect.top - liveRect.top) / scale;
-        const relBottom = (rect.bottom - liveRect.top) / scale;
+    for (
+      let i = highlightedReflow.startBlock;
+      i <= highlightedReflow.endBlock && i < children.length;
+      i += 1
+    ) {
+      const node = children[i];
+      const dom = node ? resolveDOMNode(editor, node) : null;
 
-        if (
-          relBottom >= pageGeometry.margins.top - 4 &&
-          relTop <= pageH - pageGeometry.margins.bottom + 4
-        ) {
-          maxBottom = Math.max(maxBottom, relBottom);
-        }
+      if (!(dom instanceof HTMLElement)) continue;
+      const rect = dom.getBoundingClientRect();
+
+      if (rect.height <= 0) continue;
+      const relTop = (rect.top - liveRect.top) / scale;
+      const relBottom = (rect.bottom - liveRect.top) / scale;
+
+      if (
+        relBottom < pageGeometry.margins.top - 4 ||
+        relTop > pageH - pageGeometry.margins.bottom + 4
+      ) {
+        continue;
       }
+      minTop = Math.min(minTop, relTop);
+      maxBottom = Math.max(maxBottom, relBottom);
     }
 
-    if (maxBottom < 0) return;
-    const nextTop = Math.max(
-      pageGeometry.margins.top,
-      Math.min(
-        pageH - pageGeometry.margins.bottom - 28,
-        Math.round(maxBottom + 6)
-      )
-    );
+    if (!Number.isFinite(minTop) || !Number.isFinite(maxBottom)) {
+      highlight.style.display = 'none';
+      return;
+    }
 
-    chip.style.top = `${nextTop}px`;
+    const top = Math.max(pageGeometry.margins.top - 4, Math.round(minTop) - 3);
+    const bottom = Math.min(
+      pageH - pageGeometry.margins.bottom + 4,
+      Math.round(maxBottom) + 3
+    );
+    const height = Math.max(0, bottom - top);
+
+    if (height <= 0) {
+      highlight.style.display = 'none';
+      return;
+    }
+
+    highlight.style.display = 'block';
+    highlight.style.top = `${top}px`;
+    highlight.style.height = `${height}px`;
   }, [
     activePage,
     docVersion,
     editor,
+    highlightedReflow,
     layout,
-    liveLeft,
     pageGeometry,
     pageH,
     scale,
-    showInlineReview,
+    showReflowNote,
   ]);
 
   React.useLayoutEffect(() => {
@@ -1005,6 +1138,9 @@ function BookReader({
     }
     if (options?.recordReturn !== false && Math.abs(target - activePage) > 4) {
       setReturnTo(activePage);
+    }
+    if (highlightedReflow && target !== highlightedReflow.pageIndex) {
+      setHighlightedReflow(null);
     }
     dispatchStage({ type: 'reset' });
     if (!paged) {
@@ -1159,6 +1295,12 @@ function BookReader({
     }
     if (turn) {
       dispatchStage({ type: 'reset' });
+      if (
+        highlightedReflow &&
+        target.pageIndex !== highlightedReflow.pageIndex
+      ) {
+        setHighlightedReflow(null);
+      }
       setActivePage(target.pageIndex);
       return;
     }
@@ -1419,8 +1561,21 @@ function BookReader({
     }
     if (blockIndex < 0) return;
 
+    const basePageIndex =
+      slices.length > 0
+        ? findPageIndexForBlock(slices, blockIndex)
+        : activePage;
+    const baseEndBlockIndex = slices[basePageIndex]?.endBlockIndex ?? -1;
+
+    setAcceptedReflow(null);
+    setHighlightedReflow(null);
     decideBookRewrite(editor, 'reject', false);
     setRewriteSession((prev) => ({
+      baseEndBlockIndex:
+        pending && prev && prev.basePageIndex === basePageIndex
+          ? prev.baseEndBlockIndex
+          : baseEndBlockIndex,
+      basePageIndex,
       basePages: pending && prev ? prev.basePages : pageCount,
       blockIndex,
     }));
@@ -1436,6 +1591,36 @@ function BookReader({
 
       if (slices.length > 0 && page !== activePage) jumpToBlock(blockIndex);
     }
+  };
+
+  const resolveRewrite = (action: 'accept' | 'reject') => {
+    if (action === 'accept' && rewriteSession) {
+      setAcceptedReflow({
+        baseEndBlockIndex: rewriteSession.baseEndBlockIndex,
+        basePages: rewriteSession.basePages,
+        pageIndex: rewriteSession.basePageIndex,
+      });
+    } else if (action === 'reject') {
+      setAcceptedReflow(null);
+    }
+    decideBookRewrite(editor, action);
+    setRewriteSession(null);
+  };
+
+  const inspectReflow = () => {
+    if (
+      acceptedReflow &&
+      acceptedCurrentEndBlock >= 0 &&
+      acceptedReflow.baseEndBlockIndex > acceptedCurrentEndBlock
+    ) {
+      setHighlightedReflow({
+        endBlock: acceptedReflow.baseEndBlockIndex,
+        pageIndex: acceptedReflow.pageIndex + 1,
+        startBlock: acceptedCurrentEndBlock + 1,
+      });
+    }
+    setAcceptedReflow(null);
+    flip('next');
   };
 
   const pickMatch = (match: FindMatch) => {
@@ -1476,7 +1661,13 @@ function BookReader({
   const renderFace: RenderFace = (pageIndex, slot, interactive = false) => {
     if (pageIndex === null) {
       return slot === 'left' ? (
-        <Bookplate asset={asset} loading={loading} pending={pending} />
+        <Bookplate
+          asset={asset}
+          loading={loading}
+          pending={pending}
+          reflowFollowUpLabel={reflowFollowUpLabel}
+          totalWords={liveWordCount}
+        />
       ) : (
         <div className="absolute inset-0 bg-(--book-paper)" />
       );
@@ -1784,23 +1975,36 @@ function BookReader({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const edgeStrip = (side: 'left' | 'right') => {
+  const edgeStrip = (side: 'left' | 'right', hasVisibleArrow = false) => {
     const direction: BookFlipDirection = side === 'left' ? 'prev' : 'next';
 
     return (
       <>
-        <button
-          aria-label={direction === 'next' ? 'Next page' : 'Previous page'}
-          className={cn(
-            'absolute top-0 bottom-10 z-10 w-5 cursor-pointer outline-none',
-            side === 'left' ? 'left-0' : 'right-0'
-          )}
-          data-book-edge="true"
-          tabIndex={-1}
-          type="button"
-          onClick={() => flip(direction)}
-          onMouseDown={(event) => event.preventDefault()}
-        />
+        {hasVisibleArrow ? (
+          <div
+            aria-hidden
+            className={cn(
+              'absolute top-0 bottom-10 z-10 w-5 cursor-pointer',
+              side === 'left' ? 'left-0' : 'right-0'
+            )}
+            data-book-edge="true"
+            onClick={() => flip(direction)}
+            onMouseDown={(event) => event.preventDefault()}
+          />
+        ) : (
+          <button
+            aria-label={direction === 'next' ? 'Next page' : 'Previous page'}
+            className={cn(
+              'absolute top-0 bottom-10 z-10 w-5 cursor-pointer outline-none',
+              side === 'left' ? 'left-0' : 'right-0'
+            )}
+            data-book-edge="true"
+            tabIndex={-1}
+            type="button"
+            onClick={() => flip(direction)}
+            onMouseDown={(event) => event.preventDefault()}
+          />
+        )}
         <div
           aria-hidden
           className={cn(
@@ -1831,7 +2035,13 @@ function BookReader({
   };
 
   const activeChapter = slices[activePage]?.chapterNumber ?? 1;
-  const darcyChapter = liveChapters[34];
+  const featuredChapter = liveChapters[55];
+  const hasNextPage =
+    getAdjacentBookTarget(activePage, pageCount, mode, 'next') !== null;
+  const showMobilePageNav =
+    !spread && paged && !coverMode && !printing && !pending && activePage > 0;
+  const showDeskPrevArrow = !compact && activePage > 0;
+  const showDeskNextArrow = !compact && hasNextPage;
 
   return (
     <div
@@ -1991,15 +2201,12 @@ function BookReader({
           </Button>
         )}
         <div className="ms-auto flex shrink-0 items-center gap-0.5">
-          {pending && !showInlineReview && (
+          {pending && !showInlineReview && !showMobileDockReview && (
             <div className="me-1 hidden items-center gap-0.5 rounded-full border bg-background p-0.5 sm:flex">
               <Button
                 className="h-6 rounded-full px-2 text-xs"
                 size="sm"
-                onClick={() => {
-                  decideBookRewrite(editor, 'accept');
-                  setRewriteSession(null);
-                }}
+                onClick={() => resolveRewrite('accept')}
                 onMouseDown={(event) => event.preventDefault()}
               >
                 <CheckIcon /> Accept
@@ -2008,10 +2215,7 @@ function BookReader({
                 className="h-6 rounded-full px-2 text-xs"
                 size="sm"
                 variant="ghost"
-                onClick={() => {
-                  decideBookRewrite(editor, 'reject');
-                  setRewriteSession(null);
-                }}
+                onClick={() => resolveRewrite('reject')}
                 onMouseDown={(event) => event.preventDefault()}
               >
                 <XIcon /> Reject
@@ -2299,7 +2503,7 @@ function BookReader({
           </Popover>
         </div>
       </div>
-      {pending && !showInlineReview && (
+      {pending && !showInlineReview && !showMobileDockReview && (
         <div
           className={cn(
             'flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 sm:hidden print:hidden',
@@ -2315,10 +2519,7 @@ function BookReader({
             <Button
               className="h-6 rounded-full px-2.5 text-xs"
               size="sm"
-              onClick={() => {
-                decideBookRewrite(editor, 'accept');
-                setRewriteSession(null);
-              }}
+              onClick={() => resolveRewrite('accept')}
               onMouseDown={(event) => event.preventDefault()}
             >
               <CheckIcon /> Accept
@@ -2327,10 +2528,7 @@ function BookReader({
               className="h-6 rounded-full px-2.5 text-xs"
               size="sm"
               variant="ghost"
-              onClick={() => {
-                decideBookRewrite(editor, 'reject');
-                setRewriteSession(null);
-              }}
+              onClick={() => resolveRewrite('reject')}
               onMouseDown={(event) => event.preventDefault()}
             >
               <XIcon /> Reject
@@ -2340,7 +2538,7 @@ function BookReader({
       )}
 
       <div
-        className="relative min-h-0 flex-1 overflow-hidden print:static print:overflow-visible"
+        className="relative min-h-0 flex-1 overflow-x-clip print:static print:overflow-visible"
         ref={stageRef}
       >
         <div
@@ -2392,7 +2590,7 @@ function BookReader({
             )}
             {paged && !printing && (
               <div
-                className="absolute inset-y-0 shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45),0_2px_6px_rgb(0_0_0/0.12)] print:hidden"
+                className="absolute inset-y-0 shadow-[0_14px_30px_-14px_rgb(0_0_0/0.36),0_2px_6px_rgb(0_0_0/0.1)] print:hidden"
                 data-slot="book-shadow"
                 style={
                   isCoverShadowConfined(stage, spread)
@@ -2522,10 +2720,13 @@ function BookReader({
                     asset={asset}
                     loading={loading}
                     pending={pending}
-                    onDarcy={() =>
-                      darcyChapter !== undefined &&
-                      jumpToBlock(darcyChapter.blockIndex)
+                    reflowFollowUpLabel={reflowFollowUpLabel}
+                    totalWords={liveWordCount}
+                    onFeaturedChapter={() =>
+                      featuredChapter !== undefined &&
+                      jumpToBlock(featuredChapter.blockIndex)
                     }
+                    onInspectReflow={inspectReflow}
                     onRewrite={() => {
                       const preset = BOOK_REWRITE_PRESETS[0];
 
@@ -2569,19 +2770,17 @@ function BookReader({
                     <div
                       className="pointer-events-auto absolute z-20 flex items-center gap-0.5 rounded-full border border-border/80 bg-background/95 p-0.5 font-sans shadow-sm backdrop-blur-xs print:hidden"
                       data-slot="book-inline-review"
-                      ref={inlineReviewRef}
                       style={{
-                        left: pageGeometry.margins.left,
-                        top: pageGeometry.margins.top,
+                        bottom: compact ? 6 : 14,
+                        ...(activePage % 2 === 1
+                          ? { right: pageGeometry.margins.right }
+                          : { left: pageGeometry.margins.left }),
                       }}
                     >
                       <Button
                         className="h-6 rounded-full px-2.5 text-xs"
                         size="sm"
-                        onClick={() => {
-                          decideBookRewrite(editor, 'accept');
-                          setRewriteSession(null);
-                        }}
+                        onClick={() => resolveRewrite('accept')}
                         onMouseDown={(event) => event.preventDefault()}
                       >
                         <CheckIcon /> Accept
@@ -2590,19 +2789,43 @@ function BookReader({
                         className="h-6 rounded-full px-2.5 text-xs"
                         size="sm"
                         variant="ghost"
-                        onClick={() => {
-                          decideBookRewrite(editor, 'reject');
-                          setRewriteSession(null);
-                        }}
+                        onClick={() => resolveRewrite('reject')}
                         onMouseDown={(event) => event.preventDefault()}
                       >
                         <XIcon /> Reject
                       </Button>
-                      {rewritePageDelta !== 0 && (
+                      {rewriteReflowLabel && (
                         <span className="border-s border-border/70 ps-2 pe-2.5 text-[11px] font-medium whitespace-nowrap text-(--book-accent) tabular-nums">
-                          {`${rewritePageDelta > 0 ? '+' : ''}${rewritePageDelta} ${Math.abs(rewritePageDelta) === 1 ? 'page' : 'pages'}`}
+                          {rewriteReflowLabel}
                         </span>
                       )}
+                    </div>
+                  )}
+                  {showReflowNote && (
+                    <div
+                      aria-hidden
+                      className="pointer-events-none absolute rounded-e-[3px] border-s-2 border-(--book-accent) bg-(--book-accent)/9 mix-blend-multiply dark:mix-blend-screen print:hidden"
+                      data-slot="book-reflow-highlight"
+                      ref={reflowHighlightRef}
+                      style={{
+                        display: 'none',
+                        left: pageGeometry.margins.left - 8,
+                        right: pageGeometry.margins.right - 4,
+                      }}
+                    />
+                  )}
+                  {showReflowNote && highlightedReflow && (
+                    <div
+                      className="pointer-events-none absolute z-20 flex items-center rounded-full border border-(--book-edge) bg-(--book-paper)/95 px-2.5 py-1 font-sans text-[11px] font-medium whitespace-nowrap text-(--book-accent) tabular-nums shadow-xs print:hidden"
+                      data-slot="book-reflow-note"
+                      style={{
+                        bottom: compact ? 8 : 14,
+                        ...(activePage % 2 === 1
+                          ? { right: pageGeometry.margins.right }
+                          : { left: pageGeometry.margins.left }),
+                      }}
+                    >
+                      {`${highlightedCount} ${highlightedCount === 1 ? 'paragraph' : 'paragraphs'} moved from p. ${highlightedReflow.pageIndex}`}
                     </div>
                   )}
                   {spread && <SpineShade pageIndex={activePage} />}
@@ -2622,16 +2845,41 @@ function BookReader({
                   className="pointer-events-none absolute inset-y-0 left-0 z-10 *:pointer-events-auto print:hidden"
                   style={{ width: pageW }}
                 >
-                  {edgeStrip('left')}
+                  {edgeStrip('left', showDeskPrevArrow || showMobilePageNav)}
                 </div>
-                {getAdjacentBookTarget(activePage, pageCount, mode, 'next') !==
-                  null && (
+                {hasNextPage && (
                   <div
                     className="pointer-events-none absolute inset-y-0 right-0 z-10 *:pointer-events-auto print:hidden"
                     style={{ width: pageW }}
                   >
-                    {edgeStrip('right')}
+                    {edgeStrip('right', showDeskNextArrow || showMobilePageNav)}
                   </div>
+                )}
+                {showDeskPrevArrow && (
+                  <button
+                    aria-label="Previous page"
+                    className="pointer-events-auto absolute top-1/2 z-10 flex size-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-(--book-edge) bg-(--book-paper)/90 text-(--book-muted) shadow-xs transition-colors hover:border-(--book-ink)/25 hover:bg-(--book-paper) hover:text-(--book-ink) focus-visible:ring-2 focus-visible:ring-(--book-accent) focus-visible:outline-none active:scale-[0.97] print:hidden"
+                    data-book-edge="true"
+                    style={{ left: -58 }}
+                    type="button"
+                    onClick={() => flip('prev')}
+                    onMouseDown={(event) => event.preventDefault()}
+                  >
+                    <ChevronLeftIcon className="size-4" />
+                  </button>
+                )}
+                {showDeskNextArrow && (
+                  <button
+                    aria-label="Next page"
+                    className="pointer-events-auto absolute top-1/2 z-10 flex size-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-(--book-edge) bg-(--book-paper)/90 text-(--book-muted) shadow-xs transition-colors hover:border-(--book-ink)/25 hover:bg-(--book-paper) hover:text-(--book-ink) focus-visible:ring-2 focus-visible:ring-(--book-accent) focus-visible:outline-none active:scale-[0.97] print:hidden"
+                    data-book-edge="true"
+                    style={{ right: -58 }}
+                    type="button"
+                    onClick={() => flip('next')}
+                    onMouseDown={(event) => event.preventDefault()}
+                  >
+                    <ChevronRightIcon className="size-4" />
+                  </button>
                 )}
               </>
             )}
@@ -2646,7 +2894,15 @@ function BookReader({
                 spread={spread}
                 turn={turn}
                 onSettle={(committed) => {
-                  if (committed) setActivePage(turn.to);
+                  if (committed) {
+                    setActivePage(turn.to);
+                    if (
+                      highlightedReflow &&
+                      turn.to !== highlightedReflow.pageIndex
+                    ) {
+                      setHighlightedReflow(null);
+                    }
+                  }
                   dispatchStage({ type: 'settle-turn' });
                 }}
               />
@@ -2671,20 +2927,83 @@ function BookReader({
         </div>
       </div>
 
-      {!spread && !coverMode && !pending && !printing && activePage === 0 && (
-        <div className="flex shrink-0 items-center justify-center px-3 pt-0.5 pb-2 print:hidden">
-          <Button
-            className="h-9 rounded-full bg-(--book-ink) px-4 text-xs font-medium text-(--book-paper) shadow-sm hover:bg-(--book-ink)/90"
-            size="sm"
-            onClick={() => {
-              const preset = BOOK_REWRITE_PRESETS[0];
+      {!spread && paged && !coverMode && !printing && (
+        <div className="relative z-10 flex shrink-0 items-center justify-center px-3 pt-0.5 pb-2 print:hidden">
+          {showMobileDockReview ? (
+            <div
+              className="flex h-9 items-center gap-0.5 rounded-full border border-border/80 bg-background/95 p-1 font-sans shadow-sm backdrop-blur-xs"
+              data-slot="book-inline-review"
+            >
+              <Button
+                className="h-7 rounded-full px-3 text-xs"
+                size="sm"
+                onClick={() => resolveRewrite('accept')}
+                onMouseDown={(event) => event.preventDefault()}
+              >
+                <CheckIcon /> Accept
+              </Button>
+              <Button
+                className="h-7 rounded-full px-3 text-xs"
+                size="sm"
+                variant="ghost"
+                onClick={() => resolveRewrite('reject')}
+                onMouseDown={(event) => event.preventDefault()}
+              >
+                <XIcon /> Reject
+              </Button>
+              {rewriteReflowLabel && (
+                <span className="border-s border-border/70 ps-2.5 pe-2.5 text-xs font-medium whitespace-nowrap text-(--book-accent) tabular-nums">
+                  {rewriteReflowLabel}
+                </span>
+              )}
+            </div>
+          ) : activePage === 0 ? (
+            <Button
+              className="h-9 rounded-full bg-(--book-ink) px-4 text-xs font-medium text-(--book-paper) shadow-sm hover:bg-(--book-ink)/90"
+              size="sm"
+              onClick={() => {
+                if (reflowFollowUpLabel) {
+                  inspectReflow();
+                  return;
+                }
+                const preset = BOOK_REWRITE_PRESETS[0];
 
-              if (preset) runRewrite(preset);
-            }}
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            <PlateAiIcon /> Rewrite Page 1 &amp; watch reflow
-          </Button>
+                if (preset) runRewrite(preset);
+              }}
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              {reflowFollowUpLabel ?? (
+                <>
+                  <PlateAiIcon /> Rewrite Page 1 &amp; watch reflow
+                </>
+              )}
+            </Button>
+          ) : (
+            <div className="flex h-9 items-center gap-0.5 rounded-full border border-(--book-edge) bg-(--book-paper)/95 p-1 font-sans shadow-xs">
+              <Button
+                aria-label="Previous page"
+                className="h-7 rounded-full px-3 text-xs text-(--book-ink) hover:bg-(--book-ink)/8"
+                size="sm"
+                variant="ghost"
+                onClick={() => flip('prev')}
+                onMouseDown={(event) => event.preventDefault()}
+              >
+                <ChevronLeftIcon className="size-3.5" /> Prev
+              </Button>
+              <span className="h-3.5 w-px bg-(--book-edge)" />
+              <Button
+                aria-label="Next page"
+                className="h-7 rounded-full px-3 text-xs text-(--book-ink) hover:bg-(--book-ink)/8"
+                disabled={!hasNextPage}
+                size="sm"
+                variant="ghost"
+                onClick={() => flip('next')}
+                onMouseDown={(event) => event.preventDefault()}
+              >
+                Next <ChevronRightIcon className="size-3.5" />
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

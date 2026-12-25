@@ -342,7 +342,7 @@ export const BOOK_REWRITE_PRESETS: readonly BookRewritePreset[] = [
   },
   {
     description:
-      'Insert an expanded Victorian editorial paragraph that visibly overflows the current page onto the facing page.',
+      'Insert an expanded Victorian editorial paragraph that visibly overflows the current page onto the next page.',
     id: 'expand-reflow',
     label: 'Expand & watch reflow',
     replacement:
