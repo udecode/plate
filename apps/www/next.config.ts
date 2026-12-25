@@ -37,7 +37,7 @@ const PLITE_EXACT_DOCS_REDIRECTS: ReadonlyArray<readonly [string, string]> = [
   ['/docs/plite/walkthrough', '/docs/installation'],
   [
     '/docs/plite/why-this-fork',
-    '/docs/comparison#why-plate-built-its-own-runtime',
+    '/docs/comparison#correcting-legacy-slate-claims',
   ],
 ];
 

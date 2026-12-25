@@ -19,7 +19,7 @@ import {
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
-import { PlateReleaseLink } from './plate-release-link';
+import { PlateReleaseLink, REFERENCE_LINK } from './plate-release-link';
 
 import styles from './docs-tiers.module.css';
 
@@ -59,6 +59,16 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
         <p className="mt-3 text-sm leading-relaxed text-balance text-muted-foreground">
           <span className="block">{ORG_SCOPE}</span>
           {CODE_RIGHTS} · <PlateReleaseLink />
+        </p>
+        <p className="mt-2 text-xs text-muted-foreground">
+          Non-refundable once provisioned, with{' '}
+          <Link
+            className={REFERENCE_LINK}
+            href="/docs/license#delivery-refunds-and-revocation"
+          >
+            two exceptions
+          </Link>
+          .
         </p>
       </div>
       <div className="grid shrink-0 grid-cols-2 content-center gap-2 border-t border-border/70 bg-muted/30 p-5 sm:p-6 md:w-60 md:grid-cols-1 md:border-t-0 md:border-l">

@@ -5,8 +5,7 @@ description: Build a workspace with 3 web app templates, 20 TypeScript modules, 
 
 <TierCallout tier="pro" />
 
-Non-refundable once provisioned, with [two exceptions](/docs/license#delivery-refunds-and-revocation). Try the live demos first.
-
+- **The editor stays free and MIT.** Plate Pro adds finished workspace templates, deployable backend and UI modules, and deploy/upgrade skills on top of the MIT `platejs` core.
 - **Own the source.** Copy templates and modules into your repo, change them, and merge updates with `plate sync`.
 - **Host it yourself.** Deploy to your own Cloudflare, Vercel, or private infrastructure with your own LLM keys and cloud accounts.
 - **Plan for beta upgrades.** APIs can change before 54.0.0. Use the `plate-upgrade` skill and follow the [release notes](/docs/releases).
@@ -35,10 +34,10 @@ npx shadcn@latest add @plate-pro/collab-do
 
 | Module | What you can do | Demo |
 | --- | --- | --- |
-| [@plate-pro/collab-do](/docs/pro/slices/collab-do) | Run realtime rooms and encrypted relays on Cloudflare. | |
+| [@plate-pro/collab-do](/docs/pro/slices/collab-do) | Deployable Cloudflare Durable Object rooms and blind relays built on MIT `platejs/sync`. | |
 | [@plate-pro/doc-share](/docs/pro/slices/doc-share) | Set guest permissions, expire links, and compare versions. | [Demo](/blocks/doc-share-demo) |
-| [@plate-pro/workspace-graph](/docs/pro/slices/workspace-graph) | Sync blocks across pages and track backlinks and citations. | [Demo](/blocks/synced-block-demo) |
-| [@plate-pro/vault-git](/docs/pro/slices/vault-git) | Sync Markdown vaults with GitHub or GitLab and back them up. | [Demo](/blocks/vault-bridge-workbench-demo) |
+| [@plate-pro/workspace-graph](/docs/pro/slices/workspace-graph) | Cloudflare Worker and D1 synced blocks, backlink index, and nested tabs built on MIT `platejs/workspace`. | [Demo](/blocks/synced-block-demo) |
+| [@plate-pro/vault-git](/docs/pro/slices/vault-git) | GitHub/GitLab GitSync, multi-vault MCP server, and R2/D1 backup Workers built on MIT `platejs/workspace`. | [Demo](/blocks/vault-bridge-workbench-demo) |
 | [@plate-pro/connectors](/docs/pro/slices/connectors) | Connect live CRM and issue data or migrate a workspace. | [Demo](/blocks/smart-chip-demo) |
 | [@plate-pro/mobile-sync](/docs/pro/slices/mobile-sync) | Edit offline in an Expo app and sync on reconnect. | |
 

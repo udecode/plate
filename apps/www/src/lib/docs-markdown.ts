@@ -453,6 +453,7 @@ export function replaceMdxPrimitives(
       return [
         `**${name}** ${price} (~$${monthly}/mo equiv, no monthly plan, excl. VAT). ${checkout}.`,
         DOCS_TIER_SCOPE,
+        'Non-refundable once provisioned, with [two exceptions](/docs/license#delivery-refunds-and-revocation).',
         DOCS_TIER_ACTIONS[tier]
           .map(({ href, label }) => `[${label}](${href})`)
           .join(' · '),

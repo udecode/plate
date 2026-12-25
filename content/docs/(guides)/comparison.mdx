@@ -18,57 +18,6 @@ Filter by editor type, then hover or tap dotted labels for details. See [workspa
 
 Pricing and license terms change. Verify current terms on each vendor's pricing page before procurement.
 
-## Correcting legacy-Slate claims
-
-Older third-party comparisons describe Plate as a single-user Slate 0.x wrapper with coupled UI. That description does not match current Plate:
-
-<EditorMythsComparison />
-
-## Why Plate built its own runtime
-
-An untouched Slate 0.x core leaves selection, extra roots, metadata, overlays, and large-document performance to be fixed inside a React renderer. That breaks down because React renders a tree and does not own editor invariants.
-
-Once the renderer tries to own write boundaries, selection authority, canonical changes, dirty regions, stable node identity, history grouping, and DOM repair, it becomes a hidden second runtime. Model state, browser selection, and tests then drift apart.
-
-Plate keeps the plain JSON document model (nested JSON nodes, paths, points, ranges, and an application-owned schema) and replaces the runtime around it in one MIT `platejs` package:
-
-- **Explicit read and write boundaries:** Reads go through standalone query helpers (`valueGet`, `nodesGet`, `selectionGet`) or `editor.read(fn)`, capability checks through `editor.can(fn)`, and mutations through `editor.update(fn)` transactions. Each commit emits one canonical root-aware `DocumentChange`.
-- **One document value for rich surfaces:** A document holds primary `children`, optional named extra `roots` (headers, footers, sidebars), versioned `meta`, and keyed CRDT `records`. History, sync, and persistence share that one truth.
-- **Separated overlays:** Transient visual decorations and durable id-bearing anchors (`editor.anchor`) share stable node identities and change facts, but keep separate owners and storage.
-- **Framework-free DOM:** `platejs/dom` mounts and reconciles editors directly in the browser DOM with `mountEditor`.
-- **Selector-first React:** `platejs/react` subscribes UI through targeted selectors.
-- **Schema checks without React:** `platejs/compiler` validates and diffs serialized schema contracts.
-- **Executable browser proof:** Desktop editing behaviors are verified across model state, DOM, native selection, focus, replay, and follow-up typing.
-- **Clear boundaries:** Raw mobile device behavior is not claimed without device proof artifacts. Apps own hosting, auth, and durable storage when self-hosting `platejs/sync`.
-
-See [Document Model](/docs/document-model), [Roots](/docs/roots), [DOM](/docs/api/dom), and [Compiler](/docs/api/compiler) for the runtime contracts.
-
-## Local-first and multi-document workspace
-
-All eight compared editors focus on editing one document at a time and leave six local-first subsystems to application code or third-party packages. Plate ships all six as MIT modules inside `platejs`. Select any capability row to open its docs, or tap dotted labels for details:
-
-<EditorWorkspaceComparison />
-
-## Sync architecture trade-offs
-
-Tiptap, BlockNote, Lexical, and SuperDoc pair with Yjs for real-time collaboration. Yjs has years of peer-to-peer CRDT production history, cross-framework bindings, and managed hosting options such as Tiptap Cloud, Hocuspocus, and Liveblocks.
-
-Plate ships native `platejs/sync` with server-authoritative rooms, sticky room routing, durable outbox recovery, capability-subset mixed-version sync (`unknown: 'preserve'`), and optional `platejs/sync` causal oplogs. Schema validation, per-connection grants, scoped `EditorLens` redaction, authored suggestions, and server AI agents share one commit log without CRDT-to-editor translation drift.
-
-### Full-stack sync cost (`Tiptap/Lexical + Liveblocks` vs Plate)
-
-Liveblocks is a hosted sync backend (not a rich-text editor) that pairs with Tiptap, Lexical, BlockNote, or Slate, so compare the full stack rather than a single line item:
-
-- **`Tiptap/Lexical + Liveblocks`:** Free (`$0`, 500 active rooms, 3k collab minutes, branding) steps to Pro at `$300/yr` (`$25/mo` annual, 1k rooms) and then jumps 20x to Team at `$6,000/yr` (`$500/mo` annual, 100k rooms, annual SOC 2) plus metered overages starting at `$0.002/collab min`. Self-hosting requires an Enterprise contract.
-- **Plate MIT + self-hosted Pro:** `platejs/sync` is MIT and self-hosted with zero room or minute metering. Teams that want full Cloudflare Durable Object rooms, workspace templates, and deploy skills pay flat `$1,490/yr` for Plate Pro (1 org, unlimited developers and own apps).
-
-Choose by the stack you already run:
-
-- **Stay on a Yjs or Liveblocks stack** when you already operate Hocuspocus or Liveblocks infrastructure you do not want to replace, prefer managed cloud rooms over running sticky room servers, or ship across Vue, Svelte, or Vanilla JS.
-- **Pick Plate native sync** when you build a React editor that needs server-enforced schema validation, scoped `'read' | 'suggest' | 'edit'` grants, native tracked changes, server AI agents, local-first offline cold merge, or live mixed-version schema evolution under MIT without per-room or per-minute billing.
-
-For reconnect recovery semantics, 3-way cold merge boundaries, mixed-version wire compatibility proof suites, and a pre-migration spike checklist, see [Verification and migration readiness](/docs/collaboration#verification-and-migration-readiness).
-
 ## Where each editor wins
 
 Plate prioritizes ownership over vendor risk. Every core package, plugin, codec, sync engine, and copied shadcn UI kit stays MIT. Plate never hosts customer production servers or PII, and paid Pro and Business licenses keep perpetual fallback rights on installed source code if you cancel.
@@ -85,14 +34,13 @@ Test your target keyboards, mobile browsers, and paste sources during evaluation
 
 - **Pick Tiptap** for Vue, Svelte, or Vanilla JS, managed Tiptap Cloud, or an existing Hocuspocus backend.
 - **Pick Plate** for React apps that want MIT tracked changes, comments, AI, native sync, and local-first storage without metering.
-- **Cost:** Tracked Changes and the AI Toolkit are custom-priced add-ons on every Tiptap plan. Plate ships both MIT.
-- **Caps:** Tiptap plans also cap cloud docs and developer seats: `$588/yr` Start (500 docs, 2 devs), `$1,788/yr` Team (5k docs, 5 devs), and `$11,988/yr` Business (50k docs, 10 devs). Extra devs cost `$39/dev/mo` annual or `$49/mo` monthly.
+- **Key gap:** Tracked Changes and the AI Toolkit are custom-priced add-ons on every Tiptap plan, and Tiptap plans cap cloud docs and developer seats (500 docs / 2 devs on Start, 5k / 5 devs on Team, 50k / 10 devs on Business). Plate ships both features MIT.
 
 ### BlockNote
 
 - **Pick BlockNote** for the fastest drop-in Notion-style React block editor over Yjs, with prebuilt themes, when you do not need custom engine APIs.
 - **Pick Plate** when you want AI, DOCX, PDF, and multi-column under MIT.
-- **Cost:** BlockNote XL gates AI, multi-column, and PDF/DOCX export at `$2,340/yr` (`$195/mo` annual, `$390/mo` monthly) and restricts each commercial license to **1 application**. Plate Pro covers unlimited own apps at `$1,490/yr`.
+- **Key gap:** BlockNote XL gates AI, multi-column, and PDF/DOCX export under a commercial license restricted to **1 application** (or GPL-3.0). Plate ships those features MIT, and Plate Pro covers unlimited own apps.
 
 ### Lexical
 
@@ -125,6 +73,40 @@ Test your target keyboards, mobile browsers, and paste sources during evaluation
 - **Pick Plate** for MIT OOXML import and export, Word tracked changes and comments, `retainSource` byte-for-byte re-export of unchanged supported files, and native DOM `PaginationPlugin`.
 
 For DOCX details, see [DOCX](/docs/docx) and [Pagination](/docs/pagination).
+
+## Local-first and multi-document workspace
+
+All eight compared editors focus on editing one document at a time and leave six local-first subsystems to application code or third-party packages. Plate ships all six as MIT modules inside `platejs`. Select any capability row to open its docs, or tap dotted labels for details:
+
+<EditorWorkspaceComparison />
+
+## Sync architecture trade-offs
+
+Tiptap, BlockNote, Lexical, and SuperDoc pair with Yjs for real-time collaboration. Yjs has years of peer-to-peer CRDT production history, cross-framework bindings, and managed hosting options such as Tiptap Cloud, Hocuspocus, and Liveblocks.
+
+Plate ships native `platejs/sync` with server-authoritative rooms, sticky room routing, durable outbox recovery, capability-subset mixed-version sync (`unknown: 'preserve'`), and optional `platejs/sync` causal oplogs. Schema validation, per-connection grants, scoped `EditorLens` redaction, authored suggestions, and server AI agents share one commit log without CRDT-to-editor translation drift.
+
+### Full-stack sync cost (`Tiptap/Lexical + Liveblocks` vs Plate)
+
+Liveblocks is a hosted sync backend (not a rich-text editor) that pairs with Tiptap, Lexical, BlockNote, or Slate, so compare the full stack rather than a single line item:
+
+- **`Tiptap/Lexical + Liveblocks`:** Free (`$0`, 500 active rooms, 3k collab minutes, branding) steps to Pro at `$300/yr` (`$25/mo` annual, 1k rooms) and then jumps 20x to Team at `$6,000/yr` (`$500/mo` annual, 100k rooms, annual SOC 2) plus metered overages starting at `$0.002/collab min`. Self-hosting requires an Enterprise contract.
+- **Plate MIT + self-hosted Pro:** `platejs/sync` is MIT and self-hosted with zero room or minute metering. Teams that want full Cloudflare Durable Object rooms, workspace templates, and deploy skills pay flat `$1,490/yr` for Plate Pro (1 org, unlimited developers and own apps).
+
+Choose by the stack you already run:
+
+- **Stay on a Yjs or Liveblocks stack** when you already operate Hocuspocus or Liveblocks infrastructure you do not want to replace, prefer managed cloud rooms over running sticky room servers, or ship across Vue, Svelte, or Vanilla JS.
+- **Pick Plate native sync** when you build a React editor that needs server-enforced schema validation, scoped `'read' | 'suggest' | 'edit'` grants, native tracked changes, server AI agents, local-first offline cold merge, or live mixed-version schema evolution under MIT without per-room or per-minute billing.
+
+For reconnect recovery semantics, 3-way cold merge boundaries, mixed-version wire compatibility proof suites, and a pre-migration spike checklist, see [Verification and migration readiness](/docs/collaboration#verification-and-migration-readiness).
+
+## Correcting legacy-Slate claims
+
+Older third-party comparisons describe Plate as a single-user Slate 0.x wrapper with coupled UI. That description does not match current Plate:
+
+<EditorMythsComparison />
+
+Plate keeps the plain JSON document shape and replaces the Slate 0.x runtime inside one MIT `platejs` package with explicit transaction boundaries, multi-root documents, separated overlays, framework-free DOM mounting, and selector-first React. See [Document Model](/docs/document-model), [Roots](/docs/roots), [DOM](/docs/api/dom), and [Compiler](/docs/api/compiler) for the runtime contracts.
 
 ## Pro and Business
 
