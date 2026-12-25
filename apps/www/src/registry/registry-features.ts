@@ -2991,6 +2991,14 @@ export const registryFeatures: Registry['items'] = [
       'Local ZIP/folder workspace migrator for Notion, Obsidian, Logseq, Evernote .enex, Confluence, and .docx into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.',
     files: [
       {
+        path: 'components/editor/workspace-migrator-document.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-migrator-review.ts',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/workspace-migrator-static.tsx',
         type: 'registry:component',
       },

@@ -7,8 +7,11 @@ import { WORKSPACE_MIGRATOR_PRESETS } from './values/workspace-migrator-presets'
 export default function WorkspaceMigratorDemo() {
   return (
     <div className="flex w-full flex-col" data-slot="workspace-migrator-demo">
-      <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col p-4">
-        <WorkspaceMigratorWorkbench presets={WORKSPACE_MIGRATOR_PRESETS} />
+      <div className="mx-auto w-full max-w-6xl p-4">
+        <WorkspaceMigratorWorkbench
+          className="h-[min(700px,calc(100dvh-2rem))]"
+          presets={WORKSPACE_MIGRATOR_PRESETS}
+        />
       </div>
     </div>
   );

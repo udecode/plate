@@ -166,6 +166,8 @@
     {
       "name": "workspace-migrator",
       "files": [
+        "apps/www/src/registry/components/editor/workspace-migrator-document.tsx",
+        "apps/www/src/registry/components/editor/workspace-migrator-review.ts",
         "apps/www/src/registry/components/editor/workspace-migrator-static.tsx",
         "apps/www/src/registry/components/editor/workspace-migrator.tsx"
       ],
