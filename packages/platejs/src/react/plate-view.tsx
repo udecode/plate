@@ -1004,13 +1004,10 @@ function PlateSurface({
         Boolean(curP().unknownWidget) ||
         hasLivePh() ||
         Boolean(liveRef.current.o?.compiledDecorations.hasAny);
-      const getPredOpts = (
-        incPh = true,
-        hasWrapOpt = liveRef.current.w[3]
-      ) => ({
+      const getPredOpts = (incPh = true) => ({
         decos: liveRef.current.o?.compiledDecorations.decoratedBlockIndices,
         hasPh: incPh && hasLivePh() && Boolean(curP().editableChrome?.[8]),
-        hasWrap: hasWrapOpt,
+        hasWrap: liveRef.current.w[3],
         props: curP(),
       });
       const isFast = () => !hasCustom() && !curP().domSpec?.element;
@@ -1046,7 +1043,7 @@ function PlateSurface({
           editor,
           root,
           getLiveMap,
-          () => getPredOpts(true, true),
+          () => getPredOpts(true),
           isFast
         ),
         hasWidgets: () =>
