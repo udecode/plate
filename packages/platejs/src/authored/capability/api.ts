@@ -1,4 +1,10 @@
-import { AuthoredPolicyPort, type DocumentValue, type Step } from '../../core';
+import {
+  AuthoredPolicyPort,
+  type DocumentValue,
+  type Selection,
+  type Step,
+} from '../../core';
+import { decisionRepairs } from '../../core/element-ids';
 import { wrapProjectedTransaction } from '../../core/scope-projection';
 import { clampSelectionForDoc } from '../../core/scope-selection';
 import type { ViewAuthoredState } from '../../core/view-authored-state';
@@ -36,6 +42,22 @@ import {
   isTargetLocked,
   runWithDecidingBypass,
 } from './session';
+
+const AUTHORED_PASS =
+  /*#__PURE__*/
+  new Set<PropertyKey>(
+    'project reviewOf runInViewGate subscribeRefusals withViewAuthored wrapForView'.split(
+      ' '
+    )
+  );
+
+const PROPOSE_ONLY_FORBIDDEN_AUTHORED_METHODS =
+  /*#__PURE__*/
+  new Set<PropertyKey>(
+    'accept acceptAll acceptGroup acceptSuggestion decide reject rejectAll rejectGroup rejectSuggestion setAuthor setMode'.split(
+      ' '
+    )
+  );
 
 export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
   const api: AuthoredApi = {
@@ -236,6 +258,178 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
       }
     },
   };
+
+  Object.assign(api, {
+    decisionRepairs,
+    createTxProjector: (
+      sessionArg: unknown,
+      stages: readonly any[],
+      runCaps: (s: any, v: any, c: readonly any[]) => any
+    ) => ({
+      projectView: (val: DocumentValue, sel: any, marks: any) =>
+        runCaps(
+          sessionArg,
+          {
+            children: val.children,
+            meta: val.meta ?? {},
+            records: val.records ?? {},
+            roots: val.roots ?? {},
+            selection: sel,
+            storedMarks: marks,
+          },
+          stages
+        ),
+      wrap: api.projectTransaction,
+    }),
+    prepareScopedTx: (
+      meta: import('../../core/types').CommitMeta | undefined,
+      isProposeOnlyView: boolean,
+      scopedUserId: string | undefined,
+      rootUserId: string | undefined
+    ) => {
+      const isForeignProposeOnly =
+        isProposeOnlyView &&
+        Boolean(scopedUserId && rootUserId && scopedUserId !== rootUserId);
+      const mergedMeta = isForeignProposeOnly
+        ? {
+            ...meta,
+            save: false,
+            tags: [
+              ...(Array.isArray(meta?.tags)
+                ? meta.tags.filter(
+                    (t) => t !== 'history-push' && t !== 'history-merge'
+                  )
+                : []),
+              'history-skip',
+            ],
+            userId: meta?.userId ?? scopedUserId,
+          }
+        : scopedUserId && !meta?.userId
+          ? { ...meta, userId: scopedUserId }
+          : meta;
+      const gate = isProposeOnlyView
+        ? (draft: import('../../core/types').CommitDraft) =>
+            draft.steps.some(
+              (step) =>
+                step.kind === 'setProps' &&
+                (Object.hasOwn(step.next, 'locked') ||
+                  Object.hasOwn(step.prev, 'locked'))
+            )
+              ? { allow: false, reason: 'propose-only' }
+              : { allow: true }
+        : undefined;
+      return [mergedMeta, gate] as const;
+    },
+    projectViewDoc: (
+      rawValue: DocumentValue,
+      rawView: {
+        readonly children: DocumentValue['children'];
+        readonly meta: NonNullable<DocumentValue['meta']>;
+        readonly records: NonNullable<DocumentValue['records']>;
+        readonly roots: NonNullable<DocumentValue['roots']>;
+      },
+      rawSelection: Selection | null,
+      rawStoredMarks: Record<string, unknown> | null,
+      mode: 'accepted' | 'proposed' | undefined,
+      lenses: ReadonlyArray<{
+        readonly projectValue: (doc: DocumentValue) => DocumentValue;
+      }>,
+      staticFn:
+        | ((doc: DocumentValue, mode: 'accepted' | 'proposed') => DocumentValue)
+        | undefined,
+      runCapsAndLenses: (view: any, skipAuthored: boolean) => any,
+      internalSession: any,
+      skipAuth: boolean
+    ) => {
+      if (mode && !skipAuth) {
+        let { records } = rawValue;
+        for (const lens of lenses) {
+          if (!records || !Object.keys(records).length) break;
+          ({ records } = lens.projectValue({ ...rawView, records }));
+        }
+        const authoredDoc = (staticFn ?? api.project)(
+          { ...rawView, records: records ?? {} },
+          mode
+        );
+        return runCapsAndLenses(
+          {
+            children: authoredDoc.children,
+            meta: authoredDoc.meta ?? {},
+            records: authoredDoc.records ?? {},
+            roots: authoredDoc.roots ?? {},
+            selection: clampSelectionForDoc(
+              rawSelection,
+              authoredDoc,
+              rawValue
+            ),
+            storedMarks: rawStoredMarks,
+          },
+          false
+        );
+      }
+      const capInst =
+        !skipAuth && lenses.length > 0
+          ? internalSession.capabilityInstances.get(
+              Symbol.for('platejs.authored')
+            )
+          : undefined;
+      const defer = typeof capInst?.projectRead === 'function';
+      const after = runCapsAndLenses(rawView, defer);
+      return defer ? capInst.projectRead(after) : after;
+    },
+    runInViewGate: <T>(
+      fn: () => T,
+      authorId: string | undefined,
+      viewState: ViewAuthoredState | undefined
+    ): T => {
+      const withView = api.withViewAuthored;
+      const inner = viewState && withView ? () => withView(viewState, fn) : fn;
+      return authorId && api.withAuthor
+        ? api.withAuthor(authorId, inner)
+        : inner();
+    },
+    wrapForView: (
+      wrapPlainPort: (
+        raw: object,
+        overrides: Record<PropertyKey, unknown>,
+        fallback?: (
+          prop: PropertyKey,
+          fn: (...a: unknown[]) => unknown,
+          obj: object
+        ) => unknown
+      ) => unknown,
+      getActiveAuthoredView: () => ViewAuthoredState | undefined,
+      isProposeOnlyView: boolean,
+      isBlocked: () => boolean,
+      runInWriteGate: <T>(fn: () => T) => T
+    ) => {
+      const avMode = (preview: boolean) => {
+        const av = getActiveAuthoredView();
+        return preview
+          ? av?.preview === 'accepted' || av?.preview === 'proposed'
+            ? av.preview
+            : av?.intent !== undefined
+              ? 'raw'
+              : api.getViewMode()
+          : av?.intent === 'propose'
+            ? 'suggesting'
+            : av?.intent === 'edit'
+              ? 'editing'
+              : api.getMode();
+      };
+      return wrapPlainPort(
+        api,
+        { getMode: () => avMode(false), getViewMode: () => avMode(true) },
+        (prop, fn, obj) =>
+          isProposeOnlyView && PROPOSE_ONLY_FORBIDDEN_AUTHORED_METHODS.has(prop)
+            ? () => false
+            : AUTHORED_PASS.has(prop)
+              ? (...a: unknown[]) => fn.apply(obj, a)
+              : (...a: unknown[]) =>
+                  !isBlocked() && runInWriteGate(() => fn.apply(obj, a))
+      );
+    },
+  });
 
   PORT_PASTE_STATE.set(api, session.pasteState);
   session.host.registerPort(AuthoredPolicyPort, api);

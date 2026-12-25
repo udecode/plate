@@ -13,6 +13,7 @@
   },
   "exclude": [
     "../src/subpaths/dnd/react/drop-indicator.*",
+    "../src/subpaths/dnd/react/external-drop.*",
     "../src/subpaths/dnd/react/node-selection.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
@@ -33,6 +34,9 @@
     },
     {
       "path": "./react.json"
+    },
+    {
+      "path": "./react-core.json"
     },
     {
       "path": "./table.json"

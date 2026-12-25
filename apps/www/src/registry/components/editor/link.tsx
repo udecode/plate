@@ -46,6 +46,10 @@ import {
   pluginElementType,
   updateResult,
   hasPlugin,
+  provide,
+  domEventFacet,
+  keymap,
+  slotFacet,
 } from 'platejs';
 import { useActiveAuthored } from 'platejs/authored/react';
 import { useActiveCommentIds } from 'platejs/comments/react';
@@ -67,6 +71,8 @@ import {
   bookmarkSet,
   bookmarkList,
   linkGetAttributes,
+  withReactExtensions,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -307,30 +313,38 @@ const linkFloatingOptions = {
 
 export { decodeLinkUrl };
 
-export const linkPlugin = LinkPlugin.configure({
-  initialState: initialLinkState,
-  on: {
-    focus: ({ editor }: { editor: Editor }) => {
-      closeLinkForm(editor);
-    },
+export const linkPlugin = withReactExtensions(
+  LinkPlugin as typeof LinkPlugin & {
+    readonly __storeState?: { ui: FloatingLinkState };
   },
-  shortcuts: {
-    dismiss: {
-      keys: 'escape',
-      handler: ({ editor }) => {
-        if (getPluginStore(editor, linkPlugin).get('ui').kind === 'closed') {
-          return false;
-        }
-        hideLinkToolbar(editor);
-        return true;
+  () => [
+    LinkPlugin.configure({ initialState: initialLinkState }),
+    provide(domEventFacet, {
+      on: {
+        focus: ({ editor }: { editor: Editor }) => {
+          closeLinkForm(editor);
+        },
       },
-    },
-    trigger: {
-      keys: 'mod+k',
-      handler: ({ editor: current }) => triggerLink(current),
-    },
-  },
-});
+      pluginKey: LinkPlugin.key,
+    }),
+    keymap(LinkPlugin.key, {
+      dismiss: {
+        keys: 'escape',
+        handler: ({ editor }) => {
+          if (getPluginStore(editor, linkPlugin).get('ui').kind === 'closed') {
+            return false;
+          }
+          hideLinkToolbar(editor);
+          return true;
+        },
+      },
+      trigger: {
+        keys: 'mod+k',
+        handler: ({ editor: current }) => triggerLink(current),
+      },
+    }),
+  ]
+);
 
 /** Whether the editor has the full floating link form installed (not bare `LinkPlugin`). */
 export function hasLinkForm(editor: Editor): boolean {
@@ -1611,15 +1625,17 @@ function LinkForm({ shown }: { shown: boolean }) {
 
 export const LinkKit = [
   linkPlugin.configure({
-    component: LinkElement,
     inputRules: [
       LinkRules.markdown(),
       LinkRules.autolink({ variant: 'paste' }),
       LinkRules.autolink({ variant: 'space' }),
       LinkRules.autolink({ variant: 'break' }),
     ],
-    slots: {
-      caret: LinkFloatingToolbar,
-    },
+  }),
+  nodeView({ component: LinkElement, hydrate: 'eager', type: linkPlugin.key }),
+  provide(slotFacet, {
+    component: LinkFloatingToolbar,
+    name: 'caret',
+    pluginKey: linkPlugin.key,
   }),
 ] as const;

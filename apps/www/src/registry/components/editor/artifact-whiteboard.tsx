@@ -34,6 +34,7 @@ import {
   EditorRoot,
   useCreateEditor,
   useEditorSelector,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -256,10 +257,30 @@ function WhiteboardArrowElement(
 /** Client plugins of the whiteboard workspace; a synced room server mirrors their schema. */
 export const ArtifactWhiteboardKit = [
   ...BasicNodesKit,
-  BoardPlugin.configure({ component: WhiteboardElement }),
-  BoardNotePlugin.configure({ component: WhiteboardNoteElement }),
-  BoardGeoPlugin.configure({ component: WhiteboardGeoElement }),
-  BoardArrowPlugin.configure({ component: WhiteboardArrowElement }),
+  BoardPlugin,
+  nodeView({
+    component: WhiteboardElement,
+    hydrate: 'eager',
+    type: BoardPlugin.key,
+  }),
+  BoardNotePlugin,
+  nodeView({
+    component: WhiteboardNoteElement,
+    hydrate: 'eager',
+    type: BoardNotePlugin.key,
+  }),
+  BoardGeoPlugin,
+  nodeView({
+    component: WhiteboardGeoElement,
+    hydrate: 'eager',
+    type: BoardGeoPlugin.key,
+  }),
+  BoardArrowPlugin,
+  nodeView({
+    component: WhiteboardArrowElement,
+    hydrate: 'eager',
+    type: BoardArrowPlugin.key,
+  }),
   BoardFramePlugin,
   BoardStrokePlugin,
   BoardTextPlugin,

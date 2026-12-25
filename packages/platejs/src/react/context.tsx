@@ -88,13 +88,11 @@ export function createEditorPresentationStore(
   const lastUse = new WeakMap<Editor, number>();
   let orderSeq = 0;
   let useSeq = 0;
-
   const notify = () => {
     for (const fn of [...listeners]) fn();
   };
-  const drop = (m: Map<string, Editor>, k: string, ed: Editor) => {
-    if (m.get(k) === ed) m.delete(k);
-  };
+  const drop = (m: Map<string, Editor>, k: string, ed: Editor) =>
+    m.get(k) === ed && m.delete(k);
   const pickPrimary = (key: string, tie = false) => {
     let best: EditorPresentationStandaloneEntry | undefined;
     for (const e of standalone) {
@@ -109,13 +107,9 @@ export function createEditorPresentationStore(
     }
     return best;
   };
-
   return {
-    getNestedView(root) {
-      let latest: Editor | null = null;
-      for (const e of nestedByRoot.get(normRoot(root)) ?? []) latest = e.editor;
-      return latest;
-    },
+    getNestedView: (root) =>
+      [...(nestedByRoot.get(normRoot(root)) ?? [])].at(-1)?.editor ?? null,
     identity: {},
     markNestedUsed(editor, content) {
       const { root } = editor.state;
@@ -144,14 +138,14 @@ export function createEditorPresentationStore(
     readSnapshot(view) {
       const roots = new Set<string>();
       for (const e of standalone) if (e.root !== 'main') roots.add(e.root);
-      const standaloneRoots = [...roots].sort();
-      if ((NESTED_EDITORS.get(view) ?? 0) > 0) {
-        return { isPrimaryForRoot: false, standaloneRoots };
-      }
-      const primary = pickPrimary(normRoot(view.state.root), true);
+      const primary =
+        (NESTED_EDITORS.get(view) ?? 0) > 0
+          ? null
+          : pickPrimary(normRoot(view.state.root), true);
       return {
-        isPrimaryForRoot: !primary || primary.editor === view,
-        standaloneRoots,
+        isPrimaryForRoot:
+          primary !== null && (!primary || primary.editor === view),
+        standaloneRoots: [...roots].sort(),
       };
     },
     registerNested(editor, root) {
@@ -279,15 +273,14 @@ export function collectPluginSlotComponents(
     readonly key: string;
   }> = [];
   const seen = new Set<unknown>();
-  const push = (comp: unknown, key: string) => {
-    if (!isValidReactComponent(comp) || seen.has(comp)) return;
-    seen.add(comp);
-    out.push({ component: comp, key });
-  };
-  const items = facet(editor, slotFacet).get(slotName) ?? [];
-  items.forEach((it, i) =>
-    push(it.component, `slot-${slotName}-${it.pluginKey}-${i}`)
-  );
+  const list = facet(editor, slotFacet).get(slotName) ?? [];
+  for (let i = 0; i < list.length; i += 1) {
+    const { component, pluginKey } = list[i];
+    if (isValidReactComponent(component) && !seen.has(component)) {
+      seen.add(component);
+      out.push({ component, key: `slot-${slotName}-${pluginKey}-${i}` });
+    }
+  }
   return out;
 }
 
@@ -308,21 +301,23 @@ export function subscribeReactCommits(
 ) {
   const ch = getOrInit(channels, editor, () => {
     const groups = new Map<string, CommitGroup>();
-    const stop = editor.subscribe((commit) => {
-      for (const g of [...groups.values()]) {
-        if (g.matches(commit)) for (const fn of [...g.listeners]) fn(commit);
-      }
-    });
-    return { groups, stop };
+    return {
+      groups,
+      stop: editor.subscribe((c) => {
+        for (const g of [...groups.values()]) {
+          if (g.matches(c)) for (const fn of [...g.listeners]) fn(c);
+        }
+      }),
+    };
   });
-  const group = getOrInit(ch.groups, key, () => ({
-    listeners: new Set(),
+  const ls = getOrInit(ch.groups, key, () => ({
+    listeners: new Set<(commit: Commit) => void>(),
     matches,
-  }));
-  group.listeners.add(notify);
+  })).listeners;
+  ls.add(notify);
   return () => {
-    group.listeners.delete(notify);
-    if (!group.listeners.size) ch.groups.delete(key);
+    ls.delete(notify);
+    if (!ls.size) ch.groups.delete(key);
     if (!ch.groups.size) {
       channels.delete(editor);
       ch.stop();
@@ -341,8 +336,6 @@ export function useEditorKit(editor: Editor | null | undefined) {
   const snap = () => editor?.state.plugins ?? null;
   return useSyncExternalStore(subscribe, snap, snap);
 }
-
-export { Plate, type PlateProps } from './plate';
 
 export function useEditor(): Editor {
   const editor = useContext(EditorContext);

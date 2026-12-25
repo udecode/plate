@@ -26,10 +26,10 @@ import {
 import {
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorSelector,
   useViewStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -51,8 +51,8 @@ import {
   inlineTabGroupSetActiveTab,
 } from './inline-tabs-plugin';
 
-export const InlineTabItemPlugin = toReactPlugin(BaseInlineTabItemPlugin);
-export const InlineTabGroupPlugin = toReactPlugin(BaseInlineTabGroupPlugin);
+export const InlineTabItemPlugin = BaseInlineTabItemPlugin;
+export const InlineTabGroupPlugin = BaseInlineTabGroupPlugin;
 
 type InlineTabsEditor = ReturnType<typeof useEditor>;
 
@@ -425,6 +425,16 @@ export function InlineTabItemElement(
 }
 
 export const InlineTabsKit = [
-  InlineTabItemPlugin.configure({ component: InlineTabItemElement }),
-  InlineTabGroupPlugin.configure({ component: InlineTabGroupElement }),
+  InlineTabItemPlugin,
+  nodeView({
+    component: InlineTabItemElement,
+    hydrate: 'eager',
+    type: InlineTabItemPlugin.key,
+  }),
+  InlineTabGroupPlugin,
+  nodeView({
+    component: InlineTabGroupElement,
+    hydrate: 'eager',
+    type: InlineTabGroupPlugin.key,
+  }),
 ] as const;

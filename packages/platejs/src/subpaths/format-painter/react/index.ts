@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect } from 'react';
 
 import type { Range } from '../../../core';
-import { selectionGet } from '../../../core';
+import { provide, selectionGet, slotFacet } from '../../../core';
 import {
   BaseFormatPainterPlugin,
   formatPainterArm,
@@ -13,10 +13,10 @@ import {
   getFormatPainterViewStore,
   resolveDocumentEdgePoint,
 } from '../../../features/basic-styles/format-painter';
-import { useEditor } from '../../react/controller';
-import type { EditableSiblingProps } from '../../react/elements';
-import { toReactPlugin } from '../../react/react-plugin-compat';
-import { useEditorReadOnly } from '../../react/selectors';
+import { useEditor } from '../../../react/controller';
+import type { EditableSiblingProps } from '../../../react/element';
+import { withReactExtensions } from '../../../react/react-facets';
+import { useEditorReadOnly } from '../../../react/selectors';
 import { useViewStore } from '../../store/react/hooks';
 
 export {
@@ -231,8 +231,12 @@ function useFormatPainter(
  * selection, then make a pointer selection: the brush paints it, or the word
  * under a click or tap, and a once brush goes down.
  */
-export const FormatPainterPlugin = toReactPlugin(BaseFormatPainterPlugin, {
-  slots: {
-    afterEditable: FormatPainterHostAttribute,
-  },
-});
+export const FormatPainterPlugin =
+  /*#__PURE__*/
+  withReactExtensions(BaseFormatPainterPlugin, () => [
+    provide(slotFacet, {
+      component: FormatPainterHostAttribute,
+      name: 'afterEditable',
+      pluginKey: BaseFormatPainterPlugin.key,
+    }),
+  ]);

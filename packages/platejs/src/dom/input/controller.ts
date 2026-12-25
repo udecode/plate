@@ -255,6 +255,7 @@ export function attachInputController(
   let pendingComposition: TextSelection | null = null;
   let compParent: Path | null = null;
   let rejectedComposition: Set<number> | null = null;
+  let rejectedVoidComp = false;
   let nodeImeHost: HTMLSpanElement | null = null;
   let hiddenImeBlocks: HTMLElement[] = [];
   const deferredComp = new Set<number>();
@@ -335,8 +336,9 @@ export function attachInputController(
     isElementNode(n) && schema().getElementBehavior(n).readOnly;
   const isIsolating = (n: ElementNode) =>
     Boolean(schema().element(n.type)?.isolating);
-  const isLocked = (p: Point) =>
-    p.path.some((_, i) => isReadOnlyEl(atNode(p.path.slice(0, i + 1))));
+  const hasAnc = (p: Point, fn: (n: unknown) => boolean) =>
+    p.path.some((_, i) => fn(atNode(p.path.slice(0, i + 1))));
+  const isLocked = (p: Point) => hasAnc(p, isReadOnlyEl);
   const locked = (s: TextSelection) => isLocked(s.anchor) || isLocked(s.focus);
   const toPoint = (node: Node, offset: number) =>
     fromDOMPoint(editable, getBlock, node, offset);
@@ -374,7 +376,9 @@ export function attachInputController(
   const isInline = (n: unknown): n is ElementNode =>
     isElementNode(n) && schema().isInline(n);
   const isVoid = (n: unknown) => isElementNode(n) && schema().isVoid(n);
-  const voidAt = (p: Point) => isVoid(atNode(parentOf(p.path)));
+  const voidAt = (p: Point) => hasAnc(p, isVoid);
+  const isVoidCaret = (s: EditorSelection | null | undefined): boolean =>
+    Boolean(s?.kind === 'text' && isCollapsedSelection(s) && voidAt(s.focus));
   const inlineAt = (p: Point) => isInline(atNode(parentOf(p.path)));
   const isInlinePeer = (p: Point, other: Point): boolean => {
     const leaf = atNode(p.path);
@@ -548,7 +552,12 @@ export function attachInputController(
     if (destroyed || lease.active || projectedSelection()) return;
     const current = override ?? curSel();
     if (rejectedComposition) {
-      if (current?.kind === 'node') return;
+      if (
+        current?.kind === 'node' ||
+        (rejectedVoidComp && isVoidCaret(current))
+      ) {
+        return;
+      }
       finishRejectedComposition();
     }
     if (current?.kind === 'node' || current?.kind === 'grid') {
@@ -1054,7 +1063,9 @@ export function attachInputController(
   ) => {
     const collapsed = isCollapsedSelection(rawSel);
     const sel = expandAtomicSel(rawSel) ?? rawSel;
-    if (readOnly || destroyed || locked(sel)) return false;
+    if (readOnly || destroyed || locked(sel) || (text && isVoidCaret(sel))) {
+      return false;
+    }
     const typing =
       origin === 'input:insertText' || origin === 'input:compositionEnd';
     if (typing && collapsed && applyRules(sel.focus, 'beforeInsert', text)) {
@@ -1534,23 +1545,31 @@ export function attachInputController(
   };
   const noteRejectedComposition = (event?: InputEvent) => {
     rejectedComposition ??= new Set();
-    const blocks = rejectedComposition;
-    blocks.add(readSelection()?.anchor.path[0] ?? 0);
+    const cur = selection();
+    if (cur && isVoidCaret(cur)) {
+      rejectedVoidComp = true;
+      rejectedComposition.add(cur.focus.path[0]);
+    }
+    rejectedComposition.add(readSelection()?.anchor.path[0] ?? 0);
     const tp = event && targetPoints(event);
-    if (tp) blocks.add(tp[0].path[0]).add(tp[1].path[0]);
+    if (tp) rejectedComposition.add(tp[0].path[0]).add(tp[1].path[0]);
   };
-  const finishRejectedComposition = (force = false) => {
+  const finishRejectedComposition = (force = false, restore = true) => {
     const blocks = rejectedComposition;
+    const voidComp = rejectedVoidComp;
     if (!blocks && !force) return;
     rejectedComposition = null;
+    rejectedVoidComp = false;
+    const cur = selection();
     const pt = readSelection()?.anchor;
-    if (blocks) {
-      if (pt) blocks.add(pt.path[0]);
-      blocks.forEach(repair);
-    } else if (pt) {
-      repair(pt.path[0]);
-    }
+    const targets = blocks ?? new Set<number>();
+    if (pt) targets.add(pt.path[0]);
+    if (voidComp && cur && isVoidCaret(cur)) targets.add(cur.focus.path[0]);
+    targets.forEach(repair);
     if (curSel()?.kind === 'node') clearEditableSel();
+    else if (restore && voidComp && cur && isVoidCaret(cur)) {
+      sync(undefined, true, cur);
+    }
   };
 
   const setCompPin = (target = -1) =>
@@ -1575,6 +1594,7 @@ export function attachInputController(
     setLease(false);
     clearNodeIme();
     rejectedComposition = null;
+    rejectedVoidComp = false;
     nativeInsert = null;
     nativeDelete = undefined;
     dragSource = undefined;
@@ -1615,6 +1635,10 @@ export function attachInputController(
       return;
     }
     const current = selection();
+    if (isVoidCaret(current)) {
+      noteRejectedComposition(event as InputEvent);
+      return;
+    }
     pendingComposition =
       current && !isCollapsedSelection(current) ? current : null;
     compositionReplaced = Boolean(
@@ -1905,6 +1929,15 @@ export function attachInputController(
       }
     }
     const sel = activeSel();
+    if (
+      isVoidCaret(sel) &&
+      (type.includes('Composition') ||
+        /^insert(?!Paragraph$|LineBreak$)/.test(type))
+    ) {
+      prevent(event);
+      if (type.includes('Composition')) noteRejectedComposition(event);
+      return;
+    }
     if (type === 'insertCompositionText' || type === 'deleteCompositionText') {
       if (!lease.active) setLease(true, sel?.focus ?? null);
       lease.bufferedData = type.startsWith('d') ? '' : (event.data ?? '');
@@ -2520,7 +2553,10 @@ export function attachInputController(
     const hit = isNode(t) && inEditable(t);
     const touch = (ev as PointerEvent).pointerType === 'touch';
     if (ev.type === 'pointerdown') {
-      if (hit) pinnedEdge = null;
+      if (hit) {
+        pinnedEdge = null;
+        finishRejectedComposition(false, false);
+      }
       pointerFocus = hit ? (touch ? 2 : 1) : 0;
       return;
     }
@@ -2539,8 +2575,7 @@ export function attachInputController(
       const s = selection();
       if (
         s &&
-        isCollapsedSelection(s) &&
-        voidAt(s.focus) &&
+        isVoidCaret(s) &&
         inlineAt(s.focus) &&
         !elOf(t)?.closest?.('[data-editor-void]')
       ) {
@@ -2559,7 +2594,7 @@ export function attachInputController(
       pointerFocus = 0;
       tripleClickPt = null;
       restoreUnlockedInlineVoids(editable);
-      finishRejectedComposition();
+      finishRejectedComposition(false, false);
       if (!lease.active) clearNodeIme();
     }),
     onEd('click', (ev) => {
@@ -2685,6 +2720,12 @@ export function attachInputController(
       if (isForeignEvent(ev)) return;
       if (rejectedComposition) {
         noteRejectedComposition();
+        const cur = rejectedVoidComp ? selection() : null;
+        if (cur && isVoidCaret(cur)) {
+          rejectedComposition.forEach(repair);
+          const a = toDom(cur.anchor);
+          if (a) writeDomSel(a[0], a[1], a[0], a[1], { force: true });
+        }
         return;
       }
       if (lease.active) {
@@ -2741,6 +2782,15 @@ export function attachInputController(
         return;
       }
       const sel = selection();
+      if (sel && isVoidCaret(sel)) {
+        if (isComposing) {
+          noteRejectedComposition(ev as InputEvent);
+          return;
+        }
+        repair(sel.focus.path[0]);
+        sync(undefined, true);
+        return;
+      }
       const currentBlockCount = blockCount(editor, root);
       const detached = (el: HTMLElement | null | false) =>
         Boolean(el && !editable.contains(el));
@@ -2816,6 +2866,7 @@ export function attachInputController(
     }),
     onEd('mousedown', (ev) => {
       tripleClickPt = null;
+      finishRejectedComposition(false, false);
       if (!ev.defaultPrevented && !lease.active) {
         if (!feats().mountPointer) peers?.onMouseDown();
         feats().handleCodeBlockPointerDown?.(

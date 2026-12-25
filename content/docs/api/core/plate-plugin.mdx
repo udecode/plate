@@ -127,9 +127,9 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
 - `component` (`NodeComponent | keyof HTMLElementTagNameMap` *(optional)*):
 
   The ordinary component or intrinsic HTML tag for this plugin's node. Provide
-  it through `componentFacet` or `.configure({ component })` for static/RSC and
-  live rendering. Use `toReactPlugin(base, config)` when publishing a reusable
-  React-layer descriptor with slots, render hooks, or React-only defaults.
+  it through `componentFacet` or `.configure({ component })` for static/RSC
+  rendering, and use `nodeView()` / `markView()` (or `withReactExtensions`) for
+  live React rendering.
 - `formats` (`formatFacet` / `htmlRule`, `markdownRule`, `docxRule`, `plainTextRule`):
 
   Schema-aware HTML, Markdown, plain-text, and DOCX node mappings registered
@@ -294,15 +294,21 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   Use this field for feature-owned content styling without a wrapper:
 
   ```tsx
+  import { provide } from 'platejs';
   import { AuthoredReactPlugin } from 'platejs/authored/react';
+  import { reactRenderFacet, withReactExtensions } from 'platejs/react';
 
-  AuthoredReactPlugin.configure({
-    render: {
-      contentAttributes: {
-        className: '[&_[data-editor-authored-kind~=delete]]:line-through',
+  withReactExtensions(AuthoredReactPlugin, () => [
+    provide(reactRenderFacet, {
+      pluginKey: AuthoredReactPlugin.key,
+      render: {
+        contentAttributes: {
+          className: '[&_[data-editor-authored-kind~=delete]]:line-through',
+        },
       },
-    },
-  });
+      type: AuthoredReactPlugin.key,
+    }),
+  ]);
   ```
 
   Enabled plugins compose in plugin order. Class names concatenate, styles merge
@@ -318,7 +324,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   callback and cannot call React hooks.
 - `render.domSpec` (`null` *(optional)*):
 
-  Pass `render: { domSpec: null }` on `toReactPlugin` to clear an inherited
+  Provide `reactRenderFacet` with `render: { domSpec: null }` to clear an inherited
   element spec and force React rendering. To declare pure declarative DOM specs
   for BlockFlow, React fallback, and `EditorStatic`, provide
   `domElementSpecFacet` / `domLeafSpecFacet` in `definePlugin.build()`, or
@@ -572,9 +578,10 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   same plugin key compose in order, with later defined fields winning.
 
   ```ts
-  HeadingPlugin.configure({
-    rules: { break: { empty: 'reset' } },
-  });
+  import { provide, editingRuleFacet } from 'platejs';
+  import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+
+  withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: { empty: 'reset' }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
   ```
 - `override` (`<In, Out>(command: Command<In, Out>, handler: CommandOverrideHandler<In, Out>, options?: { precedence?: Precedence }) => PluginNode`):
 
@@ -667,4 +674,4 @@ Run [`Plate Verify CI`](/docs/business/verify) in your own CI pipeline to fuzz c
 
 <ApiReference entrypoint="platejs" symbols={['definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'schemaContribution', 'nodeSchema', 'markSchema', 'defineCommand', 'defineEffect', 'defineStateField', 'definePluginPoint', 'definePluginCompartment', 'defineInputRule', 'PLUGINS']} />
 
-<ApiReference entrypoint="platejs/react" symbols={['toReactPlugin']} />
+<ApiReference entrypoint="platejs/react" symbols={['nodeView', 'markView', 'withReactExtensions']} />

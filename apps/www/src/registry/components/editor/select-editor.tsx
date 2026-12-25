@@ -59,6 +59,7 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -936,7 +937,12 @@ export function SelectEditor({
     {
       plugins: [
         CollabHistoryPlugin,
-        TagPlugin.configure({ component: TagElement }),
+        TagPlugin,
+        nodeView({
+          component: TagElement,
+          hydrate: 'eager',
+          type: TagPlugin.key,
+        }),
         SelectTagPlugin,
       ],
       initialValue: createValue(

@@ -49,7 +49,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { editorViewStages } from '@/registry/components/editor/editor';
+import { editorViewFeatures } from '@/registry/components/editor/editor';
 
 type MergeChoice = MergeResolution['choice'];
 
@@ -1868,7 +1868,7 @@ export function MergeView({
                 <div data-slot="merge-preview">
                   <EditorRoot editor={previewEditor} readOnly>
                     <EditorContent
-                      stages={editorViewStages}
+                      features={editorViewFeatures}
                       aria-label="Merged preview"
                       className="cursor-default break-words whitespace-break-spaces outline-none"
                       disableDefaultStyles

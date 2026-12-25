@@ -77,10 +77,11 @@ import {
   EditorElement,
   type EditorElementProps,
   HistoryPlugin,
-  toReactPlugin,
   useEditorReadOnly,
   useEditorSelector,
   usePath,
+  nodeView,
+  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -2381,8 +2382,12 @@ export function LiveBlockElement(
 }
 
 /** React descriptor for `liveBlock`, rendered by `LiveBlockElement`. */
-export const LiveBlockPlugin = toReactPlugin(BaseLiveBlockPlugin).configure({
-  component: LiveBlockElement,
-});
+export const LiveBlockPlugin = withReactExtensions(BaseLiveBlockPlugin, () => [
+  nodeView({
+    component: LiveBlockElement,
+    hydrate: 'eager',
+    type: BaseLiveBlockPlugin.key,
+  }),
+]);
 
 export const LiveBlockKit = [LiveBlockPlugin];

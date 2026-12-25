@@ -9,7 +9,7 @@ import {
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   EditorRoot,
   type RenderVoidProps,
@@ -85,7 +85,7 @@ const InlineVoidDragExample = () => {
         aria-label="Inline void drag editor"
         className="rounded border p-3 outline-none"
         domSpec={paragraphDOM}
-        stages={[registryWidgetAdapter({ components: { chip: Chip } })]}
+        features={[nodeViews({ components: { chip: Chip } })]}
       />
     </EditorRoot>
   );

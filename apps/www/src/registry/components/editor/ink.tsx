@@ -1,5 +1,6 @@
 'use client';
 
+import { provide, slotFacet } from 'platejs';
 import {
   encodeInkStrokePayload,
   type InkStrokePlaybackPayload,
@@ -129,10 +130,15 @@ export function bindInkStrokeTextSync(
 }
 
 export const InkKit = [
-  InkPlugin.configure({
-    slots: {
-      afterEditable: InkDock,
-      wrapContent: InkLayerContent,
-    },
+  InkPlugin,
+  provide(slotFacet, {
+    component: InkDock,
+    name: 'afterEditable',
+    pluginKey: InkPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: InkLayerContent,
+    name: 'wrapContent',
+    pluginKey: InkPlugin.key,
   }),
 ];

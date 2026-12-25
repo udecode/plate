@@ -24,6 +24,8 @@ import {
   lifecycleFacet,
   pluginStoreFacet,
   provide,
+  decorationFacet,
+  slotFacet,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
@@ -48,7 +50,6 @@ import {
   type EditorRootAreas,
   type WrapRootProps,
   definePlugin,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorRootAreas,
@@ -2151,19 +2152,31 @@ function FindRootContextProvider({ children }: { children: React.ReactNode }) {
 }
 
 export const FindKit = [
-  toReactPlugin(BaseFindPlugin).configure({
-    editOnly: false,
+  BaseFindPlugin,
+  provide(editOnlyFacet, { key: BaseFindPlugin.key, policy: false }),
+  provide(decorationFacet, {
     decorate: {
       attributes: {
         className:
           'rounded-[2px] bg-yellow-200 text-inherit dark:bg-yellow-500/35 data-find-active:bg-orange-400! dark:data-find-active:bg-orange-500/50! data-find-active:ring-1 data-find-active:ring-orange-600 dark:data-find-active:ring-orange-400',
       },
     },
-    slots: {
-      runtimeDecorators: runtimeDecorators(),
-      wrapContent: FindRoot,
-      wrapRoot: FindRootContextProvider,
-    },
+    pluginKey: BaseFindPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: runtimeDecorators(),
+    name: 'runtimeDecorators',
+    pluginKey: BaseFindPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: FindRoot,
+    name: 'wrapContent',
+    pluginKey: BaseFindPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: FindRootContextProvider,
+    name: 'wrapRoot',
+    pluginKey: BaseFindPlugin.key,
   }),
   FindBarPlugin,
 ] as const;

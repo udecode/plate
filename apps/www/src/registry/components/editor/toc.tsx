@@ -3,7 +3,13 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { ChevronRight, Maximize2 } from 'lucide-react';
-import { isElementNode, nodesGet, hasPlugin } from 'platejs';
+import {
+  isElementNode,
+  nodesGet,
+  hasPlugin,
+  provide,
+  slotFacet,
+} from 'platejs';
 import {
   type EditorElementProps,
   EditorElement,
@@ -12,6 +18,7 @@ import {
   useEditorEditableElement,
   useEditorScrollElement,
   useEditorSelector,
+  nodeView,
 } from 'platejs/react';
 import {
   type FoldController,
@@ -668,14 +675,16 @@ export function TocSidebar({
 
 export const TocKit = [
   TocPlugin.configure({
-    component: TocElement,
     initialState: {
       renderFoldPlaceholder: (region, controller) => (
         <TocFoldPlaceholder controller={controller} region={region} />
       ),
     },
-    slots: {
-      wrapRoot: TocOutlineRoot,
-    },
+  }),
+  nodeView({ component: TocElement, hydrate: 'eager', type: TocPlugin.key }),
+  provide(slotFacet, {
+    component: TocOutlineRoot,
+    name: 'wrapRoot',
+    pluginKey: TocPlugin.key,
   }),
 ];

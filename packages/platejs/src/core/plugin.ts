@@ -144,7 +144,7 @@ interface ConfiguredPluginNode<
 
 const { freeze } = Object;
 const isPlainObj = (v: unknown): v is Record<string, unknown> =>
-  isPlainRecord(v) && Object.getOwnPropertySymbols(v).length === 0;
+  isPlainRecord(v) && !Object.getOwnPropertySymbols(v).length;
 
 const VALID_SPEC_KEYS = /^(?:build|conflicts|key|options|requires)$/;
 const VALID_CFG_EXTRAS =
@@ -243,9 +243,7 @@ export const defineBuiltinPlugin: typeof definePlugin = (spec) =>
 
 type Ranked<T> = readonly [number, number, T];
 const sortBucket = <T>(list?: Array<Ranked<T>>): T[] =>
-  list
-    ? [...list].sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((e) => e[2])
-    : [];
+  list ? list.sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((e) => e[2]) : [];
 
 const rankTable = <K, T>(src: Map<K, Array<Ranked<T>>>) => {
   const out = new Map<K, readonly T[]>();
@@ -279,7 +277,15 @@ const mergeOpts = (
 ) => {
   if (!src) return;
   for (const k of Reflect.ownKeys(src)) {
-    if (src[k] !== undefined) dst[k] = src[k];
+    const v = src[k];
+    if (v !== undefined) {
+      dst[k] =
+        (k === 'initialState' || k === 'initialViewState') &&
+        isPlainObj(dst[k]) &&
+        isPlainObj(v)
+          ? { ...dst[k], ...v }
+          : v;
+    }
   }
 };
 
@@ -452,21 +458,36 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
           optsForBuild;
         const type = isString(optsForBuild.type) ? optsForBuild.type : def.key;
         if (component != null) {
-          push(facets, componentFacet, { component, pluginKey: def.key, type });
+          push(
+            facets,
+            componentFacet,
+            { component, pluginKey: def.key, type },
+            'low'
+          );
         }
         if (isFn(renderStatic)) {
-          push(facets, renderStaticFacet, {
-            options: optsForBuild,
-            render: renderStatic,
-            type,
-          });
+          push(
+            facets,
+            renderStaticFacet,
+            {
+              options: optsForBuild,
+              render: renderStatic,
+              type,
+            },
+            'low'
+          );
         }
         if (initialState !== undefined || initialViewState !== undefined) {
-          push(facets, pluginStoreFacet, {
-            ...(initialState !== undefined && { initialState }),
-            ...(initialViewState !== undefined && { initialViewState }),
-            key: def.key,
-          });
+          push(
+            facets,
+            pluginStoreFacet,
+            {
+              ...(initialState !== undefined && { initialState }),
+              ...(initialViewState !== undefined && { initialViewState }),
+              key: def.key,
+            },
+            'low'
+          );
         }
       }
     };
@@ -503,21 +524,18 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
         failType(`Cannot disable required plugin ${key}`);
       }
       disabledPluginKeys.push(key);
-      continue;
+    } else {
+      activeKeySet.add(key);
+      pluginOptions.set(key, freeze({ ...opts }));
     }
-    activeKeySet.add(key);
-    pluginOptions.set(key, freeze({ ...opts }));
   }
   for (const [key, def] of passDefs) {
     if (!activeKeySet.has(key)) continue;
     for (const req of def.spec.requires ?? []) {
       walkPlugins(req, (n) => {
-        const k = n[PLUGIN_NODE];
-        if (k === 'definition' || k === 'configured') {
-          const rk = (n as { readonly key: string }).key;
-          if (!activeKeySet.has(rk)) {
-            failErr(`Plugin "${key}" requires disabled plugin "${rk}".`);
-          }
+        const rk = (n as { readonly key?: string }).key;
+        if (rk && !activeKeySet.has(rk)) {
+          failErr(`Plugin "${key}" requires disabled plugin "${rk}".`);
         }
       });
     }
@@ -584,7 +602,7 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
               })
             : s.schema;
         } catch {
-          // Dynamic schema factories may require runtime options.
+          // Schema builders can require runtime plugin options not available during static inspection.
         }
         if (isObj(raw?.element)) addType(s.pluginKey, raw.element.type);
         if (isObj(raw?.nodes)) {

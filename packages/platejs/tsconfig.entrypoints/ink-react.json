@@ -27,10 +27,16 @@
       "path": "./dom.json"
     },
     {
+      "path": "./history.json"
+    },
+    {
       "path": "./ink.json"
     },
     {
       "path": "./react.json"
+    },
+    {
+      "path": "./react-core.json"
     }
   ]
 }

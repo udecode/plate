@@ -35,14 +35,14 @@ import {
   readElementClipResult,
   withGeometryFrameReadCache,
 } from '../../../dom/geometry';
-import { resolveNodeKeyPath } from '../../foreign-surface/react/hooks';
 import {
   EDITOR_DOM_RUNTIME,
   isObj,
   isEditorLike,
   NOOP,
-} from '../../react/dom-state';
-import type { Editor } from '../../react/types';
+} from '../../../react/dom-state';
+import type { Editor } from '../../../react/types';
+import { resolveNodeKeyPath } from '../../foreign-surface/react/hooks';
 import type {
   AnchorGeometry,
   LineBoxAnchorTarget,

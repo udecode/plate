@@ -64,10 +64,10 @@ import {
   type EditorElementProps,
   EditorElement,
   definePlugin,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -101,8 +101,8 @@ export {
   docAudioSetActiveCue,
 } from './doc-audio-plugin';
 
-export const AudioButtonPlugin = toReactPlugin(BaseAudioButtonPlugin);
-export const DocAudioPlugin = toReactPlugin(BaseDocAudioPlugin);
+export const AudioButtonPlugin = BaseAudioButtonPlugin;
+export const DocAudioPlugin = BaseDocAudioPlugin;
 
 const SPEED_PRESETS = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -1827,7 +1827,12 @@ export const DocAudioDictationPlugin = definePlugin({
 });
 
 export const AudioButtonKit = [
-  AudioButtonPlugin.configure({ component: AudioButtonElement }),
+  AudioButtonPlugin,
+  nodeView({
+    component: AudioButtonElement,
+    hydrate: 'eager',
+    type: AudioButtonPlugin.key,
+  }),
 ];
 
 export const DocAudioKit = [

@@ -1,7 +1,7 @@
 'use client';
 
 import { createEditor, type EditorDocumentValue, type Value } from 'platejs';
-import { EditorRoot, LinkPlugin } from 'platejs/react';
+import { EditorRoot, LinkPlugin, nodeView } from 'platejs/react';
 import {
   createPlateDocProjection,
   createWorkspace,
@@ -45,8 +45,12 @@ const DOC_BRIEF = requireDocId('executive-brief');
 const DEMO_PLUGINS = [
   ...BasicNodesKit,
   LinkPlugin.configure({
-    component: WorkspaceDocLinkElement,
     initialState: { allowedSchemes: ['http', 'https', 'mailto', 'tel', 'doc'] },
+  }),
+  nodeView({
+    component: WorkspaceDocLinkElement,
+    hydrate: 'eager',
+    type: LinkPlugin.key,
   }),
   ...SyncedBlockKit,
 ];

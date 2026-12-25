@@ -7,7 +7,7 @@ import {
   EditorContent,
   type RenderElementProps,
   type RenderVoidProps,
-  registryWidgetAdapter,
+  nodeViews,
   useElementSelected,
 } from 'platejs/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -190,7 +190,7 @@ export const ReviewEditable = ({
 
   const stages = useMemo(
     () => [
-      registryWidgetAdapter({
+      nodeViews({
         components: {
           code: Code,
           media: ReviewVoid,
@@ -206,7 +206,7 @@ export const ReviewEditable = ({
       aria-label={label}
       className="min-h-44 rounded-lg border p-4 outline-none focus:ring-2 focus:ring-blue-500/30"
       domSpec={reviewDOM}
-      stages={stages}
+      features={stages}
     />
   );
 };

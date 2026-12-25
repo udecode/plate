@@ -33,6 +33,8 @@ import {
   nodeText,
   provide,
   valueGet,
+  editOnlyFacet,
+  injectFacet,
 } from 'platejs';
 import { BaseDetailsPlugin } from 'platejs/details';
 import {
@@ -54,9 +56,9 @@ import {
 import { useIsOwnLocked } from 'platejs/lock/react';
 import {
   type ReactDecoration,
-  toReactPlugin,
   useEditor,
   useModelEditor,
+  withReactExtensions,
 } from 'platejs/react';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 import {
@@ -178,56 +180,65 @@ const TEMPLATE_RULE_EXCLUDED_TYPES = new Set([
  * indicators directly through `inject.nodeProps` so `tableRow` and `details`
  * keep valid native HTML structure with zero wrapper DOM nodes.
  */
-export const TemplateRulePlugin = toReactPlugin(BaseTemplateRulePlugin, {
-  editOnly: { inject: true },
-  inject: {
-    isBlock: true,
-    nodeProps: {
-      nodeKey: TEMPLATE_RULE_KEY,
-      transformProps: ({
-        element,
-        nodeValue,
-      }: {
-        readonly element?: ElementNode;
-        readonly nodeValue: unknown;
-      }) => {
-        if (
-          !element ||
-          TEMPLATE_RULE_EXCLUDED_TYPES.has(element.type) ||
-          !isTemplateClauseRule(nodeValue)
-        ) {
-          return {};
-        }
+export const TemplateRulePlugin = withReactExtensions(
+  BaseTemplateRulePlugin,
+  () => [
+    provide(editOnlyFacet, {
+      key: BaseTemplateRulePlugin.key,
+      policy: { inject: true },
+    }),
+    provide(injectFacet, {
+      inject: {
+        isBlock: true,
+        nodeProps: {
+          nodeKey: TEMPLATE_RULE_KEY,
+          transformProps: ({
+            element,
+            nodeValue,
+          }: {
+            readonly element?: ElementNode;
+            readonly nodeValue: unknown;
+          }) => {
+            if (
+              !element ||
+              TEMPLATE_RULE_EXCLUDED_TYPES.has(element.type) ||
+              !isTemplateClauseRule(nodeValue)
+            ) {
+              return {};
+            }
 
-        const kind = nodeValue.repeat
-          ? 'repeat'
-          : nodeValue.else
-            ? 'else'
-            : nodeValue.elseIf
-              ? 'else-if'
-              : 'if';
-        const label = formatTemplateRuleLabel(nodeValue);
-        const isRow = element.type === 'tableRow';
+            const kind = nodeValue.repeat
+              ? 'repeat'
+              : nodeValue.else
+                ? 'else'
+                : nodeValue.elseIf
+                  ? 'else-if'
+                  : 'if';
+            const label = formatTemplateRuleLabel(nodeValue);
+            const isRow = element.type === 'tableRow';
 
-        return {
-          'aria-label': label,
-          className: isRow
-            ? 'bg-emerald-500/8 outline-1 outline-dashed outline-emerald-500/50'
-            : cn(
-                'rounded-s-none! border-s-2',
-                kind === 'else'
-                  ? 'border-s-amber-500/70! bg-amber-500/5'
-                  : 'border-s-indigo-500/70! bg-indigo-500/5',
-                // The disclosure button sits in this padding, clear of the bar.
-                element.type === 'details' ? 'ps-8' : 'ps-2'
-              ),
-          'data-template-rule': kind,
-          'data-template-rule-label': label,
-        };
+            return {
+              'aria-label': label,
+              className: isRow
+                ? 'bg-emerald-500/8 outline-1 outline-dashed outline-emerald-500/50'
+                : cn(
+                    'rounded-s-none! border-s-2',
+                    kind === 'else'
+                      ? 'border-s-amber-500/70! bg-amber-500/5'
+                      : 'border-s-indigo-500/70! bg-indigo-500/5',
+                    // The disclosure button sits in this padding, clear of the bar.
+                    element.type === 'details' ? 'ps-8' : 'ps-2'
+                  ),
+              'data-template-rule': kind,
+              'data-template-rule-label': label,
+            };
+          },
+        },
       },
-    },
-  },
-});
+      pluginKey: BaseTemplateRulePlugin.key,
+    }),
+  ]
+);
 
 const TEMPLATE_TOKEN_KEY = 'templateToken';
 const TEMPLATE_TOKEN_RE = /\{\{([^{}]+)\}\}/gu;

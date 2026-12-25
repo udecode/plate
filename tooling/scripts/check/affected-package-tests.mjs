@@ -46,7 +46,6 @@ export const importGraph = () => {
 const PACKAGE_ROOT_BARRELS = new Set([
   'packages/platejs/src/core/index.ts',
   'packages/platejs/src/react/index.ts',
-  'packages/platejs/src/subpaths/react/index.ts',
   'packages/platejs/src/subpaths/root/index.ts',
   'packages/test/src/index.ts',
 ]);

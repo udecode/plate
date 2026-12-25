@@ -26,6 +26,9 @@ import {
   valueGet,
   hasPlugin,
   getPluginStore,
+  provide,
+  injectFacet,
+  slotFacet,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { getActiveElement, isComposingKeyEvent } from 'platejs/dom';
@@ -80,7 +83,6 @@ import {
   type EditorElementProps,
   EditorContent,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorIndex,
   useEditorReadOnly,
@@ -88,6 +90,9 @@ import {
   useForeignSurface,
   useModelEditor,
   usePath,
+  reactRenderFacet,
+  withReactExtensions,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -125,7 +130,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { editorViewStages } from '@/registry/components/editor/editor';
+import { editorViewFeatures } from '@/registry/components/editor/editor';
 
 import {
   BaseCrossRefPlugin,
@@ -157,31 +162,60 @@ import {
   watermarkImageSrc,
 } from './page-chrome-static';
 
-export const SectionBreakPlugin = toReactPlugin(BaseSectionBreakPlugin);
+export const SectionBreakPlugin = BaseSectionBreakPlugin;
 export const PageFlowPlugin = PlatePageFlowPlugin;
-export const BookmarkPlugin = PlateBookmarkPlugin.configure({
-  inject: {
-    isBlock: true,
-    nodeProps: {
-      nodeKey: 'bookmark',
-      transformProps: transformPageChromeBookmarkProps,
+export const BookmarkPlugin = withReactExtensions(PlateBookmarkPlugin, () => [
+  PlateBookmarkPlugin.configure({
+    targetPlugins: [...PAGE_CHROME_BOOKMARK_TARGET_PLUGINS],
+  }),
+  provide(injectFacet, {
+    inject: {
+      isBlock: true,
+      nodeProps: {
+        nodeKey: 'bookmark',
+        transformProps: transformPageChromeBookmarkProps,
+      },
     },
-  },
-  render: { readsDocument: true },
-  slots: {
-    afterEditable: BookmarkOverlay,
-  },
-  targetPlugins: [...PAGE_CHROME_BOOKMARK_TARGET_PLUGINS],
-});
-export const InlineCaptionPlugin = toReactPlugin(BaseInlineCaptionPlugin, {
-  render: { readsDocument: true },
-});
-export const CrossRefPlugin = toReactPlugin(BaseCrossRefPlugin, {
-  render: { readsDocument: true },
-});
-export const TableOfCaptionsPlugin = toReactPlugin(BaseTableOfCaptionsPlugin, {
-  render: { readsDocument: true },
-});
+    pluginKey: PlateBookmarkPlugin.key,
+  }),
+  provide(reactRenderFacet, {
+    pluginKey: PlateBookmarkPlugin.key,
+    render: { readsDocument: true },
+    type: PlateBookmarkPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: BookmarkOverlay,
+    name: 'afterEditable',
+    pluginKey: PlateBookmarkPlugin.key,
+  }),
+]);
+export const InlineCaptionPlugin = withReactExtensions(
+  BaseInlineCaptionPlugin,
+  () => [
+    provide(reactRenderFacet, {
+      pluginKey: BaseInlineCaptionPlugin.key,
+      render: { readsDocument: true },
+      type: BaseInlineCaptionPlugin.key,
+    }),
+  ]
+);
+export const CrossRefPlugin = withReactExtensions(BaseCrossRefPlugin, () => [
+  provide(reactRenderFacet, {
+    pluginKey: BaseCrossRefPlugin.key,
+    render: { readsDocument: true },
+    type: BaseCrossRefPlugin.key,
+  }),
+]);
+export const TableOfCaptionsPlugin = withReactExtensions(
+  BaseTableOfCaptionsPlugin,
+  () => [
+    provide(reactRenderFacet, {
+      pluginKey: BaseTableOfCaptionsPlugin.key,
+      render: { readsDocument: true },
+      type: BaseTableOfCaptionsPlugin.key,
+    }),
+  ]
+);
 
 type StoryArea = 'footer' | 'header';
 export type StoryActivationPoint = Readonly<{
@@ -638,7 +672,7 @@ export function PageChromeStoryEditor({
         </div>
       </div>
       <EditorContent
-        stages={editorViewStages}
+        features={editorViewFeatures}
         aria-label={label}
         autoFocus={!initialPoint}
         className="rounded-sm border border-primary/50 bg-background px-2 py-0.5 text-base/6 text-muted-foreground ring-2 ring-primary/20 outline-none sm:text-xs/5 pointer-coarse:text-base/6 [&_p]:m-0"
@@ -1909,10 +1943,30 @@ export function TableOfCaptionsElement(
 }
 
 export const PageChromeKit = [
-  SectionBreakPlugin.configure({ component: SectionBreakElement }),
+  SectionBreakPlugin,
+  nodeView({
+    component: SectionBreakElement,
+    hydrate: 'eager',
+    type: SectionBreakPlugin.key,
+  }),
   PageFlowPlugin,
   BookmarkPlugin,
-  InlineCaptionPlugin.configure({ component: InlineCaptionElement }),
-  CrossRefPlugin.configure({ component: CrossRefElement }),
-  TableOfCaptionsPlugin.configure({ component: TableOfCaptionsElement }),
+  InlineCaptionPlugin,
+  nodeView({
+    component: InlineCaptionElement,
+    hydrate: 'eager',
+    type: InlineCaptionPlugin.key,
+  }),
+  CrossRefPlugin,
+  nodeView({
+    component: CrossRefElement,
+    hydrate: 'eager',
+    type: CrossRefPlugin.key,
+  }),
+  TableOfCaptionsPlugin,
+  nodeView({
+    component: TableOfCaptionsElement,
+    hydrate: 'eager',
+    type: TableOfCaptionsPlugin.key,
+  }),
 ];

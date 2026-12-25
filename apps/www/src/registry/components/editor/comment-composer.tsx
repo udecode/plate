@@ -45,6 +45,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useIsomorphicLayoutEffect,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -85,13 +86,17 @@ function CommentLinkElement(props: EditorElementProps<typeof LinkPlugin>) {
 const CommentComposerPlugins = [
   ...BasicMarksKit,
   LinkPlugin.configure({
-    component: CommentLinkElement,
     inputRules: [
       LinkRules.markdown(),
       LinkRules.autolink({ variant: 'paste' }),
       LinkRules.autolink({ variant: 'space' }),
       LinkRules.autolink({ variant: 'break' }),
     ],
+  }),
+  nodeView({
+    component: CommentLinkElement,
+    hydrate: 'eager',
+    type: LinkPlugin.key,
   }),
 ];
 

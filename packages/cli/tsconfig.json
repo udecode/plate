@@ -105,7 +105,7 @@
       "platejs/prompt-editor": [
         "../platejs/src/features/prompt-editor/index.ts"
       ],
-      "platejs/react": ["../platejs/src/subpaths/react/index.ts"],
+      "platejs/react": ["../platejs/src/react/index.ts"],
       "platejs/reference": ["../platejs/src/features/reference/index.ts"],
       "platejs/smart-chip": ["../platejs/src/smart-chip/index.ts"],
       "platejs/static": ["../platejs/src/static/index.ts"],

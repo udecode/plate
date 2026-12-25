@@ -63,10 +63,9 @@ const PLATE_CORE_ENGINE_PREFIXES = [
   'packages/platejs/src/dom/',
   'packages/platejs/src/history/',
   'packages/platejs/src/react/',
-  'packages/platejs/src/subpaths/node-view/',
-  'packages/platejs/src/subpaths/overlays/',
+  'packages/platejs/src/subpaths/decorations/react/',
+  'packages/platejs/src/subpaths/editor/react/',
   'packages/platejs/src/subpaths/roots/',
-  'packages/platejs/src/subpaths/react/',
   'packages/platejs/src/subpaths/anchors/react/',
   'packages/platejs/src/subpaths/foreign-surface/react/',
   'packages/platejs/src/subpaths/roots/react/',
@@ -85,7 +84,7 @@ const PLATE_SHARED_RUNTIME_PREFIXES = [
 const PLATE_LAYOUT_ONLY_PREFIXES = [
   'packages/platejs/src/pagination/',
   'packages/platejs/src/subpaths/pagination/',
-  'packages/platejs/src/subpaths/react/virtualized/',
+  'packages/platejs/src/subpaths/virtualized/react/',
 ];
 
 const matchesPrefix = (file, prefix) =>
@@ -276,7 +275,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'packages/platejs/src/features/table/',
       'packages/platejs/src/pagination/',
       'packages/platejs/src/subpaths/pagination/',
-      'packages/platejs/src/subpaths/react/virtualized/',
+      'packages/platejs/src/subpaths/virtualized/react/',
       ...PLATE_SHARED_RUNTIME_PREFIXES,
     ],
     specs: [

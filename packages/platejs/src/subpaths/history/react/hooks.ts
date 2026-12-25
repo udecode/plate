@@ -15,20 +15,12 @@ import {
   selectionGet,
 } from '../../../core';
 import { isHotkey, isComposingKeyEvent } from '../../../dom';
+import { recordFocusedRootEditable } from '../../../dom/roots/normalize';
 import {
   getMountedRootKeys,
   subscribeMountedRoots,
-  EditorReadOnlyContext,
-  recordFocusedRootEditable,
-} from '../../../react';
-import {
-  getMountedRootEditable,
-  getLastFocusedRootEditable,
-  getSavedRootSelection,
-  clampSelectionToRoot,
-  writeSelectionToMountedEditable,
-} from '../../../react/plate-view-lazy-shared';
-import { useContextOrControllerEditor } from '../../react/controller';
+} from '../../../dom/roots/state';
+import { useContextOrControllerEditor } from '../../../react/controller';
 import {
   useLatestRef,
   subscribeOptionalEditor,
@@ -36,15 +28,23 @@ import {
   useStore,
   EDITOR_DOM_RUNTIME,
   setLastFocusedEditor,
-} from '../../react/dom-state';
-import { resolveOptionalTargetEditor } from '../../react/refs';
-import { useCachedExternalStore } from '../../react/selectors';
+} from '../../../react/dom-state';
+import {
+  getMountedRootEditable,
+  getLastFocusedRootEditable,
+  getSavedRootSelection,
+  clampSelectionToRoot,
+  writeSelectionToMountedEditable,
+} from '../../../react/plate-view-lazy-shared';
+import { EditorReadOnlyContext } from '../../../react/plate-view-shared';
+import { resolveOptionalTargetEditor } from '../../../react/refs';
+import { useCachedExternalStore } from '../../../react/selectors';
 import {
   shouldHandleShortcut,
   isNativeTextControlTarget,
   hasOpenBlockingOverlay,
   matchShortcut,
-} from '../../react/shortcuts';
+} from '../../../react/shortcuts';
 import {
   subscribeEditorViewState,
   getEditorReadOnlyState,

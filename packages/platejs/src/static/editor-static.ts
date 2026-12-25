@@ -2,7 +2,6 @@ import { childrenGet, valueGet } from '../core';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
 import {
-  componentFacet,
   domElementSpecFacet,
   editOnlyFacet,
   injectFacet,
@@ -47,6 +46,7 @@ import {
   mergeAttributes,
   mergeStaticKits,
   type StaticKit,
+  staticComponents,
   staticKitFromEditor,
   staticRender,
   stripEditOnlyInjects,
@@ -145,9 +145,9 @@ function renderStaticDescendant(
 
   const renderedChildren = renderChildrenList(el.children);
   const schema = ctx.effectiveKit?.schema;
-  const component = ctx.effectiveKit?.plugins
-    .getFacet(componentFacet)
-    .get(el.type);
+  const component = ctx.effectiveKit
+    ? staticComponents(ctx.effectiveKit.plugins).get(el.type)
+    : undefined;
   const kitElementFn =
     ctx.effectiveKit &&
     editOnly(
@@ -228,7 +228,9 @@ function renderStaticDescendant(
   };
 
   const drawingPlugins = ctx.drawingKit?.plugins;
-  const drawingComponents = drawingPlugins?.getFacet(componentFacet);
+  const drawingComponents = drawingPlugins
+    ? staticComponents(drawingPlugins)
+    : undefined;
   const pluginKey = drawingPlugins?.pluginKeys.has(el.type)
     ? el.type
     : drawingPlugins?.pluginOrder.find(

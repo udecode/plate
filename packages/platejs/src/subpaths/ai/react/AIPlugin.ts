@@ -32,7 +32,6 @@ import {
   createAIDraftSession,
 } from '../../../features/ai/aiDraftSession';
 import { serializeMarkdown } from '../../../features/ai/copilotRuntime.internal';
-import { toReactPlugin } from '../../react/react-plugin-compat';
 
 type Value = readonly ElementNode[];
 
@@ -798,9 +797,8 @@ const BaseAIReactPlugin = definePlugin({
  * Manages draft parsing, detached previews, minimal-diff suggestions, and
  * comment range resolution.
  */
-export const AIPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseAIReactPlugin);
+// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
+export const AIPlugin = BaseAIReactPlugin;
 
 /** Type definition of `AIPlugin`. */
 export type AIDefinition = typeof AIPlugin;

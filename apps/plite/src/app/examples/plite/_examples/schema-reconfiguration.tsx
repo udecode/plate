@@ -14,7 +14,7 @@ import {
 import type { DOMSpec } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -148,7 +148,7 @@ const domSpec: DOMSpec = {
 };
 
 const stages = [
-  registryWidgetAdapter({
+  nodeViews({
     components: { 'content-card': ContentCard, probe: ProbeElement },
   }),
 ];
@@ -254,13 +254,13 @@ const SchemaReconfigurationExample = () => {
           aria-label="Primary root editor"
           id="schema-reconfiguration-main"
           domSpec={domSpec}
-          stages={stages}
+          features={stages}
         />
         <EditorContent
           aria-label="Named root editor"
           id="schema-reconfiguration-notes"
           domSpec={domSpec}
-          stages={stages}
+          features={stages}
           root="notes"
         />
       </div>

@@ -13,6 +13,7 @@ import {
   ListPlugin,
   ParagraphPlugin,
   useCreateEditor as useProductEditor,
+  nodeView,
 } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
 
@@ -28,8 +29,11 @@ const PlateSchemaDescriptorsExample = () => {
   const editor = useProductEditor({
     plugins: [
       HtmlPlugin,
-      ParagraphPlugin.configure({
-        component: 'article' as never,
+      ParagraphPlugin,
+      nodeView({
+        component: 'article' as any,
+        hydrate: 'eager',
+        type: ParagraphPlugin.key,
       }),
       BoldPlugin,
       FontSizePlugin,

@@ -10,7 +10,7 @@ import React, {
 import { nodeKey, selectionGet } from '../../../core';
 import type { PageLayoutSnapshot } from '../../../pagination';
 import { createPortal } from '../../../react/pagination-bridge';
-import { useEditableRef, useOptionalEditor } from '../../react';
+import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
 import { usePageLayout, usePageOfBlock, useResolvedEditableRef } from './hooks';
 import {
   acquireHostPageBoxStore,

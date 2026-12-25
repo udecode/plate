@@ -92,12 +92,12 @@ Use the React plugin when the editor renders the calendar popover.
 
 ```tsx
 import { DatePlugin } from 'platejs/date';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 
 import { DateElement } from '@/components/editor/date';
 
 export const editor = createEditor({
-  plugins: [DatePlugin.configure({ component: DateElement })],
+  plugins: [DatePlugin, nodeView({ component: DateElement, hydrate: 'eager', type: DatePlugin.key })],
 });
 ```
 

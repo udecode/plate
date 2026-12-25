@@ -276,7 +276,7 @@ export const HiddenContentBlocksContent = () => {
           placeholder="Write around hidden blocks..."
           ref={editableRef}
           domSpec={HIDDEN_CONTENT_DOM_SPEC}
-          stages={HIDDEN_CONTENT_STAGES}
+          features={HIDDEN_CONTENT_STAGES}
           spellCheck
         />
 

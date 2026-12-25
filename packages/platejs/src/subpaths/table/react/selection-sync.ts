@@ -16,7 +16,10 @@ import {
   TableMap,
   type TableSelection,
 } from '../../../features/table';
-import { useEditorEditableElement, useOptionalEditor } from '../../react';
+import {
+  useEditorEditableElement,
+  useOptionalEditor,
+} from '../../../react/primitives';
 import {
   buildPhysicalToOrdinalMap,
   escapeTableAttrValue,

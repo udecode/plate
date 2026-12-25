@@ -27,7 +27,7 @@ import {
 import {
   EditorElement,
   type EditorElementProps,
-  toReactPlugin,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -77,7 +77,7 @@ function getLinkedStageTone(value: string): string {
   return 'bg-muted text-muted-foreground';
 }
 
-export const LinkedViewPlugin = toReactPlugin(BaseLinkedViewPlugin);
+export const LinkedViewPlugin = BaseLinkedViewPlugin;
 
 const EMPTY_DATA_SOURCES: readonly DataSourceDefinition[] = [];
 
@@ -902,7 +902,10 @@ export function LinkedViewElement(
 }
 
 export const LinkedViewKit = [
-  LinkedViewPlugin.configure({
+  LinkedViewPlugin,
+  nodeView({
     component: LinkedViewElement,
+    hydrate: 'eager',
+    type: LinkedViewPlugin.key,
   }),
 ];

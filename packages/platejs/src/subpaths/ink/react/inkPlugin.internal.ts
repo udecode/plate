@@ -1,6 +1,12 @@
 import {
+  decorationFacet,
+  domEventFacet,
   getPluginViewStore,
   type InternalSession,
+  lifecycleFacet,
+  pluginStoreFacet,
+  provide,
+  slotFacet,
   type StateStore,
 } from '../../../core';
 import { getRawSession } from '../../../core/commit-pipeline';
@@ -18,7 +24,7 @@ import {
 } from '../../../features/ink';
 import { INK_IMAGE_RENDERER_PORT } from '../../../features/ink/inkImageRendererPort.internal';
 import { isValidInkBrush } from '../../../features/ink/lib/inkCodec.internal';
-import { toReactPlugin } from '../../react';
+import { withReactExtensions } from '../../../react/react-facets';
 import {
   addAnchoredInkMark,
   type InkAnchoredMarkInput,
@@ -408,48 +414,68 @@ const buildInkReactApi = (
 };
 
 /** React plugin for rendering and editing freehand ink overlays on a document. */
-export const InkPlugin = toReactPlugin(BaseInkPlugin, {
-  decorate: createInkStrokeTextDecoration(),
-  initialState: createDefaultInkViewState,
-  initialViewState: createDefaultInkViewState,
-  lifecycle: ({ editor }) => {
-    const ed = editor as Editor;
-    const rawSession = getRawSession(ed) as InternalSession | undefined;
-    if (!rawSession) return undefined;
-    const renderer = (
-      passages: readonly InkPassage[],
-      renderOptions: Readonly<{
-        maxSide: number;
-        priorMarkIds?: readonly string[];
-      }>
-    ) => renderInkPassageImages(ed, passages, renderOptions);
-    rawSession.registerPort(INK_IMAGE_RENDERER_PORT, renderer);
-    return () => {
-      rawSession.unregisterPort(INK_IMAGE_RENDERER_PORT, renderer);
-    };
-  },
-  on: {
-    keyDown: ({ editor, event }: any) => {
-      const ed = editor as Editor;
-      const api = getInkReactApi(ed);
+export const InkPlugin =
+  /*#__PURE__*/
+  withReactExtensions(BaseInkPlugin, () => [
+    provide(
+      pluginStoreFacet,
+      {
+        initialState: createDefaultInkViewState,
+        initialViewState: createDefaultInkViewState,
+        key: BaseInkPlugin.key,
+      },
+      { precedence: 'high' }
+    ),
+    provide(decorationFacet, {
+      decorate: createInkStrokeTextDecoration(),
+      pluginKey: BaseInkPlugin.key,
+    }),
+    provide(lifecycleFacet, {
+      key: BaseInkPlugin.key,
+      mount: ({ editor }) => {
+        const ed = editor;
+        const rawSession = getRawSession(ed) as InternalSession | undefined;
+        if (!rawSession) return undefined;
+        const renderer = (
+          passages: readonly InkPassage[],
+          renderOptions: Readonly<{
+            maxSide: number;
+            priorMarkIds?: readonly string[];
+          }>
+        ) => renderInkPassageImages(ed, passages, renderOptions);
+        rawSession.registerPort(INK_IMAGE_RENDERER_PORT, renderer);
+        return () => {
+          rawSession.unregisterPort(INK_IMAGE_RENDERER_PORT, renderer);
+        };
+      },
+    }),
+    provide(domEventFacet, {
+      on: {
+        keyDown: ({ editor, event }: any) => {
+          const ed = editor as Editor;
+          const api = getInkReactApi(ed);
 
-      return handleInkKeyDown({
-        editor: ed,
-        event,
-        getState: () => getInkViewStore(ed).get(),
-        setPicked: api.setPicked,
-        setTool: api.setTool,
-        swallowEmptyRemoves: true,
-        view: ed,
-      })
-        ? true
-        : undefined;
-    },
-  },
-  slots: {
-    runtimeDecorators: runtimeDecoratorOps,
-  },
-});
+          return handleInkKeyDown({
+            editor: ed,
+            event,
+            getState: () => getInkViewStore(ed).get(),
+            setPicked: api.setPicked,
+            setTool: api.setTool,
+            swallowEmptyRemoves: true,
+            view: ed,
+          })
+            ? true
+            : undefined;
+        },
+      },
+      pluginKey: BaseInkPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: runtimeDecoratorOps,
+      name: 'runtimeDecorators',
+      pluginKey: BaseInkPlugin.key,
+    }),
+  ]);
 
 const getInkReactApi = (editor: Editor): InkReactApi =>
   buildInkReactApi(editor, getInkViewStore(editor));

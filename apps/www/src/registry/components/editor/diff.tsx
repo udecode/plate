@@ -28,6 +28,7 @@ import {
   provide,
   getPluginStore,
   hasPlugin,
+  slotFacet,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -54,7 +55,6 @@ import {
   EditorContent,
   EditorRoot,
   type RenderNodeWrapper,
-  toReactPlugin,
   useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
@@ -68,7 +68,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { editorViewStages } from '@/registry/components/editor/editor';
+import { editorViewFeatures } from '@/registry/components/editor/editor';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 const urlChangeClassName = [
@@ -3325,7 +3325,7 @@ const createSplitDiffHighlight = () => {
     isCodeBlockType(element.type) ? null : [];
 
   return {
-    plugin: toReactPlugin(
+    plugin: [
       definePlugin({
         key: 'splitDiffHighlight',
         build() {
@@ -3503,8 +3503,12 @@ const createSplitDiffHighlight = () => {
           ];
         },
       }),
-      { slots: { wrapNodeChildren: wrapDiffCode } }
-    ),
+      provide(slotFacet, {
+        component: wrapDiffCode,
+        name: 'wrapNodeChildren',
+        pluginKey: 'splitDiffHighlight',
+      }),
+    ],
     setComparison: (next: Comparison) => {
       comparison = next;
       codeLayouts = codeLayoutsOf(next);
@@ -5052,7 +5056,7 @@ function SplitDiffView({
             >
               <EditorRoot editor={splitViews[pane]} readOnly>
                 <EditorContent
-                  stages={editorViewStages}
+                  features={editorViewFeatures}
                   aria-label={`${label} document`}
                   className={cn(
                     'overflow-x-auto',
@@ -6271,7 +6275,7 @@ export function DocumentDiff({
               readOnly
             >
               <EditorContent
-                stages={editorViewStages}
+                features={editorViewFeatures}
                 aria-label="Document diff"
                 className={cn(
                   isFrameless

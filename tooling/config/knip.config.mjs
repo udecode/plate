@@ -4,13 +4,11 @@ import {
 } from '../../packages/platejs/scripts/build-vnext.mjs';
 
 const plateSourceEntries = [
-  ...new Set([
-    ...Object.values({ ...PLATFORM_SOURCE_MAP, ...SUBPATH_SOURCE_MAP }).map(
+  ...new Set(
+    Object.values({ ...PLATFORM_SOURCE_MAP, ...SUBPATH_SOURCE_MAP }).map(
       (rel) => `src/${rel}!`
-    ),
-    // Native AX-W8 react entry while legacy subpaths/react/index.ts coexists until W9+W10.
-    'src/react/index.ts!',
-  ]),
+    )
+  ),
 ].sort();
 
 export default {

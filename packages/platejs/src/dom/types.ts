@@ -141,7 +141,6 @@ export interface WidgetHoleHooks {
   readonly externalTextLabels?: Readonly<Record<string, string>>;
   readonly hasWidgetComponent?: (element: ElementNode) => boolean;
   readonly hasWidgets?: () => boolean;
-  readonly isCleanTextOnlyWidget?: (element: ElementNode) => boolean;
   readonly isFrameworkNode?: (node: Node) => boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly onHoleAdded?: (hole: WidgetHoleInfo) => void;

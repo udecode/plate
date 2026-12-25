@@ -28,13 +28,13 @@ export function isEditableActiveTarget(
   editable: HTMLElement,
   active: Element | null | undefined
 ): boolean {
-  if (!active) return false;
-  if (active === editable) return true;
-  return (
-    isOwnEditableActive(editable, active) &&
-    !isInsideNonEditableDescendant(editable, active) &&
-    !active.closest('[data-foreign-surface]') &&
-    !isNativeTextControlElement(active)
+  return Boolean(
+    active &&
+    (active === editable ||
+      (isOwnEditableActive(editable, active) &&
+        !isInsideNonEditableDescendant(editable, active) &&
+        !active.closest('[data-foreign-surface]') &&
+        !FORM_CONTROL_TAGS.has(active.tagName)))
   );
 }
 

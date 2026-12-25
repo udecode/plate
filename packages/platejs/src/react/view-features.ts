@@ -3,23 +3,19 @@ import type { ComponentType, ReactNode } from 'react';
 import {
   defineFacet,
   type Editor,
-  type Plugin,
   type Facet,
+  type Plugin,
   type Precedence,
   provide,
 } from '../core';
 import type { MountedEditorHandle, MountOptions } from '../dom';
-import { registerMountedRootEditable } from '../dom/roots/state';
 import {
-  createHiddenBoundaryRegistry,
   type HiddenBoundaryRegistry,
   type NativeViewFacetCtx,
   type ResolvedViewProps,
   syncAttrs,
   VIEW_FACET_KIND,
 } from './plate-view-shared';
-import { attachLazyUnmountedBoundaryController } from './unmounted-boundary-controller';
-import { attachViewInteractions } from './view-interactions';
 
 /** Live view descriptor passed to `ViewFeature.mount` and `overlay` renderers. */
 export interface MountedView {
@@ -33,44 +29,57 @@ export interface MountedView {
 /**
  * Composable opt-in view feature attached per `<PlateView features={...}>` or via `viewFeature` facet.
  *
- * Built-in factories (`nestedRoots`, `hiddenBoundaries`, `externalText`, and `virtualized` from
- * `platejs/virtualized`) carry stable identities (`name` and `optionsKey`) so they can be
- * constructed inline during render without remounting `<PlateView>` or tearing down the feature;
- * callback options such as `nestedRoots({ onMount })` are invoked on mount and remain stable across
- * parent re-renders.
- *
- * Custom `ViewFeature` objects should either be memoized or provide a stable `name` and `optionsKey`
- * when `mount` is recreated per render. Changing a feature's options or identity updates or remounts
- * only that feature without remounting the enclosing editor view.
+ * Built-in factories (`nestedRoots`, `decorations`, `hiddenBoundaries`, `externalText`, and
+ * `virtualized` from `platejs/virtualized`) carry stable identities (`name` and `optionsKey`) so
+ * they can be constructed inline during render without remounting `<PlateView>` or tearing down
+ * the feature.
  */
 export interface ViewFeature {
+  readonly configure?: (ctx: NativeViewFacetCtx, editor: Editor) => void;
   readonly createHiddenBoundaryRegistry?: () => HiddenBoundaryRegistry;
   readonly mount: (view: MountedView) => () => void;
   readonly mountOptions?: Partial<
     Pick<
       MountOptions,
       | 'estimatedBlockSize'
+      | 'highlights'
+      | 'nestedRoots'
       | 'overscan'
+      | 'peerViews'
       | 'slotView'
       | 'toroidal'
       | 'viewportHeightPx'
       | 'virtualize'
     > &
-      Pick<ResolvedViewProps, 'boundaryController' | 'interactions'>
+      Pick<
+        ResolvedViewProps,
+        | 'boundaryController'
+        | 'components'
+        | 'editableChrome'
+        | 'externalTextHost'
+        | 'externalTextLabels'
+        | 'interactions'
+        | 'overlayHost'
+        | 'registry'
+        | 'rootComponent'
+        | 'tableView'
+      >
   >;
   readonly name?: string;
   readonly optionsKey?: string;
   readonly wrap?: ComponentType<{ readonly children?: ReactNode }>;
 }
 
+/** Shared opt-in `ViewFeature` list inherited by every `<PlateView>` / `<EditorContent>` in a React subtree. */
+export { EditorViewFeatures } from './plate-view-shared';
+
 const NOOP_UNMOUNT = () => {};
-const NOOP_MOUNT = () => NOOP_UNMOUNT;
 
 const baseViewFeature =
   /*#__PURE__*/
   defineFacet<ViewFeature>('platejs/react:viewFeature');
 
-/** Facet collecting opt-in `ViewFeature` values contributed by extensions. */
+/** Facet collecting opt-in `ViewFeature` values contributed by plugins. */
 export const viewFeature: Facet<ViewFeature> =
   /*#__PURE__*/
   Object.freeze({
@@ -90,21 +99,34 @@ export const viewFeature: Facet<ViewFeature> =
 
 /** Owns one overlay host element inside an editable and coalesces geometry reads until the next animation frame. */
 export class ManagedSlotHost {
-  readonly element: HTMLSpanElement;
-
+  private _element: HTMLSpanElement | null = null;
   private readonly editable: HTMLElement;
+  private readonly insideEditable: boolean;
 
-  constructor(editable: HTMLElement) {
+  constructor(editable: HTMLElement, insideEditable = false) {
     this.editable = editable;
-    const el = editable.ownerDocument.createElement('span');
-    syncAttrs(el, [
-      ['aria-hidden', 'true'],
-      ['contenteditable', 'false'],
-      ['data-editor-inactive-selection-host', 'true'],
-      ['data-editor-root-chrome-ignore', 'true'],
-    ]);
-    el.style.display = 'contents';
-    this.element = el;
+    this.insideEditable = insideEditable;
+  }
+
+  get element(): HTMLSpanElement {
+    if (!this._element) {
+      const el = this.editable.ownerDocument.createElement('span');
+      syncAttrs(el, [
+        ['aria-hidden', 'true'],
+        ['contenteditable', 'false'],
+        ['data-editor-decoration-widget', 'true'],
+        ['data-editor-overlay-host', 'true'],
+        ['data-editor-root-chrome-ignore', 'true'],
+      ]);
+      el.style.display = 'contents';
+      this._element = el;
+    }
+    return this._element;
+  }
+
+  dispose(): void {
+    this._element?.remove();
+    this._element = null;
   }
 
   mount(
@@ -127,7 +149,11 @@ export class ManagedSlotHost {
         measure();
       });
     };
-    editable.appendChild(element);
+    const parent =
+      !this.insideEditable && editable.parentElement
+        ? editable.parentElement
+        : editable;
+    parent.appendChild(element);
     measure();
     const unsub = subscribe(refresh);
     const ro = win?.ResizeObserver ? new win.ResizeObserver(refresh) : null;
@@ -167,7 +193,7 @@ const mountSingleOverlay = (
   const cleanup = render(host, view);
   return () => {
     cleanup();
-    host.element.remove();
+    host.dispose();
   };
 };
 
@@ -181,7 +207,10 @@ export const overlay: Facet<OverlayRenderer> =
       ctx: NativeViewFacetCtx
     ) => {
       for (const renderer of renderers) {
-        ctx.overlays.push({ mount: mountSingleOverlay, renderer });
+        ctx.features.push({
+          mount: (view) => mountSingleOverlay(renderer, view),
+          overlayKey: renderer,
+        });
       }
     },
   });
@@ -211,101 +240,5 @@ export function mountOverlays(
   const cleanups = renderers.map((render) => mountSingleOverlay(render, view));
   return () => {
     for (let i = cleanups.length - 1; i >= 0; i -= 1) cleanups[i]();
-  };
-}
-
-const mountDefaultNestedRoots = (view: MountedView): (() => void) =>
-  registerMountedRootEditable(view.editor, view.root ?? 'main', view.handle);
-
-/** Opt-in `ViewFeature` registering mounted nested roots for cross-root coordination. */
-export function nestedRoots(options?: {
-  readonly onMount?: (view: MountedView) => (() => void) | void;
-}): ViewFeature {
-  const onMount = options?.onMount;
-  return {
-    mount: onMount
-      ? (view) => {
-          const unreg = mountDefaultNestedRoots(view);
-          const extra = onMount(view);
-          return () => {
-            extra?.();
-            unreg();
-          };
-        }
-      : mountDefaultNestedRoots,
-    name: 'nestedRoots',
-    optionsKey: onMount ? 'onMount' : 'default',
-  };
-}
-
-/**
- * Opt-in `ViewFeature` supplying a per-view `HiddenBoundaryRegistry` and unmounted-boundary
- * selection/clipboard controller to both the editable host and node-view portals without pulling
- * viewport virtualization code.
- */
-export function hiddenBoundaries(): ViewFeature {
-  return {
-    createHiddenBoundaryRegistry,
-    mount: NOOP_MOUNT,
-    mountOptions: {
-      boundaryController: attachLazyUnmountedBoundaryController,
-      interactions: attachViewInteractions,
-    },
-    name: 'hiddenBoundaries',
-    optionsKey: 'default',
-  };
-}
-
-/** Opt-in `ViewFeature` attaching dynamic foreign-surface coordination for external text widgets (e.g. CodeMirror). */
-export function externalText(options?: {
-  readonly selector?: string;
-}): ViewFeature {
-  const selector = options?.selector ?? '[data-editor-external-text]';
-  return {
-    mount: (view) => {
-      const registered = new Map<HTMLElement, () => void>();
-      let disposed = false;
-      const sync = () => {
-        if (disposed) return;
-        const next = new Set(
-          view.editable.querySelectorAll<HTMLElement>(selector)
-        );
-        for (const [el, unreg] of [...registered]) {
-          if (!next.has(el)) {
-            registered.delete(el);
-            unreg();
-          }
-        }
-        for (const el of next) {
-          if (!registered.has(el)) {
-            registered.set(
-              el,
-              view.handle.foreignSurfaces.register({
-                element: el,
-                kind: 'external-text',
-              })
-            );
-          }
-        }
-      };
-      sync();
-      queueMicrotask(sync);
-      const win = view.editable.ownerDocument.defaultView;
-      const MO =
-        win?.MutationObserver ??
-        (typeof MutationObserver !== 'undefined'
-          ? MutationObserver
-          : undefined);
-      const observer = MO ? new MO(sync) : null;
-      observer?.observe(view.editable, { childList: true, subtree: true });
-      return () => {
-        disposed = true;
-        observer?.disconnect();
-        for (const unreg of registered.values()) unreg();
-        registered.clear();
-      };
-    },
-    name: 'externalText',
-    optionsKey: selector,
   };
 }

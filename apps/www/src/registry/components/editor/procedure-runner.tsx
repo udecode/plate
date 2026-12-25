@@ -16,6 +16,9 @@ import {
   type Value,
   nodesById,
   listMarker,
+  provide,
+  injectFacet,
+  slotFacet,
 } from 'platejs';
 import type { CalloutAction } from 'platejs/callout';
 import { detailsSetOpen } from 'platejs/details';
@@ -36,6 +39,7 @@ import {
   useCreateEditor,
   useEditor,
   useForeignSurface,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -1276,6 +1280,17 @@ export function ProcedureRunView({
         ...BasicMarksKit,
         ...IndentKit,
         ListPlugin.configure({
+          targetPlugins: [
+            PLUGINS.heading,
+            PLUGINS.paragraph,
+            PLUGINS.blockquote,
+            PLUGINS.codeBlock,
+            PLUGINS.details,
+            PLUGINS.image,
+            PLUGINS.upload,
+          ],
+        }),
+        provide(injectFacet, {
           inject: {
             isElement: true,
             nodeProps: {
@@ -1311,20 +1326,21 @@ export function ProcedureRunView({
               },
             },
           },
-          slots: { wrapNodeChildren: ProcedureBlockList },
-          targetPlugins: [
-            PLUGINS.heading,
-            PLUGINS.paragraph,
-            PLUGINS.blockquote,
-            PLUGINS.codeBlock,
-            PLUGINS.details,
-            PLUGINS.image,
-            PLUGINS.upload,
-          ],
+          pluginKey: ListPlugin.key,
+        }),
+        provide(slotFacet, {
+          component: ProcedureBlockList,
+          name: 'wrapNodeChildren',
+          pluginKey: ListPlugin.key,
         }),
         ...DetailsKit,
         ...CalloutKit,
-        FieldPlugin.configure({ component: ProcedureFieldElement }),
+        FieldPlugin,
+        nodeView({
+          component: ProcedureFieldElement,
+          hydrate: 'eager',
+          type: FieldPlugin.key,
+        }),
       ],
     },
     [frozenTemplate]

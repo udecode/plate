@@ -25,13 +25,13 @@ import {
   videoNormalizeUrl,
 } from 'platejs/media';
 import {
-  toReactPlugin,
   EditorElement,
   useEditor,
   useEditorReadOnly,
   usePath,
   usePluginStore,
   type EditorElementProps,
+  nodeView,
 } from 'platejs/react';
 import {
   type UploadFailure,
@@ -662,8 +662,7 @@ function ProgressBar({
 }
 
 export const UploadKit = [
-  toReactPlugin(UploadPlugin).configure({
-    component: UploadElement,
+  UploadPlugin.configure({
     initialState: {
       maxFiles: 5,
       onError: showUploadFailure,
@@ -697,6 +696,11 @@ export const UploadKit = [
         return url.href;
       },
     },
+  }),
+  nodeView({
+    component: UploadElement,
+    hydrate: 'eager',
+    type: UploadPlugin.key,
   }),
 ];
 

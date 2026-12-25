@@ -13,7 +13,7 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
-import { getPluginStore } from 'platejs';
+import { getPluginStore, provide, slotFacet } from 'platejs';
 import { type InkTool, inkMarks, inkRemove } from 'platejs/ink';
 import {
   InkContent,
@@ -435,11 +435,18 @@ const PLUGINS = [
   ...ListKit,
   ...CalloutKit,
   ...TableKit,
-  InkPlugin.configure({
-    slots: {
-      afterEditable: MagicPaperOverlay,
-      wrapContent: (p) => <InkContent {...p} />,
-    },
+  InkPlugin,
+  provide(slotFacet, {
+    component: MagicPaperOverlay,
+    name: 'afterEditable',
+    pluginKey: InkPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: (p: React.ComponentProps<typeof InkContent>) => (
+      <InkContent {...p} />
+    ),
+    name: 'wrapContent',
+    pluginKey: InkPlugin.key,
   }),
   M.BaseMagicHighlightPlugin,
 ];

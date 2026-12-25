@@ -1,27 +1,31 @@
-import {
-  type ReactPluginConfigOptions,
-  type ReactPluginHandle,
-  toReactPlugin,
-} from '../../react';
+import { type PluginHandle, provide, slotFacet } from '../../../core';
+import { withReactExtensions } from '../../../react/react-facets';
 import { PaginationContent } from './content';
 import { ReactPaginationBase } from './plugin-base';
 import type { PaginationState } from './types';
 
 /** Configuration options for the React pagination plugin. */
-export interface PaginationReactPluginConfigOptions extends ReactPluginConfigOptions {
+export interface PaginationReactPluginConfigOptions {
+  readonly enabled?: boolean;
   readonly initialState?: Partial<PaginationState>;
 }
 
 /** Typed plugin handle for the React pagination plugin. */
-export type PaginationReactPluginHandle =
-  ReactPluginHandle<PaginationReactPluginConfigOptions>;
+export type PaginationReactPluginHandle = PluginHandle<
+  PaginationReactPluginConfigOptions,
+  PaginationState
+>;
 
 /** React plugin enabling multi-page document layout, headers, footers, and zoom. */
-export const PaginationPlugin: PaginationReactPluginHandle = toReactPlugin(
-  ReactPaginationBase,
-  {
-    slots: {
-      wrapContent: PaginationContent,
-    },
-  }
-) as unknown as PaginationReactPluginHandle;
+export const PaginationPlugin: PaginationReactPluginHandle =
+  /*#__PURE__*/
+  withReactExtensions(
+    ReactPaginationBase as unknown as PaginationReactPluginHandle,
+    () => [
+      provide(slotFacet, {
+        component: PaginationContent,
+        name: 'wrapContent',
+        pluginKey: ReactPaginationBase.key,
+      }),
+    ]
+  );

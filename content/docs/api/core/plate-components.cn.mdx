@@ -361,6 +361,9 @@ export function FigureElement({
     >
       编辑器文字里的每次鼠标选区结束时调用一次，参数是最终的范围，在浏览器和编辑器写完选区之后调用。它在插件的 `on.pointerSelectionEnd` 处理函数之后运行。
     </APIItem>
+    <APIItem name="features" type="readonly ViewFeature[]" optional>
+      在首个输入事件前安装按需视图特性。可从 `platejs/react` 导入 `nestedRoots()`（跨 root 编辑）、`decorations()`（视图装饰）、`externalText()`（嵌入式文本编辑器）和 `hiddenBoundaries()`（虚拟化内容）。
+    </APIItem>
     <APIItem
       name="scrollSelectionIntoView"
       type="(editor, domRange) => void"

@@ -113,13 +113,43 @@ const waveAEntries = [
   },
   {
     name: 'publicReactPeer',
-    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { EditorContent, Plate } from './subpaths/react/index.ts'; export { createEditor, BaseParagraphPlugin, EditorContent, Plate };`,
+    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { EditorContent, Plate } from './react/index.ts'; export { createEditor, BaseParagraphPlugin, EditorContent, Plate };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {
     name: 'editorRootPeer',
     budget: 'publicReactPeer',
-    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { EditorContent, EditorRoot } from './subpaths/react/index.ts'; export { createEditor, BaseParagraphPlugin, EditorContent, EditorRoot };`,
+    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { EditorContent, EditorRoot } from './react/index.ts'; export { createEditor, BaseParagraphPlugin, EditorContent, EditorRoot };`,
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+  },
+  {
+    name: 'platejsReactCreateEditorPeer',
+    code: `import { createEditor, EditorContent, ParagraphPlugin, Plate } from './react/index.ts'; export { createEditor, EditorContent, ParagraphPlugin, Plate };`,
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+  },
+  {
+    name: 'platejsReactEditorRootPeer',
+    budget: 'platejsReactCreateEditorPeer',
+    code: `import { createEditor, EditorContent, EditorRoot, ParagraphPlugin } from './react/index.ts'; export { createEditor, EditorContent, EditorRoot, ParagraphPlugin };`,
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+  },
+  {
+    allowNodeView: true,
+    name: 'platejsReactCustomComponentPeer',
+    code: `import React from 'react'; import { createEditor, nodeView, ParagraphPlugin, Plate, PlateView } from './react/index.ts'; const CustomP = (props: any) => React.createElement('p', props.attributes, props.children); export const App = () => { const editor = createEditor({ plugins: [ParagraphPlugin, nodeView({ component: CustomP, hydrate: 'eager', type: ParagraphPlugin.key })] }); return React.createElement(Plate, { editor }, React.createElement(PlateView)); };`,
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+  },
+  {
+    allowNodeView: true,
+    name: 'platejsReactListPluginPeer',
+    code: `import React from 'react'; import { createEditor, ListPlugin, ParagraphPlugin, Plate, PlateView } from './react/index.ts'; export const App = () => { const editor = createEditor({ plugins: [ParagraphPlugin, ListPlugin] }); return React.createElement(Plate, { editor }, React.createElement(PlateView)); };`,
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+  },
+  {
+    allowHistoryRebase: true,
+    allowNodeView: true,
+    name: 'platejsReactCommentsPluginPeer',
+    code: `import React from 'react'; import { CommentsPlugin } from './subpaths/comments/react/index.ts'; import { createEditor, ParagraphPlugin, Plate, PlateView } from './react/index.ts'; export const App = () => { const editor = createEditor({ plugins: [ParagraphPlugin, CommentsPlugin] }); return React.createElement(Plate, { editor }, React.createElement(PlateView)); };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   // Charge the same budgets to public barrels and the paragraph harness.
@@ -268,7 +298,15 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
             )
               ? await measureSplit(entry)
               : { initialGzBytes: gzBytes, lazyChunks: 0 };
-            measuredByName.set(name, { maxKbGz, maxLazy, name, split, total });
+            measuredByName.set(name, {
+              allowHistoryRebase: Boolean(entry.allowHistoryRebase),
+              allowNodeView: Boolean(entry.allowNodeView),
+              maxKbGz,
+              maxLazy,
+              name,
+              split,
+              total,
+            });
           })
         );
       } catch (error) {
@@ -286,19 +324,27 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
       fail(`${res.name} bundle measurement failed: ${res.error.message}`);
       continue;
     }
-    const { maxKbGz, maxLazy, name, split, total } = res;
+    const {
+      allowHistoryRebase,
+      allowNodeView,
+      maxKbGz,
+      maxLazy,
+      name,
+      split,
+      total,
+    } = res;
     for (const path of total.retained) {
-      if (
-        /(?:^|\/)(?:view-stages\/[^/]+|dom\/input\/roots|cross-root-runtime|view-overlays|external-text-host|unmounted-boundary-runtime|legacy-renderers)\.tsx?$/u.test(
-          path
-        )
-      ) {
+      const optPattern = allowNodeView
+        ? /(?:^|\/)(?:view-stages\/[^/]+|dom\/input\/roots|cross-root-runtime|view-overlays|external-text-host|unmounted-boundary-runtime|legacy-renderers|node-wrappers|table-view|external-drop|decorations-host|decorations-compile|inactive-selection)\.tsx?$/u
+        : /(?:^|\/)(?:view-stages\/[^/]+|dom\/input\/roots|cross-root-runtime|view-overlays|external-text-host|unmounted-boundary-runtime|legacy-renderers|node-wrappers|node-slots|table-view|external-drop|decorations-host|decorations-compile|inactive-selection)\.tsx?$/u;
+      if (optPattern.test(path)) {
         fail(`${name} retains optional view code from ${path}`);
       }
       if (
-        /\/(?:history\/rebase|html\/(?:compiler|html-input|htmlDecode))\.tsx?$/u.test(
-          path
-        )
+        (allowHistoryRebase
+          ? /\/html\/(?:compiler|html-input|htmlDecode)\.tsx?$/u
+          : /\/(?:history\/rebase|html\/(?:compiler|html-input|htmlDecode))\.tsx?$/u
+        ).test(path)
       ) {
         fail(`${name} retains optional editor code from ${path}`);
       }

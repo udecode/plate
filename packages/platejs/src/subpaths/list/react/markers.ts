@@ -15,6 +15,8 @@ import {
   childrenGet,
   lastCommitGet,
   nodeKey,
+  provide,
+  slotFacet,
   toDOMNode,
   valueGet,
 } from '../../../core';
@@ -40,9 +42,11 @@ import {
   listUpsert,
 } from '../../../features/list/api';
 import { changedListMarkers } from '../../../features/list/lib/listNumbering.internal';
-import { useIsomorphicLayoutEffect } from '../../react/dom-state';
-import type { EditableSiblingProps } from '../../react/elements';
-import { toReactPlugin } from '../../react/react-plugin-compat';
+import { useIsomorphicLayoutEffect } from '../../../react/dom-state';
+import type { EditableSiblingProps } from '../../../react/element';
+import { nodeViews } from '../../../react/node-views-feature';
+import { withReactExtensions } from '../../../react/react-facets';
+import { provideViewFeature } from '../../../react/view-features';
 import { BaseListPlugin } from '../../root/base';
 
 const getListMarkerOverflowPx = (
@@ -220,12 +224,19 @@ function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
 /** React plugin for bulleted, numbered, and checklist blocks. */
 export const ListPlugin =
   /*#__PURE__*/
-  toReactPlugin(BaseListPlugin, {
-    slots: {
-      afterEditable: ListNumberWriter,
-      wrapNodeChildren: wrapListChildren,
-    },
-  });
+  withReactExtensions(BaseListPlugin, () => [
+    provideViewFeature(nodeViews()),
+    provide(slotFacet, {
+      component: ListNumberWriter,
+      name: 'afterEditable',
+      pluginKey: BaseListPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: wrapListChildren,
+      name: 'wrapNodeChildren',
+      pluginKey: BaseListPlugin.key,
+    }),
+  ]);
 
 export {
   type ListActiveOptions,

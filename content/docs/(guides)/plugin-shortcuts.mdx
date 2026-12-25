@@ -146,11 +146,10 @@ places, override the shortcut handler and return `false` when the browser
 should handle the key:
 
 ```tsx title="plugins/indent-plugin.tsx" showLineNumbers
-import { indentIncrease, nodesBlock } from 'platejs';
-import { IndentPlugin } from 'platejs/react';
+import { indentIncrease, nodesBlock, keymap } from 'platejs';
+import { IndentPlugin, withReactExtensions } from 'platejs/react';
 
-export const AppIndentPlugin = IndentPlugin.configure({
-  shortcuts: {
+export const AppIndentPlugin = withReactExtensions(IndentPlugin, () => [keymap(IndentPlugin.key, {
     tab: {
       keys: 'tab',
       handler: ({ editor }) => {
@@ -161,8 +160,7 @@ export const AppIndentPlugin = IndentPlugin.configure({
         return indentIncrease(editor);
       },
     },
-  },
-});
+  })]);
 ```
 
 With `IndentPlugin` as the only Tab owner, Tab in the first block is left to
@@ -176,15 +174,15 @@ Plugin shortcuts do not run in read-only, block-read-only, or authored preview v
 
 ```tsx title="plugins/viewer-comment-plugin.tsx" showLineNumbers
 import { CommentsPlugin } from 'platejs/comments/react';
+import { withReactExtensions } from 'platejs/react';
+import { keymap } from 'platejs';
 
-export const ViewerCommentsPlugin = CommentsPlugin.configure({
-  shortcuts: {
+export const ViewerCommentsPlugin = withReactExtensions(CommentsPlugin, () => [keymap(CommentsPlugin.key, {
     comment: {
       keys: 'mod+shift+m',
       readOnly: true,
     },
-  },
-});
+  })]);
 ```
 
 - Remapping `keys` or `priority` with `.configure()` preserves `readOnly: true`; replacing `handler` resets `readOnly` unless you set `readOnly: true` again.
@@ -196,15 +194,14 @@ export const ViewerCommentsPlugin = CommentsPlugin.configure({
 Configure a named shortcut to change its keys.
 
 ```tsx title="plugins/basic-marks.tsx" showLineNumbers
-import { BoldPlugin } from 'platejs/react';
+import { BoldPlugin, withReactExtensions } from 'platejs/react';
+import { keymap } from 'platejs';
 
-export const AppBoldPlugin = BoldPlugin.configure({
-  shortcuts: {
+export const AppBoldPlugin = withReactExtensions(BoldPlugin, () => [keymap(BoldPlugin.key, {
     toggle: {
       keys: 'mod+shift+b',
     },
-  },
-});
+  })]);
 ```
 
 A configured shortcut keeps each field you leave out.
@@ -212,13 +209,12 @@ A configured shortcut keeps each field you leave out.
 Set a shortcut to `null` to remove it.
 
 ```tsx title="plugins/basic-marks.tsx" showLineNumbers
-import { ItalicPlugin } from 'platejs/react';
+import { ItalicPlugin, withReactExtensions } from 'platejs/react';
+import { keymap } from 'platejs';
 
-export const AppItalicPlugin = ItalicPlugin.configure({
-  shortcuts: {
+export const AppItalicPlugin = withReactExtensions(ItalicPlugin, () => [keymap(ItalicPlugin.key, {
     toggle: null,
-  },
-});
+  })]);
 ```
 
 The `null` value removes `italic.toggle` from the compiled shortcut set.

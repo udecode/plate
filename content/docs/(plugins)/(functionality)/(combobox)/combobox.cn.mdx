@@ -143,17 +143,17 @@ export function HashtagElement(props: EditorElementProps<typeof HashtagPlugin>) 
 在插件的 `afterEditable` 插槽中挂载弹出框，该插槽会收到每个编辑器的 `editableRef`：
 
 ```tsx showLineNumbers
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { HashtagPlugin } from './hashtag-plugin';
 import { HashtagCombobox, HashtagElement } from './hashtag-components';
+import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
-    HashtagPlugin.configure({
-      component: HashtagElement,
-      slots: { afterEditable: HashtagCombobox },
-    }),
-  ],
+    HashtagPlugin,
+        nodeView({ component: HashtagElement, hydrate: 'eager', type: HashtagPlugin.key }),
+        provide(slotFacet, { component: HashtagCombobox, name: 'afterEditable', pluginKey: HashtagPlugin.key })
+    ],
 });
 ```
 

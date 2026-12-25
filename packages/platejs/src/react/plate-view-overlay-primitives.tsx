@@ -1,24 +1,18 @@
 import React, { useCallback, useLayoutEffect, useRef } from 'react';
 
-const PLACEHOLDER_BASE_ATTRS = {
-  'aria-hidden': true as const,
-  contentEditable: false as const,
-  'data-editor-placeholder': true as const,
-  style: {
-    display: 'block',
-    left: 0,
-    maxWidth: '100%',
-    overflowWrap: 'break-word',
-    pointerEvents: 'none',
-    position: 'absolute',
-    right: 0,
-    textDecoration: 'none',
-    top: 0,
-    userSelect: 'none',
-    width: '100%',
-  } as React.CSSProperties,
-  suppressContentEditableWarning: true,
-} as const;
+const PLACEHOLDER_STYLE: React.CSSProperties = {
+  display: 'block',
+  left: 0,
+  maxWidth: '100%',
+  overflowWrap: 'break-word',
+  pointerEvents: 'none',
+  position: 'absolute',
+  right: 0,
+  textDecoration: 'none',
+  top: 0,
+  userSelect: 'none',
+  width: '100%',
+};
 
 export const findPlaceholderEl = (root: HTMLElement | null) =>
   root?.querySelector<HTMLElement>('[data-editor-placeholder="true"]') ?? null;
@@ -27,7 +21,18 @@ export const renderPlaceholderEl = (
   render: (props: any) => React.ReactNode,
   ref: (el: HTMLElement | null) => void,
   children: string
-) => render({ attributes: { ...PLACEHOLDER_BASE_ATTRS, ref }, children });
+) =>
+  render({
+    attributes: {
+      'aria-hidden': true,
+      contentEditable: false,
+      'data-editor-placeholder': true,
+      ref,
+      style: PLACEHOLDER_STYLE,
+      suppressContentEditableWarning: true,
+    },
+    children,
+  });
 
 export const defaultRenderPlaceholder = ({
   attributes,

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { type Editor, useEditor } from '../../react';
+import { type Editor, useEditor } from '../../../react/primitives';
 import type { DocumentTitleBurstController } from '../document-mutations';
 import {
   createLocalDocumentSaver,

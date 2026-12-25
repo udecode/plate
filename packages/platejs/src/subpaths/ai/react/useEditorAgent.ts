@@ -37,11 +37,11 @@ import {
   readConfinedSuggestAgent,
 } from '../../../features/ai/webmcpConfinement.internal';
 import {
-  type RangeGeometry,
   useEditor,
   useIsomorphicLayoutEffect,
   useOptionalEditor,
-} from '../../react';
+} from '../../../react/primitives';
+import type { RangeGeometry } from '../../anchors/react/types';
 
 const isWebMCPProducerContext = (
   value: unknown

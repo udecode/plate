@@ -47,6 +47,9 @@ import {
   hasPlugin,
   pluginElementType,
   pluginShortcuts,
+  keymap,
+  provide,
+  slotFacet,
 } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import {
@@ -92,6 +95,7 @@ import {
   useEditorOverlayOpen,
   useEditorReadOnly,
   useEditorSelector,
+  withReactExtensions,
 } from 'platejs/react';
 import { BaseTablePlugin } from 'platejs/table';
 import * as React from 'react';
@@ -5077,8 +5081,8 @@ function DndRoot({ children, editableRef }: WrapRootProps) {
  * Block handles, the drop indicator, the keyboard block move and drops from
  * outside the editor (see `DndExternalDropProvider`).
  */
-export const DndPlugin = BaseReactDndPlugin.configure({
-  shortcuts: {
+export const DndPlugin = withReactExtensions(BaseReactDndPlugin, () => [
+  keymap(BaseReactDndPlugin.key, {
     copyBlockLink: {
       keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],
       handler: ({ editor }) => {
@@ -5110,11 +5114,17 @@ export const DndPlugin = BaseReactDndPlugin.configure({
         return dndBlockMenuOpeners.get(editor)?.() ?? false;
       },
     },
-  },
-  slots: {
-    afterEditable: DndAfterEditable,
-    wrapRoot: DndRoot,
-  },
-});
+  }),
+  provide(slotFacet, {
+    component: DndAfterEditable,
+    name: 'afterEditable',
+    pluginKey: BaseReactDndPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: DndRoot,
+    name: 'wrapRoot',
+    pluginKey: BaseReactDndPlugin.key,
+  }),
+]);
 
 export const DndKit = [DndPlugin];

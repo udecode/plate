@@ -3,19 +3,22 @@ import {
   type Editor as CoreEditor,
   type ElementNode,
   type Path,
+  decorationFacet,
   getPluginStore,
   isElementNode,
   type Descendant,
   isTextNode,
   type NodeKey,
   pluginOptions,
+  provide,
+  slotFacet,
   childrenGet,
   nodeGet,
   selectionGet,
   valueGet,
 } from '../../../core';
 import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
-import { toReactPlugin } from '../../react/react-plugin-compat';
+import { withReactExtensions } from '../../../react/react-facets';
 import { BaseCodeHighlightPlugin } from '../../root/base';
 
 type FastCodeHighlightToken = Readonly<{
@@ -424,139 +427,147 @@ function computeFastCodeBlockDecorations(
 /** React plugin providing fast syntax-highlight decorations inside code blocks. */
 export const CodeHighlightPlugin =
   /*#__PURE__*/
-  toReactPlugin(BaseCodeHighlightPlugin, {
-    slots: { runtimeDecorators: runtimeDecoratorOps },
-    decorate: {
-      observe: ({
-        editor,
-        refresh,
-      }: {
-        readonly editor: CoreEditor;
-        readonly refresh: (opts?: unknown) => void;
-      }) => {
-        const store = getPluginStore(editor, BaseCodeHighlightPlugin);
-        return store.subscribe(() => {
-          FAST_CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
-          const nodeKeys: NodeKey[] = [];
-          const collectSubtreeKeys = (node: Descendant): void => {
-            const key = editor.key(node);
-            if (key !== null && key !== undefined) nodeKeys.push(key);
-            if (isElementNode(node)) {
-              for (const child of node.children) {
-                collectSubtreeKeys(child);
-              }
-            }
-          };
-          const visit = (nodes: readonly Descendant[]): void => {
-            for (const node of nodes) {
-              if (!isElementNode(node)) continue;
-              if (isFastCodeBlockType(node.type)) {
-                collectSubtreeKeys(node);
-              } else if (node.children.length > 0) {
-                visit(node.children);
-              }
-            }
-          };
-          visit(childrenGet(editor));
-          const docRoots = valueGet(editor).roots;
-          if (docRoots) {
-            for (const rootNodes of Object.values(docRoots)) {
-              if (Array.isArray(rootNodes)) visit(rootNodes);
-            }
-          }
-          if (nodeKeys.length > 0) {
-            refresh({ nodeKeys });
-          }
-        });
-      },
-      read: ({
-        editor,
-        entry: [node, path],
-      }: {
-        readonly editor: CoreEditor;
-        readonly entry: readonly [Descendant, Path];
-      }): readonly FastCodeHighlightDecoration[] => {
-        const st = getPluginStore(
+  withReactExtensions(BaseCodeHighlightPlugin, () => [
+    provide(slotFacet, {
+      component: runtimeDecoratorOps,
+      name: 'runtimeDecorators',
+      pluginKey: BaseCodeHighlightPlugin.key,
+    }),
+    provide(decorationFacet, {
+      decorate: {
+        observe: ({
           editor,
-          BaseCodeHighlightPlugin
-        ).snapshot() as
-          | {
-              readonly defaultLanguage?: string | null;
-              readonly lowlight?: unknown;
+          refresh,
+        }: {
+          readonly editor: CoreEditor;
+          readonly refresh: (opts?: unknown) => void;
+        }) => {
+          const store = getPluginStore(editor, BaseCodeHighlightPlugin);
+          return store.subscribe(() => {
+            FAST_CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
+            const nodeKeys: NodeKey[] = [];
+            const collectSubtreeKeys = (node: Descendant): void => {
+              const key = editor.key(node);
+              if (key !== null && key !== undefined) nodeKeys.push(key);
+              if (isElementNode(node)) {
+                for (const child of node.children) {
+                  collectSubtreeKeys(child);
+                }
+              }
+            };
+            const visit = (nodes: readonly Descendant[]): void => {
+              for (const node of nodes) {
+                if (!isElementNode(node)) continue;
+                if (isFastCodeBlockType(node.type)) {
+                  collectSubtreeKeys(node);
+                } else if (node.children.length > 0) {
+                  visit(node.children);
+                }
+              }
+            };
+            visit(childrenGet(editor));
+            const docRoots = valueGet(editor).roots;
+            if (docRoots) {
+              for (const rootNodes of Object.values(docRoots)) {
+                if (Array.isArray(rootNodes)) visit(rootNodes);
+              }
             }
-          | undefined;
-        const opts = pluginOptions(editor, BaseCodeHighlightPlugin) as
-          | {
-              readonly defaultLanguage?: string | null;
-              readonly lowlight?: unknown;
+            if (nodeKeys.length > 0) {
+              refresh({ nodeKeys });
             }
-          | undefined;
-        const lowlight = st?.lowlight ?? opts?.lowlight ?? null;
-        if (
-          !lowlight ||
-          typeof lowlight !== 'object' ||
-          !('highlight' in lowlight) ||
-          typeof (lowlight as { readonly highlight?: unknown }).highlight !==
-            'function'
-        ) {
-          return FAST_CODE_HIGHLIGHT_EMPTY;
-        }
-        const defaultLanguage =
-          st?.defaultLanguage ?? opts?.defaultLanguage ?? null;
-        const validLowlight = lowlight as {
-          readonly highlight: (
-            language: string,
-            value: string
-          ) => { readonly children?: readonly unknown[] };
-          readonly registered?: (language: string) => boolean;
-        };
-
-        if (isElementNode(node) && isFastCodeBlockType(node.type)) {
-          const language =
-            (typeof node.language === 'string' && node.language
-              ? node.language
-              : typeof node.lang === 'string' && node.lang
-                ? node.lang
-                : null) ?? defaultLanguage;
-          return computeFastCodeBlockDecorations(
+          });
+        },
+        read: ({
+          editor,
+          entry: [node, path],
+        }: {
+          readonly editor: CoreEditor;
+          readonly entry: readonly [Descendant, Path];
+        }): readonly FastCodeHighlightDecoration[] => {
+          const st = getPluginStore(
             editor,
-            node,
-            path,
-            validLowlight,
-            language
-          ).all;
-        }
+            BaseCodeHighlightPlugin
+          ).snapshot() as
+            | {
+                readonly defaultLanguage?: string | null;
+                readonly lowlight?: unknown;
+              }
+            | undefined;
+          const opts = pluginOptions(editor, BaseCodeHighlightPlugin) as
+            | {
+                readonly defaultLanguage?: string | null;
+                readonly lowlight?: unknown;
+              }
+            | undefined;
+          const lowlight = st?.lowlight ?? opts?.lowlight ?? null;
+          if (
+            !lowlight ||
+            typeof lowlight !== 'object' ||
+            !('highlight' in lowlight) ||
+            typeof (lowlight as { readonly highlight?: unknown }).highlight !==
+              'function'
+          ) {
+            return FAST_CODE_HIGHLIGHT_EMPTY;
+          }
+          const defaultLanguage =
+            st?.defaultLanguage ?? opts?.defaultLanguage ?? null;
+          const validLowlight = lowlight as {
+            readonly highlight: (
+              language: string,
+              value: string
+            ) => { readonly children?: readonly unknown[] };
+            readonly registered?: (language: string) => boolean;
+          };
 
-        if (!isTextNode(node) || path.length < 2) {
-          return FAST_CODE_HIGHLIGHT_EMPTY;
-        }
-
-        for (let len = path.length - 1; len >= 1; len -= 1) {
-          const ancPath = path.slice(0, len);
-          const anc = nodeGet(editor, ancPath);
-          if (!anc || !isElementNode(anc)) continue;
-          if (isFastCodeBlockType(anc.type)) {
+          if (isElementNode(node) && isFastCodeBlockType(node.type)) {
             const language =
-              (typeof anc.language === 'string' && anc.language
-                ? anc.language
-                : typeof anc.lang === 'string' && anc.lang
-                  ? anc.lang
+              (typeof node.language === 'string' && node.language
+                ? node.language
+                : typeof node.lang === 'string' && node.lang
+                  ? node.lang
                   : null) ?? defaultLanguage;
-            const cached = computeFastCodeBlockDecorations(
+            return computeFastCodeBlockDecorations(
               editor,
-              anc,
-              ancPath,
+              node,
+              path,
               validLowlight,
               language
-            );
-            return (
-              cached.byLeafPath.get(path.join(',')) ?? FAST_CODE_HIGHLIGHT_EMPTY
-            );
+            ).all;
           }
-          if (!isFastCodeLineType(anc.type)) break;
-        }
 
-        return FAST_CODE_HIGHLIGHT_EMPTY;
+          if (!isTextNode(node) || path.length < 2) {
+            return FAST_CODE_HIGHLIGHT_EMPTY;
+          }
+
+          for (let len = path.length - 1; len >= 1; len -= 1) {
+            const ancPath = path.slice(0, len);
+            const anc = nodeGet(editor, ancPath);
+            if (!anc || !isElementNode(anc)) continue;
+            if (isFastCodeBlockType(anc.type)) {
+              const language =
+                (typeof anc.language === 'string' && anc.language
+                  ? anc.language
+                  : typeof anc.lang === 'string' && anc.lang
+                    ? anc.lang
+                    : null) ?? defaultLanguage;
+              const cached = computeFastCodeBlockDecorations(
+                editor,
+                anc,
+                ancPath,
+                validLowlight,
+                language
+              );
+              return (
+                cached.byLeafPath.get(path.join(',')) ??
+                FAST_CODE_HIGHLIGHT_EMPTY
+              );
+            }
+            if (!isFastCodeLineType(anc.type)) break;
+          }
+
+          return FAST_CODE_HIGHLIGHT_EMPTY;
+        },
       },
-    },
-  });
+      pluginKey: BaseCodeHighlightPlugin.key,
+    }),
+  ]);

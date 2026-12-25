@@ -1,13 +1,17 @@
 'use client';
 
-import { FormatPainterPlugin } from 'platejs/react';
+import { provide } from 'platejs';
+import { FormatPainterPlugin, reactRenderFacet } from 'platejs/react';
 
 export const FormatPainterKit = [
-  FormatPainterPlugin.configure({
+  FormatPainterPlugin,
+  provide(reactRenderFacet, {
+    pluginKey: FormatPainterPlugin.key,
     render: {
       contentAttributes: {
         className: 'data-[editor-format-painter]:cursor-crosshair',
       },
     },
+    type: FormatPainterPlugin.key,
   }),
 ] as const;

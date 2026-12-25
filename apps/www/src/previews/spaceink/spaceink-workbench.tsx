@@ -14,7 +14,7 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { valueGet } from 'platejs';
+import { valueGet, provide, slotFacet } from 'platejs';
 import {
   type InkBox,
   type InkBrush,
@@ -37,12 +37,12 @@ import {
   type EditorElementProps,
   EditorRoot,
   type RenderNodeWrapperProps,
-  toReactPlugin,
   useCreateEditor,
   useEditor,
   useEditorHistory,
   useEditorSelector,
   useViewStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -924,24 +924,31 @@ function SpaceInkDock({
 const SPACEINK_PLUGINS = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
-  InkPlugin.configure({
-    slots: {
-      wrapContent: (p) => (
-        <InkContent
-          {...p}
-          className="[--ink-highlight-blend:multiply] dark:[--ink-highlight-blend:screen]"
-        />
-      ),
-    },
+  InkPlugin,
+  provide(slotFacet, {
+    component: (p: React.ComponentProps<typeof InkContent>) => (
+      <InkContent
+        {...p}
+        className="[--ink-highlight-blend:multiply] dark:[--ink-highlight-blend:screen]"
+      />
+    ),
+    name: 'wrapContent',
+    pluginKey: InkPlugin.key,
   }),
-  toReactPlugin(M.BaseSpaceInkPocketPlugin).configure({
+  M.BaseSpaceInkPocketPlugin,
+  nodeView({
     component: SpaceInkPocketElement,
-    slots: {
-      wrapNode: {
-        component: SpaceInkBlockSlot,
-        match: ({ renderPath }) => renderPath.length === 1,
-      },
+    hydrate: 'eager',
+    type: M.BaseSpaceInkPocketPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: {
+      component: SpaceInkBlockSlot,
+      match: ({ renderPath }: { readonly renderPath: readonly number[] }) =>
+        renderPath.length === 1,
     },
+    name: 'wrapNode',
+    pluginKey: M.BaseSpaceInkPocketPlugin.key,
   }),
 ];
 

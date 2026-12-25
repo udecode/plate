@@ -54,12 +54,12 @@ import {
 import {
   type EditorElementProps,
   EditorRoot,
-  toReactPlugin,
   useCreateEditor,
   useEditor,
   useEditorHistory,
   useEditorSelector,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -147,19 +147,17 @@ const initState = () => ({
   streaming: false,
 });
 
-export const BoardFairiesPlugin = toReactPlugin(
-  definePlugin({
-    key: 'boardFairies',
-    build() {
-      return [
-        provide(pluginStoreFacet, {
-          key: 'boardFairies',
-          initialState: initState(),
-        }),
-      ];
-    },
-  })
-);
+export const BoardFairiesPlugin = definePlugin({
+  key: 'boardFairies',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'boardFairies',
+        initialState: initState(),
+      }),
+    ];
+  },
+});
 
 const initialDoc = () => ({
   children: [
@@ -866,7 +864,8 @@ const BoardFairiesKit = [
   ...BasicMarksKit,
   ...SuggestionKit,
   BoardFairiesPlugin,
-  BoardPlugin.configure({
+  BoardPlugin,
+  nodeView({
     component: (props: EditorElementProps<typeof BoardPlugin>) => (
       <BoardSurface
         {...props}
@@ -881,6 +880,8 @@ const BoardFairiesKit = [
         <FairiesOverlay />
       </BoardSurface>
     ),
+    hydrate: 'eager',
+    type: BoardPlugin.key,
   }),
   ...BoardShapeKit,
 ];

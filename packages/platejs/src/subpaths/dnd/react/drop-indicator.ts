@@ -5,11 +5,9 @@ import {
   subscribeDropIndicator,
   readDropIndicator,
 } from '../../../dom';
-import {
-  ViewEditableContext,
-  useOptionalEditor as useCoreOptionalEditor,
-} from '../../../react';
-import { NOOP } from '../../react/dom-state';
+import { NOOP } from '../../../react/dom-state';
+import { ViewEditableContext } from '../../../react/plate-view';
+import { useOptionalEditor as useCoreOptionalEditor } from '../../../react/primitives';
 
 /** Subscribes to the active low-level DOM drop indicator for the editor. */
 export function useDropIndicator(): DropIndicator | null {

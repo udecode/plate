@@ -137,12 +137,12 @@ npm install platejs
 
 ```tsx
 import { FieldPlugin } from 'platejs/field/react';
-import { useCreateEditor } from 'platejs/react';
+import { useCreateEditor, nodeView } from 'platejs/react';
 
 import { FieldElement } from '@/components/editor/field';
 
 const editor = useCreateEditor({
-  plugins: [FieldPlugin.configure({ component: FieldElement })],
+  plugins: [FieldPlugin, nodeView({ component: FieldElement, hydrate: 'eager', type: FieldPlugin.key })],
 });
 ```
 
@@ -389,7 +389,7 @@ Set `fillRole` to open a fill-only view of one role. The editor then takes answe
 
 ```tsx
 import { FieldPlugin } from 'platejs/field/react';
-import { useCreateEditor } from 'platejs/react';
+import { useCreateEditor, nodeView } from 'platejs/react';
 
 import { FieldElement } from '@/components/editor/field';
 
@@ -397,11 +397,9 @@ const editor = useCreateEditor({
   initialValue: template,
   plugins: [
     // ...otherPlugins,
-    FieldPlugin.configure({
-      component: FieldElement,
-      initialState: { fillRole: 'tenant' },
-    }),
-  ],
+    FieldPlugin.configure({ initialState: { fillRole: 'tenant' } }),
+      nodeView({ component: FieldElement, hydrate: 'eager', type: FieldPlugin.key })
+],
 });
 ```
 

@@ -1,5 +1,4 @@
 import {
-  componentFacet,
   contributionFacet,
   decorationFacet,
   editOnlyFacet,
@@ -33,6 +32,7 @@ import {
   EMPTY_STATIC_KIT,
   isLiveEditor,
   isReactHookContextError,
+  staticComponents,
   staticKitFromEditor,
   staticRender,
   validateStaticDocument,
@@ -176,9 +176,9 @@ function renderStaticHtmlSync(
       scan(children);
     }
     const effEditOnly = effectiveKit.plugins.getFacet(editOnlyFacet);
-    const effComponents = effectiveKit.plugins.getFacet(componentFacet);
+    const effComponents = staticComponents(effectiveKit.plugins);
     const effSlots = effectiveKit.plugins.getFacet(slotFacet);
-    const peerComponents = peers?.plugins.getFacet(componentFacet);
+    const peerComponents = peers ? staticComponents(peers.plugins) : undefined;
     const peerSlots = peers?.plugins.getFacet(slotFacet);
     for (const key of effectiveKit.plugins.pluginOrder) {
       const hasPeer = peers?.plugins.pluginKeys.has(key);
@@ -217,7 +217,9 @@ function renderStaticHtmlSync(
     }
   }
   const effSlots = effectiveKit?.plugins.getFacet(slotFacet);
-  const effComponents = effectiveKit?.plugins.getFacet(componentFacet);
+  const effComponents = effectiveKit
+    ? staticComponents(effectiveKit.plugins)
+    : undefined;
   const effDecorations = effectiveKit?.plugins.getFacet(decorationFacet);
   const effRenderStatic = effectiveKit?.plugins.getFacet(renderStaticFacet);
   const rich =
@@ -243,7 +245,7 @@ function renderStaticHtmlSync(
       ),
       diagnostics,
     }));
-  const peerComponents = peers?.plugins.getFacet(componentFacet);
+  const peerComponents = peers ? staticComponents(peers.plugins) : undefined;
   const component =
     options?.component ??
     (rich &&

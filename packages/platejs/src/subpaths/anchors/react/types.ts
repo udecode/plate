@@ -2,7 +2,7 @@ import type { RefObject } from 'react';
 
 import type { Range, NodeKey, Path, TextQuoteAnchor } from '../../../core';
 import type { ViewportRect } from '../../../dom/geometry';
-import type { Editor } from '../../react/types';
+import type { Editor } from '../../../react/types';
 
 /** Measured bounding rect, clip bounds, scale, and padding origin for an anchored node. */
 export interface AnchorGeometry extends ViewportRect {

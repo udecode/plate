@@ -1,4 +1,3 @@
-import { toReactPlugin } from '../../react/react-plugin-compat';
 import {
   BaseParagraphPlugin,
   BaseHeadingPlugin,
@@ -28,135 +27,84 @@ import {
   BaseBookmarkPlugin,
 } from '../../root/base';
 
+/* oxlint-disable plate/no-second-name -- v54 compatibility React plugin aliases kept under v54 scope freeze; expires 2027-02-28; approved zbeyens */
 /** React plugin for paragraph blocks. */
-export const ParagraphPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseParagraphPlugin);
+export const ParagraphPlugin = BaseParagraphPlugin;
 
 /** React plugin for heading blocks. */
-export const HeadingPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseHeadingPlugin);
+export const HeadingPlugin = BaseHeadingPlugin;
 
 /** React plugin for blockquote blocks. */
-export const BlockquotePlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseBlockquotePlugin);
+export const BlockquotePlugin = BaseBlockquotePlugin;
 
 /** React plugin for fenced code blocks. */
-export const CodeBlockPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseCodeBlockPlugin);
+export const CodeBlockPlugin = BaseCodeBlockPlugin;
 
 /** React plugin for inline hyperlink elements. */
-export const LinkPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseLinkPlugin);
+export const LinkPlugin = BaseLinkPlugin;
 
 /** React plugin for horizontal rule divider blocks. */
-export const HorizontalRulePlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseHorizontalRulePlugin);
+export const HorizontalRulePlugin = BaseHorizontalRulePlugin;
 
 /** React plugin for bold text marks. */
-export const BoldPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseBoldPlugin);
+export const BoldPlugin = BaseBoldPlugin;
 
 /** React plugin for italic text marks. */
-export const ItalicPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseItalicPlugin);
+export const ItalicPlugin = BaseItalicPlugin;
 
 /** React plugin for underline text marks. */
-export const UnderlinePlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseUnderlinePlugin);
+export const UnderlinePlugin = BaseUnderlinePlugin;
 
 /** React plugin for strikethrough text marks. */
-export const StrikethroughPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseStrikethroughPlugin);
+export const StrikethroughPlugin = BaseStrikethroughPlugin;
 
 /** React plugin for inline code marks. */
-export const CodePlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseCodePlugin);
+export const CodePlugin = BaseCodePlugin;
 
 /** React plugin for highlighted text marks. */
-export const HighlightPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseHighlightPlugin);
+export const HighlightPlugin = BaseHighlightPlugin;
 
 /** React plugin for inline keyboard shortcut marks. */
-export const KbdPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseKbdPlugin);
+export const KbdPlugin = BaseKbdPlugin;
 
 /** React plugin for subscript and superscript text marks. */
-export const ScriptPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseScriptPlugin);
+export const ScriptPlugin = BaseScriptPlugin;
 
 /** React plugin for block text alignment. */
-export const TextAlignPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseTextAlignPlugin);
+export const TextAlignPlugin = BaseTextAlignPlugin;
 
 /** React plugin for block indentation and first-line indents. */
-export const IndentPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseIndentPlugin);
+export const IndentPlugin = BaseIndentPlugin;
 
 /** React plugin for text foreground color marks. */
-export const FontColorPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseFontColorPlugin);
+export const FontColorPlugin = BaseFontColorPlugin;
 
 /** React plugin for text background color marks. */
-export const FontBackgroundColorPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseFontBackgroundColorPlugin);
+export const FontBackgroundColorPlugin = BaseFontBackgroundColorPlugin;
 
 /** React plugin for text font family marks. */
-export const FontFamilyPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseFontFamilyPlugin);
+export const FontFamilyPlugin = BaseFontFamilyPlugin;
 
 /** React plugin for text font size marks. */
-export const FontSizePlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseFontSizePlugin);
+export const FontSizePlugin = BaseFontSizePlugin;
 
 /** React plugin for clearing formatting and changing text capitalization. */
-export const FormattingPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseFormattingPlugin);
+export const FormattingPlugin = BaseFormattingPlugin;
 
 /** React plugin for paragraph line height and spacing. */
-export const LineHeightPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseLineHeightPlugin);
+export const LineHeightPlugin = BaseLineHeightPlugin;
 
 /** React plugin for pagination flow properties such as keep-with-next and page breaks. */
-export const PageFlowPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BasePageFlowPlugin);
+export const PageFlowPlugin = BasePageFlowPlugin;
 
 /** React plugin for paragraph border styling. */
-export const ParagraphBorderPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseParagraphBorderPlugin);
+export const ParagraphBorderPlugin = BaseParagraphBorderPlugin;
 
 /** React plugin for paragraph background shading. */
-export const ParagraphShadingPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseParagraphShadingPlugin);
+export const ParagraphShadingPlugin = BaseParagraphShadingPlugin;
 
 /** React plugin for named document bookmarks and anchor links. */
-export const BookmarkPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseBookmarkPlugin);
+export const BookmarkPlugin = BaseBookmarkPlugin;
 
 export {
   blockquoteInsert,

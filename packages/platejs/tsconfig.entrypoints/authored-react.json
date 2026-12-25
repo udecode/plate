@@ -28,7 +28,7 @@
       "path": "./core.json"
     },
     {
-      "path": "./react.json"
+      "path": "./react-core.json"
     }
   ]
 }

@@ -2018,6 +2018,97 @@ function historyCapability(
       };
 
       const port = linear ? Object.assign(linear.instance.api, api) : api;
+      Object.defineProperty(port, 'wrapForView', {
+        configurable: true,
+        value: (
+          wrapPlainPort: (
+            raw: object,
+            overrides: Record<PropertyKey, unknown>
+          ) => unknown,
+          view: unknown,
+          isBlocked: () => boolean,
+          hasActiveProjection: () => boolean,
+          getActiveProjectionMode: () => unknown,
+          isDead: () => boolean,
+          trackCleanup: (fn: () => void) => () => void,
+          runInWriteGate: <R>(fn: () => R) => R
+        ) => {
+          const raw = port as any;
+          const noop = () => {};
+          const admin =
+            <A extends unknown[], R>(fn: ((...a: A) => R) | undefined, fb: R) =>
+            (...args: A): R =>
+              isBlocked() || hasActiveProjection() || !fn
+                ? fb
+                : runInWriteGate(() => fn.apply(raw, args));
+          const allowed = (
+            dir: 'redo' | 'undo',
+            opts?: Readonly<Record<string, unknown>>
+          ) => !isBlocked() && (raw.allowsReplay?.(view, dir, opts) ?? true);
+          const blk = <R extends string>(reason: R) =>
+            ({ reason, status: 'blocked' }) as const;
+          const blocked = blk('read-only');
+          const replay = (
+            dir: 'redo' | 'undo',
+            opts?: Readonly<Record<string, unknown>>
+          ) => {
+            const access = allowed(dir, opts);
+            if (access === 'unavailable') {
+              return {
+                settled: Promise.resolve(blocked),
+                status: 'pending',
+              } as const;
+            }
+            const fn = raw[`${dir}Result`];
+            return access && fn ? runInWriteGate(() => fn(opts)) : blocked;
+          };
+          const dirFn =
+            (dir: 'redo' | 'undo', run: boolean) =>
+            (opts?: Readonly<Record<string, unknown>>) =>
+              allowed(dir, opts) === true &&
+              (run
+                ? runInWriteGate(() => raw[dir](opts))
+                : raw[dir === 'undo' ? 'canUndo' : 'canRedo'](opts));
+          const { restore, subscribe, toJSON } = raw;
+          return wrapPlainPort(raw, {
+            canRedo: dirFn('redo', false),
+            canUndo: dirFn('undo', false),
+            clear: admin(raw.clear, undefined),
+            record: (
+              effect: unknown,
+              value: unknown,
+              opts?: Readonly<Record<string, unknown>>
+            ) =>
+              isBlocked() || Boolean(getActiveProjectionMode())
+                ? blk('readOnly')
+                : (runInWriteGate(() => raw.record?.(effect, value, opts)) ??
+                  blk('unavailable')),
+            recordEffect: admin(raw.recordEffect, undefined),
+            redo: dirFn('redo', true),
+            redoResult:
+              raw.redoResult &&
+              ((o?: Readonly<Record<string, unknown>>) => replay('redo', o)),
+            register: admin(raw.register, noop),
+            ...(restore && { restore: admin(restore, false) }),
+            ...(subscribe && {
+              subscribe: (l: () => void) =>
+                isDead()
+                  ? noop
+                  : trackCleanup(subscribe(() => !isDead() && l())),
+            }),
+            ...(toJSON && {
+              toJSON: () =>
+                hasActiveProjection()
+                  ? { redos: [], schema: {}, undos: [], version: 9 }
+                  : toJSON(),
+            }),
+            undo: dirFn('undo', true),
+            undoResult:
+              raw.undoResult &&
+              ((o?: Readonly<Record<string, unknown>>) => replay('undo', o)),
+          });
+        },
+      });
       HISTORY_STATE_BY_PORT.set(port, state);
       if (!linear) host.registerPort(HistoryReplayPort, port);
 

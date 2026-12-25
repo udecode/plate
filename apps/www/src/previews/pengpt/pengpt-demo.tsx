@@ -28,6 +28,7 @@ import {
   useEditor,
   useEditorSelector,
   useViewStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -586,7 +587,12 @@ export default function PenGptDemo() {
     plugins: [
       ...BasicBlocksKit,
       ...InkKit,
-      PenSheetPlugin.configure({ component: PenSheetElement }),
+      PenSheetPlugin,
+      nodeView({
+        component: PenSheetElement,
+        hydrate: 'eager',
+        type: PenSheetPlugin.key,
+      }),
     ],
     userId: 'alice',
   });

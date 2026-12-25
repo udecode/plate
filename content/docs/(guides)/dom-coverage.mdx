@@ -10,28 +10,42 @@ DOM coverage boundaries let Plate keep model content selectable and copyable whe
 A plugin element component receives `slots.contentBoundary` and `slots.children`. Wrap the hidden part of an element with a boundary and tell Plate which children it covers. This example assumes an application `SectionPlugin` with a `collapsed` property, a heading as its first child, and an `openSection` action that clears that property.
 
 ```tsx showLineNumbers
-const CollapsibleSectionPlugin = SectionPlugin.configure({
-  component: ({ attributes, editor, element, slots }) => (
-    <section {...attributes}>
-      {slots.children({ from: 0, to: 0 })}
-      {slots.contentBoundary({
-        mounted: !element.collapsed,
-        onMaterialize: () => openSection(editor.key(element)),
-        renderPlaceholder: ({ materialize }) => (
-          <button onClick={materialize} type="button">
-            Show section
-          </button>
-        ),
-        scope: {
-          from: 1,
-          to: element.children.length - 1,
-          type: 'children',
-        },
-        selectionPolicy: 'materialize',
-      })}
-    </section>
-  ),
-});
+import { definePlugin } from 'platejs';
+import {
+  type EditorElementProps,
+  nodeView,
+  withReactExtensions,
+} from 'platejs/react';
+
+const SectionPlugin = definePlugin({ key: 'section', build: () => [] });
+declare function openSection(id: string): void;
+
+const CollapsibleSectionPlugin = withReactExtensions(SectionPlugin, () => [
+  nodeView({
+    component: ({ attributes, editor, element, slots }: EditorElementProps) => (
+      <section {...attributes}>
+        {slots.children({ from: 0, to: 0 })}
+        {slots.contentBoundary({
+          mounted: !element.collapsed,
+          onMaterialize: () => openSection(editor.key(element)),
+          renderPlaceholder: ({ materialize }) => (
+            <button onClick={materialize} type="button">
+              Show section
+            </button>
+          ),
+          scope: {
+            from: 1,
+            to: element.children.length - 1,
+            type: 'children',
+          },
+          selectionPolicy: 'materialize',
+        })}
+      </section>
+    ),
+    hydrate: 'eager',
+    type: SectionPlugin.key,
+  }),
+]);
 ```
 
 Use `scope: { type: 'children', from, to }` when the boundary covers child nodes. Omitting `to` defaults it to `from` (covering only that single child index), so pass `to: element.children.length - 1` to cover all remaining children. Use `scope: { type: 'self' }` when the whole element is hidden by app chrome.

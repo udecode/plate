@@ -52,6 +52,8 @@ import {
   selectionNodeEntries,
   hasPlugin,
   pluginShortcuts,
+  provide,
+  slotFacet,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -87,6 +89,7 @@ import {
   textAlignClear,
   textAlignSet,
   underlineIsActive,
+  nodeView,
 } from 'platejs/react';
 import {
   countTableLeadingHeaderRows,
@@ -3024,13 +3027,29 @@ function ActiveTableOverlay() {
 }
 
 export const TableKit = [
-  TablePlugin.configure({
+  TablePlugin.configure({ initialState: { defaultTableWidth: null } }),
+  nodeView({
     component: TableElement,
-    initialState: { defaultTableWidth: null },
-    slots: { afterEditable: TableActiveOverlay },
+    hydrate: 'eager',
+    type: TablePlugin.key,
   }),
-  TableRowPlugin.configure({ component: TableRowElement }),
-  TableCellPlugin.configure({ component: TableCellElement }),
+  provide(slotFacet, {
+    component: TableActiveOverlay,
+    name: 'afterEditable',
+    pluginKey: TablePlugin.key,
+  }),
+  TableRowPlugin,
+  nodeView({
+    component: TableRowElement,
+    hydrate: 'eager',
+    type: TableRowPlugin.key,
+  }),
+  TableCellPlugin,
+  nodeView({
+    component: TableCellElement,
+    hydrate: 'eager',
+    type: TableCellPlugin.key,
+  }),
 ];
 
 function BorderIcon({

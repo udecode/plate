@@ -751,9 +751,14 @@ export function checkUiOverlaySource(
 
     if (
       DND_FILES.has(normalized) &&
-      ts.isPropertyAssignment(node) &&
-      getPropertyName(node.name) === 'shortcuts' &&
-      hasOpenBlockMenuShortcutBinding(node.initializer)
+      ((ts.isPropertyAssignment(node) &&
+        getPropertyName(node.name) === 'shortcuts' &&
+        hasOpenBlockMenuShortcutBinding(node.initializer)) ||
+        (ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === 'keymap' &&
+          node.arguments.length >= 2 &&
+          hasOpenBlockMenuShortcutBinding(node.arguments[1])))
     ) {
       dndBindsOpenBlockMenu = true;
     }

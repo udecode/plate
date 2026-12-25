@@ -14,7 +14,7 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
-} from '../../react';
+} from '../../../react/primitives';
 import {
   findTablePathByKeyOrElement,
   isRtlDomElement,

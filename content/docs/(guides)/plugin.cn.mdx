@@ -117,13 +117,10 @@ const CustomBoldPlugin = definePlugin({ key: "customBold", build() { return [sch
 例如，您可以定义当用户在空标题中按`Enter`或在块引用开头按`Backspace`时发生的情况。
 
 ```ts
-import { HeadingPlugin } from "platejs/react";
+import { HeadingPlugin, withReactExtensions } from "platejs/react";
+import { provide, editingRuleFacet } from 'platejs';
 
-HeadingPlugin.configure({
-  rules: {
-    break: { empty: "reset" },
-  },
-});
+withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: { empty: "reset" }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 完整规则列表和可用操作请见[插件规则指南](/docs/plugin-rules)。
@@ -375,12 +372,12 @@ const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
 
 ```tsx
 import { BaseFindPlugin } from 'platejs/find';
+import { withReactExtensions } from 'platejs/react';
+import { provide, decorationFacet } from 'platejs';
 
-const FindPlugin = BaseFindPlugin.configure({
-  decorate: {
+const FindPlugin = withReactExtensions(BaseFindPlugin, () => [provide(decorationFacet, { decorate: {
     attributes: { className: 'rounded-sm bg-yellow-200' },
-  },
-});
+  }, pluginKey: BaseFindPlugin.key })]);
 ```
 
 需要按范围决定样式时，使用接收推断插件上下文、`entry` 和 `decoration` 的纯函数。
@@ -548,9 +545,9 @@ const editor = createEditor({
 });
 ```
 
-### 闭合键校验与 `toReactPlugin`
+### 闭合键校验与 `withReactExtensions`
 
-`definePlugin`、`.configure()` 和 `toReactPlugin()` 在运行时遇到未知字段会抛出 `TypeError`。在 copied kit 和应用代码中，直接在插件上配置 `component` 或已有字段即可；只有将无头基础插件提升为可复用的 React 层描述符或添加 React 专用字段时，才使用 `toReactPlugin()`。
+`definePlugin` 和 `.configure()` 在运行时遇到未知字段会抛出 `TypeError`。在 copied kit 和应用代码中，直接在插件数组中组合 `nodeView()`、`markView()`、`keymap()` 和 `provide(...)`；需要在保留 `.key` 和 `.configure()` 的前提下发布可复用的 React 层描述符时，使用 `withReactExtensions(base, () => [...])`。
 
 ## 另请参阅
 

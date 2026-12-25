@@ -25,6 +25,8 @@ import {
   transferMove,
   RemoveNodes,
   hasPlugin,
+  provide,
+  slotFacet,
 } from 'platejs';
 import {
   BaseColumnGroupPlugin,
@@ -39,13 +41,13 @@ import {
 } from 'platejs/column';
 import { BaseLockPlugin, containsLocked, isLocked } from 'platejs/lock';
 import {
-  toReactPlugin,
   type Editor,
   type EditorElementProps,
   EditorElement,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -878,9 +880,21 @@ const REMOVED_GROUP_STATE = {
 };
 
 export const ColumnKit = [
-  toReactPlugin(ColumnGroupPlugin).configure({
+  ColumnGroupPlugin,
+  nodeView({
     component: ColumnGroupElement,
-    slots: { afterEditable: ColumnFloatingToolbarOverlay },
+    hydrate: 'eager',
+    type: ColumnGroupPlugin.key,
   }),
-  toReactPlugin(ColumnItemPlugin).configure({ component: ColumnElement }),
+  provide(slotFacet, {
+    component: ColumnFloatingToolbarOverlay,
+    name: 'afterEditable',
+    pluginKey: ColumnGroupPlugin.key,
+  }),
+  ColumnItemPlugin,
+  nodeView({
+    component: ColumnElement,
+    hydrate: 'eager',
+    type: ColumnItemPlugin.key,
+  }),
 ];

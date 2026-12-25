@@ -25,6 +25,7 @@ import {
   ParagraphPlugin,
   useCreateEditor,
   useEditorSelector,
+  nodeView,
 } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
@@ -230,10 +231,25 @@ export default function SlashCommandItemsDemo() {
     ],
     plugins: [
       ...BasicBlocksKit,
-      ParagraphPlugin.configure({ component: SignOffParagraph }),
+      ParagraphPlugin,
+      nodeView({
+        component: SignOffParagraph,
+        hydrate: 'eager',
+        type: ParagraphPlugin.key,
+      }),
       TrailingBlockPlugin,
-      SignaturePlugin.configure({ component: SignatureElement }),
-      StampPlugin.configure({ component: StampElement }),
+      SignaturePlugin,
+      nodeView({
+        component: SignatureElement,
+        hydrate: 'eager',
+        type: SignaturePlugin.key,
+      }),
+      StampPlugin,
+      nodeView({
+        component: StampElement,
+        hydrate: 'eager',
+        type: StampPlugin.key,
+      }),
       SlashPlugin.configure({
         initialState: {
           items: [

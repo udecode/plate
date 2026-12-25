@@ -2,7 +2,8 @@
 
 import { PlugIcon } from 'lucide-react';
 import type { Descendant, EditorDocumentValue } from 'platejs';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { provide, slotFacet } from 'platejs';
+import { EditorRoot, useCreateEditor, nodeView } from 'platejs/react';
 import {
   type SmartChipAppearance,
   type SmartChipProviderId,
@@ -256,14 +257,21 @@ export default function SmartChipDemo() {
       ...BasicBlocksKit,
       ...BasicMarksKit,
       ...LinkKit,
-      SmartChipPlugin.configure({
+      SmartChipPlugin.configure({ inputRules: [SmartChipRules.paste()] }),
+      nodeView({
         component: SmartChipElement,
-        inputRules: [SmartChipRules.paste()],
-        slots: {
-          afterEditable: (slotProps) => (
-            <SmartChipCombobox {...slotProps} items={CATALOG} />
-          ),
-        },
+        hydrate: 'eager',
+        type: SmartChipPlugin.key,
+      }),
+      provide(slotFacet, {
+        component: (
+          slotProps: Omit<
+            React.ComponentProps<typeof SmartChipCombobox>,
+            'items'
+          >
+        ) => <SmartChipCombobox {...slotProps} items={CATALOG} />,
+        name: 'afterEditable',
+        pluginKey: SmartChipPlugin.key,
       }),
     ],
   });

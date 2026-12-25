@@ -26,9 +26,9 @@ Implement the `ExternalTextAdapter` interface from `platejs/react` in your appli
 
 ```tsx
 import type { EditorElementProps } from 'platejs/react';
+import { nodeView, withReactExtensions } from 'platejs/react';
 
-const ExternalSourcePlugin = SourcePlugin.configure({
-  component: ({ attributes, slots }: EditorElementProps) => (
+const ExternalSourcePlugin = withReactExtensions(SourcePlugin, () => [nodeView({ component: ({ attributes, slots }: EditorElementProps) => (
     <pre {...attributes}>
       {slots.externalText({
         adapter,
@@ -36,8 +36,7 @@ const ExternalSourcePlugin = SourcePlugin.configure({
         fallback: (children) => <code>{children}</code>,
       })}
     </pre>
-  ),
-});
+  ), hydrate: 'eager', type: SourcePlugin.key })]);
 ```
 
 Choose one projection per element. In the external branch, do not read `children` or call `slots.children()`. Plate mounts a labelled, noneditable host with no hidden duplicate of the canonical text, and passes live native children into `fallback` only when the block falls back or renders in `EditorStatic`.

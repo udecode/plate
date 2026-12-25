@@ -1,7 +1,7 @@
 import { HtmlPlugin } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   EditorRoot,
   useCreateEditor,
@@ -58,8 +58,8 @@ const PasteHtmlExample = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         placeholder="Paste in some HTML..."
-        stages={[
-          registryWidgetAdapter({
+        features={[
+          nodeViews({
             components: { image: ImageElement, link: SafeLink },
           }),
         ]}

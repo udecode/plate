@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useEffect } from 'react';
 
-import { useStore } from '../../react/dom-state';
-import { NOOP_ELEMENT_SUBSCRIBE } from '../../react/elements';
-import { useCachedExternalStore } from '../../react/selectors';
+import { useStore } from '../../../react/dom-state';
+import { NOOP_ELEMENT_SUBSCRIBE } from '../../../react/element';
+import { useCachedExternalStore } from '../../../react/selectors';
 
 /** Playback frame, elapsed time, progress, and state snapshot of an animation timeline. */
 export interface TimelineSnapshotLike {

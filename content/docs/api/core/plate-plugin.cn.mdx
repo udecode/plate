@@ -134,7 +134,7 @@ initialViewState: (): BaseDetailsViewState => ({
 
 <APIItem name="component" type="NodeComponent | keyof HTMLElementTagNameMap" optional>
   插件普通节点使用的组件或原生 HTML 标签。通过 `componentFacet` 或 `.configure({ component })` 声明，用于 static/RSC 和 live rendering。
-  仅在需要发布带插槽、渲染钩子或 React 专属默认值的可复用 React 层插件时使用 `toReactPlugin(base, config)`。
+  静态/RSC 渲染可通过 `componentFacet` 或 `.configure({ component })` 提供组件，实时 React 渲染请使用 `nodeView()` / `markView()` 或 `withReactExtensions(base, () => [...])`。
 </APIItem>
 
 <APIItem
@@ -333,14 +333,14 @@ update method。
 
 ```tsx
 import { AuthoredReactPlugin } from 'platejs/authored/react';
+import { reactRenderFacet, withReactExtensions } from 'platejs/react';
+import { provide } from 'platejs';
 
-AuthoredReactPlugin.configure({
-  render: {
+withReactExtensions(AuthoredReactPlugin, () => [provide(reactRenderFacet, { pluginKey: AuthoredReactPlugin.key, render: {
     contentAttributes: {
       className: '[&_[data-editor-authored-kind~=delete]]:line-through',
     },
-  },
-});
+  }, type: AuthoredReactPlugin.key })]);
 ```
 
 已启用的 plugin 按顺序组合。类名拼接，style 浅合并，后面的属性覆盖前面的值。
@@ -598,9 +598,10 @@ editOnly: {
 `.configure()` 调用按顺序组合，后面定义的字段优先。
 
 ```ts
-HeadingPlugin.configure({
-  rules: { break: { empty: 'reset' } },
-});
+import { withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
+
+withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: { empty: 'reset' }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 </APIItem>

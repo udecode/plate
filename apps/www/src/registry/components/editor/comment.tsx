@@ -22,6 +22,8 @@ import {
   type Value,
   focusEditor,
   hasPlugin,
+  provide,
+  decorationFacet,
 } from 'platejs';
 import {
   type CommentData,
@@ -95,8 +97,10 @@ export const commentDecorationAttributes: DecorationAttributes = {
 };
 
 export const CommentKit = [
-  CommentsPlugin.configure({
+  CommentsPlugin,
+  provide(decorationFacet, {
     decorate: { attributes: commentDecorationAttributes },
+    pluginKey: CommentsPlugin.key,
   }),
 ];
 

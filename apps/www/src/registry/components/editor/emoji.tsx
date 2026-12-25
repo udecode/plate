@@ -8,12 +8,9 @@ import {
   editOnlyFacet,
   inputRuleFacet,
   provide,
+  slotFacet,
 } from 'platejs';
-import {
-  type EditableSiblingProps,
-  definePlugin,
-  toReactPlugin,
-} from 'platejs/react';
+import { type EditableSiblingProps, definePlugin } from 'platejs/react';
 
 import {
   findExactShortcodeEmoji,
@@ -132,18 +129,21 @@ function EmojiComboboxContent({
   );
 }
 
-export const EmojiPlugin = toReactPlugin(
-  definePlugin({
-    key: 'emoji',
-    build() {
-      return [
-        provide(editOnlyFacet, { key: 'emoji', policy: true }),
-        provide(inputRuleFacet, emojiShortcodeRule),
-      ];
-    },
-  })
-);
+export const EmojiPlugin = definePlugin({
+  key: 'emoji',
+  build() {
+    return [
+      provide(editOnlyFacet, { key: 'emoji', policy: true }),
+      provide(inputRuleFacet, emojiShortcodeRule),
+    ];
+  },
+});
 
 export const EmojiKit = [
-  EmojiPlugin.configure({ slots: { afterEditable: EmojiCombobox } }),
+  EmojiPlugin,
+  provide(slotFacet, {
+    component: EmojiCombobox,
+    name: 'afterEditable',
+    pluginKey: EmojiPlugin.key,
+  }),
 ];

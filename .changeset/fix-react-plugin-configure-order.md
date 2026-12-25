@@ -2,4 +2,4 @@
 'platejs': patch
 ---
 
-Preserve `toReactPlugin` `.configure()` and `.withComponent()` overrides when the unconfigured plugin appears later in the same editor's `plugins` list.
+Preserve `.configure()` overrides (`component`, `initialState`, `initialViewState`, `renderStatic`, and plugin options) across `definePlugin` and `withReactExtensions` when an unconfigured handle appears later in the same editor's `plugins` list.

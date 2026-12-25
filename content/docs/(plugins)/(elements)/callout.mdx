@@ -152,14 +152,15 @@ You can configure the `CalloutPlugin` with a custom component to render callout 
 
 ```tsx
 import { CalloutPlugin } from 'platejs/callout';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { CalloutElement } from '@/components/editor/callout';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    CalloutPlugin.configure({ component: CalloutElement }),
-  ],
+    CalloutPlugin,
+        nodeView({ component: CalloutElement, hydrate: 'eager', type: CalloutPlugin.key })
+    ],
 });
 ```
 

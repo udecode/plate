@@ -13,6 +13,9 @@ import {
   getPluginStore,
   pluginElementType,
   hasPlugin,
+  provide,
+  keymap,
+  slotFacet,
 } from 'platejs';
 import {
   type AIPluginState,
@@ -24,11 +27,14 @@ import {
 } from 'platejs/ai/react';
 import {
   type Editor,
-  toReactPlugin,
+  nodeViews,
+  provideViewFeature,
   type WrapRootProps,
   useEditor,
   useEditorSelector,
   usePluginStore,
+  reactRenderFacet,
+  withReactExtensions,
 } from 'platejs/react';
 import {
   BaseTableCellPlugin,
@@ -300,27 +306,32 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
     );
   }
 
-  const LazyAIInlinePlugin = toReactPlugin(AIPlugin, {
-    render: {
-      useViewElementAttributes: (() => {
-        const draft = usePluginStore(AIPlugin, hasDetachedDraft);
-        const key = usePluginStore(AIPlugin, (state) =>
-          state.open || hasDetachedDraft(state) ? state.anchorKey : null
-        );
+  const LazyAIInlinePlugin = withReactExtensions(AIPlugin, () => [
+    provideViewFeature(nodeViews()),
+    provide(reactRenderFacet, {
+      pluginKey: AIPlugin.key,
+      render: {
+        useViewElementAttributes: (() => {
+          const draft = usePluginStore(AIPlugin, hasDetachedDraft);
+          const key = usePluginStore(AIPlugin, (state) =>
+            state.open || hasDetachedDraft(state) ? state.anchorKey : null
+          );
 
-        if (!key) return [];
+          if (!key) return [];
 
-        return [
-          {
-            attributes: draft
-              ? { 'data-editor-ai-preview-anchor': '' }
-              : { 'data-editor-ai-menu-anchor': '' },
-            key,
-          },
-        ];
-      }) as any,
-    },
-    shortcuts: {
+          return [
+            {
+              attributes: draft
+                ? { 'data-editor-ai-preview-anchor': '' }
+                : { 'data-editor-ai-menu-anchor': '' },
+              key,
+            },
+          ];
+        }) as any,
+      },
+      type: AIPlugin.key,
+    }),
+    keymap(AIPlugin.key, {
       show: {
         handler: ({ editor }) => {
           aiShow(editor);
@@ -374,17 +385,31 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
         },
         keys: 'escape',
       },
-    },
-    slots: {
-      afterContainer: LazyAILoadingBarSlot,
-      caret: LazyAIMenuSlot,
-      wrapNode: {
+    }),
+    provide(slotFacet, {
+      component: LazyAILoadingBarSlot,
+      name: 'afterContainer',
+      pluginKey: AIPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: LazyAIMenuSlot,
+      name: 'caret',
+      pluginKey: AIPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: {
         component: LazyAIInlinePreview,
         match: hostsInlineAI,
       },
-      wrapRoot: LazyAIIntegration,
-    },
-  });
+      name: 'wrapNode',
+      pluginKey: AIPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: LazyAIIntegration,
+      name: 'wrapRoot',
+      pluginKey: AIPlugin.key,
+    }),
+  ]);
 
   return [LazyAIInlinePlugin] as const;
 }

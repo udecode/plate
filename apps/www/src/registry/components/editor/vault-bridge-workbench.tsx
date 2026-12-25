@@ -56,6 +56,7 @@ import {
   EditorRoot,
   ParagraphPlugin,
   useCreateEditor,
+  nodeView,
 } from 'platejs/react';
 import { memoryStorageAdapter } from 'platejs/sync';
 import {
@@ -3036,7 +3037,11 @@ function VaultLiveMarkdownPane({
   const liveEditor = useCreateEditor({
     initialValue: initial.blocks,
     plugins: [
-      ParagraphPlugin.configure({ component: ParagraphElement }),
+      ParagraphPlugin,
+      nodeView({
+        spec: () => ParagraphElement.domSpec(),
+        type: ParagraphPlugin.key,
+      }),
       ...LiveMarkdownKit,
     ],
   });

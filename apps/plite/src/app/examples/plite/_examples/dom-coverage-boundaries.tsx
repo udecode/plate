@@ -14,7 +14,7 @@ import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
-  registryWidgetAdapter,
+  nodeViews,
   useCreateEditor,
 } from 'platejs/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -295,8 +295,8 @@ const DomCoverageBoundariesExample = () => {
                     ? { tag: 'div', className: 'relative' }
                     : null,
               }}
-              stages={[
-                registryWidgetAdapter({
+              features={[
+                nodeViews({
                   components: {
                     'deep-section': SectionBoundary,
                     footer: EdgeBoundary,

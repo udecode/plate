@@ -1,25 +1,23 @@
-import {
-  createHiddenBoundaryRegistry,
-  type PlateViewStage,
-} from '../../../react/plate-view-shared';
-import {
-  attachLazyUnmountedBoundaryController,
-  type UnmountedBoundaryController,
-} from '../../../react/unmounted-boundary-controller';
+import { createHiddenBoundaryRegistry } from '../../../react/plate-view-shared';
+import type { ViewFeature } from '../../../react/view-features';
 import { attachViewInteractions } from '../../../react/view-interactions';
 import { createToroidalSlotView } from '../../virtualized/react/toroidal';
+import { attachLazyUnmountedBoundaryController } from './unmounted-boundary-controller';
 
-export type { UnmountedBoundaryController };
+const NOOP_MOUNT = () => () => {};
 
 /** Track selection across hidden children and supply the viewport slot view when virtualized. */
-export function hiddenBoundaries(): PlateViewStage {
+export function hiddenBoundaries(): ViewFeature {
   return {
-    view: {
+    createHiddenBoundaryRegistry,
+    mount: NOOP_MOUNT,
+    mountOptions: {
       boundaryController: attachLazyUnmountedBoundaryController,
-      createHiddenBoundaryRegistry,
       interactions: attachViewInteractions,
       slotView: createToroidalSlotView,
       toroidal: createToroidalSlotView,
     },
+    name: 'hiddenBoundaries',
+    optionsKey: 'default',
   };
 }

@@ -30,12 +30,12 @@ import {
   StrikethroughRules,
   TrailingBlockPlugin,
   focusEditor,
+  keymap,
 } from 'platejs';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useMarkdownSpanSession } from 'platejs/markdown/react';
 import { ImageRules, ImagePlugin, imageInsert } from 'platejs/media';
 import {
-  toReactPlugin,
   BoldPlugin,
   CodePlugin,
   definePlugin,
@@ -47,6 +47,8 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   horizontalRuleInsert,
+  nodeView,
+  markView,
 } from 'platejs/react';
 import {
   tableInsert,
@@ -308,22 +310,39 @@ const MarkdownEditorKit = [
   }),
   StrikethroughPlugin.configure({
     inputRules: [StrikethroughRules.markdown()],
-    shortcuts: { toggle: { keys: 'mod+shift+x' } },
   }),
-  CodePlugin.configure({
-    component: CodeLeaf,
-    inputRules: [CodeRules.markdown()],
-    shortcuts: { toggle: { keys: 'mod+e' } },
-  }),
+  keymap(StrikethroughPlugin.key, { toggle: { keys: 'mod+shift+x' } }),
+  CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
+  markView({ mark: CodePlugin.key, spec: () => CodeLeaf.domSpec() }),
+  keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
   ...ListKit,
   ...LinkKit,
   ...CodeBlockKit,
-  TablePlugin.configure({ component: MarkdownTableElement }),
-  TableRowPlugin.configure({ component: MarkdownTableRowElement }),
-  TableCellPlugin.configure({ component: MarkdownTableCellElement }),
-  toReactPlugin(ImagePlugin).configure({
-    component: MarkdownImageElement,
+  TablePlugin,
+  nodeView({
+    component: MarkdownTableElement,
+    hydrate: 'eager',
+    type: TablePlugin.key,
+  }),
+  TableRowPlugin,
+  nodeView({
+    component: MarkdownTableRowElement,
+    hydrate: 'eager',
+    type: TableRowPlugin.key,
+  }),
+  TableCellPlugin,
+  nodeView({
+    component: MarkdownTableCellElement,
+    hydrate: 'eager',
+    type: TableCellPlugin.key,
+  }),
+  ImagePlugin.configure({
     inputRules: [ImageRules.autoImage({ variant: 'paste' })],
+  }),
+  nodeView({
+    component: MarkdownImageElement,
+    hydrate: 'eager',
+    type: ImagePlugin.key,
   }),
   ...ExitBreakKit,
   ...SlashKit,

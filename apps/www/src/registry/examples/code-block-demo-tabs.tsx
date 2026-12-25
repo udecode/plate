@@ -45,7 +45,7 @@ import { codeBlockDiagramValue } from './values/code-block-diagram-value';
 
 // The demo bar is the only fixed bar; selection formatting stays on the floating toolbar.
 export const nativePlugins = EditorKit.filter(
-  (plugin) => plugin.key !== FixedToolbarPlugin.key
+  (plugin) => !('key' in plugin) || plugin.key !== FixedToolbarPlugin.key
 );
 
 const diagramCodeBlockPlugin = createCodeBlockPlugin(
@@ -54,7 +54,9 @@ const diagramCodeBlockPlugin = createCodeBlockPlugin(
   })
 );
 export const diagramPlugins = nativePlugins.map((plugin) =>
-  plugin.key === CodeBlockPlugin.key ? diagramCodeBlockPlugin : plugin
+  'key' in plugin && plugin.key === CodeBlockPlugin.key
+    ? diagramCodeBlockPlugin
+    : plugin
 );
 
 export function CodeBlockDiagramTab() {

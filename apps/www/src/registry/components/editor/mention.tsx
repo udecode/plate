@@ -27,19 +27,21 @@ import {
   selectionSet,
   textDelete,
   hasPlugin,
+  provide,
+  slotFacet,
 } from 'platejs';
 import { formatDateValue, DatePlugin, dateInsert } from 'platejs/date';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { MentionPlugin, mentionInsert } from 'platejs/mention';
 import {
   getActiveCombobox,
-  toReactPlugin,
   type EditableSiblingProps,
   type Editor,
   type EditorElementProps,
   EditorElement,
   useEditor,
   useEditorReadOnly,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -1388,8 +1390,15 @@ const MENTIONABLES = [
 ];
 
 export const MentionKit = [
-  toReactPlugin(MentionPlugin).configure({
+  MentionPlugin,
+  nodeView({
     component: MentionElement,
-    slots: { afterEditable: MentionCombobox },
+    hydrate: 'eager',
+    type: MentionPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: MentionCombobox,
+    name: 'afterEditable',
+    pluginKey: MentionPlugin.key,
   }),
 ];

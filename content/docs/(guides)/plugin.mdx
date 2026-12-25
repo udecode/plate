@@ -131,13 +131,10 @@ Plugins can customize editor behavior without declaring a new element or mark.
 The `rules` property configures editing behaviors such as breaking, deleting, and merging nodes without overriding editor methods.
 
 ```ts
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-HeadingPlugin.configure({
-  rules: {
-    break: { empty: 'reset' },
-  },
-});
+withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: { empty: 'reset' }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 See [Plugin Rules](/docs/plugin-rules) for all available rules and actions.
@@ -412,12 +409,12 @@ Configure `decorate.attributes` in the copied feature file. The existing `read` 
 
 ```tsx
 import { BaseFindPlugin } from 'platejs/find';
+import { withReactExtensions } from 'platejs/react';
+import { provide, decorationFacet } from 'platejs';
 
-const FindPlugin = BaseFindPlugin.configure({
-  decorate: {
+const FindPlugin = withReactExtensions(BaseFindPlugin, () => [provide(decorationFacet, { decorate: {
     attributes: { className: 'rounded-sm bg-yellow-200' },
-  },
-});
+  }, pluginKey: BaseFindPlugin.key })]);
 ```
 
 Use a pure callback for per-range presentation. It receives the inferred plugin context, `entry`, and `decoration`. `null` clears inherited presentation. Classes concatenate and styles merge shallowly; later attributes win other collisions. Keep feature selectors out of shared `Editor` skins. See the [decoration API](/docs/api/core/plate-plugin#properties-attrs-decorate).
@@ -433,7 +430,7 @@ Keep `render.attributes` and `inject.nodeProps.transformProps` pure because thos
 Passive elements, marks, and `slots.wrapNodeChildren` wrappers can declare pure DOM output so Plate's BlockFlow renderer updates native DOM without mounting a React Island per node while matching React fallback and `EditorStatic`.
 
 - Provide `domElementSpecFacet` (`{ type, renderer: (element, path) => ({ tag, attrs?, className?, style?, wrappers? }) }`) or `domLeafSpecFacet` (`(marks, leaf, path, readOnly) => ({ tags?, attrs?, className?, style? })`) from a headless plugin's `build()` function.
-- Attach `Component.domSpec` on a React node component or `wrapNodeChildren.domSpec` on a child wrapper when the component renders plain DOM for passive nodes and returns `null` when an interactive node needs React. Pass `render: { domSpec: null }` on `toReactPlugin` to clear an inherited element spec.
+- Attach `Component.domSpec` on a React node component or `wrapNodeChildren.domSpec` on a child wrapper when the component renders plain DOM for passive nodes and returns `null` when an interactive node needs React. Provide `reactRenderFacet` with `render: { domSpec: null }` to clear an inherited element spec.
 - Return frozen singleton specs for static cases so Plate reuses the composed spec across renders. Keep `domSpec` pure with no hooks, event handlers, refs, or reserved `data-editor-*` attributes.
 
 ### HTML document preparation
@@ -565,9 +562,9 @@ export function createSyncedEditor(
 }
 ```
 
-### Closed-key validation and `toReactPlugin`
+### Closed-key validation and `withReactExtensions`
 
-`definePlugin`, `.configure()`, and `toReactPlugin()` reject unknown fields at runtime with a `TypeError`. In copied kits and application code, configure `component` or existing fields directly on the plugin; use `toReactPlugin()` only when lifting a headless base plugin to publish a reusable React-layer descriptor or add React-only authoring fields.
+`definePlugin` and `.configure()` reject unknown fields at runtime with a `TypeError`. In copied kits and application code, compose React rendering with `nodeView()`, `markView()`, `keymap()`, and `provide(...)` directly in plugin arrays, or wrap a headless handle with `withReactExtensions(base, () => [...])` when preserving `.key` and `.configure()` on a reusable React descriptor.
 
 ## See also
 

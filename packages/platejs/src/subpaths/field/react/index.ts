@@ -9,17 +9,14 @@ import {
   isFieldLockInstalled,
   readFieldWithAccess,
 } from '../../../features/field/fieldCache.internal';
-import {
-  toReactPlugin,
-  useEditor,
-  useEditorSelector,
-  usePluginStore,
-} from '../../react';
+import { useEditor, useEditorSelector } from '../../../react/primitives';
+import { usePluginStore } from '../../store/react/hooks';
 
 export type { FieldAccess };
 
 /** The field plugin for a React editor. */
-export const FieldPlugin = toReactPlugin(BaseFieldPlugin);
+// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
+export const FieldPlugin = BaseFieldPlugin;
 
 const FIELD_DEPENDENCIES = Object.freeze([
   'properties',

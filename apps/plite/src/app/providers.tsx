@@ -13,13 +13,14 @@ import {
   selectionSet,
   textDelete,
 } from 'platejs';
+import { externalDrop } from 'platejs/dnd/react';
 import {
   EditorInspectorContext,
-  EditorViewStages,
+  EditorViewFeatures,
   externalText,
   hiddenBoundaries,
   nestedRoots,
-  overlays,
+  decorations,
 } from 'platejs/react';
 import { browserHandle } from 'platejs/testing';
 import type { ReactNode } from 'react';
@@ -42,7 +43,8 @@ Object.assign(globalThis, {
 });
 const exampleStages = [
   nestedRoots(),
-  overlays(),
+  decorations(),
+  externalDrop(),
   externalText(),
   hiddenBoundaries(),
 ];
@@ -50,9 +52,9 @@ const exampleStages = [
 export function Providers({ children }: { children: ReactNode }) {
   return (
     <EditorInspectorContext.Provider value={browserHandle}>
-      <EditorViewStages.Provider value={exampleStages}>
+      <EditorViewFeatures.Provider value={exampleStages}>
         <NuqsAdapter>{children}</NuqsAdapter>
-      </EditorViewStages.Provider>
+      </EditorViewFeatures.Provider>
     </EditorInspectorContext.Provider>
   );
 }

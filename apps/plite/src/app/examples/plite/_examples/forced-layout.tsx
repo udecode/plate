@@ -1,7 +1,7 @@
 import { defineEditorSchema, schema, textString } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   type RenderElementProps,
   EditorRoot,
@@ -53,7 +53,7 @@ const ForcedLayoutExample = () => {
       <EditorContent
         autoFocus
         domSpec={paragraphDOM}
-        stages={FORCED_LAYOUT_STAGES}
+        features={FORCED_LAYOUT_STAGES}
         spellCheck
       />
     </EditorRoot>
@@ -80,8 +80,6 @@ const Title = ({ attributes, children }: RenderElementProps<TitleElement>) => {
   );
 };
 
-const FORCED_LAYOUT_STAGES = [
-  registryWidgetAdapter({ components: { title: Title } }),
-];
+const FORCED_LAYOUT_STAGES = [nodeViews({ components: { title: Title } })];
 
 export default ForcedLayoutExample;

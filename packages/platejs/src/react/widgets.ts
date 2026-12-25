@@ -48,13 +48,23 @@ export interface BoundWidgetConfig<TNode extends ElementNode = ElementNode> {
 }
 
 const boundWidgetFacet: Facet<
-  { readonly config: BoundWidgetConfig<any>; readonly type: string },
-  ReadonlyMap<string, BoundWidgetConfig<any>>
+  {
+    readonly config: BoundWidgetConfig<any>;
+    readonly key: string;
+    readonly type: string;
+  },
+  ReadonlyMap<
+    string,
+    { readonly config: BoundWidgetConfig<any>; readonly key: string }
+  >
 > =
   /*#__PURE__*/
   defineFacet('platejs/react:boundWidget', (values) => {
-    const map = new Map<string, BoundWidgetConfig<any>>();
-    for (const v of values) map.set(v.type, v.config);
+    const map = new Map<
+      string,
+      { readonly config: BoundWidgetConfig<any>; readonly key: string }
+    >();
+    for (const v of values) map.set(v.type, v);
     return map;
   });
 
@@ -85,7 +95,7 @@ export function bindWidget<THandle extends PluginHandle<any> & PluginNode>(
   };
   const bound = definePlugin({
     build: (): readonly Plugin[] => [
-      provide(boundWidgetFacet, { config, type }),
+      provide(boundWidgetFacet, { config, key: handle.key, type }),
       ...(renderStatic
         ? [
             provide(renderStaticFacet, {
@@ -117,25 +127,28 @@ export function getBoundWidget(
   return WIDGET_REGISTRY.get(handle);
 }
 
+const EMPTY_WIDGET_MAP: ReadonlyMap<string, BoundWidgetConfig<any>> =
+  /*#__PURE__*/
+  new Map();
+
 /** Compiled O(1) Map<nodeType, BoundWidgetConfig> for a `CompiledPlugins` set. */
 export function getBoundWidgetMap(
   plugins: CompiledPlugins
 ): ReadonlyMap<string, BoundWidgetConfig<any>> {
-  const base = plugins.getFacet(boundWidgetFacet);
-  const statics = plugins.getFacet(renderStaticFacet);
-  if (!base.size || !statics.size) return base;
-  let out: Map<string, BoundWidgetConfig<any>> | undefined;
-  for (const [type, cfg] of base) {
-    const stat = statics.get(type);
-    if (!stat) continue;
-    const opts =
-      stat.options && Object.keys(stat.options).length
-        ? stat.options
-        : plugins.pluginOptions.get(type);
-    (out ??= new Map(base)).set(type, {
-      ...cfg,
-      renderStatic: (node, html) => stat.render(node, html, opts),
-    });
+  const raw = plugins.getFacet(boundWidgetFacet);
+  if (!raw.size) return EMPTY_WIDGET_MAP;
+  const out = new Map<string, BoundWidgetConfig<any>>();
+  for (const [type, { config, key }] of raw) {
+    const fn = config.renderStatic as
+      | ((node: ElementNode, html: string, options?: unknown) => string)
+      | undefined;
+    const opts = fn && plugins.pluginOptions.get(key);
+    out.set(
+      type,
+      fn && opts
+        ? { ...config, renderStatic: (n, h) => fn(n, h, opts) }
+        : config
+    );
   }
-  return out ?? base;
+  return out;
 }

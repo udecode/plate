@@ -16,7 +16,7 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   type RenderElementProps,
   EditorRoot,
@@ -133,8 +133,8 @@ const CheckListsEditor = ({
         autoFocus
         placeholder="Get to work…"
         domSpec={paragraphDOM}
-        stages={[
-          registryWidgetAdapter({
+        features={[
+          nodeViews({
             components: { 'check-list-item': CheckListItemElement },
           }),
         ]}

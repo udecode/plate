@@ -27,7 +27,7 @@
       "path": "./non-printing.json"
     },
     {
-      "path": "./react.json"
+      "path": "./react-core.json"
     }
   ]
 }

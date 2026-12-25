@@ -21,6 +21,7 @@ import {
   type EditorElementProps,
   useEditor,
   useModelEditor,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -275,12 +276,6 @@ export const createProductionRenderer = (config: ProductionConfig) => {
 
   const plugins = plateBoardPlugins('composed', [
     BoardPlugin.configure({
-      component:
-        plant === 'render'
-          ? TickingBoard
-          : plant === 'view-scan'
-            ? ScanningBoard
-            : Board,
       targetPlugins: [
         BoardNotePlugin,
         BoardTextPlugin,
@@ -290,18 +285,52 @@ export const createProductionRenderer = (config: ProductionConfig) => {
         BoardStrokePlugin,
       ],
     }),
-    BoardNotePlugin.configure({
+    nodeView({
+      component:
+        plant === 'render'
+          ? TickingBoard
+          : plant === 'view-scan'
+            ? ScanningBoard
+            : Board,
+      hydrate: 'eager',
+      type: BoardPlugin.key,
+    }),
+    BoardNotePlugin.configure({ targetPlugins: NOTE_TARGETS }),
+    nodeView({
       component: NoteShape,
-      targetPlugins: NOTE_TARGETS,
+      hydrate: 'eager',
+      type: BoardNotePlugin.key,
     }),
-    BoardTextPlugin.configure({
+    BoardTextPlugin.configure({ targetPlugins: NOTE_TARGETS }),
+    nodeView({
       component: ShapeComponent,
-      targetPlugins: NOTE_TARGETS,
+      hydrate: 'eager',
+      type: BoardTextPlugin.key,
     }),
-    BoardGeoPlugin.configure({ component: ShapeComponent }),
-    BoardArrowPlugin.configure({ component: ArrowShape }),
-    BoardFramePlugin.configure({ component: FrameShape }),
-    BoardStrokePlugin.configure({ component: ShapeComponent }),
+    BoardGeoPlugin,
+    nodeView({
+      component: ShapeComponent,
+      hydrate: 'eager',
+      type: BoardGeoPlugin.key,
+    }),
+    BoardArrowPlugin,
+    nodeView({
+      component: ArrowShape,
+      hydrate: 'eager',
+      type: BoardArrowPlugin.key,
+    }),
+    BoardFramePlugin,
+    nodeView({
+      component: FrameShape,
+      hydrate: 'eager',
+      type: BoardFramePlugin.key,
+    }),
+    BoardStrokePlugin,
+    nodeView({
+      component: ShapeComponent,
+      hydrate: 'eager',
+      type: BoardStrokePlugin.key,
+    }),
   ]);
 
   return {

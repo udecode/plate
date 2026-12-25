@@ -78,6 +78,10 @@ import type {
 } from './types';
 import { readVerdictOutcomeFromMap } from './verdict-helpers';
 import {
+  authoredViewHandlersFacet,
+  authoredViewHandlersFeature,
+} from './view-handlers';
+import {
   applyAuthoredViewImmediate,
   AUTHORED_OUTCOMES,
   PENDING_AUTHORED_VIEW,
@@ -496,6 +500,7 @@ export const AuthoredPlugin = defineBuiltinPlugin<AuthoredOptions>({
       name: 'inputStages',
       pluginKey: 'authored',
     }),
+    provide(authoredViewHandlersFacet, authoredViewHandlersFeature()),
     propertySchema(
       'authored',
       { role: 'metadata', target: { kind: 'all' } },

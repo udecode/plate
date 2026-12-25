@@ -29,7 +29,6 @@ import {
   definePlugin,
   EditorElement,
   type EditorElementProps,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   usePluginStore,
@@ -71,12 +70,10 @@ export function PromptGhostText() {
   );
 }
 
-export const PromptCitePlugin = toReactPlugin(
-  definePlugin({
-    build: () => [],
-    key: PROMPT_CITE_TYPE,
-  })
-);
+export const PromptCitePlugin = definePlugin({
+  build: () => [],
+  key: PROMPT_CITE_TYPE,
+});
 
 export function PromptCiteElement(props: EditorElementProps<PromptCiteNode>) {
   const editor = useEditor();

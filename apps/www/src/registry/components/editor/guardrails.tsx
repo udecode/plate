@@ -29,6 +29,8 @@ import {
   hasPlugin,
   pluginElementType,
   type Commit,
+  keymap,
+  slotFacet,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -64,7 +66,6 @@ import {
 import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
-  toReactPlugin,
   useEditor,
   useEditorEditableElement,
   useEditorFocused,
@@ -72,6 +73,7 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   usePluginStore,
+  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -1973,51 +1975,58 @@ export async function applyPrimaryGuardrailFix(
  * `#5` decoration bridging) with `GuardrailsPopover`, `Alt+Enter`, and F8
  * navigation.
  */
-export const GuardrailsPlugin = toReactPlugin(BaseGuardrailsPlugin, {
-  shortcuts: {
-    fix: {
-      handler: ({ editor }) => {
-        if (!hasPlugin(editor, BaseGuardrailsPlugin)) return false;
+export const GuardrailsPlugin = withReactExtensions(
+  BaseGuardrailsPlugin,
+  () => [
+    keymap(BaseGuardrailsPlugin.key, {
+      fix: {
+        handler: ({ editor }) => {
+          if (!hasPlugin(editor, BaseGuardrailsPlugin)) return false;
 
-        const candidates = guardrailsAt(editor).filter(
-          (diag) => diag.actions.length > 0 || diag.hasLazyActions
-        );
-
-        if (candidates.length === 0) return false;
-
-        const seq = nextPrimaryFixSeq(editor);
-        const first = candidates[0];
-
-        if (first.actions.length > 0) {
-          return (
-            guardrailsApplyAction(editor, first.id, first.actions[0]).status ===
-            'applied'
+          const candidates = guardrailsAt(editor).filter(
+            (diag) => diag.actions.length > 0 || diag.hasLazyActions
           );
-        }
 
-        void applyLazyPrimaryGuardrailFix(editor, candidates, seq).catch(
-          () => undefined
-        );
+          if (candidates.length === 0) return false;
 
-        return true;
+          const seq = nextPrimaryFixSeq(editor);
+          const first = candidates[0];
+
+          if (first.actions.length > 0) {
+            return (
+              guardrailsApplyAction(editor, first.id, first.actions[0])
+                .status === 'applied'
+            );
+          }
+
+          void applyLazyPrimaryGuardrailFix(editor, candidates, seq).catch(
+            () => undefined
+          );
+
+          return true;
+        },
+        keys: 'alt+enter',
       },
-      keys: 'alt+enter',
-    },
-    next: {
-      handler: ({ editor }) => {
-        guardrailsMove(editor, 1);
+      next: {
+        handler: ({ editor }) => {
+          guardrailsMove(editor, 1);
+        },
+        keys: 'f8',
       },
-      keys: 'f8',
-    },
-    previous: {
-      handler: ({ editor }) => {
-        guardrailsMove(editor, -1);
+      previous: {
+        handler: ({ editor }) => {
+          guardrailsMove(editor, -1);
+        },
+        keys: 'shift+f8',
       },
-      keys: 'shift+f8',
-    },
-  },
-  slots: { afterEditable: GuardrailsPopover },
-});
+    }),
+    provide(slotFacet, {
+      component: GuardrailsPopover,
+      name: 'afterEditable',
+      pluginKey: BaseGuardrailsPlugin.key,
+    }),
+  ]
+);
 
 /**
  * Create a copied Plate plugin kit configured with a guardrail rulepack and an

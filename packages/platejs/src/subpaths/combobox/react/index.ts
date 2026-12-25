@@ -46,7 +46,7 @@ import {
 import { comparePoints } from '../../../core/clone';
 import { hasInputRuleVeto } from '../../../core/input-rules';
 import { normalizeRoot } from '../../../core/step-validate';
-import { useEditor } from '../../react/controller';
+import { useEditor } from '../../../react/controller';
 
 /** The open query an autocomplete popup offers options for. */
 export type ComboboxMatch = Readonly<{

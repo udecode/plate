@@ -170,7 +170,9 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
 
     const plugins = [
       ...EditorKit.map((plugin) =>
-        plugin.key === CodeBlockPlugin.key ? diagramCodeBlockPlugin : plugin
+        'key' in plugin && plugin.key === CodeBlockPlugin.key
+          ? diagramCodeBlockPlugin
+          : plugin
       ),
       ...DiscussionKit,
       ...BoardKit,

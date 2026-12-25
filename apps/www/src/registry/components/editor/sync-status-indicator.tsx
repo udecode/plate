@@ -13,7 +13,7 @@ import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { editorViewStages } from '@/registry/components/editor/editor';
+import { editorViewFeatures } from '@/registry/components/editor/editor';
 
 import {
   ArtifactStatusDot,
@@ -270,7 +270,7 @@ export function SyncCanvasViewport({
 
   const editorNode = (
     <EditorContent
-      stages={editorViewStages}
+      features={editorViewFeatures}
       aria-label={ariaLabel}
       className={cn(
         contentClassName,

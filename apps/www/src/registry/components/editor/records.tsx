@@ -20,6 +20,8 @@ import {
   pointsEnd,
   selectionSet,
   hasPlugin,
+  provide,
+  slotFacet,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -42,6 +44,7 @@ import {
   useEditorSelector,
   useElementSelector,
   useForeignSurface,
+  nodeView,
 } from 'platejs/react';
 import { tableCell } from 'platejs/table';
 import {
@@ -982,11 +985,27 @@ export function LedgerTableActiveOverlay() {
 }
 
 export const LedgerTableKit = [
-  TablePlugin.configure({
+  TablePlugin.configure({ initialState: { defaultTableWidth: null } }),
+  nodeView({
     component: LedgerTableElement,
-    initialState: { defaultTableWidth: null },
-    slots: { afterEditable: LedgerTableActiveOverlay },
+    hydrate: 'eager',
+    type: TablePlugin.key,
   }),
-  TableRowPlugin.configure({ component: TableRowElement }),
-  TableCellPlugin.configure({ component: LedgerTableCellElement }),
+  provide(slotFacet, {
+    component: LedgerTableActiveOverlay,
+    name: 'afterEditable',
+    pluginKey: TablePlugin.key,
+  }),
+  TableRowPlugin,
+  nodeView({
+    component: TableRowElement,
+    hydrate: 'eager',
+    type: TableRowPlugin.key,
+  }),
+  TableCellPlugin,
+  nodeView({
+    component: LedgerTableCellElement,
+    hydrate: 'eager',
+    type: TableCellPlugin.key,
+  }),
 ];

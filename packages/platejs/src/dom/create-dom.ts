@@ -43,6 +43,7 @@ import {
   ATTR_WIDGET_PORTAL,
   ATTR_WRAPPERS,
   getSingleTextChild,
+  hasAttr,
   withClass,
 } from './dom-tree';
 import { isIOSBrowser, keepsIOSWidgetContents } from './platform';
@@ -115,7 +116,10 @@ export const extraAttrs =
   /*#__PURE__*/
   new WeakMap<HTMLElement, Set<string>>();
 
-function syncExtraEditorSpecAttrs(el: HTMLElement, spec: DOMElementSpecHint) {
+function syncExtraEditorSpecAttrs(
+  el: HTMLElement,
+  spec: { readonly attrs?: DOMElementSpecHint['attrs'] }
+) {
   const { attrs } = spec;
   if (!attrs) return;
   let next: Set<string> | undefined;
@@ -299,8 +303,19 @@ export function createBlockElement(
       if (widget) set(ATTR_WIDGET_KEY, String(key));
     }
     if (spec.foreignSurface) set(ATTR_FOREIGN, spec.foreignSurface);
+    const bv = widget && isVoid && !inline && !widgetHooks?.ensureVoidSpacer;
     if (isVoid) set('data-editor-void', 'true');
-    if (isVoid || spec.attrs?.contentEditable === 'false') {
+    if (
+      (isVoid &&
+        !bv &&
+        (widget ||
+          inline ||
+          VOID_TAGS.has(hostTag) ||
+          !spec.wrappers?.some(
+            (w) => w.attrs?.['data-editor-spacer'] === 'true'
+          ))) ||
+      spec.attrs?.contentEditable === 'false'
+    ) {
       set(ATTR_CE, 'false');
     }
     if (typeof node.align === 'string' && VALID_ALIGNS.has(node.align)) {
@@ -318,12 +333,16 @@ export function createBlockElement(
     if (widget && !/^(tr|thead|tbody|tfoot)$/.test(hostTag)) {
       const slotTag = phrasing || hostTag === 'pre' ? 'span' : 'div';
       const keepPortalContents =
-        !ios || tablePart || keepsIOSWidgetContents(node.type, 'portal');
+        !bv &&
+        (!ios || tablePart || keepsIOSWidgetContents(node.type, 'portal'));
       const keepContentContents =
         !ios || keepsIOSWidgetContents(node.type, 'content');
       portal = slot(el, slotTag, ATTR_WIDGET_PORTAL, keepPortalContents);
       if (isVoid) portal.setAttribute(ATTR_CE, 'false');
-      if (isVoid || !kids.length) container = mk('div');
+      if (bv) {
+        container = slot(el, 'div', ATTR_WIDGET_CONTENT, false);
+        container.setAttribute('data-editor-spacer', 'true');
+      } else if (isVoid || !kids.length) container = mk('div');
       else {
         container =
           (spec.tag === 'table' || node.type === 'table') &&
@@ -333,7 +352,9 @@ export function createBlockElement(
           )
             ? slot(slot(el, 'table'), 'tbody', ATTR_WIDGET_CONTENT)
             : slot(el, slotTag, ATTR_WIDGET_CONTENT, keepContentContents);
-        if (readOnly) container.setAttribute(ATTR_CE, 'false');
+      }
+      if (readOnly && hasAttr(container, ATTR_WIDGET_CONTENT)) {
+        container.setAttribute(ATTR_CE, 'false');
       }
     } else if (figure) {
       const image = mk('img');
@@ -346,6 +367,7 @@ export function createBlockElement(
         if (VOID_TAGS.has(tag)) continue;
         const child = mk(tag);
         applyAttrs(child, wrapper);
+        syncExtraEditorSpecAttrs(child, wrapper);
         container.append(child);
         container = child;
       }
@@ -357,7 +379,7 @@ export function createBlockElement(
     const cursor = current && patch?.open(current, el, container, node);
     if (
       (figure || !VOID_TAGS.has(hostTag)) &&
-      (!portal || !isVoid || (!cursor && widgetHooks?.renderWidgetStatic))
+      (!portal || !isVoid || bv || (!cursor && widgetHooks?.renderWidgetStatic))
     ) {
       const compact =
         plainDom &&

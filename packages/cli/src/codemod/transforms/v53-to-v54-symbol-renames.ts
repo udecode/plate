@@ -89,7 +89,17 @@ const CORE_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
     targetName: 'EditorTextProps',
   },
   PlateView: { targetModule: 'platejs/react', targetName: 'EditorView' },
-  toPlatePlugin: { targetModule: 'platejs/react', targetName: 'toReactPlugin' },
+  toPlatePlugin: {
+    diagnostic: {
+      code: 'v53-to-plate-plugin',
+      hint: 'Plugins are unified in v54. Pass the base plugin directly and attach React views with nodeView({ type, component }) or markView({ key, component }) from platejs/react.',
+      kind: 'manual',
+      message:
+        'toPlatePlugin was removed in v54; use the plugin directly and attach React views via nodeView/markView.',
+    },
+    targetModule: 'platejs/react',
+    targetName: 'nodeView',
+  },
   useEditorRef: { targetModule: 'platejs/react', targetName: 'useEditor' },
   useEditorState: {
     diagnostic: {

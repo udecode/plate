@@ -1,8 +1,9 @@
-import React, { useMemo, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type { Editor, Path } from '../../../core';
 import { createView, reviveEditorView } from '../../../core/scope';
 import { peerViews } from '../../../dom/options';
+import { registerMountedRootEditable } from '../../../dom/roots/state';
 import {
   bindEditorPresentation,
   EditorContext,
@@ -13,9 +14,9 @@ import {
   type ContentRootSlotOptions,
   type PlateViewProps,
   type PlateViewRenderersContextValue,
-  type PlateViewStage,
   resolveNodeSelectionFocusElement,
 } from '../../../react/plate-view-shared';
+import type { MountedView, ViewFeature } from '../../../react/view-features';
 import { attachCrossRootController } from './coordinator';
 import {
   attachViewInteractions,
@@ -46,8 +47,8 @@ export function NestedContentRootSlot({
   const rootView = useMemo(
     () =>
       createView(editor, {
-        root: rootKey,
         readOnly: rootOpts?.readOnly,
+        root: rootKey,
       }),
     [editor, rootKey, rootOpts?.readOnly]
   );
@@ -84,10 +85,10 @@ export function NestedContentRootSlot({
     { value: rootView },
     React.createElement(PlateViewComponent, {
       ...inheritedRenderers.drivers,
-      domSpec: inheritedRenderers.domSpec,
       attributes: Object.keys(attrs).length > 0 ? attrs : undefined,
       autoFocus: rootOpts?.autoFocus,
       className: rootOpts?.className,
+      domSpec: inheritedRenderers.domSpec,
       editableRef,
       isNestedContentRoot: true,
       key: `root-${slotName}`,
@@ -95,9 +96,9 @@ export function NestedContentRootSlot({
       placeholder: rootOpts?.placeholder,
       readOnly: rootOpts?.readOnly,
       renderPlaceholder: inheritedRenderers.renderPlaceholder,
-      unknownWidget: inheritedRenderers.unknownWidget,
       root: rootKey,
       tabIndex: rootOpts?.tabIndex,
+      unknownWidget: inheritedRenderers.unknownWidget,
       viewport: rootOpts?.viewport,
       widgets: inheritedRenderers.widgets,
     })
@@ -112,36 +113,68 @@ export function NestedContentRootSlot({
         : {}),
       'data-editor-content-root-owner-root': ownerRoot ?? 'main',
       'data-editor-content-root-slot': slotName,
+      key: `slot-${slotName}`,
       onMouseDown: (event: React.MouseEvent) => {
         if (event.target === event.currentTarget && !event.defaultPrevented) {
           getEditorPresentation(rootView)?.markNestedUsed(rootView, true);
         }
       },
-      key: `slot-${slotName}`,
       suppressContentEditableWarning: true,
     },
     viewEl
   );
 }
 
-/** Mount child documents and coordinate native input across their editable roots. */
-export function nestedRoots(): PlateViewStage {
+const mountDefaultNestedRoots = (view: MountedView): (() => void) =>
+  registerMountedRootEditable(view.editor, view.root ?? 'main', view.handle);
+
+const attachNestedRoots = (ctx: any) => {
+  const s = ctx.sharedCtx;
+  const resolved = s
+    ? {
+        ...ctx,
+        hadOwnFocus: () => s.hostState.hadOwnFocus,
+        nested: Boolean(s.propsRef.current.isNestedContentRoot),
+        nodeSelectionFocus: s.propsRef.current.nodeSelectionFocus,
+        pointerDownInEditableRef: s.pointerDownInEditableRef,
+        setSuppressProjectedSelChange: s.setSuppressProjectedSelChange,
+      }
+    : ctx;
+  return attachCrossRootController({
+    ...resolved,
+    isTargetWithinThisEditable:
+      resolved.isTargetWithinThisEditable ??
+      createIsTargetWithinEditable(resolved.handle.dom, () =>
+        resolveNodeSelectionFocusElement(resolved.nodeSelectionFocus)
+      ),
+  });
+};
+
+const DEFAULT_NESTED_ROOTS_MOUNT_OPTIONS = Object.freeze({
+  interactions: attachViewInteractions,
+  nestedRoots: attachNestedRoots,
+  ...peerViews(),
+  rootComponent: NestedContentRootSlot,
+});
+
+/** Opt-in `ViewFeature` mounting child documents and coordinating native input across nested roots. */
+export function nestedRoots(options?: {
+  readonly onMount?: (view: MountedView) => (() => void) | void;
+}): ViewFeature {
+  const onMount = options?.onMount;
   return {
-    view: {
-      interactions: attachViewInteractions,
-      nestedRoots: (ctx) =>
-        attachCrossRootController({
-          ...ctx,
-          isTargetWithinThisEditable:
-            ctx.isTargetWithinThisEditable ??
-            createIsTargetWithinEditable(ctx.handle.dom, () =>
-              resolveNodeSelectionFocusElement(
-                (ctx as { nodeSelectionFocus?: any }).nodeSelectionFocus
-              )
-            ),
-        }),
-      ...peerViews(),
-      rootComponent: NestedContentRootSlot,
-    },
+    mount: onMount
+      ? (view) => {
+          const unreg = mountDefaultNestedRoots(view);
+          const extra = onMount(view);
+          return () => {
+            extra?.();
+            unreg();
+          };
+        }
+      : mountDefaultNestedRoots,
+    mountOptions: DEFAULT_NESTED_ROOTS_MOUNT_OPTIONS,
+    name: 'nestedRoots',
+    optionsKey: onMount ? 'onMount' : 'default',
   };
 }

@@ -11,7 +11,13 @@ import {
 } from 'react';
 
 import type { DocumentValue } from '../../../core';
-import { valueGet, valueReplace, hasPlugin } from '../../../core';
+import {
+  hasPlugin,
+  provide,
+  slotFacet,
+  valueGet,
+  valueReplace,
+} from '../../../core';
 import {
   createMarkdownSpanSession,
   MarkdownPlugin,
@@ -38,11 +44,11 @@ import {
 import {
   type EditableSiblingProps,
   type Editor,
-  toReactPlugin,
-  useCreateEditor,
   useEditor,
-} from '../../react';
-import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
+} from '../../../react/primitives';
+import { withReactExtensions } from '../../../react/react-facets';
+import { runtimeDecoratorOps } from '../../../react/runtime-decorators.internal';
+import { useCreateEditor } from '../../editor/react/index';
 
 export {
   liveMarkdownGetMode,
@@ -154,12 +160,20 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
  * `<EditorRoot><EditorContent /></EditorRoot>` renders live Markdown syntax
  * preview with zero extra stages or app providers.
  */
-export const LiveMarkdownPlugin = toReactPlugin(BaseLiveMarkdownPlugin, {
-  slots: {
-    afterEditable: LiveMarkdownViewSync,
-    runtimeDecorators: runtimeDecoratorOps,
-  },
-});
+export const LiveMarkdownPlugin =
+  /*#__PURE__*/
+  withReactExtensions(BaseLiveMarkdownPlugin, () => [
+    provide(slotFacet, {
+      component: LiveMarkdownViewSync,
+      name: 'afterEditable',
+      pluginKey: BaseLiveMarkdownPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: runtimeDecoratorOps,
+      name: 'runtimeDecorators',
+      pluginKey: BaseLiveMarkdownPlugin.key,
+    }),
+  ]);
 
 const useIsomorphicLayoutEffect =
   globalThis.document === undefined ? useEffect : useLayoutEffect;

@@ -38,20 +38,19 @@ import {
 } from '../../../features/board/vnextBoardCore.internal';
 import { BaseUploadPlugin, uploadAdmit } from '../../../features/upload';
 import {
-  type BasePluginInput,
   type Editor,
   EditorElement,
   type EditorElementProps,
-  HistoryPlugin,
-  toReactPlugin,
   useComposedRef,
   useEditor,
-  useEditorHistory,
   useEditorSelector,
-  useElementSelected,
   useModelEditor,
   useRootEditor,
-} from '../../react';
+} from '../../../react/primitives';
+import { useEditorHistory } from '../../history/react/hooks';
+import { useElementSelected } from '../../nodes/react/hooks';
+import type { BasePluginInput } from '../../root';
+import { HistoryPlugin } from '../../root/base';
 
 export {
   type ContentSlice,
@@ -60,7 +59,6 @@ export {
   findUniqueShapeHolder,
   HistoryPlugin,
   isComposingKeyEvent,
-  toReactPlugin,
   useComposedRef,
   useEditor,
   useEditorHistory,

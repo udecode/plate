@@ -10,8 +10,9 @@ DOM 覆盖边界（DOM coverage boundaries）让 Plate 在有意不挂载对应�
 插件元素组件会接收 `slots.contentBoundary`。用边界包裹元素的隐藏部分，并告知 Plate 它覆盖哪些子节点。下面的示例假设存在一个带有 `collapsed` 属性的应用级 `SectionPlugin`，其第一个子节点为标题，并提供用于清除该属性的 `openSection` 动作。
 
 ```tsx
-const CollapsibleSectionPlugin = SectionPlugin.configure({
-  component: ({ attributes, children, element, slots }) => (
+import { nodeView, withReactExtensions } from 'platejs/react';
+
+const CollapsibleSectionPlugin = withReactExtensions(SectionPlugin, () => [nodeView({ component: ({ attributes, children, element, slots }) => (
     <section {...attributes}>
       {React.Children.toArray(children)[0]}
       {slots.contentBoundary({
@@ -26,8 +27,7 @@ const CollapsibleSectionPlugin = SectionPlugin.configure({
         selectionPolicy: 'materialize',
       })}
     </section>
-  ),
-});
+  ), hydrate: 'eager', type: SectionPlugin.key })]);
 ```
 
 当边界覆盖子节点时，使用 `scope={{ type: 'children', from, to }}`。当整个元素被应用外壳隐藏时，使用 `scope={{ type: 'self' }}`。

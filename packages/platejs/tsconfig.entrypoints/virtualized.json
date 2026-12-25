@@ -18,7 +18,14 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/virtualized/react/**/*"],
+  "include": [
+    "../src/subpaths/virtualized/react/**/*",
+    "../src/subpaths/pagination/react/unmounted-boundary-controller.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-events.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-geometry.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-projection.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-types.*"
+  ],
   "references": [
     {
       "path": "./core.json"

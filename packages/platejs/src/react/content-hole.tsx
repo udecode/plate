@@ -827,12 +827,29 @@ export function ContentDOMSliceHost(props: {
   useLayoutEffect(() => {
     const active = entryRef.current;
     if (!active || active.contentDOM !== contentDOM || !contentDOM) return;
-    active.entry.from = from;
-    active.entry.to = to;
-    active.entry.childKey = childKey;
-    active.entry.logicalParent = logicalParent;
-    active.entry.stripNodeKey = stripNodeKey;
-    active.state.reslice();
+    const { entry, state } = active;
+    if (state.ordered.length !== childCount) {
+      const seen = new Set(state.ordered);
+      for (const ch of contentDOM.children as unknown as Iterable<HTMLElement>) {
+        if (isSliceableElement(ch, true) && !seen.has(ch)) {
+          state.ordered.push(ch);
+          seen.add(ch);
+        }
+      }
+    }
+    const expanded = from < entry.from || to > entry.to;
+    entry.from = from;
+    entry.to = to;
+    entry.childKey = childKey;
+    entry.logicalParent = logicalParent;
+    entry.stripNodeKey = stripNodeKey;
+    state.reslice();
+    if (expanded) {
+      const editable = entry.host.closest<HTMLElement>('[data-editor="true"]');
+      if (editable && isEditableFocusedElement(editable)) {
+        MOUNTED_HANDLE_BY_EDITABLE.get(editable)?.syncSelectionToDOM?.();
+      }
+    }
   }, [childCount, childKey, contentDOM, from, logicalParent, stripNodeKey, to]);
 
   if (!contentDOM) return null;
@@ -993,6 +1010,18 @@ function ensureNativeVoidSpacer(
   let host = contentEl.querySelector<HTMLElement>(
     ':scope > [data-editor-node="text"]'
   );
+  if (host && (host.textContent !== '\uFEFF' || host.childNodes.length !== 1)) {
+    host.remove();
+    host = null;
+  }
+  for (const ch of [...contentEl.childNodes]) {
+    if (
+      ch !== host &&
+      !(ch.nodeType === 1 && (ch as Element).hasAttribute('data-editor-slot'))
+    ) {
+      safeRemoveNode(ch);
+    }
+  }
   if (!host) contentEl.prepend((host = createEmptyTextSpan(doc, { text: '' })));
   if (
     !isInline &&

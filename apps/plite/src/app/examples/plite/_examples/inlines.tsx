@@ -8,11 +8,7 @@ import { PointerPlugin } from 'platejs/dnd';
 import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import * as PliteReact from 'platejs/react';
-import {
-  EditorContent,
-  registryWidgetAdapter,
-  useCreateEditor,
-} from 'platejs/react';
+import { EditorContent, nodeViews, useCreateEditor } from 'platejs/react';
 import type React from 'react';
 
 import { Toolbar } from './components';
@@ -124,8 +120,8 @@ const InlinesExample = () => {
               text.text === '' ? 'editor-inlines-empty-text' : undefined,
           }),
         }}
-        stages={[
-          registryWidgetAdapter({
+        features={[
+          nodeViews({
             components: {
               badge: BadgeComponent,
               button: EditableButtonComponent,

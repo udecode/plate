@@ -14,7 +14,7 @@ import {
   setPagedFootnoteHostActive,
   setPagedFootnoteOrdinals,
 } from '../../../features/footnote';
-import { useEditableRef, useOptionalEditor } from '../../react';
+import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
 import { usePageLayout } from './hooks';
 import {
   readPaginationPluginState,

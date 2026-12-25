@@ -7,7 +7,7 @@ import {
   createEditor as createReactEditor,
   EditorContent,
   EditorRoot,
-  registryWidgetAdapter,
+  nodeViews,
   type RenderElementProps,
   useElementSelected,
 } from 'platejs/react';
@@ -152,7 +152,7 @@ const HugeDocumentExample = () => {
     () =>
       config.showSelectedHeadings
         ? [
-            registryWidgetAdapter({
+            nodeViews({
               components: { 'heading-one': SelectedHeading },
             }),
           ]
@@ -191,7 +191,7 @@ const HugeDocumentExample = () => {
         placeholder="Enter some text…"
         ref={editableRef}
         spellCheck
-        stages={stages}
+        features={stages}
         style={editableStyle}
         virtualized={virtualized}
       />

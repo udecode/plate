@@ -6,7 +6,15 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import { historyRecord, historyRegister, nodesSet } from '../../../core';
+import {
+  historyRecord,
+  historyRegister,
+  nodesSet,
+  type PluginHandle,
+  pluginStoreFacet,
+  provide,
+  renderStaticFacet,
+} from '../../../core';
 import {
   applyViewQuery,
   BaseDatabasePlugin,
@@ -41,12 +49,12 @@ import {
 } from '../../../features/database';
 import { renderDatabaseStatic } from '../../../features/database/plugin';
 import {
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useOptionalEditor,
-  usePath,
-} from '../../react';
+} from '../../../react/primitives';
+import { withReactExtensions } from '../../../react/react-facets';
+import { usePath } from '../../nodes/react/hooks';
 
 const MISSING_DATABASE: DatabaseData = { status: 'missing' };
 const useNoDatabase: (databaseId: string) => DatabaseData = () =>
@@ -76,39 +84,55 @@ export interface DatabasePluginOptions {
  * React database block plugin adding the `useDatabase` data-source injection
  * hook, `useDatabaseList` linked-view picker hook, and focus handoff state onto `BaseDatabasePlugin`.
  */
-export const DatabasePlugin = toReactPlugin<DatabasePluginOptions>(
-  BaseDatabasePlugin as unknown as import('../../../core').PluginHandle<DatabasePluginOptions>,
-  {
-    initialState: (): DatabasePluginState => ({
-      aiAutofill: null,
-      entering: null,
-      exportBaseUrl: null,
-      exportSnapshots: null,
-      useDatabase: useNoDatabase,
-      useDatabaseList: useNoDatabaseList,
-    }),
-    renderStatic: (node: any, _childrenHtml: string, options: any) => {
-      const { databaseId } = node;
-      const rawInitialState = options?.initialState;
-      const initialState = (
-        typeof rawInitialState === 'function'
-          ? rawInitialState()
-          : rawInitialState
-      ) as
-        | {
-            useDatabase?: {
-              [memorySnapshot]?: MemoryDatabaseStoreLike['getSnapshot'];
-            };
-          }
-        | undefined;
-      const snapshot =
-        typeof databaseId === 'string'
-          ? initialState?.useDatabase?.[memorySnapshot]?.(databaseId)
-          : null;
-      return renderDatabaseStatic(node, snapshot);
-    },
-  }
-);
+export const DatabasePlugin =
+  /*#__PURE__*/
+  withReactExtensions(
+    BaseDatabasePlugin as unknown as PluginHandle<
+      DatabasePluginOptions,
+      DatabasePluginState
+    >,
+    () => [
+      provide(
+        pluginStoreFacet,
+        {
+          initialState: (): DatabasePluginState => ({
+            aiAutofill: null,
+            entering: null,
+            exportBaseUrl: null,
+            exportSnapshots: null,
+            useDatabase: useNoDatabase,
+            useDatabaseList: useNoDatabaseList,
+          }),
+          key: BaseDatabasePlugin.key,
+        },
+        { precedence: 'high' }
+      ),
+      provide(renderStaticFacet, {
+        options: {},
+        render: (node: any, _childrenHtml: string, options: any) => {
+          const { databaseId } = node;
+          const rawInitialState = options?.initialState;
+          const initialState = (
+            typeof rawInitialState === 'function'
+              ? rawInitialState()
+              : rawInitialState
+          ) as
+            | {
+                useDatabase?: {
+                  [memorySnapshot]?: MemoryDatabaseStoreLike['getSnapshot'];
+                };
+              }
+            | undefined;
+          const snapshot =
+            typeof databaseId === 'string'
+              ? initialState?.useDatabase?.[memorySnapshot]?.(databaseId)
+              : null;
+          return renderDatabaseStatic(node, snapshot);
+        },
+        type: BaseDatabasePlugin.key,
+      }),
+    ]
+  );
 
 const GROUPABLE_LAYOUTS = new Set<DatabaseLayout>([
   'board',

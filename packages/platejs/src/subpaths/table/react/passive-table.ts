@@ -16,7 +16,7 @@ import {
   type TableElement,
   tableColumnWidths,
 } from '../../../features/table';
-import { useEditorSelector } from '../../react';
+import { useEditorSelector } from '../../../react/primitives';
 import {
   escapeTableAttrValue,
   findTablePathByKeyOrElement,
@@ -340,7 +340,7 @@ export function bindPassiveTableElement(
 export function schedulePassiveTableSync(
   target: Editor | HTMLElement | null
 ): void {
-  if (!target) return;
+  if (!target || typeof HTMLElement === 'undefined') return;
   if (target instanceof HTMLElement) {
     if (target instanceof HTMLTableElement) {
       syncPassiveTableDom(target);

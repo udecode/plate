@@ -15,22 +15,22 @@ import {
 const makerOptionKeySources = {
   plate: {
     exportName: 'CreateEditorOptions',
-    file: 'packages/platejs/src/subpaths/react/editor.ts',
+    file: 'packages/platejs/src/subpaths/editor/react/index.ts',
     label: "Plate's headless createEditor",
   },
   plateReact: {
     exportName: 'CreateEditorOptions',
-    file: 'packages/platejs/src/subpaths/react/editor.ts',
+    file: 'packages/platejs/src/subpaths/editor/react/index.ts',
     label: "Plate's React createEditor or useCreateEditor",
   },
   plite: {
     exportName: 'CreateEditorOptions',
-    file: 'packages/platejs/src/subpaths/react/editor.ts',
+    file: 'packages/platejs/src/subpaths/editor/react/index.ts',
     label: "Plate's headless createEditor",
   },
   pliteReact: {
     exportName: 'CreateEditorOptions',
-    file: 'packages/platejs/src/subpaths/react/editor.ts',
+    file: 'packages/platejs/src/subpaths/editor/react/index.ts',
     label: "Plate's React createEditor or useCreateEditor",
   },
 };

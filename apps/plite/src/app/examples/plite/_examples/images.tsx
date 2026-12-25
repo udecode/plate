@@ -16,7 +16,7 @@ import {
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   type Editor,
   type RenderVoidProps,
@@ -158,7 +158,7 @@ const ImagesEditor = ({ exampleCase }: { exampleCase: ImageExampleCase }) => {
           element: (element) =>
             element.type === 'image' ? null : richTextBlock(element),
         }}
-        stages={[registryWidgetAdapter({ components: { image: Image } })]}
+        features={[nodeViews({ components: { image: Image } })]}
       />
     </EditorRoot>
   );

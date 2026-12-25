@@ -14,7 +14,13 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { rangeIsExpanded, selectionGet, hasPlugin } from 'platejs';
+import {
+  rangeIsExpanded,
+  selectionGet,
+  hasPlugin,
+  provide,
+  slotFacet,
+} from 'platejs';
 import {
   AUTHORED_COLOR_COUNT,
   type AuthoredChangeGroup,
@@ -29,10 +35,10 @@ import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
   type EditableSiblingProps,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  reactRenderFacet,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
@@ -1468,7 +1474,9 @@ export function createSuggestionKit({
   }
 
   return [
-    toReactPlugin(AuthoredReactPlugin).configure({
+    AuthoredReactPlugin,
+    provide(reactRenderFacet, {
+      pluginKey: AuthoredReactPlugin.key,
       render: {
         contentAttributes: {
           className: [
@@ -1479,7 +1487,12 @@ export function createSuggestionKit({
           ].join(' '),
         },
       },
-      slots: { afterEditable: SuggestionSiblings },
+      type: AuthoredReactPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: SuggestionSiblings,
+      name: 'afterEditable',
+      pluginKey: AuthoredReactPlugin.key,
     }),
   ] as const;
 }

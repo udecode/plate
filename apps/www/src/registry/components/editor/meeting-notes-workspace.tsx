@@ -39,9 +39,9 @@ import {
 import {
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorSelector,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -76,7 +76,7 @@ type MeetingCitationContextValue = Readonly<{
 const MeetingCitationContext =
   React.createContext<MeetingCitationContextValue | null>(null);
 
-export const MeetingCitationPlugin = toReactPlugin(BaseMeetingCitationPlugin);
+export const MeetingCitationPlugin = BaseMeetingCitationPlugin;
 
 export function MeetingCitationElement(
   props: EditorElementProps<typeof MeetingCitationPlugin>
@@ -121,7 +121,12 @@ export function MeetingCitationElement(
 }
 
 export const MeetingCitationKit = [
-  MeetingCitationPlugin.configure({ component: MeetingCitationElement }),
+  MeetingCitationPlugin,
+  nodeView({
+    component: MeetingCitationElement,
+    hydrate: 'eager',
+    type: MeetingCitationPlugin.key,
+  }),
 ];
 
 type SpeechResultEvent = Readonly<{

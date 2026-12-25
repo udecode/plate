@@ -91,25 +91,23 @@ import {
   PaginationContent,
   PaginationPlugin,
 } from 'platejs/pagination/react';
+import { provide, slotFacet } from 'platejs';
 
 export const PaginationKit = [
-  PaginationPlugin.configure({
-    slots: {
-      wrapContent: (props) => (
-        <PaginationContent
-          {...props}
-          renderFooter={({ page, pageCount }) => (
-            <div className="flex h-full items-center justify-end px-12 text-xs text-muted-foreground">
-              Page {page.index + 1} of {pageCount}
-            </div>
-          )}
-          renderPage={() => (
-            <div className="h-full w-full rounded-sm bg-background shadow-sm ring-1 ring-border" />
-          )}
-        />
-      ),
-    },
-  }),
+  PaginationPlugin,
+    provide(slotFacet, { component: (props) => (
+            <PaginationContent
+              {...props}
+              renderFooter={({ page, pageCount }) => (
+                <div className="flex h-full items-center justify-end px-12 text-xs text-muted-foreground">
+                  Page {page.index + 1} of {pageCount}
+                </div>
+              )}
+              renderPage={() => (
+                <div className="h-full w-full rounded-sm bg-background shadow-sm ring-1 ring-border" />
+              )}
+            />
+          ), name: 'wrapContent', pluginKey: PaginationPlugin.key })
 ];
 ```
 

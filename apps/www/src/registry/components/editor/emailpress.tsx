@@ -13,7 +13,7 @@ import {
   MoonIcon,
   SmartphoneIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue, NodeTarget } from 'platejs';
+import type { EditorDocumentValue, ElementNode, NodeTarget } from 'platejs';
 import {
   nodesGet,
   nodesInsert,
@@ -21,6 +21,10 @@ import {
   nodesUnset,
   selectionGet,
   valueGet,
+  provide,
+  editOnlyFacet,
+  injectFacet,
+  slotFacet,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
@@ -37,10 +41,11 @@ import {
 import {
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useForeignSurface,
+  withReactExtensions,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -96,48 +101,54 @@ const AUDIENCE_EXCLUDED_TYPES = new Set([
   'tableRow',
 ]);
 
-export const EmailPressAudiencePlugin = toReactPlugin(
+export const EmailPressAudiencePlugin = withReactExtensions(
   BaseEmailPressAudiencePlugin,
-  {
-    editOnly: { inject: true },
-    inject: {
-      isBlock: true,
-      nodeProps: {
-        nodeKey: 'audience',
-        transformProps: ({
-          element,
-          nodeValue,
-        }: {
-          element?: { type: string };
-          nodeValue?: unknown;
-        }) => {
-          if (
-            !element ||
-            AUDIENCE_EXCLUDED_TYPES.has(element.type) ||
-            !isEmailPressAudience(nodeValue)
-          ) {
-            return {};
-          }
+  () => [
+    provide(editOnlyFacet, {
+      key: BaseEmailPressAudiencePlugin.key,
+      policy: { inject: true },
+    }),
+    provide(injectFacet, {
+      inject: {
+        isBlock: true,
+        nodeProps: {
+          nodeKey: 'audience',
+          transformProps: ({
+            element,
+            nodeValue,
+          }: {
+            element?: { type: string };
+            nodeValue?: unknown;
+          }) => {
+            if (
+              !element ||
+              AUDIENCE_EXCLUDED_TYPES.has(element.type) ||
+              !isEmailPressAudience(nodeValue)
+            ) {
+              return {};
+            }
 
-          const label = formatAudienceLabel(nodeValue);
-          const isPaid = nodeValue.minTier && nodeValue.minTier !== 'public';
+            const label = formatAudienceLabel(nodeValue);
+            const isPaid = nodeValue.minTier && nodeValue.minTier !== 'public';
 
-          return {
-            'aria-label': `Audience: ${label}`,
-            className: cn(
-              'my-3 rounded-r-md py-1.5 pr-2.5 pl-2.5 before:mb-0.5 before:block before:text-[10px] before:font-semibold before:tracking-wider before:uppercase before:select-none before:content-[attr(data-audience-label)]',
-              isPaid
-                ? 'border-l-2 border-amber-500/70 bg-amber-500/5 before:text-amber-700 dark:before:text-amber-300'
-                : nodeValue.channels === 'email'
-                  ? 'border-l-2 border-blue-500/70 bg-blue-500/5 before:text-blue-700 dark:before:text-blue-300'
-                  : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 before:text-emerald-700 dark:before:text-emerald-300'
-            ),
-            'data-audience-label': label,
-          };
+            return {
+              'aria-label': `Audience: ${label}`,
+              className: cn(
+                'my-3 rounded-r-md py-1.5 pr-2.5 pl-2.5 before:mb-0.5 before:block before:text-[10px] before:font-semibold before:tracking-wider before:uppercase before:select-none before:content-[attr(data-audience-label)]',
+                isPaid
+                  ? 'border-l-2 border-amber-500/70 bg-amber-500/5 before:text-amber-700 dark:before:text-amber-300'
+                  : nodeValue.channels === 'email'
+                    ? 'border-l-2 border-blue-500/70 bg-blue-500/5 before:text-blue-700 dark:before:text-blue-300'
+                    : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 before:text-emerald-700 dark:before:text-emerald-300'
+              ),
+              'data-audience-label': label,
+            };
+          },
         },
       },
-    },
-  }
+      pluginKey: BaseEmailPressAudiencePlugin.key,
+    }),
+  ]
 );
 
 function BentoCardBadge({
@@ -173,14 +184,18 @@ function BentoCardBadge({
   );
 }
 
-export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin, {
-  slots: {
-    wrapNodeChildren: ({ element }) => {
+export const BentoCardPlugin = withReactExtensions(BaseBentoCardPlugin, () => [
+  provide(slotFacet, {
+    component: ({ element }: { readonly element: ElementNode }) => {
       const raw = (element as Record<string, unknown>).bentoCard;
       if (!isBentoCardStyle(raw)) return undefined;
       const surface = raw.surface ?? 'default';
       const accent = sanitizeCssColor(raw.accentColor);
-      return function BentoCardChildren({ children }) {
+      return function BentoCardChildren({
+        children,
+      }: {
+        readonly children?: React.ReactNode;
+      }) {
         return (
           <div
             className={cn(
@@ -203,8 +218,10 @@ export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin, {
         );
       };
     },
-  },
-});
+    name: 'wrapNodeChildren',
+    pluginKey: BaseBentoCardPlugin.key,
+  }),
+]);
 
 function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
   const editor = useEditor();
@@ -502,13 +519,21 @@ function CtaButtonElement(
   );
 }
 
-export const PaywallPlugin = toReactPlugin(BasePaywallPlugin).configure({
-  component: PaywallElement,
-});
+export const PaywallPlugin = withReactExtensions(BasePaywallPlugin, () => [
+  nodeView({
+    component: PaywallElement,
+    hydrate: 'eager',
+    type: BasePaywallPlugin.key,
+  }),
+]);
 
-export const CtaButtonPlugin = toReactPlugin(BaseCtaButtonPlugin).configure({
-  component: CtaButtonElement,
-});
+export const CtaButtonPlugin = withReactExtensions(BaseCtaButtonPlugin, () => [
+  nodeView({
+    component: CtaButtonElement,
+    hydrate: 'eager',
+    type: BaseCtaButtonPlugin.key,
+  }),
+]);
 
 export const EmailPressKit = [
   EmailPressAudiencePlugin,

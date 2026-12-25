@@ -45,21 +45,21 @@ import {
   LAST_BY_ROOT,
   LAST_FOCUS,
   MOUNTED_HANDLE_BY_EDITABLE,
+  saveRootSelection,
   setLastFocusedModelEditor,
   unwrapParentEditor,
 } from '../../../dom/roots/state';
 import {
-  type ElementContextValue,
-  saveRootSelection,
-  useOptionalEditor as useCoreOptionalEditor,
-  ElementContext,
-} from '../../../react';
-import {
   setLastFocusedEditor,
   useLatestRef,
   EDITOR_DOM_RUNTIME,
-} from '../../react/dom-state';
-import { isNativeTextControlTarget } from '../../react/shortcuts';
+} from '../../../react/dom-state';
+import {
+  type ElementContextValue,
+  useOptionalEditor as useCoreOptionalEditor,
+  ElementContext,
+} from '../../../react/primitives';
+import { isNativeTextControlTarget } from '../../../react/shortcuts';
 import { nsContainsShadowAware } from './contains';
 
 /** Options integrating a non-Plate interactive surface with editor focus and history. */
@@ -133,7 +133,7 @@ export function resolveNodeKeyPath(
   });
 }
 
-export function resolveHostBlockPath(
+function resolveHostBlockPath(
   editor: CoreEditor,
   explicitAt: unknown,
   elementCtx: ElementContextValue | null,
@@ -236,7 +236,7 @@ export function findAdjacentEditableExitPoint(
   return null;
 }
 
-export function focusEditableWithSelection(
+function focusEditableWithSelection(
   editor: CoreEditor,
   editable: HTMLElement | null,
   nextSel: Selection | null,

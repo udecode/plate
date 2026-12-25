@@ -244,7 +244,7 @@ const DOC_CONTRACT_SALT_FILES = [
   'tooling/scripts/doc-contracts/doc-contracts-plugins.mjs',
   'tooling/scripts/doc-contracts/doc-contracts-syntax.mjs',
   'tooling/scripts/plite-internal-symbols.mjs',
-  'packages/platejs/src/subpaths/react/editor.ts',
+  'packages/platejs/src/subpaths/editor/react/index.ts',
 ];
 
 const isDocContractCacheDisabled = (env = process.env) =>

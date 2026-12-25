@@ -284,19 +284,3 @@ export function observeElementResizeSet(
     for (const cleanup of cleanups) cleanup();
   };
 }
-
-export function observeElementAncestorsResize(
-  start: Element,
-  listener: () => void
-): () => void {
-  const targets: Element[] = [];
-  const docEl = start.ownerDocument?.documentElement;
-  for (
-    let cur: Element | null = start;
-    cur;
-    cur = cur === docEl ? null : getFlatTreeParentElement(cur)
-  ) {
-    targets.push(cur);
-  }
-  return observeElementResizeSet(targets, listener);
-}

@@ -79,15 +79,17 @@ Configure the group and add a complete `ColumnItemPlugin` descriptor when you ne
 
 ```tsx
 import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { ColumnGroupElement, ColumnElement } from '@/components/editor/column';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    ColumnGroupPlugin.configure({ component: ColumnGroupElement }),
-    ColumnItemPlugin.configure({ component: ColumnElement }),
-  ],
+    ColumnGroupPlugin,
+        nodeView({ component: ColumnGroupElement, hydrate: 'eager', type: ColumnGroupPlugin.key }),
+        ColumnItemPlugin,
+        nodeView({ component: ColumnElement, hydrate: 'eager', type: ColumnItemPlugin.key })
+    ],
 });
 ```
 

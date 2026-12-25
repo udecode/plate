@@ -9,7 +9,7 @@ import {
   externalText,
   hiddenBoundaries,
   nestedRoots,
-  overlays,
+  decorations,
   type EditorContentProps,
   type EditorPreviewProps,
   NodeSelectionDrag,
@@ -146,9 +146,9 @@ const editorVariants = cva(
   }
 );
 
-export const editorViewStages = [
+export const editorViewFeatures = [
   nestedRoots(),
-  overlays(),
+  decorations(),
   externalText(),
   hiddenBoundaries(),
 ] as const;
@@ -156,9 +156,9 @@ export const editorViewStages = [
 export function Editor({
   className,
   disabled,
+  features,
   focused,
   spellCheck,
-  stages,
   variant,
   ref,
   ...props
@@ -180,7 +180,9 @@ export function Editor({
   return (
     <>
       <EditorContent
-        stages={stages ? [...editorViewStages, ...stages] : editorViewStages}
+        features={
+          features ? [...editorViewFeatures, ...features] : editorViewFeatures
+        }
         ref={ref}
         className={cn(
           editorVariants({

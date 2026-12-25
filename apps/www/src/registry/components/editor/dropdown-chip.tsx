@@ -10,10 +10,10 @@ import {
 import {
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   usePath,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -40,7 +40,7 @@ import {
   dropdownPillClassName,
 } from './dropdown-chip-static';
 
-export const DropdownChipPlugin = toReactPlugin(BaseDropdownChipPlugin);
+export const DropdownChipPlugin = BaseDropdownChipPlugin;
 
 /**
  * Live preset list for preset-bound chips. Provide your org's approved
@@ -160,5 +160,10 @@ export function DropdownChipElement(
 }
 
 export const DropdownChipKit = [
-  DropdownChipPlugin.configure({ component: DropdownChipElement }),
+  DropdownChipPlugin,
+  nodeView({
+    component: DropdownChipElement,
+    hydrate: 'eager',
+    type: DropdownChipPlugin.key,
+  }),
 ] as const;

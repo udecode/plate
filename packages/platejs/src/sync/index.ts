@@ -23,6 +23,7 @@ import {
   SyncPolicyPort,
 } from '../core';
 import { cloneDocument } from '../core/clone';
+import { decisionRepairs } from '../core/element-ids';
 import {
   isTrustedEditorInit,
   runWithTrustedRemote,
@@ -941,10 +942,11 @@ export function createSyncCapability(
 
       registerCollabHistory(host);
       host.registerPort(SyncPolicyPort, {
+        decisionRepairs,
         getActorAccess: resolveEffectiveActorAccess,
         getRevision: () => state.revision,
         isReadOnly: isReadOnlyAccess,
-      });
+      } as any);
 
       const trimLog = () => {
         while (state.committedLog.length > maxLogSize) {

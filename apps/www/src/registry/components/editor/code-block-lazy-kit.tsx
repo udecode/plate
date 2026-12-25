@@ -1,11 +1,12 @@
 'use client';
 
-import { CodeBlockRules } from 'platejs';
+import { CodeBlockRules, keymap } from 'platejs';
 import {
   CodeBlockPlugin,
   CodeHighlightPlugin,
   EditorElement,
   type EditorElementProps,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -54,7 +55,6 @@ export function createLazyCodeBlockKit(
 
   return [
     CodeBlockPlugin.configure({
-      component: LazyCodeBlockElementShell,
       inputRules: [
         CodeBlockRules.markdown({
           normalizeLanguage: resolveCodeBlockLanguage,
@@ -65,8 +65,13 @@ export function createLazyCodeBlockKit(
           on: 'break',
         }),
       ],
-      shortcuts: { toggle: { keys: 'mod+alt+digit8' } },
     }),
+    nodeView({
+      component: LazyCodeBlockElementShell,
+      hydrate: 'eager',
+      type: CodeBlockPlugin.key,
+    }),
+    keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
     CodeHighlightPlugin,
   ];
 }

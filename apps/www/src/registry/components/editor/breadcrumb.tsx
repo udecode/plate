@@ -5,8 +5,8 @@ import { FileTextIcon } from 'lucide-react';
 import {
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -15,7 +15,7 @@ import {
   type BreadcrumbItem,
 } from './breadcrumb-plugin';
 
-export const BreadcrumbBlockPlugin = toReactPlugin(BaseBreadcrumbBlockPlugin);
+export const BreadcrumbBlockPlugin = BaseBreadcrumbBlockPlugin;
 
 type BreadcrumbBlockContextValue = {
   items: readonly BreadcrumbItem[];
@@ -149,5 +149,10 @@ export function BreadcrumbBlockElement(
 }
 
 export const BreadcrumbBlockKit = [
-  BreadcrumbBlockPlugin.configure({ component: BreadcrumbBlockElement }),
+  BreadcrumbBlockPlugin,
+  nodeView({
+    component: BreadcrumbBlockElement,
+    hydrate: 'eager',
+    type: BreadcrumbBlockPlugin.key,
+  }),
 ];

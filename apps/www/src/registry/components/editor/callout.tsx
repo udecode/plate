@@ -23,13 +23,13 @@ import {
   CalloutPlugin,
 } from 'platejs/callout';
 import {
-  toReactPlugin,
   type EditorElementProps,
   EditorElement,
   useComposedRef,
   useEditorOverlay,
   useEditorReadOnly,
   useForeignSurface,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -1062,5 +1062,10 @@ function CalloutAppearanceMenu({
 }
 
 export const CalloutKit = [
-  toReactPlugin(CalloutPlugin).configure({ component: CalloutElement }),
+  CalloutPlugin,
+  nodeView({
+    component: CalloutElement,
+    hydrate: 'eager',
+    type: CalloutPlugin.key,
+  }),
 ];

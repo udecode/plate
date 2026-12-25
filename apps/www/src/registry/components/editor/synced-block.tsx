@@ -25,13 +25,13 @@ import {
   EditorElement,
   type EditorElementProps,
   type LinkPlugin,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useForeignSurface,
   usePath,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import {
   type DocId,
@@ -1482,22 +1482,26 @@ export function SyncedBlockToolbarButton() {
   );
 }
 
-export const SyncedComponentStatePlugin = toReactPlugin(
-  BaseSyncedComponentStatePlugin
-);
-export const SyncedBlockPlugin = toReactPlugin(BaseSyncedBlockPlugin);
+export const SyncedComponentStatePlugin = BaseSyncedComponentStatePlugin;
+export const SyncedBlockPlugin = BaseSyncedBlockPlugin;
 
 export const SyncedBlockKit = [
-  SyncedComponentStatePlugin.configure({
+  SyncedComponentStatePlugin,
+  nodeView({
     component: SyncedComponentStateElement,
+    hydrate: 'eager',
+    type: SyncedComponentStatePlugin.key,
   }),
   provide(componentFacet, {
     component: SyncedComponentStateElement,
     pluginKey: BaseSyncedComponentStatePlugin.key,
     type: SYNCED_COMPONENT_STATE_TYPE,
   }),
-  SyncedBlockPlugin.configure({
+  SyncedBlockPlugin,
+  nodeView({
     component: SyncedBlockElement,
+    hydrate: 'eager',
+    type: SyncedBlockPlugin.key,
   }),
   provide(componentFacet, {
     component: SyncedBlockElement,

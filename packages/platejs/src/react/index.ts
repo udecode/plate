@@ -1,74 +1,76 @@
+export * from './primitives';
+export { PlateView as EditorView } from './plate-view';
 export {
-  ContentBoundaryHost,
-  type ContentBoundaryProps,
-  ContentDOMSliceHost,
-  ContentHole,
-  type ContentHoleProps,
-  detachHiddenTableWrapper,
-  getTableChildContainer,
-  invertNonEditableAncestor,
-  invertWidgetChromeEditable,
-  isEditableFocusedElement,
-  nativeWidgetHostHooks,
-  retainHiddenContentDOMDetach,
-  syncContentDOMEditable,
-  syncWidgetContentReadOnly,
-} from './content-hole';
-export * from './context';
+  type BasePluginInput,
+  type Decoration,
+  type DecorationSource,
+  type EditorApplicationSchema,
+  schema,
+  serializePlainText,
+  type SpeculativeLaneSnapshot,
+  type Value,
+} from '../subpaths/root';
+export { getEditorRuntimeOwner, HistoryPlugin } from '../subpaths/root/base';
+export * from '../subpaths/editor/react';
 export {
-  EditorRoot,
-  type EditorRootAuthoredOptions,
-  type EditorRootExitDirection,
-  type EditorRootNestedOptions,
-  type EditorRootProps,
-} from './editor-root';
+  EditorPreview,
+  type EditorPreviewProps,
+} from '../subpaths/preview/react';
+export { externalText } from '../subpaths/code-block-codemirror/react/external-text-stage';
+export { decorations } from '../subpaths/decorations/react';
+export { hiddenBoundaries } from '../subpaths/pagination/react/unmounted-boundary-runtime';
+export { nestedRoots } from '../subpaths/roots/react/nested-roots';
+export * from '../subpaths/basic/react/plugins';
+export * from '../subpaths/code-block/react/highlight';
+export * from '../subpaths/list/react/markers';
+export * from '../subpaths/basic/react/placeholder';
 export {
-  buildNativeLeafSpecFn,
-  type CompiledMarkViewEntry,
-  markView,
-  markViewFacet,
-  type MarkViewProps,
-  type MarkViewSpec,
-  ReactMarkPortals,
-  type ReactMarkPortalsProps,
-} from './marks';
+  navigationFeedbackClear,
+  navigationFeedbackFlashTarget,
+  NavigationFeedbackPlugin,
+} from '../subpaths/navigation/react/feedback';
+export * from '../subpaths/code-block/react/external-text';
+export * from '../subpaths/dnd/react/node-selection';
+export * from '../subpaths/anchors/react/types';
+export * from '../subpaths/history/react/hooks';
 export {
-  type CompiledNodeViewEntry,
-  type ElementAttributes,
-  nodeView,
-  nodeViewFacet,
-  type NodeViewHydrateMode,
-  type NodeViewProps,
-  type NodeViewSpec,
-  type NodeViewViewportOptions,
-  type ProgressiveHydrationController,
-  type ResolvedNodeViewTier,
-} from './node-view';
-export { Plate, type PlateProps } from './plate';
-export * from './plate-view';
-export type {
-  PlateViewStage,
-  RegistryWidgetAdapterOptions,
-} from './plate-view-shared';
+  useElement,
+  useElementSelected,
+  type UseElementSelectedMode,
+  type UseElementSelectedOptions,
+  useElementSelector,
+  usePath,
+  useSelectionFragmentProp,
+} from '../subpaths/nodes/react/hooks';
 export {
-  externalText,
-  hiddenBoundaries,
-  ManagedSlotHost,
-  type MountedView,
-  mountOverlays,
-  nestedRoots,
-  overlay,
-  type OverlayRenderer,
-  provideOverlay,
-  provideViewFeature,
-  type ViewFeature,
-  viewFeature,
-} from './view-features';
+  useForeignSurface,
+  type UseForeignSurfaceOptions,
+} from '../subpaths/foreign-surface/react/hooks';
+export * from '../subpaths/roots/react/hooks';
 export {
-  type BoundWidgetConfig,
-  bindWidget,
-  defineNodeView,
-  getBoundWidget,
-  getBoundWidgetMap,
-  type WidgetComponentProps,
-} from './widgets';
+  type StateFieldSetter,
+  useEditorIndex,
+  usePluginStore,
+  useSetStateField,
+  useSpeculativeLane,
+  useSpeculativeLanes,
+  useStateFieldValue,
+  type UseStateFieldValueOptions,
+  useViewStore,
+} from '../subpaths/store/react/hooks';
+export * from '../subpaths/stats/react/hooks';
+export * from '../subpaths/dnd/react/drop-indicator';
+export * from '../subpaths/anchors/react/clip';
+export {
+  measureLineBoxAnchors,
+  measureRangeAnchors,
+  readContainerFrame,
+  requestMeasure,
+  resolveAnchorPoint,
+} from '../subpaths/anchors/react/geometry';
+export * from '../subpaths/anchors/react/hooks';
+export * from '../subpaths/timeline/react/hooks';
+export * from '../subpaths/combobox/react';
+export * from '../subpaths/format-painter/react';
+export * from '../subpaths/resizable/react';
+export * from '../subpaths/virtualized/react';

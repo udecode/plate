@@ -8,6 +8,7 @@ import {
   MarkComboRules,
   ScriptRules,
   StrikethroughRules,
+  keymap,
 } from 'platejs';
 import {
   BoldPlugin,
@@ -19,6 +20,7 @@ import {
   StrikethroughPlugin,
   UnderlinePlugin,
   scriptToggle,
+  markView,
 } from 'platejs/react';
 
 import { CodeLeaf } from '@/registry/components/editor/code';
@@ -43,48 +45,46 @@ export const BasicMarksKit = [
     ],
   }),
   UnderlinePlugin,
-  CodePlugin.configure({
-    component: CodeLeaf,
-    inputRules: [CodeRules.markdown()],
-    shortcuts: { toggle: { keys: 'mod+e' } },
-  }),
+  CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
+  markView({ mark: CodePlugin.key, spec: () => CodeLeaf.domSpec() }),
+  keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
   StrikethroughPlugin.configure({
     inputRules: [StrikethroughRules.markdown()],
-    shortcuts: { toggle: { keys: 'mod+shift+x' } },
   }),
+  keymap(StrikethroughPlugin.key, { toggle: { keys: 'mod+shift+x' } }),
   ScriptPlugin.configure({
     inputRules: [
       ScriptRules.markdown({ value: 'sub' }),
       ScriptRules.markdown({ value: 'sup' }),
     ],
-    shortcuts: {
-      subscript: {
-        // macOS Safari reserves Cmd+, for Settings; literal key aliases cover
-        // iPadOS hardware keyboards that dispatch an empty event.code.
-        keys: [
-          'mod+shift+comma',
-          'mod+shift+<',
-          'mod+shift+,',
-          'mod+comma',
-          'mod+,',
-        ],
-        handler: ({ editor }) => {
-          scriptToggle(editor, 'sub');
-        },
+  }),
+  keymap(ScriptPlugin.key, {
+    subscript: {
+      // macOS Safari reserves Cmd+, for Settings; literal key aliases cover
+      // iPadOS hardware keyboards that dispatch an empty event.code.
+      keys: [
+        'mod+shift+comma',
+        'mod+shift+<',
+        'mod+shift+,',
+        'mod+comma',
+        'mod+,',
+      ],
+      handler: ({ editor }) => {
+        scriptToggle(editor, 'sub');
       },
-      superscript: {
-        keys: ['mod+period', 'mod+.'],
-        handler: ({ editor }) => {
-          scriptToggle(editor, 'sup');
-        },
+    },
+    superscript: {
+      keys: ['mod+period', 'mod+.'],
+      handler: ({ editor }) => {
+        scriptToggle(editor, 'sup');
       },
     },
   }),
   HighlightPlugin.configure({
-    component: HighlightLeaf,
     inputRules: [HighlightRules.markdown({ variant: '==' })],
-    // Use Ctrl+Shift+H on every platform so Cmd+Shift+H stays free for Find and Replace on macOS.
-    shortcuts: { toggle: { keys: 'ctrl+shift+h' } },
   }),
-  KbdPlugin.configure({ component: KbdLeaf }),
+  markView({ mark: HighlightPlugin.key, spec: () => HighlightLeaf.domSpec() }),
+  keymap(HighlightPlugin.key, { toggle: { keys: 'ctrl+shift+h' } }),
+  KbdPlugin,
+  markView({ mark: KbdPlugin.key, spec: () => KbdLeaf.domSpec() }),
 ] as const;

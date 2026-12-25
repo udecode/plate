@@ -13,7 +13,7 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   type RenderElementProps,
   EditorRoot,
@@ -108,7 +108,7 @@ const SyncedBlocksExample = () => {
           aria-label="Synced blocks editor"
           placeholder="Write around synced blocks..."
           domSpec={SYNCED_BLOCKS_DOM_SPEC}
-          stages={SYNCED_BLOCKS_STAGES}
+          features={SYNCED_BLOCKS_STAGES}
         />
       </EditorRoot>
     </CopyIdContext.Provider>
@@ -267,7 +267,7 @@ const SYNCED_BLOCKS_DOM_SPEC = {
 };
 
 const SYNCED_BLOCKS_STAGES = [
-  registryWidgetAdapter({
+  nodeViews({
     components: { 'synced-block': SyncedBlock },
   }),
 ];

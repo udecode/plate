@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { FileTextIcon, MoreHorizontalIcon, PrinterIcon } from 'lucide-react';
-import { createEditor, valueGet } from 'platejs';
+import { createEditor, valueGet, provide, slotFacet } from 'platejs';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { PagePreset } from 'platejs/pagination';
 import { paginationSetPage } from 'platejs/pagination';
@@ -283,7 +283,11 @@ function PaginationPagesPanel({ switcher }: { switcher: React.ReactNode }) {
           page: { margins: 72, preset: 'letter' },
           pageGap: 24,
         },
-        slots: { wrapContent: createPaginationWrap },
+      }),
+      provide(slotFacet, {
+        component: createPaginationWrap,
+        name: 'wrapContent',
+        pluginKey: PaginationPlugin.key,
       }),
     ],
     userId: 'jordan',

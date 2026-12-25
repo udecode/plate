@@ -11,9 +11,9 @@ import {
   fragmentGet,
   selectionGet,
 } from '../../../core';
-import { useOptionalEditor } from '../../react/controller';
-import { useEditorSelector } from '../../react/selectors';
-import type { Editor } from '../../react/types';
+import { useOptionalEditor } from '../../../react/controller';
+import { useEditorSelector } from '../../../react/selectors';
+import type { Editor } from '../../../react/types';
 
 type TextCounts = {
   characters: number;

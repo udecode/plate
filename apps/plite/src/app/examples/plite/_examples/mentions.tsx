@@ -15,7 +15,7 @@ import {
   EditorContent,
   EditorRoot,
   type RenderVoidProps,
-  registryWidgetAdapter,
+  nodeViews,
   useCreateEditor,
   useEditorFocused,
   useElementSelected,
@@ -165,7 +165,7 @@ const MentionExample = () => {
   }, [chars.length, editor, index, search, target]);
 
   const stages = useMemo(
-    () => [registryWidgetAdapter({ components: { mention: Mention } })],
+    () => [nodeViews({ components: { mention: Mention } })],
     []
   );
 
@@ -189,7 +189,7 @@ const MentionExample = () => {
         onKeyDown={onKeyDown}
         placeholder="Enter some text..."
         domSpec={MENTIONS_DOM_SPEC}
-        stages={stages}
+        features={stages}
       />
       {target && chars.length > 0 && (
         <Portal>

@@ -6,6 +6,7 @@ import {
   type EditorElementProps,
   EditorRoot,
   useCreateEditor,
+  nodeView,
 } from 'platejs/react';
 import { TableCellPlugin } from 'platejs/table/react';
 import * as React from 'react';
@@ -115,7 +116,12 @@ function RowAutomationsDemoWorkbench({
     plugins: [
       ...BasicNodesKit,
       ...TableKit,
-      TableCellPlugin.configure({ component: AutomationTableCellElement }),
+      TableCellPlugin,
+      nodeView({
+        component: AutomationTableCellElement,
+        hydrate: 'eager',
+        type: TableCellPlugin.key,
+      }),
       ...LockKit,
     ],
   });

@@ -74,12 +74,13 @@ const initialValue = [{ type: 'paragraph', children: [{ text: 'Hello' }] }];
 ## 检查组件绑定
 
 ```tsx title="components/editor/plugins.tsx"
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, nodeView } from 'platejs/react';
 
 import { HeadingElement } from '@/components/editor/heading';
 
 export const plugins = [
-  HeadingPlugin.configure({ component: HeadingElement }),
+  HeadingPlugin,
+    nodeView({ spec: (element) => HeadingElement.domSpec({ element }), type: HeadingPlugin.key })
 ];
 ```
 

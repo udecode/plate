@@ -6,7 +6,7 @@ import {
   isHTMLElementNode,
 } from '../../../dom/geometry';
 import type { PageLayoutSnapshot } from '../../../pagination';
-import type { ViewportRect } from '../../react';
+import type { ViewportRect } from '../../../react/primitives';
 import { findPageRangeInBounds } from './dom-helpers';
 import type { PageBox, PageBoxMargins } from './types';
 

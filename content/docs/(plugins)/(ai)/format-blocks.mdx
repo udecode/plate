@@ -103,6 +103,8 @@ import {
   createDropdownMentionSource,
 } from '@/components/editor/format-blocks';
 import { MentionCombobox, MentionElement } from '@/components/editor/mention';
+import { nodeView } from 'platejs/react';
+import { provide, slotFacet } from 'platejs';
 
 const SOURCES = [
   createDropdownMentionSource(),
@@ -114,10 +116,9 @@ function FormatMentionCombobox(props: EditableSiblingProps) {
 }
 
 export const FormatMentionKit = [
-  MentionPlugin.configure({
-    component: MentionElement,
-    slots: { afterEditable: FormatMentionCombobox },
-  }),
+  MentionPlugin,
+    nodeView({ component: MentionElement, hydrate: 'eager', type: MentionPlugin.key }),
+    provide(slotFacet, { component: FormatMentionCombobox, name: 'afterEditable', pluginKey: MentionPlugin.key })
 ];
 ```
 

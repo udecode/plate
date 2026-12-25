@@ -24,6 +24,7 @@ import {
   useForeignSurface,
   usePath,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -636,5 +637,10 @@ export function DatabaseElement(
 }
 
 export const DatabaseKit = [
-  DatabasePlugin.configure({ component: DatabaseElement }),
+  DatabasePlugin,
+  nodeView({
+    component: DatabaseElement,
+    hydrate: 'eager',
+    type: DatabasePlugin.key,
+  }),
 ];

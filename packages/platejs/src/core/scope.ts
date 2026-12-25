@@ -1,9 +1,11 @@
+import { getNodeAt, getOwn, isSafeObjectKey } from './clone';
 import {
   AUTHORED_CAPABILITY_ID,
   DESTROYED_DOC_VALUE,
   DESTROYED_READ_VIEW,
   EDITOR_INTERNALS,
   type EditorSurfaceRuntime,
+  EMPTY_CHILDREN,
   EMPTY_META,
   EMPTY_RECORDS,
   EMPTY_ROOTS,
@@ -16,6 +18,7 @@ import {
   runReadProjectionCaps,
   SURFACE_RUNTIMES,
   unwrapParentEditor,
+  unwrapProjectionOrigin,
   viewToDocumentValue,
 } from './commit-pipeline';
 import { withEditorReadOnlyGuard } from './editor';
@@ -28,7 +31,6 @@ import type {
 import { type CompiledPlugins, SET_PLUGINS_SYMBOL } from './plugin-core';
 import {
   asObject,
-  asString,
   failErr,
   getOrInit,
   isFunction,
@@ -40,14 +42,13 @@ import {
   DOMHostPort,
   type DOMHostPortApi,
   HistoryReplayPort,
-  type HistoryReplayPortApi,
   LockPolicyPort,
   type LockPolicyPortApi,
   type PortToken,
   SyncPolicyPort,
 } from './ports';
 import { EDITOR_PRESENTATIONS } from './presentation-bindings';
-import { createEditorUpdate } from './publish';
+import { buildCommitSummary, createEditorUpdate } from './publish';
 import { nodeGet, valueGet } from './queries/roots';
 import {
   attachSurfaceReaderProps,
@@ -59,7 +60,7 @@ import {
   VIEW_LENS_ERROR_FACTORIES,
   wrapRootScopedTransaction,
 } from './scope-root';
-import { projectSelectionForLens } from './scope-selection';
+import type { projectSelectionForLens } from './scope-selection';
 import { resolveSelectionRoot } from './selection-root';
 import type {
   AnchorHandle,
@@ -69,23 +70,25 @@ import type {
 } from './session';
 import { normalizeRoot } from './step-validate';
 import { wrapSurfaceTransaction } from './tx';
-import type {
-  Commit,
-  CommitDraft,
-  CommitMeta,
-  Descendant,
-  DocumentValue,
-  HistoryReplayExtensions,
-  NodeKey,
-  Path,
-  ReadView,
-  Selection,
+import { readRootSafe } from './tx-utils';
+import {
+  type Commit,
+  type CommitDraft,
+  type CommitMeta,
+  type Descendant,
+  type DocumentValue,
+  isElementNode,
+  isTextNode,
+  type Path,
+  type Point,
+  type ReadView,
+  type Selection,
 } from './types';
 import {
   VIEW_AUTHORED_CONTROLLERS,
   type ViewAuthoredState,
 } from './view-authored-state';
-import { unregisterMountedView, withViewCaretActor } from './view-carets';
+import { unregisterViewIfTracked, withViewCaretActor } from './view-carets';
 import { setEditorViewComposing } from './view-composition';
 import {
   reviveEditorView,
@@ -108,74 +111,52 @@ export {
 export { reviveEditorView };
 
 type OptRec = Record<string, unknown>;
-type HistoryPort = HistoryReplayPortApi & HistoryReplayExtensions;
 type AuthoredPortShape = {
-  readonly clampSelection?: (
-    sel: Selection | null,
-    doc: DocumentValue,
-    rawDoc?: DocumentValue
-  ) => Selection | null;
-  readonly getMode?: () => 'editing' | 'suggesting';
+  readonly prepareScopedTx?: (
+    meta: CommitMeta | undefined,
+    proposeOnly: boolean,
+    scopedUserId: string | undefined,
+    rootUserId: string | undefined
+  ) => readonly [CommitMeta | undefined, EditorAdmissionCheck | undefined];
   readonly project?: (
     v: DocumentValue,
     m: 'accepted' | 'proposed'
   ) => DocumentValue;
   readonly projectTransaction?: ProjectedTxWrapper;
-  readonly setAuthor?: (authorId?: string) => void;
-  readonly setMode?: (mode: 'editing' | 'suggesting') => void;
-  readonly withAuthor?: <R>(authorId: string, run: () => R) => R;
-  readonly withViewAuthored?: <R>(s: ViewAuthoredState, run: () => R) => R;
+  readonly projectViewDoc?: (
+    rawValue: DocumentValue,
+    rawView: ReadView,
+    rawSelection: Selection | null,
+    rawStoredMarks: Readonly<OptRec> | null,
+    mode: 'accepted' | 'proposed' | undefined,
+    lenses: readonly NormalizedLens[],
+    staticFn: CoreEditorViewScope['projectAuthored'] | undefined,
+    runCapsAndLenses: (view: ReadView, skipAuthored: boolean) => ReadView,
+    internalSession: InternalSession,
+    skipAuth: boolean
+  ) => ReadView;
+  readonly runInViewGate?: <R>(
+    run: () => R,
+    authorId: string | undefined,
+    viewState: ViewAuthoredState | undefined
+  ) => R;
+  readonly wrapForView?: (
+    wrap: typeof wrapPlainPort,
+    getActive: () => ViewAuthoredState | undefined,
+    proposeOnly: boolean,
+    blocked: () => boolean,
+    gate: <R>(fn: () => R) => R
+  ) => unknown;
 };
 
 const NOOP = () => {};
-const INERT_ANCHOR: AnchorHandle & RangeAnchorHandle = Object.freeze({
-  destroy: NOOP,
-  id: 0,
-  read: () => null,
-});
-const EMPTY_ARR: readonly never[] = Object.freeze([]);
-const EMPTY_ROOTS_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
-const EMPTY_COMMIT_BASE = Object.freeze({
-  changed: Object.freeze({
-    anchors: () => EMPTY_ARR,
-    document: false,
-    has: (k: string) => k === 'state' || k === 'snapshot',
-    hasAny: (...ks: string[]) =>
-      ks.includes('state') || ks.includes('snapshot'),
-    nodeKeys: () => EMPTY_ARR as readonly NodeKey[],
-    selection: false,
-  }),
-  changes: Object.freeze({
-    createRoots: EMPTY_ROOTS_SET,
-    deleteRoots: EMPTY_ROOTS_SET,
-    empty: true,
-    iterChangedRanges: NOOP,
-    steps: EMPTY_STEPS,
-    toJSON: () =>
-      Object.freeze({ empty: true, steps: EMPTY_STEPS, version: 4 }),
-  }),
-  dirtyStateKeys: EMPTY_ARR,
-  docChanged: false,
-  effects: EMPTY_ARR,
-  meta: Object.freeze({ origin: 'read:invalidate', save: false }),
-  selectionChanged: false,
-  steps: EMPTY_STEPS,
-  tags: EMPTY_ARR,
-});
-
-const AUTHORED_PASS =
+const INERT_ANCHOR: AnchorHandle & RangeAnchorHandle =
   /*#__PURE__*/
-  new Set<PropertyKey>(
-    'project reviewOf subscribeRefusals withViewAuthored'.split(' ')
-  );
-
-const PROPOSE_ONLY_FORBIDDEN_AUTHORED_METHODS =
+  Object.freeze({ destroy: NOOP, id: 0, read: () => null });
+const EMPTY_NEVER = EMPTY_STEPS as unknown as readonly never[];
+const INVALIDATE_META =
   /*#__PURE__*/
-  new Set<PropertyKey>(
-    'accept acceptAll acceptGroup acceptSuggestion decide reject rejectAll rejectGroup rejectSuggestion setAuthor setMode'.split(
-      ' '
-    )
-  );
+  Object.freeze({ origin: 'read:invalidate', save: false });
 
 const LAST_EXPLICIT_VIEW_AUTHORED =
   /*#__PURE__*/
@@ -208,22 +189,20 @@ function wrapPlainPort<T extends object>(
     PropertyKey,
     unknown
   >;
-  const keys = new Set<PropertyKey>([
-    ...Reflect.ownKeys(raw),
-    ...Reflect.ownKeys(overrides),
-  ]);
-  for (const prop of keys) {
-    if (Object.hasOwn(overrides, prop)) {
-      out[prop] = overrides[prop];
-      continue;
-    }
+  for (const prop of Reflect.ownKeys(raw)) {
     const val = Reflect.get(raw, prop, raw);
-    out[prop] =
-      isFunction(val) && fallback
-        ? fallback(prop, val as (...a: unknown[]) => unknown, raw)
-        : val;
+    Object.defineProperty(out, prop, {
+      configurable: true,
+      enumerable:
+        Object.getOwnPropertyDescriptor(raw, prop)?.enumerable ?? true,
+      value:
+        isFunction(val) && fallback
+          ? fallback(prop, val as (...a: unknown[]) => unknown, raw)
+          : val,
+      writable: true,
+    });
   }
-  return out as T;
+  return Object.assign(out, overrides) as T;
 }
 
 function parseInitialViewAuthored(scope: CoreEditorViewScope) {
@@ -232,19 +211,14 @@ function parseInitialViewAuthored(scope: CoreEditorViewScope) {
     | Readonly<OptRec>
     | undefined;
   const proposeOnly = Boolean(
-    scope.writePolicy === 'propose-only' ||
-    scope.proposeOnly ||
-    opts?.writePolicy === 'propose-only' ||
-    opts?.proposeOnly ||
-    raw?.proposeOnly ||
-    raw?.mode === 'propose-only'
+    raw?.mode === 'propose-only' ||
+    [scope as OptRec, opts, raw].some(
+      (o) => o?.proposeOnly || o?.writePolicy === 'propose-only'
+    )
   );
-  const pickMode = (v: unknown) =>
-    v === 'accepted' || v === 'proposed' ? v : undefined;
-  const mode =
-    scope.projectionMode ??
-    pickMode(scope.projection) ??
-    pickMode(raw?.preview);
+  const mode = [scope.projectionMode, scope.projection, raw?.preview].find(
+    (v): v is 'accepted' | 'proposed' => v === 'accepted' || v === 'proposed'
+  );
   if (mode) {
     return {
       initial: { preview: mode } as ViewAuthoredState,
@@ -269,123 +243,158 @@ function parseInitialViewAuthored(scope: CoreEditorViewScope) {
   };
 }
 
-const throwReadOnlyViewWrite = (): never => {
-  throw new Error('Cannot update a read-only editor view.');
-};
+const rootBlocks = (
+  doc: Pick<DocumentValue, 'children' | 'roots'>,
+  r: string
+): readonly Descendant[] | null =>
+  r === 'main'
+    ? doc.children
+    : isSafeObjectKey(r)
+      ? (readRootSafe(doc.roots, r) ?? null)
+      : null;
 
-function wrapHistoryPort(
-  raw: HistoryPort,
-  view: Editor,
-  ctx: {
-    readonly getActiveProjectionMode: () => 'accepted' | 'proposed' | undefined;
-    readonly hasActiveProjection: () => boolean;
-    readonly isBlocked: () => boolean;
-    readonly isDead: () => boolean;
-    readonly runInWriteGate: <T>(fn: () => T) => T;
-    readonly trackCleanup: (unsub: () => void) => () => void;
+function projectPlainLensSelection(
+  rawSel: Selection | null,
+  rawView: ReadView,
+  projDoc: DocumentValue,
+  session?: InternalSession,
+  parent?: number
+): Selection | null {
+  if (!rawSel) return null;
+  if (rawSel.kind === 'record') {
+    const col = isSafeObjectKey(rawSel.collection)
+      ? getOwn(projDoc.records, rawSel.collection)
+      : undefined;
+    const ids = col
+      ? rawSel.ids.filter((i) => getOwn(col, i) !== undefined)
+      : [];
+    return !ids.length
+      ? null
+      : ids.length === rawSel.ids.length
+        ? rawSel
+        : { ...rawSel, ids };
   }
-): HistoryPort {
-  const { isBlocked, isDead, runInWriteGate, hasActiveProjection } = ctx;
-  const blockAdmin = () => isBlocked() || hasActiveProjection();
-  const admin =
-    <A extends unknown[], R>(fn: ((...a: A) => R) | undefined, fb: R) =>
-    (...args: A): R =>
-      blockAdmin() || !fn ? fb : runInWriteGate(() => fn.apply(raw, args));
-  const allowed = (dir: 'redo' | 'undo', opts?: Readonly<OptRec>) =>
-    !isBlocked() && (raw.allowsReplay?.(view, dir, opts) ?? true);
-  const blocked = { reason: 'read-only', status: 'blocked' } as const;
-  const replay = (dir: 'redo' | 'undo', opts?: Readonly<OptRec>) => {
-    const access = allowed(dir, opts);
-    if (access === 'unavailable') {
-      return { settled: Promise.resolve(blocked), status: 'pending' } as const;
+  const sr = rawSel.root ?? 'main';
+  const rb = rootBlocks(rawView, sr) ?? EMPTY_CHILDREN;
+  const pb = rootBlocks(projDoc, sr);
+  if (!pb) return null;
+  const mapPath = (path: Path): Path | null => {
+    const depth = parent === undefined ? 0 : 1;
+    if (
+      path.length <= depth ||
+      (parent !== undefined &&
+        (sr !== 'main' || path[0] !== parent || parent < 0))
+    ) {
+      return null;
     }
-    const run = dir === 'undo' ? raw.undoResult : raw.redoResult;
-    return access && run ? runInWriteGate(() => run(opts)) : blocked;
+    const pNode = parent !== undefined ? rb[parent] : undefined;
+    let rl: readonly Descendant[] = depth
+      ? isElementNode(pNode)
+        ? pNode.children
+        : EMPTY_CHILDREN
+      : rb;
+    let pl = pb;
+    const out: number[] = [];
+    for (let d = depth; d < path.length; d += 1) {
+      const seg = path[d];
+      const rn = Number.isInteger(seg) ? rl[seg] : undefined;
+      if (!rn) return null;
+      const orig = unwrapProjectionOrigin(rn);
+      const rk = session?.hasNodeKey(rn) ? session.getNodeKey(rn) : undefined;
+      let idx = pl.findIndex(
+        (c) =>
+          c === rn ||
+          unwrapProjectionOrigin(c) === orig ||
+          (rk !== undefined &&
+            session?.hasNodeKey(c) &&
+            session.getNodeKey(c) === rk)
+      );
+      if (idx < 0 && isTextNode(rn) && pl.length) {
+        idx = Math.min(seg, pl.length - 1);
+      }
+      if (idx < 0) return null;
+      out.push(idx);
+      if (d + 1 < path.length) {
+        const pn = pl[idx];
+        if (!isElementNode(rn) || !isElementNode(pn)) return null;
+        rl = rn.children;
+        pl = pn.children;
+      }
+    }
+    return out;
   };
-  const { restore, subscribe, toJSON } = raw;
-  const canDir = (dir: 'redo' | 'undo') => (opts?: Readonly<OptRec>) =>
-    allowed(dir, opts) === true &&
-    (dir === 'undo' ? raw.canUndo(opts) : raw.canRedo(opts));
-  const runDir = (dir: 'redo' | 'undo') => (opts?: Readonly<OptRec>) =>
-    allowed(dir, opts) === true &&
-    runInWriteGate(() => (dir === 'undo' ? raw.undo(opts) : raw.redo(opts)));
-  return wrapPlainPort(raw, {
-    canRedo: canDir('redo'),
-    canUndo: canDir('undo'),
-    clear: admin(raw.clear, undefined),
-    record: (effect: unknown, value: unknown, opts?: Readonly<OptRec>) =>
-      isBlocked() || Boolean(ctx.getActiveProjectionMode())
-        ? ({ reason: 'readOnly', status: 'blocked' } as const)
-        : (runInWriteGate(() => raw.record?.(effect, value, opts)) ??
-          ({ reason: 'unavailable', status: 'blocked' } as const)),
-    recordEffect: admin(raw.recordEffect, undefined),
-    redo: runDir('redo'),
-    redoResult:
-      raw.redoResult && ((opts?: Readonly<OptRec>) => replay('redo', opts)),
-    register: admin(
-      raw.register as ((...a: unknown[]) => () => void) | undefined,
-      NOOP
-    ),
-    ...(restore ? { restore: admin(restore, false) } : {}),
-    ...(subscribe
-      ? {
-          subscribe: (listener: () => void) =>
-            isDead()
-              ? NOOP
-              : ctx.trackCleanup(
-                  subscribe(() => {
-                    if (!isDead()) listener();
-                  })
-                ),
-        }
-      : {}),
-    ...(toJSON
-      ? {
-          toJSON: () =>
-            hasActiveProjection()
-              ? { redos: [], schema: {}, undos: [], version: 9 }
-              : toJSON(),
-        }
-      : {}),
-    undo: runDir('undo'),
-    undoResult:
-      raw.undoResult && ((opts?: Readonly<OptRec>) => replay('undo', opts)),
-  });
+  const pt = (p: Point): Point | null => {
+    const mp = mapPath(p.path);
+    if (!mp) return null;
+    const cur = getNodeAt(pb, mp);
+    return {
+      ...p,
+      offset: isTextNode(cur)
+        ? Math.max(0, Math.min(p.offset, cur.text.length))
+        : cur
+          ? p.offset
+          : 0,
+      path: mp,
+    };
+  };
+  const mapR = <T extends { readonly anchor: Point; readonly focus: Point }>(
+    r: T
+  ): T | null => {
+    const a = pt(r.anchor);
+    const f = pt(r.focus);
+    return a && f ? { ...r, anchor: a, focus: f } : null;
+  };
+  if (rawSel.kind === 'node') {
+    const paths = rawSel.paths
+      .map(mapPath)
+      .filter((p): p is Path => Boolean(p));
+    return paths.length ? { ...rawSel, paths } : null;
+  }
+  if (rawSel.kind === 'grid') {
+    const tablePath = mapPath(rawSel.tablePath);
+    return tablePath ? { ...rawSel, tablePath } : null;
+  }
+  if (rawSel.kind !== 'multi-range') return mapR(rawSel);
+  const ranges = rawSel.ranges
+    .map(mapR)
+    .filter((r): r is NonNullable<typeof r> => Boolean(r));
+  return ranges.length ? { ...rawSel, ranges } : null;
 }
+
+const throwReadOnlyViewWrite = (): never =>
+  failErr('Cannot update a read-only editor view.');
 
 type NormalizedLens = import('./ports').EditorLensPort & {
   readonly capabilityId?: symbol;
+  readonly projectSelection?: typeof projectSelectionForLens;
   readonly projectTransaction?: ProjectedTxWrapper;
 };
 
 function normalizeLensOption(rawLens: unknown): NormalizedLens | undefined {
   if (!isObj(rawLens) || rawLens === ('allow-all' as unknown)) return undefined;
   const rec = rawLens as OptRec;
-  if (typeof rec.projectValue !== 'function') return undefined;
+  if (!isFunction(rec.projectValue)) return undefined;
   const readOnly = rec.readOnly === true;
-  const checkWrite =
-    typeof rec.checkWrite === 'function'
-      ? (rec.checkWrite as NormalizedLens['checkWrite'])
-      : typeof rec.allowWrite === 'function'
-        ? (rec.allowWrite as NormalizedLens['checkWrite'])
+  const out: OptRec = {
+    checkWrite: isFunction(rec.checkWrite)
+      ? rec.checkWrite
+      : isFunction(rec.allowWrite)
+        ? rec.allowWrite
         : () =>
             readOnly
-              ? { allow: false as const, reason: 'Lens is read-only' }
-              : { allow: true as const };
-  const out: Record<string, unknown> = {
-    checkWrite,
-    name: typeof rec.name === 'string' ? rec.name : 'custom-lens',
+              ? { allow: false, reason: 'Lens is read-only' }
+              : { allow: true },
+    name: isString(rec.name) ? rec.name : 'custom-lens',
     projectValue: rec.projectValue,
     readOnly,
+    ...(typeof rec.capabilityId === 'symbol' && {
+      capabilityId: rec.capabilityId,
+    }),
   };
-  if (typeof rec.capabilityId === 'symbol') out.capabilityId = rec.capabilityId;
-  for (const k of [
-    'blockParent',
-    'createLensError',
-    'prepareInsert',
-    'projectTransaction',
-  ]) {
-    if (typeof rec[k] === 'function') out[k] = rec[k];
+  for (const k of 'blockParent createLensError prepareInsert projectSelection projectTransaction'.split(
+    ' '
+  )) {
+    if (isFunction(rec[k])) out[k] = rec[k];
   }
   return out as unknown as NormalizedLens;
 }
@@ -396,15 +405,16 @@ export function createView(
   rawScope: CoreEditorViewScope = {}
 ): EditorView {
   const normalizedLens = normalizeLensOption(rawScope.lens);
-  const rawUserId =
-    asString(rawScope.userId) ??
-    asString(rawScope.authorId) ??
-    asString(rawScope.authored?.authorId) ??
-    asString(asObject(rawScope.author)?.id) ??
-    asString(rawScope.author);
+  const rawUserId = [
+    rawScope.userId,
+    rawScope.authorId,
+    rawScope.authored?.authorId,
+    asObject(rawScope.author)?.id,
+    rawScope.author,
+  ].find((v): v is string => isString(v) && v.length > 0);
   const scope: CoreEditorViewScope = {
     ...rawScope,
-    ...(normalizedLens ? { lens: normalizedLens } : { lens: undefined }),
+    lens: normalizedLens,
     rawOptions: rawScope.rawOptions ?? (rawScope as OptRec),
     ...(rawUserId !== undefined ? { userId: rawUserId } : {}),
   };
@@ -432,6 +442,8 @@ export function createView(
   let inheritedProposeOnlyRoot: string | undefined;
   let rawStaticDocument: DocumentValue | undefined;
   let staticProjectAuthored: CoreEditorViewScope['projectAuthored'];
+  const ancestorLenses: NormalizedLens[] = [];
+  const lensSkipCapIds = new Set<symbol>();
 
   for (let i = 0; i < scopeChain.length; i += 1) {
     const s = scopeChain[i];
@@ -447,11 +459,13 @@ export function createView(
     if (isRec(cand) && Array.isArray(cand.children)) {
       rawStaticDocument = cand as unknown as DocumentValue;
     }
+    const normLens = isLast ? normalizedLens : normalizeLensOption(s.lens);
+    if (normLens) {
+      ancestorLenses.push(normLens);
+      if (normLens.capabilityId) lensSkipCapIds.add(normLens.capabilityId);
+    }
   }
 
-  const ancestorLenses = scopeChain
-    .map((s) => normalizeLensOption(s.lens))
-    .filter((l): l is NormalizedLens => Boolean(l));
   const anyReadOnlyLens = ancestorLenses.some((l) => l.readOnly);
   const parsedAuthored = parseInitialViewAuthored(scope);
   const isProposeOnlyView = parsedAuthored.proposeOnly;
@@ -499,10 +513,6 @@ export function createView(
     return dispose;
   };
 
-  const lensSkipCapIds = new Set<symbol>();
-  for (const lens of ancestorLenses) {
-    if (lens.capabilityId) lensSkipCapIds.add(lens.capabilityId);
-  }
   const withSkip = (base: ReadonlySet<symbol>, id: symbol) =>
     new Set<symbol>([...base, id]);
   const getSkipCapIds = (): ReadonlySet<symbol> =>
@@ -546,9 +556,9 @@ export function createView(
     Boolean(rootControls?.isReadOnlyGuarded());
 
   const getPlugins = (): CompiledPlugins =>
-    rootControls ? rootControls.getPlugins() : parentEditor.state.plugins;
+    rootControls?.getPlugins() ?? parentEditor.state.plugins;
   const getSchema = () =>
-    rootControls ? rootControls.getSchema() : parentEditor.state.schema;
+    rootControls?.getSchema() ?? parentEditor.state.schema;
   const getCapabilities = () => rootControls?.getCapabilities?.() ?? [];
   const getHookMask = () => rootControls?.getHookMask?.() ?? 0;
 
@@ -603,89 +613,68 @@ export function createView(
   ): ReadView => {
     const caps = getCapabilities();
     const mode = getActiveProjectionMode();
-    const authoredPort = mode ? getAuthoredPort() : undefined;
-    const projectAuthoredFn = mode
-      ? (staticProjectAuthored ?? authoredPort?.project)
-      : undefined;
+    const authoredPort = getAuthoredPort();
     const skip = getSkipCapIds();
     const combinedSkip = extraSkip?.size
       ? new Set<symbol>([...skip, ...extraSkip])
       : skip;
     const rawView = toReadView(rawValue, rawSelection, rawStoredMarks);
-    const deferAuthored =
-      !(mode && projectAuthoredFn) &&
-      ancestorLenses.length > 0 &&
-      !extraSkip?.has(AUTHORED_CAPABILITY_ID) &&
-      isFunction(
-        session.capabilityInstances.get(AUTHORED_CAPABILITY_ID)?.projectRead
-      );
-    const baseSkip = deferAuthored
-      ? withSkip(combinedSkip, AUTHORED_CAPABILITY_ID)
-      : combinedSkip;
-
-    let curView: ReadView;
-    if (mode && projectAuthoredFn && !extraSkip?.has(AUTHORED_CAPABILITY_ID)) {
-      let { records } = rawValue;
+    const applyLenses = (v: ReadView) => {
+      let cur = v;
       for (const lens of ancestorLenses) {
-        if (!records || !Object.keys(records).length) break;
-        ({ records } = lens.projectValue(
-          viewToDocumentValue({ ...rawView, records })
-        ));
-      }
-      const authoredDoc = projectAuthoredFn(
-        viewToDocumentValue({ ...rawView, records: records ?? EMPTY_RECORDS }),
-        mode
-      );
-      curView = runReadProjectionCaps(
-        session,
-        toReadView(
-          authoredDoc,
-          authoredPort?.clampSelection
-            ? authoredPort.clampSelection(rawSelection, authoredDoc, rawValue)
-            : rawSelection,
-          rawStoredMarks
-        ),
-        caps,
-        combinedSkip
-      );
-    } else if (
-      rootControls &&
-      rawValue === session.valueRef &&
-      rawSelection === session.selection &&
-      rawStoredMarks === session.storedMarks
-    ) {
-      curView = rootControls.projectRawReadView(
-        baseSkip.size ? baseSkip : undefined
-      );
-    } else {
-      curView = runReadProjectionCaps(session, rawView, caps, baseSkip);
-    }
-
-    for (const lens of ancestorLenses) {
-      // Fail-closed: NEVER swallow lens.projectValue errors.
-      const lensDoc = lens.projectValue(viewToDocumentValue(curView));
-      const projSelFn =
-        (
-          lens as {
-            readonly projectSelection?: typeof projectSelectionForLens;
-          }
-        ).projectSelection ?? projectSelectionForLens;
-      curView = toReadView(
-        lensDoc,
-        projSelFn(
-          curView.selection,
-          curView,
+        const lensDoc = lens.projectValue(viewToDocumentValue(cur));
+        cur = toReadView(
           lensDoc,
+          (lens.projectSelection ?? projectPlainLensSelection)(
+            cur.selection,
+            cur,
+            lensDoc,
+            session,
+            lens.blockParent?.(cur.children)
+          ),
+          cur.storedMarks
+        );
+      }
+      return cur;
+    };
+    const runCaps = (v: ReadView, deferAuth: boolean) => {
+      const s = deferAuth
+        ? withSkip(combinedSkip, AUTHORED_CAPABILITY_ID)
+        : combinedSkip;
+      const base =
+        v === rawView &&
+        rootControls &&
+        rawValue === session.valueRef &&
+        rawSelection === session.selection &&
+        rawStoredMarks === session.storedMarks
+          ? rootControls.projectRawReadView(s.size ? s : undefined)
+          : runReadProjectionCaps(session, v, caps, s);
+      return applyLenses(base);
+    };
+    const skipAuth = Boolean(extraSkip?.has(AUTHORED_CAPABILITY_ID));
+    const curView = authoredPort?.projectViewDoc
+      ? authoredPort.projectViewDoc(
+          rawValue,
+          rawView,
+          rawSelection,
+          rawStoredMarks,
+          mode,
+          ancestorLenses,
+          staticProjectAuthored,
+          runCaps,
           session,
-          lens.blockParent?.(curView.children)
-        ),
-        curView.storedMarks
-      );
-    }
-    if (deferAuthored) {
-      const inst = session.capabilityInstances.get(AUTHORED_CAPABILITY_ID);
-      if (inst?.projectRead) curView = inst.projectRead(curView);
-    }
+          skipAuth
+        )
+      : mode && staticProjectAuthored && !skipAuth
+        ? runCaps(
+            toReadView(
+              staticProjectAuthored(viewToDocumentValue(rawView), mode),
+              rawSelection,
+              rawStoredMarks
+            ),
+            false
+          )
+        : runCaps(rawView, false);
     preserveDocProjectedNodeKeys(rawValue, curView, session.copyNodeKey);
     return curView;
   };
@@ -698,90 +687,54 @@ export function createView(
   const hasTxProjection = () =>
     Boolean(hasActiveProjection() && rootControls && resolveTxWrap());
 
+  const lensErrorFactory = () =>
+    ancestorLenses.find((l) => isFunction(l.createLensError))?.createLensError;
   const runInWriteGate = <T>(fn: () => T): T => {
-    const syncPort = rootEd.getPort(SyncPolicyPort);
     const shouldSuggest =
       isProposeOnlyView ||
       Boolean(
-        scopedUserId && syncPort?.getActorAccess?.(scopedUserId) === 'suggest'
+        scopedUserId &&
+        rootEd.getPort(SyncPolicyPort)?.getActorAccess?.(scopedUserId) ===
+          'suggest'
       );
     const activeAuthored =
       getActiveAuthoredView() ??
       (shouldSuggest ? { intent: 'propose' } : undefined);
-    const authoredPort =
+    const ap =
       activeAuthored || explicitScopedUserId ? getAuthoredPort() : undefined;
-    let run = fn;
-    const wrap = (next: (prev: () => T) => () => T) => {
-      run = next(run);
-    };
-    const withTemp = (enter: () => (() => void) | void) =>
-      wrap((prev) => () => {
-        const leave = enter();
-        try {
-          return prev();
-        } finally {
-          leave?.();
-        }
-      });
-    if (explicitScopedUserId && authoredPort) {
-      const uid = explicitScopedUserId;
-      if (isFunction(authoredPort.withAuthor)) {
-        const wa = authoredPort.withAuthor;
-        wrap((prev) => () => wa(uid, prev));
-      } else if (isFunction(authoredPort.setAuthor)) {
-        const sa = authoredPort.setAuthor;
-        withTemp(() => {
-          sa(uid);
-          return () => sa(undefined);
-        });
-      }
-    }
-    if (activeAuthored && authoredPort) {
-      if (isFunction(authoredPort.withViewAuthored)) {
-        const wva = authoredPort.withViewAuthored;
-        wrap((prev) => () => wva(activeAuthored, prev));
-      } else if (
-        activeAuthored.intent === 'propose' &&
-        isFunction(authoredPort.setMode)
-      ) {
-        const gm = authoredPort.getMode;
-        const sm = authoredPort.setMode;
-        withTemp(() => {
-          const prevMode = gm?.() ?? 'editing';
-          if (prevMode === 'suggesting') return undefined;
-          sm('suggesting');
-          return () => sm(prevMode);
-        });
-      }
-    } else if (shouldSuggest && !authoredPort) {
-      wrap((prev) => () => withEditorReadOnlyGuard(rootEd, prev));
-    }
     const txWrap = resolveTxWrap();
-    if (hasActiveProjection() && rootControls && txWrap) {
-      wrap((prev) => () => {
-        const errFn = ancestorLenses.find((l) =>
-          isFunction(l.createLensError)
-        )?.createLensError;
-        if (errFn) VIEW_LENS_ERROR_FACTORIES.set(view, errFn);
-        return rootControls.runWithTxProjector(
-          {
-            projectView: (rawDoc, rawSel, rawMarks) =>
-              projectDocFromRaw(
-                rawDoc,
-                rawSel,
-                rawMarks,
-                rootControls.getRawSession()
-              ),
-            txEditor: view,
-            wrap: txWrap,
-          },
-          prev
-        );
-      });
-    }
+    const runCore = (): T => {
+      const exec = () => {
+        if (hasActiveProjection() && rootControls && txWrap) {
+          const errFn = lensErrorFactory();
+          if (errFn) VIEW_LENS_ERROR_FACTORIES.set(view, errFn);
+          return rootControls.runWithTxProjector(
+            {
+              projectView: (rawDoc, rawSel, rawMarks) =>
+                projectDocFromRaw(
+                  rawDoc,
+                  rawSel,
+                  rawMarks,
+                  rootControls.getRawSession()
+                ),
+              txEditor: view,
+              wrap: txWrap,
+            },
+            fn
+          );
+        }
+        return fn();
+      };
+      if (ap?.runInViewGate) {
+        return ap.runInViewGate(exec, explicitScopedUserId, activeAuthored);
+      }
+      return shouldSuggest && !ap
+        ? withEditorReadOnlyGuard(rootEd, exec)
+        : exec();
+    };
     return (ancestorLenses.length || viewAdmissionChecks.size) && rootControls
-      ? rootControls.runWithAdmissionCheck(viewGateCheck, run)
-      : run();
+      ? rootControls.runWithAdmissionCheck(viewGateCheck, runCore)
+      : runCore();
   };
 
   const getProjectedRead = (): ReadView => {
@@ -855,26 +808,15 @@ export function createView(
   const scopedTx: Editor['tx'] = (fn, meta) => {
     if (isDead()) return null;
     const txFn = wrapTxFn(fn);
-    const isForeignProposeOnly =
-      isProposeOnlyView &&
-      Boolean(scopedUserId && rootEd.userId && scopedUserId !== rootEd.userId);
-    const mergedMeta: CommitMeta | undefined = isForeignProposeOnly
-      ? {
-          ...meta,
-          save: false,
-          tags: [
-            ...(Array.isArray(meta?.tags)
-              ? meta.tags.filter(
-                  (t) => t !== 'history-push' && t !== 'history-merge'
-                )
-              : []),
-            'history-skip',
-          ],
-          userId: meta?.userId ?? scopedUserId,
-        }
-      : scopedUserId && !meta?.userId
-        ? { ...meta, userId: scopedUserId }
-        : meta;
+    const ap = getAuthoredPort();
+    const [mergedMeta, proposeGate] = ap?.prepareScopedTx
+      ? ap.prepareScopedTx(meta, isProposeOnlyView, scopedUserId, rootEd.userId)
+      : [
+          scopedUserId && !meta?.userId
+            ? { ...meta, userId: scopedUserId }
+            : meta,
+          undefined,
+        ];
 
     const run = (gate?: EditorAdmissionCheck) =>
       withViewCaretActor(view, () =>
@@ -888,17 +830,7 @@ export function createView(
       );
 
     if (!isBlocked(!anyReadOnlyLens)) {
-      if (!isProposeOnlyView || !rootControls) return run();
-      return run((draft) =>
-        draft.steps.some(
-          (step) =>
-            step.kind === 'setProps' &&
-            (Object.hasOwn(step.next, 'locked') ||
-              Object.hasOwn(step.prev, 'locked'))
-        )
-          ? { allow: false, reason: 'propose-only' }
-          : { allow: true }
-      );
+      return run(proposeGate && rootControls ? proposeGate : undefined);
     }
     if (!rootControls || rootControls.isReadOnlyGuarded()) return null;
     return run((draft) => {
@@ -928,28 +860,70 @@ export function createView(
     const localPorts = VIEW_LOCAL_PORTS.get(view);
     if (localPorts?.has(token)) return localPorts.get(token) as T;
     if (token === (HistoryReplayPort as unknown as PortToken<T>)) {
-      if (isDead()) return undefined;
-      const raw = getRawSession()?.getPort(HistoryReplayPort);
-      return (raw &&
-        wrapHistoryPort(raw, view, {
-          getActiveProjectionMode,
+      const raw = isDead()
+        ? undefined
+        : getRawSession()?.getPort(HistoryReplayPort);
+      if (!raw) return undefined;
+      const { wrapForView } = raw as {
+        readonly wrapForView?: (...a: any[]) => unknown;
+      };
+      if (wrapForView) {
+        return wrapForView(
+          wrapPlainPort,
+          view,
+          isBlocked,
           hasActiveProjection,
-          isBlocked: () => isBlocked(),
+          getActiveProjectionMode,
           isDead,
-          runInWriteGate,
           trackCleanup,
-        })) as unknown as T;
+          runInWriteGate
+        ) as T;
+      }
+      const admin =
+        <A extends unknown[], R>(fn: ((...a: A) => R) | undefined, fb: R) =>
+        (...args: A): R =>
+          isBlocked() || hasActiveProjection() || !fn
+            ? fb
+            : runInWriteGate(() => fn.apply(raw, args));
+      const { restore, subscribe, toJSON } = raw;
+      return wrapPlainPort(raw, {
+        canRedo: (o?: Readonly<OptRec>) => !isBlocked() && raw.canRedo(o),
+        canUndo: (o?: Readonly<OptRec>) => !isBlocked() && raw.canUndo(o),
+        clear: admin(raw.clear, undefined),
+        recordEffect: admin(raw.recordEffect, undefined),
+        redo: (o?: Readonly<OptRec>) =>
+          !isBlocked() && runInWriteGate(() => raw.redo(o)),
+        register: admin(
+          (raw as { readonly register?: (...a: unknown[]) => () => void })
+            .register,
+          NOOP
+        ),
+        ...(restore && { restore: admin(restore, false) }),
+        ...(subscribe && {
+          subscribe: (l: () => void) =>
+            isDead() ? NOOP : trackCleanup(subscribe(() => !isDead() && l())),
+        }),
+        ...(toJSON && {
+          toJSON: () =>
+            hasActiveProjection()
+              ? { redos: [], schema: {}, undos: [], version: 9 }
+              : toJSON(),
+        }),
+        undo: (o?: Readonly<OptRec>) =>
+          !isBlocked() && runInWriteGate(() => raw.undo(o)),
+      }) as unknown as T;
     }
     if (token === (LockPolicyPort as unknown as PortToken<T>)) {
-      const lockPort = rootEd.getPort(LockPolicyPort);
-      if (!lockPort) return undefined;
-      return (scopedRoot === undefined
-        ? wrapPlainPort(lockPort, {}, guardPortMethod)
-        : ({
-            isPathLocked: (path, root, options) =>
-              lockPort.isPathLocked(path, root ?? scopedRoot, options),
-            isRootLocked: (root) => lockPort.isRootLocked(root ?? scopedRoot),
-          } satisfies LockPolicyPortApi)) as unknown as T;
+      const lp = rootEd.getPort(LockPolicyPort);
+      return !lp
+        ? undefined
+        : ((scopedRoot === undefined
+            ? wrapPlainPort(lp, {}, guardPortMethod)
+            : ({
+                isPathLocked: (p, r, o) =>
+                  lp.isPathLocked(p, r ?? scopedRoot, o),
+                isRootLocked: (r) => lp.isRootLocked(r ?? scopedRoot),
+              } satisfies LockPolicyPortApi)) as unknown as T);
     }
     if (
       token === (DOMHostPort as unknown as PortToken<T>) &&
@@ -961,36 +935,16 @@ export function createView(
     const rawPort = parentEditor.getPort(token);
     if (!isObj(rawPort)) return rawPort;
     if (token === (AuthoredPolicyPort as unknown as PortToken<T>)) {
-      return wrapPlainPort(
-        rawPort,
-        {
-          getMode: () => {
-            const av = getActiveAuthoredView();
-            return av?.intent === 'propose'
-              ? 'suggesting'
-              : av?.intent === 'edit'
-                ? 'editing'
-                : (rawPort.getMode as () => unknown)();
-          },
-          getViewMode: () => {
-            const av = getActiveAuthoredView();
-            return av?.preview === 'accepted' || av?.preview === 'proposed'
-              ? av.preview
-              : av?.intent !== undefined
-                ? 'raw'
-                : (rawPort.getViewMode as () => unknown)();
-          },
-        },
-        (prop, fn, obj) =>
-          isProposeOnlyView && PROPOSE_ONLY_FORBIDDEN_AUTHORED_METHODS.has(prop)
-            ? () => false
-            : AUTHORED_PASS.has(prop)
-              ? (...args: unknown[]) => fn.apply(obj, args)
-              : (...args: unknown[]) =>
-                  isBlocked()
-                    ? false
-                    : runInWriteGate(() => fn.apply(obj, args))
-      );
+      const wf = (rawPort as AuthoredPortShape).wrapForView;
+      if (wf) {
+        return wf(
+          wrapPlainPort,
+          getActiveAuthoredView,
+          isProposeOnlyView,
+          isBlocked,
+          runInWriteGate
+        ) as T;
+      }
     }
     return wrapPlainPort(rawPort, {}, guardPortMethod);
   };
@@ -1012,22 +966,25 @@ export function createView(
     }
   };
 
+  const getLastCommit = () =>
+    isDead() ? null : sanitizeCommit(rootEd.lastCommit());
+
+  const sessionOrParent = () =>
+    getRawSession() ?? (parentEditor.getSession() as InternalSession);
   const surface: EditorSurfaceRuntime = {
     allowReadOnlyLensTx: anyReadOnlyLens,
-    getDocValue: () => {
-      if (isDead()) return DESTROYED_DOC_VALUE;
-      if (!hasReadProjection()) return readStateOf(parentEditor).doc;
-      getProjectedRead();
-      return cachedDocValue ?? DESTROYED_DOC_VALUE;
-    },
+    getDocValue: () =>
+      isDead()
+        ? DESTROYED_DOC_VALUE
+        : !hasReadProjection()
+          ? readStateOf(parentEditor).doc
+          : (getProjectedRead(), cachedDocValue ?? DESTROYED_DOC_VALUE),
     getEditor: () => view,
     getHistoryPort: () => getGuardedPort(HistoryReplayPort),
-    getLastCommit: () =>
-      isDead() ? null : sanitizeCommit(rootEd.lastCommit()),
+    getLastCommit,
     getLastRefusal: () => rootControls?.getLastRefusal?.(),
     getProjectedRead,
-    getSession: () =>
-      getRawSession() ?? (parentEditor.getSession() as InternalSession),
+    getSession: sessionOrParent,
     isDestroyed: isDead,
     isFocused: () => {
       if (isDead()) return false;
@@ -1093,7 +1050,7 @@ export function createView(
     ]) {
       c.clear();
     }
-    unregisterMountedView(view);
+    unregisterViewIfTracked(rootEd, view);
   };
   const destroyView = () => {
     retireView();
@@ -1142,11 +1099,23 @@ export function createView(
     const curView = getProjectedRead();
     const curDoc = viewToDocumentValue(curView);
     const viewCommit: Commit = {
-      ...EMPTY_COMMIT_BASE,
+      ...buildCommitSummary(
+        EMPTY_STEPS,
+        EMPTY_NEVER,
+        {},
+        { hasFieldUpdates: true }
+      ),
       after: curDoc,
       before: curDoc,
+      dirtyStateKeys: EMPTY_NEVER,
+      docChanged: false,
+      effects: EMPTY_NEVER,
+      meta: INVALIDATE_META,
       selectionAfter: curView.selection,
       selectionBefore: curView.selection,
+      selectionChanged: false,
+      steps: EMPTY_STEPS,
+      tags: EMPTY_NEVER,
       version: getRawSession()?.version ?? 0,
     };
     for (const l of [...viewCommitListeners]) l(viewCommit);
@@ -1159,7 +1128,7 @@ export function createView(
     const h = create();
     return {
       ...h,
-      destroy: trackCleanup(() => h.destroy()),
+      destroy: trackCleanup(h.destroy),
       read: () => (isDead() ? null : h.read()),
     };
   };
@@ -1177,12 +1146,14 @@ export function createView(
     { id: parentEditor.key.id }
   );
 
+  const anchorRoot = (r?: string) => normalizeRoot(r) ?? scopedRoot;
   const viewBase: Omit<EditorView, 'state' | '~state'> = {
     anchor: <T = any>(target: any, aOpts?: OptRec) => {
       if (isDead()) return { release: NOOP, resolve: () => null };
-      const resolvedOpts =
-        scopedRoot && !aOpts?.root ? { ...aOpts, root: scopedRoot } : aOpts;
-      const a = parentEditor.anchor<T>(target, resolvedOpts);
+      const a = parentEditor.anchor<T>(
+        target,
+        scopedRoot && !aOpts?.root ? { ...aOpts, root: scopedRoot } : aOpts
+      );
       return {
         ...a,
         release: trackCleanup(() => a.release()),
@@ -1203,16 +1174,10 @@ export function createView(
     can: (fn) =>
       isBlocked() ? false : runInWriteGate(() => rootEd.can(wrapTxFn(fn))),
     createAnchor: (point, root) =>
-      trackAnchor(() =>
-        rootEd.createAnchor(point, normalizeRoot(root) ?? scopedRoot)
-      ),
+      trackAnchor(() => rootEd.createAnchor(point, anchorRoot(root))),
     createRangeAnchor: (anchor, focus, root) =>
       trackAnchor(() =>
-        rootEd.createRangeAnchor(
-          anchor,
-          focus,
-          normalizeRoot(root) ?? scopedRoot
-        )
+        rootEd.createRangeAnchor(anchor, focus, anchorRoot(root))
       ),
     destroy: destroyView,
     get editor() {
@@ -1223,7 +1188,7 @@ export function createView(
     id: parentEditor.id,
     install: (...plugins) => parentEditor.install(...plugins),
     key: viewKey,
-    lastCommit: () => (isDead() ? null : sanitizeCommit(rootEd.lastCommit())),
+    lastCommit: getLastCommit,
     options: scope.rawOptions ?? {},
     subscribe: (listener) => subscribeViewCommit(rootEd.subscribe, listener),
     subscribeCommit: (listener) =>
@@ -1253,9 +1218,7 @@ export function createView(
       if (hasActiveProjection() || isBlocked()) {
         const msg = 'Cannot setPlugins() on a lensed or read-only view.';
         throw (
-          ancestorLenses
-            .find((l) => isFunction(l.createLensError))
-            ?.createLensError?.(msg, 'LENS_RECONFIGURE_FORBIDDEN') ??
+          lensErrorFactory()?.(msg, 'LENS_RECONFIGURE_FORBIDDEN') ??
           new Error(msg)
         );
       }
@@ -1291,8 +1254,7 @@ export function createView(
     getCapabilities,
     getHookMask,
     getPlugins,
-    getRawSession: () =>
-      getRawSession() ?? (parentEditor.getSession() as InternalSession),
+    getRawSession: sessionOrParent,
     getSchema,
     getSchemaConfig: () => rootControls?.getSchemaConfig?.(),
     getViewFlags: () => ({
@@ -1376,44 +1338,39 @@ export function createView(
     },
   });
 
+  const setViewAuthoredState = (next: ViewAuthoredState | undefined) => {
+    if (isProposeOnlyView && next?.intent !== 'propose') {
+      failErr('Cannot change authored mode on a propose-only view.');
+    }
+    const norm: ViewAuthoredState | undefined = !next
+      ? undefined
+      : next.preview !== undefined
+        ? { preview: next.preview }
+        : { intent: next.intent ?? 'edit' };
+    if (
+      localAuthoredView?.intent === norm?.intent &&
+      localAuthoredView?.preview === norm?.preview
+    ) {
+      return;
+    }
+    localAuthoredView = norm;
+    const init = parsedAuthored.initial;
+    if (norm && localReadOnly !== true && init !== undefined) {
+      const slots = getOrInit(
+        LAST_EXPLICIT_VIEW_AUTHORED,
+        rootEd,
+        () => new Map()
+      );
+      if (norm.intent === init.intent && norm.preview === init.preview) {
+        slots.delete(authoredSlotKey);
+      } else slots.set(authoredSlotKey, norm);
+    }
+    notifyViewAuthoredChanged();
+  };
   VIEW_AUTHORED_CONTROLLERS.set(view, {
     getView: getActiveAuthoredView,
     isProposeOnly: () => isProposeOnlyView,
-    setView: (next) => {
-      if (isProposeOnlyView && next?.intent !== 'propose') {
-        failErr('Cannot change authored mode on a propose-only view.');
-      }
-      const norm: ViewAuthoredState | undefined =
-        next === undefined
-          ? undefined
-          : next.preview !== undefined
-            ? { preview: next.preview }
-            : { intent: next.intent ?? 'edit' };
-      if (
-        localAuthoredView === norm ||
-        (localAuthoredView &&
-          norm &&
-          localAuthoredView.intent === norm.intent &&
-          localAuthoredView.preview === norm.preview)
-      ) {
-        return;
-      }
-      localAuthoredView = norm;
-      const init = parsedAuthored.initial;
-      if (norm && localReadOnly !== true && init !== undefined) {
-        const slots = getOrInit(
-          LAST_EXPLICIT_VIEW_AUTHORED,
-          rootEd,
-          () => new Map()
-        );
-        if (norm.intent === init.intent && norm.preview === init.preview) {
-          slots.delete(authoredSlotKey);
-        } else {
-          slots.set(authoredSlotKey, norm);
-        }
-      }
-      notifyViewAuthoredChanged();
-    },
+    setView: setViewAuthoredState,
   });
 
   if (!rawStaticDocument) {

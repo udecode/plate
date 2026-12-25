@@ -16,13 +16,13 @@ import type {
   PageLayoutSnapshot,
   PageRunningMarkerPolicy,
 } from '../../../pagination';
-import { useOptionalEditor } from '../../react';
 import {
   usePaginationBlockLocation,
   usePaginationLayoutIntrospector,
   usePaginationLayoutSnapshot,
   useResolvedPaginationEditableRef,
-} from '../../react/pagination-layout.internal';
+} from '../../../react/pagination-layout.internal';
+import { useOptionalEditor } from '../../../react/primitives';
 import { observePaginationElementResize } from './resize-pool';
 import {
   ALL_REF_WATCHERS,

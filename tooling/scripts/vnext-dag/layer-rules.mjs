@@ -116,16 +116,19 @@ export const getDomain = (vnextRoot, absFile) => {
 };
 
 export const getSubDomain = (vnextRoot, absFile, domain) => {
+  const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
   if (domain === 'core') {
-    const key = relative(vnextRoot, absFile)
-      .replaceAll('\\', '/')
-      .replace(/\.[jt]s$/, '');
+    const key = rel.replace(/\.[jt]s$/, '');
     if (CORE_LEAVES.has(key)) return key;
   }
+  if (
+    domain === 'react' &&
+    (rel === 'react' || rel === 'react/index' || rel === 'react/index.ts')
+  ) {
+    return 'react/index';
+  }
   if (domain === 'features') {
-    const feature = relative(vnextRoot, absFile)
-      .replaceAll('\\', '/')
-      .split('/')[1];
+    const feature = rel.split('/')[1];
     if (feature) return `features/${feature}`;
   }
   return domain;
@@ -147,6 +150,7 @@ export const checkLayerRule = ({
   fail,
   fromDomain,
   fromFile,
+  isPureBarrel,
   rootDir,
   spec,
   toDomain,
@@ -177,6 +181,8 @@ export const checkLayerRule = ({
     return;
   }
   if (LAYER_2_REACT.has(fromDomain)) {
+    const fromRel = relative(vnextRoot, fromFile).replaceAll('\\', '/');
+    if (fromRel === 'react/index.ts' && isPureBarrel) return;
     if (!LAYER_0.has(toDomain) && !LAYER_1.has(toDomain)) {
       fail(
         `[DAG Layer 2 react] ${relative(rootDir, fromFile)} may import Layers 0-1 only, found "${spec}" -> "${toDomain}"`

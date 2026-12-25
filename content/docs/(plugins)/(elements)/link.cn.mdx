@@ -83,23 +83,21 @@ const editor = createEditor({
 挂载 `LinkFloatingToolbar` 时应配置复制出来的 `linkPlugin` 描述符，因为浮动工具栏会读取 `linkPlugin` 提供的浮动界面状态与操作。如果只需要渲染链接而不需要浮动工具栏，可直接使用 `LinkPlugin.configure({ component: LinkElement })`。
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import {
   LinkElement,
   LinkFloatingToolbar,
   linkPlugin,
 } from '@/components/editor/link';
+import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...其他插件
-    linkPlugin.configure({
-      component: LinkElement,
-      slots: {
-        caret: LinkFloatingToolbar,
-      },
-    }),
-  ],
+    linkPlugin,
+        nodeView({ component: LinkElement, hydrate: 'eager', type: linkPlugin.key }),
+        provide(slotFacet, { component: LinkFloatingToolbar, name: 'caret', pluginKey: linkPlugin.key })
+    ],
 });
 ```
 

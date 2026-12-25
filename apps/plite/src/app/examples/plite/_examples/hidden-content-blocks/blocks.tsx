@@ -1,5 +1,5 @@
 import { isElementNode } from 'platejs';
-import { registryWidgetAdapter, type RenderElementProps } from 'platejs/react';
+import { nodeViews, type RenderElementProps } from 'platejs/react';
 import React from 'react';
 
 import {
@@ -201,7 +201,7 @@ const TabsBlock = ({
 };
 
 export const HIDDEN_CONTENT_STAGES = [
-  registryWidgetAdapter({
+  nodeViews({
     components: {
       'accordion-block': AccordionBlock,
       'collapsible-block': CollapsibleBlock,

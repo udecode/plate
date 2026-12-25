@@ -13,7 +13,7 @@ import type { EditorDocumentValue } from 'platejs';
 import {
   EditorContent,
   EditorRoot,
-  overlays,
+  decorations,
   useCreateEditor,
 } from 'platejs/react';
 import * as React from 'react';
@@ -329,7 +329,7 @@ function SlideEditorStage({
       }
     >
       <EditorContent
-        stages={[overlays()]}
+        features={[decorations()]}
         aria-label={`Slide: ${title}`}
         className="min-h-full min-w-0 text-[2.6cqw] leading-[1.45] text-foreground/90 outline-none [&_[data-editor-node=element]]:py-[0.5cqw] [&_h1]:mt-0 [&_h1]:mb-[1.6cqw] [&_h1]:text-[6cqw] [&_h1]:leading-[1.1] [&_h1]:text-foreground [&_h2]:mt-0 [&_h2]:mb-[1.6cqw] [&_h2]:text-[5cqw] [&_h2]:leading-[1.15] [&_h2]:text-foreground [&_h3]:mt-[1cqw] [&_h3]:mb-[1cqw] [&_h3]:text-[3.4cqw] [&_h3]:leading-[1.2] [&_h3]:text-foreground"
         readOnly={readOnly}

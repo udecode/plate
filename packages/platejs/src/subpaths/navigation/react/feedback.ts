@@ -21,17 +21,16 @@ import {
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../../../core/edit-only';
-import { viewRangeDecorations } from '../../../react/plate-view-shared';
-import { compareAnchorPoints } from '../../anchors/react/tracking';
 import {
   type NavigationAppliedSnapshot,
   restoreViewAttributes,
   type NavigationFlashTargetOptions,
   NAV_RESERVED_ATTRS,
   applyViewAttributes,
-} from '../../react/attributes';
-import { NAV_CLEANUP_BY_ROOT, NAV_MOUNTS } from '../../react/dom-state';
-import { toReactPlugin } from '../../react/react-plugin-compat';
+} from '../../../react/attributes';
+import { NAV_CLEANUP_BY_ROOT, NAV_MOUNTS } from '../../../react/dom-state';
+import { viewRangeDecorations } from '../../../react/plate-view-shared';
+import { compareAnchorPoints } from '../../anchors/react/tracking';
 
 type NavigationRootFeedback = {
   clearRange?: () => void;
@@ -543,6 +542,5 @@ const BaseNavigationFeedbackPlugin =
   });
 
 /** React plugin highlighting navigated targets with a temporary visual flash. */
-export const NavigationFeedbackPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseNavigationFeedbackPlugin);
+// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
+export const NavigationFeedbackPlugin = BaseNavigationFeedbackPlugin;

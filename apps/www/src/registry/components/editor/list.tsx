@@ -8,6 +8,7 @@ import {
   listMarker,
   provide,
   slotFacet,
+  injectFacet,
 } from 'platejs';
 import { definePlugin, ListPlugin } from 'platejs/react';
 
@@ -26,6 +27,17 @@ export const ListKit = [
       TaskListRules.markdown({ checked: false }),
       TaskListRules.markdown({ checked: true }),
     ],
+    targetPlugins: [
+      PLUGINS.heading,
+      PLUGINS.paragraph,
+      PLUGINS.blockquote,
+      PLUGINS.codeBlock,
+      PLUGINS.details,
+      PLUGINS.image,
+      PLUGINS.upload,
+    ],
+  }),
+  provide(injectFacet, {
     inject: {
       isElement: true,
       nodeProps: {
@@ -66,9 +78,7 @@ export const ListKit = [
         },
       },
     },
-    slots: {
-      wrapNodeChildren: BlockList,
-    },
+    pluginKey: ListPlugin.key,
     targetPlugins: [
       PLUGINS.heading,
       PLUGINS.paragraph,
@@ -78,6 +88,11 @@ export const ListKit = [
       PLUGINS.image,
       PLUGINS.upload,
     ],
+  }),
+  provide(slotFacet, {
+    component: BlockList,
+    name: 'wrapNodeChildren',
+    pluginKey: ListPlugin.key,
   }),
   definePlugin({
     key: 'listMarkerMenuUi',

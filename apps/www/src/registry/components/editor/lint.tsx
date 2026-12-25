@@ -39,6 +39,8 @@ import {
   hasPlugin,
   pluginElementType,
   type Commit,
+  slotFacet,
+  keymap,
 } from 'platejs';
 import {
   applyDiagnosticActions,
@@ -60,13 +62,13 @@ import {
 import { BaseLockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
-  toReactPlugin,
   useEditor,
   useEditorEditableElement,
   useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
   usePluginStore,
+  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -3449,39 +3451,52 @@ export function SentenceLensAssist({
   );
 }
 
-export const SentenceLensPlugin = toReactPlugin(BaseSentenceLensPlugin, {
-  slots: { afterEditable: SentenceLensTooltip },
-});
+export const SentenceLensPlugin = withReactExtensions(
+  BaseSentenceLensPlugin,
+  () => [
+    provide(slotFacet, {
+      component: SentenceLensTooltip,
+      name: 'afterEditable',
+      pluginKey: BaseSentenceLensPlugin.key,
+    }),
+  ]
+);
 
 export const LintKit = [
-  toReactPlugin(BaseLintPlugin).configure({
+  BaseLintPlugin.configure({
     initialState: { rules: [fillerWords, commaSpacing] },
+  }),
+  provide(decorationFacet, {
     decorate: {
       attributes: {
         className:
           'underline decoration-wavy decoration-from-font underline-offset-4 data-[lint-severity=error]:decoration-destructive data-[lint-severity=info]:decoration-sky-600 dark:data-[lint-severity=info]:decoration-sky-400 data-[lint-severity=warning]:decoration-amber-600 dark:data-[lint-severity=warning]:decoration-amber-400',
       },
     },
-    shortcuts: {
-      fix: {
-        keys: 'alt+enter',
-        handler: ({ editor }: { editor: Editor }) =>
-          applyPrimaryLintFix(editor),
-      },
-      next: {
-        keys: 'f8',
-        handler: ({ editor }: { editor: Editor }) => {
-          lintMove(editor, 1);
-        },
-      },
-      previous: {
-        keys: 'shift+f8',
-        handler: ({ editor }: { editor: Editor }) => {
-          lintMove(editor, -1);
-        },
+    pluginKey: BaseLintPlugin.key,
+  }),
+  keymap(BaseLintPlugin.key, {
+    fix: {
+      keys: 'alt+enter',
+      handler: ({ editor }: { editor: Editor }) => applyPrimaryLintFix(editor),
+    },
+    next: {
+      keys: 'f8',
+      handler: ({ editor }: { editor: Editor }) => {
+        lintMove(editor, 1);
       },
     },
-    slots: { afterEditable: LintPopover },
+    previous: {
+      keys: 'shift+f8',
+      handler: ({ editor }: { editor: Editor }) => {
+        lintMove(editor, -1);
+      },
+    },
+  }),
+  provide(slotFacet, {
+    component: LintPopover,
+    name: 'afterEditable',
+    pluginKey: BaseLintPlugin.key,
   }),
   SentenceLensPlugin,
 ] as const;

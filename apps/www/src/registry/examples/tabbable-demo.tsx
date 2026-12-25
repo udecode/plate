@@ -26,6 +26,7 @@ import {
   EditorRoot,
   useCreateEditor,
   useEditorSelector,
+  nodeView,
 } from 'platejs/react';
 import { TabbablePlugin } from 'platejs/tabbable/react';
 import * as React from 'react';
@@ -405,7 +406,12 @@ export default function TabbableDemo() {
           },
         },
       }),
-      TabbableCardPlugin.configure({ component: TabbableCardElement }),
+      TabbableCardPlugin,
+      nodeView({
+        component: TabbableCardElement,
+        hydrate: 'eager',
+        type: TabbableCardPlugin.key,
+      }),
     ],
   });
   const sendReviewRef = React.useRef<HTMLButtonElement>(null);

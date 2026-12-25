@@ -41,25 +41,29 @@ import {
   type TextQuoteAnchor,
   type TextQuoteSelector,
 } from '../../../features/ink/headlessCompat.internal';
+import { HistoryPlugin } from '../../../history';
 import {
-  type AnchorGeometry,
   type Editor,
-  HistoryPlugin,
-  type LineBox,
-  type LineBoxAnchors,
-  measureLineBoxAnchors,
-  measureRangeAnchors,
-  type RangeAnchorGeometry,
-  readContainerFrame,
-  requestMeasure,
   useEditableRef,
   useEditor,
   useEditorSelector,
   useModelEditor,
-  useViewStore,
   type ViewportRect,
   type WrapContentProps,
-} from '../../react';
+} from '../../../react/primitives';
+import {
+  measureLineBoxAnchors,
+  measureRangeAnchors,
+  readContainerFrame,
+  requestMeasure,
+} from '../../anchors/react/geometry';
+import type {
+  AnchorGeometry,
+  LineBox,
+  LineBoxAnchors,
+  RangeAnchorGeometry,
+} from '../../anchors/react/types';
+import { useViewStore } from '../../store/react/hooks';
 
 export {
   captureTextQuoteAnchor,

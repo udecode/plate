@@ -2,9 +2,14 @@ import { client, directory, headless, privateDirectory } from './builders.mjs';
 
 export const platejsEntrypointsTZ = {
   'tabbable/react': client(
-    directory('subpaths/tabbable/react', ['core', 'dom', 'react'], [], {
-      peerDependencies: ['react'],
-    })
+    directory(
+      'subpaths/tabbable/react',
+      ['core', 'dom', 'react', 'react-core'],
+      [],
+      {
+        peerDependencies: ['react'],
+      }
+    )
   ),
   table: headless(
     directory('features/table', ['core', 'dom'], [], {
@@ -12,10 +17,15 @@ export const platejsEntrypointsTZ = {
     })
   ),
   'table/react': client(
-    directory('subpaths/table/react', ['core', 'dom', 'react', 'table'], [], {
-      peerDependencies: ['react'],
-      runtimeProof: 'plate-plugin-client',
-    })
+    directory(
+      'subpaths/table/react',
+      ['core', 'dom', 'react', 'react-core', 'table'],
+      [],
+      {
+        peerDependencies: ['react'],
+        runtimeProof: 'plate-plugin-client',
+      }
+    )
   ),
   template: headless(directory('template', ['core'], [])),
   testing: headless(
@@ -35,7 +45,15 @@ export const platejsEntrypointsTZ = {
   'toc/react': client(
     directory(
       'subpaths/toc/react',
-      ['core', 'details', 'outline', 'pagination-core', 'react', 'toc'],
+      [
+        'core',
+        'details',
+        'outline',
+        'pagination-core',
+        'react',
+        'react-core',
+        'toc',
+      ],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
     )
@@ -122,6 +140,7 @@ export const platejsEntrypointsTZ = {
       [
         'core',
         'react',
+        'react-core',
         'root',
         'workspace',
         'workspace-core',

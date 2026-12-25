@@ -9,7 +9,7 @@ import { PaginationSurface, usePageLayout } from 'platejs/pagination/react';
 import {
   EditorContent,
   EditorRoot,
-  registryWidgetAdapter,
+  nodeViews,
   useCreateEditor,
   useEditor,
   useEditorSelector,
@@ -153,10 +153,7 @@ const PaginationSurfaceView = ({
     }),
     [components]
   );
-  const stages = useMemo(
-    () => [registryWidgetAdapter({ components })],
-    [components]
-  );
+  const stages = useMemo(() => [nodeViews({ components })], [components]);
   const renderPage = useCallback(
     ({ page: currentPage }: { page: PageLayoutSnapshot['pages'][number] }) => (
       <div
@@ -262,7 +259,7 @@ const PaginationSurfaceView = ({
                   domSpec={domSpec}
                   onKeyDown={onKeyDown}
                   ref={editableRef}
-                  stages={stages}
+                  features={stages}
                   spellCheck
                 />
               </PaginationSurface>

@@ -254,8 +254,8 @@ const editor = createEditor({
 **包含所有语言的基础设置：**
 
 ```tsx
-import { CodeBlockRules } from 'platejs';
-import { CodeBlockPlugin, CodeHighlightPlugin, createEditor } from 'platejs/react';
+import { CodeBlockRules, keymap } from 'platejs';
+import { CodeBlockPlugin, CodeHighlightPlugin, createEditor, nodeView } from 'platejs/react';
 import { CodeBlockElement } from '@/components/editor/code-block';
 import { resolveCodeBlockLanguage } from '@/components/editor/code-block-languages';
 import { createCodeBlockLowlight } from '@/components/editor/code-block-lowlight';
@@ -265,21 +265,19 @@ const lowlight = createCodeBlockLowlight();
 const editor = createEditor({
   plugins: [
     // ...其他插件,
-    CodeBlockPlugin.configure({
-      component: CodeBlockElement,
-      inputRules: [
-        CodeBlockRules.markdown({
-          normalizeLanguage: resolveCodeBlockLanguage,
-          on: 'space',
-        }),
-        CodeBlockRules.markdown({
-          normalizeLanguage: resolveCodeBlockLanguage,
-          on: 'break',
-        }),
-      ],
-      shortcuts: { toggle: { keys: 'mod+alt+digit8' } },
-    }),
-    CodeHighlightPlugin.configure({
+    CodeBlockPlugin.configure({ inputRules: [
+              CodeBlockRules.markdown({
+                normalizeLanguage: resolveCodeBlockLanguage,
+                on: 'space',
+              }),
+              CodeBlockRules.markdown({
+                normalizeLanguage: resolveCodeBlockLanguage,
+                on: 'break',
+              }),
+            ] }),
+        nodeView({ component: CodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key }),
+        keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
+        CodeHighlightPlugin.configure({
       initialState: { lowlight },
     }),
   ],
@@ -296,6 +294,8 @@ import css from 'highlight.js/lib/languages/css';
 import js from 'highlight.js/lib/languages/javascript';
 import ts from 'highlight.js/lib/languages/typescript';
 import html from 'highlight.js/lib/languages/xml';
+import { nodeView } from 'platejs/react';
+import { keymap } from 'platejs';
 
 // 创建 lowlight 实例
 const lowlight = createLowlight();
@@ -309,15 +309,13 @@ lowlight.register('ts', ts);
 const editor = createEditor({
   plugins: [
     // ...其他插件,
-    CodeBlockPlugin.configure({
-      component: CodeBlockElement,
-      inputRules: [
-        CodeBlockRules.markdown({ on: 'space' }),
-        CodeBlockRules.markdown({ on: 'break' }),
-      ],
-      shortcuts: { toggle: { keys: 'mod+alt+digit8' } },
-    }),
-    CodeHighlightPlugin.configure({
+    CodeBlockPlugin.configure({ inputRules: [
+              CodeBlockRules.markdown({ on: 'space' }),
+              CodeBlockRules.markdown({ on: 'break' }),
+            ] }),
+        nodeView({ component: CodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key }),
+        keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
+        CodeHighlightPlugin.configure({
       initialState: {
         lowlight,
         defaultLanguage: 'js', // 设置默认语言（可选）

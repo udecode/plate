@@ -33,6 +33,12 @@ import {
 } from './dom-helpers';
 import { isPageSettingsStateField } from './flow-source';
 import {
+  restorePageGaps,
+  snapshotPageGaps,
+  subscribePagedRetainedIndexes,
+  syncPagedViewportPins,
+} from './page-gaps';
+import {
   readPaginationPluginState,
   subscribePaginationPluginStore,
 } from './plugin-state';
@@ -627,7 +633,11 @@ export function useVirtualizedPaginationBridge({
       notifyMountedBlocksChanged,
       pagedViewportPlan,
       registerVirtualizedChild,
+      restorePageGaps,
       root: editableRootName,
+      snapshotPageGaps,
+      subscribePagedRetainedIndexes,
+      syncPagedViewportPins,
     }),
     [
       editableRootName,

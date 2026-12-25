@@ -97,7 +97,19 @@ const editor = createEditor({
 Mount `FootnoteCombobox` in the plugin's `afterEditable` slot to open the picker when the reader types `[^`:
 
 ```tsx
-FootnotePlugin.configure({ slots: { afterEditable: FootnoteCombobox } });
+import { provide, slotFacet } from 'platejs';
+import { FootnotePlugin } from 'platejs/footnote/react';
+import { withReactExtensions } from 'platejs/react';
+
+import { FootnoteCombobox } from '@/components/editor/footnote';
+
+withReactExtensions(FootnotePlugin, () => [
+  provide(slotFacet, {
+    component: FootnoteCombobox,
+    name: 'afterEditable',
+    pluginKey: FootnotePlugin.key,
+  }),
+]);
 ```
 
 ### Insert a footnote
@@ -302,12 +314,30 @@ Swap in your own React components with `component`:
 
 ```tsx
 import { FootnoteDefinitionPlugin, FootnotePlugin } from 'platejs/footnote/react';
-import { createEditor } from 'platejs/react';
+import { createEditor, type EditorElementProps, nodeView } from 'platejs/react';
+
+function MyFootnoteReference({ attributes, children }: EditorElementProps) {
+  return <sup {...attributes}>{children}</sup>;
+}
+
+function MyFootnoteDefinition({ attributes, children }: EditorElementProps) {
+  return <div {...attributes}>{children}</div>;
+}
 
 const editor = createEditor({
   plugins: [
-    FootnotePlugin.configure({ component: MyFootnoteReference }),
-    FootnoteDefinitionPlugin.configure({ component: MyFootnoteDefinition }),
+    FootnotePlugin,
+    nodeView({
+      component: MyFootnoteReference,
+      hydrate: 'eager',
+      type: FootnotePlugin.key,
+    }),
+    FootnoteDefinitionPlugin,
+    nodeView({
+      component: MyFootnoteDefinition,
+      hydrate: 'eager',
+      type: FootnoteDefinitionPlugin.key,
+    }),
   ],
 });
 ```

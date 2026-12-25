@@ -10,6 +10,7 @@ import React, {
 import { createPortal } from 'react-dom';
 
 import type { CompiledPlugins, Editor, NodeKey } from '../core';
+import { getOrInit } from '../core/plugin-utils';
 import type { WidgetHoleInfo } from '../dom';
 import {
   type BlockDecorationBundle,
@@ -56,15 +57,11 @@ const WEAK_IDS =
   new WeakMap<object, number>();
 let nextWeakId = 1;
 
-export function getPortalContainerId(obj: object): number {
-  let id = WEAK_IDS.get(obj);
-  if (id === undefined) {
-    id = nextWeakId;
+export const getPortalContainerId = (obj: object): number =>
+  getOrInit(WEAK_IDS, obj, () => {
     nextWeakId += 1;
-    WEAK_IDS.set(obj, id);
-  }
-  return id;
-}
+    return nextWeakId;
+  });
 
 const REACT_LAZY_TYPE = Symbol.for('react.lazy');
 
@@ -161,10 +158,10 @@ function PortalSlotInner({
           nodeKey: hole.key,
         });
   let node: React.ReactNode =
-    ph && !ownsPh && chrome?.[9]
+    ph && !ownsPh && chrome?.[8]
       ? createElement(
-          chrome[9],
-          { ...ph, renderPlaceholder: ph.renderPlaceholder ?? chrome[3] },
+          chrome[8],
+          { ...ph, renderPlaceholder: ph.renderPlaceholder ?? chrome[2] },
           content
         )
       : content;
@@ -194,22 +191,11 @@ function PortalSlotInner({
 
 export const PortalSlot =
   /*#__PURE__*/
-  memo(PortalSlotInner, (a, b) => {
-    if (
-      a.hole.key !== b.hole.key ||
-      !shallowEqualObj(a.ph as any, b.ph as any) ||
-      !sameHole(a.hole, b.hole)
-    ) {
-      return false;
-    }
-    for (const k in a) {
-      if (
-        k !== 'hole' &&
-        k !== 'ph' &&
-        a[k as keyof PortalSlotProps] !== b[k as keyof PortalSlotProps]
-      ) {
-        return false;
-      }
-    }
-    return true;
-  });
+  memo(
+    PortalSlotInner,
+    (a, b) =>
+      a.hole.key === b.hole.key &&
+      sameHole(a.hole, b.hole) &&
+      shallowEqualObj(a.ph as any, b.ph as any) &&
+      shallowEqualObj(a as any, b as any, 'hole', 'ph')
+  );

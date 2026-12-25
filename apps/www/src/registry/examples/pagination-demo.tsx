@@ -10,6 +10,7 @@ import {
   RefreshCwIcon,
   ScrollTextIcon,
 } from 'lucide-react';
+import { provide, slotFacet } from 'platejs';
 import { ImagePlugin } from 'platejs/media';
 import {
   DEFAULT_WATERMARK_CONFIG,
@@ -25,9 +26,9 @@ import {
 import {
   EditorRoot,
   IndentPlugin,
-  toReactPlugin,
   useCreateEditor,
   useEditor,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -530,7 +531,12 @@ export function PageChromePanel({ switcher }: { switcher?: React.ReactNode }) {
       ...TableKit,
       ...FieldKit,
       ...FootnoteKit,
-      toReactPlugin(ImagePlugin).configure({ component: ImageElement }),
+      ImagePlugin,
+      nodeView({
+        component: ImageElement,
+        hydrate: 'eager',
+        type: ImagePlugin.key,
+      }),
       ...PageChromeKit,
       PaginationPlugin.configure({
         initialState: {
@@ -543,7 +549,11 @@ export function PageChromePanel({ switcher }: { switcher?: React.ReactNode }) {
           },
           pageGap: 24,
         },
-        slots: { wrapContent: PageChromeContentWithZoom },
+      }),
+      provide(slotFacet, {
+        component: PageChromeContentWithZoom,
+        name: 'wrapContent',
+        pluginKey: PaginationPlugin.key,
       }),
     ],
   });

@@ -26,6 +26,7 @@ import {
   EditorElement,
   EditorRoot,
   ParagraphPlugin,
+  nodeView,
 } from 'platejs/react';
 import {
   LOCAL_SYNC_INTERNAL_PORT,
@@ -295,7 +296,12 @@ const boot = async () => {
         initialValue: structuredClone(doc.value),
         plugins: [
           ...BasicNodesKit,
-          ParagraphPlugin.configure({ component: SyncParagraphElement }),
+          ParagraphPlugin,
+          nodeView({
+            component: SyncParagraphElement,
+            hydrate: 'eager',
+            type: ParagraphPlugin.key,
+          }),
           ...ListKit,
           sync,
           createEditReviewPlugin(editors),

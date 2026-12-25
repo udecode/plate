@@ -372,7 +372,13 @@ export function fromDOMPoint(
           ) {
             return recurse(lastEl, lastEl.childNodes.length);
           }
-          if (hasAttr(lastEl, COV_ATTR)) return recurse(last, 0);
+          const fc = lastEl.firstElementChild;
+          const cov = hasAttr(lastEl, COV_ATTR)
+            ? lastEl
+            : hasAttr(lastEl, ATTR_WIDGET_PORTAL) && fc && hasAttr(fc, COV_ATTR)
+              ? fc
+              : null;
+          if (cov) return recurse(cov, 0);
           if (isElOrWidgetDom(lastEl)) {
             const point = afterInline(kids.length);
             if (point) return point;

@@ -12,7 +12,12 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/pagination-react.tsbuildinfo"
   },
   "exclude": [
+    "../src/subpaths/pagination/react/unmounted-boundary-controller.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-events.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-geometry.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-projection.*",
     "../src/subpaths/pagination/react/unmounted-boundary-runtime.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-types.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -32,9 +37,6 @@
     },
     {
       "path": "./pagination-core.json"
-    },
-    {
-      "path": "./react.json"
     },
     {
       "path": "./react-core.json"

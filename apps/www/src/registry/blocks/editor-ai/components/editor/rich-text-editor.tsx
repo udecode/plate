@@ -221,10 +221,12 @@ export function RichTextEditor({
       ...(floatingDiscussion ? FloatingDiscussionKit : DiscussionKit),
       ...(enableBlockLock ? LockKit : []),
       ...(lintEnabled ? LintKit : []),
-      CommentsPlugin.configure({
-        initialState: { initialComments },
-        slots: floatingDiscussion ? FloatingDiscussionSlots : DiscussionSlots,
-      }),
+      CommentsPlugin.configure({ initialState: { initialComments } }),
+      ...Object.entries(
+        floatingDiscussion ? FloatingDiscussionSlots : DiscussionSlots
+      ).map(([name, component]) =>
+        provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })
+      ),
       ...(plugins ?? []),
     ],
     userId,

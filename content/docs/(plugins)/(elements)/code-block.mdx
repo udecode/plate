@@ -148,11 +148,16 @@ const codeBlockCodeMirrorPlugin = createCodeBlockPlugin(
   { normalizeLanguage: resolveCodeMirrorLanguage }
 );
 
-export const LargeCodeEditorKit = EditorKit
-  .filter((plugin) => plugin.key !== CodeHighlightPlugin.key)
-  .map((plugin) =>
-    plugin.key === CodeBlockPlugin.key ? codeBlockCodeMirrorPlugin : plugin
-  );
+const pluginKey = (plugin: unknown) =>
+  typeof plugin === 'object' && plugin && 'key' in plugin
+    ? (plugin as { readonly key?: string }).key
+    : undefined;
+
+export const LargeCodeEditorKit = EditorKit.filter(
+  (plugin) => pluginKey(plugin) !== CodeHighlightPlugin.key
+).map((plugin) =>
+  pluginKey(plugin) === CodeBlockPlugin.key ? codeBlockCodeMirrorPlugin : plugin
+);
 ```
 
 Choose an explicit language from the CodeMirror picker. Parsers load on demand;
@@ -262,7 +267,12 @@ const diagramCodeBlockPlugin = createCodeBlockPlugin(
 );
 
 export const DiagramEditorKit = EditorKit.map((plugin) =>
-  plugin.key === CodeBlockPlugin.key ? diagramCodeBlockPlugin : plugin
+  typeof plugin === 'object' &&
+  plugin &&
+  'key' in plugin &&
+  plugin.key === CodeBlockPlugin.key
+    ? diagramCodeBlockPlugin
+    : plugin
 );
 ```
 
@@ -373,8 +383,8 @@ Configure each capability where it is owned. `CodeBlockPlugin` owns the multilin
 **Basic Setup (Common + On-Demand Languages):**
 
 ```tsx
-import { CodeBlockRules } from 'platejs';
-import { CodeBlockPlugin, CodeHighlightPlugin, createEditor } from 'platejs/react';
+import { CodeBlockRules, keymap } from 'platejs';
+import { CodeBlockPlugin, CodeHighlightPlugin, createEditor, nodeView } from 'platejs/react';
 import { CodeBlockElement } from '@/components/editor/code-block';
 import { resolveCodeBlockLanguage } from '@/components/editor/code-block-languages';
 import { createCodeBlockLowlight } from '@/components/editor/code-block-lowlight';
@@ -384,21 +394,19 @@ const lowlight = createCodeBlockLowlight();
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    CodeBlockPlugin.configure({
-      component: CodeBlockElement,
-      inputRules: [
-        CodeBlockRules.markdown({
-          normalizeLanguage: resolveCodeBlockLanguage,
-          on: 'space',
-        }),
-        CodeBlockRules.markdown({
-          normalizeLanguage: resolveCodeBlockLanguage,
-          on: 'break',
-        }),
-      ],
-      shortcuts: { toggle: { keys: 'mod+alt+digit8' } },
-    }),
-    CodeHighlightPlugin.configure({
+    CodeBlockPlugin.configure({ inputRules: [
+              CodeBlockRules.markdown({
+                normalizeLanguage: resolveCodeBlockLanguage,
+                on: 'space',
+              }),
+              CodeBlockRules.markdown({
+                normalizeLanguage: resolveCodeBlockLanguage,
+                on: 'break',
+              }),
+            ] }),
+        nodeView({ component: CodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key }),
+        keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
+        CodeHighlightPlugin.configure({
       initialState: { lowlight },
     }),
   ],
@@ -415,6 +423,8 @@ import css from 'highlight.js/lib/languages/css';
 import js from 'highlight.js/lib/languages/javascript';
 import ts from 'highlight.js/lib/languages/typescript';
 import html from 'highlight.js/lib/languages/xml';
+import { nodeView } from 'platejs/react';
+import { keymap } from 'platejs';
 
 // Create a lowlight instance
 const lowlight = createLowlight();
@@ -428,15 +438,13 @@ lowlight.register('ts', ts);
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    CodeBlockPlugin.configure({
-      component: CodeBlockElement,
-      inputRules: [
-        CodeBlockRules.markdown({ on: 'space' }),
-        CodeBlockRules.markdown({ on: 'break' }),
-      ],
-      shortcuts: { toggle: { keys: 'mod+alt+digit8' } },
-    }),
-    CodeHighlightPlugin.configure({
+    CodeBlockPlugin.configure({ inputRules: [
+              CodeBlockRules.markdown({ on: 'space' }),
+              CodeBlockRules.markdown({ on: 'break' }),
+            ] }),
+        nodeView({ component: CodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key }),
+        keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
+        CodeHighlightPlugin.configure({
       initialState: {
         lowlight,
         defaultLanguage: 'js', // Set default language (optional)

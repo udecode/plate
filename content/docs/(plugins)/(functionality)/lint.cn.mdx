@@ -251,23 +251,21 @@ const [first] = lintFindings(editor);
 if (first) lintFix(editor, first.id);
 ```
 
-在 React 中用 `toReactPlugin` 提升插件，并通过 `decorate.attributes` 设置装饰样式。
+在 React 中用 `withReactExtensions` 扩展插件，并通过 `decorate.attributes` 设置装饰样式。
 重叠问题会在每个文本叶节点上展平为互不重叠的片段，带有最高严重程度问题的
 `data-lint-rule` 和 `data-lint-severity`：
 
 ```tsx
 import { BaseLintPlugin } from 'platejs/lint';
-import { toReactPlugin } from 'platejs/react';
+import { withReactExtensions } from 'platejs/react';
+import { provide, decorationFacet } from 'platejs';
 
-const LintPlugin = toReactPlugin(BaseLintPlugin).configure({
-  initialState: { rules: [commaSpacing] },
-  decorate: {
+const LintPlugin = withReactExtensions(BaseLintPlugin, () => [BaseLintPlugin.configure({ initialState: { rules: [commaSpacing] } }), provide(decorationFacet, { decorate: {
     attributes: {
       className:
         'underline decoration-wavy data-[lint-severity=error]:decoration-destructive',
     },
-  },
-});
+  }, pluginKey: BaseLintPlugin.key })]);
 ```
 
 插件只检查主文档，不检查块内嵌套可编辑区域中的文本。

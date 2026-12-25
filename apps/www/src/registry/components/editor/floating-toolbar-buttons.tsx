@@ -63,6 +63,8 @@ import {
   RemoveNodes,
   hasPlugin,
   pluginShortcuts,
+  provide,
+  slotFacet,
 } from 'platejs';
 import { AIPlugin, aiShow } from 'platejs/ai/react';
 import { authoredSetView, authoredView } from 'platejs/authored';
@@ -97,7 +99,6 @@ import {
   ScriptPlugin,
   StrikethroughPlugin,
   TextAlignPlugin,
-  toReactPlugin,
   UnderlinePlugin,
   useEditor,
   useEditorReadOnly,
@@ -1769,9 +1770,15 @@ export function FloatingToolbarSlot() {
   );
 }
 
-export const FloatingToolbarPlugin = toReactPlugin(
-  definePlugin({ key: 'floatingToolbar', build: () => [] }),
-  { slots: { caret: FloatingToolbarSlot } }
-);
+export const FloatingToolbarPlugin = definePlugin({
+  key: 'floatingToolbar',
+  build: () => [
+    provide(slotFacet, {
+      component: FloatingToolbarSlot,
+      name: 'caret',
+      pluginKey: 'floatingToolbar',
+    }),
+  ],
+});
 
 export const FloatingToolbarKit = [FloatingToolbarPlugin] as const;

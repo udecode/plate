@@ -26,9 +26,14 @@ export const platejsEntrypointsAF = {
   ),
   'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
   'ai/react': client(
-    directory('subpaths/ai/react', ['ai', 'core', 'dom', 'react'], [], {
-      peerDependencies: ['react', 'react-dom'],
-    })
+    directory(
+      'subpaths/ai/react',
+      ['ai', 'core', 'dom', 'react', 'react-core'],
+      [],
+      {
+        peerDependencies: ['react', 'react-dom'],
+      }
+    )
   ),
   'ai/research': headless(
     directory('ai/research', ['edge-crypto'], [], { edgeSafe: true })
@@ -43,10 +48,15 @@ export const platejsEntrypointsAF = {
     directory('subpaths/authored/collab', ['authored', 'core', 'sync'], [])
   ),
   'authored/react': client(
-    directory('subpaths/authored/react', ['authored', 'core', 'react'], [], {
-      peerDependencies: ['react'],
-      runtimeProof: 'plate-plugin-client',
-    })
+    directory(
+      'subpaths/authored/react',
+      ['authored', 'core', 'dom', 'react', 'react-core'],
+      [],
+      {
+        peerDependencies: ['react'],
+        runtimeProof: 'plate-plugin-client',
+      }
+    )
   ),
   board: headless(
     directory('features/board', ['core', 'spatial'], [], {
@@ -123,7 +133,7 @@ export const platejsEntrypointsAF = {
   'comments/react': client(
     directory(
       'subpaths/comments/react',
-      ['comments', 'core', 'interchange', 'react'],
+      ['comments', 'core', 'interchange', 'react', 'react-core'],
       [],
       {
         peerDependencies: ['react'],
@@ -148,10 +158,15 @@ export const platejsEntrypointsAF = {
     )
   ),
   'database/react': client(
-    directory('subpaths/database/react', ['core', 'database', 'react'], [], {
-      peerDependencies: ['react'],
-      runtimeProof: 'plate-plugin-client',
-    })
+    directory(
+      'subpaths/database/react',
+      ['core', 'database', 'react', 'react-core'],
+      [],
+      {
+        peerDependencies: ['react'],
+        runtimeProof: 'plate-plugin-client',
+      }
+    )
   ),
   'database/records': headless(
     directory(
@@ -180,7 +195,7 @@ export const platejsEntrypointsAF = {
   'dnd/react': client(
     directory(
       'subpaths/dnd/react',
-      ['core', 'dnd', 'dom', 'react', 'table'],
+      ['core', 'dnd', 'dom', 'react', 'react-core', 'table'],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
     )
@@ -270,7 +285,7 @@ export const platejsEntrypointsAF = {
     })
   ),
   'field/react': client(
-    directory('subpaths/field/react', ['field', 'react'], [], {
+    directory('subpaths/field/react', ['field', 'react', 'react-core'], [], {
       runtimeProof: 'plate-plugin-client',
     })
   ),
@@ -287,7 +302,7 @@ export const platejsEntrypointsAF = {
   'footnote/react': client(
     directory(
       'subpaths/footnote/react',
-      ['core', 'dom', 'footnote', 'pagination-core', 'react'],
+      ['core', 'dom', 'footnote', 'pagination-core', 'react', 'react-core'],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
     )

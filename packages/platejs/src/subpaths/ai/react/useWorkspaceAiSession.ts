@@ -18,7 +18,7 @@ import {
   readWorkspaceAiEditableBlocks,
   readWorkspaceAiRecordRefs,
 } from '../../../features/ai';
-import type { Editor } from '../../react';
+import type { Editor } from '../../../react/primitives';
 import {
   buildWorkspaceAiContextPages,
   classifyWorkspaceAiTurnError,

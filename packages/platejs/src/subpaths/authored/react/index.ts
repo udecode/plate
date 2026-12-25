@@ -35,14 +35,13 @@ import {
   useEditor,
   useEditorSelector,
   useOptionalEditor,
-} from '../../react';
-import { toReactPlugin } from '../../react/react-plugin-compat';
+} from '../../../react/primitives';
 import {
   isHeldPress,
   isLatePress,
   isStrayClick,
   registerTapOrder,
-} from '../../react/tap-order';
+} from '../../../react/tap-order';
 
 export type { AuthoredGroupQuery };
 export { createView };
@@ -234,7 +233,8 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
   return children;
 }
 
-const BaseAuthoredReactPlugin =
+/** React plugin for tracking and interacting with authored change groups. */
+export const AuthoredReactPlugin =
   /*#__PURE__*/
   definePlugin({
     key: 'authored-react',
@@ -266,11 +266,6 @@ const BaseAuthoredReactPlugin =
       }),
     ],
   });
-
-/** React plugin for tracking and interacting with authored change groups. */
-export const AuthoredReactPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseAuthoredReactPlugin);
 
 interface ActiveAuthoredStore {
   activeId: string | null;

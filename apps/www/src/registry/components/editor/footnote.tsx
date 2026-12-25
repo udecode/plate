@@ -10,6 +10,8 @@ import {
   nodesParent,
   textString,
   hasPlugin,
+  provide,
+  slotFacet,
 } from 'platejs';
 import {
   createPageFootnotesLens,
@@ -49,11 +51,12 @@ import {
   useModelEditor,
   usePath,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { editorViewStages } from '@/registry/components/editor/editor';
+import { editorViewFeatures } from '@/registry/components/editor/editor';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -215,7 +218,7 @@ function InlineFootnoteEditor({
     >
       <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
         <EditorContent
-          stages={editorViewStages}
+          features={editorViewFeatures}
           aria-label={`Edit footnote [^${refId}]`}
           className="min-h-10 outline-none"
           readOnly={readOnly}
@@ -1025,10 +1028,21 @@ export function PageFootnotesBand(props: PagedFootnotesBandProps) {
 }
 
 export const FootnoteKit = [
-  FootnotePlugin.configure({
+  FootnotePlugin.configure({ initialState: { numbering: 'document' } }),
+  nodeView({
     component: FootnoteReferenceElement,
-    initialState: { numbering: 'document' },
-    slots: { afterEditable: FootnoteCombobox },
+    hydrate: 'eager',
+    type: 'footnoteReference',
   }),
-  FootnoteDefinitionPlugin.configure({ component: FootnoteDefinitionElement }),
+  provide(slotFacet, {
+    component: FootnoteCombobox,
+    name: 'afterEditable',
+    pluginKey: FootnotePlugin.key,
+  }),
+  FootnoteDefinitionPlugin,
+  nodeView({
+    component: FootnoteDefinitionElement,
+    hydrate: 'eager',
+    type: FootnoteDefinitionPlugin.key,
+  }),
 ];

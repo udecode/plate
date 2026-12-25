@@ -31,10 +31,15 @@ export const platejsEntrypointsFS = {
     })
   ),
   'ink/react': client(
-    directory('subpaths/ink/react', ['core', 'dom', 'ink', 'react'], [], {
-      peerDependencies: ['react'],
-      runtimeProof: 'plate-plugin-client',
-    })
+    directory(
+      'subpaths/ink/react',
+      ['core', 'dom', 'history', 'ink', 'react', 'react-core'],
+      [],
+      {
+        peerDependencies: ['react'],
+        runtimeProof: 'plate-plugin-client',
+      }
+    )
   ),
   interchange: headless(
     privateDirectory('interchange', ['core', 'lens'], [], { edgeSafe: true })
@@ -47,7 +52,7 @@ export const platejsEntrypointsFS = {
     directory('features/lock', ['core'], [], { runtimeProof: 'plate-plugin' })
   ),
   'lock/react': client(
-    directory('subpaths/lock/react', ['lock', 'react'], [], {
+    directory('subpaths/lock/react', ['lock', 'react', 'react-core'], [], {
       runtimeProof: 'plate-plugin-client',
     })
   ),
@@ -66,7 +71,7 @@ export const platejsEntrypointsFS = {
   'markdown/react': client(
     directory(
       'subpaths/markdown/react',
-      ['core', 'markdown-core', 'markdown/live', 'react'],
+      ['core', 'markdown-core', 'markdown/live', 'react', 'react-core'],
       [],
       { peerDependencies: ['react'] }
     )
@@ -95,7 +100,7 @@ export const platejsEntrypointsFS = {
   'non-printing/react': client(
     directory(
       'subpaths/non-printing/react',
-      ['core', 'non-printing', 'react'],
+      ['core', 'non-printing', 'react', 'react-core'],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
     )
@@ -129,8 +134,8 @@ export const platejsEntrypointsFS = {
     })
   ),
   react: client(
-    directory(
-      'subpaths/react',
+    file(
+      'react/index',
       [
         'core',
         'dom',
@@ -195,9 +200,14 @@ export const platejsEntrypointsFS = {
     privateDirectory('sync/postgres', ['core', 'sync', 'sync-server-core'], [])
   ),
   'sync/react': client(
-    directory('subpaths/sync/react', ['core', 'dom', 'react', 'sync'], [], {
-      peerDependencies: ['react'],
-    })
+    directory(
+      'subpaths/sync/react',
+      ['core', 'dom', 'react', 'react-core', 'sync'],
+      [],
+      {
+        peerDependencies: ['react'],
+      }
+    )
   ),
   'sync/server': headless(
     file(

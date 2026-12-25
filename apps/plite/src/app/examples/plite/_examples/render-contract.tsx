@@ -4,7 +4,7 @@ import type { ElementNode } from 'platejs';
 import { childrenGet, nodesInsert, selectionSet } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   EditorRoot,
   type RenderElementProps,
@@ -97,8 +97,8 @@ const RenderContractExample = () => {
         aria-label="Render contract editor"
         className="rounded border p-3 outline-none"
         domSpec={paragraphDOM}
-        stages={[
-          registryWidgetAdapter({
+        features={[
+          nodeViews({
             components: { 'late-portal': PortalBlock, shell: Shell },
           }),
         ]}

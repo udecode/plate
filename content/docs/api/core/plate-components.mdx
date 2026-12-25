@@ -440,7 +440,7 @@ Editable surface for an `EditorRoot` editor.
 | `root` | `RootKey` *(optional)* | Named document root rendered by this editable surface. Omit for the primary root. |
 | `ref` | `React.Ref<HTMLDivElement>` *(optional)* | Ref attached to the editable DOM element. |
 | `unknownWidget` | `RenderUnknownElementRenderer` *(optional)* | Overrides the root's fallback widget for opaque elements on this surface. |
-| `stages` | `readonly PlateViewStage[]` *(optional)* | Installs view behavior before the first input event. Import `nestedRoots()` for editing across roots, `overlays()` for view decorations, `externalText()` for embedded text editors and `hiddenBoundaries()` for virtualized content. |
+| `features` | `readonly ViewFeature[]` *(optional)* | Installs opt-in view features before the first input event. Import `nestedRoots()` for editing across roots, `decorations()` for view decorations, `externalText()` for embedded text editors, and `hiddenBoundaries()` for virtualized content. |
 | `virtualized` | `EditorContentProps['virtualized']` *(optional)* | Virtualization configuration for long documents. |
 | `scrollSelectionIntoView` | `(editor: Editor, domRange: Range) => void` *(optional)* | Plate selection scrolling hook. |
 | `onDOMBeforeInput` | `(event: InputEvent, context: EditableDOMBeforeInputContext) => EditableHandlerResult` *(optional)* | DOM before-input handler passed through the plugin handler pipeline. |

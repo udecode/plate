@@ -15,9 +15,10 @@ import {
   type EditorLeafProps,
   EditorRoot,
   hiddenBoundaries,
-  overlays,
-  toReactPlugin,
+  decorations,
   useCreateEditor,
+  markView,
+  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -65,9 +66,9 @@ function FindCountedLeaf(props: EditorLeafProps<typeof FindLeafSchema>) {
   return <EditorLeaf {...props} />;
 }
 
-const FindLeafPlugin = toReactPlugin(FindLeafSchema, {
-  component: FindCountedLeaf,
-});
+const FindLeafPlugin = withReactExtensions(FindLeafSchema, () => [
+  markView({ component: FindCountedLeaf, mark: FindLeafSchema.key }),
+]);
 
 export function FindSurface({
   handleRef,
@@ -173,7 +174,7 @@ export function FindSurface({
     <div ref={containerRef} className="h-[70vh] overflow-auto p-4">
       <EditorRoot editor={editor}>
         <EditorContent
-          stages={[overlays(), hiddenBoundaries()]}
+          features={[decorations(), hiddenBoundaries()]}
           className="min-h-[70vh] outline-none"
           spellCheck={false}
           virtualized={spec.rendering === 'virtualized'}

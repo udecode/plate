@@ -78,10 +78,8 @@ import {
 import {
   type Editor,
   ElementContext,
-  type ReactPluginConfigOptions,
-  toReactPlugin,
   useEditor,
-} from '../../react';
+} from '../../../react/primitives';
 import { getAIPluginState } from './AIPlugin';
 import {
   buildCopilotFIMPrompt,
@@ -2381,136 +2379,28 @@ function CopilotWrapRoot(props: {
   return <WrapRoot {...props} />;
 }
 
-const BaseCopilotCorePlugin = definePlugin({
-  build: () => [
-    provide(pluginStoreFacet, { initialState, key: 'copilot' }),
-    provide(editOnlyFacet, { key: 'copilot', policy: { on: false } }),
-    keymap('copilot', {
-      accept: {
-        handler: ({ editor }) => copilotAccept(editor) !== false,
-        keys: 'tab',
-        priority: 20,
-      },
-      acceptNextWord: {
-        handler: ({ editor }) => copilotAcceptNextWord(editor) !== false,
-        keys: undefined,
-      },
-      reject: {
-        handler: ({ editor }) => copilotReject(editor) !== false,
-        keys: 'escape',
-      },
-      triggerSuggestion: {
-        handler: ({ editor }) => {
-          void copilotTriggerSuggestion(editor);
-          return true;
-        },
-        keys: undefined,
-      },
-    }),
-    provide(lifecycleFacet, {
-      key: 'copilot',
-      mount: ({ editor }) => {
-        const ctrl = ensureCopilotController(editor);
-        const session = getRawSession(editor) as {
-          readonly registerPort?: <T>(token: unknown, impl: T) => void;
-          readonly unregisterPort?: <T>(
-            token: unknown,
-            expectedImpl?: T
-          ) => void;
-        };
-        if (!editor.getPort(COPILOT_OPS_PORT)) {
-          session.registerPort?.(COPILOT_OPS_PORT, ctrl.ops);
-          return () => {
-            session.unregisterPort?.(COPILOT_OPS_PORT, ctrl.ops);
-          };
-        }
-        return undefined;
-      },
-      onCommit: ({ commit, editor }) => {
-        ensureCopilotController(editor).onCommit(commit);
-      },
-    }),
-    provide(slotFacet, {
-      component: CopilotWrapRoot,
-      name: 'wrapRoot',
-      pluginKey: 'copilot',
-    }),
-    provide(domEventFacet, {
-      on: {
-        blur: ({ editor }: { readonly editor: Editor }) => {
-          ensureCopilotController(editor).onBlur();
-        },
-        mouseDown: ({ editor }: { readonly editor: Editor }) => {
-          ensureCopilotController(editor).onMouseDown();
-        },
-      },
-      pluginKey: 'copilot',
-    }),
-    override(InsertText, (ctx) => {
-      const editor = resolveEditorFromTarget(ctx.tx);
-      return editor
-        ? ensureCopilotController(editor).onInsertText(ctx)
-        : ctx.next();
-    }),
-  ],
-  key: 'copilot',
-  requires: dependencies,
-});
-
-const BaseCopilotPlugin = toReactPlugin(BaseCopilotCorePlugin);
-
-type WithoutShortcuts<T> = {
-  [K in keyof T as K extends 'shortcuts' ? never : K]: T[K];
+type CopilotShortcutBinding = {
+  readonly handler?: (ctx: {
+    readonly editor: Editor;
+    readonly event?: unknown;
+  }) => boolean | void;
+  readonly keys?: string | readonly string[] | null;
+  readonly priority?: number;
+  readonly readOnly?: boolean;
 };
 
-type CopilotShortcutValue =
-  | NonNullable<
-      ReactPluginConfigOptions<CopilotPluginState>['shortcuts']
-    >[string]
-  | null;
+type CopilotShortcutValue = CopilotShortcutBinding | null;
 
-type CopilotPluginConfigOptions = WithoutShortcuts<
-  ReactPluginConfigOptions<CopilotPluginState, CopilotPluginState>
-> & {
-  readonly shortcuts?: Readonly<Record<string, CopilotShortcutValue>>;
-};
-
-type CopilotPluginExtendOptions = WithoutShortcuts<
-  ReactPluginConfigOptions<any>
-> & {
-  readonly shortcuts?: Readonly<
-    Record<
-      string,
-      NonNullable<ReactPluginConfigOptions<any>['shortcuts']>[string] | null
-    >
-  >;
-};
-
-type BaseCopilotPluginHandle = typeof BaseCopilotPlugin;
-
-type CopilotPluginHandle = Omit<
-  BaseCopilotPluginHandle,
-  'configure' | 'extend'
-> & {
-  configure(
-    config:
-      | CopilotPluginConfigOptions
-      | ((ctx: any) => CopilotPluginConfigOptions)
-  ): ReturnType<BaseCopilotPluginHandle['configure']>;
-  extend<TExt extends CopilotPluginExtendOptions = CopilotPluginExtendOptions>(
-    config:
-      | TExt
-      | ((ctx: {
-          readonly api: any;
-          readonly editor: Editor;
-          readonly plugin: BaseCopilotPluginHandle['base'];
-          readonly schema: any;
-          readonly slots: any;
-          readonly store: any;
-          readonly update: any;
-          readonly viewStore: any;
-        }) => TExt)
-  ): CopilotPluginHandle;
+const COPILOT_DEFAULT_HANDLERS: Readonly<
+  Record<string, (ctx: { readonly editor: Editor }) => boolean | void>
+> = {
+  accept: ({ editor }) => copilotAccept(editor) !== false,
+  acceptNextWord: ({ editor }) => copilotAcceptNextWord(editor) !== false,
+  reject: ({ editor }) => copilotReject(editor) !== false,
+  triggerSuggestion: ({ editor }) => {
+    void copilotTriggerSuggestion(editor);
+    return true;
+  },
 };
 
 /**
@@ -2518,5 +2408,116 @@ type CopilotPluginHandle = Omit<
  * streaming inline Markdown parsing, parsed-node word acceptance, mark-aware
  * type-ahead, and visibility-filtered FIM prompts.
  */
-export const CopilotPlugin: CopilotPluginHandle =
-  BaseCopilotPlugin as unknown as CopilotPluginHandle;
+export const CopilotPlugin =
+  /*#__PURE__*/
+  definePlugin({
+    build: ({ options }) => {
+      const resolvedShortcuts: Record<
+        string,
+        {
+          readonly handler: (ctx: {
+            readonly editor: Editor;
+            readonly event?: unknown;
+          }) => boolean | void;
+          readonly keys: string | readonly string[];
+          readonly priority?: number;
+          readonly readOnly?: boolean;
+        }
+      > = {
+        accept: {
+          handler: ({ editor }) => copilotAccept(editor) !== false,
+          keys: 'tab',
+          priority: 20,
+        },
+        reject: {
+          handler: ({ editor }) => copilotReject(editor) !== false,
+          keys: 'escape',
+        },
+      };
+      if (options.shortcuts) {
+        for (const [name, entry] of Object.entries(options.shortcuts)) {
+          if (entry === null || entry.keys === null) {
+            delete resolvedShortcuts[name];
+            continue;
+          }
+          const prev = resolvedShortcuts[name];
+          const handler =
+            entry.handler ?? prev?.handler ?? COPILOT_DEFAULT_HANDLERS[name];
+          const keys = entry.keys ?? prev?.keys;
+          if (typeof handler === 'function' && keys) {
+            resolvedShortcuts[name] = {
+              handler,
+              keys,
+              ...(entry.priority !== undefined
+                ? { priority: entry.priority }
+                : prev?.priority !== undefined
+                  ? { priority: prev.priority }
+                  : {}),
+              ...(entry.readOnly !== undefined
+                ? { readOnly: entry.readOnly }
+                : prev?.readOnly !== undefined
+                  ? { readOnly: prev.readOnly }
+                  : {}),
+            };
+          }
+        }
+      }
+      return [
+        provide(pluginStoreFacet, { initialState, key: 'copilot' }),
+        provide(editOnlyFacet, { key: 'copilot', policy: { on: false } }),
+        keymap('copilot', resolvedShortcuts),
+        provide(lifecycleFacet, {
+          key: 'copilot',
+          mount: ({ editor }) => {
+            const ctrl = ensureCopilotController(editor);
+            const session = getRawSession(editor) as {
+              readonly registerPort?: <T>(token: unknown, impl: T) => void;
+              readonly unregisterPort?: <T>(
+                token: unknown,
+                expectedImpl?: T
+              ) => void;
+            };
+            if (!editor.getPort(COPILOT_OPS_PORT)) {
+              session.registerPort?.(COPILOT_OPS_PORT, ctrl.ops);
+              return () => {
+                session.unregisterPort?.(COPILOT_OPS_PORT, ctrl.ops);
+              };
+            }
+            return undefined;
+          },
+          onCommit: ({ commit, editor }) => {
+            ensureCopilotController(editor).onCommit(commit);
+          },
+        }),
+        provide(slotFacet, {
+          component: CopilotWrapRoot,
+          name: 'wrapRoot',
+          pluginKey: 'copilot',
+        }),
+        provide(domEventFacet, {
+          on: {
+            blur: ({ editor }: { readonly editor: Editor }) => {
+              ensureCopilotController(editor).onBlur();
+            },
+            mouseDown: ({ editor }: { readonly editor: Editor }) => {
+              ensureCopilotController(editor).onMouseDown();
+            },
+          },
+          pluginKey: 'copilot',
+        }),
+        override(InsertText, (ctx) => {
+          const editor = resolveEditorFromTarget(ctx.tx);
+          return editor
+            ? ensureCopilotController(editor).onInsertText(ctx)
+            : ctx.next();
+        }),
+      ];
+    },
+    key: 'copilot',
+    options: {
+      shortcuts: undefined as
+        | Readonly<Record<string, CopilotShortcutValue>>
+        | undefined,
+    },
+    requires: dependencies,
+  });

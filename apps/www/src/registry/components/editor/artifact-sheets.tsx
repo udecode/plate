@@ -22,6 +22,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -218,9 +219,11 @@ export const ArtifactSheetsKit = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
   ...LedgerTableKit,
-  DatabasePlugin.configure({
+  DatabasePlugin.configure({ initialState: sheetDatabaseInitialState }),
+  nodeView({
     component: DatabaseElement,
-    initialState: sheetDatabaseInitialState,
+    hydrate: 'eager',
+    type: DatabasePlugin.key,
   }),
   BaseSheetDatabasePlugin,
 ];

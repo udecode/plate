@@ -194,7 +194,11 @@ const PagedEditorKit = [
       },
       pageGap: 24,
     },
-    slots: { wrapContent: PagedEditorChromeContent },
+  }),
+  provide(slotFacet, {
+    component: PagedEditorChromeContent,
+    name: 'wrapContent',
+    pluginKey: PaginationPlugin.key,
   }),
   definePlugin({
     key: 'pagedFloatingToolbar',

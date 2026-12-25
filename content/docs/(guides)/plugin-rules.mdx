@@ -157,21 +157,26 @@ Controls what happens when users press `Enter` within specific block types.
 ### Configuration
 
 ```tsx
-CalloutPlugin.configure({
-  rules: {
-    break: {
-      // Action when Enter is pressed normally
-      default: 'default' | 'lineBreak' | 'exit' | 'deleteExit' | 'none',
-      // Action when Enter is pressed in an empty block
-      empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit' | 'none',
-      // Action when Enter is pressed at end of empty line
-      emptyLineEnd: 'default' | 'exit' | 'deleteExit',
+import { provide, editingRuleFacet } from 'platejs';
+import { CalloutPlugin } from 'platejs/callout';
+import { withReactExtensions } from 'platejs/react';
 
+withReactExtensions(CalloutPlugin, () => [
+  provide(editingRuleFacet, {
+    break: {
+      // 'default' | 'lineBreak' | 'exit' | 'deleteExit' | 'none'
+      default: 'default',
+      // 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit' | 'none'
+      empty: 'exit',
+      // 'default' | 'exit' | 'deleteExit'
+      emptyLineEnd: 'exit',
       // If true, the new block after splitting will be reset
-      splitReset: boolean,
+      splitReset: false,
     },
-  },
-});
+    pluginKey: CalloutPlugin.key,
+    type: CalloutPlugin.key,
+  }),
+]);
 ```
 
 Each property controls a specific scenario:
@@ -204,16 +209,14 @@ Each property controls a specific scenario:
 
 ```tsx
 import { HeadingPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  HeadingPlugin.configure({
-    rules: {
-      break: {
-        splitReset: true,
-      },
-    },
-  }),
+  HeadingPlugin,
+    provide(editingRuleFacet, { break: {
+            splitReset: true,
+          }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })
 ];
 ```
 
@@ -240,18 +243,16 @@ After (split and reset):
 
 ```tsx
 import { CalloutPlugin } from 'platejs/callout';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  CalloutPlugin.configure({
-    rules: {
-      break: {
-        default: 'lineBreak',
-        empty: 'reset',
-        emptyLineEnd: 'deleteExit',
-      },
-    },
-  }),
+  CalloutPlugin,
+    provide(editingRuleFacet, { break: {
+            default: 'lineBreak',
+            empty: 'reset',
+            emptyLineEnd: 'deleteExit',
+          }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
 ];
 ```
 
@@ -277,18 +278,15 @@ Controls what happens when users press `Backspace` at specific positions.
 ### Configuration
 
 ```tsx
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-HeadingPlugin.configure({
-  rules: {
-    delete: {
+withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { delete: {
       // Action when Backspace is pressed at block start
       start: 'default' | 'reset' | 'lift',
       // Action when Backspace is pressed in empty block
       empty: 'default' | 'reset',
-    },
-  },
-});
+    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 Each property controls a specific scenario:
@@ -308,14 +306,12 @@ Each property controls a specific scenario:
 
 ```tsx
 import { CalloutPlugin } from 'platejs/callout';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  CalloutPlugin.configure({
-    rules: {
-      delete: { start: 'reset' },
-    },
-  }),
+  CalloutPlugin,
+    provide(editingRuleFacet, { delete: { start: 'reset' }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
 ];
 ```
 
@@ -337,17 +333,15 @@ After (reset):
 
 ```tsx
 import { ListPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  ListPlugin.configure({
-    rules: {
-      delete: {
-        start: ({ node }) =>
-          node.listStyleType ? 'reset' : undefined,
-      },
-    },
-  }),
+  ListPlugin,
+    provide(editingRuleFacet, { delete: {
+            start: ({ node }) =>
+              node.listStyleType ? 'reset' : undefined,
+          }, pluginKey: ListPlugin.key, type: ListPlugin.key })
 ];
 ```
 
@@ -368,19 +362,16 @@ After (reset):
 **Code block with custom empty handling:**
 
 ```tsx
-import { nodeText } from 'platejs';
+import { nodeText, provide, editingRuleFacet } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
   // ...otherPlugins,
-  CodeBlockPlugin.configure({
-    rules: {
-      delete: {
-        empty: ({ node }) =>
-          nodeText(node).length === 0 ? 'reset' : undefined,
-      },
-    },
-  }),
+  CodeBlockPlugin,
+    provide(editingRuleFacet, { delete: {
+            empty: ({ node }) =>
+              nodeText(node).length === 0 ? 'reset' : undefined,
+          }, pluginKey: CodeBlockPlugin.key, type: CodeBlockPlugin.key })
 ];
 ```
 
@@ -405,14 +396,19 @@ Controls how blocks behave when merging with previous blocks.
 ### Configuration
 
 ```tsx
-ParagraphPlugin.configure({
-  rules: {
+import { provide, editingRuleFacet } from 'platejs';
+import { ParagraphPlugin, withReactExtensions } from 'platejs/react';
+
+withReactExtensions(ParagraphPlugin, () => [
+  provide(editingRuleFacet, {
     merge: {
       // Whether to remove empty blocks when merging
-      removeEmpty: boolean,
+      removeEmpty: true,
     },
-  },
-});
+    pluginKey: ParagraphPlugin.key,
+    type: ParagraphPlugin.key,
+  }),
+]);
 ```
 
 ### Examples
@@ -465,14 +461,12 @@ title back.
 
 ```tsx
 import { CalloutPlugin } from 'platejs/callout';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  CalloutPlugin.configure({
-    rules: {
-      merge: { removeEmpty: false }, // Default
-    },
-  }),
+  CalloutPlugin,
+    provide(editingRuleFacet, { merge: { removeEmpty: false }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
 ];
 ```
 
@@ -551,14 +545,19 @@ Controls how nodes are normalized during the normalization process.
 ### Configuration
 
 ```tsx
-LinkPlugin.configure({
-  rules: {
+import { provide, editingRuleFacet } from 'platejs';
+import { LinkPlugin, withReactExtensions } from 'platejs/react';
+
+withReactExtensions(LinkPlugin, () => [
+  provide(editingRuleFacet, {
     normalize: {
       // Whether to remove nodes with empty text
-      removeEmpty: boolean,
+      removeEmpty: true,
     },
-  },
-});
+    pluginKey: LinkPlugin.key,
+    type: LinkPlugin.key,
+  }),
+]);
 ```
 
 ### Examples
@@ -567,14 +566,12 @@ LinkPlugin.configure({
 
 ```tsx
 import { LinkPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  LinkPlugin.configure({
-    rules: {
-      normalize: { removeEmpty: true },
-    },
-  }),
+  LinkPlugin,
+    provide(editingRuleFacet, { normalize: { removeEmpty: true }, pluginKey: LinkPlugin.key, type: LinkPlugin.key })
 ];
 ```
 
@@ -605,23 +602,19 @@ contributor decide it. Boolean `false` is a terminal value for boolean leaves.
 Use a resolver on the exact behavior that needs a condition:
 
 ```tsx
-import { nodeText } from 'platejs';
+import { nodeText, provide, editingRuleFacet } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
   // ...otherPlugins,
-  CodeBlockPlugin.configure({
-    rules: {
-      delete: {
-        empty: ({ node }) =>
-          nodeText(node).length === 0 ? 'reset' : undefined,
-      },
-      merge: {
-        removeEmpty: ({ node }) =>
-          node.keepDuringMerge ? false : undefined,
-      },
-    },
-  }),
+  CodeBlockPlugin,
+    provide(editingRuleFacet, { delete: {
+            empty: ({ node }) =>
+              nodeText(node).length === 0 ? 'reset' : undefined,
+          }, merge: {
+            removeEmpty: ({ node }) =>
+              node.keepDuringMerge ? false : undefined,
+          }, pluginKey: CodeBlockPlugin.key, type: CodeBlockPlugin.key })
 ];
 ```
 
@@ -657,20 +650,17 @@ You can combine different rules for combined block behavior:
 
 ```tsx
 import { HeadingPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  HeadingPlugin.configure({
-    rules: {
-      break: {
-        empty: 'reset',
-        splitReset: true,
-      },
-      delete: {
-        start: 'reset',
-      },
-    },
-  }),
+  HeadingPlugin,
+    provide(editingRuleFacet, { break: {
+            empty: 'reset',
+            splitReset: true,
+          }, delete: {
+            start: 'reset',
+          }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })
 ];
 ```
 
@@ -741,14 +731,19 @@ Controls how cursor positioning and text insertion behave at node boundaries, pa
 ### Configuration
 
 ```tsx
-BoldPlugin.configure({
-  rules: {
+import { provide, editingRuleFacet } from 'platejs';
+import { BoldPlugin, withReactExtensions } from 'platejs/react';
+
+withReactExtensions(BoldPlugin, () => [
+  provide(editingRuleFacet, {
     selection: {
-      // Define selection behavior at boundaries
-      affinity: 'default' | 'directional' | 'outward' | 'hard',
+      // 'default' | 'directional' | 'outward' | 'hard'
+      affinity: 'default',
     },
-  },
-});
+    pluginKey: BoldPlugin.key,
+    type: BoldPlugin.key,
+  }),
+]);
 ```
 
 ### Affinity options
@@ -783,14 +778,12 @@ Selection affinity is determined by the direction of cursor movement. When the c
 
 ```tsx
 import { BoldPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  BoldPlugin.configure({
-    rules: {
-      selection: { affinity: 'directional' },
-    },
-  }),
+  BoldPlugin,
+    provide(editingRuleFacet, { selection: { affinity: 'directional' }, pluginKey: BoldPlugin.key, type: BoldPlugin.key })
 ];
 ```
 
@@ -816,14 +809,12 @@ Forces outward affinity, automatically clearing marks when typing at their bound
 
 ```tsx
 import { HighlightPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  HighlightPlugin.configure({
-    rules: {
-      selection: { affinity: 'outward' },
-    },
-  }),
+  HighlightPlugin,
+    provide(editingRuleFacet, { selection: { affinity: 'outward' }, pluginKey: HighlightPlugin.key, type: HighlightPlugin.key })
 ];
 ```
 
@@ -849,14 +840,12 @@ Creates a "hard" edge that requires two key presses to move across. This provide
 
 ```tsx
 import { CodePlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  CodePlugin.configure({
-    rules: {
-      selection: { affinity: 'hard' },
-    },
-  }),
+  CodePlugin,
+    provide(editingRuleFacet, { selection: { affinity: 'hard' }, pluginKey: CodePlugin.key, type: CodePlugin.key })
 ];
 ```
 

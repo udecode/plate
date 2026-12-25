@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { FieldPlugin } from 'platejs/field/react';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { EditorRoot, useCreateEditor, nodeView } from 'platejs/react';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -61,7 +61,12 @@ const PLAYBOOK_PLUGINS = [
   ...TableKit,
   ...ListKit,
   ...FieldKit,
-  FieldPlugin.configure({ component: PlaybookFieldElement }),
+  FieldPlugin,
+  nodeView({
+    component: PlaybookFieldElement,
+    hydrate: 'eager',
+    type: FieldPlugin.key,
+  }),
   ...SuggestionKit,
   ...DiscussionKit,
   ...PlaybookKit,

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { nodeKey } from '../../../core';
-import { useOptionalEditor } from '../../react';
+import { useOptionalEditor } from '../../../react/primitives';
 import { useIsomorphicLayoutEffect } from './dom-utils';
 import { useSurfaceControls } from './surface/controls';
 import { useSurfacePlacement } from './surface/placement';

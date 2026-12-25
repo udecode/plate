@@ -80,23 +80,21 @@ const editor = createEditor({
 Configure the copied `linkPlugin` descriptor when attaching `LinkFloatingToolbar`, because the toolbar reads the floating UI state and actions owned by `linkPlugin`. Use `LinkPlugin.configure({ component: LinkElement })` when you only need link rendering without the floating toolbar.
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import {
   LinkElement,
   LinkFloatingToolbar,
   linkPlugin,
 } from '@/components/editor/link';
+import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    linkPlugin.configure({
-      component: LinkElement,
-      slots: {
-        caret: LinkFloatingToolbar,
-      },
-    }),
-  ],
+    linkPlugin,
+        nodeView({ component: LinkElement, hydrate: 'eager', type: linkPlugin.key }),
+        provide(slotFacet, { component: LinkFloatingToolbar, name: 'caret', pluginKey: linkPlugin.key })
+    ],
 });
 ```
 

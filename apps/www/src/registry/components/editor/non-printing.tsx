@@ -1,9 +1,13 @@
 'use client';
 
 import { PilcrowIcon } from 'lucide-react';
-import { pluginShortcuts } from 'platejs';
+import { pluginShortcuts, provide } from 'platejs';
 import { NonPrintingPlugin, useNonPrinting } from 'platejs/non-printing/react';
-import { useOptionalEditor } from 'platejs/react';
+import {
+  useOptionalEditor,
+  reactRenderFacet,
+  withReactExtensions,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -98,13 +102,17 @@ const NON_PRINTING_CONTENT_CLASS = [
 ].join(' ');
 
 export const NonPrintingKit = [
-  NonPrintingPlugin.configure({
-    render: {
-      contentAttributes: {
-        className: NON_PRINTING_CONTENT_CLASS,
+  withReactExtensions(NonPrintingPlugin, () => [
+    provide(reactRenderFacet, {
+      pluginKey: NonPrintingPlugin.key,
+      render: {
+        contentAttributes: {
+          className: NON_PRINTING_CONTENT_CLASS,
+        },
       },
-    },
-  }),
+      type: NonPrintingPlugin.key,
+    }),
+  ]),
 ] as const;
 
 export function NonPrintingToolbarButton(

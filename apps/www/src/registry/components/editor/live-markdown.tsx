@@ -20,6 +20,9 @@ import {
   textDeleteAt,
   textInsertAt,
   toPath,
+  provide,
+  keymap,
+  slotFacet,
 } from 'platejs';
 import {
   liveMarkdownGetMode,
@@ -32,6 +35,7 @@ import {
   type Editor,
   useEditor,
   useViewStore,
+  reactRenderFacet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -896,7 +900,9 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
 }
 
 export const LiveMarkdownKit = [
-  LiveMarkdownPlugin.configure({
+  LiveMarkdownPlugin,
+  provide(reactRenderFacet, {
+    pluginKey: LiveMarkdownPlugin.key,
     render: {
       contentAttributes: {
         className: LIVE_MARKDOWN_CONTENT_CLASS,
@@ -904,30 +910,32 @@ export const LiveMarkdownKit = [
         tabIndex: 0,
       },
     },
-    shortcuts: {
-      bold: {
-        handler: ({ editor }: { editor: Editor }) =>
-          toggleDelimiter(editor, '**'),
-        keys: 'mod+b',
-      },
-      code: {
-        handler: ({ editor }: { editor: Editor }) =>
-          toggleDelimiter(editor, '`'),
-        keys: 'mod+e',
-      },
-      cycleMode: {
-        handler: ({ editor }: { editor: Editor }) => cycleMode(editor),
-        keys: 'mod+shift+e',
-        readOnly: true,
-      },
-      italic: {
-        handler: ({ editor }: { editor: Editor }) =>
-          toggleDelimiter(editor, '_'),
-        keys: 'mod+i',
-      },
+    type: LiveMarkdownPlugin.key,
+  }),
+  keymap(LiveMarkdownPlugin.key, {
+    bold: {
+      handler: ({ editor }: { editor: Editor }) =>
+        toggleDelimiter(editor, '**'),
+      keys: 'mod+b',
     },
-    // `afterEditable` already holds the plugin's own drag guard and Read sync.
-    slots: { beforeEditable: LiveMarkdownPointer },
+    code: {
+      handler: ({ editor }: { editor: Editor }) => toggleDelimiter(editor, '`'),
+      keys: 'mod+e',
+    },
+    cycleMode: {
+      handler: ({ editor }: { editor: Editor }) => cycleMode(editor),
+      keys: 'mod+shift+e',
+      readOnly: true,
+    },
+    italic: {
+      handler: ({ editor }: { editor: Editor }) => toggleDelimiter(editor, '_'),
+      keys: 'mod+i',
+    },
+  }),
+  provide(slotFacet, {
+    component: LiveMarkdownPointer,
+    name: 'beforeEditable',
+    pluginKey: LiveMarkdownPlugin.key,
   }),
 ] as const;
 

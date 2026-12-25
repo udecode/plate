@@ -1,6 +1,5 @@
 import {
   childrenGet,
-  componentFacet,
   domElementSpecFacet,
   injectFacet,
   nodeKey,
@@ -43,6 +42,7 @@ import {
   escapeHtmlText,
   isLiveEditor,
   isReactHookContextError,
+  staticComponents,
   STATIC_RAW_CHILDREN_MARKER,
   type StaticKit,
   staticKitFromEditor,
@@ -150,7 +150,7 @@ function collectComponentRenderers(
       componentRenderers.set(elType, comp);
     }
   } else {
-    const kitComponents = kit?.plugins.getFacet(componentFacet);
+    const kitComponents = kit ? staticComponents(kit.plugins) : undefined;
     if (kitComponents && kitComponents.size > 0) {
       for (const [elType, comp] of kitComponents.entries()) {
         if (typeof comp === 'function') {

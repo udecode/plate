@@ -101,11 +101,11 @@ If `EditorSchemaValidationError` reports an unknown `'paragraph'` type, confirm 
 When a node appears as plain text or a default `div`, check the component path.
 
 ```tsx title="components/editor/plugins.tsx" showLineNumbers
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, nodeView } from 'platejs/react';
 
 import { HeadingElement } from '@/components/editor/heading';
 
-export const plugins = [HeadingPlugin.configure({ component: HeadingElement })];
+export const plugins = [HeadingPlugin, nodeView({ spec: (element) => HeadingElement.domSpec({ element }), type: HeadingPlugin.key })];
 ```
 
 For copied Plate UI kits, inspect the kit that owns the feature before adding

@@ -190,7 +190,7 @@ npm install platejs
 `TablePlugin` installs the row and cell descriptors as required dependencies. Add those descriptors directly when configuring their components. Add `DndKit` to paint the drop indicator for the copied row drag handle.
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table/react';
 
 import { DndKit } from '@/components/editor/dnd';
@@ -200,23 +200,24 @@ import {
   TableElement,
   TableRowElement,
 } from '@/components/editor/table';
+import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     ...DndKit,
-    TablePlugin.configure({
-      component: TableElement,
-      initialState: {
-        allowCellSpanEditing: true,
-        defaultTableWidth: null,
-        expandOnPaste: true,
-        minColumnWidth: 48,
-      },
-      slots: { afterEditable: TableActiveOverlay },
-    }),
-    TableRowPlugin.configure({ component: TableRowElement }),
-    TableCellPlugin.configure({ component: TableCellElement }),
-  ],
+    TablePlugin.configure({ initialState: {
+              allowCellSpanEditing: true,
+              defaultTableWidth: null,
+              expandOnPaste: true,
+              minColumnWidth: 48,
+            } }),
+        nodeView({ component: TableElement, hydrate: 'eager', spec: (element) => TableElement.domSpec({ element }), type: TablePlugin.key }),
+        provide(slotFacet, { component: TableActiveOverlay, name: 'afterEditable', pluginKey: TablePlugin.key }),
+        TableRowPlugin,
+        nodeView({ component: TableRowElement, hydrate: 'eager', spec: (element) => TableRowElement.domSpec({ element }), type: TableRowPlugin.key }),
+        TableCellPlugin,
+        nodeView({ component: TableCellElement, hydrate: 'eager', spec: (element) => TableCellElement.domSpec({ element }), type: TableCellPlugin.key })
+    ],
 });
 ```
 

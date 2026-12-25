@@ -144,17 +144,17 @@ export function HashtagElement(props: EditorElementProps<typeof HashtagPlugin>) 
 Mount the popup in the plugin's `afterEditable` slot, which receives each editor's `editableRef`:
 
 ```tsx showLineNumbers
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { HashtagPlugin } from './hashtag-plugin';
 import { HashtagCombobox, HashtagElement } from './hashtag-components';
+import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
-    HashtagPlugin.configure({
-      component: HashtagElement,
-      slots: { afterEditable: HashtagCombobox },
-    }),
-  ],
+    HashtagPlugin,
+        nodeView({ component: HashtagElement, hydrate: 'eager', type: HashtagPlugin.key }),
+        provide(slotFacet, { component: HashtagCombobox, name: 'afterEditable', pluginKey: HashtagPlugin.key })
+    ],
 });
 ```
 

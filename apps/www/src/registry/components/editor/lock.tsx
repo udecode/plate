@@ -20,6 +20,9 @@ import {
   selectionGet,
   selectionNodeEntries,
   hasPlugin,
+  provide,
+  injectFacet,
+  slotFacet,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
@@ -31,7 +34,7 @@ import {
   unlockNodes,
 } from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
-import { useEditor } from 'platejs/react';
+import { useEditor, reactRenderFacet } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -369,7 +372,8 @@ export const createLockKit = (options: LockKitOptions = {}) => {
   }
 
   return [
-    LockPlugin.configure({
+    LockPlugin,
+    provide(injectFacet, {
       inject: {
         isBlock: true,
         nodeProps: {
@@ -389,6 +393,10 @@ export const createLockKit = (options: LockKitOptions = {}) => {
               : {},
         },
       },
+      pluginKey: LockPlugin.key,
+    }),
+    provide(reactRenderFacet, {
+      pluginKey: LockPlugin.key,
       render: {
         contentAttributes: {
           className: LOCK_CONTENT_CLASS,
@@ -397,9 +405,12 @@ export const createLockKit = (options: LockKitOptions = {}) => {
           },
         },
       },
-      slots: {
-        afterEditable: LockAfterEditable,
-      },
+      type: LockPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: LockAfterEditable,
+      name: 'afterEditable',
+      pluginKey: LockPlugin.key,
     }),
   ];
 };

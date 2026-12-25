@@ -28,6 +28,7 @@ import {
   textString,
   hasPlugin,
   pluginElementType,
+  keymap,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -42,6 +43,8 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   codeBlockSet,
+  nodeView,
+  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -875,18 +878,24 @@ export const createCodeBlockPlugin = (
   const normalizeLanguage =
     options?.normalizeLanguage ?? resolveCodeBlockLanguage;
 
-  return CodeBlockPlugin.configure({
-    component,
-    inputRules: [
-      CodeBlockRules.markdown({
-        normalizeLanguage,
-        on: 'space',
-      }),
-      CodeBlockRules.markdown({
-        normalizeLanguage,
-        on: 'break',
-      }),
-    ],
-    shortcuts: { toggle: { keys: 'mod+alt+digit8' } },
-  });
+  return withReactExtensions(CodeBlockPlugin, () => [
+    CodeBlockPlugin.configure({
+      inputRules: [
+        CodeBlockRules.markdown({
+          normalizeLanguage,
+          on: 'space',
+        }),
+        CodeBlockRules.markdown({
+          normalizeLanguage,
+          on: 'break',
+        }),
+      ],
+    }),
+    nodeView({
+      component,
+      hydrate: 'eager',
+      type: CodeBlockPlugin.key,
+    }),
+    keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
+  ]);
 };

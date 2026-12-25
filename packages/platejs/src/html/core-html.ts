@@ -1115,7 +1115,17 @@ export function renderNodeToHtml(
         ...injectedAuthored,
         ...injectedExtra,
         ...(isVoid
-          ? { contenteditable: 'false', 'data-editor-void': 'true' }
+          ? {
+              ...(!isWidget &&
+              !inline &&
+              !VOID_TAGS.has(tag) &&
+              spec.wrappers?.some(
+                (w) => w.attrs?.['data-editor-spacer'] === 'true'
+              )
+                ? {}
+                : { contenteditable: 'false' }),
+              'data-editor-void': 'true',
+            }
           : {}),
       }
     : injectedAuthored;

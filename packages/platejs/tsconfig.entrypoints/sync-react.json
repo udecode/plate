@@ -27,7 +27,7 @@
       "path": "./dom.json"
     },
     {
-      "path": "./react.json"
+      "path": "./react-core.json"
     },
     {
       "path": "./sync.json"

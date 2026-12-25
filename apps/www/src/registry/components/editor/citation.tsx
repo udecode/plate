@@ -33,6 +33,7 @@ import {
   pluginStoreFacet,
   provide,
   hasPlugin,
+  slotFacet,
 } from 'platejs';
 import {
   type BibliographyEntry,
@@ -72,17 +73,19 @@ import {
   EditorContent,
   EditorElement,
   EditorRoot,
-  toReactPlugin,
   useEditor,
   useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
   useModelEditor,
+  reactRenderFacet,
+  withReactExtensions,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { editorViewStages } from '@/registry/components/editor/editor';
+import { editorViewFeatures } from '@/registry/components/editor/editor';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -116,16 +119,21 @@ const CITATION_TARGET_CLASS = cn(
   '[&_[data-citation-target^="tbl-"][data-citation-caption]]:before:ps-4 [&_[data-citation-target^="tbl-"][data-citation-caption]]:before:-mb-3'
 );
 
-export const CitationTargetPlugin = toReactPlugin(
-  BaseCitationTargetPlugin
-).configure({
-  render: {
-    contentAttributes: {
-      className: CITATION_TARGET_CLASS,
-    },
-  },
-});
-export const CitationPlugin = toReactPlugin(BaseCitationPlugin);
+export const CitationTargetPlugin = withReactExtensions(
+  BaseCitationTargetPlugin,
+  () => [
+    provide(reactRenderFacet, {
+      pluginKey: BaseCitationTargetPlugin.key,
+      render: {
+        contentAttributes: {
+          className: CITATION_TARGET_CLASS,
+        },
+      },
+      type: BaseCitationTargetPlugin.key,
+    }),
+  ]
+);
+export const CitationPlugin = BaseCitationPlugin;
 
 type FindingTone = 'amber' | 'emerald' | 'rose';
 
@@ -1347,7 +1355,7 @@ function SidenoteInlineEditor({
     >
       <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
         <EditorContent
-          stages={editorViewStages}
+          features={editorViewFeatures}
           aria-label={`Edit sidenote [${refId}]`}
           className="min-h-8 outline-none"
           readOnly={readOnly}
@@ -2036,9 +2044,16 @@ export function DiligenceGroundingAlert({ className }: { className?: string }) {
 
 export const CitationKit = [
   CitationTargetPlugin,
-  CitationPlugin.configure({
+  CitationPlugin,
+  nodeView({
     component: CitationElement,
-    slots: { afterEditable: CitationCombobox },
+    hydrate: 'eager',
+    type: CitationPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: CitationCombobox,
+    name: 'afterEditable',
+    pluginKey: CitationPlugin.key,
   }),
   CitationGroundingPlugin,
 ];

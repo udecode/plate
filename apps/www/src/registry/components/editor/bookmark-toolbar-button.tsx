@@ -16,6 +16,8 @@ import {
   selectionGet,
   selectionSet,
   hasPlugin,
+  provide,
+  slotFacet,
 } from 'platejs';
 import {
   BookmarkPlugin,
@@ -919,10 +921,11 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
 /** Bookmark plugin configured with the edit-view blue ribbon indicator overlay. */
 export const BookmarkKit = [
-  BookmarkPlugin.configure({
-    slots: {
-      afterEditable: BookmarkOverlay,
-    },
+  BookmarkPlugin,
+  provide(slotFacet, {
+    component: BookmarkOverlay,
+    name: 'afterEditable',
+    pluginKey: BookmarkPlugin.key,
   }),
 ] as const;
 

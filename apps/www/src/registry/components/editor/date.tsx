@@ -21,10 +21,10 @@ import {
   DatePlugin,
 } from 'platejs/date';
 import {
-  toReactPlugin,
   type EditorElementProps,
   EditorElement,
   useEditorReadOnly,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -622,5 +622,6 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
 }
 
 export const DateKit = [
-  toReactPlugin(DatePlugin).configure({ component: DateElement }),
+  DatePlugin,
+  nodeView({ component: DateElement, hydrate: 'eager', type: DatePlugin.key }),
 ];

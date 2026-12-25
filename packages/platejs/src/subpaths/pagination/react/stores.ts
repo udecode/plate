@@ -17,7 +17,7 @@ import {
   type RefWatcher,
   registerPrimaryEditableRef,
   samePaginationBlockLocation,
-} from '../../react/pagination-layout.internal';
+} from '../../../react/pagination-layout.internal';
 import type {
   ComputedPaginationModel,
   InternalLayoutIntrospector,

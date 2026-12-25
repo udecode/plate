@@ -55,11 +55,11 @@ import { MarkdownPlugin, markdownParseSlice } from 'platejs/markdown';
 import {
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorSelector,
   useForeignSurface,
   useSpeculativeLane,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -83,7 +83,7 @@ import {
   flattenNestedAiBlocks,
 } from './ai-block-plugin';
 
-export const AiBlockPlugin = toReactPlugin(BaseAiBlockPlugin);
+export const AiBlockPlugin = BaseAiBlockPlugin;
 
 export type AiBlockRefreshRequest = Readonly<{
   blockId: string;
@@ -1513,5 +1513,10 @@ function AiBlockPromptForm({
 }
 
 export const AIBlockKit = [
-  AiBlockPlugin.configure({ component: AiBlockElement }),
+  AiBlockPlugin,
+  nodeView({
+    component: AiBlockElement,
+    hydrate: 'eager',
+    type: AI_BLOCK_TYPE,
+  }),
 ] as const;

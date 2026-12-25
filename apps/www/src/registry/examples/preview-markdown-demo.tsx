@@ -23,6 +23,7 @@ import {
   useEditor,
   useEditorSelector,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import Prism, { type TokenStream } from 'prismjs';
 
@@ -282,7 +283,12 @@ export default function PreviewMdDemo() {
   const editor = useCreateEditor({
     initialValue: previewMdValue,
     plugins: [
-      ParagraphPlugin.configure({ component: PreviewMarkdownParagraph }),
+      ParagraphPlugin,
+      nodeView({
+        component: PreviewMarkdownParagraph,
+        hydrate: 'eager',
+        type: ParagraphPlugin.key,
+      }),
       PreviewMarkdownPlugin,
     ],
   });

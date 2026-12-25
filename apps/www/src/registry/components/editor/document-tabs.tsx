@@ -20,7 +20,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue, Value } from 'platejs';
-import { valueGet, hasPlugin } from 'platejs';
+import { valueGet, hasPlugin, provide, slotFacet } from 'platejs';
 import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
 import {
   PaginationContent,
@@ -72,7 +72,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { editorViewStages } from '@/registry/components/editor/editor';
+import { editorViewFeatures } from '@/registry/components/editor/editor';
 
 import {
   BaseDocumentTabMainPlugin,
@@ -163,9 +163,11 @@ export const DocumentTabsKit = [
       page: { margins: 72, preset: 'letter' },
       pageGap: 24,
     },
-    slots: {
-      wrapContent: DocumentTabPaginationContent,
-    },
+  }),
+  provide(slotFacet, {
+    component: DocumentTabPaginationContent,
+    name: 'wrapContent',
+    pluginKey: PaginationPlugin.key,
   }),
 ];
 
@@ -1350,7 +1352,7 @@ export function DocumentTabsWorkspace({
           >
             {children ?? (
               <EditorContent
-                stages={editorViewStages}
+                features={editorViewFeatures}
                 className={cn(
                   'min-h-[480px] outline-none [&>:first-child]:mt-0',
                   activeLayout === 'pageless' && 'mx-auto max-w-3xl'

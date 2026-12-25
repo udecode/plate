@@ -39,6 +39,10 @@ const DEFAULT_ROOT = path.resolve(
 );
 const SKIPPED_DOC_DIRS = new Set(['changelog', 'releases']);
 
+if (!RETIRED_SYMBOLS.has('toReactPlugin')) {
+  throw new Error('RETIRED_SYMBOLS must enforce retired toReactPlugin');
+}
+
 const compareStrings = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const toPosix = (p) => p.split(path.sep).join('/');
 
@@ -80,6 +84,9 @@ function collectTargetFiles(root) {
 
   walkDocs(path.join(root, 'content/docs'));
   walkSkills(path.join(root, 'skills/plate'));
+  for (const rel of ['README.md', 'packages/platejs/README.md']) {
+    if (existsSync(path.join(root, rel))) results.push(rel);
+  }
   return results.sort(compareStrings);
 }
 

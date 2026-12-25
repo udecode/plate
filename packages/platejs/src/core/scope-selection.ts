@@ -81,14 +81,11 @@ const applyMaskLayers = (
     toRaw ? i < layers.length : i >= 0;
     i += toRaw ? 1 : -1
   ) {
-    const segs = layers[i];
-    if (!segs) continue;
     let delta = 0;
-    for (const seg of segs) {
-      const s = toRaw ? seg.projStart : seg.rawStart;
-      const e = toRaw ? seg.projEnd : seg.rawEnd;
-      const dst = toRaw ? seg.rawStart : seg.projStart;
-      const dEnd = toRaw ? seg.rawEnd : seg.projEnd;
+    for (const seg of layers[i] ?? []) {
+      const [s, e, dst, dEnd] = toRaw
+        ? [seg.projStart, seg.projEnd, seg.rawStart, seg.rawEnd]
+        : [seg.rawStart, seg.rawEnd, seg.projStart, seg.projEnd];
       if (off < s) break;
       if (off < e) {
         off = dst;
@@ -147,45 +144,39 @@ export function projectSelectionForLens(
   if (!projBlocks) return null;
 
   const mapPath = (path: Path): Path | null => {
+    const depth = parent === undefined ? 0 : 1;
     if (
-      parent !== undefined &&
-      (selRoot !== 'main' || path[0] !== parent || parent < 0)
+      path.length <= depth ||
+      (parent !== undefined &&
+        (selRoot !== 'main' || path[0] !== parent || parent < 0))
     ) {
       return null;
     }
-    const depth = parent === undefined ? 0 : 1;
-    if (path.length <= depth) return null;
-    const rawStart =
+    let rawList =
       parent === undefined
         ? rawBlocks
         : isElementNode(rawBlocks[parent])
           ? rawBlocks[parent].children
           : EMPTY_CHILDREN;
-    let rawList = rawStart;
     let projList = projBlocks;
     const mapped: number[] = [];
     for (let d = depth; d < path.length; d += 1) {
       const seg = path[d];
-      if (!Number.isInteger(seg) || seg < 0 || seg >= rawList.length) {
-        return null;
-      }
-      const rawNode = rawList[seg];
+      const rawNode = Number.isInteger(seg) ? rawList[seg] : undefined;
+      if (!rawNode) return null;
       let pIdx = findMatchingBlockIndex(rawNode, projList, session);
       if (pIdx < 0 && isTextNode(rawNode)) {
         const matchRaw = makeNodeMatcher(rawNode, session);
         pIdx = projList.findIndex(
-          (cand) =>
-            isTextNode(cand) &&
-            Boolean(getProjectedCoalescedLeaves(cand)?.some(matchRaw))
+          (c) =>
+            isTextNode(c) &&
+            Boolean(getProjectedCoalescedLeaves(c)?.some(matchRaw))
         );
-      }
-      if (pIdx < 0) {
-        if (isTextNode(rawNode) && projList.length > 0) {
+        if (pIdx < 0 && projList.length) {
           pIdx = Math.min(seg, projList.length - 1);
-        } else {
-          return null;
         }
       }
+      if (pIdx < 0) return null;
       mapped.push(pIdx);
       if (d + 1 < path.length) {
         const projNode = projList[pIdx];
@@ -201,13 +192,13 @@ export function projectSelectionForLens(
     if (!isTextNode(cur)) return { ...pt, offset: cur ? pt.offset : 0, path };
     let off = pt.offset;
     const srcs = getProjectedCoalescedLeaves(cur);
-    const maskLayers = getProjectedMaskLayers(cur);
+    const masks = getProjectedMaskLayers(cur);
     const rawLeaf =
-      srcs?.length || maskLayers?.length ? getNodeAt(rawBlocks, pt.path) : null;
-    const parentLayers = isTextNode(rawLeaf)
+      srcs?.length || masks?.length ? getNodeAt(rawBlocks, pt.path) : null;
+    const parentMasks = isTextNode(rawLeaf)
       ? getProjectedMaskLayers(rawLeaf)
       : undefined;
-    if (parentLayers?.length) off = applyMaskLayers(off, parentLayers, true);
+    if (parentMasks?.length) off = applyMaskLayers(off, parentMasks, true);
     if (srcs?.length && isTextNode(rawLeaf)) {
       const matchRaw = makeNodeMatcher(rawLeaf, session);
       let cum = 0;
@@ -219,24 +210,20 @@ export function projectSelectionForLens(
         cum += s.text.length;
       }
     }
-    if (maskLayers?.length) off = applyMaskLayers(off, maskLayers, false);
+    if (masks?.length) off = applyMaskLayers(off, masks, false);
     return { ...pt, offset: clampOffset(off, cur.text.length), path };
   };
-  const mapRange = <T extends Range>(range: T): T | null => {
-    const anchor = mapPath(range.anchor.path);
-    const focus = mapPath(range.focus.path);
-    return anchor && focus
-      ? {
-          ...range,
-          anchor: clampPt(range.anchor, anchor),
-          focus: clampPt(range.focus, focus),
-        }
+  const mapRange = <T extends Range>(r: T): T | null => {
+    const a = mapPath(r.anchor.path);
+    const f = mapPath(r.focus.path);
+    return a && f
+      ? { ...r, anchor: clampPt(r.anchor, a), focus: clampPt(r.focus, f) }
       : null;
   };
   if (rawSel.kind === 'node') {
     const paths = rawSel.paths
       .map(mapPath)
-      .filter((p): p is Path => p !== null);
+      .filter((p): p is Path => Boolean(p));
     return paths.length ? { ...rawSel, paths } : null;
   }
   if (rawSel.kind === 'grid') {
@@ -246,7 +233,7 @@ export function projectSelectionForLens(
   if (rawSel.kind !== 'multi-range') return mapRange(rawSel);
   const ranges = rawSel.ranges
     .map(mapRange)
-    .filter((r): r is Range => r !== null);
+    .filter((r): r is Range => Boolean(r));
   return ranges.length ? { ...rawSel, ranges } : null;
 }
 

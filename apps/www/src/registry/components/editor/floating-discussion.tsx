@@ -1,7 +1,14 @@
 'use client';
 
 import { cn } from 'cn';
-import { type Range, rangeStart, focusEditor, hasPlugin } from 'platejs';
+import {
+  type Range,
+  rangeStart,
+  focusEditor,
+  hasPlugin,
+  provide,
+  slotFacet,
+} from 'platejs';
 import {
   AuthoredPlugin,
   authoredGroupOf,
@@ -26,7 +33,6 @@ import {
 import {
   type EditableSiblingProps,
   NavigationFeedbackPlugin,
-  type ReactPluginConfigOptions,
   requestMeasure,
   useEditor,
   useEditorSelector,
@@ -1038,7 +1044,7 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
 export const FloatingDiscussionSlots = {
   ...DiscussionSlots,
   afterEditable: FloatingDiscussion,
-} satisfies NonNullable<ReactPluginConfigOptions['slots']>;
+} satisfies Record<string, unknown>;
 
 const DiscussionRoot =
   FloatingDiscussionSlots.wrapRoot as React.ComponentType<React.PropsWithChildren>;
@@ -1055,5 +1061,8 @@ export function FloatingDiscussionRuntime({
 
 export const FloatingDiscussionKit = [
   ...CommentKit,
-  CommentsPlugin.configure({ slots: FloatingDiscussionSlots }),
+  CommentsPlugin,
+  ...Object.entries(FloatingDiscussionSlots).map(([name, component]) =>
+    provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })
+  ),
 ];

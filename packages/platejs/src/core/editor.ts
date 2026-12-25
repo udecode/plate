@@ -7,9 +7,6 @@ import {
   EDITOR_INTERNALS,
   type EditorInternalControls,
   type EditorSurfaceRuntime,
-  EMPTY_META,
-  EMPTY_RECORDS,
-  EMPTY_ROOTS,
   getBranchSourceMeta,
   getDocRootNodes,
   hasActiveReadProjection,
@@ -20,7 +17,6 @@ import {
   mapInitialTrees,
   pendingInputCommits,
   projectSessionReadView,
-  type ProjectedTxWrapper,
   runReadProjectionCaps,
   runWithInternalReadOnlyBypass,
   SURFACE_RUNTIMES,
@@ -34,7 +30,11 @@ import type {
   EditorAdmissionCheck,
   EditorKeyHelper,
 } from './editor-types';
-import type { ElementIdDraft, elementIdServices } from './element-ids';
+import type {
+  decisionRepairs as decisionRepairsFn,
+  ElementIdDraft,
+  elementIdServices,
+} from './element-ids';
 import type { Plugin } from './facet';
 import {
   capabilityFacet,
@@ -1475,8 +1475,21 @@ export function createEditor(
             }
           }
         }
-        if (ids && isRemote && idService) {
-          for (const repair of idService.decisionRepairs(
+        const repairDecisions =
+          ids && isRemote
+            ? ((
+                getPort(AuthoredPolicyPort) as
+                  | { readonly decisionRepairs?: typeof decisionRepairsFn }
+                  | undefined
+              )?.decisionRepairs ??
+              (
+                getPort(SyncPolicyPort) as
+                  | { readonly decisionRepairs?: typeof decisionRepairsFn }
+                  | undefined
+              )?.decisionRepairs)
+            : undefined;
+        if (repairDecisions && ids) {
+          for (const repair of repairDecisions(
             curValue,
             steps,
             runtime.schema,
@@ -1508,27 +1521,20 @@ export function createEditor(
   const resolveActiveTxProjector = (): TxProjectorContext | undefined => {
     if (txProjectorStack.length) return txProjectorStack.at(-1);
     if ((runtime.hookMask & HOOK_PROJECT_READ) === 0) return undefined;
-    const authoredPort = getPort(AuthoredPolicyPort) as
-      | { readonly projectTransaction?: ProjectedTxWrapper }
+    const ap = getPort(AuthoredPolicyPort) as
+      | {
+          readonly createTxProjector?: (
+            s: InternalSession,
+            stages: readonly any[],
+            run: typeof runReadProjectionCaps
+          ) => TxProjectorContext;
+        }
       | undefined;
-    const wrap = authoredPort?.projectTransaction;
-    if (!wrap) return undefined;
-    return {
-      projectView: (val, sel, marks) =>
-        runReadProjectionCaps(
-          session,
-          {
-            children: val.children,
-            meta: val.meta ?? EMPTY_META,
-            records: val.records ?? EMPTY_RECORDS,
-            roots: val.roots ?? EMPTY_ROOTS,
-            selection: sel,
-            storedMarks: marks,
-          },
-          runtime.stages.project
-        ),
-      wrap,
-    };
+    return ap?.createTxProjector?.(
+      session,
+      runtime.stages.project,
+      runReadProjectionCaps
+    );
   };
 
   let liveEditorRef: Editor | undefined;

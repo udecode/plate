@@ -47,11 +47,11 @@ import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useForeignSurface,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -87,7 +87,7 @@ import {
 const BOARD_CARD_MIME = 'application/x-records-board-card';
 const EMPTY_RECORDS: readonly WorkspaceRecord[] = [];
 
-export const RecordsQueryPlugin = toReactPlugin(BaseRecordsQueryPlugin);
+export const RecordsQueryPlugin = BaseRecordsQueryPlugin;
 
 const VIEW_TYPE_ICON: Record<BasesViewType, React.ReactNode> = {
   board: <Columns3Icon className="size-3.5" />,
@@ -1438,7 +1438,12 @@ export function RecordsQueryElement(
 }
 
 export const RecordsQueryKit = [
-  RecordsQueryPlugin.configure({ component: RecordsQueryElement }),
+  RecordsQueryPlugin,
+  nodeView({
+    component: RecordsQueryElement,
+    hydrate: 'eager',
+    type: RecordsQueryPlugin.key,
+  }),
 ];
 
 type RowLabels = ReadonlyMap<string, ReadonlyMap<string, string>>;

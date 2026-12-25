@@ -9,11 +9,11 @@ import {
   detailsSetOpen,
 } from 'platejs/details';
 import {
-  toReactPlugin,
   type EditorElementProps,
   EditorElement,
   useEditor,
   useViewStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -197,8 +197,16 @@ export function DetailsSummaryElement(
 }
 
 export const DetailsKit = [
-  toReactPlugin(DetailsSummaryPlugin).configure({
+  DetailsSummaryPlugin,
+  nodeView({
     component: DetailsSummaryElement,
+    hydrate: 'eager',
+    type: DetailsSummaryPlugin.key,
   }),
-  toReactPlugin(DetailsPlugin).configure({ component: DetailsElement }),
+  DetailsPlugin,
+  nodeView({
+    component: DetailsElement,
+    hydrate: 'eager',
+    type: DetailsPlugin.key,
+  }),
 ] as const;

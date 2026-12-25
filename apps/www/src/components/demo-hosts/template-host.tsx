@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowDownToLineIcon, Columns2Icon, FileTextIcon } from 'lucide-react';
+import { provide, slotFacet } from 'platejs';
 import {
   type BuildingBlockDefinition,
   BUILTIN_BUILDING_BLOCKS,
@@ -10,10 +11,10 @@ import {
 } from 'platejs/format-blocks';
 import { MentionPlugin } from 'platejs/mention';
 import {
-  toReactPlugin,
   type EditableSiblingProps,
   EditorRoot,
   useCreateEditor,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -87,9 +88,16 @@ const FORMAT_PLUGINS = [
   ...CalloutKit,
   ...DropdownChipKit,
   ...SuggestionKit,
-  toReactPlugin(MentionPlugin).configure({
+  MentionPlugin,
+  nodeView({
     component: MentionElement,
-    slots: { afterEditable: FormatMentionCombobox },
+    hydrate: 'eager',
+    type: MentionPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: FormatMentionCombobox,
+    name: 'afterEditable',
+    pluginKey: MentionPlugin.key,
   }),
 ];
 

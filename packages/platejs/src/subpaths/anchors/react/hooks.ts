@@ -29,7 +29,7 @@ import {
   readElementClipRect,
   cutViewportRect,
 } from '../../../dom/geometry';
-import { useContextOrControllerEditor } from '../../react/controller';
+import { useContextOrControllerEditor } from '../../../react/controller';
 import {
   getOrCreateDomRuntime,
   notifyDomRuntime,
@@ -37,7 +37,7 @@ import {
   useIsomorphicLayoutEffect,
   subscribeOptionalEditor,
   subscribeDomRuntime,
-} from '../../react/dom-state';
+} from '../../../react/dom-state';
 import {
   measureElementOrRangeGeometry,
   measureLineBoxAnchors,

@@ -136,14 +136,9 @@ export const ensureSelectionVisible = (
   const rect = getCaretViewportRect(editable);
   if (!rect) return;
   if (scrollContainer) {
-    const box = scrollContainer.getBoundingClientRect();
-    if (box.height) {
-      scrollContainer.scrollTop += caretDelta(
-        rect,
-        box.top,
-        box.height,
-        marginPx
-      );
+    const { height, top } = scrollContainer.getBoundingClientRect();
+    if (height) {
+      scrollContainer.scrollTop += caretDelta(rect, top, height, marginPx);
     }
     return;
   }

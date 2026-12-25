@@ -8,7 +8,7 @@ import {
   PlusIcon,
   XIcon,
 } from 'lucide-react';
-import { nodeText, nodesById } from 'platejs';
+import { nodeText, nodesById, provide, slotFacet } from 'platejs';
 import { type InkTool, inkMarks, inkShownMarks } from 'platejs/ink';
 import {
   InkContent,
@@ -20,9 +20,9 @@ import {
   EditorElement,
   type EditorElementProps,
   type Editor as PlateEditor,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
+  nodeView,
 } from 'platejs/react';
 import type * as React from 'react';
 
@@ -158,7 +158,7 @@ const Redline = ({ after, before }: { after: string; before: string }) =>
     </>
   );
 
-const InkSteerCardPlugin = toReactPlugin(BaseInkSteerCardPlugin);
+const InkSteerCardPlugin = BaseInkSteerCardPlugin;
 
 export function InkSteerCardElement(
   props: EditorElementProps<typeof InkSteerCardPlugin>
@@ -374,15 +374,21 @@ export function InkSteerCardElement(
 }
 
 export const InkSteerChatKit = [
-  InkPlugin.configure({
-    slots: {
-      wrapContent: (p: { children: React.ReactNode }) => (
-        <InkContent
-          {...p}
-          style={{ '--ink-cursor': 'none' } as React.CSSProperties}
-        />
-      ),
-    },
+  InkPlugin,
+  provide(slotFacet, {
+    component: (p: { children: React.ReactNode }) => (
+      <InkContent
+        {...p}
+        style={{ '--ink-cursor': 'none' } as React.CSSProperties}
+      />
+    ),
+    name: 'wrapContent',
+    pluginKey: InkPlugin.key,
   }),
-  InkSteerCardPlugin.configure({ component: InkSteerCardElement }),
+  InkSteerCardPlugin,
+  nodeView({
+    component: InkSteerCardElement,
+    hydrate: 'eager',
+    type: InkSteerCardPlugin.key,
+  }),
 ];

@@ -15,8 +15,8 @@ import { recordGet } from 'platejs';
 import {
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditorReadOnly,
+  nodeView,
 } from 'platejs/react';
 import {
   type ResolvedSupertagField,
@@ -491,14 +491,29 @@ export function createSupertagDocValue(
   };
 }
 
-export const SupertagPlugin = toReactPlugin(BaseSupertagPlugin);
-export const InlineFormulaPlugin = toReactPlugin(BaseInlineFormulaPlugin);
-export const ActionButtonPlugin = toReactPlugin(BaseActionButtonPlugin);
+export const SupertagPlugin = BaseSupertagPlugin;
+export const InlineFormulaPlugin = BaseInlineFormulaPlugin;
+export const ActionButtonPlugin = BaseActionButtonPlugin;
 
 export const SupertagsKit = [
-  SupertagPlugin.configure({ component: SupertagElement }),
-  InlineFormulaPlugin.configure({ component: InlineFormulaElement }),
-  ActionButtonPlugin.configure({ component: ActionButtonElement }),
+  SupertagPlugin,
+  nodeView({
+    component: SupertagElement,
+    hydrate: 'eager',
+    type: SupertagPlugin.key,
+  }),
+  InlineFormulaPlugin,
+  nodeView({
+    component: InlineFormulaElement,
+    hydrate: 'eager',
+    type: InlineFormulaPlugin.key,
+  }),
+  ActionButtonPlugin,
+  nodeView({
+    component: ActionButtonElement,
+    hydrate: 'eager',
+    type: ActionButtonPlugin.key,
+  }),
 ];
 
 const parseFieldInput = (

@@ -33,11 +33,13 @@ import {
   pointsStart,
   selectionSet,
   valueReplace,
+  provide,
+  slotFacet,
+  keymap,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { MentionPlugin } from 'platejs/mention';
 import {
-  toReactPlugin,
   BoldPlugin,
   CodePlugin,
   type EditableSiblingProps,
@@ -49,6 +51,8 @@ import {
   useCreateEditor,
   useEditor,
   useEditorSelector,
+  nodeView,
+  markView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -230,7 +234,11 @@ function CommentEmojiCombobox(props: EditableSiblingProps) {
 }
 
 const CommentEditorKit = [
-  ParagraphPlugin.configure({ component: ParagraphElement }),
+  ParagraphPlugin,
+  nodeView({
+    spec: () => ParagraphElement.domSpec(),
+    type: ParagraphPlugin.key,
+  }),
   BoldPlugin.configure({
     inputRules: [
       BoldRules.markdown({ variant: '*' }),
@@ -245,20 +253,28 @@ const CommentEditorKit = [
   }),
   StrikethroughPlugin.configure({
     inputRules: [StrikethroughRules.markdown()],
-    shortcuts: { toggle: { keys: 'mod+shift+x' } },
   }),
-  CodePlugin.configure({
-    component: CodeLeaf,
-    inputRules: [CodeRules.markdown()],
-    shortcuts: { toggle: { keys: 'mod+e' } },
-  }),
+  keymap(StrikethroughPlugin.key, { toggle: { keys: 'mod+shift+x' } }),
+  CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
+  markView({ mark: CodePlugin.key, spec: () => CodeLeaf.domSpec() }),
+  keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
   ...LinkKit,
-  toReactPlugin(MentionPlugin).configure({
+  MentionPlugin,
+  nodeView({
     component: MentionElement,
-    slots: { afterEditable: CommentMentionCombobox },
+    hydrate: 'eager',
+    type: MentionPlugin.key,
   }),
-  EmojiPlugin.configure({
-    slots: { afterEditable: CommentEmojiCombobox },
+  provide(slotFacet, {
+    component: CommentMentionCombobox,
+    name: 'afterEditable',
+    pluginKey: MentionPlugin.key,
+  }),
+  EmojiPlugin,
+  provide(slotFacet, {
+    component: CommentEmojiCombobox,
+    name: 'afterEditable',
+    pluginKey: EmojiPlugin.key,
   }),
   HtmlPlugin,
 ] as const;

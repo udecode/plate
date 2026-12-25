@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 
 import { focusEditor } from '../../../core';
 import { tableSplit } from '../../../features/table';
-import { useOptionalEditor } from '../../react';
+import { useOptionalEditor } from '../../../react/primitives';
 import type { TableSplitCellOptions, TableSplitCellResult } from './types';
 
 /** Manages row and column counts and executes cell split commands. */

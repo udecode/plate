@@ -15,28 +15,28 @@ import {
   pluginElementType,
   selectionGet,
 } from '../../../core';
-import {
-  ElementContext,
-  useOptionalEditor as useCoreOptionalEditor,
-} from '../../../react';
+import { useStore, NOOP } from '../../../react/dom-state';
+import type { UnwrapReactElementType } from '../../../react/element';
 import {
   ElementIdentity,
   MissingElementError,
 } from '../../../react/plate-view-shared';
-import { useStore, NOOP } from '../../react/dom-state';
-import type { UnwrapReactElementType } from '../../react/elements';
+import {
+  ElementContext,
+  useOptionalEditor as useCoreOptionalEditor,
+} from '../../../react/primitives';
 import {
   useEditorSelector,
   useEditorSub,
   resolveStoreEquality,
   useCachedExternalStore,
-} from '../../react/selectors';
+} from '../../../react/selectors';
 import {
   isPluginHandleLike,
   type StoreEqOption,
 } from '../../store/react/hooks';
 
-export const DEFAULT_ELEMENT_PATH: Path = [0];
+const DEFAULT_ELEMENT_PATH: Path = [0];
 
 const FRAGMENT_PROP_NO_MATCH = Symbol('fragment-prop-no-match');
 

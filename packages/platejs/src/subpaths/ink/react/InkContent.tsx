@@ -76,7 +76,11 @@ const whenIdle = (run: () => void, timeoutMs?: number) => {
 
 const firstElementAfter = (element: Element) => {
   for (let at: Element | null = element; at; at = at.parentElement) {
-    if (at.nextElementSibling) return at.nextElementSibling;
+    let next = at.nextElementSibling;
+    while (next?.getAttribute('data-editor-overlay-host') === 'true') {
+      next = next.nextElementSibling;
+    }
+    if (next) return next;
   }
 
   return null;

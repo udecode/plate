@@ -244,7 +244,10 @@ export function WritingLintPanel({ switcher }: { switcher: React.ReactNode }) {
     {
       initialValue: getI18nValues(locale).lint,
       plugins: [
-        ...EditorKit.filter((plugin) => plugin.key !== FixedToolbarPlugin.key),
+        ...EditorKit.filter(
+          (plugin) =>
+            !('key' in plugin) || plugin.key !== FixedToolbarPlugin.key
+        ),
         ...LintKit,
       ],
     },

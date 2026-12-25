@@ -1,7 +1,7 @@
 import React, { type ReactElement } from 'react';
 
 import { isComposingKeyEvent } from '../../../dom';
-import { useEditorReadOnly } from '../../react/selectors';
+import { useEditorReadOnly } from '../../../react/selectors';
 
 /** Edge direction along which a resizable container can be dragged. */
 export type ResizeDirection = 'bottom' | 'left' | 'right' | 'top';

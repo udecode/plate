@@ -304,7 +304,7 @@ export const steps = [
         'packages/platejs/src/features/list/',
         'packages/platejs/src/subpaths/list/react/',
         'packages/platejs/src/subpaths/root/plugins.ts',
-        'packages/platejs/src/subpaths/react/index.ts',
+        'packages/platejs/src/react/index.ts',
       ],
     },
     {

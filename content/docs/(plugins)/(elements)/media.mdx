@@ -139,7 +139,7 @@ Configure the media plugins with custom renderers.
 
 ```tsx
 import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { AudioElement } from '@/components/editor/media-audio';
 import { FileElement } from '@/components/editor/media-file';
 import { ImageElement } from '@/components/editor/media-image';
@@ -149,12 +149,17 @@ import { VideoElement } from '@/components/editor/media-video';
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    ImagePlugin.configure({ component: ImageElement }),
-    VideoPlugin.configure({ component: VideoElement }),
-    AudioPlugin.configure({ component: AudioElement }),
-    FilePlugin.configure({ component: FileElement }),
-    MediaEmbedPlugin.configure({ component: MediaEmbedElement }),
-  ],
+    ImagePlugin,
+        nodeView({ component: ImageElement, hydrate: 'eager', type: ImagePlugin.key }),
+        VideoPlugin,
+        nodeView({ component: VideoElement, hydrate: 'eager', type: VideoPlugin.key }),
+        AudioPlugin,
+        nodeView({ component: AudioElement, hydrate: 'eager', type: AudioPlugin.key }),
+        FilePlugin,
+        nodeView({ component: FileElement, hydrate: 'eager', type: FilePlugin.key }),
+        MediaEmbedPlugin,
+        nodeView({ component: MediaEmbedElement, hydrate: 'eager', type: MediaEmbedPlugin.key })
+    ],
 });
 ```
 
@@ -174,22 +179,18 @@ For local file uploads, add `UploadPlugin` separately as shown in
 ```tsx
 import { ImageRules, MediaEmbedRules } from 'platejs/media';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { MediaEmbedElement } from '@/components/editor/media-embed';
 import { ImageElement } from '@/components/editor/media-image';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    ImagePlugin.configure({
-      component: ImageElement,
-      inputRules: [ImageRules.autoImage({ variant: 'paste' })],
-    }),
-    MediaEmbedPlugin.configure({
-      component: MediaEmbedElement,
-      inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })],
-    }),
-  ],
+    ImagePlugin.configure({ inputRules: [ImageRules.autoImage({ variant: 'paste' })] }),
+        nodeView({ component: ImageElement, hydrate: 'eager', type: ImagePlugin.key }),
+        MediaEmbedPlugin.configure({ inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })] }),
+        nodeView({ component: MediaEmbedElement, hydrate: 'eager', type: MediaEmbedPlugin.key })
+    ],
 });
 ```
 
@@ -225,9 +226,11 @@ Configure only the media plugin and its renderer:
 ```tsx
 import { ImagePlugin } from 'platejs/media';
 import { ImageElement } from '@/components/editor/media-image';
+import { nodeView } from 'platejs/react';
 
 export const MediaKit = [
-  ImagePlugin.configure({ component: ImageElement }),
+  ImagePlugin,
+    nodeView({ component: ImageElement, hydrate: 'eager', type: ImagePlugin.key })
 ];
 ```
 

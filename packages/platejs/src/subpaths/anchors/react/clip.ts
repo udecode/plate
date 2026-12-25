@@ -5,12 +5,12 @@ import {
   readElementClipRect,
   cutViewportRects,
 } from '../../../dom/geometry';
-import { usePlateEditableRef } from '../../../react';
+import { usePlateEditableRef } from '../../../react/context';
 import {
   EditorProviderContext,
   useContextOrControllerEditor,
-} from '../../react/controller';
-import { EDITOR_DOM_RUNTIME } from '../../react/dom-state';
+} from '../../../react/controller';
+import { EDITOR_DOM_RUNTIME } from '../../../react/dom-state';
 
 /** Options specifying a custom editable element ref for clipping viewport rectangles. */
 export type UseEditableClipOptions = Readonly<{

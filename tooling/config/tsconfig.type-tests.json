@@ -168,7 +168,7 @@
       "platejs/prompt-editor": [
         "../../packages/platejs/src/features/prompt-editor/index.ts"
       ],
-      "platejs/react": ["../../packages/platejs/src/subpaths/react/index.ts"],
+      "platejs/react": ["../../packages/platejs/src/react/index.ts"],
       "platejs/reference": [
         "../../packages/platejs/src/features/reference/index.ts"
       ],

@@ -184,7 +184,7 @@ npm install platejs
 `TablePlugin` 会安装必需的行和单元格描述符。需要配置组件时，直接添加这些描述符。添加 `DndKit` 以绘制复制的行拖拽手柄的放置指示线。
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table/react';
 
 import { DndKit } from '@/components/editor/dnd';
@@ -197,18 +197,18 @@ import {
 const editor = createEditor({
   plugins: [
     ...DndKit,
-    TablePlugin.configure({
-      component: TableElement,
-      initialState: {
-        allowCellSpanEditing: true,
-        defaultTableWidth: null,
-        expandOnPaste: true,
-        minColumnWidth: 48,
-      },
-    }),
-    TableRowPlugin.configure({ component: TableRowElement }),
-    TableCellPlugin.configure({ component: TableCellElement }),
-  ],
+    TablePlugin.configure({ initialState: {
+              allowCellSpanEditing: true,
+              defaultTableWidth: null,
+              expandOnPaste: true,
+              minColumnWidth: 48,
+            } }),
+        nodeView({ component: TableElement, hydrate: 'eager', spec: (element) => TableElement.domSpec({ element }), type: TablePlugin.key }),
+        TableRowPlugin,
+        nodeView({ component: TableRowElement, hydrate: 'eager', spec: (element) => TableRowElement.domSpec({ element }), type: TableRowPlugin.key }),
+        TableCellPlugin,
+        nodeView({ component: TableCellElement, hydrate: 'eager', spec: (element) => TableCellElement.domSpec({ element }), type: TableCellPlugin.key })
+    ],
 });
 ```
 

@@ -2,7 +2,7 @@ import { nodeGet } from '../core';
 import { pathCompare } from '../core/clone';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
-import { componentFacet, editOnlyFacet, slotFacet } from '../core/facets';
+import { editOnlyFacet, slotFacet } from '../core/facets';
 import {
   type Descendant,
   type DocumentValue,
@@ -26,6 +26,7 @@ import {
   createStaticElement,
   EMPTY_STATIC_KIT,
   type StaticKit,
+  staticComponents,
   toStaticReactProps,
 } from './kit';
 import { renderStaticTextLeafElement } from './leaf';
@@ -222,7 +223,9 @@ export function resolveEditorStaticSlotsAndComponents(
     (props: Record<string, unknown>) => unknown
   >();
   if (presentation !== undefined) {
-    const presComponents = presentationKit?.plugins.getFacet(componentFacet);
+    const presComponents = presentationKit
+      ? staticComponents(presentationKit.plugins)
+      : undefined;
     if (presComponents && presComponents.size > 0) {
       for (const [elType, comp] of presComponents.entries()) {
         if (typeof comp === 'function') {
@@ -239,7 +242,9 @@ export function resolveEditorStaticSlotsAndComponents(
       componentRenderers.set(elType, comp);
     }
   } else {
-    const activeComponents = activeKit?.plugins.getFacet(componentFacet);
+    const activeComponents = activeKit
+      ? staticComponents(activeKit.plugins)
+      : undefined;
     if (activeComponents && activeComponents.size > 0) {
       for (const [elType, comp] of activeComponents.entries()) {
         if (typeof comp === 'function') {
@@ -252,7 +257,9 @@ export function resolveEditorStaticSlotsAndComponents(
     }
   }
 
-  const drawingComponents = drawingKit?.plugins.getFacet(componentFacet);
+  const drawingComponents = drawingKit
+    ? staticComponents(drawingKit.plugins)
+    : undefined;
   for (const key of drawingKit?.plugins.pluginOrder ?? []) {
     if (editOnly(drawingEditOnly, key, 'render')) {
       const targetComp = drawingComponents?.get(key);

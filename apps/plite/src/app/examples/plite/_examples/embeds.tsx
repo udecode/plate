@@ -8,7 +8,7 @@ import {
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   type RenderVoidProps,
   EditorRoot,
@@ -57,9 +57,7 @@ const EmbedsExample = () => {
           element: (element) =>
             element.type === 'video' ? null : richTextBlock(element),
         }}
-        stages={[
-          registryWidgetAdapter({ components: { video: VideoElement } }),
-        ]}
+        features={[nodeViews({ components: { video: VideoElement } })]}
       />
     </EditorRoot>
   );

@@ -11,6 +11,7 @@ import {
   slotFacet,
   getPluginStore,
   hasPlugin,
+  decorationFacet,
 } from 'platejs';
 import { useAuthoredGroups } from 'platejs/authored/react';
 import { CalloutPlugin } from 'platejs/callout';
@@ -40,10 +41,10 @@ import {
   type EditorElementProps,
   type RenderNodeWrapperDescriptor,
   type RenderNodeWrapperProps,
-  toReactPlugin,
   useEditor,
   usePath,
   type WrapRootProps,
+  nodeView,
 } from 'platejs/react';
 import {
   TableCellPlugin,
@@ -180,7 +181,10 @@ export function createLazyStandardKits<
     () => import('@/registry/components/editor/math')
   );
   const MathKit = [
-    toReactPlugin(InlineEquationPlugin).configure({
+    InlineEquationPlugin.configure({
+      inputRules: [MathRules.markdown({ variant: '$' })],
+    }),
+    nodeView({
       component: lazyEl<EditorElementProps<typeof InlineEquationPlugin>>(
         () =>
           loadMathModule().then((m) => ({ default: m.InlineEquationElement })),
@@ -190,19 +194,27 @@ export function createLazyStandardKits<
           </EditorElement>
         )
       ),
-      inputRules: [MathRules.markdown({ variant: '$' })],
+      hydrate: 'eager',
+      type: InlineEquationPlugin.key,
     }),
-    toReactPlugin(EquationPlugin).configure({
+    EquationPlugin.configure({
+      inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })],
+    }),
+    nodeView({
       component: lazyEl<EditorElementProps<typeof EquationPlugin>>(
         () => loadMathModule().then((m) => ({ default: m.EquationElement })),
         barFallback('my-1', 'h-10 rounded-sm bg-muted/40')
       ),
-      inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })],
+      hydrate: 'eager',
+      type: EquationPlugin.key,
     }),
   ];
 
   const MediaKit = [
-    toReactPlugin(ImagePlugin).configure({
+    ImagePlugin.configure({
+      inputRules: [ImageRules.autoImage({ variant: 'paste' })],
+    }),
+    nodeView({
       component: lazyEl<EditorElementProps<typeof ImagePlugin>>(
         () =>
           import('@/registry/components/editor/media-image').then((m) => ({
@@ -210,11 +222,15 @@ export function createLazyStandardKits<
           })),
         barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
       ),
-      inputRules: [ImageRules.autoImage({ variant: 'paste' })],
+      hydrate: 'eager',
+      type: ImagePlugin.key,
     }),
     MediaPreviewPlugin,
     MediaUrlPlugin,
-    toReactPlugin(MediaEmbedPlugin).configure({
+    MediaEmbedPlugin.configure({
+      inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })],
+    }),
+    nodeView({
       component: lazyEl<EditorElementProps<typeof MediaEmbedPlugin>>(
         () =>
           import('@/registry/components/editor/media-embed').then((m) => ({
@@ -222,9 +238,11 @@ export function createLazyStandardKits<
           })),
         barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
       ),
-      inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })],
+      hydrate: 'eager',
+      type: MediaEmbedPlugin.key,
     }),
-    toReactPlugin(VideoPlugin).configure({
+    VideoPlugin,
+    nodeView({
       component: lazyEl<EditorElementProps<typeof VideoPlugin>>(
         () =>
           import('@/registry/components/editor/media-video').then((m) => ({
@@ -232,8 +250,11 @@ export function createLazyStandardKits<
           })),
         barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
       ),
+      hydrate: 'eager',
+      type: VideoPlugin.key,
     }),
-    toReactPlugin(AudioPlugin).configure({
+    AudioPlugin,
+    nodeView({
       component: lazyEl<EditorElementProps<typeof AudioPlugin>>(
         () =>
           import('@/registry/components/editor/media-audio').then((m) => ({
@@ -241,8 +262,11 @@ export function createLazyStandardKits<
           })),
         barFallback('py-2', 'h-12 rounded-sm bg-muted/40')
       ),
+      hydrate: 'eager',
+      type: AudioPlugin.key,
     }),
-    toReactPlugin(FilePlugin).configure({
+    FilePlugin,
+    nodeView({
       component: lazyEl<EditorElementProps<typeof FilePlugin>>(
         () =>
           import('@/registry/components/editor/media-file').then((m) => ({
@@ -250,6 +274,8 @@ export function createLazyStandardKits<
           })),
         barFallback('py-1', 'h-10 rounded-sm bg-muted/40')
       ),
+      hydrate: 'eager',
+      type: FilePlugin.key,
     }),
   ];
 
@@ -261,7 +287,8 @@ export function createLazyStandardKits<
     lazyLoader
   );
   const TableKit = [
-    TablePlugin.configure({
+    TablePlugin.configure({ initialState: { defaultTableWidth: null } }),
+    nodeView({
       component: lazyEl<EditorElementProps<typeof TablePlugin>>(
         () => loadTableModule().then((m) => ({ default: m.TableElement })),
         (props) => (
@@ -272,10 +299,16 @@ export function createLazyStandardKits<
           </EditorElement>
         )
       ),
-      initialState: { defaultTableWidth: null },
-      slots: { afterEditable: TableActiveOverlayGuard },
+      hydrate: 'eager',
+      type: TablePlugin.key,
     }),
-    TableRowPlugin.configure({
+    provide(slotFacet, {
+      component: TableActiveOverlayGuard,
+      name: 'afterEditable',
+      pluginKey: TablePlugin.key,
+    }),
+    TableRowPlugin,
+    nodeView({
       component: lazyEl<EditorElementProps<typeof TableRowPlugin>>(
         () => loadTableModule().then((m) => ({ default: m.TableRowElement })),
         (props) => (
@@ -284,8 +317,11 @@ export function createLazyStandardKits<
           </EditorElement>
         )
       ),
+      hydrate: 'eager',
+      type: TableRowPlugin.key,
     }),
-    TableCellPlugin.configure({
+    TableCellPlugin,
+    nodeView({
       component: lazyEl<EditorElementProps<typeof TableCellPlugin>>(
         () => loadTableModule().then((m) => ({ default: m.TableCellElement })),
         (props) => (
@@ -294,11 +330,14 @@ export function createLazyStandardKits<
           </EditorElement>
         )
       ),
+      hydrate: 'eager',
+      type: TableCellPlugin.key,
     }),
   ];
 
   const CalloutKit = [
-    toReactPlugin(CalloutPlugin).configure({
+    CalloutPlugin,
+    nodeView({
       component: lazyEl<EditorElementProps<typeof CalloutPlugin>>(
         () =>
           import('@/registry/components/editor/callout').then((m) => ({
@@ -306,11 +345,14 @@ export function createLazyStandardKits<
           })),
         CalloutFallback
       ),
+      hydrate: 'eager',
+      type: CalloutPlugin.key,
     }),
   ];
 
   const DateKit = [
-    toReactPlugin(DatePlugin).configure({
+    DatePlugin,
+    nodeView({
       component: lazyEl<EditorElementProps<typeof DatePlugin>>(
         () =>
           import('@/registry/components/editor/date').then((m) => ({
@@ -327,6 +369,8 @@ export function createLazyStandardKits<
           </EditorElement>
         )
       ),
+      hydrate: 'eager',
+      type: DatePlugin.key,
     }),
   ];
 
@@ -334,7 +378,8 @@ export function createLazyStandardKits<
     () => import('@/registry/components/editor/details')
   );
   const DetailsKit = [
-    toReactPlugin(DetailsSummaryPlugin).configure({
+    DetailsSummaryPlugin,
+    nodeView({
       component: lazyEl<EditorElementProps<typeof DetailsSummaryPlugin>>(
         () =>
           loadDetailsModule().then((m) => ({
@@ -342,12 +387,17 @@ export function createLazyStandardKits<
           })),
         boxFallback('font-medium')
       ),
+      hydrate: 'eager',
+      type: DetailsSummaryPlugin.key,
     }),
-    toReactPlugin(DetailsPlugin).configure({
+    DetailsPlugin,
+    nodeView({
       component: lazyEl<EditorElementProps<typeof DetailsPlugin>>(
         () => loadDetailsModule().then((m) => ({ default: m.DetailsElement })),
         boxFallback('my-1 pl-6')
       ),
+      hydrate: 'eager',
+      type: DetailsPlugin.key,
     }),
   ] as const;
 
@@ -467,13 +517,25 @@ export function createLazyStandardKits<
   }
 
   const FloatingDiscussionKit = [
-    CommentsPlugin.configure({
+    CommentsPlugin,
+    provide(decorationFacet, {
       decorate: { attributes: COMMENT_DECORATION_ATTRIBUTES },
-      slots: {
-        afterEditable: FloatingDiscussionGuard,
-        wrapNode: DiscussionBlockSlot,
-        wrapRoot: DiscussionRootGuard,
-      },
+      pluginKey: CommentsPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: FloatingDiscussionGuard,
+      name: 'afterEditable',
+      pluginKey: CommentsPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: DiscussionBlockSlot,
+      name: 'wrapNode',
+      pluginKey: CommentsPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: DiscussionRootGuard,
+      name: 'wrapRoot',
+      pluginKey: CommentsPlugin.key,
     }),
   ];
 
@@ -699,7 +761,7 @@ export function createLazyStandardKits<
     );
   }
 
-  const AiBlockPlugin = toReactPlugin(BaseAiBlockPlugin);
+  const AiBlockPlugin = BaseAiBlockPlugin;
   const LazyAiBlockElement = lazyLoader(() =>
     import('@/registry/components/editor/ai-block').then((m) => {
       const AiBlockWithProvider = ({
@@ -736,7 +798,12 @@ export function createLazyStandardKits<
   }
 
   const AiBlockKit = [
-    AiBlockPlugin.configure({ component: AiBlockElementShell }),
+    AiBlockPlugin,
+    nodeView({
+      component: AiBlockElementShell,
+      hydrate: 'eager',
+      type: AiBlockPlugin.key,
+    }),
   ] as const;
 
   return {

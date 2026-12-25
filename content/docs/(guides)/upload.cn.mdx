@@ -76,7 +76,7 @@ S3 配方使用 `FILES_S3_BUCKET` 和 `FILES_S3_REGION`，凭证由 AWS 凭证�
 ```tsx
 import { createFilesClient } from 'files-sdk/client';
 import { UploadPlugin } from 'platejs/upload';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 
 import { UploadElement } from '@/components/editor/upload';
 import { MediaKit } from '@/components/editor/media';
@@ -88,33 +88,31 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
   return createEditor({
     plugins: [
       ...MediaKit,
-      UploadPlugin.configure({
-        component: UploadElement,
-        initialState: {
-          onError: (failure) => console.error(failure),
-          rules: {
-            audio: { accept: ['audio/*'], maxBytes: 8 * 1024 * 1024, maxFiles: 1 },
-            file: {
-              accept: ['.pdf', '.txt', '.md', '.csv', '.docx'],
-              maxBytes: 8 * 1024 * 1024,
-              maxFiles: 3,
-            },
-            image: {
-              accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
-              maxBytes: 4 * 1024 * 1024,
-              maxFiles: 3,
-            },
-            video: { accept: ['video/*'], maxBytes: 16 * 1024 * 1024, maxFiles: 1 },
-          },
-          upload: async (file, { onProgress, signal }) => {
-            const { key } = await client.upload(file, { onProgress, signal });
-            const url = new URL(endpoint, appOrigin);
-            url.searchParams.set('op', 'download');
-            url.searchParams.set('key', key);
-            return url.href;
-          },
-        },
-      }),
+      UploadPlugin.configure({ initialState: {
+                  onError: (failure) => console.error(failure),
+                  rules: {
+                    audio: { accept: ['audio/*'], maxBytes: 8 * 1024 * 1024, maxFiles: 1 },
+                    file: {
+                      accept: ['.pdf', '.txt', '.md', '.csv', '.docx'],
+                      maxBytes: 8 * 1024 * 1024,
+                      maxFiles: 3,
+                    },
+                    image: {
+                      accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                      maxBytes: 4 * 1024 * 1024,
+                      maxFiles: 3,
+                    },
+                    video: { accept: ['video/*'], maxBytes: 16 * 1024 * 1024, maxFiles: 1 },
+                  },
+                  upload: async (file, { onProgress, signal }) => {
+                    const { key } = await client.upload(file, { onProgress, signal });
+                    const url = new URL(endpoint, appOrigin);
+                    url.searchParams.set('op', 'download');
+                    url.searchParams.set('key', key);
+                    return url.href;
+                  },
+                } }),
+          nodeView({ component: UploadElement, hydrate: 'eager', type: UploadPlugin.key })
     ],
   });
 }
@@ -265,7 +263,7 @@ export const MyFileDropPlugin = definePlugin({ key: 'myFileDrop', build() { retu
 在本地优先或多文档工作区应用中，可将 `platejs/workspace` 中的 `createBlobUploadHandler` 直接用作 `UploadPlugin` 的 `upload` 处理函数。它会带实时字节进度和 `AbortSignal` 取消支持将浏览器 `File` 流式写入内容寻址 `BlobStore`，并在完成后的媒体节点中保存规范 `blob:<sha256>` URI，而不是临时的标签页对象 URL 或外部存储桶链接。超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资源应保存在 Blob 存储中，而不是内联进 CRDT 文档。
 
 ```tsx title="blob-upload-editor.tsx" showLineNumbers
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { indexedDbStorageAdapter } from 'platejs/sync';
 import { UploadPlugin } from 'platejs/upload';
 import {
@@ -287,15 +285,13 @@ export function createLocalBlobEditor() {
   const editor = createEditor({
     plugins: [
       ...MediaKit,
-      UploadPlugin.configure({
-        component: UploadElement,
-        initialState: {
-          upload: createBlobUploadHandler(store, {
-            maxBytes: 16 * 1024 * 1024,
-            push: false,
-          }),
-        },
-      }),
+      UploadPlugin.configure({ initialState: {
+                  upload: createBlobUploadHandler(store, {
+                    maxBytes: 16 * 1024 * 1024,
+                    push: false,
+                  }),
+                } }),
+          nodeView({ component: UploadElement, hydrate: 'eager', type: UploadPlugin.key })
     ],
   });
 

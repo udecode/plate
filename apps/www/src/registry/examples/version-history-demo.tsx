@@ -6,9 +6,9 @@ import { focusEditor, schemaGet, undo, valueGet } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { applyDiff, compare, type Comparison, prepareDiff } from 'platejs/diff';
 import {
+  decorations,
   EditorContent,
   EditorRoot,
-  overlays,
   useCreateEditor,
   useEditorSelector,
 } from 'platejs/react';
@@ -59,7 +59,7 @@ type Notice = Readonly<{
 }>;
 
 const previewPlugins = [...BasicNodesKit, AuthoredPlugin];
-const editorStages = [overlays()];
+const editorFeatures = [decorations()];
 
 // Shared by the diff and the live document, so switching never moves the text.
 const documentClassName =
@@ -598,7 +598,7 @@ export default function VersionHistoryDemo() {
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto">
                   <EditorContent
-                    stages={editorStages}
+                    features={editorFeatures}
                     aria-label="Editable document"
                     className={cn(
                       documentClassName,

@@ -54,6 +54,14 @@ const elementTypeOf = (node) => {
 };
 
 const isReactPluginNode = (node) => {
+  if (
+    node?.init?.type === 'Identifier' &&
+    node?.id?.type === 'Identifier' &&
+    (node.init.name === `Base${node.id.name}` ||
+      node.init.name === node.id.name)
+  ) {
+    return true;
+  }
   let call = node?.init;
   while (
     call?.type === 'CallExpression' &&
@@ -63,8 +71,7 @@ const isReactPluginNode = (node) => {
   }
   return (
     call?.type === 'CallExpression' &&
-    (call.callee.name === 'toReactPlugin' ||
-      call.callee.name === 'wrapReactHandle')
+    call.callee.name === 'withReactExtensions'
   );
 };
 

@@ -95,7 +95,10 @@ const editor = createEditor({
 在插件的 `afterEditable` 插槽中挂载 `FootnoteCombobox`，以便在用户输入 `[^` 时打开选择器：
 
 ```tsx
-FootnotePlugin.configure({ slots: { afterEditable: FootnoteCombobox } });
+import { withReactExtensions } from 'platejs/react';
+import { provide, slotFacet } from 'platejs';
+
+withReactExtensions(FootnotePlugin, () => [provide(slotFacet, { component: FootnoteCombobox, name: 'afterEditable', pluginKey: FootnotePlugin.key })]);
 ```
 
 ### 插入脚注
@@ -205,13 +208,15 @@ editor.update((tx) =>
 
 ```tsx
 import { FootnoteDefinitionPlugin, FootnotePlugin } from 'platejs/footnote/react';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
-    FootnotePlugin.configure({ component: MyFootnoteReference }),
-    FootnoteDefinitionPlugin.configure({ component: MyFootnoteDefinition }),
-  ],
+    FootnotePlugin,
+        nodeView({ component: MyFootnoteReference, hydrate: 'eager', type: FootnotePlugin.key }),
+        FootnoteDefinitionPlugin,
+        nodeView({ component: MyFootnoteDefinition, hydrate: 'eager', type: FootnoteDefinitionPlugin.key })
+    ],
 });
 ```
 

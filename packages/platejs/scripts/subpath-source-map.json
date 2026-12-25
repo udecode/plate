@@ -76,7 +76,7 @@
   "./pagination/react": "subpaths/pagination/react/index.ts",
   "./playbook": "playbook/index.ts",
   "./prompt-editor": "features/prompt-editor/index.ts",
-  "./react": "subpaths/react/index.ts",
+  "./react": "react/index.ts",
   "./reference": "features/reference/index.ts",
   "./smart-chip": "smart-chip/index.ts",
   "./static": "static/index.ts",

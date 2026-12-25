@@ -4,7 +4,9 @@ import { cn } from 'cn';
 import {
   type BasePluginInput,
   BaseParagraphPlugin,
+  defineFacet,
   type ElementNode,
+  facet,
   type NodeKey,
   rangeEdges,
   rangeIsCollapsed,
@@ -15,6 +17,9 @@ import {
   getPluginStore,
   pluginElementType,
   hasPlugin,
+  provide,
+  slotFacet,
+  keymap,
 } from 'platejs';
 import {
   type AIPluginState,
@@ -26,12 +31,14 @@ import {
 } from 'platejs/ai/react';
 import {
   type Editor,
-  type RenderNodeWrapperProps,
-  toReactPlugin,
+  nodeViews,
+  provideViewFeature,
   type WrapRootProps,
   useEditor,
   useEditorSelector,
   usePluginStore,
+  reactRenderFacet,
+  withReactExtensions,
 } from 'platejs/react';
 import {
   BaseTableCellPlugin,
@@ -117,6 +124,9 @@ const hostsInlineAI = ({
   return state.open && !isTableStructure(editor, element);
 };
 
+const aiPresentationFacet =
+  defineFacet<readonly BasePluginInput[]>('aiPresentation');
+
 function AIInlinePreview({
   children,
   element,
@@ -127,6 +137,8 @@ function AIInlinePreview({
   presentation?: readonly BasePluginInput[];
 }) {
   const editor = useEditor();
+  const resolvedPresentation =
+    presentation ?? facet(editor, aiPresentationFacet).at(-1);
   const hasDraft = usePluginStore(AIPlugin, hasDetachedDraft);
   const showChanges = usePluginStore(AIPlugin, 'showChanges');
   const hasSource = usePluginStore(
@@ -185,7 +197,7 @@ function AIInlinePreview({
           data-editor-ai-surface=""
           data-editor-keep-selection-visible=""
         >
-          <AIChatEditor presentation={presentation} />
+          <AIChatEditor presentation={resolvedPresentation} />
         </div>
       )}
       <AIMenuHost element={element} />
@@ -199,38 +211,57 @@ function AIIntegration({ children }: WrapRootProps) {
   return <InlineAIChatContext value={chat}>{children}</InlineAIChatContext>;
 }
 
-const AIInlinePlugin = toReactPlugin(AIPlugin, {
-  render: {
-    // Publishing an attribute on the anchor re-renders it, so `wrapNode`
-    // matches again when the menu opens, a draft lands, or both close.
-    useViewElementAttributes: (() => {
-      const draft = usePluginStore(AIPlugin, hasDetachedDraft);
-      const key = usePluginStore(AIPlugin, (state) =>
-        state.open || hasDetachedDraft(state) ? state.anchorKey : null
-      );
+const AIInlinePlugin = withReactExtensions(AIPlugin, () => [
+  provideViewFeature(nodeViews()),
+  provide(reactRenderFacet, {
+    pluginKey: AIPlugin.key,
+    render: {
+      // Publishing an attribute on the anchor re-renders it, so `wrapNode`
+      // matches again when the menu opens, a draft lands, or both close.
+      useViewElementAttributes: (() => {
+        const draft = usePluginStore(AIPlugin, hasDetachedDraft);
+        const key = usePluginStore(AIPlugin, (state) =>
+          state.open || hasDetachedDraft(state) ? state.anchorKey : null
+        );
 
-      if (!key) return [];
+        if (!key) return [];
 
-      return [
-        {
-          key,
-          attributes: draft
-            ? { 'data-editor-ai-preview-anchor': '' }
-            : { 'data-editor-ai-menu-anchor': '' },
-        },
-      ];
-    }) as any,
-  },
-  slots: {
-    wrapNode: {
+        return [
+          {
+            key,
+            attributes: draft
+              ? { 'data-editor-ai-preview-anchor': '' }
+              : { 'data-editor-ai-menu-anchor': '' },
+          },
+        ];
+      }) as any,
+    },
+    type: AIPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: {
       component: AIInlinePreview,
       match: hostsInlineAI,
     },
-    afterContainer: AILoadingBar,
-    caret: AIMenu,
-    wrapRoot: AIIntegration,
-  },
-  shortcuts: {
+    name: 'wrapNode',
+    pluginKey: AIPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: AILoadingBar,
+    name: 'afterContainer',
+    pluginKey: AIPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: AIMenu,
+    name: 'caret',
+    pluginKey: AIPlugin.key,
+  }),
+  provide(slotFacet, {
+    component: AIIntegration,
+    name: 'wrapRoot',
+    pluginKey: AIPlugin.key,
+  }),
+  keymap(AIPlugin.key, {
     show: {
       keys: 'mod+j',
       handler: ({ editor }) => {
@@ -285,8 +316,8 @@ const AIInlinePlugin = toReactPlugin(AIPlugin, {
         return false;
       },
     },
-  },
-});
+  }),
+]);
 
 /**
  * Creates the AI plugin kit. Pass `presentation` (for example your app's static
@@ -301,25 +332,7 @@ export const createAIKit = (options?: {
 
   if (presentation === undefined) return [AIInlinePlugin] as const;
 
-  const Preview = ({
-    children,
-    element,
-  }: RenderNodeWrapperProps<typeof AIInlinePlugin>) => (
-    <AIInlinePreview element={element} presentation={presentation}>
-      {children}
-    </AIInlinePreview>
-  );
-
-  return [
-    AIInlinePlugin.configure({
-      slots: {
-        wrapNode: {
-          component: Preview,
-          match: hostsInlineAI,
-        },
-      },
-    }),
-  ] as const;
+  return [AIInlinePlugin, provide(aiPresentationFacet, presentation)] as const;
 };
 
 export const AIKit = [AIInlinePlugin] as const;

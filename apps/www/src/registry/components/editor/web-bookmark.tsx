@@ -21,9 +21,9 @@ import {
 import {
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -44,7 +44,7 @@ import {
 } from './web-bookmark-plugin';
 import { WebBookmarkCard, WebBookmarkEmptyState } from './web-bookmark-static';
 
-export const WebBookmarkPlugin = toReactPlugin(BaseWebBookmarkPlugin);
+export const WebBookmarkPlugin = BaseWebBookmarkPlugin;
 
 export type WebBookmarkMetadata = Omit<WebBookmarkProps, 'url'> & {
   /** Final URL after redirects, when it differs from the requested one. */
@@ -486,7 +486,12 @@ export function WebBookmarkElement(
 }
 
 export const WebBookmarkKit = [
-  WebBookmarkPlugin.configure({ component: WebBookmarkElement }),
+  WebBookmarkPlugin,
+  nodeView({
+    component: WebBookmarkElement,
+    hydrate: 'eager',
+    type: WebBookmarkPlugin.key,
+  }),
   provide(componentFacet, {
     component: WebBookmarkElement,
     pluginKey: BaseWebBookmarkPlugin.key,

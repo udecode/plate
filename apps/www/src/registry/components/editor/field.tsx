@@ -38,6 +38,7 @@ import {
   useEditorSelector,
   useModelEditor,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -2216,4 +2217,11 @@ function FieldValueInput({
   );
 }
 
-export const FieldKit = [FieldPlugin.configure({ component: FieldElement })];
+export const FieldKit = [
+  FieldPlugin,
+  nodeView({
+    component: FieldElement,
+    hydrate: 'eager',
+    type: FieldPlugin.key,
+  }),
+];

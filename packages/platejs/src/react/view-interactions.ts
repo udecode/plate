@@ -1,19 +1,17 @@
 import React from 'react';
 
 import {
+  type Commit,
   DOMHostPort,
   type DOMHostPortApi,
   type Editor,
   type ElementNode,
   facet,
-  hasPlugin,
   injectFacet,
-  type Path,
   isElementNode,
-  isTextNode,
-  type Commit,
   nodeGet,
   nodeKey,
+  type Path,
   resolveDOMNode,
   selectionGet,
 } from '../core';
@@ -26,7 +24,6 @@ import {
   recordFocusedRootEditable,
 } from '../dom/roots/normalize';
 import { clearDOMSelection } from '../dom/selection-writes';
-import type { ViewSession } from './plate-view';
 import {
   clearAttrs,
   getEditorViewOwners,
@@ -45,6 +42,7 @@ import {
   type OverlayStateLike,
   registerMountedRootEditable,
   type ResolvedViewProps,
+  resolveNodeSelectionFocusElement,
   setLastFocusedModelEditor,
   syncAttrs,
   unwrapParentEditor,
@@ -117,42 +115,80 @@ export function createIsTargetWithinEditable(
   };
 }
 
-export function attachViewInteractions({
-  editor,
-  el,
-  root,
-  mountedHandle,
-  hostState,
-  propsRef,
-  onCleanup,
-  addListener,
-  getNsf,
-  overlaysHost,
-  hasExtendedReveal,
-  syncNativeInjectNodePropsRef,
-  ownDomHostPortRef,
-}: {
-  editor: Editor;
-  el: HTMLDivElement;
-  root?: string;
-  mountedHandle: MountedEditorHandle;
-  hostState: ViewOverlaysHostStateLike;
-  propsRef: React.RefObject<ResolvedViewProps>;
-  onCleanup: (fn: () => void) => void;
-  addListener: (
+export function attachViewInteractions(ctx: {
+  addListener?: (
     target: EventTarget,
     type: string,
     fn: EventListener,
     capture?: boolean
   ) => void;
-  getNsf: () => HTMLElement | null;
+  editor: Editor;
+  effectiveReadOnlyRef?: React.RefObject<boolean>;
+  el: HTMLDivElement;
+  getContractDisposed?: () => boolean;
+  getLiveWidgetMap?: () => any;
+  getSuppressProjectedSelChange?: () => boolean;
+  hiddenBoundaryRegistry?: any;
+  hostState: ViewOverlaysHostStateLike;
+  isPagedVirtualized?: boolean;
+  mountedHandle: MountedEditorHandle;
+  normViewRoot?: string;
+  onCleanup?: (fn: () => void) => void;
   overlaysHost?: ReturnType<NonNullable<OverlayStateLike['mount']>>;
-  hasExtendedReveal: () => boolean;
-  syncNativeInjectNodePropsRef: ViewSession['syncNativeInjectNodePropsRef'];
   ownDomHostPortRef: React.RefObject<unknown>;
+  propsRef: React.RefObject<ResolvedViewProps>;
+  resolvedScrollContainer?: HTMLElement | null;
+  root?: string;
+  setSuppressProjectedSelChange?: (next: boolean) => void;
+  viewRootKey?: string;
+  [key: string]: unknown;
 }) {
+  const localAc = new AbortController();
+  const localCleanups: Array<() => void> = [];
+  const addListener =
+    ctx.addListener ??
+    ((t: EventTarget, ty: string, fn: EventListener, capture = false) =>
+      t.addEventListener(ty, fn, { capture, signal: localAc.signal }));
+  const onCleanup =
+    ctx.onCleanup ?? ((fn: () => void) => localCleanups.push(fn));
+  const fullCtx = { ...ctx, addListener, onCleanup };
+  const {
+    editor,
+    el,
+    hiddenBoundaryRegistry,
+    hostState,
+    mountedHandle,
+    overlaysHost,
+    ownDomHostPortRef,
+    propsRef,
+    root,
+  } = fullCtx;
+  const getNsf = () =>
+    resolveNodeSelectionFocusElement(propsRef.current.nodeSelectionFocus);
+  const hasExtendedReveal = () =>
+    Boolean(
+      hiddenBoundaryRegistry?.entries.size ||
+      propsRef.current.viewport ||
+      overlaysHost?.isPagedVirtualizedRef?.current
+    );
+  const boundaryRt =
+    propsRef.current.boundaryController && hiddenBoundaryRegistry
+      ? propsRef.current.boundaryController({
+          ...fullCtx,
+          compiledDecorationsRef: overlaysHost?.compiledDecorationsRef ?? {
+            current: null,
+          },
+          handle: mountedHandle,
+          pagedWidgetPinsRef: overlaysHost?.pagedWidgetPinsRef ?? {
+            current: new Set<number>(),
+          },
+          paginationBridgeRef: overlaysHost?.paginationBridgeRef ?? {
+            current: null,
+          },
+        })
+      : null;
   const isTargetWithinThisEditable = createIsTargetWithinEditable(el, getNsf);
-  const { isNestedContentRoot, registry } = propsRef.current;
+  const { isNestedContentRoot } = propsRef.current;
   const viewRootKey = root ?? 'main';
   const normViewRoot = normalizeRoot(root);
   const unregisterRoot = registerMountedRootEditable(
@@ -174,90 +210,71 @@ export function attachViewInteractions({
   if (isOwnFocusedEditable(el)) checkKeepSelectionVisibleInDoc();
 
   let appliedNativeNodeSelectionEls = new Set<HTMLElement>();
-  const clearNativeNodeEl = (nodeEl: HTMLElement) => {
-    if (!nodeEl.hasAttribute('data-editor-widget')) {
-      clearAttrs(nodeEl, [
-        'data-editor-selected',
-        'data-editor-selection-mode',
-      ]);
-    }
-  };
   const syncNativeNodeSelectionAttrs = (forceClear = false) => {
     const sel = forceClear ? null : selectionGet(editor);
-    if (sel?.kind !== 'node' && appliedNativeNodeSelectionEls.size === 0) {
-      return;
-    }
-    const nextSelected = new Set<HTMLElement>();
-    if (sel?.kind === 'node' && (sel.root ?? 'main') === viewRootKey) {
-      for (const selPath of sel.paths) {
-        const candNode = nodeGet(editor, selPath, root);
-        if (!candNode || !isElementNode(candNode)) continue;
-        const domNode = resolveNativeNode(
-          editor,
-          el,
-          mountedHandle,
-          root,
-          candNode,
-          selPath
-        );
-        if (domNode) {
-          nextSelected.add(domNode);
-          syncAttrs(domNode, [
-            ['data-editor-selected', 'true'],
-            ['data-editor-selection-mode', 'node'],
-          ]);
-        }
-      }
-    }
-    for (const prevEl of appliedNativeNodeSelectionEls) {
-      if (!nextSelected.has(prevEl)) clearNativeNodeEl(prevEl);
-    }
-    appliedNativeNodeSelectionEls = nextSelected;
-  };
-  let boundaries: HTMLElement[] = [];
-  const clearBoundaries = () => {
-    for (const boundary of boundaries) boundary.remove();
-    boundaries = [];
-  };
-  const syncCodeBoundaries = () => {
-    clearBoundaries();
-    const sel = selectionGet(editor);
     if (
-      sel?.kind !== 'text' ||
-      normalizeRoot(sel.root) !== normalizeRoot(root)
+      sel?.kind !== 'node' &&
+      sel?.kind !== 'text' &&
+      !appliedNativeNodeSelectionEls.size
     ) {
       return;
     }
-    const leaf = nodeGet(editor, sel.anchor.path, root);
-    if (!leaf || !isTextNode(leaf) || !registry?.isCodeBoundary(editor, leaf)) {
-      return;
+    const nextSelected = new Set<HTMLElement>();
+    const markDom = (p: Path, mode: 'node' | 'text', requireVoid = false) => {
+      const node = nodeGet(editor, p, root);
+      if (
+        !node ||
+        !isElementNode(node) ||
+        (requireVoid && !editor.state.schema.isVoid(node.type))
+      ) {
+        return;
+      }
+      const domNode = resolveNativeNode(
+        editor,
+        el,
+        mountedHandle,
+        root,
+        node,
+        p
+      );
+      if (!domNode) return;
+      nextSelected.add(domNode);
+      syncAttrs(domNode, [
+        ['data-editor-selected', 'true'],
+        ['data-editor-selection-mode', mode],
+      ]);
+    };
+    if (sel && (sel.root ?? 'main') === viewRootKey) {
+      if (sel.kind === 'node') {
+        for (const selPath of sel.paths) markDom(selPath, 'node');
+      } else if (sel.kind === 'text' && sel.anchor.path.length > 1) {
+        markDom(sel.anchor.path.slice(0, -1), 'text', true);
+      }
     }
-    const host = resolveDOMNode(editor, sel.anchor.path);
-    const code =
-      host?.closest<HTMLElement>('code') ??
-      host?.querySelector<HTMLElement>('code');
-    if (!code || !el.contains(code)) return;
-    for (const pos of ['before', 'after'] as const) {
-      const boundary = el.ownerDocument.createElement('span');
-      boundary.setAttribute('contenteditable', 'false');
-      boundary.setAttribute('data-editor-spacer', 'true');
-      boundary.textContent = '\uFEFF';
-      code[pos](boundary);
-      boundaries.push(boundary);
+    for (const prevEl of appliedNativeNodeSelectionEls) {
+      if (
+        !nextSelected.has(prevEl) &&
+        !prevEl.hasAttribute('data-editor-widget')
+      ) {
+        clearAttrs(prevEl, [
+          'data-editor-selected',
+          'data-editor-selection-mode',
+        ]);
+      }
     }
+    appliedNativeNodeSelectionEls = nextSelected;
   };
-  if (registry && hasPlugin(editor, 'code')) syncCodeBoundaries();
-  onCleanup(clearBoundaries);
   const syncNativeInjectNodeProps = (syncKeyed = false) => {
     syncNativeNodeSelectionAttrs();
-    if (!facet(editor, injectFacet).length) {
-      overlaysHost?.restoreNativeInject();
-      return;
-    }
-    overlaysHost?.syncNativeInject(syncKeyed);
+    if (facet(editor, injectFacet).length) {
+      overlaysHost?.syncNativeInject(syncKeyed);
+    } else overlaysHost?.restoreNativeInject();
   };
 
-  const onOwnFocusIn = (rawEv: Event) => {
+  const ensureNodeSelectionFocusAttached = () => {
+    if (propsRef.current.nodeSelectionFocus) overlaysHost?.ensureNodeSelFocus();
+  };
+  addListener(el, 'focusin', (rawEv) => {
     if (!isTargetWithinThisEditable(rawEv.target)) return;
     checkKeepSelectionVisibleInDoc();
     overlaysHost?.setInactiveVisible(false);
@@ -265,8 +282,8 @@ export function attachViewInteractions({
     recordFocusedRootEditable(editor, viewRootKey, el);
     notifyRootFocusListeners(editor);
     syncNativeInjectNodeProps();
-  };
-  const onOwnFocusOut = (rawEv: Event) => {
+  });
+  addListener(el, 'focusout', (rawEv) => {
     const ev = rawEv as FocusEvent;
     if (!isTargetWithinThisEditable(ev.target)) return;
     if (!isTargetWithinThisEditable(ev.relatedTarget)) {
@@ -277,25 +294,17 @@ export function attachViewInteractions({
     }
     notifyRootFocusListeners(editor);
     syncNativeInjectNodeProps();
-  };
-  const ensureNodeSelectionFocusAttached = () => {
-    if (propsRef.current.nodeSelectionFocus) {
-      overlaysHost?.ensureNodeSelFocus();
-    }
-  };
-  addListener(el, 'focusin', onOwnFocusIn);
-  addListener(el, 'focusout', onOwnFocusOut);
+  });
   syncNativeInjectNodeProps(true);
-  syncNativeInjectNodePropsRef.current = syncNativeInjectNodeProps;
+  const syncRef = overlaysHost?.syncInjectsRef;
+  if (syncRef) syncRef.current = syncNativeInjectNodeProps;
   ensureNodeSelectionFocusAttached();
 
   const domPortObj = editor.getPort(DOMHostPort);
   const ownsDomPort = Boolean(
     domPortObj && (domPortObj.root?.() === el || domPortObj.editable?.() === el)
   );
-  if (ownsDomPort && domPortObj) {
-    ownDomHostPortRef.current = domPortObj;
-  }
+  if (ownsDomPort && domPortObj) ownDomHostPortRef.current = domPortObj;
   const restorePort: Array<() => void> = [];
   hostState.origPortReveal = domPortObj?.reveal;
   hostState.origPortScrollIntoView = domPortObj?.scrollIntoView;
@@ -320,19 +329,18 @@ export function attachViewInteractions({
       restorePort.push(() => Object.assign(domPortObj, { [key]: original }));
       Object.assign(domPortObj, { [key]: wrap(original) });
     };
-    patchPort('blur', (origPortBlur) => () => {
+    patchPort('blur', (orig) => () => {
       const active = el.ownerDocument.activeElement;
       const nsf = getNsf();
       if (isTargetInEl(nsf, active)) {
-        if (active instanceof HTMLElement) active.blur();
-        else nsf?.blur();
+        (active instanceof HTMLElement ? active : nsf)?.blur();
         notifyRootFocusListeners(editor);
         return;
       }
-      origPortBlur();
+      orig();
     });
-    patchPort('isFocused', (origPortIsFocused) => () => {
-      if (isSubView) return origPortIsFocused();
+    patchPort('isFocused', (orig) => () => {
+      if (isSubView) return orig();
       const active = el.ownerDocument.activeElement;
       if (
         active &&
@@ -343,15 +351,15 @@ export function attachViewInteractions({
       ) {
         return false;
       }
-      return origPortIsFocused() || isAnyMountedRootEditableFocused(editor);
+      return orig() || isAnyMountedRootEditableFocused(editor);
     });
     const needsOverlay = (target: unknown) => {
-      if (hasExtendedReveal()) return true;
       const targetRoot = asObject(target)?.root;
       return (
-        normViewRoot === undefined &&
-        typeof targetRoot === 'string' &&
-        targetRoot !== 'main'
+        hasExtendedReveal() ||
+        (normViewRoot === undefined &&
+          typeof targetRoot === 'string' &&
+          targetRoot !== 'main')
       );
     };
     patchPort(
@@ -363,12 +371,12 @@ export function attachViewInteractions({
     );
     patchPort('scrollIntoView', (orig) => (target, opts) => {
       if (!overlaysHost || !needsOverlay(target)) return orig(target, opts);
-      const cleanup = overlaysHost.runReveal(
+      const c = overlaysHost.runReveal(
         'runExtendedScrollIntoView',
         target,
         opts
       );
-      return typeof cleanup === 'function' ? cleanup : () => {};
+      return typeof c === 'function' ? c : () => {};
     });
     patchPort('redrawBlocks', (orig) => (keys) => {
       orig(keys);
@@ -377,7 +385,10 @@ export function attachViewInteractions({
   }
 
   return {
+    getBoundaryCtrl: () => boundaryRt?.getCtrl() ?? null,
+    syncInjects: syncNativeInjectNodeProps,
     onCommit(commit: Commit) {
+      if (commit.sessionSwapped) boundaryRt?.resetOmittedChildren();
       const selNow = selectionGet(editor);
       const isOwnSel = Boolean(
         selNow && (selNow.root ?? 'main') === viewRootKey
@@ -400,13 +411,14 @@ export function attachViewInteractions({
 
       const docOrSwap = commit.docChanged || commit.sessionSwapped;
       if (commit.selectionChanged || docOrSwap || commit.kitChanged) {
-        if (registry && (boundaries.length || hasPlugin(editor, 'code'))) {
-          syncCodeBoundaries();
-        }
         syncNativeInjectNodeProps(Boolean(docOrSwap || commit.kitChanged));
+        boundaryRt?.handleCommit(commit);
       }
     },
     dispose() {
+      localAc.abort();
+      for (const fn of localCleanups.splice(0)) fn();
+      boundaryRt?.cleanup();
       unregisterRoot();
       for (const owner of viewportOwners) {
         const map = MOUNTED_ROOT_VIEWPORTS.get(owner);
@@ -417,7 +429,7 @@ export function attachViewInteractions({
       }
       for (const restore of restorePort) restore();
       notifyRootFocusListeners(editor);
-      syncNativeInjectNodePropsRef.current = null;
+      if (syncRef) syncRef.current = null;
       syncNativeNodeSelectionAttrs(true);
     },
     afterDestroy() {

@@ -19,6 +19,7 @@ import {
   useEditorSelector,
   useModelEditor,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import { type EditorElementProps, EditorStatic } from 'platejs/static';
 import * as React from 'react';
@@ -391,10 +392,14 @@ export default function FieldDemo({
       ...DateKit,
       ...MentionKit,
       FieldPlugin.configure({
-        component: isCn ? LeaseFieldCn : LeaseFieldEn,
         initialState: {
           fillRole: defaultTab === 'authoring' ? null : lease.tenant,
         },
+      }),
+      nodeView({
+        component: isCn ? LeaseFieldCn : LeaseFieldEn,
+        hydrate: 'eager',
+        type: FieldPlugin.key,
       }),
       ...MarkdownKit,
     ],

@@ -15,6 +15,7 @@ import {
   hasPlugin,
   isElementNode,
   isTextNode,
+  keymap,
   type NodeKey,
   type Path,
   pluginOptions,
@@ -64,22 +65,22 @@ import type {
   PageSectionSettings,
   PageSettings,
 } from '../../../pagination';
-import { navigationFeedbackFlashTarget } from '../../navigation/react/feedback';
 import {
   type Editor,
   EditorContent,
   type EditorContentProps,
   EditorRoot,
-  NavigationFeedbackPlugin,
-  type ReactPluginConfigOptions,
-  type ReactPluginHandle,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useModelEditor,
   useOptionalEditor,
-} from '../../react';
+} from '../../../react/primitives';
+import { withReactExtensions } from '../../../react/react-facets';
+import {
+  navigationFeedbackFlashTarget,
+  NavigationFeedbackPlugin,
+} from '../../navigation/react/feedback';
 
 const MAIN_ROOT_KEY = 'main';
 const NOOP = () => {};
@@ -1314,83 +1315,85 @@ export function footnoteFocusReference(
 }
 
 /** Configuration options for the React footnote plugin. */
-export interface FootnoteReactPluginConfigOptions extends ReactPluginConfigOptions {
+export interface FootnoteReactPluginConfigOptions {
+  readonly enabled?: boolean;
   readonly initialState?: Partial<FootnotePluginState>;
 }
 
 /** Typed plugin handle for the React footnote plugin. */
-export type FootnoteReactPluginHandle =
-  ReactPluginHandle<FootnoteReactPluginConfigOptions>;
+export type FootnoteReactPluginHandle = import('../../../core').PluginHandle<
+  FootnoteReactPluginConfigOptions,
+  FootnotePluginState
+>;
 
 /** React plugin for inline footnote reference markers. */
-export const FootnotePlugin: FootnoteReactPluginHandle = toReactPlugin(
-  BaseFootnotePlugin,
-  {
-    extra: [
+export const FootnotePlugin: FootnoteReactPluginHandle =
+  /*#__PURE__*/
+  withReactExtensions(
+    BaseFootnotePlugin as unknown as FootnoteReactPluginHandle,
+    () => [
       paginationFlowSource.of(footnotePageFlowIndex),
       paginationFootnotesRenderer.of(renderDefaultPagedFootnotes),
-    ],
-    shortcuts: {
-      exitDefinition: {
-        handler: ({ editor }): boolean => {
-          if (editor?.state.readOnly || isEditorViewing(editor)) {
-            return false;
-          }
-          if (
-            isLensEditorView(editor) ||
-            getPagedFootnoteHostEditor(editor) !== editor
-          ) {
-            return false;
-          }
-          const sel = selectionGet(editor);
-          if (!sel || sel.kind !== 'text' || sel.anchor.path.length === 0) {
-            return false;
-          }
-          const topNode = nodeGet(editor, [sel.anchor.path[0]]);
-          if (!isFootnoteDefinitionNode(topNode)) {
-            return false;
-          }
-          const ref = extractNodeRef(topNode);
-          if (!ref) return false;
-          return footnoteFocusReference(editor, { ref });
+      keymap(BaseFootnotePlugin.key, {
+        exitDefinition: {
+          handler: ({ editor }): boolean => {
+            if (editor?.state.readOnly || isEditorViewing(editor)) {
+              return false;
+            }
+            if (
+              isLensEditorView(editor) ||
+              getPagedFootnoteHostEditor(editor) !== editor
+            ) {
+              return false;
+            }
+            const sel = selectionGet(editor);
+            if (!sel || sel.kind !== 'text' || sel.anchor.path.length === 0) {
+              return false;
+            }
+            const topNode = nodeGet(editor, [sel.anchor.path[0]]);
+            if (!isFootnoteDefinitionNode(topNode)) {
+              return false;
+            }
+            const ref = extractNodeRef(topNode);
+            if (!ref) return false;
+            return footnoteFocusReference(editor, { ref });
+          },
+          keys: 'escape',
+          priority: -10,
         },
-        keys: 'escape',
-        priority: -10,
-      },
-      insert: {
-        handler: ({ editor }): boolean => {
-          if (editor?.state.readOnly || isEditorViewing(editor)) {
-            return false;
-          }
-          if (
-            isLensEditorView(editor) ||
-            getPagedFootnoteHostEditor(editor) !== editor
-          ) {
-            return false;
-          }
-          if (!selectionGet(editor)) return false;
-          const nextRef = footnoteNextRef(editor);
-          if (!nextRef) return false;
-          const inserted = footnoteInsert(editor, {
-            focusDefinition: false,
-            ref: nextRef,
-          });
-          if (!inserted) return false;
-          if (!footnoteDefinition(editor, { ref: nextRef })) {
-            return false;
-          }
-          footnoteFocusDefinition(editor, { ref: nextRef });
-          return true;
+        insert: {
+          handler: ({ editor }): boolean => {
+            if (editor?.state.readOnly || isEditorViewing(editor)) {
+              return false;
+            }
+            if (
+              isLensEditorView(editor) ||
+              getPagedFootnoteHostEditor(editor) !== editor
+            ) {
+              return false;
+            }
+            if (!selectionGet(editor)) return false;
+            const nextRef = footnoteNextRef(editor);
+            if (!nextRef) return false;
+            const inserted = footnoteInsert(editor, {
+              focusDefinition: false,
+              ref: nextRef,
+            });
+            if (!inserted) return false;
+            if (!footnoteDefinition(editor, { ref: nextRef })) {
+              return false;
+            }
+            footnoteFocusDefinition(editor, { ref: nextRef });
+            return true;
+          },
+          keys: ['mod+alt+keyf', 'mod+alt+f'],
         },
-        keys: ['mod+alt+keyf', 'mod+alt+f'],
-      },
-    },
-  }
-) as unknown as FootnoteReactPluginHandle;
+      }),
+    ]
+  );
 /** React plugin for footnote definition blocks. */
-export const FootnoteDefinitionPlugin = toReactPlugin(
-  BaseFootnoteDefinitionPlugin
-);
+// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
+export const FootnoteDefinitionPlugin = BaseFootnoteDefinitionPlugin;
 
 function computeFootnoteLabel(
   hostEditor: Editor | null,

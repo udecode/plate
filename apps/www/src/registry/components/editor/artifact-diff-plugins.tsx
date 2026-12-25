@@ -2,7 +2,7 @@
 
 import type { PluginReference } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import { CodeBlockPlugin } from 'platejs/react';
+import { CodeBlockPlugin, nodeView } from 'platejs/react';
 
 import { ArtifactDesignPlugin } from './artifact-ux';
 import { BasicNodesKit } from './basic-nodes';
@@ -18,7 +18,12 @@ export function DiffCodeBlockElement(props: CodeBlockElementProps) {
 export const DIFF_PLUGINS: readonly PluginReference[] = [
   ...BasicNodesKit,
   ...CodeBlockKit,
-  CodeBlockPlugin.configure({ component: DiffCodeBlockElement }),
+  CodeBlockPlugin,
+  nodeView({
+    component: DiffCodeBlockElement,
+    hydrate: 'eager',
+    type: CodeBlockPlugin.key,
+  }),
   AuthoredPlugin,
   ArtifactDesignPlugin,
 ];

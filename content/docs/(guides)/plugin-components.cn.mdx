@@ -83,9 +83,13 @@ export function CodeLeaf(props: EditorLeafProps<typeof CodePlugin>) {
 `component` 是绑定插件普通节点组件的方法。
 
 ```tsx
+import { nodeView } from 'platejs/react';
+
 const plugins = [
-  ParagraphPlugin.configure({ component: MyParagraphElement }),
-  CodeBlockPlugin.configure({ component: MyCodeBlockElement }),
+  ParagraphPlugin,
+    nodeView({ component: MyParagraphElement, hydrate: 'eager', type: ParagraphPlugin.key }),
+    CodeBlockPlugin,
+    nodeView({ component: MyCodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key })
 ];
 ```
 
@@ -95,12 +99,13 @@ const plugins = [
 终结的 `.configure()`。
 
 ```tsx
+import { markView } from 'platejs/react';
+import { keymap } from 'platejs';
+
 const plugins = [
-  CodePlugin.configure({
-    component: MyCodeLeaf,
-    inputRules: [CodeRules.markdown()],
-    shortcuts: { toggle: { keys: 'mod+e' } },
-  }),
+  CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
+    markView({ component: MyCodeLeaf, mark: CodePlugin.key }),
+    keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } })
 ];
 ```
 

@@ -13,16 +13,18 @@ import type { ElementNode, Selection } from '../../../core';
 import { nodeKey as plateNodeKey, selectionGet } from '../../../core';
 import { resolveParkedViewCaret } from '../../../core/view-carets';
 import { clearDOMSelection } from '../../../dom';
-import {
-  ElementContext,
-  useOptionalEditor as useCoreOptionalEditor,
-  recordFocusedRootEditable,
-  saveRootSelection,
-} from '../../../react';
+import { recordFocusedRootEditable } from '../../../dom/roots/normalize';
+import { saveRootSelection } from '../../../dom/roots/state';
 import {
   useEditorPresentation,
   type EditorPresentationAreasSnapshot,
 } from '../../../react/context';
+import {
+  useCaretView,
+  type EditorRootAreas,
+  useContextOrControllerEditor,
+} from '../../../react/controller';
+import { isObj, setLastFocusedEditor, NOOP } from '../../../react/dom-state';
 import {
   writeSelectionToMountedEditable,
   resolveLineEdgePointInEditable,
@@ -31,20 +33,18 @@ import {
   getRootBoundaryPoint,
   getMountedRootView,
 } from '../../../react/plate-view-lazy-shared';
-import { DEFAULT_CHILD_ROOT_SLOT } from '../../nodes/react/hooks';
 import {
-  useCaretView,
-  type EditorRootAreas,
-  useContextOrControllerEditor,
-} from '../../react/controller';
-import { isObj, setLastFocusedEditor, NOOP } from '../../react/dom-state';
+  ElementContext,
+  useOptionalEditor as useCoreOptionalEditor,
+} from '../../../react/primitives';
 import {
   resolveOptionalTargetEditor,
   resolvePresentationForEditor,
   EMPTY_ROOT_AREAS_SNAPSHOT,
   sameRootAreasSnapshot,
-} from '../../react/refs';
-import type { Editor } from '../../react/types';
+} from '../../../react/refs';
+import type { Editor } from '../../../react/types';
+import { DEFAULT_CHILD_ROOT_SLOT } from '../../nodes/react/hooks';
 
 /** Resolves the scoped child root key for a nested editable slot on an element. */
 export function useChildRoot(

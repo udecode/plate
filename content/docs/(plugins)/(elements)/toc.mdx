@@ -90,17 +90,30 @@ Configure the `TocPlugin` with custom component and scroll options.
 
 ```tsx
 import { TocPlugin } from 'platejs/toc/react';
-import { HeadingPlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import {
+  createEditor,
+  type EditorElementProps,
+  HeadingPlugin,
+  nodeView,
+} from 'platejs/react';
 import { TocElement } from '@/components/editor/toc';
 import { HeadingElement } from '@/components/editor/heading';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    HeadingPlugin.configure({ component: HeadingElement }),
-    TocPlugin.configure({
-      component: (props) => <TocElement {...props} topOffset={80} isScroll />,
+    HeadingPlugin,
+    nodeView({
+      spec: (element) => HeadingElement.domSpec({ element }),
+      type: HeadingPlugin.key,
+    }),
+    TocPlugin,
+    nodeView({
+      component: (props: EditorElementProps) => (
+        <TocElement {...props} topOffset={80} isScroll />
+      ),
+      hydrate: 'eager',
+      type: TocPlugin.key,
     }),
   ],
 });

@@ -81,31 +81,26 @@ Plate checks the current block and handles these cases in order:
 Use `splitReset` for blocks that should not keep their type after a normal split.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppHeadingPlugin = HeadingPlugin.configure({
-  rules: {
-    break: {
+export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: {
       splitReset: true,
-    },
-  },
-});
+    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 Use `lineBreak` and `deleteExit` for container-like blocks that need soft lines before they leave the block.
 
 ```tsx title="plugins.tsx" showLineNumbers
 import { CalloutPlugin } from 'platejs/callout';
+import { withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppCalloutPlugin = CalloutPlugin.configure({
-  rules: {
-    break: {
+export const AppCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { break: {
       default: 'lineBreak',
       empty: 'reset',
       emptyLineEnd: 'deleteExit',
-    },
-  },
-});
+    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
 ```
 
 That callout keeps normal Enter inside the callout, resets empty callouts to paragraphs, and exits after a trailing empty line.
@@ -126,15 +121,12 @@ Plate checks collapsed `deleteBackward` in this order:
 Use `start: 'reset'` for formatted text blocks that should become paragraphs before they merge into the previous block.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppHeadingPlugin = HeadingPlugin.configure({
-  rules: {
-    delete: {
+export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { delete: {
       start: 'reset',
-    },
-  },
-});
+    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 Use `start: 'lift'` for nested blocks that should move out one ancestor level.
@@ -188,29 +180,24 @@ A heading in a required title slot keeps that slot. After Enter at the start of
 the title, one `Backspace` joins the split-off heading back into the title.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppHeadingPlugin = HeadingPlugin.configure({
-  rules: {
-    merge: {
+export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { merge: {
       removeEmpty: true,
-    },
-  },
-});
+    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 Keep `removeEmpty: false` for structural nodes that own layout, children, or wrappers. Tables, rows, cells, columns, and callouts should not disappear just because a merge crosses their boundary.
 
 ```tsx title="plugins.tsx" showLineNumbers
 import { CalloutPlugin } from 'platejs/callout';
+import { withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const StableCalloutPlugin = CalloutPlugin.configure({
-  rules: {
-    merge: {
+export const StableCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { merge: {
       removeEmpty: false,
-    },
-  },
-});
+    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
 ```
 
 <Callout>
@@ -227,15 +214,12 @@ export const StableCalloutPlugin = CalloutPlugin.configure({
 Use `normalize.removeEmpty` for elements that should not exist without text content. Links use this shape because an empty link has no useful editing surface.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { LinkPlugin } from 'platejs/react';
+import { LinkPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppLinkPlugin = LinkPlugin.configure({
-  rules: {
-    normalize: {
+export const AppLinkPlugin = withReactExtensions(LinkPlugin, () => [provide(editingRuleFacet, { normalize: {
       removeEmpty: true,
-    },
-  },
-});
+    }, pluginKey: LinkPlugin.key, type: LinkPlugin.key })]);
 ```
 
 Keep normalization rules boring. If a node needs a richer structural repair,

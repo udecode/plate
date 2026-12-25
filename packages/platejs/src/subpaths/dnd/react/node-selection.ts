@@ -43,19 +43,19 @@ import {
 import { clearDOMSelection, readDropIndicator } from '../../../dom';
 import { readShadowAwareSelectionPoints } from '../../../dom/foreign-surface';
 import { caretPointFromCoords } from '../../../dom/pointer';
-import { useOptionalEditor as useCoreOptionalEditor } from '../../../react';
-import {
-  getMountedRootEditable,
-  writeSelectionToMountedEditable,
-} from '../../../react/plate-view-lazy-shared';
-import { nsContainsShadowAware } from '../../foreign-surface/react/contains';
-import { findAdjacentEditableExitPoint } from '../../foreign-surface/react/hooks';
 import {
   subscribeDomRuntime,
   EDITOR_DOM_RUNTIME,
   useIsomorphicLayoutEffect,
-} from '../../react/dom-state';
-import { NOOP_ELEMENT_SUBSCRIBE } from '../../react/elements';
+} from '../../../react/dom-state';
+import { NOOP_ELEMENT_SUBSCRIBE } from '../../../react/element';
+import {
+  getMountedRootEditable,
+  writeSelectionToMountedEditable,
+} from '../../../react/plate-view-lazy-shared';
+import { useOptionalEditor as useCoreOptionalEditor } from '../../../react/primitives';
+import { nsContainsShadowAware } from '../../foreign-surface/react/contains';
+import { findAdjacentEditableExitPoint } from '../../foreign-surface/react/hooks';
 
 const isTrailingBlockPointDrag = (
   start: Readonly<{ x: number; y: number }> | null,

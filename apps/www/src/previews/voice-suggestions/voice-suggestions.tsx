@@ -21,6 +21,7 @@ import {
   createEditor,
   useEditor,
   useEditorSelector,
+  nodeView,
 } from 'platejs/react';
 import {
   type DocId,
@@ -127,8 +128,12 @@ const createVaultEditor = (initialValue?: EditorDocumentValue) =>
       ...BasicBlocksKit,
       ...BasicMarksKit,
       ...BoardKit,
-      BoardPlugin.configure({ component: VaultBoardElement }),
-      // Branch editors inherit these plugins but not `userId`.
+      BoardPlugin,
+      nodeView({
+        component: VaultBoardElement,
+        hydrate: 'eager',
+        type: BoardPlugin.key,
+      }),
       AuthoredPlugin.configure({ authorId: 'alice' }),
       // `SuggestionReviewBar` owns every decision: hovering a change offers
       // none, and comments skip the discussion popover that repeats them.

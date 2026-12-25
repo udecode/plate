@@ -8,16 +8,18 @@ import {
   IS_APPLE,
   nodesBlock,
   nodesSet,
+  provide,
+  slotFacet,
 } from 'platejs';
 import {
   type EditableSiblingProps,
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   usePath,
+  nodeView,
 } from 'platejs/react';
 import {
   type ReferenceDriftResult,
@@ -59,7 +61,7 @@ const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 200;
 const COMBOBOX_MAX_QUERY_LENGTH = 160;
 
-export const ReferencePlugin = toReactPlugin(BaseReferencePlugin);
+export const ReferencePlugin = BaseReferencePlugin;
 
 export type ReferenceTargetBlock = Readonly<{
   id: string;
@@ -1520,8 +1522,15 @@ export function BacklinksPanel({
 }
 
 export const ReferenceKit = [
-  ReferencePlugin.configure({
+  ReferencePlugin,
+  nodeView({
     component: ReferenceElement,
-    slots: { afterEditable: ReferenceCombobox },
+    hydrate: 'eager',
+    type: ReferencePlugin.key,
+  }),
+  provide(slotFacet, {
+    component: ReferenceCombobox,
+    name: 'afterEditable',
+    pluginKey: ReferencePlugin.key,
   }),
 ];

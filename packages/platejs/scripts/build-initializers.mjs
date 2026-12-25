@@ -27,7 +27,7 @@ const factories = new Set(
   makeStandaloneMark mediaFormats mediaNode nestedRoots oneOf paginationFlowSource.of
   paginationFootnotesRenderer.of peerViews pluginNodeType relSet
   sBool sEnum sInt sStr sStrArr sStrRecord sha256HexSync tableInputSlots tagMap
-  toReactPlugin transferVeto.of withoutPrototype words wrapReactHandle
+  transferVeto.of withoutPrototype words wrapReactHandle
 `
     .trim()
     .split(/\s+/u)
@@ -73,9 +73,7 @@ function isFactory(node) {
     return (
       /Plugin(?:Core)?$|^ReactInkTyped$/u.test(base.getText()) ||
       (ts.isCallExpression(base) &&
-        ['definePlugin', 'toReactPlugin', 'wrapReactHandle'].includes(
-          base.expression.getText()
-        ))
+        ['definePlugin', 'wrapReactHandle'].includes(base.expression.getText()))
     );
   }
   return (

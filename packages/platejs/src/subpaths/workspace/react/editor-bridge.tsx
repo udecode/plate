@@ -7,13 +7,12 @@ import React, {
 } from 'react';
 
 import {
-  type CreateEditorOptions,
   type Editor,
   EditorRoot,
   type RenderUnknownElementRenderer,
-  useCreateEditor,
   useEditor,
-} from '../../react';
+} from '../../../react/primitives';
+import { type CreateEditorOptions, useCreateEditor } from '../../editor/react';
 import type { WorkspacePageSaveHandle } from '../document-saver';
 import {
   type DocumentHistoryEffectHandler,

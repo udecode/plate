@@ -113,14 +113,15 @@ const editor = createEditor({
 
 ```tsx
 import { CalloutPlugin } from 'platejs/callout';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import { CalloutElement } from '@/components/editor/callout';
 
 const editor = createEditor({
   plugins: [
     // ...其他插件
-    CalloutPlugin.configure({ component: CalloutElement }),
-  ],
+    CalloutPlugin,
+        nodeView({ component: CalloutElement, hydrate: 'eager', type: CalloutPlugin.key })
+    ],
 });
 ```
 

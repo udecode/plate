@@ -113,8 +113,7 @@ npm install platejs
 import {
   BlockquoteRules,
   HeadingRules,
-  HorizontalRuleRules,
-} from 'platejs';
+  HorizontalRuleRules, provide, editingRuleFacet, keymap } from 'platejs';
 import {
   BlockquotePlugin,
   createEditor,
@@ -125,55 +124,49 @@ import {
 export const editor = createEditor({
   plugins: [
     ParagraphPlugin,
-    HeadingPlugin.configure({
-      inputRules: [HeadingRules.markdown()],
-      rules: {
-        break: { empty: 'reset' },
-      },
-      shortcuts: {
-        toggleHeading1: {
-          handler: ({ editor }) => {
-            headingToggle(editor, { level: 1 });
-          },
-          keys: 'mod+alt+digit1',
-        },
-        toggleHeading2: {
-          handler: ({ editor }) => {
-            headingToggle(editor, { level: 2 });
-          },
-          keys: 'mod+alt+digit2',
-        },
-        toggleHeading3: {
-          handler: ({ editor }) => {
-            headingToggle(editor, { level: 3 });
-          },
-          keys: 'mod+alt+digit3',
-        },
-        toggleHeading4: {
-          handler: ({ editor }) => {
-            headingToggle(editor, { level: 4 });
-          },
-          keys: 'mod+alt+digit4',
-        },
-        toggleHeading5: {
-          handler: ({ editor }) => {
-            headingToggle(editor, { level: 5 });
-          },
-          keys: 'mod+alt+digit5',
-        },
-        toggleHeading6: {
-          handler: ({ editor }) => {
-            headingToggle(editor, { level: 6 });
-          },
-          keys: 'mod+alt+digit6',
-        },
-      },
-    }),
-    BlockquotePlugin.configure({
-      inputRules: [BlockquoteRules.markdown()],
-      shortcuts: { toggle: { keys: 'mod+shift+period' } },
-    }),
-    HorizontalRulePlugin.configure({
+    HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
+        provide(editingRuleFacet, { break: { empty: 'reset' }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key }),
+        keymap(HeadingPlugin.key, {
+                toggleHeading1: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 1 });
+                  },
+                  keys: 'mod+alt+digit1',
+                },
+                toggleHeading2: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 2 });
+                  },
+                  keys: 'mod+alt+digit2',
+                },
+                toggleHeading3: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 3 });
+                  },
+                  keys: 'mod+alt+digit3',
+                },
+                toggleHeading4: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 4 });
+                  },
+                  keys: 'mod+alt+digit4',
+                },
+                toggleHeading5: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 5 });
+                  },
+                  keys: 'mod+alt+digit5',
+                },
+                toggleHeading6: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 6 });
+                  },
+                  keys: 'mod+alt+digit6',
+                },
+              }),
+        BlockquotePlugin.configure({ inputRules: [BlockquoteRules.markdown()] }),
+        keymap(BlockquotePlugin.key, { toggle: { keys: 'mod+shift+period' } }),
+        HorizontalRulePlugin.configure({
       inputRules: [HorizontalRuleRules.markdown()],
     }),
   ],

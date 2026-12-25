@@ -29,6 +29,8 @@ import {
   valueGet,
   hasPlugin,
   updateResult,
+  provide,
+  slotFacet,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -72,11 +74,12 @@ import {
   type EditorElementProps,
   EditorElement,
   type RenderNodeWrapperProps,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   usePath,
+  nodeView,
+  reactRenderFacet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -166,7 +169,7 @@ export function usePlaybookContext() {
   return context;
 }
 
-export const ClausePlugin = toReactPlugin(BaseClausePlugin);
+export const ClausePlugin = BaseClausePlugin;
 
 // Hang the rail in the editor's left gutter so clause text shares a left edge
 // with unmanaged headings; drop heading top margin because the rail pads it.
@@ -350,16 +353,30 @@ const REDLINE_COLORS = [
 ].join(' ');
 
 export const PlaybookKit = [
-  ClausePlugin.configure({
+  ClausePlugin,
+  nodeView({
     component: ClauseElement,
+    hydrate: 'eager',
+    type: ClausePlugin.key,
+  }),
+  provide(reactRenderFacet, {
+    pluginKey: ClausePlugin.key,
     render: { contentAttributes: { className: REDLINE_COLORS } },
-    slots: {
-      wrapNode: {
-        component: ReanchoredClauseBlock,
-        match: ({ element, renderPath }) =>
-          renderPath.length === 1 && element.type !== CLAUSE_TYPE,
-      },
+    type: ClausePlugin.key,
+  }),
+  provide(slotFacet, {
+    component: {
+      component: ReanchoredClauseBlock,
+      match: ({
+        element,
+        renderPath,
+      }: {
+        readonly element: { readonly type?: unknown };
+        readonly renderPath: readonly number[];
+      }) => renderPath.length === 1 && element.type !== CLAUSE_TYPE,
     },
+    name: 'wrapNode',
+    pluginKey: ClausePlugin.key,
   }),
   ...LockKit,
 ];

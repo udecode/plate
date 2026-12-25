@@ -16,8 +16,8 @@ import {
   resolveSectionPageMetrics,
 } from '../../../pagination';
 import { PaginationViewportBridgeContext } from '../../../react/pagination-bridge';
-import { useOptionalEditor } from '../../react';
-import { PaginationLayoutContext } from '../../react/pagination-layout.internal';
+import { PaginationLayoutContext } from '../../../react/pagination-layout.internal';
+import { useOptionalEditor } from '../../../react/primitives';
 import {
   buildInitialPageLayoutSnapshot,
   clearEditablePaginationAttrs,

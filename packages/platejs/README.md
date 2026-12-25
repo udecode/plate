@@ -80,7 +80,7 @@ boldToggle(editor);
 | `platejs/static` | Server-safe static rendering without React client hooks |
 | `platejs/markdown`, `platejs/html` | Markdown and HTML serialization and deserialization |
 | `platejs/docx`, `platejs/docx/paste` | Word DOCX import, export, and clipboard paste |
-| `platejs/table`, `platejs/comments`, `platejs/dnd`, `platejs/mention` | Headless feature plugins. Use `toReactPlugin` from `platejs/react` to configure React components. |
+| `platejs/table`, `platejs/comments`, `platejs/dnd`, `platejs/mention` | Headless feature plugins. Use `nodeView`, `markView`, and `withReactExtensions` from `platejs/react` to bind React views and extensions. |
 | `platejs/sync`, `platejs/workspace`, `platejs/ai` | Real-time collaboration, multi-document workspaces, and AI tooling |
 
 Server and Node.js code must import headless entrypoints and never import `/react` subpaths.

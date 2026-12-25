@@ -65,14 +65,16 @@ export function wrapRootScopedTransaction(
       ? getOwn(records, key)
       : readRecordSafe(records, key, id);
   };
+  const noop = () => undefined;
+  const id = <T>(x: T) => x;
   const resolver: TxScopeResolver = {
-    assertSubtreeFullyVisible: () => {},
+    assertSubtreeFullyVisible: noop,
     canJoinAt: (p) => Boolean(p.length && (p.at(-1) ?? 0) > 0),
     defaultRoot: scopedRoot,
-    findRawPathForNode: () => undefined,
-    findViewEntry: () => undefined,
+    findRawPathForNode: noop,
+    findViewEntry: noop,
     getViewChildren: (r) => rawTx.children(resolveRoot(r)),
-    getViewDoc: () => rawTx.getValue(),
+    getViewDoc: rawTx.getValue,
     getViewSelection: () => {
       const sel = rawTx.selection();
       return (sel?.root ?? 'main') === scopedRoot ? sel : null;
@@ -80,39 +82,38 @@ export function wrapRootScopedTransaction(
     getViewStoredMarks: () => getTxDraft(rawTx).curStoredMarks,
     hasInsertProjection: false,
     isProjected: false,
-    prepareInsertBlock: (node) => node,
+    prepareInsertBlock: id,
     readViewRecord: readRecord,
     resolveRoot,
-    toRawAt: (at) => at,
-    toRawLeafPath: (p) => mintRawPath(p),
+    toRawAt: id,
+    toRawLeafPath: mintRawPath,
     toRawMovePaths: (from, to) => [mintRawPath(from), mintRawPath(to)],
     toRawOpts: mapOpts,
-    toRawPath: (p) => mintRawPath(p),
-    toRawPoint: (pt) => mintRawPoint(pt),
+    toRawPath: mintRawPath,
+    toRawPoint: mintRawPoint,
     toRawSelection: mapSelectionToRaw,
     toRawTextPoint: (path, offset, root) =>
       mintRawPoint({ offset, path, ...optRoot(resolveRoot(root)) }),
     txEditor,
   };
 
+  let runFn: (...args: any[]) => any;
   const scopedTx: Transaction = {
     get '~state'() {
       return buildTxReadState(scopedTx);
     },
     children: (r?: string) => rawTx.children(resolveRoot(r)),
-    createRoot: (name, children) => rawTx.createRoot(name, children),
-    deleteRecord: (col, id) => rawTx.deleteRecord(col, id),
-    deleteRoot: (name) => rawTx.deleteRoot(name),
-    deleteText: (path, offset, length, r) =>
-      rawTx.deleteText(path, offset, length, resolveRoot(r)),
-    emit: (effect, value) => rawTx.emit(effect, value),
-    getField: (field) => rawTx.getField(field),
-    getValue: () => rawTx.getValue(),
+    createRoot: rawTx.createRoot,
+    deleteRecord: rawTx.deleteRecord,
+    deleteRoot: rawTx.deleteRoot,
+    deleteText: (p, o, l, r) => rawTx.deleteText(p, o, l, resolveRoot(r)),
+    emit: rawTx.emit,
+    getField: rawTx.getField,
+    getValue: rawTx.getValue,
     history: rawTx.history,
-    insertNode: (path: Path, node: Descendant, r?: string) =>
-      rawTx.insertNode(path, node, resolveRoot(r)),
-    insertNodes: (path, index, nodes, r) =>
-      rawTx.insertNodes(path, index, nodes, resolveRoot(r)),
+    insertNode: (p: Path, n: Descendant, r?: string) =>
+      rawTx.insertNode(p, n, resolveRoot(r)),
+    insertNodes: (p, i, n, r) => rawTx.insertNodes(p, i, n, resolveRoot(r)),
     insertText: (path, offset, text, r) => {
       if (isString(path)) {
         (rawTx.insertText as (...x: unknown[]) => unknown)(
@@ -123,40 +124,33 @@ export function wrapRootScopedTransaction(
         textInsertAt(rawTx, { offset, path }, text, resolveRoot(r));
       }
     },
-    joinNodes: (path, r) => rawTx.joinNodes(path, resolveRoot(r)),
-    key: (node) => rawTx.key(node),
-    moveNode: (from, to, fr, tr) =>
-      rawTx.moveNode(from, to, resolveRoot(fr), resolveRoot(tr)),
-    pushStep: (step) => rawTx.pushStep(step),
-    removeNodes: (path, index, count, r) =>
-      rawTx.removeNodes(path, index, count, resolveRoot(r)),
-    run: null as unknown as Transaction['run'],
+    joinNodes: (p, r) => rawTx.joinNodes(p, resolveRoot(r)),
+    key: rawTx.key,
+    moveNode: (f, t, fr, tr) =>
+      rawTx.moveNode(f, t, resolveRoot(fr), resolveRoot(tr)),
+    pushStep: rawTx.pushStep,
+    removeNodes: (p, i, c, r) => rawTx.removeNodes(p, i, c, resolveRoot(r)),
+    run: ((cmd: any, ...rest: any[]) =>
+      runFn(cmd, ...rest)) as Transaction['run'],
     schema: rawTx.schema,
-    selection: () => rawTx.selection(),
-    setField: (field, value) => rawTx.setField(field, value),
-    setLeafMarks: (path, marks, r) =>
-      rawTx.setLeafMarks(path, marks, resolveRoot(r)),
-    setMeta: (patch) => rawTx.setMeta(patch),
-    setNodeProps: (path, props, r) =>
-      rawTx.setNodeProps(path, props, resolveRoot(r)),
-    setRecord: (col, id, val) => rawTx.setRecord(col, id, val),
-    setSelection: (sel) => {
-      rawTx.setSelection(mapSelectionToRaw(sel));
-    },
-    setStoredMarks: (marks) => rawTx.setStoredMarks(marks),
-    splitLeaf: (path, pos, r) => rawTx.splitLeaf(path, pos, resolveRoot(r)),
-    splitNode: (path, pos, props, r) =>
-      rawTx.splitNode(path, pos, props, resolveRoot(r)),
+    selection: rawTx.selection,
+    setField: rawTx.setField,
+    setLeafMarks: (p, m, r) => rawTx.setLeafMarks(p, m, resolveRoot(r)),
+    setMeta: rawTx.setMeta,
+    setNodeProps: (p, props, r) => rawTx.setNodeProps(p, props, resolveRoot(r)),
+    setRecord: rawTx.setRecord,
+    setSelection: (sel) => rawTx.setSelection(mapSelectionToRaw(sel)),
+    setStoredMarks: rawTx.setStoredMarks,
+    splitLeaf: (p, pos, r) => rawTx.splitLeaf(p, pos, resolveRoot(r)),
+    splitNode: (p, pos, props, r) =>
+      rawTx.splitNode(p, pos, props, resolveRoot(r)),
     get steps() {
       return rawTx.steps;
     },
     tags: rawTx.tags,
   };
+  runFn = bindTxRun(rawTx, scopedTx);
   Object.defineProperty(scopedTx, TX_DRAFT, { value: getTxDraft(rawTx) });
-  Object.defineProperty(scopedTx, 'run', {
-    configurable: true,
-    value: bindTxRun(rawTx, scopedTx),
-  });
   attachTxScope(scopedTx, resolver);
   return scopedTx;
 }

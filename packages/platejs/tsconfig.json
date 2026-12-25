@@ -89,7 +89,7 @@
       "platejs/pagination/react": ["./src/subpaths/pagination/react/index.ts"],
       "platejs/playbook": ["./src/playbook/index.ts"],
       "platejs/prompt-editor": ["./src/features/prompt-editor/index.ts"],
-      "platejs/react": ["./src/subpaths/react/index.ts"],
+      "platejs/react": ["./src/react/index.ts"],
       "platejs/reference": ["./src/features/reference/index.ts"],
       "platejs/smart-chip": ["./src/smart-chip/index.ts"],
       "platejs/static": ["./src/static/index.ts"],

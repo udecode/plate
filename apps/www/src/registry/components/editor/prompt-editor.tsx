@@ -17,7 +17,7 @@ import {
   promptEditorSetMessage,
   promptEditorSubmit,
 } from 'platejs/prompt-editor';
-import { EditorContent, EditorRoot, overlays } from 'platejs/react';
+import { EditorContent, EditorRoot, decorations } from 'platejs/react';
 import * as React from 'react';
 // oxlint-disable-next-line react-doctor/no-flush-sync -- Enter presses Send in the same keydown, so a form that reads its own state must have rendered the text first.
 import { flushSync } from 'react-dom';
@@ -133,7 +133,7 @@ export function PromptEditor(props: PromptEditorProps) {
         }}
       >
         <EditorContent
-          stages={[overlays()]}
+          features={[decorations()]}
           ref={editableRef}
           aria-describedby={ariaDescribedBy}
           aria-invalid={ariaInvalid}

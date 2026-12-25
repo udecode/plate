@@ -12,6 +12,7 @@ import {
   AuthoredPolicyPort,
   type Commit,
   type Descendant,
+  DOMHostPort,
   type Editor,
   type ElementNode,
   HistoryReplayPort,
@@ -39,7 +40,7 @@ import {
   textDeleteBackward,
   textDeleteForward,
 } from '../../../core';
-import { isObj } from '../../../core/plugin-utils';
+import { asObject, asString, isObj } from '../../../core/plugin-utils';
 import {
   type ForeignSurfaceRegistry,
   fromDOMPoint,
@@ -65,6 +66,7 @@ import {
   getRootLastPoint,
 } from '../../../dom/roots/normalize';
 import {
+  LazyExternalTextBridgeContext,
   linkWidgetContentDOM,
   normalizeRoot,
 } from '../../../react/plate-view-shared';
@@ -603,6 +605,7 @@ class ExternalTextRuntime {
     this.disposeRootListeners = null;
     this.rootElement = el;
     this.foreignSurfaces = foreignSurfaces;
+    EXTERNAL_TEXT_RUNTIMES.set(el, this);
     const doc = el.ownerDocument;
     const ac = new AbortController();
     const cap = { capture: true, signal: ac.signal };
@@ -689,6 +692,9 @@ class ExternalTextRuntime {
     this.disposeRootListeners = () => {
       if (prev === undefined) delete host[sym];
       else host[sym] = prev;
+      if (EXTERNAL_TEXT_RUNTIMES.get(el) === this) {
+        EXTERNAL_TEXT_RUNTIMES.delete(el);
+      }
       this.pointerDownOutsideExternal = false;
       ac.abort();
       clearTab();
@@ -2707,8 +2713,236 @@ function EditableExternalText<TConfig = undefined>({
   return fallback ? fallback(fallbackChildren) : fallbackChildren;
 }
 
+const EXTERNAL_TEXT_RUNTIMES =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, ExternalTextRuntime>();
+
+const EXT_SCROLL_OV = /^(auto|scroll|overlay)$/;
+
+function revealExternalText(ctx: {
+  readonly el: HTMLElement;
+  readonly marginTop: number;
+  readonly normViewRoot: string | undefined;
+  readonly origPortReveal?: (target: unknown, options?: unknown) => boolean;
+  readonly resolvedScrollContainer?: HTMLElement | null;
+  readonly runtime: ExternalTextRuntime;
+  readonly target: unknown;
+  readonly targetRoot: string | undefined;
+}): boolean {
+  const {
+    el,
+    marginTop,
+    normViewRoot,
+    origPortReveal,
+    resolvedScrollContainer,
+    runtime,
+    target: revealTarget,
+    targetRoot,
+  } = ctx;
+  let targetPath: Path | null = null;
+  let extSel: ExternalTextSelection | null = null;
+  if (Array.isArray(revealTarget) && typeof revealTarget[0] === 'number') {
+    targetPath = revealTarget as Path;
+    extSel = { anchor: 0, focus: 0 };
+  } else if (isObj(revealTarget)) {
+    const a = asObject(revealTarget.anchor) as
+      | (Point & { root?: string })
+      | undefined;
+    const f = asObject(revealTarget.focus) as
+      | (Point & { root?: string })
+      | undefined;
+    if (a && f && targetRoot === normViewRoot && Array.isArray(a.path)) {
+      if (Array.isArray(f.path) && pathEquals(a.path, f.path)) {
+        targetPath = a.path;
+        extSel = { anchor: a.offset, focus: f.offset };
+      } else if (runtime.hasEntryAtLeafPath(a.path)) {
+        targetPath = a.path;
+        extSel = { anchor: a.offset, focus: a.offset };
+      }
+    } else if (
+      Array.isArray(revealTarget.path) &&
+      typeof revealTarget.offset === 'number'
+    ) {
+      targetPath = revealTarget.path as Path;
+      extSel = { anchor: revealTarget.offset, focus: revealTarget.offset };
+    }
+  }
+  if (
+    !targetPath?.length ||
+    !extSel ||
+    (!runtime.hasEntryAtLeafPath(targetPath) &&
+      !(
+        targetPath.length === 1 &&
+        runtime.hasEntryAtLeafPath([targetPath[0], 0])
+      ))
+  ) {
+    return false;
+  }
+  origPortReveal?.([targetPath[0]]);
+  const rect = runtime.scrollIntoView(targetPath, extSel);
+  if (!rect) return true;
+
+  const win = el.ownerDocument.defaultView;
+  let curTop = rect.top;
+  let curBot = rect.bottom;
+  const scrollers = new Set<HTMLElement>();
+  if (
+    resolvedScrollContainer &&
+    resolvedScrollContainer !== el.ownerDocument.documentElement
+  ) {
+    scrollers.add(resolvedScrollContainer);
+  }
+  if (win?.getComputedStyle) {
+    for (
+      let cur: HTMLElement | null = el;
+      cur &&
+      cur !== el.ownerDocument.body &&
+      cur !== el.ownerDocument.documentElement;
+      cur = cur.parentElement
+    ) {
+      if (
+        EXT_SCROLL_OV.test(win.getComputedStyle(cur).overflowY) &&
+        cur.scrollHeight > cur.clientHeight + 1
+      ) {
+        scrollers.add(cur);
+      }
+    }
+  }
+  for (const s of scrollers) {
+    const sr = s.getBoundingClientRect();
+    const vTop = sr.top + s.clientTop + marginTop;
+    const vBot = sr.top + s.clientTop + s.clientHeight;
+    const delta =
+      curTop < vTop
+        ? -(vTop - curTop + 8)
+        : curBot > vBot
+          ? curBot - vBot + 8
+          : 0;
+    if (delta) {
+      const prev = s.scrollTop;
+      s.scrollTop = Math.max(0, prev + delta);
+      const moved = s.scrollTop - prev;
+      curTop -= moved;
+      curBot -= moved;
+    }
+  }
+  if (win) {
+    if (curTop < marginTop) win.scrollBy(0, -(marginTop - curTop + 8));
+    else if (curBot > win.innerHeight) {
+      win.scrollBy(0, curBot - win.innerHeight + 8);
+    }
+  }
+  return true;
+}
+
+function attachExternalTextReveal(view: {
+  readonly editable: HTMLElement;
+  readonly editor: Editor;
+  readonly root?: string;
+  readonly scrollContainer?: HTMLElement | null;
+}): () => void {
+  const runtime = EXTERNAL_TEXT_RUNTIMES.get(view.editable);
+  const domPortObj = view.editor.getPort(DOMHostPort);
+  if (
+    !runtime ||
+    !domPortObj ||
+    (domPortObj.root?.() !== view.editable &&
+      domPortObj.editable?.() !== view.editable)
+  ) {
+    return () => {};
+  }
+  const normViewRoot = normalizeRoot(view.root);
+  const resolveTargetRoot = (target: unknown) => {
+    const rec = asObject(target);
+    const anchor = asObject(rec?.anchor);
+    return normalizeRoot(
+      asString(rec?.root) ??
+        asString(anchor?.root) ??
+        asString(asObject(rec?.focus)?.root)
+    );
+  };
+  const origReveal = domPortObj.reveal;
+  const origScroll = domPortObj.scrollIntoView;
+  const wrappedReveal = origReveal
+    ? (target: unknown, opts?: unknown) =>
+        revealExternalText({
+          el: view.editable,
+          marginTop: 0,
+          normViewRoot,
+          origPortReveal: origReveal,
+          resolvedScrollContainer: view.scrollContainer,
+          runtime,
+          target,
+          targetRoot: resolveTargetRoot(target),
+        }) || origReveal(target, opts)
+    : undefined;
+  const wrappedScroll = origScroll
+    ? (target?: unknown, opts?: unknown) => {
+        const scrollMargin = asObject(asObject(opts)?.scrollMargin);
+        const marginTop =
+          typeof scrollMargin?.top === 'number' ? scrollMargin.top : 0;
+        if (
+          revealExternalText({
+            el: view.editable,
+            marginTop,
+            normViewRoot,
+            origPortReveal: origReveal,
+            resolvedScrollContainer: view.scrollContainer,
+            runtime,
+            target,
+            targetRoot: resolveTargetRoot(target),
+          })
+        ) {
+          return () => {};
+        }
+        return origScroll(target, opts as any);
+      }
+    : undefined;
+  if (wrappedReveal) Object.assign(domPortObj, { reveal: wrappedReveal });
+  if (wrappedScroll) {
+    Object.assign(domPortObj, { scrollIntoView: wrappedScroll });
+  }
+  return () => {
+    if (wrappedReveal && domPortObj.reveal === wrappedReveal) {
+      Object.assign(domPortObj, { reveal: origReveal });
+    }
+    if (wrappedScroll && domPortObj.scrollIntoView === wrappedScroll) {
+      Object.assign(domPortObj, { scrollIntoView: origScroll });
+    }
+  };
+}
+
 export const externalTextHost = {
   EditableExternalText,
   ExternalTextRuntime,
   ExternalTextRuntimeContext,
+  attachReveal: attachExternalTextReveal,
+  createBridge: (editor: Editor, root?: string) => {
+    const real = new ExternalTextRuntime(editor, root);
+    const bridge = {
+      bindMount(
+        el: HTMLElement,
+        foreignSurfaces: ForeignSurfaceRegistry,
+        handle: MountedEditorHandle,
+        ro: boolean,
+        onCleanup: (fn: () => void) => void
+      ) {
+        onCleanup(real.attach(el, foreignSurfaces));
+        real.setReadOnly(ro);
+        real.setHandle(handle);
+        onCleanup(editor.subscribeCommit((commit) => real.commit(commit)));
+        onCleanup(subscribeEditorViewState(editor, () => real.refreshAll()));
+      },
+      host: externalTextHost,
+      real,
+      skipLeaf: (path: Path) => real.hasEntryAtLeafPath(path),
+      wrap: (node: React.ReactElement) =>
+        createElement(
+          LazyExternalTextBridgeContext.Provider,
+          { value: bridge },
+          node
+        ),
+    };
+    return bridge;
+  },
 };

@@ -16,11 +16,9 @@ import { EDITOR_INTERNALS } from '../../../packages/platejs/src/core/commit-pipe
 import { getMountedViewsForEditor } from '../../../packages/platejs/src/dom';
 import { nodeView } from '../../../packages/platejs/src/react/node-view';
 import { Plate } from '../../../packages/platejs/src/react/plate';
-import {
-  EditorReadOnlyContext,
-  PlateView,
-} from '../../../packages/platejs/src/react/plate-view';
-import { useEditorReadOnly } from '../../../packages/platejs/src/subpaths/react/selectors';
+import { PlateView } from '../../../packages/platejs/src/react/plate-view';
+import { EditorReadOnlyContext } from '../../../packages/platejs/src/react/plate-view-shared';
+import { useEditorReadOnly } from '../../../packages/platejs/src/react/selectors';
 import {
   createEditor,
   definePlugin,

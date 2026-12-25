@@ -6,6 +6,7 @@ import {
 } from 'react';
 
 import {
+  decorationFacet,
   type Descendant,
   type Editor,
   type ElementNode,
@@ -13,6 +14,8 @@ import {
   isElementNode,
   isTextNode,
   type Path,
+  provide,
+  slotFacet,
 } from '../../../core';
 import {
   BaseNonPrintingPlugin,
@@ -27,11 +30,11 @@ import {
 } from '../../../features/non-printing';
 import {
   type EditableSiblingProps,
-  toReactPlugin,
   useEditor,
   useOptionalEditor,
-} from '../../react';
-import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
+} from '../../../react/primitives';
+import { withReactExtensions } from '../../../react/react-facets';
+import { runtimeDecoratorOps } from '../../../react/runtime-decorators.internal';
 
 export { nonPrintingIsEnabled, nonPrintingSetEnabled, nonPrintingToggle };
 
@@ -197,57 +200,71 @@ function NonPrintingBlockWidgets({ editableRef }: EditableSiblingProps) {
 }
 
 /** React plugin for decorating non-printing characters such as spaces and line breaks. */
-export const NonPrintingPlugin = toReactPlugin(BaseNonPrintingPlugin, {
-  decorate: {
-    observe: ({
-      editor,
-      refresh,
-    }: {
-      readonly editor: Editor;
-      readonly refresh: (opts?: unknown) => void;
-    }) => {
-      const unsubView = getNonPrintingViewStore(editor).subscribe(() =>
-        refresh()
-      );
-      const unsubSession = getNonPrintingSessionStore(editor).subscribe(() =>
-        refresh()
-      );
-      return () => {
-        unsubView();
-        unsubSession();
-      };
-    },
-    read: ({
-      editor,
-      entry,
-    }: {
-      readonly editor: Editor;
-      readonly entry: readonly [Descendant, Path];
-    }) => {
-      if (!hasPlugin(editor, 'non_printing') || !nonPrintingIsEnabled(editor)) {
-        return [];
-      }
-      const symbols = resolveNonPrintingSymbols(
-        getNonPrintingSessionStore(editor).get('symbols')
-      );
-      const decorations = collectNonPrintingEntryDecorations(
-        editor,
-        entry,
-        symbols,
-        () => null
-      );
-      // NonPrintingBlockWidgets paints these without replacing the text DOM.
-      return isTextNode(entry[0])
-        ? decorations
-        : decorations.map(({ render: _render, ...widget }) => widget);
-    },
-    static: false,
-  },
-  slots: {
-    afterEditable: NonPrintingBlockWidgets,
-    runtimeDecorators: runtimeDecoratorOps,
-  },
-});
+export const NonPrintingPlugin =
+  /*#__PURE__*/
+  withReactExtensions(BaseNonPrintingPlugin, () => [
+    provide(decorationFacet, {
+      decorate: {
+        observe: ({
+          editor,
+          refresh,
+        }: {
+          readonly editor: Editor;
+          readonly refresh: (opts?: unknown) => void;
+        }) => {
+          const unsubView = getNonPrintingViewStore(editor).subscribe(() =>
+            refresh()
+          );
+          const unsubSession = getNonPrintingSessionStore(editor).subscribe(
+            () => refresh()
+          );
+          return () => {
+            unsubView();
+            unsubSession();
+          };
+        },
+        read: ({
+          editor,
+          entry,
+        }: {
+          readonly editor: Editor;
+          readonly entry: readonly [Descendant, Path];
+        }) => {
+          if (
+            !hasPlugin(editor, 'non_printing') ||
+            !nonPrintingIsEnabled(editor)
+          ) {
+            return [];
+          }
+          const symbols = resolveNonPrintingSymbols(
+            getNonPrintingSessionStore(editor).get('symbols')
+          );
+          const decorations = collectNonPrintingEntryDecorations(
+            editor,
+            entry,
+            symbols,
+            () => null
+          );
+          // NonPrintingBlockWidgets paints these without replacing the text DOM.
+          return isTextNode(entry[0])
+            ? decorations
+            : decorations.map(({ render: _render, ...widget }) => widget);
+        },
+        static: false,
+      },
+      pluginKey: BaseNonPrintingPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: NonPrintingBlockWidgets,
+      name: 'afterEditable',
+      pluginKey: BaseNonPrintingPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: runtimeDecoratorOps,
+      name: 'runtimeDecorators',
+      pluginKey: BaseNonPrintingPlugin.key,
+    }),
+  ]);
 
 /** State and toggle controls returned by the non-printing characters hook. */
 export type UseNonPrintingResult = Readonly<{

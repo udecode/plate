@@ -12,6 +12,8 @@ import {
   selectionGet,
   selectionIsAtBlockEnd,
   selectionIsCollapsed,
+  provide,
+  slotFacet,
 } from 'platejs';
 import type { PromptEditorItem } from 'platejs/ai/prompt';
 import {
@@ -45,8 +47,8 @@ import {
   type Editor,
   getActiveCombobox,
   openComboboxTrigger,
-  toReactPlugin,
   useCreateEditor,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 // oxlint-disable-next-line react-doctor/no-flush-sync -- Enter presses Send in the same keydown, so a form that reads its own state must have rendered the text first.
@@ -138,23 +140,28 @@ export function usePromptEditorController({
     {
       plugins: [
         HtmlPlugin,
-        toReactPlugin(MentionPlugin).configure({
+        MentionPlugin,
+        nodeView({
           component: PromptMentionElement,
-          slots: { afterEditable: PromptEditorCombobox },
+          hydrate: 'eager',
+          type: MentionPlugin.key,
         }),
-        PromptCitePlugin.configure({
+        provide(slotFacet, {
+          component: PromptEditorCombobox,
+          name: 'afterEditable',
+          pluginKey: MentionPlugin.key,
+        }),
+        PromptCitePlugin,
+        nodeView({
           component: PromptCiteElement,
+          hydrate: 'eager',
+          type: PromptCitePlugin.key,
         }),
         CopilotPlugin.configure({
           initialState: {
-            autoTriggerQuery: ({
-              editor: currentEditor,
-            }: {
-              readonly editor: Editor;
-            }) =>
-              getPluginStore(currentEditor, CopilotPlugin).get(
-                'suggestionNodes'
-              ).length === 0 && canTriggerPromptCompletion(currentEditor),
+            autoTriggerQuery: ({ editor: ed }: { readonly editor: Editor }) =>
+              getPluginStore(ed, CopilotPlugin).get('suggestionNodes')
+                .length === 0 && canTriggerPromptCompletion(ed),
             debounceDelay: DEFAULT_COMPLETION_DEBOUNCE_MS,
             getPrompt: ({ editor: ed }: { readonly editor: Editor }) => {
               const sel = selectionGet(ed);
@@ -170,11 +177,8 @@ export function usePromptEditorController({
                 : `<prefix>${prefix}</prefix>`;
             },
             renderGhostText: PromptGhostText,
-            triggerQuery: ({
-              editor: currentEditor,
-            }: {
-              readonly editor: Editor;
-            }) => canTriggerPromptCompletion(currentEditor),
+            triggerQuery: ({ editor: ed }: { readonly editor: Editor }) =>
+              canTriggerPromptCompletion(ed),
           },
           shortcuts: {
             accept: null,

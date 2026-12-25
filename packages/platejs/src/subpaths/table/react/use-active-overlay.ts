@@ -26,7 +26,7 @@ import {
   useEditorEditableElement,
   useEditorSelector,
   useOptionalEditor,
-} from '../../react';
+} from '../../../react/primitives';
 import {
   findTablePathByKeyOrElement,
   getLogicalFirstRowColumnCount,

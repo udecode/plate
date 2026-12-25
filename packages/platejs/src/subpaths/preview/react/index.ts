@@ -28,9 +28,9 @@ import {
   encodeEditorFragment,
 } from '../../../dom/html-clipboard';
 import { writeDataTransferFragment } from '../../../dom/html-clipboard-write';
+import { useLatestRef } from '../../../react/dom-state';
 import { assignRef } from '../../../react/plate-view-shared';
 import { EditorStatic } from '../../../static';
-import { useLatestRef } from '../../react/dom-state';
 
 /** Props for the read-only EditorPreview renderer component. */
 export interface EditorPreviewProps<

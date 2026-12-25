@@ -5,7 +5,7 @@ import { BookOpenCheck, Columns2, ShieldCheck } from 'lucide-react';
 import { BaseBoldPlugin, BaseItalicPlugin, BaseLinkPlugin } from 'platejs';
 import type { GroundingFinding } from 'platejs/citations';
 import { EquationPlugin } from 'platejs/math';
-import { toReactPlugin, EditorRoot, useCreateEditor } from 'platejs/react';
+import { EditorRoot, useCreateEditor, nodeView } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -105,7 +105,12 @@ function CitationsWorkbench({
       BaseBoldPlugin,
       BaseItalicPlugin,
       BaseLinkPlugin,
-      toReactPlugin(EquationPlugin).configure({ component: EquationElement }),
+      EquationPlugin,
+      nodeView({
+        component: EquationElement,
+        hydrate: 'eager',
+        type: EquationPlugin.key,
+      }),
       ...TableKit,
       ...FootnoteKit,
       ...ReferenceKit,

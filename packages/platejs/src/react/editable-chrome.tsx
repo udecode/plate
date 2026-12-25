@@ -3,9 +3,11 @@ import React, {
   Fragment,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,9 +18,10 @@ import {
   getEditableElement,
   isElementNode,
   isTextNode,
+  type NodeKey,
+  nodeKey,
 } from '../core';
 import { isObj, isString } from '../core/plugin-utils';
-import { pathInsertChildren } from '../core/verbs/path-ops';
 import { reviveEditorView } from '../core/view-local-ports';
 import { inputFeatures } from '../dom/input/features';
 import { hasScrollY, SCROLL_Y, scrollable } from '../dom/mount-scroll';
@@ -35,6 +38,7 @@ import {
   EditorPresentationContext,
   subscribeCaretView,
 } from './context';
+import { findScrollContainer } from './dom-state';
 import {
   defaultRenderPlaceholder,
   findPlaceholderEl,
@@ -49,6 +53,50 @@ import {
 } from './plate-view-shared';
 import { isReactOwnedDomNode } from './widget-host';
 import { getPortalContainerId, WidgetErrorBoundary } from './widget-portals';
+
+function mountBlockPlaceholderHost(
+  editable: HTMLElement,
+  host: HTMLElement,
+  blockRef: React.RefObject<HTMLElement | null>,
+  attach: (el: HTMLElement) => void,
+  detach: () => void
+): (() => void) | undefined {
+  const first =
+    editable.querySelector<HTMLElement>(
+      ':scope > [data-editor-node="element"],:scope > [data-editor-widget="element"]'
+    ) ??
+    (editable.firstElementChild instanceof HTMLElement
+      ? editable.firstElementChild
+      : null);
+  if (!first?.isConnected) {
+    blockRef.current = null;
+    host.remove();
+    return undefined;
+  }
+  blockRef.current = first;
+  const cs = first.ownerDocument.defaultView?.getComputedStyle?.(first);
+  const prev = first.style.position;
+  const rel = cs?.position === 'static';
+  if (rel) first.style.position = 'relative';
+  Object.assign(host.style, {
+    left: cs?.paddingLeft || '0px',
+    right: cs?.paddingRight || '0px',
+    top: cs?.paddingTop || '0px',
+  });
+  first.appendChild(host);
+  const found =
+    findPlaceholderEl(host) ??
+    (host.firstElementChild instanceof HTMLElement
+      ? host.firstElementChild
+      : null);
+  if (found) attach(found);
+  return () => {
+    detach();
+    host.remove();
+    if (rel) first.style.position = prev;
+    blockRef.current = null;
+  };
+}
 
 function NativeBlockPlaceholderPortal({
   attachKey,
@@ -77,53 +125,18 @@ function NativeBlockPlaceholderPortal({
     blockRef,
     disableDefaultStyles
   );
-
-  useLayoutEffect(() => {
-    const first =
-      editable.querySelector<HTMLElement>(
-        ':scope > [data-editor-node="element"],:scope > [data-editor-widget="element"]'
-      ) ??
-      (editable.firstElementChild instanceof HTMLElement
-        ? editable.firstElementChild
-        : null);
-    if (!first?.isConnected) {
-      blockRef.current = null;
-      host.remove();
-      return undefined;
-    }
-    blockRef.current = first;
-    const cs = first.ownerDocument.defaultView?.getComputedStyle?.(first);
-    const prev = first.style.position;
-    const rel = cs?.position === 'static';
-    if (rel) Object.assign(first.style, { position: 'relative' });
-    Object.assign(host.style, {
-      left: cs?.paddingLeft || '0px',
-      right: cs?.paddingRight || '0px',
-      top: cs?.paddingTop || '0px',
-    });
-    first.appendChild(host);
-    const found =
-      findPlaceholderEl(host) ??
-      (host.firstElementChild instanceof HTMLElement
-        ? host.firstElementChild
-        : null);
-    if (found) attach(found);
-    return () => {
-      detach();
-      host.remove();
-      if (rel) Object.assign(first.style, { position: prev });
-      blockRef.current = null;
-    };
-  }, [
-    attach,
-    attachKey,
-    detach,
-    disableDefaultStyles,
-    editable,
-    placeholder,
-    host,
-  ]);
-
+  useLayoutEffect(
+    () => mountBlockPlaceholderHost(editable, host, blockRef, attach, detach),
+    [
+      attach,
+      attachKey,
+      detach,
+      disableDefaultStyles,
+      editable,
+      host,
+      placeholder,
+    ]
+  );
   return createPortal(
     renderPlaceholderEl(renderPlaceholder, attach, placeholder),
     host
@@ -180,7 +193,10 @@ function CaretSlot(props: SlotProps) {
   );
 }
 
-const renderPluginSlots: EditableChromeAdapter[6] = (editor, editableRef) => {
+const renderPluginSlots = (
+  editor: Editor,
+  editableRef: React.RefObject<HTMLDivElement | null>
+) => {
   const [before, after, caret] = (
     ['beforeEditable', 'afterEditable', 'caret'] as const
   ).map((name) =>
@@ -192,7 +208,7 @@ const renderPluginSlots: EditableChromeAdapter[6] = (editor, editableRef) => {
           Comp,
           editableRef,
           editor,
-          key: `${key}:${Comp && (typeof Comp === 'object' || typeof Comp === 'function') ? getPortalContainerId(Comp) : 0}`,
+          key: `${key}:${getPortalContainerId(Comp)}`,
         })
       )
     )
@@ -214,6 +230,7 @@ function isSingleEmptyDefaultBlock(
   for (
     let cur = kids[0];
     isElementNode(cur) && !editor.state.schema.isVoid(cur.type);
+    cur = cur.children[0]
   ) {
     if (
       cur.childRoot ||
@@ -223,11 +240,12 @@ function isSingleEmptyDefaultBlock(
     ) {
       return false;
     }
-    const items = cur.children;
-    if (items.length !== 1 || !isElementNode(items[0])) {
-      return items.length > 0 && items.every((c) => isTextNode(c) && !c.text);
+    if (cur.children.length !== 1 || !isElementNode(cur.children[0])) {
+      return (
+        cur.children.length > 0 &&
+        cur.children.every((c) => isTextNode(c) && !c.text)
+      );
     }
-    cur = items[0];
   }
   return false;
 }
@@ -256,13 +274,14 @@ function resolveScrollContainer(
 ) {
   if (explicit !== undefined) return explicit;
   if (!virtualize) return SCROLL_Y.test(el.style.overflowY) ? el : undefined;
-  const doc = el.ownerDocument;
-  for (
-    let c = el.parentElement;
-    c && c !== doc.body && c !== doc.documentElement;
-    c = c.parentElement
+  const found = findScrollContainer(el);
+  if (
+    found &&
+    found !== el &&
+    found !== el.ownerDocument.body &&
+    found !== el.ownerDocument.documentElement
   ) {
-    if (hasScrollY(c)) return scrollable(el) ? el : c;
+    return scrollable(el) ? el : found;
   }
   return scrollable(el) || hasScrollY(el) ? el : undefined;
 }
@@ -311,13 +330,12 @@ const attachEmptyDocInsert = (
             text,
             origin,
             normRoot
-          )
+          ) ||
+          tx.children(normRoot).length
         ) {
           return;
         }
-        if (tx.children(normRoot).length) return;
-        pathInsertChildren(
-          tx,
+        tx.insertNodes(
           [],
           0,
           [{ children: [{ text }], type: 'paragraph' }],
@@ -352,7 +370,7 @@ const attachEmptyDocInsert = (
   });
 };
 
-const cleanupActivity: EditableChromeAdapter[2] = (
+const cleanupActivity: EditableChromeAdapter[1] = (
   editor,
   el,
   root,
@@ -402,20 +420,137 @@ const cleanupActivity: EditableChromeAdapter[2] = (
   });
 };
 
+const EMPTY_SLOTS = [[], [], [], []] as const;
+
+function ChromeSync({
+  onBump,
+  session,
+}: Readonly<{
+  onBump: () => void;
+  session: any;
+}>): null {
+  const {
+    chromeBox,
+    editor,
+    internalEditableRef,
+    isPrinting,
+    mountedEditable,
+    props,
+    renderTick,
+    setIsPrinting,
+  } = session;
+  const {
+    disableDefaultStyles,
+    editableChrome,
+    isNestedContentRoot = false,
+    placeholder,
+    renderPlaceholder,
+    root,
+    virtualize,
+  } = props;
+  const hasPh =
+    typeof renderPlaceholder === 'function' ||
+    (typeof placeholder === 'string' && placeholder.length > 0);
+  const [composingPh, setComposingPh] = useState(false);
+  useEffect(
+    () =>
+      virtualize ? editableChrome?.[10]?.(window, setIsPrinting) : undefined,
+    [editableChrome, setIsPrinting, virtualize]
+  );
+  const emptySnap = () => hasPh && isSingleEmptyDefaultBlock(editor, root);
+  const subEmpty = useCallback(
+    (fn: () => void) =>
+      hasPh
+        ? editor.subscribe((c: any) => {
+            if (c.docChanged || c.sessionSwapped) {
+              fn();
+              onBump();
+            }
+          })
+        : () => {},
+    [editor, hasPh, onBump]
+  );
+  const isEmpty = useSyncExternalStore(subEmpty, emptySnap, emptySnap);
+  const kit = editor.state.plugins;
+  const [before, after, caret, wrap] = useMemo(
+    () =>
+      isNestedContentRoot
+        ? EMPTY_SLOTS
+        : renderPluginSlots(editor, internalEditableRef),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- kit and renderTick invalidate cached slot render output.
+    [editor, internalEditableRef, isNestedContentRoot, kit, renderTick]
+  );
+  const showPh = Boolean(placeholder && isEmpty && !composingPh);
+  const firstBlock = hasPh ? childrenGet(editor, root)[0] : undefined;
+  const firstKey = firstBlock ? nodeKey(editor, firstBlock, root) : null;
+  const resolvedRenderPh =
+    typeof renderPlaceholder === 'function'
+      ? renderPlaceholder
+      : defaultRenderPlaceholder;
+  chromeBox.set([
+    before,
+    after,
+    caret,
+    wrap,
+    showPh,
+    isPrinting,
+    (next: boolean) => {
+      setComposingPh(next);
+      onBump();
+    },
+    () =>
+      showPh && mountedEditable && placeholder
+        ? createElement(NativeBlockPlaceholderPortal, {
+            attachKey: `${root ?? 'main'}:${renderTick}`,
+            disableDefaultStyles,
+            editable: mountedEditable,
+            key: `__native-block-placeholder__:${root ?? 'main'}`,
+            placeholder,
+            renderPlaceholder: resolvedRenderPh,
+          })
+        : null,
+    (key: NodeKey, node: unknown, ownsPh: boolean) =>
+      hasPh &&
+      (ownsPh || Boolean(editableChrome?.[8])) &&
+      firstBlock &&
+      ((firstKey !== null && key === firstKey) || node === firstBlock)
+        ? {
+            disableDefaultStyles,
+            placeholder,
+            renderPlaceholder: resolvedRenderPh,
+            showPlaceholder: showPh,
+          }
+        : undefined,
+  ]);
+  useLayoutEffect(
+    () => () => {
+      chromeBox.set(null);
+    },
+    [chromeBox]
+  );
+  return null;
+}
+
 export const contentChromeAdapter = [
-  NativeBlockPlaceholderPortal,
   attachEmptyDocInsert,
   cleanupActivity,
   defaultRenderPlaceholder,
   isSingleEmptyDefaultBlock,
   registerMountedRootEditable,
-  renderPluginSlots,
   resolveScrollContainer,
   reviveEditorView,
+  ChromeSync,
 ] as const satisfies EditableChromeAdapter;
 
 export const editableChromeAdapter: EditableChromeAdapter = [
-  ...contentChromeAdapter,
+  attachEmptyDocInsert,
+  cleanupActivity,
+  defaultRenderPlaceholder,
+  isSingleEmptyDefaultBlock,
+  registerMountedRootEditable,
+  resolveScrollContainer,
+  reviveEditorView,
+  ChromeSync,
   PlaceholderPortalWrapper,
   notifyRootFocusListeners,
   observePrintMedia,

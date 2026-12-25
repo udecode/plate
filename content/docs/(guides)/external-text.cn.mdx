@@ -25,8 +25,9 @@ const SourcePlugin = definePlugin({ key: 'source', build() { return [schemaContr
 在你的应用中实现来自 `platejs/react` 的 `ExternalTextAdapter` 接口，并将该 `adapter` 传给元素插槽。在多次渲染之间保持其引用稳定，并在编辑器中安装配置好的插件。下面的示例假设已实现该适配器。
 
 ```tsx
-const ExternalSourcePlugin = SourcePlugin.configure({
-  component: ({ attributes, slots }) => (
+import { nodeView, withReactExtensions } from 'platejs/react';
+
+const ExternalSourcePlugin = withReactExtensions(SourcePlugin, () => [nodeView({ component: ({ attributes, slots }) => (
     <pre {...attributes}>
       {slots.externalText({
         adapter,
@@ -34,8 +35,7 @@ const ExternalSourcePlugin = SourcePlugin.configure({
         fallback: (children) => <code>{children}</code>,
       })}
     </pre>
-  ),
-});
+  ), hydrate: 'eager', type: SourcePlugin.key })]);
 ```
 
 每个元素只能选择一种投影方式。在外部文本分支中，不要读取 `children` 或调用 `slots.children()`。Plate 会挂载一个带有标签且不可编辑的宿主元素（不包含规范文本的隐藏副本），并且仅在块回退或于 `EditorStatic` 中渲染时，才会将实时原生子节点传入 `fallback`。

@@ -91,20 +91,20 @@ Mount the popup in the plugin's `afterEditable` slot:
 
 ```tsx
 import { MentionPlugin } from 'platejs/mention';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 
 import {
   MentionCombobox,
   MentionElement,
 } from '@/components/editor/mention';
+import { provide, slotFacet } from 'platejs';
 
 export const editor = createEditor({
   plugins: [
-    MentionPlugin.configure({
-      component: MentionElement,
-      slots: { afterEditable: MentionCombobox },
-    }),
-  ],
+    MentionPlugin,
+        nodeView({ component: MentionElement, hydrate: 'eager', type: MentionPlugin.key }),
+        provide(slotFacet, { component: MentionCombobox, name: 'afterEditable', pluginKey: MentionPlugin.key })
+    ],
 });
 ```
 

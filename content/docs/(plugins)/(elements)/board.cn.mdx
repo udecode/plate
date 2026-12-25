@@ -317,7 +317,7 @@ import {
   BoardStrokePlugin,
   BoardTextPlugin,
 } from 'platejs/board/react';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 
 import {
   BoardArrowElement,
@@ -331,14 +331,21 @@ import {
 
 const editor = createEditor({
   plugins: [
-    BoardPlugin.configure({ component: BoardElement }),
-    BoardNotePlugin.configure({ component: BoardNoteElement }),
-    BoardTextPlugin.configure({ component: BoardTextElement }),
-    BoardGeoPlugin.configure({ component: BoardGeoElement }),
-    BoardArrowPlugin.configure({ component: BoardArrowElement }),
-    BoardFramePlugin.configure({ component: BoardFrameElement }),
-    BoardStrokePlugin.configure({ component: BoardStrokeElement }),
-  ],
+    BoardPlugin,
+        nodeView({ component: BoardElement, hydrate: 'eager', type: BoardPlugin.key }),
+        BoardNotePlugin,
+        nodeView({ component: BoardNoteElement, hydrate: 'eager', type: BoardNotePlugin.key }),
+        BoardTextPlugin,
+        nodeView({ component: BoardTextElement, hydrate: 'eager', type: BoardTextPlugin.key }),
+        BoardGeoPlugin,
+        nodeView({ component: BoardGeoElement, hydrate: 'eager', type: BoardGeoPlugin.key }),
+        BoardArrowPlugin,
+        nodeView({ component: BoardArrowElement, hydrate: 'eager', type: BoardArrowPlugin.key }),
+        BoardFramePlugin,
+        nodeView({ component: BoardFrameElement, hydrate: 'eager', type: BoardFramePlugin.key }),
+        BoardStrokePlugin,
+        nodeView({ component: BoardStrokeElement, hydrate: 'eager', type: BoardStrokePlugin.key })
+    ],
 });
 ```
 

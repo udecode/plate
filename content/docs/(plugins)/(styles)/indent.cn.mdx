@@ -85,30 +85,27 @@ const editor = createEditor({
 
 ```tsx
 import { IndentPlugin } from "platejs/react";
-import { PLUGINS } from "platejs";
+import { PLUGINS, provide, injectFacet } from "platejs";
 import { createEditor } from "platejs/react";
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    IndentPlugin.configure({
-      targetPlugins: [
-        PLUGINS.heading,
-        PLUGINS.paragraph,
-        PLUGINS.blockquote,
-      ],
-      inject: {
-        nodeProps: {
-          styleKey: "marginInlineStart",
-        },
-      },
-      initialState: {
-        offset: 24,
-        unit: "px",
-        indentMax: 10,
-      },
-    }),
-  ],
+    IndentPlugin.configure({ targetPlugins: [
+              PLUGINS.heading,
+              PLUGINS.paragraph,
+              PLUGINS.blockquote,
+            ], initialState: {
+              offset: 24,
+              unit: "px",
+              indentMax: 10,
+            } }),
+        provide(injectFacet, { inject: {
+                nodeProps: {
+                  styleKey: "marginInlineStart",
+                },
+              }, pluginKey: IndentPlugin.key })
+    ],
 });
 ```
 

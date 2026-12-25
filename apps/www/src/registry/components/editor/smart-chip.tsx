@@ -48,11 +48,11 @@ import {
   type EditableSiblingProps,
   type EditorElementProps,
   EditorElement,
-  toReactPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   usePath,
+  nodeView,
 } from 'platejs/react';
 import {
   type ParsedSmartChipUrl,
@@ -108,7 +108,7 @@ const HOVER_CLOSE_DELAY = 200;
 const DEFAULT_BATCH_WINDOW_MS = 16;
 const DEFAULT_STALE_MS = 60_000;
 
-export const SmartChipPlugin = toReactPlugin(BaseSmartChipPlugin);
+export const SmartChipPlugin = BaseSmartChipPlugin;
 
 export type SmartChipBatchRequest = Readonly<{
   appearance: SmartChipAppearance;
@@ -1676,9 +1676,11 @@ export function SmartChipCombobox({
 }
 
 export const SmartChipKit = [
-  SmartChipPlugin.configure({
+  SmartChipPlugin.configure({ inputRules: [SmartChipRules.paste()] }),
+  nodeView({
     component: SmartChipElement,
-    inputRules: [SmartChipRules.paste()],
+    hydrate: 'eager',
+    type: SmartChipPlugin.key,
   }),
 ] as const;
 

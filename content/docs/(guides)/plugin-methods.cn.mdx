@@ -271,16 +271,16 @@ Self mapping 使用 `defineFormats(map)`，foreign mapping 使用
 普通节点组件与其他用户覆盖放进同一次终结的 `.configure()`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { ParagraphPlugin } from 'platejs/react';
+import { keymap } from 'platejs';
+import { ParagraphPlugin, withReactExtensions } from 'platejs/react';
 
 import { ParagraphElement } from '@/components/editor/paragraph';
 
-export const AppParagraphPlugin = ParagraphPlugin.configure({
-  component: ParagraphElement,
-  shortcuts: {
+export const AppParagraphPlugin = withReactExtensions(ParagraphPlugin, () => [
+  keymap(ParagraphPlugin.key, {
     toggle: { keys: 'mod+alt+digit0' },
-  },
-});
+  }),
+]).configure({ component: ParagraphElement });
 ```
 
 组件绑定不会扩展插件类型。不要通过 renderer registry 字段分配节点组件。
@@ -332,23 +332,21 @@ export const AppGridPlugins = [
 
 ## 添加 React 绑定
 
-在所属 React entrypoint 中使用 `toReactPlugin()` 发布可复用 Plate descriptor
+在所属 React entrypoint 中使用 `withReactExtensions()`（搭配 `nodeView()`、`markView()`、`keymap()` 和 `provide(...)`）发布可复用 Plate descriptor
 或添加 Plate-only behavior。应用用户不为设置 component 而插入转换。
 
 ```tsx title="script-plugin.tsx" showLineNumbers
 import { BaseScriptPlugin } from 'platejs';
-import { EditorLeaf, toReactPlugin } from 'platejs/react';
+import { EditorLeaf, markView, withReactExtensions } from 'platejs/react';
 
-export const ScriptPlugin = toReactPlugin(BaseScriptPlugin, {
-  component: (props) => (
+export const ScriptPlugin = withReactExtensions(BaseScriptPlugin, () => [markView({ component: (props) => (
     <EditorLeaf
       {...props}
       as={props.leaf['script'] === 'sub' ? 'sub' : 'sup'}
     >
       {props.children}
     </EditorLeaf>
-  ),
-});
+  ), mark: BaseScriptPlugin.key })]);
 ```
 
 package 的 React owner 发布 `ScriptPlugin`；static/RSC 代码可直接在

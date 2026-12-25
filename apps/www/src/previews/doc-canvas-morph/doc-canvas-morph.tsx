@@ -32,6 +32,7 @@ import {
   useEditor,
   useEditorHistory,
   useEditorSelector,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -290,13 +291,28 @@ function MorphParagraphElement(
 
 const MORPH_PLUGINS = [
   ...BasicBlocksKit,
-  ParagraphPlugin.configure({ component: MorphParagraphElement }),
+  ParagraphPlugin,
+  nodeView({
+    component: MorphParagraphElement,
+    hydrate: 'eager',
+    type: ParagraphPlugin.key,
+  }),
   ...BasicMarksKit,
   ...SuggestionKit,
   ...LiveBlockKit,
-  BoardPlugin.configure({ component: MorphBoardElement }),
+  BoardPlugin,
+  nodeView({
+    component: MorphBoardElement,
+    hydrate: 'eager',
+    type: BoardPlugin.key,
+  }),
   ...BoardShapeKit,
-  BoardNotePlugin.configure({ component: MorphBoardNoteElement }),
+  BoardNotePlugin,
+  nodeView({
+    component: MorphBoardNoteElement,
+    hydrate: 'eager',
+    type: BoardNotePlugin.key,
+  }),
 ];
 
 function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {

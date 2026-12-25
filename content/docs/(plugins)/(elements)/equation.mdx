@@ -97,7 +97,7 @@ import {
   EquationPlugin,
   InlineEquationPlugin,
 } from 'platejs/math';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 
 import {
   EquationElement,
@@ -106,15 +106,11 @@ import {
 
 export const editor = createEditor({
   plugins: [
-    InlineEquationPlugin.configure({
-      component: InlineEquationElement,
-      inputRules: [MathRules.markdown({ variant: '$' })],
-    }),
-    EquationPlugin.configure({
-      component: EquationElement,
-      inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })],
-    }),
-  ],
+    InlineEquationPlugin.configure({ inputRules: [MathRules.markdown({ variant: '$' })] }),
+        nodeView({ component: InlineEquationElement, hydrate: 'eager', type: InlineEquationPlugin.key }),
+        EquationPlugin.configure({ inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })] }),
+        nodeView({ component: EquationElement, hydrate: 'eager', type: EquationPlugin.key })
+    ],
 });
 ```
 

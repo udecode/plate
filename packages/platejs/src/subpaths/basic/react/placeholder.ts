@@ -17,9 +17,10 @@ import {
   selectionGet,
 } from '../../../core';
 import { getEditorViewAuthored } from '../../../core/view-authored-state';
-import { EDITOR_DOM_RUNTIME } from '../../react/dom-state';
-import { toReactPlugin } from '../../react/react-plugin-compat';
-import type { Editor } from '../../react/types';
+import { notifyRootFocusListeners } from '../../../dom/roots/state';
+import { EDITOR_DOM_RUNTIME } from '../../../react/dom-state';
+import type { Editor } from '../../../react/types';
+import { provideViewFeature } from '../../../react/view-features';
 
 /** Plugin state configuring CSS classes and dynamic text for empty block placeholders. */
 export interface BlockPlaceholderState {
@@ -37,10 +38,28 @@ export interface BlockPlaceholderState {
   readonly [key: string]: unknown;
 }
 
-const BaseBlockPlaceholderPlugin =
+/** React plugin rendering placeholder prompts on empty document blocks. */
+export const BlockPlaceholderPlugin =
   /*#__PURE__*/
   defineCorePlugin({
     build: () => [
+      provideViewFeature({
+        mount: ({ editable, editor }) => {
+          const ac = new AbortController();
+          const onComp = () => notifyRootFocusListeners(editor);
+          editable.addEventListener('compositionstart', onComp, {
+            capture: true,
+            signal: ac.signal,
+          });
+          editable.addEventListener('compositionend', onComp, {
+            capture: true,
+            signal: ac.signal,
+          });
+          return () => ac.abort();
+        },
+        name: 'blockPlaceholderComposition',
+        optionsKey: 'default',
+      }),
       provide(pluginStoreFacet, {
         initialState: (): BlockPlaceholderState => ({}),
         key: 'block_placeholder',
@@ -121,8 +140,3 @@ const BaseBlockPlaceholderPlugin =
     ],
     key: 'block_placeholder',
   });
-
-/** React plugin rendering placeholder prompts on empty document blocks. */
-export const BlockPlaceholderPlugin =
-  /*#__PURE__*/
-  toReactPlugin(BaseBlockPlaceholderPlugin);

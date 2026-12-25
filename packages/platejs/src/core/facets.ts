@@ -741,7 +741,16 @@ export const slotFacet: Facet<
     return map;
   });
 
-/** Component registration entry collected by `componentFacet` (bridged to node-view until W9+W10). */
+/** Shared facet identifier for native React node views. */
+export const NODE_VIEW_FACET_NAME = 'platejs/react:nodeView';
+
+/** Shared facet identifier for native React mark views. */
+export const MARK_VIEW_FACET_NAME = 'platejs/react:markView';
+
+/** Shared facet identifier for React render metadata. */
+export const REACT_RENDER_FACET_NAME = 'platejs:reactRender';
+
+/** Component registration entry collected by `componentFacet`. */
 export interface ComponentFacetEntry {
   readonly component: unknown;
   readonly pluginKey: string;

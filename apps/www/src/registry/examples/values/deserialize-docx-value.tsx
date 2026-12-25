@@ -28,8 +28,9 @@ const docxPluginKeys = new Set<string>(DocxKit.map((plugin) => plugin.key));
 export const DocxImportKit = [
   ...EditorKit.filter(
     (plugin) =>
-      plugin.key !== FixedToolbarPlugin.key &&
-      !(plugin.key && docxPluginKeys.has(plugin.key))
+      !('key' in plugin) ||
+      (plugin.key !== FixedToolbarPlugin.key &&
+        !(plugin.key && docxPluginKeys.has(plugin.key)))
   ),
   ...DiscussionKit,
   ...DocxKit,

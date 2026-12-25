@@ -33,6 +33,8 @@ import {
   selectionSet,
   valueGet,
   nodeKey,
+  provide,
+  slotFacet,
 } from 'platejs';
 import { authoredChange } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
@@ -61,6 +63,8 @@ import {
   useEditor,
   useEditorHistory,
   useEditorSelector,
+  nodeView,
+  reactRenderFacet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -146,7 +150,7 @@ import {
 } from '@/registry/components/editor/book-studio-model';
 import {
   EditorContainer,
-  editorViewStages,
+  editorViewFeatures,
 } from '@/registry/components/editor/editor';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { observeResize } from '@/registry/lib/resize-observer';
@@ -256,36 +260,41 @@ const BookPaginationContent = (
 // Intrinsic HTML tags keep all 2,277 blocks on Plite's native BlockFlow path
 // (zero React element fibers per paragraph/heading/blockquote).
 const BOOK_PLUGINS = [
-  ParagraphPlugin.configure({
-    component: 'p' as any,
-    render: {
-      attributes: {
-        className: 'm-0 text-justify indent-[1.4em] hyphens-auto',
-      },
-    },
+  ParagraphPlugin,
+  nodeView({
+    spec: () => ({
+      className: 'm-0 text-justify indent-[1.4em] hyphens-auto',
+      tag: 'p',
+    }),
+    type: ParagraphPlugin.key,
   }),
-  HeadingPlugin.configure({
-    component: 'h2' as any,
-    render: {
-      attributes: {
-        className:
-          'm-0 pt-6 pb-4 text-center text-[12px] font-normal tracking-[0.34em] text-(--book-muted) uppercase after:mx-auto after:mt-3 after:block after:h-px after:w-8 after:bg-(--book-accent)',
+  HeadingPlugin,
+  nodeView({
+    spec: () => ({
+      attrs: {
         'data-editor-keep-with-next': 'true',
       },
-    },
+      className:
+        'm-0 pt-6 pb-4 text-center text-[12px] font-normal tracking-[0.34em] text-(--book-muted) uppercase after:mx-auto after:mt-3 after:block after:h-px after:w-8 after:bg-(--book-accent)',
+      tag: 'h2',
+    }),
+    type: HeadingPlugin.key,
   }),
-  BlockquotePlugin.configure({
-    component: 'blockquote' as any,
-    render: {
-      attributes: {
-        className: 'm-0 py-0.5 ps-7 pe-4 italic',
-      },
-    },
+  BlockquotePlugin,
+  nodeView({
+    spec: () => ({
+      className: 'm-0 py-0.5 ps-7 pe-4 italic',
+      tag: 'blockquote',
+    }),
+    type: BlockquotePlugin.key,
   }),
   PageFlowPlugin,
   ...BasicMarksKit,
-  AuthoredReactPlugin.configure({
+  AuthoredReactPlugin,
+  provide(reactRenderFacet, {
+    pluginKey: AuthoredReactPlugin.key,
     render: { contentAttributes: { className: BOOK_DIFF_CLASS } },
+    type: AuthoredReactPlugin.key,
   }),
   PaginationPlugin.configure({
     initialState: {
@@ -297,7 +306,11 @@ const BOOK_PLUGINS = [
       },
       pageGap: BOOK_PAGE_GEOMETRY.pageGap,
     },
-    slots: { wrapContent: BookPaginationContent },
+  }),
+  provide(slotFacet, {
+    component: BookPaginationContent,
+    name: 'wrapContent',
+    pluginKey: PaginationPlugin.key,
   }),
 ];
 
@@ -2759,7 +2772,7 @@ function BookReader({
               }}
             >
               <EditorContent
-                stages={editorViewStages}
+                features={editorViewFeatures}
                 aria-label={`${asset.title} by ${asset.author}`}
                 className={cn(
                   'relative w-full cursor-text select-text overflow-x-hidden whitespace-pre-wrap break-words selection:bg-(--book-accent)/22 focus-visible:outline-none [print-color-adjust:exact]',

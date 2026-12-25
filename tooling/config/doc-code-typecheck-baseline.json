@@ -166,12 +166,6 @@
       "TS2304 | selection?: PersistedSelection;"
     ],
     "content/docs/(guides)/dom-coverage.mdx": [
-      "TS2304 | const CollapsibleSectionPlugin = SectionPlugin.configure({",
-      "TS2304 | onMaterialize: () => openSection(editor.key(element)),",
-      "TS7031 | component: ({ attributes, editor, element, slots }) => (",
-      "TS7031 | component: ({ attributes, editor, element, slots }) => (",
-      "TS7031 | component: ({ attributes, editor, element, slots }) => (",
-      "TS7031 | component: ({ attributes, editor, element, slots }) => (",
       "TS7031 | renderPlaceholder: ({ materialize }) => ("
     ],
     "content/docs/(guides)/editing-behavior.mdx": [
@@ -356,10 +350,6 @@
       "TS2307 | import { CounterPlugin } from './counter-plugin';"
     ],
     "content/docs/(guides)/plugin-rules.mdx": [
-      "TS2304 | BoldPlugin.configure({",
-      "TS2304 | CalloutPlugin.configure({",
-      "TS2304 | LinkPlugin.configure({",
-      "TS2304 | ParagraphPlugin.configure({",
       "TS2322 | <h3 listStyleType=\"disc\">",
       "TS2322 | <p listStyleType=\"disc\">",
       "TS2322 | <text bold>Bold text|</text><text>Normal text</text>",
@@ -385,35 +375,13 @@
       "TS2339 | <cursor />",
       "TS2339 | <cursor />",
       "TS2339 | <paragraph>",
-      "TS2362 | affinity: 'default' | 'directional' | 'outward' | 'hard',",
-      "TS2362 | default: 'default' | 'lineBreak' | 'exit' | 'deleteExit' | 'none',",
-      "TS2362 | empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit' | 'none',",
       "TS2362 | empty: 'default' | 'reset',",
-      "TS2362 | emptyLineEnd: 'default' | 'exit' | 'deleteExit',",
       "TS2362 | start: 'default' | 'reset' | 'lift',",
-      "TS2363 | affinity: 'default' | 'directional' | 'outward' | 'hard',",
-      "TS2363 | affinity: 'default' | 'directional' | 'outward' | 'hard',",
-      "TS2363 | affinity: 'default' | 'directional' | 'outward' | 'hard',",
-      "TS2363 | default: 'default' | 'lineBreak' | 'exit' | 'deleteExit' | 'none',",
-      "TS2363 | default: 'default' | 'lineBreak' | 'exit' | 'deleteExit' | 'none',",
-      "TS2363 | default: 'default' | 'lineBreak' | 'exit' | 'deleteExit' | 'none',",
-      "TS2363 | default: 'default' | 'lineBreak' | 'exit' | 'deleteExit' | 'none',",
-      "TS2363 | empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit' | 'none',",
-      "TS2363 | empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit' | 'none',",
-      "TS2363 | empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit' | 'none',",
-      "TS2363 | empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit' | 'none',",
-      "TS2363 | empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit' | 'none',",
       "TS2363 | empty: 'default' | 'reset',",
-      "TS2363 | emptyLineEnd: 'default' | 'exit' | 'deleteExit',",
-      "TS2363 | emptyLineEnd: 'default' | 'exit' | 'deleteExit',",
       "TS2363 | start: 'default' | 'reset' | 'lift',",
       "TS2363 | start: 'default' | 'reset' | 'lift',",
-      "TS2693 | removeEmpty: boolean,",
-      "TS2693 | removeEmpty: boolean,",
-      "TS2693 | splitReset: boolean,",
       "TS7031 | empty: ({ node }) =>",
       "TS7031 | empty: ({ node }) =>",
-      "TS7031 | removeEmpty: ({ node }) =>",
       "TS7031 | start: ({ node }) =>"
     ],
     "content/docs/(guides)/plugin-shortcuts.mdx": [
@@ -1030,13 +998,10 @@
       "TS2304 | editor.update((tx) => footnoteInsert(tx));",
       "TS2304 | editor.update((tx) => footnoteRenumber(tx, { reorderDefinitions: true }));",
       "TS2304 | footnoteCreateDefinition(tx, { focus: false, ref: '3' })",
-      "TS2304 | FootnoteDefinitionPlugin.configure({ component: MyFootnoteDefinition }),",
       "TS2304 | footnoteFocusDefinition(editor, { ref: '3' });",
       "TS2304 | footnoteFocusReference(editor, { ref: '3' });",
       "TS2304 | footnoteFocusReference(editor, { ref: '3', index: 1 });",
       "TS2304 | footnoteNormalizeDuplicateDefinition(tx, {",
-      "TS2304 | FootnotePlugin.configure({ component: MyFootnoteReference }),",
-      "TS2304 | FootnotePlugin.configure({ slots: { afterEditable: FootnoteCombobox } });",
       "TS2304 | path: duplicatePath,"
     ],
     "content/docs/(plugins)/(elements)/link.mdx": [
@@ -1304,9 +1269,6 @@
     "content/docs/api/core/plate-components.mdx": [
       "TS2307 | import { FigurePlugin } from \"@/components/editor/figure-plugin\";",
       "TS2307 | import { QuotePlugin } from \"@/components/editor/quote-plugin\";"
-    ],
-    "content/docs/api/core/plate-plugin.mdx": [
-      "TS2304 | HeadingPlugin.configure({"
     ],
     "content/docs/api/document-change.mdx": [
       "TS18046 | const changedBlocks = commit.changed.topLevelRanges();",

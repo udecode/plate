@@ -186,16 +186,16 @@ Defines a composable, configurable Plate plugin handle from a single specificati
 | --- | --- | --- |
 | `spec` | `PluginSpec<O>` | Plugin specification `{ key, options?, requires?, conflicts?, build }`. `build({ options })` returns an array of `Plugin` items (facet provisions from `provide(...)`, command overrides from `override(...)`, schema helpers, or nested plugins). Returns a frozen `PluginNode & PluginHandle<O>` with `.configure(partial)`. |
 
-### `toReactPlugin`
+### `withReactExtensions`
 
-Wraps a headless `PluginHandle` so React apps and registry kits can attach React components, slots, render hooks, and view configuration.
+Attaches React-side facet extensions (`nodeView`, `markView`, `keymap`, `provide(slotFacet, ...)`) onto a headless `PluginHandle` while preserving `.key`, `.configure()`, and strict option/store types.
 
 **Parameters**
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `base` | `PluginHandle<TOptions>` | The headless plugin handle to adapt for React. |
-| `config` | `ReactPluginConfigOptions<TOptions>` *(optional)* | React-specific configuration (for example `component`, `render`, `slots`, `shortcuts`, `decorate`, or `on`) to attach to the base plugin. |
+| `base` | `TBase extends PluginHandle` | The headless plugin handle to extend for React. |
+| `build` | `() => readonly Plugin[]` | Pure thunk returning React-side views, keymaps, or facet provisions to compose with `base`. |
 
 ### `useCreateEditor`
 

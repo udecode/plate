@@ -114,7 +114,7 @@ import {
   DetailsPlugin,
   DetailsSummaryPlugin,
 } from 'platejs/details';
-import { createEditor } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 import {
   DetailsElement,
   DetailsSummaryElement,
@@ -123,9 +123,11 @@ import {
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    DetailsSummaryPlugin.configure({ component: DetailsSummaryElement }),
-    DetailsPlugin.configure({ component: DetailsElement }),
-  ],
+    DetailsSummaryPlugin,
+        nodeView({ component: DetailsSummaryElement, hydrate: 'eager', type: DetailsSummaryPlugin.key }),
+        DetailsPlugin,
+        nodeView({ component: DetailsElement, hydrate: 'eager', type: DetailsPlugin.key })
+    ],
 });
 ```
 

@@ -104,9 +104,10 @@ npx shadcn@latest add @plate/emoji @plate/emoji-picker @plate/emoji-toolbar-butt
 import { createEditor } from 'platejs/react';
 
 import { EmojiCombobox, EmojiPlugin } from '@/components/editor/emoji';
+import { provide, slotFacet } from 'platejs';
 
 export const editor = createEditor({
-  plugins: [EmojiPlugin.configure({ slots: { afterEditable: EmojiCombobox } })],
+  plugins: [EmojiPlugin, provide(slotFacet, { component: EmojiCombobox, name: 'afterEditable', pluginKey: EmojiPlugin.key })],
 });
 ```
 

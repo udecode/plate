@@ -19,7 +19,7 @@ import {
   EditorContent,
   EditorRoot,
   type RenderElementProps,
-  registryWidgetAdapter,
+  nodeViews,
   useCreateEditor,
   useEditorHistory,
   useEditorSelector,
@@ -79,7 +79,7 @@ const ExternalText = ({ attributes, slots }: RenderElementProps) => (
 );
 
 const externalStages = [
-  registryWidgetAdapter({
+  nodeViews({
     components: { 'external-text': ExternalText },
     externalTextLabels: { 'external-text': 'External text' },
   }),
@@ -291,7 +291,7 @@ const ExternalTextExample = () => {
                 onDrop={outerEvent}
                 readOnly={readOnly}
                 domSpec={paragraphDOM}
-                stages={externalStages}
+                features={externalStages}
                 root={root}
               />
             </section>
@@ -304,7 +304,7 @@ const ExternalTextExample = () => {
                   id="external-text-secondary"
                   readOnly={readOnly}
                   domSpec={paragraphDOM}
-                  stages={externalStages}
+                  features={externalStages}
                   root={root}
                 />
               </section>

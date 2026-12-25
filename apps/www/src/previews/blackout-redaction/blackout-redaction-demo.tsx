@@ -31,6 +31,7 @@ import {
   getPluginStore,
   pluginStoreFacet,
   provide,
+  slotFacet,
 } from 'platejs';
 import { inkCopy, inkMarks } from 'platejs/ink';
 import {
@@ -43,11 +44,11 @@ import {
   EditorLeaf,
   type EditorLeafProps,
   EditorRoot,
-  toReactPlugin,
   useCreateEditor,
   useEditor,
   useEditorSelector,
   useViewStore,
+  markView,
 } from 'platejs/react';
 import {
   EditorLeaf as EditorStaticLeaf,
@@ -103,7 +104,7 @@ const BLACKOUT_MARKER_TOOL = {
   type: 'draw',
 } as const;
 
-const RedactionPlugin = toReactPlugin(BaseRedactionPlugin);
+const RedactionPlugin = BaseRedactionPlugin;
 
 const MARKER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><g transform="rotate(-35 14 14)"><rect x="10" y="3" width="8" height="17" rx="2" fill="#27272a" stroke="#fafafa" stroke-width="1.2"/><path d="M10.5 20h7l-1.5 5h-4z" fill="#111" stroke="#fafafa" stroke-width="1"/></g></svg>'
@@ -336,9 +337,15 @@ const BlackoutScanHighlightPlugin = definePlugin({
 const BLACKOUT_KIT = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
-  RedactionPlugin.configure({ component: RedactionLeaf }),
+  RedactionPlugin,
+  markView({ component: RedactionLeaf, mark: RedactionPlugin.key }),
   BlackoutScanHighlightPlugin,
-  InkPlugin.configure({ slots: { wrapContent: BlackoutInkLayer } }),
+  InkPlugin,
+  provide(slotFacet, {
+    component: BlackoutInkLayer,
+    name: 'wrapContent',
+    pluginKey: InkPlugin.key,
+  }),
 ];
 
 const CLIENT_KIT = [

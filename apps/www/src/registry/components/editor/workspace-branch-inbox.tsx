@@ -96,7 +96,7 @@ import { flushSync } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { DocumentDiff } from '@/registry/components/editor/diff';
-import { editorViewStages } from '@/registry/components/editor/editor';
+import { editorViewFeatures } from '@/registry/components/editor/editor';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 /** One changed document in a workspace branch, as the inbox reviews it. */
@@ -2254,7 +2254,7 @@ function BranchMultiBufferSurface({
         <EditorRoot editor={session.multiBuffer.editor} readOnly={readOnly}>
           <EditorContent
             aria-label="Branch live excerpts"
-            stages={editorViewStages}
+            features={editorViewFeatures}
             className={cn(
               'min-h-full w-full space-y-1.5 text-sm leading-relaxed outline-none',
               '[&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:rounded-r-xs! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:border-l-2! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:border-l-transparent [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:pl-2.5! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:pr-2!',

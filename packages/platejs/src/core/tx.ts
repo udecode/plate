@@ -86,9 +86,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     curSel: params.beforeSel,
     curStoredMarks: params.beforeStoredMarks,
     curValue: params.beforeValue,
-    get operations() {
-      return draftOperations;
-    },
+    operations: null as unknown as TxDraft['operations'],
     params,
     recordedSteps: [],
     sealed: false,
@@ -113,8 +111,6 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     fn.bind(null, draft) as F extends (d: TxDraft, ...args: infer A) => infer R
       ? (...args: A) => R
       : never;
-  const boundInsertNodes = bind(insertNodes) as Transaction['insertNodes'];
-  const boundRemoveNodes = bind(removeNodes) as Transaction['removeNodes'];
   const boundPushStep = bind(pushStep) as Transaction['pushStep'];
   draft.basePushStep = boundPushStep;
 
@@ -185,7 +181,17 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     }
   };
 
+  const draftOperations: TxDraft['operations'] = {
+    deleteText,
+    insertNodes: bind(insertNodes) as Transaction['insertNodes'],
+    joinNodes,
+    removeNodes: bind(removeNodes) as Transaction['removeNodes'],
+    schema: draft.activeSchema,
+  };
+  (draft as { operations: TxDraft['operations'] }).operations = draftOperations;
+
   const txHandle: Transaction = {
+    ...draftOperations,
     get '~state'(): ReadState {
       return buildTxReadState(txHandle, draft);
     },
@@ -193,7 +199,6 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     createRoot: bind(createRoot),
     deleteRecord: bind(deleteRecord),
     deleteRoot: bind(deleteRoot),
-    deleteText,
     emit,
     getField: <T>(field: TxStateField<T>): T => {
       const key = persistedFieldKey(field);
@@ -237,13 +242,11 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
       const [parentPath, index] = parentAndIndex(path);
       txHandle.insertNodes(parentPath, index, [node], root);
     },
-    insertNodes: boundInsertNodes,
     insertText: (path, offset, text, root) => {
       if (text) {
         spliceText(draft, mintRawPath(path), offset, text, normalizeRoot(root));
       }
     },
-    joinNodes,
     key: (node?: unknown) => {
       const target = Array.isArray(node)
         ? getNode(draft, mintRawPath(node))
@@ -254,9 +257,7 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     },
     moveNode: bind(moveNode) as Transaction['moveNode'],
     pushStep: boundPushStep,
-    removeNodes: boundRemoveNodes,
     run: null as unknown as Transaction['run'],
-    schema: draft.activeSchema,
     selection: () => draft.curSel as ReturnType<Transaction['selection']>,
     setField: <T>(field: TxStateField<T>, value: T) => {
       assertOpen(draft);
@@ -306,14 +307,6 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     value: bindTxRun(txHandle, txHandle),
   });
   (draft as { txHandle: Transaction }).txHandle = txHandle;
-
-  const draftOperations: TxDraft['operations'] = {
-    deleteText,
-    insertNodes: boundInsertNodes,
-    joinNodes,
-    removeNodes: boundRemoveNodes,
-    schema: draft.activeSchema,
-  };
 
   return draft;
 }

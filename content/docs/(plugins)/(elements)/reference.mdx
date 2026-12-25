@@ -36,7 +36,7 @@ Typing `[[` opens an inline popup that searches workspace documents and blocks. 
 
 ### Add the kit
 
-`ReferenceKit` adapts `BaseReferencePlugin` locally via `toReactPlugin(BaseReferencePlugin)` with `ReferenceElement` and the `ReferenceCombobox` (`[[`) slot. Wrap your editor and `BacklinksPanel` in `ReferenceWorkspaceProvider`.
+`ReferenceKit` composes `BaseReferencePlugin` with `nodeView` for `ReferenceElement` and a `slotFacet` provision for the `ReferenceCombobox` (`[[`) slot. Wrap your editor and `BacklinksPanel` in `ReferenceWorkspaceProvider`.
 
 <ComponentSource name="reference" />
 
@@ -69,7 +69,7 @@ export const editor = createEditor({
 |-------|-------|--------------|
 | `platejs/reference` | Package | Exports `BaseReferencePlugin`, `extractDocumentReferences`, `evaluateReferenceDrift`, and reference TypeScript contracts. |
 | `platejs/react` | Package | Exports `useCombobox`, which opens the `[[` popup on typed input. |
-| `reference` | Registry UI | Adapts `BaseReferencePlugin` via `toReactPlugin`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |
+| `reference` | Registry UI | Pairs `BaseReferencePlugin` with `nodeView` and `slotFacet`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |
 | `reference-static` | Registry UI | Configures `BaseReferencePlugin` with `ReferenceElementStatic` in `BaseReferenceKit`. |
 | `platejs/markdown` | Package | Serializes references as `ref:` links at priority `11` and parses them back alongside mentions and ordinary links. |
 
@@ -87,22 +87,22 @@ npm install platejs
 
 ```tsx
 import { BaseReferencePlugin } from 'platejs/reference';
-import { createEditor, toReactPlugin } from 'platejs/react';
+import { createEditor, nodeView } from 'platejs/react';
 
 import {
   ReferenceCombobox,
   ReferenceElement,
 } from '@/components/editor/reference';
+import { provide, slotFacet } from 'platejs';
 
-const ReferencePlugin = toReactPlugin(BaseReferencePlugin);
+const ReferencePlugin = BaseReferencePlugin;
 
 export const editor = createEditor({
   plugins: [
-    ReferencePlugin.configure({
-      component: ReferenceElement,
-      slots: { afterEditable: ReferenceCombobox },
-    }),
-  ],
+    ReferencePlugin,
+        nodeView({ component: ReferenceElement, hydrate: 'eager', type: ReferencePlugin.key }),
+        provide(slotFacet, { component: ReferenceCombobox, name: 'afterEditable', pluginKey: ReferencePlugin.key })
+    ],
 });
 ```
 

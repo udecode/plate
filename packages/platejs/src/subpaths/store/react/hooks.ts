@@ -13,21 +13,21 @@ import { subscribeReactCommits } from '../../../react/context';
 import {
   useContextOrControllerEditor,
   useEditor,
-} from '../../react/controller';
+} from '../../../react/controller';
 import {
   EDITOR_DOM_RUNTIME,
   isEditorLike,
   isObj,
   NOOP,
   subscribeDomRuntime,
-} from '../../react/dom-state';
+} from '../../../react/dom-state';
 import {
   resolveStoreEquality,
   useCachedExternalStore,
   useEditorSelector,
   type UseEditorSelectorOptions,
-} from '../../react/selectors';
-import type { Editor } from '../../react/types';
+} from '../../../react/selectors';
+import type { Editor } from '../../../react/types';
 import type { EditorStateField, SpeculativeLaneSnapshot } from '../../root';
 import {
   getEditorReadOnlyState,

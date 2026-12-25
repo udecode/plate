@@ -28,7 +28,7 @@ import type {
   PageSettingsSource,
   ResolvedPageMetrics,
 } from '../../../pagination';
-import type { ViewportRect } from '../../react';
+import type { ViewportRect } from '../../../react/primitives';
 
 /** Layout introspector accepting string or NodeKey block lookups in React. */
 export type ReactLayoutIntrospector = Omit<

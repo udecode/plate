@@ -9,15 +9,19 @@ import React, {
 } from 'react';
 
 import {
+  domEventFacet,
   type ElementNode,
   getPlainText,
   getPluginStore,
   getPluginViewStore,
   hasPlugin,
   isElementNode,
+  keymap,
   type NodeKey,
   type Path,
   pluginElementType,
+  pluginStoreFacet,
+  provide,
   blockAt,
   blockCount as plateBlockCount,
   childrenGet,
@@ -51,13 +55,14 @@ import {
   dndStartDrag,
 } from '../../../features/dnd';
 import { BaseTablePlugin } from '../../../features/table';
-import {
-  type Editor,
-  toReactPlugin,
-  useDropIndicator,
-  useOptionalEditor,
-  useViewStore,
-} from '../../react';
+import { type Editor, useOptionalEditor } from '../../../react/primitives';
+import { withReactExtensions } from '../../../react/react-facets';
+import { provideOverlay } from '../../../react/view-features';
+import { useViewStore } from '../../store/react/hooks';
+import { useDropIndicator } from './drop-indicator';
+import { externalDrop, externalDropOverlay } from './external-drop';
+
+export { externalDrop };
 
 export {
   dndBlockActions,
@@ -311,147 +316,169 @@ const createInitialDndViewState = (): DndViewState => ({
 });
 
 /** React plugin enabling block drag-and-drop and external drop handling. */
-export const DndPlugin = toReactPlugin(BaseDndPlugin, {
-  initialViewState: createInitialDndViewState,
-  on: {
-    dragLeave: ({ editor, event }: any) => {
-      const root = getEditableElement(editor) ?? getEditorRootElement(editor);
-      const { relatedTarget } = event;
-
-      if (
-        !relatedTarget ||
-        !(relatedTarget instanceof Node) ||
-        !(root instanceof HTMLElement) ||
-        !root.contains(relatedTarget)
-      ) {
-        clearExternalDrop(editor);
-      }
-
-      return undefined;
-    },
-    dragOver: ({ editor, event }: any) => {
-      const viewStore = getPluginViewStore<DndViewState>(editor, DndPlugin);
-      const handler: ExternalDropHandler | null =
-        viewStore.get('externalDrop') ?? getEditorExternalDropHandler(editor);
-
-      if (
-        event.defaultPrevented ||
-        !event.dataTransfer ||
-        !handler?.canDrop(event.dataTransfer)
-      ) {
-        return undefined;
-      }
-
-      if (editor.state.readOnly) {
-        clearExternalDrop(editor);
-        // native-override: a read-only editor refuses the external drop instead of letting the browser insert text
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'none';
-
-        return true;
-      }
-
-      const edgeDrop = resolveExternalEdgeDrop(editor, handler, event);
-
-      if (edgeDrop) {
-        indicateEditorDrag(editor, null);
-        if (!sameEdgeDrop(viewStore.get('activeEdgeDrop'), edgeDrop)) {
-          viewStore.set({ activeEdgeDrop: edgeDrop });
-        }
-        // native-override: HTML5 dragover requires preventDefault to accept an external drop and set its dropEffect
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'link';
-
-        return true;
-      }
-      if (viewStore.get('activeEdgeDrop')) {
-        viewStore.set({ activeEdgeDrop: null });
-      }
-
-      const target = resolveEditorDragTarget(event ? editor : editor, event, {
-        insert:
-          handler.createPreviewBlock?.(editor) ?? defaultPreviewBlock(editor),
-      });
-      const edgeTarget = target && 'edge' in target ? target : null;
-
-      indicateEditorDrag(editor, edgeTarget);
-      autoScrollEditorDrag(editor, {
-        x: event.clientX,
-        y: event.clientY,
-      });
-      // native-override: HTML5 dragover requires preventDefault to accept an external drop and set its dropEffect
-      event.preventDefault();
-      event.dataTransfer.dropEffect = edgeTarget ? 'copy' : 'none';
-
-      return true;
-    },
-    drop: ({ editor, event }: any) => {
-      const viewStore = getPluginViewStore<DndViewState>(editor, DndPlugin);
-      const handler: ExternalDropHandler | null =
-        viewStore.get('externalDrop') ?? getEditorExternalDropHandler(editor);
-      const { dataTransfer } = event;
-
-      if (
-        event.defaultPrevented ||
-        !dataTransfer ||
-        !handler?.canDrop(dataTransfer)
-      ) {
-        return undefined;
-      }
-
-      clearExternalDrop(editor);
-      // native-override: an external drop must not navigate or insert the dragged text
-      event.preventDefault();
-      event.stopPropagation();
-
-      if (editor.state.readOnly) return true;
-
-      const edgeDrop = resolveExternalEdgeDrop(editor, handler, event);
-
-      if (edgeDrop && handler.edgeDrop) {
-        handler.edgeDrop.onDrop({
-          dataTransfer,
-          editor,
-          event: event.nativeEvent ?? event,
-          side: edgeDrop.side,
-        });
-
-        return true;
-      }
-
-      const rawTarget = resolveEditorDragTarget(editor, event, {
-        insert:
-          handler.createPreviewBlock?.(editor) ?? defaultPreviewBlock(editor),
-      }) as DOMDropEdge | null;
-      const target = rawTarget && 'edge' in rawTarget ? rawTarget : null;
-
-      if (target) {
-        handler.onDrop({
-          dataTransfer,
-          editor,
-          event: event.nativeEvent ?? event,
-          target,
-        });
-      }
-
-      return true;
-    },
-  },
-  shortcuts: {
-    copyBlockLink: {
-      handler: ({ editor }: any) => {
-        const block = dndMenuBlocks(editor)[0]?.[0];
-
-        if (!isElementNode(block)) return false;
-
-        void copyBlockLink(editor, block);
-
-        return true;
+export const DndPlugin =
+  /*#__PURE__*/
+  withReactExtensions(BaseDndPlugin, () => [
+    provideOverlay(externalDropOverlay),
+    provide(
+      pluginStoreFacet,
+      {
+        initialViewState: createInitialDndViewState,
+        key: BaseDndPlugin.key,
       },
-      keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],
-    },
-  },
-});
+      { precedence: 'high' }
+    ),
+    provide(domEventFacet, {
+      on: {
+        dragLeave: ({ editor, event }: any) => {
+          const root =
+            getEditableElement(editor) ?? getEditorRootElement(editor);
+          const { relatedTarget } = event;
+
+          if (
+            !relatedTarget ||
+            !(relatedTarget instanceof Node) ||
+            !(root instanceof HTMLElement) ||
+            !root.contains(relatedTarget)
+          ) {
+            clearExternalDrop(editor);
+          }
+
+          return undefined;
+        },
+        dragOver: ({ editor, event }: any) => {
+          const viewStore = getPluginViewStore<DndViewState>(editor, DndPlugin);
+          const handler: ExternalDropHandler | null =
+            viewStore.get('externalDrop') ??
+            getEditorExternalDropHandler(editor);
+
+          if (
+            event.defaultPrevented ||
+            !event.dataTransfer ||
+            !handler?.canDrop(event.dataTransfer)
+          ) {
+            return undefined;
+          }
+
+          if (editor.state.readOnly) {
+            clearExternalDrop(editor);
+            // native-override: a read-only editor refuses the external drop instead of letting the browser insert text
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'none';
+
+            return true;
+          }
+
+          const edgeDrop = resolveExternalEdgeDrop(editor, handler, event);
+
+          if (edgeDrop) {
+            indicateEditorDrag(editor, null);
+            if (!sameEdgeDrop(viewStore.get('activeEdgeDrop'), edgeDrop)) {
+              viewStore.set({ activeEdgeDrop: edgeDrop });
+            }
+            // native-override: HTML5 dragover requires preventDefault to accept an external drop and set its dropEffect
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'link';
+
+            return true;
+          }
+          if (viewStore.get('activeEdgeDrop')) {
+            viewStore.set({ activeEdgeDrop: null });
+          }
+
+          const target = resolveEditorDragTarget(
+            event ? editor : editor,
+            event,
+            {
+              insert:
+                handler.createPreviewBlock?.(editor) ??
+                defaultPreviewBlock(editor),
+            }
+          );
+          const edgeTarget = target && 'edge' in target ? target : null;
+
+          indicateEditorDrag(editor, edgeTarget);
+          autoScrollEditorDrag(editor, {
+            x: event.clientX,
+            y: event.clientY,
+          });
+          // native-override: HTML5 dragover requires preventDefault to accept an external drop and set its dropEffect
+          event.preventDefault();
+          event.dataTransfer.dropEffect = edgeTarget ? 'copy' : 'none';
+
+          return true;
+        },
+        drop: ({ editor, event }: any) => {
+          const viewStore = getPluginViewStore<DndViewState>(editor, DndPlugin);
+          const handler: ExternalDropHandler | null =
+            viewStore.get('externalDrop') ??
+            getEditorExternalDropHandler(editor);
+          const { dataTransfer } = event;
+
+          if (
+            event.defaultPrevented ||
+            !dataTransfer ||
+            !handler?.canDrop(dataTransfer)
+          ) {
+            return undefined;
+          }
+
+          clearExternalDrop(editor);
+          // native-override: an external drop must not navigate or insert the dragged text
+          event.preventDefault();
+          event.stopPropagation();
+
+          if (editor.state.readOnly) return true;
+
+          const edgeDrop = resolveExternalEdgeDrop(editor, handler, event);
+
+          if (edgeDrop && handler.edgeDrop) {
+            handler.edgeDrop.onDrop({
+              dataTransfer,
+              editor,
+              event: event.nativeEvent ?? event,
+              side: edgeDrop.side,
+            });
+
+            return true;
+          }
+
+          const rawTarget = resolveEditorDragTarget(editor, event, {
+            insert:
+              handler.createPreviewBlock?.(editor) ??
+              defaultPreviewBlock(editor),
+          }) as DOMDropEdge | null;
+          const target = rawTarget && 'edge' in rawTarget ? rawTarget : null;
+
+          if (target) {
+            handler.onDrop({
+              dataTransfer,
+              editor,
+              event: event.nativeEvent ?? event,
+              target,
+            });
+          }
+
+          return true;
+        },
+      },
+      pluginKey: BaseDndPlugin.key,
+    }),
+    keymap(BaseDndPlugin.key, {
+      copyBlockLink: {
+        handler: ({ editor }: any) => {
+          const block = dndMenuBlocks(editor)[0]?.[0];
+
+          if (!isElementNode(block)) return false;
+
+          void copyBlockLink(editor, block);
+
+          return true;
+        },
+        keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],
+      },
+    }),
+  ]);
 
 /** Plugin handle type for the React drag-and-drop plugin. */
 export type DndDefinition = typeof DndPlugin;

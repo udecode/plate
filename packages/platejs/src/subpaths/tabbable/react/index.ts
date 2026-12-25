@@ -31,12 +31,8 @@ import {
   selectionNodeEntries,
 } from '../../../core';
 import { getActiveElement } from '../../../dom';
-import {
-  toReactPlugin,
-  useEditor,
-  useEditorReadOnly,
-  usePluginStore,
-} from '../../react';
+import { useEditor, useEditorReadOnly } from '../../../react/primitives';
+import { usePluginStore } from '../../store/react/hooks';
 
 type FocusableElement = HTMLElement | SVGElement;
 
@@ -730,7 +726,8 @@ const BaseTabbablePlugin = definePlugin({
  * void controls, and optional external entries without intercepting plugin
  * shortcuts or nested editors.
  */
-export const TabbablePlugin = toReactPlugin(BaseTabbablePlugin);
+// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
+export const TabbablePlugin = BaseTabbablePlugin;
 
 /** Compiled plugin definition for `TabbablePlugin`. */
 export type TabbableDefinition = typeof TabbablePlugin;

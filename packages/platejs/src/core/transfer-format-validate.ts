@@ -4,14 +4,9 @@ import type { CompiledPlugins } from './plugin-core';
 import { failType, isFunction, isObj, isString } from './plugin-utils';
 import type { PluginDataTransferFormatDeclaration } from './transfer-formats';
 
-const ALLOWED_FIELDS = new Set([
-  'accept',
-  'decode',
-  'encode',
-  'mimeType',
-  'priority',
-  'scope',
-]);
+const ALLOWED_FIELDS =
+  /*#__PURE__*/
+  new Set(['accept', 'decode', 'encode', 'mimeType', 'priority', 'scope']);
 
 export const transferFormatOwnerKey = (format: unknown): string =>
   isObj(format) &&

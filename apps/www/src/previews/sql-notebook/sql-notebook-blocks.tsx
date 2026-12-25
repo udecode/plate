@@ -17,8 +17,8 @@ import {
 import {
   EditorElement,
   type EditorElementProps,
-  toReactPlugin,
   usePluginStore,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -58,41 +58,37 @@ export const INITIAL_NOTEBOOK_STATE = {
 
 export type SqlNotebookState = typeof INITIAL_NOTEBOOK_STATE;
 
-export const SqlNotebookPlugin = toReactPlugin(
-  definePlugin({
-    key: 'sqlNotebook',
-    build() {
-      return [
-        provide(pluginStoreFacet, {
-          key: 'sqlNotebook',
-          initialState: INITIAL_NOTEBOOK_STATE,
-        }),
-      ];
-    },
-  })
-);
-const QueryCellPlugin = toReactPlugin(
-  definePlugin({
-    key: 'sqlQueryCell',
-    build() {
-      return [
-        schemaContribution(
-          {
-            element: {
-              properties: {
-                cellId: property.string({ required: true }),
-                collapsed: property.boolean(),
-                sql: property.string({ required: true }),
-              },
-              void: 'block',
+export const SqlNotebookPlugin = definePlugin({
+  key: 'sqlNotebook',
+  build() {
+    return [
+      provide(pluginStoreFacet, {
+        key: 'sqlNotebook',
+        initialState: INITIAL_NOTEBOOK_STATE,
+      }),
+    ];
+  },
+});
+const QueryCellPlugin = definePlugin({
+  key: 'sqlQueryCell',
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            properties: {
+              cellId: property.string({ required: true }),
+              collapsed: property.boolean(),
+              sql: property.string({ required: true }),
             },
+            void: 'block',
           },
-          'sqlQueryCell'
-        ),
-      ];
-    },
-  })
-);
+        },
+        'sqlQueryCell'
+      ),
+    ];
+  },
+});
 
 export const BTN_CLS =
   'rounded-md border border-input bg-background px-2 py-0.5 text-xs font-medium hover:bg-muted';
@@ -837,13 +833,20 @@ function QueryCellBlock(props: EditorElementProps<typeof QueryCellPlugin>) {
 const voidBlock = (
   id: string,
   component: React.ComponentType<EditorElementProps>
-) =>
-  toReactPlugin(
-    definePlugin({
+) => [
+  definePlugin({
+    key: id,
+    build: () => [schemaContribution({ element: { void: 'block' } }, id)],
+  }),
+  nodeView({
+    component,
+    hydrate: 'eager',
+    type: definePlugin({
       key: id,
       build: () => [schemaContribution({ element: { void: 'block' } }, id)],
-    })
-  ).configure({ component });
+    }).key,
+  }),
+];
 
 export const SqlNotebookKit = [
   ...BasicBlocksKit,
@@ -852,7 +855,12 @@ export const SqlNotebookKit = [
   voidBlock('sqlInsight', InsightBlock),
   voidBlock('sqlFilterBar', FilterBarBlock),
   voidBlock('sqlChart', ChartBlock),
-  QueryCellPlugin.configure({ component: QueryCellBlock }),
+  QueryCellPlugin,
+  nodeView({
+    component: QueryCellBlock,
+    hydrate: 'eager',
+    type: QueryCellPlugin.key,
+  }),
 ] as const;
 
 const [C0, C1] = eng.DEFAULT_SQL_CELLS;

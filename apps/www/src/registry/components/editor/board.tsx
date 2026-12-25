@@ -71,6 +71,7 @@ import {
   useEditor,
   useEditorSelector,
   useForeignSurface,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 import { flushSync } from 'react-dom';
@@ -1764,24 +1765,69 @@ export function BoardImageElement(
 }
 
 export const BoardShapeKit = [
-  BoardNotePlugin.configure({ component: BoardNoteElement }),
-  BoardTextPlugin.configure({ component: BoardTextElement }),
-  BoardGeoPlugin.configure({ component: BoardGeoElement }),
-  BoardArrowPlugin.configure({ component: BoardArrowElement }),
-  BoardFramePlugin.configure({ component: BoardFrameElement }),
-  BoardStrokePlugin.configure({ component: BoardStrokeElement }),
+  BoardNotePlugin,
+  nodeView({
+    component: BoardNoteElement,
+    hydrate: 'eager',
+    type: BoardNotePlugin.key,
+  }),
+  BoardTextPlugin,
+  nodeView({
+    component: BoardTextElement,
+    hydrate: 'eager',
+    type: BoardTextPlugin.key,
+  }),
+  BoardGeoPlugin,
+  nodeView({
+    component: BoardGeoElement,
+    hydrate: 'eager',
+    type: BoardGeoPlugin.key,
+  }),
+  BoardArrowPlugin,
+  nodeView({
+    component: BoardArrowElement,
+    hydrate: 'eager',
+    type: BoardArrowPlugin.key,
+  }),
+  BoardFramePlugin,
+  nodeView({
+    component: BoardFrameElement,
+    hydrate: 'eager',
+    type: BoardFramePlugin.key,
+  }),
+  BoardStrokePlugin,
+  nodeView({
+    component: BoardStrokeElement,
+    hydrate: 'eager',
+    type: BoardStrokePlugin.key,
+  }),
 ];
 
 export const BoardKit = [
-  BoardPlugin.configure({ component: BoardElement }),
+  BoardPlugin,
+  nodeView({
+    component: BoardElement,
+    hydrate: 'eager',
+    type: BoardPlugin.key,
+  }),
   ...BoardShapeKit,
 ];
 
 export const BoardPageKit = [
-  BoardPlugin.configure({ component: BoardPageElement }),
+  BoardPlugin,
+  nodeView({
+    component: BoardPageElement,
+    hydrate: 'eager',
+    type: BoardPlugin.key,
+  }),
   ...BoardShapeKit,
 ];
 
 export const BoardImageKit = [
-  BoardImagePlugin.configure({ component: BoardImageElement }),
+  BoardImagePlugin,
+  nodeView({
+    component: BoardImageElement,
+    hydrate: 'eager',
+    type: BoardImagePlugin.key,
+  }),
 ];

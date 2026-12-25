@@ -56,7 +56,11 @@ import {
 } from 'platejs/ai/research';
 import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import { formatCitationCluster } from 'platejs/citations';
-import { type EditorElementProps, EditorElement } from 'platejs/react';
+import {
+  type EditorElementProps,
+  EditorElement,
+  nodeView,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -373,8 +377,11 @@ export function DeepResearchCitationElement(
 
 export const DeepResearchCitationKit = [
   CitationTargetPlugin,
-  CitationPlugin.configure({
+  CitationPlugin,
+  nodeView({
     component: DeepResearchCitationElement,
+    hydrate: 'eager',
+    type: CitationPlugin.key,
   }),
 ];
 

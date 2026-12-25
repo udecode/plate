@@ -33,7 +33,7 @@ npx @platejs/cli@beta codemod v53-to-v54 ./src
 Codemod 会自动完成以下安全重写：
 
 - 将 `@platejs/*` 导入合并为 `platejs`、`platejs/react` 及各功能子路径（如 `platejs/table/react`、`platejs/markdown`、`platejs/comments/react`、`platejs/authored/react` 等），合并已有 `platejs` 导入并保留 `type` 导入与 `as` 别名。
-- 重命名核心 Hook 与外壳组件（`usePlateEditor` -> `useCreateEditor`、`createPlateEditor` / `createSlateEditor` -> `createEditor`、`createPlatePlugin` / `createSlatePlugin` -> `definePlugin`、`toPlatePlugin` -> `toReactPlugin`、`Plate` -> `EditorRoot`、`PlateContent` -> `EditorContent`、`PlateElement` -> `EditorElement`、`PlateLeaf` -> `EditorLeaf`、`PlateText` -> `EditorText`、`PlateStatic` -> `EditorStatic` 及其对应的 Props 类型）。
+- 将 v53 核心 Hook、插件构建器和外壳组件重命名为 `useCreateEditor`、`createEditor`、`definePlugin`、`nodeView` / `markView` / `withReactExtensions`、`EditorRoot`、`EditorContent`、`EditorElement`、`EditorLeaf`、`EditorText`、`EditorStatic` 及其对应的 Props 类型。
 - 重命名发生合并或更名的功能插件（`CommentPlugin` -> `CommentsPlugin`、`SuggestionPlugin` -> `AuthoredReactPlugin`、`ColumnPlugin` -> `ColumnGroupPlugin`、`TogglePlugin` -> `DetailsPlugin`、`FindReplacePlugin` -> `BaseFindPlugin`、`DocxPlugin` -> `WordPastePlugin`、`ExcalidrawPlugin` -> `BoardPlugin`、`YjsPlugin` -> `SyncReactPlugin`、`SubscriptPlugin` / `SuperscriptPlugin` -> `ScriptPlugin`）。
 - 将单参数的 `.withComponent(Component)` 重写为 `.configure({ component: Component })`，并将 `useCreateEditor` / `createEditor` 中的 `value` 选项重写为 `initialValue`。
 - 重写源码中的元素字面量类型（`'p'` -> `'paragraph'`、`'a'` -> `'link'`、`'hr'` -> `'horizontalRule'`、`'code_block'` -> `'codeBlock'`、`'column_group'` -> `'columnGroup'`、`'inline_equation'` -> `'inlineEquation'`、`'tr'` -> `'tableRow'`、`'td'` -> `'tableCell'`、`'th'` -> `'tableCell'` 加 `header: true`，以及 `'h1'`..`'h6'` -> `'heading'` 加 `level: 1..6`）。
@@ -120,7 +120,7 @@ npm install platejs@beta
 codemod 运行后需要核对的关键契约变化：
 
 1. **编辑器创建、插件与视图：** 使用 `createEditor({ plugins, initialValue })`（React 中使用 `useCreateEditor`）创建编辑器，使用 `setPlugins(editor, plugins)` 替换已安装插件，并使用 `createView(editor, opts)` 派生视图。初始内容通过 `initialValue`（而非 `value`）传入，并使用 `platejs` 的 `isPersistedDocument(value)` 校验持久化 JSON。
-2. **自定义插件：** 用 `definePlugin({ key: 'name', requires?, build: () => [nodeSchema(...), schemaContribution(...), keymap(...), override(Command, ...), provide(lifecycleFacet, ...)] })` 替代 `createPlatePlugin` 和 `createSlatePlugin`；需要 React 配置句柄时用 `toReactPlugin(BasePlugin)` 包装。参见[插件](/docs/plugin)。
+2. **自定义插件：** 用 `definePlugin({ key: 'name', requires?, build: () => [nodeSchema(...), schemaContribution(...), keymap(...), override(Command, ...), provide(lifecycleFacet, ...)] })` 替代 `createPlatePlugin` 和 `createSlatePlugin`；需要 React 视图或句柄扩展时组合 `nodeView`、`markView` 或 `withReactExtensions(BasePlugin, () => [...])`。参见[插件](/docs/plugin)。
 3. **读写与命令：** 使用直接查询函数读取状态（`valueGet`、`selectionGet`、`nodesGet`、`childrenGet`、`textString`、`facet`、`hasPlugin`、`getPluginStore`、`getPluginViewStore`），在 `editor.update((tx) => { textInsert(tx, ...); })` 中调用直接写入动词，并通过 `tx.run(InsertText, ...)` 执行可覆写的命令令牌。参见[编辑器方法](/docs/editor-methods)。
 
 最小可运行的 v54 React 编辑器：

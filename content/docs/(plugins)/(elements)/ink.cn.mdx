@@ -191,15 +191,13 @@ import { InkContent, InkPlugin } from 'platejs/ink/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
+import { provide, slotFacet } from 'platejs';
 
 export function HeadlessInkEditor() {
   const editor = useCreateEditor({
     plugins: [
-      InkPlugin.configure({
-        slots: {
-          wrapContent: (props) => <InkContent {...props} />,
-        },
-      }),
+      InkPlugin,
+          provide(slotFacet, { component: (props) => <InkContent {...props} />, name: 'wrapContent', pluginKey: InkPlugin.key })
     ],
   });
 

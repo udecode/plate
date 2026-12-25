@@ -101,6 +101,13 @@ export function analyzeSourceFile({ astParser, file, vnextRoot }) {
       : [];
   }
 
+  const isPureBarrel = Boolean(
+    ast?.program.body.every(
+      (stmt) =>
+        stmt.type === 'ExportNamedDeclaration' ||
+        stmt.type === 'ExportAllDeclaration'
+    )
+  );
   return {
     domChecked,
     domHits,
@@ -108,6 +115,7 @@ export function analyzeSourceFile({ astParser, file, vnextRoot }) {
     dynamicImportCount,
     file,
     fullSubstrateLoc,
+    isPureBarrel,
     parsed,
     singleHostViolation,
     specs,

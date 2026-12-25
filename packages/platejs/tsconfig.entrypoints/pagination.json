@@ -14,7 +14,12 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/pagination.tsbuildinfo"
   },
   "exclude": [
+    "../src/subpaths/pagination/react/unmounted-boundary-controller.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-events.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-geometry.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-projection.*",
     "../src/subpaths/pagination/react/unmounted-boundary-runtime.*",
+    "../src/subpaths/pagination/react/unmounted-boundary-types.*",
     "../src/subpaths/pagination/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",

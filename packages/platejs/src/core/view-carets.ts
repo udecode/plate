@@ -55,6 +55,7 @@ interface CaretBook {
   readonly buckets: Map<string, CaretState>;
   readonly commit: typeof updateViewCarets;
   readonly place: typeof getActiveViewCaretActor;
+  readonly unregister: typeof unregisterMountedView;
 }
 type KeyLookupSession = Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>;
 
@@ -123,6 +124,7 @@ const getOrCreateCaretState = (
     buckets: new Map(),
     commit: updateViewCarets,
     place: getActiveViewCaretActor,
+    unregister: unregisterMountedView,
   }));
   return getOrInit(buckets, rootKey, () => ({
     bookmarks: new Map(),
@@ -438,8 +440,7 @@ function detachView(state: CaretState, view: Editor) {
   }
 }
 
-/** Removes a destroyed view from its session's caret book if still registered. */
-export function unregisterMountedView(view: Editor): void {
+function unregisterMountedView(view: Editor): void {
   const { canonical, rootEditor, rootKey } = resolveView(view);
   const state = getCaretState(rootEditor, rootKey);
   if (state) {
@@ -449,6 +450,10 @@ export function unregisterMountedView(view: Editor): void {
     }
   }
   VIEW_ROOTS.delete(canonical);
+}
+
+export function unregisterViewIfTracked(rootEd: Editor, view: Editor): void {
+  CARET_BOOKS.get(rootEd)?.unregister(view);
 }
 
 /** Registers a mounted view in its session's caret book; returns an unregister cleanup. */

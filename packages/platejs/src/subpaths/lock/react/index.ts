@@ -4,10 +4,11 @@ import {
   isOwnLocked,
   type LockLocation,
 } from '../../../features/lock';
-import { toReactPlugin, useEditor, useEditorSelector } from '../../react';
+import { useEditor, useEditorSelector } from '../../../react/primitives';
 
 /** React plugin for read-only block and range locking. */
-export const LockPlugin = toReactPlugin(BaseLockPlugin);
+// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
+export const LockPlugin = BaseLockPlugin;
 
 /** Returns whether a document location is currently locked. */
 export function useIsLocked(at?: LockLocation | null): boolean {

@@ -177,4 +177,4 @@ if (result.status === 'applied') {
 
 ### `DiscussionSlots`
 
-自定义组合时，把完整值传给 `CommentsPlugin.configure({ slots: DiscussionSlots })`。它一起管理共享 discussion index、区块触发器、审阅卡片和 Floating Discussion。
+自定义组合时，将 `DiscussionSlots` 的每一项通过 `provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })` 与 `CommentsPlugin` 一起注册（或使用 `withReactExtensions`）。它一起管理共享 discussion index、区块触发器、审阅卡片和 Floating Discussion。

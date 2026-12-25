@@ -1,6 +1,7 @@
 import React from 'react';
 
 import type { Editor, Path } from '../core';
+import type { MountedEditorHandle } from '../dom';
 
 export { createPortal } from 'react-dom';
 
@@ -25,6 +26,11 @@ export type PagedViewportPlan = Readonly<{
   totalSize: number;
 }>;
 
+export type PageGapSnapshot = Map<
+  string,
+  Readonly<{ margin: string; token: string }>
+>;
+
 export type PaginationViewportBridge = Readonly<{
   editor: Editor | null;
   enabled: boolean;
@@ -33,7 +39,21 @@ export type PaginationViewportBridge = Readonly<{
   registerVirtualizedChild: (
     config: VirtualizedPaginationChildConfig | null
   ) => void;
+  restorePageGaps?: (el: HTMLElement, saved: PageGapSnapshot) => void;
   root: string;
+  snapshotPageGaps?: (el: HTMLElement) => PageGapSnapshot | null;
+  subscribePagedRetainedIndexes?: (
+    editor: Editor,
+    editable: HTMLElement | null,
+    empty: readonly number[],
+    onChange: (next: readonly number[]) => void
+  ) => () => void;
+  syncPagedViewportPins?: (
+    handle: MountedEditorHandle,
+    pinned: Set<number>,
+    indexes: readonly number[],
+    onChanged: () => void
+  ) => void;
 }>;
 
 export const PaginationViewportBridgeContext =

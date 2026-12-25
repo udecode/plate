@@ -1,12 +1,13 @@
 'use client';
 
 import { MessageSquareTextIcon, PencilLineIcon } from 'lucide-react';
-import { hasPlugin, type NodeKey } from 'platejs';
+import { hasPlugin, type NodeKey, provide, slotFacet } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin, useAuthoredGroups } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
-  type ReactPluginConfigOptions,
+  nodeViews,
+  provideViewFeature,
   type RenderNodeWrapperDescriptor,
   type RenderNodeWrapperProps,
   useEditor,
@@ -335,9 +336,13 @@ export const DiscussionSlots = {
   afterEditable: Discussion,
   wrapNode: DiscussionBlockSlot,
   wrapRoot: DiscussionRoot,
-} satisfies NonNullable<ReactPluginConfigOptions['slots']>;
+} satisfies Record<string, unknown>;
 
 export const DiscussionKit = [
   ...CommentKit,
-  CommentsPlugin.configure({ slots: DiscussionSlots }),
+  CommentsPlugin,
+  provideViewFeature(nodeViews()),
+  ...Object.entries(DiscussionSlots).map(([name, component]) =>
+    provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })
+  ),
 ];

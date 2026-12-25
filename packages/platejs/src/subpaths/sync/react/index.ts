@@ -39,6 +39,7 @@ import {
   nodeKey,
   resolveDOMNode,
   resolveDOMPoint,
+  getEditorRuntimeOwner,
   valueGet,
   valueReplace,
   nodesInsert,
@@ -58,6 +59,10 @@ import {
   viewportRectListEqual,
 } from '../../../dom/geometry';
 import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
+import {
+  type EditableSiblingProps,
+  useOptionalEditor,
+} from '../../../react/primitives';
 import {
   SYNC_INTERNAL_PORT,
   SyncApiResolverPort,
@@ -83,13 +88,6 @@ import {
   type SyncTransport,
   type WireEnvelopeV4,
 } from '../../../sync';
-import {
-  type EditableSiblingProps,
-  getEditorRuntimeOwner,
-  type ReactPluginHandle,
-  toReactPlugin,
-  useOptionalEditor,
-} from '../../react';
 
 /** Viewport rectangle coordinates for collaborative cursor and range overlays. */
 export interface SyncViewportRect {
@@ -2167,11 +2165,11 @@ function createRemoteCursorDecorate(mappers: readonly SyncReactMapper[] = []) {
 }
 
 /** Collaborative sync React plugin handle with `.create()` and `.map()` helpers. */
-export interface SyncReactPluginHandle extends ReactPluginHandle<SyncPluginOptions> {
+export interface SyncReactPluginHandle extends PluginHandle<SyncPluginOptions> {
   readonly __configured: true;
   readonly create: (
     options?: SyncPluginOptions
-  ) => ReactPluginHandle<SyncPluginOptions> & { readonly key: string };
+  ) => PluginHandle<SyncPluginOptions> & { readonly key: string };
   readonly handle: PluginHandle<SyncPluginOptions>;
   readonly key: string;
   readonly map: (mapper: SyncReactMapper) => SyncReactPluginHandle;
@@ -2255,13 +2253,11 @@ function createSyncReactPlugin(
     requires: [SyncPlugin],
   });
 
-  const configured = toReactPlugin(base);
-
   const attachSyncHelpers = (
     handle: object,
     extra: Record<string, unknown>
   ) => {
-    const out = (handle as unknown as readonly unknown[]).slice() as any;
+    const out = [handle] as any;
     const descs = Object.getOwnPropertyDescriptors(handle);
     for (const k of Object.keys(descs)) {
       if (k === 'length' || k in extra || /^\d+$/.test(k)) continue;
@@ -2277,14 +2273,14 @@ function createSyncReactPlugin(
     return Object.freeze(out);
   };
 
-  return attachSyncHelpers(configured, {
+  return attachSyncHelpers(base, {
     __configured: true as const,
     create: (options?: SyncPluginOptions) =>
-      attachSyncHelpers(configured.configure(options ?? {}), {
-        key: configured.key,
+      attachSyncHelpers(base.configure(options ?? {}), {
+        key: base.key,
       }),
-    handle: configured.base,
-    key: configured.key,
+    handle: base,
+    key: base.key,
     map: (mapper: SyncReactMapper) =>
       createSyncReactPlugin([...mappers, mapper]),
     options: Object.freeze({}),

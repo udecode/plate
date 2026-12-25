@@ -11,6 +11,7 @@ import {
 import {
   type EditorElementProps,
   EditorRoot,
+  nodeView,
   useCreateEditor,
   useEditor,
   useEditorSelector,
@@ -221,7 +222,11 @@ function BoardEditorView({
       ...BOARD_EDITOR_KIT,
       ...browserUploads.plugins,
       ...BoardKit,
-      BoardPlugin.configure({ component: BoardDemoElement }),
+      nodeView({
+        component: BoardDemoElement,
+        hydrate: 'eager',
+        type: BoardPlugin.key,
+      }),
       ...BoardImageKit,
       ...DiscussionKit,
       ...FindKit,

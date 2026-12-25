@@ -151,7 +151,7 @@ export function plateConsumerSourceEntries(root) {
       })
     );
   }
-  const reactSource = path.join(src, 'subpaths/react/index.ts');
+  const reactSource = path.join(src, 'react/index.ts');
   return {
     core: path.join(src, 'core/index.ts'),
     outline: path.join(src, 'features/toc/index.ts'),

@@ -5,12 +5,17 @@ import type { Facet, Plugin } from '../core/facet';
 import {
   componentFacet,
   domElementSpecFacet,
+  domLeafSpecFacet,
   editOnlyFacet,
   injectFacet,
+  MARK_VIEW_FACET_NAME,
+  NODE_VIEW_FACET_NAME,
+  REACT_RENDER_FACET_NAME,
   schemaFacet,
   slotFacet,
 } from '../core/facets';
 import { type CompiledPlugins, compilePlugins, isPlugin } from '../core/plugin';
+import { isPluginNode } from '../core/plugin-core';
 import {
   isUnsafeReactAttr,
   RESERVED_EDITOR_HOST_ATTRS,
@@ -104,6 +109,51 @@ export function compileStaticKit(
 
 export const EMPTY_STATIC_KIT = compileStaticKit([]);
 
+const STATIC_COMPONENTS_CACHE =
+  /*#__PURE__*/
+  new WeakMap<CompiledPlugins, ReadonlyMap<string, unknown>>();
+
+export function staticComponents(
+  plugins: CompiledPlugins
+): ReadonlyMap<string, unknown> {
+  const cached = STATIC_COMPONENTS_CACHE.get(plugins);
+  if (cached) return cached;
+  const base = plugins.getFacet(componentFacet);
+  let merged: Map<string, unknown> | undefined;
+  for (const [token, vals] of plugins.facetValues) {
+    if (token.name === NODE_VIEW_FACET_NAME) {
+      for (const entry of vals as ReadonlyArray<{
+        readonly component?: unknown;
+        readonly type?: string;
+      }>) {
+        if (entry?.type && entry.component !== undefined) {
+          merged ??= new Map();
+          merged.set(entry.type, entry.component);
+        }
+      }
+    } else if (token.name === MARK_VIEW_FACET_NAME) {
+      for (const entry of vals as ReadonlyArray<{
+        readonly component?: unknown;
+        readonly mark?: string;
+      }>) {
+        if (entry?.mark && entry.component !== undefined) {
+          merged ??= new Map();
+          merged.set(entry.mark, entry.component);
+        }
+      }
+    }
+  }
+  let result: ReadonlyMap<string, unknown> = base;
+  if (merged) {
+    for (const [k, v] of base) {
+      merged.set(k, v);
+    }
+    result = merged;
+  }
+  STATIC_COMPONENTS_CACHE.set(plugins, result);
+  return result;
+}
+
 export function staticRender(
   plugins: CompiledPlugins,
   key: string
@@ -116,7 +166,7 @@ export function staticRender(
       : undefined;
   let facetRender: Record<string, unknown> | undefined;
   for (const [token, vals] of plugins.facetValues) {
-    if (token.name !== 'platejs:reactRender') continue;
+    if (token.name !== REACT_RENDER_FACET_NAME) continue;
     for (const entry of vals as ReadonlyArray<{
       readonly pluginKey?: string;
       readonly render?: Record<string, unknown>;
@@ -266,7 +316,7 @@ export function collectPresentationComponents(
   if (!presentation) return map;
   const compiled = compilePresentationKit(presentation);
   if (compiled) {
-    for (const [key, comp] of compiled.plugins.getFacet(componentFacet)) {
+    for (const [key, comp] of staticComponents(compiled.plugins)) {
       if (typeof comp === 'function') {
         map.set(key, comp as (props: Record<string, unknown>) => unknown);
       }
@@ -551,7 +601,7 @@ export function compilePresentationKit(
       for (const child of item) collect(child);
       return;
     }
-    if (isPlugin(item)) {
+    if (isPlugin(item) || isPluginNode(item)) {
       flat.push(item);
     }
   };
@@ -577,6 +627,10 @@ export function mergeStaticKits(
   for (const [k, v] of presentationKit.plugins.getFacet(domElementSpecFacet)) {
     domElementSpecs.set(k, v);
   }
+  const domLeafSpecs = [
+    ...baseKit.plugins.getFacet(domLeafSpecFacet),
+    ...presentationKit.plugins.getFacet(domLeafSpecFacet),
+  ];
 
   const presInjects = presentationKit.plugins.getFacet(injectFacet);
   const overriddenInjectKeys = new Set(
@@ -608,6 +662,9 @@ export function mergeStaticKits(
     }): T => {
       if ((token as unknown) === (domElementSpecFacet as unknown)) {
         return domElementSpecs as unknown as T;
+      }
+      if ((token as unknown) === (domLeafSpecFacet as unknown)) {
+        return domLeafSpecs as unknown as T;
       }
       if ((token as unknown) === (injectFacet as unknown)) {
         return injects as unknown as T;

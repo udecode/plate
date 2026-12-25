@@ -1,5 +1,12 @@
 import { getOrInit } from '../core/plugin-utils';
-import { elOf, getAttr, hasAttr, isIdleEl } from './dom-tree';
+import {
+  ATTR_CE,
+  ATTR_FOREIGN,
+  elOf,
+  getAttr,
+  hasAttr,
+  isIdleEl,
+} from './dom-tree';
 import { FORM_CONTROL_TAGS, isEditableActiveTarget } from './editing-host';
 import { readShadowAwareSelectionPoints } from './foreign-surface';
 import { getActiveElement } from './platform';
@@ -190,6 +197,8 @@ const isValidOffset = (node: Node, off: number) =>
 
 export { FORM_CONTROL_TAGS };
 
+const isRo = (el: Element) => getAttr(el, 'aria-readonly') === 'true';
+
 /** Returns whether node lives inside an editor-owned block void widget content container. */
 export function isOwnedBlockVoidContentNode(
   editable: HTMLElement,
@@ -210,7 +219,7 @@ export function isOwnedBlockVoidContentNode(
       hasAttr(cur, 'data-editor-root') ||
       getAttr(cur, 'data-editor') === 'true' ||
       FORM_CONTROL_TAGS.has(cur.tagName) ||
-      (!reached && hasAttr(cur, 'data-foreign-surface'))
+      (!reached && hasAttr(cur, ATTR_FOREIGN))
     ) {
       return false;
     }
@@ -253,7 +262,7 @@ function canWriteSelection(
   const shadow = rn.nodeType === 11 ? (rn as ShadowRoot) : null;
   const active = shadow ? shadow.activeElement : doc.activeElement;
   const allowsRo = (target: Element): boolean => {
-    if (getAttr(editable, 'aria-readonly') !== 'true') return false;
+    if (!isRo(editable)) return false;
     const live = resetRanges ? null : domSel.anchorNode;
     if (
       live?.isConnected &&
@@ -317,7 +326,7 @@ export function restoreUnlockedInlineVoids(
       collapsed ||
       (!el.contains(anchorNode) && !el.contains(focusNode))
     ) {
-      if (el.isConnected) el.setAttribute('contenteditable', 'false');
+      if (el.isConnected) el.setAttribute(ATTR_CE, 'false');
       unlocked.delete(el);
     }
   }
@@ -439,7 +448,7 @@ export function writeEditableDOMSelection(
   write();
   if (
     !collapsed &&
-    getAttr(editable, 'aria-readonly') !== 'true' &&
+    !isRo(editable) &&
     (domSel.anchorNode !== aNode || domSel.focusNode !== fNode)
   ) {
     let unlocked = false;
@@ -460,8 +469,8 @@ export function writeEditableDOMSelection(
       ) {
         const set = getOrInit(UNLOCKED_INLINE_VOIDS, editable, () => new Set());
         for (const el of [host, content]) {
-          if (getAttr(el, 'contenteditable') === 'false') {
-            el.removeAttribute('contenteditable');
+          if (getAttr(el, ATTR_CE) === 'false') {
+            el.removeAttribute(ATTR_CE);
             set.add(el);
             unlocked = true;
           }

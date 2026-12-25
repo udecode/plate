@@ -133,11 +133,10 @@ Plate 在 keydown 时运行快捷键。在插件的 `on.keyDown` 处理函数中
 已处理的快捷键总会阻止浏览器自身的行为，而第一个匹配且处理函数不返回 `false` 的快捷键会接管该按键。所以每个绑定该按键的插件都必须放行。要在每次按键时都保留浏览器的行为，通过 `.configure({ shortcuts: { tab: null } })` 禁用该快捷键。只想在某些位置保留时，覆写快捷键处理函数并在交还浏览器时返回 `false`：
 
 ```tsx title="plugins/indent-plugin.tsx" showLineNumbers
-import { indentIncrease, nodesBlock } from 'platejs';
-import { IndentPlugin } from 'platejs/react';
+import { indentIncrease, nodesBlock, keymap } from 'platejs';
+import { IndentPlugin, withReactExtensions } from 'platejs/react';
 
-export const AppIndentPlugin = IndentPlugin.configure({
-  shortcuts: {
+export const AppIndentPlugin = withReactExtensions(IndentPlugin, () => [keymap(IndentPlugin.key, {
     tab: {
       keys: 'tab',
       handler: ({ editor }) => {
@@ -148,8 +147,7 @@ export const AppIndentPlugin = IndentPlugin.configure({
         return indentIncrease(editor);
       },
     },
-  },
-});
+  })]);
 ```
 
 当 `IndentPlugin` 是唯一绑定 Tab 的插件时，在第一个块中按 Tab 交给浏览器处理，在其他块中按 Tab 会缩进该块。其他插件也绑定 Tab，例如 `ListPlugin`、`TablePlugin` 和 `CodeBlockPlugin`，安装它们时请用同样的方式包装它们的 Tab 快捷键。链接到插件方法的快捷键没有可包装的处理函数，它的包装函数直接调用该方法。快捷键不能同时保留 `target` 和 `handler`，所以当它声明了 `target` 时（例如 `CopilotPlugin` 的 `accept`），把它设为 `null`，再用新名称声明包装快捷键。
@@ -159,15 +157,14 @@ export const AppIndentPlugin = IndentPlugin.configure({
 通过名称修改按键：
 
 ```tsx title="plugins/basic-marks.tsx" showLineNumbers
-import { BoldPlugin } from 'platejs/react';
+import { BoldPlugin, withReactExtensions } from 'platejs/react';
+import { keymap } from 'platejs';
 
-export const AppBoldPlugin = BoldPlugin.configure({
-  shortcuts: {
+export const AppBoldPlugin = withReactExtensions(BoldPlugin, () => [keymap(BoldPlugin.key, {
     toggle: {
       keys: 'mod+shift+b',
     },
-  },
-});
+  })]);
 ```
 
 配置后的快捷键保留你未写出的字段。
@@ -175,13 +172,12 @@ export const AppBoldPlugin = BoldPlugin.configure({
 将快捷键设为 `null` 可删除它：
 
 ```tsx title="plugins/basic-marks.tsx" showLineNumbers
-import { ItalicPlugin } from 'platejs/react';
+import { ItalicPlugin, withReactExtensions } from 'platejs/react';
+import { keymap } from 'platejs';
 
-export const AppItalicPlugin = ItalicPlugin.configure({
-  shortcuts: {
+export const AppItalicPlugin = withReactExtensions(ItalicPlugin, () => [keymap(ItalicPlugin.key, {
     toggle: null,
-  },
-});
+  })]);
 ```
 
 ## 在界面中显示快捷键

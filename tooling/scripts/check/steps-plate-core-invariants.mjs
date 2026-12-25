@@ -140,8 +140,8 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/dom/geometry.ts',
       'packages/platejs/src/react/plate-view-overlay-primitives.tsx',
       'packages/platejs/src/react/plate-view-shared.ts',
-      'packages/platejs/src/subpaths/overlays/react/view-overlays.tsx',
-      'packages/platejs/src/subpaths/react/',
+      'packages/platejs/src/react/',
+      'packages/platejs/src/subpaths/decorations/react/',
       'packages/platejs/src/subpaths/anchors/react/',
       'packages/platejs/src/subpaths/dnd/react/',
       'packages/platejs/src/subpaths/sync/react/index.ts',
@@ -173,7 +173,7 @@ export const plateCoreInvariantSteps = [
     affected: runsScript(
       'packages/platejs/scripts/list-invariants.ts',
       'packages/platejs/src/subpaths/root/plugins.ts',
-      'packages/platejs/src/subpaths/react/index.ts',
+      'packages/platejs/src/react/index.ts',
       'packages/platejs/src/subpaths/list/react/',
       'packages/platejs/src/features/list/',
       'apps/www/src/registry/components/editor/block-list.tsx',
@@ -215,7 +215,7 @@ export const plateCoreInvariantSteps = [
     affected: runsScript(
       'packages/platejs/scripts/plate-react-stores-invariants.tsx',
       'packages/platejs/src/react/',
-      'packages/platejs/src/subpaths/react/',
+      'packages/platejs/src/subpaths/editor/react/',
       'tooling/scripts/check-harness.ts',
       'tooling/scripts/finding-baseline.mjs'
     ),

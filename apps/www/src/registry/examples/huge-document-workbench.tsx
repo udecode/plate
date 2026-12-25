@@ -12,6 +12,7 @@ import {
   ParagraphPlugin,
   useCreateEditor,
   useElementSelected,
+  nodeView,
 } from 'platejs/react';
 import React, {
   type Dispatch,
@@ -91,13 +92,30 @@ function SelectedPlateHeading(props: EditorElementProps<typeof HeadingPlugin>) {
 }
 
 const DEFAULT_PLATE_PLUGINS = [
-  ParagraphPlugin.configure({ component: HugeDocumentPlateParagraph }),
-  HeadingPlugin.configure({ component: HugeDocumentPlateHeading }),
+  ParagraphPlugin,
+  nodeView({
+    spec: () => HugeDocumentPlateParagraph.domSpec(),
+    type: ParagraphPlugin.key,
+  }),
+  HeadingPlugin,
+  nodeView({
+    spec: (element) => HugeDocumentPlateHeading.domSpec({ element }),
+    type: HeadingPlugin.key,
+  }),
 ];
 
 const SELECTED_HEADING_PLATE_PLUGINS = [
-  ParagraphPlugin.configure({ component: HugeDocumentPlateParagraph }),
-  HeadingPlugin.configure({ component: SelectedPlateHeading }),
+  ParagraphPlugin,
+  nodeView({
+    spec: () => HugeDocumentPlateParagraph.domSpec(),
+    type: ParagraphPlugin.key,
+  }),
+  HeadingPlugin,
+  nodeView({
+    component: SelectedPlateHeading,
+    hydrate: 'eager',
+    type: HeadingPlugin.key,
+  }),
 ];
 
 function useEngineStatistics(
@@ -182,7 +200,7 @@ function PlatePaneContent({
         <EditorContent
           placeholder="Enter some text…"
           spellCheck
-          stages={[hiddenBoundaries()]}
+          features={[hiddenBoundaries()]}
           virtualized={config.chunking}
         />
       </EditorContainer>

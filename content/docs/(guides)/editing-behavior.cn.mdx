@@ -77,31 +77,26 @@ Plate 按以下顺序检查当前块并处理各种情况：
 对于常规拆分后不应保留原类型的块，使用 `splitReset`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppHeadingPlugin = HeadingPlugin.configure({
-  rules: {
-    break: {
+export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: {
       splitReset: true,
-    },
-  },
-});
+    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 对于需要在退出前插入软换行的容器类块，使用 `lineBreak` 和 `deleteExit`。
 
 ```tsx title="plugins.tsx" showLineNumbers
 import { CalloutPlugin } from 'platejs/callout';
+import { withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppCalloutPlugin = CalloutPlugin.configure({
-  rules: {
-    break: {
+export const AppCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { break: {
       default: 'lineBreak',
       empty: 'reset',
       emptyLineEnd: 'deleteExit',
-    },
-  },
-});
+    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
 ```
 
 该提示框在提示框内部保持常规 Enter 换行，空提示框会重置为段落，并在末尾空行后退出。
@@ -122,15 +117,12 @@ Plate 按以下顺序检查折叠选区的 `deleteBackward`：
 对于在合并到前一个块之前应先变为段落的格式化文本块，使用 `start: 'reset'`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppHeadingPlugin = HeadingPlugin.configure({
-  rules: {
-    delete: {
+export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { delete: {
       start: 'reset',
-    },
-  },
-});
+    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 对于需要向父级提升一层的嵌套块，使用 `start: 'lift'`。
@@ -168,29 +160,24 @@ export const QuoteItemPlugin = definePlugin({ key: 'quoteItem', build() { return
 对于段落和标题等文本类块，使用 `removeEmpty: true`。位于必需标题插槽中的标题会保留该插槽。在标题开头按 Enter 后，按一次 `Backspace` 即可将拆分出的标题重新合并回标题中。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppHeadingPlugin = HeadingPlugin.configure({
-  rules: {
-    merge: {
+export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { merge: {
       removeEmpty: true,
-    },
-  },
-});
+    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 对于拥有布局、子节点或包装器的结构化节点，保持 `removeEmpty: false`。表格、行、单元格、列和提示框不应因为合并跨越其边界而消失。
 
 ```tsx title="plugins.tsx" showLineNumbers
 import { CalloutPlugin } from 'platejs/callout';
+import { withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const StableCalloutPlugin = CalloutPlugin.configure({
-  rules: {
-    merge: {
+export const StableCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { merge: {
       removeEmpty: false,
-    },
-  },
-});
+    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
 ```
 
 <Callout>
@@ -204,15 +191,12 @@ export const StableCalloutPlugin = CalloutPlugin.configure({
 对于没有文本内容就不应存在的元素，使用 `normalize.removeEmpty`。链接采用这种配置，因为空链接没有可编辑的意义。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { LinkPlugin } from 'platejs/react';
+import { LinkPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-export const AppLinkPlugin = LinkPlugin.configure({
-  rules: {
-    normalize: {
+export const AppLinkPlugin = withReactExtensions(LinkPlugin, () => [provide(editingRuleFacet, { normalize: {
       removeEmpty: true,
-    },
-  },
-});
+    }, pluginKey: LinkPlugin.key, type: LinkPlugin.key })]);
 ```
 
 保持规范化规则简单明了。如果节点需要更丰富的结构修复，编写收敛的 Plate 修正函数（correction），并通过构造器的根字段 `corrections` 贡献它，使行为显式且可测试。

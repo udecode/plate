@@ -3,13 +3,17 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 import {
   AuthoredPolicyPort,
   type Descendant,
+  domEventFacet,
   hasPlugin,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
+  keymap,
   type NodeKey,
   type Point,
+  provide,
   type Range,
+  slotFacet,
   subscribeEditorViewState,
   rangeEdges,
   rangeStart,
@@ -48,19 +52,18 @@ import {
   buildCommentRootStream,
   resolveCommentAnchor,
 } from '../../../interchange/comment-anchor.internal';
-import {
-  type Editor,
-  toReactPlugin,
-  useEditorRootAreas,
-  useOptionalEditor,
-} from '../../react';
-import { runtimeDecoratorOps } from '../../react/runtime-decorators.internal';
+import { nodeViews } from '../../../react/node-views-feature';
+import { type Editor, useOptionalEditor } from '../../../react/primitives';
+import { withReactExtensions } from '../../../react/react-facets';
+import { runtimeDecoratorOps } from '../../../react/runtime-decorators.internal';
 import {
   isHeldPress,
   isLatePress,
   isStrayClick,
   registerTapOrder,
-} from '../../react/tap-order';
+} from '../../../react/tap-order';
+import { provideViewFeature } from '../../../react/view-features';
+import { useEditorRootAreas } from '../../roots/react/hooks';
 
 type AnnotationPointerEvent = {
   readonly button: number;
@@ -446,32 +449,42 @@ const clearActiveForViewRoot = (editor: Editor): void => {
 
 export { BaseCommentsPlugin };
 /** React plugin for anchored inline comment threads and active selection state. */
-export const CommentsPlugin = toReactPlugin(BaseCommentsPlugin, {
-  slots: { runtimeDecorators: runtimeDecoratorOps },
-  on: createCommentPointerHandlers({
-    clear: (editor) => {
-      clearActiveForViewRoot(editor);
-    },
-    keyAt: (event) =>
-      commentElementAt(event)?.getAttribute('data-comment-id') ?? null,
-    select: ({ editor, event }) => {
-      const ids = commentIdsAt(editor, event);
-      if (ids.length === 0) {
-        clearActiveForViewRoot(editor);
-        return;
-      }
-      commentsSetActive(editor, ids);
-    },
-  }),
-  shortcuts: {
-    comment: {
-      handler: ({ editor }: { readonly editor: Editor }) =>
-        commentsBegin(editor),
-      keys: 'mod+shift+m',
-      readOnly: true,
-    },
-  },
-});
+export const CommentsPlugin =
+  /*#__PURE__*/
+  withReactExtensions(BaseCommentsPlugin, () => [
+    provideViewFeature(nodeViews()),
+    provide(slotFacet, {
+      component: runtimeDecoratorOps,
+      name: 'runtimeDecorators',
+      pluginKey: BaseCommentsPlugin.key,
+    }),
+    provide(domEventFacet, {
+      on: createCommentPointerHandlers({
+        clear: (editor) => {
+          clearActiveForViewRoot(editor);
+        },
+        keyAt: (event) =>
+          commentElementAt(event)?.getAttribute('data-comment-id') ?? null,
+        select: ({ editor, event }) => {
+          const ids = commentIdsAt(editor, event);
+          if (ids.length === 0) {
+            clearActiveForViewRoot(editor);
+            return;
+          }
+          commentsSetActive(editor, ids);
+        },
+      }),
+      pluginKey: BaseCommentsPlugin.key,
+    }),
+    keymap(BaseCommentsPlugin.key, {
+      comment: {
+        handler: ({ editor }: { readonly editor: Editor }) =>
+          commentsBegin(editor),
+        keys: 'mod+shift+m',
+        readOnly: true,
+      },
+    }),
+  ]);
 
 /** Indexed mapping between document block keys, comment groups, and thread IDs. */
 export type CommentThreadIndex = Readonly<{

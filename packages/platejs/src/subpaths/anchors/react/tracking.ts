@@ -10,7 +10,7 @@ import {
   type Step,
   childrenGet,
 } from '../../../core';
-import { anchorTrackingHooks } from '../../react/dom-state';
+import { anchorTrackingHooks } from '../../../react/dom-state';
 
 type Assoc = 'after' | 'before' | 'inward' | 'outward';
 type CustomRange = {

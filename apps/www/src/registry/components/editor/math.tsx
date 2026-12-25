@@ -34,7 +34,6 @@ import {
   MathRules,
 } from 'platejs/math';
 import {
-  toReactPlugin,
   type Editor,
   type EditorElementProps,
   EditorElement,
@@ -42,6 +41,7 @@ import {
   useEditorReadOnly,
   useElement,
   useForeignSurface,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 import TextareaAutosize, {
@@ -902,12 +902,20 @@ function EquationPopoverContent({
 }
 
 export const MathKit = [
-  toReactPlugin(InlineEquationPlugin).configure({
-    component: InlineEquationElement,
+  InlineEquationPlugin.configure({
     inputRules: [MathRules.markdown({ variant: '$' })],
   }),
-  toReactPlugin(EquationPlugin).configure({
-    component: EquationElement,
+  nodeView({
+    component: InlineEquationElement,
+    hydrate: 'eager',
+    type: InlineEquationPlugin.key,
+  }),
+  EquationPlugin.configure({
     inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })],
+  }),
+  nodeView({
+    component: EquationElement,
+    hydrate: 'eager',
+    type: EquationPlugin.key,
   }),
 ];

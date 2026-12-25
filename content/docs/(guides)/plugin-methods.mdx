@@ -257,16 +257,16 @@ Bind an ordinary node component in the same terminal `.configure()` call as
 the descriptor's other consumer overrides.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { ParagraphPlugin } from 'platejs/react';
+import { keymap } from 'platejs';
+import { ParagraphPlugin, withReactExtensions } from 'platejs/react';
 
 import { ParagraphElement } from '@/components/editor/paragraph';
 
-export const AppParagraphPlugin = ParagraphPlugin.configure({
-  component: ParagraphElement,
-  shortcuts: {
+export const AppParagraphPlugin = withReactExtensions(ParagraphPlugin, () => [
+  keymap(ParagraphPlugin.key, {
     toggle: { keys: 'mod+alt+digit0' },
-  },
-});
+  }),
+]).configure({ component: ParagraphElement });
 ```
 
 Component binding preserves the plugin type. Do not assign the node component
@@ -333,24 +333,22 @@ and divergent authoring branches cannot share a name.
 
 ## Add React bindings
 
-Use `toReactPlugin()` in the owning React entrypoint to add React behavior to a reusable
+Use `withReactExtensions()` (with `nodeView()`, `markView()`, `keymap()`, and `provide(...)`) in the owning React entrypoint to add React behavior to a reusable
 headless plugin. App consumers do not insert a
 conversion merely to set a component.
 
 ```tsx title="script-plugin.tsx" showLineNumbers
 import { BaseScriptPlugin } from 'platejs';
-import { EditorLeaf, toReactPlugin } from 'platejs/react';
+import { EditorLeaf, markView, withReactExtensions } from 'platejs/react';
 
-export const ScriptPlugin = toReactPlugin(BaseScriptPlugin, {
-  component: (props) => (
+export const ScriptPlugin = withReactExtensions(BaseScriptPlugin, () => [markView({ component: (props) => (
     <EditorLeaf
       {...props}
       as={props.leaf.script === 'sub' ? 'sub' : 'sup'}
     >
       {props.children}
     </EditorLeaf>
-  ),
-});
+  ), mark: BaseScriptPlugin.key })]);
 ```
 
 The package's React owner publishes `ScriptPlugin`; static/RSC code can bind a

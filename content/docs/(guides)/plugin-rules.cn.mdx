@@ -151,9 +151,10 @@ description: 配置常见的编辑行为。
 ### 配置
 
 ```tsx
-CalloutPlugin.configure({
-  rules: {
-    break: {
+import { withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
+
+withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { break: {
       // 正常按下 Enter 时的操作
       default: 'default' | 'lineBreak' | 'exit' | 'deleteExit',
       
@@ -165,9 +166,7 @@ CalloutPlugin.configure({
 
       // 如果为 true，拆分后的新块将被重置
       splitReset: boolean,
-    },
-  },
-});
+    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
 ```
 
 每个属性控制特定场景：
@@ -198,16 +197,14 @@ CalloutPlugin.configure({
 
 ```tsx
 import { HeadingPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...其他插件
-  HeadingPlugin.configure({
-    rules: {
-      break: {
-        splitReset: true,
-      },
-    },
-  }),
+  HeadingPlugin,
+    provide(editingRuleFacet, { break: {
+            splitReset: true,
+          }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })
 ];
 ```
 
@@ -234,18 +231,16 @@ const plugins = [
 
 ```tsx
 import { CalloutPlugin } from 'platejs/callout';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...其他插件
-  CalloutPlugin.configure({
-    rules: {
-      break: {
-        default: 'lineBreak',
-        empty: 'reset',
-        emptyLineEnd: 'deleteExit',
-      },
-    },
-  }),
+  CalloutPlugin,
+    provide(editingRuleFacet, { break: {
+            default: 'lineBreak',
+            empty: 'reset',
+            emptyLineEnd: 'deleteExit',
+          }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
 ];
 ```
 
@@ -267,19 +262,16 @@ const plugins = [
 **带自定义空块处理的代码块：**
 
 ```tsx
-import { nodeText } from 'platejs';
+import { nodeText, provide, editingRuleFacet } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
   // ...其他插件
-  CodeBlockPlugin.configure({
-    rules: {
-      delete: {
-        empty: ({ node }) =>
-          nodeText(node).length === 0 ? 'reset' : undefined,
-      },
-    },
-  }),
+  CodeBlockPlugin,
+    provide(editingRuleFacet, { delete: {
+            empty: ({ node }) =>
+              nodeText(node).length === 0 ? 'reset' : undefined,
+          }, pluginKey: CodeBlockPlugin.key, type: CodeBlockPlugin.key })
 ];
 ```
 
@@ -304,19 +296,16 @@ const plugins = [
 ### 配置
 
 ```tsx
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
-HeadingPlugin.configure({
-  rules: {
-    delete: {
+withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { delete: {
       // 在块起始处按下 Backspace 时的操作
       start: 'default' | 'reset' | 'lift',
       
       // 在空块中按下 Backspace 时的操作
       empty: 'default' | 'reset',
-    },
-  },
-});
+    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
 ```
 
 每个属性控制特定场景：
@@ -336,14 +325,12 @@ HeadingPlugin.configure({
 
 ```tsx
 import { CalloutPlugin } from 'platejs/callout';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...其他插件
-  CalloutPlugin.configure({
-    rules: {
-      delete: { start: 'reset' },
-    },
-  }),
+  CalloutPlugin,
+    provide(editingRuleFacet, { delete: { start: 'reset' }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
 ];
 ```
 
@@ -365,17 +352,15 @@ const plugins = [
 
 ```tsx
 import { ListPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...其他插件
-  ListPlugin.configure({
-    rules: {
-      delete: {
-        start: ({ node }) =>
-          node.listStyle ? 'reset' : undefined,
-      },
-    },
-  }),
+  ListPlugin,
+    provide(editingRuleFacet, { delete: {
+            start: ({ node }) =>
+              node.listStyle ? 'reset' : undefined,
+          }, pluginKey: ListPlugin.key, type: ListPlugin.key })
 ];
 ```
 
@@ -400,14 +385,13 @@ const plugins = [
 ### 配置
 
 ```tsx
-ParagraphPlugin.configure({
-  rules: {
-    merge: {
+import { withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
+
+withReactExtensions(ParagraphPlugin, () => [provide(editingRuleFacet, { merge: {
       // 合并时是否移除空块
       removeEmpty: boolean,
-    },
-  },
-});
+    }, pluginKey: ParagraphPlugin.key, type: ParagraphPlugin.key })]);
 ```
 
 ### 示例
@@ -447,14 +431,12 @@ const plugins = [
 
 ```tsx
 import { CalloutPlugin } from 'platejs/callout';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...其他插件
-  CalloutPlugin.configure({
-    rules: {
-      merge: { removeEmpty: false }, // 默认
-    },
-  }),
+  CalloutPlugin,
+    provide(editingRuleFacet, { merge: { removeEmpty: false }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
 ];
 ```
 
@@ -533,14 +515,13 @@ Plate 的默认值为 `true`，因为默认块（段落）是一等公民，而 
 ### 配置
 
 ```tsx
-LinkPlugin.configure({
-  rules: {
-    normalize: {
+import { withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
+
+withReactExtensions(LinkPlugin, () => [provide(editingRuleFacet, { normalize: {
       // 是否移除空文本节点
       removeEmpty: boolean,
-    },
-  },
-});
+    }, pluginKey: LinkPlugin.key, type: LinkPlugin.key })]);
 ```
 
 ### 示例
@@ -549,14 +530,12 @@ LinkPlugin.configure({
 
 ```tsx
 import { LinkPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...其他插件
-  LinkPlugin.configure({
-    rules: {
-      normalize: { removeEmpty: true },
-    },
-  }),
+  LinkPlugin,
+    provide(editingRuleFacet, { normalize: { removeEmpty: true }, pluginKey: LinkPlugin.key, type: LinkPlugin.key })
 ];
 ```
 
@@ -586,23 +565,19 @@ const plugins = [
 把 resolver 放在需要条件判断的具体行为上：
 
 ```tsx
-import { nodeText } from 'platejs';
+import { nodeText, provide, editingRuleFacet } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
   // ...其他插件
-  CodeBlockPlugin.configure({
-    rules: {
-      delete: {
-        empty: ({ node }) =>
-          nodeText(node).length === 0 ? 'reset' : undefined,
-      },
-      merge: {
-        removeEmpty: ({ node }) =>
-          node.keepDuringMerge ? false : undefined,
-      },
-    },
-  }),
+  CodeBlockPlugin,
+    provide(editingRuleFacet, { delete: {
+            empty: ({ node }) =>
+              nodeText(node).length === 0 ? 'reset' : undefined,
+          }, merge: {
+            removeEmpty: ({ node }) =>
+              node.keepDuringMerge ? false : undefined,
+          }, pluginKey: CodeBlockPlugin.key, type: CodeBlockPlugin.key })
 ];
 ```
 
@@ -630,20 +605,17 @@ editor.update((tx) => tx.codeBlock.unwrap());
 
 ```tsx
 import { HeadingPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...其他插件
-  HeadingPlugin.configure({
-    rules: {
-      break: {
-        empty: 'reset',
-        splitReset: true,
-      },
-      delete: {
-        start: 'reset',
-      },
-    },
-  }),
+  HeadingPlugin,
+    provide(editingRuleFacet, { break: {
+            empty: 'reset',
+            splitReset: true,
+          }, delete: {
+            start: 'reset',
+          }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })
 ];
 ```
 
@@ -718,14 +690,13 @@ Command handler 对不属于自己的情况返回 `false`，对已处理的情�
 ### 配置
 
 ```tsx
-BoldPlugin.configure({
-  rules: {
-    selection: {
+import { withReactExtensions } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
+
+withReactExtensions(BoldPlugin, () => [provide(editingRuleFacet, { selection: {
       // 定义边界处的选择行为
       affinity: 'default' | 'directional' | 'outward' | 'hard',
-    },
-  },
-});
+    }, pluginKey: BoldPlugin.key, type: BoldPlugin.key })]);
 ```
 
 ### 亲和性选项
@@ -760,14 +731,12 @@ BoldPlugin.configure({
 
 ```tsx
 import { BoldPlugin } from 'platejs/react';
+import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
   // ...其他插件
-  BoldPlugin.configure({
-    rules: {
-      selection: { affinity: 'directional' },
-    },
-  }),
+  BoldPlugin,
+    provide(editingRuleFacet, { selection: { affinity: 'directional' }, pluginKey: BoldPlugin.key, type: BoldPlugin.key })
 ];
 ```
 

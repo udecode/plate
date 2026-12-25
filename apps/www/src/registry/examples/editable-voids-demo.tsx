@@ -18,6 +18,7 @@ import {
   useEditorHistory,
   useEditorSelector,
   useForeignSurface,
+  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -325,7 +326,12 @@ export default function EditableVoidsDemo() {
     initialValue: editableVoidsValue,
     plugins: [
       ...TextKit,
-      EditableVoidPlugin.configure({ component: EditableVoidElement }),
+      EditableVoidPlugin,
+      nodeView({
+        component: EditableVoidElement,
+        hydrate: 'eager',
+        type: EditableVoidPlugin.key,
+      }),
     ],
   });
 

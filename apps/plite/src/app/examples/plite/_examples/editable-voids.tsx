@@ -11,7 +11,7 @@ import {
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
+  nodeViews,
   EditorContent,
   type RenderVoidProps,
   EditorRoot,
@@ -120,7 +120,7 @@ const EditableVoidsExample = () => {
 
   const stages = useMemo(
     () => [
-      registryWidgetAdapter({
+      nodeViews({
         components: { 'editable-void': EditableVoid },
       }),
     ],
@@ -137,7 +137,7 @@ const EditableVoidsExample = () => {
         <EditorContent
           placeholder="Enter some text..."
           domSpec={EDITABLE_VOIDS_DOM_SPEC}
-          stages={stages}
+          features={stages}
         />
       </EditorRoot>
     </EditableVoidIdContext.Provider>

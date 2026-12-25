@@ -11,11 +11,10 @@ description: 绘制瞬时范围并保留应用持有的范围标识。
 
 ```tsx title="search-editor.tsx" showLineNumbers
 import { BaseFindPlugin, findSearch } from 'platejs/find';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { EditorContent, EditorRoot, useCreateEditor, withReactExtensions } from 'platejs/react';
+import { provide, decorationFacet } from 'platejs';
 
-const FindPlugin = BaseFindPlugin.configure({
-  decorate: { attributes: { className: 'rounded bg-yellow-200' } },
-});
+const FindPlugin = withReactExtensions(BaseFindPlugin, () => [provide(decorationFacet, { decorate: { attributes: { className: 'rounded bg-yellow-200' } }, pluginKey: BaseFindPlugin.key })]);
 
 export function SearchEditor() {
   const editor = useCreateEditor({ plugins: [FindPlugin] });

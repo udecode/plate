@@ -136,7 +136,7 @@ export function resolveTextHostPoint(
           vh.parentNode
         ) {
           const next = vh.nextSibling;
-          if (next?.nodeType === 3) return [next, 0];
+          if (isTextDOM(next)) return [next, 0];
           const s =
             next?.nodeType === 1 && isTextHost(next as Element)
               ? stringHost(next as Element)
@@ -201,11 +201,11 @@ export const isIdleEl = (
 ) => !el || el === doc?.body || el === doc?.documentElement;
 
 export const withClass = (cls: string, className?: string) =>
-  className
-    ? className.split(/\s+/).includes(cls)
+  !className
+    ? cls
+    : className.split(/\s+/).includes(cls)
       ? className
-      : `${cls} ${className}`
-    : cls;
+      : `${cls} ${className}`;
 
 export const withEditorClass = (className?: string) =>
   withClass('editor-editor', className);

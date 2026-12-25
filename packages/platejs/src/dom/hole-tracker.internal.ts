@@ -61,16 +61,16 @@ export const extractWidgetParts = (el: EditorDomElement) => {
       )) {
         if (c.closest(`[${ATTR_WIDGET_KEY}]`) !== el) continue;
         const lp = logicalParentOf(c);
+        const elemEl = c.closest(`[${ATTR_NODE}="element"]`);
+        const elemKey = elemEl && getAttr(elemEl, ATTR_NODE_KEY);
         if (
-          lp &&
-          lp !== el &&
-          (!ownerKey || getAttr(lp, ATTR_WIDGET_KEY) !== ownerKey)
+          (lp &&
+            lp !== el &&
+            (!ownerKey || getAttr(lp, ATTR_WIDGET_KEY) !== ownerKey)) ||
+          (elemKey && ownerKey && elemKey !== ownerKey)
         ) {
           continue;
         }
-        const elemEl = c.closest(`[${ATTR_NODE}="element"]`);
-        const elemKey = elemEl ? getAttr(elemEl, ATTR_NODE_KEY) : null;
-        if (elemKey && ownerKey && elemKey !== ownerKey) continue;
         contentDOM = c;
         break;
       }

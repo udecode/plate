@@ -480,7 +480,10 @@ export const BaseLineHeightPlugin =
 export const BaseParagraphBorderPlugin =
   /*#__PURE__*/
   definePlugin({
-    build: () => [
+    options: {
+      targetPlugins: undefined as readonly unknown[] | undefined,
+    },
+    build: ({ options }) => [
       provide(injectFacet, {
         inject: {
           nodeProps: {
@@ -553,6 +556,9 @@ export const BaseParagraphBorderPlugin =
           },
         },
         pluginKey: 'paragraphBorder',
+        ...(options.targetPlugins?.length
+          ? { targetPlugins: resolveTargetKeys(options.targetPlugins) }
+          : {}),
       }),
     ],
     key: 'paragraphBorder',
@@ -562,7 +568,10 @@ export const BaseParagraphBorderPlugin =
 export const BaseParagraphShadingPlugin =
   /*#__PURE__*/
   definePlugin({
-    build: () => [
+    options: {
+      targetPlugins: undefined as readonly unknown[] | undefined,
+    },
+    build: ({ options }) => [
       provide(injectFacet, {
         inject: {
           nodeProps: {
@@ -580,6 +589,9 @@ export const BaseParagraphShadingPlugin =
           },
         },
         pluginKey: 'paragraphShading',
+        ...(options.targetPlugins?.length
+          ? { targetPlugins: resolveTargetKeys(options.targetPlugins) }
+          : {}),
       }),
     ],
     key: 'paragraphShading',
