@@ -57,10 +57,9 @@ export {
   type KernelLawReport,
   type KernelLawRunOptions,
   type KernelLawStats,
-  type KernelLawStatus,
   type KernelLawViolation,
   type LawException,
-} from './laws/engine';
+} from './laws/types';
 
 /**
  * Create a headless Plate editor initialized from a hyperscript test fixture.

@@ -256,7 +256,6 @@
         "platejs#source-hash:partition:details",
         "platejs#source-hash:partition:mention",
         "platejs#source-hash:partition:react",
-        "platejs#source-hash:partition:sync",
         "platejs#source-hash:partition:table",
         "source-hash:partition:device",
         "source-hash:test-harness",
