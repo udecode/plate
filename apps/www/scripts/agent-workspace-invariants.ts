@@ -468,6 +468,76 @@ const SEMANTIC_ALPHA_RE =
 const FOCUS_RING_KILL_RE = /\b(?:focus(?:-visible)?:ring-0|no-focus-ring)\b/u;
 const GUEST_STORE_SPEC_RE =
   /^(?:@\/lib\/guest-store(?:\/.*)?|\.\.?\/(?:.*\/)?guest-store(?:\/.*)?)$/u;
+const FORBIDDEN_ROOM_SEED_SPEC_RE =
+  /(?:^|\/)(?:agent-workspace-presets|agent-live-blocks-client|artifact-sandbox|chat-doc-artifact-presets|live-block-presets)(?:\.[cm]?[jt]sx?)?$/u;
+const FORBIDDEN_ISOMORPHIC_PACKAGES = new Set([
+  'platejs/react',
+  'platejs/sync/react',
+  'react',
+  'react-dom',
+]);
+const USE_CLIENT_DIRECTIVE_RE =
+  /^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*['"]use client['"]\s*;?/u;
+
+const resolveAgentImportFile = (
+  fromFile: string,
+  spec: string
+): string | null => {
+  if (spec.startsWith('@/')) {
+    const base = resolve(AGENT_SRC_DIR, spec.slice(2));
+    for (const candidate of [
+      base,
+      `${base}.ts`,
+      `${base}.tsx`,
+      resolve(base, 'index.ts'),
+      resolve(base, 'index.tsx'),
+    ]) {
+      if (existsSync(candidate)) return candidate;
+    }
+    return null;
+  }
+  return resolveRelativeFile(fromFile, spec);
+};
+
+const findIsomorphicSeedViolation = (
+  entryFile: string,
+  readSource: (file: string) => string = (file) => readFileSync(file, 'utf-8'),
+  resolveLocal: (
+    fromFile: string,
+    spec: string
+  ) => string | null = resolveAgentImportFile
+): readonly string[] | null => {
+  const visited = new Set<string>();
+  const queue: Array<{ file: string; trail: readonly string[] }> = [
+    { file: entryFile, trail: [entryFile] },
+  ];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || visited.has(current.file)) continue;
+    visited.add(current.file);
+
+    const source = readSource(current.file);
+    if (USE_CLIENT_DIRECTIVE_RE.test(source)) {
+      return [...current.trail, "'use client'"];
+    }
+    for (const spec of extractRuntimeSpecifiers(source)) {
+      if (
+        FORBIDDEN_ISOMORPHIC_PACKAGES.has(spec) ||
+        spec.startsWith('platejs/react/') ||
+        spec.startsWith('platejs/sync/react/') ||
+        spec.startsWith('react/') ||
+        spec.startsWith('react-dom/')
+      ) {
+        return [...current.trail, spec];
+      }
+      const next = resolveLocal(current.file, spec);
+      if (next && !visited.has(next)) {
+        queue.push({ file: next, trail: [...current.trail, next] });
+      }
+    }
+  }
+  return null;
+};
 
 const isNonValueStorageIdentifier = (node: ts.Identifier): boolean => {
   const { parent } = node;
@@ -519,7 +589,9 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
     customEventBus: false,
     focusRingKill: false,
     guestStoreImport: false,
+    rawImeIsComposing: false,
     rawWebStorage: false,
+    roomSeedDuplicate: false,
     semanticAlpha: false,
   };
 
@@ -536,10 +608,14 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
     if (
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
       node.moduleSpecifier &&
-      ts.isStringLiteral(node.moduleSpecifier) &&
-      GUEST_STORE_SPEC_RE.test(node.moduleSpecifier.text)
+      ts.isStringLiteral(node.moduleSpecifier)
     ) {
-      hits.guestStoreImport = true;
+      if (GUEST_STORE_SPEC_RE.test(node.moduleSpecifier.text)) {
+        hits.guestStoreImport = true;
+      }
+      if (FORBIDDEN_ROOM_SEED_SPEC_RE.test(node.moduleSpecifier.text)) {
+        hits.roomSeedDuplicate = true;
+      }
     }
 
     if (ts.isCallExpression(node)) {
@@ -552,10 +628,14 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
         (isDynamicImport || isRequire) &&
         firstArg &&
         (ts.isStringLiteral(firstArg) ||
-          ts.isNoSubstitutionTemplateLiteral(firstArg)) &&
-        GUEST_STORE_SPEC_RE.test(firstArg.text)
+          ts.isNoSubstitutionTemplateLiteral(firstArg))
       ) {
-        hits.guestStoreImport = true;
+        if (GUEST_STORE_SPEC_RE.test(firstArg.text)) {
+          hits.guestStoreImport = true;
+        }
+        if (FORBIDDEN_ROOM_SEED_SPEC_RE.test(firstArg.text)) {
+          hits.roomSeedDuplicate = true;
+        }
       }
     }
 
@@ -566,6 +646,31 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
         (ts.isPropertyAccessExpression(expr) &&
           expr.name.text === 'CustomEvent');
       if (isCustomEvent) hits.customEventBus = true;
+    }
+
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === 'isComposing'
+    ) {
+      hits.rawImeIsComposing = true;
+    } else if (
+      ts.isElementAccessExpression(node) &&
+      (ts.isStringLiteral(node.argumentExpression) ||
+        ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)) &&
+      node.argumentExpression.text === 'isComposing'
+    ) {
+      hits.rawImeIsComposing = true;
+    } else if (
+      ts.isBindingElement(node) &&
+      ts.isObjectBindingPattern(node.parent) &&
+      ((node.propertyName &&
+        ts.isIdentifier(node.propertyName) &&
+        node.propertyName.text === 'isComposing') ||
+        (!node.propertyName &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === 'isComposing'))
+    ) {
+      hits.rawImeIsComposing = true;
     }
 
     if (
@@ -609,9 +714,11 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
 {
   const syntheticBad = scanAgentSourceViolations(`
     import '@/lib/guest-store/threads';
+    import { createPricingLiveBlockSpec } from '@/lib/agent-workspace-presets';
     const cls = 'pointer-coarse:min-h-9 text-foreground/75 focus-visible:ring-0';
     window.localStorage.setItem('a', 'b');
     window.dispatchEvent(new CustomEvent('plate-agent-modality-updated'));
+    const badIme = event.nativeEvent.isComposing;
   `);
   const syntheticDynamic = scanAgentSourceViolations(`
     export const load = () => import('@/lib/guest-store/modalities');
@@ -620,13 +727,41 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
     export const load = () => require('./guest-store/storage');
   `);
   const syntheticClean = scanAgentSourceViolations(`
-    // localStorage CustomEvent pointer-coarse:min-h-9 text-foreground/75 focus-visible:ring-0
+    // localStorage CustomEvent pointer-coarse:min-h-9 text-foreground/75 focus-visible:ring-0 event.isComposing
     /* import '@/lib/guest-store/threads'; */
+    import { buildInitialAgentDesignDoc } from '@/lib/modality-seed-docs';
     import { getAgentWorkspaceSession } from '@/lib/session/agent-workspace-session';
+    import { isComposingKeyEvent } from 'platejs/dom';
+    type KeyLike = { isComposing?: boolean; key: string };
+    const checkIme = (e: KeyLike) => isComposingKeyEvent(e);
     const label = 'Do not use localStorage directly';
     const cls = 'h-(--control-h-default) text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring';
-    export { getAgentWorkspaceSession, label, cls };
+    export { buildInitialAgentDesignDoc, checkIme, getAgentWorkspaceSession, label, cls };
   `);
+  const syntheticDestructuredIme = scanAgentSourceViolations(`
+    const f = (event: KeyboardEvent) => { const { isComposing } = event; return isComposing; };
+    export { f };
+  `);
+  const syntheticRelativeRoomSeed = scanAgentSourceViolations(`
+    import { buildInitialAgentDesignDoc } from '../../lib/agent-live-blocks-client';
+    export { buildInitialAgentDesignDoc };
+  `);
+  const syntheticIsoFiles: Readonly<Record<string, string>> = {
+    '/iso/client-hop.ts': "'use client';\nexport const x = 1;",
+    '/iso/entry-bad.ts': "import { x } from './client-hop';\nexport { x };",
+    '/iso/entry-ok.ts':
+      "import type { Editor } from 'platejs';\nexport type T = Editor;",
+  };
+  const isoBad = findIsomorphicSeedViolation(
+    '/iso/entry-bad.ts',
+    (f) => syntheticIsoFiles[f] ?? '',
+    (_from, spec) => (spec === './client-hop' ? '/iso/client-hop.ts' : null)
+  );
+  const isoOk = findIsomorphicSeedViolation(
+    '/iso/entry-ok.ts',
+    (f) => syntheticIsoFiles[f] ?? '',
+    () => null
+  );
   check(
     'calibration-agent-app-shell-detectors',
     'calibration:agent-app-shell',
@@ -636,6 +771,13 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
       syntheticBad.semanticAlpha &&
       syntheticBad.focusRingKill &&
       syntheticBad.guestStoreImport &&
+      syntheticBad.rawImeIsComposing &&
+      syntheticBad.roomSeedDuplicate &&
+      syntheticDestructuredIme.rawImeIsComposing &&
+      syntheticRelativeRoomSeed.roomSeedDuplicate &&
+      isoBad !== null &&
+      isoBad.at(-1) === "'use client'" &&
+      isoOk === null &&
       syntheticDynamic.guestStoreImport &&
       syntheticRequire.guestStoreImport &&
       !syntheticClean.rawWebStorage &&
@@ -643,7 +785,9 @@ const scanAgentSourceViolations = (source: string, filename = 'input.tsx') => {
       !syntheticClean.bespokeCoarseSizing &&
       !syntheticClean.semanticAlpha &&
       !syntheticClean.focusRingKill &&
-      !syntheticClean.guestStoreImport,
+      !syntheticClean.guestStoreImport &&
+      !syntheticClean.rawImeIsComposing &&
+      !syntheticClean.roomSeedDuplicate,
     `Agent app-shell AST detector calibration failed: bad=${JSON.stringify(syntheticBad)}, dynamic=${JSON.stringify(syntheticDynamic)}, require=${JSON.stringify(syntheticRequire)}, clean=${JSON.stringify(syntheticClean)}`,
     'Fix syntax-aware AST detectors in agent-workspace-invariants.ts.'
   );
@@ -708,6 +852,8 @@ if (HAS_AGENT_APP) {
   const eventBusViolations: string[] = [];
   const guestStoreViolations: string[] = [];
   const chromeViolations: string[] = [];
+  const rawImeViolations: string[] = [];
+  const roomSeedViolations: string[] = [];
 
   for (const abs of guardedFiles) {
     const rel = relFromAgent(abs);
@@ -723,6 +869,14 @@ if (HAS_AGENT_APP) {
 
     if (hits.customEventBus) {
       eventBusViolations.push(rel);
+    }
+
+    if (hits.rawImeIsComposing) {
+      rawImeViolations.push(rel);
+    }
+
+    if (rel === 'server/sync/room-seeding.ts' && hits.roomSeedDuplicate) {
+      roomSeedViolations.push(rel);
     }
 
     const allowedGuestStore =
@@ -766,6 +920,38 @@ if (HAS_AGENT_APP) {
     guestStoreViolations.length === 0,
     `Direct guest-store imports outside session/transport boundary: ${guestStoreViolations.join(', ')}`,
     'Import guest persistence only through src/lib/session or src/lib/transport.'
+  );
+
+  check(
+    'agent-shell-no-raw-ime-iscomposing',
+    'agent-app:raw-ime-iscomposing',
+    rawImeViolations.length === 0,
+    `Raw .isComposing property access found in Agent app: ${rawImeViolations.join(', ')}`,
+    "Use isComposingKeyEvent(event) from 'platejs/dom' so Safari/Android keyCode 229 and key === 'Process' IME composition events are guarded."
+  );
+
+  const seedBoundaryEntries = [
+    'lib/modality-seed-docs.ts',
+    'server/sync/room-seeding.ts',
+  ] as const;
+  const isomorphicSeedLeaks: string[] = [];
+  for (const relEntry of seedBoundaryEntries) {
+    const leak = findIsomorphicSeedViolation(resolve(AGENT_SRC_DIR, relEntry));
+    if (leak) {
+      isomorphicSeedLeaks.push(
+        `${relEntry}: ${leak.map((part) => (part.startsWith(AGENT_SRC_DIR) ? relFromAgent(part) : part)).join(' -> ')}`
+      );
+    }
+  }
+
+  check(
+    'agent-seed-single-source-of-truth',
+    'agent-app:seed-single-source-of-truth',
+    roomSeedViolations.length === 0 && isomorphicSeedLeaks.length === 0,
+    roomSeedViolations.length > 0
+      ? `Server room-seeding.ts imports client preset/sandbox modules or duplicates seeded data: ${roomSeedViolations.join(', ')}`
+      : `Isomorphic seed boundary leaked client/React runtime: ${isomorphicSeedLeaks.join('; ')}`,
+    'Source all seeded artifact and modality documents from pure isomorphic src/lib/modality-seed-docs.ts (and src/lib/slides-deck-plugin.ts) with zero client/React transitive imports.'
   );
 
   const globalsCss = readFileSync(
@@ -849,6 +1035,8 @@ const AGENT_APP_SHELL_LAWS = [
   'agent-shell-no-raw-web-storage',
   'agent-shell-no-custom-event-bus',
   'agent-shell-single-guest-store-boundary',
+  'agent-shell-no-raw-ime-iscomposing',
+  'agent-seed-single-source-of-truth',
   'agent-shell-touch-tokens-and-contrast',
   'agent-shell-atomic-signout',
   'agent-sync-fail-closed-ws-auth',
