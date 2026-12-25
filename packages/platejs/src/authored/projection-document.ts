@@ -379,3 +379,56 @@ export function projectAuthoredDocument(
     pending: suggestions.length + pendingInlineIds.size,
   });
 }
+
+const hasInlineAuthoredCandidate = (nodes: readonly Descendant[]): boolean => {
+  for (const node of nodes) {
+    const rec = node as Record<string, unknown>;
+    if (
+      rec.authored !== undefined ||
+      rec.suggestion === true ||
+      rec.type === 'suggestion'
+    ) {
+      return true;
+    }
+    for (const key of Object.keys(rec)) {
+      if (key.startsWith('suggestion_') && rec[key] !== undefined) {
+        return true;
+      }
+    }
+    if (isElementNode(node) && hasInlineAuthoredCandidate(node.children)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Checks whether a document carries any unsettled pending authored suggestions
+ * (accounting for `authored-verdicts`, empty marks, element-level suggestions,
+ * `records.suggestions`, and named roots).
+ */
+export function hasPendingAuthoredDocument(doc: DocumentValue): boolean {
+  const hasRecordCandidate =
+    (doc.records?.suggestions !== undefined &&
+      Object.keys(doc.records.suggestions).length > 0) ||
+    (doc.records?.['authored-changes'] !== undefined &&
+      Object.keys(doc.records['authored-changes']).length > 0) ||
+    (doc.records?.['authored-contexts'] !== undefined &&
+      Object.keys(doc.records['authored-contexts']).length > 0);
+
+  if (
+    !hasRecordCandidate &&
+    !hasInlineAuthoredCandidate(doc.children) &&
+    !(
+      doc.roots &&
+      Object.values(doc.roots).some(
+        (rootNodes) =>
+          Array.isArray(rootNodes) && hasInlineAuthoredCandidate(rootNodes)
+      )
+    )
+  ) {
+    return false;
+  }
+
+  return projectAuthoredDocument(doc, { projection: 'accepted' }).pending > 0;
+}

@@ -1,4 +1,10 @@
 import { isElementNode } from '../../../core';
+import {
+  assertDetachedPlugins,
+  resolveFormatProjection,
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../../interchange/conversion-laws';
 import type { RootContent } from '../mdast';
 import type {
   MarkdownDiagnostic,
@@ -11,12 +17,6 @@ import type {
   MarkdownSpanSerializeResult,
   SerializeMarkdownPreservingSpansInput,
 } from '../types';
-import {
-  assertDetachedPlugins,
-  resolveFormatProjection,
-  resolveLossPolicy,
-  resolveTextParseLimits,
-} from './conversionLaws';
 import {
   dequal,
   type Descendant,

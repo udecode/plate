@@ -15,6 +15,10 @@ import {
   editorHtmlTransfers,
   reportTransferError,
 } from '../core/transfer-formats';
+import {
+  partitionErrorFirstDiagnostics,
+  resolveLossPolicy,
+} from '../interchange/conversion-laws';
 import { restoreAppleConvertedSpaces } from './html-dom.internal';
 import { words } from './html-scan';
 import { decodeCompiledHtml, prepareHtmlDocument } from './htmlDecode.internal';
@@ -40,7 +44,6 @@ import { prepareNotionClipboardHtml } from './notionClipboard.internal';
 import type {
   HtmlDiagnostic,
   HtmlEditorParseOptions,
-  HtmlErrorDiagnostic,
   HtmlSerializeResult,
   HtmlSliceParseResult,
   HtmlWarningDiagnostic,
@@ -74,20 +77,11 @@ const mappings = (editor: Editor) => {
   return next;
 };
 
-export function checkPolicy(policy?: 'allow' | 'reject') {
-  if (policy !== undefined && policy !== 'allow' && policy !== 'reject') {
-    throw new TypeError('lossPolicy must be "allow" or "reject".');
-  }
-  return policy ?? 'reject';
-}
-
 const finish = (diagnostics: HtmlDiagnostic[]) => {
-  const first = diagnostics.find(
-    (item): item is HtmlErrorDiagnostic => item.severity === 'error'
-  );
-  return first
+  const partitioned = partitionErrorFirstDiagnostics(diagnostics);
+  return partitioned
     ? ({
-        diagnostics: [first, ...diagnostics.filter((d) => d !== first)],
+        diagnostics: partitioned,
         ok: false,
       } as const)
     : ({
@@ -123,7 +117,7 @@ export function parseMapped(
   options?: HtmlEditorParseOptions,
   transfer?: Transfer
 ): HtmlSliceParseResult | null | undefined {
-  const policy = checkPolicy(options?.lossPolicy);
+  const policy = resolveLossPolicy(options?.lossPolicy);
   const { artifact, getFormatContext, state } = mappings(editor);
   const admitsMathml = artifact.matcherIndex.tags.has('math');
   const raw = transfer?.snapshot.getData('text/html');

@@ -396,10 +396,22 @@ export function WorkspaceMigratorWorkbench({
   const [isFileListOpen, setIsFileListOpen] = React.useState(false);
   const [isDownloaded, setIsDownloaded] = React.useState(false);
   const [isDragging, setIsDragging] = React.useState(false);
+  const [isImporting, setIsImporting] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const canvasRef = React.useRef<HTMLDivElement | null>(null);
   const runRef = React.useRef(0);
   const wasSheetOpenRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!isDragging) return undefined;
+    const clear = () => setIsDragging(false);
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('drop', clear);
+    };
+  }, [isDragging]);
 
   React.useEffect(() => {
     if (!isDownloaded) return undefined;
@@ -480,8 +492,11 @@ export function WorkspaceMigratorWorkbench({
     runRef.current += 1;
     setUploadName(nextUploadName);
     setStage(null);
+    setIsImporting(false);
     setIsDownloaded(false);
     setIsMarkupVisible(false);
+    setIsReviewOpen(false);
+    setIsFileListOpen(false);
     setReviewedIds(new Set());
     openFile(null);
     return runRef.current;
@@ -492,11 +507,13 @@ export function WorkspaceMigratorWorkbench({
     run: number,
     sourcePath: string | null
   ) => {
+    setIsImporting(true);
     void Promise.resolve(input)
       .then((value) => migrateWorkspace(value))
       .then(
         (nextReport) => {
           if (runRef.current !== run) return;
+          setIsImporting(false);
           if (nextReport.documents.length + nextReport.records.length === 0) {
             setStage({ error: 'There are no pages or databases in it.' });
             return;
@@ -506,6 +523,7 @@ export function WorkspaceMigratorWorkbench({
         },
         (error: unknown) => {
           if (runRef.current !== run) return;
+          setIsImporting(false);
           setStage({
             error:
               error instanceof Error
@@ -528,12 +546,22 @@ export function WorkspaceMigratorWorkbench({
   };
 
   const dropFiles = (transfer: DataTransfer) => {
-    const entries = Array.from(transfer.items).flatMap(
-      (item) => item.webkitGetAsEntry() ?? []
+    const entries = Array.from(transfer.items ?? []).flatMap((item) =>
+      typeof item.webkitGetAsEntry === 'function'
+        ? (item.webkitGetAsEntry() ?? [])
+        : []
     );
+    if (entries.length > 0) {
+      uploadFiles(
+        Promise.all(entries.map(readEntry)).then((picked) => picked.flat()),
+        entries.map(({ name }) => name)
+      );
+      return;
+    }
+    const files = Array.from(transfer.files ?? []);
     uploadFiles(
-      Promise.all(entries.map(readEntry)).then((picked) => picked.flat()),
-      entries.map(({ name }) => name)
+      Promise.resolve(files.map((file) => ({ file, path: file.name }))),
+      files.map(({ name }) => name)
     );
   };
 
@@ -569,10 +597,13 @@ export function WorkspaceMigratorWorkbench({
     if (preset && uploadName === null) {
       return (
         <Button
+          aria-busy={isImporting || undefined}
           className={buttonClassName}
-          onClick={() =>
-            importWorkspace(preset.makeInput(), runRef.current, selectedPath)
-          }
+          disabled={isImporting}
+          onClick={() => {
+            runRef.current += 1;
+            importWorkspace(preset.makeInput(), runRef.current, selectedPath);
+          }}
           type="button"
         >
           Import {plural(sourceFiles.length, 'file')}
@@ -603,9 +634,11 @@ export function WorkspaceMigratorWorkbench({
       ? `Exported ${imported.exportedName}`
       : `${getImportSummary(imported.report)} imported`
     : failure === null
-      ? uploadName === null
-        ? `${sourceLabel} · ${plural(sourceFiles.length, 'file')} ready to import`
-        : `Importing ${sourceLabel}`
+      ? isImporting
+        ? `Importing ${sourceLabel}`
+        : uploadName === null
+          ? `${sourceLabel} · ${plural(sourceFiles.length, 'file')} ready to import`
+          : `Importing ${sourceLabel}`
       : `${sourceLabel} was not imported`;
 
   return (
@@ -622,12 +655,15 @@ export function WorkspaceMigratorWorkbench({
         }
       }}
       onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
         setIsDragging(true);
       }}
       onDrop={(event) => {
-        event.preventDefault();
         setIsDragging(false);
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
         dropFiles(event.dataTransfer);
       }}
     >

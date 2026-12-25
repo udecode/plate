@@ -1,4 +1,11 @@
 import { isElementNode } from '../../../core';
+import {
+  assertErrorFirstDiagnostics,
+  assertOptionsObject,
+  repairLocation,
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../../interchange/conversion-laws';
 import { mdastToSlate } from '../deserializer/mdastToSlate';
 import type { Nodes, Root } from '../mdast';
 import type {
@@ -11,13 +18,6 @@ import type {
   MarkdownSliceParseResult,
   MdRoot,
 } from '../types';
-import {
-  assertErrorFirstDiagnostics,
-  assertOptionsObject,
-  repairLocation,
-  resolveLossPolicy,
-  resolveTextParseLimits,
-} from './conversionLaws';
 import {
   ContentSlice,
   type Descendant,

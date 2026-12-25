@@ -40,6 +40,30 @@ export const steps = [
     ),
   },
   {
+    name: 'conversion-invariants',
+    cores: 1,
+    land: true,
+    light: true,
+    invariant:
+      'HTML, Markdown, DOCX, and Plain Text share one interchange/conversion-laws.ts owner with upfront TypeError validation parity, verdict-aware authored projection enforcement, lossless-vs-lossy safety and seeded HTML round-trips, and workspace-migrator review oracle parity.',
+    fix: "Fix packages/platejs/src/{interchange/conversion-laws.ts,authored/projection-document.ts,html/,markdown/,docx/,features/basic/plain-text.ts,workspace/migrator/} or apps/www/src/registry/components/editor/{import-toolbar-button,workspace-migrator*}.ts(x); debug with pnpm check:conversion-invariants --case='<id>' or --seed=<n>",
+    affected: runsScript(
+      'packages/platejs/scripts/conversion-invariants.ts',
+      'packages/platejs/src/interchange/conversion-laws.ts',
+      'packages/platejs/src/authored/projection-document.ts',
+      'packages/platejs/src/html/',
+      'packages/platejs/src/markdown/',
+      'packages/platejs/src/docx/',
+      'packages/platejs/src/features/basic/plain-text.ts',
+      'packages/platejs/src/workspace/migrator/',
+      'apps/www/src/registry/components/editor/import-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/workspace-migrator.tsx',
+      'apps/www/src/registry/components/editor/workspace-migrator-review.ts',
+      'apps/www/src/registry/components/editor/workspace-migrator-document.tsx',
+      'apps/www/src/registry/examples/values/workspace-migrator-presets.ts'
+    ),
+  },
+  {
     name: 'table-grid',
     cores: 4,
     invariant:

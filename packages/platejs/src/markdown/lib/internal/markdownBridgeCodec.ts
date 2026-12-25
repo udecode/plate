@@ -1,9 +1,9 @@
+import { assertDetachedPlugins } from '../../../interchange/conversion-laws';
 import type {
   MarkdownBridgeCodecOptions,
   MarkdownParseOptions,
   MarkdownSerializeOptions,
 } from '../types';
-import { assertDetachedPlugins } from './conversionLaws';
 import type {
   WorkspaceDocumentCodec,
   MarkdownPluginReference,

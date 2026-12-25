@@ -1,7 +1,10 @@
 import { parseHtmlToRoot, prepareCodecHtmlAst } from '#html-backend-source';
 import { getHtmlDocument, htmlInputSlots } from '#html-platform-source';
 
-import { projectAuthoredDocument } from '../authored/projection';
+import {
+  hasPendingAuthoredDocument,
+  projectAuthoredDocument,
+} from '../authored/projection';
 import {
   cloneValue,
   compileHtmlToNodes,
@@ -30,12 +33,10 @@ import {
   pluginStoreFacet,
   provide,
   renderBasicNodeToHtml,
-  sanitizeSrcset,
   sanitizeUrl,
   schemaFacet,
   slotFacet,
   type TextNode,
-  URL_ATTRS,
   valueGet,
 } from '../core';
 import { getRawSession } from '../core/commit-pipeline';
@@ -43,6 +44,15 @@ import { withParsedIds } from '../core/element-ids';
 import { flattenNestedGroups } from '../core/flatten-nested-groups';
 import { editorHtmlTransfers } from '../core/transfer-formats';
 import { collectSchemaContributions } from '../core/validate';
+import {
+  assertOptionsObject,
+  FORMAT_PROJECTION_REQUIRED_MESSAGE,
+  partitionErrorFirstDiagnostics,
+  resolveFormatProjection,
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../interchange/conversion-laws';
+import { decideInterchangeUrl } from '../interchange/url-policy';
 import {
   clipboardCodec,
   formatCodecAttrs,
@@ -78,6 +88,8 @@ import type {
   CodecHtmlAstNode as HtmlAstNode,
   HtmlPrepareDocumentLike,
 } from './htmlParserBackend.types.internal';
+import { isRejectedRemoval } from './htmlRules.internal';
+import { decideHtmlAttribute } from './htmlSafety';
 import { sameTextMarks } from './htmlWhitespace.internal';
 import { activateListHtml } from './list-html';
 import { deleteBaseEditorHtmlApi, setBaseEditorHtmlApi } from './list-shared';
@@ -87,7 +99,6 @@ import { decodeParagraphStyle, encodeParagraphStyle } from './paragraph-style';
 import { decodeHtmlTable, encodeHtmlTableNode } from './table.internal';
 import {
   canMap,
-  checkPolicy,
   decodeHtmlDataTransfer,
   parseMapped,
   serializeMapped,
@@ -112,11 +123,8 @@ export { compileHtmlToNodes };
 
 const UNSAFE_HTML_TAGS: ReadonlySet<string> = new Set([
   ...RAW_SKIP_HTML_TAGS,
-  ...words('applet base embed form frame frameset link meta param'),
+  ...words('applet base embed frame frameset link meta param'),
 ]);
-const UNSAFE_EXACT_ATTRS = words(
-  'background dynsrc formaction lowsrc ping srcdoc xlink:href xml:base'
-);
 const KNOWN_BUILTIN_KEYS = words(
   'details table columnGroup lineHeight textAlign fontSize fontFamily backgroundColor color bold italic underline strikethrough script kbd code heading pageFlow codeBlock bookmark paragraphBorder paragraphShading'
 );
@@ -985,7 +993,13 @@ function autoCloseImpliedTag(openStack: string[], tag: string): void {
   }
 }
 
+const LOSSLESS_HTML_TAGS: ReadonlySet<string> = new Set(
+  words('base link meta noscript param script style template title')
+);
+
 type HtmlImportIssue = {
+  action: 'removed' | 'unwrapped';
+  impact: 'lossless' | 'lossy';
   kind: 'attribute' | 'element' | 'style' | 'unsupported' | 'url';
   tag: string;
 };
@@ -998,8 +1012,47 @@ function inspectHtmlSecurityAndDepth(
   let needsCodec =
     codecs?.elementList.some((codec) => codec.prepareDocument) ?? false;
   const issues = new Map<string, HtmlImportIssue>();
-  const report = (tag: string, kind: HtmlImportIssue['kind']) => {
-    issues.set(`${tag}:${kind}`, { kind, tag });
+  const report = (
+    tag: string,
+    kind: HtmlImportIssue['kind'],
+    impact: 'lossless' | 'lossy' = 'lossy',
+    action: 'removed' | 'unwrapped' = 'removed'
+  ) => {
+    const key = `${tag}:${kind}`;
+    const existing = issues.get(key);
+    if (
+      existing &&
+      existing.impact === 'lossy' &&
+      (impact !== 'lossy' ||
+        existing.action === 'removed' ||
+        action !== 'removed')
+    ) {
+      return;
+    }
+    issues.set(key, { action, impact, kind, tag });
+  };
+  const inspectAttrs = (tag: string, rawAttrs: string) => {
+    if (!rawAttrs.length) return;
+    forEachHtmlAttr(rawAttrs, (attrName, attrVal) => {
+      const decision = decideHtmlAttribute(tag, attrName, attrVal);
+      if (decision && 'removal' in decision) {
+        report(
+          tag,
+          decision.removal.kind,
+          decision.removal.impact,
+          decision.removal.action
+        );
+      } else if (
+        (attrName === 'href' || attrName === 'xlink:href') &&
+        attrVal.trim() &&
+        sanitizeUrl(attrVal) === null
+      ) {
+        report(tag, 'url', 'lossy', tag === 'a' ? 'unwrapped' : 'removed');
+      } else if (attrName === 'style' && isUnsafeStyleAttr(attrVal)) {
+        report(tag, 'style', 'lossy', 'removed');
+      }
+      return true;
+    });
   };
   let maxTagDepth = 0;
   const openStack: string[] = [];
@@ -1008,9 +1061,35 @@ function inspectHtmlSecurityAndDepth(
   let skipVoidTag: string | null = null;
   let skipVoidDepth = 0;
 
+  const allowEmbed = Boolean(codecs?.knownKeys.has('mediaEmbed'));
+
   scanHtmlTokens(source, {
-    onSkipRawTag: (tag, _rawAttrs, isClose) => {
-      if (skipVoidDepth === 0 && !isClose) report(tag, 'element');
+    onSkipRawTag: (tag, rawAttrs, isClose) => {
+      if (skipVoidDepth !== 0 || isClose) return;
+      if (tag === 'iframe' && allowEmbed) {
+        inspectAttrs(tag, rawAttrs);
+        return;
+      }
+      if (
+        tag === 'math' &&
+        codecs?.elementList.some((c) =>
+          matchesHtmlRules(
+            c.match,
+            tag,
+            rawAttrs.length ? parseHtmlAttrs(rawAttrs) : {}
+          )
+        )
+      ) {
+        return;
+      }
+      const isDecorativeSvg =
+        tag === 'svg' && /\baria-hidden\s*=\s*['"]?true\b/i.test(rawAttrs);
+      report(
+        tag,
+        'element',
+        LOSSLESS_HTML_TAGS.has(tag) || isDecorativeSvg ? 'lossless' : 'lossy',
+        'removed'
+      );
     },
     onTag: (tag, rawAttrs, isClose) => {
       if (skipVoidDepth > 0) {
@@ -1063,33 +1142,24 @@ function inspectHtmlSecurityAndDepth(
         return;
       }
 
-      if (UNSAFE_HTML_TAGS.has(tag)) report(tag, 'element');
+      if (UNSAFE_HTML_TAGS.has(tag) && !(tag === 'iframe' && allowEmbed)) {
+        report(
+          tag,
+          'element',
+          LOSSLESS_HTML_TAGS.has(tag) ? 'lossless' : 'lossy',
+          'removed'
+        );
+      }
       if (
         tag === 'canvas' &&
         !codecs?.elementList.some((c) =>
           matchesHtmlRules(c.match, tag, getAttrs())
         )
       ) {
-        report(tag, 'unsupported');
+        report(tag, 'unsupported', 'lossy', 'unwrapped');
       }
-      if (rawAttrs.length && !UNSAFE_HTML_TAGS.has(tag)) {
-        forEachHtmlAttr(rawAttrs, (attrName, attrVal) => {
-          if (attrName.startsWith('on') || UNSAFE_EXACT_ATTRS.has(attrName)) {
-            report(tag, 'attribute');
-          } else if (
-            (attrName === 'srcset' &&
-              attrVal.trim() &&
-              sanitizeSrcset(attrVal) === null) ||
-            (URL_ATTRS.has(attrName) &&
-              attrVal.trim() &&
-              sanitizeUrl(attrVal) === null)
-          ) {
-            report(tag, 'url');
-          } else if (attrName === 'style' && isUnsafeStyleAttr(attrVal)) {
-            report(tag, 'style');
-          }
-          return true;
-        });
+      if (!UNSAFE_HTML_TAGS.has(tag) || (tag === 'iframe' && allowEmbed)) {
+        inspectAttrs(tag, rawAttrs);
       }
 
       autoCloseImpliedTag(openStack, tag);
@@ -1129,7 +1199,11 @@ function parseHtmlToAstWithCodecs(
     onSkipRawTag: (tag, rawAttrs, isClose) => {
       if (!allowEmbed || tag !== 'iframe' || isClose) return;
       const raw = parseHtmlAttrs(rawAttrs).src;
-      const src = raw && sanitizeUrl(raw);
+      const decision =
+        typeof raw === 'string'
+          ? decideInterchangeUrl('embed', raw)
+          : undefined;
+      const src = decision?.ok ? decision.url : null;
       stack.at(-1)?.children.push({
         attrs: src ? { src } : {},
         children: [],
@@ -2026,40 +2100,23 @@ function parseHtmlNodesBounded(
       readonly diagnostics: readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];
       readonly ok: false;
     } {
-  const limits: { maxBytes?: number; maxDepth?: number; maxNodes?: number } =
-    {};
-  for (const key of ['maxBytes', 'maxDepth', 'maxNodes'] as const) {
-    const raw =
-      options?.limits?.[key] ??
-      (options as Partial<HtmlParseLimits> | undefined)?.[key];
-    if (raw === undefined) continue;
-    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
-      return failLimit(
-        key,
-        key === 'maxBytes' ? source.length : 0,
-        0,
-        [],
-        `Invalid ${key} limit.`
-      );
-    }
-    limits[key] = Math.floor(raw);
+  assertOptionsObject('HTML parse', options, true);
+  const lossPolicy = resolveLossPolicy(options?.lossPolicy);
+  const { maxBytes, maxDepth, maxNodes } = resolveTextParseLimits(
+    'HTML',
+    options?.limits
+  );
+  const actualBytes = getHtmlByteLength(source);
+  if (actualBytes > maxBytes) {
+    return failLimit('maxBytes', actualBytes, maxBytes);
   }
 
-  const { maxBytes, maxDepth, maxNodes } = limits;
-  if (maxBytes !== undefined) {
-    const actualBytes = getHtmlByteLength(source);
-    if (actualBytes > maxBytes) {
-      return failLimit('maxBytes', actualBytes, maxBytes);
-    }
-  }
-
-  const lossPolicy = options?.lossPolicy ?? 'allow';
   const warnings: HtmlWarningDiagnostic[] = [];
   const errors: HtmlErrorDiagnostic[] = [];
   const codecs = resolvePluginHtmlCodecs(options);
   const scan = inspectHtmlSecurityAndDepth(source, codecs);
 
-  for (const { kind, tag } of scan.issues.values()) {
+  for (const { action, impact, kind, tag } of scan.issues.values()) {
     if (kind === 'unsupported') {
       warnings.push({
         action: 'unwrapped',
@@ -2075,18 +2132,18 @@ function parseHtmlNodesBounded(
       continue;
     }
     const base = {
-      action:
-        kind === 'url' && tag === 'a'
-          ? ('unwrapped' as const)
-          : ('removed' as const),
+      action,
       code: 'html-unsafe-content' as const,
-      impact: 'lossy' as const,
+      impact,
       kind,
       message: `Removed unsafe HTML ${kind} on <${tag}>.`,
       source: { kind: 'tree' as const, path: [] as readonly number[], tag },
     };
-    if (lossPolicy === 'reject') errors.push({ ...base, severity: 'error' });
-    else warnings.push({ ...base, severity: 'warning' });
+    if (isRejectedRemoval({ action, impact }, lossPolicy)) {
+      errors.push({ ...base, severity: 'error' });
+    } else {
+      warnings.push({ ...base, severity: 'warning' });
+    }
   }
   if (errors.length) {
     return {
@@ -2094,7 +2151,7 @@ function parseHtmlNodesBounded(
       ok: false,
     };
   }
-  if (maxDepth !== undefined && scan.maxTagDepth > maxDepth) {
+  if (scan.maxTagDepth > maxDepth) {
     return failLimit('maxDepth', scan.maxTagDepth, maxDepth, warnings);
   }
 
@@ -2104,28 +2161,26 @@ function parseHtmlNodesBounded(
       ? decodeHtmlWithCodecs(source, codecs, roots, warnings)
       : compileHtmlToNodes(source);
   if (lossPolicy === 'reject') {
-    for (const w of warnings) {
-      if (w.code === 'html-unsupported-content') {
-        errors.push({ ...w, severity: 'error' });
-      }
-    }
-    const [first, ...rest] = errors;
-    if (first) return { diagnostics: [first, ...rest], ok: false };
+    const promoted: HtmlDiagnostic[] = warnings.map((w) =>
+      w.code === 'html-unsupported-content' && w.kind === 'element'
+        ? { ...w, severity: 'error' as const }
+        : w
+    );
+    const partitioned = partitionErrorFirstDiagnostics(promoted);
+    if (partitioned) return { diagnostics: partitioned, ok: false };
   }
   const nodes = unwrapInvalidLinks(rawNodes);
-  if (maxDepth !== undefined || maxNodes !== undefined) {
-    const stats = measureHtmlTreeStats(nodes);
-    for (const children of Object.values(roots)) {
-      const r = measureHtmlTreeStats(children);
-      stats.nodeCount += r.nodeCount;
-      stats.maxDepth = Math.max(r.maxDepth, stats.maxDepth);
-    }
-    if (maxDepth !== undefined && stats.maxDepth > maxDepth) {
-      return failLimit('maxDepth', stats.maxDepth, maxDepth, warnings);
-    }
-    if (maxNodes !== undefined && stats.nodeCount > maxNodes) {
-      return failLimit('maxNodes', stats.nodeCount, maxNodes, warnings);
-    }
+  const stats = measureHtmlTreeStats(nodes);
+  for (const children of Object.values(roots)) {
+    const r = measureHtmlTreeStats(children);
+    stats.nodeCount += r.nodeCount;
+    stats.maxDepth = Math.max(r.maxDepth, stats.maxDepth);
+  }
+  if (stats.maxDepth > maxDepth) {
+    return failLimit('maxDepth', stats.maxDepth, maxDepth, warnings);
+  }
+  if (stats.nodeCount > maxNodes) {
+    return failLimit('maxNodes', stats.nodeCount, maxNodes, warnings);
   }
 
   return {
@@ -2159,14 +2214,25 @@ export function serializeHtml(
   source: DocumentValue | readonly Descendant[],
   options?: HtmlSerializeOptions & { readonly includeEditorAttrs?: boolean }
 ): HtmlSerializeResult {
+  assertOptionsObject('HTML serialize', options, true);
+  resolveLossPolicy(options?.lossPolicy);
+  const projection = resolveFormatProjection(options?.projection);
+  const doc: DocumentValue = Array.isArray(source)
+    ? { children: source as readonly Descendant[] }
+    : (source as DocumentValue);
+  if (!projection && hasPendingAuthoredDocument(doc)) {
+    throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
+  }
   const warnings: HtmlWarningDiagnostic[] = [];
   const data = serializeHtmlContent(source, options, warnings);
   if (options?.lossPolicy === 'reject') {
-    const errors: HtmlErrorDiagnostic[] = warnings
-      .filter((w) => w.code === 'html-unsupported-content')
-      .map((w) => ({ ...w, severity: 'error' }));
-    const [first, ...rest] = errors;
-    if (first) return { diagnostics: [first, ...rest], ok: false };
+    const promoted: HtmlDiagnostic[] = warnings.map((w) =>
+      w.code === 'html-unsupported-content' && w.kind === 'element'
+        ? { ...w, severity: 'error' as const }
+        : w
+    );
+    const partitioned = partitionErrorFirstDiagnostics(promoted);
+    if (partitioned) return { diagnostics: partitioned, ok: false };
   }
   return { data, diagnostics: warnings, ok: true };
 }
@@ -2182,7 +2248,8 @@ function createEditorHtmlApi(editor: Editor): HtmlApi {
     kind: 'document' | 'slice',
     options?: HtmlEditorParseOptions
   ) => {
-    checkPolicy(options?.lossPolicy);
+    assertOptionsObject('HTML parse', options, true);
+    resolveLossPolicy(options?.lossPolicy);
     return canMap(editor, source)
       ? parseMapped(editor, source, kind, options)
       : null;
@@ -2209,7 +2276,10 @@ function createEditorHtmlApi(editor: Editor): HtmlApi {
   };
   return {
     deserialize: (html) => {
-      const parsed = parseHtml(html, getEditorFormats());
+      const parsed = parseHtml(html, {
+        ...getEditorFormats(),
+        lossPolicy: 'allow',
+      });
       return parsed.ok
         ? [...parsed.document.children]
         : compileHtmlToNodes(html);
@@ -2256,6 +2326,7 @@ function createEditorHtmlApi(editor: Editor): HtmlApi {
     serialize: (sourceOrOptions): HtmlSerializeResult => {
       const isDirect =
         sourceOrOptions !== undefined &&
+        sourceOrOptions !== null &&
         (Array.isArray(sourceOrOptions) ||
           (typeof sourceOrOptions === 'object' &&
             'children' in sourceOrOptions));
@@ -2266,23 +2337,33 @@ function createEditorHtmlApi(editor: Editor): HtmlApi {
                 readonly includeEditorAttrs?: boolean;
               })
             | undefined);
+      if (!isDirect) {
+        assertOptionsObject('HTML serialize', opts, true);
+      }
+      const policy = resolveLossPolicy(opts?.lossPolicy);
+      const projection = resolveFormatProjection(opts?.projection);
       const target = isDirect
         ? (sourceOrOptions as DocumentValue | readonly Descendant[])
         : (opts?.document ?? valueGet(editor));
-      const nodes = 'children' in target ? target.children : target;
-      if (nodes.some(hasIndentProp)) {
-        const codec = editor.getPort(HtmlCodecPort);
-        if (codec) {
-          return { data: codec.serialize(nodes), diagnostics: [], ok: true };
-        }
-      }
-      const policy = checkPolicy(opts?.lossPolicy);
       const rawDocument = 'children' in target ? target : { children: target };
-      const document = opts?.projection
+      if (!projection && hasPendingAuthoredDocument(rawDocument)) {
+        throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
+      }
+      const document = projection
         ? projectAuthoredDocument(rawDocument, {
-            projection: opts.projection,
+            projection,
           }).document
         : rawDocument;
+      if (document.children.some(hasIndentProp)) {
+        const codec = editor.getPort(HtmlCodecPort);
+        if (codec) {
+          return {
+            data: codec.serialize(document.children),
+            diagnostics: [],
+            ok: true,
+          };
+        }
+      }
       const mapped = serializeMapped(editor, document, policy);
       if (mapped) return mapped;
       const result = serializeHtml(target, {

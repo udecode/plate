@@ -1,10 +1,10 @@
+import { resolvePositiveIntegerLimits } from '../../../interchange/conversion-laws';
 import type { Root } from '../mdast';
 import type {
   MarkdownAstDecodeLimits,
   MarkdownDiagnostic,
   MarkdownFrontmatter,
 } from '../types';
-import { resolvePositiveIntegerLimits } from './conversionLaws';
 import type { EditorDocumentValue } from './coreCompat';
 import {
   hasMarkdownFrontmatterShape,

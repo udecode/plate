@@ -42,6 +42,16 @@ import {
 } from '../../core';
 import { createView } from '../../core/scope';
 import { collectSchemaContributions } from '../../core/validate';
+import {
+  assertDetachedPlugins,
+  assertErrorFirstDiagnostics,
+  isLiveEditor,
+  partitionErrorFirstDiagnostics,
+  repairLocation,
+  resolveFormatProjection,
+  resolveLossPolicy,
+  resolvePositiveIntegerLimits,
+} from '../../interchange/conversion-laws';
 import type {
   PluginFormatContext,
   PluginFormatModelView,
@@ -148,153 +158,14 @@ export const createDocxView = (
   });
 };
 
-export type FormatLossPolicy = 'allow' | 'reject';
-export type FormatProjection = 'accepted' | 'proposed';
-
-const FORMAT_PROJECTION_REQUIRED_MESSAGE =
-  'Exporting a document with suggestions requires projection "accepted" or "proposed".';
-
-const assertOptionsObject = (
-  formatLabel: string,
-  options: unknown,
-  optional = false
-): void => {
-  if (optional && options === undefined) return;
-  if (
-    typeof options !== 'object' ||
-    options === null ||
-    Array.isArray(options)
-  ) {
-    throw new TypeError(`${formatLabel} options must be an object.`);
-  }
-};
-
-export const assertDetachedPlugins = (
-  formatLabel: string,
-  options: unknown
-): void => {
-  assertOptionsObject(formatLabel, options);
-  if (!Array.isArray((options as Readonly<{ plugins?: unknown }>).plugins)) {
-    throw new TypeError(`${formatLabel} requires a plugins array.`);
-  }
-};
-
-export const resolveLossPolicy = (
-  lossPolicy?: FormatLossPolicy
-): FormatLossPolicy => {
-  if (
-    lossPolicy !== undefined &&
-    lossPolicy !== 'allow' &&
-    lossPolicy !== 'reject'
-  ) {
-    throw new TypeError('lossPolicy must be "allow" or "reject".');
-  }
-  return lossPolicy ?? 'reject';
-};
-
-const resolveFormatProjection = (
-  projection?: FormatProjection
-): FormatProjection | undefined => {
-  if (
-    projection !== undefined &&
-    projection !== 'accepted' &&
-    projection !== 'proposed'
-  ) {
-    throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
-  }
-  return projection;
-};
-
-export const resolvePositiveIntegerLimits = <
-  T extends Readonly<Record<string, number>>,
->(
-  defaults: T,
-  overrides: Partial<T> | undefined,
-  messages: Readonly<{
-    invalidLimit: (key: string) => string;
-    notObject: string;
-  }>
-): T => {
-  if (overrides === undefined) return defaults;
-  if (
-    typeof overrides !== 'object' ||
-    overrides === null ||
-    Array.isArray(overrides)
-  ) {
-    throw new TypeError(messages.notObject);
-  }
-  const resolved: Record<string, number> = { ...defaults };
-  for (const key of Object.keys(defaults)) {
-    const value = overrides[key];
-    if (value === undefined) continue;
-    if (
-      typeof value !== 'number' ||
-      !Number.isSafeInteger(value) ||
-      value < 1
-    ) {
-      throw new TypeError(messages.invalidLimit(key));
-    }
-    resolved[key] = value;
-  }
-  return Object.freeze(resolved) as T;
-};
-
-export const repairLocation = <
-  T extends Readonly<{
-    path: readonly number[];
-    property?: string;
-    root: RootKey;
-  }>,
->(
-  location: T
-) =>
-  Object.freeze({
-    path: location.path,
-    ...(location.property ? { property: location.property } : {}),
-    root: location.root,
-  });
-
-export const isLiveEditor = (source: unknown): source is Editor =>
-  typeof source === 'object' &&
-  source !== null &&
-  !Array.isArray(source) &&
-  '~state' in source &&
-  'state' in source;
-
-export const partitionErrorFirstDiagnostics = <
-  T extends Readonly<{ severity: 'error' | 'info' | 'warning' }>,
->(
-  diagnostics: readonly T[]
-): readonly [Extract<T, Readonly<{ severity: 'error' }>>, ...T[]] | null => {
-  const errors: Array<Extract<T, Readonly<{ severity: 'error' }>>> = [];
-  const warnings: T[] = [];
-  for (const diagnostic of diagnostics) {
-    if (diagnostic.severity === 'error') {
-      errors.push(diagnostic as Extract<T, Readonly<{ severity: 'error' }>>);
-    } else {
-      warnings.push(diagnostic);
-    }
-  }
-  if (errors.length === 0) return null;
-  return Object.freeze([...errors, ...warnings]) as readonly [
-    Extract<T, Readonly<{ severity: 'error' }>>,
-    ...T[],
-  ];
-};
-
-export const assertErrorFirstDiagnostics = <
-  T extends Readonly<{ severity: 'error' | 'info' | 'warning' }>,
->(
-  formatLabel: string,
-  diagnostics: readonly T[]
-): readonly [Extract<T, Readonly<{ severity: 'error' }>>, ...T[]] => {
-  const partitioned = partitionErrorFirstDiagnostics(diagnostics);
-  if (!partitioned) {
-    throw new Error(
-      `Failed ${formatLabel} result requires at least one error.`
-    );
-  }
-  return partitioned;
+export {
+  assertDetachedPlugins,
+  assertErrorFirstDiagnostics,
+  isLiveEditor,
+  partitionErrorFirstDiagnostics,
+  repairLocation,
+  resolveLossPolicy,
+  resolvePositiveIntegerLimits,
 };
 
 export const readNamedRootChildren = (

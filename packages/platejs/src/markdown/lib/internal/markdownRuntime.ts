@@ -1,5 +1,9 @@
 import type { Processor, Plugin as UnifiedPlugin } from 'unified';
 
+import {
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../../interchange/conversion-laws';
 import type { MarkdownPluginState } from '../MarkdownPlugin';
 import type { Root } from '../mdast';
 import type {
@@ -16,7 +20,6 @@ import {
   materializeRemarkPlugins,
   withRemarkTransformerObserver,
 } from '../utils/remarkPlugins';
-import { resolveLossPolicy, resolveTextParseLimits } from './conversionLaws';
 import { dequal } from './coreCompat';
 import type {
   Editor,

@@ -1,4 +1,5 @@
 import { isElementNode } from '../../../core';
+import { resolveLossPolicy } from '../../../interchange/conversion-laws';
 import type { Nodes, Parent, Root } from '../mdast';
 import { convertNodesSerialize } from '../serializer/convertNodesSerialize';
 import { finishMarkdownLists } from '../serializer/listToMdastTree';
@@ -10,7 +11,6 @@ import type {
   MarkdownSerializeResult,
   SerializeMdContext,
 } from '../types';
-import { resolveLossPolicy } from './conversionLaws';
 import {
   dequal,
   type ContentSlice,

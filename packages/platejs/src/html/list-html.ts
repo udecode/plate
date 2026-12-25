@@ -14,6 +14,14 @@ import {
   pluginOptions,
 } from '../core';
 import { getRawSession } from '../core/commit-pipeline';
+import {
+  assertOptionsObject,
+  type FormatLossPolicy,
+  partitionErrorFirstDiagnostics,
+  resolveLossPolicy,
+  resolveTextParseLimits,
+  type TextParseLimits,
+} from '../interchange/conversion-laws';
 import type {
   BaseHtmlCodecDescriptor,
   BaseHtmlRuntimeApi,
@@ -195,6 +203,12 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
   }
   htmlApi[Symbol.for('platejs.vnext.listAwareHtml')] = true;
   const parse = (html = '', parseOptions?: Record<string, unknown>) => {
+    assertOptionsObject('HTML parse', parseOptions, true);
+    resolveLossPolicy(parseOptions?.lossPolicy as FormatLossPolicy | undefined);
+    resolveTextParseLimits(
+      'HTML',
+      parseOptions?.limits as Partial<TextParseLimits> | undefined
+    );
     const parsed = parsePrepared(html, parseOptions);
     if (parsed) {
       return parsed.ok ? { ...parsed, data: parsed.document } : parsed;
@@ -210,8 +224,9 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
         resolveMarker
       ),
     };
-    return diagnostics.some((d) => d.severity === 'error')
-      ? { diagnostics, ok: false }
+    const partitioned = partitionErrorFirstDiagnostics(diagnostics);
+    return partitioned
+      ? { diagnostics: partitioned, ok: false }
       : { data: document, diagnostics, document, ok: true };
   };
   htmlApi.deserialize = deserialize;

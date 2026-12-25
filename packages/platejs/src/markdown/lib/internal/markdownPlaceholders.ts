@@ -1,4 +1,9 @@
 import { isElementNode } from '../../../core';
+import {
+  assertOptionsObject,
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../../interchange/conversion-laws';
 import { mdastToSlate } from '../deserializer/mdastToSlate';
 import type {
   List,
@@ -16,11 +21,6 @@ import type {
   MarkdownPlaceholderParseResult,
   MarkdownPlaceholderSegment,
 } from '../types';
-import {
-  assertOptionsObject,
-  resolveLossPolicy,
-  resolveTextParseLimits,
-} from './conversionLaws';
 import type { ElementNode } from './coreCompat';
 import {
   checkMarkdownTreeLimits,

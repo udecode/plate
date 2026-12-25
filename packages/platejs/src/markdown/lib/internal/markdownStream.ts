@@ -1,4 +1,10 @@
 import { isElementNode, isTextNode } from '../../../core';
+import {
+  assertOptionsObject,
+  partitionErrorFirstDiagnostics,
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../../interchange/conversion-laws';
 import type { RootContent as MdRootContent } from '../mdast';
 import type {
   MarkdownDiagnostic,
@@ -9,12 +15,6 @@ import type {
   MarkdownStreamSnapshot,
   MarkdownWarningDiagnostic,
 } from '../types';
-import {
-  assertOptionsObject,
-  partitionErrorFirstDiagnostics,
-  resolveLossPolicy,
-  resolveTextParseLimits,
-} from './conversionLaws';
 import {
   type ContentSlice,
   type Descendant,

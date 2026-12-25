@@ -1,4 +1,7 @@
-import { projectAuthoredDocument } from '../../authored/projection';
+import {
+  hasPendingAuthoredDocument,
+  projectAuthoredDocument,
+} from '../../authored/projection';
 import {
   compilePlugins,
   type Descendant,
@@ -21,6 +24,12 @@ import type {
   PlainTextDocumentOptions,
   PlainTextSerializeResult,
 } from '../../core/public-types';
+import {
+  assertOptionsObject,
+  FORMAT_PROJECTION_REQUIRED_MESSAGE,
+  isLiveEditor,
+  resolveFormatProjection,
+} from '../../interchange/conversion-laws';
 
 interface ResolvedPlainTextEncoder {
   readonly encode: (ctx: {
@@ -117,27 +126,27 @@ export function serializePlainText(
   source: Editor | DocumentValue | readonly Descendant[],
   options?: PlainTextDocumentOptions
 ): PlainTextSerializeResult {
-  const isEditorSource =
-    typeof source === 'object' &&
-    source !== null &&
-    !Array.isArray(source) &&
-    '~state' in source;
-  const editorSource = isEditorSource ? source : undefined;
-  let doc: DocumentValue | readonly Descendant[] = editorSource
+  assertOptionsObject('Plain text serialize', options, true);
+  const projection =
+    options?.projection === 'raw'
+      ? 'raw'
+      : resolveFormatProjection(options?.projection);
+  const editorSource = isLiveEditor(source) ? source : undefined;
+  const doc: DocumentValue | readonly Descendant[] = editorSource
     ? valueGet(editorSource)
     : (source as DocumentValue | readonly Descendant[]);
-  if (
-    (options?.projection === 'accepted' ||
-      options?.projection === 'proposed') &&
-    !Array.isArray(doc)
-  ) {
-    doc = projectAuthoredDocument(doc as DocumentValue, {
-      projection: options.projection,
-    }).document;
-  }
-  const docValue: DocumentValue = Array.isArray(doc)
+  const rawDocValue: DocumentValue = Array.isArray(doc)
     ? { children: doc }
     : (doc as DocumentValue);
+  if (!projection && hasPendingAuthoredDocument(rawDocValue)) {
+    throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
+  }
+  const docValue: DocumentValue =
+    projection === 'accepted' || projection === 'proposed'
+      ? projectAuthoredDocument(rawDocValue, {
+          projection,
+        }).document
+      : rawDocValue;
   const list = docValue.children;
   const sep = options?.blockSeparator ?? '\n';
   const encoders = resolvePlainTextEncoders(editorSource, options?.plugins);

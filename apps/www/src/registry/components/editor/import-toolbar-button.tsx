@@ -764,11 +764,7 @@ function useDocumentImportController({
     if (!file || inFlightRef.current || latestRef.current.cannotEdit) return;
     const format = detectFormat(file);
 
-    if (
-      !format ||
-      (format === 'markdown' && !markdownInstalled) ||
-      (format === 'html' && !htmlInstalled)
-    ) {
+    if (!isFormatEnabled(format, htmlInstalled, markdownInstalled)) {
       toast.error(
         `Unsupported file type. Choose a ${FORMAT_CHOICES.format(
           formats.map(({ label }) => label)

@@ -1,4 +1,5 @@
 export {
+  hasPendingAuthoredDocument,
   projectAuthoredDocument,
   projectAuthoredNodes,
   projectDocumentAuthored,

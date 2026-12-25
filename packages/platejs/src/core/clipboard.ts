@@ -650,7 +650,9 @@ function buildSurfaceClipboard(rt: EditorSurfaceRuntime): SurfaceClipboardOps {
               types: dt.types ?? [],
             });
           } else {
-            const s = resolveHtmlApi(curEditor)?.parseSlice(parsed.html);
+            const s = resolveHtmlApi(curEditor)?.parseSlice(parsed.html, {
+              lossPolicy: 'allow',
+            });
             decoded = s?.ok && s.slice ? (s.slice as ContentSlice) : null;
           }
           const frag =

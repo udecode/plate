@@ -1,4 +1,4 @@
-import type { RootKey } from './coreCompat';
+import type { Editor, RootKey } from '../core';
 
 export type FormatLossPolicy = 'allow' | 'reject';
 
@@ -13,7 +13,7 @@ export type TextParseLimits = Readonly<{
   maxNodes: number;
 }>;
 
-const DEFAULT_TEXT_PARSE_LIMITS: TextParseLimits = Object.freeze({
+export const DEFAULT_TEXT_PARSE_LIMITS: TextParseLimits = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
   maxDepth: 256,
   maxNodes: 100_000,
@@ -142,29 +142,37 @@ export const repairLocation = <
     root: location.root,
   });
 
+/** Distinguish a live Plate editor instance from a detached document value. */
+export const isLiveEditor = (source: unknown): source is Editor =>
+  typeof source === 'object' &&
+  source !== null &&
+  !Array.isArray(source) &&
+  '~state' in source &&
+  'state' in source;
+
 /**
- * Partition diagnostics with every `'error'` before every `'warning'`,
+ * Partition diagnostics with every `'error'` before every non-error diagnostic,
  * returning `null` when no error diagnostic is present.
  */
 export const partitionErrorFirstDiagnostics = <
-  T extends Readonly<{ severity: 'error' | 'warning' }>,
+  T extends Readonly<{ severity: 'error' | 'info' | 'warning' }>,
 >(
   diagnostics: readonly T[]
 ): readonly [Extract<T, Readonly<{ severity: 'error' }>>, ...T[]] | null => {
   const errors: Array<Extract<T, Readonly<{ severity: 'error' }>>> = [];
-  const warnings: T[] = [];
+  const rest: T[] = [];
 
   for (const diagnostic of diagnostics) {
     if (diagnostic.severity === 'error') {
       errors.push(diagnostic as Extract<T, Readonly<{ severity: 'error' }>>);
     } else {
-      warnings.push(diagnostic);
+      rest.push(diagnostic);
     }
   }
 
   if (errors.length === 0) return null;
 
-  return Object.freeze([...errors, ...warnings]) as readonly [
+  return Object.freeze([...errors, ...rest]) as readonly [
     Extract<T, Readonly<{ severity: 'error' }>>,
     ...T[],
   ];
@@ -172,7 +180,7 @@ export const partitionErrorFirstDiagnostics = <
 
 /** Partition a failed conversion's diagnostics error-first, throwing when no error exists. */
 export const assertErrorFirstDiagnostics = <
-  T extends Readonly<{ severity: 'error' | 'warning' }>,
+  T extends Readonly<{ severity: 'error' | 'info' | 'warning' }>,
 >(
   formatLabel: string,
   diagnostics: readonly T[]

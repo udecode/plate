@@ -1,5 +1,5 @@
 import { isElementNode } from '../../core';
-import { assertDetachedPlugins } from './internal/conversionLaws';
+import { assertDetachedPlugins } from '../../interchange/conversion-laws';
 import {
   type BlockIdSpanMap,
   type BlockSpanEntry,

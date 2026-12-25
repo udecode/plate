@@ -1,4 +1,5 @@
 import { isElementNode } from '../../../core';
+import { partitionErrorFirstDiagnostics } from '../../../interchange/conversion-laws';
 import type { UnistNode, Position } from '../mdast';
 import type {
   MarkdownDiagnostic,
@@ -8,7 +9,6 @@ import type {
   MarkdownSourceLocation,
   MarkdownWarningDiagnostic,
 } from '../types';
-import { partitionErrorFirstDiagnostics } from './conversionLaws';
 import type { Descendant } from './coreCompat';
 
 export const reportMarkdownByteLimit = (

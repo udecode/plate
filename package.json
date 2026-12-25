@@ -28,6 +28,7 @@
     "check:menu-ranking-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/menu-ranking-invariants.ts",
     "check:docx-import-report": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/docx-import-report.ts",
     "check:docx-round-trip": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/docx-round-trip.ts",
+    "check:conversion-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/conversion-invariants.ts",
     "check:table-grid": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/table-grid-commands.ts",
     "check:board-keyboard-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/board-keyboard-invariants.ts",
     "check:upload-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/upload-invariants.ts",

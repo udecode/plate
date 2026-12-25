@@ -1,11 +1,13 @@
-import { projectAuthoredDocument } from '../../../authored/projection';
+import {
+  hasPendingAuthoredDocument,
+  projectAuthoredDocument,
+} from '../../../authored/projection';
 import {
   type CompiledPlugins,
   compilePlugins,
   type CompiledSchema,
   compileSchema,
   type Descendant,
-  type DocumentValue,
   type Editor,
   type ElementNode,
   getPluginStore,
@@ -24,7 +26,7 @@ import { isStoredInterchangeUrl } from '../../../interchange';
 import {
   FORMAT_PROJECTION_REQUIRED_MESSAGE,
   type FormatProjection,
-} from './conversionLaws';
+} from '../../../interchange/conversion-laws';
 import {
   type AuthoredProjectionDiagnostic,
   type EditorCoreStateView,
@@ -1105,39 +1107,6 @@ export const createContentFormatDocument = (
   };
 };
 
-/** Inspect whether a document contains any authored suggestions/revisions. */
-const documentHasAuthoredSuggestions = (
-  doc: DocumentValue | EditorDocumentValue
-): boolean => {
-  const visit = (nodes: readonly Descendant[]): boolean => {
-    for (const node of nodes) {
-      if (isTextNode(node)) {
-        const rec = node as Record<string, unknown>;
-        if (
-          rec.authored !== undefined &&
-          rec.authored !== null &&
-          typeof rec.authored === 'object'
-        ) {
-          return true;
-        }
-        if (rec.suggestion === true) return true;
-      } else if (isElementNode(node)) {
-        const rec = node as Record<string, unknown>;
-        if (
-          rec.authored !== undefined &&
-          rec.authored !== null &&
-          typeof rec.authored === 'object'
-        ) {
-          return true;
-        }
-        if (visit(node.children)) return true;
-      }
-    }
-    return false;
-  };
-  return visit(doc.children);
-};
-
 /** Project authored document for Markdown export, enforcing explicit projection law. */
 export const projectDocumentForMarkdown = (
   doc: EditorDocumentValue,
@@ -1146,7 +1115,7 @@ export const projectDocumentForMarkdown = (
   diagnostics: readonly AuthoredProjectionDiagnostic[];
   document: EditorDocumentValue;
 }> => {
-  const hasSuggestions = documentHasAuthoredSuggestions(doc);
+  const hasSuggestions = hasPendingAuthoredDocument(doc);
   if (!hasSuggestions) {
     return { diagnostics: [], document: doc };
   }

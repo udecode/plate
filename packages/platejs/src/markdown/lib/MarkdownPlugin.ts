@@ -26,10 +26,11 @@ import { withParsedIds } from '../../core/element-ids';
 import {
   assertDetachedPlugins,
   assertOptionsObject,
+  isLiveEditor,
   resolveFormatProjection,
   resolveLossPolicy,
   resolveTextParseLimits,
-} from './internal/conversionLaws';
+} from '../../interchange/conversion-laws';
 import {
   type EditorDocumentValue,
   isUrl,
@@ -166,12 +167,7 @@ export type MarkdownApi<V extends Value = Value> = Readonly<{
   stream: (options?: MarkdownStreamOptions) => MarkdownStream<V>;
 }>;
 
-const isLiveEditorLike = (value: unknown): value is Editor =>
-  typeof value === 'object' &&
-  value !== null &&
-  'state' in value &&
-  typeof (value as { readonly update?: unknown }).update === 'function' &&
-  typeof (value as { readonly subscribe?: unknown }).subscribe === 'function';
+const isLiveEditorLike = isLiveEditor;
 
 const shouldParseMarkdown = (
   data: string,
