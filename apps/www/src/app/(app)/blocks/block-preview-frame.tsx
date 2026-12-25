@@ -27,12 +27,14 @@ import { BlockSourceView } from './block-source-view';
 
 const COPY = {
   cn: {
+    loadingPreview: '正在加载预览…',
     open: '在新标签页打开',
     previewFailed: '预览加载失败。',
     previewTimeout: '预览 12 秒后仍未加载，可能被网络或浏览器扩展拦截。',
     retry: '重试',
   },
   en: {
+    loadingPreview: 'Loading preview…',
     open: 'Open in new tab',
     previewFailed: 'The preview failed to load.',
     previewTimeout:
@@ -48,6 +50,31 @@ const VIEWPORT_WIDTHS: Record<BlockViewport, string> = {
 };
 
 const PREVIEW_TIMEOUT_MS = 12_000;
+
+function hasRenderedPreview(doc: Document): boolean {
+  const root = doc.querySelector('[data-block-preview]') ?? doc.body;
+
+  if (!root) return false;
+
+  for (const child of root.children) {
+    const tag = child.tagName;
+
+    if (
+      tag === 'LINK' ||
+      tag === 'SCRIPT' ||
+      tag === 'STYLE' ||
+      tag === 'TEMPLATE'
+    ) {
+      continue;
+    }
+
+    const rect = child.getBoundingClientRect();
+
+    if (rect.width > 0 && rect.height > 0) return true;
+  }
+
+  return false;
+}
 
 export function BlockPreviewFrame({
   block,
@@ -70,6 +97,8 @@ export function BlockPreviewFrame({
   const [nearViewport, setNearViewport] = React.useState(false);
   const [codeOpened, setCodeOpened] = React.useState(false);
   const canvasRef = React.useRef<HTMLDivElement>(null);
+  const iframeRef = React.useRef<HTMLIFrameElement>(null);
+  const readyCleanupRef = React.useRef<(() => void) | null>(null);
   const previewHref = `/blocks/${block.slug}`;
   const heightTier = resolveBlockPreviewHeightTier(
     block.previewHeight,
@@ -124,8 +153,68 @@ export function BlockPreviewFrame({
       ? window.setTimeout(() => setIframeTimedOut(true), PREVIEW_TIMEOUT_MS)
       : undefined;
 
-    return () => window.clearTimeout(timeout);
+    return () => {
+      window.clearTimeout(timeout);
+      readyCleanupRef.current?.();
+      readyCleanupRef.current = null;
+    };
   }, [iframeKey, nearViewport]);
+
+  const handleIframeLoad = () => {
+    readyCleanupRef.current?.();
+    readyCleanupRef.current = null;
+
+    const iframe = iframeRef.current;
+    let doc: Document | null = null;
+
+    try {
+      doc = iframe?.contentDocument ?? null;
+    } catch {
+      setIframeLoaded(true);
+      return;
+    }
+
+    if (!doc) {
+      setIframeLoaded(true);
+      return;
+    }
+
+    let rafId = 0;
+    let observer: MutationObserver | null = null;
+    const cleanup = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      observer = null;
+    };
+    const markReady = () => {
+      cleanup();
+      rafId = window.requestAnimationFrame(() => {
+        setIframeLoaded(true);
+      });
+    };
+
+    if (hasRenderedPreview(doc)) {
+      markReady();
+      readyCleanupRef.current = cleanup;
+      return;
+    }
+
+    const target = doc.querySelector('[data-block-preview]') ?? doc.body;
+
+    if (!target) {
+      markReady();
+      readyCleanupRef.current = cleanup;
+      return;
+    }
+
+    observer = new MutationObserver(() => {
+      if (doc && hasRenderedPreview(doc)) {
+        markReady();
+      }
+    });
+    observer.observe(target, { childList: true, subtree: true });
+    readyCleanupRef.current = cleanup;
+  };
 
   const refresh = () => {
     setView('preview');
@@ -150,6 +239,7 @@ export function BlockPreviewFrame({
 
       <BlockPreviewToolbar
         canInstall={showInstallCommand ?? !isAppPreview(block.slug)}
+        isProDemo={Boolean(block.proPack)}
         locale={locale}
         slug={block.slug}
         view={view}
@@ -184,6 +274,7 @@ export function BlockPreviewFrame({
           {nearViewport && (
             <iframe
               key={iframeKey}
+              ref={iframeRef}
               className="size-full bg-background"
               allow="clipboard-read; clipboard-write; fullscreen; microphone"
               referrerPolicy="strict-origin-when-cross-origin"
@@ -192,7 +283,7 @@ export function BlockPreviewFrame({
               src={`/view/${block.slug}`}
               title={block.title}
               onError={() => setIframeFailed(true)}
-              onLoad={() => setIframeLoaded(true)}
+              onLoad={handleIframeLoad}
             />
           )}
           {showPreviewFallback ? (
@@ -235,8 +326,14 @@ export function BlockPreviewFrame({
             </div>
           ) : (
             !iframeLoaded && (
-              <div className="absolute inset-0 flex items-center justify-center bg-background">
-                <Spinner className="text-muted-foreground" />
+              <div
+                className="absolute inset-0 flex items-start justify-center bg-background pt-24 md:items-center md:pt-0"
+                role="status"
+              >
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Spinner className="size-4" />
+                  <span>{copy.loadingPreview}</span>
+                </div>
               </div>
             )
           )}

@@ -76,7 +76,7 @@ function PhonePreview({
         <DialogTitle className="flex h-12 shrink-0 items-center border-b px-4 text-sm">
           {dialogTitle}
         </DialogTitle>
-        <div className="overflow-y-auto">
+        <div className="relative overflow-y-auto">
           <TemplateScreenshot app="iphone" sizes="402px" />
         </div>
       </DialogContent>

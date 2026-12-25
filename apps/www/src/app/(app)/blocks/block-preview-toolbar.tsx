@@ -28,9 +28,11 @@ const COPY = {
   cn: {
     code: '代码',
     copied: '已复制',
+    copyDemoInstall: '复制演示安装命令',
     copyInstall: '复制安装命令',
     desktop: '桌面',
     install: '安装',
+    installDemo: '安装演示',
     mobile: '手机',
     open: '在新标签页打开',
     preview: '预览',
@@ -41,9 +43,11 @@ const COPY = {
   en: {
     code: 'Code',
     copied: 'Copied',
+    copyDemoInstall: 'Copy demo install command',
     copyInstall: 'Copy install command',
     desktop: 'Desktop',
     install: 'Install',
+    installDemo: 'Install demo',
     mobile: 'Mobile',
     open: 'Open in new tab',
     preview: 'Preview',
@@ -73,6 +77,7 @@ function focusWithoutRing(event: React.MouseEvent<HTMLButtonElement>) {
 
 export function BlockPreviewToolbar({
   canInstall,
+  isProDemo,
   locale,
   slug,
   view,
@@ -82,6 +87,7 @@ export function BlockPreviewToolbar({
   onViewportChange,
 }: {
   canInstall: boolean;
+  isProDemo?: boolean;
   locale: 'cn' | 'en';
   slug: string;
   view: BlockView;
@@ -186,22 +192,31 @@ export function BlockPreviewToolbar({
           </div>
         )}
 
-        {canInstall && <InstallCommandButton locale={locale} slug={slug} />}
+        {canInstall && (
+          <InstallCommandButton
+            isProDemo={isProDemo}
+            locale={locale}
+            slug={slug}
+          />
+        )}
       </div>
     </div>
   );
 }
 
 function InstallCommandButton({
+  isProDemo,
   locale,
   slug,
 }: {
+  isProDemo?: boolean;
   locale: 'cn' | 'en';
   slug: string;
 }) {
   const copy = COPY[locale];
   const command = getRegistryInstallCommand(slug);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const mobileLabel = isProDemo ? copy.installDemo : copy.install;
 
   return (
     <>
@@ -216,7 +231,9 @@ function InstallCommandButton({
           copyToClipboard(getRegistryClipboardInstallCommand(slug))
         }
       >
-        <span className="sr-only">{copy.copyInstall}</span>
+        <span className="sr-only">
+          {isProDemo ? copy.copyDemoInstall : copy.copyInstall}
+        </span>
         {isCopied ? (
           <Check className="size-3.5 md:order-last" />
         ) : (
@@ -231,8 +248,19 @@ function InstallCommandButton({
         <span className="min-w-0 truncate font-mono font-normal max-md:hidden">
           {command}
         </span>
-        <span className="md:hidden">
-          {isCopied ? copy.copied : copy.install}
+        <span className="inline-grid items-center justify-items-center md:hidden">
+          <span
+            aria-hidden={isCopied || undefined}
+            className={cn('col-start-1 row-start-1', isCopied && 'invisible')}
+          >
+            {mobileLabel}
+          </span>
+          <span
+            aria-hidden={!isCopied || undefined}
+            className={cn('col-start-1 row-start-1', !isCopied && 'invisible')}
+          >
+            {copy.copied}
+          </span>
         </span>
       </Button>
       <span className="sr-only" role="status">
