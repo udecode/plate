@@ -9,7 +9,7 @@ import {
 } from 'platejs';
 
 import {
-  createBlockElementFromHtml,
+  createBlockElement,
   createEditor,
   createHighlightDecorationDriver,
   mountEditor,
@@ -35,7 +35,7 @@ export function registerP0DomCases(test: RegisterP0Case): void {
   });
 
   test('Unknown inline element inside <p> defaults to <span> without HTML5 auto-closure', () => {
-    const el = createBlockElementFromHtml(
+    const el = createBlockElement(
       document,
       {
         children: [

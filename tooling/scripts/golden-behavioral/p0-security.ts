@@ -8,7 +8,7 @@ import {
   jsScheme,
   p,
   type RegisterP0Case,
-  renderNodeHtml,
+  renderNodesBatchHtml,
   sanitizeUrl,
   serializeToHtml,
 } from './p0-shared';
@@ -92,17 +92,21 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
   });
 
   test('XSS: spec.attrs cannot overwrite protected void/contenteditable attrs', () => {
-    const html = renderNodeHtml({ children: [{ text: '' }], type: 'hr' }, [0], {
-      element: () => ({
-        attrs: {
-          contenteditable: 'true',
-          'data-editor-void': 'false',
-          style: `background:url(${jsScheme}:alert(1));font-weight:bold`,
-        },
-        tag: 'div',
-        void: true,
-      }),
-    });
+    const html = renderNodesBatchHtml(
+      [{ children: [{ text: '' }], type: 'hr' }],
+      0,
+      {
+        element: () => ({
+          attrs: {
+            contenteditable: 'true',
+            'data-editor-void': 'false',
+            style: `background:url(${jsScheme}:alert(1));font-weight:bold`,
+          },
+          tag: 'div',
+          void: true,
+        }),
+      }
+    );
     assert.ok(html.includes('contenteditable="false"'), html);
     assert.ok(html.includes('data-editor-void="true"'), html);
     assert.ok(!html.includes(`${jsScheme}:`), html);
