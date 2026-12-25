@@ -123,6 +123,8 @@ function walkBuyerFiles(root, relDir, extRe, skipDirs, out) {
   }
 }
 
+const BUYER_FILE_FAST_RE = /platejs|PLATE_SITE_URL|@plate\//iu;
+
 export function checkBuyerReleaseChannel(root = DEFAULT_ROOT) {
   const active = resolveReleaseChannel(root);
   const errors = [];
@@ -147,85 +149,105 @@ export function checkBuyerReleaseChannel(root = DEFAULT_ROOT) {
   }
 
   for (const rel of files) {
+    const raw = readFileSync(join(root, rel), 'utf-8');
+    if (!BUYER_FILE_FAST_RE.test(raw)) continue;
     const isCode = /\.[cm]?[jt]sx?$/u.test(rel);
-    const lines = readFileSync(join(root, rel), 'utf-8').split(/\r?\n/u);
+    const isContentDoc = rel.startsWith('content/docs/');
+    const checkShadcnCreate =
+      (isContentDoc && !rel.endsWith('.cn.mdx')) ||
+      rel === 'README.md' ||
+      rel === 'packages/cli/README.md';
+    const lines = raw.split(/\r?\n/u);
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
+      if (!BUYER_FILE_FAST_RE.test(line)) continue;
       if (isCode) {
         const trimmed = line.trim();
         if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
-      } else if (rel.startsWith('content/docs/') && PRO_IFRAME_RE.test(line)) {
+      } else if (
+        isContentDoc &&
+        line.includes('<iframe') &&
+        PRO_IFRAME_RE.test(line)
+      ) {
         errors.push(
           `${rel}:${i + 1}: embeds a pro.platejs.org iframe; link /docs/pro, /docs/business, or /pricing instead.`
         );
       }
 
-      for (const match of line.matchAll(CLI_INVOCATION_RE)) {
-        const found = match[1];
-        if (found !== active.cliPackage) {
-          errors.push(
-            `${rel}:${i + 1}: CLI command uses "${found}" while active release channel is "${active.channel}" (expected "${active.cliPackage}").`
-          );
+      if (line.includes('@platejs/cli')) {
+        for (const match of line.matchAll(CLI_INVOCATION_RE)) {
+          const found = match[1];
+          if (found !== active.cliPackage) {
+            errors.push(
+              `${rel}:${i + 1}: CLI command uses "${found}" while active release channel is "${active.channel}" (expected "${active.cliPackage}").`
+            );
+          }
         }
       }
 
-      for (const match of line.matchAll(SITE_URL_CONST_RE)) {
-        const foundOrigin = match[1];
-        if (foundOrigin !== active.siteOrigin) {
-          errors.push(
-            `${rel}:${i + 1}: PLATE_SITE_URL is "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
-          );
+      if (line.includes('PLATE_SITE_URL')) {
+        for (const match of line.matchAll(SITE_URL_CONST_RE)) {
+          const foundOrigin = match[1];
+          if (foundOrigin !== active.siteOrigin) {
+            errors.push(
+              `${rel}:${i + 1}: PLATE_SITE_URL is "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
+            );
+          }
         }
       }
 
       if (active.channel === 'ga') {
-        if (ANY_BETA_ORIGIN_RE.test(line)) {
+        if (line.includes('beta.platejs.org')) {
           ANY_BETA_ORIGIN_RE.lastIndex = 0;
-          errors.push(
-            `${rel}:${i + 1}: references "https://beta.platejs.org" while active release channel is "ga" (expected "${active.siteOrigin}").`
-          );
+          if (ANY_BETA_ORIGIN_RE.test(line)) {
+            ANY_BETA_ORIGIN_RE.lastIndex = 0;
+            errors.push(
+              `${rel}:${i + 1}: references "https://beta.platejs.org" while active release channel is "ga" (expected "${active.siteOrigin}").`
+            );
+          }
         }
         continue;
       }
 
-      for (const match of line.matchAll(CHANNEL_ENDPOINT_URL_RE)) {
-        const foundOrigin = match[1]
-          ? 'https://beta.platejs.org'
-          : 'https://platejs.org';
-        if (foundOrigin !== active.siteOrigin) {
+      if (line.includes('platejs.org')) {
+        for (const match of line.matchAll(CHANNEL_ENDPOINT_URL_RE)) {
+          const foundOrigin = match[1]
+            ? 'https://beta.platejs.org'
+            : 'https://platejs.org';
+          if (foundOrigin !== active.siteOrigin) {
+            errors.push(
+              `${rel}:${i + 1}: channel URL uses "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
+            );
+          }
+        }
+
+        if (line.includes('skills')) {
+          for (const match of line.matchAll(SKILLS_SITE_URL_RE)) {
+            const foundOrigin = match[1];
+            if (foundOrigin !== active.siteOrigin) {
+              errors.push(
+                `${rel}:${i + 1}: skills site URL uses "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
+              );
+            }
+          }
+        }
+
+        ANY_BETA_ORIGIN_RE.lastIndex = 0;
+        if (ANY_BETA_ORIGIN_RE.test(line) && ANY_GA_ORIGIN_RE.test(line)) {
           errors.push(
-            `${rel}:${i + 1}: channel URL uses "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
+            `${rel}:${i + 1}: mixes "https://beta.platejs.org" and "https://platejs.org" on the same line (active release channel is "${active.channel}").`
           );
         }
+        ANY_BETA_ORIGIN_RE.lastIndex = 0;
       }
 
-      for (const match of line.matchAll(SKILLS_SITE_URL_RE)) {
-        const foundOrigin = match[1];
-        if (foundOrigin !== active.siteOrigin) {
-          errors.push(
-            `${rel}:${i + 1}: skills site URL uses "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
-          );
-        }
-      }
-
-      if (
-        (rel.startsWith('content/docs/') && !rel.endsWith('.cn.mdx')) ||
-        rel === 'README.md' ||
-        rel === 'packages/cli/README.md'
-      ) {
+      if (checkShadcnCreate && line.includes('@plate/')) {
         for (const match of line.matchAll(SHADCN_CREATE_BARE_PLATE_RE)) {
           errors.push(
             `${rel}:${i + 1}: \`shadcn create ${match[1]}\` resolves to v53 on platejs.org while active release channel is "${active.channel}" (pass a "${active.siteOrigin}/r/..." item URL instead).`
           );
         }
       }
-
-      if (ANY_BETA_ORIGIN_RE.test(line) && ANY_GA_ORIGIN_RE.test(line)) {
-        errors.push(
-          `${rel}:${i + 1}: mixes "https://beta.platejs.org" and "https://platejs.org" on the same line (active release channel is "${active.channel}").`
-        );
-      }
-      ANY_BETA_ORIGIN_RE.lastIndex = 0;
     }
   }
 

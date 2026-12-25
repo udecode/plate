@@ -219,7 +219,7 @@ async function verifySpaceEagerChunkBudget(root) {
   );
 }
 
-async function syncTemplates(root, baseEnv) {
+async function syncTemplates(root, baseEnv, { onAppSynced } = {}) {
   const enginePath = path.join(
     root,
     'private-apps/shared/template-sync/engine.mjs'
@@ -260,9 +260,11 @@ async function syncTemplates(root, baseEnv) {
           if (process.exitCode && process.exitCode !== 0) {
             process.exit(process.exitCode);
           }
-          if (result?.runtimeMutated) {
+          const mutated = Boolean(result?.runtimeMutated);
+          if (mutated) {
             syncMutated.add(appName);
           }
+          onAppSynced?.(appName, mutated);
         }
         process.exitCode = prevExitCode;
         return syncMutated;
@@ -316,11 +318,21 @@ async function main() {
   const env = { ...process.env, CI: '1', LEFTHOOK: '0' };
 
   if (needsPlateDistBuild(REPO_ROOT, { env, force: cliForce })) {
-    const pkgBuild = spawnSync('pnpm', ['--filter', 'platejs', 'build'], {
-      cwd: REPO_ROOT,
-      env,
-      stdio: 'inherit',
-    });
+    const buildVnextScript = path.join(
+      REPO_ROOT,
+      'packages/platejs/scripts/build-vnext.mjs'
+    );
+    const pkgBuild = existsSync(buildVnextScript)
+      ? spawnSync(process.execPath, [buildVnextScript], {
+          cwd: path.join(REPO_ROOT, 'packages/platejs'),
+          env,
+          stdio: 'inherit',
+        })
+      : spawnSync('pnpm', ['--filter', 'platejs', 'build'], {
+          cwd: REPO_ROOT,
+          env,
+          stdio: 'inherit',
+        });
     if (pkgBuild.status !== 0) {
       process.exit(pkgBuild.status ?? 1);
     }
@@ -330,7 +342,45 @@ async function main() {
   // packages/platejs/dist and overlap with template sync and app builds.
   const precomputedPackageBundles = startPackageConsumerBundles(REPO_ROOT);
 
-  const syncMutated = await syncTemplates(REPO_ROOT, env);
+  const precomputedAppResults = {};
+  const launchedBuilds = new Map();
+  const launchAppBuild = (appName) => {
+    if (launchedBuilds.has(appName)) return launchedBuilds.get(appName);
+    const spec = resolveAppBuildCommand(REPO_ROOT, appName, env);
+    const runPromise = runBuffered(spec.command, spec.args, {
+      cwd: spec.cwd,
+      env: spec.env,
+      label: `build:${appName}`,
+    }).then(async (res) => {
+      if (res.code !== 0) return res;
+      if (spec.directViteSpace) {
+        await verifySpaceEagerChunkBudget(REPO_ROOT);
+      }
+      precomputedAppResults[appName] = await measureAppBundleArtifacts(
+        REPO_ROOT,
+        appName
+      );
+      return res;
+    });
+    const task = { appName, runPromise };
+    launchedBuilds.set(appName, task);
+    return task;
+  };
+
+  // Pipeline: launch each app's build the moment its local dist overlay finishes
+  // so Paper/Agent syncing overlaps with Space's Vite build on the critical path.
+  const syncMutated = await syncTemplates(REPO_ROOT, env, {
+    onAppSynced(appName, mutated) {
+      if (
+        force ||
+        mutated ||
+        hasPlateRuntimeInputChanged(REPO_ROOT, appName) ||
+        !hasBuiltAppOutput(REPO_ROOT, appName)
+      ) {
+        launchAppBuild(appName);
+      }
+    },
+  });
 
   // Only hash apps upfront when we might skip rebuilding them; apps already
   // forced, mutated by sync, showing a newer synced platejs runtime stamp, or
@@ -372,31 +422,12 @@ async function main() {
         });
 
   const buildSet = new Set(appsToBuild);
-  const precomputedAppResults = {};
 
   if (appsToBuild.length > 0) {
     process.stdout.write(
       `[consumer-bundle-budget] building in parallel: ${appsToBuild.join(', ')}\n`
     );
-    const buildTasks = appsToBuild.map((appName) => {
-      const spec = resolveAppBuildCommand(REPO_ROOT, appName, env);
-      const runPromise = runBuffered(spec.command, spec.args, {
-        cwd: spec.cwd,
-        env: spec.env,
-        label: `build:${appName}`,
-      }).then(async (res) => {
-        if (res.code !== 0) return res;
-        if (spec.directViteSpace) {
-          await verifySpaceEagerChunkBudget(REPO_ROOT);
-        }
-        precomputedAppResults[appName] = await measureAppBundleArtifacts(
-          REPO_ROOT,
-          appName
-        );
-        return res;
-      });
-      return { appName, runPromise };
-    });
+    const buildTasks = appsToBuild.map((appName) => launchAppBuild(appName));
 
     // Overlap input hashing for building apps and artifact measurement for
     // already-fresh apps while the parallel child builds are running.
