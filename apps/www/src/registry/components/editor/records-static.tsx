@@ -213,7 +213,10 @@ const NICE_AXIS_STEPS: ReadonlyArray<readonly [number, number]> = [
   [10, 5],
 ];
 
-const niceAxisScale = (value: number): readonly [number, number] => {
+const niceAxisScale = (
+  value: number,
+  headroomRatio = 0.96
+): readonly [number, number] => {
   if (!Number.isFinite(value) || value <= 0) return [1, 4];
   const base = 10 ** Math.floor(Math.log10(value));
   const norm = value / base;
@@ -221,7 +224,7 @@ const niceAxisScale = (value: number): readonly [number, number] => {
   const picked = idx === -1 ? NICE_AXIS_STEPS.length - 1 : idx;
   const [step, ticks] = NICE_AXIS_STEPS[picked];
   const ceiling = step * base;
-  if (value > ceiling * 0.96) {
+  if (value > ceiling * headroomRatio) {
     const next = NICE_AXIS_STEPS[picked + 1];
     return next ? [next[0] * base, next[1]] : [12 * base, 4];
   }
@@ -558,7 +561,7 @@ export function RecordsChartSvg({
   } else {
     const padLeft = 52;
     const padRight = 16;
-    const padTop = 16;
+    const padTop = highlightLabel ? 20 : 16;
     const padBottom = 36;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
@@ -574,7 +577,10 @@ export function RecordsChartSvg({
     const minNum = Number(min) / DECIMAL_SCALE;
     let tickCount = 4;
     if (max > BigInt(0) && Number.isFinite(maxNum) && maxNum <= 1e14) {
-      const [scaledMax, ticks] = niceAxisScale(maxNum);
+      const [scaledMax, ticks] = niceAxisScale(
+        maxNum,
+        highlightLabel ? 0.88 : 0.96
+      );
       max = BigInt(Math.round(scaledMax * DECIMAL_SCALE));
       tickCount = ticks;
     }
@@ -689,9 +695,7 @@ export function RecordsChartSvg({
                     fontWeight={600}
                     textAnchor="middle"
                     x={xOf(i)}
-                    y={coord(
-                      Math.max(padTop + 10, Math.min(valueY, zeroY) - 6)
-                    )}
+                    y={coord(Math.min(valueY, zeroY) - 6)}
                   >
                     {formatCalloutValue(entry.scaled, format)}
                   </text>

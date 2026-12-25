@@ -222,6 +222,20 @@ function LedgerViewsPanel({
           ),
     [hasDateColumn]
   );
+  const currencyFields = React.useMemo(() => {
+    const fields = new Set<string>();
+    for (const [key, header] of Object.entries(projected.columnLabels)) {
+      const col = evaluation.columnHeaders.indexOf(header);
+      if (
+        col !== -1
+          ? isEvaluatedCurrencyColumn(evaluation, col)
+          : isCurrencyLedgerColumn(header)
+      ) {
+        fields.add(key);
+      }
+    }
+    return fields;
+  }, [evaluation, projected.columnLabels]);
   if (rows.length === 0) return null;
 
   return (
@@ -235,8 +249,10 @@ function LedgerViewsPanel({
       <div
         aria-label="Ledger views"
         className={cn(
-          'flex flex-nowrap items-center justify-between gap-2 px-3 py-2',
-          view !== 'table' && 'border-b border-border'
+          'flex flex-nowrap items-center justify-between gap-2 px-3',
+          view === 'table'
+            ? 'pt-2 pb-1.5 md:pb-0.5'
+            : 'border-b border-border py-2'
         )}
         role="group"
       >
@@ -299,18 +315,21 @@ function LedgerViewsPanel({
           {view === 'gallery' && (
             <RecordsGalleryView
               columnLabels={projected.columnLabels}
+              currencyFields={currencyFields}
               rows={rows}
             />
           )}
           {view === 'pivot' && (
             <RecordsPivotView
               columnLabels={projected.columnLabels}
+              currencyFields={currencyFields}
               rows={rows}
             />
           )}
           {view === 'chart' && (
             <RecordsChartView
               columnLabels={projected.columnLabels}
+              currencyFields={currencyFields}
               rows={rows}
             />
           )}
@@ -436,7 +455,7 @@ export function LedgerTableElement(
       <TableElement
         {...props}
         className={cn(
-          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:me-0 [&>[data-editor-root-chrome-ignore]]:ps-0 md:[&>[data-editor-root-chrome-ignore]]:pe-0 [&_[data-table-scroll-frame]]:before:top-0 [&_[data-table-scroll-frame]]:before:bottom-0 [&_[data-table-scroll-frame]]:before:from-card [&_[data-table-scroll-frame]]:before:via-card/85 [&_[data-table-scroll-frame]]:before:shadow-none [&_[data-table-scroll-frame]]:after:top-0 [&_[data-table-scroll-frame]]:after:bottom-0 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll-frame]]:after:shadow-none [&_[data-table-scroll]]:pt-1.5 [&_[data-table-scroll]]:pb-3 md:[&_[data-table-scroll]]:pe-0 [&_[data-table-wrapper]]:w-fit [&_[data-table-wrapper]]:min-w-full [&_[data-table-wrapper]]:ps-3 [&_[data-table-wrapper]]:pe-3 [&_[data-table-row-handle-slot]]:start-0.5 [&_[data-table-extend-bar]]:hidden [&_colgroup_col]:max-w-none! [&_colgroup_col]:min-w-0! [&_table]:w-full! [&_table]:min-w-[max(100%,var(--table-min-width,0px))] [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground',
+          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:me-0 [&>[data-editor-root-chrome-ignore]]:ps-0 md:[&>[data-editor-root-chrome-ignore]]:pe-0 [&_[data-table-scroll-frame]]:before:top-0 [&_[data-table-scroll-frame]]:before:bottom-0 [&_[data-table-scroll-frame]]:before:from-card [&_[data-table-scroll-frame]]:before:via-card/85 [&_[data-table-scroll-frame]]:before:shadow-none [&_[data-table-scroll-frame]]:after:top-0 [&_[data-table-scroll-frame]]:after:bottom-0 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll-frame]]:after:shadow-none max-md:[&_[data-table-scroll]]:pt-1.5 max-md:[&_[data-table-scroll]]:pb-3 md:[&_[data-table-scroll]]:pt-4 md:[&_[data-table-scroll]]:pb-4 md:[&_[data-table-scroll]]:pe-0 [&_[data-table-wrapper]]:w-fit [&_[data-table-wrapper]]:min-w-full max-md:[&_[data-table-wrapper]]:px-3 md:[&_[data-table-wrapper]]:px-5 [&_[data-table-row-handle-slot]]:start-1 [&_[data-table-extend-bar]]:hidden [&_colgroup_col]:max-w-none! [&_colgroup_col]:min-w-0! [&_table]:w-full! [&_table]:min-w-[max(100%,var(--table-min-width,0px))] [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground',
           evaluation.colCount <= 4 && 'max-sm:[&_:is(td,th)]:px-1.5',
           view !== 'table' && '[&_[data-table-scroll-frame]]:hidden'
         )}

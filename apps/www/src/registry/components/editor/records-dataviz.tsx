@@ -60,6 +60,10 @@ import {
   resolveRecordsPivotConfig,
 } from './records-plugin';
 import { RecordsChartSvg, RecordsDataTable } from './records-static';
+import {
+  formatLedgerDisplayValue,
+  isCurrencyLedgerColumn,
+} from './records-workbook';
 
 type ColumnLabels = Readonly<Record<string, string>>;
 
@@ -1667,11 +1671,13 @@ function GalleryCover({
 export function RecordsGalleryView({
   columnLabels = NO_LABELS,
   config,
+  currencyFields,
   rows,
 }: {
   rows: readonly BasesEvaluatedRow[];
   columnLabels?: ColumnLabels;
   config?: BasesGalleryConfig;
+  currencyFields?: ReadonlySet<string>;
 }) {
   const [aspectRatio, setAspectRatio] = React.useState(
     config?.aspectRatio ?? '16:9'
@@ -1738,16 +1744,25 @@ export function RecordsGalleryView({
                   {card.fields
                     .filter((field) => field.value !== card.title)
                     .slice(0, 4)
-                    .map((field) => (
-                      <React.Fragment key={field.key}>
-                        <dt className="text-muted-foreground">
-                          {readRecordsFieldLabel(columnLabels, field.key)}
-                        </dt>
-                        <dd className="truncate text-right text-foreground tabular-nums">
-                          {field.value}
-                        </dd>
-                      </React.Fragment>
-                    ))}
+                    .map((field) => {
+                      const fieldLabel = readRecordsFieldLabel(
+                        columnLabels,
+                        field.key
+                      );
+                      const isCurrency = currencyFields
+                        ? currencyFields.has(field.key)
+                        : isCurrencyLedgerColumn(fieldLabel);
+                      return (
+                        <React.Fragment key={field.key}>
+                          <dt className="text-muted-foreground">
+                            {fieldLabel}
+                          </dt>
+                          <dd className="truncate text-right text-foreground tabular-nums">
+                            {formatLedgerDisplayValue(field.value, isCurrency)}
+                          </dd>
+                        </React.Fragment>
+                      );
+                    })}
                 </dl>
               </div>
             </article>
@@ -1844,11 +1859,13 @@ const PIVOT_ZONES: ReadonlyArray<
 export function RecordsPivotView({
   columnLabels = NO_LABELS,
   config,
+  currencyFields,
   rows,
 }: {
   rows: readonly BasesEvaluatedRow[];
   columnLabels?: ColumnLabels;
   config?: BasesPivotConfig;
+  currencyFields?: ReadonlySet<string>;
 }) {
   const fields = React.useMemo(() => listRecordsFields(rows), [rows]);
   const [layoutOverride, setLayoutOverride] =
@@ -1980,8 +1997,34 @@ export function RecordsPivotView({
       )}
     </span>
   );
-  const table = projection
+  const rawTable = projection
     ? pivotProjectionToTable(projection, columnLabels, 'Pivot')
+    : null;
+  const valueIsCurrency = Boolean(
+    layout.valueField &&
+    layout.agg !== 'count' &&
+    (currencyFields
+      ? currencyFields.has(layout.valueField)
+      : isCurrencyLedgerColumn(label(layout.valueField)))
+  );
+  const table = rawTable
+    ? {
+        ...rawTable,
+        footer: rawTable.footer
+          ? rawTable.footer.map((cell, idx) =>
+              rawTable.numeric[idx]
+                ? formatLedgerDisplayValue(cell, valueIsCurrency)
+                : cell
+            )
+          : null,
+        rows: rawTable.rows.map((row) =>
+          row.map((cell, idx) =>
+            rawTable.numeric[idx]
+              ? formatLedgerDisplayValue(cell, valueIsCurrency)
+              : cell
+          )
+        ),
+      }
     : null;
 
   return (
@@ -2068,11 +2111,13 @@ const COUNT_OPTION = '__count__';
 export function RecordsChartView({
   columnLabels = NO_LABELS,
   config,
+  currencyFields,
   rows,
 }: {
   rows: readonly BasesEvaluatedRow[];
   columnLabels?: ColumnLabels;
   config?: BasesChartConfig;
+  currencyFields?: ReadonlySet<string>;
 }) {
   const fields = React.useMemo(() => listRecordsFields(rows), [rows]);
   const [overrides, setOverrides] = React.useState<Partial<BasesChartConfig>>(
@@ -2125,6 +2170,33 @@ export function RecordsChartView({
       (f) => [f, readRecordsFieldLabel(columnLabels, f)] as const
     ),
   ];
+  const valueIsCurrency = Boolean(
+    effective.yField &&
+    effective.agg !== 'count' &&
+    (currencyFields
+      ? currencyFields.has(effective.yField)
+      : isCurrencyLedgerColumn(
+          readRecordsFieldLabel(columnLabels, effective.yField)
+        ))
+  );
+  const rawChartTable = showDataTable
+    ? chartProjectionToTable(projection, columnLabels, 'Chart data')
+    : null;
+  const chartTable = rawChartTable
+    ? {
+        ...rawChartTable,
+        footer: rawChartTable.footer
+          ? rawChartTable.footer.map((cell, idx) =>
+              idx === 1 ? formatLedgerDisplayValue(cell, valueIsCurrency) : cell
+            )
+          : null,
+        rows: rawChartTable.rows.map((row) =>
+          row.map((cell, idx) =>
+            idx === 1 ? formatLedgerDisplayValue(cell, valueIsCurrency) : cell
+          )
+        ),
+      }
+    : null;
 
   return (
     <div data-chart-type={projection.chartType} data-records-chart="true">
@@ -2200,7 +2272,7 @@ export function RecordsChartView({
                   {active.label}
                 </span>
                 <span className="font-medium text-foreground tabular-nums">
-                  {active.display}
+                  {formatLedgerDisplayValue(active.display, valueIsCurrency)}
                 </span>
                 {active.sharePercent !== null && (
                   <span className="text-muted-foreground tabular-nums">
@@ -2236,18 +2308,13 @@ export function RecordsChartView({
         <RecordsChartSvg
           activeIndex={activeIndex}
           className="max-h-80"
+          format={valueIsCurrency ? 'currency' : undefined}
           projection={projection}
           onSelectIndex={setActiveIndex}
         />
-        {showDataTable && (
+        {chartTable && (
           <div className="mt-3 overflow-hidden rounded-md border border-border">
-            <RecordsDataTable
-              table={chartProjectionToTable(
-                projection,
-                columnLabels,
-                'Chart data'
-              )}
-            />
+            <RecordsDataTable table={chartTable} />
           </div>
         )}
       </div>

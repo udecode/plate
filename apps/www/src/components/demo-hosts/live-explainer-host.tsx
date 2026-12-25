@@ -52,7 +52,13 @@ const TABS: ReadonlyArray<{
   { id: 'blocks', label: 'Calculator & Checklist', shortLabel: 'Blocks' },
 ];
 
-const STREAM_STEP_MS = 320;
+const STREAM_STEP_MS = 150;
+const HIGHLIGHT_MS = 1400;
+const HIGHLIGHT_CLASSES = ['ring-2', 'ring-primary/40'] as const;
+
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const INSERT_ITEM_CLASS =
   'flex w-full items-start gap-3 rounded-md p-2.5 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:opacity-50';
@@ -62,13 +68,54 @@ function InsertBlockPopover() {
   const [open, setOpen] = React.useState(false);
   const [streaming, setStreaming] = React.useState(false);
   const streamTimer = React.useRef<number | undefined>(undefined);
+  const highlightTimers = React.useRef<Set<number>>(new Set());
   const streamLabel = streaming ? 'Streaming AI spec' : 'Stream AI spec';
 
-  React.useEffect(() => () => window.clearInterval(streamTimer.current), []);
+  React.useEffect(
+    () => () => {
+      window.clearInterval(streamTimer.current);
+      for (const timer of highlightTimers.current) {
+        window.clearTimeout(timer);
+      }
+      highlightTimers.current.clear();
+    },
+    []
+  );
+
+  const revealBlock = React.useCallback(
+    (
+      blockId: string | null,
+      options?: { block?: ScrollLogicalPosition; highlight?: boolean }
+    ) => {
+      if (!blockId) return;
+      const selector = `[data-live-block-id="${CSS.escape(blockId)}"]`;
+      const behavior: ScrollBehavior = prefersReducedMotion()
+        ? 'auto'
+        : 'smooth';
+
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const el = document.querySelector<HTMLElement>(selector);
+          if (!el) return;
+          el.scrollIntoView({ behavior, block: options?.block ?? 'center' });
+          if (options?.highlight) {
+            el.classList.add(...HIGHLIGHT_CLASSES);
+            const timer = window.setTimeout(() => {
+              el.classList.remove(...HIGHLIGHT_CLASSES);
+              highlightTimers.current.delete(timer);
+            }, HIGHLIGHT_MS);
+            highlightTimers.current.add(timer);
+          }
+        });
+      });
+    },
+    []
+  );
 
   const insert = (spec: LiveBlockSpec) => {
-    insertLiveBlock(editor, spec);
+    const id = insertLiveBlock(editor, spec);
     setOpen(false);
+    revealBlock(id, { block: 'center', highlight: true });
   };
 
   const stream = () => {
@@ -76,6 +123,8 @@ function InsertBlockPopover() {
     setStreaming(true);
 
     const id = insertLiveBlock(editor, STREAM_DRAFT);
+    revealBlock(id, { block: 'center', highlight: true });
+
     const reader = createLiveBlockJsonlStream(STREAM_DRAFT);
     const lines = [...STREAM_LINES];
 
@@ -93,6 +142,7 @@ function InsertBlockPopover() {
       if (lines.length === 0) {
         window.clearInterval(streamTimer.current);
         setStreaming(false);
+        revealBlock(id, { block: 'nearest' });
       }
     }, STREAM_STEP_MS);
   };
@@ -102,7 +152,7 @@ function InsertBlockPopover() {
       <PopoverTrigger asChild>
         <Button
           aria-label="Insert block"
-          className="extend-touch-target size-7 gap-1 rounded-full p-0 text-xs sm:w-auto sm:ps-2.5 sm:pe-3 pointer-coarse:after:-inset-x-1"
+          className="extend-touch-target size-7 gap-1 rounded-full p-0 text-xs sm:w-auto sm:has-[>svg]:ps-2.5 sm:has-[>svg]:pe-3 pointer-coarse:after:-inset-x-1"
           size="xs"
           type="button"
         >
