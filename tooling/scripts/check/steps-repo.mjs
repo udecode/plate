@@ -287,6 +287,10 @@ export const steps = [
       'business/skills/',
       'business/src/registry/',
       'packages/platejs/package.json',
+      'packages/test/src/arbitrary-schema.ts',
+      'packages/test/src/arbitrary-text.ts',
+      'packages/test/src/arbitrary.ts',
+      'packages/test/src/laws/',
       'plate-verify/package.json',
       'plate-verify/scripts/build.mjs',
       'plate-verify/src/',
@@ -372,6 +376,10 @@ export const steps = [
           file.startsWith('business/src/registry/') ||
           file.startsWith('business/test/') ||
           file === 'packages/cli/package.json' ||
+          file === 'packages/test/src/arbitrary.ts' ||
+          file === 'packages/test/src/arbitrary-schema.ts' ||
+          file === 'packages/test/src/arbitrary-text.ts' ||
+          file.startsWith('packages/test/src/laws/') ||
           PLATEJS_BUILD_INPUTS.includes(file) ||
           (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
