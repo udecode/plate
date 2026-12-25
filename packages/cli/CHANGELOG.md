@@ -1,5 +1,13 @@
 # @platejs/cli
 
+## 54.0.0-beta.156
+
+### Patch Changes
+
+- [`37b53be`](https://github.com/udecode/plate/commit/37b53be1ee3153427b8b0822638e3951db4133db) by [@zbeyens](https://github.com/zbeyens) – Add `--json` output mode to `plate codemod` emitting one machine-readable JSON summary (including `CodemodDiagnostic` entries and `package.json` changes) to stdout while implying non-interactive mode, routing install output to stderr, and rejecting `--print`.
+
+- [`cbecdf8`](https://github.com/udecode/plate/commit/cbecdf85dd2ecac1936e7f47d20a1ce43f116691) by [@zbeyens](https://github.com/zbeyens) – Fix `v53-to-v54` codemod split `import type` and value import merging, isolate per-file syntax errors in CLI runs, and add diagnostics for `editor.api.*`, `editor.getOption`/`setOption`/`getOptions`, `usePluginOption`/`useEditorPlugin`, and stale Slate `package.json` overrides.
+
 ## 54.0.0-beta.155
 
 ## 54.0.0-beta.154

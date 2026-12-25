@@ -1,5 +1,22 @@
 # platejs
 
+## 54.0.0-beta.156
+
+### Patch Changes
+
+- [`5f558f8`](https://github.com/udecode/plate/commit/5f558f81e9e5850e547b377ec4cb1e855dbaa2c3) by [@zbeyens](https://github.com/zbeyens) – Fix `CodeBlockPlugin` `Shift+Tab` losing focus on unindented lines and `Enter` converting leading tab indentation to spaces.
+
+- [`0fa16f0`](https://github.com/udecode/plate/commit/0fa16f086bbbd49f552bf0200b9e8ae68ec16d30) by [@zbeyens](https://github.com/zbeyens) – Mint fresh `fieldId` values when pasting fields via `ReplaceSlice`, including after cut
+
+- [`522fbf6`](https://github.com/udecode/plate/commit/522fbf6e6ac8f7d98c3dee1e3b9e66846e69373c) by [@zbeyens](https://github.com/zbeyens) – Fix `BaseListPlugin` Tab/Shift+Tab scoping to list selections and fix `TabbablePlugin` void-selection Tab entry and editor-exit focus deferral
+
+- [`4669356`](https://github.com/udecode/plate/commit/466935659cd2dd1f7ff134851031fc20f4a1423a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Keep caret selection inside surviving cells after `tableRemoveRow` and `tableRemoveColumn` delete a single-cell target row or column.
+  - Preserve every table row and cell when deleting a selection that crosses between outside text and a table cell.
+
+- [`b305e1b`](https://github.com/udecode/plate/commit/b305e1bbef21f644f918ddaf390fb77c39e4819a) by [@zbeyens](https://github.com/zbeyens) – Fix `SyncPlugin` `isReadOnly()` and `beforeCommit` to enforce live `access: 'read'` grants while keeping selection updates usable.
+
 ## 54.0.0-beta.155
 
 ### Patch Changes
