@@ -78,10 +78,8 @@ const findByKey = (scope: HTMLElement, value: string | number) => {
   );
 };
 
-const isElFocused = (el: HTMLElement) => {
-  const active = getActiveElement(el.ownerDocument);
-  return active === el || Boolean(active && el.contains(active));
-};
+const isElFocused = (el: HTMLElement) =>
+  el.contains(getActiveElement(el.ownerDocument));
 
 const isSameRootEditor = (target: unknown, ed: Editor) => {
   if (target === ed) return true;
@@ -213,13 +211,10 @@ export function mountEditor(
           renderDecoratedLeaf:
             baseDomSpec?.renderDecoratedLeaf ?? decoOps?.renderLeaf,
         };
-  if (options.widgetHooks) {
-    (
-      editable as HTMLElement & {
-        __edWidgetHooks?: MountOptions['widgetHooks'];
-      }
-    ).__edWidgetHooks = options.widgetHooks;
-  }
+  const edHost = editable as HTMLElement & {
+    __edWidgetHooks?: MountOptions['widgetHooks'];
+  };
+  if (options.widgetHooks) edHost.__edWidgetHooks = options.widgetHooks;
   const foreignSurfaces =
     options.foreignSurfaces ?? createForeignSurfaceRegistry();
 
@@ -230,6 +225,7 @@ export function mountEditor(
     toDOMPoint(slotView, pt, null, blockAt, preferAfter);
 
   const slotViewFactory = options.slotView ?? options.toroidal;
+  const getPlugins = () => editor.state.plugins;
   const slotView =
     options.virtualize && slotViewFactory
       ? slotViewFactory(editable, domSpec, options.widgetHooks, {
@@ -237,7 +233,7 @@ export function mountEditor(
           estimatedBlockSize: options.estimatedBlockSize,
           isReadOnly: getRo,
           overscan: options.overscan,
-          plugins: () => editor.state.plugins,
+          plugins: getPlugins,
           schema: editor.state.schema,
           viewportHeightPx: options.viewportHeightPx,
         })
@@ -246,7 +242,7 @@ export function mountEditor(
           domSpec,
           options.widgetHooks,
           () => editor.state.schema,
-          () => editor.state.plugins,
+          getPlugins,
           getRo,
           editor,
           options
@@ -271,17 +267,18 @@ export function mountEditor(
 
   const activeHoles = () => slotView.getActiveHoles?.();
   const syncWidgets = () => {
-    const holes = options.widgetHooks?.onSyncHoles && activeHoles();
+    const holes = activeHoles();
     if (holes) options.widgetHooks?.onSyncHoles?.(holes);
   };
   const syncDecorations = () =>
-    activeDecorations
-      ? (decorationDriver ??= options.highlights?.() ?? null)?.sync(
-          editable,
-          activeDecorations(editor),
-          resolveDomPoint
-        )
-      : decorationDriver?.sync(editable, [], () => null);
+    (activeDecorations
+      ? (decorationDriver ??= options.highlights?.() ?? null)
+      : decorationDriver
+    )?.sync(
+      editable,
+      activeDecorations ? activeDecorations(editor) : [],
+      activeDecorations ? resolveDomPoint : () => null
+    );
   const syncAfterDom = (
     forceRo = isReadOnlyState,
     withDeco = true,
@@ -525,13 +522,10 @@ export function mountEditor(
       readonly clientY?: number;
       readonly target?: unknown;
     } | null;
-    const x = ev?.clientX;
-    const y = ev?.clientY;
+    const x = ev?.clientX ?? Number.NaN;
+    const y = ev?.clientY ?? Number.NaN;
     const pt =
-      (typeof x === 'number' &&
-      typeof y === 'number' &&
-      Number.isFinite(x) &&
-      Number.isFinite(y)
+      (Number.isFinite(x) && Number.isFinite(y)
         ? posAtCoords(editable, blockAt, x, y)
         : null) ?? resolvePoint(ev?.target, 0);
     return pt ? makeTextRange(pt) : null;
@@ -578,11 +572,10 @@ export function mountEditor(
             if (other) return v.reveal?.(other, scrollOpts) ?? false;
           }
         }
-        const revealed =
-          Boolean(path?.length) &&
-          path !== null &&
-          (liveViewport?.reveal?.(path, 'auto') === true ||
-            revealSlot(path[0]));
+        const revealed = Boolean(
+          path?.length &&
+          (liveViewport?.reveal?.(path, 'auto') === true || revealSlot(path[0]))
+        );
         if (
           !scrollOpts ||
           (scrollOpts !== true && scrollOpts.scroll === false)
@@ -716,7 +709,15 @@ export function mountEditor(
       syncAfterDom(isReadOnlyState, true, false, idxSet);
       if (!isComposing()) {
         repairTextHosts?.();
-        syncSelectionToDOM();
+        const s = editor.state.selection;
+        syncSelectionToDOM(
+          undefined,
+          Boolean(
+            selfFocused() &&
+            s?.kind === 'text' &&
+            comparePoints(s.anchor, s.focus) !== 0
+          )
+        );
       }
     }
   };
@@ -751,7 +752,7 @@ export function mountEditor(
         keys?.length
           ? {
               blockIndices: keys.flatMap(
-                (k) => nodePath(k, root ?? 'main')?.slice(0, 1) ?? []
+                (k) => nodePath(k, root)?.slice(0, 1) ?? []
               ),
             }
           : undefined
@@ -1013,11 +1014,7 @@ export function mountEditor(
       if (destroyed) return;
       destroyed = true;
       if (revealFrame) doc.defaultView?.cancelAnimationFrame(revealFrame);
-      delete (
-        editable as HTMLElement & {
-          __edWidgetHooks?: MountOptions['widgetHooks'];
-        }
-      ).__edWidgetHooks;
+      delete edHost.__edWidgetHooks;
       editable.removeEventListener('focusin', onFocus);
       editable.removeEventListener('focusout', onFocusOut);
       bindPort(boundSession, false);
@@ -1066,11 +1063,9 @@ export function mountEditor(
       decorationDriver?.highlightsAtPoint?.(x, y) ?? [],
     pinBlock: (i, r) => slotView.pinBlock?.(i, r),
     scrollTo: (top) => {
+      const s = options.scrollContainer ?? editable.parentElement;
       if (slotView.scrollTo) slotView.scrollTo(top);
-      else {
-        const s = options.scrollContainer ?? editable.parentElement;
-        if (s) s.scrollTop = top;
-      }
+      else if (s) s.scrollTop = top;
     },
     syncSelectionToDOM: (track, force, sel) =>
       syncSelectionToDOM(track, force, sel?.kind === 'text' ? sel : undefined),

@@ -80,10 +80,9 @@ export function forgetDOMSelectionRecordWithin(
   const pts = RECORDS.get(tree)?.points;
   if (
     pts &&
-    (!pts.anchor[0].isConnected ||
-      !pts.focus[0].isConnected ||
-      editable.contains(pts.anchor[0]) ||
-      editable.contains(pts.focus[0]))
+    [pts.anchor[0], pts.focus[0]].some(
+      (n) => !n.isConnected || editable.contains(n)
+    )
   ) {
     RECORDS.delete(tree);
   }
@@ -234,22 +233,19 @@ function canWriteSelection(
   fOff: number,
   rn: Node,
   domSel: Selection,
-  foreignSurfaces?: ForeignSurfaceRegistry,
-  resetRanges?: boolean
+  options?: { foreignSurfaces?: ForeignSurfaceRegistry; resetRanges?: boolean }
 ): boolean {
-  const same = aNode === fNode;
+  const { foreignSurfaces, resetRanges } = options ?? {};
   const blocked = (n: Node) =>
     Boolean(
       foreignSurfaces?.contains(n) &&
       !isOwnedBlockVoidContentNode(editable, n, foreignSurfaces)
     );
+  const validPt = (n: Node, o: number) =>
+    editable.contains(n) && !blocked(n) && isValidOffset(n, o);
   if (
-    !editable.contains(aNode) ||
-    (!same && !editable.contains(fNode)) ||
-    blocked(aNode) ||
-    (!same && blocked(fNode)) ||
-    !isValidOffset(aNode, aOff) ||
-    (!(same && aOff === fOff) && !isValidOffset(fNode, fOff))
+    !validPt(aNode, aOff) ||
+    (!(aNode === fNode && aOff === fOff) && !validPt(fNode, fOff))
   ) {
     return false;
   }
@@ -336,9 +332,11 @@ export function adjustVirtualHideSuppress(
     __edVirtualHideSuppress?: boolean;
     __edVirtualHideSuppressCount?: number;
   };
-  const next = Math.max(0, (host.__edVirtualHideSuppressCount ?? 0) + delta);
-  host.__edVirtualHideSuppressCount = next;
-  host.__edVirtualHideSuppress = next > 0;
+  host.__edVirtualHideSuppress =
+    (host.__edVirtualHideSuppressCount = Math.max(
+      0,
+      (host.__edVirtualHideSuppressCount ?? 0) + delta
+    )) > 0;
 }
 
 /** Reads the last recorded visual soft-wrap caret side (`assoc`) for a selection tree. */
@@ -365,17 +363,7 @@ export function writeEditableDOMSelection(
   if (
     !domSel ||
     typeof domSel.addRange !== 'function' ||
-    !canWriteSelection(
-      editable,
-      aNode,
-      aOff,
-      fNode,
-      fOff,
-      rn,
-      domSel,
-      options?.foreignSurfaces,
-      options?.resetRanges
-    )
+    !canWriteSelection(editable, aNode, aOff, fNode, fOff, rn, domSel, options)
   ) {
     return false;
   }
@@ -393,7 +381,8 @@ export function writeEditableDOMSelection(
     return wrote;
   };
   let liveCollapsed: boolean | undefined;
-  if (!options?.resetRanges && domSel.rangeCount === 1) {
+  const reset = options?.resetRanges;
+  if (!reset && domSel.rangeCount === 1) {
     let matches = false;
     if (
       collapsed &&
@@ -416,13 +405,25 @@ export function writeEditableDOMSelection(
     }
   }
   if (
-    options?.resetRanges ||
+    reset ||
     domSel.rangeCount > 1 ||
     (collapsed &&
       typeof domSel.collapse === 'function' &&
       !(liveCollapsed ?? domSel.isCollapsed))
   ) {
+    const had = domSel.rangeCount;
     domSel.removeAllRanges();
+    // Cycle document-order end Text node so WebKit repaints patched interior spans.
+    if (reset && had && aNode !== fNode) {
+      const end = options.backward ? aNode : fNode;
+      const parent = end.nodeType === 3 ? end.parentElement : null;
+      if (parent) {
+        const next = end.nextSibling;
+        (end as ChildNode).remove();
+        if (next) next.before(end);
+        else parent.append(end);
+      }
+    }
   }
   restoreUnlockedInlineVoids(
     editable,

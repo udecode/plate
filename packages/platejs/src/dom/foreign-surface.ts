@@ -12,9 +12,7 @@ export function createForeignSurfaceRegistry(): ForeignSurfaceRegistry {
       if (!target || typeof target !== 'object') return null;
       const node = target as Node;
       for (const entry of registered) {
-        if (entry.element === node || entry.element.contains(node)) {
-          return entry;
-        }
+        if (entry.element.contains(node)) return entry;
       }
       return null;
     },
@@ -103,11 +101,9 @@ export function readShadowAwareSelectionPoints(
     !rangeCount ||
     !anchorNode ||
     !focusNode ||
-    (!root.contains(anchorNode) &&
-      !root.contains(focusNode) &&
-      !shadowRoots.some(
-        (sr) => sr.contains(anchorNode) || sr.contains(focusNode)
-      ))
+    ![root, ...shadowRoots].some(
+      (r) => r.contains(anchorNode) || r.contains(focusNode)
+    )
   ) {
     return null;
   }

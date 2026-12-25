@@ -1,4 +1,4 @@
-import { getOrInit, isString } from '../core/plugin-utils';
+import { getOrInit } from '../core/plugin-utils';
 
 const appleNavigatorCache =
   /*#__PURE__*/
@@ -8,24 +8,24 @@ const IOS_CONTENT_RE = /^(?:column_group|[ou]l|table|t(?:body|foot|head|r))$/;
 const IOS_PORTAL_ONLY_RE = /^(?:column|t[dh])$/;
 
 function resolveNavigator(target?: unknown): Navigator | null {
-  let nav: Navigator | null = null;
-  if (target && typeof target === 'object') {
-    const rec = target as {
-      readonly defaultView?: { readonly navigator?: Navigator } | null;
-      readonly navigator?: Navigator;
-      readonly ownerDocument?: {
-        readonly defaultView?: { readonly navigator?: Navigator } | null;
-      } | null;
-      readonly view?: { readonly navigator?: Navigator } | null;
-    };
-    nav =
-      rec.view?.navigator ??
-      rec.defaultView?.navigator ??
-      rec.ownerDocument?.defaultView?.navigator ??
-      rec.navigator ??
-      null;
-  }
-  return nav ?? (typeof window !== 'undefined' ? window.navigator : null);
+  const rec =
+    target && typeof target === 'object'
+      ? (target as {
+          readonly defaultView?: { readonly navigator?: Navigator } | null;
+          readonly navigator?: Navigator;
+          readonly ownerDocument?: {
+            readonly defaultView?: { readonly navigator?: Navigator } | null;
+          } | null;
+          readonly view?: { readonly navigator?: Navigator } | null;
+        })
+      : null;
+  return (
+    rec?.view?.navigator ??
+    rec?.defaultView?.navigator ??
+    rec?.ownerDocument?.defaultView?.navigator ??
+    rec?.navigator ??
+    (typeof window !== 'undefined' ? window.navigator : null)
+  );
 }
 
 /** Returns true when running in an Apple platform environment (macOS/iOS/iPadOS). */
@@ -33,16 +33,15 @@ export function usesAppleDOMHotkeys(target?: unknown): boolean {
   const nav = resolveNavigator(target);
   if (!nav) return false;
   return getOrInit(appleNavigatorCache, nav, () => {
-    const ua = isString(nav.userAgent) ? nav.userAgent : '';
-    if (/android/i.test(ua)) return false;
-    const navPlatform = isString(nav.platform) ? nav.platform : '';
-    return /mac|iphone|ipad|ipod/.test(
-      (
-        navPlatform ||
-        (nav as { userAgentData?: { platform?: string } }).userAgentData
-          ?.platform ||
-        ua
-      ).toLowerCase()
+    const ua = nav.userAgent || '';
+    return (
+      !/android/i.test(ua) &&
+      /mac|iphone|ipad|ipod/i.test(
+        nav.platform ||
+          (nav as { userAgentData?: { platform?: string } }).userAgentData
+            ?.platform ||
+          ua
+      )
     );
   });
 }

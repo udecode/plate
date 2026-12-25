@@ -77,13 +77,11 @@ export function registerMountedView(entry: MountedViewEntry): () => void {
   return () => {
     reg.views.delete(entry);
     const currentSessionKey = getRawSession(entry.editor);
-    const forget = (key: typeof currentSessionKey) => {
+    for (const key of [currentSessionKey, initialSessionKey]) {
       if (reg.lastFocusedByEditor.get(key) === entry) {
         reg.lastFocusedByEditor.delete(key);
       }
-    };
-    forget(currentSessionKey);
-    if (initialSessionKey !== currentSessionKey) forget(initialSessionKey);
+    }
     (globalThis as { [DROP_INDICATOR_BUS_SYMBOL]?: DropIndicatorBus })[
       DROP_INDICATOR_BUS_SYMBOL
     ]?.clear?.(entry.editable);
@@ -104,8 +102,7 @@ export function getLastFocusedViewForEditor(
   const entry = getMountedViewsRegistry().lastFocusedByEditor.get(
     getRawSession(editor)
   );
-  if (!entry || !entry.editable.isConnected) return null;
-  return entry;
+  return entry?.editable.isConnected ? entry : null;
 }
 
 /** Returns all connected mounted view entries associated with an editor session. */
@@ -120,18 +117,12 @@ export function getAllMountedViews(): readonly MountedViewEntry[] {
   return connectedViews();
 }
 
-function connectedViews(session?: object) {
-  const out: MountedViewEntry[] = [];
-  for (const view of getMountedViewsRegistry().views) {
-    if (
-      (!session || getRawSession(view.editor) === session) &&
-      view.editable.isConnected
-    ) {
-      out.push(view);
-    }
-  }
-  return out;
-}
+const connectedViews = (session?: object) =>
+  [...getMountedViewsRegistry().views].filter(
+    (v) =>
+      (!session || getRawSession(v.editor) === session) &&
+      v.editable.isConnected
+  );
 
 /** Where a block drop would land in one view, with the viewport line to paint. */
 export interface DropIndicator {
