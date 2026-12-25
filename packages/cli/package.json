@@ -1,6 +1,6 @@
 {
   "name": "@platejs/cli",
-  "version": "54.0.0-beta.159",
+  "version": "54.0.0-beta.160",
   "description": "Plate CLI for runtime-first workflows: codemods, three-way UI sync, skills sync, security CI, dependency updates, document migrations, and optional schema contracts.",
   "keywords": [
     "codegen",
@@ -60,7 +60,7 @@
     "platejs": "workspace:^"
   },
   "peerDependencies": {
-    "platejs": ">=54.0.0-beta.159"
+    "platejs": ">=54.0.0-beta.160"
   },
   "peerDependenciesMeta": {
     "platejs": {

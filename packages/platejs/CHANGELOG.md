@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.160
+
+### Patch Changes
+
+- [`31c56dd`](https://github.com/udecode/plate/commit/31c56dd293f7c34a830f16463a44e5dc4b4b4c57) by [@zbeyens](https://github.com/zbeyens) – Fix `projectAuthoredDocument` to respect settled verdict outcomes in `records['authored-verdicts']` instead of concatenating deleted and inserted leaves, and prevent `authoredPropose` ID allocation from colliding with previously settled verdict IDs.
+
+- [`697b0ab`](https://github.com/udecode/plate/commit/697b0abd6e10697b0814eac1d1cf009b7f20d694) by [@zbeyens](https://github.com/zbeyens) – Fix `NodeSelectionHighlight` keeping `position: relative` pinned on highlighted blocks across DOM and style updates.
+
 ## 54.0.0-beta.159
 
 ### Patch Changes
