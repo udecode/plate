@@ -460,9 +460,9 @@ export function normalizeBundle(source) {
 export function resolveReleaseArtifactConcurrency() {
   const fromEnv = Number(process.env.CHECK_CORES);
   if (Number.isInteger(fromEnv) && fromEnv > 0) {
-    return Math.min(fromEnv, 8);
+    return Math.min(fromEnv, 12);
   }
-  return Math.min(4, Math.max(1, availableParallelism()));
+  return Math.min(8, Math.max(1, availableParallelism()));
 }
 
 export async function runWithConcurrency(items, concurrency, worker) {

@@ -1,0 +1,334 @@
+{
+  "blocknote": {
+    "children": [
+      {
+        "children": [{ "text": "BlockNote Corpus" }],
+        "id": "bn-c-h1",
+        "level": 1,
+        "textAlign": "center",
+        "type": "heading"
+      },
+      {
+        "children": [
+          { "bold": true, "text": "Styled " },
+          { "italic": true, "strikethrough": true, "text": "Mix " },
+          {
+            "children": [{ "text": "BlockNote" }],
+            "type": "link",
+            "url": "https://blocknotejs.org"
+          },
+          { "text": "" }
+        ],
+        "id": "bn-c-p1",
+        "type": "paragraph"
+      },
+      {
+        "checked": true,
+        "children": [{ "text": "BlockNote task" }],
+        "id": "bn-c-li",
+        "indent": 1,
+        "listType": "task",
+        "type": "paragraph"
+      }
+    ]
+  },
+  "editorjs": {
+    "children": [
+      {
+        "children": [{ "text": "Editor.js Corpus" }],
+        "id": "ej-c-h1",
+        "level": 2,
+        "textAlign": "center",
+        "type": "heading"
+      },
+      {
+        "children": [
+          { "bold": true, "text": "Rich" },
+          { "text": " " },
+          { "italic": true, "strikethrough": true, "text": "Mix" },
+          { "text": " " },
+          {
+            "children": [{ "text": "Editor.js" }],
+            "type": "link",
+            "url": "https://editorjs.io"
+          },
+          { "text": " text" }
+        ],
+        "id": "ej-c-p1",
+        "type": "paragraph"
+      },
+      {
+        "children": [{ "text": "Editor.js item" }],
+        "indent": 1,
+        "listType": "bulleted",
+        "type": "paragraph"
+      },
+      {
+        "children": [{ "text": "echo ok" }],
+        "id": "ej-c-code",
+        "language": "bash",
+        "type": "codeBlock"
+      }
+    ]
+  },
+  "lexical": {
+    "children": [
+      {
+        "children": [{ "text": "Lexical Corpus" }],
+        "level": 1,
+        "textAlign": "center",
+        "type": "heading"
+      },
+      {
+        "children": [
+          { "bold": true, "color": "#2563eb", "text": "Bold" },
+          { "text": " " },
+          { "italic": true, "strikethrough": true, "text": "Mix" },
+          { "text": " " },
+          {
+            "children": [{ "text": "Lexical" }],
+            "type": "link",
+            "url": "https://lexical.dev"
+          },
+          { "text": "" }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "checked": true,
+        "children": [{ "text": "Lexical task" }],
+        "indent": 1,
+        "listType": "task",
+        "type": "paragraph"
+      }
+    ]
+  },
+  "prosemirror": {
+    "children": [
+      {
+        "children": [{ "text": "ProseMirror Corpus" }],
+        "level": 2,
+        "textAlign": "center",
+        "type": "heading"
+      },
+      {
+        "children": [
+          { "bold": true, "text": "Strong" },
+          { "text": " " },
+          { "italic": true, "strikethrough": true, "text": "Mix" },
+          { "text": " and " },
+          {
+            "children": [{ "text": "ProseMirror" }],
+            "type": "link",
+            "url": "https://prosemirror.net"
+          },
+          { "text": "" }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "children": [
+          {
+            "children": [{ "text": "Quoted prose" }],
+            "type": "paragraph"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "children": [{ "text": "Second step" }],
+        "indent": 1,
+        "listStart": 2,
+        "listType": "numbered",
+        "type": "paragraph"
+      },
+      {
+        "children": [{ "text": "" }],
+        "type": "horizontalRule"
+      }
+    ]
+  },
+  "quill": {
+    "children": [
+      {
+        "children": [{ "text": "Quill Corpus" }],
+        "level": 1,
+        "textAlign": "center",
+        "type": "heading"
+      },
+      {
+        "children": [
+          { "bold": true, "text": "Bold" },
+          { "text": " " },
+          { "italic": true, "strikethrough": true, "text": "Mix" },
+          { "text": " " },
+          {
+            "children": [{ "text": "Quill" }],
+            "type": "link",
+            "url": "https://quilljs.com"
+          },
+          { "text": "" }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "children": [{ "text": "Quill bullet" }],
+        "indent": 1,
+        "listType": "bulleted",
+        "type": "paragraph"
+      },
+      {
+        "children": [{ "text": "const n = 1;" }],
+        "language": "ts",
+        "type": "codeBlock"
+      }
+    ]
+  },
+  "slate": {
+    "children": [
+      {
+        "children": [{ "text": "Slate Corpus" }],
+        "id": "sl-c-h1",
+        "level": 1,
+        "textAlign": "center",
+        "type": "heading"
+      },
+      {
+        "children": [
+          { "bold": true, "text": "Bold" },
+          { "text": " " },
+          { "italic": true, "strikethrough": true, "text": "Mix" },
+          { "text": " " },
+          {
+            "children": [{ "text": "Slate" }],
+            "type": "link",
+            "url": "https://slatejs.org"
+          },
+          { "text": "" }
+        ],
+        "id": "sl-c-p1",
+        "type": "paragraph"
+      },
+      {
+        "checked": true,
+        "children": [{ "text": "Slate task" }],
+        "id": "sl-c-todo",
+        "indent": 1,
+        "listType": "task",
+        "type": "paragraph"
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "children": [{ "text": "Col" }],
+                    "type": "paragraph"
+                  }
+                ],
+                "header": true,
+                "type": "tableCell"
+              },
+              {
+                "children": [
+                  {
+                    "children": [{ "text": "Val" }],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "columnWidths": [140, 220],
+        "id": "sl-c-tbl",
+        "type": "table"
+      }
+    ]
+  },
+  "tiptap": {
+    "children": [
+      {
+        "children": [{ "text": "Tiptap Corpus" }],
+        "level": 1,
+        "textAlign": "center",
+        "type": "heading"
+      },
+      {
+        "children": [
+          { "text": "Hello " },
+          { "bold": true, "text": "bold" },
+          { "text": " " },
+          { "italic": true, "strikethrough": true, "text": "mix" },
+          { "text": " " },
+          {
+            "children": [{ "text": "Plate" }],
+            "type": "link",
+            "url": "https://platejs.org"
+          },
+          { "text": " " },
+          {
+            "children": [{ "text": "" }],
+            "label": "Ada",
+            "ref": "ada",
+            "type": "mention"
+          },
+          { "text": "" }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "children": [{ "text": "Tiptap item" }],
+        "indent": 1,
+        "listType": "bulleted",
+        "type": "paragraph"
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "children": [{ "text": "Name" }],
+                    "type": "paragraph"
+                  }
+                ],
+                "header": true,
+                "type": "tableCell"
+              },
+              {
+                "children": [
+                  {
+                    "children": [{ "text": "Plate" }],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "columnWidths": [120, 200],
+        "type": "table"
+      },
+      {
+        "children": [{ "text": "export const ok = true;" }],
+        "language": "ts",
+        "type": "codeBlock"
+      },
+      {
+        "alt": "Tiptap diagram",
+        "children": [{ "text": "" }],
+        "type": "image",
+        "url": "https://cdn.platejs.org/tiptap.png",
+        "width": 480
+      }
+    ]
+  }
+}

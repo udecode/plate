@@ -3,7 +3,13 @@
 // only missing or stale template apps in parallel, and enforces the shrink-only
 // consumer bundle budget.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -14,6 +20,10 @@ import {
   readAppInputStamp,
   REPO_ROOT,
 } from './consumer-bundle-parsers.mjs';
+import {
+  hasPlateRuntimeInputChanged,
+  recordAppBuiltPlateRuntimeInput,
+} from './consumer-bundle/freshness.mjs';
 import { needsPlateDistBuild } from './ensure-platejs-dist.mjs';
 import {
   measureAppBundleArtifacts,
@@ -55,7 +65,8 @@ function appArtifactRel(root, appName) {
 
 function syncMutatedApp(output) {
   return (
-    /Packages: .+ synced dist from /u.test(output) ||
+    (/Packages: .+ synced dist from /u.test(output) &&
+      !/\(runtime unchanged\)/u.test(output)) ||
     /files synced from /u.test(output) ||
     /Pro slices .+: \d+ files\./u.test(output) ||
     /Business modules .+: \d+ files\./u.test(output) ||
@@ -144,7 +155,7 @@ function resolveAppBuildCommand(root, appName, baseEnv) {
         command: process.execPath,
         cwd: webRoot,
         directViteSpace: appName === 'space',
-        env,
+        env: { ...env, PLATE_BUNDLE_CLIENT_ONLY: '1' },
       };
     }
   }
@@ -153,11 +164,11 @@ function resolveAppBuildCommand(root, appName, baseEnv) {
     const nextBin = path.join(webRoot, 'node_modules/next/dist/bin/next');
     if (existsSync(nextBin)) {
       return {
-        args: [nextBin, 'build'],
+        args: [nextBin, 'build', '--experimental-build-mode=compile'],
         command: process.execPath,
         cwd: webRoot,
         directViteSpace: false,
-        env,
+        env: { ...env, NEXT_TELEMETRY_DISABLED: '1' },
       };
     }
   }
@@ -208,6 +219,93 @@ async function verifySpaceEagerChunkBudget(root) {
   );
 }
 
+async function syncTemplates(root, baseEnv) {
+  const enginePath = path.join(
+    root,
+    'private-apps/shared/template-sync/engine.mjs'
+  );
+  const consumersPath = path.join(
+    root,
+    'private-apps/shared/template-sync/check-consumers.mjs'
+  );
+  if (existsSync(enginePath) && existsSync(consumersPath)) {
+    try {
+      const [{ runTemplateSync }, { prepareLocalDistContext }] =
+        await Promise.all([
+          import(pathToFileURL(enginePath).href),
+          import(pathToFileURL(consumersPath).href),
+        ]);
+      if (
+        typeof runTemplateSync === 'function' &&
+        typeof prepareLocalDistContext === 'function'
+      ) {
+        const precomputedDist = prepareLocalDistContext(root, APPS);
+        const syncMutated = new Set();
+        const prevExitCode = process.exitCode;
+        for (const appName of APPS) {
+          const appRoot = path.join(root, 'private-apps', appName);
+          const manifestPath = path.join(appRoot, 'tooling/sync-manifest.json');
+          const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
+          const result = runTemplateSync({
+            argv: [
+              '--local',
+              '--no-build',
+              '--packages-only',
+              '--allow-unused',
+            ],
+            manifest,
+            precomputedDist,
+            root: appRoot,
+          });
+          if (process.exitCode && process.exitCode !== 0) {
+            process.exit(process.exitCode);
+          }
+          if (result?.runtimeMutated) {
+            syncMutated.add(appName);
+          }
+        }
+        process.exitCode = prevExitCode;
+        return syncMutated;
+      }
+    } catch {
+      // Fall back to child sync-plate.mjs processes if shared engine cannot be imported.
+    }
+  }
+
+  const syncEnv = await prepareSyncEnv(root, baseEnv);
+  const syncResults = await Promise.all(
+    APPS.map((appName) =>
+      runBuffered(
+        process.execPath,
+        [
+          'tooling/sync-plate.mjs',
+          '--local',
+          '--no-build',
+          '--packages-only',
+          '--allow-unused',
+        ],
+        {
+          cwd: path.join(root, 'private-apps', appName),
+          env: syncEnv,
+          label: `sync:${appName}`,
+        }
+      )
+    )
+  );
+  for (const res of syncResults) {
+    if (res.output) process.stdout.write(res.output);
+  }
+  const failedSync = syncResults.find((res) => res.code !== 0);
+  if (failedSync) {
+    process.exit(failedSync.code);
+  }
+  return new Set(
+    syncResults
+      .filter((res) => syncMutatedApp(res.output))
+      .map((res) => res.label.slice('sync:'.length))
+  );
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const cliForce = args.includes('--force');
@@ -232,48 +330,18 @@ async function main() {
   // packages/platejs/dist and overlap with template sync and app builds.
   const precomputedPackageBundles = startPackageConsumerBundles(REPO_ROOT);
 
-  const syncEnv = await prepareSyncEnv(REPO_ROOT, env);
-  const syncResults = await Promise.all(
-    APPS.map((appName) =>
-      runBuffered(
-        process.execPath,
-        [
-          'tooling/sync-plate.mjs',
-          '--local',
-          '--no-build',
-          '--packages-only',
-          '--allow-unused',
-        ],
-        {
-          cwd: path.join(REPO_ROOT, 'private-apps', appName),
-          env: syncEnv,
-          label: `sync:${appName}`,
-        }
-      )
-    )
-  );
-  for (const res of syncResults) {
-    if (res.output) process.stdout.write(res.output);
-  }
-  const failedSync = syncResults.find((res) => res.code !== 0);
-  if (failedSync) {
-    process.exit(failedSync.code);
-  }
-
-  const syncMutated = new Set(
-    syncResults
-      .filter((res) => syncMutatedApp(res.output))
-      .map((res) => res.label.slice('sync:'.length))
-  );
+  const syncMutated = await syncTemplates(REPO_ROOT, env);
 
   // Only hash apps upfront when we might skip rebuilding them; apps already
-  // forced, mutated by sync, or missing outputs can launch builds first and
-  // hash their inputs while child builds run.
+  // forced, mutated by sync, showing a newer synced platejs runtime stamp, or
+  // missing outputs can launch builds first and hash their inputs while child
+  // builds run.
   const definitelyBuild = new Set(
     APPS.filter(
       (appName) =>
         force ||
         syncMutated.has(appName) ||
+        hasPlateRuntimeInputChanged(REPO_ROOT, appName) ||
         !hasBuiltAppOutput(REPO_ROOT, appName)
     )
   );
@@ -358,10 +426,19 @@ async function main() {
     }
     for (const appName of appsToBuild) {
       writeAppInputStamp(REPO_ROOT, appName, inputHashes[appName]);
+      recordAppBuiltPlateRuntimeInput(REPO_ROOT, appName);
     }
   } else {
     process.stdout.write(
       '[consumer-bundle-budget] Space, Paper, and Agent builds already fresh; skipping rebuild.\n'
+    );
+    await Promise.all(
+      APPS.map(async (appName) => {
+        precomputedAppResults[appName] = await measureAppBundleArtifacts(
+          REPO_ROOT,
+          appName
+        );
+      })
     );
   }
 

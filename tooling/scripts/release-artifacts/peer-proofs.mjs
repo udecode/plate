@@ -20,6 +20,7 @@ import {
   javascriptExtensionPattern,
   readJson,
   readPublicTypesTarget,
+  removeDirectoryAsync,
   repoRoot,
   resolvePackageSubpathImport,
   resolvePackageTarget,
@@ -27,23 +28,185 @@ import {
 } from './release-utils.mjs';
 import { readFileImportSpecifiers } from './specifiers.mjs';
 
+function createPackedGraphContext(packedPackages, specifierCache) {
+  const packedByName = new Map();
+  const fileSetByPackage = new Map();
+  const optionalPeersByPackage = new Map();
+  const exportsByPackage = new Map();
+
+  for (const item of packedPackages) {
+    const { name } = item.packageJson;
+    packedByName.set(name, item);
+    fileSetByPackage.set(
+      name,
+      new Set(item.files ?? walkFiles(item.packageDirectory))
+    );
+    optionalPeersByPackage.set(name, getOptionalPeerNames(item.packageJson));
+    exportsByPackage.set(
+      name,
+      new Map(item.publicExports.map((exp) => [exp.specifier, exp]))
+    );
+  }
+
+  return {
+    exportsByPackage,
+    fileSetByPackage,
+    nodeEdgeCache: new Map(),
+    optionalPeersByPackage,
+    packedByName,
+    specifierCache,
+  };
+}
+
+function resolveNodeEdges(context, owner, kind, filePath) {
+  const ownerName = owner.packageJson.name;
+  const cacheKey = `${ownerName}:${kind}:${filePath}`;
+  const cached = context.nodeEdgeCache.get(cacheKey);
+  if (cached) return cached;
+
+  const directPeers = [];
+  const nextNodes = [];
+  const fileSet = context.fileSetByPackage.get(ownerName);
+  const optionalPeers = context.optionalPeersByPackage.get(ownerName);
+  const specifiers = readFileImportSpecifiers(
+    filePath,
+    kind,
+    context.specifierCache
+  );
+
+  for (const specifier of specifiers) {
+    if (specifier.startsWith('.')) {
+      const absoluteTarget = resolve(dirname(filePath), specifier);
+      const declarationTarget = absoluteTarget.replace(
+        javascriptExtensionPattern,
+        '.d.ts'
+      );
+      const candidates =
+        kind === 'types'
+          ? [
+              declarationTarget,
+              `${absoluteTarget}.d.ts`,
+              join(absoluteTarget, 'index.d.ts'),
+            ]
+          : [
+              absoluteTarget,
+              `${absoluteTarget}.js`,
+              join(absoluteTarget, 'index.js'),
+            ];
+      const target = candidates.find((candidate) =>
+        fileSet ? fileSet.has(candidate) : isFile(candidate)
+      );
+
+      if (target) {
+        nextNodes.push({ filePath: target, kind, owner });
+      }
+      continue;
+    }
+    if (specifier.startsWith('#')) {
+      const resolved = resolvePackageSubpathImport(
+        owner.packageJson,
+        specifier
+      );
+
+      if (resolved) {
+        const targets =
+          kind === 'types'
+            ? [readPublicTypesTarget(resolved.value)]
+                .filter(Boolean)
+                .map((target) =>
+                  resolved.substitution === null
+                    ? target
+                    : target.replaceAll('*', resolved.substitution)
+                )
+            : collectSubpathImportRuntimeTargets(
+                resolved.value,
+                resolved.substitution
+              );
+
+        for (const target of targets) {
+          if (target.startsWith('.')) {
+            nextNodes.push({
+              filePath: resolvePackageTarget(owner.packageDirectory, target),
+              kind,
+              owner,
+            });
+            continue;
+          }
+          if (!isExternalSpecifier(target)) continue;
+          const dependencyName = getDependencyName(target);
+          if (optionalPeers.has(dependencyName)) {
+            directPeers.push(dependencyName);
+          }
+        }
+      }
+      continue;
+    }
+    if (specifier.startsWith('/') || specifier.includes(':')) continue;
+
+    const dependencyName = getDependencyName(specifier);
+    if (optionalPeers.has(dependencyName)) {
+      directPeers.push(dependencyName);
+    }
+
+    const packedDependency = context.packedByName.get(dependencyName);
+    if (packedDependency) {
+      const dependencyExport = context.exportsByPackage
+        .get(dependencyName)
+        ?.get(specifier);
+
+      if (!dependencyExport) {
+        throw new Error(
+          `${ownerName} imports unexported packed entrypoint ${specifier}.`
+        );
+      }
+
+      const target =
+        kind === 'types'
+          ? dependencyExport.typesTarget
+          : dependencyExport.importTarget;
+      if (target) {
+        nextNodes.push({
+          filePath: resolvePackageTarget(
+            packedDependency.packageDirectory,
+            target
+          ),
+          kind,
+          owner: packedDependency,
+        });
+      }
+      continue;
+    }
+
+    const typePackage = dependencyName.startsWith('@')
+      ? `@types/${dependencyName.slice(1).replace('/', '__')}`
+      : `@types/${dependencyName}`;
+
+    if (optionalPeers.has(typePackage)) {
+      directPeers.push(typePackage);
+    }
+  }
+
+  const edges = { directPeers, nextNodes };
+  context.nodeEdgeCache.set(cacheKey, edges);
+  return edges;
+}
+
 export function collectPublicExportOptionalPeers({
+  graphContext,
   kinds = ['runtime', 'types'],
   packageExport,
   packedPackage,
   packedPackages,
   specifierCache,
 }) {
-  const packedByName = new Map(
-    packedPackages.map((item) => [item.packageJson.name, item])
-  );
+  const context =
+    graphContext ?? createPackedGraphContext(packedPackages, specifierCache);
   const requiredPeers = new Set();
   const seen = new Set();
   const queue = [];
 
   const enqueueTarget = (owner, target, kind) => {
     if (!target) return;
-
     queue.push({
       filePath: resolvePackageTarget(owner.packageDirectory, target),
       kind,
@@ -58,124 +221,20 @@ export function collectPublicExportOptionalPeers({
     enqueueTarget(packedPackage, packageExport.typesTarget, 'types');
   }
 
-  while (queue.length > 0) {
-    const current = queue.shift();
+  for (const current of queue) {
     const seenKey = `${current.owner.packageJson.name}:${current.kind}:${current.filePath}`;
 
     if (seen.has(seenKey)) continue;
     seen.add(seenKey);
 
-    const specifiers = readFileImportSpecifiers(
-      current.filePath,
+    const { directPeers, nextNodes } = resolveNodeEdges(
+      context,
+      current.owner,
       current.kind,
-      specifierCache
+      current.filePath
     );
-
-    for (const specifier of specifiers) {
-      if (specifier.startsWith('.')) {
-        const absoluteTarget = resolve(dirname(current.filePath), specifier);
-        const declarationTarget = absoluteTarget.replace(
-          javascriptExtensionPattern,
-          '.d.ts'
-        );
-        const candidates =
-          current.kind === 'types'
-            ? [
-                declarationTarget,
-                `${absoluteTarget}.d.ts`,
-                join(absoluteTarget, 'index.d.ts'),
-              ]
-            : [
-                absoluteTarget,
-                `${absoluteTarget}.js`,
-                join(absoluteTarget, 'index.js'),
-              ];
-        const target = candidates.find(isFile);
-
-        if (target) {
-          queue.push({ ...current, filePath: target });
-        }
-        continue;
-      }
-      if (specifier.startsWith('#')) {
-        const resolved = resolvePackageSubpathImport(
-          current.owner.packageJson,
-          specifier
-        );
-
-        if (resolved) {
-          const targets =
-            current.kind === 'types'
-              ? [readPublicTypesTarget(resolved.value)]
-                  .filter(Boolean)
-                  .map((target) =>
-                    resolved.substitution === null
-                      ? target
-                      : target.replaceAll('*', resolved.substitution)
-                  )
-              : collectSubpathImportRuntimeTargets(
-                  resolved.value,
-                  resolved.substitution
-                );
-
-          for (const target of targets) {
-            if (target.startsWith('.')) {
-              enqueueTarget(current.owner, target, current.kind);
-              continue;
-            }
-            if (!isExternalSpecifier(target)) continue;
-            const dependencyName = getDependencyName(target);
-            const optionalPeers = getOptionalPeerNames(
-              current.owner.packageJson
-            );
-
-            if (optionalPeers.has(dependencyName)) {
-              requiredPeers.add(dependencyName);
-            }
-          }
-        }
-        continue;
-      }
-      if (specifier.startsWith('/') || specifier.includes(':')) continue;
-
-      const dependencyName = getDependencyName(specifier);
-      const optionalPeers = getOptionalPeerNames(current.owner.packageJson);
-
-      if (optionalPeers.has(dependencyName)) {
-        requiredPeers.add(dependencyName);
-      }
-
-      const packedDependency = packedByName.get(dependencyName);
-
-      if (packedDependency) {
-        const dependencyExport = packedDependency.publicExports.find(
-          (item) => item.specifier === specifier
-        );
-
-        if (!dependencyExport) {
-          throw new Error(
-            `${current.owner.packageJson.name} imports unexported packed entrypoint ${specifier}.`
-          );
-        }
-
-        enqueueTarget(
-          packedDependency,
-          current.kind === 'types'
-            ? dependencyExport.typesTarget
-            : dependencyExport.importTarget,
-          current.kind
-        );
-        continue;
-      }
-
-      const typePackage = dependencyName.startsWith('@')
-        ? `@types/${dependencyName.slice(1).replace('/', '__')}`
-        : `@types/${dependencyName}`;
-
-      if (optionalPeers.has(typePackage)) {
-        requiredPeers.add(typePackage);
-      }
-    }
+    for (const peer of directPeers) requiredPeers.add(peer);
+    for (const next of nextNodes) queue.push(next);
   }
 
   return [...requiredPeers].sort(compareStrings);
@@ -227,6 +286,7 @@ function buildPeerProofGroups(
   packedPackages,
   { headlessOnly = false, specifierCache = new Map() }
 ) {
+  const graphContext = createPackedGraphContext(packedPackages, specifierCache);
   const allOptionalPeers = new Set(
     packedPackages.flatMap(({ packageJson }) => [
       ...getOptionalPeerNames(packageJson),
@@ -249,6 +309,7 @@ function buildPeerProofGroups(
       }
 
       const requiredOptionalPackages = collectPublicExportOptionalPeers({
+        graphContext,
         ...(headlessOnly ? { kinds: ['runtime'] } : {}),
         packageExport,
         packedPackage,
@@ -625,11 +686,30 @@ function getStagedDependency(stagedDepCache, source) {
       `dep-${stagedDepCache.entries.size}`
     );
     entry = (async () => {
-      await cloneDirectoryAsync(source, stagedDir, { skipNodeModules: true });
-      const packageNames = new Set();
-      await assertPhysicalDependencyTreeAsync(stagedDir, new Set(), {
-        collectPackageNames: packageNames,
+      await cloneDirectoryAsync(source, stagedDir, {
+        skipNodeModules: true,
+        symlinkFree: true,
       });
+      const packageNames = new Set();
+      try {
+        await assertPhysicalDependencyTreeAsync(stagedDir, new Set(), {
+          collectPackageNames: packageNames,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.includes('links outside the isolated dependency tree')) {
+          throw error;
+        }
+        await removeDirectoryAsync(stagedDir);
+        packageNames.clear();
+        await cloneDirectoryAsync(source, stagedDir, {
+          skipNodeModules: true,
+          symlinkFree: false,
+        });
+        await assertPhysicalDependencyTreeAsync(stagedDir, new Set(), {
+          collectPackageNames: packageNames,
+        });
+      }
       return { packageNames, stagedDir };
     })();
     stagedDepCache.entries.set(source, entry);
@@ -754,7 +834,8 @@ export function getConsumerBundleExternals(packedPackages, specifierCache) {
   const externals = new Set();
 
   for (const packedPackage of packedPackages) {
-    for (const file of walkFiles(packedPackage.packageDirectory)) {
+    for (const file of packedPackage.files ??
+      walkFiles(packedPackage.packageDirectory)) {
       if (!file.endsWith('.js')) continue;
 
       for (const specifier of readFileImportSpecifiers(

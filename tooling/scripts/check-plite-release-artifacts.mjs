@@ -3,10 +3,12 @@
 import {
   constants as fsConstants,
   copyFileSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -77,6 +79,7 @@ import {
   runWithConcurrency,
   temporaryRoot,
   typescript5Compiler,
+  walkFiles,
   writeJson,
 } from './release-artifacts/release-utils.mjs';
 import {
@@ -266,6 +269,42 @@ function createDynamicPool(concurrency) {
   };
 }
 
+async function extractTarballAsync(tarballPath, packageDirectory) {
+  if (globalThis.Bun?.Archive) {
+    const extractDir = mkdtempSync(
+      join(temporaryRoot, 'plite-release-extract-')
+    );
+    try {
+      const archive = new globalThis.Bun.Archive(
+        await globalThis.Bun.file(tarballPath).bytes()
+      );
+      await archive.extract(extractDir);
+      const packageRoot = join(extractDir, 'package');
+      const rootEntries = readdirSync(extractDir);
+      if (
+        rootEntries.length === 1 &&
+        rootEntries[0] === 'package' &&
+        existsSync(packageRoot)
+      ) {
+        ensureDirectory(resolve(packageDirectory, '..'));
+        rmSync(packageDirectory, { force: true, recursive: true });
+        renameSync(packageRoot, packageDirectory);
+        rmSync(extractDir, { force: true, recursive: true });
+        return;
+      }
+    } catch {
+      // Fall back to system tar below.
+    }
+    rmSync(extractDir, { force: true, recursive: true });
+  }
+  ensureDirectory(packageDirectory);
+  await runCommandAsync(
+    'tar',
+    ['-xzf', tarballPath, '-C', packageDirectory, '--strip-components=1'],
+    { cwd: repoRoot }
+  );
+}
+
 async function packAndInstallPackageAsync({
   consumerDirectory,
   packageContract,
@@ -280,6 +319,15 @@ async function packAndInstallPackageAsync({
     : packageSourceDirectory;
   if (useStagedPack) {
     stagedPackDirs.push(packCwd);
+    const stagedPkgJson = readJson(join(packCwd, 'package.json'));
+    if (
+      typeof stagedPkgJson.scripts?.prepack !== 'string' ||
+      !stagedPkgJson.scripts.prepack.includes('build-package-docs.mjs')
+    ) {
+      throw new Error(
+        `${packageContract.directory}: expected scripts.prepack to run build-package-docs.mjs`
+      );
+    }
   }
   if (useStagedPack && process.env.PLATE_SKIP_PACKAGE_DOCS !== '1') {
     const previousReady = process.env.PLATE_REGISTRY_READY;
@@ -294,22 +342,36 @@ async function packAndInstallPackageAsync({
       }
     }
   }
-  const packResult = await runCommandAsync(
-    'pnpm',
-    ['pack', '--json', '--pack-destination', tarballDirectory],
-    {
-      cwd: packCwd,
-      ...(useStagedPack
-        ? {
-            env: {
-              PLATE_PACKAGE_DOCS_TARGET_DIR: packCwd,
-              PLATE_REGISTRY_READY: '1',
-              PLATE_SKIP_PACKAGE_DOCS: '1',
-            },
-          }
-        : {}),
-    }
-  );
+  const packArgs = useStagedPack
+    ? [
+        '--ignore-scripts',
+        'pack',
+        '--json',
+        '--pack-gzip-level',
+        '0',
+        '--pack-destination',
+        tarballDirectory,
+      ]
+    : [
+        'pack',
+        '--json',
+        '--pack-gzip-level',
+        '0',
+        '--pack-destination',
+        tarballDirectory,
+      ];
+  const packResult = await runCommandAsync('pnpm', packArgs, {
+    cwd: packCwd,
+    ...(useStagedPack
+      ? {
+          env: {
+            PLATE_PACKAGE_DOCS_TARGET_DIR: packCwd,
+            PLATE_REGISTRY_READY: '1',
+            PLATE_SKIP_PACKAGE_DOCS: '1',
+          },
+        }
+      : {}),
+  });
   // pnpm prints the prepack banner to stdout ahead of the JSON.
   const packMetadata = JSON.parse(
     packResult.stdout.slice(packResult.stdout.search(/^\{/m))
@@ -320,18 +382,9 @@ async function packAndInstallPackageAsync({
     ...packageContract.name.split('/')
   );
 
-  ensureDirectory(packageDirectory);
-  await runCommandAsync(
-    'tar',
-    [
-      '-xzf',
-      packMetadata.filename,
-      '-C',
-      packageDirectory,
-      '--strip-components=1',
-    ],
-    { cwd: repoRoot }
-  );
+  await extractTarballAsync(packMetadata.filename, packageDirectory);
+  assertPhysicalDependencyTree(packageDirectory, new Set());
+  const files = walkFiles(packageDirectory);
 
   const packageJson = readJson(join(packageDirectory, 'package.json'));
 
@@ -375,6 +428,7 @@ async function packAndInstallPackageAsync({
   });
 
   return {
+    files,
     packageContract,
     packageDirectory,
     packageJson,
@@ -492,7 +546,6 @@ async function checkPliteReleaseArtifacts({
             skipRelativePaths: new Set([DOCS_DIR, PLATE_SKILL_DIR]),
             symlinkFree: true,
           });
-          assertPhysicalDependencyTree(stagedDir, new Set());
           stagedPackedDirs.set(packedPackage.packageJson.name, stagedDir);
         })
       );
@@ -628,49 +681,6 @@ async function checkPliteReleaseArtifacts({
       })
     );
     if (cliBinPath) {
-      enqueueFinal('packed @platejs/cli NodeNext consumer', () =>
-        verifyPackedCliGenerateAsync({
-          cliBinPath,
-          consumerDirectory,
-          module: 'NodeNext',
-          moduleResolution: 'NodeNext',
-          name: 'cli-nodenext',
-        })
-      );
-      enqueueFinal('packed @platejs/cli Bundler consumer', () =>
-        verifyPackedCliGenerateAsync({
-          cliBinPath,
-          consumerDirectory,
-          module: 'ESNext',
-          moduleResolution: 'Bundler',
-          name: 'cli-bundler',
-        })
-      );
-    }
-    enqueueFinal('Node import consumer', () =>
-      runCommandAsync(nodeBinary, ['runtime.mjs'], {
-        cwd: consumerDirectory,
-      })
-    );
-    enqueueFinal('NodeNext declaration consumer', () =>
-      runTypeScriptConsumerAsync(consumerDirectory, 'tsconfig.nodenext.json')
-    );
-    enqueueFinal('Bundler declaration consumer', () =>
-      runTypeScriptConsumerAsync(consumerDirectory, 'tsconfig.bundler.json')
-    );
-    enqueueFinal('SSR runtime consumer', () =>
-      runCommandAsync(nodeBinary, ['ssr.mjs'], {
-        cwd: consumerDirectory,
-      })
-    );
-    enqueueFinal('intact-tarball Quickstart consumer', () =>
-      verifyIntactQuickstartAsync({
-        directory: join(isolatedConsumerRoot, 'intact-quickstart'),
-        packedPackages,
-        stagedDepCache,
-      })
-    );
-    if (cliBinPath) {
       enqueueFinal('intact-tarball pinned v53 starter fixture', () =>
         verifyIntactV53StarterFixtureAsync({
           directory: join(isolatedConsumerRoot, 'intact-v53-starter'),
@@ -701,6 +711,49 @@ async function checkPliteReleaseArtifacts({
         );
       }
     });
+    enqueueFinal('intact-tarball Quickstart consumer', () =>
+      verifyIntactQuickstartAsync({
+        directory: join(isolatedConsumerRoot, 'intact-quickstart'),
+        packedPackages,
+        stagedDepCache,
+      })
+    );
+    enqueueFinal('Node import consumer', () =>
+      runCommandAsync(nodeBinary, ['runtime.mjs'], {
+        cwd: consumerDirectory,
+      })
+    );
+    if (cliBinPath) {
+      enqueueFinal('packed @platejs/cli NodeNext consumer', () =>
+        verifyPackedCliGenerateAsync({
+          cliBinPath,
+          consumerDirectory,
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          name: 'cli-nodenext',
+        })
+      );
+      enqueueFinal('packed @platejs/cli Bundler consumer', () =>
+        verifyPackedCliGenerateAsync({
+          cliBinPath,
+          consumerDirectory,
+          module: 'ESNext',
+          moduleResolution: 'Bundler',
+          name: 'cli-bundler',
+        })
+      );
+    }
+    enqueueFinal('NodeNext declaration consumer', () =>
+      runTypeScriptConsumerAsync(consumerDirectory, 'tsconfig.nodenext.json')
+    );
+    enqueueFinal('Bundler declaration consumer', () =>
+      runTypeScriptConsumerAsync(consumerDirectory, 'tsconfig.bundler.json')
+    );
+    enqueueFinal('SSR runtime consumer', () =>
+      runCommandAsync(nodeBinary, ['ssr.mjs'], {
+        cwd: consumerDirectory,
+      })
+    );
 
     const stagedPackedDirsPromise = stagePackedPackages();
     const peerProofs = createPackedPublicExportPeerProofs(packedPackages, {
@@ -708,6 +761,7 @@ async function checkPliteReleaseArtifacts({
     });
     const peerResults = new Array(peerProofs.length);
     const stagedPackedDirs = await stagedPackedDirsPromise;
+    const peerGoMaxProcs = concurrency >= 6 ? '1' : '4';
 
     const peerProofEntries = peerProofs
       .map((proof, index) => ({ index, proof }))
@@ -724,6 +778,7 @@ async function checkPliteReleaseArtifacts({
         peerResults[index] = await verifyIsolatedPackedConsumerAsync({
           ...proof,
           directory: proofDirectory,
+          goMaxProcs: peerGoMaxProcs,
           packedPackages,
           stagedDepCache,
           stagedPackedDirs,
@@ -752,6 +807,7 @@ async function checkPliteReleaseArtifacts({
     for (const packedPackage of packedPackages) {
       errors.push(
         ...auditInstalledPackage({
+          files: packedPackage.files,
           packageContract: packedPackage.packageContract,
           packageDirectory: packedPackage.packageDirectory,
           packageJson: packedPackage.packageJson,

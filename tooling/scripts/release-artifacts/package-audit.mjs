@@ -537,39 +537,61 @@ export function auditPackedPackage({
 }
 
 export function auditInstalledPackage({
+  files: prewalkedFiles,
   packageContract,
   packageDirectory,
   packageJson,
   specifierCache,
 }) {
-  const files = walkFiles(packageDirectory).map((absolutePath) => {
-    const isJs = absolutePath.endsWith('.js');
-    const isDts = absolutePath.endsWith('.d.ts');
-    const isText =
-      isJs ||
-      isDts ||
-      absolutePath.endsWith('.txt') ||
-      absolutePath.endsWith('.md');
-    const source = isText ? readFileSync(absolutePath, 'utf-8') : '';
-    const runtimeSpecifiers = isJs
-      ? readFileImportSpecifiers(
-          absolutePath,
-          'runtime',
-          specifierCache,
-          source
-        )
-      : undefined;
-    const declarationSpecifiers = isDts
-      ? readFileImportSpecifiers(absolutePath, 'types', specifierCache, source)
-      : undefined;
+  const files = (prewalkedFiles ?? walkFiles(packageDirectory)).map(
+    (absolutePath) => {
+      const isJs = absolutePath.endsWith('.js');
+      const isDts = absolutePath.endsWith('.d.ts');
+      const isDocText =
+        absolutePath.endsWith('.txt') || absolutePath.endsWith('.md');
+      const cachedRuntime = isJs
+        ? specifierCache?.get(`runtime:${absolutePath}`)
+        : undefined;
+      const cachedTypes = isDts
+        ? specifierCache?.get(`types:${absolutePath}`)
+        : undefined;
+      const needsEagerRead =
+        isDocText ||
+        (isJs && cachedRuntime === undefined) ||
+        (isDts && cachedTypes === undefined);
+      const source = needsEagerRead
+        ? readFileSync(absolutePath, 'utf-8')
+        : isJs || isDts
+          ? undefined
+          : '';
+      const runtimeSpecifiers = isJs
+        ? (cachedRuntime ??
+          readFileImportSpecifiers(
+            absolutePath,
+            'runtime',
+            specifierCache,
+            source
+          ))
+        : undefined;
+      const declarationSpecifiers = isDts
+        ? (cachedTypes ??
+          readFileImportSpecifiers(
+            absolutePath,
+            'types',
+            specifierCache,
+            source
+          ))
+        : undefined;
 
-    return {
-      declarationSpecifiers,
-      path: relative(packageDirectory, absolutePath).split(sep).join('/'),
-      runtimeSpecifiers,
-      source,
-    };
-  });
+      return {
+        absolutePath,
+        declarationSpecifiers,
+        path: relative(packageDirectory, absolutePath).split(sep).join('/'),
+        runtimeSpecifiers,
+        source,
+      };
+    }
+  );
 
   return auditPackedPackage({
     allowedPlateRuntime: packageContract.allowedPlateRuntime,

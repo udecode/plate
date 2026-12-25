@@ -128,27 +128,80 @@ export function measureConsumerEntry({
   }
 }
 
-async function measureConsumerEntryAsync({
-  entryCode,
-  forbiddenModules = [],
-  name,
-  repoRoot = REPO_ROOT,
-  tsconfig = { compilerOptions: { moduleResolution: 'bundler' } },
+const BATCH_BUN_RUNNER_SOURCE = `import { readFileSync, writeFileSync } from 'node:fs';
+const jobs = JSON.parse(readFileSync(process.argv[2], 'utf-8'));
+const tsconfig = process.argv[3];
+const external = ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'];
+await Promise.all(
+  jobs.map(async (job) => {
+    const result = await Bun.build({
+      entrypoints: [job.entryPath],
+      external,
+      format: 'esm',
+      metafile: true,
+      minify: true,
+      target: 'browser',
+      tsconfig,
+    });
+    if (!result.success) {
+      const msg = result.logs.map((l) => l.message).join('\\n') || 'Bun.build failed';
+      throw new Error(job.name + ': ' + msg);
+    }
+    const output = result.outputs[0];
+    if (!output) throw new Error(job.name + ': missing build output');
+    writeFileSync(job.outPath, Buffer.from(await output.arrayBuffer()));
+    if (result.metafile) {
+      writeFileSync(job.metaPath, JSON.stringify(result.metafile));
+    }
+  })
+);
+`;
+
+async function measureConsumerEntriesBatchAsync({
+  entries,
+  repoRoot,
+  tsconfig,
 }) {
-  const workDir = mkdtempSync(path.join(tmpdir(), `plate-bundle-${name}-`));
+  const active = entries.filter(Boolean);
+  if (active.length === 0) return entries.map(() => null);
+  const workDir = mkdtempSync(path.join(tmpdir(), 'plate-bundle-batch-'));
   try {
-    const entryPath = path.join(workDir, `${name}.mjs`);
-    const outPath = path.join(workDir, `${name}.out.js`);
-    const metaPath = path.join(workDir, `${name}.meta.json`);
     const tsconfigPath = path.join(workDir, 'tsconfig.json');
-    writeFileSync(entryPath, entryCode);
+    const runnerPath = path.join(workDir, 'runner.mjs');
+    const jobsPath = path.join(workDir, 'jobs.json');
     writeFileSync(tsconfigPath, JSON.stringify(tsconfig));
-    await execFileAsync(
-      'bun',
-      buildBunConsumerArgs({ entryPath, metaPath, outPath, tsconfigPath }),
-      { cwd: repoRoot, maxBuffer: 16 * 1024 * 1024 }
+    writeFileSync(runnerPath, BATCH_BUN_RUNNER_SOURCE);
+    const jobs = active.map((entry) => {
+      const entryPath = path.join(workDir, `${entry.name}.mjs`);
+      const outPath = path.join(workDir, `${entry.name}.out.js`);
+      const metaPath = path.join(workDir, `${entry.name}.meta.json`);
+      writeFileSync(entryPath, entry.entryCode);
+      return {
+        entryPath,
+        forbiddenModules: entry.forbiddenModules,
+        metaPath,
+        name: entry.name,
+        outPath,
+      };
+    });
+    writeFileSync(jobsPath, JSON.stringify(jobs));
+    await execFileAsync('bun', [runnerPath, jobsPath, tsconfigPath], {
+      cwd: repoRoot,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    const byName = new Map(
+      jobs.map((job) => [
+        job.name,
+        parseMeasureConsumerOutput({
+          forbiddenModules: job.forbiddenModules,
+          metaPath: job.metaPath,
+          outPath: job.outPath,
+        }),
+      ])
     );
-    return parseMeasureConsumerOutput({ forbiddenModules, metaPath, outPath });
+    return entries.map((entry) =>
+      entry ? (byName.get(entry.name) ?? null) : null
+    );
   } finally {
     rmSync(workDir, { force: true, recursive: true });
   }
@@ -172,50 +225,48 @@ export function startPackageConsumerBundles(
     ? plateConsumerSourceEntries(resolvedRoot)
     : plateConsumerDistEntries(resolvedRoot);
 
-  const promise = Promise.all([
+  const entries = [
     pliteIndex && existsSync(pliteIndex)
-      ? measureConsumerEntryAsync({
+      ? {
           entryCode: `import { createEditor } from ${JSON.stringify(pliteIndex)};\nconsole.log(createEditor);\n`,
           forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
           name: 'plite-core',
-          repoRoot: resolvedRoot,
-          tsconfig,
-        })
+        }
       : null,
     plateReactIndex && existsSync(plateReactIndex)
-      ? measureConsumerEntryAsync({
+      ? {
           entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(plateReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
           forbiddenModules: [
             ...FORBIDDEN_NON_LENS_MODULES,
             ...FORBIDDEN_BROWSER_HTML_MODULES,
           ],
           name: 'plate-react',
-          repoRoot: resolvedRoot,
-          tsconfig,
-        })
+        }
       : null,
     pliteOutlineIndex && existsSync(pliteOutlineIndex)
-      ? measureConsumerEntryAsync({
+      ? {
           entryCode: `import { extractOutline } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(extractOutline);\n`,
           forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
           name: 'plite-outline-fold',
-          repoRoot: resolvedRoot,
-          tsconfig,
-        })
+        }
       : null,
     plateStaticIndex && existsSync(plateStaticIndex)
-      ? measureConsumerEntryAsync({
+      ? {
           entryCode: `import { EditorStatic } from ${JSON.stringify(plateStaticIndex)};\nconsole.log(EditorStatic);\n`,
           forbiddenModules: [
             ...FORBIDDEN_NON_LENS_MODULES,
             ...FORBIDDEN_BROWSER_HTML_MODULES,
           ],
           name: 'plate-static',
-          repoRoot: resolvedRoot,
-          tsconfig,
-        })
+        }
       : null,
-  ]);
+  ];
+
+  const promise = measureConsumerEntriesBatchAsync({
+    entries,
+    repoRoot: resolvedRoot,
+    tsconfig,
+  });
   promise.catch(() => {});
   return promise;
 }

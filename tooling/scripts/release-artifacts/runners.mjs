@@ -161,18 +161,18 @@ export function runTypeScriptConsumer(
 export async function runTypeScriptConsumerAsync(
   consumerDirectory,
   configName,
-  { command = typescriptCompiler, packageNames } = {}
+  { command = typescriptCompiler, goMaxProcs, packageNames } = {}
 ) {
   const args = ['-p', configName, '--pretty', 'false', '--noErrorTruncation'];
   // Cap Go worker threads on concurrent tsgo invocations so they do not starve
   // the single-threaded TypeScript 5 consumer on the critical path.
-  const goMaxProcs =
+  const goMaxProcsEnv =
     command === typescriptCompiler && !process.env.GOMAXPROCS
-      ? { GOMAXPROCS: '4' }
+      ? { GOMAXPROCS: String(goMaxProcs ?? '4') }
       : {};
   const result = await spawnAsync(command, args, {
     cwd: consumerDirectory,
-    env: { ...process.env, CI: 'true', ...goMaxProcs },
+    env: { ...process.env, CI: 'true', ...goMaxProcsEnv },
   });
 
   handleTypeScriptConsumerResult({
@@ -188,6 +188,7 @@ export async function verifyIsolatedPackedConsumerAsync({
   declarationPackageNames,
   directory,
   forbiddenPackages,
+  goMaxProcs,
   omittedPackages,
   packageNames,
   packedPackages,
@@ -345,9 +346,11 @@ export async function verifyIsolatedPackedConsumerAsync({
     ...(typecheck
       ? [
           runTypeScriptConsumerAsync(directory, 'tsconfig.nodenext.json', {
+            goMaxProcs,
             packageNames: declarationPackageNames,
           }),
           runTypeScriptConsumerAsync(directory, 'tsconfig.bundler.json', {
+            goMaxProcs,
             packageNames: declarationPackageNames,
           }),
         ]
@@ -492,6 +495,29 @@ export async function bundleConsumerEntryAsync(
   entryName,
   externals
 ) {
+  if (globalThis.Bun?.build) {
+    const result = await globalThis.Bun.build({
+      entrypoints: [join(consumerDirectory, entryName)],
+      external: externals,
+      format: 'esm',
+      minify: true,
+      target: 'node',
+      tsconfig: join(consumerDirectory, 'tsconfig.bundler.json'),
+    });
+    if (!result.success) {
+      const detail = result.logs.map((entry) => entry.message).join('\n');
+      throw new Error(
+        `${entryName}: Bun.build failed${detail ? `\n${detail}` : ''}`
+      );
+    }
+    if (result.outputs.length !== 1) {
+      throw new Error(
+        `${entryName}: expected one bundled JavaScript output, found ${result.outputs.length}`
+      );
+    }
+    return result.outputs[0].text();
+  }
+
   const outputDirectory = join(
     consumerDirectory,
     `bundle-${entryName.replace(/\W+/g, '-')}`

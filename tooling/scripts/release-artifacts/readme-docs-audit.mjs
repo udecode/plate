@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { posix as posixPath } from 'node:path';
 
 import { parse } from '@babel/parser';
@@ -241,7 +242,10 @@ function collectPackedModuleExportNames(
       currentPath.endsWith('.ts') ||
       currentPath.endsWith('.tsx');
     const plugins = isTypeScript ? [['typescript', { dts: isDts }], 'jsx'] : [];
-    const ast = parse(file.source ?? '', {
+    const fileSource =
+      file.source ??
+      (file.absolutePath ? readFileSync(file.absolutePath, 'utf-8') : '');
+    const ast = parse(fileSource, {
       plugins,
       sourceType: 'module',
     });

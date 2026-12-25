@@ -1,6 +1,15 @@
 // Source/dist freshness probes and content-based template app build input hashing.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { templateWebAbs, templateWebRel } from '../template-layout.mjs';
@@ -46,13 +55,95 @@ function readPlateStampRuntimeInput(plateStampPath) {
       return JSON.stringify({
         activeTargets: parsed.activeTargets ?? null,
         bunLockHash: parsed.bunLockHash ?? null,
-        fingerprint: parsed.fingerprint ?? null,
+        fingerprint: parsed.runtimeFingerprint ?? parsed.fingerprint ?? null,
       });
     }
   } catch {
     // Fall back to raw bytes when the stamp is not valid JSON.
   }
   return raw;
+}
+
+function appHashCachePath(root, appName) {
+  return path.join(
+    root,
+    'private-apps',
+    appName,
+    'node_modules/.cache/plate-input-hash-v1.json'
+  );
+}
+
+function readAppHashCache(root, appName) {
+  if (process.env.PLATE_FRESH === '1') return null;
+  const cachePath = appHashCachePath(root, appName);
+  if (!existsSync(cachePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(cachePath, 'utf-8'));
+    if (
+      parsed?.version === 1 &&
+      parsed.files &&
+      typeof parsed.files === 'object'
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Ignore corrupt cache and rebuild it.
+  }
+  return null;
+}
+
+function writeAppHashCache(root, appName, payload) {
+  const nodeModulesDir = path.join(
+    root,
+    'private-apps',
+    appName,
+    'node_modules'
+  );
+  if (!existsSync(nodeModulesDir)) return;
+  const cachePath = appHashCachePath(root, appName);
+  const tmpPath = `${cachePath}.${process.pid}.tmp`;
+  try {
+    mkdirSync(path.dirname(cachePath), { recursive: true });
+    writeFileSync(tmpPath, JSON.stringify(payload));
+    renameSync(tmpPath, cachePath);
+  } catch {
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {
+      // Ignore cleanup failures.
+    }
+  }
+}
+
+export function hasPlateRuntimeInputChanged(root, appName) {
+  const cache = readAppHashCache(root, appName);
+  if (typeof cache?.lastBuiltPlateRuntimeInput !== 'string') return false;
+  const plateStamp = path.join(
+    root,
+    'private-apps',
+    appName,
+    'node_modules/.plate-local-platejs.json'
+  );
+  return (
+    readPlateStampRuntimeInput(plateStamp) !== cache.lastBuiltPlateRuntimeInput
+  );
+}
+
+export function recordAppBuiltPlateRuntimeInput(root, appName) {
+  const nodeModulesDir = path.join(
+    root,
+    'private-apps',
+    appName,
+    'node_modules'
+  );
+  if (!existsSync(nodeModulesDir)) return;
+  const plateStamp = path.join(nodeModulesDir, '.plate-local-platejs.json');
+  const existing = readAppHashCache(root, appName) ?? { files: {}, version: 1 };
+  writeAppHashCache(root, appName, {
+    ...existing,
+    lastBuiltPlateRuntimeInput: readPlateStampRuntimeInput(plateStamp),
+    version: 1,
+  });
 }
 
 export function computeAppBuildInputHash(root, appName) {
@@ -69,13 +160,36 @@ export function computeAppBuildInputHash(root, appName) {
   hash.update(readPlateStampRuntimeInput(plateStamp));
   hash.update('\0');
 
+  const existingCache = readAppHashCache(root, appName);
+  const prevFiles = existingCache?.files ?? {};
+  const nextFiles = {};
+  let cacheDirty = !existingCache;
+
+  const hashFile = (cacheKey, fullPath) => {
+    const st = statSync(fullPath, { bigint: true });
+    const sig = `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+    const cached = prevFiles[cacheKey];
+    let digest;
+    if (cached && cached.sig === sig && typeof cached.sha === 'string') {
+      digest = cached.sha;
+    } else {
+      digest = createHash('sha256')
+        .update(readFileSync(fullPath))
+        .digest('hex');
+      cacheDirty = true;
+    }
+    nextFiles[cacheKey] = { sha: digest, sig };
+    return digest;
+  };
+
   for (const distFile of [
     path.join(root, 'packages/platejs/dist/index.js'),
     path.join(root, 'packages/platejs/dist/react/index.js'),
   ]) {
     if (!existsSync(distFile)) continue;
-    hash.update(`dist:${path.relative(root, distFile)}\0`);
-    hash.update(readFileSync(distFile));
+    const rel = `dist:${path.relative(root, distFile)}`;
+    hash.update(`${rel}\0`);
+    hash.update(hashFile(rel, distFile));
     hash.update('\0');
   }
 
@@ -97,7 +211,7 @@ export function computeAppBuildInputHash(root, appName) {
         continue;
       }
       hash.update(`${rel}\0`);
-      hash.update(readFileSync(full));
+      hash.update(hashFile(rel, full));
       hash.update('\0');
     }
   };
@@ -111,9 +225,22 @@ export function computeAppBuildInputHash(root, appName) {
     path.join(webRoot, 'next.config.ts'),
   ]) {
     if (!existsSync(configFile)) continue;
-    hash.update(`cfg:${path.relative(appRoot, configFile)}\0`);
-    hash.update(readFileSync(configFile));
+    const rel = `cfg:${path.relative(appRoot, configFile)}`;
+    hash.update(`${rel}\0`);
+    hash.update(hashFile(rel, configFile));
     hash.update('\0');
+  }
+
+  if (
+    process.env.PLATE_FRESH !== '1' &&
+    (cacheDirty ||
+      Object.keys(prevFiles).length !== Object.keys(nextFiles).length)
+  ) {
+    writeAppHashCache(root, appName, {
+      files: nextFiles,
+      lastBuiltPlateRuntimeInput: existingCache?.lastBuiltPlateRuntimeInput,
+      version: 1,
+    });
   }
   return hash.digest('hex');
 }

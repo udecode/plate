@@ -121,7 +121,7 @@ function collectAstImportSpecifiers(source, plugins = []) {
   return [...imports].sort(compareStrings);
 }
 
-const dtsFallbackPattern = /`|\bdeclare\s+module\b|\brequire\s*\(/u;
+const dtsFallbackPattern = /\bdeclare\s+module\b|\brequire\s*\(/u;
 const dtsFromPattern =
   /\b(?:import|export)\b[^;'"]*\bfrom\s*(['"])([^'"\\\n]+)\1/gu;
 const dtsBareImportPattern = /(?:^|[;\n}])\s*import\s*(['"])([^'"\\\n]+)\1/gu;
@@ -148,21 +148,24 @@ function stripDtsComments(source) {
   const len = source.length;
   while (i < len) {
     const ch = source[i];
-    if (ch === "'" || ch === '"') {
+    if (ch === "'" || ch === '"' || ch === '`') {
       const start = i;
       i += 1;
       while (i < len && source[i] !== ch) {
-        if (source[i] === '\\') {
+        if (
+          source[i] === '\\' ||
+          (ch === '`' && source[i] === '$' && source[i + 1] === '{') ||
+          (ch !== '`' && source[i] === '\n')
+        ) {
           return null;
         }
-        if (source[i] === '\n') return null;
         i += 1;
       }
       if (i >= len) return null;
       i += 1;
       const literal = source.slice(start, i);
-      if (/\b(?:import|export|from)\b/u.test(literal)) return null;
-      out += literal;
+      if (/\b(?:import|export|from|require)\b/u.test(literal)) return null;
+      out += ch === '`' ? ' "" ' : literal;
       continue;
     }
     if (ch === '/' && source[i + 1] === '/') {
@@ -213,21 +216,19 @@ export function collectImportSpecifiers(source) {
 
 export function collectDeclarationImportSpecifiers(source) {
   if (!hasModuleKeywordPattern.test(source)) return [];
-  if (!dtsFallbackPattern.test(source)) {
-    const stripped = stripDtsComments(source);
-    if (stripped !== null) {
-      const imports = new Set();
-      for (const match of stripped.matchAll(dtsFromPattern)) {
-        imports.add(match[2]);
-      }
-      for (const match of stripped.matchAll(dtsBareImportPattern)) {
-        imports.add(match[2]);
-      }
-      for (const match of stripped.matchAll(dtsImportTypePattern)) {
-        imports.add(match[2]);
-      }
-      return [...imports].sort(compareStrings);
+  const stripped = stripDtsComments(source);
+  if (stripped !== null && !dtsFallbackPattern.test(stripped)) {
+    const imports = new Set();
+    for (const match of stripped.matchAll(dtsFromPattern)) {
+      imports.add(match[2]);
     }
+    for (const match of stripped.matchAll(dtsBareImportPattern)) {
+      imports.add(match[2]);
+    }
+    for (const match of stripped.matchAll(dtsImportTypePattern)) {
+      imports.add(match[2]);
+    }
+    return [...imports].sort(compareStrings);
   }
   return collectAstImportSpecifiers(source, ['typescript']);
 }
