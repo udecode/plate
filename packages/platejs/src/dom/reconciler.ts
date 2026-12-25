@@ -679,9 +679,10 @@ const PRESERVED_TEXT_HOST_ATTRS =
     ),
   ]);
 
+// Order matches toroidal applySlotPosition so patchAttrs keeps style text identical.
 const VIRTUAL_STYLE_PROPS =
   /*#__PURE__*/
-  'left right top margin-top margin-bottom transform inset-inline position --editor-page-gap'.split(
+  'position --editor-page-gap left right top margin-top margin-bottom transform inset-inline'.split(
     ' '
   );
 
@@ -719,11 +720,12 @@ function patchWrappedText(host: HTMLElement, next: Text, track?: DOMSyncTrack) {
 
 function patchAttrs(el: HTMLElement, next: HTMLElement) {
   const virtual = hasAttr(el, 'data-virtual-slot');
-  for (const p of virtual
-    ? VIRTUAL_STYLE_PROPS
-    : VIRTUAL_STYLE_PROPS.slice(-2)) {
+  for (let i = 0; i < (virtual ? VIRTUAL_STYLE_PROPS.length : 2); i += 1) {
+    const p = VIRTUAL_STYLE_PROPS[i];
     const v = el.style.getPropertyValue(p);
-    if (v) next.style.setProperty(p, v);
+    if (v && (virtual || !next.style.getPropertyValue(p))) {
+      next.style.setProperty(p, v);
+    }
   }
   const elHost = isEditorElementHost(el);
   const elExtra = elHost ? extraAttrs.get(el) : undefined;
