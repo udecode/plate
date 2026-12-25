@@ -184,7 +184,12 @@ const removeStaleDeclarations = (directory) => {
       removeStaleDeclarations(entryPath);
       continue;
     }
-    if (entry.name.endsWith('.d.ts') || entry.name.endsWith('.d.ts.map')) {
+    if (
+      entry.name.endsWith('.d.ts') ||
+      entry.name.endsWith('.d.ts.map') ||
+      (entry.name.endsWith('.tsbuildinfo') &&
+        !entry.name.endsWith('.bun-check.tsbuildinfo'))
+    ) {
       fs.rmSync(entryPath, { force: true });
     }
   }
@@ -210,7 +215,8 @@ const main = async (packageNames) => {
 
   // bun check -b reads a referenced partition's built declarations whenever
   // its outDir holds them, even after the partition's source changed. Remove
-  // leftover .d.ts files while preserving .bun-check.tsbuildinfo caches for -i.
+  // leftover .d.ts and tsc .tsbuildinfo files while preserving
+  // .bun-check.tsbuildinfo caches for -i.
   for (const definition of Object.values(entrypointDags)) {
     removeStaleDeclarations(
       path.join(repoRoot, definition.packageRoot, '.turbo/entrypoint-types')
