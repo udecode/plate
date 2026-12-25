@@ -23,6 +23,7 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
+import { createBrowserUploadKit } from '@/registry/components/editor/upload/browser';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import {
@@ -68,16 +69,23 @@ function ProjectionToggle() {
 }
 
 function DocxEditor() {
-  const [editor, setEditor] = React.useState<PlateEditor>(() =>
-    createDocxDemoEditor()
+  const [browserUploads] = React.useState(createBrowserUploadKit);
+  const plugins = React.useMemo(
+    () => [...DocxImportKit, ...browserUploads.plugins],
+    [browserUploads]
   );
+  const [editor, setEditor] = React.useState<PlateEditor>(() =>
+    createDocxDemoEditor(browserUploads.plugins)
+  );
+
+  React.useEffect(() => browserUploads.dispose, [browserUploads]);
 
   return (
     <EditorRoot editor={editor}>
       <ImportDropzone
         className="h-[680px]"
         onImport={setEditor}
-        plugins={DocxImportKit}
+        plugins={plugins}
       >
         <EditorFrame className="h-full overflow-hidden">
           <FixedToolbar>

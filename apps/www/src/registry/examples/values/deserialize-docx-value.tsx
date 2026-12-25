@@ -1,5 +1,6 @@
 import { tableCommands } from 'platejs/table';
 import {
+  type BasePluginInput,
   createView,
   type Value,
   nodesInsert,
@@ -132,9 +133,11 @@ const THREADS: readonly CommentThread[] = [
   },
 ];
 
-export const createDocxDemoEditor = () => {
+export const createDocxDemoEditor = (
+  extraPlugins: readonly BasePluginInput[] = []
+) => {
   const editor = createEditor({
-    plugins: DocxImportKit,
+    plugins: [...DocxImportKit, ...extraPlugins],
     initialValue: deserializeDocxValue,
     userId: 'elena',
   });

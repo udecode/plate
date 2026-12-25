@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-docx-demo-browser-upload",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-docx-demo-browser-upload.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Wire createBrowserUploadKit into docx-demo so pasted Word images upload without /api/files",
+  "targets": [
+    {
+      "name": "docx-demo",
+      "files": [
+        "apps/www/src/registry/examples/docx-demo.tsx",
+        "apps/www/src/registry/examples/values/deserialize-docx-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-docx-wire-createbrowseruploadkit-into-demo-36494d30",
+      "kind": "fix",
+      "summary": "Wire createBrowserUploadKit into docx-demo so pasted Word images upload without /api/files",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["docx-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-docx-demo-browser-upload",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
