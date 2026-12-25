@@ -24,6 +24,7 @@ import {
 import {
   BLOCKQUOTE_RE,
   type BlockParserState,
+  type DocScanCache,
   ensureDocScanCache,
   FENCE_OPEN_RE,
   firstLineOf,
@@ -744,5 +745,250 @@ export function handleLiveMarkdownTab(
     },
     { merge: false }
   );
+  return true;
+}
+
+type TableBlockKind = 'delimiter' | 'header' | 'none' | 'row';
+
+function getTableBlockKind(
+  editor: Editor,
+  cache: DocScanCache,
+  blockIndex: number,
+  root: string | undefined
+): TableBlockKind {
+  const block = blockAt(editor, blockIndex, root);
+  if (!block || !isElementNode(block)) return 'none';
+  const text = nodeText(block);
+  if (text.includes('\n')) return 'none';
+  const stateBefore = cache.statesBefore[blockIndex] ?? INITIAL_BLOCK_STATE;
+  if (stateBefore.inFence || stateBefore.inMathBlock) return 'none';
+  if (stateBefore.inTable) {
+    if (isGfmTableDelimiterRow(text)) return 'delimiter';
+    if (text.trim().length > 0 && hasUnescapedPipe(text)) return 'row';
+  }
+  const nextBlock = blockAt(editor, blockIndex + 1, root);
+  const nextFirst =
+    nextBlock && isElementNode(nextBlock)
+      ? firstLineOf(nodeText(nextBlock))
+      : '';
+  if (
+    text.trim().length > 0 &&
+    hasUnescapedPipe(text) &&
+    isGfmTableDelimiterRow(nextFirst)
+  ) {
+    return 'header';
+  }
+  return 'none';
+}
+
+function hasVisualLineInElement(
+  event: unknown,
+  selector: string,
+  direction: -1 | 1
+): boolean {
+  const target =
+    event && typeof event === 'object' && 'target' in event
+      ? (event as { readonly target?: unknown }).target
+      : undefined;
+  if (!target || typeof target !== 'object' || !('ownerDocument' in target)) {
+    return false;
+  }
+  const doc = (target as Node).ownerDocument;
+  if (!doc) return false;
+  const domSel = doc.defaultView?.getSelection?.();
+  if (!domSel?.focusNode) return false;
+  const focusEl =
+    domSel.focusNode.nodeType === 1
+      ? (domSel.focusNode as Element)
+      : domSel.focusNode.parentElement;
+  const container = focusEl?.closest(selector);
+  if (!container) return false;
+
+  const focusRange = doc.createRange();
+  try {
+    focusRange.setStart(domSel.focusNode, domSel.focusOffset);
+    focusRange.collapse(true);
+  } catch {
+    return false;
+  }
+  const caretRect = Array.from(focusRange.getClientRects()).findLast(
+    (r) => r.height > 0
+  );
+  if (!caretRect) return false;
+
+  const containerRange = doc.createRange();
+  containerRange.selectNodeContents(container);
+  const rects = Array.from(containerRange.getClientRects()).filter(
+    (r) => r.height > 0 && r.width > 0
+  );
+  return rects.some((r) =>
+    direction > 0
+      ? r.top >= caretRect.bottom - 2
+      : r.bottom <= caretRect.top + 2
+  );
+}
+
+function targetTableCellOffset(
+  cells: ReturnType<typeof getTableCells>,
+  colIndex: number,
+  relOffset: number
+): number {
+  const cell = cells[Math.min(colIndex, cells.length - 1)];
+  if (!cell) return 0;
+  if (cell.empty) return cell.caret;
+  return (
+    cell.contentStart + Math.min(relOffset, cell.contentEnd - cell.contentStart)
+  );
+}
+
+export function handleLiveMarkdownVerticalArrow(
+  editor: Editor,
+  direction: -1 | 1,
+  shift: boolean,
+  getMode: (ed: Editor) => LiveMarkdownMode,
+  event?: unknown
+): boolean {
+  if (
+    getMode(editor) !== 'live' ||
+    getEditorReadOnlyState(editor) ||
+    getEditorViewingState(editor)
+  ) {
+    return false;
+  }
+  const sel = selectionGet(editor);
+  if (!sel || sel.kind !== 'text') return false;
+  const { root } = sel;
+  const collapsed = rangeIsCollapsed(sel);
+  const [start, end] = rangeEdges(sel);
+  const origin = shift ? sel.focus : direction > 0 ? end : start;
+  const blockIndex = origin.path[0];
+  const block = blockAt(editor, blockIndex, root);
+  if (!block || !isElementNode(block)) return false;
+
+  const options = resolveOptions(editor);
+  const [cache] = ensureDocScanCache(editor, root, options);
+  const kind = getTableBlockKind(editor, cache, blockIndex, root);
+  const skipDelimiter = options.reveal !== 'always';
+  const total = blockCount(editor, root);
+
+  if (kind === 'none') {
+    if (
+      direction !== -1 ||
+      !skipDelimiter ||
+      blockIndex < 1 ||
+      getTableBlockKind(editor, cache, blockIndex - 1, root) !== 'delimiter'
+    ) {
+      return false;
+    }
+    if (
+      (collapsed || shift) &&
+      hasVisualLineInElement(event, '[data-editor-node="element"]', -1)
+    ) {
+      return false;
+    }
+    let targetIdx = blockIndex - 1;
+    while (
+      targetIdx >= 0 &&
+      getTableBlockKind(editor, cache, targetIdx, root) === 'delimiter'
+    ) {
+      targetIdx -= 1;
+    }
+    if (targetIdx < 0) return false;
+    const targetBlock = blockAt(editor, targetIdx, root);
+    if (!targetBlock || !isElementNode(targetBlock)) return false;
+    const targetText = nodeText(targetBlock);
+    const targetKind = getTableBlockKind(editor, cache, targetIdx, root);
+    const targetOffset =
+      targetKind === 'header' || targetKind === 'row'
+        ? targetTableCellOffset(
+            getTableCells(targetText),
+            0,
+            toBlockOffset(block, origin)
+          )
+        : targetText.length;
+    const targetPt = toBlockPoint(targetBlock, [targetIdx], targetOffset);
+    editor.tx((tx) => {
+      selectionSet(tx, {
+        anchor: shift ? sel.anchor : targetPt,
+        focus: targetPt,
+        root,
+      });
+    });
+    return true;
+  }
+
+  if (
+    kind !== 'delimiter' &&
+    (collapsed || shift) &&
+    hasVisualLineInElement(
+      event,
+      '[data-live-markdown="table-cell"]',
+      direction
+    )
+  ) {
+    return false;
+  }
+
+  const text = nodeText(block);
+  const cells = getTableCells(text);
+  if (!cells.length) return false;
+  const offset = toBlockOffset(block, origin);
+  let ci = cells.findIndex((c) => offset >= c.segStart && offset <= c.segEnd);
+  if (ci === -1) {
+    ci = offset <= cells[0].segStart ? 0 : cells.length - 1;
+  }
+  const curCell = cells[ci];
+  const relOffset =
+    kind === 'delimiter' || curCell.empty
+      ? 0
+      : Math.max(
+          0,
+          Math.min(
+            offset - curCell.contentStart,
+            curCell.contentEnd - curCell.contentStart
+          )
+        );
+
+  let targetIdx = blockIndex + direction;
+  if (skipDelimiter) {
+    while (
+      targetIdx >= 0 &&
+      targetIdx < total &&
+      getTableBlockKind(editor, cache, targetIdx, root) === 'delimiter'
+    ) {
+      targetIdx += direction;
+    }
+  }
+
+  let targetPt: Point;
+  if (targetIdx < 0 || targetIdx >= total) {
+    targetPt = toBlockPoint(
+      block,
+      [blockIndex],
+      direction > 0 ? text.length : 0
+    );
+  } else {
+    const targetBlock = blockAt(editor, targetIdx, root);
+    if (!targetBlock || !isElementNode(targetBlock)) return false;
+    const targetText = nodeText(targetBlock);
+    const targetKind = getTableBlockKind(editor, cache, targetIdx, root);
+    const targetOffset =
+      targetKind === 'header' ||
+      targetKind === 'row' ||
+      targetKind === 'delimiter'
+        ? targetTableCellOffset(getTableCells(targetText), ci, relOffset)
+        : direction > 0
+          ? 0
+          : targetText.length;
+    targetPt = toBlockPoint(targetBlock, [targetIdx], targetOffset);
+  }
+
+  editor.tx((tx) => {
+    selectionSet(tx, {
+      anchor: shift ? sel.anchor : targetPt,
+      focus: targetPt,
+      root,
+    });
+  });
   return true;
 }

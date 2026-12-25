@@ -40,6 +40,7 @@ import {
   handleLiveMarkdownBackspace,
   handleLiveMarkdownInsertBreak,
   handleLiveMarkdownTab,
+  handleLiveMarkdownVerticalArrow,
 } from './commands.internal';
 import {
   commitChangedBlockIndices,
@@ -746,6 +747,50 @@ export const BaseLiveMarkdownPlugin =
           handler: ({ editor }) =>
             handleLiveMarkdownTab(editor, true, liveMarkdownGetMode),
           keys: 'shift+tab',
+        },
+        tableArrowDown: {
+          handler: ({ editor, event }) =>
+            handleLiveMarkdownVerticalArrow(
+              editor,
+              1,
+              false,
+              liveMarkdownGetMode,
+              event
+            ),
+          keys: 'arrowdown',
+        },
+        tableArrowUp: {
+          handler: ({ editor, event }) =>
+            handleLiveMarkdownVerticalArrow(
+              editor,
+              -1,
+              false,
+              liveMarkdownGetMode,
+              event
+            ),
+          keys: 'arrowup',
+        },
+        tableShiftArrowDown: {
+          handler: ({ editor, event }) =>
+            handleLiveMarkdownVerticalArrow(
+              editor,
+              1,
+              true,
+              liveMarkdownGetMode,
+              event
+            ),
+          keys: 'shift+arrowdown',
+        },
+        tableShiftArrowUp: {
+          handler: ({ editor, event }) =>
+            handleLiveMarkdownVerticalArrow(
+              editor,
+              -1,
+              true,
+              liveMarkdownGetMode,
+              event
+            ),
+          keys: 'shift+arrowup',
         },
       }),
       override(InsertBreak, ({ next, tx }) =>
