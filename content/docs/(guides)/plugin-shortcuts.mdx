@@ -421,6 +421,8 @@ Other plugins often expose `toggle`, `insert`, or feature-specific transforms wi
 ## API Reference
 
 ```ts title="PluginShortcutSpec type"
+import type { ShortcutHandlerContext } from 'platejs';
+
 interface PluginShortcutSpec {
   readonly handler?: (context: ShortcutHandlerContext) => boolean | void;
   readonly keys?: string | readonly string[] | null;

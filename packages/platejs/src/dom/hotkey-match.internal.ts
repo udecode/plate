@@ -29,8 +29,9 @@ export const isAltGraphEvent = (e: HotkeyEventLike): boolean =>
 export function normalizeSpecKey(token: string): string {
   if (token === ' ') return ' ';
   const low = token.trim().toLowerCase();
-  const mapped = SHORT_KEY_ALIASES[low];
-  return low === 'space' || mapped === 'space' ? ' ' : (mapped ?? low);
+  const folded = low === 'i\u0307' ? 'i' : low;
+  const mapped = SHORT_KEY_ALIASES[folded];
+  return folded === 'space' || mapped === 'space' ? ' ' : (mapped ?? folded);
 }
 
 /** Ordered key tokens an event matches: exact key/code first, layout fallbacks second. */

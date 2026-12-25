@@ -158,9 +158,20 @@ export interface HistoryReplayPortApi {
 /** Serializer and deserializer pair registered for a format and node type. */
 export interface CodecEntry {
   readonly __isMark?: boolean;
+  readonly compilerCodec?: unknown;
+  readonly continuation?: (context: unknown) => unknown;
+  readonly createsElement?: boolean;
+  readonly decode?: (context: unknown) => unknown;
+  readonly decodeOnly?: boolean;
   readonly deserialize?: (input: unknown, context?: unknown) => unknown;
   readonly encode?: (context: unknown) => unknown;
+  readonly match?: readonly unknown[];
+  readonly parse?: (input: unknown, context?: unknown) => unknown;
+  readonly prepareDocument?: (context: unknown) => void;
+  readonly priority?: number;
   readonly serialize?: (node: unknown, context?: unknown) => unknown;
+  readonly target?: string;
+  readonly unwrap?: (context: unknown) => unknown;
 }
 
 /** API surface registered under CodecRegistryPort. */
