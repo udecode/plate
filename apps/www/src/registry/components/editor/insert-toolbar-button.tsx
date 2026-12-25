@@ -674,6 +674,7 @@ export function InsertToolbarButton() {
         <DropdownMenuContent
           className="flex max-h-[min(500px,var(--available-height,var(--radix-dropdown-menu-content-available-height,500px)))] min-w-0 flex-col overflow-y-auto"
           align="start"
+          data-editor-keep-selection-visible=""
           onFinalFocus={(event) => {
             if (!editor.state.readOnly) {
               event.preventDefault();

@@ -1138,6 +1138,7 @@ function MountedBookmarkToolbarButton(
       <DropdownMenuContent
         align="start"
         className="w-96 max-w-[calc(100vw-1.5rem)] p-3"
+        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           focusEditor(editor);

@@ -842,6 +842,26 @@ export function DatabaseTable({
 
     const readCellValue = (dataRow: DatabaseRow, colId: string): unknown =>
       colId === titleColId ? dataRow.title : dataRow.cells[colId];
+    const sameCellValue = (a: unknown, b: unknown): boolean => {
+      if (Object.is(a, b)) return true;
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+        return false;
+      }
+      for (let i = 0; i < a.length; i += 1) {
+        if (!Object.is(a[i], b[i])) return false;
+      }
+
+      return true;
+    };
+
+    const viewWin = tableEl.ownerDocument.defaultView;
+    const rowEntries: Array<{
+      dataRow: DatabaseRow | null;
+      index: number;
+      key: string;
+      prevHeight: string;
+      rowEl: HTMLTableRowElement;
+    }> = [];
 
     for (const rowEl of tableEl.querySelectorAll<HTMLTableRowElement>(
       'tr[data-grid-row-index]'
@@ -854,13 +874,98 @@ export function DatabaseTable({
       const dataRow = key.startsWith('row:')
         ? (rowById.get(key.slice(4)) ?? null)
         : null;
+      rowEntries.push({
+        dataRow,
+        index,
+        key,
+        prevHeight: rowEl.style.height,
+        rowEl,
+      });
+    }
 
-      const prevHeight = rowEl.style.height;
-      if (prevHeight) rowEl.style.height = '';
-      const { height: mountedHeight } = rowEl.getBoundingClientRect();
+    // Pass 1 (write): clear pinned heights together so Pass 2 triggers a single reflow.
+    for (const entry of rowEntries) {
+      if (entry.prevHeight) entry.rowEl.style.height = '';
+    }
 
+    // Pass 2 (read): measure row and per-cell heights without interleaved DOM writes.
+    const measuredEntries = rowEntries.map((entry) => {
+      const { height: mountedHeight } = entry.rowEl.getBoundingClientRect();
+
+      if (!entry.dataRow) {
+        return {
+          cellMeasurements: [] as Array<{
+            childHeight: number;
+            colId: string;
+            tdChrome: number;
+            tdHeight: number;
+          }>,
+          entry,
+          hasComputedChrome: false,
+          maxChildHeight: 0,
+          mountedColIds: new Set<string>(),
+          mountedHeight,
+        };
+      }
+
+      const mountedColIds = new Set<string>();
+      const cellMeasurements: Array<{
+        childHeight: number;
+        colId: string;
+        tdChrome: number;
+        tdHeight: number;
+      }> = [];
+      let maxChildHeight = 0;
+      let hasComputedChrome = false;
+
+      for (const td of entry.rowEl.querySelectorAll<HTMLTableCellElement>(
+        'td[data-column]'
+      )) {
+        const colId = td.dataset.column;
+        if (!colId) continue;
+        mountedColIds.add(colId);
+        const child = td.firstElementChild;
+        const childHeight = child ? child.getBoundingClientRect().height : 0;
+        const { height: tdHeight } = td.getBoundingClientRect();
+        const cs = viewWin?.getComputedStyle(td);
+        const parsedChrome = cs
+          ? (Number.parseFloat(cs.paddingTop) || 0) +
+            (Number.parseFloat(cs.paddingBottom) || 0) +
+            (Number.parseFloat(cs.borderTopWidth) || 0) +
+            (Number.parseFloat(cs.borderBottomWidth) || 0)
+          : 0;
+        const tdChrome = Number.isFinite(parsedChrome) ? parsedChrome : 0;
+        if (tdChrome > 0) hasComputedChrome = true;
+        if (childHeight > maxChildHeight) maxChildHeight = childHeight;
+        cellMeasurements.push({ childHeight, colId, tdChrome, tdHeight });
+      }
+
+      return {
+        cellMeasurements,
+        entry,
+        hasComputedChrome,
+        maxChildHeight,
+        mountedColIds,
+        mountedHeight,
+      };
+    });
+
+    // Pass 3 (write): restore inline heights together before cache updates.
+    for (const entry of rowEntries) {
+      if (entry.prevHeight) entry.rowEl.style.height = entry.prevHeight;
+    }
+
+    for (const measured of measuredEntries) {
+      const {
+        cellMeasurements,
+        entry,
+        hasComputedChrome,
+        maxChildHeight,
+        mountedColIds,
+        mountedHeight,
+      } = measured;
+      const { dataRow, index, key } = entry;
       if (!dataRow) {
-        if (prevHeight) rowEl.style.height = prevHeight;
         if (mountedHeight > 0) measureRow(index, key, mountedHeight);
         continue;
       }
@@ -871,49 +976,30 @@ export function DatabaseTable({
         rowColHeightsRef.current.set(dataRow.id, colMap);
       }
 
-      const mountedColIds = new Set<string>();
-      const cellMeasurements: Array<{
-        childHeight: number;
-        colId: string;
-        tdHeight: number;
-      }> = [];
-      let maxChildHeight = 0;
-
-      for (const td of rowEl.querySelectorAll<HTMLTableCellElement>(
-        'td[data-column]'
-      )) {
-        const colId = td.dataset.column;
-        if (!colId) continue;
-        mountedColIds.add(colId);
-        const child = td.firstElementChild;
-        const childHeight = child ? child.getBoundingClientRect().height : 0;
-        const { height: tdHeight } = td.getBoundingClientRect();
-        if (childHeight > maxChildHeight) maxChildHeight = childHeight;
-        cellMeasurements.push({ childHeight, colId, tdHeight });
-      }
-
-      if (prevHeight) rowEl.style.height = prevHeight;
-
-      for (const [colId, entry] of colMap) {
+      for (const [colId, cached] of colMap) {
         const width = colWidthById.get(colId);
         if (
           width === undefined ||
-          width !== entry.width ||
-          !Object.is(readCellValue(dataRow, colId), entry.value)
+          width !== cached.width ||
+          !sameCellValue(readCellValue(dataRow, colId), cached.value)
         ) {
           colMap.delete(colId);
         }
       }
 
-      const chromeHeight =
-        maxChildHeight > 0 ? Math.max(0, mountedHeight - maxChildHeight) : 0;
-      for (const { childHeight, colId, tdHeight } of cellMeasurements) {
+      const fallbackChrome =
+        !hasComputedChrome && maxChildHeight > 0
+          ? Math.max(0, mountedHeight - maxChildHeight)
+          : 0;
+      for (const cell of cellMeasurements) {
+        const { childHeight, colId, tdChrome, tdHeight } = cell;
         const width = colWidthById.get(colId);
         if (width === undefined) continue;
+        const chrome = hasComputedChrome ? tdChrome : fallbackChrome;
         const colHeight =
           maxChildHeight > 0
             ? childHeight > 0
-              ? Math.min(mountedHeight, Math.ceil(childHeight + chromeHeight))
+              ? Math.min(mountedHeight, Math.ceil(childHeight + chrome))
               : DEFAULT_ROW_HEIGHT
             : tdHeight > 0
               ? tdHeight
@@ -929,9 +1015,9 @@ export function DatabaseTable({
 
       let offscreenPeak = 0;
       if (hasMissingCols) {
-        for (const [colId, entry] of colMap) {
-          if (!mountedColIds.has(colId) && entry.height > offscreenPeak) {
-            offscreenPeak = entry.height;
+        for (const [colId, cached] of colMap) {
+          if (!mountedColIds.has(colId) && cached.height > offscreenPeak) {
+            offscreenPeak = cached.height;
           }
         }
       }

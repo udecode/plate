@@ -1098,7 +1098,7 @@
       ]
     },
     "database": {
-      "count": 4,
+      "count": 12,
       "groups": [
         {
           "items": [
@@ -1113,7 +1113,39 @@
           "items": [
             {
               "id": "DB-09",
+              "text": "Clears the cursor cell or the range with Backspace and Delete"
+            },
+            {
+              "id": "DB-09",
+              "text": "Extends a range from the cursor with Shift arrows"
+            },
+            {
+              "id": "DB-09",
+              "text": "Fills down with either modifier, and not for a header or a reader"
+            },
+            {
+              "id": "DB-09",
               "text": "Moves one column horizontally and clamps at both ends"
+            },
+            {
+              "id": "DB-09",
+              "text": "Selects the row on Escape, then leaves for the block"
+            },
+            {
+              "id": "DB-09",
+              "text": "Tabs forward along a row and wraps from headers and rows"
+            },
+            {
+              "id": "DB-09",
+              "text": "Turns a cell range into the rows it covers on Escape"
+            },
+            {
+              "id": "DB-09",
+              "text": "Uses either modifier to move to a column edge in the current row"
+            },
+            {
+              "id": "DB-09",
+              "text": "Uses Home and End to move to column edges without changing rows"
             }
           ],
           "title": "GridCommand"
@@ -2936,7 +2968,7 @@
       ]
     },
     "selection": {
-      "count": 26,
+      "count": 27,
       "groups": [
         {
           "items": [
@@ -3068,6 +3100,10 @@
         },
         {
           "items": [
+            {
+              "id": "SEL-03",
+              "text": "Deletes a node-selected block or void with Backspace/Delete and restores it in one undo step"
+            },
             {
               "id": "EDIT-SEL-BLOCK-ARROW-001",
               "text": "Stops ArrowDown before a sibling that a content boundary leaves unmounted"
