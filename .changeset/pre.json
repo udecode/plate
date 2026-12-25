@@ -682,6 +682,7 @@
     "plitejs-platejs-clipboard-pipeline",
     "preserve-table-selection-on-focus-refresh",
     "prompt-editor-headless-plugin",
+    "prompt-input-unification",
     "redaction-ai-document-filter",
     "restore-blind-relay-sqlite-migrations",
     "restore-block-text-direction",
