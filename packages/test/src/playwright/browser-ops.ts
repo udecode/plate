@@ -1,18 +1,15 @@
 import type { Page } from '@playwright/test';
 
+import { CORE_BROWSER_OP_SLOT, runEditorBrowserOp } from './browser-ops-core';
 import {
-  invokeCachedPageBrowserOp,
-  invokeCachedRootBrowserOp,
-  runEditorBrowserOp,
-} from './browser-ops-core';
-import {
-  invokeCachedPageInspectOp,
-  invokeCachedRootInspectOp,
+  INSPECT_BROWSER_OP_SLOT,
   runEditorInspectOp,
 } from './browser-ops-inspect';
 import type {
+  BrowserOpArg,
   BrowserOpPayload,
   BrowserOpResultMap,
+  CachedBrowserOpResult,
   CoreBrowserOpArg,
   InspectBrowserOpArg,
 } from './browser-ops-types';
@@ -89,6 +86,33 @@ const getRootPage = (root: EditorRoot): Page | null => {
   return typeof candidate.page === 'function' ? candidate.page() : null;
 };
 
+const invokeCachedRootOp = (
+  element: HTMLElement,
+  { arg, slotKey }: { arg: BrowserOpArg; slotKey: string }
+): CachedBrowserOpResult => {
+  const host = (element.ownerDocument.defaultView ?? globalThis) as Record<
+    string,
+    unknown
+  >;
+  const fn = host[slotKey];
+  return typeof fn === 'function'
+    ? { hit: true, value: fn(element, arg) }
+    : { hit: false };
+};
+
+const invokeCachedPageOp = ({
+  arg,
+  slotKey,
+}: {
+  arg: BrowserOpArg;
+  slotKey: string;
+}): CachedBrowserOpResult => {
+  const fn = (globalThis as Record<string, unknown>)[slotKey];
+  return typeof fn === 'function'
+    ? { hit: true, value: fn(arg) }
+    : { hit: false };
+};
+
 export const evaluateBrowserOp = async <Op extends BrowserOpPayload>(
   root: EditorRoot,
   payload: Op
@@ -98,29 +122,21 @@ export const evaluateBrowserOp = async <Op extends BrowserOpPayload>(
     key: BROWSER_HANDLE_KEY,
   };
   const page = getRootPage(root);
+  const isInspect = INSPECT_OPS.has(payload.op);
+  const slot: WarmOpSlot = isInspect ? 'inspect' : 'core';
+  const slotKey = isInspect ? INSPECT_BROWSER_OP_SLOT : CORE_BROWSER_OP_SLOT;
 
-  if (INSPECT_OPS.has(payload.op)) {
-    const inspectArg = arg as InspectBrowserOpArg;
-    if (isOpInstalled(page, 'inspect')) {
-      const cached = await root.evaluate(invokeCachedRootInspectOp, inspectArg);
-      if (cached.hit) {
-        return cached.value as BrowserOpResultMap[Op['op']];
-      }
-    }
-    const value = await root.evaluate(runEditorInspectOp, inspectArg);
-    markOpInstalled(page, 'inspect');
-    return value as BrowserOpResultMap[Op['op']];
-  }
-
-  const coreArg = arg as CoreBrowserOpArg;
-  if (isOpInstalled(page, 'core')) {
-    const cached = await root.evaluate(invokeCachedRootBrowserOp, coreArg);
+  if (isOpInstalled(page, slot)) {
+    const cached = await root.evaluate(invokeCachedRootOp, { arg, slotKey });
     if (cached.hit) {
       return cached.value as BrowserOpResultMap[Op['op']];
     }
   }
-  const value = await root.evaluate(runEditorBrowserOp, coreArg);
-  markOpInstalled(page, 'core');
+
+  const value = isInspect
+    ? await root.evaluate(runEditorInspectOp, arg as InspectBrowserOpArg)
+    : await root.evaluate(runEditorBrowserOp, arg as CoreBrowserOpArg);
+  markOpInstalled(page, slot);
   return value as BrowserOpResultMap[Op['op']];
 };
 
@@ -132,28 +148,20 @@ export const evaluatePageBrowserOp = async <Op extends BrowserOpPayload>(
     ...payload,
     key: BROWSER_HANDLE_KEY,
   };
+  const isInspect = INSPECT_OPS.has(payload.op);
+  const slot: WarmOpSlot = isInspect ? 'inspect' : 'core';
+  const slotKey = isInspect ? INSPECT_BROWSER_OP_SLOT : CORE_BROWSER_OP_SLOT;
 
-  if (INSPECT_OPS.has(payload.op)) {
-    const inspectArg = arg as InspectBrowserOpArg;
-    if (isOpInstalled(page, 'inspect')) {
-      const cached = await page.evaluate(invokeCachedPageInspectOp, inspectArg);
-      if (cached.hit) {
-        return cached.value as BrowserOpResultMap[Op['op']] | null;
-      }
-    }
-    const value = await page.evaluate(runEditorInspectOp, inspectArg);
-    markOpInstalled(page, 'inspect');
-    return value as BrowserOpResultMap[Op['op']] | null;
-  }
-
-  const coreArg = arg as CoreBrowserOpArg;
-  if (isOpInstalled(page, 'core')) {
-    const cached = await page.evaluate(invokeCachedPageBrowserOp, coreArg);
+  if (isOpInstalled(page, slot)) {
+    const cached = await page.evaluate(invokeCachedPageOp, { arg, slotKey });
     if (cached.hit) {
       return cached.value as BrowserOpResultMap[Op['op']] | null;
     }
   }
-  const value = await page.evaluate(runEditorBrowserOp, coreArg);
-  markOpInstalled(page, 'core');
+
+  const value = isInspect
+    ? await page.evaluate(runEditorInspectOp, arg as InspectBrowserOpArg)
+    : await page.evaluate(runEditorBrowserOp, arg as CoreBrowserOpArg);
+  markOpInstalled(page, slot);
   return value as BrowserOpResultMap[Op['op']] | null;
 };
