@@ -236,8 +236,13 @@ const DOC_CONTRACT_CACHE_VERSION = 'v1';
 const DOC_CONTRACT_SALT_FILES = [
   'tooling/scripts/check-plate-doc-code-contracts.mjs',
   'tooling/scripts/doc-contracts/doc-contracts-ast.mjs',
+  'tooling/scripts/doc-contracts/doc-contracts-callables.mjs',
+  'tooling/scripts/doc-contracts/doc-contracts-maker-options.mjs',
   'tooling/scripts/doc-contracts/doc-contracts-makers.mjs',
+  'tooling/scripts/doc-contracts/doc-contracts-plugin-rules.mjs',
+  'tooling/scripts/doc-contracts/doc-contracts-plugin-schema.mjs',
   'tooling/scripts/doc-contracts/doc-contracts-plugins.mjs',
+  'tooling/scripts/doc-contracts/doc-contracts-syntax.mjs',
   'tooling/scripts/plite-internal-symbols.mjs',
   'packages/platejs/src/subpaths/react/editor.ts',
 ];

@@ -1431,6 +1431,8 @@ function loadCachedWorkspacePlateExports(repoRoot: string) {
   );
   const anchorFiles = [
     'tooling/scripts/plate-public-exports.mjs',
+    'tooling/scripts/plate-public-exports/resolve.mjs',
+    'tooling/scripts/plate-public-exports/summarize-file.mjs',
     'packages/platejs/package.json',
     'packages/platejs/scripts/subpath-source-map.json',
   ];

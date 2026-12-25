@@ -73,6 +73,7 @@ export const canRetargetImports = (files, retargeted) =>
     'packages/platejs/scripts/subpath-source-map.json',
     'tooling/scripts/import-graph-store.mjs',
     'tooling/scripts/import-graph.mjs',
+    'tooling/scripts/import-graph/',
     ...PRIVATE_FILES_INPUTS
   )(files) ||
   files.some((file) => RESOLVER_CONFIG.test(file));

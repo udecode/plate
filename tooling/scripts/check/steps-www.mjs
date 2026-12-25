@@ -112,6 +112,7 @@ export const steps = [
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/finding-baseline.mjs',
         'tooling/scripts/plate-public-exports.mjs',
+        'tooling/scripts/plate-public-exports/',
         ...PRIVATE_FILES_INPUTS,
         ...ENSURE_PLATEJS_DIST_INPUTS
       )(files) ||
@@ -297,6 +298,7 @@ export const steps = [
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/finding-baseline.mjs',
         'tooling/scripts/plate-public-exports.mjs',
+        'tooling/scripts/plate-public-exports/',
         ...PRIVATE_FILES_INPUTS,
         'tooling/scripts/serving-fingerprint.mjs',
         'tooling/scripts/shared-playwright-browser.d.mts',

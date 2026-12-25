@@ -252,6 +252,7 @@ export const steps = [
         files.some(
           (file) =>
             file === 'tooling/scripts/check-hook-generics.mjs' ||
+            file.startsWith('tooling/scripts/hook-generics/') ||
             file === 'tooling/scripts/check-hook-generics-baseline.json' ||
             file === 'tooling/scripts/finding-baseline.mjs' ||
             file === 'packages/platejs/scripts/build-initializers.mjs' ||
@@ -309,7 +310,8 @@ export const steps = [
         'packages/platejs/scripts/subpath-source-map.json',
         'tooling/scripts/check-api-reference-docs.mjs',
         'tooling/scripts/finding-baseline.mjs',
-        'tooling/scripts/plate-public-exports.mjs'
+        'tooling/scripts/plate-public-exports.mjs',
+        'tooling/scripts/plate-public-exports/'
       )(files) ||
       files.some(
         (file) =>

@@ -445,6 +445,7 @@ export const steps = [
       'packages/',
       'tooling/scripts/check-removed-api-teaching.mjs',
       'tooling/scripts/plate-public-exports.mjs',
+      'tooling/scripts/plate-public-exports/',
       ...PRIVATE_FILES_INPUTS,
       'tooling/scripts/teaching-sweep.mjs'
     ),
