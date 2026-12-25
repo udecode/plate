@@ -297,17 +297,28 @@ Configure a required dependency on its own descriptor and place that complete
 descriptor beside the owner in the app or registry plugin array.
 
 ```ts
-import { pluginStoreFacet, provide } from 'platejs';
+import { definePlugin, pluginStoreFacet, provide } from 'platejs';
 
 type CellPluginState = {
   padding: number;
 };
 
-const CellPlugin = definePlugin({ key: 'cell', build() { return [provide(pluginStoreFacet, { key: 'cell', initialState: {
-    padding: 12,
-  } satisfies CellPluginState })]; } });
+const CellPlugin = definePlugin({
+  key: 'cell',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: {
+        padding: 12,
+      } satisfies CellPluginState,
+      key: 'cell',
+    }),
+  ],
+});
 
-const GridPlugin = definePlugin({ key: 'grid', build() { return []; } });
+const GridPlugin = definePlugin({
+  key: 'grid',
+  build: () => [],
+});
 
 export const AppGridPlugins = [
   GridPlugin,

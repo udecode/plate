@@ -3,36 +3,7 @@ title: Plugin Shortcuts
 description: Configure keyboard shortcuts on Plate plugins.
 ---
 
-Plugin shortcuts map key combinations to handlers contributed through `keymap(...)` in `definePlugin({ build })`.
-Plate compiles one immutable, ordered table during plugin setup. Each editable
-root installs one dispatcher for that table. This guide covers handlers,
-overrides, priorities, read-only opt-in, and UI shortcut labels.
-
-## How shortcuts resolve
-
-Contribute key bindings from `build()` with `keymap(pluginKey, shortcuts)`. At resolution time Plate namespaces every shortcut as `${pluginKey}.${shortcutName}`.
-
-Plate runs no shortcut for a key event that reports `isComposing` or carries keyCode `229`, the code WebKit sends for the Enter that confirms an IME composition. Plugin `on.keyDown` handlers still receive the event.
-
-| Field | Meaning |
-| --- | --- |
-| `keys` | Key combination compiled by Plate's realm-aware matcher. Use a string like `'mod+b'`, or an array like `['mod+b', 'ctrl+b']` for several combinations. Set `null` to clear a named binding's keys. |
-| `handler` | Callback receiving `{ editor, event, options, state, store, viewStore }`. |
-| `priority` | Shortcut-local priority. Defaults to `0`. |
-| `readOnly` | Optional boolean allowing a shortcut to run in read-only, block-read-only, and authored preview views. Defaults to `false`. |
-| `null` | Removes that named shortcut from the plugin. |
-
-A single digit bound with `mod` matches that digit's key on a US layout,
-whatever character Shift or the layout gives it. So `mod+shift+0` fires on
-Windows, where Shift makes the key report `)`, and `mod+1` fires on a French
-keyboard, where the key reports `&`. On Windows and Linux, where `mod` is
-Control, a binding that adds `alt` matches only when the key types the digit.
-Windows reads Control with Alt as AltGr, which types characters on many
-layouts. On Apple platforms, `Cmd+Option+<letter>` and `Ctrl+Option+<letter>`
-fall back to the physical key code when Option produces a diacritic or symbol;
-plain `Cmd+<letter>` and bare `Option+<letter>` never fall back, so AZERTY and
-QWERTZ layouts stay collision-free. To bind a key by its physical position
-whatever it types, write its code, such as `mod+alt+digit1` or `mod+alt+keyc`.
+Plugin shortcuts map key combinations to handlers contributed through `keymap(...)` in `definePlugin({ build })`. This guide covers binding shortcuts, overrides, priorities, read-only opt-in, and UI shortcut labels.
 
 ## Document edit shortcuts
 
@@ -59,7 +30,33 @@ export const SignaturePlugin = definePlugin({
 });
 ```
 
-Pressing `Mod+Shift+S` runs the `insertSignature` handler inside `editor.update(...)`.
+Pressing `Mod+Shift+S` runs `insertSignature`, which edits the document through `editor.update(...)`.
+
+## How shortcuts resolve
+
+Plate compiles one immutable, ordered table during plugin setup and installs one dispatcher per editable root. Contribute key bindings from `build()` with `keymap(pluginKey, shortcuts)`. At resolution time Plate namespaces every shortcut as `${pluginKey}.${shortcutName}`.
+
+| Field | Meaning |
+| --- | --- |
+| `keys` | Key combination compiled by Plate's realm-aware matcher. Use a string like `'mod+b'`, or an array like `['mod+b', 'ctrl+b']` for several combinations. Set `null` to clear a named binding's keys. |
+| `handler` | Callback receiving `{ editor, event, options, state, store, viewStore }`. |
+| `priority` | Shortcut-local priority. Defaults to `0`. |
+| `readOnly` | Optional boolean allowing a shortcut to run in read-only, block-read-only, and authored preview views. Defaults to `false`. |
+| `null` | Removes that named shortcut from the plugin. |
+
+Plate runs no shortcut for a key event that reports `isComposing` or carries keyCode `229`, the code WebKit sends for the Enter that confirms an IME composition. Plugin `on.keyDown` handlers still receive the event.
+
+A single digit bound with `mod` matches that digit's key on a US layout,
+whatever character Shift or the layout gives it. So `mod+shift+0` fires on
+Windows, where Shift makes the key report `)`, and `mod+1` fires on a French
+keyboard, where the key reports `&`. On Windows and Linux, where `mod` is
+Control, a binding that adds `alt` matches only when the key types the digit.
+Windows reads Control with Alt as AltGr, which types characters on many
+layouts. On Apple platforms, `Cmd+Option+<letter>` and `Ctrl+Option+<letter>`
+fall back to the physical key code when Option produces a diacritic or symbol;
+plain `Cmd+<letter>` and bare `Option+<letter>` never fall back, so AZERTY and
+QWERTZ layouts stay collision-free. To bind a key by its physical position
+whatever it types, write its code, such as `mod+alt+digit1` or `mod+alt+keyc`.
 
 ## Read-only helper shortcuts
 
@@ -105,23 +102,27 @@ Pressing `Mod+Alt+L` calls `logEditorText(editor)`.
 Return `false` from a handler when the shortcut does not apply to the current selection or editor state, so Plate tries the next matching binding or lets the browser handle the key.
 
 ```tsx title="plugins/draft-plugin.tsx" showLineNumbers
-import { DebugPlugin, textString, debugInfo, keymap } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { debugInfo, definePlugin, keymap, textString } from 'platejs';
 
-export const DraftPlugin = definePlugin({ key: 'draft', build() { return [keymap('draft', {
-    saveDraft: {
-      keys: 'mod+s',
-      handler: ({ editor }) => {
-        const text = textString(editor, []);
+export const DraftPlugin = definePlugin({
+  key: 'draft',
+  build: () => [
+    keymap('draft', {
+      saveDraft: {
+        handler: ({ editor }) => {
+          const text = textString(editor, []);
 
-        if (text.trim().length === 0) return false;
+          if (text.trim().length === 0) return false;
 
-        debugInfo(editor, 'Draft text', undefined, text);
+          debugInfo(editor, 'Draft text', undefined, text);
 
-        return true;
+          return true;
+        },
+        keys: 'mod+s',
       },
-    },
-  })]; } });
+    }),
+  ],
+});
 ```
 
 | Handler returns | Behavior |
@@ -354,20 +355,24 @@ Shortcut priority defaults to `0`. Set it on a shortcut when two handlers use
 the same key combination and one should win.
 
 ```tsx title="plugins/priority-plugin.tsx" showLineNumbers
-import { DebugPlugin, debugInfo, keymap } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { debugInfo, definePlugin, keymap } from 'platejs';
 
-export const PriorityPlugin = definePlugin({ key: 'commandMenu', build() { return [keymap('commandMenu', {
-    openCommandMenu: {
-      keys: 'mod+k',
-      priority: 200,
-      handler: ({ editor }) => {
-        debugInfo(editor, 'Open command menu');
+export const PriorityPlugin = definePlugin({
+  key: 'commandMenu',
+  build: () => [
+    keymap('commandMenu', {
+      openCommandMenu: {
+        handler: ({ editor }) => {
+          debugInfo(editor, 'Open command menu');
 
-        return true;
+          return true;
+        },
+        keys: 'mod+k',
+        priority: 200,
       },
-    },
-  })]; } });
+    }),
+  ],
+});
 ```
 
 Plate orders the compiled table by shortcut priority, plugin application order, then
@@ -380,24 +385,29 @@ French keyboard `mod+-` wins over `mod+6` when Control with the 6 key reports `-
 An editor-wide command that belongs to no feature plugin goes in a small app plugin.
 
 ```tsx title="editor.ts" showLineNumbers
-import { DebugPlugin, textString, debugInfo, keymap } from 'platejs';
-import { createEditor, definePlugin } from 'platejs/react';
+import { debugInfo, definePlugin, keymap, textString } from 'platejs';
+import { createEditor } from 'platejs/react';
 
-const WordCountPlugin = definePlugin({ key: 'wordCount', build() { return [keymap('wordCount', {
-    reportWordCount: {
-      keys: 'mod+shift+c',
-      handler: ({ editor }) => {
-        const words = textString(editor, [])
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean);
+const WordCountPlugin = definePlugin({
+  key: 'wordCount',
+  build: () => [
+    keymap('wordCount', {
+      reportWordCount: {
+        handler: ({ editor }) => {
+          const words = textString(editor, [])
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
 
-        debugInfo(editor, 'Word count', undefined, words.length);
+          debugInfo(editor, 'Word count', undefined, words.length);
 
-        return true;
+          return true;
+        },
+        keys: 'mod+shift+c',
       },
-    },
-  })]; } });
+    }),
+  ],
+});
 
 export const editor = createEditor({ plugins: [WordCountPlugin] });
 ```
