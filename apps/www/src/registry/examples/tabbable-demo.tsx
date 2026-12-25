@@ -10,6 +10,7 @@ import {
   HistoryPlugin,
   nodeSchema,
   nodesSet,
+  pointsEnd,
   pointsStart,
   property,
   selectionGet,
@@ -26,6 +27,7 @@ import {
   useCreateEditor,
   useEditorSelector,
 } from 'platejs/react';
+import { TabbablePlugin } from 'platejs/tabbable/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -390,6 +392,19 @@ export default function TabbableDemo() {
       // Lets a press on a card button focus it instead of selecting the card.
       PointerPlugin,
       ...TabbableKit,
+      TabbablePlugin.configure({
+        initialState: {
+          globalEventListener: true,
+          insertTabbableEntries: ({ editor: activeEditor }) => {
+            const button = getEditableElement(activeEditor)
+              ?.closest('[data-tabbable-demo]')
+              ?.querySelector<HTMLButtonElement>('[data-tabbable-exit]');
+            const end = pointsEnd(activeEditor);
+
+            return button && end ? [{ domNode: button, path: end.path }] : [];
+          },
+        },
+      }),
       TabbableCardPlugin.configure({ component: TabbableCardElement }),
     ],
   });
@@ -441,6 +456,7 @@ export default function TabbableDemo() {
     <div className="flex min-h-full w-full items-start justify-center px-3 py-4 sm:px-6 sm:py-8">
       <div
         className="flex max-h-[calc(var(--block-preview-height,100dvh)-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs sm:max-h-[calc(var(--block-preview-height,100dvh)-4rem)]"
+        data-tabbable-demo=""
         onBlurCapture={(event) => {
           // The open percentage list holds focus on behalf of its trigger.
           if (event.target.getAttribute('aria-expanded') !== 'true') {
@@ -495,6 +511,7 @@ export default function TabbableDemo() {
           <StopButton
             ref={sendReviewRef}
             className="w-32 shrink-0"
+            data-tabbable-exit=""
             onClick={() => setSent(true)}
           >
             {sent && <CheckIcon aria-hidden />}
