@@ -793,40 +793,6 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
                     variant="none"
                   />
                 </EditorContainer>
-                {pendingCount > 0 && (
-                  <div
-                    className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/40 px-3 py-2 sm:px-4"
-                    data-slot="ink-steer-review"
-                  >
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      <span className="font-medium text-foreground">
-                        {plural(
-                          lastOutcome?.editedBlockIds.length ?? 0,
-                          'scoped edit'
-                        )}
-                      </span>{' '}
-                      · {plural(lastOutcome?.untouchedSections ?? 0, 'section')}{' '}
-                      untouched
-                    </span>
-                    <div className="flex gap-1">
-                      <button
-                        className="h-7 rounded-full px-3 text-xs font-medium text-muted-foreground hover:bg-muted"
-                        type="button"
-                        onClick={() => decideReview('rejected')}
-                      >
-                        Reject all
-                      </button>
-                      <button
-                        className={PRIMARY_PILL}
-                        data-slot="ink-steer-accept-all"
-                        type="button"
-                        onClick={() => decideReview('accepted')}
-                      >
-                        <CheckIcon className="size-3.5" /> Accept all
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -873,6 +839,43 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
         )}
       </div>
 
+      {pendingCount > 0 && (
+        <div
+          className="shrink-0 border-t bg-muted/40"
+          data-slot="ink-steer-review"
+        >
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-3 py-2 sm:px-5">
+            <span className="min-w-0 truncate text-xs text-muted-foreground tabular-nums">
+              <span className="font-medium text-foreground">
+                {plural(lastOutcome?.editedBlockIds.length ?? 0, 'scoped edit')}
+              </span>
+              <span className="max-sm:hidden">
+                {' '}
+                · {plural(lastOutcome?.untouchedSections ?? 0, 'section')}{' '}
+                untouched
+              </span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                className="h-7 rounded-full px-3 text-xs font-medium text-muted-foreground hover:bg-muted"
+                type="button"
+                onClick={() => decideReview('rejected')}
+              >
+                Reject all
+              </button>
+              <button
+                className={PRIMARY_PILL}
+                data-slot="ink-steer-accept-all"
+                type="button"
+                onClick={() => decideReview('accepted')}
+              >
+                <CheckIcon className="size-3.5" /> Accept all
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <form
         className="shrink-0 border-t bg-background/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         ref={composerRef}
@@ -915,7 +918,11 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
               className="max-h-24 min-h-10 overflow-y-auto py-2.5 pr-2 pl-3 text-sm pointer-coarse:text-base"
               placeholder={
                 targets.length > 0
-                  ? 'Add a steer note, or tap Steer...'
+                  ? commentTargets.length === 1 && inkTargets.length === 0
+                    ? `Comment on ${SECTION_LABELS[commentTargets[0].section]}, or tap Steer...`
+                    : targets.length > 1 && commentTargets.length > 0
+                      ? `Add a steer note for ${plural(targets.length, 'target')}, or tap Steer...`
+                      : 'Add a steer note, or tap Steer...'
                   : activeMode === 'comment'
                     ? 'Click a section to comment, or type a steer note...'
                     : activeMode === 'select'
