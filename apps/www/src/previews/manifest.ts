@@ -65,7 +65,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
   'ink-steer-chat-demo': {
     containerClassName: 'h-dvh',
     description:
-      'Scratch out a bloated AI plan section or circle an embedded upgrade card with red ink directly inside chat, then tap Steer to stream scoped word-level tracked diffs only on the marked spots.',
+      'Scratch out a bloated AI plan section or circle an embedded upgrade card with red ink directly inside chat, then tap Steer to apply scoped tracked diffs only on the marked spots.',
     files: [
       'previews/ink-steer-chat/ink-steer-chat-demo.tsx',
       'previews/ink-steer-chat/ink-steer-chat.tsx',

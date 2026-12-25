@@ -46,9 +46,9 @@ const CARD_BTN = 'inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs';
 const CTA_CLS = 'inline-flex h-8 items-center gap-1 text-xs font-medium';
 const CTA_TONE: Readonly<Record<InkSteerCardData['ctaStyle'], string>> = {
   'blue-pill': 'rounded-full bg-blue-600 px-3.5 text-white shadow-sm',
-  'emerald-pill': 'rounded-full bg-emerald-600 px-3.5 text-white shadow-sm',
+  'emerald-pill': 'rounded-full bg-emerald-700 px-3.5 text-white shadow-sm',
   'muted-rect':
-    'rounded-md border bg-muted px-3 text-muted-foreground dark:bg-white/10',
+    'rounded-md border bg-muted px-3 text-foreground/80 dark:bg-white/10',
 };
 const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
 
@@ -151,7 +151,7 @@ const Redline = ({ after, before }: { after: string; before: string }) =>
     after
   ) : (
     <>
-      <del className="text-rose-600/80 dark:text-rose-400/80">{before}</del>{' '}
+      <del className="text-rose-700 dark:text-rose-300">{before}</del>{' '}
       <ins className="rounded-sm bg-emerald-500/12 px-0.5 text-emerald-700 no-underline dark:text-emerald-300">
         {after}
       </ins>
@@ -259,9 +259,9 @@ export function InkSteerCardElement(
                     !pending
                       ? 'text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs'
                       : shown.interval === interval
-                        ? 'bg-emerald-600 text-white'
+                        ? 'bg-emerald-700 text-white'
                         : card.interval === interval
-                          ? 'text-rose-600/80 line-through dark:text-rose-400/80'
+                          ? 'text-rose-700 line-through dark:text-rose-300'
                           : 'text-muted-foreground'
                   )}
                   disabled={isPending}
@@ -278,7 +278,7 @@ export function InkSteerCardElement(
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-baseline gap-1.5">
             {pending && rate !== prevRate && (
-              <del className="text-sm text-rose-600/80 tabular-nums dark:text-rose-400/80">
+              <del className="text-sm text-rose-700 tabular-nums dark:text-rose-300">
                 ${prevRate}
               </del>
             )}
@@ -342,8 +342,7 @@ export function InkSteerCardElement(
             <span
               className={cn(
                 CTA_CLS,
-                'line-through opacity-60',
-                CTA_TONE[card.ctaStyle]
+                'rounded-md border border-rose-500/25 bg-rose-500/10 px-3 text-rose-700 line-through dark:text-rose-300'
               )}
             >
               {card.ctaLabel}

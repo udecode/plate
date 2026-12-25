@@ -590,7 +590,7 @@ export const applyScopedInkSteer = (
           if (h.end > h.start) {
             textDelete(tx, { at: { anchor: start, focus: end } });
           }
-          const at = h.insert ? pt(blockId, h.start) : null;
+          const at = h.insert ? pt(blockId, h.end) : null;
 
           if (at) textInsert(tx, h.insert, { at });
         }
@@ -606,6 +606,9 @@ export const applyScopedInkSteer = (
     );
   }
 
+  const summaryParts =
+    parts.length === 2 ? `${parts[0]} and ${parts[1]}` : parts.join(', ');
+
   return {
     editedBlockIds: [
       ...edits.map((e) => e.blockId),
@@ -613,7 +616,7 @@ export const applyScopedInkSteer = (
     ],
     summary:
       parts.length > 0
-        ? `${parts.join(', ').replace(/^./u, (c) => c.toUpperCase())}. Unmarked sections stay as drafted.`
+        ? `${summaryParts.replace(/^./u, (c) => c.toUpperCase())}. Unmarked sections stay as drafted.`
         : 'Circle or scratch out what should change and send it. I only touch what you mark.',
     untouchedSections: SECTIONS.length - parts.length,
   };
