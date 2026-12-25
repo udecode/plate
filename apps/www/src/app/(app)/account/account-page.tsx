@@ -11,7 +11,23 @@ import type { AccountLocale } from './account-catalog';
 import { AccountPageContent } from './account-page-content';
 import { formatAuthCallbackError } from './account-page-copy';
 import type { SetupProgress, SetupStep } from './account-state-resolvers';
-import type { CheckoutPlanTarget } from './use-account-session-state';
+import type {
+  AccountSessionSettled,
+  CheckoutPlanTarget,
+} from './use-account-session-state';
+
+const EMPTY_SETUP_PROGRESS: SetupProgress = {
+  install: false,
+  invite: false,
+  key: false,
+  setup: false,
+};
+
+type CheckoutSessionState = Readonly<{
+  ownerUserId: string | null;
+  plan: CheckoutPlanTarget | null;
+  progress: SetupProgress;
+}>;
 
 export function AccountPageClient({
   locale = 'en',
@@ -23,15 +39,8 @@ export function AccountPageClient({
   const [authCallbackError, setAuthCallbackError] = React.useState<
     string | null
   >(null);
-  const [checkoutSuccess, setCheckoutSuccess] = React.useState(false);
-  const [checkoutPlan, setCheckoutPlan] =
-    React.useState<CheckoutPlanTarget | null>(null);
-  const [setupProgress, setSetupProgress] = React.useState<SetupProgress>({
-    install: false,
-    invite: false,
-    key: false,
-    setup: false,
-  });
+  const [checkoutSession, setCheckoutSession] =
+    React.useState<CheckoutSessionState | null>(null);
 
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -48,8 +57,11 @@ export function AccountPageClient({
     queueMicrotask(() => {
       if (formatted) setAuthCallbackError(formatted);
       if (isCheckoutSuccess) {
-        setCheckoutSuccess(true);
-        setCheckoutPlan(parsedPlan);
+        setCheckoutSession({
+          ownerUserId: null,
+          plan: parsedPlan,
+          progress: EMPTY_SETUP_PROGRESS,
+        });
       }
     });
     params.delete('error');
@@ -62,10 +74,29 @@ export function AccountPageClient({
   }, [locale]);
 
   const markSetupStep = React.useCallback((step: SetupStep) => {
-    setSetupProgress((current) =>
-      current[step] ? current : { ...current, [step]: true }
+    setCheckoutSession((current) =>
+      !current || current.progress[step]
+        ? current
+        : {
+            ...current,
+            progress: { ...current.progress, [step]: true },
+          }
     );
   }, []);
+
+  const handleSessionSettled = React.useCallback(
+    (outcome: AccountSessionSettled) => {
+      setCheckoutSession((current) => {
+        if (!current) return null;
+        if (outcome.status === 'signed-out') return null;
+        if (current.ownerUserId === null) {
+          return { ...current, ownerUserId: outcome.userId };
+        }
+        return current.ownerUserId === outcome.userId ? current : null;
+      });
+    },
+    []
+  );
 
   const isPostMountTransition = session.revision !== initialRevision;
   const cachedTransitionData =
@@ -73,20 +104,33 @@ export function AccountPageClient({
       ? getAccountSessionDataForRevision(session.revision)
       : null;
 
+  if (checkoutSession) {
+    if (isPostMountTransition && session.status === 'signed-out') {
+      setCheckoutSession(null);
+    } else if (cachedTransitionData) {
+      if (checkoutSession.ownerUserId === null) {
+        setCheckoutSession({
+          ...checkoutSession,
+          ownerUserId: cachedTransitionData.user.id,
+        });
+      } else if (checkoutSession.ownerUserId !== cachedTransitionData.user.id) {
+        setCheckoutSession(null);
+      }
+    }
+  }
+
   return (
     <AccountPageContent
       key={session.revision}
       authCallbackError={authCallbackError}
-      checkoutPlan={checkoutPlan}
-      checkoutProgress={checkoutSuccess ? setupProgress : null}
+      checkoutPlan={checkoutSession ? checkoutSession.plan : null}
+      checkoutProgress={checkoutSession ? checkoutSession.progress : null}
       forceFetch={isPostMountTransition}
       initialData={cachedTransitionData}
       locale={locale}
       onClearAuthCallbackError={() => setAuthCallbackError(null)}
-      onDismissCheckout={() => {
-        setCheckoutSuccess(false);
-        setCheckoutPlan(null);
-      }}
+      onDismissCheckout={() => setCheckoutSession(null)}
+      onSessionSettled={handleSessionSettled}
       onSetupStep={markSetupStep}
       providers={session.providers}
       providersVerified={session.providersVerified}

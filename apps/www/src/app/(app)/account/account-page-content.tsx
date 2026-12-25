@@ -21,8 +21,7 @@ import { COPY } from './account-page-copy';
 import { AccountPageHeader } from './account-page-header';
 import { AccountProfileSection } from './account-profile-section';
 import {
-  getCheckoutSetupSteps,
-  GITHUB_ORG_INVITATION_URL,
+  resolveAccountCheckoutState,
   resolveAccountPrimaryAction,
   resolveAccountSeatState,
   type SetupProgress,
@@ -32,6 +31,7 @@ import { UnlockedCatalog } from './unlocked-catalog';
 import { UpgradeCard } from './upgrade-card';
 import { useAccountActions } from './use-account-actions';
 import {
+  type AccountSessionSettled,
   type CheckoutPlanTarget,
   useAccountSessionState,
 } from './use-account-session-state';
@@ -63,6 +63,7 @@ export function AccountPageContent({
   locale,
   onClearAuthCallbackError,
   onDismissCheckout,
+  onSessionSettled,
   onSetupStep,
   providers,
   providersVerified,
@@ -81,6 +82,7 @@ export function AccountPageContent({
   skipInitialFetch: boolean;
   onClearAuthCallbackError: () => void;
   onDismissCheckout: () => void;
+  onSessionSettled: (outcome: AccountSessionSettled) => void;
   onSetupStep: (step: SetupStep) => void;
 }) {
   const t = COPY[locale];
@@ -93,6 +95,7 @@ export function AccountPageContent({
     hasCheckoutProgress: Boolean(checkoutProgress),
     initialData,
     locale,
+    onSessionSettled,
     providers,
     sessionRevision,
     skipInitialFetch,
@@ -125,26 +128,14 @@ export function AccountPageContent({
   const googleSignInHref = `${PLATE_API_URL}/sign-in?provider=google&returnTo=${encodeURIComponent(accountPath)}`;
 
   const seatState = account ? resolveAccountSeatState(account) : null;
-  const hasPendingGitHubInvite =
-    seatState?.templateSeatStatus === 'invited-self';
-  const checkoutSteps = getCheckoutSetupSteps(hasPendingGitHubInvite);
-  const effectiveCheckoutProgress =
-    checkoutProgress && account
-      ? {
-          ...checkoutProgress,
-          key: checkoutProgress.key || account.apiKeys.length > 0,
-        }
-      : null;
-  const activeCheckoutStep =
-    effectiveCheckoutProgress && checkoutTargetActive
-      ? checkoutSteps.find((step) => !effectiveCheckoutProgress[step])
-      : undefined;
-  const isSetupVisible = isSetupOpen || Boolean(visibleCreatedToken);
-  const showBannerStepAction = Boolean(
-    activeCheckoutStep &&
-    activeCheckoutStep !== 'key' &&
-    !(activeCheckoutStep === 'setup' && isSetupVisible)
-  );
+  const checkoutState = resolveAccountCheckoutState({
+    account,
+    checkoutProgress,
+    checkoutTargetActive,
+    isSetupOpen,
+    seatState,
+    visibleCreatedToken,
+  });
   const primaryAction = resolveAccountPrimaryAction({
     hasCreatedToken: Boolean(visibleCreatedToken),
     hasExistingKeys: Boolean(account && account.apiKeys.length > 0),
@@ -158,8 +149,8 @@ export function AccountPageContent({
     isPendingCheckoutBanner: Boolean(
       isWaitingForCheckoutActivation && !isConfirmingCheckout
     ),
-    isSetupOpen,
-    showBannerStepAction,
+    isSetupOpen: checkoutState.isSetupVisible,
+    showBannerStepAction: checkoutState.showBannerStepAction,
   });
 
   return (
@@ -215,11 +206,11 @@ export function AccountPageContent({
 
         {account && seatState && (
           <>
-            {effectiveCheckoutProgress && (
+            {checkoutState.effectiveProgress && (
               <CheckoutBanner
-                inviteHref={
-                  hasPendingGitHubInvite ? GITHUB_ORG_INVITATION_URL : undefined
-                }
+                actionStep={checkoutState.bannerActionStep}
+                activeStep={checkoutState.activeStep}
+                inviteHref={checkoutState.inviteHref}
                 isConfirming={isConfirmingCheckout}
                 isPlanActive={checkoutTargetActive}
                 isPrimaryAction={
@@ -227,7 +218,6 @@ export function AccountPageContent({
                   primaryAction === 'banner-refresh'
                 }
                 isRefreshing={isRefreshingCheckout}
-                isSetupOpen={isSetupVisible}
                 locale={locale}
                 onAction={
                   checkoutTargetActive
@@ -245,8 +235,8 @@ export function AccountPageContent({
                 onRefresh={() =>
                   void sessionState.handleRefreshCheckoutStatus()
                 }
-                progress={effectiveCheckoutProgress}
-                steps={checkoutSteps}
+                progress={checkoutState.effectiveProgress}
+                steps={checkoutState.steps}
               />
             )}
 

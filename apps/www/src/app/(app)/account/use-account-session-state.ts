@@ -38,12 +38,17 @@ export function isCheckoutPlanActive(
   return entitlement.hasProBlueprints;
 }
 
+export type AccountSessionSettled =
+  | { status: 'signed-in'; userId: string }
+  | { status: 'signed-out' };
+
 export function useAccountSessionState({
   checkoutPlan,
   forceFetch,
   hasCheckoutProgress,
   initialData,
   locale,
+  onSessionSettled,
   providers,
   sessionRevision,
   skipInitialFetch,
@@ -56,6 +61,7 @@ export function useAccountSessionState({
   providers: AuthProviders;
   sessionRevision: number;
   skipInitialFetch: boolean;
+  onSessionSettled?: (outcome: AccountSessionSettled) => void;
 }) {
   const [initialForceFetch] = React.useState(forceFetch);
   const [initialSkipFetch] = React.useState(skipInitialFetch);
@@ -93,12 +99,17 @@ export function useAccountSessionState({
         } else {
           setCreatedToken(null);
         }
+        onSessionSettled?.({
+          status: 'signed-in',
+          userId: nextState.data.user.id,
+        });
         setState(nextState);
         return;
       }
 
       if (nextState.status === 'signed-out') {
         setCreatedToken(null);
+        onSessionSettled?.({ status: 'signed-out' });
         setState(nextState);
         return;
       }
@@ -107,7 +118,7 @@ export function useAccountSessionState({
         setState(nextState);
       }
     },
-    []
+    [onSessionSettled]
   );
 
   const loadAccount = React.useCallback(async () => {

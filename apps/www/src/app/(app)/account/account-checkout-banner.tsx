@@ -17,18 +17,20 @@ import { cn } from '@/lib/utils';
 import type { AccountLocale } from './account-catalog';
 import { COPY } from './account-page-copy';
 import {
+  type CheckoutActionStep,
   SETUP_STEPS,
   type SetupProgress,
   type SetupStep,
 } from './account-state-resolvers';
 
 export function CheckoutBanner({
+  actionStep = null,
+  activeStep,
   inviteHref,
   isConfirming = false,
   isPlanActive,
   isPrimaryAction = true,
   isRefreshing = false,
-  isSetupOpen = false,
   locale,
   onAction,
   onDismiss,
@@ -39,13 +41,14 @@ export function CheckoutBanner({
   isPlanActive: boolean;
   locale: AccountLocale;
   progress: SetupProgress;
+  actionStep?: CheckoutActionStep | null;
+  activeStep?: SetupStep;
   inviteHref?: string;
   isConfirming?: boolean;
   isPrimaryAction?: boolean;
   isRefreshing?: boolean;
-  isSetupOpen?: boolean;
   steps?: readonly SetupStep[];
-  onAction?: (step: SetupStep) => void;
+  onAction?: (step: CheckoutActionStep) => void;
   onDismiss: () => void;
   onRefresh?: () => void;
 }) {
@@ -114,8 +117,6 @@ export function CheckoutBanner({
     );
   }
 
-  const activeStep = steps.find((step) => !progress[step]);
-
   return (
     <div
       className="flex items-start gap-3 rounded-xl border bg-muted/40 p-4"
@@ -168,11 +169,9 @@ export function CheckoutBanner({
             })}
           </ol>
         </div>
-        {activeStep &&
-          activeStep !== 'key' &&
+        {actionStep &&
           onAction &&
-          !(activeStep === 'setup' && isSetupOpen) &&
-          (activeStep === 'invite' && inviteHref ? (
+          (actionStep === 'invite' && inviteHref ? (
             <Button
               asChild
               className="extend-touch-target"
@@ -192,12 +191,12 @@ export function CheckoutBanner({
           ) : (
             <Button
               className="extend-touch-target"
-              onClick={() => onAction(activeStep)}
+              onClick={() => onAction(actionStep)}
               size="sm"
               type="button"
               variant={isPrimaryAction ? 'default' : 'outline'}
             >
-              {t.stepActions[activeStep]}
+              {t.stepActions[actionStep]}
             </Button>
           ))}
       </div>

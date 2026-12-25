@@ -6,6 +6,7 @@ import {
 } from './account-catalog';
 
 export {
+  type AccountCheckoutState,
   type AccountPrimaryAction,
   type AccountProfileActions,
   type AccountSeatState,
@@ -16,6 +17,7 @@ export {
   GITHUB_ORG_INVITATION_URL,
   PLAN_LABELS,
   PLATE_GITHUB_ORG,
+  resolveAccountCheckoutState,
   resolveAccountPrimaryAction,
   resolveAccountProfileActions,
   resolveAccountSeatState,

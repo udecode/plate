@@ -226,6 +226,63 @@ export const PLATE_GITHUB_ORG = 'plate-plus';
 
 export const GITHUB_ORG_INVITATION_URL = `https://github.com/orgs/${PLATE_GITHUB_ORG}/invitation`;
 
+export type CheckoutActionStep = Exclude<SetupStep, 'key'>;
+
+export type AccountCheckoutState = Readonly<{
+  activeStep: SetupStep | undefined;
+  bannerActionStep: CheckoutActionStep | null;
+  effectiveProgress: SetupProgress | null;
+  hasPendingGitHubInvite: boolean;
+  inviteHref: string | undefined;
+  isSetupVisible: boolean;
+  showBannerStepAction: boolean;
+  steps: readonly SetupStep[];
+}>;
+
+export function resolveAccountCheckoutState(input: {
+  account: AccountResponse | null;
+  checkoutProgress: SetupProgress | null;
+  checkoutTargetActive: boolean;
+  isSetupOpen: boolean;
+  seatState: AccountSeatState | null;
+  visibleCreatedToken: string | null;
+}): AccountCheckoutState {
+  const hasPendingGitHubInvite =
+    input.seatState?.templateSeatStatus === 'invited-self';
+  const steps = getCheckoutSetupSteps(hasPendingGitHubInvite);
+  const effectiveProgress =
+    input.checkoutProgress && input.account
+      ? {
+          ...input.checkoutProgress,
+          key: input.checkoutProgress.key || input.account.apiKeys.length > 0,
+        }
+      : null;
+  const activeStep =
+    effectiveProgress && input.checkoutTargetActive
+      ? steps.find((step) => !effectiveProgress[step])
+      : undefined;
+  const isSetupVisible =
+    input.isSetupOpen || Boolean(input.visibleCreatedToken);
+  const bannerActionStep: CheckoutActionStep | null =
+    activeStep &&
+    activeStep !== 'key' &&
+    !(activeStep === 'setup' && isSetupVisible)
+      ? activeStep
+      : null;
+  const showBannerStepAction = bannerActionStep !== null;
+
+  return {
+    activeStep,
+    bannerActionStep,
+    effectiveProgress,
+    hasPendingGitHubInvite,
+    inviteHref: hasPendingGitHubInvite ? GITHUB_ORG_INVITATION_URL : undefined,
+    isSetupVisible,
+    showBannerStepAction,
+    steps,
+  };
+}
+
 export const PLAN_LABELS: Record<PlanTier, string> = {
   business: 'Business',
   enterprise: 'Enterprise',
