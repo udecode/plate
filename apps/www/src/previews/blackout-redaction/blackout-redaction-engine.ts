@@ -66,7 +66,7 @@ export const BaseRedactionPlugin = definePlugin({
             ? { attributes: { 'data-redacted': 'true' }, tag: 'span' }
             : null,
         match: [{ attributes: { 'data-redacted': 'true' }, tag: 'span' }],
-      } as CodecEntry,
+      },
       true
     ),
     markdownRule(REDACTION_MARK, { tag: 'redacted' } as CodecEntry, true),
