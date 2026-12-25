@@ -50,7 +50,9 @@ function MatrixCell({
   }
 
   return (
-    <span className="text-xs tabular-nums md:whitespace-nowrap">{label}</span>
+    <span className="inline-block text-xs leading-snug text-balance tabular-nums">
+      {label}
+    </span>
   );
 }
 

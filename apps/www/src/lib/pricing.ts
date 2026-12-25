@@ -486,7 +486,8 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
   {
     annualPriceUsd: null,
-    cardDescription: 'For agencies, AI app builders, and multi-entity orgs.',
+    cardDescription:
+      'For agencies, platforms shipping Plate, and multi-entity orgs.',
     cardHighlights: [
       'OEM & client redistribution',
       'Multi-entity org scope',
@@ -713,7 +714,10 @@ const MATRIX_SELF_HOSTED: PricingMatrixCell = {
 };
 
 const MATRIX_ONE_ORG: PricingMatrixCell = {
-  label: { cn: '1 组织', en: '1 org' },
+  label: {
+    cn: '1 组织 · 不限开发者与应用',
+    en: '1 org · unlimited devs & apps',
+  },
   tone: 'custom',
 };
 

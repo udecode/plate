@@ -36,7 +36,7 @@ export const CN_TIERS: Record<PricingTierId, TierCopy> = {
     cardHighlightsIntro: '包含 Pro 全部内容，外加：',
   },
   enterprise: {
-    cardDescription: '面向外包机构、AI 应用平台与多法人企业。',
+    cardDescription: '面向外包机构、源码再分发平台与多法人企业。',
     cardHighlights: [
       'OEM 与客户源码再分发',
       '多实体组织授权范围',
@@ -197,8 +197,10 @@ export const COPY = {
     },
     switcher: '选择方案',
     tiersLabel: '定价方案',
+    buildsOn: '基于 ',
     trustLine: '1 组织，不限开发者与应用 · 保留已安装代码 · 零托管',
-    trustLineMobile: '1 组织，不限开发者 · 保留代码 · 零托管',
+    trustLineMobile: '1 组织，不限开发者与应用 · 保留代码',
+    trustLineMobileSecond: '零托管',
     trustLinePrefix: 'Pro 与 Business：',
     yearUnit: '/年',
   },
@@ -290,9 +292,11 @@ export const COPY = {
     },
     switcher: 'Choose a plan',
     tiersLabel: 'Pricing tiers',
+    buildsOn: 'Builds on ',
     trustLine:
       '1 org, unlimited devs & apps · Keep installed code · Zero hosting',
-    trustLineMobile: '1 org, unlimited devs · Keep code · Zero hosting',
+    trustLineMobile: '1 org, unlimited devs & apps · Keep code',
+    trustLineMobileSecond: 'Zero hosting',
     trustLinePrefix: 'Pro & Business: ',
     yearUnit: '/yr',
   },

@@ -113,12 +113,33 @@ export function PricingTermsStrip({
           trustClassName
         )}
       >
-        <span className="sm:hidden">{t.trustLineMobile}</span>
+        <span className="sm:hidden">
+          <span className="block">{t.trustLineMobile}</span>
+          <span>
+            {t.trustLineMobileSecond}
+            {PLATE_RELEASE_LABEL && (
+              <>
+                {' · '}
+                {t.buildsOn}
+                {PLATE_RELEASE_LABEL}
+              </>
+            )}
+          </span>
+        </span>
         <span className="hidden sm:inline">
           <span className="hidden font-medium text-foreground/80 md:inline">
             {t.trustLinePrefix}
           </span>
           {t.trustLine}
+          {PLATE_RELEASE_LABEL && (
+            <>
+              {' · '}
+              <span className="whitespace-nowrap">
+                {t.buildsOn}
+                {PLATE_RELEASE_LABEL}
+              </span>
+            </>
+          )}
         </span>
       </p>
 
