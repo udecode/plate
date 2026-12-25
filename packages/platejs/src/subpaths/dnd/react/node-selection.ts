@@ -1066,23 +1066,46 @@ function syncHighlightTargetPositions(
   const toRelativize: HTMLElement[] = [];
   for (const target of nextTargetElements) {
     if (target.getAttribute('data-editor-inline') === 'true') continue;
-    if (patched.has(target)) continue;
+    const inlinePos = target.style.position;
+    if (patched.has(target)) {
+      if (inlinePos !== 'relative') {
+        const computedPos =
+          target.ownerDocument.defaultView?.getComputedStyle?.(
+            target
+          )?.position;
+        if (
+          !computedPos ||
+          computedPos === 'static' ||
+          computedPos === 'relative'
+        ) {
+          toRelativize.push(target);
+        }
+      }
+      continue;
+    }
     const win = target.ownerDocument.defaultView;
     const computedPos = win?.getComputedStyle?.(target)?.position;
-    if (computedPos === 'static' || (!computedPos && !target.style.position)) {
+    if (
+      computedPos === 'static' ||
+      ((!computedPos || computedPos === 'relative') && !inlinePos)
+    ) {
       toRelativize.push(target);
     }
   }
   for (const [el, prevPos] of toRestore) {
-    if (prevPos) {
-      el.style.position = prevPos;
-    } else {
-      el.style.removeProperty('position');
+    if (el.style.position === 'relative') {
+      if (prevPos) {
+        el.style.position = prevPos;
+      } else {
+        el.style.removeProperty('position');
+      }
     }
     patched.delete(el);
   }
   for (const target of toRelativize) {
-    patched.set(target, target.style.position);
+    if (!patched.has(target)) {
+      patched.set(target, target.style.position);
+    }
     target.style.position = 'relative';
   }
 }
@@ -1091,10 +1114,12 @@ function restoreHighlightTargetPositions(
   patched: Map<HTMLElement, string>
 ): void {
   for (const [el, prevPos] of patched) {
-    if (prevPos) {
-      el.style.position = prevPos;
-    } else {
-      el.style.removeProperty('position');
+    if (el.style.position === 'relative') {
+      if (prevPos) {
+        el.style.position = prevPos;
+      } else {
+        el.style.removeProperty('position');
+      }
     }
   }
   patched.clear();
@@ -1334,9 +1359,22 @@ export function NodeSelectionHighlight({
       editable.ownerDocument.defaultView?.MutationObserver ??
       (typeof MutationObserver === 'function' ? MutationObserver : undefined);
     if (typeof MutationObserverCtor !== 'function') return undefined;
-    const observer = new MutationObserverCtor(() => {
+    const observer = new MutationObserverCtor((records) => {
+      const hasRelevantMutation = records.some(
+        (record) =>
+          record.type !== 'attributes' ||
+          record.attributeName !== 'style' ||
+          (record.target instanceof HTMLElement &&
+            record.target.style.position !== 'relative' &&
+            targetsRef.current.some((entry) => entry.target === record.target))
+      );
+      if (!hasRelevantMutation) return;
       const nextTargets = resolveTargetsRef.current(targetRevisionRef.current);
       const prevTargets = targetsRef.current;
+      syncHighlightTargetPositions(
+        patchedPositionRef.current,
+        nextTargets.map((entry) => entry.target)
+      );
       const same =
         nextTargets.length === prevTargets.length &&
         nextTargets.every(
@@ -1345,10 +1383,6 @@ export function NodeSelectionHighlight({
             entry.target.isConnected
         );
       if (!same) {
-        syncHighlightTargetPositions(
-          patchedPositionRef.current,
-          nextTargets.map((entry) => entry.target)
-        );
         setTargetRevision((rev) => rev + 1);
       }
     });
@@ -1358,6 +1392,7 @@ export function NodeSelectionHighlight({
         'data-editor-node-key',
         'data-node-selection-highlight',
         'data-widget-portal',
+        'style',
       ],
       attributes: true,
       childList: true,
