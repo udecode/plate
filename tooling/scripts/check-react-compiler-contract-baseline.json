@@ -92,7 +92,6 @@
     ],
     "apps/www/src/registry/components/editor/page-setup-dialog.tsx": ["try {"],
     "apps/www/src/registry/components/editor/procedure-runner.tsx": ["try {"],
-    "apps/www/src/registry/components/editor/prompt-editor.tsx": ["try {"],
     "apps/www/src/registry/components/editor/records-autofill-views.tsx": [
       "try {"
     ],
