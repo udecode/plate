@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/172f7d2abe7c40919b45eba45f5ddd08fc177d38/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Fix `projectAuthoredDocument` to respect settled verdict outcomes in `records['authored-verdicts']` instead of concatenating deleted and inserted leaves, and prevent `authoredPropose` ID allocation from colliding with previously settled verdict IDs. ([`31c56dd`](https://github.com/udecode/plate/commit/31c56dd293f7c34a830f16463a44e5dc4b4b4c57))\n\n- Fix `NodeSelectionHighlight` keeping `position: relative` pinned on highlighted blocks across DOM and style updates. ([`697b0ab`](https://github.com/udecode/plate/commit/697b0abd6e10697b0814eac1d1cf009b7f20d694))\n\n[`v54.0.0-beta.159...v54.0.0-beta.160`](https://github.com/udecode/plate/compare/v54.0.0-beta.159...v54.0.0-beta.160) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-25",
+    "packageTag": "platejs@54.0.0-beta.160",
+    "tag": "v54.0.0-beta.160",
+    "title": "v54.0.0-beta.160",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5579",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.160"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/25e4af4f131ab2ab97f32002c7cbac4541ae360b/packages/platejs/CHANGELOG.md",
     "content": "`platejs`\n\n### Bug Fixes\n\n- Enforce upfront option, limit, `lossPolicy`, and pending-suggestion `projection` validation across `parseHtml`, `serializeHtml`, and `serializePlainText`, and restore `lossPolicy: 'reject'` as the default for standalone `parseHtml`. ([`effce3d`](https://github.com/udecode/plate/commit/effce3d16a9bab701a632e5dbec72be71cf25469))\n\n- Fix `ArrowDown` and `ArrowUp` in `LiveMarkdownPlugin` tables to move vertically by column and skip the hidden delimiter row ([`8410f3c`](https://github.com/udecode/plate/commit/8410f3c6441219f4e351c87dff0282703b318f4e))\n\n[`v54.0.0-beta.158...v54.0.0-beta.159`](https://github.com/udecode/plate/compare/v54.0.0-beta.158...v54.0.0-beta.159) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
