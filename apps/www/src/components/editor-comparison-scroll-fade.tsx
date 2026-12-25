@@ -30,13 +30,16 @@ export function ScrollFade({
   className,
   hint,
   leftHint,
+  stickyHeader,
 }: {
   children: React.ReactNode;
   hint: string;
   leftHint: string;
   className?: string;
+  stickyHeader?: React.ReactNode;
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const headerScrollRef = React.useRef<HTMLDivElement>(null);
   const [{ canScrollLeft, canScrollRight, stickyWidth }, setScrollState] =
     React.useState({
       canScrollLeft: false,
@@ -49,10 +52,15 @@ export function ScrollFade({
 
     if (!el) return;
 
-    const { stickyWidth: nextStickyWidth } = getScrollColumns(el);
+    const headerEl = headerScrollRef.current;
+    const { stickyWidth: nextStickyWidth } = getScrollColumns(headerEl ?? el);
 
     el.style.scrollPaddingLeft =
       nextStickyWidth > 0 ? `${nextStickyWidth}px` : '';
+
+    if (headerEl && Math.abs(headerEl.scrollLeft - el.scrollLeft) > 0.5) {
+      headerEl.scrollLeft = el.scrollLeft;
+    }
 
     const nextLeft = el.scrollLeft > 1;
     const nextRight = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
@@ -72,15 +80,29 @@ export function ScrollFade({
 
   React.useEffect(() => {
     const el = scrollRef.current;
+    const headerEl = headerScrollRef.current;
     const observer = new ResizeObserver(measure);
 
     measure();
     if (el) observer.observe(el);
     if (el?.firstElementChild) observer.observe(el.firstElementChild);
+    if (headerEl) observer.observe(headerEl);
 
     return () => {
       observer.disconnect();
     };
+  }, [measure]);
+
+  const handleHeaderScroll = React.useCallback(() => {
+    const el = scrollRef.current;
+    const headerEl = headerScrollRef.current;
+
+    if (!el || !headerEl) return;
+
+    if (Math.abs(el.scrollLeft - headerEl.scrollLeft) > 0.5) {
+      el.scrollLeft = headerEl.scrollLeft;
+    }
+    measure();
   }, [measure]);
 
   const scrollStep = (direction: -1 | 1) => {
@@ -88,7 +110,9 @@ export function ScrollFade({
 
     if (!el) return;
 
-    const { columns, stickyWidth: currentSticky } = getScrollColumns(el);
+    const { columns, stickyWidth: currentSticky } = getScrollColumns(
+      headerScrollRef.current ?? el
+    );
     const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
     const trackWidth = Math.max(200, el.clientWidth - currentSticky);
 
@@ -131,24 +155,13 @@ export function ScrollFade({
 
   const arrowBtn =
     'extend-touch-target flex size-6 cursor-pointer items-center justify-center rounded-full border bg-background text-muted-foreground shadow-xs transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
-
-  return (
-    <div className={cn('relative min-w-0', className)}>
-      <div
-        ref={scrollRef}
-        className={cn(
-          '@container relative overflow-x-auto rounded-xl border bg-card motion-safe:scroll-smooth',
-          stickyWidth > 0 && 'snap-x snap-mandatory'
-        )}
-        style={stickyWidth > 0 ? { scrollPaddingLeft: stickyWidth } : undefined}
-        onScroll={measure}
-      >
-        {children}
-      </div>
+  const arrowPos = stickyHeader ? 'top-1/2 -translate-y-1/2' : 'top-2';
+  const arrows = (
+    <>
       {canScrollLeft && (
         <button
           aria-label={leftHint}
-          className={cn(arrowBtn, 'absolute top-2 z-30 -translate-x-1/2')}
+          className={cn(arrowBtn, 'absolute z-30 -translate-x-1/2', arrowPos)}
           style={{ left: stickyWidth }}
           title={leftHint}
           type="button"
@@ -162,7 +175,8 @@ export function ScrollFade({
           aria-label={hint}
           className={cn(
             arrowBtn,
-            'absolute top-2 right-0 z-30 translate-x-1/2'
+            'absolute right-0 z-30 translate-x-1/2',
+            arrowPos
           )}
           title={hint}
           type="button"
@@ -171,6 +185,39 @@ export function ScrollFade({
           <ArrowRightIcon aria-hidden className="size-3.5" />
         </button>
       )}
+    </>
+  );
+
+  return (
+    <div className={cn('relative min-w-0', className)}>
+      {stickyHeader && (
+        <div className="sticky top-(--header-height) z-20 bg-background">
+          <div className="rounded-t-xl border border-b-0 bg-card">
+            <div
+              ref={headerScrollRef}
+              aria-hidden="true"
+              className="@container no-scrollbar overflow-x-auto rounded-t-[calc(var(--radius-xl)-1px)]"
+              onScroll={handleHeaderScroll}
+            >
+              {stickyHeader}
+            </div>
+          </div>
+          {arrows}
+        </div>
+      )}
+      <div
+        ref={scrollRef}
+        className={cn(
+          '@container relative overflow-x-auto bg-card motion-safe:scroll-smooth',
+          stickyHeader ? 'rounded-b-xl border border-t-0' : 'rounded-xl border',
+          stickyWidth > 0 && 'snap-x snap-mandatory'
+        )}
+        style={stickyWidth > 0 ? { scrollPaddingLeft: stickyWidth } : undefined}
+        onScroll={measure}
+      >
+        {children}
+      </div>
+      {!stickyHeader && arrows}
     </div>
   );
 }

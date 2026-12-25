@@ -79,8 +79,25 @@ export function ComparisonMatrixTable({
         />
       </div>
 
-      <div className="overflow-x-auto rounded-xl border bg-card md:hidden">
-        <MatrixTable editors={[competitorId]} groups={groups} locale={locale} />
+      <div className="md:hidden">
+        <div
+          aria-hidden="true"
+          className="sticky top-(--header-height) z-20 bg-background"
+        >
+          <div className="rounded-t-xl border border-b-0 bg-card">
+            <div className="overflow-hidden rounded-t-[calc(var(--radius-xl)-1px)]">
+              <MatrixHeaderTable editors={[competitorId]} locale={locale} />
+            </div>
+          </div>
+        </div>
+        <div className="overflow-x-auto rounded-b-xl border border-t-0 bg-card">
+          <MatrixTable
+            editors={[competitorId]}
+            groups={groups}
+            hideHeader
+            locale={locale}
+          />
+        </div>
       </div>
       <ToneLegend
         className="grid w-fit grid-cols-2 sm:flex sm:flex-wrap sm:gap-x-3 md:hidden"
@@ -91,8 +108,16 @@ export function ComparisonMatrixTable({
         className="hidden md:block"
         hint={t.scrollHint}
         leftHint={t.scrollLeftHint}
+        stickyHeader={
+          <MatrixHeaderTable editors={filter.editors} locale={locale} />
+        }
       >
-        <MatrixTable editors={filter.editors} groups={groups} locale={locale} />
+        <MatrixTable
+          editors={filter.editors}
+          groups={groups}
+          hideHeader
+          locale={locale}
+        />
       </ScrollFade>
     </div>
   );
@@ -176,54 +201,101 @@ function CompetitorPicker({
   );
 }
 
-function MatrixTable({
+const MATRIX_TABLE_CLASS =
+  'w-full table-fixed border-separate border-spacing-0 text-left text-sm [--cap-w:160px] [--col-w:calc((100cqw-var(--cap-w)-var(--plate-w))/min(var(--cols),var(--fit)))] [--fit:3] [--plate-w:100px] md:w-[calc(var(--cap-w)+var(--plate-w)+var(--col-w)*var(--cols))] @min-[748px]:[--fit:4] @min-[870px]:[--fit:5] @min-[992px]:[--fit:6]';
+
+function MatrixColGroup({ editors }: { editors: readonly EditorId[] }) {
+  return (
+    <colgroup>
+      <col className="md:w-(--cap-w)" />
+      <col className="w-[29%] min-[375px]:w-26.5 sm:w-[28%] md:w-(--plate-w)" />
+      {editors.map((id) => (
+        <col
+          key={id}
+          className="w-[37%] min-[375px]:w-33.5 sm:w-[32%] md:w-(--col-w)"
+        />
+      ))}
+    </colgroup>
+  );
+}
+
+function MatrixHeaderRow({
   editors,
-  groups,
   locale,
 }: {
   editors: readonly EditorId[];
-  groups: readonly EditorComparisonGroup[];
   locale: EditorComparisonLocale;
 }) {
   const t = COMPARISON_COPY[locale];
 
   return (
+    <tr>
+      <th
+        className={cn(
+          'border-b py-2.5 text-xs font-medium text-muted-foreground md:z-20',
+          CAPABILITY_COLUMN
+        )}
+        scope="col"
+      >
+        {t.capability}
+      </th>
+      <th className={cn('border-b py-2.5 md:z-20', PLATE_COLUMN)} scope="col">
+        <span className="inline-flex items-center rounded-md bg-emerald-700 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white dark:bg-emerald-500 dark:text-emerald-950">
+          Plate
+        </span>
+      </th>
+      {editors.map((id) => (
+        <th
+          key={id}
+          className="border-b px-1 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground md:snap-start"
+          scope="col"
+        >
+          {getEditorName(id)}
+        </th>
+      ))}
+    </tr>
+  );
+}
+
+function MatrixHeaderTable({
+  editors,
+  locale,
+}: {
+  editors: readonly EditorId[];
+  locale: EditorComparisonLocale;
+}) {
+  return (
     <table
-      className="w-full table-fixed border-separate border-spacing-0 text-left text-sm [--cap-w:160px] [--col-w:calc((100cqw-var(--cap-w)-var(--plate-w))/min(var(--cols),var(--fit)))] [--fit:3] [--plate-w:100px] md:w-[calc(var(--cap-w)+var(--plate-w)+var(--col-w)*var(--cols))] @min-[748px]:[--fit:4] @min-[870px]:[--fit:5] @min-[992px]:[--fit:6]"
+      className={MATRIX_TABLE_CLASS}
       style={{ '--cols': editors.length } as React.CSSProperties}
     >
+      <MatrixColGroup editors={editors} />
       <thead>
-        <tr>
-          <th
-            className={cn(
-              'border-b py-2.5 text-xs font-medium text-muted-foreground md:z-20',
-              CAPABILITY_COLUMN
-            )}
-            scope="col"
-          >
-            {t.capability}
-          </th>
-          <th
-            className={cn(
-              'w-[29%] border-b py-2.5 min-[375px]:w-26.5 sm:w-[28%] md:z-20 md:w-(--plate-w)',
-              PLATE_COLUMN
-            )}
-            scope="col"
-          >
-            <span className="inline-flex items-center rounded-md bg-emerald-700 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white dark:bg-emerald-500 dark:text-emerald-950">
-              Plate
-            </span>
-          </th>
-          {editors.map((id) => (
-            <th
-              key={id}
-              className="w-[37%] border-b px-1 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground min-[375px]:w-33.5 sm:w-[32%] md:w-(--col-w) md:snap-start md:px-1"
-              scope="col"
-            >
-              {getEditorName(id)}
-            </th>
-          ))}
-        </tr>
+        <MatrixHeaderRow editors={editors} locale={locale} />
+      </thead>
+    </table>
+  );
+}
+
+function MatrixTable({
+  editors,
+  groups,
+  hideHeader = false,
+  locale,
+}: {
+  editors: readonly EditorId[];
+  groups: readonly EditorComparisonGroup[];
+  hideHeader?: boolean;
+  locale: EditorComparisonLocale;
+}) {
+  return (
+    <table
+      className={MATRIX_TABLE_CLASS}
+      style={{ '--cols': editors.length } as React.CSSProperties}
+    >
+      <MatrixColGroup editors={editors} />
+      <thead className={hideHeader ? 'sr-only' : undefined}>
+        <MatrixHeaderRow editors={editors} locale={locale} />
       </thead>
       {groups.map((group) => (
         <tbody key={group.id}>
