@@ -11,6 +11,7 @@ import {
 import path from 'node:path';
 
 import {
+  canonicalizePackageJson,
   computeStatSignature,
   computeTreeHash,
   digestDirtyFile,
@@ -18,6 +19,7 @@ import {
 import {
   hasUnchangedExportSignature,
   importerLeaksTargetIntoExports,
+  readGitBlob,
 } from './lint-type-aware-signature.mjs';
 import {
   GENERATED_SNAPSHOT_DIRS,
@@ -69,11 +71,80 @@ const computeGeneratedStatSig = (root) => {
   return hasher.digest('hex');
 };
 
+const GENERATED_HASH_RE = /^[0-9a-f]{64}$/u;
+
+const statHashPathFor = (cacheDir, globalHash, generatedStatSig) =>
+  path.join(
+    cacheDir,
+    `stat-${globalHash.slice(0, 16)}-${generatedStatSig.slice(0, 16)}.hash`
+  );
+
+const writeStatHash = (
+  cacheDir,
+  globalHash,
+  generatedStatSig,
+  generatedHash
+) => {
+  if (!cacheDir) return;
+  try {
+    mkdirSync(cacheDir, { recursive: true });
+    const target = statHashPathFor(cacheDir, globalHash, generatedStatSig);
+    const tmp = `${target}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${generatedHash}\n`);
+    renameSync(tmp, target);
+  } catch {
+    // Best-effort stat-index persistence.
+  }
+};
+
+export const resolveGeneratedState = (
+  root,
+  treeCache,
+  gitSnapshot,
+  { cacheDir = null, globalHash = null, previousSnapshot = null } = {}
+) => {
+  const generatedStatSig = computeGeneratedStatSig(root);
+  if (
+    previousSnapshot &&
+    typeof previousSnapshot.generatedStatSig === 'string' &&
+    previousSnapshot.generatedStatSig === generatedStatSig &&
+    typeof previousSnapshot.generatedHash === 'string'
+  ) {
+    return {
+      generatedHash: previousSnapshot.generatedHash,
+      generatedStatSig,
+    };
+  }
+  if (cacheDir && globalHash) {
+    const statFile = statHashPathFor(cacheDir, globalHash, generatedStatSig);
+    if (existsSync(statFile)) {
+      try {
+        const cached = readFileSync(statFile, 'utf-8').trim();
+        if (GENERATED_HASH_RE.test(cached)) {
+          return { generatedHash: cached, generatedStatSig };
+        }
+      } catch {
+        // Recompute hash below.
+      }
+    }
+  }
+  const genHasher = createHash('sha256');
+  for (const dir of GENERATED_SNAPSHOT_DIRS) {
+    genHasher.update(
+      `${dir}=${computeTreeHash(root, dir, treeCache, gitSnapshot)}\0`
+    );
+  }
+  const generatedHash = genHasher.digest('hex');
+  writeStatHash(cacheDir, globalHash, generatedStatSig, generatedHash);
+  return { generatedHash, generatedStatSig };
+};
+
 export const buildFileFingerprintState = (
   root,
   gitSnapshot,
   treeCache,
-  previousSnapshot = null
+  previousSnapshot = null,
+  options = {}
 ) => {
   const files = {};
   for (const [filePath, blobSha] of gitSnapshot.entries) {
@@ -84,39 +155,33 @@ export const buildFileFingerprintState = (
       if (digest) files[filePath] = digest;
     }
   }
-  const generatedStatSig = computeGeneratedStatSig(root);
-  if (
-    previousSnapshot &&
-    typeof previousSnapshot.generatedStatSig === 'string' &&
-    previousSnapshot.generatedStatSig === generatedStatSig &&
-    typeof previousSnapshot.generatedHash === 'string'
-  ) {
-    return {
-      files,
-      generatedHash: previousSnapshot.generatedHash,
-      generatedStatSig,
-    };
-  }
-  const genHasher = createHash('sha256');
-  for (const dir of GENERATED_SNAPSHOT_DIRS) {
-    genHasher.update(
-      `${dir}=${computeTreeHash(root, dir, treeCache, gitSnapshot)}\0`
-    );
-  }
-  return { files, generatedHash: genHasher.digest('hex'), generatedStatSig };
+  const generated =
+    options.generatedState ??
+    resolveGeneratedState(root, treeCache, gitSnapshot, {
+      cacheDir: options.cacheDir ?? null,
+      globalHash: options.globalHash ?? null,
+      previousSnapshot,
+    });
+  return { files, ...generated };
 };
 
-const snapshotPathFor = (cacheDir, globalHash) =>
-  path.join(cacheDir, `snapshot-${globalHash.slice(0, 24)}.json`);
+const snapshotPathFor = (cacheDir, globalHash, generatedHash = null) =>
+  generatedHash
+    ? path.join(
+        cacheDir,
+        `snapshot-${globalHash.slice(0, 16)}-${generatedHash.slice(0, 16)}.json`
+      )
+    : path.join(cacheDir, `snapshot-${globalHash.slice(0, 24)}.json`);
 
-export const readCleanSnapshot = (cacheDir, globalHash) => {
-  const file = snapshotPathFor(cacheDir, globalHash);
+const parseSnapshotFile = (file, globalHash, expectedGeneratedHash = null) => {
   if (!existsSync(file)) return null;
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf-8'));
     if (
       parsed?.globalHash === globalHash &&
       typeof parsed.generatedHash === 'string' &&
+      (expectedGeneratedHash === null ||
+        parsed.generatedHash === expectedGeneratedHash) &&
       parsed.files &&
       typeof parsed.files === 'object'
     ) {
@@ -128,6 +193,26 @@ export const readCleanSnapshot = (cacheDir, globalHash) => {
   return null;
 };
 
+export const readCleanSnapshot = (
+  cacheDir,
+  globalHash,
+  generatedHash = null
+) => {
+  if (generatedHash) {
+    const keyed = parseSnapshotFile(
+      snapshotPathFor(cacheDir, globalHash, generatedHash),
+      globalHash,
+      generatedHash
+    );
+    if (keyed) return keyed;
+  }
+  return parseSnapshotFile(
+    snapshotPathFor(cacheDir, globalHash),
+    globalHash,
+    generatedHash
+  );
+};
+
 export const writeCleanSnapshot = (
   cacheDir,
   globalHash,
@@ -135,13 +220,14 @@ export const writeCleanSnapshot = (
 ) => {
   try {
     mkdirSync(cacheDir, { recursive: true });
-    const target = snapshotPathFor(cacheDir, globalHash);
+    const target = snapshotPathFor(cacheDir, globalHash, generatedHash);
     const tmp = `${target}.${process.pid}.tmp`;
     writeFileSync(
       tmp,
       JSON.stringify({ files, generatedHash, generatedStatSig, globalHash })
     );
     renameSync(tmp, target);
+    writeStatHash(cacheDir, globalHash, generatedStatSig, generatedHash);
   } catch {
     // Best-effort snapshot persistence.
   }
@@ -230,11 +316,14 @@ const resolveRelativeOrAliasSpec = (importerRel, spec) => {
   return null;
 };
 
+const WORKSPACE_BARE_SPEC_RE = /^(?:platejs(?:\/|$)|@platejs\/|#|~\/)/u;
+
 const specMatchesTarget = (importerRel, spec, needles, targetKeySet) => {
   const resolved = resolveRelativeOrAliasSpec(importerRel, spec);
   if (resolved) {
     return resolved.some((candidate) => targetKeySet.has(candidate));
   }
+  if (!WORKSPACE_BARE_SPEC_RE.test(spec)) return false;
   for (const needle of needles) {
     if (spec.includes(needle)) return true;
   }
@@ -345,7 +434,21 @@ export const planIncrementalDeltaTargets = ({
     if (!existsSync(absPath)) return null;
     if (filePath.endsWith('.json')) {
       const base = path.basename(filePath);
-      if (CONFIG_JSON_BASENAME_RE.test(base)) return null;
+      if (CONFIG_JSON_BASENAME_RE.test(base)) {
+        const prevHash = prevFiles[filePath];
+        const prevRaw =
+          typeof prevHash === 'string' ? readGitBlob(root, prevHash) : null;
+        const prevCanon =
+          prevRaw === null ? null : canonicalizePackageJson(prevRaw, filePath);
+        const curCanon =
+          prevCanon === null
+            ? null
+            : canonicalizePackageJson(readFileSync(absPath, 'utf-8'), filePath);
+        if (prevCanon !== null && prevCanon === curCanon) {
+          continue;
+        }
+        return null;
+      }
       // Non-config JSON data files (e.g. spec-evidence-manifest.json) are not
       // linted directly, but their TS/JS importers must be re-linted.
       queue.push(filePath);

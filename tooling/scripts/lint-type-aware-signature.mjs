@@ -207,7 +207,7 @@ export const computeExportSignature = (source, filePath, root) => {
   return JSON.stringify({ statements, usedImports });
 };
 
-const readGitBlob = (root, blobSha) => {
+export const readGitBlob = (root, blobSha) => {
   if (!GIT_BLOB_SHA_RE.test(blobSha)) return null;
   const opts = {
     cwd: root,

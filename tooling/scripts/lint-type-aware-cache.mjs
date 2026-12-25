@@ -31,6 +31,7 @@ const HASHABLE_FILE_RE = /\.(?:[cm]?[jt]sx?|json|ya?ml|toml)$/u;
 const DIST_TYPES_ONLY_FILE_RE = /(?:^|\/)(?:package\.json|[^/]+\.d\.[cm]?ts)$/u;
 const IGNORED_SNAPSHOT_TOP_DIRS = new Set([
   '.agents',
+  '.changeset',
   '.claude',
   '.codex',
   'content',
@@ -40,6 +41,78 @@ const IGNORED_SNAPSHOT_TOP_DIRS = new Set([
   'references',
   'skills',
 ]);
+
+const NON_LINT_PACKAGE_JSON_KEYS = new Set([
+  'author',
+  'bugs',
+  'description',
+  'funding',
+  'homepage',
+  'keywords',
+  'license',
+  'publishConfig',
+  'repository',
+  'scripts',
+  'version',
+]);
+
+const PACKAGE_DEP_FIELDS = new Set([
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+]);
+
+const WORKSPACE_PACKAGE_RE = /^(?:platejs|@platejs\/)/u;
+const CANONICAL_PACKAGE_JSON_RE =
+  /^(?:package\.json|packages\/[^/]+\/package\.json)$/u;
+
+const sortJsonValue = (value) => {
+  if (Array.isArray(value)) return value.map(sortJsonValue);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const key of Object.keys(value).sort((a, b) => a.localeCompare(b))) {
+    out[key] = sortJsonValue(value[key]);
+  }
+  return out;
+};
+
+export const canonicalizePackageJson = (raw, relPath) => {
+  if (!CANONICAL_PACKAGE_JSON_RE.test(relPath) || typeof raw !== 'string') {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  const isWorkspacePackage = relPath !== 'package.json';
+  const filtered = {};
+  for (const key of Object.keys(parsed).sort((a, b) => a.localeCompare(b))) {
+    if (NON_LINT_PACKAGE_JSON_KEYS.has(key)) continue;
+    const val = parsed[key];
+    if (
+      isWorkspacePackage &&
+      PACKAGE_DEP_FIELDS.has(key) &&
+      val &&
+      typeof val === 'object' &&
+      !Array.isArray(val)
+    ) {
+      const deps = {};
+      for (const dep of Object.keys(val).sort((a, b) => a.localeCompare(b))) {
+        deps[dep] = WORKSPACE_PACKAGE_RE.test(dep) ? '*' : val[dep];
+      }
+      filtered[key] = deps;
+      continue;
+    }
+    filtered[key] = sortJsonValue(val);
+  }
+  return JSON.stringify(filtered);
+};
 
 export const bunBin = (root = REPO_ROOT) => {
   const local = path.join(root, 'node_modules', '.bin', 'bun');
@@ -128,50 +201,41 @@ const parseGitLsFiles = (stdout, map) => {
     const filePath = entry.slice(tab + 1);
     const metaParts = entry.slice(0, tab).split(' ');
     const blobSha = metaParts[1];
+    const stage = metaParts[2];
     if (
       blobSha &&
       HASHABLE_FILE_RE.test(filePath) &&
       !hasSkippedDirSegment(filePath)
     ) {
-      map.set(filePath, blobSha);
+      map.set(filePath, stage === '0' ? blobSha : null);
     }
   }
 };
 
-const parseGitStatus = (
-  stdout,
-  dirtySet,
-  { ignoreUntrackedIn = null } = {}
-) => {
-  const parts = stdout.split('\0');
-  for (let i = 0; i < parts.length; i += 1) {
-    const entry = parts[i];
-    if (!entry || entry.length < 4) continue;
-    const xy = entry.slice(0, 2);
-    const filePath = entry.slice(3);
-    if (
-      xy === '??' &&
-      ignoreUntrackedIn !== null &&
-      ignoreUntrackedIn.has(filePath)
-    ) {
-      continue;
-    }
+const parseNulPaths = (stdout, dirtySet, { ignoreIn = null } = {}) => {
+  for (const filePath of stdout.split('\0')) {
+    if (!filePath) continue;
+    if (ignoreIn !== null && ignoreIn.has(filePath)) continue;
     if (HASHABLE_FILE_RE.test(filePath) && !hasSkippedDirSegment(filePath)) {
       dirtySet.add(filePath);
     }
-    if (xy[0] === 'R' || xy[0] === 'C') {
-      i += 1;
-      const oldPath = parts[i];
-      if (
-        oldPath &&
-        HASHABLE_FILE_RE.test(oldPath) &&
-        !hasSkippedDirSegment(oldPath)
-      ) {
-        dirtySet.add(oldPath);
-      }
-    }
   }
 };
+
+const PUBLIC_OTHERS_PATHSPECS = [
+  '--',
+  '.',
+  ':!private-apps',
+  ':!.agents',
+  ':!.changeset',
+  ':!.claude',
+  ':!.codex',
+  ':!content',
+  ':!docs',
+  ':!patches',
+  ':!references',
+  ':!skills',
+];
 
 export const buildGitTreeSnapshot = async (root) => {
   if (!existsSync(path.join(root, '.git'))) return null;
@@ -180,7 +244,18 @@ export const buildGitTreeSnapshot = async (root) => {
   const privatePathspecs = ['--', '.', ':!private-apps', ':!.agents', ':!docs'];
   const tasks = [
     execFileAsync('git', ['ls-files', '-s', '-z'], gitOpts),
-    execFileAsync('git', ['status', '--porcelain=v1', '-z', '-uall'], gitOpts),
+    execFileAsync('git', ['diff-files', '--name-only', '-z'], gitOpts),
+    execFileAsync(
+      'git',
+      [
+        'ls-files',
+        '--others',
+        '--exclude-standard',
+        '-z',
+        ...PUBLIC_OTHERS_PATHSPECS,
+      ],
+      gitOpts
+    ),
   ];
   if (hasPrivate) {
     tasks.push(
@@ -201,10 +276,9 @@ export const buildGitTreeSnapshot = async (root) => {
         [
           '--git-dir=.git-private',
           '--work-tree=.',
-          'status',
-          '--porcelain=v1',
+          'diff-files',
+          '--name-only',
           '-z',
-          '-uall',
           ...privatePathspecs,
         ],
         gitOpts
@@ -232,18 +306,17 @@ export const buildGitTreeSnapshot = async (root) => {
     parseGitLsFiles(results[0].stdout, publicBlobs);
     for (const [filePath, sha] of publicBlobs) blobs.set(filePath, sha);
     if (hasPrivate) {
-      parseGitLsFiles(results[2].stdout, privateBlobs);
+      parseGitLsFiles(results[3].stdout, privateBlobs);
       for (const [filePath, sha] of privateBlobs) blobs.set(filePath, sha);
     }
-    // Companion repos list each other's tracked files as `??`; ignore those so
-    // clean files keep their git blob SHAs for export-signature reuse.
-    parseGitStatus(results[1].stdout, dirty, {
-      ignoreUntrackedIn: hasPrivate ? privateBlobs : null,
+    parseNulPaths(results[1].stdout, dirty);
+    // Public `ls-files --others` lists clean private-tracked files; skip those
+    // so they retain their `.git-private` index blob SHAs.
+    parseNulPaths(results[2].stdout, dirty, {
+      ignoreIn: hasPrivate ? privateBlobs : null,
     });
     if (hasPrivate) {
-      parseGitStatus(results[3].stdout, dirty, {
-        ignoreUntrackedIn: publicBlobs,
-      });
+      parseNulPaths(results[4].stdout, dirty);
     }
     for (const filePath of dirty) {
       blobs.set(filePath, null);
@@ -388,6 +461,22 @@ export const computeTreeHash = (
   if (cache.has(cacheKey)) return cache.get(cacheKey);
   const absPath = path.join(root, relPath);
   const hasher = createHash('sha256');
+  if (CANONICAL_PACKAGE_JSON_RE.test(relPath) && existsSync(absPath)) {
+    try {
+      const canonical = canonicalizePackageJson(
+        readFileSync(absPath, 'utf-8'),
+        relPath
+      );
+      if (canonical !== null) {
+        hasher.update(`pkg:${relPath}:${canonical}\0`);
+        const digest = hasher.digest('hex');
+        cache.set(cacheKey, digest);
+        return digest;
+      }
+    } catch {
+      // Fall through to standard raw hashing.
+    }
+  }
   const allowSpecialDir =
     typesOnly || relPath.includes('/.next/') || relPath.endsWith('/.source');
   if (gitSnapshot && !allowSpecialDir) {

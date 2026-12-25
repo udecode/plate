@@ -19,6 +19,7 @@ import {
   buildFileFingerprintState,
   planIncrementalDeltaTargets,
   readCleanSnapshot,
+  resolveGeneratedState,
   writeCleanSnapshot,
 } from './lint-type-aware-delta.mjs';
 import {
@@ -211,13 +212,22 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
 
   let currentState = null;
   if (gitSnapshot) {
-    const previousSnapshot = readCleanSnapshot(cacheDir, globalHash);
+    const generatedState = resolveGeneratedState(root, treeCache, gitSnapshot, {
+      cacheDir,
+      globalHash,
+    });
+    const previousSnapshot = readCleanSnapshot(
+      cacheDir,
+      globalHash,
+      generatedState.generatedHash
+    );
     if (previousSnapshot || fullRepo) {
       currentState = buildFileFingerprintState(
         root,
         gitSnapshot,
         treeCache,
-        previousSnapshot
+        previousSnapshot,
+        { generatedState }
       );
     }
     if (previousSnapshot && currentState) {
