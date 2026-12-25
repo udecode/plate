@@ -244,6 +244,7 @@ function deleteSelectedTableRange(
     if (nextStart && comparePoints(nextStart, to) < 0) {
       erase(tx, { anchor: nextStart, focus: to, kind: 'text' }, mode);
     }
+    let landing: Point = from;
     for (let i = allCells.length - 1; i >= startIdx; i -= 1) {
       const cellPath = allCells[i];
       if (!cellPath) continue;
@@ -262,14 +263,27 @@ function deleteSelectedTableRange(
           isInlinePred,
           defaultParagraphType
         );
+        if (i === startIdx) {
+          const clearedCell = getCurNode(cellPath);
+          if (clearedCell && isElementNode(clearedCell)) {
+            landing = {
+              offset: 0,
+              path: findFirstLeafPath(clearedCell.children, cellPath),
+            };
+          }
+        }
       } else {
         const cellEnd = findLastLeafPoint(cellNode, cellPath);
         if (comparePoints(from, cellEnd) < 0) {
-          erase(tx, { anchor: from, focus: cellEnd, kind: 'text' }, mode);
+          landing = erase(
+            tx,
+            { anchor: from, focus: cellEnd, kind: 'text' },
+            mode
+          );
         }
       }
     }
-    return from;
+    return landing;
   }
 
   if (!fromCellPath || !toCellPath) return null;

@@ -498,7 +498,7 @@
       ]
     },
     "clipboard": {
-      "count": 45,
+      "count": 48,
       "groups": [
         {
           "items": [
@@ -526,6 +526,15 @@
             }
           ],
           "title": "Basic block input rules"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-01",
+              "text": "Round-trips a rich table with headers, bold marks, and links through HTML clipboard"
+            }
+          ],
+          "title": "Canonical table slice export"
         },
         {
           "items": [
@@ -691,6 +700,10 @@
         {
           "items": [
             {
+              "id": "CLP-02",
+              "text": "Paste without formatting into a heading and bold paragraph adopts destination style without source marks"
+            },
+            {
               "id": "EDIT-CLIPBOARD-PLAIN-WITHOUT-FORMATTING-001",
               "text": "Paste without formatting puts a copied web list in as plain lines"
             }
@@ -767,6 +780,10 @@
             {
               "id": "EDIT-CLIPBOARD-HTML-MARK-001",
               "text": "Pastes a nested style reset inside %s with only the reset text plain"
+            },
+            {
+              "id": "CLP-01",
+              "text": "Round-trips headings, lists, marks, links, and tables through the Markdown host format"
             },
             {
               "id": "CLP-01",
@@ -3191,7 +3208,7 @@
       ]
     },
     "table": {
-      "count": 36,
+      "count": 41,
       "groups": [
         {
           "items": [
@@ -3244,6 +3261,15 @@
         {
           "items": [
             {
+              "id": "TBL-11",
+              "text": "Keeps sibling rows and cells from re-rendering when editing text inside one cell"
+            }
+          ],
+          "title": "Platejs/table/react view-controller hooks"
+        },
+        {
+          "items": [
+            {
               "id": "EDIT-TABLE-RANGE-EDGE-001",
               "text": "Keeps every row and cell when an explicit range runs from a paragraph into the first cell"
             },
@@ -3288,7 +3314,15 @@
           "items": [
             {
               "id": "TBL-08",
+              "text": "Inserts and deletes a column on a colSpan merged table keeping valid selection"
+            },
+            {
+              "id": "TBL-08",
               "text": "Inserts and deletes rows across a merged cell keeping grid invariants valid and caret inside the table"
+            },
+            {
+              "id": "TBL-08",
+              "text": "Recovers valid in-table selection after handle-menu, grid-selected, and rowSpan-covered axis deletions"
             }
           ],
           "title": "RemoveRow with spans"
@@ -3298,6 +3332,10 @@
             {
               "id": "TBL-11",
               "text": "Scoped cell coordinates follow spanning cells, column insertion and undo/redo"
+            },
+            {
+              "id": "TBL-11",
+              "text": "Single-cell typing leaves unrelated rows and sibling cells untouched in DOM"
             }
           ],
           "title": "Table-element-subscriptions"
@@ -3382,6 +3420,15 @@
             }
           ],
           "title": "TablePlugin navigation"
+        },
+        {
+          "items": [
+            {
+              "id": "TBL-01",
+              "text": "Returns a valid landing point when deleting from a cell with inline elements into trailing text outside the table"
+            }
+          ],
+          "title": "Typing over multi-cell selections (plate-private#331)"
         },
         {
           "items": [

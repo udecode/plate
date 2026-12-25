@@ -2,5 +2,5 @@
 'platejs': patch
 ---
 
-- Keep caret selection inside surviving cells after `tableRemoveRow` and `tableRemoveColumn` delete a single-cell target row or column.
-- Preserve every table row and cell when deleting a selection that crosses between outside text and a table cell.
+- Keep valid in-table selection after `tableRemoveRow`, `tableRemoveColumn`, and `tableInsertColumn` across handle menus, grid selections, and merged spans.
+- Preserve every table row and cell and return a valid landing point when deleting a selection that crosses between outside text and a table cell.
