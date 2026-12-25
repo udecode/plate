@@ -1504,6 +1504,7 @@
             "element:indentStart@88e35374c6846f1f",
             "element:keepLinesTogether@7923ad0fd8838d83",
             "element:keepWithNext@128e4c23fc715fe9",
+            "element:kind@f7f05862dbae9010",
             "element:label@1a006ba1885943ec",
             "element:lineHeight@0feeb349e1d34cc0",
             "element:listRestart@db6b7d96f88cf10e",
@@ -1528,6 +1529,7 @@
           "element:indentStart@88e35374c6846f1f",
           "element:keepLinesTogether@7923ad0fd8838d83",
           "element:keepWithNext@128e4c23fc715fe9",
+          "element:kind@f7f05862dbae9010",
           "element:label@1a006ba1885943ec",
           "element:lineHeight@0feeb349e1d34cc0",
           "element:listRestart@db6b7d96f88cf10e",
@@ -2718,6 +2720,23 @@
         "target": {
           "kind": "type",
           "type": "date"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:kind@f7f05862dbae9010",
+        "key": "kind",
+        "lifecycle": {},
+        "owner": "mention",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mention"
         }
       },
       {

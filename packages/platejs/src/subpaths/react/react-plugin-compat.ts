@@ -189,15 +189,13 @@ function assertValidReactConfig(
     );
   }
   for (const k of Object.keys(cfg)) {
+    if (isObj(baseDefaults) && Object.hasOwn(baseDefaults, k)) continue;
     if (BANNED_LEGACY_PLUGIN_KEYS.has(k)) {
       throw new TypeError(
         `Removed v53 plugin key "${k}" on "${baseKey}". Use definePlugin({ key, requires?, build }) with facets/overrides instead.`
       );
     }
-    if (
-      !VALID_REACT_ADAPT_KEYS.has(k) &&
-      !(isObj(baseDefaults) && Object.hasOwn(baseDefaults, k))
-    ) {
+    if (!VALID_REACT_ADAPT_KEYS.has(k)) {
       throw new TypeError(
         `Unknown key "${k}" in toReactPlugin("${baseKey}"). Pass base options under "options" or via .configure().`
       );

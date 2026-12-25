@@ -425,6 +425,7 @@ export interface MentionElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
+  readonly kind?: string;
   readonly label?: string;
   readonly lineHeight?: number;
   readonly listRestart?: number;

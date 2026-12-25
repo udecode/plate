@@ -46,6 +46,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'html-server',
       'markdown',
       'markdown-core',
+      'markdown-live',
       'markdown-react',
       'migrations',
       'root',

@@ -14,18 +14,18 @@ docs:
 
 <ComponentInstallation name="prompt-editor" inline />
 
-The registry item adds `prompt-editor.tsx`, the server-safe `prompt-message.ts` codec, `prompt-queue.tsx` for Queue & Steer and Quote-to-Composer, `prompt-markdown-reveal.ts`, and the `mention` and `inline-combobox` items it imports (shared composer helpers ship in `platejs/ai/prompt`). Install `@plate/agent-composer` to add the composable `prompt-composer-bar.tsx` chrome for pinned Custom Modes, slot strips, stash drawer, paste attachments, voice cleanup, and Queue & Steer.
+The registry item adds `prompt-editor.tsx`, `prompt-cite.tsx`, `prompt-cite-dom.ts`, `prompt-token-chip.tsx`, `chat-turn-metadata.ts`, `prompt-queue.tsx`, `use-prompt-queue.ts`, and the `mention` and `inline-combobox` items it imports (server-safe codecs and composer state helpers ship in `platejs/ai/prompt`, and dimmed-delimiter live Markdown styling ships in `platejs/markdown/live`). Install `@plate/agent-composer` to add the composable `prompt-composer-bar.tsx` chrome for pinned Custom Modes, slot strips, stash drawer, paste attachments, voice cleanup, and Queue & Steer.
 
 ### Vite and TanStack Start
 
-`@plate/prompt-editor` and the other agent registry items (`@plate/agent-chat`, `@plate/agent-artifact-workspace`, `@plate/agent-canvas`, `@plate/agent-starter`) have no `next/*` imports. After adding `@plate` to `components.json` and running `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor`, import `PromptEditor` from `@/components/editor/prompt-editor` and message codecs directly from `@/components/editor/prompt-message`:
+`@plate/prompt-editor` and the other agent registry items (`@plate/agent-chat`, `@plate/agent-artifact-workspace`, `@plate/agent-canvas`, `@plate/agent-starter`) have no `next/*` imports. After adding `@plate` to `components.json` and running `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor`, import `PromptEditor` from `@/components/editor/prompt-editor` and message codecs directly from `platejs/ai/prompt`:
 
 ```tsx title="src/routes/chat.tsx"
 import * as React from 'react';
 import { createFileRoute } from '@tanstack/react-router';
+import { parsePromptMessage } from 'platejs/ai/prompt';
 
 import { PromptEditor } from '@/components/editor/prompt-editor';
-import { parsePromptMessage } from '@/components/editor/prompt-message';
 
 export const Route = createFileRoute('/chat')({
   component: ChatRoute,
@@ -57,7 +57,7 @@ function ChatRoute() {
 }
 ```
 
-Import each helper from its owning module instead of re-export barrels: codec helpers (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `stripPromptTokens`) from `@/components/editor/prompt-message`, citation UI and jump helpers (`PromptCiteSelectionPopover`, `PromptCiteReplyButton`, `PromptCiteEmbed`, `PromptMessageContent`, `scrollAndHighlightCite`) from `@/components/editor/prompt-cite`, parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`, and composer state helpers (`classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `platejs/ai/prompt`.
+Import each helper from its owning module instead of re-export barrels: codec and composer state helpers (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `stripPromptTokens`, `classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `platejs/ai/prompt`, citation embeds and comment popovers (`PromptCiteEmbed`, `PromptCiteCommentPopover`) from `@/components/editor/prompt-cite`, DOM jump helpers (`scrollAndHighlightCite`) from `@/components/editor/prompt-cite-dom`, message renderers (`PromptMessageContent`) from `@/components/editor/prompt-token-chip`, chat reader selection actions (`PromptCiteSelectionPopover`, `PromptCiteReplyButton`) from `@/components/editor/chat-cite-reader`, and parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`.
 
 If your app enforces `knip --production --include exports,files,types`, delete optional copied files you do not import (such as `prompt-queue.tsx` when you do not use Queue & Steer) or ignore your copied UI directories in `knip.json`:
 
@@ -250,10 +250,10 @@ function MessageField() {
 
 The message holds one line per paragraph, joined with `\n`. A chip is `<mention ref="docs/spec.md">Spec</mention>`. Its `ref` and label escape `&`, `<` and `>`, its `ref` also escapes `"`, and line breaks in either field collapse to spaces. Plain text outside tags stays raw.
 
-Use `parsePromptMessage` from `@/components/editor/prompt-message` to split a sent message into text and unescaped mention parts in chat transcripts, Server Components, or route handlers:
+Use `parsePromptMessage` from `platejs/ai/prompt` to split a sent message into text and unescaped mention parts in chat transcripts, Server Components, or route handlers:
 
 ```ts
-import { parsePromptMessage } from '@/components/editor/prompt-message';
+import { parsePromptMessage } from 'platejs/ai/prompt';
 
 const parts = parsePromptMessage(
   'Read <mention ref="docs/spec.md">Spec</mention>'
@@ -376,7 +376,7 @@ promptEditorSubmit(editor);
 
 ### expandPromptCitations and formatPromptCite
 
-Server-safe helpers in `@/components/editor/prompt-message`. `formatPromptCite` encodes a `PromptCite` as a single-line `<cite href="prompt-cite://v1/…"/>` token stored inline in the prompt string. Before sending a message to an LLM, `expandPromptCitations` replaces inline cite tokens with `[cite-N]` markers and appends a `<citations>` JSON payload separating quoted reference text from user-authored comments. When a message holds no citations, `expandPromptCitations` returns it unchanged.
+Server-safe helpers in `platejs/ai/prompt`. `formatPromptCite` encodes a `PromptCite` as a single-line `<cite href="prompt-cite://v1/…"/>` token stored inline in the prompt string. Before sending a message to an LLM, `expandPromptCitations` replaces inline cite tokens with `[cite-N]` markers and appends a `<citations>` JSON payload separating quoted reference text from user-authored comments. When a message holds no citations, `expandPromptCitations` returns it unchanged.
 
 
 ## Components
