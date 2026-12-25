@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/25e4af4f131ab2ab97f32002c7cbac4541ae360b/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Enforce upfront option, limit, `lossPolicy`, and pending-suggestion `projection` validation across `parseHtml`, `serializeHtml`, and `serializePlainText`, and restore `lossPolicy: 'reject'` as the default for standalone `parseHtml`. ([`effce3d`](https://github.com/udecode/plate/commit/effce3d16a9bab701a632e5dbec72be71cf25469))\n\n- Fix `ArrowDown` and `ArrowUp` in `LiveMarkdownPlugin` tables to move vertically by column and skip the hidden delimiter row ([`8410f3c`](https://github.com/udecode/plate/commit/8410f3c6441219f4e351c87dff0282703b318f4e))\n\n[`v54.0.0-beta.158...v54.0.0-beta.159`](https://github.com/udecode/plate/compare/v54.0.0-beta.158...v54.0.0-beta.159) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-25",
+    "packageTag": "platejs@54.0.0-beta.159",
+    "tag": "v54.0.0-beta.159",
+    "title": "v54.0.0-beta.159",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5578",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.159"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/55cdb5e71831c2052b86191f6e72096da93cbeed/packages/platejs/CHANGELOG.md",
     "content": "`platejs`\n\n### Bug Fixes\n\n- Add `setModelSelection` to `BrowserHandle` in `platejs/testing` to update or clear model selection without focusing the editable element. ([`7dc4756`](https://github.com/udecode/plate/commit/7dc47562a0a8a69d67ed5daef117b7cdb0e7bc38))\n\n[`v54.0.0-beta.157...v54.0.0-beta.158`](https://github.com/udecode/plate/compare/v54.0.0-beta.157...v54.0.0-beta.158) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
