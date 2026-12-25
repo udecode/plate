@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/19656512bc3a79329b2dfb6cfc7cee3a670e5bf4/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Fix `toReactPlugin().configure()` slot precedence so newly added `wrapContent` slots preserve plugin registration order before later plugins with default slots. ([`394fa1d`](https://github.com/udecode/plate/commit/394fa1db63783809a156bd05b5fd3b21379f792d))\n\n[`v54.0.0-beta.156...v54.0.0-beta.157`](https://github.com/udecode/plate/compare/v54.0.0-beta.156...v54.0.0-beta.157) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-25",
+    "packageTag": "platejs@54.0.0-beta.157",
+    "tag": "v54.0.0-beta.157",
+    "title": "v54.0.0-beta.157",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5576",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.157"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/2430ac26f4bf777a8dd6732f15df9b22d71ac659/packages/platejs/CHANGELOG.md",
     "content": "`@platejs/cli`\n\n### Bug Fixes\n\n- Add `--json` output mode to `plate codemod` emitting one machine-readable JSON summary (including `CodemodDiagnostic` entries and `package.json` changes) to stdout while implying non-interactive mode, routing install output to stderr, and rejecting `--print`. ([`37b53be`](https://github.com/udecode/plate/commit/37b53be1ee3153427b8b0822638e3951db4133db))\n\n- Fix `v53-to-v54` codemod split `import type` and value import merging, isolate per-file syntax errors in CLI runs, and add diagnostics for `editor.api.*`, `editor.getOption`/`setOption`/`getOptions`, `usePluginOption`/`useEditorPlugin`, and stale Slate `package.json` overrides. ([`cbecdf8`](https://github.com/udecode/plate/commit/cbecdf85dd2ecac1936e7f47d20a1ce43f116691))\n\n`platejs`\n\n### Bug Fixes\n\n- Fix `CodeBlockPlugin` `Shift+Tab` losing focus on unindented lines and `Enter` converting leading tab indentation to spaces. ([`5f558f8`](https://github.com/udecode/plate/commit/5f558f81e9e5850e547b377ec4cb1e855dbaa2c3))\n\n- Mint fresh `fieldId` values when pasting fields via `ReplaceSlice`, including after cut ([`0fa16f0`](https://github.com/udecode/plate/commit/0fa16f086bbbd49f552bf0200b9e8ae68ec16d30))\n\n- Fix `BaseListPlugin` Tab/Shift+Tab scoping to list selections and fix `TabbablePlugin` void-selection Tab entry and editor-exit focus deferral ([`522fbf6`](https://github.com/udecode/plate/commit/522fbf6e6ac8f7d98c3dee1e3b9e66846e69373c))\n\n- Keep caret selection inside surviving cells after `tableRemoveRow` and `tableRemoveColumn` delete a single-cell target row or column. ([`4669356`](https://github.com/udecode/plate/commit/466935659cd2dd1f7ff134851031fc20f4a1423a))\n- Preserve every table row and cell when deleting a selection that crosses between outside text and a table cell.\n\n- Fix `SyncPlugin` `isReadOnly()` and `beforeCommit` to enforce live `access: 'read'` grants while keeping selection updates usable. ([`b305e1b`](https://github.com/udecode/plate/commit/b305e1bbef21f644f918ddaf390fb77c39e4819a))\n\n[`v54.0.0-beta.155...v54.0.0-beta.156`](https://github.com/udecode/plate/compare/v54.0.0-beta.155...v54.0.0-beta.156) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
