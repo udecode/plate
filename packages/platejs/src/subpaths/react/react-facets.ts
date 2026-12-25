@@ -29,6 +29,21 @@ export const reactRenderFacet: Facet<ReactRenderEntry> =
   /*#__PURE__*/
   defineFacet('platejs:reactRender');
 
+export const matchesInjectTargetPlugin = (
+  targets: readonly unknown[] | undefined,
+  nodeType: string
+): boolean =>
+  !targets?.length ||
+  targets.some(
+    (t) =>
+      t === nodeType ||
+      (typeof t === 'object' &&
+        t !== null &&
+        ((t as { node?: { type?: unknown }; key?: unknown }).node?.type ===
+          nodeType ||
+          (t as { key?: unknown }).key === nodeType))
+  );
+
 /** Facet collecting optional React `ContentRuntime` hooks attached by configured plugins. */
 export const reactContentRuntimeFacet: Facet<ContentRuntime> =
   /*#__PURE__*/

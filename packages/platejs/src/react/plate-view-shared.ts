@@ -2,7 +2,6 @@ import React, { createContext, createElement, useMemo } from 'react';
 
 import {
   type Descendant,
-  type DOMElementSpecHint,
   type Editor,
   type ElementNode,
   facet,
@@ -15,6 +14,10 @@ import {
 } from '../core';
 import { editOnly } from '../core/edit-only';
 import { isObj, isString } from '../core/plugin-utils';
+import {
+  extractComponentDomSpec,
+  isReactComponentLike,
+} from '../core/render-spec';
 import type {
   DOMSpec,
   HighlightRange,
@@ -583,11 +586,6 @@ export const resolveNodeSelectionFocusElement = (
 ): HTMLElement | null =>
   !spec ? null : 'current' in spec ? spec.current : spec;
 
-export const isInjectEntryDisabledInReadOnly = (
-  editor: Editor,
-  pluginKey: string
-): boolean => editOnly(editor, pluginKey, 'inject');
-
 export const isStruckAuthoredNode = (
   n: Descendant | null | undefined
 ): boolean =>
@@ -823,8 +821,6 @@ export const PortalPlaceholderContext =
 export const ADAPTED_REGISTRY_WIDGETS =
   /*#__PURE__*/
   new WeakSet<object>();
-const REACT_EL = Symbol.for('react.element');
-const REACT_TRANSITIONAL_EL = Symbol.for('react.transitional.element');
 export const TABLE_ROW_TYPES =
   /*#__PURE__*/
   new Set(['table-row', 'tableRow', 'tr']);
@@ -842,34 +838,10 @@ export const TABLE_INLINE_CHILD_TYPES =
     'tr',
   ]);
 
-type ComponentDomSpec = (ctx: {
-  readonly editor: Editor;
-  readonly element: ElementNode;
-  readonly path: Path;
-}) => DOMElementSpecHint | null | undefined;
-
-export function componentDomSpec(raw: unknown): ComponentDomSpec | null {
-  if (!isValidReactComponent(raw)) return null;
-  const c = raw as {
-    readonly $$typeof?: symbol;
-    readonly domSpec?: ComponentDomSpec | null;
-    readonly render?: unknown;
-    readonly type?: unknown;
-  };
-  if ('domSpec' in c) return typeof c.domSpec === 'function' ? c.domSpec : null;
-  if (c.$$typeof === Symbol.for('react.memo')) return componentDomSpec(c.type);
-  if (c.$$typeof === Symbol.for('react.forward_ref')) {
-    return componentDomSpec(c.render);
-  }
-  return null;
-}
-
-export const isValidReactComponent = (v: unknown): v is AnyComp =>
-  typeof v === 'function' ||
-  (isObj(v) &&
-    '$$typeof' in v &&
-    v.$$typeof !== REACT_EL &&
-    v.$$typeof !== REACT_TRANSITIONAL_EL);
+export { extractComponentDomSpec as componentDomSpec };
+export const isValidReactComponent = isReactComponentLike as (
+  v: unknown
+) => v is AnyComp;
 
 export interface NodeWrapperDescriptor {
   readonly component: AnyComp;
@@ -967,20 +939,6 @@ export function isSetContentRootSlot(
   const slot = editor.state.schema.getElementContentRoots(ownerType)[slotName];
   return isObj(slot) && isObj(slot.structure) && slot.structure.kind === 'set';
 }
-
-export const matchesInjectTargetPlugin = (
-  targetPlugins: readonly unknown[] | undefined,
-  nodeType: string
-): boolean =>
-  !Array.isArray(targetPlugins) ||
-  !targetPlugins.length ||
-  targetPlugins.some((target) => {
-    if (isString(target)) return target === nodeType;
-    const rec = target as { key?: unknown; node?: { type?: unknown } } | null;
-    return Boolean(
-      rec && (rec.node?.type === nodeType || rec.key === nodeType)
-    );
-  });
 
 export const setElementDisplay = (el: HTMLElement, value: string): void => {
   el.style.display = value;

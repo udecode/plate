@@ -12,6 +12,11 @@ import {
 } from '../core/facets';
 import { type CompiledPlugins, compilePlugins, isPlugin } from '../core/plugin';
 import {
+  isUnsafeReactAttr,
+  RESERVED_EDITOR_HOST_ATTRS,
+  sanitizeReactStyle,
+} from '../core/render-spec';
+import {
   type CompiledSchema,
   compileSchema,
   EditorSchemaValidationError,
@@ -130,19 +135,31 @@ export function staticRender(
 
 export function mergeAttributes(
   target: Record<string, unknown>,
-  source: unknown
+  source: unknown,
+  skipReserved = false
 ) {
   if (!source || typeof source !== 'object') return;
   for (const [k, v] of Object.entries(source)) {
-    if (!isSafeObjectKey(k) || v === undefined) continue;
+    if (
+      isUnsafeReactAttr(k) ||
+      v === undefined ||
+      (skipReserved && RESERVED_EDITOR_HOST_ATTRS.has(k.toLowerCase()))
+    ) {
+      continue;
+    }
     if (
       k === 'className' &&
       typeof target.className === 'string' &&
       typeof v === 'string'
     ) {
       target.className += ` ${v}`;
-    } else if (k === 'style' && v && typeof v === 'object') {
-      target.style = { ...(target.style as object), ...v };
+    } else if (k === 'style') {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const safe = sanitizeReactStyle(v as Record<string, unknown>);
+        if (Object.keys(safe).length > 0) {
+          target.style = { ...(target.style as object), ...safe };
+        }
+      }
     } else target[k] = v;
   }
 }
@@ -616,8 +633,9 @@ export function toStaticReactProps(
   const out: Record<string, unknown> = {};
   if (attrs) {
     for (const [rawKey, val] of Object.entries(attrs)) {
-      if (val === undefined) continue;
+      if (val === undefined || isUnsafeReactAttr(rawKey)) continue;
       const mappedKey = STATIC_REACT_ATTR_MAP[rawKey.toLowerCase()] ?? rawKey;
+      if (isUnsafeReactAttr(mappedKey)) continue;
       if (mappedKey === 'style') {
         if (isUnsafeStyleAttr(val)) continue;
         const styles: Record<string, string> = {};
@@ -652,12 +670,9 @@ export function toStaticReactProps(
         : className;
   }
   if (style && Object.keys(style).length > 0) {
-    const cleanStyle: Record<string, string | number> = {};
-    for (const [k, v] of Object.entries(style)) {
-      if (v !== undefined) cleanStyle[k] = v;
-    }
+    const cleanStyle = sanitizeReactStyle(style);
     if (Object.keys(cleanStyle).length > 0) {
-      out.style = cleanStyle;
+      out.style = { ...(out.style as object), ...cleanStyle };
     }
   }
   return out;

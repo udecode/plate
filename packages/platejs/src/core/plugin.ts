@@ -543,7 +543,9 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
         (m: Record<string, unknown>, t: any, p: any, ro?: boolean) => {
           if (ro && editOnly(editOnlyMap, ownerKey, 'render')) return {};
           const r = (rawFn as (...a: any[]) => any)(m, t, p, ro);
-          return r?.tags?.length === 0 && m[ownerKey]
+          return r?.tags?.length === 0 &&
+            m[ownerKey] != null &&
+            m[ownerKey] !== false
             ? {
                 ...r,
                 className: `editor-${ownerKey} ${r.className ?? ''}`.trim(),
@@ -610,12 +612,18 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     for (const { component, pluginKey, type } of lastByType.values()) {
       const tag = isString(component) ? component : undefined;
       let compDom: ((ctx: any) => any) | null = null;
-      for (let cur: any = component, i = 0; i < 4 && cur != null; i += 1) {
-        if (isFn(cur.domSpec)) {
-          compDom = cur.domSpec;
+      for (
+        let cur: any = component, i = 0;
+        i < 4 && (isFn(cur) || isObj(cur));
+        i += 1
+      ) {
+        if ('domSpec' in cur) {
+          compDom = isFn(cur.domSpec) ? cur.domSpec : null;
           break;
         }
-        cur = isObj(cur) ? (cur.type ?? cur.render) : null;
+        cur =
+          (cur as { render?: unknown; type?: unknown }).type ??
+          (cur as { render?: unknown }).render;
       }
       if (!tag && !compDom) continue;
       if (!elementTypes.has(type) && !elementTypes.has(pluginKey)) {
@@ -624,7 +632,8 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
           domLeafSpecFacet,
           (m: Record<string, unknown>, leaf: any, path: any, ro?: boolean) => {
             if (
-              !m[pluginKey] ||
+              m[pluginKey] == null ||
+              m[pluginKey] === false ||
               (ro && editOnly(editOnlyMap, pluginKey, 'render'))
             ) {
               return {};

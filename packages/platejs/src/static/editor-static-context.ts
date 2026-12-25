@@ -254,7 +254,7 @@ export function resolveEditorStaticSlotsAndComponents(
 
   const drawingComponents = drawingKit?.plugins.getFacet(componentFacet);
   for (const key of drawingKit?.plugins.pluginOrder ?? []) {
-    if (editOnly(drawingEditOnly, key, 'component')) {
+    if (editOnly(drawingEditOnly, key, 'render')) {
       const targetComp = drawingComponents?.get(key);
       for (const [compKey, comp] of componentRenderers) {
         if (comp === targetComp) {
@@ -414,7 +414,8 @@ export function renderStaticTextNode(
             activeReadEditor,
             ctx.includeStringSpan,
             true,
-            inline
+            inline,
+            ctx.effectiveKit
           )
       );
       if (!extraBreak) return rendered;

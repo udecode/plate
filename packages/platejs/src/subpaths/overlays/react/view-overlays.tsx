@@ -39,6 +39,7 @@ import {
   textInsertAt,
   nodesReplaceChildren,
 } from '../../../core';
+import { editOnly } from '../../../core/edit-only';
 import {
   asObject,
   asString,
@@ -110,12 +111,10 @@ import {
   type InactiveSelectionCoordinator,
   type InactiveSelectionStore,
   isEventOwnedByEditable,
-  isInjectEntryDisabledInReadOnly,
   isNativeTextControlElement,
   isPathInHiddenBoundary,
   isStruckAuthoredNode,
   keepsSelectionVisibleTarget,
-  matchesInjectTargetPlugin,
   MOUNTED_HANDLE_BY_EDITABLE,
   normalizeRoot,
   notifyRootFocusListeners,
@@ -132,6 +131,7 @@ import type {
   ExternalTextSelectionLike as ExternalTextSelection,
 } from '../../../react/plate-view-shared';
 import type { WidgetComponentProps } from '../../../react/widgets';
+import { matchesInjectTargetPlugin } from '../../react/react-facets';
 import {
   mainOwnerBlockIndex,
   resolveNativeNode,
@@ -2147,8 +2147,7 @@ function createNativeInjectController(ctx: {
       for (const entry of facet(editor, injectFacet)) {
         const cfg = getCfg(entry);
         if (typeof cfg?.transformProps !== 'function') continue;
-        const strip =
-          ro && isInjectEntryDisabledInReadOnly(editor, entry.pluginKey);
+        const strip = ro && editOnly(editor, entry.pluginKey, 'inject');
         if (cfg.nodeKey === undefined) {
           if (!strip) dynamic.push(entry);
         } else if (

@@ -210,6 +210,7 @@ const TextAlignPlugin = definePlugin({
       inject: {
         isBlock: true,
         nodeProps: {
+          nodeKey: 'textAlign',
           styleKey: 'textAlign',
         },
       },
@@ -403,7 +404,7 @@ Dependencies load before their dependents. Independent plugins keep the order pr
 const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
 ```
 
-Use `dependencies` for a real installation requirement. Competing shortcuts, input rules, and format mappings own their local `priority`; plugin registration has no global priority.
+Use `requires` for a real installation requirement. Competing shortcuts, input rules, and format mappings own their local `priority`; plugin registration has no global priority.
 
 ### Decoration styling
 
@@ -425,14 +426,14 @@ Use a pure callback for per-range presentation. It receives the inferred plugin 
 
 Use `render.useViewElementAttributes` when a plugin needs reactive attributes on a sparse set of whole element hosts. Plate mounts one hook program per enabled plugin per view and returns `{ key, attributes }[]`. Allowed keys are `className`, `placeholder`, `style`, `aria-*`, and `data-*`; reserved editor host attributes are rejected.
 
-Keep `render.attributes` and `inject.nodeProps.transformProps` pure because those callbacks run per node. A text injection that paints only text holding its node key sets `inject.nodeProps.textScope: 'nodeKey'`, which runs only when a node key resolves and `node[nodeKey] != null` so typing in other text skips the injection and avoids a React render. Inline ranges use `decorate`; structural output uses components or slots. See the [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render).
+Keep `render.attributes` and `inject.nodeProps.transformProps` pure because those callbacks run per node. A text injection keyed on `nodeKey` runs only on text nodes where `node[nodeKey] !== undefined`, so typing in plain text skips the injection. Inline ranges use `decorate`; structural output uses components or slots. See the [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render).
 
 ### Declarative DOM specs
 
 Passive elements, marks, and `slots.wrapNodeChildren` wrappers can declare pure DOM output so Plate's BlockFlow renderer updates native DOM without mounting a React Island per node while matching React fallback and `EditorStatic`.
 
-- Set `render.domSpec` on headless or tag-only plugins (`({ element }) => ({ tag, attrs?, className?, style?, wrappers? })` for elements; `({ leaf }) => ({ tags, attrs?, className?, style? })` for marks).
-- Attach `Component.domSpec` on a React node component or `wrapNodeChildren.domSpec` on a child wrapper when the component renders plain DOM for passive nodes and returns `null` when an interactive node needs React.
+- Provide `domElementSpecFacet` (`{ type, renderer: (element, path) => ({ tag, attrs?, className?, style?, wrappers? }) }`) or `domLeafSpecFacet` (`(marks, leaf, path, readOnly) => ({ tags?, attrs?, className?, style? })`) from a headless plugin's `build()` function.
+- Attach `Component.domSpec` on a React node component or `wrapNodeChildren.domSpec` on a child wrapper when the component renders plain DOM for passive nodes and returns `null` when an interactive node needs React. Pass `render: { domSpec: null }` on `toReactPlugin` to clear an inherited element spec.
 - Return frozen singleton specs for static cases so Plate reuses the composed spec across renders. Keep `domSpec` pure with no hooks, event handlers, refs, or reserved `data-editor-*` attributes.
 
 ### HTML document preparation

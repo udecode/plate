@@ -17,11 +17,12 @@ import { VOID_TAGS } from '../../../core/render-spec';
 import type { DOMSpec } from '../../../dom';
 import {
   componentDomSpec,
-  isInjectEntryDisabledInReadOnly,
   isValidReactComponent,
-  matchesInjectTargetPlugin,
 } from '../../../react/plate-view-shared';
-import { reactRenderFacet } from '../../react/react-facets';
+import {
+  matchesInjectTargetPlugin,
+  reactRenderFacet,
+} from '../../react/react-facets';
 import { readMarkProps } from './marks';
 
 const SKIP_LEAF_ATTRS =
@@ -182,7 +183,7 @@ export function isRegistryWidgetElement(
       ({ inject, pluginKey, targetPlugins }) =>
         inject.isElement === true &&
         matchesInjectTargetPlugin(targetPlugins, nodeEl.type) &&
-        isInjectEntryDisabledInReadOnly(editor, pluginKey)
+        editOnly(editor, pluginKey, 'inject')
     )
   ) {
     return true;

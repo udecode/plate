@@ -13,7 +13,6 @@ import {
   facet,
   getPluginStore,
   getPluginViewStore,
-  injectFacet,
   isElementNode,
   type NodeKey,
   nodeKey as plateNodeKey,
@@ -23,19 +22,22 @@ import {
   type Range,
   type Selection,
 } from '../../../core';
-import { isObj, isString } from '../../../core/plugin-utils';
+import { getOrInit, isObj, isString } from '../../../core/plugin-utils';
+import {
+  forEachInjectProp,
+  isUnsafeReactAttr,
+  sanitizeReactStyle,
+} from '../../../core/render-spec';
 import {
   collectNodeWrapperDescriptors,
   type ContentRootSlotOptions,
   type ExternalTextBridgeLike,
   type ExternalTextHostModuleLike,
   isBlockElementNode,
-  isInjectEntryDisabledInReadOnly,
   isNativeTextControlElement,
   isSetContentRootSlot,
   isValidReactComponent,
   LazyExternalTextBridgeContext,
-  matchesInjectTargetPlugin,
   type NodeWrapperDescriptor,
   type PlateViewRenderersContextValue,
   type PortalViewDispatcher,
@@ -363,17 +365,48 @@ export function NodeWrapperApplier(
   return wrapElementContext(node, nodeKey, livePath, root, out);
 }
 
+type AnyRef = ((node: unknown) => (() => void) | void) | { current: unknown };
+const REF_CACHE =
+  /*#__PURE__*/
+  new WeakMap<object, WeakMap<object, AnyRef>>();
+const isRef = (v: unknown): v is AnyRef =>
+  typeof v === 'function' || (isObj(v) && 'current' in v);
+const setRef = (r: AnyRef, node: unknown) =>
+  typeof r === 'function' ? r(node) : ((r.current = node), undefined);
+const dropRef = (r: AnyRef, res: unknown) =>
+  typeof res === 'function' ? (res as () => void)() : setRef(r, null);
+
+const composeRefs = (prev: AnyRef, next: AnyRef) =>
+  getOrInit(
+    getOrInit(REF_CACHE, prev, () => new WeakMap()),
+    next,
+    () => (node: unknown) => {
+      const a = setRef(prev, node);
+      const b = setRef(next, node);
+      if (typeof a === 'function' || typeof b === 'function') {
+        return () => {
+          dropRef(next, b);
+          dropRef(prev, a);
+        };
+      }
+      return undefined;
+    }
+  );
+
 export function mergeNodeAttrs(attrs: Record<string, unknown>, extra: unknown) {
   if (!isObj(extra)) return;
   for (const [k, v] of Object.entries(extra)) {
     if (v === undefined) continue;
-    if (k === 'style' && isObj(v) && !Array.isArray(v)) {
-      attrs.style = {
-        ...(attrs.style && typeof attrs.style === 'object'
-          ? attrs.style
-          : undefined),
-        ...v,
-      };
+    if (k === 'style') {
+      if (isObj(v) && !Array.isArray(v)) {
+        const safe = sanitizeReactStyle(v);
+        if (Object.keys(safe).length) {
+          attrs.style = {
+            ...(isObj(attrs.style) ? attrs.style : undefined),
+            ...safe,
+          };
+        }
+      }
     } else if (k === 'className' && isString(v)) {
       const prev = isString(attrs.className) ? attrs.className : '';
       attrs.className = !prev
@@ -383,21 +416,14 @@ export function mergeNodeAttrs(attrs: Record<string, unknown>, extra: unknown) {
           : prev.includes(v)
             ? prev
             : `${prev} ${v}`;
-    } else if (
-      k === 'ref' &&
-      typeof v === 'function' &&
-      typeof attrs.ref === 'function'
-    ) {
-      const prev = attrs.ref as (node: unknown) => void;
-      attrs.ref = (node: unknown) => {
-        prev(node);
-        v(node);
-      };
+    } else if (k === 'ref' && isRef(v) && isRef(attrs.ref)) {
+      attrs.ref = composeRefs(attrs.ref, v);
     } else {
       attrs[k] = v;
     }
   }
 }
+
 export function applyInjectNodeProps(
   editor: Editor,
   node: ElementNode,
@@ -405,51 +431,21 @@ export function applyInjectNodeProps(
   attrs: Record<string, unknown>,
   readOnly?: boolean
 ): void {
-  const injects = facet(editor, injectFacet);
-  if (!injects.length) return;
-  const isReadOnly = Boolean(readOnly || editor?.state.readOnly);
-  for (const entry of injects) {
-    if (
-      (isReadOnly &&
-        isInjectEntryDisabledInReadOnly(editor, entry.pluginKey)) ||
-      !matchesInjectTargetPlugin(
-        entry.targetPlugins ??
-          (entry.inject.targetPlugins as readonly unknown[] | undefined),
-        node.type
-      )
-    ) {
-      continue;
+  forEachInjectProp(
+    editor.state.plugins,
+    editor.state.schema,
+    node,
+    path,
+    true,
+    Boolean(readOnly || editor?.state.readOnly),
+    editor,
+    () => attrs,
+    (k, v) => {
+      if (k !== 'ref' && !isUnsafeReactAttr(k)) {
+        mergeNodeAttrs(attrs, { [k]: v });
+      }
     }
-    const cfg = entry.inject.nodeProps as
-      | {
-          readonly nodeKey?: string;
-          readonly query?: (ctx: Record<string, unknown>) => boolean;
-          readonly transformProps?: (ctx: Record<string, unknown>) => unknown;
-        }
-      | undefined;
-    if (typeof cfg?.transformProps !== 'function') continue;
-    const propKey = isString(cfg.nodeKey) ? cfg.nodeKey : undefined;
-    const nodeValue = propKey !== undefined ? node[propKey] : undefined;
-    if (propKey !== undefined && nodeValue === undefined) continue;
-    const ctx = {
-      editor,
-      element: node,
-      node,
-      nodeProps: { ...attrs, element: node, node, path },
-      nodeValue,
-      ...(entry.options ? { options: entry.options } : {}),
-      path,
-      props: attrs,
-    };
-    try {
-      if (typeof cfg.query === 'function' && !cfg.query(ctx)) continue;
-      const extra = cfg.transformProps(ctx);
-      if (!isObj(extra)) continue;
-      mergeNodeAttrs(attrs, extra);
-    } catch {
-      // Isolate third-party query/transformProps errors
-    }
-  }
+  );
 }
 
 export function createExternalTextSlot(

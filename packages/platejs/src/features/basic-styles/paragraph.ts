@@ -465,6 +465,7 @@ export const BaseLineHeightPlugin =
           },
           options,
           pluginKey: 'lineHeight',
+          targetPlugins: targets,
         }),
       ];
     },

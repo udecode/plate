@@ -179,12 +179,10 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
 
   Injects DOM attributes into matching element, text, or leaf nodes in compiled plugin order. Queries and transforms are pure synchronous functions and cannot call React hooks.
 
-  - `nodeKey`: Node property name read from the element or text node (defaults to the plugin's compiled schema property key when declared).
-  - `styleKey`: Explicit CSS style property written when the resolved value is defined. Inline styles are written only when `styleKey` is set.
-  - `query`: Pure predicate receiving the plugin context, `nodeKey`, `styleKey`, and `nodeProps`.
-  - `transformNodeValue`: Transforms the node property value before writing `styleKey` or passing `value` to `transformProps`.
-  - `transformProps`: Returns extra DOM attributes merged into the node's `attributes` (`className` concatenates, `style` merges shallowly). Receives the accumulated `attributes` alongside per-plugin `props`.
-  - `textScope`: A text injection with a transform, or one keyed on `text`, runs on every text node and re-renders it on edits. Set `textScope: 'nodeKey'` to run only on text nodes whose `nodeKey` is defined, as `AuthoredPlugin` does. A plugin extending such a plugin sets `textScope: 'all'` to paint other text.
+  - `nodeKey`: Node property name read from the element or text node. When set, the injection runs only on nodes where `node[nodeKey] !== undefined`.
+  - `styleKey`: Explicit CSS style property written when the resolved value is defined and `transformProps` is omitted. Inline styles are written only when `styleKey` is set.
+  - `query`: Pure predicate receiving the plugin context, `nodeValue`, `path`, and `nodeProps`.
+  - `transformProps`: Returns extra DOM attributes merged into the node's `attributes` (`className` concatenates, `style` merges shallowly). Receives the accumulated `props` alongside `nodeProps`.
 - `inject.isBlock` (`boolean` *(optional)*):
 
   If true, only matches block elements. Used to restrict prop injection to
@@ -318,16 +316,14 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   Adds trusted DOM attributes to the primary element, leaf, or text renderer in
   interactive and static rendering. A function value is a pure per-node render
   callback and cannot call React hooks.
-- `render.domSpec` (`((context) => DOMElementSpec | DOMLeafSpec | null) | null` *(optional)*):
+- `render.domSpec` (`null` *(optional)*):
 
-  Pure declarative DOM specification used by native BlockFlow, React fallback,
-  and `EditorStatic` when the plugin has no function `component`. Element specs
-  return `{ tag, attrs?, className?, style?, wrappers? }`; leaf specs return
-  `{ tags, attrs?, className?, style? }`. Return `null` to fall back to React
-  rendering, or set `render: { domSpec: null }` to clear an inherited spec.
-  Interactive React components and `slots.wrapNodeChildren` wrappers can also
-  attach a static `.domSpec` callback for passive BlockFlow rendering while
-  falling back to the React component when `domSpec` returns `null`.
+  Pass `render: { domSpec: null }` on `toReactPlugin` to clear an inherited
+  element spec and force React rendering. To declare pure declarative DOM specs
+  for BlockFlow, React fallback, and `EditorStatic`, provide
+  `domElementSpecFacet` / `domLeafSpecFacet` in `definePlugin.build()`, or
+  attach a static `.domSpec` callback on a React node component or
+  `slots.wrapNodeChildren` wrapper (returning `null` to fall back to React).
   Executable, foreign, and HTML void tags are rejected, event handlers and refs
   in `attrs` are rejected, and reserved editor host attributes are stripped.
 - `render.readsDocument` (`boolean` *(optional)*):

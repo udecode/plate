@@ -209,7 +209,11 @@ export function createLeafDomNode(
   }
   for (let i = LEAF_MARK_TAGS.length - 1; i >= 0; i--) {
     const [mark, tag] = LEAF_MARK_TAGS[i];
-    if (leaf[mark] && !tags.some((el) => el.localName === tag)) {
+    if (
+      leaf[mark] != null &&
+      leaf[mark] !== false &&
+      !tags.some((el) => el.localName === tag)
+    ) {
       const el = doc.createElement(tag);
       if (tag === 'code') el.className = 'editor-code';
       tags.unshift(el);

@@ -115,6 +115,49 @@ const BLOCKED_EXTRA_ATTRS =
     'download formaction ping popover popovertarget popovertargetaction xlink:href'
   );
 
+export const RESERVED_EDITOR_HOST_ATTRS: ReadonlySet<string> =
+  /*#__PURE__*/
+  words(
+    'data-editor-focused data-editor-inline data-editor-leaf data-editor-node data-editor-node-key data-editor-path data-editor-root data-editor-selected data-editor-selection-mode data-editor-string data-editor-void data-editor-zero-width'
+  );
+
+export const isUnsafeReactAttr = (key: string): boolean => {
+  const l = key.toLowerCase();
+  return (
+    !isSafeObjectKey(key) ||
+    !isSafeObjectKey(l) ||
+    /^(?:on[a-z]|srcdoc$|dangerouslysetinnerhtml$)/.test(l)
+  );
+};
+
+export const sanitizeReactStyle = (
+  style: Readonly<Record<string, unknown>>
+): Record<string, string | number> =>
+  Object.fromEntries(
+    Object.entries(style).filter(([k, v]) => {
+      const s =
+        isSafeObjectKey(k) && (isString(v) || isNumber(v))
+          ? String(v).trim()
+          : '';
+      return Boolean(s) && !isUnsafeCssValue(s);
+    })
+  ) as Record<string, string | number>;
+
+export const isReactComponentLike = (raw: unknown): boolean =>
+  isFunction(raw) ||
+  (isObj(raw) &&
+    '$$typeof' in raw &&
+    raw.$$typeof !== Symbol.for('react.element') &&
+    raw.$$typeof !== Symbol.for('react.transitional.element'));
+
+export function extractComponentDomSpec(raw: unknown) {
+  for (let c: any = raw, i = 0; i < 4 && isReactComponentLike(c); i += 1) {
+    if ('domSpec' in c) return isFunction(c.domSpec) ? c.domSpec : null;
+    c = c.$$typeof === Symbol.for('react.memo') ? c.type : c.render;
+  }
+  return null;
+}
+
 const isReservedInternalAttr = (lower: string): boolean =>
   BLOCKED_UNTRUSTED_ATTRS.has(lower) ||
   /^data-(?:authored|editor|slate|widget)-/.test(lower);
@@ -460,26 +503,29 @@ export function forEachInjectProp(
   const injects = plugins.getFacet(injectFacet);
   if (!injects.length) return;
   const editOnlyMap = plugins.getFacet(editOnlyFacet);
+  const elType = isEl ? (node as ElementNode).type : '';
   for (const entry of injects) {
+    const inj = entry.inject;
     if (
       (readOnly &&
         entry.pluginKey &&
         editOnly(editOnlyMap, entry.pluginKey, 'inject')) ||
-      (isEl ? entry.inject.isLeaf === true : entry.inject.isElement === true)
+      (isEl ? inj.isLeaf === true : inj.isElement === true) ||
+      (inj.isBlock === true && (!isEl || schema.isInline(elType)))
     ) {
       continue;
     }
     const targetPlugins =
       entry.targetPlugins ??
-      (entry.inject.targetPlugins as readonly string[] | undefined);
+      (inj.targetPlugins as readonly string[] | undefined);
     if (
       Array.isArray(targetPlugins) &&
       targetPlugins.length &&
-      (!isEl || !targetPlugins.includes((node as ElementNode).type))
+      (!isEl || !targetPlugins.includes(elType))
     ) {
       continue;
     }
-    const cfg = entry.inject.nodeProps as
+    const cfg = inj.nodeProps as
       | ((ctx: Record<string, unknown>) => unknown)
       | {
           readonly nodeKey?: string;
@@ -489,8 +535,8 @@ export function forEachInjectProp(
         }
       | undefined;
     if (!cfg) continue;
-    const cfgObj = isObj(cfg) ? cfg : null;
-    const nk = cfgObj && isString(cfgObj.nodeKey) ? cfgObj.nodeKey : undefined;
+    const cfgObj = isObj(cfg) ? cfg : undefined;
+    const nk = isString(cfgObj?.nodeKey) ? cfgObj.nodeKey : undefined;
     const nodeValue = nk ? (node as Record<string, unknown>)[nk] : undefined;
     if (nk && nodeValue === undefined) continue;
     const baseProps = getBaseProps();
@@ -547,9 +593,6 @@ export function injectProps(
   let { className } = spec;
   let style: Record<string, string | number | undefined> | undefined;
   let modified = false;
-  if (!plugins.getFacet(injectFacet).length) {
-    return { attrs, className, modified, style };
-  }
   forEachInjectProp(
     plugins,
     schema,
@@ -621,9 +664,7 @@ export function applyInjectsToSpec(
   readOnly?: boolean
 ): DOMElementSpecHint {
   if (!plugins || !schema) return spec;
-  const injects = plugins.getFacet(injectFacet);
-  const wrapSlots = plugins.getFacet(slotFacet).get('wrapNodeChildren') ?? [];
-  if (!injects.length && !wrapSlots.length) return spec;
+  const wrapSlots = plugins.getFacet(slotFacet).get('wrapNodeChildren');
   const {
     attrs,
     className,
@@ -631,8 +672,10 @@ export function applyInjectsToSpec(
     modified: initMod,
   } = injectProps(spec, el, path, plugins, schema, editor, readOnly);
   let modified = initMod;
-  let wrappers = spec.wrappers ? [...spec.wrappers] : undefined;
-  if (wrapSlots.length && editor !== undefined) {
+  let wrappers:
+    | Array<NonNullable<DOMElementSpecHint['wrappers']>[number]>
+    | undefined;
+  if (wrapSlots?.length && editor !== undefined) {
     const editOnlyMap = plugins.getFacet(editOnlyFacet);
     for (let i = wrapSlots.length - 1; i >= 0; i -= 1) {
       const slot = wrapSlots[i];
@@ -643,17 +686,16 @@ export function applyInjectsToSpec(
       ) {
         continue;
       }
-      const comp = slot.component as
-        | { readonly domSpec?: (ctx: Record<string, unknown>) => unknown }
-        | undefined;
-      const domSpecFn = comp?.domSpec;
+      const domSpecFn = (
+        slot.component as { readonly domSpec?: unknown } | undefined
+      )?.domSpec;
       const res = isFunction(domSpecFn)
         ? runSafe(() => domSpecFn({ editor, element: el, path }))
         : null;
       if (Array.isArray(res)) {
         for (const w of res) {
           if (isObj(w) && isString(w.tag)) {
-            (wrappers ??= []).push(
+            (wrappers ??= spec.wrappers ? [...spec.wrappers] : []).push(
               w as unknown as NonNullable<
                 DOMElementSpecHint['wrappers']
               >[number]

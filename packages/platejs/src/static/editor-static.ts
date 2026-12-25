@@ -1,12 +1,18 @@
 import { childrenGet, valueGet } from '../core';
+import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
 import {
   componentFacet,
   domElementSpecFacet,
+  editOnlyFacet,
   injectFacet,
   renderStaticFacet,
   slotFacet,
 } from '../core/facets';
+import {
+  extractComponentDomSpec,
+  isReactComponentLike,
+} from '../core/render-spec';
 import {
   type Descendant,
   type DocumentValue,
@@ -142,12 +148,18 @@ function renderStaticDescendant(
   const component = ctx.effectiveKit?.plugins
     .getFacet(componentFacet)
     .get(el.type);
-  const kitElementFn = ctx.effectiveKit?.plugins
-    .getFacet(domElementSpecFacet)
-    .get(el.type);
+  const kitElementFn =
+    ctx.effectiveKit &&
+    editOnly(
+      ctx.effectiveKit.plugins.getFacet(editOnlyFacet),
+      el.type,
+      'render'
+    )
+      ? undefined
+      : ctx.effectiveKit?.plugins.getFacet(domElementSpecFacet).get(el.type);
   const baseSpec =
-    typeof component === 'function' &&
-    !('domSpec' in component) &&
+    isReactComponentLike(component) &&
+    !extractComponentDomSpec(component) &&
     !ctx.presentationKit?.plugins.getFacet(domElementSpecFacet).has(el.type)
       ? { tag: 'div' }
       : kitElementFn
@@ -188,6 +200,8 @@ function renderStaticDescendant(
   delete dynamicAttrs['data-editor-node'];
   delete dynamicAttrs['data-editor-path'];
   delete dynamicAttrs['data-editor-root'];
+  delete dynamicAttrs['data-editor-selected'];
+  delete dynamicAttrs['data-editor-selection-mode'];
   delete dynamicAttrs['data-node-type'];
   const isVoidEl = Boolean(schema?.isVoid(el.type));
   if (isVoidEl) delete dynamicAttrs['data-editor-void'];
@@ -233,7 +247,8 @@ function renderStaticDescendant(
             element: el,
             path,
           })
-        : attrs
+        : attrs,
+      true
     );
   }
   const nodeDeco = getNodeDecoratorForRoot(
@@ -258,6 +273,13 @@ function renderStaticDescendant(
       ? 'footnoteDefinition'
       : 'footnoteReference';
 
+  const namedRoots =
+    el.childRoots && typeof el.childRoots === 'object'
+      ? el.childRoots
+      : el.contentRoots && typeof el.contentRoots === 'object'
+        ? el.contentRoots
+        : undefined;
+
   return reuseMemoizedNode(
     ctx.memo,
     node,
@@ -269,7 +291,7 @@ function renderStaticDescendant(
       tableWidths,
       comp,
       ...renderedChildren,
-      readsDocument || el.childRoots ? ctx.documentKey : undefined,
+      readsDocument || namedRoots ? ctx.documentKey : undefined,
       typeof el.ref === 'string' &&
         ctx.noteTargets.has(`${currentRoot}:${target}:${el.ref}`),
       elementAttrs['data-editor-authored-groups'],
@@ -297,7 +319,8 @@ function renderStaticDescendant(
             ),
           ]
         : children;
-      if (comp || el.childRoots) {
+      let extraRoots: StaticReactNode[] | undefined;
+      if (comp || namedRoots) {
         const renderChildRange = (range?: {
           readonly from?: number;
           readonly to?: number;
@@ -413,10 +436,8 @@ function renderStaticDescendant(
             key
           );
         }
-        if (el.childRoots && typeof el.childRoots === 'object') {
-          renderedChildren.push(
-            ...Object.keys(el.childRoots).map(slots.contentRoot)
-          );
+        if (namedRoots) {
+          extraRoots = Object.keys(namedRoots).map(slots.contentRoot);
         }
       }
 
@@ -430,9 +451,24 @@ function renderStaticDescendant(
         elementAttrs.href = el.url;
       }
       if (VOID_TAGS.has(tag)) {
-        return createStaticElement(tag, elementAttrs, undefined, key);
+        return extraRoots
+          ? createStaticElement(
+              'div',
+              elementAttrs,
+              [
+                createStaticElement(tag, {}, undefined, `${key}.void`),
+                ...extraRoots,
+              ],
+              key
+            )
+          : createStaticElement(tag, elementAttrs, undefined, key);
       }
-      return createStaticElement(tag, elementAttrs, wrappedChildren, key);
+      return createStaticElement(
+        tag,
+        elementAttrs,
+        extraRoots ? [wrappedChildren, ...extraRoots] : wrappedChildren,
+        key
+      );
     }
   );
 }

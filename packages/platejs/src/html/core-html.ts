@@ -696,7 +696,11 @@ export function renderLeafToHtml(
   if (hasOtherKey) {
     for (let i = LEAF_MARK_TAGS.length - 1; i >= 0; i -= 1) {
       const [key, tag] = LEAF_MARK_TAGS[i];
-      if (leaf[key] && !emittedCustomTags.has(tag)) {
+      if (
+        leaf[key] != null &&
+        leaf[key] !== false &&
+        !emittedCustomTags.has(tag)
+      ) {
         customTagSpecs.unshift({
           attrs:
             tag === 'code' && includeEditorAttrs ? ' class="editor-code"' : '',
@@ -973,7 +977,9 @@ export function renderNodeToHtml(
           const rawSeg = escapeHtmlText(leaf.text);
           let seg = rawSeg;
           for (const [key, tag] of LEAF_MARK_TAGS) {
-            if (leaf[key]) seg = `<${tag}>${seg}</${tag}>`;
+            if (leaf[key] != null && leaf[key] !== false) {
+              seg = `<${tag}>${seg}</${tag}>`;
+            }
           }
           if (seg === rawSeg && prevWasPlain) {
             seg = `<span data-editor-leaf="true">${seg}</span>`;
@@ -1290,7 +1296,9 @@ export function renderBasicNodeToHtml(
       }
     }
     for (const [key, tag] of LEAF_MARK_TAGS) {
-      if (node[key]) out = `<${tag}>${out}</${tag}>`;
+      if (node[key] != null && node[key] !== false) {
+        out = `<${tag}>${out}</${tag}>`;
+      }
     }
     const sem: Record<string, string> = {};
     if (includeEditorAttrs && node.authored) {

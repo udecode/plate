@@ -1,6 +1,12 @@
-import { isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
-import { domLeafSpecFacet, injectFacet } from '../core/facets';
+import { domLeafSpecFacet } from '../core/facets';
+import {
+  forEachInjectProp,
+  isUnsafeCssValue,
+  isUnsafeReactAttr,
+  sanitizeTag,
+  VOID_TAGS,
+} from '../core/render-spec';
 import type { Path, TextNode } from '../core/types';
 import { type HtmlRenderSpec, resolveSanitizedAttrs } from '../html/core-html';
 import { renderStaticDecoratedText } from './decorate';
@@ -18,7 +24,9 @@ import type {
 } from './types';
 
 interface StaticMarkRenderConfig {
-  readonly attributes?: Readonly<Record<string, unknown>>;
+  readonly attributes?:
+    | Readonly<Record<string, unknown>>
+    | ((ctx: Record<string, unknown>) => unknown);
   readonly leafAttributes?: unknown;
   readonly leafComponent?: (props: Record<string, unknown>) => unknown;
   readonly placement: 'leaf' | 'text';
@@ -37,8 +45,10 @@ export function collectStaticMarkRenderConfigs(
         ? (renderObj.mark as Record<string, unknown>)
         : undefined;
     const attributes =
-      renderObj.attributes && typeof renderObj.attributes === 'object'
-        ? (renderObj.attributes as Readonly<Record<string, unknown>>)
+      renderObj.attributes &&
+      (typeof renderObj.attributes === 'object' ||
+        typeof renderObj.attributes === 'function')
+        ? (renderObj.attributes as StaticMarkRenderConfig['attributes'])
         : undefined;
     const leafAttributes = markCfg?.leafAttributes;
     const textAttributes = markCfg?.textAttributes;
@@ -101,7 +111,8 @@ export function renderStaticTextLeafElement(
   readEditor?: Editor,
   includeStringSpan?: boolean,
   includeEditorAttrs = true,
-  inline?: readonly StaticInterval[]
+  inline?: readonly StaticInterval[],
+  injectKit: StaticKit | undefined = effectiveKit
 ): StaticReactElement {
   const decoratedSpans = decorateTextLeaf
     ? decorateTextLeaf(leaf, path)
@@ -132,18 +143,32 @@ export function renderStaticTextLeafElement(
   const markConfigs = collectStaticMarkRenderConfigs(effectiveKit);
   const textAttrs: Record<string, unknown> = {};
   const leafAttrs: Record<string, unknown> = {};
-  for (const resolve of effectiveKit?.plugins.getFacet(domLeafSpecFacet) ??
-    []) {
-    const hint = resolve(leaf, leaf, path);
-    if (hint.tags?.length !== 0) continue;
-    const safe = resolveSanitizedAttrs(hint.attrs, hint.className, hint.style);
+  const sanitizedProps = (h: {
+    readonly attrs?: Readonly<Record<string, string | undefined>>;
+    readonly className?: string;
+    readonly style?: Readonly<Record<string, string | number | undefined>>;
+  }) => {
+    const safe = resolveSanitizedAttrs(h.attrs, h.className, h.style);
+    if (!safe.attrs.size && !safe.className && !safe.style) return undefined;
     const attrs: Record<string, string> = {};
     for (const { name, value } of safe.attrs.values()) attrs[name] = value;
     if (safe.style) attrs.style = safe.style;
-    mergeAttributes(
-      leafAttrs,
-      toStaticReactProps(attrs, safe.className, undefined)
-    );
+    return toStaticReactProps(attrs, safe.className, undefined);
+  };
+  const leafSpecByTag = new Map<string, Record<string, unknown>>();
+  for (const resolve of injectKit?.plugins.getFacet(domLeafSpecFacet) ?? []) {
+    const hint = resolve(leaf, leaf, path, true);
+    if (!hint || typeof hint !== 'object') continue;
+    mergeAttributes(leafAttrs, sanitizedProps(hint));
+    for (const t of hint.tags ?? []) {
+      const safeTag = sanitizeTag(typeof t === 'string' ? t : t.tag, 'span');
+      if (!VOID_TAGS.has(safeTag) && !leafSpecByTag.has(safeTag)) {
+        leafSpecByTag.set(
+          safeTag,
+          typeof t === 'string' ? {} : (sanitizedProps(t) ?? {})
+        );
+      }
+    }
   }
 
   const activeMarkKeys: Array<{
@@ -155,7 +180,7 @@ export function renderStaticTextLeafElement(
 
   for (const [markKey, fallbackTag] of STATIC_LEAF_MARK_ORDER) {
     const val = leafRec[markKey];
-    if (!val) continue;
+    if (val == null || val === false) continue;
     const resolvedKey =
       markKey === 'script'
         ? val === 'sub'
@@ -274,6 +299,21 @@ export function renderStaticTextLeafElement(
           `${key}.str`
         );
 
+  const resolveMarkAttributes = (
+    raw: StaticMarkRenderConfig['attributes'],
+    base?: Readonly<Record<string, unknown>>
+  ) => {
+    const out: Record<string, unknown> = base ? { ...base } : {};
+    mergeAttributes(
+      out,
+      typeof raw === 'function'
+        ? raw({ attributes: out, editor: readEditor, leaf, path, text: leaf })
+        : raw
+    );
+    return Object.keys(out).length ? out : undefined;
+  };
+
+  let deferredDirectStringTag: string | null = null;
   for (const item of activeMarkKeys) {
     if (item.cfg?.leafComponent) {
       leafInner = wrapMark(
@@ -286,60 +326,60 @@ export function renderStaticTextLeafElement(
       );
     }
     if (item.cfg?.placement !== 'text') {
-      leafInner = wrapMark(
-        leafInner,
-        item.markKey,
-        item.comp,
-        item.fallbackTag,
-        item === directStringMark
-          ? { 'data-editor-string': 'true', ...item.cfg?.attributes }
-          : item.cfg?.attributes,
-        'm'
-      );
-    }
-  }
-
-  const style: Record<string, string> = {};
-  if (typeof leaf.color === 'string') style.color = leaf.color;
-  if (typeof leaf.backgroundColor === 'string') {
-    style.backgroundColor = leaf.backgroundColor;
-  }
-
-  for (const { inject } of effectiveKit?.plugins.getFacet(injectFacet) ?? []) {
-    const prop = inject.nodeProps;
-    if (!prop || typeof prop !== 'object' || inject.isElement === true) {
-      continue;
-    }
-    const { styleKey, nodeKey, transformProps, query } = prop as Record<
-      string,
-      unknown
-    >;
-    if (
-      typeof nodeKey === 'string' &&
-      leaf[nodeKey] !== undefined &&
-      typeof transformProps === 'function'
-    ) {
-      const ctx = {
-        editor: readEditor,
-        leaf,
-        text: leaf,
-        node: leaf,
-        nodeValue: leaf[nodeKey],
-        path,
-        props: textAttrs,
-      };
-      if (typeof query !== 'function' || query(ctx)) {
-        mergeAttributes(textAttrs, transformProps(ctx));
+      if (
+        !item.comp &&
+        item.fallbackTag !== null &&
+        leafSpecByTag.has(item.fallbackTag)
+      ) {
+        if (item === directStringMark) {
+          deferredDirectStringTag = item.fallbackTag;
+        }
+      } else {
+        leafInner = wrapMark(
+          leafInner,
+          item.markKey,
+          item.comp,
+          item.fallbackTag,
+          resolveMarkAttributes(
+            item.cfg?.attributes,
+            item === directStringMark
+              ? { 'data-editor-string': 'true' }
+              : undefined
+          ),
+          'm'
+        );
       }
     }
-    if (
-      typeof styleKey === 'string' &&
-      typeof nodeKey === 'string' &&
-      typeof leaf[nodeKey] === 'string' &&
-      isSafeObjectKey(styleKey)
-    ) {
-      style[styleKey] = leaf[nodeKey];
-    }
+  }
+
+  for (const [tag, rawProps] of leafSpecByTag) {
+    const props =
+      deferredDirectStringTag === tag
+        ? { 'data-editor-string': 'true', ...rawProps }
+        : rawProps;
+    leafInner = createStaticElement(tag, props, leafInner, `${key}.ds.${tag}`);
+  }
+  const style: Record<string, string> = {};
+  for (const prop of ['color', 'backgroundColor'] as const) {
+    const v = leaf[prop];
+    if (typeof v === 'string' && !isUnsafeCssValue(v)) style[prop] = v;
+  }
+  if (injectKit) {
+    forEachInjectProp(
+      injectKit.plugins,
+      injectKit.schema,
+      leaf,
+      path,
+      false,
+      true,
+      readEditor,
+      () => textAttrs,
+      (k, v) => {
+        if (k !== 'ref' && !isUnsafeReactAttr(k)) {
+          mergeAttributes(textAttrs, { [k]: v }, true);
+        }
+      }
+    );
   }
 
   let textInner: StaticReactNode = createStaticElement(
@@ -359,7 +399,7 @@ export function renderStaticTextLeafElement(
         item.markKey,
         item.comp,
         item.fallbackTag,
-        item.cfg.attributes,
+        resolveMarkAttributes(item.cfg.attributes),
         'tm'
       );
     }

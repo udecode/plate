@@ -15,6 +15,11 @@ import {
   resolveDOMNode,
 } from '../../core';
 import { editOnly as isEditOnly } from '../../core/edit-only';
+import {
+  isUnsafeCssValue,
+  isUnsafeReactAttr,
+  RESERVED_EDITOR_HOST_ATTRS,
+} from '../../core/render-spec';
 import { ViewAttributesContext } from '../../react/plate-view-shared';
 import { isObj, UNITLESS_CSS, useIsomorphicLayoutEffect } from './dom-state';
 import { reactRenderFacet } from './react-facets';
@@ -42,11 +47,12 @@ export type NavigationAppliedSnapshot = {
 
 export const NAV_RESERVED_ATTRS =
   /*#__PURE__*/
-  new Set(
-    'decoration inactive-selection inactive-selection-caret inline leaf length node node-key placeholder spacer string view-selection void zero-width'
+  new Set([
+    ...RESERVED_EDITOR_HOST_ATTRS,
+    ...'decoration inactive-selection inactive-selection-caret length placeholder spacer view-selection'
       .split(' ')
-      .map((s) => `data-editor-${s}`)
-  );
+      .map((s) => `data-editor-${s}`),
+  ]);
 
 export function restoreViewAttributes(snapshots: NavigationAppliedSnapshot[]) {
   for (const { addedClasses, el, prevAttrs, prevStyles } of snapshots) {
@@ -85,7 +91,7 @@ export function applyViewAttributes(
   };
 
   for (const [k, raw] of Object.entries(extraAttrs ?? {})) {
-    if (raw === undefined || NAV_RESERVED_ATTRS.has(k)) continue;
+    if (raw === undefined || NAV_RESERVED_ATTRS.has(k.toLowerCase())) continue;
     if (k === 'className' && typeof raw === 'string') {
       for (const t of raw.split(/\s+/)) {
         if (t && !el.classList.contains(t)) {
@@ -96,19 +102,19 @@ export function applyViewAttributes(
     } else if (k === 'style' && isObj(raw) && !Array.isArray(raw)) {
       for (const [sk, sv] of Object.entries(raw)) {
         if (sv == null) continue;
-        setS(
-          sk,
+        const formatted =
           typeof sv === 'number' && !UNITLESS_CSS.has(sk)
             ? `${sv}px`
             : typeof sv === 'string' ||
                 typeof sv === 'number' ||
                 typeof sv === 'boolean'
               ? String(sv)
-              : ''
-        );
+              : '';
+        if (formatted && isUnsafeCssValue(formatted)) continue;
+        setS(sk, formatted);
       }
     } else if (
-      /^(aria|data)-/.test(k) &&
+      (k === 'placeholder' || /^(aria|data)-/.test(k)) &&
       (typeof raw === 'string' ||
         typeof raw === 'number' ||
         typeof raw === 'boolean')
@@ -143,7 +149,11 @@ function ViewAttributeSource({
   const values = useAttributes({ view: editor });
   for (const { attributes } of values) {
     for (const name of Object.keys(attributes)) {
-      if (NAV_RESERVED_ATTRS.has(name)) {
+      if (
+        NAV_RESERVED_ATTRS.has(name.toLowerCase()) ||
+        name === 'ref' ||
+        isUnsafeReactAttr(name)
+      ) {
         throw new TypeError(`${name} is reserved by the editor`);
       }
     }
