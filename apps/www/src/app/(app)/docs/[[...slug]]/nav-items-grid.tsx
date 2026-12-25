@@ -2,10 +2,16 @@
 
 import { FileTextIcon, SearchIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
-import { createElement, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createElement,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { Icons } from '@/components/icons';
-import { H3 } from '@/components/typography';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import {
@@ -16,16 +22,24 @@ import {
 } from '@/components/ui/input-group';
 import { getDocIcon } from '@/config/docs-icons';
 import { useDedupeNavItems } from '@/hooks/use-dedupe-nav-items';
+import { useSlashFocus } from '@/hooks/use-slash-focus';
 import { useLocale } from '@/hooks/useLocale';
-import {
-  getLocalizedNavTitle,
-  normalizeDocsHref,
-} from '@/lib/docs-nav-helpers';
+import { getLocalizedNavTitle } from '@/lib/docs-nav-helpers';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 import type { SidebarNavItem } from '@/types/nav';
 
 import { failInvariant } from '../../../../lib/failInvariant';
+import {
+  countNavCards,
+  filterNavSections,
+  getNavSectionId,
+  getNavSections,
+} from './nav-items-filter';
+import { NavItemsSectionStrip } from './nav-items-section-strip';
+
+/** A shorter list is faster to read than to filter. */
+const FILTER_MIN_ITEMS = 7;
 
 const CATEGORY_HEADERS: Record<
   string,
@@ -60,6 +74,7 @@ const GRID_COPY = {
     emptyHint: '试试更短的关键词，或清除筛选查看全部内容。',
     label: '按标题或描述筛选',
     placeholder: '筛选...',
+    sections: '分类',
   },
   en: {
     anchor: (title: string) => `Link to ${title}`,
@@ -69,108 +84,9 @@ const GRID_COPY = {
     emptyHint: 'Try a shorter term, or clear the filter to see everything.',
     label: 'Filter by title or description',
     placeholder: 'Filter...',
+    sections: 'Sections',
   },
 } as const;
-
-const CATEGORY_INDEX_HREFS = new Set([
-  '/docs/api',
-  '/docs/examples',
-  '/docs/plugins',
-]);
-
-const flattenItems = (items: SidebarNavItem[]): SidebarNavItem[] => {
-  const result: SidebarNavItem[] = [];
-
-  for (const item of items) {
-    if (item.href && !CATEGORY_INDEX_HREFS.has(normalizeDocsHref(item.href))) {
-      result.push(item);
-    }
-
-    if (item.items?.length) {
-      result.push(...flattenItems(item.items));
-    }
-  }
-
-  return result;
-};
-
-const ASCII_ALNUM_RE = /[a-z0-9]/u;
-
-function splitCamelCase(text: string): string {
-  return text
-    .replaceAll(/([a-z0-9])([A-Z])/gu, '$1 $2')
-    .replaceAll(/([A-Z]+)([A-Z][a-z])/gu, '$1 $2');
-}
-
-function matchesWordStart(text: string, token: string): boolean {
-  if (!text || !token) return false;
-
-  if (!ASCII_ALNUM_RE.test(token[0] ?? '')) {
-    return text.includes(token);
-  }
-
-  let index = text.indexOf(token);
-
-  while (index !== -1) {
-    if (index === 0 || !ASCII_ALNUM_RE.test(text[index - 1] ?? '')) {
-      return true;
-    }
-
-    index = text.indexOf(token, index + 1);
-  }
-
-  return false;
-}
-
-function matchesFieldWordStart(raw: string, token: string): boolean {
-  if (!raw || !token) return false;
-
-  const lower = raw.toLowerCase();
-
-  if (matchesWordStart(lower, token)) return true;
-
-  const split = splitCamelCase(raw).toLowerCase();
-
-  return split !== lower && matchesWordStart(split, token);
-}
-
-function scoreNavItem(
-  item: SidebarNavItem,
-  query: string,
-  tokens: string[]
-): number | null {
-  const rawTitle = item.title ?? '';
-  const rawTitleCn = item.titleCn ?? '';
-  const rawDescription = item.description ?? '';
-  const title = rawTitle.toLowerCase();
-  const titleCn = rawTitleCn.toLowerCase();
-
-  if (title === query || titleCn === query) return 0;
-  if (title.startsWith(query) || titleCn.startsWith(query)) return 1;
-
-  if (
-    tokens.every(
-      (token) =>
-        matchesFieldWordStart(rawTitle, token) ||
-        matchesFieldWordStart(rawTitleCn, token)
-    )
-  ) {
-    return 2;
-  }
-
-  if (
-    tokens.every(
-      (token) =>
-        matchesFieldWordStart(rawTitle, token) ||
-        matchesFieldWordStart(rawTitleCn, token) ||
-        matchesFieldWordStart(rawDescription, token)
-    )
-  ) {
-    return 3;
-  }
-
-  return null;
-}
 
 export function NavItemCard({
   category,
@@ -211,7 +127,7 @@ export function NavItemCard({
               showIcon ? 'space-y-0.5' : 'space-y-1'
             )}
           >
-            <CardTitle className="truncate font-medium text-sm">
+            <CardTitle className="truncate text-sm leading-snug font-medium">
               {title}
             </CardTitle>
             {item.description && (
@@ -228,20 +144,22 @@ export function NavItemCard({
 
 export function NavItemsGrid({
   category,
+  footer,
   groups: initialGroups,
   roots,
-  showFilter = true,
 }: {
   category: string;
   groups: SidebarNavItem[];
+  footer?: ReactNode;
   roots?: SidebarNavItem[];
-  showFilter?: boolean;
 }) {
   const [filter, setFilter] = useState('');
   const filterRef = useRef<HTMLInputElement>(null);
   const locale = useLocale();
   const copy = GRID_COPY[locale === 'cn' ? 'cn' : 'en'];
   const groups = useDedupeNavItems(initialGroups);
+
+  useSlashFocus(filterRef);
 
   useEffect(() => {
     const hash = window.location.hash.slice(1);
@@ -262,70 +180,27 @@ export function NavItemsGrid({
       target.scrollIntoView({ block: 'start' });
     }
   }, []);
-  const items = useMemo(() => {
+
+  const allSections = useMemo(() => {
     const lastGroup = groups.at(-1);
 
-    return lastGroup && roots?.length
-      ? [
-          ...groups.slice(0, -1),
-          { ...lastGroup, items: [...(lastGroup.items ?? []), ...roots] },
-        ]
-      : groups;
+    return getNavSections(
+      lastGroup && roots?.length
+        ? [
+            ...groups.slice(0, -1),
+            { ...lastGroup, items: [...(lastGroup.items ?? []), ...roots] },
+          ]
+        : groups
+    );
   }, [groups, roots]);
-
   const query = filter.trim();
-  const sections = useMemo(() => {
-    const normalizedQuery = query.toLowerCase();
-
-    if (!normalizedQuery) {
-      return items
-        .map((group) => ({
-          cards: flattenItems(group.items ?? []),
-          group,
-        }))
-        .filter((section) => section.cards.length > 0);
-    }
-
-    const tokens = normalizedQuery.split(/\s+/u);
-
-    return items
-      .map((group, sectionIndex) => {
-        const rankedCards = flattenItems(group.items ?? [])
-          .map((card, cardIndex) => ({
-            card,
-            cardIndex,
-            rank: scoreNavItem(card, normalizedQuery, tokens),
-          }))
-          .filter(
-            (
-              entry
-            ): entry is {
-              card: SidebarNavItem;
-              cardIndex: number;
-              rank: number;
-            } => entry.rank !== null
-          )
-          .sort((a, b) => a.rank - b.rank || a.cardIndex - b.cardIndex);
-
-        return {
-          bestRank: rankedCards[0]?.rank ?? Number.POSITIVE_INFINITY,
-          cards: rankedCards.map((entry) => entry.card),
-          group,
-          sectionIndex,
-        };
-      })
-      .filter((section) => section.cards.length > 0)
-      .sort(
-        (a, b) => a.bestRank - b.bestRank || a.sectionIndex - b.sectionIndex
-      );
-  }, [items, query]);
-  const shownCount = sections.reduce(
-    (count, section) => count + section.cards.length,
-    0
+  const sections = useMemo(
+    () => filterNavSections(allSections, query),
+    [allSections, query]
   );
-  const totalCount = flattenItems(
-    items.flatMap((group) => group.items ?? [])
-  ).length;
+  const shownCount = countNavCards(sections);
+  const totalCount = countNavCards(allSections);
+  const showFilter = totalCount >= FILTER_MIN_ITEMS;
 
   const clearFilter = () => {
     setFilter('');
@@ -350,27 +225,28 @@ export function NavItemsGrid({
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-6 lg:py-8">
         {pageTitle ? (
           <div className="mb-6 flex flex-col gap-2">
-            <h1 className="scroll-m-24 font-semibold text-[28px] leading-tight tracking-[-0.02em] text-balance sm:text-3xl">
+            <h1 className="scroll-m-24 text-[28px] leading-tight font-semibold tracking-[-0.02em] text-balance sm:text-3xl">
               {pageTitle}
             </h1>
             {pageDescription ? (
-              <p className="max-w-[75ch] text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base">
+              <p className="max-w-[75ch] text-[1.05rem] text-muted-foreground sm:text-base sm:text-balance">
                 {pageDescription}
               </p>
             ) : null}
           </div>
         ) : null}
         {showFilter && (
-          <div className="mb-8">
+          <div className="mb-4">
             <InputGroup className="h-10 rounded-lg bg-background shadow-none sm:h-9 sm:max-w-sm">
               <InputGroupAddon>
                 <SearchIcon aria-hidden />
               </InputGroupAddon>
               <InputGroupInput
                 ref={filterRef}
+                aria-keyshortcuts="/"
                 aria-label={copy.label}
                 autoComplete="off"
-                className="text-base sm:text-sm"
+                className="scroll-mt-32 text-base sm:text-sm"
                 placeholder={copy.placeholder}
                 spellCheck={false}
                 value={filter}
@@ -378,7 +254,9 @@ export function NavItemsGrid({
                   setFilter(event.target.value);
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Escape' && filter) clearFilter();
+                  if (event.key !== 'Escape') return;
+                  if (filter) setFilter('');
+                  else event.currentTarget.blur();
                 }}
               />
               {filter ? (
@@ -401,17 +279,34 @@ export function NavItemsGrid({
                     <XIcon />
                   </InputGroupButton>
                 </InputGroupAddon>
-              ) : null}
+              ) : (
+                <InputGroupAddon
+                  aria-hidden
+                  align="inline-end"
+                  className="hidden group-focus-within/input-group:hidden md:flex pointer-coarse:hidden"
+                >
+                  <kbd className="pointer-events-none flex h-5 min-w-5 items-center justify-center border bg-muted/60 px-1 font-sans text-[0.7rem]">
+                    /
+                  </kbd>
+                </InputGroupAddon>
+              )}
             </InputGroup>
             <p className="sr-only" role="status">
               {query ? copy.count(shownCount, totalCount) : ''}
             </p>
           </div>
         )}
+        {allSections.length > 1 && sections.length > 0 ? (
+          <NavItemsSectionStrip
+            label={copy.sections}
+            locale={locale}
+            sections={sections}
+          />
+        ) : null}
         {query && shownCount === 0 ? (
           <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed px-6 py-12 text-center">
             <div className="flex max-w-full flex-col gap-1">
-              <p className="font-medium text-sm wrap-anywhere">
+              <p className="text-sm font-medium wrap-anywhere">
                 {copy.empty(query)}
               </p>
               <p className="text-sm text-pretty text-muted-foreground">
@@ -430,14 +325,20 @@ export function NavItemsGrid({
               sectionIndex === 0 &&
               Boolean(pageTitle) &&
               groupTitle === pageTitle;
-            const groupId = group.title?.toLowerCase().replaceAll(' ', '-');
+            const groupId = getNavSectionId(group);
 
             return (
-              <div key={group.title ?? group.items?.[0]?.href}>
+              <section key={group.title ?? group.items?.[0]?.href}>
                 {group.title && !hideDuplicateHeading && (
-                  <H3 id={groupId} className="mt-0 mb-4 scroll-mt-20">
-                    <span className="relative">
+                  <h2
+                    id={groupId}
+                    className="group mb-4 scroll-mt-30 font-heading text-xl font-semibold tracking-tight text-balance"
+                  >
+                    <span className="relative inline-flex items-baseline gap-2">
                       {groupTitle}
+                      <span className="text-sm font-normal tracking-normal text-muted-foreground tabular-nums">
+                        {cards.length}
+                      </span>
                       <a
                         aria-label={copy.anchor(groupTitle ?? group.title)}
                         className="absolute top-1/2 left-full ml-1.5 -translate-y-1/2 rounded-sm p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
@@ -446,7 +347,7 @@ export function NavItemsGrid({
                         <Icons.pragma aria-hidden className="size-4" />
                       </a>
                     </span>
-                  </H3>
+                  </h2>
                 )}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {cards.map((item) => (
@@ -457,10 +358,11 @@ export function NavItemsGrid({
                     />
                   ))}
                 </div>
-              </div>
+              </section>
             );
           })}
         </div>
+        {footer}
       </div>
     </div>
   );

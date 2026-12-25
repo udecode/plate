@@ -33,7 +33,7 @@ export function PickerTrigger({
   return (
     <MenuPrimitive.MenuTrigger
       className={cn(
-        'relative w-full min-w-0 cursor-pointer touch-manipulation rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-left ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none select-none hover:bg-white/[0.07] hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-default disabled:opacity-50 data-open:bg-white/10 data-open:ring-white/25 pointer-coarse:min-h-11',
+        'relative w-full min-w-0 cursor-pointer touch-manipulation rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-left ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none select-none hover:bg-white/[0.07] hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-default disabled:opacity-50 data-open:bg-white/10 data-open:ring-white/25 pointer-coarse:min-h-11',
         className
       )}
       render={(triggerProps) => (

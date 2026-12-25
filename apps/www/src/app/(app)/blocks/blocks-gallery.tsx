@@ -10,7 +10,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group';
-import { isEditableEventTarget } from '@/lib/is-editable-target';
+import { useSlashFocus } from '@/hooks/use-slash-focus';
 import { getRetiredDemoAlias } from '@/lib/retired-demo-aliases';
 
 import {
@@ -99,6 +99,8 @@ function BlocksGalleryContent({
   const inputRef = React.useRef<HTMLInputElement>(null);
   const tabRef = React.useRef(tab);
 
+  useSlashFocus(inputRef);
+
   React.useEffect(() => {
     tabRef.current = tab;
   }, [tab]);
@@ -135,34 +137,6 @@ function BlocksGalleryContent({
     setQuery(value);
     setDemoTopic('all');
   };
-
-  // The site command menu also opens on `/` from a document listener, so this
-  // page claims the key in the capture phase. Docs search keeps Cmd/Ctrl+K.
-  React.useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key !== '/' ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        isEditableEventTarget(event) ||
-        (event.target instanceof Element &&
-          event.target.closest('[role="dialog"]'))
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-      event.stopPropagation();
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    };
-
-    window.addEventListener('keydown', onKeyDown, { capture: true });
-
-    return () =>
-      window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, []);
 
   React.useEffect(() => {
     const openHash = (behavior: ScrollBehavior) => {

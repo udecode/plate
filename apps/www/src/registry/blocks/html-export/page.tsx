@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { cva } from 'class-variance-authority';
 import type { Metadata } from 'next';
 import type { EditorDocumentValue } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
@@ -13,6 +12,7 @@ import {
   EditorClient,
   EditorViewClient,
   ExportHtmlButton,
+  HtmlExportPanes,
   HtmlIframe,
 } from '@/registry/components/editor/html-export';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
@@ -56,12 +56,13 @@ const createHtmlDocument = ({
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=JetBrains+Mono:wght@400..700&display=swap"
       rel="stylesheet"
     />
     <style>
       :root {
         --font-sans: 'Inter', 'Inter Fallback';
+        --font-heading: 'Inter', 'Inter Fallback';
         --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback';
       }
     </style>
@@ -97,34 +98,28 @@ export default async function HtmlExportBlock() {
   });
 
   return (
-    <div className="grid grid-cols-3 px-4">
-      <div className="p-2">
-        <h3 className={headingVariants()}>Editor</h3>
-        <EditorClient value={createValue()} />
-      </div>
-
-      <div className="p-2">
-        <h3 className={headingVariants()}>EditorView</h3>
-        <EditorViewClient value={createValue()} />
-      </div>
-
-      <div className="relative p-2">
-        <h3 className={headingVariants()}>HTML Iframe</h3>
+    <div className="flex h-dvh min-w-0 flex-col bg-background">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4">
+        <h1 className="truncate text-sm font-medium">
+          One value, three outputs
+        </h1>
         <ExportHtmlButton
-          className="absolute top-10 right-0"
+          className="shrink-0"
           html={html}
           serverTheme={theme}
         />
-        <HtmlIframe
-          className="h-[7500px] w-full"
-          html={html}
-          serverTheme={theme}
-        />
-      </div>
+      </header>
+      <HtmlExportPanes
+        editor={<EditorClient value={createValue()} />}
+        html={
+          <HtmlIframe
+            className="block size-full"
+            html={html}
+            serverTheme={theme}
+          />
+        }
+        view={<EditorViewClient value={createValue()} />}
+      />
     </div>
   );
 }
-
-const headingVariants = cva(
-  'group mt-8 scroll-m-20 font-heading font-semibold text-xl tracking-tight'
-);

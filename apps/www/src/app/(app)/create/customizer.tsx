@@ -135,7 +135,7 @@ export function Customizer({
         data-slot="card"
       >
         <div
-          className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3"
+          className="no-scrollbar flex min-h-0 flex-1 scroll-fade-b flex-col gap-3 overflow-y-auto p-3"
           data-slot="card-content"
         >
           <section className="flex flex-col gap-2">

@@ -378,8 +378,11 @@
   mask-repeat: no-repeat;
 
   @supports (animation-timeline: scroll()) {
+    /* Lightning CSS folds a literal timeline into the animation shorthand,
+       which browsers reject. A variable keeps the two declarations apart. */
+    --_scroll-fade-timeline: scroll(self y);
     animation: scroll-fade-reveal-b 1ms ease-in-out;
-    animation-timeline: scroll(self y);
+    animation-timeline: var(--_scroll-fade-timeline);
     animation-range: calc(
         100% - var(--scroll-fade-reveal, calc(var(--spacing) * 24))
       )

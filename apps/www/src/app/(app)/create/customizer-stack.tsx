@@ -205,7 +205,7 @@ export function EditorGrid({
             key={item.name}
             aria-pressed={active}
             className={cn(
-              'h-8 cursor-pointer truncate rounded-lg px-2.5 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/40',
+              'h-8 cursor-pointer truncate rounded-lg px-2.5 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/80',
               active
                 ? 'bg-white/16 font-medium text-white shadow-xs ring-1 ring-white/25'
                 : 'text-neutral-300 hover:bg-white/[0.06] hover:text-white'

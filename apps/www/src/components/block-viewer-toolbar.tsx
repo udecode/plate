@@ -32,7 +32,13 @@ import {
 const isInstallable = ({ meta }: BlockViewerContext['item']) =>
   !meta?.src && !meta?.isPro && meta?.registry !== false;
 
-function InstallCommandButton({ inline = false }: { inline?: boolean }) {
+function InstallCommandButton({
+  className,
+  inline = false,
+}: {
+  className?: string;
+  inline?: boolean;
+}) {
   const { item } = useBlockViewer();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const command = getRegistryInstallCommand(item.name);
@@ -44,7 +50,8 @@ function InstallCommandButton({ inline = false }: { inline?: boolean }) {
         'shadow-none',
         inline
           ? 'size-7 text-muted-foreground'
-          : 'max-w-full min-w-0 gap-1 px-2'
+          : 'max-w-full min-w-0 gap-1.5 px-2.5',
+        className
       )}
       size={inline ? 'icon' : 'sm'}
       title={command}
@@ -54,9 +61,9 @@ function InstallCommandButton({ inline = false }: { inline?: boolean }) {
         copyToClipboard(getRegistryClipboardInstallCommand(item.name));
       }}
     >
-      <Icon className={cn('shrink-0', inline && 'size-3.5')} />
+      <Icon className={cn('shrink-0', inline ? 'size-3.5' : 'size-3.5')} />
       <span className="sr-only">Copy install command</span>
-      {!inline && <span className="hidden truncate lg:inline">{command}</span>}
+      {!inline && <span className="truncate font-mono text-xs">{command}</span>}
     </Button>
   );
 }
@@ -86,8 +93,10 @@ export function BlockViewerToolbar() {
     item.meta?.src?.replace('?iframe=true', '') ?? `/view/${item.name}`;
   const description = item.meta?.descriptionSrc ?? previewUrl;
 
+  const hasDescription = Boolean(item.description);
+
   return (
-    <div className="flex w-full items-center gap-2 pl-2 md:pr-6">
+    <div className="flex w-full items-center gap-2 sm:pl-2 md:pr-6">
       <Tabs
         className="hidden shrink-0 sm:flex"
         value={view}
@@ -107,17 +116,29 @@ export function BlockViewerToolbar() {
         </TabsList>
       </Tabs>
 
-      <Separator orientation="vertical" className="mx-2 hidden h-4! sm:flex" />
+      {hasDescription ? (
+        <>
+          <Separator
+            orientation="vertical"
+            className="mx-2 hidden h-4! sm:flex"
+          />
 
-      <Link
-        className="text-sm font-medium underline-offset-2 hover:underline"
-        href={toLinkHref(description)}
-        target={description.startsWith('/') ? '_self' : '_blank'}
+          <Link
+            className="min-w-0 truncate text-sm font-medium underline-offset-2 hover:underline"
+            href={toLinkHref(description)}
+            target={description.startsWith('/') ? '_self' : '_blank'}
+          >
+            {item.description}
+          </Link>
+        </>
+      ) : null}
+
+      <div
+        className={cn(
+          'flex min-w-0 items-center gap-2',
+          hasDescription ? 'ml-auto' : 'w-full sm:ml-auto sm:w-auto'
+        )}
       >
-        {item.description}
-      </Link>
-
-      <div className="ml-auto flex min-w-0 items-center gap-2">
         <div className="hidden h-8 items-center gap-1.5 rounded-md border p-[3px] shadow-none lg:flex">
           <ToggleGroup
             className="gap-1 *:data-[slot=toggle-group-item]:size-6! *:data-[slot=toggle-group-item]:rounded-sm!"
@@ -175,7 +196,11 @@ export function BlockViewerToolbar() {
             className="mx-1 hidden h-4! lg:flex"
           />
         )}
-        {installable && <InstallCommandButton />}
+        {installable && (
+          <InstallCommandButton
+            className={cn(!hasDescription && !isPro && 'w-full sm:w-auto')}
+          />
+        )}
         {isPro && <ProCodeLink />}
       </div>
     </div>

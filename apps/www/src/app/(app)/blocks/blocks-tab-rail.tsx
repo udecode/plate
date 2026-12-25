@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 
+import { useRailOverflow } from '@/hooks/use-rail-overflow';
 import { cn } from '@/lib/utils';
 
 import {
@@ -11,21 +12,6 @@ import {
   getTabCount,
 } from './blocks-catalog';
 import type { BlocksLocale } from './blocks-gallery-copy';
-
-type RailOverflow = 'both' | 'left' | 'none' | 'right';
-
-function getRailOverflow(rail: HTMLElement): RailOverflow {
-  const left = rail.scrollLeft > 1;
-  const right = rail.scrollLeft < rail.scrollWidth - rail.clientWidth - 1;
-
-  if (left && right) return 'both';
-  if (left) return 'left';
-
-  return right ? 'right' : 'none';
-}
-
-const useIsomorphicLayoutEffect =
-  typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect;
 
 export function BlocksTabRail({
   filtering,
@@ -38,28 +24,8 @@ export function BlocksTabRail({
   tab: BlockTab;
   onSelect: (tab: BlockTab) => void;
 }) {
-  const [overflow, setOverflow] = React.useState<RailOverflow>('none');
   const railRef = React.useRef<HTMLDivElement>(null);
-
-  useIsomorphicLayoutEffect(() => {
-    const rail = railRef.current;
-    const update = () => {
-      if (rail) setOverflow(getRailOverflow(rail));
-    };
-
-    update();
-
-    const observer = new ResizeObserver(update);
-
-    if (rail) observer.observe(rail);
-    if (rail?.firstElementChild) observer.observe(rail.firstElementChild);
-    rail?.addEventListener('scroll', update, { passive: true });
-
-    return () => {
-      observer.disconnect();
-      rail?.removeEventListener('scroll', update);
-    };
-  }, []);
+  const overflow = useRailOverflow(railRef);
 
   // Scroll only the rail so a tab switch never moves the page vertically.
   React.useEffect(() => {

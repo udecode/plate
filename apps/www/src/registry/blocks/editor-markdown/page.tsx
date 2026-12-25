@@ -48,7 +48,7 @@ export default function Page() {
   const [markdown, setMarkdown] = React.useState(INITIAL_MARKDOWN);
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col justify-center p-4 sm:p-6 md:p-10">
+    <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col justify-center p-4 sm:p-6 md:px-10 md:py-8">
       <MarkdownEditor
         className="h-[min(760px,calc(100dvh-4rem))]"
         value={markdown}

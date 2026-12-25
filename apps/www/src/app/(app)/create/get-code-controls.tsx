@@ -265,8 +265,7 @@ export function OutputControls({
             })}
           </ChipGroup>
           <p className="text-xs text-muted-foreground">
-            Prompt-only: coding agent installs @plate/* kits and wires them via
-            skills/plate.
+            Your coding agent adds these kits when it runs the prompt.
           </p>
         </div>
       )}

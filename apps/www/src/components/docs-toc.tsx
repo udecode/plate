@@ -11,6 +11,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useActiveHeading } from '@/hooks/use-active-heading';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 
@@ -25,7 +26,6 @@ const i18n = {
   },
 } as const;
 
-const HEADING_TOP_OFFSET_PX = 128;
 const SCROLL_TO_TOP_THRESHOLD_PX = 400;
 
 function useScrolledPast(thresholdPx: number) {
@@ -54,70 +54,6 @@ function useScrolledPast(thresholdPx: number) {
   }, [thresholdPx]);
 
   return scrolledPast;
-}
-
-function useActiveItem(itemIds: string[]) {
-  const [activeId, setActiveId] = React.useState<string | null>(
-    itemIds[0] ?? null
-  );
-
-  React.useEffect(() => {
-    if (itemIds.length === 0) return undefined;
-
-    let frame = 0;
-
-    const updateActive = () => {
-      frame = 0;
-      const hashId = window.location.hash.replace(/^#/, '');
-      const isAtPageBottom =
-        document.documentElement.scrollHeight > window.innerHeight + 2 &&
-        window.innerHeight + window.scrollY >=
-          document.documentElement.scrollHeight - 2;
-      let nextActive: string | null = null;
-
-      if (isAtPageBottom) {
-        nextActive = itemIds.at(-1) ?? null;
-      } else {
-        for (const id of itemIds) {
-          const el = document.getElementById(id);
-          if (!el) continue;
-
-          if (el.getBoundingClientRect().top <= HEADING_TOP_OFFSET_PX) {
-            nextActive = id;
-          } else {
-            break;
-          }
-        }
-      }
-
-      if (!nextActive && hashId && itemIds.includes(hashId)) {
-        nextActive = hashId;
-      }
-
-      setActiveId(nextActive ?? itemIds[0] ?? null);
-    };
-
-    const scheduleUpdate = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(updateActive);
-    };
-
-    scheduleUpdate();
-    window.addEventListener('scroll', scheduleUpdate, { passive: true });
-    window.addEventListener('resize', scheduleUpdate, { passive: true });
-    window.addEventListener('hashchange', scheduleUpdate);
-
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      window.removeEventListener('scroll', scheduleUpdate);
-      window.removeEventListener('resize', scheduleUpdate);
-      window.removeEventListener('hashchange', scheduleUpdate);
-    };
-  }, [itemIds]);
-
-  if (itemIds.length === 0) return null;
-
-  return activeId && itemIds.includes(activeId) ? activeId : itemIds[0];
 }
 
 function scrollToTop() {
@@ -226,7 +162,7 @@ export function DocsTableOfContents({
     () => visibleToc.map((item) => item.url.replace('#', '')),
     [visibleToc]
   );
-  const activeHeading = useActiveItem(itemIds);
+  const activeHeading = useActiveHeading(itemIds);
   const showScrollToTop = useScrolledPast(SCROLL_TO_TOP_THRESHOLD_PX);
 
   React.useEffect(() => {

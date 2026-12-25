@@ -257,7 +257,7 @@ export function getPickerRows({
 }
 
 const PRO_LINK =
-  'inline-flex items-center font-medium transition-colors outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/40 motion-reduce:transition-none max-md:h-11 max-md:px-2.5';
+  'inline-flex items-center font-medium transition-colors outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/80 motion-reduce:transition-none max-md:h-11 max-md:px-2.5';
 
 /** Links the rail and the phone sheet to the live Pro templates. */
 export function ProBridge() {
@@ -338,7 +338,7 @@ export function LockButton({
       aria-label={`Lock ${label}`}
       aria-pressed={locked}
       className={cn(
-        'absolute top-1/2 right-8 z-10 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md opacity-0 transition-[color,background-color,opacity] outline-none group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/40 data-[locked=true]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100',
+        'absolute top-1/2 right-8 z-10 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md opacity-0 transition-[color,background-color,opacity] outline-none group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/80 data-[locked=true]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100',
         locked
           ? 'bg-white/14 text-white ring-1 ring-white/20'
           : 'text-neutral-400 hover:bg-white/10 hover:text-white'

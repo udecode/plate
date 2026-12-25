@@ -1,9 +1,9 @@
-import React, { Suspense } from 'react';
-
 import type { Metadata } from 'next';
+import React, { Suspense } from 'react';
 
 import { createDocsIndexMetadata } from '@/app/(app)/docs/[[...slug]]/doc-page';
 import { NavItemsGrid } from '@/app/(app)/docs/[[...slug]]/nav-items-grid';
+import { BlocksCallout } from '@/app/(app)/docs/examples/blocks-callout';
 import { getDocsCategoryGroupsWithDescriptions } from '@/lib/docs-page-tree';
 
 export const metadata: Metadata = createDocsIndexMetadata({
@@ -17,6 +17,7 @@ export default function ExamplesPage() {
     <Suspense fallback={null}>
       <NavItemsGrid
         category="example"
+        footer={<BlocksCallout locale="en" />}
         groups={getDocsCategoryGroupsWithDescriptions('example')}
       />
     </Suspense>

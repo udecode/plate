@@ -364,7 +364,7 @@ function CreateClientInner({
                       // All six fit a 390px phone, and narrower ones scroll and fade.
                       'inline-flex h-8 w-full items-center justify-center rounded-md px-2 transition-colors',
                       active
-                        ? 'bg-secondary text-foreground ring-1 ring-foreground/20'
+                        ? 'bg-secondary text-foreground'
                         : 'text-muted-foreground group-hover:bg-muted group-hover:text-foreground'
                     )}
                   >

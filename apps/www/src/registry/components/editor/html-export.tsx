@@ -1,11 +1,13 @@
 'use client';
 
+import { DownloadIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import type { InitialValue } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { Editor, EditorView } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { useObjectUrl } from '@/registry/hooks/use-object-url';
@@ -79,16 +81,78 @@ export function ExportHtmlButton({
   const url = useObjectUrl(blob);
 
   return (
-    <Button asChild className={className}>
+    <Button asChild className={className} size="sm">
       <a
         aria-label="Export HTML"
         download="editor-export.html"
         href={url ?? undefined}
         rel="noopener noreferrer"
       >
+        <DownloadIcon aria-hidden />
         Export HTML
       </a>
     </Button>
+  );
+}
+
+const PANES = [
+  { label: 'Editor', name: 'editor', note: 'Read-only editor' },
+  { label: 'EditorView', name: 'view', note: 'Static preview' },
+  { label: 'HTML Iframe', name: 'html', note: 'Exported file' },
+] as const;
+
+type PaneName = (typeof PANES)[number]['name'];
+
+/** Shows every pane side by side, or one at a time when they cannot fit. */
+export function HtmlExportPanes(props: Record<PaneName, React.ReactNode>) {
+  const [active, setActive] = React.useState<PaneName>('editor');
+
+  return (
+    <div className="@container flex min-h-0 flex-1 flex-col">
+      <div
+        aria-label="Output"
+        className="flex shrink-0 gap-1 border-b p-1.5 @4xl:hidden"
+        role="group"
+      >
+        {PANES.map(({ label, name }) => (
+          <Button
+            key={name}
+            aria-pressed={active === name}
+            className="min-w-0 flex-1 px-2 text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground pointer-coarse:h-10"
+            size="sm"
+            variant="ghost"
+            onClick={() => setActive(name)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      <div className="grid min-h-0 flex-1 @4xl:grid-cols-3 @4xl:divide-x">
+        {PANES.map(({ label, name, note }) => (
+          <section
+            key={name}
+            aria-label={label}
+            className={cn(
+              'flex min-h-0 min-w-0 flex-col',
+              active !== name && '@max-4xl:hidden'
+            )}
+          >
+            <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-muted/30 px-4 text-xs @max-4xl:hidden">
+              <h2 className="shrink-0 font-medium">{label}</h2>
+              <span className="truncate text-muted-foreground">{note}</span>
+            </div>
+            <div
+              className={cn(
+                'min-h-0 flex-1 overflow-y-auto overscroll-contain',
+                name !== 'html' && 'px-[clamp(24px,12.5%,64px)] pb-10'
+              )}
+            >
+              {props[name]}
+            </div>
+          </section>
+        ))}
+      </div>
+    </div>
   );
 }
 
