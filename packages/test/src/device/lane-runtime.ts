@@ -1,35 +1,27 @@
-import { test as base, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 
-import { READY_TIMEOUT_MS } from '../playwright/constants';
-import { createEditorGet, snapshotEditor } from '../playwright/editor-reads';
-import { createEditorAssertions } from '../playwright/harness-assertions';
-import {
-  readBrowserNativeEventTraceSeq,
-  startBrowserNativeEventTrace,
-  takeBrowserNativeEventTrace,
-} from '../playwright/native-event-trace';
 import type { BrowserRuntimeErrorRecorder } from '../playwright/runtime-errors';
-import { hasSelectionHandle } from '../playwright/selection-handle';
-import { takeSelectionSnapshotForRoot } from '../playwright/selection-snapshots';
-import type {
-  BrowserEditorHarness,
-  BrowserNativeEventTraceEntry,
-  EditorRoot,
-  SelectionPoint,
-} from '../playwright/types';
+import type { BrowserNativeEventTraceEntry } from '../playwright/types';
 import type { DeviceLanguage } from './android';
 import {
   measureQueryTapTarget,
   readCaretRect,
   readEditableDomSnapshot,
-  readEditorPointRect,
   readFocusSnapshot,
   readScrollSnapshot,
   readToolbarRect,
   readViewportMetrics,
-  resolveEditorTextPoint,
   scrollDevicePage,
 } from './lane-dom';
+import {
+  createDeviceEditorHarness,
+  type DeviceEditorHarness,
+  openDeviceEditor,
+} from './lane-runtime-editor';
+import {
+  assertKnownDeviceFailure,
+  createDeviceTraceSession,
+} from './lane-runtime-witness';
 import type {
   DeviceEditableDomSnapshot,
   DeviceFocusSnapshot,
@@ -46,11 +38,9 @@ import type {
   DeviceToolbar,
   DeviceViewportSnapshot,
 } from './lane-types';
-import {
-  type DeviceWitnessStep,
-  type DeviceWitnessViolation,
-  judgeDeviceWitness,
-} from './witness';
+import type { DeviceWitnessStep, DeviceWitnessViolation } from './witness';
+
+export type { DeviceEditorHarness } from './lane-runtime-editor';
 
 export type DeviceKeyboard = DeviceLane['keyboard'] & {
   forgetPage: () => void;
@@ -73,38 +63,7 @@ export type DeviceDriver = {
 };
 
 const ANY_EDITOR_ROOT = '[data-editor="true"]';
-const EDITOR_ROOT = `${ANY_EDITOR_ROOT}[contenteditable="true"]`;
 const WWW_READY_TIMEOUT_MS = 60_000;
-
-const TRACED_EVENTS = [
-  'keydown',
-  'pointerdown',
-  'beforeinput',
-  'input',
-  'compositionstart',
-  'compositionupdate',
-  'compositionend',
-] as const;
-
-const sleep = (ms: number) =>
-  new Promise((resolveSleep) => {
-    setTimeout(resolveSleep, ms);
-  });
-
-export type DeviceEditorHarness = Pick<
-  BrowserEditorHarness,
-  'assert' | 'get' | 'snapshot'
-> & {
-  childRoot: (key: string) => DeviceEditorHarness;
-  rectAt: (point: SelectionPoint) => Promise<DeviceRectSnapshot | null>;
-  selection: Pick<BrowserEditorHarness['selection'], 'get'>;
-  touch: {
-    doubleTap: (point: SelectionPoint) => Promise<void>;
-    press: (point: SelectionPoint, ms?: number) => Promise<void>;
-    pressPastEnd: (path: number[], ms?: number) => Promise<void>;
-    tap: (point: SelectionPoint) => Promise<void>;
-  };
-};
 
 export type DeviceLane = {
   copy: (text: string) => Promise<void>;
@@ -191,83 +150,24 @@ export const createDeviceLane = ({
   driver: DeviceDriver;
   state: DeviceRunState;
 }) => {
-  const pages: Array<{
-    events: BrowserNativeEventTraceEntry[];
-    steps: DeviceWitnessStep[];
-  }> = [];
-  let steps: DeviceWitnessStep[] = [];
-  let root: EditorRoot | null = null;
   const ios = state.platform === 'ios';
+  const session = createDeviceTraceSession(state.platform);
+  const keyboard = driver.keyboard({
+    gesture: session.gesture,
+    steps: session.steps,
+    trace: session.trace,
+  });
 
-  const lastSeq = async () => (root ? readBrowserNativeEventTraceSeq(root) : 0);
-
-  const trace = async () => {
-    if (!root) return [];
-
-    const { entries } = await takeBrowserNativeEventTrace(root);
-
-    return entries;
-  };
-
-  // Each gesture owns the sequence range from its first event until input
-  // stays quiet, so a slow event cannot slip into the next step's window.
-  const gesture: DeviceGesture = async (step, act) => {
-    const seqStart = (await lastSeq()) + 1;
-    const made = (await act()) ?? step;
-
-    let last = seqStart - 1;
-    let quietSince = Date.now();
-    const deadline = Date.now() + 4000;
-
-    while (Date.now() < deadline) {
-      await sleep(100);
-
-      const seq = await lastSeq();
-
-      if (seq !== last) {
-        last = seq;
-        quietSince = Date.now();
-      } else if (Date.now() - quietSince >= 400) {
-        break;
-      }
-    }
-
-    steps.push({ ...made, seqEnd: last + 1, seqStart });
-  };
-
-  const keyboard = driver.keyboard({ gesture, steps: () => steps, trace });
-
-  // A new page restarts the trace's seq, so each page is judged on its own.
   const leavePage = async () => {
-    if (root) pages.push({ events: await trace(), steps });
-    steps = [];
-    root = null;
+    await session.leavePage();
     keyboard.forgetPage();
-  };
-
-  const startTrace = async (target: EditorRoot) => {
-    root = target;
-    await startBrowserNativeEventTrace(target, {
-      events: TRACED_EVENTS,
-      maxEntries: 10_000,
-    });
-  };
-
-  const pointFor = async (
-    editorRoot: EditorRoot,
-    path: number[],
-    target: number | 'past-end'
-  ) => {
-    await driver.screen.settle();
-
-    return resolveEditorTextPoint(editorRoot, path, target, ios);
   };
 
   const contentTouch = (
     label: string,
     css: DevicePoint,
     act: (point: DevicePoint) => Promise<void>
-  ) => gesture({ kind: 'content', label, target: css }, () => act(css));
+  ) => session.gesture({ kind: 'content', label, target: css }, () => act(css));
 
   const tapQuery = async (
     label: string,
@@ -286,116 +186,19 @@ export const createDeviceLane = ({
     await contentTouch(label, center, driver.screen.tap);
   };
 
-  const editorFor = (query: DeviceQuery, name = ''): DeviceEditorHarness => {
-    const editorRoot = driver.page.find(query);
-    const get = createEditorGet(editorRoot);
-    const touchText = async (
-      verb: string,
-      path: number[],
-      target: number | 'past-end',
-      act: (point: DevicePoint) => Promise<void>
-    ) => {
-      const at = `${name}${path.join(',')}`;
-      const css = await pointFor(editorRoot, path, target);
-
-      if (!css) throw new Error(`No rendered text at ${at}.`);
-      await contentTouch(`${verb} ${at}:${target}`, css, act);
-    };
-
-    return {
-      assert: {
-        ...createEditorAssertions(editorRoot, get),
-        placeholderVisible: async (visible = true) => {
-          await expect
-            .poll(() =>
-              editorRoot.evaluate((element) => {
-                const placeholder = element.querySelector(
-                  '[data-editor-placeholder="true"]'
-                );
-                const rect = placeholder?.getBoundingClientRect();
-
-                return (
-                  !!rect &&
-                  rect.width > 0 &&
-                  rect.height > 0 &&
-                  getComputedStyle(placeholder as Element).visibility !==
-                    'hidden'
-                );
-              }, undefined)
-            )
-            .toBe(visible);
-        },
-        text: async (text) => {
-          await expect
-            .poll(() => get.text())
-            .toEqual(
-              typeof text === 'string'
-                ? expect.stringContaining(text)
-                : expect.stringMatching(text)
-            );
-        },
-      },
-      childRoot: (key) =>
-        editorFor(
-          {
-            css: `[data-editor="true"][data-editor-root="${key}"]`,
-            within: query,
-          },
-          `${key} `
-        ),
-      get,
-      rectAt: (point) => readEditorPointRect(editorRoot, point),
-      selection: { get: () => takeSelectionSnapshotForRoot(editorRoot) },
-      snapshot: () => snapshotEditor(editorRoot),
-      touch: {
-        doubleTap: (point) =>
-          touchText(
-            'double-tap',
-            point.path,
-            point.offset,
-            driver.screen.doubleTap
-          ),
-        press: (point, ms = 600) =>
-          touchText('press', point.path, point.offset, (css) =>
-            driver.screen.press(css, ms)
-          ),
-        pressPastEnd: (path, ms = 600) =>
-          touchText('press', path, 'past-end', (css) =>
-            driver.screen.press(css, ms)
-          ),
-        tap: (point) =>
-          touchText('tap', point.path, point.offset, driver.screen.tap),
-      },
-    };
+  const editorContext = {
+    contentTouch,
+    ios,
+    page: driver.page,
+    screen: driver.screen,
   };
 
-  const openEditor = async (url: string, timeout = READY_TIMEOUT_MS) => {
-    await leavePage();
-    await driver.page.open(url);
-
-    const query = { css: EDITOR_ROOT };
-    const body = driver.page.find({ css: 'body' });
-    const editorRoot = driver.page.find(query);
-
-    await expect
-      .poll(
-        async () =>
-          (await body.evaluate(
-            (element, selector) =>
-              (element.querySelector(selector)?.getClientRects().length ?? 0) >
-              0,
-            EDITOR_ROOT
-          )) && (await hasSelectionHandle(editorRoot)),
-        {
-          message: 'The editor never showed with its browser handle installed.',
-          timeout,
-        }
-      )
-      .toBe(true);
-    await driver.screen.afterLoad();
-    await startTrace(editorRoot);
-    return editorFor(query);
-  };
+  const openEditor = (url: string, timeout?: number) =>
+    openDeviceEditor(
+      { ...editorContext, leavePage, startTrace: session.startTrace },
+      url,
+      timeout
+    );
 
   const bodyRoot = () => driver.page.find({ css: 'body' });
 
@@ -459,7 +262,7 @@ export const createDeviceLane = ({
       await leavePage();
       await driver.page.open(url);
       await driver.screen.afterLoad();
-      await startTrace(bodyRoot());
+      await session.startTrace(bodyRoot());
     },
     openControl: async () => {
       await lane.open(`${state.appURL}/ime-control.html`);
@@ -481,7 +284,11 @@ export const createDeviceLane = ({
       };
     },
     editorAt: (index) =>
-      editorFor({ css: ANY_EDITOR_ROOT, index }, `editor ${index + 1} `),
+      createDeviceEditorHarness(
+        editorContext,
+        { css: ANY_EDITOR_ROOT, index },
+        `editor ${index + 1} `
+      ),
     editorCount: () =>
       bodyRoot().evaluate(
         (element, selector) => element.querySelectorAll(selector).length,
@@ -495,55 +302,7 @@ export const createDeviceLane = ({
       }
       return openEditor(`${state.wwwURL}${path}`, WWW_READY_TIMEOUT_MS);
     },
-    knownFailure: async ({ desired, issue, name, observed, read }) => {
-      const same = (left: unknown, right: unknown) =>
-        JSON.stringify(left) === JSON.stringify(right);
-      // The keyboard can still be committing when the last tap settles, and
-      // the known value can pass through on the way to the desired one, so
-      // classify only a value that held for 500 ms.
-      let value = await read();
-      let stableSince = Date.now();
-      let settled = false;
-
-      for (const deadline = Date.now() + 3000; Date.now() < deadline;) {
-        await sleep(100);
-
-        const next = await read();
-
-        if (!same(next, value)) {
-          value = next;
-          stableSince = Date.now();
-          settled = false;
-        } else if (Date.now() - stableSince >= 500) {
-          settled = true;
-          if (same(value, desired) || same(value, observed)) break;
-        }
-      }
-
-      if (!settled) {
-        throw new Error(
-          `"${name}" never held one value for 500 ms; last read ${JSON.stringify(value)}.`
-        );
-      }
-      if (same(value, desired)) {
-        throw new Error(
-          `The known failure "${name}" no longer reproduces; close ${issue} and assert the desired behavior.`
-        );
-      }
-      if (!same(value, observed)) {
-        throw new Error(
-          `"${name}" read ${JSON.stringify(value)}, neither the desired ${JSON.stringify(desired)} nor the known failure ${JSON.stringify(observed)}.`
-        );
-      }
-      const description = `${name} (${issue}): read ${JSON.stringify(value)}, desired ${JSON.stringify(desired)}`;
-
-      // The list reporter prints test output but not annotations.
-      process.stdout.write(`known product failure: ${description}\n`);
-      base.info().annotations.push({
-        description,
-        type: 'known-product-failure',
-      });
-    },
+    knownFailure: assertKnownDeviceFailure,
     platform: state.platform,
     read: {
       caret: () => readCaretRect(bodyRoot()),
@@ -559,14 +318,15 @@ export const createDeviceLane = ({
       }),
     },
     scroll: (dy, target = 'page') => scrollDevicePage(bodyRoot(), dy, target),
-    steps: () => steps,
+    steps: session.steps,
     system: {
-      back: () => gesture({ kind: 'back', label: 'back' }, driver.system.back),
+      back: () =>
+        session.gesture({ kind: 'back', label: 'back' }, driver.system.back),
     },
     tapStrip: keyboard.strip,
     touch: {
       swipe: (from, to) =>
-        gesture({ kind: 'content', label: 'swipe', target: from }, () =>
+        session.gesture({ kind: 'content', label: 'swipe', target: from }, () =>
           driver.screen.swipe(from, to)
         ),
       tapButton: (name) => tapQuery(`tap button ${name}`, { button: name }),
@@ -589,8 +349,9 @@ export const createDeviceLane = ({
           y: match.box[1] + match.box[3] / 2,
         };
 
-        await gesture({ kind: 'phone', label: `phone ${match.name}` }, () =>
-          driver.screen.tapScreen(point)
+        await session.gesture(
+          { kind: 'phone', label: `phone ${match.name}` },
+          () => driver.screen.tapScreen(point)
         );
 
         return match.name;
@@ -604,18 +365,9 @@ export const createDeviceLane = ({
           within: { toolbar },
         }),
     },
-    trace,
+    trace: session.trace,
     www: state.wwwURL,
-    witness: async () => {
-      const all = [...pages, { events: await trace(), steps }];
-
-      return {
-        pages: all,
-        violations: all.flatMap((judged) =>
-          judgeDeviceWitness({ ...judged, platform: state.platform })
-        ),
-      };
-    },
+    witness: session.witness,
   };
 
   return lane;
