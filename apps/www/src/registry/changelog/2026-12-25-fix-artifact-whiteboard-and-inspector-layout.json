@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-fix-artifact-whiteboard-and-inspector-layout",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-fix-artifact-whiteboard-and-inspector-layout.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix whiteboard canvas height and design inspector Radius alignment",
+  "targets": [
+    {
+      "name": "artifact-whiteboard",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-whiteboard.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-ux",
+      "files": ["apps/www/src/registry/components/editor/artifact-ux.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-artifact-whiteboard-fix-canvas-height-design-74fe036f",
+      "kind": "fix",
+      "summary": "Fix whiteboard canvas height and design inspector Radius alignment",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["artifact-whiteboard", "artifact-ux"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-fix-artifact-whiteboard-and-inspector-layout",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

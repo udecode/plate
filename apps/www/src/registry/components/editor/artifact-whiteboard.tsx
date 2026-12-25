@@ -309,7 +309,7 @@ function WhiteboardShell({
         connectingLabel: 'Connecting whiteboard…',
         connectingSlot: 'whiteboard-connecting-state',
         contentClassName:
-          'flex min-h-[460px] flex-1 flex-col outline-none [&>*]:flex [&>*]:min-h-0 [&>*]:flex-1 [&>*]:flex-col',
+          'flex min-h-[460px] flex-1 flex-col outline-none [&>*]:flex [&>*]:min-h-0 [&>*]:flex-1 [&>*]:flex-col [&>*>*]:flex [&>*>*]:min-h-0 [&>*>*]:flex-1 [&>*>*]:flex-col',
         hasContent: hasBoard,
         messages: WHITEBOARD_STOP_MESSAGES,
         pausedTitle: 'Whiteboard sync paused',

@@ -588,7 +588,7 @@ export function ArtifactDesignInspector({
             ) : null}
           </div>
         ) : null}
-        {options.surface || options.padding ? (
+        {options.surface || options.padding || options.radius ? (
           <div className="grid grid-cols-1 gap-x-5 gap-y-2 @[560px]/inspector:grid-cols-2">
             {options.surface ? (
               <TokenRow label="Surface">
@@ -618,16 +618,16 @@ export function ArtifactDesignInspector({
                 </div>
               </TokenRow>
             ) : null}
+            {options.radius ? (
+              <TokenRow label="Radius">
+                <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
+                  {pills('radius', options.radius, activeRadius, (radius) => ({
+                    radius,
+                  }))}
+                </div>
+              </TokenRow>
+            ) : null}
           </div>
-        ) : null}
-        {options.radius ? (
-          <TokenRow label="Radius">
-            <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
-              {pills('radius', options.radius, activeRadius, (radius) => ({
-                radius,
-              }))}
-            </div>
-          </TokenRow>
         ) : null}
         {copy && onCopyChange ? (
           // Keyed on the stored text, so an undo or a prompt edit resets it.
