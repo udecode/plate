@@ -3215,7 +3215,7 @@
           "items": [
             {
               "id": "TAB-02",
-              "text": "Tabbable kit: clicking inside a void wrapper then Tab focuses its Button 1, and expanded selection Tab/Shift+Tab targets boundary void buttons"
+              "text": "Tabbable kit: clicking inside a void wrapper then Tab focuses its first control, and expanded selection Tab/Shift+Tab targets boundary void buttons"
             },
             {
               "id": "TAB-02",

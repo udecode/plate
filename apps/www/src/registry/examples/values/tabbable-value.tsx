@@ -4,120 +4,64 @@ export const tabbableValue: Value = [
   {
     type: 'heading',
     level: 2,
-    children: [
-      {
-        text: 'Tabbable',
-      },
-    ],
+    children: [{ text: 'Checkout v2 launch review' }],
   },
   {
     type: 'paragraph',
-    children: [
-      {
-        text: 'Ensure a smooth tab navigation experience within your editor with the Tabbable plugin.',
-      },
-    ],
+    children: [{ text: 'Payments team · Canary ready for sign-off.' }],
+  },
+  {
+    type: 'tabbableCard',
+    kind: 'approval',
+    children: [{ text: '' }],
+  },
+  {
+    type: 'tabbableCard',
+    kind: 'rollout',
+    phase: 'ready',
+    traffic: 10,
+    children: [{ text: '' }],
   },
   {
     type: 'paragraph',
-    children: [
-      {
-        text: 'Properly handle tab orders for void nodes, allowing for seamless navigation and interaction. Without this plugin, DOM elements inside void nodes come after the editor in the tab order.',
-      },
-    ],
-  },
-  {
-    type: 'tabbableElement',
-    children: [
-      {
-        text: '',
-      },
-    ],
-  },
-  {
-    type: 'tabbableElement',
-    children: [
-      {
-        text: '',
-      },
-    ],
-  },
-  {
-    type: 'paragraph',
-    children: [
-      {
-        text: 'Place your cursor here and try pressing tab or shift+tab.',
-      },
-    ],
+    children: [{ text: 'Pre-flight checks (lists and code keep Tab):' }],
   },
   {
     type: 'paragraph',
     indent: 1,
     listType: 'bulleted',
-    children: [
-      {
-        text: 'List item 1',
-      },
-    ],
+    children: [{ text: 'Verify Stripe webhook retries' }],
   },
   {
     type: 'paragraph',
     indent: 1,
     listType: 'bulleted',
-    children: [
-      {
-        text: 'List item 2',
-      },
-    ],
+    children: [{ text: 'Confirm Apple Pay fallback' }],
   },
   {
     type: 'paragraph',
     indent: 1,
     listType: 'bulleted',
-    children: [
-      {
-        text: 'List item 3',
-      },
-    ],
+    children: [{ text: 'Check p99 checkout latency' }],
   },
   {
     type: 'codeBlock',
-    language: 'javascript',
-    children: [
-      {
-        text: 'if (true) {\n// <- Place cursor at start of line and press tab\n}',
-      },
-    ],
+    language: 'typescript',
+    children: [{ text: 'export const flags = {\n  checkoutV2: true,\n};' }],
   },
   {
     type: 'paragraph',
-    children: [
-      {
-        text: 'In this example, lists and code blocks handle tab before Tabbable runs. You can restrict Tabbable further with the ',
-      },
-      {
-        text: 'query',
-        code: true,
-      },
-      {
-        text: ' option.',
-      },
-    ],
+    children: [{ text: 'Vote once every check passes.' }],
   },
   {
-    type: 'tabbableElement',
-    children: [
-      {
-        text: '',
-      },
-    ],
+    type: 'tabbableCard',
+    kind: 'vote',
+    ship: 4,
+    hold: 1,
+    children: [{ text: '' }],
   },
   {
     type: 'paragraph',
-    children: [
-      {
-        text: 'When you press tab at the end of the editor, the focus should go to the button below.',
-      },
-    ],
+    children: [{ text: 'Press Tab here to reach Send review.' }],
   },
 ];
