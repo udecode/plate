@@ -2143,7 +2143,10 @@ export function LiveBlockElement(
           data-slot="live-block-diff-header"
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0 truncate text-sm font-semibold">
+            <div
+              className="min-w-0 truncate text-sm font-semibold"
+              data-slot="live-block-title"
+            >
               {title}
             </div>
             <div

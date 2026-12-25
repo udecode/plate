@@ -268,21 +268,23 @@ const FRAME_RADIUS: Record<ArtifactDesignRadius, string> = {
 
 const FRAME_TONE: Record<ArtifactDesignTone, string> = {
   amber:
-    '[&_h2]:text-amber-700 [&_h3]:text-amber-700 dark:[&_h2]:text-amber-300 dark:[&_h3]:text-amber-300',
-  blue: '[&_h2]:text-blue-700 [&_h3]:text-blue-700 dark:[&_h2]:text-blue-300 dark:[&_h3]:text-blue-300',
+    '[&_h2]:text-amber-700 [&_h3]:text-amber-700 [&_[data-slot=card-title]]:text-amber-700 [&_[data-slot=live-block-title]]:text-amber-700 dark:[&_h2]:text-amber-300 dark:[&_h3]:text-amber-300 dark:[&_[data-slot=card-title]]:text-amber-300 dark:[&_[data-slot=live-block-title]]:text-amber-300',
+  blue: '[&_h2]:text-blue-700 [&_h3]:text-blue-700 [&_[data-slot=card-title]]:text-blue-700 [&_[data-slot=live-block-title]]:text-blue-700 dark:[&_h2]:text-blue-300 dark:[&_h3]:text-blue-300 dark:[&_[data-slot=card-title]]:text-blue-300 dark:[&_[data-slot=live-block-title]]:text-blue-300',
   emerald:
-    '[&_h2]:text-emerald-700 [&_h3]:text-emerald-700 dark:[&_h2]:text-emerald-300 dark:[&_h3]:text-emerald-300',
-  rose: '[&_h2]:text-rose-700 [&_h3]:text-rose-700 dark:[&_h2]:text-rose-300 dark:[&_h3]:text-rose-300',
+    '[&_h2]:text-emerald-700 [&_h3]:text-emerald-700 [&_[data-slot=card-title]]:text-emerald-700 [&_[data-slot=live-block-title]]:text-emerald-700 dark:[&_h2]:text-emerald-300 dark:[&_h3]:text-emerald-300 dark:[&_[data-slot=card-title]]:text-emerald-300 dark:[&_[data-slot=live-block-title]]:text-emerald-300',
+  rose: '[&_h2]:text-rose-700 [&_h3]:text-rose-700 [&_[data-slot=card-title]]:text-rose-700 [&_[data-slot=live-block-title]]:text-rose-700 dark:[&_h2]:text-rose-300 dark:[&_h3]:text-rose-300 dark:[&_[data-slot=card-title]]:text-rose-300 dark:[&_[data-slot=live-block-title]]:text-rose-300',
   violet:
-    '[&_h2]:text-violet-700 [&_h3]:text-violet-700 dark:[&_h2]:text-violet-300 dark:[&_h3]:text-violet-300',
+    '[&_h2]:text-violet-700 [&_h3]:text-violet-700 [&_[data-slot=card-title]]:text-violet-700 [&_[data-slot=live-block-title]]:text-violet-700 dark:[&_h2]:text-violet-300 dark:[&_h3]:text-violet-300 dark:[&_[data-slot=card-title]]:text-violet-300 dark:[&_[data-slot=live-block-title]]:text-violet-300',
   zinc: '',
 };
 
 const FRAME_ACCENT: Record<ArtifactDesignAccent, string> = {
-  blue: 'ring-2 ring-blue-500/40',
+  blue: 'ring-2 ring-blue-500/40 [--primary:var(--color-blue-600)] [--primary-foreground:var(--color-white)] [--ring:var(--color-blue-500)]',
   default: '',
-  emerald: 'ring-2 ring-emerald-500/40',
-  violet: 'ring-2 ring-violet-500/40',
+  emerald:
+    'ring-2 ring-emerald-500/40 [--primary:var(--color-emerald-700)] [--primary-foreground:var(--color-white)] [--ring:var(--color-emerald-600)]',
+  violet:
+    'ring-2 ring-violet-500/40 [--primary:var(--color-violet-600)] [--primary-foreground:var(--color-white)] [--ring:var(--color-violet-500)]',
 };
 
 /**
@@ -475,22 +477,26 @@ export function ArtifactDesignInspector({
       </button>
     ));
 
+  const diffTitle = diffs
+    .map((diff) => `${diff.token}: ${diff.before} → ${diff.after}`)
+    .join('\n');
+
   return (
     <div
       className={cn(
-        'flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg',
+        '@container/inspector flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-xl border bg-popover p-2.5 text-popover-foreground shadow-lg',
         className
       )}
       data-slot="artifact-design-inspector"
       data-state={locked ? 'locked' : 'open'}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate text-sm font-medium">{target}</span>
+        <span className="min-w-0 truncate text-xs font-medium">{target}</span>
         {diffs.length > 0 ? (
           <span
             className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-px text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-300"
             data-slot="artifact-design-overrides"
-            title="Direct edits never call the model"
+            title={diffTitle || 'Direct edits never call the model'}
           >
             {diffs.length} {diffs.length === 1 ? 'override' : 'overrides'}
           </span>
@@ -504,78 +510,115 @@ export function ArtifactDesignInspector({
             {lockedReason}
           </span>
         ) : null}
-        {onClose ? (
-          <button
-            aria-label="Close design inspector"
-            className="ms-auto grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-            onClick={onClose}
-            type="button"
-          >
-            <XIcon className="size-3.5" />
-          </button>
-        ) : null}
+        <div className="ms-auto flex shrink-0 items-center gap-1">
+          {onUndo ? (
+            <Button
+              className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+              data-slot="artifact-design-undo"
+              disabled={!canUndo || locked}
+              onClick={onUndo}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <Undo2Icon className="size-3" />
+              Undo
+            </Button>
+          ) : null}
+          {onClose ? (
+            <button
+              aria-label="Close design inspector"
+              className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={onClose}
+              type="button"
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      <div className="flex flex-col gap-2.5">
-        {options.tone ? (
-          <TokenRow label="Tone">
-            {options.tone.map((tone) => (
-              <button
-                key={tone}
-                aria-checked={activeTone === tone}
-                aria-label={`tone ${tone}`}
-                className={SWATCH}
-                disabled={locked}
-                onClick={() => onChange({ tone })}
-                role="radio"
-                title={tone}
-                type="button"
-              >
-                <span
-                  className={cn('size-4 rounded-full', TONE_SWATCH[tone])}
-                />
-              </button>
-            ))}
-          </TokenRow>
+      <div className="flex flex-col gap-2">
+        {options.tone || options.accent ? (
+          <div className="grid grid-cols-1 gap-x-5 gap-y-2 @[440px]/inspector:grid-cols-2">
+            {options.tone ? (
+              <TokenRow label="Tone">
+                {options.tone.map((tone) => (
+                  <button
+                    key={tone}
+                    aria-checked={activeTone === tone}
+                    aria-label={`tone ${tone}`}
+                    className={SWATCH}
+                    disabled={locked}
+                    onClick={() => onChange({ tone })}
+                    role="radio"
+                    title={tone}
+                    type="button"
+                  >
+                    <span
+                      className={cn('size-4 rounded-full', TONE_SWATCH[tone])}
+                    />
+                  </button>
+                ))}
+              </TokenRow>
+            ) : null}
+            {options.accent ? (
+              <TokenRow label="Accent">
+                {options.accent.map((accent) => (
+                  <button
+                    key={accent}
+                    aria-checked={activeAccent === accent}
+                    aria-label={`accent ${accent}`}
+                    className={SWATCH}
+                    disabled={locked}
+                    onClick={() => onChange({ accent })}
+                    role="radio"
+                    title={accent}
+                    type="button"
+                  >
+                    <span
+                      className={cn(
+                        'size-4 rounded-full',
+                        ACCENT_SWATCH[accent]
+                      )}
+                    />
+                  </button>
+                ))}
+              </TokenRow>
+            ) : null}
+          </div>
         ) : null}
-        {options.accent ? (
-          <TokenRow label="Accent">
-            {options.accent.map((accent) => (
-              <button
-                key={accent}
-                aria-checked={activeAccent === accent}
-                aria-label={`accent ${accent}`}
-                className={SWATCH}
-                disabled={locked}
-                onClick={() => onChange({ accent })}
-                role="radio"
-                title={accent}
-                type="button"
-              >
-                <span
-                  className={cn('size-4 rounded-full', ACCENT_SWATCH[accent])}
-                />
-              </button>
-            ))}
-          </TokenRow>
-        ) : null}
-        {options.surface ? (
-          <TokenRow label="Surface">
-            <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
-              {pills('surface', options.surface, activeSurface, (surface) => ({
-                surface,
-              }))}
-            </div>
-          </TokenRow>
-        ) : null}
-        {options.padding ? (
-          <TokenRow label="Padding">
-            <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
-              {pills('padding', options.padding, activePadding, (padding) => ({
-                padding,
-              }))}
-            </div>
-          </TokenRow>
+        {options.surface || options.padding ? (
+          <div className="grid grid-cols-1 gap-x-5 gap-y-2 @[560px]/inspector:grid-cols-2">
+            {options.surface ? (
+              <TokenRow label="Surface">
+                <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
+                  {pills(
+                    'surface',
+                    options.surface,
+                    activeSurface,
+                    (surface) => ({
+                      surface,
+                    })
+                  )}
+                </div>
+              </TokenRow>
+            ) : null}
+            {options.padding ? (
+              <TokenRow label="Padding">
+                <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
+                  {pills(
+                    'padding',
+                    options.padding,
+                    activePadding,
+                    (padding) => ({
+                      padding,
+                    })
+                  )}
+                </div>
+              </TokenRow>
+            ) : null}
+          </div>
         ) : null}
         {options.radius ? (
           <TokenRow label="Radius">
@@ -596,36 +639,6 @@ export function ArtifactDesignInspector({
             onCommit={onCopyChange}
             value={copy.value}
           />
-        ) : null}
-      </div>
-
-      <div className="flex min-w-0 items-center gap-2 border-t pt-2.5">
-        <p
-          className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
-          data-slot="artifact-design-diff"
-          title={diffs
-            .map((diff) => `${diff.token}: ${diff.before} → ${diff.after}`)
-            .join('\n')}
-        >
-          {diffs.length === 0
-            ? 'No changes'
-            : `${diffs[0].token} ${diffs[0].before} → ${diffs[0].after}${
-                diffs.length > 1 ? ` +${diffs.length - 1}` : ''
-              }`}
-        </p>
-        {onUndo ? (
-          <Button
-            className="h-7 shrink-0 gap-1 px-2 text-xs"
-            data-slot="artifact-design-undo"
-            disabled={!canUndo || locked}
-            onClick={onUndo}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            <Undo2Icon className="size-3.5" />
-            Undo
-          </Button>
         ) : null}
       </div>
     </div>

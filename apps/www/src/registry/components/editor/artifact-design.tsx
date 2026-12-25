@@ -3,6 +3,7 @@
 import {
   CheckIcon,
   PaletteIcon,
+  PlusIcon,
   RefreshCwIcon,
   SaveIcon,
   TriangleAlertIcon,
@@ -34,7 +35,6 @@ import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   ARTIFACT_HEADER_BUTTON,
-  ARTIFACT_MODALITY_PADDING,
   ArtifactModalityShell,
 } from './artifact-modality-shell';
 import {
@@ -404,6 +404,7 @@ function DesignPresetsCard({
   readonly tokens: ArtifactDesignTokenValues;
 }) {
   const [name, setName] = React.useState('');
+  const [savingOpen, setSavingOpen] = React.useState(false);
   const canSave = name.trim().length > 0 && Object.keys(tokens).length > 0;
 
   const save = () => {
@@ -414,62 +415,70 @@ function DesignPresetsCard({
       tokens,
     });
     setName('');
+    setSavingOpen(false);
   };
 
   return (
     <section
       aria-label="Design presets"
-      className="flex min-w-0 flex-col gap-2.5 rounded-xl border bg-background p-3"
+      className="flex min-w-0 flex-col gap-2 rounded-xl border bg-background px-2.5 py-2"
       data-slot="artifact-design-presets"
     >
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <h3 className="text-xs font-medium">Design presets</h3>
-        <span
-          className={cn(
-            'min-w-0 truncate text-xs',
-            active ? 'text-primary' : 'text-muted-foreground'
-          )}
-        >
-          {active ? active.name : 'Custom'}
-        </span>
-      </div>
-      <ul className="flex min-w-0 flex-wrap gap-1.5">
-        {presets.map((preset) => {
-          const selected = preset.id === active?.id;
-          return (
-            <li
-              className={cn(
-                'flex h-7 max-w-full min-w-0 items-center rounded-full border text-xs transition-colors',
-                selected
-                  ? 'border-primary/50 bg-primary/10 text-foreground'
-                  : 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
-              )}
-              key={preset.id}
-            >
-              <button
-                aria-pressed={selected}
-                className="extend-touch-target flex h-full min-w-0 items-center gap-1 rounded-full px-2.5 font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => onApply(preset)}
-                type="button"
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <h3 className="me-1 shrink-0 text-xs font-medium text-muted-foreground">
+          Presets
+        </h3>
+        <ul className="contents">
+          {presets.map((preset) => {
+            const selected = preset.id === active?.id;
+            return (
+              <li
+                className={cn(
+                  'flex h-7 max-w-full min-w-0 items-center rounded-full border text-xs transition-colors',
+                  selected
+                    ? 'border-primary/50 bg-primary/10 text-foreground'
+                    : 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+                )}
+                key={preset.id}
               >
-                {selected ? <CheckIcon className="size-3 shrink-0" /> : null}
-                <span className="truncate">{preset.name}</span>
-              </button>
-              {!preset.builtIn && onDelete ? (
                 <button
-                  aria-label={`Delete preset ${preset.name}`}
-                  className="extend-touch-target me-1 grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => onDelete(preset.id)}
+                  aria-pressed={selected}
+                  className="extend-touch-target flex h-full min-w-0 items-center gap-1 rounded-full px-2.5 font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => onApply(preset)}
                   type="button"
                 >
-                  <XIcon className="size-3" />
+                  {selected ? <CheckIcon className="size-3 shrink-0" /> : null}
+                  <span className="truncate">{preset.name}</span>
                 </button>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-      {onSave ? (
+                {!preset.builtIn && onDelete ? (
+                  <button
+                    aria-label={`Delete preset ${preset.name}`}
+                    className="extend-touch-target me-1 grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => onDelete(preset.id)}
+                    type="button"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+        {onSave && !savingOpen ? (
+          <Button
+            aria-expanded={false}
+            className="extend-touch-target ms-auto h-7 shrink-0 gap-1 rounded-full px-2.5 text-xs"
+            onClick={() => setSavingOpen(true)}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            <PlusIcon className="size-3" />
+            Save preset
+          </Button>
+        ) : null}
+      </div>
+      {onSave && savingOpen ? (
         <form
           className="flex min-w-0 items-center gap-1.5"
           onSubmit={(event) => {
@@ -479,9 +488,16 @@ function DesignPresetsCard({
         >
           <Input
             aria-label="Preset name"
+            autoFocus
             className="h-8 min-w-0 flex-1 text-xs pointer-coarse:text-base"
             maxLength={40}
             onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setSavingOpen(false);
+                setName('');
+              }
+            }}
             placeholder="Save current as preset…"
             value={name}
           />
@@ -493,6 +509,19 @@ function DesignPresetsCard({
             variant="secondary"
           >
             Save
+          </Button>
+          <Button
+            aria-label="Cancel saving preset"
+            className="extend-touch-target size-8 shrink-0 p-0 text-muted-foreground"
+            onClick={() => {
+              setSavingOpen(false);
+              setName('');
+            }}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            <XIcon className="size-3.5" />
           </Button>
         </form>
       ) : null}
@@ -775,10 +804,7 @@ export function ArtifactDesignWorkspace({
           >
             <SyncCanvasViewport
               ariaLabel="Design canvas"
-              className={cn(
-                'min-w-0 @4xl:min-h-0 @4xl:flex-1 @4xl:overflow-y-auto',
-                ARTIFACT_MODALITY_PADDING
-              )}
+              className="min-w-0 p-3 sm:p-4 @4xl:min-h-0 @4xl:flex-1 @4xl:overflow-y-auto"
               connectingFallback={<DesignPreviewSkeleton />}
               connectingLabel="Connecting design studio…"
               connectingSlot="design-connecting-state"
@@ -807,7 +833,7 @@ export function ArtifactDesignWorkspace({
 
           <aside
             aria-label="Design inspector"
-            className="flex shrink-0 flex-col gap-3 border-t bg-muted/20 p-3 @4xl:w-72 @4xl:overflow-y-auto @4xl:border-s @4xl:border-t-0"
+            className="flex shrink-0 flex-col gap-2 border-t bg-muted/20 p-2.5 @4xl:w-72 @4xl:overflow-y-auto @4xl:border-s @4xl:border-t-0"
           >
             <DesignPresetsCard
               active={activePreset}
