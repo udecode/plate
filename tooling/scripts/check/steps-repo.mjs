@@ -322,7 +322,7 @@ export const steps = [
   },
   {
     name: 'private-plate-verify',
-    cores: 6,
+    cores: 8,
     reads: ['packages/platejs/dist'],
     private: true,
     run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(node node_modules/typescript/bin/tsc --noEmit -p plate-verify/tsconfig.json) & p1=$!; (node plate-verify/scripts/build.mjs && node plate-verify/scripts/run-tests.mjs) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`,
