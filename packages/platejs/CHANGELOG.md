@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.165
+
+### Patch Changes
+
+- [`1dd58f2`](https://github.com/udecode/plate/commit/1dd58f2ddb9a2899d426b23e9a55b1ef687f8738) by [@zbeyens](https://github.com/zbeyens) – Synthesize `validationVersion: 1` for custom property validators in `platejs/compiler`, coalesce adjacent plain text leaves after mark stripping in `deleteExpandedTextRange`, strip disallowed element properties when `details` promotes a first child to `summary`, and place the caret at the first text leaf when `BaseLockPlugin` inserts a nested container block on `InsertBreak`.
+
 ## 54.0.0-beta.164
 
 ### Patch Changes
