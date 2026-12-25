@@ -1,18 +1,32 @@
+import { assertRepairCaretStep } from './scenario-marks';
 import type {
   BrowserClipboardPasteGauntletOptions,
   BrowserCompositionGauntletOptions,
   BrowserDropDataGauntletOptions,
+  BrowserFillStepOptions,
   BrowserInlineCutTypingGauntletOptions,
   BrowserInternalControlGauntletOptions,
-  BrowserMarkClickTypingGauntletOptions,
-  BrowserMarkTypingGauntletOptions,
+  BrowserKernelTraceExpectation,
   BrowserNavigationTypingGauntletOptions,
   BrowserScenarioStep,
   BrowserShellActivationGauntletOptions,
   BrowserTextInsertionGauntletOptions,
-  BrowserToolbarMarkClickTypingGauntletOptions,
-  BrowserFillStepOptions,
 } from './types';
+
+export {
+  createBrowserMarkClickTypingGauntlet,
+  createBrowserMarkTypingGauntlet,
+  createBrowserToolbarMarkClickTypingGauntlet,
+} from './scenario-marks';
+
+const assertAllowedTraceStep = (
+  label: string,
+  trace: Omit<BrowserKernelTraceExpectation, 'transition'>
+): BrowserScenarioStep => ({
+  kind: 'assertKernelTrace',
+  label,
+  trace: { ...trace, transition: { allowed: true } },
+});
 
 /** Frozen constructors for canonical serializable browser steps. */
 export const browserStep = Object.freeze({
@@ -32,23 +46,14 @@ export const browserStep = Object.freeze({
     }),
 });
 
-/** Create a scenario that mixes navigation and typing through editor content. */
 export const createBrowserNavigationTypingGauntlet = ({
   insertedText,
   movedSelection,
   startSelection,
   textAfterInsert,
 }: BrowserNavigationTypingGauntletOptions): BrowserScenarioStep[] => [
-  {
-    kind: 'select',
-    label: 'select-start',
-    selection: startSelection,
-  },
-  {
-    key: 'ArrowRight',
-    kind: 'press',
-    label: 'move-right',
-  },
+  { kind: 'select', label: 'select-start', selection: startSelection },
+  { key: 'ArrowRight', kind: 'press', label: 'move-right' },
   {
     kind: 'assertSelection',
     label: 'assert-moved-selection',
@@ -59,106 +64,47 @@ export const createBrowserNavigationTypingGauntlet = ({
     label: 'insert-after-navigation',
     text: insertedText,
   },
-  {
-    kind: 'assertText',
-    label: 'assert-inserted-text',
-    text: textAfterInsert,
-  },
+  { kind: 'assertText', label: 'assert-inserted-text', text: textAfterInsert },
 ];
 
-/** Create a scenario that validates clipboard paste behavior. */
 export const createBrowserClipboardPasteGauntlet = ({
   html,
   plainText,
   textAfterPaste,
 }: BrowserClipboardPasteGauntletOptions): BrowserScenarioStep[] => [
-  {
-    kind: 'selectAll',
-    label: 'select-all',
-  },
-  {
-    html,
-    kind: 'pasteHtml',
-    label: 'paste-html',
-    text: plainText,
-  },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-paste-command-trace',
-    trace: {
-      commandKind: 'insert-data',
-      transition: { allowed: true },
-    },
-  },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-paste-repair-trace',
-    trace: {
-      eventFamily: 'repair',
-      repairPolicy: { kind: 'repair-caret' },
-      transition: { allowed: true },
-    },
-  },
-  {
-    kind: 'assertText',
-    label: 'assert-pasted-text',
-    text: textAfterPaste,
-  },
+  { kind: 'selectAll', label: 'select-all' },
+  { html, kind: 'pasteHtml', label: 'paste-html', text: plainText },
+  assertAllowedTraceStep('assert-paste-command-trace', {
+    commandKind: 'insert-data',
+  }),
+  assertRepairCaretStep('assert-paste-repair-trace'),
+  { kind: 'assertText', label: 'assert-pasted-text', text: textAfterPaste },
 ];
 
-/** Create a scenario that validates drag/drop data insertion behavior. */
 export const createBrowserDropDataGauntlet = ({
   html,
   plainText,
   textAfterDrop,
 }: BrowserDropDataGauntletOptions): BrowserScenarioStep[] => [
-  {
-    kind: 'dropHtml',
-    label: 'drop-html',
-    html,
-    text: plainText,
-  },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-drop-command-trace',
-    trace: {
-      commandKind: 'insert-data',
-      eventFamily: 'drop',
-      transition: { allowed: true },
-    },
-  },
-  {
-    kind: 'assertText',
-    label: 'assert-dropped-text',
-    text: textAfterDrop,
-  },
+  { kind: 'dropHtml', label: 'drop-html', html, text: plainText },
+  assertAllowedTraceStep('assert-drop-command-trace', {
+    commandKind: 'insert-data',
+    eventFamily: 'drop',
+  }),
+  { kind: 'assertText', label: 'assert-dropped-text', text: textAfterDrop },
 ];
 
-/** Create a scenario that validates inline cut followed by typing. */
 export const createBrowserInlineCutTypingGauntlet = ({
   domShape,
   replacementText,
   selection,
   textAfterTyping,
 }: BrowserInlineCutTypingGauntletOptions): BrowserScenarioStep[] => [
-  {
-    kind: 'select',
-    label: 'select-inline-text',
-    selection,
-  },
-  {
-    key: 'ControlOrMeta+X',
-    kind: 'press',
-    label: 'cut-inline-text',
-  },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-inline-cut-command-trace',
-    trace: {
-      commandKind: 'delete-slice',
-      transition: { allowed: true },
-    },
-  },
+  { kind: 'select', label: 'select-inline-text', selection },
+  { key: 'ControlOrMeta+X', kind: 'press', label: 'cut-inline-text' },
+  assertAllowedTraceStep('assert-inline-cut-command-trace', {
+    commandKind: 'delete-slice',
+  }),
   ...(domShape?.afterCut
     ? [
         {
@@ -168,20 +114,8 @@ export const createBrowserInlineCutTypingGauntlet = ({
         },
       ]
     : []),
-  {
-    kind: 'type',
-    label: 'type-replacement',
-    text: replacementText,
-  },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-inline-repair-trace-after-type',
-    trace: {
-      eventFamily: 'repair',
-      repairPolicy: { kind: 'repair-caret' },
-      transition: { allowed: true },
-    },
-  },
+  { kind: 'type', label: 'type-replacement', text: replacementText },
+  assertRepairCaretStep('assert-inline-repair-trace-after-type'),
   {
     kind: 'assertText',
     label: 'assert-replacement-text',
@@ -198,7 +132,6 @@ export const createBrowserInlineCutTypingGauntlet = ({
     : []),
 ];
 
-/** Create a scenario for editor behavior around internal native controls. */
 export const createBrowserInternalControlGauntlet = ({
   controlSelector,
   controlValue,
@@ -206,11 +139,7 @@ export const createBrowserInternalControlGauntlet = ({
   outerSelection,
   textAfterFollowUp,
 }: BrowserInternalControlGauntletOptions): BrowserScenarioStep[] => [
-  {
-    kind: 'select',
-    label: 'select-outer-editor',
-    selection: outerSelection,
-  },
+  { kind: 'select', label: 'select-outer-editor', selection: outerSelection },
   {
     kind: 'fillControl',
     label: 'edit-internal-control',
@@ -227,25 +156,17 @@ export const createBrowserInternalControlGauntlet = ({
     label: 'assert-outer-selection-preserved',
     selection: outerSelection,
   },
-  {
-    kind: 'focus',
-    label: 'focus-outer-editor',
-  },
+  { kind: 'focus', label: 'focus-outer-editor' },
   {
     kind: 'insertText',
     label: 'insert-after-internal-control',
     text: followUpText,
   },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-internal-control-follow-up-insert-trace',
-    trace: {
-      commandKind: 'insert-text',
-      eventFamily: 'repair',
-      selectionChangeOrigin: 'browser-handle',
-      transition: { allowed: true },
-    },
-  },
+  assertAllowedTraceStep('assert-internal-control-follow-up-insert-trace', {
+    commandKind: 'insert-text',
+    eventFamily: 'repair',
+    selectionChangeOrigin: 'browser-handle',
+  }),
   {
     kind: 'assertText',
     label: 'assert-follow-up-text',
@@ -253,7 +174,6 @@ export const createBrowserInternalControlGauntlet = ({
   },
 ];
 
-/** Create a scenario that validates composition/IME input behavior. */
 export const createBrowserCompositionGauntlet = ({
   committedText,
   selection,
@@ -279,30 +199,15 @@ export const createBrowserCompositionGauntlet = ({
     text,
     transport,
   },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-composition-start-trace',
-    trace: {
-      eventFamily: 'compositionstart',
-      transition: { allowed: true },
-    },
-  },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-composition-update-trace',
-    trace: {
-      eventFamily: 'compositionupdate',
-      transition: { allowed: true },
-    },
-  },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-composition-end-trace',
-    trace: {
-      eventFamily: 'compositionend',
-      transition: { allowed: true },
-    },
-  },
+  assertAllowedTraceStep('assert-composition-start-trace', {
+    eventFamily: 'compositionstart',
+  }),
+  assertAllowedTraceStep('assert-composition-update-trace', {
+    eventFamily: 'compositionupdate',
+  }),
+  assertAllowedTraceStep('assert-composition-end-trace', {
+    eventFamily: 'compositionend',
+  }),
   {
     kind: 'assertText',
     label: 'assert-composed-text',
@@ -310,33 +215,18 @@ export const createBrowserCompositionGauntlet = ({
   },
 ];
 
-/** Create a scenario for plain text insertion behavior. */
 export const createBrowserTextInsertionGauntlet = ({
   insertedText,
   textAfterInsert,
 }: BrowserTextInsertionGauntletOptions): BrowserScenarioStep[] => [
-  {
-    kind: 'insertText',
-    label: 'insert-text',
-    text: insertedText,
-  },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-text-insert-command-trace',
-    trace: {
-      commandKind: 'insert-text',
-      eventFamily: 'repair',
-      transition: { allowed: true },
-    },
-  },
-  {
-    kind: 'assertText',
-    label: 'assert-inserted-text',
-    text: textAfterInsert,
-  },
+  { kind: 'insertText', label: 'insert-text', text: insertedText },
+  assertAllowedTraceStep('assert-text-insert-command-trace', {
+    commandKind: 'insert-text',
+    eventFamily: 'repair',
+  }),
+  { kind: 'assertText', label: 'assert-inserted-text', text: textAfterInsert },
 ];
 
-/** Create a scenario for shell activation and editor focus ownership. */
 export const createBrowserShellActivationGauntlet = ({
   buttonName,
   expectedSelection,
@@ -347,154 +237,4 @@ export const createBrowserShellActivationGauntlet = ({
     kind: 'activateShell',
     label: 'activate-shell',
   },
-];
-
-/** Create a scenario that validates mark toggling followed by typing. */
-export const createBrowserMarkTypingGauntlet = ({
-  hotkey,
-  insertedText,
-  selection,
-  textAfterInsert,
-}: BrowserMarkTypingGauntletOptions): BrowserScenarioStep[] => [
-  {
-    kind: 'select',
-    label: 'select-mark-start',
-    selection,
-  },
-  {
-    key: hotkey,
-    kind: 'press',
-    label: 'toggle-mark',
-  },
-  { kind: 'type', label: 'type-marked-text', text: insertedText },
-  {
-    kind: 'assertText',
-    label: 'assert-marked-text',
-    text: textAfterInsert,
-  },
-];
-
-/** Create a scenario that validates mark toolbar clicks followed by typing. */
-export const createBrowserMarkClickTypingGauntlet = ({
-  clickPoint,
-  domCaretAfterInsert,
-  hotkey,
-  insertedText,
-  markSelection,
-  selectionAfterInsert,
-  selectionTransport = 'model',
-  textAfterInsert,
-}: BrowserMarkClickTypingGauntletOptions): BrowserScenarioStep[] => [
-  {
-    kind: selectionTransport === 'dom' ? 'selectDOM' : 'select',
-    label: 'select-mark-range',
-    selection: markSelection,
-  },
-  {
-    key: hotkey,
-    kind: 'press',
-    label: 'toggle-mark',
-  },
-  {
-    kind: 'clickTextOffset',
-    label: 'click-after-mark-split',
-    offset: clickPoint.offset,
-    path: clickPoint.path,
-  },
-  {
-    kind: 'type',
-    label: 'type-after-mark-click',
-    text: insertedText,
-  },
-  {
-    kind: 'assertText',
-    label: 'assert-text-after-mark-click',
-    text: textAfterInsert,
-  },
-  ...(selectionAfterInsert
-    ? [
-        {
-          kind: 'assertSelection' as const,
-          label: 'assert-selection-after-mark-click',
-          selection: selectionAfterInsert,
-        },
-      ]
-    : []),
-  ...(domCaretAfterInsert
-    ? [
-        {
-          kind: 'assertDOMCaret' as const,
-          label: 'assert-dom-caret-after-mark-click',
-          offset: domCaretAfterInsert.offset,
-          text: domCaretAfterInsert.text,
-        },
-      ]
-    : []),
-];
-
-/** Create a scenario that validates toolbar mark clicks and editor typing. */
-export const createBrowserToolbarMarkClickTypingGauntlet = ({
-  clickPoint,
-  domCaretAfterInsert,
-  insertedText,
-  markButtonTestId,
-  markSelection,
-  selectionTransport = 'model',
-  selectionAfterInsert,
-  textAfterInsert,
-}: BrowserToolbarMarkClickTypingGauntletOptions): BrowserScenarioStep[] => [
-  {
-    kind: selectionTransport === 'dom' ? 'selectDOM' : 'select',
-    label: 'select-mark-range',
-    selection: markSelection,
-  },
-  {
-    kind: 'clickTestId',
-    label: 'toggle-mark-from-toolbar',
-    testId: markButtonTestId,
-  },
-  {
-    kind: 'clickTextOffset',
-    label: 'click-after-toolbar-mark-split',
-    offset: clickPoint.offset,
-    path: clickPoint.path,
-  },
-  {
-    kind: 'type',
-    label: 'type-after-toolbar-mark-click',
-    text: insertedText,
-  },
-  {
-    kind: 'assertKernelTrace',
-    label: 'assert-repair-trace-after-toolbar-mark-click',
-    trace: {
-      eventFamily: 'repair',
-      repairPolicy: { kind: 'repair-caret' },
-      transition: { allowed: true },
-    },
-  },
-  {
-    kind: 'assertText',
-    label: 'assert-text-after-toolbar-mark-click',
-    text: textAfterInsert,
-  },
-  ...(selectionAfterInsert
-    ? [
-        {
-          kind: 'assertSelection' as const,
-          label: 'assert-selection-after-toolbar-mark-click',
-          selection: selectionAfterInsert,
-        },
-      ]
-    : []),
-  ...(domCaretAfterInsert
-    ? [
-        {
-          kind: 'assertDOMCaret' as const,
-          label: 'assert-dom-caret-after-toolbar-mark-click',
-          offset: domCaretAfterInsert.offset,
-          text: domCaretAfterInsert.text,
-        },
-      ]
-    : []),
 ];

@@ -142,8 +142,10 @@ export const testModuleEffects = {
     'runs adb commands against the connected device',
   'packages/test/src/device/android-adb.ts':
     'reads and writes host device state outside the repo',
-  'packages/test/src/device/android-keyboard.ts':
+  'packages/test/src/device/android-keyboard-calibrate.ts':
     'runs adb, serves a local calibration page, and writes outside the repo',
+  'packages/test/src/device/android-keyboard.ts':
+    'runs adb commands against the connected device',
   'packages/test/src/device/android.ts': 'runs adb and writes outside the repo',
   'packages/test/src/device/ios-lane.ts': 'runs xcrun simctl on the simulator',
   'packages/test/src/device/ios.ts': 'runs xcodebuild on a prebuilt runner',

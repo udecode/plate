@@ -1,98 +1,15 @@
-/** One trusted printable-key timing row captured from the editable root. */
-export type TrustedTypingRow = {
-  beforeInput?: number;
-  beforeInputDataMatched?: boolean;
-  domReady?: number;
-  domSelectionInsertionMatched?: boolean;
-  domTextInsertionMatched?: boolean;
-  input?: number;
-  inputDataMatched?: boolean;
-  inputOwnership?: string;
-  key: string;
-  keydown: number;
-  modelSelectionMatched?: boolean;
-  modelTextInsertionMatched?: boolean;
-  nativeTargetRangeMatched?: boolean;
-  offset?: number;
-  paint?: number;
-  path?: number[];
-  root?: string;
-  runtimeTargetMatched?: boolean;
-  trustedBeforeInput?: boolean;
-  trustedInput?: boolean;
-  trustedKey: boolean;
-};
+import type {
+  InternalTrustedTypingRow,
+  TrustedTypingHandle,
+  TrustedTypingProbe,
+} from './interaction-performance-types';
 
-/** Trusted typing rows and long tasks captured during one measured burst. */
-export type TrustedTypingResult = {
-  longTasks: number[];
-  longTasksSupported: boolean;
-  rows: TrustedTypingRow[];
-};
-
-export type InternalTrustedTypingRow = TrustedTypingRow & {
-  block?: number[];
-  blockOffset?: number;
-  expectedText?: string;
-  observedDOMText?: string | null;
-  paintScheduled?: boolean;
-  traceStartFrameId: number;
-};
-
-type TrustedTypingPoint = {
-  offset: number;
-  path: number[];
-  root?: string;
-};
-
-type TrustedTypingSelection = {
-  anchor: TrustedTypingPoint;
-  focus: TrustedTypingPoint;
-};
-
-type TrustedTypingHandle = {
-  getKernelTrace(): Array<{
-    command: { kind?: string; text?: string } | null;
-    eventFamily: string;
-    frameId: number | null;
-    ownership: string;
-    selectionBefore: {
-      anchor: TrustedTypingPoint;
-      focus: TrustedTypingPoint;
-      kind: 'text';
-    } | null;
-  }>;
-  getNodeKey(path: readonly number[]): string | null;
-  getPathByNodeKey?(nodeKey: string): number[] | null;
-  getSelection(): TrustedTypingSelection | null;
-  getSelectionRoot?(): string | undefined;
-  getText(path?: readonly number[]): string;
-};
-
-export type TrustedTypingProbe = {
-  describeDOMTextHosts(): Array<{
-    editorRootId: string | null;
-    insideMeasuredRoot: boolean;
-    nodeKey: string | null;
-    path: string | null;
-    text: string | null;
-  }>;
-  getLatestTraceFrameId(): number;
-  getRecentKernelTrace(limit: number): unknown[];
-  getSelection(): TrustedTypingSelection | null;
-  getSelectionRoot(): string | undefined;
-  insertionIsExact(row: InternalTrustedTypingRow): boolean;
-  pathsEqual(left: readonly number[], right: readonly number[]): boolean;
-  readModelBlock(block: readonly number[]): string;
-  resolveDOMPoint(
-    container: Node,
-    offset: number
-  ): { offset: number; path: number[] } | null;
-  toBlockPoint(point: { offset: number; path: readonly number[] }): {
-    block: number[];
-    offset: number;
-  };
-};
+export type {
+  InternalTrustedTypingRow,
+  TrustedTypingProbe,
+  TrustedTypingResult,
+  TrustedTypingRow,
+} from './interaction-performance-types';
 
 // Playwright serializes this function into the page, so it uses nothing from module scope.
 export const installTrustedTypingProbe = (
@@ -171,18 +88,35 @@ export const installTrustedTypingProbe = (
     );
 
   const resolveDOMPoint = (container: Node, offset: number) => {
+    const readHost = (node: Node) => {
+      const anchor =
+        node.nodeType === Node.ELEMENT_NODE
+          ? (node as Element)
+          : node.parentElement;
+      return {
+        anchor,
+        textHost: anchor?.closest<HTMLElement>('[data-editor-node="text"]'),
+      };
+    };
+
     let resolvedContainer = container;
     let resolvedOffset = offset;
-    let anchorElement =
-      resolvedContainer.nodeType === Node.ELEMENT_NODE
-        ? (resolvedContainer as Element)
-        : resolvedContainer.parentElement;
-    let textHost = anchorElement?.closest<HTMLElement>(
-      '[data-editor-node="text"]'
-    );
+    let { anchor: anchorElement, textHost } = readHost(resolvedContainer);
 
     if (!textHost && resolvedContainer.nodeType === Node.ELEMENT_NODE) {
       const children = resolvedContainer.childNodes;
+      const scanChildren = (
+        nodes: NodeListOf<ChildNode>,
+        start: number,
+        toEnd: boolean
+      ): { container: Node; offset: number } | null => {
+        const step = toEnd ? -1 : 1;
+        for (let i = start; i >= 0 && i < nodes.length; i += step) {
+          const hit = descend(nodes[i], toEnd);
+          if (hit) return hit;
+        }
+        return null;
+      };
       const descend = (
         node: Node | undefined,
         toEnd: boolean
@@ -202,17 +136,8 @@ export const installTrustedTypingProbe = (
         }
         if (node.nodeType === Node.ELEMENT_NODE) {
           const kids = node.childNodes;
-          if (toEnd) {
-            for (let i = kids.length - 1; i >= 0; i -= 1) {
-              const hit = descend(kids[i], true);
-              if (hit) return hit;
-            }
-          } else {
-            for (const kid of kids) {
-              const hit = descend(kid, false);
-              if (hit) return hit;
-            }
-          }
+          const hit = scanChildren(kids, toEnd ? kids.length - 1 : 0, toEnd);
+          if (hit) return hit;
           if (
             (node as Element).matches('[data-editor-node="text"]') &&
             element.contains(node)
@@ -226,27 +151,17 @@ export const installTrustedTypingProbe = (
         return null;
       };
 
-      let boundary: { container: Node; offset: number } | null = null;
-      for (let i = resolvedOffset; i < children.length && !boundary; i += 1) {
-        boundary = descend(children[i], false);
-      }
-      for (
-        let i = Math.min(resolvedOffset - 1, children.length - 1);
-        i >= 0 && !boundary;
-        i -= 1
-      ) {
-        boundary = descend(children[i], true);
-      }
+      const boundary =
+        scanChildren(children, resolvedOffset, false) ??
+        scanChildren(
+          children,
+          Math.min(resolvedOffset - 1, children.length - 1),
+          true
+        );
       if (boundary) {
         resolvedContainer = boundary.container;
         resolvedOffset = boundary.offset;
-        anchorElement =
-          resolvedContainer.nodeType === Node.ELEMENT_NODE
-            ? (resolvedContainer as Element)
-            : resolvedContainer.parentElement;
-        textHost = anchorElement?.closest<HTMLElement>(
-          '[data-editor-node="text"]'
-        );
+        ({ anchor: anchorElement, textHost } = readHost(resolvedContainer));
       }
     }
 

@@ -67,7 +67,6 @@ export {
 } from './android-adb.ts';
 export {
   calibratedLanguages,
-  calibrateKeyboard,
   chromeContentBounds,
   chromeContentTop,
   currentKeyMap,
@@ -80,6 +79,7 @@ export {
   selectedSubtype,
   switchKeyboardLanguage,
 } from './android-keyboard.ts';
+export { calibrateKeyboard } from './android-keyboard-calibrate.ts';
 
 // Commands for tooling/device/android.mjs
 

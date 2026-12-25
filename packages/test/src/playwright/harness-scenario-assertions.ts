@@ -2,6 +2,15 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { BROWSER_HANDLE_KEY, FAST_POLL_OPTIONS } from './constants';
 import {
+  assertLocatorCount,
+  assertLocatorCss,
+  assertLocatorText,
+  assertLocatorVerticalGap,
+  assertLocatorVerticalOffset,
+  assertNumberBudget,
+  assertWindowSelectionText,
+} from './harness-scenario-locator-assertions';
+import {
   getReactRenderProfilerSnapshot,
   type ReactRenderKind,
 } from './render-profiler';
@@ -53,53 +62,6 @@ export const isLaterDocumentCommit = (
   return allowVersionlessMatch;
 };
 
-const assertNumberBudget = (
-  actual: number,
-  expected: BrowserNumberBudget,
-  label: string
-) => {
-  if (typeof expected === 'number') {
-    expect(actual, label).toBe(expected);
-    return;
-  }
-
-  if (
-    expected.exact === undefined &&
-    expected.min === undefined &&
-    expected.max === undefined
-  ) {
-    throw new TypeError(`${label} budget must contain an expectation.`);
-  }
-
-  if (expected.exact !== undefined) {
-    expect(actual, label).toBe(expected.exact);
-  }
-  if (expected.min !== undefined) {
-    expect(actual, label).toBeGreaterThanOrEqual(expected.min);
-  }
-  if (expected.max !== undefined) {
-    expect(actual, label).toBeLessThanOrEqual(expected.max);
-  }
-};
-
-const assertMinMaxBudget = (
-  actual: number,
-  { max, min }: { max?: number; min?: number },
-  label: string
-) => {
-  if (max !== undefined) {
-    assertNumberBudget(
-      actual,
-      min === undefined ? { max } : { max, min },
-      label
-    );
-  } else if (min !== undefined) {
-    assertNumberBudget(actual, { min }, label);
-  } else {
-    throw new TypeError(`${label} must contain an expectation.`);
-  }
-};
-
 export const tryExecuteScenarioAssertionStep = async (
   step: BrowserScenarioStep,
   {
@@ -113,78 +75,27 @@ export const tryExecuteScenarioAssertionStep = async (
 ): Promise<boolean> => {
   switch (step.kind) {
     case 'assertLocatorCount': {
-      const locator = page.locator(step.selector);
-
-      if (step.count !== undefined) {
-        await expect(locator).toHaveCount(step.count);
-        return true;
-      }
-
-      await expect
-        .poll(async () => {
-          const count = await locator.count();
-
-          if (step.min !== undefined && count < step.min) return false;
-          if (step.max !== undefined && count > step.max) return false;
-
-          return true;
-        }, FAST_POLL_OPTIONS)
-        .toBe(true);
+      await assertLocatorCount(page, step);
       return true;
     }
     case 'assertLocatorCss': {
-      const locator = page.locator(step.selector).nth(step.index ?? 0);
-
-      if (step.value !== undefined) {
-        await expect(locator).toHaveCSS(step.property, step.value);
-      }
-      if (step.notValue !== undefined) {
-        await expect(locator).not.toHaveCSS(step.property, step.notValue);
-      }
+      await assertLocatorCss(page, step);
       return true;
     }
     case 'assertLocatorVerticalGap': {
-      const gap = await page
-        .locator(step.beforeSelector)
-        .first()
-        .evaluate(
-          (before: Element, { afterSelector }: { afterSelector: string }) => {
-            const after = before.ownerDocument
-              .querySelector(afterSelector)
-              ?.getBoundingClientRect();
-
-            if (!after) {
-              throw new Error(`Missing after element: ${afterSelector}`);
-            }
-
-            return after.top - before.getBoundingClientRect().bottom;
-          },
-          { afterSelector: step.afterSelector }
-        );
-
-      assertMinMaxBudget(gap, step, 'locator vertical gap');
+      await assertLocatorVerticalGap(page, step);
       return true;
     }
     case 'assertLocatorVerticalOffset': {
-      const offset = await page
-        .locator(step.selector)
-        .first()
-        .evaluate(
-          (element: Element, { innerSelector }: { innerSelector: string }) => {
-            const inner = element
-              .querySelector(innerSelector)
-              ?.getBoundingClientRect();
-
-            if (!inner) {
-              throw new Error(`Missing inner element: ${innerSelector}`);
-            }
-
-            return inner.top - element.getBoundingClientRect().top;
-          },
-          { innerSelector: step.innerSelector }
-        );
-
-      assertMinMaxBudget(offset, step, 'locator vertical offset');
+      await assertLocatorVerticalOffset(page, step);
+      return true;
+    }
+    case 'assertLocatorText': {
+      await assertLocatorText(page, step);
+      return true;
+    }
+    case 'assertWindowSelectionText': {
+      await assertWindowSelectionText(page, step);
       return true;
     }
     case 'assertModelSelectionExpanded': {
@@ -207,10 +118,7 @@ export const tryExecuteScenarioAssertionStep = async (
         .poll(
           () =>
             root.evaluate(
-              (
-                element: HTMLElement,
-                { key, nodeKey: innerNodeKey }: { key: string; nodeKey: string }
-              ) => {
+              (element, { key, nodeKey: innerNodeKey }) => {
                 const handle = (element as Record<string, any>)[key];
 
                 if (!handle?.getPathByNodeKey) {
@@ -256,22 +164,6 @@ export const tryExecuteScenarioAssertionStep = async (
       }
       return true;
     }
-    case 'assertWindowSelectionText': {
-      const text = await page.evaluate(
-        () => window.getSelection()?.toString() ?? ''
-      );
-
-      if (step.notEmpty) {
-        expect(text).not.toBe('');
-      }
-      if (step.text !== undefined) {
-        expect(text).toBe(step.text);
-      }
-      if (step.contains !== undefined) {
-        expect(text).toContain(step.contains);
-      }
-      return true;
-    }
     case 'assertDOMCaret': {
       await assertDOMCaretExpectation(root, step);
       return true;
@@ -288,9 +180,8 @@ export const tryExecuteScenarioAssertionStep = async (
           await Promise.all([
             getHarness().get.domSelection(),
             root.evaluate(
-              (element: HTMLElement, { key }: { key: string }) => {
+              (element, { key }) => {
                 const handle = (element as Record<string, any>)[key];
-
                 return handle?.getInputState?.() ?? null;
               },
               { key: BROWSER_HANDLE_KEY }
@@ -379,19 +270,6 @@ export const tryExecuteScenarioAssertionStep = async (
       await expect
         .poll(() => getHarness().get.modelText(), FAST_POLL_OPTIONS)
         .toContain(step.text);
-      return true;
-    }
-    case 'assertLocatorText': {
-      const locator = page.locator(step.selector).first();
-      const getText = async () =>
-        ((await locator.textContent()) ?? '').replace(/\uFEFF/g, '');
-
-      if (step.text !== undefined) {
-        await expect.poll(getText, FAST_POLL_OPTIONS).toBe(step.text);
-      }
-      if (step.contains !== undefined) {
-        await expect.poll(getText, FAST_POLL_OPTIONS).toContain(step.contains);
-      }
       return true;
     }
     case 'assertSelection': {

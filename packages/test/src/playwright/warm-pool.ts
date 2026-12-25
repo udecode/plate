@@ -2,18 +2,17 @@ import type {
   Browser,
   BrowserContextOptions,
   CDPSession,
-  Page,
   TestInfo,
 } from '@playwright/test';
 
 import {
   instrumentWarmEntry,
-  readHttpOrigin,
   restoreListeners,
   snapshotListeners,
-  type WarmOpSlot,
   type WarmPageEntry,
 } from './warm-pool-instrument';
+import { warmEntriesByPage } from './warm-pool-registry';
+import { readHttpOrigin } from './warm-pool-remount';
 import {
   clearCurrentOriginStorage,
   installWarmStorageTracker,
@@ -21,163 +20,27 @@ import {
 } from './warm-pool-storage';
 
 export { type WarmOpSlot, type WarmPageEntry } from './warm-pool-instrument';
-
-const warmEntriesByPage = new WeakMap<Page, WarmPageEntry>();
-
-export const isWarmPageTainted = (page: Page): boolean =>
-  Boolean(warmEntriesByPage.get(page)?.tainted);
-
-export const hasWarmDocumentRoutes = (page: Page): boolean =>
-  Boolean(warmEntriesByPage.get(page)?.hasDocumentPageRoutes);
-
-export const isWarmResetPending = (page: Page): boolean =>
-  Boolean(warmEntriesByPage.get(page)?.resetPending);
-
-export const markWarmResetPending = (page: Page): void => {
-  const entry = warmEntriesByPage.get(page);
-  if (entry) entry.resetPending = true;
-};
-
-export const clearWarmResetPending = (page: Page): void => {
-  const entry = warmEntriesByPage.get(page);
-  if (entry) entry.resetPending = false;
-};
-
-export const getWarmCdpSession = (page: Page): CDPSession | null =>
-  warmEntriesByPage.get(page)?.cdpSession ?? null;
-
-export const isWarmTrackedPage = (page: Page): boolean =>
-  warmEntriesByPage.has(page);
-
-export const isWarmOpInstalled = (page: Page, slot: WarmOpSlot): boolean =>
-  Boolean(warmEntriesByPage.get(page)?.installedOpSlots.has(slot));
-
-export const markWarmOpInstalled = (page: Page, slot: WarmOpSlot): void => {
-  warmEntriesByPage.get(page)?.installedOpSlots.add(slot);
-};
-
-export const registerWarmNewDocumentScript = async (
-  page: Page,
-  source: string
-): Promise<boolean> => {
-  const entry = warmEntriesByPage.get(page);
-  if (!entry?.cdpSession) return false;
-  const currentUrl = page.url();
-  if (currentUrl && currentUrl !== 'about:blank') {
-    entry.pendingNewDocumentScripts.push(source);
-    return true;
-  }
-  try {
-    const result = (await entry.cdpSession.send(
-      'Page.addScriptToEvaluateOnNewDocument',
-      { source }
-    )) as { identifier?: string };
-    if (typeof result?.identifier === 'string') {
-      entry.transientNewDocumentScriptIds.push(result.identifier);
-      return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
-};
+export { canReuseWarmPage, serializeWarmPoolKey } from './warm-pool-key';
+export {
+  clearWarmResetPending,
+  getWarmCdpSession,
+  hasWarmDocumentRoutes,
+  isWarmOpInstalled,
+  isWarmPageTainted,
+  isWarmResetPending,
+  isWarmTrackedPage,
+  markWarmOpInstalled,
+  markWarmResetPending,
+  registerWarmNewDocumentScript,
+} from './warm-pool-registry';
 
 export type WarmPagePool = {
   discard: (options?: { closePagesFirst?: boolean }) => Promise<void>;
   entry: WarmPageEntry | null;
 };
 
-const readOptionMode = (option: unknown): string => {
-  if (typeof option === 'string') return option;
-  if (option && typeof option === 'object' && 'mode' in option) {
-    const { mode } = option as { mode?: unknown };
-    if (typeof mode === 'string') return mode;
-  }
-  return 'off';
-};
-
-export const serializeWarmPoolKey = (input: unknown): string | null => {
-  if (input === null || input === undefined) return JSON.stringify(input);
-  if (
-    typeof input === 'boolean' ||
-    typeof input === 'number' ||
-    typeof input === 'string'
-  ) {
-    return JSON.stringify(input);
-  }
-  if (typeof input === 'function' || typeof input === 'symbol') return null;
-  if (input instanceof Date) {
-    return JSON.stringify({ $date: input.toISOString() });
-  }
-  if (input instanceof URL) {
-    return JSON.stringify({ $url: input.href });
-  }
-  if (input instanceof RegExp) {
-    return JSON.stringify({ $re: input.source, flags: input.flags });
-  }
-  if (input instanceof Uint8Array) {
-    return JSON.stringify({ $bytes: Buffer.from(input).toString('base64') });
-  }
-  if (Array.isArray(input)) {
-    const items: string[] = [];
-    for (const item of input) {
-      const encoded = serializeWarmPoolKey(item);
-      if (encoded === null) return null;
-      items.push(encoded);
-    }
-    return `[${items.join(',')}]`;
-  }
-  if (typeof input === 'object') {
-    const proto = Object.getPrototypeOf(input);
-    if (proto !== Object.prototype && proto !== null) return null;
-    const entries: string[] = [];
-    for (const key of Object.keys(input).sort()) {
-      const field = (input as Record<string, unknown>)[key];
-      if (field === undefined) continue;
-      const encoded = serializeWarmPoolKey(field);
-      if (encoded === null) return null;
-      entries.push(`${JSON.stringify(key)}:${encoded}`);
-    }
-    return `{${entries.join(',')}}`;
-  }
-  return null;
-};
-
-export const canReuseWarmPage = ({
-  annotations,
-  browserName,
-  contextOptions,
-  reuseContext = false,
-  screenshot,
-  storageState,
-  trace,
-  video,
-}: {
-  annotations: ReadonlyArray<{ description?: string; type: string }>;
-  browserName: string;
-  contextOptions?: BrowserContextOptions;
-  reuseContext?: boolean;
-  screenshot: unknown;
-  storageState: unknown;
-  trace: unknown;
-  video: unknown;
-}) =>
-  process.env.PLATE_BROWSER_REUSE_PAGE !== '0' &&
-  !reuseContext &&
-  browserName === 'chromium' &&
-  storageState === undefined &&
-  !contextOptions?.recordHar &&
-  !contextOptions?.recordVideo &&
-  readOptionMode(trace) === 'off' &&
-  readOptionMode(video) === 'off' &&
-  readOptionMode(screenshot) !== 'on' &&
-  !annotations.some(
-    (a) =>
-      a.type.endsWith('-browser-profile') &&
-      (a.description === 'heavy' ||
-        a.description === 'serial' ||
-        a.description === 'context-heavy')
-  );
+const detachSession = (session: CDPSession | null) =>
+  session?.detach().catch(() => {});
 
 export const createWarmPagePool = (): WarmPagePool => {
   const pool: WarmPagePool = {
@@ -188,10 +51,8 @@ export const createWarmPagePool = (): WarmPagePool => {
       if (!current) return;
       warmEntriesByPage.delete(current.page);
       await Promise.all([
-        current.cdpSession?.detach().catch(() => {}),
-        ...[...current.openedCdpSessions].map((s) =>
-          s.detach().catch(() => {})
-        ),
+        detachSession(current.cdpSession),
+        ...[...current.openedCdpSessions].map(detachSession),
       ]);
       current.openedCdpSessions.clear();
       if (closePagesFirst) {
@@ -207,14 +68,7 @@ export const createWarmPagePool = (): WarmPagePool => {
   return pool;
 };
 
-export const acquireWarmPageEntry = async ({
-  actionTimeout,
-  browser,
-  key,
-  navigationTimeout,
-  options,
-  pool,
-}: {
+export const acquireWarmPageEntry = async (params: {
   actionTimeout: number;
   browser: Browser;
   key: string;
@@ -222,19 +76,24 @@ export const acquireWarmPageEntry = async ({
   options: BrowserContextOptions;
   pool: WarmPagePool;
 }): Promise<WarmPageEntry> => {
+  const { actionTimeout, browser, key, navigationTimeout, options, pool } =
+    params;
   if (
     pool.entry &&
     (pool.entry.key !== key || pool.entry.tainted || pool.entry.page.isClosed())
   ) {
     await pool.discard({ closePagesFirst: true });
   }
+  const targetViewport =
+    options.viewport === undefined
+      ? { height: 720, width: 1280 }
+      : options.viewport;
+
   if (!pool.entry) {
     const { userAgent: _initialUserAgent, ...contextOptionsWithoutUa } =
       options;
     const context = await browser.newContext(contextOptionsWithoutUa);
-    if (actionTimeout) {
-      context.setDefaultTimeout(actionTimeout);
-    }
+    if (actionTimeout) context.setDefaultTimeout(actionTimeout);
     if (navigationTimeout) {
       context.setDefaultNavigationTimeout(navigationTimeout);
     }
@@ -251,17 +110,13 @@ export const acquireWarmPageEntry = async ({
       realDefaultUserAgent.length > 0
         ? realDefaultUserAgent
         : null;
-    const resolvedViewport =
-      options.viewport === undefined
-        ? { height: 720, width: 1280 }
-        : options.viewport;
     const entry: WarmPageEntry = {
       cdpSession,
       context,
       contextListeners: new Map(),
       currentUserAgent: defaultUserAgent,
       defaultUserAgent,
-      defaultViewport: resolvedViewport,
+      defaultViewport: targetViewport,
       hasDocumentPageRoutes: false,
       hasPageRoutes: false,
       heldKeys: new Set(),
@@ -317,54 +172,37 @@ export const acquireWarmPageEntry = async ({
   }
 
   const { entry } = pool;
-  const targetViewport =
-    options.viewport === undefined
-      ? { height: 720, width: 1280 }
-      : options.viewport;
   const targetUserAgent =
     typeof options.userAgent === 'string'
       ? options.userAgent
       : entry.defaultUserAgent;
+  const clearToBlank = async () => {
+    if (entry.page.url() === 'about:blank') return;
+    entry.resetPending = false;
+    await entry.origGoto('about:blank', { waitUntil: 'commit' });
+  };
   if (targetUserAgent !== null && entry.currentUserAgent !== targetUserAgent) {
-    if (entry.cdpSession) {
-      try {
-        const previousUa = entry.currentUserAgent;
-        await entry.cdpSession.send('Emulation.setUserAgentOverride', {
-          userAgent: targetUserAgent,
-        });
-        entry.currentUserAgent = targetUserAgent;
-        // Module-level UA constants (e.g. IS_APPLE) cache navigator.userAgent
-        // per document realm; reset to about:blank only when platform flags
-        // change so same-OS version overrides keep the warm example document.
-        if (
-          entry.page.url() !== 'about:blank' &&
-          uaPlatformSignature(previousUa) !==
-            uaPlatformSignature(targetUserAgent)
-        ) {
-          entry.resetPending = false;
-          await entry.origGoto('about:blank', { waitUntil: 'commit' });
-        }
-      } catch {
-        await pool.discard({ closePagesFirst: true });
-        return acquireWarmPageEntry({
-          actionTimeout,
-          browser,
-          key,
-          navigationTimeout,
-          options,
-          pool,
-        });
-      }
-    } else {
+    const retryFresh = async () => {
       await pool.discard({ closePagesFirst: true });
-      return acquireWarmPageEntry({
-        actionTimeout,
-        browser,
-        key,
-        navigationTimeout,
-        options,
-        pool,
+      return acquireWarmPageEntry(params);
+    };
+    if (!entry.cdpSession) return retryFresh();
+    try {
+      const previousUa = entry.currentUserAgent;
+      await entry.cdpSession.send('Emulation.setUserAgentOverride', {
+        userAgent: targetUserAgent,
       });
+      entry.currentUserAgent = targetUserAgent;
+      // Module-level UA constants (e.g. IS_APPLE) cache navigator.userAgent
+      // per document realm; reset to about:blank only when platform flags
+      // change so same-OS version overrides keep the warm example document.
+      if (
+        uaPlatformSignature(previousUa) !== uaPlatformSignature(targetUserAgent)
+      ) {
+        await clearToBlank();
+      }
+    } catch {
+      return retryFresh();
     }
   } else if (
     targetUserAgent === null &&
@@ -375,10 +213,7 @@ export const acquireWarmPageEntry = async ({
       .send('Emulation.setUserAgentOverride', { userAgent: '' })
       .catch(() => {});
     entry.currentUserAgent = null;
-    if (entry.page.url() !== 'about:blank') {
-      entry.resetPending = false;
-      await entry.origGoto('about:blank', { waitUntil: 'commit' });
-    }
+    await clearToBlank();
   }
   if (
     targetViewport &&
@@ -446,51 +281,43 @@ export const releaseWarmPageEntry = async ({
     entry.pendingNewDocumentScripts.length = 0;
     const transientScripts = entry.transientNewDocumentScriptIds.splice(0);
     const [clearResult] = await Promise.all([
-      soleOrigin
-        ? clearCurrentOriginStorage(entry.page)
-        : Promise.resolve(null),
+      soleOrigin ? clearCurrentOriginStorage(entry.page) : null,
       ...transientScripts.map((identifier) =>
         entry.cdpSession
           ?.send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
           .catch(() => {})
       ),
-      ...lingeringSessions.map((session) => session.detach().catch(() => {})),
-      entry.viewportDirty && entry.defaultViewport
-        ? entry.resetViewportSize(entry.defaultViewport)
-        : Promise.resolve(),
-      entry.mediaEmulated
-        ? entry.origEmulateMedia({
-            colorScheme: null,
-            contrast: null,
-            forcedColors: null,
-            media: null,
-            reducedMotion: null,
-          })
-        : Promise.resolve(),
-      entry.hasPageRoutes
-        ? entry.page.unrouteAll({ behavior: 'ignoreErrors' })
-        : Promise.resolve(),
+      ...lingeringSessions.map(detachSession),
+      entry.viewportDirty &&
+        entry.defaultViewport &&
+        entry.resetViewportSize(entry.defaultViewport),
+      entry.mediaEmulated &&
+        entry.origEmulateMedia({
+          colorScheme: null,
+          contrast: null,
+          forcedColors: null,
+          media: null,
+          reducedMotion: null,
+        }),
+      entry.hasPageRoutes &&
+        entry.page.unrouteAll({ behavior: 'ignoreErrors' }),
     ]);
     entry.mediaEmulated = false;
     const needsMouseReset = clearResult?.pointerDirty !== false;
     if (clearResult?.reset) {
       entry.resetPending = true;
       await Promise.all([
-        needsMouseReset ? entry.page.mouse.move(0, 0) : Promise.resolve(),
-        clearResult.hasCookies
-          ? entry.context.clearCookies()
-          : Promise.resolve(),
+        needsMouseReset && entry.page.mouse.move(0, 0),
+        clearResult.hasCookies && entry.context.clearCookies(),
       ]);
       return;
     }
     entry.resetPending = false;
-    if (!soleOrigin && currentUrl === 'about:blank') {
-      return;
-    }
+    if (!soleOrigin && currentUrl === 'about:blank') return;
     const clearCookiesPostGoto = Boolean(soleOrigin && entry.cdpSession);
     await Promise.all([
-      needsMouseReset ? entry.page.mouse.move(0, 0) : Promise.resolve(),
-      clearCookiesPostGoto ? Promise.resolve() : entry.context.clearCookies(),
+      needsMouseReset && entry.page.mouse.move(0, 0),
+      !clearCookiesPostGoto && entry.context.clearCookies(),
     ]);
     await entry.origGoto('about:blank', { waitUntil: 'commit' });
     // Clear origin storage again after navigation so pagehide handlers cannot

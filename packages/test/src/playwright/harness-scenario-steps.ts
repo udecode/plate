@@ -1,16 +1,19 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import {
-  BROWSER_HANDLE_KEY,
-  FAST_POLL_OPTIONS,
-  getFastPollIntervals,
-} from './constants';
+import { FAST_POLL_OPTIONS } from './constants';
 import { dropHtml } from './dom-text';
 import {
   clickLocatorFast,
   clickTextOffset,
   mutateTextDOM,
 } from './dom-text-actions';
+import {
+  activateShellStep,
+  captureNodeKeyStep,
+  evaluateEditorHandle,
+  executeDoubleClickTextOffset,
+  formatThrownValue,
+} from './harness-scenario-actions';
 import {
   isLaterDocumentCommit,
   type LastCommitSummary,
@@ -24,6 +27,7 @@ import type { SurfaceTarget } from './surface';
 import type { BrowserEditorHarness, BrowserScenarioStep } from './types';
 
 export {
+  formatThrownValue,
   isLaterDocumentCommit,
   type LastCommitSummary,
   type SavedAppliedChange,
@@ -62,24 +66,11 @@ export const READ_ONLY_SCENARIO_STEPS = new Set([
   'snapshot',
 ]);
 
-export const formatThrownValue = (value: unknown): string => {
-  if (value instanceof Error) return value.message;
-  if (typeof value === 'string') return value;
-
-  try {
-    return JSON.stringify(value) ?? 'Unknown error';
-  } catch {
-    return 'Unserializable error';
-  }
-};
-
 export const executeScenarioStep = async (
   step: BrowserScenarioStep,
   ctx: ScenarioStepContext
 ) => {
-  if (await tryExecuteScenarioAssertionStep(step, ctx)) {
-    return;
-  }
+  if (await tryExecuteScenarioAssertionStep(step, ctx)) return;
 
   const {
     capturedNodeKeys,
@@ -93,105 +84,30 @@ export const executeScenarioStep = async (
 
   switch (step.kind) {
     case 'applyChange': {
-      await root.evaluate(
-        (
-          element: HTMLElement,
-          {
-            change,
-            key,
-            tag,
-          }: {
-            change: Record<string, unknown>;
-            key: string;
-            tag?: string | string[];
-          }
-        ) => {
-          const handle = (element as Record<string, any>)[key];
-
-          if (!handle?.applyChange) {
-            throw new Error('This editor surface does not expose applyChange');
-          }
-
-          handle.applyChange(
-            change,
-            tag === undefined ? undefined : { tags: tag }
-          );
-        },
-        {
-          change: step.change,
-          key: BROWSER_HANDLE_KEY,
-          tag: step.tag,
-        }
+      await evaluateEditorHandle<void>(
+        root,
+        'applyChange',
+        step.tag === undefined
+          ? [step.change]
+          : [step.change, { tags: step.tag }]
       );
       break;
     }
     case 'applyValueChange': {
-      const saved = await root.evaluate(
-        (
-          element: HTMLElement,
-          {
-            key,
-            tag,
-            value,
-          }: {
-            key: string;
-            tag?: string | string[];
-            value: Record<string, unknown>;
-          }
-        ) => {
-          const handle = (element as Record<string, any>)[key];
-
-          if (!handle?.applyValueChange) {
-            throw new Error(
-              'This editor surface does not expose applyValueChange'
-            );
-          }
-
-          handle.applyValueChange(
-            value,
-            tag === undefined ? undefined : { tags: tag }
-          );
-          const commit = handle.getLastCommit?.() as {
-            tags?: readonly string[];
-            version?: number;
-          } | null;
-
-          return commit
-            ? { tags: commit.tags, version: commit.version }
-            : undefined;
-        },
-        {
-          key: BROWSER_HANDLE_KEY,
-          tag: step.tag,
-          value: step.value,
-        }
+      setLastAppliedChange(
+        await evaluateEditorHandle<SavedAppliedChange | undefined>(
+          root,
+          'applyValueChange',
+          step.tag === undefined
+            ? [step.value]
+            : [step.value, { tags: step.tag }],
+          { returnLastCommit: true }
+        )
       );
-      setLastAppliedChange(saved);
       break;
     }
     case 'activateShell': {
-      const shell = page.getByRole('button', {
-        name: step.buttonName,
-      });
-
-      await shell.focus();
-      await expect(shell).toBeFocused();
-      await shell.press('Enter');
-      await expect(shell).toHaveCount(0);
-      await expect
-        .poll(
-          () =>
-            root.evaluate(
-              (element: HTMLElement, { key }: { key: string }) => {
-                const handle = (element as Record<string, any>)[key];
-
-                return handle?.getSelection ? handle.getSelection() : null;
-              },
-              { key: BROWSER_HANDLE_KEY }
-            ),
-          FAST_POLL_OPTIONS
-        )
-        .toEqual(step.expectedSelection);
+      await activateShellStep(page, root, step);
       break;
     }
     case 'clickTestId': {
@@ -203,29 +119,7 @@ export const executeScenarioStep = async (
       break;
     }
     case 'captureNodeKey': {
-      const nodeKey = await root.evaluate(
-        (
-          element: HTMLElement,
-          { key, path }: { key: string; path: number[] }
-        ) => {
-          const handle = (element as Record<string, any>)[key];
-
-          if (!handle?.getNodeKey) {
-            throw new Error('This editor surface does not expose getNodeKey');
-          }
-
-          return handle.getNodeKey(path);
-        },
-        { key: BROWSER_HANDLE_KEY, path: step.path }
-      );
-
-      if (!nodeKey) {
-        throw new Error(
-          `Could not capture node key for ${step.path.join('.')}`
-        );
-      }
-
-      capturedNodeKeys.set(step.name, nodeKey);
+      await captureNodeKeyStep(root, capturedNodeKeys, step);
       break;
     }
     case 'composeText': {
@@ -254,71 +148,7 @@ export const executeScenarioStep = async (
       break;
     }
     case 'doubleClickTextOffset': {
-      if (step.selectedText === undefined) {
-        await clickTextOffset(root, step.path, step.offset, {
-          clickCount: 2,
-        });
-      } else {
-        const retryDelayMs = 650;
-        let lastError: unknown = null;
-
-        for (let attempt = 0; attempt < 3; attempt++) {
-          await clickTextOffset(root, step.path, step.offset, {
-            clickCount: 2,
-          });
-
-          try {
-            await expect
-              .poll(() => getHarness().get.selectedText(), {
-                intervals: getFastPollIntervals(),
-                timeout: 1500,
-              })
-              .toBe(step.selectedText);
-            lastError = null;
-            break;
-          } catch (error) {
-            lastError = error;
-
-            // Firefox can fold rapid repeated double-click attempts into one
-            // multi-click gesture. Wait past that window before retrying.
-            if (attempt < 2) {
-              await root.page().waitForTimeout(retryDelayMs);
-            }
-          }
-        }
-
-        if (lastError) {
-          const [
-            displayedSelection,
-            windowSelectionText,
-            selectedText,
-            selection,
-            domSelection,
-          ] = await Promise.all([
-            getHarness().selection.displayed(),
-            page.evaluate(() => window.getSelection()?.toString() ?? ''),
-            getHarness().get.selectedText(),
-            getHarness().selection.get(),
-            getHarness().get.domSelection(),
-          ]);
-
-          throw new Error(
-            `Double-click text selection did not settle on ${JSON.stringify(
-              step.selectedText
-            )}.\nSelected text: ${JSON.stringify(
-              selectedText
-            )}\nWindow selection text: ${JSON.stringify(
-              windowSelectionText
-            )}\nSelection: ${JSON.stringify(
-              selection
-            )}\nDOM selection: ${JSON.stringify(
-              domSelection
-            )}\nDisplayed selection: ${JSON.stringify(
-              displayedSelection
-            )}\n${formatThrownValue(lastError)}`
-          );
-        }
-      }
+      await executeDoubleClickTextOffset(page, root, getHarness, step);
       break;
     }
     case 'dropHtml': {
@@ -327,7 +157,6 @@ export const executeScenarioStep = async (
     }
     case 'fillControl': {
       const control = page.locator(step.selector).first();
-
       await control.fill(step.value);
       await expect(control).toHaveValue(step.value);
       break;
@@ -381,7 +210,6 @@ export const executeScenarioStep = async (
       break;
     }
     case 'settle': {
-      const timeoutMs = step.timeoutMs ?? 25;
       await page.evaluate(
         (ms) =>
           new Promise<void>((resolve) => {
@@ -390,7 +218,7 @@ export const executeScenarioStep = async (
               else resolve();
             });
           }),
-        timeoutMs
+        step.timeoutMs ?? 25
       );
       break;
     }
@@ -403,7 +231,6 @@ export const executeScenarioStep = async (
       await expect
         .poll(() => getHarness().get.modelText(), FAST_POLL_OPTIONS)
         .toContain(step.expectedModelTextAfterType);
-
       await undoWithScenarioTransport();
       await assertDOMCaretExpectation(root, step.caretAfterUndo);
       await expect
@@ -426,11 +253,8 @@ export const executeScenarioStep = async (
     }
     default: {
       const unsupportedStep = step as { kind?: unknown };
-
       throw new TypeError(
-        `Unsupported browser scenario step: ${JSON.stringify(
-          unsupportedStep.kind
-        )}`
+        `Unsupported browser scenario step: ${JSON.stringify(unsupportedStep.kind)}`
       );
     }
   }

@@ -1,4 +1,10 @@
-import type { BrowserNativeEventTraceEntry } from '../playwright/types';
+import {
+  type WitnessEvent,
+  expectedKey,
+  isAllowedUnpairedBeforeInput,
+  isCompositionCommitKeydown,
+  isIosKoreanJoinDelete,
+} from './witness-rules';
 
 /** The `keydown` key a soft-keyboard tap produces, or null for none. */
 export type DeviceWitnessKey = string | null;
@@ -49,31 +55,6 @@ export type DeviceWitnessViolation = {
   step: string | null;
 };
 
-type WitnessEvent = Pick<
-  BrowserNativeEventTraceEntry,
-  | 'clientX'
-  | 'clientY'
-  | 'data'
-  | 'inputType'
-  | 'isComposing'
-  | 'isTrusted'
-  | 'key'
-  | 'keyCode'
-  | 'seq'
-  | 'type'
->;
-
-const HANGUL = /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/;
-
-const expectedKey = (
-  step: DeviceWitnessStep,
-  platform: DeviceWitnessPlatform
-): DeviceWitnessKey => {
-  if (step.kind === 'key') return step.key;
-  if (step.kind === 'strip') return platform === 'ios' ? null : 'Unidentified';
-  return null;
-};
-
 /**
  * Judge whether a trace could only have come from the lane's own touches.
  *
@@ -106,6 +87,13 @@ export const judgeDeviceWitness = ({
   tolerancePx?: number;
 }): DeviceWitnessViolation[] => {
   const violations: DeviceWitnessViolation[] = [];
+  const fail = (
+    rule: DeviceWitnessRule,
+    detail: string,
+    at: { seq: number | null; step: string | null }
+  ) => {
+    violations.push({ ...at, detail, rule });
+  };
   const ordered = steps.toSorted((a, b) => a.seqStart - b.seqStart);
   const traced = events
     .filter((event) => event.type !== 'selectionchange')
@@ -130,12 +118,11 @@ export const judgeDeviceWitness = ({
     const next = ordered[index + 1];
 
     if (next && step.seqEnd > next.seqStart) {
-      violations.push({
-        detail: `${step.label} ends at ${step.seqEnd} after ${next.label} starts at ${next.seqStart}`,
-        rule: 'overlap',
-        seq: null,
-        step: step.label,
-      });
+      fail(
+        'overlap',
+        `${step.label} ends at ${step.seqEnd} after ${next.label} starts at ${next.seqStart}`,
+        { seq: null, step: step.label }
+      );
     }
   }
 
@@ -175,15 +162,9 @@ export const judgeDeviceWitness = ({
       compositionOpen &&
       event.data === compositionData;
 
-    if (!event.isTrusted && !scriptEnd) {
-      violations.push({ ...at, detail: event.type, rule: 'untrusted' });
-    }
+    if (!event.isTrusted && !scriptEnd) fail('untrusted', event.type, at);
     if (!step) {
-      violations.push({
-        ...at,
-        detail: `${event.type} outside every lane gesture`,
-        rule: 'outside-window',
-      });
+      fail('outside-window', `${event.type} outside every lane gesture`, at);
       continue;
     }
 
@@ -196,39 +177,26 @@ export const judgeDeviceWitness = ({
         ) {
           backEscapes.add(step);
         } else {
-          violations.push({
-            ...at,
-            detail: `keydown key ${event.key}, expected at most one Escape`,
-            rule: 'wrong-key',
-          });
+          fail(
+            'wrong-key',
+            `keydown key ${event.key}, expected at most one Escape`,
+            at
+          );
         }
         continue;
       }
 
       const key = expectedKey(step, platform);
-      const [update, before, input, end] = traced.slice(index + 1, index + 5);
-      const compositionCommit =
-        key === 'Enter' &&
-        compositionOpen &&
-        stepCompositionData !== null &&
-        compositionData === stepCompositionData &&
-        event.isComposing === true &&
-        update?.type === 'compositionupdate' &&
-        update.isTrusted &&
-        update.data === compositionData &&
-        before?.type === 'beforeinput' &&
-        before.isTrusted &&
-        before.isComposing === true &&
-        before.inputType === 'insertCompositionText' &&
-        before.data === compositionData &&
-        input?.type === 'input' &&
-        input.isTrusted &&
-        input.isComposing === true &&
-        input.inputType === 'insertCompositionText' &&
-        input.data === compositionData &&
-        end?.type === 'compositionend' &&
-        end.data === compositionData &&
-        end.seq < step.seqEnd;
+      const compositionCommit = isCompositionCommitKeydown({
+        compositionData,
+        compositionOpen,
+        event,
+        index,
+        key,
+        step,
+        stepCompositionData,
+        traced,
+      });
       // An IME-driven delete can arrive as Unidentified instead of Backspace.
       const matches =
         event.key === key ||
@@ -239,98 +207,27 @@ export const judgeDeviceWitness = ({
           (enterSteps.has(step) || compositionCommit));
 
       if (!matches) {
-        violations.push({
-          ...at,
-          detail: `keydown key ${event.key}, expected ${key ?? 'none'}`,
-          rule: 'wrong-key',
-        });
+        fail(
+          'wrong-key',
+          `keydown key ${event.key}, expected ${key ?? 'none'}`,
+          at
+        );
       }
       pendingKeydowns += 1;
       keyedSteps.add(step);
     } else if (event.type === 'beforeinput') {
-      const touchCommit =
-        step.kind === 'content' &&
-        compositionOpen &&
-        event.inputType === 'insertCompositionText';
-
-      // On iOS Safari, tapping a word in the candidate bar or confirming an
-      // active composition with Return commits the open composition with no
-      // keydown.
-      const iosCompositionCommit =
-        platform === 'ios' &&
-        compositionOpen &&
-        (step.kind === 'strip' ||
-          (step.kind === 'key' &&
-            step.key === 'Enter' &&
-            stepCompositionData !== null)) &&
-        (event.inputType === 'insertCompositionText' ||
-          event.inputType === 'deleteCompositionText' ||
-          event.inputType === 'insertFromComposition');
-
-      // On iOS Safari, tapping a prediction in the typing-predictions bar
-      // replaces the current word with insertReplacementText and no keydown,
-      // optionally followed by an automatic trailing space insertText.
-      const prevBeforeInput = traced
-        .slice(0, index)
-        .findLast((candidate) => candidate.type === 'beforeinput');
-      const iosPredictionReplace =
-        platform === 'ios' &&
-        step.kind === 'strip' &&
-        !compositionOpen &&
-        (event.inputType === 'insertReplacementText' ||
-          (event.inputType === 'insertText' &&
-            event.data === ' ' &&
-            prevBeforeInput !== undefined &&
-            prevBeforeInput.seq >= step.seqStart &&
-            prevBeforeInput.inputType === 'insertReplacementText'));
-
       // The iPhone keyboard's autocorrect replaces the word before the key's
       // own text, so the replacement shares that key's keydown.
       const autocorrect =
         step.kind === 'key' && event.inputType === 'insertReplacementText';
-
-      // On iOS Safari, a Korean jamo that joins or rewrites the preceding
-      // word (including multi-syllable bilingual rewrites like `한그` -> `한글`)
-      // emits one or more deleteContentBackward events followed by one Hangul
-      // insertText for a single keydown.
-      const remainingBeforeInputs = traced
-        .slice(index + 1)
-        .filter(
-          (candidate) =>
-            candidate.seq < step.seqEnd && candidate.type === 'beforeinput'
-        );
-      const finalBeforeInput = remainingBeforeInputs.at(-1);
-      const iosKoreanJoinDelete =
-        platform === 'ios' &&
-        step.kind === 'key' &&
-        !compositionOpen &&
-        event.inputType === 'deleteContentBackward' &&
-        finalBeforeInput !== undefined &&
-        remainingBeforeInputs
-          .slice(0, -1)
-          .every(
-            (candidate) =>
-              candidate.isTrusted &&
-              candidate.inputType === 'deleteContentBackward'
-          ) &&
-        finalBeforeInput.isTrusted &&
-        finalBeforeInput.inputType === 'insertText' &&
-        typeof finalBeforeInput.data === 'string' &&
-        HANGUL.test(finalBeforeInput.data);
-
-      // On iOS Safari, resuming Pinyin composition after replacing an expanded
-      // selection can repeat the same composition draft twice in one step.
-      const iosDuplicateCompositionUpdate =
-        platform === 'ios' &&
-        step.kind === 'key' &&
-        keyedSteps.has(step) &&
-        compositionOpen &&
-        event.isTrusted &&
-        event.isComposing === true &&
-        event.inputType === 'insertCompositionText' &&
-        event.data !== null &&
-        event.data === stepCompositionInputData &&
-        event.data === compositionData;
+      const koreanJoinDelete = isIosKoreanJoinDelete({
+        compositionOpen,
+        event,
+        index,
+        platform,
+        step,
+        traced,
+      });
 
       pendingBeforeInputs.push(event.inputType ?? null);
       if (pendingKeydowns > 0) {
@@ -340,28 +237,36 @@ export const judgeDeviceWitness = ({
         ) {
           stepCompositionInputData = event.data;
         }
-        if (!autocorrect && !iosKoreanJoinDelete) pendingKeydowns -= 1;
+        if (!autocorrect && !koreanJoinDelete) pendingKeydowns -= 1;
       } else if (
-        !touchCommit &&
-        !iosCompositionCommit &&
-        !iosPredictionReplace &&
-        !iosDuplicateCompositionUpdate
+        !isAllowedUnpairedBeforeInput({
+          compositionData,
+          compositionOpen,
+          event,
+          index,
+          keyedSteps,
+          platform,
+          step,
+          stepCompositionData,
+          stepCompositionInputData,
+          traced,
+        })
       ) {
-        violations.push({
-          ...at,
-          detail: `${event.inputType} without its own keydown`,
-          rule: 'unpaired-input',
-        });
+        fail(
+          'unpaired-input',
+          `${event.inputType} without its own keydown`,
+          at
+        );
       }
     } else if (event.type === 'input') {
       const match = pendingBeforeInputs.indexOf(event.inputType ?? null);
 
       if (match === -1) {
-        violations.push({
-          ...at,
-          detail: `input ${event.inputType} without its own beforeinput`,
-          rule: 'unpaired-input',
-        });
+        fail(
+          'unpaired-input',
+          `input ${event.inputType} without its own beforeinput`,
+          at
+        );
       } else {
         pendingBeforeInputs.splice(match, 1);
       }
@@ -385,11 +290,7 @@ export const judgeDeviceWitness = ({
       compositionData = null;
     } else if (event.type === 'pointerdown') {
       if (step.kind !== 'content' || !step.target) {
-        violations.push({
-          ...at,
-          detail: `pointerdown during ${step.kind} step`,
-          rule: 'unexpected-pointer',
-        });
+        fail('unexpected-pointer', `pointerdown during ${step.kind} step`, at);
       } else {
         pointerSteps.add(step);
 
@@ -397,11 +298,11 @@ export const judgeDeviceWitness = ({
         const dy = Math.abs((event.clientY ?? Number.NaN) - step.target.y);
 
         if (!(dx <= tolerancePx && dy <= tolerancePx)) {
-          violations.push({
-            ...at,
-            detail: `pointerdown at ${event.clientX},${event.clientY}, target ${step.target.x},${step.target.y}`,
-            rule: 'pointer-miss',
-          });
+          fail(
+            'pointer-miss',
+            `pointerdown at ${event.clientX},${event.clientY}, target ${step.target.x},${step.target.y}`,
+            at
+          );
         }
       }
     }
@@ -413,17 +314,13 @@ export const judgeDeviceWitness = ({
       !keyedSteps.has(step) &&
       !iosEnterCommitSteps.has(step)
     ) {
-      violations.push({
-        detail: `the ${step.label} tap produced no keydown`,
-        rule: 'missing-key',
+      fail('missing-key', `the ${step.label} tap produced no keydown`, {
         seq: null,
         step: step.label,
       });
     }
     if (step.kind === 'content' && !pointerSteps.has(step)) {
-      violations.push({
-        detail: 'the touch never reached the page',
-        rule: 'missing-pointer',
+      fail('missing-pointer', 'the touch never reached the page', {
         seq: null,
         step: step.label,
       });
