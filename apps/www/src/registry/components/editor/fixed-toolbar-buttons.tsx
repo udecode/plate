@@ -120,8 +120,6 @@ export function FixedToolbarButtons({
           <ToolbarGroup>
             <InsertToolbarButton />
             <TurnIntoToolbarButton />
-            <FontFamilyToolbarButton />
-            <FontSizeToolbarButton />
           </ToolbarGroup>
 
           <ToolbarGroup>
@@ -163,6 +161,11 @@ export function FixedToolbarButtons({
             >
               <PaintBucketIcon />
             </FontColorToolbarButton>
+          </ToolbarGroup>
+
+          <ToolbarGroup>
+            <FontFamilyToolbarButton />
+            <FontSizeToolbarButton />
           </ToolbarGroup>
 
           <ToolbarGroup>

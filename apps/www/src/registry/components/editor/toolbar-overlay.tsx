@@ -444,6 +444,7 @@ export function ToolbarSplitButton({
     <div
       className={cn('group flex gap-0 px-0 hover:bg-transparent', className)}
       data-pressed={pressed || undefined}
+      data-slot="toolbar-split-button"
       role="group"
       {...props}
     />
@@ -456,7 +457,7 @@ export type FixedToolbarOverflow = {
   overflowContainer: HTMLElement | null;
   overflowItems: ReadonlyMap<
     string,
-    { order: number; separatorBefore: boolean }
+    { order: number; rowBreakBefore?: boolean; separatorBefore: boolean }
   >;
   /** Marks presses and focus inside portaled tray items as inside the tray. */
   overflowTreeProps: Pick<
@@ -536,10 +537,25 @@ export function ToolbarGroup({
                   {overflow.overflowContainer &&
                     createPortal(
                       <FixedToolbarInOverflowContext.Provider value>
+                        {overflowItem.rowBreakBefore ? (
+                          <div
+                            aria-hidden="true"
+                            className="my-0.5 h-px w-full bg-border/70"
+                            data-slot="fixed-toolbar-overflow-separator"
+                            style={{ order: overflowItem.order * 2 - 1 }}
+                          />
+                        ) : overflowItem.separatorBefore ? (
+                          <div
+                            aria-hidden="true"
+                            className="mx-0.5 h-5 w-px shrink-0 bg-border"
+                            data-slot="fixed-toolbar-overflow-separator"
+                            style={{ order: overflowItem.order * 2 - 1 }}
+                          />
+                        ) : null}
                         <div
                           {...overflow.overflowTreeProps}
                           className="flex shrink-0 items-center"
-                          style={{ order: overflowItem.order }}
+                          style={{ order: overflowItem.order * 2 }}
                         >
                           {node}
                         </div>

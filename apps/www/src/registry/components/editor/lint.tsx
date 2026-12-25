@@ -814,29 +814,54 @@ export function LintPopover({
                   )}
                 </div>
               )}
-              <div className="flex flex-wrap gap-1">
+              <div
+                className={cn(
+                  'flex items-center gap-1',
+                  finding.fixes.length > 1 ? 'flex-wrap' : 'flex-nowrap'
+                )}
+              >
                 {!locked &&
-                  finding.fixes.map((fix, index) => (
-                    <Button
-                      key={`${finding.id}:${fix.label ?? ''}:${fix.text}`}
-                      onClick={() => {
-                        lintFix(editor, finding.id, index);
-                        if (isHoverMode) closeHover();
-                      }}
-                      size="sm"
-                      title={
-                        !isHoverMode && findingIndex === 0 && index === 0
-                          ? 'Apply fix (Alt+Enter)'
-                          : undefined
-                      }
-                      variant={index === 0 ? 'default' : 'secondary'}
-                    >
-                      {fix.label ??
-                        (fix.text.trim() === '' ? 'Remove' : fix.text)}
-                    </Button>
-                  ))}
+                  finding.fixes.map((fix, index) => {
+                    const fixText = fix.text.trim();
+                    const defaultLabel =
+                      showDiff && finding.fixes.length === 1
+                        ? 'Fix'
+                        : fixText === ''
+                          ? 'Remove'
+                          : fix.text;
+                    const buttonLabel =
+                      fix.label &&
+                      !(
+                        showDiff &&
+                        finding.fixes.length === 1 &&
+                        fix.label.trim() === afterText
+                      )
+                        ? fix.label
+                        : defaultLabel;
+
+                    return (
+                      <Button
+                        className="shrink-0 whitespace-nowrap"
+                        key={`${finding.id}:${fix.label ?? ''}:${fix.text}`}
+                        onClick={() => {
+                          lintFix(editor, finding.id, index);
+                          if (isHoverMode) closeHover();
+                        }}
+                        size="sm"
+                        title={
+                          !isHoverMode && findingIndex === 0 && index === 0
+                            ? 'Apply fix (Alt+Enter)'
+                            : undefined
+                        }
+                        variant={index === 0 ? 'default' : 'secondary'}
+                      >
+                        {buttonLabel}
+                      </Button>
+                    );
+                  })}
                 {!locked && finding.fixes.length > 0 && (
                   <Button
+                    className="shrink-0 whitespace-nowrap"
                     onClick={() => {
                       if (lintFix(editor, finding.id)) {
                         if (isHoverMode) closeHover();
@@ -852,13 +877,14 @@ export function LintPopover({
                 )}
                 {nonDismissableRuleIds?.has(finding.ruleId) ? (
                   <span
-                    className="inline-flex items-center rounded bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive"
+                    className="inline-flex shrink-0 items-center rounded bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive"
                     data-slot="lint-required-badge"
                   >
                     Required
                   </span>
                 ) : (
                   <Button
+                    className="shrink-0 whitespace-nowrap"
                     onClick={() => {
                       lintDismiss(editor, finding.id);
                       if (isHoverMode) closeHover();

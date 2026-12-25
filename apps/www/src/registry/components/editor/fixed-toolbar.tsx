@@ -37,7 +37,8 @@ const NO_OVERFLOW: OverflowLayout = {
 const layoutKey = ({ lastVisibleGroupId, overflowItems }: OverflowLayout) =>
   `${lastVisibleGroupId}|${Array.from(
     overflowItems,
-    ([id, { separatorBefore }]) => `${id}${separatorBefore ? '+' : ''}`
+    ([id, { rowBreakBefore, separatorBefore }]) =>
+      `${id}${rowBreakBefore ? '/' : separatorBefore ? '+' : ''}`
   ).join(',')}`;
 
 const px = (value: string | undefined) => Number.parseFloat(value ?? '') || 0;
@@ -252,18 +253,82 @@ export function FixedToolbar({
       const overflowList = items.slice(kept.count);
       const overflowItems = new Map<
         string,
-        { order: number; separatorBefore: boolean }
+        { order: number; rowBreakBefore?: boolean; separatorBefore: boolean }
       >();
-      let previousGroup: string | null = null;
+      const visibleOverflow = overflowList.filter((item) => item.width > 0);
+      const multiRow = visibleOverflow.length > 8;
+      const trayBudget = Math.min(324, Math.max(240, view.innerWidth - 52));
+      const isCompactTouch = view.innerWidth < 640;
+      const itemGap = 4;
+      const groupRuns: Array<{
+        firstId: string;
+        group: string;
+        size: number;
+        width: number;
+      }> = [];
+
+      for (const item of visibleOverflow) {
+        const estimatedWidth = isCompactTouch
+          ? Math.max(item.width + 6, 38)
+          : item.width;
+        const lastRun = groupRuns.at(-1);
+
+        if (lastRun && lastRun.group === item.group) {
+          lastRun.size += 1;
+          lastRun.width += itemGap + estimatedWidth;
+        } else {
+          groupRuns.push({
+            firstId: item.id,
+            group: item.group,
+            size: 1,
+            width: estimatedWidth,
+          });
+        }
+      }
+
+      const breakBeforeIds = new Set<string>();
+      const separatorBeforeIds = new Set<string>();
+
+      if (multiRow) {
+        let rowWidth = 0;
+        let rowGroups = 0;
+
+        for (let index = 0; index < groupRuns.length; index += 1) {
+          const run = groupRuns[index];
+
+          if (index === 0) {
+            rowWidth = run.width;
+            rowGroups = 1;
+            continue;
+          }
+
+          const isSingleTrailing = run.size === 1;
+          const fitsCurrentRow =
+            rowWidth + 13 + run.width <= trayBudget &&
+            (rowGroups < 2 || isSingleTrailing);
+
+          if (fitsCurrentRow || isSingleTrailing) {
+            separatorBeforeIds.add(run.firstId);
+            rowWidth += 13 + run.width;
+            rowGroups += 1;
+          } else {
+            breakBeforeIds.add(run.firstId);
+            rowWidth = run.width;
+            rowGroups = 1;
+          }
+        }
+      } else {
+        for (let index = 1; index < groupRuns.length; index += 1) {
+          separatorBeforeIds.add(groupRuns[index].firstId);
+        }
+      }
 
       for (const [order, item] of overflowList.entries()) {
-        const separatorBefore =
-          item.width > 0 &&
-          previousGroup !== null &&
-          item.group !== previousGroup;
-
-        if (item.width > 0) previousGroup = item.group;
-        overflowItems.set(item.id, { order, separatorBefore });
+        overflowItems.set(item.id, {
+          order,
+          rowBreakBefore: breakBeforeIds.has(item.id),
+          separatorBefore: separatorBeforeIds.has(item.id),
+        });
       }
 
       apply({
@@ -393,7 +458,7 @@ export function FixedToolbar({
               </ToolbarButton>
             </FloatingPopoverTrigger>
             <FloatingPopoverContent
-              className="ignore-click-outside/toolbar w-auto max-w-[min(19.5rem,calc(100vw-2.5rem))] rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
+              className="ignore-click-outside/toolbar w-auto max-w-[min(22rem,calc(100vw-1.5rem))] rounded-lg border bg-popover p-2 text-popover-foreground shadow-md"
               align="end"
               side="bottom"
               sideOffset={10}
@@ -406,8 +471,9 @@ export function FixedToolbar({
             >
               <div
                 ref={setOverflowContainer}
-                className="flex flex-wrap items-center gap-0.5 outline-none"
+                className="flex flex-wrap items-center gap-1 outline-none max-sm:[&_[data-slot=toolbar-split-button]]:rounded-md max-sm:[&_[data-slot=toolbar-split-button]]:bg-muted/50 max-sm:[&_[data-slot=toolbar-split-button]>button:first-child]:min-w-7 max-sm:[&_[data-slot=toolbar-split-button]>button:first-child]:px-1.5 max-sm:[&_[data-slot=toolbar-split-button]>button:last-child]:w-4 max-sm:[&_[data-slot=toolbar-split-button]>button:last-child]:min-w-0 max-sm:[&_button]:min-h-9 max-sm:[&_button]:min-w-9"
                 aria-label="More toolbar items"
+                data-slot="fixed-toolbar-overflow-tray"
                 role="toolbar"
                 tabIndex={-1}
               />

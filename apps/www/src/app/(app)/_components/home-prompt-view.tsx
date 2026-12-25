@@ -7,9 +7,9 @@ import { cn } from '@/lib/utils';
 import type { PromptContextItem } from '@/registry/blocks/editor-prompt/components/editor/prompt-composer';
 import type {
   PromptCommand,
-  PromptContextSource,
   PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
+import type { PromptEditorItem } from '@/registry/components/editor/prompt-message';
 
 import { HOME_STAGE_BODY_HEIGHT } from './home-apps';
 import {
@@ -56,38 +56,30 @@ function RedlineDiff() {
   );
 }
 
-const PROMPT_CONTRACT_SOURCES: readonly PromptContextSource[] = [
+const PROMPT_CONTRACT_ITEMS: readonly PromptEditorItem[] = [
   {
-    id: 'files',
-    items: [
-      {
-        description: 'Master Services Agreement redline v4',
-        label: 'msa-v4.docx',
-        ref: 'file:msa-v4.docx',
-      },
-      {
-        description: 'Data Processing Addendum & breach notice',
-        label: 'dpa-exhibit-c.pdf',
-        ref: 'file:dpa-exhibit-c.pdf',
-      },
-      {
-        description: 'SOC 2 Type II IR-4 breach control',
-        label: 'soc2-type2-2026.pdf',
-        ref: 'file:soc2-type2-2026.pdf',
-      },
-    ],
-    label: 'Contracts',
+    description: 'Master Services Agreement redline v4',
+    group: 'Contracts',
+    label: 'msa-v4.docx',
+    ref: 'file:msa-v4.docx',
   },
   {
-    id: 'playbooks',
-    items: [
-      {
-        description: 'Fallback liability & super-cap rules',
-        label: 'playbooks/liability.md',
-        ref: 'doc:playbooks/liability.md',
-      },
-    ],
-    label: 'Playbooks',
+    description: 'Data Processing Addendum & breach notice',
+    group: 'Contracts',
+    label: 'dpa-exhibit-c.pdf',
+    ref: 'file:dpa-exhibit-c.pdf',
+  },
+  {
+    description: 'SOC 2 Type II IR-4 breach control',
+    group: 'Compliance',
+    label: 'soc2-type2-2026.pdf',
+    ref: 'file:soc2-type2-2026.pdf',
+  },
+  {
+    description: 'Fallback liability & super-cap rules',
+    group: 'Playbooks',
+    label: 'playbooks/liability.md',
+    ref: 'doc:playbooks/liability.md',
   },
 ];
 
@@ -193,8 +185,8 @@ export function HomePromptView() {
         initialFiles={files}
         initialMessages={messages}
         initialValue={HOME_PROMPT_DRAFT}
+        items={PROMPT_CONTRACT_ITEMS}
         skills={PROMPT_CONTRACT_SKILLS}
-        sources={PROMPT_CONTRACT_SOURCES}
         suggestions={HOME_PROMPT.suggestions}
       />
     </div>

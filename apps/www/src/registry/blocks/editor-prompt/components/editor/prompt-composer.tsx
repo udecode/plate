@@ -51,6 +51,7 @@ import {
   formatPromptMention,
   parsePromptMessage,
   type PromptCite,
+  type PromptEditorItem,
 } from '@/registry/components/editor/prompt-message';
 import {
   PromptComposerActions,
@@ -90,43 +91,36 @@ export type PromptContextItem = Readonly<{
   title: string;
 }>;
 
-const DEFAULT_SOURCES: readonly PromptContextSource[] = [
+const DEFAULT_ITEMS: readonly PromptEditorItem[] = [
   {
-    id: 'files',
-    items: [
-      {
-        description: 'App shell and global metadata',
-        label: 'src/app/layout.tsx',
-        ref: 'file:src/app/layout.tsx',
-      },
-      {
-        description: 'Session middleware and token checks',
-        label: 'src/lib/auth.ts',
-        ref: 'file:src/lib/auth.ts',
-      },
-      {
-        description: 'Database client and query helpers',
-        label: 'src/lib/db.ts',
-        ref: 'file:src/lib/db.ts',
-      },
-    ],
-    label: 'Files',
+    description: 'App shell and global metadata',
+    group: 'Files',
+    label: 'src/app/layout.tsx',
+    ref: 'file:src/app/layout.tsx',
   },
   {
-    id: 'docs',
-    items: [
-      {
-        description: 'REST endpoints and rate limits',
-        label: 'docs/api.md',
-        ref: 'doc:docs/api.md',
-      },
-      {
-        description: 'Deployment checklist and env vars',
-        label: 'docs/deploy.md',
-        ref: 'doc:docs/deploy.md',
-      },
-    ],
-    label: 'Docs',
+    description: 'Session middleware and token checks',
+    group: 'Files',
+    label: 'src/lib/auth.ts',
+    ref: 'file:src/lib/auth.ts',
+  },
+  {
+    description: 'Database client and query helpers',
+    group: 'Files',
+    label: 'src/lib/db.ts',
+    ref: 'file:src/lib/db.ts',
+  },
+  {
+    description: 'REST endpoints and rate limits',
+    group: 'Docs',
+    label: 'docs/api.md',
+    ref: 'doc:docs/api.md',
+  },
+  {
+    description: 'Deployment checklist and env vars',
+    group: 'Docs',
+    label: 'docs/deploy.md',
+    ref: 'doc:docs/deploy.md',
   },
 ];
 
@@ -415,6 +409,7 @@ function resolveActiveContextItems({
   draftText,
   initialFiles,
   initialValue,
+  items,
   sentMessages,
   sources,
 }: {
@@ -423,8 +418,9 @@ function resolveActiveContextItems({
   draftText: string;
   initialFiles: readonly File[];
   initialValue: string;
+  items?: readonly PromptEditorItem[];
   sentMessages: readonly PromptChatMessage[];
-  sources: readonly PromptContextSource[];
+  sources?: readonly PromptContextSource[];
 }): readonly PromptContextItem[] {
   if (contextItems.length === 0) return [];
 
@@ -500,23 +496,33 @@ function resolveActiveContextItems({
 
   for (const mention of activeMentionMap.values()) {
     if (coveredTitles.has(mention.title)) continue;
-    let matchedSource: PromptContextSource | undefined;
+    let matchedGroup: string | undefined;
     let matchedDescription: string | undefined;
 
-    for (const source of sources) {
-      const entry = source.items?.find(
-        (candidate) =>
-          candidate.ref === mention.ref || candidate.label === mention.label
-      );
-      if (entry) {
-        matchedSource = source;
+    for (const entry of items ?? []) {
+      if (entry.ref === mention.ref || entry.label === mention.label) {
+        matchedGroup = entry.group;
         matchedDescription = entry.description;
         break;
       }
     }
 
+    if (!matchedDescription && sources) {
+      for (const source of sources) {
+        const entry = source.items?.find(
+          (candidate) =>
+            candidate.ref === mention.ref || candidate.label === mention.label
+        );
+        if (entry) {
+          matchedGroup = source.label;
+          matchedDescription = entry.description;
+          break;
+        }
+      }
+    }
+
     dynamicItems.push({
-      badge: matchedSource?.label,
+      badge: matchedGroup,
       content: matchedDescription ?? mention.ref,
       icon: 'file',
       id: `mention:${mention.ref}`,
@@ -591,10 +597,11 @@ export function PromptComposer({
   initialFiles = DEFAULT_INITIAL_FILES,
   initialMessages = DEFAULT_MESSAGES,
   initialValue = DEFAULT_INITIAL_VALUE,
+  items,
   onSubmitPrompt,
   placeholder = 'Ask anything... Type @ for context, / for commands, Shift+Enter for newline',
   skills = DEFAULT_SKILLS,
-  sources = DEFAULT_SOURCES,
+  sources,
   suggestions = DEFAULT_SUGGESTIONS,
 }: {
   className?: string;
@@ -611,15 +618,21 @@ export function PromptComposer({
   initialMessages?: readonly PromptChatMessage[];
   /** First draft, in the `<mention>` and `<cite>` message format. */
   initialValue?: string;
+  /** Flat grouped `@` context items (used by default when `sources` is omitted). */
+  items?: readonly PromptEditorItem[];
   onSubmitPrompt?: (payload: {
     files: readonly File[];
     text: string;
   }) => Promise<string | void> | string | void;
   placeholder?: string;
   skills?: readonly PromptSkill[];
+  /** Optional multi-source `@` drill-in categories. */
   sources?: readonly PromptContextSource[];
   suggestions?: readonly PromptSuggestion[];
 }) {
+  const resolvedItems = sources ? items : (items ?? DEFAULT_ITEMS);
+  const hasMentionContext =
+    (resolvedItems?.length ?? 0) > 0 || (sources?.length ?? 0) > 0;
   const [text, setText] = React.useState(initialValue);
   const { addFiles, files, inputProps, openFilePicker, removeFile, setFiles } =
     useFileAttachments({ initialFiles });
@@ -651,6 +664,7 @@ export function PromptComposer({
     draftText: text,
     initialFiles,
     initialValue,
+    items: resolvedItems,
     sentMessages: sentUserMessages,
     sources,
   });
@@ -939,6 +953,7 @@ export function PromptComposer({
                 aria-label="Prompt message"
                 className="min-h-20 p-3.5"
                 commands={commands}
+                items={resolvedItems}
                 markdownReveal
                 menuPlacement="top"
                 placeholder={placeholder}
@@ -992,12 +1007,12 @@ export function PromptComposer({
                         <PaperclipIcon />
                         Attach files
                       </DropdownMenuItem>
-                      {sources.length > 0 ||
+                      {hasMentionContext ||
                       commands.length > 0 ||
                       skills.length > 0 ? (
                         <DropdownMenuSeparator />
                       ) : null}
-                      {sources.length > 0 ? (
+                      {hasMentionContext ? (
                         <DropdownMenuItem
                           onSelect={() => {
                             pendingInsertRef.current = '@';

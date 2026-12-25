@@ -285,7 +285,7 @@ const HOME_DOCS_LINT_RULES: readonly LintRule[] = [
       isProse(editor, block)
         ? Array.from(text.matchAll(/\baudit ledger\b/gi), (match) => ({
             end: match.index + match[0].length,
-            fixes: [{ label: 'immutable ledger', text: 'immutable ledger' }],
+            fixes: [{ text: 'immutable ledger' }],
             message:
               'SOC 2 CC7.2 requires an immutable ledger for approval logs.',
             start: match.index,
@@ -305,12 +305,7 @@ const HOME_DOCS_LINT_RULES: readonly LintRule[] = [
 
         findings.push({
           end: match.index + match[0].length,
-          fixes: [
-            {
-              label: 'encrypted backup stores',
-              text: 'encrypted backup stores',
-            },
-          ],
+          fixes: [{ text: 'encrypted backup stores' }],
           message: 'DPA §4.2 requires specifying encrypted backup stores.',
           start: match.index,
         });
@@ -328,7 +323,7 @@ const HOME_DOCS_LINT_RULES: readonly LintRule[] = [
             text.matchAll(/\bSection\s+(\d+(?:\.\d+)*)\b/g),
             (match) => ({
               end: match.index + match[0].length,
-              fixes: [{ label: `§${match[1]}`, text: `§${match[1]}` }],
+              fixes: [{ text: `§${match[1]}` }],
               message: `Use § for clause references (§${match[1]}).`,
               start: match.index,
             })

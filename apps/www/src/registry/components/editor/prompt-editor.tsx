@@ -1010,7 +1010,7 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
       <span
         ref={setChipElement}
         className={cn(
-          'inline-flex max-w-64 items-center gap-1 rounded-md border bg-muted/60 py-0.5 ps-1.5 pe-0.5 align-baseline text-xs font-medium text-foreground select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
+          'inline-flex max-w-72 items-baseline gap-1 rounded-md border border-border/80 bg-muted/60 py-0.5 ps-1.5 pe-0.5 align-baseline text-[13px] leading-[18px] font-medium text-foreground shadow-2xs select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
           cite.comment && 'border-primary/35 bg-primary/10'
         )}
         contentEditable={false}
@@ -1020,7 +1020,7 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
       >
         <button
           aria-label={`Jump to cited text: ${label}`}
-          className="inline-flex min-w-0 items-center gap-1 rounded-xs text-start text-inherit outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+          className="inline-flex min-w-0 items-baseline gap-1 rounded-xs text-start text-inherit outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
           data-slot="prompt-cite-jump"
           title={cite.text}
           type="button"
@@ -1032,9 +1032,9 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
         >
           <QuoteIcon
             aria-hidden
-            className="size-3 shrink-0 text-muted-foreground"
+            className="size-3 shrink-0 self-center text-muted-foreground"
           />
-          <span className="min-w-0 truncate">{label}</span>
+          <span className="min-w-0 truncate overflow-clip">{label}</span>
         </button>
         {readOnly ? null : (
           <>
@@ -1044,7 +1044,7 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
                   ? 'Edit citation comment'
                   : 'Add comment to citation'
               }
-              className="inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              className="inline-flex size-4 shrink-0 items-center justify-center self-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
               data-slot="prompt-cite-comment-trigger"
               title={cite.comment ? 'Edit comment' : 'Add comment'}
               type="button"
@@ -1062,7 +1062,7 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
             </button>
             <button
               aria-label="Remove citation"
-              className="inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              className="inline-flex size-4 shrink-0 items-center justify-center self-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
               data-slot="prompt-cite-remove"
               title="Remove citation"
               type="button"
@@ -1163,7 +1163,7 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
   return (
     <MentionElement
       {...props}
-      className="border border-border/80 bg-muted/60 text-[13px] font-medium text-foreground shadow-2xs"
+      className="border border-border/80 bg-muted/60 align-baseline text-[13px] leading-[18px] font-medium text-foreground shadow-2xs"
       icon={icon}
       loadPreview={runtime?.loadChipPreview}
       prefix={chipPrefix}
@@ -3060,7 +3060,7 @@ export function PromptEditor({
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           className={cn(
-            'max-h-48 min-h-16 w-full min-w-0 flex-1 cursor-text overflow-y-auto px-3 py-3 text-base outline-none md:text-sm',
+            'max-h-48 min-h-16 w-full min-w-0 flex-1 cursor-text overflow-y-auto px-3 py-3 text-base leading-7 outline-none md:text-sm md:leading-7',
             'aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
             'data-drag-over:bg-accent/40 data-drag-over:ring-1 data-drag-over:ring-inset data-drag-over:ring-ring',
             '**:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary',
