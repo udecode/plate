@@ -7,7 +7,7 @@ import {
   readFileSync,
   statSync,
 } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import { summarizeCommandFailure } from './harness';
 
@@ -37,6 +37,180 @@ const BEHAVIOR_LAW_CASES = [
 ] as const;
 
 const DIST_TRACKED_FILE_RE = /\.(?:[cm]?js|d\.[cm]?ts)$/u;
+const PRO_TARGET_PREFIXES = [
+  ['@lib/', 'src/lib/'],
+  ['@components/', 'src/components/'],
+  ['@ui/', 'src/registry/ui/'],
+  ['@hooks/', 'src/hooks/'],
+  ['~/', ''],
+] as const;
+
+type SyncSliceConfig = Readonly<{
+  files?: readonly string[];
+  name: string;
+  targetDir?: string;
+  whenExists?: string;
+}>;
+
+type AgentSyncManifest = Readonly<{
+  businessModules?: readonly string[];
+  edgeGuard?: boolean;
+  proSlices?: ReadonlyArray<SyncSliceConfig | string>;
+  webDir?: string;
+}>;
+
+const readSourceFileWithStub = (srcRoot: string, name: string): string => {
+  const content = readFileSync(join(srcRoot, name), 'utf-8');
+  const stubMatch = name.endsWith('.ts')
+    ? /^export \* from '((?:\.\.\/)+[^']+)';$/u.exec(content.trim())
+    : null;
+  if (!stubMatch) return content;
+  const targetTs = resolve(srcRoot, `${stubMatch[1]}.ts`);
+  return existsSync(targetTs) ? readFileSync(targetTs, 'utf-8') : content;
+};
+
+const isMirroredDirUpToDate = (
+  srcRoot: string,
+  destDir: string,
+  filter: (name: string) => boolean
+): boolean => {
+  if (!existsSync(srcRoot)) return true;
+  if (!existsSync(destDir)) return false;
+
+  const expected = readdirSync(srcRoot, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && filter(entry.name))
+    .map((entry) => entry.name);
+  const keep = new Set(expected);
+
+  for (const existing of readdirSync(destDir, { withFileTypes: true })) {
+    if (existing.isFile() && !keep.has(existing.name)) return false;
+  }
+
+  for (const name of expected) {
+    const destAbs = join(destDir, name);
+    if (!existsSync(destAbs)) return false;
+    if (
+      readFileSync(destAbs, 'utf-8') !== readSourceFileWithStub(srcRoot, name)
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const resolveProSliceDest = (
+  agentAppDir: string,
+  webRoot: string,
+  sliceCfg: SyncSliceConfig,
+  file: Readonly<{ path: string; target?: string }>
+): string | null => {
+  if (sliceCfg.targetDir) {
+    return join(agentAppDir, sliceCfg.targetDir, basename(file.path));
+  }
+  const target = file.target ?? file.path;
+  for (const [prefix, replacement] of PRO_TARGET_PREFIXES) {
+    if (target.startsWith(prefix)) {
+      return join(webRoot, `${replacement}${target.slice(prefix.length)}`);
+    }
+  }
+  return null;
+};
+
+const areAgentPrivateMirrorsUpToDate = (
+  repoRoot: string,
+  agentAppDir: string
+): boolean => {
+  const manifestPath = join(agentAppDir, 'tooling/sync-manifest.json');
+  if (!existsSync(manifestPath)) return true;
+
+  let manifest: AgentSyncManifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
+  } catch {
+    return false;
+  }
+
+  const webRoot =
+    manifest.webDir &&
+    existsSync(join(agentAppDir, manifest.webDir, 'package.json'))
+      ? join(agentAppDir, manifest.webDir)
+      : agentAppDir;
+
+  const proRoot = join(repoRoot, 'api/pro/registry');
+  if (existsSync(proRoot)) {
+    for (const rawSlice of manifest.proSlices ?? []) {
+      const sliceCfg: SyncSliceConfig =
+        typeof rawSlice === 'string' ? { name: rawSlice } : rawSlice;
+      if (
+        sliceCfg.whenExists &&
+        !existsSync(join(agentAppDir, sliceCfg.whenExists))
+      ) {
+        continue;
+      }
+      const itemPath = join(proRoot, sliceCfg.name, 'item.json');
+      if (!existsSync(itemPath)) return false;
+
+      let sliceFiles: ReadonlyArray<
+        Readonly<{ path: string; target?: string }>
+      >;
+      try {
+        const parsed = JSON.parse(readFileSync(itemPath, 'utf-8')) as {
+          files?: ReadonlyArray<Readonly<{ path: string; target?: string }>>;
+        };
+        sliceFiles = parsed.files ?? [];
+      } catch {
+        return false;
+      }
+
+      const allowFiles = Array.isArray(sliceCfg.files)
+        ? new Set(sliceCfg.files)
+        : null;
+      for (const file of sliceFiles) {
+        const destAbs = resolveProSliceDest(
+          agentAppDir,
+          webRoot,
+          sliceCfg,
+          file
+        );
+        if (!destAbs) return false;
+        if (allowFiles && !allowFiles.has(file.path)) {
+          if (existsSync(destAbs)) return false;
+          continue;
+        }
+        const srcAbs = join(proRoot, sliceCfg.name, file.path);
+        if (!existsSync(srcAbs) || !existsSync(destAbs)) return false;
+        if (!readFileSync(destAbs).equals(readFileSync(srcAbs))) return false;
+      }
+    }
+  }
+
+  for (const moduleName of manifest.businessModules ?? []) {
+    if (
+      !isMirroredDirUpToDate(
+        join(repoRoot, 'business/src/registry', moduleName),
+        join(webRoot, 'src/server/plate-security', moduleName),
+        (name) => name.endsWith('.ts') || name === 'README.md'
+      )
+    ) {
+      return false;
+    }
+  }
+
+  if (
+    manifest.edgeGuard &&
+    !isMirroredDirUpToDate(
+      join(repoRoot, 'private-apps/shared/edge-guard'),
+      join(webRoot, 'src/server/edge-guard'),
+      (name) =>
+        (name.endsWith('.ts') && !name.endsWith('.test.ts')) ||
+        name === 'README.md'
+    )
+  ) {
+    return false;
+  }
+
+  return true;
+};
 
 export type BehaviorProofResult = Readonly<{
   ok: boolean;
@@ -177,7 +351,9 @@ const isAgentDistUpToDate = async (
     pkgDistDir,
     join(repoRoot, 'packages/platejs/package.json')
   );
-  return stamp.statSignature?.platejs === currentSig;
+  if (stamp.statSignature?.platejs !== currentSig) return false;
+
+  return areAgentPrivateMirrorsUpToDate(repoRoot, agentAppDir);
 };
 
 const ensureAgentAppSynced = async (
