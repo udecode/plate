@@ -1,5 +1,26 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/5f4f16f9619ecb63870dfa1ca1e267dccbb803c8/packages/platejs/CHANGELOG.md",
+    "content": "`@platejs/test`\n\n### Bug Fixes\n\n- Export `runKernelLaws` and `ALL_KERNEL_LAWS` for universal 12-law headless kernel verification across 2-block matrices and schema-derived Swarm documents. ([`f9cec78`](https://github.com/udecode/plate/commit/f9cec78d6e28878562b4203acb55821ece940bbc))\n\n`platejs`\n\n### Bug Fixes\n\n- Cancel browser text `dragstart` during desktop drag selection started outside an existing selection so press-and-hold delays do not hijack text selection into drag-and-drop ([`23f7a08`](https://github.com/udecode/plate/commit/23f7a08364c5f43e3a5b9719b28533d33304c4eb))\n\n- Fix 6 kernel-law regressions across `columnGroup`, `deleteSlice`, `Delete({ at })`, and `authored` Suggesting mode (`authoredAcceptAll`/`authoredRejectAll`, expanded `breakInsert`, empty non-void heading classification). ([`f9cec78`](https://github.com/udecode/plate/commit/f9cec78d6e28878562b4203acb55821ece940bbc))\n\n[`v54.0.0-beta.162...v54.0.0-beta.163`](https://github.com/udecode/plate/compare/v54.0.0-beta.162...v54.0.0-beta.163) · By [@natamox](https://github.com/natamox), [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/natamox",
+        "username": "@natamox"
+      },
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-25",
+    "packageTag": "platejs@54.0.0-beta.163",
+    "tag": "v54.0.0-beta.163",
+    "title": "v54.0.0-beta.163",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5582",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.163"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/e35cf99b9fb764d91b261500edc43d4cfdb1340f/packages/platejs/CHANGELOG.md",
     "content": "`platejs`\n\n### Bug Fixes\n\n- Unify `isHotkey`, plugin shortcut dispatch, and `<CommandBar>` onto one realm-aware, AltGr-safe hotkey engine with strict platform `Mod+` isolation, typed-character priority over layout fallbacks, literal digit fallback, and narrow Apple `Cmd/Ctrl+Option+<letter>` fallback (preventing AZERTY `Cmd+W` and QWERTZ `Ctrl+Y` from misfiring `Mod+Z`) ([`325120d`](https://github.com/udecode/plate/commit/325120dd26e71ae8e795d5df1bde730be52d2d54))\n- Fix `CodeBlockPlugin.configure({ shortcuts })` so configured `toggle` keys override the default unbound binding\n- Remove unused `preventDefault` and `target` fields from `PluginShortcutSpec` and shortcut compilation\n\n- Prevent decorator block refreshes from stealing focus from nested inputs and non-editable controls inside the editor ([`d189165`](https://github.com/udecode/plate/commit/d1891650cc90c4ee8030a3aefdca3cfcf1ac0afa))\n\n- Preserve block `position` and `min-height` styles when reconciling an empty block that hosts a placeholder anchor so placeholders do not shift on the first keystroke ([`1bca3cb`](https://github.com/udecode/plate/commit/1bca3cb2413baff74089549b2e9bb2ebd604ebaa))\n\n- Fix Safari selection highlight gaps when in-place decorator refreshes reveal new syntax spans inside an expanded selection ([`0e5cb48`](https://github.com/udecode/plate/commit/0e5cb4844a6a1cb536304c09fdb043e84f6a83cc))\n\n- Fix Turkish dotted I (`i\\u0307` / `İ`) hotkey matching and declare HTML rule fields on `CodecEntry` ([`ef201fe`](https://github.com/udecode/plate/commit/ef201fe8a83193abd96be62f693a5fe0a1702197))\n\n[`v54.0.0-beta.161...v54.0.0-beta.162`](https://github.com/udecode/plate/compare/v54.0.0-beta.161...v54.0.0-beta.162) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
