@@ -1365,7 +1365,7 @@ function SuggestionReviewBarContent({
     ? `${filterName} (${groups.length})`
     : `All authors (${allGroups.length})`;
 
-  const stepDisabled = groups.length <= 1 || isPreview;
+  const stepDisabled = groups.length === 0 || isPreview;
 
   const bulkFlexClass = showViewToggle
     ? '@[56rem]/bar:flex'
