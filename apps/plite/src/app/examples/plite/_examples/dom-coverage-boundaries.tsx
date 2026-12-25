@@ -1,144 +1,41 @@
-import { parseAsBoolean, useQueryStates } from 'nuqs';
+import { useQueryStates } from 'nuqs';
 import {
   HtmlPlugin,
-  InsertBreak,
-  definePlugin,
-  definePluginCompartment,
-  override,
-  schema,
   type ElementNode,
-  isElementNode,
-  nodeText,
-  pathNext,
-  rangeIsCollapsed,
   childrenGet,
+  nodeText,
   nodesGet,
-  nodesInsert,
-  pointsStart,
+  reconfigurePlugins,
   selectionSet,
   textInsert,
   writeClipboardSelection,
-  nodesAbove,
-  nodesParent,
-  selectionGet,
-  schemaContribution,
-  reconfigurePlugins,
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  registryWidgetAdapter,
   EditorContent,
-  type RenderElementProps,
   EditorRoot,
+  registryWidgetAdapter,
   useCreateEditor,
 } from 'platejs/react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 
+import {
+  EdgeBoundary,
+  SectionBoundary,
+} from './dom-coverage-boundaries/boundaries';
+import {
+  CoverageContext,
+  type HiddenBoundaryState,
+  exitHiddenSectionOnEnter,
+  hiddenBodyPath,
+  hiddenBoundaryQueryParsers,
+  hiddenBoundaryUrlKeys,
+  hiddenSectionEnterSlot,
+  isolateHiddenContent,
+} from './dom-coverage-boundaries/model';
 import { replaceQueryOptions } from './query-controls';
-
-const hiddenBodyPath = [2, 1, 0];
-
-type HiddenBoundaryState = {
-  deepHidden: boolean;
-  footerHidden: boolean;
-  headerHidden: boolean;
-  innerHidden: boolean;
-  outerHidden: boolean;
-};
-
-const hiddenBoundaryQueryParsers = {
-  deepHidden: parseAsBoolean.withDefault(true),
-  footerHidden: parseAsBoolean.withDefault(true),
-  headerHidden: parseAsBoolean.withDefault(true),
-  innerHidden: parseAsBoolean.withDefault(true),
-  outerHidden: parseAsBoolean.withDefault(true),
-};
-
-const hiddenBoundaryUrlKeys = {
-  deepHidden: 'deep_hidden',
-  footerHidden: 'footer_hidden',
-  headerHidden: 'header_hidden',
-  innerHidden: 'inner_hidden',
-  outerHidden: 'outer_hidden',
-};
-
-const sectionBodyHidden: Partial<Record<string, keyof HiddenBoundaryState>> = {
-  'deep-section': 'deepHidden',
-  'nested-section': 'innerHidden',
-  section: 'outerHidden',
-};
-
-const isolateHiddenContent = definePlugin({
-  key: 'domCoverageIsolating',
-  build() {
-    return [
-      schemaContribution(
-        {
-          elements: {
-            'deep-section': {
-              content: schema.content.openBlocks(),
-              isolating: true,
-            },
-            footer: schema.element.textBlock({ isolating: true }),
-            header: schema.element.textBlock({ isolating: true }),
-            'nested-section': {
-              content: schema.content.openBlocks(),
-              isolating: true,
-            },
-            section: { content: schema.content.openBlocks(), isolating: true },
-          },
-        },
-        'domCoverageIsolating'
-      ),
-    ];
-  },
-});
-
-const hiddenSectionEnterSlot = definePluginCompartment(
-  'domCoverageHiddenEnter'
-);
-
-const exitHiddenSectionOnEnter = (hidden: HiddenBoundaryState) =>
-  definePlugin({
-    key: 'domCoverageHiddenEnter',
-    build: () => [
-      override(InsertBreak, ({ next, tx }) => {
-        const selection = selectionGet(tx);
-
-        if (!selection || !rangeIsCollapsed(selection)) return next();
-
-        const summary = nodesAbove(tx, {
-          match: (node) => isElementNode(node) && node.type === 'summary',
-        });
-        const section = summary && nodesParent(tx, summary[1]);
-        const hiddenKey =
-          section && isElementNode(section[0])
-            ? sectionBodyHidden[section[0].type]
-            : undefined;
-
-        if (!section || !hiddenKey || !hidden[hiddenKey]) return next();
-
-        const nextPath = pathNext(section[1]);
-        const point = nodesGet(tx, nextPath)
-          ? pointsStart(tx, nextPath)
-          : undefined;
-
-        if (point) {
-          selectionSet(tx, point);
-          return true;
-        }
-
-        nodesInsert(
-          tx,
-          { children: [{ text: '' }], type: 'paragraph' },
-          { at: nextPath, select: true }
-        );
-        return true;
-      }),
-    ],
-  });
 
 const DomCoverageBoundariesExample = () => {
   const [
@@ -426,87 +323,5 @@ const DomCoverageBoundariesExample = () => {
     </div>
   );
 };
-
-const CoverageContext = React.createContext<HiddenBoundaryState>({
-  deepHidden: true,
-  footerHidden: true,
-  headerHidden: true,
-  innerHidden: true,
-  outerHidden: true,
-});
-
-const EdgeBoundary = ({ element, slots }: RenderElementProps) => {
-  const { headerHidden, footerHidden } = React.useContext(CoverageContext);
-  const header = element.type === 'header';
-  return (
-    <slots.contentBoundary
-      boundaryId={header ? 'hidden-header' : 'hidden-footer'}
-      mounted={header ? !headerHidden : !footerHidden}
-      renderPlaceholder={() => (
-        <CoveragePlaceholder
-          label={
-            header ? 'Hidden header placeholder' : 'Hidden footer placeholder'
-          }
-        >
-          {header ? 'Header hidden' : 'Footer hidden'}
-        </CoveragePlaceholder>
-      )}
-      scope={{ type: 'self' }}
-    />
-  );
-};
-
-const SectionBoundary = ({
-  attributes,
-  children,
-  element,
-  slots,
-}: RenderElementProps) => {
-  const hidden = React.useContext(CoverageContext);
-  const childNodes = React.Children.toArray(children);
-  const name =
-    element.type === 'section'
-      ? 'Outer'
-      : element.type === 'nested-section'
-        ? 'Nested'
-        : 'Deep';
-  const id = name.toLowerCase();
-  const key = sectionBodyHidden[element.type];
-
-  return (
-    <div {...attributes} style={{ position: 'relative' }}>
-      <div className="editor-dom-coverage-summary" contentEditable={false}>
-        {name} section
-      </div>
-      {childNodes[0]}
-      <slots.contentBoundary
-        boundaryId={`${id}-section-body`}
-        mounted={!key || !hidden[key]}
-        renderPlaceholder={() => (
-          <CoveragePlaceholder label={`Collapsed ${id} section body`}>
-            {name} body collapsed
-          </CoveragePlaceholder>
-        )}
-        scope={{ from: 1, to: childNodes.length - 1, type: 'children' }}
-      />
-    </div>
-  );
-};
-
-const CoveragePlaceholder = ({
-  children,
-  label,
-}: {
-  children: React.ReactNode;
-  label: string;
-}) => (
-  <span
-    aria-label={label}
-    className="editor-dom-coverage-placeholder"
-    role="note"
-  >
-    {children}
-  </span>
-);
 
 export default DomCoverageBoundariesExample;

@@ -23,6 +23,7 @@ export const steps = [
       'tooling/scripts/vnext-dag/',
       'tooling/scripts/verify-vnext-benchmarks.mjs',
       'tooling/scripts/vnext-esbuild.mjs',
+      'tooling/scripts/vnext-esbuild/',
       'tooling/scripts/vnext-ratchet.json'
     ),
     key: [],
@@ -255,6 +256,7 @@ export const steps = [
             file === 'packages/platejs/scripts/build-vnext.mjs' ||
             file === 'packages/platejs/scripts/subpath-source-map.json' ||
             file === 'tooling/scripts/vnext-esbuild.mjs' ||
+            file.startsWith('tooling/scripts/vnext-esbuild/') ||
             file.startsWith('tooling/entrypoints/') ||
             /^packages\/platejs\/(?:package|tsconfig)\.json$/u.test(file)
         )
