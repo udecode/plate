@@ -44,6 +44,7 @@ import {
   uniqueHolder,
   valueGet,
 } from '../../core';
+import { isEditorDryRun } from '../../core/editor';
 import { requireParsedIds } from '../../core/element-ids';
 import { EditorSchemaValidationError } from '../../core/schema';
 import { getTxScope } from '../../core/scope-coords';
@@ -724,12 +725,16 @@ interface FieldInternalPortApi {
   readonly getFieldType: () => string;
   readonly getFillRole: () => string | null;
   readonly getStore: () => StateStore<{ fillRole: string | null }> | null;
-  readonly markReplaceSliceSteps: (start: number, end: number) => void;
 }
 
 const FIELD_INTERNAL_PORT =
   /*#__PURE__*/
   createPortToken<FieldInternalPortApi>('field.internal');
+
+const replaceSliceRangesByDraft = new WeakMap<
+  object,
+  Array<readonly [number, number]>
+>();
 
 /** Unique capability symbol identifying the form field enforcement slot. */
 export const FIELD_CAPABILITY_ID =
@@ -739,7 +744,6 @@ export const FIELD_CAPABILITY_ID =
 interface FieldCapabilityState {
   activeTxDepth: number;
   lastCommittedRole: string | null | typeof UNKNOWN_FILL_MODE;
-  replaceSliceRanges: Array<readonly [number, number]>;
   startRole: string | null;
   switchedMidTx: boolean;
 }
@@ -1030,7 +1034,6 @@ export function createFieldCapability(
         activeTxDepth: 0,
         emittedPersistedEffect: false,
         lastCommittedRole: fallbackRole,
-        replaceSliceRanges: [],
         startRole: fallbackRole,
         switchedMidTx: false,
       };
@@ -1059,9 +1062,6 @@ export function createFieldCapability(
         getFieldType: () => fieldType,
         getFillRole,
         getStore: () => boundStore,
-        markReplaceSliceSteps: (start, end) => {
-          if (end > start) state.replaceSliceRanges.push([start, end]);
-        },
       };
 
       host.registerPort(FIELD_INTERNAL_PORT, portApi);
@@ -1189,7 +1189,6 @@ export function createFieldCapability(
           const startRole = getFillRole();
           if (isOutermost) {
             state.emittedPersistedEffect = false;
-            state.replaceSliceRanges = [];
             state.startRole = startRole;
             state.switchedMidTx = false;
             if (startRole !== state.lastCommittedRole) {
@@ -1228,11 +1227,16 @@ export function createFieldCapability(
               getFillRole() === null &&
               !state.switchedMidTx
             ) {
+              const draft = getTxDraft(tx);
+              const replaceSliceRanges = draft
+                ? replaceSliceRangesByDraft.get(draft)
+                : undefined;
+              if (draft) replaceSliceRangesByDraft.delete(draft);
               remapPastedFieldIdsInTx(
                 tx,
                 existingFieldNodes,
                 fieldType,
-                state.replaceSliceRanges
+                replaceSliceRanges ?? []
               );
             }
           } finally {
@@ -1244,12 +1248,10 @@ export function createFieldCapability(
         },
         onAbort: () => {
           state.emittedPersistedEffect = false;
-          state.replaceSliceRanges = [];
           state.switchedMidTx = false;
         },
         onCommit: (commit) => {
           state.emittedPersistedEffect = false;
-          state.replaceSliceRanges = [];
           state.switchedMidTx = false;
           if (!commit.docChanged) return;
           if (
@@ -1809,9 +1811,14 @@ export const BaseFieldPlugin = definePlugin<FieldPluginOptions>({
           const end = tx.steps.length;
           if (end > start) {
             const { editor } = resolveFieldTarget(tx);
-            editor
-              .getPort(FIELD_INTERNAL_PORT)
-              ?.markReplaceSliceSteps(start, end);
+            if (!isEditorDryRun(editor)) {
+              const draft = getTxDraft(tx);
+              if (draft) {
+                const ranges = replaceSliceRangesByDraft.get(draft);
+                if (ranges) ranges.push([start, end]);
+                else replaceSliceRangesByDraft.set(draft, [[start, end]]);
+              }
+            }
           }
           return result;
         },

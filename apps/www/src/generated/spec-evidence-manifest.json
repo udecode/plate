@@ -180,8 +180,17 @@
       ]
     },
     "board": {
-      "count": 42,
+      "count": 45,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "BRD-14",
+              "text": "Lands no shapes and notifies of too-many-files when dropping 4 pictures over a 3-file batch limit"
+            }
+          ],
+          "title": "Dropped on the board"
+        },
         {
           "items": [
             {
@@ -227,6 +236,19 @@
             }
           ],
           "title": "Files"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-15",
+              "text": "Lands no note for %s pasted on its focus target"
+            },
+            {
+              "id": "BRD-15",
+              "text": "Lands text pasted on its focus target as a new selected note while a note is selected, and leaves that note alone"
+            }
+          ],
+          "title": "Focus on the board"
         },
         {
           "items": [
@@ -1441,8 +1463,17 @@
       ]
     },
     "docx": {
-      "count": 11,
+      "count": 13,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "DOCX-04",
+              "text": "Round-trips embedded raster images with alt and dimensions, and enforces image byte caps and safety checks"
+            }
+          ],
+          "title": "Bounded raster image and code_block round-trip"
+        },
         {
           "items": [
             {
@@ -1496,6 +1527,10 @@
             {
               "id": "DOCX-04",
               "text": "Keeps the text of a Word text box and reports the box once"
+            },
+            {
+              "id": "DOCX-04",
+              "text": "Reports footnotes in a non-default part resolved via relationships when no footnote plugin is installed"
             }
           ],
           "title": "ImportDocx package parts"
@@ -1520,7 +1555,7 @@
       ]
     },
     "field": {
-      "count": 27,
+      "count": 29,
       "groups": [
         {
           "items": [
@@ -1546,7 +1581,7 @@
               "text": "Changes nothing as landlord or tenant and changes the document as the author"
             },
             {
-              "id": "FLD-02",
+              "id": "FLD-01",
               "text": "Fields of two roles keep their ids and conditions through a native copy and paste, a table fill, undo and a reload"
             }
           ],
@@ -1638,6 +1673,14 @@
         },
         {
           "items": [
+            {
+              "id": "FLD-01",
+              "text": "Changes the settings and value the patch names and removes one given as undefined"
+            },
+            {
+              "id": "FLD-01",
+              "text": "Drops the value that new options no longer offer"
+            },
             {
               "id": "FLD-01",
               "text": "Drops the value, min, max and options a new kind does not fit, and keeps the ones it fits"
