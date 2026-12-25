@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-unify-prompt-input",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-unify-prompt-input.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Unify prompt wire codec, live markdown, combobox state, chip rendering, and queue rail",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/chat-turn-metadata.ts",
+        "apps/www/src/registry/components/editor/prompt-cite-dom.ts",
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "apps/www/src/registry/components/editor/prompt-token-chip.tsx",
+        "apps/www/src/registry/components/editor/use-prompt-queue.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "chat-viewer",
+      "files": [
+        "apps/www/src/registry/components/editor/chat-cite-reader.tsx",
+        "apps/www/src/registry/components/editor/chat-inline-citations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-composer",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-combobox",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-prompt-editor-unify-wire-codec-live-9185fd87",
+      "kind": "behavior",
+      "summary": "Unify prompt wire codec, live markdown, combobox state, chip rendering, and queue rail",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "prompt-editor",
+        "chat-viewer",
+        "agent-composer",
+        "agent-starter",
+        "editor-prompt",
+        "mention",
+        "inline-combobox"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-unify-prompt-input",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -139,6 +139,7 @@
     "../src/subpaths/lock/react/**/*",
     "../src/subpaths/markdown/**/*",
     "../src/markdown/**/*",
+    "../src/markdown/live/**/*",
     "../src/subpaths/markdown/react/**/*",
     "../src/features/math/**/*",
     "../src/mcp-apps/**/*",

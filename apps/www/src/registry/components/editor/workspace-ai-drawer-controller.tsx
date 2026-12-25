@@ -26,6 +26,11 @@ import {
 import type { AgentConnectorManifest } from 'platejs/ai/automations';
 import { type AgentMemoryEntry, forkThreadBranch } from 'platejs/ai/memory';
 import {
+  createPromptCiteSelector,
+  type PromptCite,
+  stripPromptTokens,
+} from 'platejs/ai/prompt';
+import {
   compileWorkspaceAiContext,
   computeWorkspacePageContentSha256,
   sanitizeWorkspaceInstructionText,
@@ -47,25 +52,18 @@ import {
   isMemoryInScope,
   type MemoryPanelAction,
 } from '@/registry/components/editor/agent-memory';
+import { jumpToEditorBlockAnchor } from '@/registry/components/editor/chat-cite-reader';
+import type { PromptInlineCitation } from '@/registry/components/editor/chat-inline-citations';
+import { formatPromptTitle } from '@/registry/components/editor/chat-turn-metadata';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-import {
-  type PromptInlineCitation,
-  jumpToEditorBlockAnchor,
-  scrollAndHighlightCite,
-} from '@/registry/components/editor/prompt-cite';
+import { scrollAndHighlightCite } from '@/registry/components/editor/prompt-cite-dom';
 import type {
   PromptCommand,
   PromptContextSource,
   PromptEditorHandle,
   PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
-import {
-  type PromptCite,
-  createPromptCiteSelector,
-  formatPromptTitle,
-  stripPromptTokens,
-} from '@/registry/components/editor/prompt-message';
-import { usePromptQueue } from '@/registry/components/editor/prompt-queue';
+import { usePromptQueue } from '@/registry/components/editor/use-prompt-queue';
 import { getActionModes } from '@/registry/components/editor/workspace-ai-controls';
 import {
   type AiMessage,

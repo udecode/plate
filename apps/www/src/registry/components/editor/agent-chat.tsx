@@ -18,6 +18,13 @@ import {
 import { nodesById, scrollEditorIntoView } from 'platejs';
 import type { EditorAgent, EditorAgentAccess } from 'platejs/ai';
 import {
+  createPromptCiteSelector,
+  expandPromptCitations,
+  formatPromptMention,
+  parsePromptMessage,
+  type PromptCite,
+} from 'platejs/ai/prompt';
+import {
   type UseWebMCPOptions,
   useEditorAgent,
   useWebMCP,
@@ -31,6 +38,10 @@ import {
   aiVisibilityLens,
   getAIConfig,
 } from '@/registry/components/editor/ai-config';
+import {
+  PromptCiteSelectionPopover,
+  useChatResizeScrollPin,
+} from '@/registry/components/editor/chat-cite-reader';
 import {
   Marker,
   MarkerContent,
@@ -47,28 +58,19 @@ import {
 } from '@/registry/components/editor/message-scroller';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
-  PromptCiteSelectionPopover,
   type PromptCiteSourceAnchor,
   scrollAndHighlightCite,
-  useChatResizeScrollPin,
-} from '@/registry/components/editor/prompt-cite';
+} from '@/registry/components/editor/prompt-cite-dom';
 import {
   PromptEditor,
   type PromptEditorHandle,
 } from '@/registry/components/editor/prompt-editor';
 import {
-  createPromptCiteSelector,
-  expandPromptCitations,
-  formatPromptMention,
-  parsePromptMessage,
-  type PromptCite,
-} from '@/registry/components/editor/prompt-message';
-import {
   PromptComposerActions,
   PromptQueueRail,
-  usePromptQueue,
 } from '@/registry/components/editor/prompt-queue';
 import { aiUser } from '@/registry/components/editor/use-chat';
+import { usePromptQueue } from '@/registry/components/editor/use-prompt-queue';
 
 import {
   countRecentAssistantSteps,

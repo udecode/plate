@@ -64,7 +64,7 @@ export const platejsEntrypointDag = {
       )
     ),
     'ai/artifacts': headless(
-      directory('ai/artifacts', [], [], { edgeSafe: true })
+      directory('ai/artifacts', ['ai/prompt'], [], { edgeSafe: true })
     ),
     'ai/automations': headless(
       directory('ai/automations', ['edge-cron', 'edge-crypto'], [], {
@@ -76,7 +76,9 @@ export const platejsEntrypointDag = {
     'ai/memory': headless(
       directory('ai/memory', ['edge-crypto'], [], { edgeSafe: true })
     ),
-    'ai/policy': headless(directory('ai/policy', [], [], { edgeSafe: true })),
+    'ai/policy': headless(
+      directory('ai/policy', ['ai/prompt'], [], { edgeSafe: true })
+    ),
     'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
     'ai/react': client(
       directory('subpaths/ai/react', ['ai', 'core', 'dom', 'react'], [], {
@@ -395,17 +397,18 @@ export const platejsEntrypointDag = {
     'markdown-core': headless(
       privateDirectory(
         'markdown',
-        ['authored', 'core', 'html', 'interchange'],
+        ['authored', 'core', 'html', 'interchange', 'markdown/live'],
         [],
         {
           peerDependencies: ['remark-parse', 'remark-stringify'],
         }
       )
     ),
+    'markdown/live': headless(directory('markdown/live', ['core'], [])),
     'markdown/react': client(
       directory(
         'subpaths/markdown/react',
-        ['core', 'markdown-core', 'react'],
+        ['core', 'markdown-core', 'markdown/live', 'react'],
         [],
         { peerDependencies: ['react'] }
       )
@@ -463,7 +466,7 @@ export const platejsEntrypointDag = {
     ),
     playbook: headless(directory('playbook', [], [], { edgeSafe: true })),
     'prompt-editor': headless(
-      directory('features/prompt-editor', ['core'], [], {
+      directory('features/prompt-editor', ['core', 'ai/prompt'], [], {
         runtimeProof: 'plate-plugin',
       })
     ),
@@ -847,6 +850,7 @@ export const platejsEntrypointDag = {
     'lock/react',
     'markdown',
     'markdown-core',
+    'markdown/live',
     'markdown/react',
     'math',
     'mcp-apps',

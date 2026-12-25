@@ -4,14 +4,12 @@ import { cn } from 'cn';
 import { RotateCcwIcon } from 'lucide-react';
 import * as React from 'react';
 
+import { useChatResizeScrollPin } from '@/registry/components/editor/chat-cite-reader';
 import {
   PlateAiIcon,
   type PlateAiIconState,
 } from '@/registry/components/editor/plate-ai-icon';
-import {
-  PromptMessageContent,
-  useChatResizeScrollPin,
-} from '@/registry/components/editor/prompt-cite';
+import { PromptMessageContent } from '@/registry/components/editor/prompt-token-chip';
 
 export function AgentChatMessageList({
   centered = false,

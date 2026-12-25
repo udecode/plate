@@ -14,6 +14,8 @@ import {
   type Commit,
   type Descendant,
   type Editor,
+  getEditableElement,
+  getEditorRootElement,
   isElementNode,
   isTextNode,
   mapPoint,
@@ -57,12 +59,30 @@ export type ComboboxCompletion = (tx: Transaction) => boolean | void;
 export type ComboboxPopupState = Readonly<{
   /** The listbox's active option id, mirrored as `aria-activedescendant`. */
   activeOptionId?: string | null;
+  /** Optional typed value for the active option so callers never scrape DOM attributes. */
+  activeValue?: string | null;
+  /** Whether the popup is loading options (`aria-busy`). */
+  busy?: boolean;
+  /** Whether the popup currently renders at least one selectable option. */
+  hasOptions?: boolean;
   /**
    * Whether the popup is showing. Keys, `aria-controls` and
    * `aria-activedescendant` attach only while it shows, and `aria-expanded`
    * follows it. Defaults to true.
    */
   open?: boolean;
+}>;
+
+/** Snapshot of the currently active combobox popup for an editor, if any. */
+export type ActiveComboboxState = Readonly<{
+  activeOptionId: string | null;
+  activeValue: string | null;
+  busy: boolean;
+  hasOptions: boolean;
+  listboxId: string;
+  match: ComboboxMatch;
+  open: boolean;
+  trigger: string;
 }>;
 
 /** Options for `useCombobox`. */
@@ -136,6 +156,9 @@ type ComboboxPolicy = Readonly<{
 }>;
 type ComboboxPopup = {
   activeOptionId: string | null;
+  activeValue: string | null;
+  busy: boolean;
+  hasOptions: boolean;
   readonly listboxId: string;
   onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => boolean;
   open: boolean;
@@ -170,6 +193,7 @@ const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const owners = new WeakMap<Element, ComboboxOwner>();
+const ownersByEditor = new WeakMap<Editor, ComboboxOwner>();
 const occurrenceOf = new WeakMap<ComboboxMatch, Occurrence>();
 
 const normalizeTriggers = (t: string | readonly string[]): readonly string[] =>
@@ -656,6 +680,21 @@ class ComboboxOwner {
     if (this.occurrence?.popup === popup) this.close();
   }
 
+  getActiveState(): ActiveComboboxState | null {
+    const popup = this.match ? this.occurrence?.popup : undefined;
+    if (!popup || !this.match) return null;
+    return {
+      activeOptionId: popup.open ? popup.activeOptionId : null,
+      activeValue: popup.open ? popup.activeValue : null,
+      busy: popup.busy,
+      hasOptions: popup.hasOptions,
+      listboxId: popup.listboxId,
+      match: this.match,
+      open: popup.open,
+      trigger: this.match.trigger,
+    };
+  }
+
   getMatch = (popup: ComboboxPopup): ComboboxMatch | null =>
     this.occurrence?.popup === popup ? this.match : null;
 
@@ -670,6 +709,9 @@ class ComboboxOwner {
       this.stop?.();
       this.stop = null;
       if (owners.get(this.element) === this) owners.delete(this.element);
+      if (ownersByEditor.get(this.view) === this) {
+        ownersByEditor.delete(this.view);
+      }
     };
   }
 
@@ -1098,6 +1140,17 @@ class ComboboxOwner {
 }
 
 /**
+ * Returns the active combobox popup state for `editor`, or `null` when no
+ * combobox trigger match is active.
+ */
+export function getActiveCombobox(editor: Editor): ActiveComboboxState | null {
+  const direct = ownersByEditor.get(editor);
+  if (direct) return direct.getActiveState();
+  const el = getEditableElement(editor) ?? getEditorRootElement(editor);
+  return el ? (owners.get(el)?.getActiveState() ?? null) : null;
+}
+
+/**
  * Autocomplete over ordinary editor text. The popup opens when the user types
  * `trigger` in this Editable and follows the text after it.
  */
@@ -1127,6 +1180,9 @@ export function useCombobox({
   const popup = useMemo<ComboboxPopup>(
     () => ({
       activeOptionId: null,
+      activeValue: null,
+      busy: false,
+      hasOptions: false,
       listboxId,
       onKeyDown: (ev) => onKeyDown?.(ev) ?? false,
       open: true,
@@ -1141,6 +1197,7 @@ export function useCombobox({
     if (!el) return undefined;
     let next = owners.get(el);
     if (!next) owners.set(el, (next = new ComboboxOwner(view, el)));
+    ownersByEditor.set(view, next);
     const unmount = next.mount(popup);
     ownerRef.current = next;
     setOwner(next);
@@ -1187,11 +1244,18 @@ export function useCombobox({
         next.activeOptionId === undefined
           ? popup.activeOptionId
           : next.activeOptionId;
-      const changed =
+      const activeValue =
+        next.activeValue === undefined ? popup.activeValue : next.activeValue;
+      const busy = next.busy ?? popup.busy;
+      const hasOptions = next.hasOptions ?? popup.hasOptions;
+      const ariaChanged =
         popup.activeOptionId !== activeOptionId || popup.open !== open;
       popup.open = open;
       popup.activeOptionId = activeOptionId;
-      if (changed || !open) ownerRef.current?.syncAria();
+      popup.activeValue = activeValue;
+      popup.busy = busy;
+      popup.hasOptions = hasOptions;
+      if (ariaChanged || !open) ownerRef.current?.syncAria();
     },
     [popup]
   );

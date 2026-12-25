@@ -1,3 +1,5 @@
+import { escapePromptXmlAttr, formatPromptMention } from '../prompt';
+
 /** Supported side-by-side artifact types edited inside the agent workspace. */
 export type AgentArtifactKind = 'code' | 'doc' | 'plan';
 
@@ -714,16 +716,6 @@ export function computeStreamedWordDiff(
   };
 }
 
-export function escapeXmlField(text: string): string {
-  return text
-    .replace(/[\r\n]+/g, ' ')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .trim();
-}
-
 export function sanitizeRefSegment(segment: string): string {
   return segment.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'item';
 }
@@ -759,14 +751,15 @@ export function formatReviewCommentChip(
   const rawQuote = comment.quote.replace(/[\r\n]+/g, ' ').trim();
   const clippedQuote =
     rawQuote.length > limit ? `${rawQuote.slice(0, limit - 1)}…` : rawQuote;
-  const escapedQuote = escapeXmlField(clippedQuote);
-  const escapedBody = escapeXmlField(comment.body);
-  const label = escapeXmlField(
+  const escapedQuote = escapePromptXmlAttr(clippedQuote).trim();
+  const escapedBody = escapePromptXmlAttr(comment.body).trim();
+  const rawLabel = (
     comment.lineStart === undefined && humanTarget
       ? `Comment on ${humanTarget}`
       : `Comment ${lineSuffix}`
-  );
-  const mentionTag = `<mention ref="${escapeXmlField(ref)}">${label}</mention>`;
+  ).trim();
+  const label = escapePromptXmlAttr(rawLabel).trim();
+  const mentionTag = formatPromptMention({ label: rawLabel, ref });
   const safeText = escapedQuote
     ? `${mentionTag} "${escapedQuote}" -> ${escapedBody}`
     : `${mentionTag} ${escapedBody}`;

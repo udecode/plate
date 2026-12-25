@@ -1,13 +1,14 @@
 'use client';
 
-import { classifyPromptChipKind } from 'platejs/ai/prompt';
+import type { PromptChipKind } from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
-  type ChatMessage as ComposerMessage,
-  keyedParts,
-} from '@/registry/examples/values/agent-composer-presets';
+  PromptMessageContent,
+  PromptTokenChip,
+} from '@/registry/components/editor/prompt-token-chip';
+import type { ChatMessage as ComposerMessage } from '@/registry/examples/values/agent-composer-presets';
 
 export const USER_BUBBLE_CLASS =
   'max-w-[85%] self-end rounded-2xl rounded-ee-sm border bg-background px-3.5 py-1.5 text-sm leading-6 shadow-xs';
@@ -20,18 +21,21 @@ export const AgentAvatar = () => (
 
 export function MessageChip({
   chipRef,
+  kind,
   label,
 }: {
   chipRef: string;
+  kind?: PromptChipKind;
   label: string;
 }) {
-  const kind = classifyPromptChipKind(chipRef);
-
   return (
-    <span className="inline-block rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 align-baseline text-[13px] leading-5 font-medium text-foreground shadow-2xs">
-      {kind === 'skill' ? '$' : kind === 'ref' ? '#' : '@'}
-      {label}
-    </span>
+    <PromptTokenChip
+      chipRef={chipRef}
+      className="mx-0 leading-5"
+      kind={kind}
+      label={label}
+      variant="composer"
+    />
   );
 }
 
@@ -60,19 +64,14 @@ export function ComposerMessageView({ message }: { message: ComposerMessage }) {
       {message.steer ? (
         <span className="me-1.5 text-xs font-medium text-primary">Steer</span>
       ) : null}
-      {keyedParts(message.text).map(({ key, part }) =>
-        part.type === 'mention' ? (
-          <MessageChip chipRef={part.ref} key={key} label={part.label} />
-        ) : part.type === 'cite' ? (
-          <React.Fragment key={key}>
-            {part.cite.comment ?? part.cite.text}
-          </React.Fragment>
-        ) : (
-          <React.Fragment key={key}>
-            {part.text.replace(/\*\*|`/g, '')}
-          </React.Fragment>
-        )
-      )}
+      <PromptMessageContent
+        inline
+        mentionClassName="mx-0 leading-5"
+        mentionVariant="composer"
+        renderText={(text) => text.replace(/\*\*|`/g, '')}
+        showMetadata={false}
+        text={message.text}
+      />
       {message.attachments ? (
         <span className="ms-1.5 text-xs text-muted-foreground">
           +{message.attachments} attached

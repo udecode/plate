@@ -1,3 +1,4 @@
+import { escapePromptXmlAttr, formatPromptMention } from '../prompt';
 import {
   type AgentArtifactDescriptor,
   ARTIFACT_DESIGN_ACCENTS,
@@ -22,7 +23,6 @@ import {
   type BuildLocalArtifactForkInput,
   canonicalizeWorkspaceJson,
   DEFAULT_MAX_QUOTE_CHARS,
-  escapeXmlField,
   FORBIDDEN_DESIGN_KEYS,
   type LocalArtifactForkResult,
   type ReviewCommentChip,
@@ -283,11 +283,11 @@ export function formatPreviewPinChip(
   const rawQuote = comment.quote.replace(/[\r\n]+/g, ' ').trim();
   const clippedQuote =
     rawQuote.length > limit ? `${rawQuote.slice(0, limit - 1)}…` : rawQuote;
-  const escapedQuote = escapeXmlField(clippedQuote);
-  const escapedBody = escapeXmlField(comment.body);
-  const rawLabel = comment.pinLabel?.trim() || `#${safeTarget}`;
-  const label = escapeXmlField(`Pin ${rawLabel}`);
-  const mentionTag = `<mention ref="${escapeXmlField(ref)}">${label}</mention>`;
+  const escapedQuote = escapePromptXmlAttr(clippedQuote).trim();
+  const escapedBody = escapePromptXmlAttr(comment.body).trim();
+  const rawLabel = `Pin ${comment.pinLabel?.trim() || `#${safeTarget}`}`.trim();
+  const label = escapePromptXmlAttr(rawLabel).trim();
+  const mentionTag = formatPromptMention({ label: rawLabel, ref });
   const pct = `(${Math.round(coords.pinX * 100)}%,${Math.round(coords.pinY * 100)}%)`;
   const safeText = escapedQuote
     ? `${mentionTag} ${pct} "${escapedQuote}" -> ${escapedBody}`

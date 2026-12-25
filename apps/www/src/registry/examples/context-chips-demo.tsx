@@ -27,6 +27,10 @@ import {
   type PromptCommand,
   PromptEditor,
 } from '@/registry/components/editor/prompt-editor';
+import {
+  PromptMessageContent,
+  PromptTokenChip,
+} from '@/registry/components/editor/prompt-token-chip';
 
 import {
   type ActiveCommand,
@@ -40,7 +44,6 @@ import {
   draftSourcesLabel,
   INITIAL_COMMAND,
   INITIAL_DRAFT,
-  keyedPromptParts,
   type Message,
   mentionRefs,
   mentionToken,
@@ -60,21 +63,6 @@ const CONTEXT_SOURCES = CONTEXT_GROUPS.map((group) => ({
   ...group,
   icon: groupIcon(group.label),
 }));
-
-function ContextChip({ refId }: { refId: string }) {
-  const item = contextItem(refId);
-  return (
-    <span className="inline-block rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 align-baseline text-[13px] font-medium text-foreground shadow-2xs">
-      <span
-        aria-hidden
-        className="me-1 inline-flex align-[-0.125em] text-muted-foreground [&>svg]:size-3"
-      >
-        {groupIcon(item?.group)}
-      </span>
-      @{item?.label ?? refId}
-    </span>
-  );
-}
 
 function CommandPill({
   className,
@@ -126,13 +114,32 @@ function MessageView({ message }: { message: Message }) {
             command={message.command}
           />
         )}
-        {keyedPromptParts(message.text).map((item) =>
-          'ref' in item ? (
-            <ContextChip key={item.key} refId={item.ref} />
-          ) : (
-            <React.Fragment key={item.key}>{item.text}</React.Fragment>
-          )
-        )}
+        <PromptMessageContent
+          inline
+          renderMention={(part) => {
+            const item = contextItem(part.ref);
+
+            return (
+              <PromptTokenChip
+                chipRef={part.ref}
+                className="mx-0"
+                icon={
+                  <span
+                    aria-hidden
+                    className="inline-flex align-[-0.125em] text-muted-foreground [&>svg]:size-3"
+                  >
+                    {groupIcon(item?.group)}
+                  </span>
+                }
+                kind={part.kind}
+                label={item?.label ?? part.label}
+                variant="composer"
+              />
+            );
+          }}
+          showMetadata={false}
+          text={message.text}
+        />
       </div>
     );
   }
@@ -163,9 +170,27 @@ function MessageView({ message }: { message: Message }) {
         {message.sources.length > 0 && (
           <div className="mt-2.5 flex flex-wrap items-center gap-1 border-t pt-2 text-xs text-muted-foreground">
             <span className="me-1">Sources</span>
-            {message.sources.map((ref) => (
-              <ContextChip key={ref} refId={ref} />
-            ))}
+            {message.sources.map((ref) => {
+              const item = contextItem(ref);
+
+              return (
+                <PromptTokenChip
+                  key={ref}
+                  chipRef={ref}
+                  className="mx-0"
+                  icon={
+                    <span
+                      aria-hidden
+                      className="inline-flex align-[-0.125em] text-muted-foreground [&>svg]:size-3"
+                    >
+                      {groupIcon(item?.group)}
+                    </span>
+                  }
+                  label={item?.label ?? ref}
+                  variant="composer"
+                />
+              );
+            })}
           </div>
         )}
       </div>

@@ -1,8 +1,6 @@
+import { formatPromptMention, parsePromptMessage } from 'platejs/ai/prompt';
+
 import type { CommandArgument } from '@/registry/components/editor/command-arguments';
-import {
-  formatPromptMention,
-  parsePromptMessage,
-} from '@/registry/components/editor/prompt-message';
 
 export type Severity = 'high' | 'low' | 'medium';
 

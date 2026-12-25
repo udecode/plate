@@ -104,7 +104,7 @@ type InlineComboboxContextValue = {
   match: ComboboxMatch | null;
   openStore: ValueStore<boolean>;
   registerContent: (node: HTMLDivElement | null) => void;
-  registerItem: () => () => void;
+  registerItem: (id: string, value?: string) => () => void;
   setClipped: (clipped: boolean) => void;
   setContentBusy: (busy: boolean) => void;
   setHasEmpty: (hasEmpty: boolean) => void;
@@ -456,6 +456,8 @@ const InlineCombobox = ({
   const itemCountStore = React.useMemo(() => createValueStore(0), []);
   const openStore = React.useMemo(() => createValueStore(false), []);
   const itemCountRef = React.useRef(0);
+  const itemValuesRef = React.useRef(new Map<string, string>());
+  const loadingRef = React.useRef(loading);
   const hasEmptyRef = React.useRef(false);
   const contentBusyRef = React.useRef(false);
   const clippedRef = React.useRef(false);
@@ -475,9 +477,16 @@ const InlineCombobox = ({
 
   const syncAriaPopup = React.useCallback(() => {
     const visibleOpen = openStore.get() && !clippedRef.current;
+    const activeId = visibleOpen ? activeIdStore.get() : null;
 
     syncPopupRef.current({
-      activeOptionId: visibleOpen ? activeIdStore.get() : null,
+      activeOptionId: activeId,
+      activeValue:
+        activeId !== null
+          ? (itemValuesRef.current.get(activeId) ?? null)
+          : null,
+      busy: loadingRef.current || contentBusyRef.current,
+      hasOptions: itemCountRef.current > 0,
       open: visibleOpen,
     });
   }, [activeIdStore, openStore]);
@@ -582,19 +591,28 @@ const InlineCombobox = ({
     });
   }, [checkTrailingSpaceDismiss, syncOptions]);
 
-  const registerItem = React.useCallback(() => {
-    itemCountRef.current += 1;
-    itemCountStore.set(itemCountRef.current);
-    syncOpenState();
-    scheduleOptionSync();
-
-    return () => {
-      itemCountRef.current = Math.max(0, itemCountRef.current - 1);
+  const registerItem = React.useCallback(
+    (id: string, value?: string) => {
+      if (value !== undefined) {
+        itemValuesRef.current.set(id, value);
+      } else {
+        itemValuesRef.current.delete(id);
+      }
+      itemCountRef.current += 1;
       itemCountStore.set(itemCountRef.current);
       syncOpenState();
       scheduleOptionSync();
-    };
-  }, [itemCountStore, scheduleOptionSync, syncOpenState]);
+
+      return () => {
+        itemValuesRef.current.delete(id);
+        itemCountRef.current = Math.max(0, itemCountRef.current - 1);
+        itemCountStore.set(itemCountRef.current);
+        syncOpenState();
+        scheduleOptionSync();
+      };
+    },
+    [itemCountStore, scheduleOptionSync, syncOpenState]
+  );
 
   const setHasEmpty = React.useCallback(
     (next: boolean) => {
@@ -622,9 +640,10 @@ const InlineCombobox = ({
       if (contentBusyRef.current === next) return;
 
       contentBusyRef.current = next;
+      syncAriaPopup();
       if (!next) scheduleOptionSync();
     },
-    [scheduleOptionSync]
+    [scheduleOptionSync, syncAriaPopup]
   );
 
   const registerContent = React.useCallback(
@@ -737,6 +756,7 @@ const InlineCombobox = ({
   });
 
   React.useLayoutEffect(() => {
+    loadingRef.current = loading;
     dismissRef.current = dismiss;
     syncPopupRef.current = syncPopup;
     activeRef.current = active;
@@ -746,7 +766,7 @@ const InlineCombobox = ({
 
     prevQuery.current = query;
     syncOptions(queryChanged);
-  }, [active, dismiss, query, syncOptions, syncPopup, trailingSpace]);
+  }, [active, dismiss, loading, query, syncOptions, syncPopup, trailingSpace]);
 
   React.useEffect(() => {
     if (trailingSpace) checkTrailingSpaceDismiss();
@@ -1324,6 +1344,7 @@ const InlineComboboxItem = ({
   onClick,
   onPointerMove,
   onSelect,
+  value,
   ...props
 }: Omit<React.HTMLAttributes<HTMLDivElement>, 'onSelect'> & {
   /**
@@ -1335,6 +1356,8 @@ const InlineComboboxItem = ({
   focusEditor?: boolean;
   /** Insert the completion. Return false to refuse and keep the query. */
   onSelect?: ComboboxCompletion;
+  /** Optional typed identifier mirrored to `getActiveCombobox(editor).activeValue` while active. */
+  value?: string;
 }) => {
   const editor = useEditor();
   const generatedId = React.useId();
@@ -1351,8 +1374,8 @@ const InlineComboboxItem = ({
   React.useLayoutEffect(() => {
     if (!hasMatch) return undefined;
 
-    return registerItem();
-  }, [hasMatch, id, registerItem]);
+    return registerItem(id, value);
+  }, [hasMatch, id, registerItem, value]);
 
   if (!match) return null;
 

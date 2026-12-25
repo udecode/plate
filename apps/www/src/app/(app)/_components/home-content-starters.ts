@@ -1,10 +1,7 @@
 import type { Value } from 'platejs';
+import { formatPromptCite, formatPromptMention } from 'platejs/ai/prompt';
 
 import type { PromptChatMessage } from '@/registry/blocks/editor-prompt/components/editor/prompt-composer';
-import {
-  formatPromptCite,
-  formatPromptMention,
-} from '@/registry/components/editor/prompt-message';
 
 export const HOME_MARKDOWN_DOC = `# Liability playbook
 

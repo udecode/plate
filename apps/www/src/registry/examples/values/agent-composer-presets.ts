@@ -1,5 +1,7 @@
 import {
   createPromptQueueState,
+  formatPromptMention,
+  parsePromptMessage,
   type PromptQueueAction,
   type PromptQueueEffect,
   type PromptQueueItem,
@@ -12,10 +14,6 @@ import type {
   PromptContextSource,
   PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
-import {
-  formatPromptMention,
-  parsePromptMessage,
-} from '@/registry/components/editor/prompt-message';
 
 export type ChatMessage =
   | Readonly<{
@@ -257,9 +255,9 @@ const STEER_READ_MS = 1800;
 
 const REJECT_COPY = {
   'duplicate-mutation': 'That follow-up was already sent.',
-  'no-active-run': 'Nothing is running, so there is nothing to steer.',
   'queue-full': 'The queue is full. Remove an item first.',
   'slash-command': 'Commands can only be queued, not steered.',
+  'steer-in-flight': 'A steer is already in flight for this run.',
   'stop-reached-run': 'The run is stopping, so it can no longer be steered.',
 } as const;
 
@@ -426,16 +424,9 @@ export const createAgentSession = () => {
     },
     dispatch,
     getSnapshot: () => snapshot,
-    /** Sends the next queued item: steers a running agent, or starts a run. */
-    sendNext: () => {
-      const [head] = snapshot.queue.items;
-
-      if (snapshot.queue.activeRunId) {
-        dispatch({ deliveryId: nextId('promote'), type: 'promote-next' });
-      } else if (head) {
-        dispatch({ itemId: head.id, type: 'remove' });
-        start(head);
-      }
+    /** Sends a queued item (default head): steers a running agent, or starts a run when idle. */
+    sendNext: (itemId?: string) => {
+      dispatch({ deliveryId: nextId('promote'), itemId, type: 'promote-next' });
     },
     simulate: () => {
       dispatch({

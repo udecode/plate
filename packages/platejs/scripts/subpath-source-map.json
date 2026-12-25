@@ -63,6 +63,7 @@
   "./lock": "features/lock/index.ts",
   "./lock/react": "subpaths/lock/react/index.ts",
   "./markdown": "subpaths/markdown/index.ts",
+  "./markdown/live": "markdown/live/index.ts",
   "./markdown/react": "subpaths/markdown/react/index.ts",
   "./math": "features/math/index.ts",
   "./mcp-apps": "mcp-apps/index.ts",

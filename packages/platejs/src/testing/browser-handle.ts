@@ -958,7 +958,7 @@ export function browserHandle(options: MountInspection): () => void {
       }
       if (
         textHost.querySelector(
-          '[data-editor-zero-width], [data-md-role], [data-slot-token]'
+          '[data-editor-zero-width], [data-live-markdown], [data-slot-token]'
         )
       ) {
         return changed;
@@ -975,7 +975,7 @@ export function browserHandle(options: MountInspection): () => void {
         }
       }
       const existing = textHost.querySelector<HTMLElement>(
-        '[data-editor-string="true"], [data-editor-zero-width], [data-md-role], [data-slot-token]'
+        '[data-editor-string="true"], [data-editor-zero-width], [data-live-markdown], [data-slot-token]'
       );
       if (existing) {
         if (
@@ -1051,7 +1051,7 @@ export function browserHandle(options: MountInspection): () => void {
         (childEl.tagName === 'SPAN' &&
           !childEl.hasAttribute('data-editor-node') &&
           !childEl.hasAttribute('data-widget-key') &&
-          !childEl.hasAttribute('data-md-role') &&
+          !childEl.hasAttribute('data-live-markdown') &&
           !childEl.hasAttribute('data-slot-token'))
       ) {
         target = childEl;
@@ -1353,7 +1353,6 @@ export function browserHandle(options: MountInspection): () => void {
             !h.hasAttribute('data-comment') &&
             !h.hasAttribute('data-suggestion') &&
             !h.hasAttribute('data-editor-node') &&
-            !h.hasAttribute('data-md-role') &&
             !h.hasAttribute('data-slot-token')
           );
         });

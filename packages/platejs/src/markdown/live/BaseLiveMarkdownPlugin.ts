@@ -18,7 +18,6 @@ import {
   type NodeKey,
   nodeKey,
   nodesPath,
-  nodeText,
   override,
   type Path,
   pluginStoreFacet,
@@ -43,6 +42,7 @@ import {
   handleLiveMarkdownVerticalArrow,
 } from './commands.internal';
 import {
+  blockStateText,
   commitChangedBlockIndices,
   COMPOSING_REVEAL_CACHE,
   ensureDocScanCache,
@@ -50,6 +50,7 @@ import {
   getBlockSelectionSpan,
   getLeafOffsetInBlock,
   INITIAL_BLOCK_STATE,
+  isLiveMarkdownCodeContext,
   type LiveMarkdownMode,
   type LiveMarkdownOptions,
   type LiveMarkdownReveal,
@@ -60,12 +61,13 @@ import {
   type RevealToken,
 } from './scanner.internal';
 
-export type {
-  LiveMarkdownMode,
-  LiveMarkdownOptions,
-  LiveMarkdownReveal,
-  LiveMarkdownSyntaxOptions,
-  LiveMarkdownViewState,
+export {
+  isLiveMarkdownCodeContext,
+  type LiveMarkdownMode,
+  type LiveMarkdownOptions,
+  type LiveMarkdownReveal,
+  type LiveMarkdownSyntaxOptions,
+  type LiveMarkdownViewState,
 };
 
 type PointerGuardState = {
@@ -324,7 +326,7 @@ function readBlockDecorations(
     const nextBlock = blockAt(editor, blockIndex + 1);
     const nextFirst =
       nextBlock && isElementNode(nextBlock)
-        ? firstLineOf(nodeText(nextBlock))
+        ? firstLineOf(blockStateText(nextBlock))
         : '';
     const parsed = parseBlock(node, stateBefore, nextFirst, options);
     const selSpan =
@@ -355,7 +357,7 @@ function readBlockDecorations(
   const nextBlock = blockAt(editor, blockIndex + 1);
   const nextFirst =
     nextBlock && isElementNode(nextBlock)
-      ? firstLineOf(nodeText(nextBlock))
+      ? firstLineOf(blockStateText(nextBlock))
       : '';
   const parsed = parseBlock(block, stateBefore, nextFirst, options);
   if (!parsed.tokens.length) return EMPTY_DECORATIONS;
@@ -508,6 +510,7 @@ function readBlockDecorations(
 }
 
 const defaultLiveMarkdownOptions: LiveMarkdownOptions = {
+  commands: true,
   defaultMode: 'live',
   reveal: 'token',
   syntax: {
@@ -737,81 +740,85 @@ export const BaseLiveMarkdownPlugin =
         },
         pluginKey: 'live_markdown',
       }),
-      keymap('live_markdown', {
-        indent: {
-          handler: ({ editor }) =>
-            handleLiveMarkdownTab(editor, false, liveMarkdownGetMode),
-          keys: 'tab',
-        },
-        outdent: {
-          handler: ({ editor }) =>
-            handleLiveMarkdownTab(editor, true, liveMarkdownGetMode),
-          keys: 'shift+tab',
-        },
-        tableArrowDown: {
-          handler: ({ editor, event }) =>
-            handleLiveMarkdownVerticalArrow(
-              editor,
-              1,
-              false,
-              liveMarkdownGetMode,
-              event
+      ...(options.commands === false
+        ? []
+        : [
+            keymap('live_markdown', {
+              indent: {
+                handler: ({ editor }) =>
+                  handleLiveMarkdownTab(editor, false, liveMarkdownGetMode),
+                keys: 'tab',
+              },
+              outdent: {
+                handler: ({ editor }) =>
+                  handleLiveMarkdownTab(editor, true, liveMarkdownGetMode),
+                keys: 'shift+tab',
+              },
+              tableArrowDown: {
+                handler: ({ editor, event }) =>
+                  handleLiveMarkdownVerticalArrow(
+                    editor,
+                    1,
+                    false,
+                    liveMarkdownGetMode,
+                    event
+                  ),
+                keys: 'arrowdown',
+              },
+              tableArrowUp: {
+                handler: ({ editor, event }) =>
+                  handleLiveMarkdownVerticalArrow(
+                    editor,
+                    -1,
+                    false,
+                    liveMarkdownGetMode,
+                    event
+                  ),
+                keys: 'arrowup',
+              },
+              tableShiftArrowDown: {
+                handler: ({ editor, event }) =>
+                  handleLiveMarkdownVerticalArrow(
+                    editor,
+                    1,
+                    true,
+                    liveMarkdownGetMode,
+                    event
+                  ),
+                keys: 'shift+arrowdown',
+              },
+              tableShiftArrowUp: {
+                handler: ({ editor, event }) =>
+                  handleLiveMarkdownVerticalArrow(
+                    editor,
+                    -1,
+                    true,
+                    liveMarkdownGetMode,
+                    event
+                  ),
+                keys: 'shift+arrowup',
+              },
+            }),
+            override(InsertBreak, ({ next, tx }) =>
+              handleLiveMarkdownInsertBreak(
+                resolveEditorFromTarget(tx),
+                tx,
+                liveMarkdownGetMode
+              )
+                ? true
+                : next()
             ),
-          keys: 'arrowdown',
-        },
-        tableArrowUp: {
-          handler: ({ editor, event }) =>
-            handleLiveMarkdownVerticalArrow(
-              editor,
-              -1,
-              false,
-              liveMarkdownGetMode,
-              event
+            override(Delete, ({ input, next, tx }) =>
+              handleLiveMarkdownBackspace(
+                resolveEditorFromTarget(tx),
+                tx,
+                input,
+                liveMarkdownGetMode
+              )
+                ? true
+                : next()
             ),
-          keys: 'arrowup',
-        },
-        tableShiftArrowDown: {
-          handler: ({ editor, event }) =>
-            handleLiveMarkdownVerticalArrow(
-              editor,
-              1,
-              true,
-              liveMarkdownGetMode,
-              event
-            ),
-          keys: 'shift+arrowdown',
-        },
-        tableShiftArrowUp: {
-          handler: ({ editor, event }) =>
-            handleLiveMarkdownVerticalArrow(
-              editor,
-              -1,
-              true,
-              liveMarkdownGetMode,
-              event
-            ),
-          keys: 'shift+arrowup',
-        },
-      }),
-      override(InsertBreak, ({ next, tx }) =>
-        handleLiveMarkdownInsertBreak(
-          resolveEditorFromTarget(tx),
-          tx,
-          liveMarkdownGetMode
-        )
-          ? true
-          : next()
-      ),
-      override(Delete, ({ input, next, tx }) =>
-        handleLiveMarkdownBackspace(
-          resolveEditorFromTarget(tx),
-          tx,
-          input,
-          liveMarkdownGetMode
-        )
-          ? true
-          : next()
-      ),
+          ]),
     ],
     key: 'live_markdown',
     options: defaultLiveMarkdownOptions,

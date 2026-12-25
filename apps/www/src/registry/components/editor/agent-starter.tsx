@@ -26,10 +26,14 @@ import type { EditorDocumentValue, InitialValue, Value } from 'platejs';
 import {
   classifyPromptChipKind,
   createPromptQueueState,
+  expandPromptCitations,
+  parsePromptMessage,
+  type PromptCite,
   type PromptQueueAction,
   type PromptQueueItem,
   type PromptSlotSpec,
   reducePromptQueue,
+  stripPromptTokens,
 } from 'platejs/ai/prompt';
 import {
   type AgentStarterAccessMode,
@@ -74,6 +78,10 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import { Bubble, BubbleContent } from '@/registry/components/editor/bubble';
+import {
+  PromptCiteReplyButton,
+  PromptCiteSelectionPopover,
+} from '@/registry/components/editor/chat-cite-reader';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import {
   Marker,
@@ -90,16 +98,10 @@ import {
   useMessageScroller,
 } from '@/registry/components/editor/message-scroller';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-import {
-  PromptCiteEmbed,
-  PromptCiteReplyButton,
-  PromptCiteSelectionPopover,
-  scrollAndHighlightCite,
-} from '@/registry/components/editor/prompt-cite';
+import { scrollAndHighlightCite } from '@/registry/components/editor/prompt-cite-dom';
 import {
   PinnedSkillBar,
   PromptAttachmentStrip,
-  PromptQueueRail,
   PromptSlotStrip,
   PromptStashDrawer,
   usePromptComposer,
@@ -110,12 +112,8 @@ import {
   type PromptEditorHandle,
   type PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
-import {
-  expandPromptCitations,
-  parsePromptMessage,
-  type PromptCite,
-  stripPromptTokens,
-} from '@/registry/components/editor/prompt-message';
+import { PromptQueueRail } from '@/registry/components/editor/prompt-queue';
+import { PromptMessageContent } from '@/registry/components/editor/prompt-token-chip';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import {
@@ -489,35 +487,17 @@ function MessageText({
   text: string;
   onJumpToCite?: (cite: PromptCite) => void;
 }) {
-  return parsePromptMessage(text).map((part, index) => {
-    if (part.type === 'mention') {
-      return (
-        <span
-          key={`mention-${index}-${part.ref}`}
-          className="mx-0.5 inline-flex items-center rounded-md border bg-background/60 px-1.5 align-baseline text-[13px] font-medium"
-        >
-          {part.label}
-        </span>
-      );
-    }
-    if (part.type === 'cite') {
-      return (
-        <PromptCiteEmbed
-          // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never reorder.
-          key={`cite-${index}`}
-          cite={part.cite}
-          onJump={onJumpToCite}
-        />
-      );
-    }
-
-    return (
-      // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never reorder.
-      <React.Fragment key={`text-${index}`}>
-        {part.text.replace(/\*\*|`/g, '')}
-      </React.Fragment>
-    );
-  });
+  return (
+    <PromptMessageContent
+      inline
+      mentionClassName="border bg-background/60 py-0 shadow-none"
+      mentionVariant="composer"
+      renderText={(segment) => segment.replace(/\*\*|`/g, '')}
+      showMetadata={false}
+      text={text}
+      onJumpToCite={onJumpToCite}
+    />
+  );
 }
 
 /** Scrolls to the newest message after a user or assistant turn appends. */
@@ -2181,6 +2161,7 @@ export function AgentStarterWorkspace({
               onSubmit={send}
             >
               <PromptQueueRail
+                showStatus
                 state={queue}
                 onBehaviorChange={(behavior) =>
                   dispatchQueue({ behavior, type: 'set-behavior' })
@@ -2194,9 +2175,10 @@ export function AgentStarterWorkspace({
                   }
                 }}
                 onRemove={(itemId) => dispatchQueue({ itemId, type: 'remove' })}
-                onSteerNow={() =>
+                onSteer={(itemId) =>
                   dispatchQueue({
                     deliveryId: nextId('promote'),
+                    itemId,
                     type: 'promote-next',
                   })
                 }

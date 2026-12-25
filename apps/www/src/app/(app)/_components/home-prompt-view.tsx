@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import type { PromptEditorItem } from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
@@ -9,7 +10,6 @@ import type {
   PromptCommand,
   PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
-import type { PromptEditorItem } from '@/registry/components/editor/prompt-message';
 
 import { HOME_STAGE_BODY_HEIGHT } from './home-apps';
 import {

@@ -320,9 +320,11 @@ export interface ListCommandPortApi {
   readonly set: (tx: Transaction, props?: unknown) => boolean;
 }
 
-/** Cross-entrypoint prompt-editor trigger query port registered by `PromptEditorPlugin`. */
+/** Cross-entrypoint prompt-editor policy port registered by `PromptEditorPlugin`. */
 export interface PromptEditorPolicyPortApi {
+  readonly isReceiving?: (editor: Editor) => boolean;
   readonly isTriggerActive: (editor: Editor) => boolean;
+  readonly receiveTag?: string;
 }
 
 /** Cross-entrypoint sync room event subscription port registered by `SyncPlugin` / `SyncReactPlugin`. */

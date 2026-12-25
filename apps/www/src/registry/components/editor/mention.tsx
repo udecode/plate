@@ -32,6 +32,7 @@ import { formatDateValue, DatePlugin, dateInsert } from 'platejs/date';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { MentionPlugin, mentionInsert } from 'platejs/mention';
 import {
+  getActiveCombobox,
   toReactPlugin,
   type EditableSiblingProps,
   type Editor,
@@ -101,21 +102,27 @@ const HOVER_CLOSE_DELAY = 150;
 const DEFAULT_SEARCH_TIMEOUT_MS = 5000;
 const EMPTY_MENTION_ITEMS: readonly MentionSourceItem[] = [];
 
+const MENTION_SOURCE_VALUE_PREFIX = 'source:';
+
 /**
  * Shared keyboard navigation for hierarchical `@` mention source submenus:
- * ArrowRight (ArrowLeft in RTL) drills into an active `data-source-id` row;
+ * ArrowRight (ArrowLeft in RTL) drills into an active source row via combobox state;
  * Escape, or Backspace / ArrowLeft (ArrowRight in RTL) on an empty query, exits back.
  */
 export function handleMentionSubmenuKeyDown({
   activeSourceId,
   editable,
+  editor,
   event,
+  onDrillSource,
   onExitSubmenu,
   query,
 }: {
   activeSourceId: string | null;
   editable: HTMLElement | null;
+  editor?: Editor | null;
   event: React.KeyboardEvent<HTMLDivElement>;
+  onDrillSource?: (sourceId: string) => void;
   onExitSubmenu: () => void;
   query: string;
 }): boolean {
@@ -140,16 +147,11 @@ export function handleMentionSubmenuKeyDown({
 
     return true;
   }
-  if (event.key === drillInKey && !activeSourceId) {
-    const activeId = editable?.getAttribute('aria-activedescendant');
-    const root = editable?.getRootNode();
-    const activeOption =
-      activeId && root && 'getElementById' in root
-        ? (root as Document | ShadowRoot).getElementById(activeId)
-        : null;
+  if (event.key === drillInKey && !activeSourceId && editor && onDrillSource) {
+    const activeValue = getActiveCombobox(editor)?.activeValue;
 
-    if (activeOption?.hasAttribute('data-source-id')) {
-      activeOption.click();
+    if (activeValue?.startsWith(MENTION_SOURCE_VALUE_PREFIX)) {
+      onDrillSource(activeValue.slice(MENTION_SOURCE_VALUE_PREFIX.length));
 
       return true;
     }
@@ -852,11 +854,15 @@ export function MentionCombobox({
   /** Optional multi-source context groups (`Files`, `Diffs`, `Docs`, `People`). */
   sources?: readonly MentionContextSource[];
 }) {
+  const editor = useEditor();
   const [drillState, setDrillState] = React.useState<{
     anchorKey: string;
     sourceId: string;
   } | null>(null);
   const activeSourceRef = React.useRef<string | null>(null);
+  const drillSourceRef = React.useRef<((sourceId: string) => void) | null>(
+    null
+  );
   const queryRef = React.useRef('');
   const contextSources = React.useContext(MentionSourcesContext);
   const resolvedSources = sources ?? contextSources;
@@ -870,7 +876,9 @@ export function MentionCombobox({
         handleMentionSubmenuKeyDown({
           activeSourceId: activeSourceRef.current,
           editable: editableRef.current,
+          editor,
           event,
+          onDrillSource: (sourceId) => drillSourceRef.current?.(sourceId),
           onExitSubmenu: () => setDrillState(null),
           query: queryRef.current,
         })
@@ -878,6 +886,7 @@ export function MentionCombobox({
     >
       <MentionComboboxContent
         activeSourceRef={activeSourceRef}
+        drillSourceRef={drillSourceRef}
         drillState={drillState}
         placement={placement}
         queryRef={queryRef}
@@ -892,6 +901,7 @@ export function MentionCombobox({
 
 function MentionComboboxContent({
   activeSourceRef,
+  drillSourceRef,
   drillState,
   onCreateSubPage,
   placement,
@@ -901,6 +911,7 @@ function MentionComboboxContent({
   sources,
 }: {
   activeSourceRef: React.RefObject<string | null>;
+  drillSourceRef: React.RefObject<((sourceId: string) => void) | null>;
   onCreateSubPage?: CreateSubPage;
   drillState: { anchorKey: string; sourceId: string } | null;
   placement?: React.ComponentProps<typeof InlineComboboxContent>['placement'];
@@ -1077,6 +1088,17 @@ function MentionComboboxContent({
     });
   }, [editor, match]);
 
+  React.useLayoutEffect(() => {
+    drillSourceRef.current = (sourceId: string) => {
+      clearPostTriggerQuery();
+      setDrillState({ anchorKey, sourceId });
+    };
+
+    return () => {
+      drillSourceRef.current = null;
+    };
+  }, [anchorKey, clearPostTriggerQuery, drillSourceRef, setDrillState]);
+
   if (sources && sources.length > 0) {
     const activeSource = activeSourceId
       ? sources.find((source) => source.id === activeSourceId)
@@ -1209,6 +1231,7 @@ function MentionComboboxContent({
                 key={`source:${source.id}`}
                 complete={false}
                 data-source-id={source.id}
+                value={`source:${source.id}`}
                 onClick={() => {
                   clearPostTriggerQuery();
                   setDrillState({ anchorKey, sourceId: source.id });

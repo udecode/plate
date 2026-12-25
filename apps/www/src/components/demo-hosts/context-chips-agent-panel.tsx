@@ -12,7 +12,6 @@ import {
 import {
   PinnedSkillBar,
   PromptAttachmentStrip,
-  PromptQueueRail as ComposerQueueRail,
   PromptSlotStrip,
   PromptStashDrawer,
   PromptVoiceControl,
@@ -22,6 +21,7 @@ import {
   type PromptCommand,
   PromptEditor,
 } from '@/registry/components/editor/prompt-editor';
+import { PromptQueueRail } from '@/registry/components/editor/prompt-queue';
 import {
   COMMAND_PRESETS,
   CONTEXT_SOURCES as COMPOSER_CONTEXT_SOURCES,
@@ -123,7 +123,9 @@ export function AgentComposerPanel({
         className="flex shrink-0 flex-col gap-1.5 border-t p-2 sm:p-2.5"
         onSubmit={send}
       >
-        <ComposerQueueRail
+        <PromptQueueRail
+          showStatus
+          state={queue}
           onBehaviorChange={(behavior) =>
             session.dispatch({ behavior, type: 'set-behavior' })
           }
@@ -136,8 +138,7 @@ export function AgentComposerPanel({
             }
           }}
           onRemove={(itemId) => session.dispatch({ itemId, type: 'remove' })}
-          onSteerNow={session.sendNext}
-          state={queue}
+          onSteer={session.sendNext}
         />
         {hint ? (
           <p className="px-1 text-xs text-muted-foreground" role="status">

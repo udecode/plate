@@ -13,6 +13,8 @@ import {
   pathCompare,
   pathEquals,
   pluginOptions,
+  type Point,
+  rangeIsCollapsed,
   sanitizeUrl,
   selectionGet,
 } from '../../core';
@@ -35,6 +37,8 @@ export type LiveMarkdownSyntaxOptions = Readonly<{
 
 /** Configuration options for `BaseLiveMarkdownPlugin` and `LiveMarkdownPlugin`. */
 export type LiveMarkdownOptions = Readonly<{
+  /** Enable Tab/Shift+Tab, InsertBreak, and Delete Markdown list/block commands. Defaults to `true`. */
+  commands?: boolean;
   /** Initial view-local mode when a view mounts. Defaults to `'live'`. */
   defaultMode?: LiveMarkdownMode;
   /** Syntax reveal granularity in `'live'` mode. Defaults to `'token'`. */
@@ -430,6 +434,9 @@ function advanceBlockState(
 const isWordChar = (ch: string | undefined): boolean =>
   Boolean(ch && WORD_CHAR_RE.test(ch));
 
+const isDigitChar = (ch: string | undefined): boolean =>
+  ch !== undefined && ch >= '0' && ch <= '9';
+
 const isSpaceOrEdge = (ch: string | undefined): boolean =>
   ch === undefined || SPACE_CHAR_RE.test(ch);
 
@@ -445,6 +452,15 @@ function canOpenFlank(
   const before = delimStart > 0 ? text[delimStart - 1] : undefined;
   const after = delimEnd < text.length ? text[delimEnd] : undefined;
   if (isSpaceOrEdge(after)) return false;
+  if (
+    !isUnderscore &&
+    text[delimStart] === '*' &&
+    ((isDigitChar(before) && isDigitChar(after)) ||
+      before === '/' ||
+      after === '/')
+  ) {
+    return false;
+  }
   const leftFlanking =
     !isPunctChar(after) || isSpaceOrEdge(before) || isPunctChar(before);
   if (!leftFlanking) return false;
@@ -461,6 +477,15 @@ function canCloseFlank(
   const before = delimStart > 0 ? text[delimStart - 1] : undefined;
   const after = delimEnd < text.length ? text[delimEnd] : undefined;
   if (isSpaceOrEdge(before)) return false;
+  if (
+    !isUnderscore &&
+    text[delimStart] === '*' &&
+    ((isDigitChar(before) && isDigitChar(after)) ||
+      before === '/' ||
+      after === '/')
+  ) {
+    return false;
+  }
   const rightFlanking =
     !isPunctChar(before) || isSpaceOrEdge(after) || isPunctChar(after);
   if (!rightFlanking) return false;
@@ -611,6 +636,8 @@ function parseLinkAt(
   };
 }
 
+const MAX_INLINE_SCAN_DEPTH = 32;
+
 function scanInline(
   text: string,
   from: number,
@@ -618,8 +645,10 @@ function scanInline(
   baseOffset: number,
   syntax: ResolvedSyntax,
   tokens: RevealToken[],
-  noCloseFrom = new Map<string, number>()
+  noCloseFrom = new Map<string, number>(),
+  depth = 0
 ): void {
+  if (depth >= MAX_INLINE_SCAN_DEPTH) return;
   let i = from;
   while (i < to) {
     const ch = text[i];
@@ -807,7 +836,9 @@ function scanInline(
           link.labelEnd,
           baseOffset,
           syntax,
-          tokens
+          tokens,
+          noCloseFrom,
+          depth + 1
         );
         i = link.tokenEnd;
         continue;
@@ -847,7 +878,16 @@ function scanInline(
           ],
           start: baseOffset + i,
         });
-        scanInline(text, i + 2, close, baseOffset, syntax, tokens);
+        scanInline(
+          text,
+          i + 2,
+          close,
+          baseOffset,
+          syntax,
+          tokens,
+          noCloseFrom,
+          depth + 1
+        );
         i = close + 2;
         continue;
       }
@@ -887,7 +927,16 @@ function scanInline(
           ],
           start: baseOffset + i,
         });
-        scanInline(text, i + 2, close, baseOffset, syntax, tokens);
+        scanInline(
+          text,
+          i + 2,
+          close,
+          baseOffset,
+          syntax,
+          tokens,
+          noCloseFrom,
+          depth + 1
+        );
         i = close + 2;
         continue;
       }
@@ -952,7 +1001,16 @@ function scanInline(
             ],
             start: baseOffset + i,
           });
-          scanInline(text, i + tryLen, close, baseOffset, syntax, tokens);
+          scanInline(
+            text,
+            i + tryLen,
+            close,
+            baseOffset,
+            syntax,
+            tokens,
+            noCloseFrom,
+            depth + 1
+          );
           i = close + tryLen;
           matched = true;
           break;
@@ -1144,6 +1202,132 @@ function scanTablePipes(
   });
 }
 
+const INLINE_OBJECT_SENTINEL = '\uFFFC';
+
+const hasInlineElementChild = (block: ElementNode): boolean => {
+  for (const child of block.children) {
+    if (!isTextNode(child)) return true;
+  }
+  return false;
+};
+
+/**
+ * Text representation of a block for cross-block state tracking (fences, math,
+ * tables). Inline element children (such as mention or cite void chips) are
+ * replaced with `\uFFFC` so they never spoof line-start prefixes or fences.
+ */
+export function blockStateText(block: ElementNode): string {
+  if (!hasInlineElementChild(block)) return nodeText(block);
+  let out = '';
+  for (const child of block.children) {
+    out += isTextNode(child) ? child.text : INLINE_OBJECT_SENTINEL;
+  }
+  return out;
+}
+
+type InlineTextSegment = Readonly<{
+  end: number;
+  endChildIndex: number;
+  start: number;
+  startChildIndex: number;
+  text: string;
+}>;
+
+type SegmentedLine = Readonly<{
+  end: number;
+  segments: readonly InlineTextSegment[];
+  start: number;
+  stateText: string;
+}>;
+
+/**
+ * Splits a block containing inline element children into visual lines while
+ * preserving exact DFS text offsets matching `getLeafOffsetInBlock`. Each
+ * inline element breaks text continuity so Markdown delimiters never pair
+ * across void chips.
+ */
+function buildSegmentedLines(block: ElementNode): SegmentedLine[] {
+  const lines: Array<{
+    end: number;
+    segments: InlineTextSegment[];
+    start: number;
+    stateText: string;
+  }> = [];
+
+  let lineStart = 0;
+  let lineSegments: InlineTextSegment[] = [];
+  let lineStateText = '';
+  let offset = 0;
+  let separatedByElement = false;
+
+  const pushTextChunk = (raw: string, childIndex: number) => {
+    let segStart = 0;
+    for (let i = 0; i <= raw.length; i += 1) {
+      if (i === raw.length || raw.charCodeAt(i) === 10) {
+        const piece = raw.slice(segStart, i);
+        const absStart = offset + segStart;
+        const absEnd = offset + i;
+        if (piece.length > 0) {
+          const prev = lineSegments.at(-1);
+          if (!separatedByElement && prev && prev.end === absStart) {
+            lineSegments[lineSegments.length - 1] = {
+              end: absEnd,
+              endChildIndex: childIndex,
+              start: prev.start,
+              startChildIndex: prev.startChildIndex,
+              text: prev.text + piece,
+            };
+          } else {
+            lineSegments.push({
+              end: absEnd,
+              endChildIndex: childIndex,
+              start: absStart,
+              startChildIndex: childIndex,
+              text: piece,
+            });
+          }
+          separatedByElement = false;
+          lineStateText += piece;
+        }
+        if (i < raw.length) {
+          lines.push({
+            end: absEnd,
+            segments: lineSegments,
+            start: lineStart,
+            stateText: lineStateText,
+          });
+          lineStart = absEnd + 1;
+          lineSegments = [];
+          lineStateText = '';
+          separatedByElement = false;
+        }
+        segStart = i + 1;
+      }
+    }
+    offset += raw.length;
+  };
+
+  for (let i = 0; i < block.children.length; i += 1) {
+    const child = block.children[i];
+    if (isTextNode(child)) {
+      pushTextChunk(child.text, i);
+    } else {
+      lineStateText += INLINE_OBJECT_SENTINEL;
+      separatedByElement = true;
+      offset += nodeText(child).length;
+    }
+  }
+
+  lines.push({
+    end: offset,
+    segments: lineSegments,
+    start: lineStart,
+    stateText: lineStateText,
+  });
+
+  return lines;
+}
+
 export function parseBlock(
   blockNode: ElementNode,
   stateBefore: BlockParserState,
@@ -1153,6 +1337,344 @@ export function parseBlock(
   const cacheKey = `${stateHash(stateBefore)}|${lookaheadHash(nextBlockFirstLine)}|${options.optionsKey}`;
   const cached = BLOCK_PARSE_CACHE.get(blockNode);
   if (cached && cached.key === cacheKey) return cached.parsed;
+
+  if (hasInlineElementChild(blockNode)) {
+    const segLines = buildSegmentedLines(blockNode);
+    const lines: LineSlice[] = [];
+    const tokens: RevealToken[] = [];
+    let state = stateBefore;
+    let blockAttrs: Record<string, string> = {};
+
+    for (let li = 0; li < segLines.length; li += 1) {
+      const segLine = segLines[li];
+      lines.push({
+        end: segLine.end,
+        start: segLine.start,
+        text: segLine.stateText,
+      });
+      const nextLine =
+        li + 1 < segLines.length
+          ? segLines[li + 1].stateText
+          : nextBlockFirstLine;
+      const [kind, nextState] = advanceLineState(
+        segLine.stateText,
+        state,
+        nextLine,
+        options.syntax
+      );
+
+      if (li === 0) {
+        switch (kind) {
+          case 'heading': {
+            const m = HEADING_RE.exec(segLine.stateText);
+            blockAttrs = {
+              'data-live-markdown-block': 'heading',
+              'data-live-markdown-level': String(m ? m[1].length : 1),
+            };
+            break;
+          }
+          case 'blockquote': {
+            const m = BLOCKQUOTE_RE.exec(segLine.stateText);
+            const depth = (m?.[1].match(/>/g) ?? ['>']).length;
+            blockAttrs = {
+              'data-live-markdown-block': 'blockquote',
+              'data-live-markdown-quote-depth': String(Math.min(depth, 4)),
+            };
+            break;
+          }
+          case 'task': {
+            const m = TASK_RE.exec(segLine.stateText);
+            const checked = m ? m[4].toLowerCase() === 'x' : false;
+            const indent = indentLevelOf(m?.[1] ?? '');
+            blockAttrs = {
+              'data-live-markdown-block': 'task',
+              'data-live-markdown-checked': checked ? 'true' : 'false',
+              ...(indent > 0 && {
+                'data-live-markdown-indent': String(indent),
+              }),
+            };
+            break;
+          }
+          case 'list-unordered': {
+            const m = UNORDERED_LIST_RE.exec(segLine.stateText);
+            const indent = indentLevelOf(m?.[1] ?? '');
+            blockAttrs = {
+              'data-live-markdown-block': 'list-item',
+              'data-live-markdown-list-kind': 'unordered',
+              ...(indent > 0 && {
+                'data-live-markdown-indent': String(indent),
+              }),
+            };
+            break;
+          }
+          case 'list-ordered': {
+            const m = ORDERED_LIST_RE.exec(segLine.stateText);
+            const indent = indentLevelOf(m?.[1] ?? '');
+            blockAttrs = {
+              'data-live-markdown-block': 'list-item',
+              'data-live-markdown-list-kind': 'ordered',
+              ...(indent > 0 && {
+                'data-live-markdown-indent': String(indent),
+              }),
+            };
+            break;
+          }
+          case 'code-fence-open': {
+            blockAttrs = {
+              'data-live-markdown-block': 'code-fence',
+              'data-live-markdown-fence': 'open',
+              ...(nextState.fenceLang && {
+                'data-live-markdown-lang': nextState.fenceLang,
+              }),
+            };
+            break;
+          }
+          case 'code-fence-close': {
+            blockAttrs = {
+              'data-live-markdown-block': 'code-fence',
+              'data-live-markdown-fence': 'close',
+            };
+            break;
+          }
+          case 'code-block': {
+            blockAttrs = {
+              'data-live-markdown-block': 'code-block',
+              ...(state.fenceLang && {
+                'data-live-markdown-lang': state.fenceLang,
+              }),
+            };
+            break;
+          }
+          case 'math-block': {
+            blockAttrs = { 'data-live-markdown-block': 'math-block' };
+            break;
+          }
+          default: {
+            blockAttrs = { 'data-live-markdown-block': 'paragraph' };
+            break;
+          }
+        }
+      }
+
+      if (kind === 'code-block' || kind === 'math-block') {
+        state = nextState;
+        continue;
+      }
+
+      const firstSeg = segLine.segments[0];
+      const startsWithText =
+        firstSeg !== undefined &&
+        firstSeg.start === segLine.start &&
+        !segLine.stateText.startsWith(INLINE_OBJECT_SENTINEL);
+      let firstSegInlineStart = 0;
+      let lineTrailingMarkAttrs: Record<string, string> | null = null;
+
+      if (startsWithText) {
+        switch (kind) {
+          case 'heading': {
+            const m = HEADING_RE.exec(firstSeg.text);
+            if (m) {
+              const prefixLen = m[1].length + m[2].length;
+              const level = String(m[1].length);
+              lineTrailingMarkAttrs = { 'data-live-markdown-heading': level };
+              tokens.push({
+                delimiters: [
+                  {
+                    end: firstSeg.start + prefixLen,
+                    kind: 'hide',
+                    start: firstSeg.start,
+                  },
+                ],
+                end: segLine.end,
+                marks:
+                  firstSeg.end > firstSeg.start + prefixLen
+                    ? [
+                        {
+                          attrs: lineTrailingMarkAttrs,
+                          end: firstSeg.end,
+                          start: firstSeg.start + prefixLen,
+                        },
+                      ]
+                    : [],
+                start: firstSeg.start,
+              });
+              firstSegInlineStart = prefixLen;
+            }
+            break;
+          }
+          case 'blockquote': {
+            const m = BLOCKQUOTE_RE.exec(firstSeg.text);
+            if (m) {
+              const prefixLen = m[1].length;
+              tokens.push({
+                delimiters: [
+                  {
+                    end: firstSeg.start + prefixLen,
+                    kind: 'hide',
+                    start: firstSeg.start,
+                  },
+                ],
+                end: segLine.end,
+                marks: [],
+                start: firstSeg.start,
+              });
+              firstSegInlineStart = prefixLen;
+            }
+            break;
+          }
+          case 'task': {
+            const m = TASK_RE.exec(firstSeg.text);
+            if (m) {
+              const indentLen = m[1].length;
+              const markerStart = firstSeg.start + indentLen;
+              const bracketOffset =
+                firstSeg.start + indentLen + m[2].length + m[3].length;
+              const prefixLen =
+                indentLen + m[2].length + m[3].length + 3 + m[5].length;
+              const checked = m[4].toLowerCase() === 'x';
+              if (checked) {
+                lineTrailingMarkAttrs = {
+                  'data-live-markdown-task-done': 'true',
+                };
+              }
+              tokens.push({
+                delimiters: [
+                  {
+                    end: firstSeg.start + prefixLen,
+                    kind: 'task-marker',
+                    start: markerStart,
+                    taskBracketOffset: bracketOffset,
+                    taskChecked: checked,
+                  },
+                ],
+                end: firstSeg.start + prefixLen - 1,
+                marks:
+                  checked && firstSeg.end > firstSeg.start + prefixLen
+                    ? [
+                        {
+                          attrs: { 'data-live-markdown-task-done': 'true' },
+                          end: firstSeg.end,
+                          start: firstSeg.start + prefixLen,
+                        },
+                      ]
+                    : [],
+                start: firstSeg.start,
+              });
+              firstSegInlineStart = prefixLen;
+            }
+            break;
+          }
+          case 'list-unordered': {
+            const m = UNORDERED_LIST_RE.exec(firstSeg.text);
+            if (m) {
+              const indentLen = m[1].length;
+              const prefixLen = indentLen + m[2].length + m[3].length;
+              tokens.push({
+                delimiters: [
+                  {
+                    end: firstSeg.start + prefixLen,
+                    kind: 'list-bullet',
+                    start: firstSeg.start + indentLen,
+                  },
+                ],
+                end: firstSeg.start + prefixLen - 1,
+                marks: [],
+                start: firstSeg.start,
+              });
+              firstSegInlineStart = prefixLen;
+            }
+            break;
+          }
+          case 'list-ordered': {
+            const m = ORDERED_LIST_RE.exec(firstSeg.text);
+            if (m) {
+              const indentLen = m[1].length;
+              const markerEnd = indentLen + m[2].length;
+              const prefixLen = markerEnd + m[3].length;
+              tokens.push({
+                delimiters: [],
+                end: firstSeg.start + markerEnd,
+                marks: [
+                  {
+                    attrs: { 'data-live-markdown': 'list-number' },
+                    end: firstSeg.start + markerEnd,
+                    start: firstSeg.start + indentLen,
+                  },
+                ],
+                start: firstSeg.start,
+              });
+              firstSegInlineStart = prefixLen;
+            }
+            break;
+          }
+          case 'code-fence-open':
+          case 'code-fence-close':
+          case 'math-fence-open':
+          case 'math-fence-close': {
+            if (firstSeg.end > firstSeg.start) {
+              tokens.push({
+                delimiters: [
+                  {
+                    end: firstSeg.end,
+                    kind: 'hide',
+                    start: firstSeg.start,
+                  },
+                ],
+                end: firstSeg.end,
+                marks: [],
+                start: firstSeg.start,
+              });
+            }
+            firstSegInlineStart = firstSeg.text.length;
+            break;
+          }
+          default: {
+            break;
+          }
+        }
+      }
+
+      for (let si = 0; si < segLine.segments.length; si += 1) {
+        const seg = segLine.segments[si];
+        const scanFrom = si === 0 && startsWithText ? firstSegInlineStart : 0;
+        if (si > 0 && lineTrailingMarkAttrs && seg.end > seg.start) {
+          tokens.push({
+            delimiters: [],
+            end: seg.end,
+            marks: [
+              {
+                attrs: lineTrailingMarkAttrs,
+                end: seg.end,
+                start: seg.start,
+              },
+            ],
+            start: seg.start,
+          });
+        }
+        if (scanFrom < seg.text.length) {
+          scanInline(
+            seg.text,
+            scanFrom,
+            seg.text.length,
+            seg.start,
+            options.syntax,
+            tokens
+          );
+        }
+      }
+
+      state = nextState;
+    }
+
+    const parsed: ParsedBlock = {
+      blockAttrs,
+      lines,
+      stateAfter: state,
+      tokens,
+    };
+    BLOCK_PARSE_CACHE.set(blockNode, { key: cacheKey, parsed });
+    return parsed;
+  }
 
   const text = nodeText(blockNode);
   const lines = splitLines(text);
@@ -1548,10 +2070,15 @@ function propagateIncrementalScan(
     const prevAfterHash = stateHash(cache.statesAfter[i]);
     const prevLook = cache.nextLineHashes[i];
     const nextBlk = i + 1 < count ? getBlock(i + 1) : null;
-    const nextFirst = nextBlk ? firstLineOf(nodeText(nextBlk)) : '';
+    const nextFirst = nextBlk ? firstLineOf(blockStateText(nextBlk)) : '';
     const nextLook = lookaheadHash(nextFirst);
     const nodeChanged = cache.blockNodes[i] !== blk;
-    const nextAfter = advanceBlockState(nodeText(blk), cur, nextFirst, syntax);
+    const nextAfter = advanceBlockState(
+      blockStateText(blk),
+      cur,
+      nextFirst,
+      syntax
+    );
     const beforeChanged = stateHash(cur) !== prevBeforeHash;
     const lookChanged = nextLook !== prevLook;
     cache.blockNodes[i] = blk;
@@ -1674,11 +2201,13 @@ export function ensureDocScanCache(
     let cur = INITIAL_BLOCK_STATE;
     for (let i = 0; i < nextNodes.length; i += 1) {
       const nextFirst =
-        i + 1 < nextNodes.length ? firstLineOf(nodeText(nextNodes[i + 1])) : '';
+        i + 1 < nextNodes.length
+          ? firstLineOf(blockStateText(nextNodes[i + 1]))
+          : '';
       statesBefore[i] = cur;
       nextLineHashes[i] = lookaheadHash(nextFirst);
       cur = advanceBlockState(
-        nodeText(nextNodes[i]),
+        blockStateText(nextNodes[i]),
         cur,
         nextFirst,
         options.syntax
@@ -1808,4 +2337,151 @@ export function getBlockSelectionSpan(
   }
   compMap.set(block, span);
   return span;
+}
+
+const isOffsetInsideInlineBackticks = (
+  text: string,
+  limit: number
+): boolean => {
+  let openTicks = 0;
+  let i = 0;
+  const end = Math.min(limit, text.length);
+
+  while (i < end) {
+    if (openTicks === 0 && text.charCodeAt(i) === 0x5c) {
+      i += 2;
+      continue;
+    }
+
+    if (text.charCodeAt(i) === 0x60) {
+      let run = 1;
+      while (i + run < text.length && text.charCodeAt(i + run) === 0x60) {
+        run += 1;
+      }
+      if (openTicks === 0) {
+        openTicks = run;
+      } else if (openTicks === run) {
+        openTicks = 0;
+      }
+      i += run;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  return openTicks > 0;
+};
+
+/**
+ * Returns true when `point` (or the collapsed selection anchor) sits inside a
+ * fenced code block (```` ``` ```` or `~~~`), on a fence delimiter line, or
+ * inside an inline backtick code span. Backed by the incremental document scan
+ * cache so cross-block fence state stays O(1) amortized on edits.
+ */
+export function isLiveMarkdownCodeContext(
+  editor: Editor,
+  point?: Point
+): boolean {
+  let targetPoint: Point;
+  let root: string | undefined;
+
+  if (point) {
+    targetPoint = point;
+  } else {
+    const sel = selectionGet(editor);
+    if (!sel || sel.kind !== 'text' || !rangeIsCollapsed(sel)) return false;
+    targetPoint = sel.anchor;
+    ({ root } = sel);
+  }
+
+  const blockIndex = targetPoint.path[0];
+  if (typeof blockIndex !== 'number') return false;
+  const block = blockAt(editor, blockIndex, root);
+  if (!block || !isElementNode(block)) return false;
+
+  const options = resolveOptions(editor);
+  const [cache] = ensureDocScanCache(editor, root, options);
+  let state = cache.statesBefore[blockIndex] ?? INITIAL_BLOCK_STATE;
+  const nextBlock = blockAt(editor, blockIndex + 1, root);
+  const nextFirst =
+    nextBlock && isElementNode(nextBlock)
+      ? firstLineOf(blockStateText(nextBlock))
+      : '';
+  const offsetInBlock =
+    getLeafOffsetInBlock(block, targetPoint.path)[0] + targetPoint.offset;
+
+  if (!hasInlineElementChild(block)) {
+    const lines = splitLines(nodeText(block));
+    for (let li = 0; li < lines.length; li += 1) {
+      const line = lines[li];
+      const nextLine = li + 1 < lines.length ? lines[li + 1].text : nextFirst;
+      const [kind, nextState] = advanceLineState(
+        line.text,
+        state,
+        nextLine,
+        options.syntax
+      );
+      if (offsetInBlock >= line.start && offsetInBlock <= line.end) {
+        if (
+          kind === 'code-block' ||
+          kind === 'code-fence-open' ||
+          kind === 'code-fence-close'
+        ) {
+          return true;
+        }
+        return isOffsetInsideInlineBackticks(
+          line.text,
+          offsetInBlock - line.start
+        );
+      }
+      state = nextState;
+    }
+    return false;
+  }
+
+  const segLines = buildSegmentedLines(block);
+  const targetChildIndex = targetPoint.path[1];
+  for (let li = 0; li < segLines.length; li += 1) {
+    const segLine = segLines[li];
+    const nextLine =
+      li + 1 < segLines.length ? segLines[li + 1].stateText : nextFirst;
+    const [kind, nextState] = advanceLineState(
+      segLine.stateText,
+      state,
+      nextLine,
+      options.syntax
+    );
+    if (offsetInBlock >= segLine.start && offsetInBlock <= segLine.end) {
+      if (
+        kind === 'code-block' ||
+        kind === 'code-fence-open' ||
+        kind === 'code-fence-close'
+      ) {
+        return true;
+      }
+      const matchedSeg =
+        typeof targetChildIndex === 'number'
+          ? segLine.segments.find(
+              (seg) =>
+                targetChildIndex >= seg.startChildIndex &&
+                targetChildIndex <= seg.endChildIndex &&
+                offsetInBlock >= seg.start &&
+                offsetInBlock <= seg.end
+            )
+          : segLine.segments.find(
+              (seg) => offsetInBlock >= seg.start && offsetInBlock <= seg.end
+            );
+      if (matchedSeg) {
+        return isOffsetInsideInlineBackticks(
+          matchedSeg.text,
+          offsetInBlock - matchedSeg.start
+        );
+      }
+      return false;
+    }
+    state = nextState;
+  }
+
+  return false;
 }

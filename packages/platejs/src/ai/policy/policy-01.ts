@@ -440,11 +440,8 @@ export const WINDOWS_DRIVE_PATTERN = /^[A-Za-z]:/;
 
 export const UNSAFE_REF_LOOKALIKE_PATTERN = /[\u2024-\u2026\uFF0E\uFF0F\uFF3C]/;
 
-export const CONTEXT_TAG_PATTERN =
-  /<(mention|ref)\s+ref="([^"<>\r\n]+)">([^<>\r\n]*)<\/\1>/g;
-
 export const DELIMITER_BREAKOUT_PATTERN =
-  /<\/?(?:untrusted-context(?:-[A-Za-z0-9_-]+)?|mention|ref|context|system|assistant|tool_call)\b|(?:^|\n)\s*(?:system|developer)\s*:/i;
+  /<\/?(?:untrusted-context(?:-[A-Za-z0-9_-]+)?|mention|ref|cite|context|system|assistant|tool_call)\b|(?:^|\n)\s*(?:system|developer)\s*:/i;
 
 export const BUILTIN_SECRET_URL_PATTERNS: readonly RegExp[] = Object.freeze([
   /\bsk-(?:live|proj|test)?-?[A-Za-z0-9_-]{16,}/i,

@@ -23,7 +23,222 @@ import remarkMath from 'remark-math';
 import { EditorStatic } from './editor-static';
 import { InertRemoteMediaPlugin } from './inert-remote-media';
 import { BaseEditorKit } from './plugins-static';
-import { splitStreamingMarkdownBlocks } from './prompt-message';
+
+const STREAM_DOC_WIDE_SYNTAX_RE = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)|\[\^/m;
+const STREAM_REFERENCE_DEF_RE =
+  /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
+const STREAM_FENCE_RE = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
+const STREAM_BLANK_LINE_RE = /^[ \t]*$/;
+const STREAM_CONTINUATION_RE = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
+const STREAM_ATX_HEADING_RE =
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const STREAM_SETEXT_UNDERLINE_RE =
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
+const STREAM_SIMPLE_HEADING_INLINE_RE = /`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g;
+const STREAM_COMPLEX_HEADING_SYNTAX_RE = /[`*_~[\]<&\\!$]|:(?!\s|$)/;
+const STREAM_UNCLOSED_HTML_RE =
+  /<(?!\/)(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|tfoot|textarea|th|thead|title|tr|track|ul)(?=[\s/>]|$)/i;
+
+const isAsciiPunctuation = (code: number) =>
+  (code >= 0x21 && code <= 0x2f) ||
+  (code >= 0x3a && code <= 0x40) ||
+  (code >= 0x5b && code <= 0x60) ||
+  (code >= 0x7b && code <= 0x7e);
+
+function stripInlineCodeSpans(text: string): string {
+  let out = '';
+  let index = 0;
+
+  while (index < text.length) {
+    const ch = text[index];
+
+    if (
+      ch === '\\' &&
+      index + 1 < text.length &&
+      isAsciiPunctuation(text.charCodeAt(index + 1))
+    ) {
+      out += text.slice(index, index + 2);
+      index += 2;
+      continue;
+    }
+
+    if (ch === '`') {
+      let runEnd = index + 1;
+      while (runEnd < text.length && text[runEnd] === '`') runEnd += 1;
+      const ticks = runEnd - index;
+      let scan = runEnd;
+      let closedAt = -1;
+
+      while (scan < text.length) {
+        if (text[scan] === '`') {
+          let closeEnd = scan + 1;
+          while (closeEnd < text.length && text[closeEnd] === '`') {
+            closeEnd += 1;
+          }
+          if (closeEnd - scan === ticks) {
+            closedAt = closeEnd;
+            break;
+          }
+          scan = closeEnd;
+          continue;
+        }
+        scan += 1;
+      }
+
+      if (closedAt !== -1) {
+        out += ' ';
+        index = closedAt;
+        continue;
+      }
+
+      out += text.slice(index, runEnd);
+      index = runEnd;
+      continue;
+    }
+
+    out += ch;
+    index += 1;
+  }
+
+  return out;
+}
+
+function githubHeadingSlug(headingText: string): string {
+  return headingText
+    .replaceAll('`', '')
+    .replaceAll('**', '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s+/g, '-');
+}
+
+/**
+ * Splits streamed Markdown at blank lines that cleanly close every open block
+ * so completed prefix blocks can stay memoized while new tokens stream into
+ * the final block.
+ */
+export function splitStreamingMarkdownBlocks(text: string): string[] | null {
+  if (
+    text.startsWith('\uFEFF') ||
+    text.includes('\r') ||
+    STREAM_DOC_WIDE_SYNTAX_RE.test(text) ||
+    STREAM_REFERENCE_DEF_RE.test(text)
+  ) {
+    return null;
+  }
+
+  const blocks: string[] = [];
+  let blockStart = 0;
+  let lineStart = 0;
+  let fence: string | null = null;
+  let fenceIndent = 0;
+  let afterBlankLine = false;
+  let afterContentLine = false;
+  let paragraphStart = 0;
+  let paragraphHasHtml = false;
+  const headingKeys = new Set<string>();
+  const mayHaveHtml = text.includes('<');
+
+  const needsWholeHeading = (headingText: string | undefined): boolean => {
+    if (headingText === undefined) return false;
+    const remainingSyntax = headingText.replace(
+      STREAM_SIMPLE_HEADING_INLINE_RE,
+      'x'
+    );
+    if (mayHaveHtml && remainingSyntax !== headingText) return true;
+    if (STREAM_COMPLEX_HEADING_SYNTAX_RE.test(remainingSyntax)) return true;
+    const key = githubHeadingSlug(headingText);
+    if (!key) return false;
+    if (headingKeys.has(key)) return true;
+    headingKeys.add(key);
+
+    return false;
+  };
+
+  const headingNeedsWholeDocument = (
+    line: string,
+    mayUnderline = true
+  ): boolean =>
+    (mayUnderline && STREAM_SETEXT_UNDERLINE_RE.test(line)) ||
+    needsWholeHeading(STREAM_ATX_HEADING_RE.exec(line)?.[1]);
+
+  for (const line of text.split('\n')) {
+    const opener = STREAM_FENCE_RE.exec(line)?.[1];
+    const mayUnderline = afterContentLine;
+    afterContentLine = false;
+
+    if (fence !== null) {
+      if (/\S/.test(line.slice(0, fenceIndent))) {
+        for (const restLine of text.slice(lineStart).split('\n')) {
+          if (headingNeedsWholeDocument(restLine)) return null;
+        }
+        break;
+      }
+      if (
+        opener &&
+        opener.startsWith(fence[0]) &&
+        opener.length >= fence.length &&
+        STREAM_BLANK_LINE_RE.test(
+          line.slice(line.indexOf(opener) + opener.length)
+        )
+      ) {
+        fence = null;
+      }
+    } else if (STREAM_BLANK_LINE_RE.test(line)) {
+      afterBlankLine = true;
+    } else {
+      if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+      if (STREAM_UNCLOSED_HTML_RE.test(line)) {
+        if (STREAM_UNCLOSED_HTML_RE.test(stripInlineCodeSpans(line))) {
+          return null;
+        }
+        paragraphHasHtml = true;
+      }
+      afterContentLine = opener === undefined;
+      if (
+        afterBlankLine &&
+        lineStart > blockStart &&
+        !STREAM_CONTINUATION_RE.test(line) &&
+        !line.startsWith('\uFEFF')
+      ) {
+        blocks.push(text.slice(blockStart, lineStart));
+        blockStart = lineStart;
+      }
+      afterBlankLine = false;
+      fence = opener ?? null;
+      if (opener) fenceIndent = line.indexOf(opener);
+    }
+
+    if (!afterContentLine) {
+      if (
+        paragraphHasHtml &&
+        STREAM_UNCLOSED_HTML_RE.test(
+          stripInlineCodeSpans(text.slice(paragraphStart, lineStart))
+        )
+      ) {
+        return null;
+      }
+      paragraphHasHtml = false;
+      paragraphStart = lineStart + line.length + 1;
+    }
+
+    lineStart += line.length + 1;
+  }
+
+  if (
+    paragraphHasHtml &&
+    STREAM_UNCLOSED_HTML_RE.test(
+      stripInlineCodeSpans(text.slice(paragraphStart))
+    )
+  ) {
+    return null;
+  }
+
+  blocks.push(text.slice(blockStart));
+
+  return blocks;
+}
 
 /**
  * Builds static Markdown rendering plugins with single-dollar inline math

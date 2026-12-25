@@ -110,10 +110,6 @@ import {
   scheduleCopilotAfterCommit,
 } from './copilotLane.internal';
 
-const PROMPT_EDITOR_RECEIVE_TAG = 'prompt-editor-receive';
-
-const PROMPT_EDITOR_PLUGIN_KEY = 'prompt_editor';
-
 const PLUGINS = Object.freeze({
   footnote: 'footnoteReference',
 });
@@ -1021,18 +1017,12 @@ function ensureCopilotController(rawEditor: Editor): CopilotController {
   };
 
   const isPromptEditorSuppressed = () => {
-    if (!hasPlugin(context.editor, PROMPT_EDITOR_PLUGIN_KEY)) return false;
-    const promptStore = getPluginStore<{ isReceiving?: boolean }>(
-      context.editor,
-      PROMPT_EDITOR_PLUGIN_KEY
-    );
+    const port = context.editor.getPort(PromptEditorPolicyPort);
+    if (!port) return false;
 
     return (
-      Boolean(promptStore.get('isReceiving')) ||
-      (context.editor
-        .getPort(PromptEditorPolicyPort)
-        ?.isTriggerActive(context.editor) ??
-        false)
+      Boolean(port.isReceiving?.(context.editor)) ||
+      port.isTriggerActive(context.editor)
     );
   };
 
@@ -2188,8 +2178,12 @@ function ensureCopilotController(rawEditor: Editor): CopilotController {
     const isHistoric = commit.tags.includes('historic');
     const live = readLiveLane();
 
+    const promptReceiveTag = context.editor.getPort(
+      PromptEditorPolicyPort
+    )?.receiveTag;
+
     if (
-      commit.tags.includes(PROMPT_EDITOR_RECEIVE_TAG) ||
+      (promptReceiveTag && commit.tags.includes(promptReceiveTag)) ||
       isPromptEditorSuppressed()
     ) {
       if (live !== null || context.store.get().abortController) {

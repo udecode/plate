@@ -84,6 +84,7 @@
       "platejs/lock": ["../platejs/src/features/lock/index.ts"],
       "platejs/lock/react": ["../platejs/src/subpaths/lock/react/index.ts"],
       "platejs/markdown": ["../platejs/src/subpaths/markdown/index.ts"],
+      "platejs/markdown/live": ["../platejs/src/markdown/live/index.ts"],
       "platejs/markdown/react": [
         "../platejs/src/subpaths/markdown/react/index.ts"
       ],

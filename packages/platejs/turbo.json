@@ -40,7 +40,7 @@
     },
     "source-hash:partition:ai-artifacts": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:ai-prompt", "source-hash:tsconfig"],
       "inputs": [
         "src/ai/artifacts/**",
         "!src/**/*.spec.*",
@@ -112,7 +112,7 @@
     },
     "source-hash:partition:ai-policy": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:ai-prompt", "source-hash:tsconfig"],
       "inputs": [
         "src/ai/policy/**",
         "!src/**/*.spec.*",
@@ -1141,9 +1141,27 @@
     },
     "source-hash:partition:markdown-core": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:html", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:html",
+        "source-hash:partition:markdown-live",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/markdown/**",
+        "!src/markdown/live/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:markdown-live": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/markdown/live/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1374,7 +1392,11 @@
     },
     "source-hash:partition:prompt-editor": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:ai-prompt",
+        "source-hash:partition:core",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/features/prompt-editor/**",
         "!src/**/*.spec.*",
@@ -1619,6 +1641,7 @@
         "!src/subpaths/lock/react/**",
         "!src/subpaths/markdown/**",
         "!src/markdown/**",
+        "!src/markdown/live/**",
         "!src/subpaths/markdown/react/**",
         "!src/features/math/**",
         "!src/mcp-apps/**",
@@ -2369,6 +2392,20 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:test-inputs:markdown-core": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_ROOT$/packages/platejs/src/features/table/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/markdown/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/markdown/lib/internal/markdownStream.ts",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:test-inputs:root": {
       "cache": true,
       "dependsOn": [],
@@ -2432,6 +2469,7 @@
         "$TURBO_ROOT$/packages/platejs/src/history/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/html/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/html/server/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/markdown/live/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/mcp-apps/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/meeting-docs/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/migrations/index.ts",
@@ -2532,6 +2570,7 @@
         "test:partition:ai-blocks",
         "test:partition:ai-memory",
         "test:partition:ai-policy",
+        "test:partition:ai-prompt",
         "test:partition:ai-react",
         "test:partition:ai-research",
         "test:partition:ai-starter",
@@ -2579,6 +2618,7 @@
         "test:partition:lock",
         "test:partition:lock-react",
         "test:partition:markdown-core",
+        "test:partition:markdown-live",
         "test:partition:math",
         "test:partition:mcp-apps",
         "test:partition:media",
@@ -2793,6 +2833,33 @@
         "test/ai/policy/**",
         "test/ai/policy.*",
         "test/ai/policy-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-prompt": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ai-prompt",
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:root",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/prompt/**",
+        "test/ai/prompt/**",
+        "test/ai/prompt.*",
+        "test/ai/prompt-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4239,19 +4306,44 @@
         "source-hash:partition:testing",
         "source-hash:partition:toc",
         "source-hash:partition:workspace",
-        "source-hash:test-harness"
+        "source-hash:test-harness",
+        "source-hash:test-inputs:markdown-core"
       ],
       "inputs": [
         "src/markdown/**",
+        "!src/markdown/live/**",
         "test/markdown/**",
         "test/markdown.*",
         "test/markdown-*",
-        "$TURBO_ROOT$/packages/platejs/src/features/table/index.ts",
-        "$TURBO_ROOT$/packages/platejs/src/index.ts",
-        "$TURBO_ROOT$/packages/platejs/src/markdown/index.ts",
-        "$TURBO_ROOT$/packages/platejs/src/markdown/lib/internal/markdownStream.ts",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+        "!test/markdown/live/**",
+        "!test/markdown/live.*",
+        "!test/markdown/live-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:markdown-live": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:markdown-react",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/markdown/live/**",
+        "test/markdown/live/**",
+        "test/markdown/live.*",
+        "test/markdown/live-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4657,7 +4749,6 @@
         "source-hash:partition:ai-canvas",
         "source-hash:partition:ai-memory",
         "source-hash:partition:ai-policy",
-        "source-hash:partition:ai-prompt",
         "source-hash:partition:ai-react",
         "source-hash:partition:ai-research",
         "source-hash:partition:ai-starter",
@@ -4855,6 +4946,7 @@
         "!src/subpaths/lock/react/**",
         "!src/subpaths/markdown/**",
         "!src/markdown/**",
+        "!src/markdown/live/**",
         "!src/subpaths/markdown/react/**",
         "!src/features/math/**",
         "!src/mcp-apps/**",
@@ -5140,6 +5232,9 @@
         "!test/markdown/**",
         "!test/markdown.*",
         "!test/markdown-*",
+        "!test/markdown/live/**",
+        "!test/markdown/live.*",
+        "!test/markdown/live-*",
         "!test/subpaths/markdown/react/**",
         "!test/subpaths/markdown/react.*",
         "!test/subpaths/markdown/react-*",

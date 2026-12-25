@@ -13,7 +13,15 @@ import {
   ZapIcon,
   AtSignIcon,
 } from 'lucide-react';
-import { classifyPromptChipKind } from 'platejs/ai/prompt';
+import {
+  classifyPromptPaste,
+  formatPromptCite,
+  formatPromptMention,
+  parsePromptMessage,
+  promptChipPrefix,
+  type PromptCite,
+  type PromptEditorItem,
+} from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import {
@@ -47,22 +55,13 @@ import {
   type PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
 import {
-  formatPromptCite,
-  formatPromptMention,
-  parsePromptMessage,
-  type PromptCite,
-  type PromptEditorItem,
-} from '@/registry/components/editor/prompt-message';
-import {
   PromptComposerActions,
   PromptQueueRail,
-  usePromptQueue,
 } from '@/registry/components/editor/prompt-queue';
+import { PromptMessageContent } from '@/registry/components/editor/prompt-token-chip';
+import { usePromptQueue } from '@/registry/components/editor/use-prompt-queue';
 import { useBottomPin } from '@/registry/hooks/use-bottom-pin';
 import { useFileAttachments } from '@/registry/hooks/use-file-attachments';
-
-const LARGE_PASTE_CHARS = 2000;
-const LARGE_PASTE_LINES = 20;
 
 let nextMessageSeq = 0;
 
@@ -319,81 +318,16 @@ function formatReplyCite(cite: PromptCite, maxLength = 64) {
   return `${cut.replace(/[,.;:\s]+$/, '')}…`;
 }
 
-function promptChipPrefix(ref: string) {
-  const kind = classifyPromptChipKind(ref);
-  if (kind === 'skill') return '$';
-  if (kind === 'ref') return '#';
-
-  return '@';
-}
-
 function renderUserText(text: string) {
-  const segments = parsePromptMessage(text);
-  const counts = new Map<string, number>();
-  const nextKey = (base: string) => {
-    const count = (counts.get(base) ?? 0) + 1;
-    counts.set(base, count);
-
-    return `${base}:${count}`;
-  };
-
-  return segments.map((segment, index) => {
-    if (segment.type === 'mention') {
-      const nextText =
-        segments[index + 1]?.type === 'text' ? segments[index + 1] : null;
-      const nextStartsWithPunctuation =
-        nextText?.type === 'text' && /^[,.;:!?)]/.test(nextText.text);
-
-      return (
-        <span
-          key={nextKey(`m:${segment.ref}`)}
-          className={cn(
-            'inline-flex items-center rounded-md border border-border/70 bg-background/90 px-1.5 py-0.5 align-baseline text-xs font-medium text-foreground',
-            !nextStartsWithPunctuation && 'me-0.5'
-          )}
-        >
-          {promptChipPrefix(segment.ref)}
-          {segment.label || segment.ref}
-        </span>
-      );
-    }
-
-    if (segment.type === 'cite') {
-      return (
-        <span
-          key={nextKey(`c:${segment.cite.sourceId}:${segment.cite.start}`)}
-          className="my-1.5 block min-w-0 first:mt-0 last:mb-0"
-          data-slot="prompt-sent-cite"
-        >
-          <span className="flex items-start gap-1.5 rounded-lg border border-border/70 bg-background/85 px-2.5 py-1.5 text-xs leading-5 text-muted-foreground">
-            <QuoteIcon
-              aria-hidden
-              className="mt-1 size-3 shrink-0 text-muted-foreground/80"
-            />
-            <span className="line-clamp-2 min-w-0">{segment.cite.text}</span>
-          </span>
-          {segment.cite.comment ? (
-            <span className="mt-1 block text-foreground">
-              {segment.cite.comment}
-            </span>
-          ) : null}
-        </span>
-      );
-    }
-
-    let content = segment.text;
-    if (segments[index - 1]?.type === 'cite') {
-      content = content.replace(/^[ \t]+/, '');
-    }
-    if (segments[index + 1]?.type === 'cite') {
-      content = content.replace(/[ \t]+$/, '');
-    }
-    if (!content) return null;
-
-    return (
-      <React.Fragment key={nextKey(`t:${content}`)}>{content}</React.Fragment>
-    );
-  });
+  return (
+    <PromptMessageContent
+      inline
+      mentionClassName="mx-0 me-0.5 rounded-md border border-border/70 bg-background/90 px-1.5 py-0.5 text-xs shadow-none"
+      mentionVariant="composer"
+      showMetadata={false}
+      text={text}
+    />
+  );
 }
 
 function formatAttachmentSize(bytes: number) {
@@ -427,14 +361,10 @@ function resolveActiveContextItems({
   const initialParts = parsePromptMessage(initialValue);
   const initialMentionTitles = new Set(
     initialParts
-      .filter(
-        (part) =>
-          part.type === 'mention' &&
-          classifyPromptChipKind(part.ref) !== 'skill'
-      )
+      .filter((part) => part.type === 'mention' && part.kind !== 'skill')
       .map((part) =>
         part.type === 'mention'
-          ? `${promptChipPrefix(part.ref)}${part.label || part.ref}`
+          ? `${promptChipPrefix(part.kind)}${part.label || part.ref}`
           : ''
       )
   );
@@ -452,12 +382,9 @@ function resolveActiveContextItems({
     for (const part of parsePromptMessage(currentText)) {
       if (part.type === 'cite') {
         activeHasCite = true;
-      } else if (
-        part.type === 'mention' &&
-        classifyPromptChipKind(part.ref) !== 'skill'
-      ) {
+      } else if (part.type === 'mention' && part.kind !== 'skill') {
         const label = part.label || part.ref;
-        const title = `${promptChipPrefix(part.ref)}${label}`;
+        const title = `${promptChipPrefix(part.kind)}${label}`;
         if (!activeMentionMap.has(title)) {
           activeMentionMap.set(title, { label, ref: part.ref, title });
         }
@@ -741,7 +668,7 @@ export function PromptComposer({
         const summaryParts: string[] = [];
         if (mentions.length > 0) {
           summaryParts.push(
-            `Context: ${mentions.map((m) => `${promptChipPrefix(m.ref)}${m.label}`).join(', ')}`
+            `Context: ${mentions.map((m) => `${promptChipPrefix(m.kind)}${m.label}`).join(', ')}`
           );
         }
         if (cites.length > 0) {
@@ -770,17 +697,26 @@ export function PromptComposer({
     },
   });
 
-  const handlePaste: React.ClipboardEventHandler<HTMLDivElement> = (event) => {
+  const handlePaste = (
+    event: React.ClipboardEvent<HTMLDivElement>,
+    info?: { readonly rawPaste?: boolean }
+  ) => {
     const pasted = event.clipboardData.getData('text/plain');
 
     if (
-      (pasted.length < LARGE_PASTE_CHARS &&
-        pasted.split('\n').length < LARGE_PASTE_LINES) ||
       event.clipboardData.files.length > 0 ||
       event.clipboardData.getData('application/x-slate-fragment')
     ) {
       return;
     }
+
+    const { disposition } = classifyPromptPaste(pasted, {
+      bypassAutoFold: Boolean(info?.rawPaste),
+      maxChars: 2000,
+      maxLines: 20,
+    });
+
+    if (disposition !== 'fold') return;
 
     event.preventDefault();
     addFiles([
@@ -957,6 +893,7 @@ export function PromptComposer({
                 markdownReveal
                 menuPlacement="top"
                 placeholder={placeholder}
+                rawPasteShortcut
                 skills={skills}
                 sources={sources}
                 value={text}

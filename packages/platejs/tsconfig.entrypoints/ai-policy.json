@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/ai/policy/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./ai-prompt.json"
+    }
+  ]
 }

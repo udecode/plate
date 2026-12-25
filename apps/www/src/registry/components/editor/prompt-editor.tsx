@@ -15,7 +15,6 @@ import {
   type Editor as BaseEditor,
   HtmlPlugin,
   type Point,
-  property,
   type Range,
   isElementNode,
   isElementType,
@@ -58,18 +57,27 @@ import {
   pluginElementType,
   pluginStoreFacet,
   provide,
-  schemaContribution,
   type StateStore,
 } from 'platejs';
 import {
-  classifyPromptChipKind,
   createPromptHistoryState,
   extractPromptSlots,
+  formatPromptCite,
+  formatPromptMention,
   isCurrencySkillQuery,
+  isPromptChipKind,
+  isPromptCite,
   navigatePromptHistory,
+  type PromptChipKind,
+  promptChipPrefix,
+  type PromptCite,
+  promptCiteLabel,
   type PromptDraftSnapshot,
+  type PromptEditorItem,
   type PromptHistoryState,
   type PromptSlotSpec,
+  resolvePromptChipKind,
+  withPromptCiteComment,
 } from 'platejs/ai/prompt';
 import {
   type CopilotCompleteOptions,
@@ -81,17 +89,28 @@ import {
   copilotTriggerSuggestion,
 } from 'platejs/ai/react';
 import { isComposingKeyEvent } from 'platejs/dom';
+import {
+  BaseLiveMarkdownPlugin,
+  isLiveMarkdownCodeContext,
+  liveMarkdownSetMode,
+} from 'platejs/markdown/live';
 import { MentionPlugin, mentionInsert } from 'platejs/mention';
 import {
+  defaultParseValue,
+  defaultSerializeValue,
+  nextPromptCiteKey,
+  PROMPT_CITE_TYPE,
   PROMPT_EDITOR_RECEIVE_TAG,
+  type PromptCiteElement as PromptCiteNode,
   PromptEditorPlugin,
   promptEditorIsTriggerActive,
   promptEditorMessage,
-  promptEditorSyncValue,
   promptEditorSetMessage,
+  promptEditorSyncValue,
 } from 'platejs/prompt-editor';
 import {
   type ComboboxCompletion,
+  getActiveCombobox,
   toReactPlugin,
   definePlugin,
   type EditableSiblingProps,
@@ -132,25 +151,11 @@ import {
   MentionElement,
   type MentionPreviewElement,
 } from './mention';
+import { PromptCiteCommentPopover } from './prompt-cite';
 import {
   findPromptCiteSourceAnchor,
-  PromptCiteCommentPopover,
   type PromptCiteSourceAnchor,
-} from './prompt-cite';
-import {
-  isOffsetInCodeContext,
-  scanPromptMarkdownSegment,
-} from './prompt-markdown-reveal';
-import {
-  formatPromptCite,
-  formatPromptMention,
-  isPromptCite,
-  parsePromptMessage,
-  type PromptCite,
-  type PromptEditorItem,
-  promptCiteLabel,
-  withPromptCiteComment,
-} from './prompt-message';
+} from './prompt-cite-dom';
 
 /** Imperative ref handle exposed by `PromptEditor`. */
 export type PromptEditorHandle = {
@@ -277,99 +282,27 @@ const EMPTY_PINNED_SKILLS: readonly string[] = [];
 const DEFAULT_COMPLETION_DEBOUNCE_MS = 300;
 const DEFAULT_SEARCH_TIMEOUT_MS = 5000;
 const REF_QUERY_PATTERN = /[a-zA-Z0-9._:/-]/;
-const FENCE_LINE_RE = /^\s{0,3}(`{3,}|~{3,})/;
-
-const fenceStatesCache = new WeakMap<
-  readonly Descendant[],
-  readonly boolean[]
->();
-
-const getBlockFenceStates = (
-  children: readonly Descendant[]
-): readonly boolean[] => {
-  const cached = fenceStatesCache.get(children);
-
-  if (cached) return cached;
-
-  const states: boolean[] = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-
-  for (const block of children) {
-    states.push(inFence);
-    const lineText = nodeText(block);
-    const match = FENCE_LINE_RE.exec(lineText);
-
-    if (match?.[1]) {
-      const marker = match[1];
-      const ch = marker[0] ?? '';
-
-      if (!inFence) {
-        inFence = true;
-        fenceChar = ch;
-        fenceLen = marker.length;
-      } else if (
-        ch === fenceChar &&
-        marker.length >= fenceLen &&
-        lineText.slice((match.index ?? 0) + marker.length).trim().length === 0
-      ) {
-        inFence = false;
-        fenceChar = '';
-        fenceLen = 0;
-      }
-    }
-  }
-
-  fenceStatesCache.set(children, states);
-
-  return states;
-};
-
-const isSelectionInCodeContext = (editor: BaseEditor): boolean => {
-  const sel = selectionGet(editor);
-
-  if (!sel || !rangeIsCollapsed(sel)) return false;
-
-  const blockIndex = sel.anchor.path[0] ?? 0;
-  const children = childrenGet(editor);
-  const lines = children.map((block) => nodeText(block));
-  const block = children[blockIndex];
-
-  if (!block || !isElementNode(block)) return false;
-
-  const childIndex = sel.anchor.path[1] ?? 0;
-  let offsetInBlock = 0;
-
-  for (let i = 0; i < childIndex && i < block.children.length; i += 1) {
-    offsetInBlock += nodeText(block.children[i]).length;
-  }
-  offsetInBlock += sel.anchor.offset;
-
-  return isOffsetInCodeContext(lines, blockIndex, offsetInBlock);
-};
-
-const PROMPT_CITE_TYPE = 'promptCite' as const;
-let citeKeyCounter = 0;
-const nextCiteKey = () => {
-  citeKeyCounter += 1;
-
-  return `cite-${citeKeyCounter}`;
-};
 
 const isMention = (
   node: Descendant,
   mentionType: string
-): node is Descendant & { ref: string; label?: string } =>
-  isElementType(node, mentionType) && typeof node.ref === 'string';
+): node is Descendant & {
+  kind?: PromptChipKind;
+  label?: string;
+  ref: string;
+} => isElementType(node, mentionType) && typeof node.ref === 'string';
 
-const isCiteNode = (
-  node: Descendant
-): node is Descendant & { cite: PromptCite; citeKey: string } =>
+const isCiteNode = (node: Descendant): node is PromptCiteNode =>
   isElementType(node, PROMPT_CITE_TYPE) && isPromptCite(node.cite);
 
 const serializePromptNode = (node: Descendant, mentionType: string) => {
-  if (isMention(node, mentionType)) return formatPromptMention(node);
+  if (isMention(node, mentionType)) {
+    return formatPromptMention({
+      kind: isPromptChipKind(node.kind) ? node.kind : undefined,
+      label: node.label,
+      ref: node.ref,
+    });
+  }
   if (isCiteNode(node)) return formatPromptCite(node.cite);
 
   return nodeText(node);
@@ -380,17 +313,6 @@ const serializePromptNodeCompact = (node: Descendant, mentionType: string) => {
 
   return serializePromptNode(node, mentionType);
 };
-
-const toMessage = (children: readonly Descendant[], mentionType: string) =>
-  children
-    .map((block) =>
-      isElementNode(block)
-        ? block.children
-            .map((node) => serializePromptNode(node, mentionType))
-            .join('')
-        : ''
-    )
-    .join('\n');
 
 const splitPromptMessageAtPoint = (
   children: readonly Descendant[],
@@ -461,52 +383,7 @@ const splitPromptMessageAtPoint = (
 };
 
 const isComboboxOpen = (editor: Editor) =>
-  getEditorRootElement(editor)?.getAttribute('role') === 'combobox';
-
-const toValue = (message: string, mentionType: string) =>
-  message.split('\n').map((line) => {
-    const children: Descendant[] = [];
-
-    for (const part of parsePromptMessage(line)) {
-      if (part.type === 'text') {
-        children.push({ text: part.text });
-      } else if (part.type === 'mention') {
-        const prev = children.at(-1);
-
-        if (!prev || isElementNode(prev)) {
-          children.push({ text: '' });
-        }
-
-        children.push({
-          children: [{ text: '' }],
-          ...(part.label.trim().length > 0 ? { label: part.label } : {}),
-          ref: part.ref,
-          type: mentionType,
-        });
-      } else {
-        const prev = children.at(-1);
-
-        if (!prev || isElementNode(prev)) {
-          children.push({ text: '' });
-        }
-
-        children.push({
-          children: [{ text: '' }],
-          cite: part.cite,
-          citeKey: nextCiteKey(),
-          type: PROMPT_CITE_TYPE,
-        });
-      }
-    }
-
-    const last = children.at(-1);
-
-    if (!last || isElementNode(last)) {
-      children.push({ text: '' });
-    }
-
-    return { children, type: 'paragraph' };
-  });
+  Boolean(getActiveCombobox(editor)?.match);
 
 const countDocMentions = (
   nodes: readonly Descendant[],
@@ -526,19 +403,10 @@ const countDocMentions = (
   return count;
 };
 
-const menuShowsMatch = (root: HTMLElement) => {
-  const listboxId = root.getAttribute('aria-controls');
+const isPromptMenuShowing = (editor: BaseEditor) => {
+  const active = getActiveCombobox(editor);
 
-  if (!listboxId) return false;
-
-  const listbox = root.ownerDocument.getElementById(listboxId);
-
-  if (!listbox) return false;
-
-  return (
-    listbox.getAttribute('aria-busy') === 'true' ||
-    Boolean(listbox.querySelector('[role="option"]'))
-  );
+  return Boolean(active?.open && (active.busy || active.hasOptions));
 };
 
 /**
@@ -620,7 +488,6 @@ const PromptEditorUiPlugin = definePlugin({
           hasItems: boolean;
           hasRefSources: boolean;
           hasSkills: boolean;
-          markdownReveal: boolean;
           slots: readonly PromptSlotSpec[];
         } => ({
           completionProvider: null,
@@ -629,7 +496,6 @@ const PromptEditorUiPlugin = definePlugin({
           hasItems: false,
           hasRefSources: false,
           hasSkills: false,
-          markdownReveal: false,
           slots: EMPTY_SLOTS,
         }),
       }),
@@ -648,17 +514,34 @@ const PromptEditorUiPlugin = definePlugin({
         pluginKey: 'promptEditorUi',
         decorate: {
           observe: ({
+            editor,
             refresh,
             store,
           }: {
+            readonly editor: BaseEditor;
             readonly refresh: (opts?: {
               readonly nodeKeys?: readonly string[] | 'all';
             }) => void;
             readonly store: StateStore<Record<string, unknown>>;
-          }) =>
-            store.subscribe(() => {
+          }) => {
+            const stopStore = store.subscribe(() => {
               refresh({ nodeKeys: 'all' });
-            }),
+            });
+            const stopCommit = editor.subscribe((commit) => {
+              if (!commit.docChanged) return;
+              const currentSlots = store.get('slots') as
+                | readonly PromptSlotSpec[]
+                | undefined;
+              if (currentSlots && currentSlots.length > 0) {
+                refresh({ nodeKeys: 'all' });
+              }
+            });
+
+            return () => {
+              stopStore();
+              stopCommit();
+            };
+          },
           read: ({
             editor,
             entry: [node, path],
@@ -668,18 +551,16 @@ const PromptEditorUiPlugin = definePlugin({
           }) => {
             if (!isTextNode(node) || node.text.length === 0) return [];
 
-            const { markdownReveal, slots } = getPluginStore<{
-              markdownReveal: boolean;
+            const { slots } = getPluginStore<{
               slots: readonly PromptSlotSpec[];
             }>(editor, 'promptEditorUi').get();
 
-            if (!markdownReveal && slots.length === 0) return [];
+            if (slots.length === 0) return [];
 
-            const children = childrenGet(editor);
-            const blockIndex = path[0] ?? 0;
-            const inCodeFence =
-              getBlockFenceStates(children)[blockIndex] ?? false;
-            const isLineStart = path.at(-1) === 0;
+            const foundSlots = extractPromptSlots(node.text, slots);
+
+            if (foundSlots.length === 0) return [];
+
             const ranges: Array<{
               attributes: Record<string, string>;
               key: string;
@@ -687,75 +568,29 @@ const PromptEditorUiPlugin = definePlugin({
             }> = [];
             const pathKey = path.join(',');
 
-            if (markdownReveal) {
-              const scanned = scanPromptMarkdownSegment(node.text, {
-                inCodeFence,
-                isLineStart,
+            for (let i = 0; i < foundSlots.length; i += 1) {
+              const slot = foundSlots[i];
+
+              if (
+                isLiveMarkdownCodeContext(editor, {
+                  offset: slot.start,
+                  path,
+                })
+              ) {
+                continue;
+              }
+
+              ranges.push({
+                attributes: {
+                  'data-slot-name': slot.name,
+                  'data-slot-token': 'true',
+                },
+                key: `slot:${pathKey}:${i}:${slot.start}`,
+                range: {
+                  anchor: { offset: slot.start, path },
+                  focus: { offset: slot.end, path },
+                },
               });
-
-              for (let i = 0; i < scanned.spans.length; i += 1) {
-                const span = scanned.spans[i];
-
-                if (span.openEnd > span.openStart) {
-                  ranges.push({
-                    attributes: {
-                      'data-md-role': 'delimiter',
-                      'data-md-token': span.kind,
-                    },
-                    key: `md-open:${pathKey}:${i}:${span.openStart}`,
-                    range: {
-                      anchor: { offset: span.openStart, path },
-                      focus: { offset: span.openEnd, path },
-                    },
-                  });
-                }
-                if (span.contentEnd > span.contentStart) {
-                  ranges.push({
-                    attributes: {
-                      'data-md-role': 'content',
-                      'data-md-token': span.kind,
-                    },
-                    key: `md-content:${pathKey}:${i}:${span.contentStart}`,
-                    range: {
-                      anchor: { offset: span.contentStart, path },
-                      focus: { offset: span.contentEnd, path },
-                    },
-                  });
-                }
-                if (span.closeEnd > span.closeStart) {
-                  ranges.push({
-                    attributes: {
-                      'data-md-role': 'delimiter',
-                      'data-md-token': span.kind,
-                    },
-                    key: `md-close:${pathKey}:${i}:${span.closeStart}`,
-                    range: {
-                      anchor: { offset: span.closeStart, path },
-                      focus: { offset: span.closeEnd, path },
-                    },
-                  });
-                }
-              }
-            }
-
-            if (slots.length > 0 && !inCodeFence) {
-              const foundSlots = extractPromptSlots(node.text, slots);
-
-              for (let i = 0; i < foundSlots.length; i += 1) {
-                const slot = foundSlots[i];
-
-                ranges.push({
-                  attributes: {
-                    'data-slot-name': slot.name,
-                    'data-slot-token': 'true',
-                  },
-                  key: `slot:${pathKey}:${i}:${slot.start}`,
-                  range: {
-                    anchor: { offset: slot.start, path },
-                    focus: { offset: slot.end, path },
-                  },
-                });
-              }
             }
 
             return ranges;
@@ -771,19 +606,19 @@ const SKILL_TRIGGERS = ['$', '¥', '￥', '＄'] as const;
 
 const hasPromptItems = (editor: Editor) =>
   getPluginStore(editor, PromptEditorUiPlugin).get('hasItems') &&
-  !isSelectionInCodeContext(editor);
+  !isLiveMarkdownCodeContext(editor);
 
 const hasPromptCommands = (editor: Editor) =>
   getPluginStore(editor, PromptEditorUiPlugin).get('hasCommands') &&
-  !isSelectionInCodeContext(editor);
+  !isLiveMarkdownCodeContext(editor);
 
 const hasPromptSkills = (editor: Editor) =>
   getPluginStore(editor, PromptEditorUiPlugin).get('hasSkills') &&
-  !isSelectionInCodeContext(editor);
+  !isLiveMarkdownCodeContext(editor);
 
 const hasPromptRefSources = (editor: Editor) =>
   getPluginStore(editor, PromptEditorUiPlugin).get('hasRefSources') &&
-  !isSelectionInCodeContext(editor);
+  !isLiveMarkdownCodeContext(editor);
 
 const ACTIVE_AT_QUERY_RE = /(?:^|[\s"'])@[^\s]*$/;
 const ACTIVE_SLASH_QUERY_RE = /(?:^|[\s"'])\/[^\s]*$/;
@@ -824,7 +659,10 @@ const canTriggerPromptCompletion = (editor: Editor) => {
     return false;
   }
   if (editor.state.readOnly) return false;
-  if (promptEditorIsTriggerActive(editor) || isSelectionInCodeContext(editor)) {
+  if (
+    promptEditorIsTriggerActive(editor) ||
+    isLiveMarkdownCodeContext(editor)
+  ) {
     return false;
   }
 
@@ -866,34 +704,14 @@ function PromptGhostText() {
   );
 }
 
-const PromptCitePlugin = definePlugin({
-  key: PROMPT_CITE_TYPE,
-  build: () => [
-    schemaContribution(
-      {
-        element: {
-          properties: {
-            cite: property.json({
-              required: true,
-              validate: isPromptCite,
-              validationVersion: 1,
-            }),
-            citeKey: property.string({
-              required: true,
-              validate: (value): value is string =>
-                typeof value === 'string' && value.length > 0,
-              validationVersion: 1,
-            }),
-          },
-          void: 'markable-inline',
-        },
-      },
-      PROMPT_CITE_TYPE
-    ),
-  ],
-});
+const PromptCitePlugin = toReactPlugin(
+  definePlugin({
+    build: () => [],
+    key: PROMPT_CITE_TYPE,
+  })
+);
 
-function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
+function PromptCiteElement(props: EditorElementProps<PromptCiteNode>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const runtime = React.useContext(PromptEditorRuntimeContext);
@@ -1117,10 +935,11 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
 const resolvePromptChipIcon = (
   runtime: PromptEditorCallbacks | null,
   ref: string,
-  group: string | undefined
+  group: string | undefined,
+  kind?: unknown
 ) => {
   if (!runtime) return undefined;
-  if (classifyPromptChipKind(ref) === 'skill') {
+  if (resolvePromptChipKind(ref, kind) === 'skill') {
     return runtime.skills.find((skill) => `skill:${skill.name}` === ref)?.icon;
   }
 
@@ -1135,10 +954,14 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
   const readOnly = useEditorReadOnly();
   const runtime = React.useContext(PromptEditorRuntimeContext);
   const item = runtime?.findChipItem(props.element.ref);
-  const chipKind = classifyPromptChipKind(props.element.ref);
-  const chipPrefix =
-    chipKind === 'skill' ? '$' : chipKind === 'ref' ? '#' : '@';
-  const icon = resolvePromptChipIcon(runtime, props.element.ref, item?.group);
+  const chipKind = resolvePromptChipKind(props.element.ref, props.element.kind);
+  const chipPrefix = promptChipPrefix(chipKind);
+  const icon = resolvePromptChipIcon(
+    runtime,
+    props.element.ref,
+    item?.group,
+    props.element.kind
+  );
   const hasPreview = Boolean(
     item?.preview ||
     item?.description ||
@@ -1228,6 +1051,9 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
     sourceId: string;
   } | null>(null);
   const activeSourceRef = React.useRef<string | null>(null);
+  const drillSourceRef = React.useRef<((sourceId: string) => void) | null>(
+    null
+  );
   const queryRef = React.useRef('');
   const [pendingCommand, setPendingCommand] =
     React.useState<PendingPromptCommand | null>(null);
@@ -1251,7 +1077,6 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
       args: Record<string, string> = {}
     ): ComboboxCompletion =>
       (tx) => {
-        const mentionType = pluginElementType(editor, MentionPlugin);
         const context: PromptCommandRunContext = {
           args,
           insertMention: (item) => {
@@ -1260,9 +1085,9 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
           insertText: (text) => {
             textInsert(tx, text);
           },
-          message: toMessage(tx.children(), mentionType),
+          message: defaultSerializeValue(tx.children(), editor),
           setMessage: (next) => {
-            valueReplace(tx, { children: toValue(next, mentionType) });
+            valueReplace(tx, { children: defaultParseValue(next, editor) });
             const end = pointsEnd(tx, []);
 
             if (end) selectionSet(tx, end);
@@ -1328,7 +1153,9 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
           handleMentionSubmenuKeyDown({
             activeSourceId: activeSourceRef.current,
             editable: editableRef.current,
+            editor,
             event,
+            onDrillSource: (sourceId) => drillSourceRef.current?.(sourceId),
             onExitSubmenu: () => setDrillState(null),
             query: queryRef.current,
           })
@@ -1336,6 +1163,7 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
       >
         <PromptEditorOptions
           activeSourceRef={activeSourceRef}
+          drillSourceRef={drillSourceRef}
           drillState={drillState}
           queryRef={queryRef}
           setDrillState={setDrillState}
@@ -1398,11 +1226,13 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
 
 function PromptEditorOptions({
   activeSourceRef,
+  drillSourceRef,
   drillState,
   queryRef,
   setDrillState,
 }: {
   activeSourceRef: React.RefObject<string | null>;
+  drillSourceRef: React.RefObject<((sourceId: string) => void) | null>;
   drillState: { anchorKey: string; sourceId: string } | null;
   queryRef: React.RefObject<string>;
   setDrillState: React.Dispatch<
@@ -1580,6 +1410,17 @@ function PromptEditorOptions({
     });
   }, [editor, match]);
 
+  React.useLayoutEffect(() => {
+    drillSourceRef.current = (sourceId: string) => {
+      clearPostTriggerQuery();
+      setDrillState({ anchorKey, sourceId });
+    };
+
+    return () => {
+      drillSourceRef.current = null;
+    };
+  }, [anchorKey, clearPostTriggerQuery, drillSourceRef, setDrillState]);
+
   const combinedItems = React.useMemo(() => {
     const seen = new Set<string>();
     const merged: PromptEditorItem[] = [];
@@ -1699,6 +1540,7 @@ function PromptEditorOptions({
               key={`source:${source.id}`}
               complete={false}
               data-source-id={source.id}
+              value={`source:${source.id}`}
               onClick={() => {
                 clearPostTriggerQuery();
                 setDrillState({ anchorKey, sourceId: source.id });
@@ -1729,6 +1571,7 @@ function PromptEditorOptions({
                 mentionInsert(
                   tx,
                   {
+                    ...(item.kind ? { kind: item.kind } : {}),
                     label: item.label,
                     ref: item.ref,
                   },
@@ -1946,14 +1789,7 @@ function PromptSkillOptions({
         return;
       }
 
-      const listboxId = editable.getAttribute('aria-controls');
-      const listbox = listboxId
-        ? editable.ownerDocument.getElementById(listboxId)
-        : null;
-      const activeOption = listbox?.querySelector<HTMLElement>(
-        '[role="option"][aria-selected="true"], [role="option"][data-active="true"]'
-      );
-      const activeSkillName = activeOption?.dataset.skillName;
+      const activeSkillName = getActiveCombobox(editor)?.activeValue;
       const targetSkill =
         (activeSkillName
           ? matchedSkills.find((s) => s.name === activeSkillName)
@@ -1971,7 +1807,7 @@ function PromptSkillOptions({
     return () => {
       editable.removeEventListener('keydown', onCaptureKeyDown, true);
     };
-  }, [editableRef, isCurrency, match, matchedSkills, onPinSkill]);
+  }, [editableRef, editor, isCurrency, match, matchedSkills, onPinSkill]);
 
   if (isCurrency) return null;
 
@@ -1990,11 +1826,12 @@ function PromptSkillOptions({
             <InlineComboboxItem
               key={skill.name}
               className="h-auto items-center gap-2 py-1.5"
-              data-skill-name={skill.name}
+              value={skill.name}
               onSelect={(tx) => {
                 mentionInsert(
                   tx,
                   {
+                    kind: 'skill',
                     label: skill.label,
                     ref: `skill:${skill.name}`,
                   },
@@ -2235,6 +2072,7 @@ function PromptRefOptions() {
               mentionInsert(
                 tx,
                 {
+                  kind: 'ref',
                   label: item.label,
                   ref: item.ref,
                 },
@@ -2382,7 +2220,10 @@ export function PromptEditor({
    * disabled. Call `event.preventDefault()` to claim large plain-text pastes
    * (e.g. folding them into attachment files) or custom clipboard payloads.
    */
-  onPaste?: React.ClipboardEventHandler<HTMLDivElement>;
+  onPaste?: (
+    event: React.ClipboardEvent<HTMLDivElement>,
+    info?: { readonly rawPaste: boolean }
+  ) => void;
   /** Called when the user pins a `$` skill via `Alt+Enter` or the Pin button. */
   onPinSkill?: (skill: PromptSkill) => void;
   /** Called when a declared slot value is updated from the composer. */
@@ -2480,27 +2321,26 @@ export function PromptEditor({
             reject: null,
           },
         }),
+        BaseLiveMarkdownPlugin.configure({
+          commands: false,
+          defaultMode: markdownReveal ? 'live' : 'source',
+          reveal: 'always',
+          syntax: { highlight: false, math: false, wikilink: false },
+        }),
         PromptEditorPlugin.configure({
           initialState: {
+            isMenuOpen: isPromptMenuShowing,
             isTriggerActive: hasActiveComboboxQuery,
-            parseValue: (message, currentEditor) =>
-              toValue(message, pluginElementType(currentEditor, MentionPlugin)),
-            serializeValue: (children, currentEditor) =>
-              toMessage(
-                children,
-                pluginElementType(currentEditor, MentionPlugin)
-              ),
           },
         }),
         PromptEditorUiPlugin.configure({
           initialState: {
-            markdownReveal: Boolean(markdownReveal),
             slots: slots ?? EMPTY_SLOTS,
           },
         }),
       ],
       initialValue: ({ editor: created }) =>
-        toValue(value ?? '', pluginElementType(created, MentionPlugin)),
+        defaultParseValue(value ?? '', created),
     },
     []
   );
@@ -2684,7 +2524,7 @@ export function PromptEditor({
       ) => {
         if (disabled || !isPromptCite(cite)) return false;
 
-        const citeKey = nextCiteKey();
+        const citeKey = nextPromptCiteKey();
         let addedLeadingSpace = false;
         let addedTrailingSpace = false;
 
@@ -2767,7 +2607,7 @@ export function PromptEditor({
       },
       focus: () => focusEditor(editor),
       insertMention: (
-        item: { label?: string; ref: string },
+        item: { kind?: PromptChipKind; label?: string; ref: string },
         options?: { focus?: boolean; trailingSpace?: boolean }
       ) => {
         if (
@@ -2949,10 +2789,15 @@ export function PromptEditor({
   React.useLayoutEffect(() => {
     promptStore.set({
       isKnownChip: runtimeCallbacks.isKnownChip,
-      onSubmit: ({ editor: currentEditor }: { readonly editor: Editor }) =>
-        submitPromptForm(currentEditor, () => reportRef.current()),
+      onSubmit: ({ editor: currentEditor }: { readonly editor: Editor }) => {
+        submitPromptForm(currentEditor, () => reportRef.current());
+      },
     });
   }, [promptStore, runtimeCallbacks.isKnownChip]);
+
+  React.useLayoutEffect(() => {
+    liveMarkdownSetMode(editor, markdownReveal ? 'live' : 'source');
+  }, [editor, markdownReveal]);
 
   React.useLayoutEffect(() => {
     promptUiStore.set({
@@ -2962,14 +2807,12 @@ export function PromptEditor({
       hasItems: Boolean(items?.length || sources?.length),
       hasRefSources: Boolean(refSources?.length),
       hasSkills: Boolean(skills?.length),
-      markdownReveal: Boolean(markdownReveal),
       slots: slots ?? EMPTY_SLOTS,
     });
   }, [
     commands,
     complete,
     items,
-    markdownReveal,
     promptUiStore,
     refSources,
     skills,
@@ -3016,7 +2859,7 @@ export function PromptEditor({
     const view = form.ownerDocument.defaultView;
     const onFormData = (event: FormDataEvent) => {
       if (name) {
-        event.formData.set(name, toMessage(childrenGet(editor), mentionType));
+        event.formData.set(name, promptEditorMessage(editor));
       }
     };
     const onReset = (event: Event) => {
@@ -3066,7 +2909,7 @@ export function PromptEditor({
             '**:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary',
             '**:data-editor-placeholder:text-muted-foreground **:data-editor-placeholder:opacity-100!',
             markdownReveal &&
-              '[&_[data-md-role=delimiter]]:font-normal [&_[data-md-role=delimiter]]:text-muted-foreground/60 [&_[data-md-role=content][data-md-token=bold]]:font-semibold [&_[data-md-role=content][data-md-token=italic]]:italic [&_[data-md-role=content][data-md-token=strike]]:line-through [&_[data-md-role=content][data-md-token=strike]]:text-muted-foreground [&_[data-md-role=content][data-md-token=code]]:rounded [&_[data-md-role=content][data-md-token=code]]:bg-muted/80 [&_[data-md-role=content][data-md-token=code]]:px-1 [&_[data-md-role=content][data-md-token=code]]:font-mono [&_[data-md-role=content][data-md-token=code]]:text-[0.9em] [&_[data-md-role=content][data-md-token=code-fence]]:font-mono [&_[data-md-role=content][data-md-token=code-fence]]:text-[0.9em] [&_[data-md-role=content][data-md-token=code-fence]]:text-muted-foreground [&_[data-md-role=content][data-md-token=heading]]:font-semibold [&_[data-md-role=content][data-md-token=blockquote]]:italic [&_[data-md-role=content][data-md-token=blockquote]]:text-muted-foreground [&_[data-md-role=content][data-md-token=link]]:underline [&_[data-md-role=content][data-md-token=link]]:decoration-muted-foreground/60 [&_[data-md-role=content][data-md-token=link]]:underline-offset-2',
+              '[&_[data-live-markdown=syntax]]:font-normal! [&_[data-live-markdown=syntax]]:text-muted-foreground/60! [&_[data-live-markdown=syntax]]:not-italic! [&_[data-live-markdown=syntax]]:no-underline! [&_[data-live-markdown-bold]]:font-semibold [&_[data-live-markdown-italic]]:italic [&_[data-live-markdown-strike]:not([data-live-markdown=syntax])]:line-through [&_[data-live-markdown-strike]:not([data-live-markdown=syntax])]:text-muted-foreground [&_[data-live-markdown-task-done]:not([data-live-markdown=syntax])]:line-through [&_[data-live-markdown-task-done]:not([data-live-markdown=syntax])]:text-muted-foreground [&_[data-live-markdown-code]]:rounded [&_[data-live-markdown-code]]:bg-muted/80 [&_[data-live-markdown-code]]:px-1 [&_[data-live-markdown-code]]:font-mono [&_[data-live-markdown-code]]:text-[0.9em] [&_[data-live-markdown-block=code-block]]:font-mono [&_[data-live-markdown-block=code-block]]:text-[0.9em] [&_[data-live-markdown-block=code-block]]:text-muted-foreground [&_[data-live-markdown-block=code-fence]]:font-mono [&_[data-live-markdown-block=code-fence]]:text-[0.9em] [&_[data-live-markdown-block=code-fence]]:text-muted-foreground [&_[data-live-markdown-heading]]:font-semibold [&_[data-live-markdown-block=blockquote]]:italic [&_[data-live-markdown-block=blockquote]]:text-muted-foreground [&_[data-live-markdown-link]]:underline [&_[data-live-markdown-link]]:decoration-muted-foreground/60 [&_[data-live-markdown-link]]:underline-offset-2',
             Boolean(slots?.length) &&
               '[&_[data-slot-token=true]]:rounded [&_[data-slot-token=true]]:bg-primary/15 [&_[data-slot-token=true]]:px-1 [&_[data-slot-token=true]]:font-medium [&_[data-slot-token=true]]:text-foreground',
             className
@@ -3138,10 +2981,7 @@ export function PromptEditor({
                 !event.shiftKey &&
                 event.key.toLowerCase() === 's'
               ) {
-                const currentMessage = toMessage(
-                  childrenGet(editor),
-                  mentionType
-                );
+                const currentMessage = promptEditorMessage(editor);
 
                 if (
                   currentMessage.trim().length > 0 ||
@@ -3165,8 +3005,7 @@ export function PromptEditor({
                 }
               }
 
-              const root = getEditorRootElement(editor);
-              const menuOpen = Boolean(root && menuShowsMatch(root));
+              const menuOpen = isPromptMenuShowing(editor);
 
               // Non-trapping Tab slot jump across declared `{{slot}}` occurrences.
               if (
@@ -3180,11 +3019,9 @@ export function PromptEditor({
               ) {
                 const sel = selectionGet(editor);
                 const children = childrenGet(editor);
-                const fenceStates = getBlockFenceStates(children);
                 const slotRanges: Array<{ name: string; range: Range }> = [];
 
                 for (let b = 0; b < children.length; b += 1) {
-                  if (fenceStates[b]) continue;
                   const block = children[b];
 
                   if (!block || !isElementNode(block)) continue;
@@ -3195,6 +3032,14 @@ export function PromptEditor({
                     const found = extractPromptSlots(child.text, slots);
 
                     for (const slot of found) {
+                      if (
+                        isLiveMarkdownCodeContext(editor, {
+                          offset: slot.start,
+                          path: [b, c],
+                        })
+                      ) {
+                        continue;
+                      }
                       slotRanges.push({
                         name: slot.name,
                         range: {
@@ -3295,7 +3140,7 @@ export function PromptEditor({
                   event.preventDefault();
                   const currentDraft: PromptDraftSnapshot = {
                     attachments: [],
-                    message: toMessage(childrenGet(editor), mentionType),
+                    message: promptEditorMessage(editor),
                     pinnedSkillIds: [...(pinnedSkills ?? EMPTY_PINNED_SKILLS)],
                     slotValues: { ...slotValues },
                   };
@@ -3337,9 +3182,7 @@ export function PromptEditor({
               return event.isDefaultPrevented() || undefined;
             }
 
-            const root = getEditorRootElement(editor);
-
-            if (root && menuShowsMatch(root)) {
+            if (isPromptMenuShowing(editor)) {
               event.preventDefault();
               event.stopPropagation();
 
@@ -3372,21 +3215,14 @@ export function PromptEditor({
 
             if (isRawPaste) {
               rawPasteUntilRef.current = 0;
-              event.currentTarget.dataset.rawPaste = 'true';
             }
-            try {
-              if (!disabled) {
-                onPaste?.(event);
-                if (
-                  event.isDefaultPrevented() ||
-                  event.nativeEvent.defaultPrevented
-                ) {
-                  return true;
-                }
-              }
-            } finally {
-              if (isRawPaste) {
-                delete event.currentTarget.dataset.rawPaste;
+            if (!disabled) {
+              onPaste?.(event, { rawPaste: isRawPaste });
+              if (
+                event.isDefaultPrevented() ||
+                event.nativeEvent.defaultPrevented
+              ) {
+                return true;
               }
             }
 

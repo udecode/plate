@@ -3,6 +3,11 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { convertFileListToFileUIParts, type UIMessage } from 'ai';
 import { AtSignIcon, FileTextIcon, PlusIcon, XIcon } from 'lucide-react';
+import {
+  classifyPromptPaste,
+  formatPromptMention,
+  parsePromptMessage,
+} from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -11,27 +16,23 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from '@/components/ui/input-group';
-import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import {
-  PromptCiteEmbed,
   PromptCiteReplyButton,
   PromptCiteSelectionPopover,
-  scrollAndHighlightCite,
-} from '@/registry/components/editor/prompt-cite';
+} from '@/registry/components/editor/chat-cite-reader';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import { PromptCiteEmbed } from '@/registry/components/editor/prompt-cite';
+import { scrollAndHighlightCite } from '@/registry/components/editor/prompt-cite-dom';
 import {
   PromptEditor,
   type PromptEditorHandle,
 } from '@/registry/components/editor/prompt-editor';
 import {
-  formatPromptMention,
-  parsePromptMessage,
-} from '@/registry/components/editor/prompt-message';
-import {
   PromptComposerActions,
   PromptQueueRail,
-  usePromptQueue,
 } from '@/registry/components/editor/prompt-queue';
-import { keyedParts } from '@/registry/examples/values/agent-composer-presets';
+import { PromptMessageContent } from '@/registry/components/editor/prompt-token-chip';
+import { usePromptQueue } from '@/registry/components/editor/use-prompt-queue';
 import {
   createPromptDemoTransport,
   formatFilePartData,
@@ -41,14 +42,7 @@ import {
   suggestPromptContinuation,
 } from '@/registry/examples/values/prompt-editor-value';
 
-import {
-  AgentAvatar,
-  MessageChip,
-  USER_BUBBLE_CLASS,
-} from './context-chips-message-view';
-
-const LARGE_PASTE_CHARS = 2000;
-const LARGE_PASTE_LINES = 20;
+import { AgentAvatar, USER_BUBBLE_CLASS } from './context-chips-message-view';
 
 export function PromptEditorPanel({
   modeSwitcher,
@@ -101,17 +95,26 @@ export function PromptEditorPanel({
     scrollAndHighlightCite(listRef.current, cite);
   };
 
-  const handlePaste: React.ClipboardEventHandler<HTMLDivElement> = (event) => {
+  const handlePaste = (
+    event: React.ClipboardEvent<HTMLDivElement>,
+    info?: { readonly rawPaste?: boolean }
+  ) => {
     const pasted = event.clipboardData.getData('text/plain');
 
     if (
-      (pasted.length < LARGE_PASTE_CHARS &&
-        pasted.split('\n').length < LARGE_PASTE_LINES) ||
       event.clipboardData.files.length > 0 ||
       event.clipboardData.getData('application/x-slate-fragment')
     ) {
       return;
     }
+
+    const { disposition } = classifyPromptPaste(pasted, {
+      bypassAutoFold: Boolean(info?.rawPaste),
+      maxChars: 2000,
+      maxLines: 20,
+    });
+
+    if (disposition !== 'fold') return;
 
     event.preventDefault();
     addFiles([new File([pasted], 'pasted-text.txt', { type: 'text/plain' })]);
@@ -220,21 +223,14 @@ export function PromptEditorPanel({
                     })
                   ) : (
                     <p className="whitespace-pre-wrap">
-                      {keyedParts(reply).map(({ key, part }) =>
-                        part.type === 'mention' ? (
-                          <MessageChip
-                            chipRef={part.ref}
-                            key={key}
-                            label={part.label}
-                          />
-                        ) : (
-                          <React.Fragment key={key}>
-                            {part.type === 'cite'
-                              ? (part.cite.comment ?? part.cite.text)
-                              : part.text}
-                          </React.Fragment>
-                        )
-                      )}
+                      <PromptMessageContent
+                        inline
+                        mentionClassName="mx-0 leading-5"
+                        mentionVariant="composer"
+                        showMetadata={false}
+                        text={reply}
+                        onJumpToCite={jumpToCite}
+                      />
                     </p>
                   )}
                 </li>
@@ -334,6 +330,7 @@ export function PromptEditorPanel({
             onKeyDown={queue.onKeyDown}
             onPaste={handlePaste}
             placeholder="Ask the agent to change your code..."
+            rawPasteShortcut
             ref={editorRef}
             value={text}
           />

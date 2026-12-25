@@ -1,8 +1,8 @@
+import { scanPromptTagSpans } from '../prompt';
 import {
   BUILTIN_SECRET_URL_PATTERNS,
   compareInteractionModes,
   compareRuntimeModes,
-  CONTEXT_TAG_PATTERN,
   type DelegatedAgentPolicyResult,
   DELIMITER_BREAKOUT_PATTERN,
   type EgressUrlDecision,
@@ -226,33 +226,23 @@ export function validateWorkspaceContextRef(
 export function parseWorkspaceContextRefs(
   message: string
 ): readonly ParsedWorkspaceContextRef[] {
-  const results: ParsedWorkspaceContextRef[] = [];
-  CONTEXT_TAG_PATTERN.lastIndex = 0;
+  return Object.freeze(
+    scanPromptTagSpans(message, { includeRefTag: true }).map((span) => {
+      const colonIdx = span.ref.indexOf(':');
+      const kind = colonIdx > 0 ? span.ref.slice(0, colonIdx) : '';
+      const id = colonIdx > 0 ? span.ref.slice(colonIdx + 1) : '';
 
-  let match: RegExpExecArray | null = CONTEXT_TAG_PATTERN.exec(message);
-  while (match !== null) {
-    const tag = match[1];
-    const raw = match[2] ?? '';
-    const label = match[3] ?? '';
-    const colonIdx = raw.indexOf(':');
-    const kind = colonIdx > 0 ? raw.slice(0, colonIdx) : '';
-    const id = colonIdx > 0 ? raw.slice(colonIdx + 1) : '';
-
-    results.push(
-      Object.freeze({
-        end: match.index + match[0].length,
+      return Object.freeze({
+        end: span.end,
         id,
         kind,
-        label,
-        raw,
-        start: match.index,
-        trigger: tag === 'ref' ? '#' : '@',
-      })
-    );
-    match = CONTEXT_TAG_PATTERN.exec(message);
-  }
-
-  return Object.freeze(results);
+        label: span.label,
+        raw: span.ref,
+        start: span.start,
+        trigger: span.tag === 'ref' || span.kind === 'ref' ? '#' : '@',
+      });
+    })
+  );
 }
 
 /**

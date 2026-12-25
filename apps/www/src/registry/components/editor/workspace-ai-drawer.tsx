@@ -11,17 +11,17 @@ import {
   PaperclipIcon,
   PencilIcon,
 } from 'lucide-react';
+import { stripPromptTokens } from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   PromptCiteSelectionPopover,
-  PromptMessageContent,
   useChatResizeScrollPin,
-} from '@/registry/components/editor/prompt-cite';
-import { stripPromptTokens } from '@/registry/components/editor/prompt-message';
+} from '@/registry/components/editor/chat-cite-reader';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { PromptMessageContent } from '@/registry/components/editor/prompt-token-chip';
 import { WorkspaceAiComposer } from '@/registry/components/editor/workspace-ai-composer';
 import {
   PageChip,

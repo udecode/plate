@@ -5,20 +5,17 @@ import {
   ArchiveIcon,
   CheckIcon,
   ChevronDownIcon,
-  CornerDownRightIcon,
   FileCodeIcon,
   FileTextIcon,
   GlobeIcon,
   ImageIcon,
   MicIcon,
   PaperclipIcon,
-  PencilIcon,
   PinIcon,
   PlusIcon,
   XIcon,
   ZapIcon,
 } from 'lucide-react';
-import { IS_APPLE } from 'platejs';
 import {
   applyPromptSlotValues,
   classifyPromptPaste,
@@ -27,12 +24,12 @@ import {
   popPromptStash,
   type PromptDraftSnapshot,
   type PromptQueueItem,
-  type PromptQueueState,
   type PromptSlotSpec,
   type PromptStashAttachment,
   type PromptStashEntry,
   pushPromptStash,
   type SpeechCorrection,
+  stripPromptTokens,
   validatePromptSlots,
 } from 'platejs/ai/prompt';
 import * as React from 'react';
@@ -54,7 +51,6 @@ import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import type { PromptSkill } from './prompt-editor';
-import { stripPromptTokens } from './prompt-message';
 
 const EMPTY_NAMES: readonly string[] = [];
 // Radio items need a non-empty value, so the unset choice maps to this.
@@ -341,7 +337,10 @@ export function usePromptComposer({
       slotValues,
       value: draft,
       onChange: setDraft,
-      onPaste: (event: React.ClipboardEvent<HTMLDivElement>) => {
+      onPaste: (
+        event: React.ClipboardEvent<HTMLDivElement>,
+        info?: { readonly rawPaste?: boolean }
+      ) => {
         if (event.clipboardData.files.length > 0) {
           event.preventDefault();
           void addFiles(event.clipboardData.files);
@@ -349,7 +348,7 @@ export function usePromptComposer({
           return;
         }
 
-        const raw = event.currentTarget.dataset.rawPaste === 'true';
+        const raw = Boolean(info?.rawPaste);
 
         if (addPaste(event.clipboardData.getData('text/plain'), raw)) {
           event.preventDefault();
@@ -791,141 +790,6 @@ export function PromptVoiceControl({
             {extra > 0 ? ` +${extra}` : ''}
           </span>
         </span>
-      ) : null}
-    </div>
-  );
-}
-
-/** Queue & Steer rail for follow-ups sent while an agent run is active. */
-export function PromptQueueRail({
-  className,
-  shortcutHint = false,
-  state,
-  onBehaviorChange,
-  onEditLatest,
-  onRemove,
-  onSteerNow,
-}: {
-  className?: string;
-  /** Shows the Enter / Cmd+Enter / Alt+Up hint while running; only for hosts that bind them. */
-  shortcutHint?: boolean;
-  state: PromptQueueState;
-  onBehaviorChange: (behavior: 'queue' | 'steer') => void;
-  onEditLatest: () => void;
-  onRemove: (id: string) => void;
-  onSteerNow: () => void;
-}) {
-  const running = Boolean(state.activeRunId);
-
-  if (!running && state.items.length === 0 && !state.inFlightSteer) return null;
-
-  return (
-    <div
-      className={cn(
-        'flex flex-col gap-1.5 rounded-lg border bg-background/80 p-2 shadow-xs',
-        className
-      )}
-      data-slot="prompt-queue-rail"
-      data-state={running ? 'running' : 'idle'}
-    >
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
-          <span
-            className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40 data-[running=true]:animate-pulse data-[running=true]:bg-emerald-500"
-            data-running={running}
-          />
-          <span className="truncate">{running ? 'Working' : 'Waiting'}</span>
-        </span>
-        <div
-          aria-label="Follow-up behavior"
-          className="inline-flex shrink-0 rounded-md border p-0.5"
-          role="group"
-        >
-          {(['queue', 'steer'] as const).map((behavior) => (
-            <button
-              key={behavior}
-              aria-pressed={state.followUpBehavior === behavior}
-              className="h-5 rounded-sm px-1.5 text-xs font-medium text-muted-foreground capitalize aria-pressed:bg-muted aria-pressed:text-foreground"
-              type="button"
-              onClick={() => onBehaviorChange(behavior)}
-            >
-              {behavior}
-            </button>
-          ))}
-        </div>
-        {state.items.length > 0 ? (
-          <div className="ms-auto flex shrink-0 items-center gap-0.5">
-            <Button
-              aria-label="Edit latest queued message"
-              className="size-6"
-              size="icon-xs"
-              title="Edit latest queued message"
-              type="button"
-              variant="ghost"
-              onClick={onEditLatest}
-            >
-              <PencilIcon />
-            </Button>
-            <Button
-              className="h-6 px-2 text-xs"
-              disabled={state.stopReachedRun}
-              size="xs"
-              type="button"
-              variant="outline"
-              onClick={onSteerNow}
-            >
-              <CornerDownRightIcon />
-              {running ? 'Steer now' : 'Send now'}
-            </Button>
-          </div>
-        ) : null}
-      </div>
-      {running && shortcutHint ? (
-        <p
-          className="truncate text-xs text-muted-foreground"
-          data-slot="prompt-queue-hint"
-        >
-          Enter queue · {IS_APPLE ? '⌘↵' : 'Ctrl+↵'} steer ·{' '}
-          {IS_APPLE ? '⌥↑' : 'Alt+↑'} edit
-        </p>
-      ) : null}
-      {state.inFlightSteer ? (
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <CornerDownRightIcon className="size-3 shrink-0" />
-          <span className="truncate">
-            Steering: {stripMentions(state.inFlightSteer.message)}
-          </span>
-        </div>
-      ) : null}
-      {state.items.length > 0 ? (
-        <ol className="flex flex-col gap-1">
-          {state.items.map((item, position) => (
-            <li
-              key={item.id}
-              className="flex min-w-0 items-center gap-2 rounded-md bg-muted/50 py-1 ps-2 pe-1 text-sm"
-            >
-              <span className="text-xs text-foreground/75 tabular-nums">
-                {position + 1}
-              </span>
-              <span className="min-w-0 flex-1 truncate">
-                {stripMentions(item.message)}
-              </span>
-              {item.recovered ? (
-                <span className="shrink-0 rounded-md bg-amber-500/10 px-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
-                  Unread steer
-                </span>
-              ) : null}
-              <button
-                aria-label={`Remove queued message ${position + 1}`}
-                className={dismissClass}
-                type="button"
-                onClick={() => onRemove(item.id)}
-              >
-                <XIcon className="size-3" />
-              </button>
-            </li>
-          ))}
-        </ol>
       ) : null}
     </div>
   );

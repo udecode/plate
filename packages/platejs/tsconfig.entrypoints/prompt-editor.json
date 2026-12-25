@@ -21,6 +21,9 @@
   "include": ["../src/features/prompt-editor/**/*"],
   "references": [
     {
+      "path": "./ai-prompt.json"
+    },
+    {
       "path": "./core.json"
     }
   ]

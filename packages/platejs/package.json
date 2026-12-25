@@ -424,6 +424,11 @@
       "import": "./dist/markdown/index.js",
       "default": "./dist/markdown/index.js"
     },
+    "./markdown/live": {
+      "types": "./dist/markdown/live/index.d.ts",
+      "import": "./dist/markdown/live/index.js",
+      "default": "./dist/markdown/live/index.js"
+    },
     "./markdown/react": {
       "types": "./dist/markdown/react/index.d.ts",
       "import": "./dist/markdown/react/index.js",
@@ -669,6 +674,7 @@
     "test:partition:ai-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-blocks",
     "test:partition:ai-memory": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-memory",
     "test:partition:ai-policy": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-policy",
+    "test:partition:ai-prompt": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-prompt",
     "test:partition:ai-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-react",
     "test:partition:ai-research": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-research",
     "test:partition:ai-starter": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-starter",
@@ -716,6 +722,7 @@
     "test:partition:lock": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock",
     "test:partition:lock-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock-react",
     "test:partition:markdown-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-core",
+    "test:partition:markdown-live": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-live",
     "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
     "test:partition:mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mcp-apps",
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",

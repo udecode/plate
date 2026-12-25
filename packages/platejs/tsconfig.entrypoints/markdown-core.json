@@ -12,6 +12,7 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/markdown-core.tsbuildinfo"
   },
   "exclude": [
+    "../src/markdown/live/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -31,6 +32,9 @@
     },
     {
       "path": "./interchange.json"
+    },
+    {
+      "path": "./markdown-live.json"
     }
   ]
 }

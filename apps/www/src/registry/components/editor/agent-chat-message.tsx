@@ -4,6 +4,7 @@ import { type FileUIPart, type UIMessage, getToolName, isToolUIPart } from 'ai';
 import { CheckIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react';
 import type { Editor } from 'platejs';
 import { nodesById, scrollEditorIntoView, hasPlugin } from 'platejs';
+import type { PromptCite } from 'platejs/ai/prompt';
 import { AuthoredPlugin, authoredChange } from 'platejs/authored';
 import {
   BaseCommentsPlugin,
@@ -15,6 +16,7 @@ import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Bubble, BubbleContent } from '@/registry/components/editor/bubble';
+import { PromptCiteReplyButton } from '@/registry/components/editor/chat-cite-reader';
 import {
   Marker,
   MarkerContent,
@@ -22,13 +24,9 @@ import {
 } from '@/registry/components/editor/marker';
 import { Message, MessageContent } from '@/registry/components/editor/message';
 import {
-  PromptCiteEmbed,
-  PromptCiteReplyButton,
-} from '@/registry/components/editor/prompt-cite';
-import {
-  parsePromptMessage,
-  type PromptCite,
-} from '@/registry/components/editor/prompt-message';
+  PromptMessageContent,
+  PromptTokenChip,
+} from '@/registry/components/editor/prompt-token-chip';
 
 import { isInkContextPart, isRecord } from './agent-chat-ink';
 import { StreamingMarkdown } from './streaming-markdown';
@@ -96,40 +94,32 @@ function UserText({
   text: string;
 }) {
   return (
-    <div className="text-sm leading-5 whitespace-pre-wrap">
-      {parsePromptMessage(text).map((part, index) => {
-        if (part.type === 'text') {
-          return (
-            <React.Fragment key={`${index}-text`}>{part.text}</React.Fragment>
-          );
-        }
-        if (part.type === 'cite') {
-          return (
-            <PromptCiteEmbed
-              // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never reorder.
-              key={`${index}-cite`}
-              cite={part.cite}
-              onJump={onJumpToCite}
-            />
-          );
-        }
-
+    <PromptMessageContent
+      className="text-sm leading-5"
+      renderMention={(part) => {
         const isComment = part.ref.startsWith('comment:');
 
         return (
           <span
-            key={`${index}-${part.ref}`}
-            className="mx-0.5 rounded-sm bg-background/60 px-1 font-medium"
             {...(isComment
               ? { 'data-comment-ref': part.ref.slice('comment:'.length) }
               : { 'data-block-ref': part.ref })}
             data-slot="agent-chat-mention"
           >
-            @{part.label}
+            <PromptTokenChip
+              chipRef={part.ref}
+              className="rounded-sm bg-background/60 px-1 font-medium ring-0"
+              kind={part.kind}
+              label={part.label}
+              variant="compact"
+            />
           </span>
         );
-      })}
-    </div>
+      }}
+      showMetadata={false}
+      text={text}
+      onJumpToCite={onJumpToCite}
+    />
   );
 }
 

@@ -26,6 +26,7 @@ import {
 
 /** Input payload required to insert an inline mention element. */
 export type MentionInsertInput = Readonly<{
+  kind?: string;
   label?: string;
   ref: string;
   value?: string;
@@ -34,6 +35,7 @@ export type MentionInsertInput = Readonly<{
 /** Inline void element node referencing a mentioned entity. */
 export interface MentionElement extends ElementNode {
   readonly key?: string;
+  readonly kind?: string;
   readonly label?: string;
   readonly ref: string;
   readonly type: 'mention';
@@ -60,7 +62,7 @@ const defaultMentionOptions: BaseMentionPluginOptions = {};
 function applyMentionInsert(
   tx: import('../../core').Transaction,
   editor: import('../../core').Editor,
-  input?: Readonly<{ label?: string; ref: string; value?: string }>,
+  input?: MentionInsertInput,
   options?: MentionInsertOptions
 ): boolean {
   if (!input) return false;
@@ -71,6 +73,7 @@ function applyMentionInsert(
   }
   const mentionNode: MentionElement = {
     children: [{ text: '' }],
+    ...(isNonBlank(input.kind) ? { kind: input.kind } : {}),
     ...(isNonBlank(input.label) ? { label: input.label } : {}),
     ref: input.ref,
     type: 'mention',
@@ -122,6 +125,7 @@ export const BaseMentionPlugin = defineBuiltinPlugin<BaseMentionPluginOptions>({
         element: {
           inline: true,
           properties: {
+            kind: { kind: 'string', validate: isNonBlank },
             label: { kind: 'string', validate: isNonBlank },
             ref: { kind: 'string', required: true, validate: isNonBlank },
             value: { kind: 'string' },
@@ -166,16 +170,21 @@ export const BaseMentionPlugin = defineBuiltinPlugin<BaseMentionPluginOptions>({
         if (typeof ref !== 'string' || ref.trim().length === 0) {
           return undefined;
         }
+        const kind = element.getAttribute('data-editor-html-mention-kind');
         const label = element.getAttribute('data-editor-html-mention-label');
         const value = element.getAttribute('data-editor-html-mention-value');
         preserve?.(
           'data-editor-html-mention',
+          'data-editor-html-mention-kind',
           'data-editor-html-mention-label',
           'data-editor-html-mention-ref',
           'data-editor-html-mention-value'
         );
         return {
           children: [{ text: '' }],
+          ...(typeof kind === 'string' && kind.trim().length > 0
+            ? { kind }
+            : {}),
           ...(typeof label === 'string' && label.trim().length > 0
             ? { label }
             : {}),
@@ -192,7 +201,7 @@ export const BaseMentionPlugin = defineBuiltinPlugin<BaseMentionPluginOptions>({
         node: MentionElement;
         preserve?: (...keys: string[]) => void;
       }>) => {
-        preserve?.('label', 'ref', 'value');
+        preserve?.('kind', 'label', 'ref', 'value');
         const label =
           typeof node.label === 'string' && node.label.length > 0
             ? node.label
@@ -202,6 +211,9 @@ export const BaseMentionPlugin = defineBuiltinPlugin<BaseMentionPluginOptions>({
         return {
           attributes: {
             'data-editor-html-mention': true,
+            ...(typeof node.kind === 'string'
+              ? { 'data-editor-html-mention-kind': node.kind }
+              : {}),
             ...(typeof node.label === 'string'
               ? { 'data-editor-html-mention-label': node.label }
               : {}),

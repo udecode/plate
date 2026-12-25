@@ -139,6 +139,9 @@
       "platejs/markdown": [
         "../../packages/platejs/src/subpaths/markdown/index.ts"
       ],
+      "platejs/markdown/live": [
+        "../../packages/platejs/src/markdown/live/index.ts"
+      ],
       "platejs/markdown/react": [
         "../../packages/platejs/src/subpaths/markdown/react/index.ts"
       ],

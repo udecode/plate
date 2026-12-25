@@ -27,6 +27,9 @@
       "path": "./markdown-core.json"
     },
     {
+      "path": "./markdown-live.json"
+    },
+    {
       "path": "./react.json"
     }
   ]

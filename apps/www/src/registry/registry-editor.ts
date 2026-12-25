@@ -494,16 +494,24 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/prompt-message.ts',
+        path: 'components/editor/prompt-cite-dom.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/prompt-token-chip.tsx',
         type: 'registry:component',
+      },
+      {
+        path: 'components/editor/chat-turn-metadata.ts',
+        type: 'registry:lib',
       },
       {
         path: 'components/editor/prompt-queue.tsx',
         type: 'registry:component',
       },
       {
-        path: 'components/editor/prompt-markdown-reveal.ts',
-        type: 'registry:component',
+        path: 'components/editor/use-prompt-queue.ts',
+        type: 'registry:lib',
       },
     ],
     meta: {
@@ -512,6 +520,23 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'prompt-editor',
     title: 'Prompt Editor',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Chat-thread citation reader and scroll-pinning helpers: selection cite popover, reply cite button, assistant inline [n] citation chips, editor block jump-back, and resize scroll-pin hook.',
+    files: [
+      {
+        path: 'components/editor/chat-cite-reader.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/chat-inline-citations.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'chat-viewer',
+    title: 'Chat Viewer',
     type: 'registry:component',
   },
   {

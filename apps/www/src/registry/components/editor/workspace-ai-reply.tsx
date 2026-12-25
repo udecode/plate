@@ -34,6 +34,12 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  linkifyInlineCitations,
+  parseInlineCitationHref,
+  type PromptInlineCitation,
+  PromptInlineCitationChip,
+} from '@/registry/components/editor/chat-inline-citations';
 import { mermaidRenderer } from '@/registry/components/editor/code-block-diagram-mermaid';
 import { CodeBlockElementStatic } from '@/registry/components/editor/code-block-static';
 import {
@@ -44,12 +50,6 @@ import { EditorStatic } from '@/registry/components/editor/editor-static';
 import { LinkElementStatic } from '@/registry/components/editor/link-static';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
-import {
-  type PromptInlineCitation,
-  linkifyInlineCitations,
-  parseInlineCitationHref,
-  PromptInlineCitationChip,
-} from '@/registry/components/editor/prompt-cite';
 import {
   createStreamingMarkdownPlugins,
   StreamingMarkdown,

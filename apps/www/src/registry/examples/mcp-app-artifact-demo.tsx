@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowUpIcon, Code2, LockIcon } from 'lucide-react';
+import { formatPromptMention } from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -9,9 +10,9 @@ import { ArtifactSandboxPane } from '@/registry/components/editor/artifact-sandb
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import {
-  formatPromptMention,
-  parsePromptMessage,
-} from '@/registry/components/editor/prompt-message';
+  PromptMessageContent,
+  PromptTokenChip,
+} from '@/registry/components/editor/prompt-token-chip';
 
 import {
   PRICING_ARTIFACT,
@@ -89,30 +90,27 @@ export function McpAppArtifactDemo() {
                 )}
                 data-role={message.role}
               >
-                {parsePromptMessage(message.text).map((part, index) =>
-                  part.type === 'mention' ? (
-                    <span
-                      key={`${part.ref}-${part.label}`}
+                <PromptMessageContent
+                  inline
+                  renderMention={(part) => (
+                    <PromptTokenChip
+                      chipRef={part.ref}
                       className={cn(
-                        'mx-0.5 inline-flex items-center gap-1 rounded-md px-1.5 py-px align-baseline text-xs font-medium',
+                        'rounded-md border-0 px-1.5 py-px text-xs shadow-none ring-0',
                         message.role === 'user'
-                          ? 'bg-primary-foreground/15'
-                          : 'bg-background'
+                          ? 'bg-primary-foreground/15 text-primary-foreground'
+                          : 'bg-background text-foreground'
                       )}
-                      data-slot="mcp-app-chip"
+                      icon={<Code2 className="size-3" />}
+                      kind={part.kind}
+                      label={part.label}
                       title={part.ref}
-                    >
-                      <Code2 className="size-3" />
-                      {part.label}
-                    </span>
-                  ) : part.type === 'cite' ? (
-                    <span key={`cite-${index}`}>
-                      {part.cite.comment ?? part.cite.text}
-                    </span>
-                  ) : (
-                    <span key={`text-${index}`}>{part.text}</span>
-                  )
-                )}
+                      variant="compact"
+                    />
+                  )}
+                  showMetadata={false}
+                  text={message.text}
+                />
               </li>
               {message.id === 'seed-assistant' ? (
                 <li className="w-full" data-slot="mcp-app-tool-card">

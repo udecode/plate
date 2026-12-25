@@ -50,7 +50,7 @@ import {
 } from './agent-workspace-types';
 import { ARTIFACT_PLUGINS } from './artifact-doc-pane';
 import type { ArtifactWorkspaceStore } from './artifact-workspace-store';
-import { formatPromptTitle } from './prompt-message';
+import { formatPromptTitle } from './chat-turn-metadata';
 
 type TurnHandle = {
   controller: AbortController;

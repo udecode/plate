@@ -25,6 +25,12 @@ import {
   type ThreadBranchNode,
 } from 'platejs/ai/memory';
 import {
+  expandPromptCitations,
+  formatPromptCite,
+  parsePromptMessage,
+  type PromptEditorItem,
+} from 'platejs/ai/prompt';
+import {
   type compileWorkspaceAiContext,
   planScheduledAiTaskRun,
   type ScheduledAiTask,
@@ -42,17 +48,11 @@ import {
   AI_MODEL_CATALOG,
   resolveAIVisibleView,
 } from '@/registry/components/editor/ai-config';
+import type { PromptInlineCitation } from '@/registry/components/editor/chat-inline-citations';
 import {
   type DeckLayoutPlan,
   parseOutlineToSlidePlan,
 } from '@/registry/components/editor/deck';
-import type { PromptInlineCitation } from '@/registry/components/editor/prompt-cite';
-import {
-  type PromptEditorItem,
-  expandPromptCitations,
-  formatPromptCite,
-  parsePromptMessage,
-} from '@/registry/components/editor/prompt-message';
 import type {
   WorkspaceAiAccessModel,
   WorkspaceAiPolicy,
