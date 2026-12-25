@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-live-explainer-mobile-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-live-explainer-mobile-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish live explainer mobile board, ledger, and step pills",
+  "targets": [
+    {
+      "name": "live-explainer-demo",
+      "files": ["apps/www/src/registry/examples/live-explainer-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-block",
+      "files": [
+        "apps/www/src/registry/components/editor/live-block-schema.ts",
+        "apps/www/src/registry/components/editor/live-block-static.tsx",
+        "apps/www/src/registry/components/editor/live-block.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-query.tsx",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-live-explainer-polish-mobile-board-ledger-58985288",
+      "kind": "fix",
+      "summary": "Stack the architecture board vertically on mobile viewports, fit all four pricing ledger columns without horizontal clipping on narrow screens, and tighten mobile diagram step pill spacing.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["live-explainer-demo", "live-block", "records"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-live-explainer-mobile-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

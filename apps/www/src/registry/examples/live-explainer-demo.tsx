@@ -1,7 +1,7 @@
 'use client';
 
 import { EyeIcon, PencilIcon, Undo2Icon } from 'lucide-react';
-import { undo } from 'platejs';
+import { nodesById, nodesSet, undo, uniqueHolder } from 'platejs';
 import {
   type LiveBlockExplainerBinding,
   syncMermaidToBoardGraph,
@@ -81,15 +81,17 @@ const BOARD_TONE_FILL = {
   warn: '#fef3c7',
 } as const;
 
+const INITIAL_BOARD_PLAN = syncMermaidToBoardGraph(ARCHITECTURE, [], {
+  boardId: 'explainer-arch-board',
+  nodeStatuses: {
+    api: 'Degraded',
+    edge: 'Healthy',
+    ledger: 'Healthy',
+  },
+});
+
 const INITIAL_BOARD_SHAPES = (() => {
-  const plan = syncMermaidToBoardGraph(ARCHITECTURE, [], {
-    boardId: 'explainer-arch-board',
-    nodeStatuses: {
-      api: 'Degraded',
-      edge: 'Healthy',
-      ledger: 'Healthy',
-    },
-  });
+  const plan = INITIAL_BOARD_PLAN;
 
   if (!plan) return [];
 
@@ -225,7 +227,7 @@ const EXPLAINER: LiveBlockSpec = {
       highlightLabel: 'Team',
       title: 'ARR by tier',
     }),
-    controls: leaf('Grid', { columns: 2, gap: 'md' }, ['seats', 'price']),
+    controls: leaf('Grid', { columns: 2, gap: 'lg' }, ['seats', 'price']),
     formula: leaf('Formula', {
       label: 'Formula',
       latex: '\\text{ARR} = {{seats}} \\times {{price}} \\times 12 = {{arr}}',
@@ -392,6 +394,76 @@ export function DataExplainerPanel({
     initialValue: EXPLAINER_INITIAL_VALUE,
     plugins: EXPLAINER_PLUGINS,
   });
+
+  React.useLayoutEffect(() => {
+    if (
+      !INITIAL_BOARD_PLAN ||
+      typeof window === 'undefined' ||
+      !window.matchMedia('(max-width: 639px)').matches
+    ) {
+      return;
+    }
+
+    const boardWidth = Math.min(Math.max(window.innerWidth - 34, 240), 356);
+    const nodeWidth = 168;
+    const nodeHeight = 54;
+    const x = Math.max(24, Math.round((boardWidth - nodeWidth) / 2));
+    const placed = new Map<
+      string,
+      { height: number; width: number; x: number; y: number }
+    >();
+
+    editor.update({ history: 'skip' }, (tx) => {
+      const boardEntry = nodesById(tx, 'explainer-arch-board');
+      if (boardEntry) {
+        nodesSet(tx, { height: 344 }, { at: boardEntry.key });
+      }
+
+      INITIAL_BOARD_PLAN.nodes.forEach((node, index) => {
+        const y = 24 + index * 90;
+        placed.set(node.shapeId, {
+          height: nodeHeight,
+          width: nodeWidth,
+          x,
+          y,
+        });
+        const holder = uniqueHolder(tx, 'shapeId', node.shapeId);
+        if (holder) {
+          nodesSet(
+            tx,
+            { place: { x, y }, size: { height: nodeHeight, width: nodeWidth } },
+            { at: holder.key }
+          );
+        }
+      });
+
+      for (const arrow of INITIAL_BOARD_PLAN.arrows) {
+        const from = placed.get(arrow.startShapeId);
+        const to = placed.get(arrow.endShapeId);
+        const holder = uniqueHolder(tx, 'shapeId', arrow.shapeId);
+        if (!from || !to || !holder) continue;
+
+        nodesSet(
+          tx,
+          {
+            end: {
+              anchor: [0.5, 0],
+              shape: arrow.endShapeId,
+              x: to.x + to.width / 2,
+              y: to.y,
+            },
+            start: {
+              anchor: [0.5, 1],
+              shape: arrow.startShapeId,
+              x: from.x + from.width / 2,
+              y: from.y + from.height,
+            },
+          },
+          { at: holder.key }
+        );
+      }
+    });
+  }, [editor]);
 
   return (
     <EditorRoot editor={editor}>

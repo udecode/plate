@@ -271,6 +271,24 @@ const setPortalsReady = (el: HTMLElement, ready: boolean) => {
   syncAttr(el, 'data-editor-portals-ready', ready ? 'true' : null);
 };
 
+const syncViewportCulledHoles = (
+  holes: ReadonlyMap<NodeKey, WidgetHoleInfo>,
+  isCulled: (key: NodeKey, hole: WidgetHoleInfo) => boolean
+) => {
+  for (const [key, hole] of holes) {
+    const host = hole.container.parentElement?.hasAttribute('data-widget-key')
+      ? hole.container.parentElement
+      : hole.container;
+    if (isCulled(key, hole)) {
+      host.setAttribute('data-viewport-culled', 'true');
+      host.style.display = 'none';
+    } else if (host.hasAttribute('data-viewport-culled')) {
+      host.removeAttribute('data-viewport-culled');
+      host.style.removeProperty('display');
+    }
+  }
+};
+
 const isPreviewActive = (editor: Editor) =>
   Boolean(EDITOR_INTERNALS.get(editor)?.getActiveProjectionMode?.());
 
@@ -844,6 +862,21 @@ function PlateSurface({
     previewRef.current = isPreviewOnly;
   });
 
+  const isHoleCulledByViewport = useCallback(
+    (
+      mountedKeys: ReadonlySet<NodeKey> | undefined,
+      key: NodeKey,
+      hole: WidgetHoleInfo
+    ) => {
+      if (!mountedKeys || mountedKeys.has(key)) return false;
+      const path = resolveNodePath(editor, hole.node, key, root);
+      const owner =
+        path && path.length > 1 ? nodeKey(editor, [path[0]], root) : null;
+      return !owner || !mountedKeys.has(owner);
+    },
+    [editor, root]
+  );
+
   const syncReady = useCallback(
     (
       st: SurfaceState,
@@ -853,6 +886,7 @@ function PlateSurface({
     ) => {
       if (!el) return;
       const hyd = liveRef.current.s.native?.hydration;
+      const mountedKeys = propsRef.current.viewport?.mountedKeys;
       st.p.clear();
       for (const hole of holes.values()) {
         if (
@@ -860,6 +894,7 @@ function PlateSurface({
             hyd.isHoleHydrated(hydrationStore.getCtrl(), hyd.entries, hole)) &&
           hole.container.isConnected &&
           !st.m.has(hole.container) &&
+          !isHoleCulledByViewport(mountedKeys, hole.key, hole) &&
           !skipTableHole(editor, root, registry, hole, liveMap)
         ) {
           st.p.add(hole.container);
@@ -867,7 +902,7 @@ function PlateSurface({
       }
       setPortalsReady(el, st.p.size === 0);
     },
-    [editor, hydrationStore, registry, root]
+    [editor, hydrationStore, isHoleCulledByViewport, registry, root]
   );
 
   const nsf = nodeSelectionFocus
@@ -1908,6 +1943,27 @@ function PlateSurface({
   let phInHole = false;
   const mountedKeys = props.viewport?.mountedKeys;
 
+  useLayoutEffect(() => {
+    const st = getSt(stRef, editor);
+    const holes = readHoles(st, editor, liveRef.current.p);
+    syncViewportCulledHoles(holes, (key, hole) =>
+      isHoleCulledByViewport(mountedKeys, key, hole)
+    );
+    const el = mountedEditable ?? internalEditableRef.current;
+    if (el && mountedKeys) {
+      syncReady(st, el, holes, widgetMap);
+    }
+  }, [
+    editor,
+    internalEditableRef,
+    isHoleCulledByViewport,
+    mountedEditable,
+    mountedKeys,
+    portalState,
+    syncReady,
+    widgetMap,
+  ]);
+
   const slotEnv = useMemo<PortalSlotEnv>(
     () => [
       holeStore,
@@ -1926,12 +1982,7 @@ function PlateSurface({
   );
 
   for (const [key, hole] of activeHoles) {
-    if (mountedKeys && !mountedKeys.has(key)) {
-      const path = resolveNodePath(editor, hole.node, key, root);
-      const owner =
-        path && path.length > 1 ? nodeKey(editor, [path[0]], root) : null;
-      if (!owner || !mountedKeys.has(owner)) continue;
-    }
+    if (isHoleCulledByViewport(mountedKeys, key, hole)) continue;
     if (
       skipTableHole(
         editor,

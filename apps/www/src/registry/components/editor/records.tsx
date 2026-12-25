@@ -212,7 +212,7 @@ function LedgerViewsPanel({
       <div
         aria-label="Ledger views"
         className={cn(
-          'flex flex-nowrap items-center justify-between gap-2 overflow-x-auto px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          'flex flex-nowrap items-center justify-between gap-2 overflow-x-auto px-3 sm:px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
           view === 'table' ? 'pt-3 pb-0' : 'border-b border-border py-2.5'
         )}
         role="group"
@@ -410,7 +410,7 @@ export function LedgerTableElement(
       <TableElement
         {...props}
         className={cn(
-          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:me-0 [&>[data-editor-root-chrome-ignore]]:ps-0 md:[&>[data-editor-root-chrome-ignore]]:pe-0 [&_[data-table-scroll-frame]]:before:top-3.5 [&_[data-table-scroll-frame]]:before:bottom-3.5 [&_[data-table-scroll-frame]]:before:from-card [&_[data-table-scroll-frame]]:before:via-card/85 [&_[data-table-scroll-frame]]:after:top-3.5 [&_[data-table-scroll-frame]]:after:bottom-3.5 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll]]:pt-3.5 [&_[data-table-scroll]]:pb-3.5 md:[&_[data-table-scroll]]:pe-0 [&_[data-table-wrapper]]:w-fit [&_[data-table-wrapper]]:min-w-full [&_[data-table-wrapper]]:ps-5 [&_[data-table-wrapper]]:pe-5 [&_[data-table-row-handle-slot]]:start-0.5 [&_[data-table-extend-bar]]:hidden [&_colgroup_col]:max-w-none! [&_colgroup_col]:min-w-0! [&_table]:w-full! [&_table]:min-w-[max(100%,var(--table-min-width,0px))] [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground',
+          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:me-0 [&>[data-editor-root-chrome-ignore]]:ps-0 md:[&>[data-editor-root-chrome-ignore]]:pe-0 [&_[data-table-scroll-frame]]:before:top-3.5 [&_[data-table-scroll-frame]]:before:bottom-3.5 [&_[data-table-scroll-frame]]:before:from-card [&_[data-table-scroll-frame]]:before:via-card/85 [&_[data-table-scroll-frame]]:after:top-3.5 [&_[data-table-scroll-frame]]:after:bottom-3.5 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll]]:pt-3.5 [&_[data-table-scroll]]:pb-3.5 md:[&_[data-table-scroll]]:pe-0 [&_[data-table-wrapper]]:w-fit [&_[data-table-wrapper]]:min-w-full [&_[data-table-wrapper]]:ps-3 [&_[data-table-wrapper]]:pe-3 sm:[&_[data-table-wrapper]]:ps-5 sm:[&_[data-table-wrapper]]:pe-5 [&_[data-table-row-handle-slot]]:start-0.5 [&_[data-table-extend-bar]]:hidden [&_colgroup_col]:max-w-none! [&_colgroup_col]:min-w-0! [&_table]:w-full! [&_table]:min-w-[max(100%,var(--table-min-width,0px))] [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground',
           evaluation.colCount <= 4 && 'max-sm:[&_:is(td,th)]:px-1.5'
         )}
         tableMinWidth={
@@ -490,8 +490,9 @@ export function LedgerTableElement(
                 <td
                   key={summary.col}
                   className={cn(
-                    'overflow-hidden border-e border-b border-border bg-muted/40 px-2 py-2 align-middle first:border-s sm:px-2.5',
-                    isNumericSummary && 'min-w-22 text-right whitespace-nowrap'
+                    'overflow-hidden border-e border-b border-border bg-muted/40 px-1.5 py-2 align-middle first:border-s sm:px-2.5',
+                    isNumericSummary &&
+                      'text-right whitespace-nowrap sm:min-w-22'
                   )}
                 >
                   <div
@@ -525,7 +526,9 @@ export function LedgerTableElement(
                       <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
                         <Radical className="size-3 shrink-0 sm:size-3.5" />
                         <span className="truncate">
-                          Ledger ({evaluation.formulaCount} fx)
+                          <span className="hidden sm:inline">Ledger (</span>
+                          {evaluation.formulaCount} fx
+                          <span className="hidden sm:inline">)</span>
                         </span>
                       </span>
                     )}

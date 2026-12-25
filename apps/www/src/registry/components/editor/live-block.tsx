@@ -1092,10 +1092,10 @@ function LiveBlockDiagram({
       {picture.ok && picture.steps.length > 0 ? (
         <div className="flex flex-col gap-2">
           {!inDiffView ? (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 sm:gap-1.5">
               <Button
                 aria-label="Previous step"
-                className="extend-touch-target size-9 rounded-full md:size-7"
+                className="extend-touch-target size-9 shrink-0 rounded-full md:size-7"
                 disabled={inert || activeStep <= 0}
                 size="icon-xs"
                 type="button"
@@ -1112,7 +1112,7 @@ function LiveBlockDiagram({
                       step.index === activeStep ? 'step' : undefined
                     }
                     className={cn(
-                      'extend-touch-target h-9 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors md:h-7 md:px-2.5',
+                      'extend-touch-target h-9 shrink-0 rounded-full border px-2.5 text-xs font-medium transition-colors md:h-7',
                       step.index === activeStep
                         ? 'border-primary bg-primary text-primary-foreground'
                         : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -1127,7 +1127,7 @@ function LiveBlockDiagram({
               </div>
               <Button
                 aria-label="Next step"
-                className="extend-touch-target size-9 rounded-full md:size-7"
+                className="extend-touch-target size-9 shrink-0 rounded-full md:size-7"
                 disabled={inert || activeStep >= picture.steps.length - 1}
                 size="icon-xs"
                 type="button"

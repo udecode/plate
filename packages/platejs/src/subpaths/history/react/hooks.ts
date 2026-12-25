@@ -301,6 +301,9 @@ function subscribeEditorHistoryChannels(
   const unsubMounted = editor
     ? subscribeMountedRoots(editor, onStoreChange)
     : undefined;
+  const unsubViewState = editor
+    ? subscribeEditorViewState(editor, onStoreChange)
+    : undefined;
   const rawPort = editor?.getPort(HistoryReplayPort) as
     | { readonly subscribe?: (listener: () => void) => () => void }
     | undefined;
@@ -313,9 +316,10 @@ function subscribeEditorHistoryChannels(
       : typeof apiPort?.subscribe === 'function'
         ? apiPort.subscribe(onStoreChange)
         : undefined;
-  if (!unsubPort && !unsubMounted) return unsubEditor;
+  if (!unsubPort && !unsubMounted && !unsubViewState) return unsubEditor;
   return () => {
     unsubPort?.();
+    unsubViewState?.();
     unsubMounted?.();
     unsubEditor();
   };

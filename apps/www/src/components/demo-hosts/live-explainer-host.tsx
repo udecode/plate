@@ -245,7 +245,7 @@ function InsertBlockPopover() {
       <PopoverTrigger asChild>
         <Button
           aria-label="Insert block"
-          className="size-7 gap-1 rounded-full p-0 text-xs sm:w-auto sm:px-3"
+          className="size-7 gap-1 rounded-full p-0 text-xs sm:w-auto sm:ps-2.5 sm:pe-3"
           size="xs"
           type="button"
         >
@@ -253,7 +253,12 @@ function InsertBlockPopover() {
           <span className="hidden sm:inline">Insert block</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 p-1.5" sideOffset={8}>
+      <PopoverContent
+        align="end"
+        className="w-72 p-1.5"
+        collisionPadding={16}
+        sideOffset={8}
+      >
         {LIVE_BLOCK_PRESETS.map((preset) => (
           <button
             key={preset.label}
