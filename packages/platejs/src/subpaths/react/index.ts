@@ -50,7 +50,7 @@ export {
   type Value,
 } from '../root';
 export { getEditorRuntimeOwner, HistoryPlugin } from '../root/base';
-export { isComposingKeyEvent } from '../../dom';
+export { isComposingKeyEvent } from '../../dom/composing-key';
 export { externalText } from '../code-block-codemirror/react/external-text-stage';
 export { registryWidgetAdapter } from '../node-view/react';
 export { overlays } from '../overlays/react';

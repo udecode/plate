@@ -25,10 +25,10 @@ export { default as createHighlightDecorationDriver } from './highlight-driver';
 export * from './hotkeys';
 export { writeDataTransferFragment } from './html-clipboard-write';
 export * from './html-render';
+export { isComposingKeyEvent } from './composing-key';
 export {
   type CompositionLeaseState,
   DEFER_COMPOSITION_MERGE_TAG,
-  isComposingKeyEvent,
 } from './ime-runtime';
 export * from './input/controller';
 export * from './mount';

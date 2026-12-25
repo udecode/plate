@@ -85,6 +85,38 @@ export const steps = [
     key: [],
   },
   {
+    name: 'consumer-bundle-startup',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/check-consumer-bundle-startup.mjs',
+    fix: 'Extract startup helpers into zero-dep leaf modules or move heavy imports behind dynamic import(), or refresh startup baselines with node tooling/scripts/check-consumer-bundle-startup.mjs --write',
+    invariant:
+      'Space, Paper, and Agent initial route client startup graphs stay free of lazy-only editor/share modules and heavy platejs runtime closures in multi-chunk builds.',
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file === 'tooling/scripts/check-consumer-bundle-startup.mjs' ||
+          file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
+          file.startsWith('tooling/scripts/consumer-bundle/') ||
+          file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
+          file === 'packages/platejs/package.json' ||
+          file === 'packages/platejs/scripts/subpath-source-map.json' ||
+          file === 'packages/platejs/tsconfig.json' ||
+          ['space', 'paper', 'agent'].some((appName) =>
+            templateSharedPathsFor(appName).some((prefix) =>
+              file.startsWith(prefix)
+            )
+          ) ||
+          ((file.startsWith('packages/platejs/src/') ||
+            file.startsWith('private-apps/space/apps/web/src/') ||
+            file.startsWith('private-apps/paper/src/') ||
+            file.startsWith('private-apps/agent/src/')) &&
+            !TEST.test(file))
+      ),
+    key: [],
+    filesOnly: true,
+  },
+  {
     name: 'consumer-bundle-budget',
     cores: 4,
     reads: ['packages/platejs/dist'],

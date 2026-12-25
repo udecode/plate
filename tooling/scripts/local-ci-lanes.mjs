@@ -20,6 +20,7 @@ const NON_GATING_STEPS = new Set([
   'bench-targets',
   'browser-test-imports',
   'consumer-bundle-budget',
+  'consumer-bundle-startup',
   'create-options',
   'cross-editor-perf-gate',
   'ga-preflight',

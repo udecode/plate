@@ -31,6 +31,7 @@ import {
   parseSpaceDocumentPreloads,
   parseTanstackDocumentPreloads,
 } from './consumer-bundle/route-preloads.mjs';
+import { measureStartupClosures } from './consumer-bundle/startup-closure.mjs';
 
 export {
   collectConsumerBundleMetrics,
@@ -117,7 +118,20 @@ export async function runConsumerBundleCheck({
     const existing = existsSync(metricsPath)
       ? JSON.parse(readFileSync(metricsPath, 'utf-8'))
       : {};
+    let startupMetrics = {};
+    if (!packagesOnly) {
+      try {
+        const startup = await measureStartupClosures(root);
+        startupMetrics = startup.metrics ?? {};
+      } catch {
+        // Keep existing startup metrics if template apps are unavailable.
+      }
+    }
     const merged = {
+      agentStartupPlateGzipKb:
+        startupMetrics.agentStartupPlateGzipKb ??
+        existing.agentStartupPlateGzipKb ??
+        null,
       agentWorkspacePreloadCount:
         result.metrics.agentWorkspacePreloadCount ??
         existing.agentWorkspacePreloadCount ??
@@ -137,6 +151,10 @@ export async function runConsumerBundleCheck({
         result.metrics.paperDocPreloadGzipKb ??
         existing.paperDocPreloadGzipKb ??
         null,
+      paperStartupPlateGzipKb:
+        startupMetrics.paperStartupPlateGzipKb ??
+        existing.paperStartupPlateGzipKb ??
+        null,
       plateReactGzipKb:
         result.metrics.plateReactGzipKb ?? existing.plateReactGzipKb ?? null,
       plateStaticGzipKb:
@@ -154,6 +172,10 @@ export async function runConsumerBundleCheck({
       spaceDocPreloadGzipKb:
         result.metrics.spaceDocPreloadGzipKb ??
         existing.spaceDocPreloadGzipKb ??
+        null,
+      spaceStartupPlateGzipKb:
+        startupMetrics.spaceStartupPlateGzipKb ??
+        existing.spaceStartupPlateGzipKb ??
         null,
     };
     mkdirSync(path.dirname(metricsPath), { recursive: true });
