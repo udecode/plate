@@ -47,6 +47,9 @@ import { isPlainRecord } from './step-validate';
 
 export { type CompiledPlugins, isPlugin };
 
+const own = <T extends object>(v: T, value: string): T =>
+  Object.defineProperty(v, '__ownerKey', { value });
+
 type StatePatch<S> = Partial<S> | ((options?: any) => Partial<S>);
 type DefState<O> = [0] extends [1 & O] ? any : Record<string, unknown>;
 type Rec = Record<string, unknown>;
@@ -405,10 +408,7 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
           f.facet.name === 'platejs:dataTransferFormat' &&
           currentKey &&
           isObj(f.value)
-            ? Object.defineProperty({ ...f.value }, '__ownerKey', {
-                enumerable: false,
-                value: currentKey,
-              })
+            ? own({ ...f.value }, currentKey)
             : f.value;
         push(facets, f.facet, val, f.precedence);
       } else if (kind === 'command') {
@@ -540,18 +540,16 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       rawLeafSpecs[i] = [
         rank,
         idx,
-        (m: Record<string, unknown>, t: any, p: any, ro?: boolean) => {
+        own((m: Record<string, unknown>, t: any, p: any, ro?: boolean) => {
           if (ro && editOnly(editOnlyMap, ownerKey, 'render')) return {};
           const r = (rawFn as (...a: any[]) => any)(m, t, p, ro);
-          return r?.tags?.length === 0 &&
-            m[ownerKey] != null &&
-            m[ownerKey] !== false
+          return r?.tags?.length === 0 && (m[ownerKey] ?? false) !== false
             ? {
                 ...r,
                 className: `editor-${ownerKey} ${r.className ?? ''}`.trim(),
               }
             : r;
-        },
+        }, ownerKey),
       ];
     }
   }
@@ -563,8 +561,8 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
   if (compEntries.length) {
     const elementTypes = new Set<string>(['paragraph', 'p']);
     const keyToElType = new Map<string, string>();
-    const addType = (pk: unknown, nt: unknown, withKey?: boolean) => {
-      if (withKey && isString(pk)) elementTypes.add(pk);
+    const addType = (pk: unknown, nt: unknown) => {
+      if (isString(pk)) elementTypes.add(pk);
       if (isString(nt)) {
         elementTypes.add(nt);
         if (isString(pk) && pk !== nt) keyToElType.set(pk, nt);
@@ -575,7 +573,7 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       Record<string, any>
     >) {
       if (s.kind === 'node') {
-        addType(s.pluginKey, s.node?.type, true);
+        addType(s.pluginKey, s.node?.type);
       } else if (s.kind === 'raw') {
         let raw: Record<string, unknown> | undefined;
         try {
@@ -588,9 +586,9 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
         } catch {
           // Dynamic schema factories may require runtime options.
         }
-        if (isObj(raw?.element)) addType(s.pluginKey, raw.element.type, true);
-        for (const k of Object.keys(isObj(raw?.nodes) ? raw.nodes : {})) {
-          elementTypes.add(k);
+        if (isObj(raw?.element)) addType(s.pluginKey, raw.element.type);
+        if (isObj(raw?.nodes)) {
+          for (const k of Object.keys(raw.nodes)) elementTypes.add(k);
         }
       }
     }
@@ -621,26 +619,31 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
           compDom = isFn(cur.domSpec) ? cur.domSpec : null;
           break;
         }
-        cur =
-          (cur as { render?: unknown; type?: unknown }).type ??
-          (cur as { render?: unknown }).render;
+        cur = (cur as Rec).type ?? (cur as Rec).render;
       }
       if (!tag && !compDom) continue;
       if (!elementTypes.has(type) && !elementTypes.has(pluginKey)) {
         push(
           facets,
           domLeafSpecFacet,
-          (m: Record<string, unknown>, leaf: any, path: any, ro?: boolean) => {
-            if (
-              m[pluginKey] == null ||
-              m[pluginKey] === false ||
-              (ro && editOnly(editOnlyMap, pluginKey, 'render'))
-            ) {
-              return {};
-            }
-            const r = compDom?.({ leaf, marks: m, path, text: leaf });
-            return isObj(r) ? r : tag ? { tags: [tag] } : {};
-          }
+          own(
+            (
+              m: Record<string, unknown>,
+              leaf: any,
+              path: any,
+              ro?: boolean
+            ) => {
+              if (
+                (m[pluginKey] ?? false) === false ||
+                (ro && editOnly(editOnlyMap, pluginKey, 'render'))
+              ) {
+                return {};
+              }
+              const r = compDom?.({ leaf, marks: m, path, text: leaf });
+              return isObj(r) ? r : tag ? { tags: [tag] } : {};
+            },
+            pluginKey
+          )
         );
       } else {
         const fb = existingElSpecs.get(type);

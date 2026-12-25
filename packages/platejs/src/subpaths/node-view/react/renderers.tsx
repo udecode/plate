@@ -416,8 +416,10 @@ export function mergeNodeAttrs(attrs: Record<string, unknown>, extra: unknown) {
           : prev.includes(v)
             ? prev
             : `${prev} ${v}`;
-    } else if (k === 'ref' && isRef(v) && isRef(attrs.ref)) {
-      attrs.ref = composeRefs(attrs.ref, v);
+    } else if (k === 'ref') {
+      if (isRef(v)) {
+        attrs.ref = isRef(attrs.ref) ? composeRefs(attrs.ref, v) : v;
+      }
     } else {
       attrs[k] = v;
     }
@@ -441,7 +443,7 @@ export function applyInjectNodeProps(
     editor,
     () => attrs,
     (k, v) => {
-      if (k !== 'ref' && !isUnsafeReactAttr(k)) {
+      if (!isUnsafeReactAttr(k)) {
         mergeNodeAttrs(attrs, { [k]: v });
       }
     }

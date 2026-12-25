@@ -117,14 +117,16 @@ const BLOCKED_EXTRA_ATTRS =
 
 export const RESERVED_EDITOR_HOST_ATTRS: ReadonlySet<string> =
   /*#__PURE__*/
-  words(
-    'data-editor-focused data-editor-inline data-editor-leaf data-editor-node data-editor-node-key data-editor-path data-editor-root data-editor-selected data-editor-selection-mode data-editor-string data-editor-void data-editor-zero-width'
-  );
+  prefWords('', [
+    [
+      'data-editor-',
+      'focused inline leaf node node-key path root selected selection-mode string void zero-width',
+    ],
+  ]);
 
 export const isUnsafeReactAttr = (key: string): boolean => {
   const l = key.toLowerCase();
   return (
-    !isSafeObjectKey(key) ||
     !isSafeObjectKey(l) ||
     /^(?:on[a-z]|srcdoc$|dangerouslysetinnerhtml$)/.test(l)
   );
@@ -334,7 +336,6 @@ export function resolveSanitizedAttrs(
       if (v === undefined) continue;
       const lower = k.toLowerCase();
       if (
-        !isSafeObjectKey(k) ||
         !isSafeObjectKey(lower) ||
         lower.startsWith('on') ||
         !SAFE_ATTR_NAME_RE.test(k)
@@ -423,9 +424,7 @@ export function defaultElementSpec(
   const { type } = el;
   const mapped = DEFAULT_TAG_MAP[type];
   if (mapped) {
-    return VOID_TAGS.has(mapped)
-      ? { tag: mapped, void: true }
-      : { tag: mapped };
+    return { tag: mapped, ...(VOID_TAGS.has(mapped) && { void: true }) };
   }
   const ed = options?.includeEditorAttrs;
   if (type === 'paragraph' || type === 'p') {
@@ -566,7 +565,6 @@ export function forEachInjectProp(
       if (
         v == null ||
         (v === false && k !== 'contentEditable' && k !== 'spellCheck') ||
-        !isSafeObjectKey(k) ||
         !isSafeObjectKey(k.toLowerCase())
       ) {
         continue;

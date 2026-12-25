@@ -157,17 +157,20 @@ export function renderStaticTextLeafElement(
   };
   const leafSpecByTag = new Map<string, Record<string, unknown>>();
   for (const resolve of injectKit?.plugins.getFacet(domLeafSpecFacet) ?? []) {
+    const ownerKey = (resolve as { __ownerKey?: string }).__ownerKey;
+    const hasOwnerComp = Boolean(ownerKey && componentRenderers?.has(ownerKey));
     const hint = resolve(leaf, leaf, path, true);
     if (!hint || typeof hint !== 'object') continue;
+    const hintTags = hint.tags ?? [];
+    if (hasOwnerComp && hintTags.length > 0) continue;
     mergeAttributes(leafAttrs, sanitizedProps(hint));
-    for (const t of hint.tags ?? []) {
+    if (hasOwnerComp) continue;
+    for (const t of hintTags) {
       const safeTag = sanitizeTag(typeof t === 'string' ? t : t.tag, 'span');
-      if (!VOID_TAGS.has(safeTag) && !leafSpecByTag.has(safeTag)) {
-        leafSpecByTag.set(
-          safeTag,
-          typeof t === 'string' ? {} : (sanitizedProps(t) ?? {})
-        );
-      }
+      if (VOID_TAGS.has(safeTag)) continue;
+      const tagProps = typeof t === 'string' ? {} : (sanitizedProps(t) ?? {});
+      if (safeTag === 'span' && !Object.keys(tagProps).length) continue;
+      if (!leafSpecByTag.has(safeTag)) leafSpecByTag.set(safeTag, tagProps);
     }
   }
 
@@ -325,14 +328,21 @@ export function renderStaticTextLeafElement(
         'lc'
       );
     }
+    if (item.comp && item.fallbackTag !== null) {
+      leafSpecByTag.delete(item.fallbackTag);
+    }
     if (item.cfg?.placement !== 'text') {
-      if (
-        !item.comp &&
-        item.fallbackTag !== null &&
-        leafSpecByTag.has(item.fallbackTag)
-      ) {
+      const existingTagProps =
+        !item.comp && item.fallbackTag !== null
+          ? leafSpecByTag.get(item.fallbackTag)
+          : undefined;
+      if (existingTagProps) {
         if (item === directStringMark) {
           deferredDirectStringTag = item.fallbackTag;
+        }
+        const extra = resolveMarkAttributes(item.cfg?.attributes);
+        if (extra) {
+          mergeAttributes(existingTagProps, extra);
         }
       } else {
         leafInner = wrapMark(
@@ -382,6 +392,17 @@ export function renderStaticTextLeafElement(
     );
   }
 
+  const outerStyle = { ...(textAttrs.style as object), ...style };
+  if (leafAttrs.style && typeof leafAttrs.style === 'object') {
+    const kept = Object.fromEntries(
+      Object.entries(leafAttrs.style as Record<string, unknown>).filter(
+        ([k]) => !(k in outerStyle)
+      )
+    );
+    if (Object.keys(kept).length) leafAttrs.style = kept;
+    else delete leafAttrs.style;
+  }
+
   let textInner: StaticReactNode = createStaticElement(
     'span',
     {
@@ -416,9 +437,7 @@ export function renderStaticTextLeafElement(
           }
         : {}),
       ...textAttrs,
-      ...(Object.keys(style).length > 0
-        ? { style: { ...(textAttrs.style as object), ...style } }
-        : {}),
+      ...(Object.keys(outerStyle).length ? { style: outerStyle } : {}),
     },
     textInner,
     key
