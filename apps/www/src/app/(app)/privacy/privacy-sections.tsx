@@ -79,8 +79,9 @@ export const PRIVACY_SECTIONS: readonly TrustDocumentSection[] = [
           </p>
           <p>
             Demo workspaces are ephemeral evaluation environments (auto-purged
-            after 30 days on Space and Paper; retained on Agent until you delete
-            the thread or request erasure via <TrustEmail />
+            after 30 days of inactivity on Space, Paper, and Agent, or earlier
+            when you delete a workspace or thread or request erasure via{' '}
+            <TrustEmail />
             ); do not enter confidential, sensitive, or regulated personal data
             into public demos.
           </p>
