@@ -1,6 +1,6 @@
 'use client';
 
-import { nodesGet, nodeKey, hasPlugin } from 'platejs';
+import { hasPlugin, nodeKey } from 'platejs';
 import { BaseBoardPlugin, boardShapes } from 'platejs/board';
 import {
   BoardArrowhead,
@@ -9,203 +9,52 @@ import {
   BoardArrowPlugin,
   BoardFramePlugin,
   BoardGeoPlugin,
-  type BoardMessages,
   BoardNotePlugin,
-  type BoardPickState,
   BoardPlugin,
   BoardShape,
-  type BoardShapeDescription,
   BoardStrokePlugin,
   BoardSurface,
   BoardTextPlugin,
-  type BoardViewState,
   useBoardView,
 } from 'platejs/board/react';
 import {
   type EditorElementProps,
-  type RenderElementProps,
   useEditor,
-  useEditorSelector,
   useModelEditor,
 } from 'platejs/react';
 import * as React from 'react';
 
-import { createInstruments, LOOK, type RendererView } from './board-renderer';
-import type { BoardPlant, RenderArm } from './browser-cohorts';
+import {
+  applyPlantedViewport,
+  createViewInstrumenter,
+  installProductionPlants,
+  observeIndexTree,
+  type ProductionConfig,
+  type ProductionHandle,
+  type ProductionViewport,
+  type ShippedView,
+} from './board-production-plants';
+import {
+  BOARD_TYPES,
+  createProductionShapes,
+  MESSAGES,
+} from './board-production-shapes';
+import { createInstruments, type RendererView } from './board-renderer';
 import {
   type BoardCamera,
-  type BoardPoint,
   NOTE_TARGETS,
   plateBoardPlugins,
-  type StoredNode,
-  VIEWPORT,
 } from './stub-board';
 
-const BOARD_TYPES = {
-  arrow: () => 'boardArrow',
-  frame: () => 'boardFrame',
-  geo: () => 'boardGeo',
-  note: () => 'boardNote',
-  stroke: () => 'boardStroke',
-  text: () => 'boardText',
-} as const;
-
-type ShippedView = {
-  layoutOf?: (key: string) =>
-    | {
-        readonly box?: BoardPoint & {
-          readonly height: number;
-          readonly width: number;
-        };
-      }
-    | undefined;
-  placementOf?: (key: string) => unknown;
-  root: string | null;
-  state: () => BoardViewState;
-  subscribeShape?: (id: string, listener: () => void) => () => void;
-  subscribeShapes?: (listener: () => void) => () => void;
-};
-
-type Instruments = ReturnType<typeof createInstruments>;
-
-const pickOf = (
-  { kind, text }: BoardShapeDescription,
-  { count, position, selected, total }: BoardPickState
-) =>
-  `${text || kind}, ${selected ? 'selected' : 'not selected'}. ${position} of ${total}. ${count} selected`;
-
-const MESSAGES: BoardMessages = {
-  aim: ({ kind, text }, { position, total }) =>
-    `to ${text || kind}. ${position} of ${total}`,
-  connecting: (from) =>
-    `connecting ${from ? from.text || from.kind : 'a free point'}`,
-  free: ({ x, y }) => `free at ${x}, ${y}`,
-  starting: ({ x, y }, { from }) =>
-    from ? `starting from ${from.text || from.kind}` : `starting at ${x}, ${y}`,
-  label: 'Board',
-  instructions: 'Enter selects the first shape.',
-  pick: pickOf,
-  picking: (shape, state) => `picking ${pickOf(shape, state)}`,
-  removed: (count) => `${count} removed`,
-  resize: ({ corner, height, width }) => `${corner}, ${width} by ${height}`,
-  resizing: ({ kind, text }, { corner, height, width }) =>
-    `resizing ${text || kind} from ${corner}, ${width} by ${height}`,
-  shape: ({ kind, text }, { position, total }) =>
-    `${text || kind}. ${position} of ${total}`,
-  shapes: (count) => `${count} shapes`,
-  tool: (tool) => tool,
-  toolLock: (locked) => (locked ? 'tool lock on' : 'tool lock off'),
-  zoom: (percent) => `${percent}%`,
-};
-
-type Handle = {
-  dragFrame: string | null;
-  layer: HTMLElement | null;
-  unheard: boolean;
-  view: ShippedView | null;
-  wheels: number;
-};
-
-type ProductionConfig = Readonly<{
-  arm: RenderArm;
-  camera: BoardCamera;
-  plant: BoardPlant | null;
-}>;
-
-let stopObservingTree: (() => void) | null = null;
-
-const observeIndexTree = (
-  stats: Instruments['stats'],
-  onIndexSync: () => void
-) => {
-  stopObservingTree?.();
-
-  let lastSyncId: number | undefined;
-
-  const observerKey = Symbol.for('platejs.boardIndexTreeObservers');
-  const observerHost = globalThis as Record<
-    symbol,
-    | Set<
-        (event: {
-          op: 'insert' | 'load' | 'remove' | 'search' | 'update';
-          syncId?: number;
-        }) => void
-      >
-    | undefined
-  >;
-  let observers = observerHost[observerKey];
-
-  if (!observers) {
-    observers = new Set();
-    observerHost[observerKey] = observers;
-  }
-  const listener = (event: {
-    op: 'insert' | 'load' | 'remove' | 'search' | 'update';
-    syncId?: number;
-  }) => {
-    if (event.op === 'search') {
-      stats.visibilityRecomputes += 1;
-
-      return;
-    }
-    if (event.syncId !== undefined && event.syncId !== lastSyncId) {
-      lastSyncId = event.syncId;
-      stats.indexBuilds += 1;
-      onIndexSync();
-    }
-  };
-
-  observers.add(listener);
-  stopObservingTree = () => {
-    observers.delete(listener);
-  };
-};
-
-const NOTE_ROOT_LOOK: React.CSSProperties = {
-  fontSize: 12,
-  lineHeight: 1.375,
-  padding: 12,
-};
-
-const NOTE_PAPER_LOOK: React.CSSProperties = {
-  background: '#fef9c3',
-  border: '1px solid #eab308',
-  borderRadius: 2,
-  boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)',
-  inset: 0,
-  position: 'absolute',
-};
-
-const NOTE_TEXT_LOOK: React.CSSProperties = {
-  position: 'relative',
-};
-
-const FRAME_NAME_LOOK: React.CSSProperties = {
-  bottom: '100%',
-  fontSize: 12,
-  left: 0,
-  position: 'absolute',
-  whiteSpace: 'nowrap',
-};
-
-const ARROW_LOOK: React.CSSProperties = { pointerEvents: 'none' };
-const ARROW_HEAD = '0,0 -10.81,-5.22 -10.81,5.22';
-
-const DROP_MS = 40;
 const WHEEL_STEP_ZOOM = 100;
 
-const marksOf = (shape: StoredNode) => ({
-  'data-frame': shape.place?.frame,
-  'data-shape-id': shape.shapeId,
-  'data-shape-type': shape.type,
-});
-
-const isMoving = (handle: Handle) =>
+const isMoving = (handle: ProductionHandle) =>
   (handle.layer?.getAnimations().length ?? 0) > 0;
 
 export const createProductionRenderer = (config: ProductionConfig) => {
   const { arm, plant } = config;
-  const handles = new Set<Handle>();
+  const handles = new Set<ProductionHandle>();
+  const instruments = createInstruments(() => [...handles].some(isMoving));
   const {
     bumpShapeTick,
     busyWait,
@@ -216,8 +65,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     stats,
     subscribeTick,
     useKeptAlive,
-    useShapeMount,
-  } = createInstruments(() => [...handles].some(isMoving));
+  } = instruments;
   let onCameraWrite: (camera: BoardCamera) => void = () => {};
   let windows = 0;
 
@@ -229,282 +77,31 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     return () => reindexListeners.delete(listener);
   };
   const readReindex = () => reindexes;
+  const bumpReindex = () => {
+    reindexes += 1;
+    for (const listener of reindexListeners) listener();
+  };
 
   observeIndexTree(stats, () => {
     if (plant !== 'late-motion' || ![...handles].some((h) => h.unheard)) {
       return;
     }
-    reindexes += 1;
-    for (const listener of reindexListeners) listener();
+    bumpReindex();
   });
 
   countCommittedRenders({
     shapes: [BoardShape, BoardArrowPath, BoardArrowhead, BoardArrowLabel],
   });
 
-  const instrumented = new WeakSet<ShippedView>();
-  const layoutPlant =
-    plant === 'shape-render' ||
-    plant === 'pan-render' ||
-    plant === 'aim-render' ||
-    plant === 'write-render';
-
-  const instrumentView = (view: ShippedView) => {
-    if (!layoutPlant || instrumented.has(view)) return;
-    instrumented.add(view);
-
-    const { layoutOf, placementOf, subscribeShape, subscribeShapes } = view;
-    if (!layoutOf || !placementOf || !subscribeShape || !subscribeShapes) {
-      return;
-    }
-
-    const copies = new Map<
-      string,
-      { copy: ReturnType<typeof layoutOf>; from: unknown; tick: number }
-    >();
-    const placementCopies = new Map<
-      string,
-      { copy: ReturnType<typeof placementOf>; from: unknown; tick: number }
-    >();
-
-    view.subscribeShapes = (listener) => {
-      const shapes = subscribeShapes(listener);
-      const ticks = subscribeTick(listener);
-
-      return () => {
-        shapes();
-        ticks();
-      };
-    };
-    view.subscribeShape = (id, listener) => {
-      const shape = subscribeShape(id, listener);
-      const ticks = subscribeTick(listener);
-
-      return () => {
-        shape();
-        ticks();
-      };
-    };
-    view.layoutOf = (key) => {
-      const layout = layoutOf(key);
-      const tick = readTick();
-      const held = copies.get(key);
-
-      if (!layout || tick === 0) return layout;
-      if (held?.from === layout && held.tick === tick) return held.copy;
-
-      const copy = { ...layout };
-
-      copies.set(key, { copy, from: layout, tick });
-
-      return copy;
-    };
-    view.placementOf = (key) => {
-      const placement = placementOf(key);
-      const tick = readTick();
-      const held = placementCopies.get(key);
-
-      if (!placement || tick === 0) return placement;
-      if (held?.from === placement && held.tick === tick) return held.copy;
-
-      const copy = { ...placement };
-
-      placementCopies.set(key, { copy, from: placement, tick });
-
-      return copy;
-    };
-  };
-
-  const meets = (camera: BoardCamera) => {
-    const view = {
-      maxX: camera.x + VIEWPORT.width / camera.zoom,
-      maxY: camera.y + VIEWPORT.height / camera.zoom,
-      minX: camera.x,
-      minY: camera.y,
-    };
-
-    return {
-      box: (box: BoardPoint & { height: number; width: number }) =>
-        box.x <= view.maxX &&
-        box.x + box.width >= view.minX &&
-        box.y <= view.maxY &&
-        box.y + box.height >= view.minY,
-      point: (point: BoardPoint) =>
-        point.x >= view.minX &&
-        point.x <= view.maxX &&
-        point.y >= view.minY &&
-        point.y <= view.maxY,
-    };
-  };
-
-  type Viewport = {
-    readonly mountedKeys: ReadonlySet<string>;
-    readonly [key: string]: unknown;
-  };
-
-  const plantedViewport = (
-    viewport: Viewport,
-    handle: Handle,
-    editor: ReturnType<typeof useModelEditor>
-  ): Viewport => {
-    const { view } = handle;
-
-    if (!view) return viewport;
-    if (plant === 'cull-endpoints') {
-      const sees = meets(view.state().camera).point;
-      const kept = [...viewport.mountedKeys].filter((key) => {
-        const node = nodesGet(editor, key)?.[0] as StoredNode | undefined;
-
-        if (node?.start && node.end && !sees(node.start) && !sees(node.end)) {
-          plantWork.endpointCulls += 1;
-
-          return false;
-        }
-
-        return true;
-      });
-
-      return { ...viewport, mountedKeys: new Set(kept) };
-    }
-    if (plant === 'late-motion' && handle.unheard) {
-      const inView = meets(view.state().camera).box;
-      const kept = [...viewport.mountedKeys].filter((key) => {
-        const box = view.layoutOf?.(key)?.box;
-
-        return box !== undefined && inView(box);
-      });
-
-      if (kept.length < viewport.mountedKeys.size) plantWork.lateMotion += 1;
-
-      return { ...viewport, mountedKeys: new Set(kept) };
-    }
-    if (plant === 'drag-members-unmount' && handle.dragFrame) {
-      const kept = [...viewport.mountedKeys].filter((key) => {
-        const node = nodesGet(editor, key)?.[0] as StoredNode | undefined;
-
-        if (node?.place?.frame !== handle.dragFrame) return true;
-        plantWork.unmountedMembers += 1;
-
-        return false;
-      });
-
-      return { ...viewport, mountedKeys: new Set(kept) };
-    }
-
-    return viewport;
-  };
-
-  const installPlants = (handle: Handle, host: HTMLElement) => {
-    const onWheel = () => {
-      handle.wheels += 1;
-      if (plant === 'late-motion') {
-        handle.unheard = true;
-        requestAnimationFrame(() => {
-          handle.unheard = false;
-        });
-      }
-      if (plant === 'pan-render') bumpShapeTick();
-      if (plant === 'camera-write' && handle.view) {
-        plantWork.cameraWrites += 1;
-        onCameraWrite(handle.view.state().camera);
-      }
-      if (plant === 'drop' && handle.wheels % 10 === 0) {
-        plantWork.droppedFrames += 1;
-        busyWait(DROP_MS);
-      }
-    };
-    let seen = 0;
-    // Window capture runs before the view's own listener on the surface.
-    const onCaptureWheel = (event: WheelEvent) => {
-      if (!(event.target instanceof Node) || !host.contains(event.target)) {
-        return;
-      }
-      seen += 1;
-      if (plant === 'ignore' || (plant === 'skip' && seen % 2 === 0)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (plant === 'ignore') plantWork.ignoredEvents += 1;
-        else plantWork.skippedUpdates += 1;
-      }
-    };
-
-    const onDragDown = (event: PointerEvent) => {
-      const frameType = resolvedTypes?.frame();
-      const shape =
-        event.target instanceof Element
-          ? event.target.closest<HTMLElement>('[data-shape-type]')
-          : null;
-      const frame =
-        shape && frameType && shape.dataset.shapeType === frameType
-          ? shape
-          : null;
-
-      handle.dragFrame =
-        frame && host.contains(frame) ? (frame.dataset.shapeId ?? null) : null;
-      if (handle.dragFrame && plant === 'drag-members-unmount') {
-        reindexes += 1;
-        for (const listener of reindexListeners) listener();
-      }
-    };
-    const onDragUp = () => {
-      handle.dragFrame = null;
-    };
-    const swallowTimedMove = (event: PointerEvent) => {
-      if (!handle.dragFrame) return;
-      event.stopImmediatePropagation();
-      plantWork.ignoredEvents += 1;
-    };
-    const onMovedPreview = () => {
-      const id = handle.dragFrame;
-
-      if (!id) return;
-      if (plant === 'drag-render') {
-        plantWork.dragRenders += 1;
-        bumpShapeTick();
-      }
-      if (plant === 'drag-members-still') {
-        for (const member of host.querySelectorAll<HTMLElement>(
-          `[data-frame="${id}"]`
-        )) {
-          const placed = member.parentElement;
-
-          if (!placed) continue;
-          placed.style.translate = '';
-          plantWork.stillMembers += 1;
-        }
-      }
-    };
-    const drags = plant?.startsWith('drag-') ?? false;
-
-    host.addEventListener('wheel', onWheel, { passive: true });
-    window.addEventListener('wheel', onCaptureWheel, {
-      capture: true,
-      passive: false,
-    });
-    if (drags) {
-      window.addEventListener('pointerdown', onDragDown, true);
-      window.addEventListener('pointerup', onDragUp, true);
-      if (plant === 'drag-ignore') {
-        document.addEventListener('pointermove', swallowTimedMove, true);
-      }
-      window.addEventListener('pointermove', onMovedPreview);
-    }
-
-    return () => {
-      host.removeEventListener('wheel', onWheel);
-      window.removeEventListener('wheel', onCaptureWheel, { capture: true });
-      window.removeEventListener('pointerdown', onDragDown, true);
-      window.removeEventListener('pointerup', onDragUp, true);
-      document.removeEventListener('pointermove', swallowTimedMove, true);
-      window.removeEventListener('pointermove', onMovedPreview);
-    };
-  };
+  const instrumentView = createViewInstrumenter({ instruments, plant });
+  const { ArrowShape, FrameShape, NoteShape, ShapeComponent } =
+    createProductionShapes({ instruments, plant });
 
   function ViewProbe({
     handleRef,
     root,
   }: {
-    handleRef: React.RefObject<Handle>;
+    handleRef: React.RefObject<ProductionHandle>;
     root: string | null;
   }) {
     'use no memo';
@@ -529,7 +126,15 @@ export const createProductionRenderer = (config: ProductionConfig) => {
       handle.layer = host.querySelector<HTMLElement>('[data-board-layer]');
       handles.add(handle);
 
-      const remove = installPlants(handle, host);
+      const remove = installProductionPlants({
+        frameType: BOARD_TYPES.frame(),
+        getCameraWrite: () => onCameraWrite,
+        handle,
+        host,
+        instruments,
+        onReindex: bumpReindex,
+        plant,
+      });
       const { zoom } = config.camera;
 
       if (zoom !== 1) {
@@ -561,7 +166,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     'use no memo';
     const editor = useModelEditor();
     React.useSyncExternalStore(subscribeReindex, readReindex, readReindex);
-    const handleRef = React.useRef<Handle>({
+    const handleRef = React.useRef<ProductionHandle>({
       dragFrame: null,
       layer: null,
       unheard: false,
@@ -581,7 +186,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
       contentRoot: (
         slot: string,
         options?: Readonly<{
-          readonly viewport?: Viewport;
+          readonly viewport?: ProductionViewport;
           readonly [key: string]: unknown;
         }>
       ) => {
@@ -594,7 +199,13 @@ export const createProductionRenderer = (config: ProductionConfig) => {
           windowed && !keptAlive && viewport
             ? {
                 ...rest,
-                viewport: plantedViewport(viewport, handleRef.current, editor),
+                viewport: applyPlantedViewport({
+                  editor,
+                  handle: handleRef.current,
+                  plant,
+                  plantWork,
+                  viewport,
+                }),
               }
             : rest
         );
@@ -662,138 +273,6 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     return <Board {...props} />;
   }
 
-  function Shape(props: RenderElementProps) {
-    'use no memo';
-    const shape = props.element as unknown as StoredNode;
-    useShapeMount();
-
-    const types = resolvedTypes;
-    const arrow = types ? shape.type === types.arrow() : false;
-    const lookKey = !types
-      ? (shape.type ?? '')
-      : shape.type === types.geo()
-        ? 'boardGeo'
-        : shape.type === types.text()
-          ? 'boardText'
-          : shape.type === types.frame()
-            ? 'boardFrame'
-            : shape.type === types.stroke()
-              ? 'boardStroke'
-              : (shape.type ?? '');
-
-    return (
-      <BoardShape
-        {...(props as unknown as React.ComponentProps<typeof BoardShape>)}
-        attributes={{
-          ...props.attributes,
-          ...(arrow ? {} : marksOf(shape)),
-        }}
-        style={
-          arrow
-            ? ARROW_LOOK
-            : types && shape.type === types.note()
-              ? NOTE_ROOT_LOOK
-              : LOOK[lookKey]
-        }
-      />
-    );
-  }
-
-  function TickingShape(props: RenderElementProps) {
-    'use no memo';
-    React.useSyncExternalStore(subscribeTick, readTick, readTick);
-
-    return <Shape {...props} />;
-  }
-
-  function SelectingShape(props: RenderElementProps) {
-    'use no memo';
-    useEditorSelector(() => {
-      plantWork.shapeSelectorRuns += 1;
-
-      return 0;
-    });
-
-    return <Shape {...props} />;
-  }
-
-  const ShapeComponent =
-    plant === 'render' || plant === 'drag-render'
-      ? TickingShape
-      : plant === 'shape-selector'
-        ? SelectingShape
-        : Shape;
-
-  function NoteShape(props: RenderElementProps) {
-    'use no memo';
-
-    return (
-      <ShapeComponent {...props}>
-        <div
-          contentEditable={false}
-          data-board-note-paper=""
-          style={NOTE_PAPER_LOOK}
-        />
-        <div style={NOTE_TEXT_LOOK}>{props.children}</div>
-      </ShapeComponent>
-    );
-  }
-
-  function FrameShape(props: RenderElementProps) {
-    'use no memo';
-    const { name } = props.element as { name?: string };
-
-    return (
-      <ShapeComponent {...props}>
-        {props.children}
-        <div
-          contentEditable={false}
-          data-board-frame-name=""
-          style={FRAME_NAME_LOOK}
-        >
-          {name || 'Frame'}
-        </div>
-      </ShapeComponent>
-    );
-  }
-
-  function ArrowShape(props: RenderElementProps) {
-    'use no memo';
-
-    return (
-      <ShapeComponent {...props}>
-        <div
-          contentEditable={false}
-          style={{ left: 0, position: 'absolute', top: 0 }}
-        >
-          <svg
-            aria-hidden
-            height={1}
-            style={{
-              overflow: 'visible',
-              pointerEvents: 'none',
-              position: 'absolute',
-            }}
-            width={1}
-          >
-            <BoardArrowPath
-              {...marksOf(props.element)}
-              fill="none"
-              pointerEvents="stroke"
-              stroke="#475569"
-              strokeWidth={2}
-            />
-            <BoardArrowhead>
-              <polygon fill="#475569" points={ARROW_HEAD} />
-            </BoardArrowhead>
-          </svg>
-        </div>
-        <BoardArrowLabel>{props.children}</BoardArrowLabel>
-      </ShapeComponent>
-    );
-  }
-
-  const resolvedTypes = BOARD_TYPES;
   const plugins = plateBoardPlugins('composed', [
     BoardPlugin.configure({
       component:
