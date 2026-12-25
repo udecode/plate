@@ -90,7 +90,6 @@ export const PORTAL_WORKSPACE: RelationalWorkspaceInput = {
             kind: 'formula',
             name: 'Incl. tax',
           },
-          { id: 'vendor_notes', kind: 'text', name: 'Notes' },
           { id: 'internal_margin', kind: 'number', name: 'Margin %' },
           {
             formula: 'amount * (100 - internal_margin) / 100',
@@ -98,6 +97,7 @@ export const PORTAL_WORKSPACE: RelationalWorkspaceInput = {
             kind: 'formula',
             name: 'Net cost',
           },
+          { id: 'vendor_notes', kind: 'text', name: 'Notes' },
           {
             id: 'project',
             kind: 'relation',
@@ -211,9 +211,9 @@ export const VENDOR_PORTAL: PortalDefinition = {
     'status',
     'amount',
     'gross_with_tax',
-    'vendor_notes',
     'internal_margin',
     'secret_net_cost',
+    'vendor_notes',
   ],
 };
 

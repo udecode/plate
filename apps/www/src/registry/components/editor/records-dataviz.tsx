@@ -747,28 +747,44 @@ function shiftMonth(iso: string, delta: number): string {
 }
 
 function layoutWeekLanes(week: CalendarWeekRow, maxLanes: number) {
-  const laneEnds: number[] = [];
-  const hiddenByCol = Array.from({ length: week.days.length }, () => 0);
-  const placed: Array<{
-    lane: number;
-    span: CalendarWeekRow['spans'][number];
-  }> = [];
   const sorted = [...week.spans].sort(
     (a, b) => a.startCol - b.startCol || b.spanDays - a.spanDays
   );
-  for (const span of sorted) {
-    let lane = laneEnds.findIndex((end) => end < span.startCol);
-    if (lane === -1 && laneEnds.length < maxLanes) lane = laneEnds.length;
-    if (lane === -1) {
-      for (let c = span.startCol; c < span.startCol + span.spanDays; c += 1) {
-        hiddenByCol[c] = (hiddenByCol[c] ?? 0) + 1;
+
+  const assign = (limit: number) => {
+    const laneEnds: number[] = [];
+    const hiddenByCol = Array.from({ length: week.days.length }, () => 0);
+    const placed: Array<{
+      lane: number;
+      span: CalendarWeekRow['spans'][number];
+    }> = [];
+
+    for (const span of sorted) {
+      let lane = laneEnds.findIndex((end) => end < span.startCol);
+      if (lane === -1 && laneEnds.length < limit) lane = laneEnds.length;
+      if (lane === -1) {
+        for (let c = span.startCol; c < span.startCol + span.spanDays; c += 1) {
+          hiddenByCol[c] = (hiddenByCol[c] ?? 0) + 1;
+        }
+        continue;
       }
-      continue;
+      laneEnds[lane] = span.startCol + span.spanDays - 1;
+      placed.push({ lane, span });
     }
-    laneEnds[lane] = span.startCol + span.spanDays - 1;
-    placed.push({ lane, span });
+
+    return { hiddenByCol, laneCount: laneEnds.length, placed };
+  };
+
+  const capped = assign(maxLanes);
+  // A "+1 more" indicator consumes nearly a full lane; render the single
+  // overflowing event directly instead of hiding it behind a link.
+  if (Math.max(0, ...capped.hiddenByCol) === 1) {
+    const promoted = assign(maxLanes + 1);
+    if (promoted.hiddenByCol.every((count) => count === 0)) {
+      return promoted;
+    }
   }
-  return { hiddenByCol, laneCount: laneEnds.length, placed };
+  return capped;
 }
 
 /**

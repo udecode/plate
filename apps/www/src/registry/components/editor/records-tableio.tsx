@@ -915,44 +915,23 @@ function ImportPanel({
           </div>
 
           <Panel
-            actions={<TableMergeSummaryPills summary={plan.summary} />}
-            title="Dry-run preview"
-          >
-            <div className="max-h-[22rem] overflow-auto">
-              <TableMergeDiffRows columnNames={columnNames} plan={plan} />
-            </div>
-            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/30 px-4 py-3">
-              <p
-                className={cn(
-                  'flex min-w-0 items-center gap-1.5 text-xs',
-                  notice?.tone === 'error' || (!notice && blocked)
-                    ? 'text-destructive'
-                    : 'text-muted-foreground'
-                )}
-                role="status"
-              >
-                {notice?.tone === 'success' ? (
-                  <CheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                ) : notice || blocked ? (
-                  <TriangleAlertIcon className="size-3.5 shrink-0" />
-                ) : null}
-                {notice?.message ?? status}
-              </p>
-              <div className="flex items-center gap-2">
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <TableMergeSummaryPills summary={plan.summary} />
                 {workspace !== baseline && (
                   <Button
-                    className="gap-1.5"
+                    className="h-7 gap-1 px-2 text-xs"
                     size="sm"
                     type="button"
                     variant="ghost"
                     onClick={revert}
                   >
                     <RotateCcwIcon className="size-3.5" />
-                    Revert to baseline
+                    Revert
                   </Button>
                 )}
                 <Button
-                  className="gap-1.5"
+                  className="h-7 gap-1.5 px-2.5 text-xs"
                   disabled={!canApply}
                   size="sm"
                   type="button"
@@ -962,7 +941,32 @@ function ImportPanel({
                   Apply Merge
                 </Button>
               </div>
-            </footer>
+            }
+            title="Dry-run preview"
+          >
+            {(notice || blocked) && (
+              <div className="border-b border-border bg-muted/30 px-4 py-2">
+                <p
+                  className={cn(
+                    'flex min-w-0 items-center gap-1.5 text-xs',
+                    notice?.tone === 'error' || (!notice && blocked)
+                      ? 'text-destructive'
+                      : 'text-muted-foreground'
+                  )}
+                  role="status"
+                >
+                  {notice?.tone === 'success' ? (
+                    <CheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <TriangleAlertIcon className="size-3.5 shrink-0" />
+                  )}
+                  {notice?.message ?? status}
+                </p>
+              </div>
+            )}
+            <div className="max-h-[22rem] overflow-auto">
+              <TableMergeDiffRows columnNames={columnNames} plan={plan} />
+            </div>
           </Panel>
         </>
       )}

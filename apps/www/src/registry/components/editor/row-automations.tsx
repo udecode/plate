@@ -351,6 +351,32 @@ function RunTimeline({
   );
 }
 
+function describeIdleRowState({
+  actor,
+  nameOf,
+  row,
+  status,
+}: {
+  actor: RowAutomationActor;
+  nameOf: (actorId: string) => string;
+  row: RowAutomationRow;
+  status: string;
+}): string {
+  if (status === 'Draft') {
+    if (row.createdBy && row.createdBy !== actor.actorId) {
+      return `Draft · waiting for ${nameOf(row.createdBy)} to submit`;
+    }
+    return 'Draft · no actions available';
+  }
+  if (status === 'Pending Review') {
+    return 'Pending review · awaiting approver';
+  }
+  if (status === 'Docs Requested') {
+    return 'Awaiting vendor documents';
+  }
+  return 'No actions available for this role';
+}
+
 function RowActionCard({
   actor,
   buttons,
@@ -375,6 +401,9 @@ function RowActionCard({
   const [confirming, setConfirming] =
     React.useState<RowButtonDefinition | null>(null);
   const status = typeof row.values.status === 'string' ? row.values.status : '';
+  const actionableButtons = buttons.filter(
+    (button) => !isRowButtonDisabled(row, button, actor).disabled
+  );
 
   return (
     <li
@@ -430,40 +459,29 @@ function RowActionCard({
             </Button>
           </div>
         </div>
-      ) : (
+      ) : actionableButtons.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
-          {buttons.map((button) => {
-            const gate = isRowButtonDisabled(row, button, actor);
-            const control = (
-              <Button
-                data-button-id={button.id}
-                disabled={gate.disabled}
-                size="xs"
-                type="button"
-                variant={button.variant ?? 'default'}
-                onClick={() =>
-                  button.confirmMessage
-                    ? setConfirming(button)
-                    : onRun(row, button)
-                }
-              >
-                {button.label}
-              </Button>
-            );
-
-            return gate.disabled ? (
-              <span
-                className="inline-flex cursor-not-allowed"
-                key={button.id}
-                title={gate.reason}
-              >
-                {control}
-              </span>
-            ) : (
-              <React.Fragment key={button.id}>{control}</React.Fragment>
-            );
-          })}
+          {actionableButtons.map((button) => (
+            <Button
+              key={button.id}
+              data-button-id={button.id}
+              size="xs"
+              type="button"
+              variant={button.variant ?? 'default'}
+              onClick={() =>
+                button.confirmMessage
+                  ? setConfirming(button)
+                  : onRun(row, button)
+              }
+            >
+              {button.label}
+            </Button>
+          ))}
         </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {describeIdleRowState({ actor, nameOf, row, status })}
+        </p>
       )}
 
       {pendingRequest ? (
@@ -734,12 +752,23 @@ export function RowAutomationsWorkbench({
     record(result.runs, result.createdUpdateRequests);
 
     const request = result.createdUpdateRequests[0];
-    const hops = Math.max(...result.runs.map((run) => run.hopDepth));
+    const primaryColumn = columns[0];
+    const primaryValue = primaryColumn
+      ? row.values[primaryColumn.key]
+      : undefined;
+    const rowTitle =
+      formatRowCellValue(primaryColumn?.kind, primaryValue) || row.id;
+    const shortTitle = rowTitle.split(/[,(]/u)[0]?.trim() || rowTitle;
+    const suffix = result.pendingWebhooks.length > 0 ? ' · webhook queued' : '';
 
     if (request) setOpenRequestId(request.requestId);
     setFeedback({
       ok: true,
-      text: `${button.label}: ${result.runs.length} run${result.runs.length === 1 ? '' : 's'}${hops > 0 ? `, ${hops} cascade hop${hops === 1 ? '' : 's'}` : ''}${result.pendingWebhooks.length > 0 ? `, ${result.pendingWebhooks.length} webhook queued` : ''}.`,
+      text: result.row.locked
+        ? `${shortTitle} approved and locked${suffix}.`
+        : request
+          ? `Update link sent to ${request.recipientEmail}.`
+          : `${shortTitle}: ${button.label} completed${suffix}.`,
     });
   };
 
@@ -894,22 +923,6 @@ export function RowAutomationsWorkbench({
         </div>
       </div>
 
-      {feedback ? (
-        <p
-          className={cn(
-            'border-b border-border px-3 py-1.5 text-xs',
-            feedback.ok
-              ? 'text-emerald-700 dark:text-emerald-300'
-              : 'text-rose-700 dark:text-rose-300'
-          )}
-          data-slot="row-automation-feedback"
-          data-state={feedback.ok ? 'ok' : 'blocked'}
-          role="status"
-        >
-          {feedback.text}
-        </p>
-      ) : null}
-
       <div className="max-h-[520px] min-h-0 flex-1 overflow-y-auto in-data-[block-preview]:max-h-none">
         {openRequest && openRow ? (
           <UpdateRequestSheet
@@ -987,6 +1000,22 @@ export function RowAutomationsWorkbench({
           <RunTimeline nameOf={nameOf} runs={runs} />
         )}
       </div>
+
+      {feedback ? (
+        <p
+          className={cn(
+            'border-t border-border bg-muted/20 px-3 py-2 text-xs',
+            feedback.ok
+              ? 'text-emerald-700 dark:text-emerald-300'
+              : 'text-rose-700 dark:text-rose-300'
+          )}
+          data-slot="row-automation-feedback"
+          data-state={feedback.ok ? 'ok' : 'blocked'}
+          role="status"
+        >
+          {feedback.text}
+        </p>
+      ) : null}
     </aside>
   );
 }

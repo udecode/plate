@@ -108,7 +108,7 @@ function RecordsAiViewsPanel() {
           <EditorFrame>
             <EditorContainer variant="default">
               <Editor
-                className="px-8 pt-4 pb-8"
+                className="px-4 pt-3 pb-6 sm:px-8 sm:pt-4 sm:pb-8"
                 placeholder="Write notes alongside live multi-source linked views..."
                 variant="none"
               />
@@ -148,7 +148,7 @@ export default function RecordsHost({
           <div className="border-b bg-muted/40 px-3 py-1.5">
             <div
               aria-label="Records capabilities"
-              className="flex [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)] sm:[mask-image:none] [&::-webkit-scrollbar]:hidden"
+              className="flex [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)] pr-6 sm:[mask-image:none] sm:pr-0 [&::-webkit-scrollbar]:hidden"
               role="tablist"
             >
               {TABS.map((tab) => {

@@ -278,7 +278,7 @@ function EditableCell({
     return (
       <textarea
         aria-label={`${column.name} for ${row.id}`}
-        className="-mx-1.5 block [field-sizing:content] w-full min-w-28 resize-none overflow-hidden rounded-md border-0 bg-transparent px-1.5 py-1 text-xs leading-snug ring-1 ring-transparent transition-colors outline-none ring-inset hover:ring-border focus:bg-background focus:ring-2 focus:ring-ring/40"
+        className="-mx-1.5 -my-1 block [field-sizing:content] w-full min-w-28 resize-none overflow-hidden rounded-md border-0 bg-transparent px-1.5 py-1 text-xs leading-snug ring-1 ring-transparent transition-colors outline-none ring-inset hover:ring-border focus:bg-background focus:ring-2 focus:ring-ring/40"
         data-slot="database-portal-editable-cell"
         rows={1}
         value={draft}
@@ -304,7 +304,7 @@ function EditableCell({
   return (
     <input
       aria-label={`${column.name} for ${row.id}`}
-      className="-mx-1.5 h-7 w-20 rounded-md border-0 bg-transparent px-1.5 text-right text-xs tabular-nums ring-1 ring-transparent transition-colors outline-none ring-inset hover:ring-border focus:bg-background focus:ring-2 focus:ring-ring/40"
+      className="-mx-1.5 -my-1 h-7 w-20 rounded-md border-0 bg-transparent px-1.5 text-right text-xs tabular-nums ring-1 ring-transparent transition-colors outline-none ring-inset hover:ring-border focus:bg-background focus:ring-2 focus:ring-ring/40"
       data-slot="database-portal-editable-cell"
       inputMode="decimal"
       value={focused ? draft : formattedDisplay}
@@ -325,25 +325,46 @@ function EditableCell({
   );
 }
 
+function idleActionLabel(row: PortalProjectedRow): string {
+  const { status } = row.cells;
+  if (typeof status === 'string') {
+    const lower = status.toLowerCase();
+    if (/submit|pending|review/u.test(lower)) return 'Awaiting approver';
+    if (/approv|done|paid|accept/u.test(lower)) return 'Complete';
+  }
+  return '—';
+}
+
 function RowActions({
   actions,
   onAction,
   row,
+  showIdleLabel = false,
 }: {
   actions: PortalProjectionResult['approvalActions'];
   onAction: (actionId: string) => void;
   row: PortalProjectedRow;
+  showIdleLabel?: boolean;
 }) {
   const available = actions.filter((action) =>
     row.availableActionIds.includes(action.id)
   );
-  if (available.length === 0) return null;
+  if (available.length === 0) {
+    if (!showIdleLabel) return null;
+    return (
+      <div className="flex h-7 items-center justify-end">
+        <span className="text-xs whitespace-nowrap text-muted-foreground">
+          {idleActionLabel(row)}
+        </span>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap justify-end gap-1.5">
       {available.map((action) => (
         <Button
           key={action.id}
-          className="h-7 px-2.5 text-xs"
+          className="h-7 px-2.5 text-xs whitespace-nowrap"
           data-portal-action={action.id}
           size="sm"
           type="button"
@@ -366,6 +387,15 @@ function EmptyRows() {
   );
 }
 
+const PORTAL_ACTIONS_COL_WIDTH = 152;
+
+function portalColWidthPx(column: PortalProjectedColumn, index: number) {
+  if (index === 0) return 140;
+  if (column.kind === 'select') return 84;
+  if (isPortalNumericColumn(column)) return 78;
+  return 156;
+}
+
 function RecordPortalTable({
   onAction,
   onEdit,
@@ -385,20 +415,39 @@ function RecordPortalTable({
   const editableIds = new Set(
     projection.rows.flatMap((row) => row.editableColumns)
   );
-  const hasActions = projection.rows.some(
-    (row) => row.availableActionIds.length > 0
-  );
+  // Keep the Actions column mounted whenever the portal defines approval actions
+  // so submitting the last draft row never collapses the column or shifts layout.
+  const hasActions = projection.approvalActions.length > 0;
   const hasLockedRows = projection.rows.some((row) => !row.canUpdate);
+  const columnWidths = projection.columns.map(portalColWidthPx);
+  const tableMinWidth =
+    columnWidths.reduce((sum, width) => sum + width, 0) +
+    (hasActions ? PORTAL_ACTIONS_COL_WIDTH : 0);
+
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-left text-xs">
+      <table
+        className="w-full table-fixed border-collapse text-left text-xs"
+        style={{ minWidth: `${tableMinWidth}px` }}
+      >
+        <colgroup>
+          {projection.columns.map((column, index) => (
+            <col
+              key={column.id}
+              style={{ width: `${columnWidths[index]}px` }}
+            />
+          ))}
+          {hasActions && (
+            <col style={{ width: `${PORTAL_ACTIONS_COL_WIDTH}px` }} />
+          )}
+        </colgroup>
         <thead>
           <tr className="border-b border-border bg-muted/40 text-muted-foreground">
             {projection.columns.map((column) => (
               <th
                 key={column.id}
                 className={cn(
-                  'px-3 py-2 align-middle font-medium whitespace-nowrap',
+                  'px-2.5 py-2 align-middle font-medium whitespace-nowrap',
                   isPortalNumericColumn(column) && 'text-right'
                 )}
               >
@@ -419,7 +468,7 @@ function RecordPortalTable({
               </th>
             ))}
             {hasActions && (
-              <th className="px-3 py-2 text-right align-middle font-medium">
+              <th className="sticky right-0 z-10 border-l border-border/50 bg-[color-mix(in_oklab,var(--background)_60%,var(--muted))] px-2.5 py-2 text-right align-middle font-medium whitespace-nowrap before:pointer-events-none before:absolute before:inset-y-0 before:-left-4 before:w-4 before:bg-linear-to-l before:from-[color-mix(in_oklab,var(--background)_60%,var(--muted))] before:to-transparent">
                 <span className="flex h-4 items-center justify-end leading-4">
                   Actions
                 </span>
@@ -432,7 +481,7 @@ function RecordPortalTable({
             <tr
               key={row.id}
               className={cn(
-                'border-b border-border last:border-b-0',
+                'group/portal-row border-b border-border last:border-b-0',
                 row.canUpdate ? 'hover:bg-muted/20' : 'bg-muted/10'
               )}
               data-portal-row={row.id}
@@ -444,7 +493,7 @@ function RecordPortalTable({
                   <td
                     key={column.id}
                     className={cn(
-                      'px-3 py-1.5 align-middle',
+                      'px-2.5 py-2.5 align-middle leading-snug',
                       idx === 0 && 'font-medium',
                       numericCol && 'text-right'
                     )}
@@ -483,10 +532,18 @@ function RecordPortalTable({
                 );
               })}
               {hasActions && (
-                <td className="px-3 py-1.5">
+                <td
+                  className={cn(
+                    'sticky right-0 z-10 border-l border-border/50 px-2.5 py-2.5 align-middle before:pointer-events-none before:absolute before:inset-y-0 before:-left-4 before:w-4 before:bg-linear-to-l before:to-transparent',
+                    row.canUpdate
+                      ? 'bg-background before:from-background group-hover/portal-row:bg-[color-mix(in_oklab,var(--background)_80%,var(--muted))]'
+                      : 'bg-[color-mix(in_oklab,var(--background)_90%,var(--muted))] before:from-[color-mix(in_oklab,var(--background)_90%,var(--muted))]'
+                  )}
+                >
                   <RowActions
                     actions={projection.approvalActions}
                     row={row}
+                    showIdleLabel
                     onAction={(actionId) => onAction(row.id, actionId)}
                   />
                 </td>
@@ -635,13 +692,13 @@ export function PortalViewAsBar({
       )}
       data-slot="database-portal-view-as"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-muted-foreground">
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 text-xs font-medium text-muted-foreground">
           View as
         </span>
         <div
           aria-label="View as"
-          className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-border/60 bg-muted/50 p-0.5"
+          className="flex max-w-full [scrollbar-width:none] flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-muted/50 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] p-0.5 sm:[mask-image:none] [&::-webkit-scrollbar]:hidden"
           role="radiogroup"
         >
           {personas.map((item) => {
@@ -651,7 +708,7 @@ export function PortalViewAsBar({
                 key={item.actor.id}
                 aria-checked={selected}
                 className={cn(
-                  'inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors',
+                  'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors',
                   selected
                     ? 'bg-background text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -669,9 +726,6 @@ export function PortalViewAsBar({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 font-medium capitalize">
-            {persona.actor.isOwner ? 'Owner' : persona.actor.role}
-          </span>
           <span
             className="inline-flex h-6 items-center gap-1 rounded-md border border-border px-2"
             data-portal-row-scope={diagnostics.rowOwnerBypass ? 'all' : 'own'}

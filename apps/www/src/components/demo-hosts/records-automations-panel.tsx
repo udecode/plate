@@ -132,6 +132,9 @@ function RowAutomationsDemoWorkbench({
   const ownerColumnIdx = preset.columns.findIndex(
     (column) => column.key === 'owner'
   );
+  const statusColumnIdx = preset.columns.findIndex(
+    (column) => column.kind === 'status'
+  );
 
   return (
     <EditorRoot editor={editor}>
@@ -142,7 +145,7 @@ function RowAutomationsDemoWorkbench({
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
           <div
             aria-label="View as"
-            className="flex max-w-full [scrollbar-width:none] flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-muted/40 p-0.5 [&::-webkit-scrollbar]:hidden"
+            className="flex max-w-full [scrollbar-width:none] flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-muted/40 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] p-0.5 pr-4 sm:[mask-image:none] sm:pr-0.5 [&::-webkit-scrollbar]:hidden"
             role="radiogroup"
           >
             {ROW_AUTOMATIONS_PEOPLE.map((person) => {
@@ -199,13 +202,17 @@ function RowAutomationsDemoWorkbench({
                 <EditorContainer variant="default">
                   <Editor
                     className={cn(
-                      'px-4 pt-3 pb-6 sm:px-6 sm:pb-8 [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:overflow-hidden [&_table]:rounded-lg [&_table]:border [&_table]:border-border [&_:is(td,th)]:px-2.5 [&_:is(td,th)]:py-2 [&_td]:align-top [&_td]:text-xs [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground [&_tr:first-child_:is(th,td)]:before:border-t-0 [&_tr:last-child_:is(th,td)]:before:border-b-0 @max-5xl:[&_:is(th,td):first-child]:min-w-[9.5rem] [&_:is(th,td):first-child]:before:border-s-0 [&_:is(th,td):last-child]:min-w-[11rem] [&_:is(th,td):last-child]:before:border-e-0',
+                      'px-4 pt-3 pb-6 sm:px-6 sm:pb-8 [&_table]:w-full [&_table]:min-w-[46rem] [&_table]:table-fixed [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:overflow-hidden [&_table]:rounded-lg [&_table]:border [&_table]:border-border [&_:is(td,th)]:px-2.5 [&_:is(td,th)]:py-2 [&_td]:align-top [&_td]:text-xs [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground [&_tr:first-child_:is(th,td)]:before:border-t-0 [&_tr:last-child_:is(th,td)]:before:border-b-0 [&_:is(th,td):first-child]:w-[9.5rem] [&_:is(th,td):first-child]:before:border-s-0 [&_:is(th,td):nth-child(5)]:w-24 [&_:is(th,td):last-child]:before:border-e-0',
                       currencyColumnIdx === 1 &&
-                        '[&_:is(th,td):nth-child(2)]:text-right [&_:is(th,td):nth-child(2)]:whitespace-nowrap [&_td:nth-child(2)]:tabular-nums',
+                        '[&_:is(th,td):nth-child(2)]:w-24 [&_:is(th,td):nth-child(2)]:text-right [&_:is(th,td):nth-child(2)]:whitespace-nowrap [&_td:nth-child(2)]:tabular-nums',
                       currencyColumnIdx === 2 &&
-                        '[&_:is(th,td):nth-child(3)]:text-right [&_:is(th,td):nth-child(3)]:whitespace-nowrap [&_td:nth-child(3)]:tabular-nums',
+                        '[&_:is(th,td):nth-child(2)]:w-36 [&_:is(th,td):nth-child(3)]:w-24 [&_:is(th,td):nth-child(3)]:text-right [&_:is(th,td):nth-child(3)]:whitespace-nowrap [&_td:nth-child(3)]:tabular-nums',
+                      statusColumnIdx === 2 &&
+                        '[&_:is(th,td):nth-child(3)]:w-32',
+                      statusColumnIdx === 3 &&
+                        '[&_:is(th,td):nth-child(4)]:w-32',
                       ownerColumnIdx === 3 &&
-                        '[&_td:nth-child(4)]:whitespace-nowrap'
+                        '[&_:is(th,td):nth-child(4)]:w-24 [&_td:nth-child(4)]:whitespace-nowrap'
                     )}
                     variant="none"
                   />
