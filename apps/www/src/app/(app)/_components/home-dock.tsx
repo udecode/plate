@@ -13,6 +13,7 @@ import {
   type HomeAppId,
   HomeAppMark,
   type HomeLocale,
+  HomeProBadge,
   isHomeProApp,
 } from './home-apps';
 
@@ -47,7 +48,8 @@ function DockButton({
       aria-label={label}
       aria-selected={active}
       className={cn(
-        'group/dock relative flex min-h-11 w-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:w-[calc(20%-0.5rem)] max-sm:first:snap-start max-sm:last:snap-end md:w-[4.125rem] md:pt-2 md:pb-2.5 lg:w-[4.75rem] lg:px-1.5',
+        'group/dock relative flex min-h-11 w-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:first:snap-start max-sm:last:snap-end md:w-[4.125rem] md:pt-2 md:pb-2.5 lg:w-[4.75rem] lg:px-1.5',
+        pro ? 'max-sm:w-[calc(17.5%-0.45rem)]' : 'max-sm:w-[calc(20%-0.5rem)]',
         active
           ? 'bg-muted text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted'
@@ -208,8 +210,11 @@ export function HomeDock({
           ))}
           <span
             aria-hidden
-            className="h-5 w-px shrink-0 bg-border sm:mx-0.5 md:h-6"
-          />
+            className="flex shrink-0 items-center gap-1 pl-0.5 sm:mx-0.5 sm:gap-1.5"
+          >
+            <span className="h-5 w-px bg-border md:h-6" />
+            <HomeProBadge className="bg-muted/60 px-1 text-[9.5px] sm:px-1.5 sm:text-[10px]" />
+          </span>
           {HOME_PRO_APPS.map((app) => (
             <DockButton
               key={app.id}

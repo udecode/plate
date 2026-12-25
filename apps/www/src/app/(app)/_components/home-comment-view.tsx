@@ -413,7 +413,7 @@ export function HomeCommentView() {
         id={threadId}
         mentionHandle="@Maya"
         messages={messages}
-        participants={['Maya Chen', 'Devon Brooks', 'Ana Ruiz']}
+        participants={['Maya Chen', 'Devon Brooks']}
         renderMessage={(message) =>
           message.id === AGENT_REDLINE_MESSAGE.id ? (
             <RedlineMessage status={redline} onChange={setRedline} />

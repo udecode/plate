@@ -263,7 +263,7 @@ function GlimpseReactions({
 }
 
 export function CommentGlimpse() {
-  const [, first, second] = HOME_COMMENT_THREAD;
+  const [first, second] = HOME_COMMENT_THREAD;
 
   return (
     <div className="flex h-full flex-col gap-1.5 bg-muted/40 p-2.5 dark:bg-muted/15 lg:[@container(max-height:128px)]:gap-1 lg:[@container(max-height:128px)]:p-2">

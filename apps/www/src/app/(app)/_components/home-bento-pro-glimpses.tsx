@@ -194,9 +194,30 @@ export function PaperGlimpse({
   );
 }
 
-const AGENT_TIERS = [
-  { price: '$15', tier: 'Standard' },
-  { price: '$39', tier: 'Growth' },
+const AGENT_CHECKLIST = [
+  {
+    badge: 'Done',
+    badgeClass:
+      'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300',
+    done: true,
+    owner: 'Maya',
+    title: 'Wave 1 internal dogfood',
+  },
+  {
+    badge: 'Active',
+    badgeClass:
+      'bg-amber-500/10 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300',
+    done: false,
+    owner: 'Priya',
+    title: '50k-row hydration < 4s',
+  },
+  {
+    badge: 'Todo',
+    badgeClass: 'bg-muted text-muted-foreground',
+    done: false,
+    owner: 'Elena',
+    title: 'Cut over 42 pilot accounts',
+  },
 ] as const;
 
 export function AgentGlimpse({
@@ -221,17 +242,11 @@ export function AgentGlimpse({
             comfortable ? 'text-xs' : 'text-[11px]'
           )}
         >
-          Q4 Launch Spec
+          Northwind Q4 Spec
         </span>
         <span className="ml-auto inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full border bg-background px-1.5 text-[10px] leading-none font-medium text-muted-foreground">
           <span className="size-1.5 rounded-full bg-emerald-500" />
-          <span>
-            MCP
-            <span className="sm:max-md:hidden lg:max-xl:hidden">
-              {' '}
-              · pricing
-            </span>
-          </span>
+          <span>Live Block</span>
         </span>
       </div>
       <div
@@ -247,58 +262,65 @@ export function AgentGlimpse({
               comfortable ? 'text-xs leading-4' : 'text-[11px] leading-4'
             )}
           >
-            Pricing calculator
+            Launch checklist
           </span>
           <span
             className={cn(
-              'shrink-0 rounded-[5px] bg-muted px-1.5 leading-4 font-medium tabular-nums',
-              comfortable ? 'text-xs' : 'text-[10px] lg:max-xl:hidden'
+              'shrink-0 rounded-[5px] bg-muted px-1.5 leading-4 font-medium text-muted-foreground tabular-nums',
+              comfortable ? 'text-xs' : 'text-[10px]'
             )}
           >
-            5 seats
+            1/4 done
           </span>
         </div>
         <div className="relative h-1 rounded-full bg-muted">
-          <span className="absolute inset-y-0 left-0 w-2/5 rounded-full bg-foreground" />
-          <span className="absolute top-1/2 left-2/5 size-2.5 -translate-1/2 rounded-full border-2 border-foreground bg-background" />
+          <span className="absolute inset-y-0 left-0 w-1/4 rounded-full bg-foreground" />
         </div>
-        <div
+        <ul
           className={cn(
-            'space-y-1 border-y py-1.5 leading-4 text-muted-foreground tabular-nums',
-            comfortable
-              ? 'block text-xs'
-              : 'hidden text-[10px] lg:[@container(min-height:170px)]:block'
+            'space-y-1 leading-4',
+            comfortable ? 'text-xs' : 'text-[10.5px]'
           )}
         >
-          {AGENT_TIERS.map(({ price, tier }) => (
-            <div key={tier} className="flex justify-between">
-              <span>{tier}</span>
-              <span>{price}/seat</span>
-            </div>
-          ))}
-        </div>
-        <div
-          className={cn(
-            'flex items-baseline justify-between gap-2 leading-4 text-muted-foreground tabular-nums',
-            comfortable ? 'text-xs' : 'text-[10px]'
-          )}
-        >
-          <span className="truncate">
-            Growth · $39
-            <span className="sm:max-md:hidden lg:max-xl:hidden">/seat</span>
-          </span>
-          <span className="shrink-0">
-            <span
+          {AGENT_CHECKLIST.map((item, index) => (
+            <li
+              key={item.title}
               className={cn(
-                'font-semibold tracking-tight text-foreground',
-                comfortable ? 'text-base' : 'text-[15px]'
+                'flex items-center gap-1.5',
+                index === 2 &&
+                  !comfortable &&
+                  'hidden lg:[@container(min-height:170px)]:flex'
               )}
             >
-              $195
-            </span>
-            /mo
-          </span>
-        </div>
+              <span
+                className={cn(
+                  'flex size-3 shrink-0 items-center justify-center rounded-[3px] text-[8px]',
+                  item.done
+                    ? 'bg-foreground text-background'
+                    : 'border border-border bg-background'
+                )}
+              >
+                {item.done ? '✓' : ''}
+              </span>
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate',
+                  item.done && 'text-muted-foreground line-through'
+                )}
+              >
+                {item.title}
+              </span>
+              <span
+                className={cn(
+                  'shrink-0 rounded-[4px] px-1 py-px text-[9.5px] leading-3.5 font-medium',
+                  item.badgeClass
+                )}
+              >
+                {item.badge}
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );

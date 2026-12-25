@@ -149,16 +149,6 @@ export type HomeThreadMessage = Readonly<{
 export const HOME_COMMENT_THREAD: readonly HomeThreadMessage[] = [
   {
     attachments: [],
-    author: 'Devon Brooks',
-    id: 'c-0',
-    initials: 'DB',
-    reactions: [],
-    role: 'Deal Desk',
-    text: 'Opposing counsel will drop the fixed $250,000 cap if we tie it to fees.',
-    timestamp: '1h ago',
-  },
-  {
-    attachments: [],
     author: 'Maya Chen',
     id: 'c-1',
     initials: 'MC',
@@ -168,7 +158,7 @@ export const HOME_COMMENT_THREAD: readonly HomeThreadMessage[] = [
       { count: 1, emoji: '👀', mine: false },
     ],
     role: 'General Counsel',
-    text: '@Devon the 2x super-cap needs CFO sign-off before we send the redline. Can you attach the exposure model?',
+    text: '@Devon 2x super-cap needs CFO sign-off. Can you attach the exposure model?',
     timestamp: '12m ago',
   },
   {
@@ -176,20 +166,10 @@ export const HOME_COMMENT_THREAD: readonly HomeThreadMessage[] = [
     author: 'Devon Brooks',
     id: 'c-2',
     initials: 'DB',
-    reactions: [{ count: 2, emoji: '🔥', mine: true }],
+    reactions: [],
     role: 'Deal Desk',
-    text: 'Attached. Worst case is 1.4x annual fees, inside the super-cap.',
+    text: 'Attached, 1.4x max fees. @Maya CFO approved, ready to send.',
     timestamp: '4m ago',
-  },
-  {
-    attachments: [],
-    author: 'Ana Ruiz',
-    id: 'c-3',
-    initials: 'AR',
-    reactions: [{ count: 1, emoji: '👍', mine: false }],
-    role: 'CFO',
-    text: 'Approved at 1.4x. @Maya send the redline once you sign off.',
-    timestamp: '1m ago',
   },
 ];
 

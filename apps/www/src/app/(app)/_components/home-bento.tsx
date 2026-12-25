@@ -22,6 +22,7 @@ import {
   HomeAppMark,
   HomeDocsPresenceStack,
   type HomeLocale,
+  HomeProBadge,
   isHomeProApp,
 } from './home-apps';
 import {
@@ -76,6 +77,7 @@ function TileHeader({
       <h3 className="shrink-0 text-[13px] font-semibold tracking-tight">
         {app.label[locale]}
       </h3>
+      {pro && <HomeProBadge />}
       <p
         className={cn(
           'min-w-0 flex-1 truncate text-xs text-muted-foreground',

@@ -124,7 +124,7 @@ export const HOME_PRO_APPS: ReadonlyArray<
     },
   },
   {
-    brief: { cn: '修订与 DOCX 往返', en: 'Redlines and DOCX' },
+    brief: { cn: '修订与 DOCX 往返', en: 'Redlines, DOCX' },
     id: 'paper',
     label: { cn: 'Paper', en: 'Paper' },
     value: {
@@ -133,7 +133,7 @@ export const HOME_PRO_APPS: ReadonlyArray<
     },
   },
   {
-    brief: { cn: 'Live Blocks 与 MCP Apps', en: 'Live Blocks, MCP' },
+    brief: { cn: 'Live Blocks 与 MCP Apps', en: 'Live Blocks' },
     id: 'agent',
     label: { cn: 'Agent', en: 'Agent' },
     value: {
@@ -414,6 +414,21 @@ export function HomeAppMark({
         id={id}
         strokeWidth={2}
       />
+    </span>
+  );
+}
+
+/** Compact Pro pill shared across overview cards, dock, stage bar, and bridges. */
+export function HomeProBadge({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex h-4 shrink-0 items-center rounded-[5px] border border-border/80 bg-background px-1.5 text-[10px] leading-none font-medium tracking-tight text-muted-foreground',
+        className
+      )}
+      data-slot="home-pro-badge"
+    >
+      Pro
     </span>
   );
 }

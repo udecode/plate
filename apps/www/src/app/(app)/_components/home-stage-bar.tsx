@@ -19,6 +19,7 @@ import {
   HomeAppMark,
   HomeDocsPresenceStack,
   type HomeLocale,
+  HomeProBadge,
   isHomeProApp,
 } from './home-apps';
 import { HomeCopyButton } from './home-copy-button';
@@ -85,6 +86,7 @@ export function StageBar({
         <h2 className="shrink-0 text-sm font-semibold tracking-tight whitespace-nowrap">
           {meta.label[locale]}
         </h2>
+        {isHomeProApp(app) && <HomeProBadge />}
         <p className="hidden min-w-0 flex-1 truncate text-sm text-muted-foreground md:block">
           {meta.value[locale]}
         </p>

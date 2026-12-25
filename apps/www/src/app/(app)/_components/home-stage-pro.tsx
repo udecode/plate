@@ -12,6 +12,7 @@ import {
   type HomeAppId,
   HomeAppMark,
   type HomeLocale,
+  HomeProBadge,
 } from './home-apps';
 import {
   AgentGlimpse,
@@ -111,6 +112,7 @@ export function ProBridgeBar({
       >
         <HomeAppMark className="size-3.5" id={bridge.target} />
         {copy.cta}
+        <HomeProBadge />
         <ArrowRightIcon className="size-3 text-muted-foreground" />
       </button>
     </div>
