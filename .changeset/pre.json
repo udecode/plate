@@ -152,6 +152,7 @@
     "fix-plugin-injection-domspec-parity",
     "fix-prod-caret-static-node-selection-dnd",
     "fix-react-plugin-configure-order",
+    "fix-react-plugin-slot-precedence",
     "fix-safari-node-selection-ime",
     "fix-single-block-enter-and-paste",
     "fix-soft-keyboard-reveal-desktop-scroll",

@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.157
+
+### Patch Changes
+
+- [`394fa1d`](https://github.com/udecode/plate/commit/394fa1db63783809a156bd05b5fd3b21379f792d) by [@zbeyens](https://github.com/zbeyens) – Fix `toReactPlugin().configure()` slot precedence so newly added `wrapContent` slots preserve plugin registration order before later plugins with default slots.
+
 ## 54.0.0-beta.156
 
 ### Patch Changes
