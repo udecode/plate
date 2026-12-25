@@ -699,7 +699,6 @@
       "TS18046 | const result = lane.promote({ history: 'isolate', scope: 'all' });",
       "TS18046 | lane.promote({ scope: 'stable', selection: 'after' });",
       "TS2304 | for await (const delta of streamLocalModel(prompt, { signal })) {",
-      "TS2305 | import { aiVisibilityFilter } from '@/components/editor/ai-config';",
       "TS2307 | import { createAnthropic } from '@ai-sdk/anthropic';",
       "TS2322 | {lane.stablePrefix}",
       "TS2339 | const promoted = commit.annotation(speculativePromotion);",
