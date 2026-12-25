@@ -429,6 +429,30 @@ function installSuggestBreakOverride(ctx: AuthoredTxContext): void {
       );
       ctx.redirectedSelection = null;
     }
+    const afterSel = ctx.tx.selection();
+    if (
+      !opts?.at &&
+      afterSel?.kind === 'text' &&
+      (comparePaths(afterSel.anchor.path, afterSel.focus.path) !== 0 ||
+        afterSel.anchor.offset !== afterSel.focus.offset)
+    ) {
+      const nextPt = isInlineReviewMode(ctx)
+        ? applyInlineRangeDelete(
+            ctx,
+            afterSel.anchor,
+            afterSel.focus,
+            selRoot,
+            true
+          )
+        : recordExpandedRangeDelete(
+            ctx,
+            afterSel.anchor,
+            afterSel.focus,
+            selRoot
+          );
+      ctx.origSetSelection(makeCollapsedTextSel(nextPt, selRoot));
+      ctx.redirectedSelection = null;
+    }
     next(tx, opts);
   });
 }

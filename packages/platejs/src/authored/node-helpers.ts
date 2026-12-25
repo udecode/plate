@@ -129,6 +129,9 @@ export function isVoidElementLike(
           : undefined;
       if (elSpec && Boolean(elSpec.void)) return true;
     }
+    if (editor.state.schema.nodes.has(node.type)) {
+      return false;
+    }
   }
   return (
     node.children.length === 1 &&

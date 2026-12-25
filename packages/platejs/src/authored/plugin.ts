@@ -34,6 +34,7 @@ import {
   DEFAULT_AUTHORED_OPTIONS,
   suggestionColorOf,
 } from './contracts';
+import { resolveAuthoredDecisions } from './decide/resolve';
 import { proposeAuthoredComparison } from './diff-propose/propose-comparison';
 import { inspectAuthoredParts } from './inspect/inspect-parts';
 import { compositionPoint } from './node-helpers';
@@ -59,6 +60,7 @@ import {
 import { createReviewApi } from './review/review-api';
 import { subscribeAuthoredChanges } from './review/subscribe';
 import type {
+  AuthoredChange,
   AuthoredChangeDetails,
   AuthoredChangeGroup,
   AuthoredChangeMember,
@@ -89,6 +91,24 @@ const AUTHORED_RUNTIMES = new WeakMap<
   ReturnType<typeof createAuthoredEditorRuntime>
 >();
 
+const decideAllInlineChanges = (
+  editor: Editor,
+  listAllChanges: () => readonly AuthoredChange[],
+  action: 'accept' | 'reject'
+): void => {
+  for (let pass = 0; pass < 8; pass += 1) {
+    const pending = listAllChanges();
+    if (pending.length === 0) break;
+    resolveAuthoredDecisions(
+      editor,
+      AuthoredPlugin,
+      { action, changes: pending },
+      'decide'
+    );
+    if (listAllChanges().length >= pending.length) break;
+  }
+};
+
 const createAuthoredEditorRuntime = (editor: Editor) => {
   const getPort = () =>
     editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
@@ -97,6 +117,10 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
   const review = createReviewApi(editor, cache);
   return {
     ...review,
+    acceptAll: () => {
+      review.acceptAll();
+      decideAllInlineChanges(editor, listAllChanges, 'accept');
+    },
     details: (id: string): AuthoredChangeDetails | null => {
       const change = review.change(id);
       return change
@@ -207,26 +231,20 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
     },
     rejectAll: () => {
       const port = getPort();
-      if (!port) return;
-      const visible = readVisibleEditorSuggestions(editor);
-      if (visible.length === 0) return;
-      if (
-        visible.length ===
-        readSuggestionsFromValue(getRawDocumentValue(editor)).length
-      ) {
-        port.rejectAll();
+      const visible = port ? readVisibleEditorSuggestions(editor) : [];
+      if (port && visible.length > 0) {
+        const all =
+          visible.length ===
+          readSuggestionsFromValue(getRawDocumentValue(editor)).length;
+        if (all) port.rejectAll();
         for (const s of visible) {
-          recordAuthoredOutcome(editor, s.id, 'rejected');
-          recordAuthoredOutcome(editor, s.groupId, 'rejected');
-        }
-        return;
-      }
-      for (const item of visible) {
-        if (port.rejectSuggestion(item.id)) {
-          recordAuthoredOutcome(editor, item.id, 'rejected');
-          recordAuthoredOutcome(editor, item.groupId, 'rejected');
+          if (all || port.rejectSuggestion(s.id)) {
+            recordAuthoredOutcome(editor, s.id, 'rejected');
+            recordAuthoredOutcome(editor, s.groupId, 'rejected');
+          }
         }
       }
+      decideAllInlineChanges(editor, listAllChanges, 'reject');
     },
     rejectSuggestion: (id: string) => {
       const visible = readVisibleEditorSuggestions(editor);

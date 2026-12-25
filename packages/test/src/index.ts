@@ -39,6 +39,7 @@ export {
   voidChildren,
 } from 'platejs/testing';
 
+export { runKernelLaws } from './laws/kernel-laws';
 export {
   createEditorInteractionFsmSpec,
   type EditorInteractionFsmAction,
@@ -49,6 +50,16 @@ export {
   type StateMachineInvariant,
   type StateMachineSpec,
 } from './laws/state-machine-bfs';
+export {
+  ALL_KERNEL_LAWS,
+  type KernelLawActionKind,
+  type KernelLawId,
+  type KernelLawReport,
+  type KernelLawRunOptions,
+  type KernelLawStats,
+  type KernelLawViolation,
+  type LawException,
+} from './laws/types';
 
 /**
  * Create a headless Plate editor initialized from a hyperscript test fixture.

@@ -85,6 +85,23 @@ export const coversWholeRoot = (
   );
 };
 
+const resetRootToDefaultBlock = (
+  draft: TxDraft,
+  count: number,
+  defaultType: string,
+  normRoot?: string
+): void => {
+  removeNodes(draft, RAW_ROOT_PATH, 0, count, normRoot);
+  insertNodes(
+    draft,
+    RAW_ROOT_PATH,
+    0,
+    [{ children: [{ text: '' }], type: defaultType }],
+    normRoot
+  );
+  setCollapsedSelection(draft, { offset: 0, path: [0, 0] }, normRoot);
+};
+
 export const resetWholeRootBlock = (draft: TxDraft, root?: string): void => {
   const normRoot = normalizeRoot(root);
   const defaultType = getDefaultBlockType(draft);
@@ -93,15 +110,7 @@ export const resetWholeRootBlock = (draft: TxDraft, root?: string): void => {
     kids.some((c) => isElementNode(c) && isTableType(c.type)) &&
     kids.every((c) => !collectNodeText(c).length)
   ) {
-    removeNodes(draft, RAW_ROOT_PATH, 0, kids.length, normRoot);
-    insertNodes(
-      draft,
-      RAW_ROOT_PATH,
-      0,
-      [{ children: [{ text: '' }], type: defaultType }],
-      normRoot
-    );
-    setCollapsedSelection(draft, { offset: 0, path: [0, 0] }, normRoot);
+    resetRootToDefaultBlock(draft, kids.length, defaultType, normRoot);
     return;
   }
   if (kids.length !== 1) return;
@@ -120,8 +129,19 @@ export const resetWholeRootBlock = (draft: TxDraft, root?: string): void => {
       break;
     }
     nodesUnwrap(draft.txHandle, { at: [0], root: normRoot });
+    if (getNode(draft, firstBlockPath, normRoot) === top) break;
   }
   const kept = getNode(draft, firstBlockPath, normRoot);
+  if (
+    isElementNode(kept) &&
+    !draft.activeSchema.isVoid(kept.type) &&
+    !isTableType(kept.type) &&
+    !collectNodeText(kept).length &&
+    kept.children.some(isElementNode)
+  ) {
+    resetRootToDefaultBlock(draft, 1, defaultType, normRoot);
+    return;
+  }
   if (
     isElementNode(kept) &&
     !draft.activeSchema.isVoid(kept.type) &&

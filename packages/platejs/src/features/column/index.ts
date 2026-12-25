@@ -1003,14 +1003,37 @@ export const BaseColumnGroupPlugin =
       }),
       provide(correctionFacet, {
         correct: ({ entry: [node, path], root: rawRoot, tx }) => {
-          if (
-            !isElementNode(node) ||
-            node.type !== 'columnGroup' ||
-            path.length < 2
-          ) {
-            return;
-          }
+          if (!isElementNode(node) || node.type !== 'columnGroup') return;
           const root = typeof rawRoot === 'string' ? rawRoot : undefined;
+          if (node.children.length < 2) {
+            const hasAuthored =
+              (Array.isArray(node.authored) && node.authored.length > 0) ||
+              node.children.some(
+                (c) =>
+                  isElementNode(c) &&
+                  Array.isArray(c.authored) &&
+                  c.authored.length > 0
+              );
+            const index = path.at(-1);
+            if (!hasAuthored && index !== undefined) {
+              const parent = path.slice(0, -1);
+              const surviving =
+                node.children.length === 1 && isElementNode(node.children[0])
+                  ? node.children[0].children
+                  : [];
+              nodesReplaceChildren(tx, [], {
+                at: parent,
+                count: 1,
+                index,
+                root,
+              });
+              if (surviving.length > 0) {
+                nodesInsert(tx, surviving, { at: [...parent, index], root });
+              }
+              return;
+            }
+          }
+          if (path.length < 2) return;
           const column = nodesAbove(tx, { at: path, root, type: 'column' });
           if (!column) return;
           const parent = path.slice(0, -1);

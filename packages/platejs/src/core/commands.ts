@@ -29,7 +29,7 @@ import {
   trySelectionRoot,
 } from './selection-root';
 import { normalizeRoot } from './step-validate';
-import type { Range } from './tree';
+import { pointEquals, type Range } from './tree';
 import { isPointLike, isRangeExpanded, isRangeLike } from './tx-delete';
 import { getTxDraft, TX_SURFACE_EDITOR } from './tx-internal';
 import {
@@ -171,12 +171,34 @@ const txEditor = (tx: Transaction, d = getTxDraft(tx)): Editor | undefined =>
 const lowerTextCmdInput = (
   ed: Editor,
   tx: Transaction,
-  raw: unknown
+  raw: unknown,
+  name?: string
 ): unknown => {
   const scope = getTxScope(tx);
   const sr = scope?.defaultRoot ?? ed.state.root;
   if (isObj(raw) && raw.at !== undefined) {
     const { at } = raw;
+    if (
+      name === 'delete' &&
+      raw.hanging === undefined &&
+      raw.offset === undefined &&
+      raw.length === undefined &&
+      (raw.direction !== undefined || raw.reverse !== undefined) &&
+      isRangeLike(at)
+    ) {
+      const sel = tx.selection();
+      const atRoot = trySelectionRoot(at);
+      if (
+        sel?.kind === 'text' &&
+        (atRoot === undefined ||
+          normalizeRoot(atRoot) === normalizeRoot(sel.root)) &&
+        pointEquals(at.anchor, sel.anchor) &&
+        pointEquals(at.focus, sel.focus)
+      ) {
+        const { at: _ignored, ...rest } = raw;
+        return rest;
+      }
+    }
     if (Array.isArray(at) || isRangeLike(at) || isPointLike(at)) return raw;
     if (!isObj(at) && !isString(at)) return BLOCKED_CMD;
     const r =
@@ -245,7 +267,7 @@ const runBuiltinTxCommand = <In, Out>(
   const rt = name !== 'toggleMark' ? surfaceRt : undefined;
   const normalizedRaw =
     name === 'insertText' || name === 'delete'
-      ? lowerTextCmdInput(ed, targetTx, raw)
+      ? lowerTextCmdInput(ed, targetTx, raw, name)
       : name.endsWith('Nodes')
         ? lowerNodeCmdInput(ed, targetTx, raw)
         : raw;

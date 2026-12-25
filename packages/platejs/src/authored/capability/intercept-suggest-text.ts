@@ -307,10 +307,12 @@ export function createSuggestTextCoreHandlers(ctx: AuthoredTxContext) {
       );
       if (inline && allStruckOrVoid) {
         ctx.session.allowInternalInlineAuthored = true;
+        const insertMark = makeInlineMark(ctx, 'insert');
         const newPara: ElementNode = {
+          authored: [insertMark],
           children: [
             {
-              authored: [makeInlineMark(ctx, 'insert')],
+              authored: [insertMark],
               text: pathOrText,
             },
           ],
