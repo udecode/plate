@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.159
+
+### Patch Changes
+
+- [`effce3d`](https://github.com/udecode/plate/commit/effce3d16a9bab701a632e5dbec72be71cf25469) by [@zbeyens](https://github.com/zbeyens) – Enforce upfront option, limit, `lossPolicy`, and pending-suggestion `projection` validation across `parseHtml`, `serializeHtml`, and `serializePlainText`, and restore `lossPolicy: 'reject'` as the default for standalone `parseHtml`.
+
+- [`8410f3c`](https://github.com/udecode/plate/commit/8410f3c6441219f4e351c87dff0282703b318f4e) by [@zbeyens](https://github.com/zbeyens) – Fix `ArrowDown` and `ArrowUp` in `LiveMarkdownPlugin` tables to move vertically by column and skip the hidden delimiter row
+
 ## 54.0.0-beta.158
 
 ### Patch Changes
