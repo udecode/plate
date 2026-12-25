@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/55cdb5e71831c2052b86191f6e72096da93cbeed/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Add `setModelSelection` to `BrowserHandle` in `platejs/testing` to update or clear model selection without focusing the editable element. ([`7dc4756`](https://github.com/udecode/plate/commit/7dc47562a0a8a69d67ed5daef117b7cdb0e7bc38))\n\n[`v54.0.0-beta.157...v54.0.0-beta.158`](https://github.com/udecode/plate/compare/v54.0.0-beta.157...v54.0.0-beta.158) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-25",
+    "packageTag": "platejs@54.0.0-beta.158",
+    "tag": "v54.0.0-beta.158",
+    "title": "v54.0.0-beta.158",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5577",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.158"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/19656512bc3a79329b2dfb6cfc7cee3a670e5bf4/packages/platejs/CHANGELOG.md",
     "content": "`platejs`\n\n### Bug Fixes\n\n- Fix `toReactPlugin().configure()` slot precedence so newly added `wrapContent` slots preserve plugin registration order before later plugins with default slots. ([`394fa1d`](https://github.com/udecode/plate/commit/394fa1db63783809a156bd05b5fd3b21379f792d))\n\n[`v54.0.0-beta.156...v54.0.0-beta.157`](https://github.com/udecode/plate/compare/v54.0.0-beta.156...v54.0.0-beta.157) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
