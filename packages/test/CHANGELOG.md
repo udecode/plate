@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.163
+
+### Patch Changes
+
+- [`f9cec78`](https://github.com/udecode/plate/commit/f9cec78d6e28878562b4203acb55821ece940bbc) by [@natamox](https://github.com/natamox) – Export `runKernelLaws` and `ALL_KERNEL_LAWS` for universal 12-law headless kernel verification across 2-block matrices and schema-derived Swarm documents.
+
 ## 54.0.0-beta.162
 
 ## 54.0.0-beta.161
