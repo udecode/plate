@@ -223,6 +223,7 @@ function PendingQuestionnaireForm({
         'flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 shadow-xs',
         className
       )}
+      data-primary-action={isLast ? 'submit' : undefined}
       data-slot="agent-starter-questionnaire"
       data-state="pending"
       noValidate
@@ -386,13 +387,15 @@ function PendingQuestionnaireForm({
             Dismiss
           </Button>
         ) : null}
-        <span className="ms-auto hidden text-xs text-muted-foreground sm:inline">
-          Press a letter to pick · Enter to continue
-        </span>
+        {isFirst && !onDismiss ? (
+          <span className="ms-auto hidden text-xs whitespace-nowrap text-muted-foreground sm:inline">
+            Press a letter · Enter
+          </span>
+        ) : null}
         {isLast ? (
           <Button
             key="submit"
-            className="ms-auto sm:ms-0"
+            className="ms-auto"
             disabled={disabled}
             size="sm"
             type="submit"
@@ -402,7 +405,9 @@ function PendingQuestionnaireForm({
         ) : (
           <Button
             key="next"
-            className="ms-auto sm:ms-0"
+            className={cn(
+              isFirst && !onDismiss ? 'ms-auto sm:ms-0' : 'ms-auto'
+            )}
             disabled={disabled}
             size="sm"
             type="button"

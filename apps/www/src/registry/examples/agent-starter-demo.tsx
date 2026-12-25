@@ -5,6 +5,7 @@ import * as React from 'react';
 import { AgentStarterWorkspace } from '@/registry/components/editor/agent-starter';
 
 import {
+  buildOfflineQuestionnaireReply,
   buildOfflineStarterReply,
   createDefaultStarterWorkspaceState,
   STARTER_MODELS,
@@ -25,6 +26,7 @@ export function AgentStarterDemo() {
         initialPrompt={STARTER_PROMPT}
         initialState={initialState}
         models={STARTER_MODELS}
+        offlineQuestionnaireReply={buildOfflineQuestionnaireReply}
         offlineReply={buildOfflineStarterReply}
         refSources={STARTER_REF_SOURCES}
         skills={STARTER_SKILLS}

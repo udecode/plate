@@ -1,4 +1,12 @@
-import { textDelete, textInsert, valueGet } from 'platejs';
+import {
+  type EditorDocumentValue,
+  type InitialValue,
+  nodesInsert,
+  textDelete,
+  textInsert,
+  type Value,
+  valueGet,
+} from 'platejs';
 import type { PromptSlotSpec } from 'platejs/ai/prompt';
 import {
   type AgentStarterAccessMode,
@@ -508,17 +516,17 @@ const LAUNCH_MESSAGES: readonly StarterChatMessage[] = [
       spec: {
         questions: [
           {
-            description: 'This sets the headline price in the email.',
+            description: 'This sets the headline price in the announcement.',
             id: 'anchor',
             mode: 'single',
             options: [
               {
-                description: 'Lower sticker, monthly flexibility',
+                description: 'No annual lock-in ($22/seat)',
                 label: 'Monthly price first',
                 value: 'monthly',
               },
               {
-                description: 'Lead with the discounted seat price',
+                description: 'Lead with $18/seat annual rate',
                 label: 'Annual price first',
                 value: 'annual',
               },
@@ -694,44 +702,384 @@ const SKILL_LEADS: Readonly<Record<string, string>> = {
   'risk-review': 'Reviewed launch risks',
 };
 
-/** Deterministic offline reply so the workspace feels alive without a server. */
+const readSnapshotDoc = (payload: string): InitialValue | null => {
+  try {
+    const raw: unknown = JSON.parse(payload);
+    if (Array.isArray(raw) && raw.length > 0) return raw as Value;
+    if (
+      typeof raw === 'object' &&
+      raw !== null &&
+      'children' in raw &&
+      Array.isArray(raw.children)
+    ) {
+      return raw as EditorDocumentValue;
+    }
+  } catch {
+    // ignore invalid snapshot payload
+  }
+
+  return null;
+};
+
+const extractNodeText = (node: unknown): string => {
+  if (typeof node !== 'object' || node === null) return '';
+  if ('text' in node && typeof node.text === 'string') {
+    return (node as { text: string }).text;
+  }
+  if ('children' in node && Array.isArray(node.children)) {
+    return (node as { children: unknown[] }).children
+      .map(extractNodeText)
+      .join('');
+  }
+
+  return '';
+};
+
+const findSectionInsertIndex = (
+  children: readonly unknown[],
+  headingTitle: string
+): number | null => {
+  const target = headingTitle.toLowerCase();
+  const headingIdx = children.findIndex(
+    (node) =>
+      typeof node === 'object' &&
+      node !== null &&
+      'type' in node &&
+      (node as { type?: unknown }).type === 'heading' &&
+      extractNodeText(node).trim().toLowerCase() === target
+  );
+
+  if (headingIdx === -1) return null;
+
+  for (let i = headingIdx + 1; i < children.length; i += 1) {
+    const node = children[i];
+    if (
+      typeof node === 'object' &&
+      node !== null &&
+      'type' in node &&
+      (node as { type?: unknown }).type === 'heading'
+    ) {
+      return i;
+    }
+  }
+
+  return children.length;
+};
+
+const clipAtWord = (text: string, max: number) => {
+  if (text.length <= max) return text;
+  const sliced = text.slice(0, max);
+  const boundary = sliced.lastIndexOf(' ');
+
+  return `${boundary > 24 ? sliced.slice(0, boundary) : sliced}...`;
+};
+
+const applyDocInsertions = ({
+  access,
+  docArtifact,
+  insertions,
+}: {
+  access: AgentStarterAccessMode;
+  docArtifact: SnapshotOwnedArtifactRecord;
+  insertions: ReadonlyArray<{
+    changeId: string;
+    heading?: string;
+    paragraphs?: readonly string[];
+    text?: string;
+  }>;
+}): { focusChangeId: string; payload: string } | null => {
+  if (access === 'read') return null;
+  const initialValue = readSnapshotDoc(docArtifact.payload);
+  if (!initialValue) return null;
+
+  const editor = createEditor({
+    initialValue,
+    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...SuggestionKit],
+    userId: 'ai',
+  });
+  const doc = valueGet(editor);
+  const children = Array.isArray(doc) ? doc : doc.children;
+
+  const resolved = insertions
+    .map((item) => ({
+      ...item,
+      index: item.heading
+        ? (findSectionInsertIndex(children, item.heading) ?? children.length)
+        : children.length,
+    }))
+    .sort((a, b) => b.index - a.index);
+
+  for (const item of resolved) {
+    const blocks = (item.paragraphs ?? (item.text ? [item.text] : [])).map(
+      paragraph
+    );
+    if (blocks.length === 0) continue;
+
+    editor.update((tx) => {
+      tx.history.skip();
+      if (access === 'propose') {
+        authoredPropose(tx, { changeId: item.changeId });
+      }
+      nodesInsert(tx, blocks, { at: [item.index] });
+    });
+  }
+
+  return {
+    focusChangeId: insertions[0].changeId,
+    payload: JSON.stringify(valueGet(editor)),
+  };
+};
+
+/** Deterministic offline reply that applies real proposals/edits to the active doc. */
 export function buildOfflineStarterReply({
   access,
   artifactTitle,
+  docArtifact,
   modelLabel,
   refIds,
   skillIds,
   text,
 }: {
   access: AgentStarterAccessMode;
+  artifact?: SnapshotOwnedArtifactRecord;
   artifactTitle: string;
+  docArtifact?: SnapshotOwnedArtifactRecord;
   modelLabel: string;
   refIds: readonly string[];
   skillIds: readonly string[];
   text: string;
-}): { text: string; traceSummary: string } {
-  const lead = SKILL_LEADS[skillIds[0] ?? ''] ?? 'Worked through your request';
+}): {
+  artifactUpdate?: {
+    artifactId: string;
+    checkpointLabel?: string;
+    focusChangeId?: string;
+    payload: string;
+  };
+  text: string;
+  traceSummary: string;
+} {
   const topic = text
     .replace(/<[^>]+>/g, '')
     .replace(/[*`#>]/g, '')
     .trim();
-  const excerpt = topic.length > 72 ? `${topic.slice(0, 69)}...` : topic;
-  const action =
-    access === 'direct'
-      ? `applied the change to ${artifactTitle}`
-      : access === 'propose'
-        ? `left a proposal on ${artifactTitle} for you to accept`
-        : `kept ${artifactTitle} read-only and summarized what I would change`;
-  const refs =
-    refIds.length > 0 ? ` I checked ${refIds.join(', ')} first.` : '';
+  const refs = refIds.length > 0 ? ` Checked ${refIds.join(', ')} first.` : '';
+  const nextRev = (docArtifact?.revision ?? 0) + 1;
+  const isMidMarketPricingPrompt =
+    /mid-market|pricing|sep 30|block/i.test(topic) &&
+    docArtifact?.id === 'art-launch-doc';
+
+  if (isMidMarketPricingPrompt && docArtifact) {
+    if (access === 'read') {
+      return {
+        text: `Read access is on, so ${docArtifact.title} stayed read-only. Recommend adding a 3-seat Mid-market minimum with VP sign-off for 25% multi-year discounts under Pricing, and flagging the Sep 23 proration dry run as a Sep 30 launch blocker.${refs}`,
+        traceSummary: [
+          modelLabel,
+          ...refIds.map((ref) => `Read ${ref}`),
+          `Read ${docArtifact.title}`,
+          'No edits (read access)',
+        ].join(' · '),
+      };
+    }
+
+    const updated = applyDocInsertions({
+      access,
+      docArtifact,
+      insertions: [
+        {
+          changeId: `agent-midmarket-r${nextRev}`,
+          heading: 'Pricing',
+          text: 'Mid-market guardrail: enforce a 3-seat minimum above Starter, and require VP sign-off for multi-year discounts above 20% (up to 25%).',
+        },
+        {
+          changeId: `agent-blocker-r${nextRev}`,
+          heading: 'Open risks',
+          text: 'Sep 30 blocker: self-serve seat proration and tax lines must pass the Sep 23 beta dry run with 40 design partners before GA.',
+        },
+      ],
+    });
+
+    if (updated) {
+      const verb = access === 'direct' ? 'Added' : 'Proposed';
+
+      return {
+        artifactUpdate: {
+          artifactId: docArtifact.id,
+          checkpointLabel:
+            access === 'direct'
+              ? 'Mid-market guardrails applied'
+              : 'Mid-market guardrails proposed',
+          focusChangeId: updated.focusChangeId,
+          payload: updated.payload,
+        },
+        text: `${verb} a 3-seat Mid-market guardrail with VP sign-off under Pricing, and flagged the Sep 23 proration dry run as a Sep 30 launch blocker under Open risks.${refs}`,
+        traceSummary: [
+          modelLabel,
+          ...refIds.map((ref) => `Read ${ref}`),
+          `Read ${docArtifact.title}`,
+          `${verb} doc › Pricing`,
+          `${verb} doc › Open risks`,
+        ].join(' · '),
+      };
+    }
+  }
+
+  const lead = SKILL_LEADS[skillIds[0] ?? ''] ?? 'Updated';
+  const excerpt = clipAtWord(topic, 72);
+
+  if (access !== 'read' && docArtifact) {
+    const isRiskPrompt = /\brisk/i.test(topic);
+    const isInkPrompt = /\bink\b|\bpassage\b/i.test(topic);
+    const insertionText = isRiskPrompt
+      ? 'Revenue ops risk: verify billing proration, tax IDs, and 80% usage alerts with 40 design partners before self-serve GA.'
+      : isInkPrompt
+        ? 'Revised passage: cap self-serve annual discounts at 20% with Jonas owning VP sign-off on 25% deals, and route 80% usage alerts to workspace billing admins.'
+        : `Agent update (${excerpt}): tightened scope and next actions for the Sep 30 launch.`;
+    const targetHeading = isRiskPrompt
+      ? 'Open risks'
+      : isInkPrompt
+        ? 'Pricing'
+        : undefined;
+    const updated = applyDocInsertions({
+      access,
+      docArtifact,
+      insertions: [
+        {
+          changeId: `agent-turn-r${nextRev}`,
+          heading: targetHeading,
+          text: insertionText,
+        },
+      ],
+    });
+
+    if (updated) {
+      const verb = access === 'direct' ? 'applied' : 'proposed';
+
+      return {
+        artifactUpdate: {
+          artifactId: docArtifact.id,
+          checkpointLabel:
+            access === 'direct' ? 'Agent edit applied' : 'Agent proposal added',
+          focusChangeId: updated.focusChangeId,
+          payload: updated.payload,
+        },
+        text: `${lead} ${docArtifact.title} for "${excerpt}" and ${verb} the change${targetHeading ? ` under ${targetHeading}` : ''}.${refs}`,
+        traceSummary: [
+          modelLabel,
+          ...refIds.map((ref) => `Read ${ref}`),
+          `Read ${docArtifact.title}`,
+          `${access === 'direct' ? 'Edited' : 'Proposed'} ${docArtifact.title}${targetHeading ? ` › ${targetHeading}` : ''}`,
+        ].join(' · '),
+      };
+    }
+  }
 
   return {
-    text: `${lead} for "${excerpt}" and ${action}.${refs} The annual anchor still clears the Mid-market stall point.`,
+    text: `Reviewed "${excerpt}" against ${artifactTitle}. Read access is on, so I left the doc unchanged.${refs}`,
     traceSummary: [
       modelLabel,
       ...refIds.map((ref) => `Read ${ref}`),
       `Read ${artifactTitle}`,
-      access === 'read' ? 'No edits (read access)' : `Edited ${artifactTitle}`,
+      'No edits (read access)',
     ].join(' · '),
+  };
+}
+
+/** Applies the answered launch announcement preferences as a real doc proposal. */
+export function buildOfflineQuestionnaireReply({
+  access,
+  answers,
+  docArtifact,
+  modelLabel,
+}: {
+  access: AgentStarterAccessMode;
+  answers: ReadonlyArray<{ answer: string; question: string }>;
+  docArtifact?: SnapshotOwnedArtifactRecord;
+  modelLabel: string;
+}): {
+  artifactUpdate?: {
+    artifactId: string;
+    checkpointLabel?: string;
+    focusChangeId?: string;
+    payload: string;
+  };
+  text: string;
+  traceSummary: string;
+} {
+  const summary = answers
+    .map((item) => item.answer.toLowerCase())
+    .filter(Boolean)
+    .join('; ');
+  const priceAnswer = answers[0]?.answer ?? 'Annual price first';
+  const channelAnswer = answers[1]?.answer || 'Customer email';
+  const leadsWithMonthly = /monthly/i.test(priceAnswer);
+  const channels = channelAnswer
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const effectiveChannels = channels.length > 0 ? channels : ['Customer email'];
+  const emailBody = leadsWithMonthly
+    ? "The Team plan is built for growing workspaces. Pay $22 per seat per month with no annual lock-in from Oct 14, or start Sep 30 at $18 per seat per month billed annually. We'll alert you at 80% usage, before any overage charge."
+    : "The Team plan is built for growing workspaces. Starting Sep 30, get Team for $18 per seat per month billed annually, with monthly billing at $22 per seat per month arriving Oct 14. We'll alert you at 80% usage, before any overage charge.";
+  const changelogLine = leadsWithMonthly
+    ? 'Changelog: Team is $22 per seat per month with no annual lock-in, available Oct 14. Workspaces can start Sep 30 at $18 per seat per month billed annually, with automatic 80% usage alerts.'
+    : 'Changelog: Self-serve Team plan launches Sep 30 at $18 per seat per month billed annually, with automatic 80% usage alerts before overages.';
+  const bannerLine = leadsWithMonthly
+    ? 'Banner: Monthly Team billing ($22 per seat per month, no annual lock-in) opens Oct 14, or start Sep 30 at $18 per seat per month billed annually.'
+    : 'Banner: Team plan launches Sep 30 at $18 per seat per month billed annually, with automatic 80% usage alerts.';
+
+  const paragraphs: string[] = [];
+  for (const channel of effectiveChannels) {
+    if (/email/i.test(channel)) {
+      paragraphs.push('Subject: Introducing the Team plan', emailBody);
+    } else if (/banner/i.test(channel)) {
+      paragraphs.push(bannerLine);
+    } else if (/changelog/i.test(channel)) {
+      paragraphs.push(changelogLine);
+    } else {
+      paragraphs.push(`${channel}: ${emailBody}`);
+    }
+  }
+
+  const formatChannelList = (items: readonly string[]) => {
+    const lower = items.map((item) => item.toLowerCase());
+    if (lower.length === 1) return `the ${lower[0]} draft`;
+    if (lower.length === 2) return `drafts for ${lower[0]} and ${lower[1]}`;
+    return `drafts for ${lower.slice(0, -1).join(', ')}, and ${lower.at(-1)}`;
+  };
+  const draftLabel = formatChannelList(effectiveChannels);
+
+  if (access !== 'read' && docArtifact) {
+    const nextRev = docArtifact.revision + 1;
+    const updated = applyDocInsertions({
+      access,
+      docArtifact,
+      insertions: [
+        {
+          changeId: `agent-launch-email-r${nextRev}`,
+          heading: 'Rollout & launch email',
+          paragraphs,
+        },
+      ],
+    });
+
+    if (updated) {
+      const verb = access === 'direct' ? 'Added' : 'Proposed';
+
+      return {
+        artifactUpdate: {
+          artifactId: docArtifact.id,
+          checkpointLabel: 'Launch announcement drafted',
+          focusChangeId: updated.focusChangeId,
+          payload: updated.payload,
+        },
+        text: `Got it: ${summary}. ${verb} ${draftLabel} under Rollout & launch email.`,
+        traceSummary: `${modelLabel} · Received ask_user answers · ${verb} doc › Rollout & launch email`,
+      };
+    }
+  }
+
+  return {
+    text: `Got it: ${summary}. Read access is on, so I kept the launch email outline in chat instead of editing the doc.`,
+    traceSummary: `${modelLabel} · Received ask_user answers · No edits (read access)`,
   };
 }

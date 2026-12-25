@@ -125,16 +125,37 @@ import {
 
 import { AgentStarterQuestionnaireCard } from './agent-starter-questionnaire';
 
+type AgentArtifactUpdate = {
+  artifactId: string;
+  checkpointLabel?: string;
+  focusChangeId?: string;
+  payload: string;
+};
+
 type OfflineReplyInput = {
   access: AgentStarterAccessMode;
+  artifact?: SnapshotOwnedArtifactRecord;
   artifactTitle: string;
+  docArtifact?: SnapshotOwnedArtifactRecord;
   modelLabel: string;
   refIds: readonly string[];
   skillIds: readonly string[];
   text: string;
 };
 
-type AgentReply = { text: string; traceSummary?: string };
+type OfflineQuestionnaireReplyInput = {
+  access: AgentStarterAccessMode;
+  answers: ReadonlyArray<{ answer: string; question: string }>;
+  docArtifact?: SnapshotOwnedArtifactRecord;
+  modelLabel: string;
+  submission: StarterQuestionnaireSubmission;
+};
+
+type AgentReply = {
+  artifactUpdate?: AgentArtifactUpdate;
+  text: string;
+  traceSummary?: string;
+};
 
 async function fetchStarterReply(
   apiEndpoint: string,
@@ -554,15 +575,36 @@ function AgentAuthorName({ name }: { name: string }) {
   return null;
 }
 
-function InitialActiveProposal() {
+function InitialActiveProposal({
+  preferredChangeId,
+}: {
+  preferredChangeId?: string | null;
+}) {
   const editor = useEditor();
   const { activeId, setActiveId } = useActiveAuthored();
 
   React.useEffect(() => {
-    const first = authoredGroups(editor)[0];
+    const groups = authoredGroups(editor);
+    const target =
+      (preferredChangeId &&
+        groups.find((group) => group.id === preferredChangeId)) ||
+      groups[0];
 
-    if (first) setActiveId(first.id);
-  }, [editor, setActiveId]);
+    if (!target) return;
+    setActiveId(target.id);
+    if (preferredChangeId && target.id === preferredChangeId) {
+      requestAnimationFrame(() => {
+        const escapedTarget = target.id
+          .replaceAll('\\', '\\\\')
+          .replaceAll('"', '\\"');
+        const el = document.querySelector(
+          `[data-slot="agent-starter-doc"] [data-editor-authored-groups~="${escapedTarget}"]`
+        );
+
+        el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
+  }, [editor, preferredChangeId, setActiveId]);
 
   if (!activeId) return null;
 
@@ -576,10 +618,12 @@ function InitialActiveProposal() {
 function DocPane({
   agentName,
   artifact,
+  preferredChangeId,
   onCommit,
 }: {
   agentName: string;
   artifact: SnapshotOwnedArtifactRecord;
+  preferredChangeId?: string | null;
   onCommit: (payload: string) => void;
 }) {
   // The viewer is `user`, so the agent's `ai` proposals stay reviewable.
@@ -618,7 +662,7 @@ function DocPane({
           className="flex h-full min-h-0 flex-col"
           data-slot="agent-starter-doc"
         >
-          <InitialActiveProposal />
+          <InitialActiveProposal preferredChangeId={preferredChangeId} />
           <SuggestionReviewBar className="min-h-10" showViewToggle={false} />
           <EditorContainer className="min-h-0 flex-1">
             <Editor
@@ -848,6 +892,7 @@ function InkPane({
           className="h-7 gap-1 px-2 text-xs"
           disabled={ink.strokes.length === 0}
           size="sm"
+          variant="outline"
           onClick={() => onSteer(ink)}
         >
           <PlateAiIcon className="size-3.5" />
@@ -934,6 +979,9 @@ function TablePane({
   onCommit: (payload: string, label: string) => void;
 }) {
   const table = readTable(artifact.payload);
+  const [activeView, setActiveView] = React.useState<'chart' | 'table'>(
+    table.view
+  );
   const currencyRows = table.rows.filter((row) =>
     row.metric.endsWith(CURRENCY_UNIT)
   );
@@ -978,15 +1026,11 @@ function TablePane({
           {(['table', 'chart'] as const).map((view) => (
             <button
               key={view}
-              aria-checked={table.view === view}
+              aria-checked={activeView === view}
               className="inline-flex h-6 items-center gap-1 rounded-[5px] px-2 text-xs text-muted-foreground transition-colors aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs"
               role="radio"
               type="button"
-              onClick={() => {
-                if (table.view !== view) {
-                  save({ ...table, view }, `${view} view`);
-                }
-              }}
+              onClick={() => setActiveView(view)}
             >
               {view === 'table' ? (
                 <TableIcon className="size-3.5" />
@@ -999,7 +1043,7 @@ function TablePane({
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-4">
-        {table.view === 'table' ? (
+        {activeView === 'table' ? (
           <table className="w-full border-separate border-spacing-0 text-sm">
             <thead>
               <tr className="text-left text-xs text-muted-foreground">
@@ -1017,7 +1061,9 @@ function TablePane({
             <tbody>
               {table.rows.map((row) => {
                 const delta = row.q2 - row.q1;
-                const lowerIsBetter = /\bchurn\b/i.test(row.metric);
+                const lowerIsBetter = /\b(churn|failed|failures)\b/i.test(
+                  row.metric
+                );
                 const favorable = lowerIsBetter ? delta < 0 : delta > 0;
                 const unfavorable = lowerIsBetter ? delta > 0 : delta < 0;
 
@@ -1117,56 +1163,119 @@ function TablePane({
             ) : null}
           </table>
         ) : (
-          <div className="flex flex-col gap-4" data-slot="agent-starter-chart">
-            {table.rows.map((row) => {
-              const max = Math.max(row.q1, row.q2, 1);
-
-              return (
-                <div key={row.id} className="flex flex-col gap-1.5">
-                  <div className="flex items-baseline justify-between text-xs">
-                    <span className="font-medium text-foreground">
-                      {row.metric}
-                    </span>
-                    <span className="text-muted-foreground tabular-nums">
-                      {formatDelta(row.q2 - row.q1)}
-                    </span>
-                  </div>
-                  <svg
-                    aria-label={`${row.metric}: Q1 ${row.q1}, Q2 ${row.q2}`}
-                    className="h-9 w-full overflow-visible"
-                    preserveAspectRatio="none"
-                    role="img"
-                    viewBox="0 0 100 36"
-                  >
-                    <rect
-                      className="fill-muted-foreground/30"
-                      height={14}
-                      rx={2}
-                      width={(row.q1 / max) * 100}
-                      y={2}
-                    />
-                    <rect
-                      className="fill-primary"
-                      height={14}
-                      rx={2}
-                      width={(row.q2 / max) * 100}
-                      y={20}
-                    />
-                  </svg>
-                </div>
+          (() => {
+            const chartRows = table.rows.map((row) => {
+              const delta = row.q2 - row.q1;
+              const pct =
+                row.q1 === 0
+                  ? row.q2 === 0
+                    ? 0
+                    : 100
+                  : Math.round((delta / Math.abs(row.q1)) * 100);
+              const lowerIsBetter = /\b(churn|failed|failures)\b/i.test(
+                row.metric
               );
-            })}
-            <div className="flex gap-4 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2 rounded-sm bg-muted-foreground/30" />
-                Q1
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2 rounded-sm bg-primary" />
-                Q2
-              </span>
-            </div>
-          </div>
+              const favorable = lowerIsBetter ? delta < 0 : delta > 0;
+              const unfavorable = lowerIsBetter ? delta > 0 : delta < 0;
+
+              return { delta, favorable, pct, row, unfavorable };
+            });
+            const peakPct = Math.max(
+              10,
+              ...chartRows.map((entry) => Math.abs(entry.pct))
+            );
+            const axisMax = Math.ceil(peakPct / 10) * 10;
+
+            return (
+              <div
+                className="flex flex-col gap-3"
+                data-slot="agent-starter-chart"
+              >
+                <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+                  <span>-{axisMax}%</span>
+                  <span>0%</span>
+                  <span>+{axisMax}%</span>
+                </div>
+                <div className="flex flex-col gap-3">
+                  {chartRows.map(({ favorable, pct, row, unfavorable }) => {
+                    const widthPct = Math.min(
+                      50,
+                      (Math.abs(pct) / axisMax) * 50
+                    );
+                    const pctLabel = `${pct > 0 ? '+' : ''}${pct}%`;
+                    const tone = favorable
+                      ? 'bg-emerald-500 dark:bg-emerald-400'
+                      : unfavorable
+                        ? 'bg-rose-500 dark:bg-rose-400'
+                        : 'bg-muted-foreground/45';
+
+                    return (
+                      <div key={row.id} className="flex flex-col gap-1">
+                        <div className="flex items-baseline justify-between gap-2 text-xs">
+                          <span className="truncate font-medium text-foreground">
+                            {row.metric}
+                          </span>
+                          <div className="flex shrink-0 items-baseline gap-2 tabular-nums">
+                            <span className="text-muted-foreground">
+                              {formatNumber(row.q1)} → {formatNumber(row.q2)}
+                            </span>
+                            <span
+                              className={cn(
+                                'w-11 text-right font-medium',
+                                favorable &&
+                                  'text-emerald-600 dark:text-emerald-400',
+                                unfavorable &&
+                                  'text-rose-600 dark:text-rose-400',
+                                !favorable &&
+                                  !unfavorable &&
+                                  'text-muted-foreground'
+                              )}
+                            >
+                              {pctLabel}
+                            </span>
+                          </div>
+                        </div>
+                        <div
+                          aria-label={`${row.metric}: ${formatNumber(row.q1)} to ${formatNumber(row.q2)} (${pctLabel})`}
+                          className="relative h-2.5 w-full overflow-hidden rounded-full bg-muted/60"
+                          role="img"
+                        >
+                          <div className="absolute inset-y-0 left-1/2 w-px bg-border" />
+                          {pct !== 0 ? (
+                            <div
+                              className={cn(
+                                'absolute inset-y-0',
+                                pct > 0 ? 'rounded-r-full' : 'rounded-l-full',
+                                tone
+                              )}
+                              style={
+                                pct > 0
+                                  ? { left: '50%', width: `${widthPct}%` }
+                                  : { right: '50%', width: `${widthPct}%` }
+                              }
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                    Favorable
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-rose-500 dark:bg-rose-400" />
+                    At risk
+                  </span>
+                  <span className="ms-auto">
+                    Shared scale: Q1 → Q2 % change
+                  </span>
+                </div>
+              </div>
+            );
+          })()
         )}
       </div>
     </div>
@@ -1186,6 +1295,7 @@ export function AgentStarterWorkspace({
   initialPrompt,
   initialState,
   models,
+  offlineQuestionnaireReply,
   offlineReply = defaultOfflineReply,
   refSources,
   skills,
@@ -1200,6 +1310,9 @@ export function AgentStarterWorkspace({
   initialPrompt?: string;
   initialState: AgentStarterWorkspaceState;
   models: readonly AgentStarterModelSpec[];
+  offlineQuestionnaireReply?: (
+    input: OfflineQuestionnaireReplyInput
+  ) => AgentReply;
   offlineReply?: (input: OfflineReplyInput) => AgentReply;
   refSources?: readonly PromptContextSource[];
   skills?: readonly PromptSkill[];
@@ -1219,6 +1332,7 @@ export function AgentStarterWorkspace({
   );
   const [notice, setNotice] = React.useState<string | null>(null);
   const [docEpoch, setDocEpoch] = React.useState(0);
+  const [focusChangeId, setFocusChangeId] = React.useState<string | null>(null);
   const timersRef = React.useRef(new Set<ReturnType<typeof setTimeout>>());
   const controllersRef = React.useRef(new Set<AbortController>());
   const activeRunRef = React.useRef<{
@@ -1433,6 +1547,31 @@ export function AgentStarterWorkspace({
     return effect;
   };
 
+  const applyAgentArtifactUpdate = (
+    threadId: string,
+    update: AgentArtifactUpdate | undefined
+  ) => {
+    if (!update || effectiveAccess === 'read') return;
+    const targetThread = stateRef.current.threads.find(
+      (entry) => entry.id === threadId
+    );
+    const targetArtifact = targetThread?.artifacts.find(
+      (entry) => entry.id === update.artifactId
+    );
+
+    if (!targetArtifact || targetArtifact.owner !== 'snapshot') return;
+    commitArtifact(
+      threadId,
+      update.artifactId,
+      update.payload,
+      update.checkpointLabel
+    );
+    if (targetArtifact.kind === 'doc') {
+      setFocusChangeId(update.focusChangeId ?? null);
+      setDocEpoch((prev) => prev + 1);
+    }
+  };
+
   async function startRun(item: PromptQueueItem) {
     const { current } = stateRef;
     const runThread =
@@ -1440,6 +1579,9 @@ export function AgentStarterWorkspace({
       current.threads[0];
     const runArtifact = runThread.artifacts.find(
       (entry) => entry.id === runThread.activeArtifactId
+    );
+    const runDocArtifact = runThread.artifacts.find(
+      (entry) => entry.kind === 'doc' && entry.owner === 'snapshot'
     );
     const runModel =
       models.find((entry) => entry.id === runThread.modelId) ?? models[0];
@@ -1482,15 +1624,35 @@ export function AgentStarterWorkspace({
         skillIds,
         text: expandPromptCitations(item.message),
       },
-      () =>
-        offlineReply({
+      () => {
+        const liveThread =
+          stateRef.current.threads.find((entry) => entry.id === runThread.id) ??
+          runThread;
+        const liveArtifact = liveThread.artifacts.find(
+          (entry) => entry.id === liveThread.activeArtifactId
+        );
+        const liveDocArtifact = liveThread.artifacts.find(
+          (entry) => entry.kind === 'doc' && entry.owner === 'snapshot'
+        );
+
+        return offlineReply({
           access: effectiveAccess,
-          artifactTitle: runArtifact?.title ?? 'the workspace',
+          artifact:
+            liveArtifact?.owner === 'snapshot' ? liveArtifact : undefined,
+          artifactTitle:
+            liveArtifact?.title ?? runArtifact?.title ?? 'the workspace',
+          docArtifact:
+            liveDocArtifact?.owner === 'snapshot'
+              ? liveDocArtifact
+              : runDocArtifact?.owner === 'snapshot'
+                ? runDocArtifact
+                : undefined,
           modelLabel: runModel?.label ?? 'Agent',
           refIds,
           skillIds,
           text: item.message,
-        }),
+        });
+      },
       runId
     );
 
@@ -1503,6 +1665,7 @@ export function AgentStarterWorkspace({
     }
 
     setNotice(null);
+    applyAgentArtifactUpdate(runThread.id, reply.artifactUpdate);
     appendMessage(runThread.id, {
       createdAtMs: clockNow(),
       id: nextId('reply'),
@@ -1560,18 +1723,42 @@ export function AgentStarterWorkspace({
         kind: 'questionnaire-answer',
         toolCallId: submission.toolCallId,
       },
-      () => ({
-        text: `Got it: ${answers
-          .map((item) => item.answer.toLowerCase())
-          .filter(Boolean)
-          .join(
-            '; '
-          )}. I'll draft the launch email around that and keep it in the doc.`,
-        traceSummary: 'Received ask_user answers · Planned launch email',
-      })
+      () => {
+        const liveThread = stateRef.current.threads.find(
+          (entry) => entry.id === threadId
+        );
+        const liveDocArtifact = liveThread?.artifacts.find(
+          (entry) => entry.kind === 'doc' && entry.owner === 'snapshot'
+        );
+        const liveModel =
+          models.find((entry) => entry.id === liveThread?.modelId) ?? models[0];
+
+        if (offlineQuestionnaireReply) {
+          return offlineQuestionnaireReply({
+            access: effectiveAccess,
+            answers,
+            docArtifact:
+              liveDocArtifact?.owner === 'snapshot'
+                ? liveDocArtifact
+                : undefined,
+            modelLabel: liveModel?.label ?? 'Agent',
+            submission,
+          });
+        }
+
+        return {
+          text: `Got it: ${answers
+            .map((item) => item.answer.toLowerCase())
+            .filter(Boolean)
+            .join('; ')}. Recorded your answers in this thread.`,
+          traceSummary: 'Received ask_user answers',
+        };
+      }
     );
 
     if (!reply) return;
+
+    applyAgentArtifactUpdate(threadId, reply.artifactUpdate);
 
     const targetModelId =
       stateRef.current.threads.find((entry) => entry.id === threadId)
@@ -1814,7 +2001,7 @@ export function AgentStarterWorkspace({
           <section
             aria-label="Chat"
             className={cn(
-              'min-h-0 min-w-0 flex-1 flex-col lg:flex lg:w-[34%] lg:max-w-[420px] lg:flex-none lg:border-e',
+              'group/chat min-h-0 min-w-0 flex-1 flex-col lg:flex lg:w-[34%] lg:max-w-[420px] lg:flex-none lg:border-e',
               mobilePane === 'chat' ? 'flex' : 'hidden'
             )}
             data-slot="agent-starter-chat"
@@ -2077,7 +2264,7 @@ export function AgentStarterWorkspace({
                       ⌘S stash · ↑ recall · Tab fills slots
                     </span>
                     <InputGroupButton
-                      className="ms-auto h-7 shrink-0 rounded-full ps-3 pe-2.5"
+                      className="ms-auto h-7 shrink-0 rounded-full ps-3 pe-2.5 group-has-data-[primary-action=submit]/chat:border group-has-data-[primary-action=submit]/chat:border-input group-has-data-[primary-action=submit]/chat:bg-background group-has-data-[primary-action=submit]/chat:text-muted-foreground group-has-data-[primary-action=submit]/chat:shadow-xs group-has-data-[primary-action=submit]/chat:hover:bg-accent group-has-data-[primary-action=submit]/chat:hover:text-accent-foreground"
                       disabled={
                         !composer.draft.trim() &&
                         composer.attachments.length === 0
@@ -2227,7 +2414,11 @@ export function AgentStarterWorkspace({
                     key={`${artifact.id}:${docEpoch}`}
                     agentName={modelLabel}
                     artifact={artifact}
-                    onCommit={(payload) => commitActive(payload, 'Doc edited')}
+                    preferredChangeId={focusChangeId}
+                    onCommit={(payload) => {
+                      setFocusChangeId(null);
+                      commitActive(payload, 'Doc edited');
+                    }}
                   />
                 ) : artifact.kind === 'board' ? (
                   <BoardPane artifact={artifact} onCommit={commitActive} />
@@ -2248,7 +2439,11 @@ export function AgentStarterWorkspace({
                     }
                   />
                 ) : (
-                  <TablePane artifact={artifact} onCommit={commitActive} />
+                  <TablePane
+                    key={artifact.id}
+                    artifact={artifact}
+                    onCommit={commitActive}
+                  />
                 )
               ) : (
                 <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
