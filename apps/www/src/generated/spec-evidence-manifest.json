@@ -498,7 +498,7 @@
       ]
     },
     "clipboard": {
-      "count": 48,
+      "count": 49,
       "groups": [
         {
           "items": [
@@ -782,6 +782,10 @@
               "text": "Pastes a nested style reset inside %s with only the reset text plain"
             },
             {
+              "id": "CLP-07",
+              "text": "Preserves blank lines from standalone <br> elements in HTML paste"
+            },
+            {
               "id": "CLP-01",
               "text": "Round-trips headings, lists, marks, links, and tables through the Markdown host format"
             },
@@ -795,7 +799,7 @@
       ]
     },
     "code-block": {
-      "count": 16,
+      "count": 18,
       "groups": [
         {
           "items": [
@@ -879,6 +883,19 @@
             }
           ],
           "title": "ListPlugin keys"
+        },
+        {
+          "items": [
+            {
+              "id": "CODE-08",
+              "text": "Expands the selection to the whole code block"
+            },
+            {
+              "id": "CODE-08",
+              "text": "Falls through after the whole code block is selected"
+            }
+          ],
+          "title": "SelectAll"
         },
         {
           "items": [
@@ -1171,7 +1188,7 @@
       ]
     },
     "details": {
-      "count": 47,
+      "count": 48,
       "groups": [
         {
           "items": [
@@ -1383,6 +1400,15 @@
             }
           ],
           "title": "Inserting from a Details title"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-15",
+              "text": "Parses [display text](mention:id) format"
+            }
+          ],
+          "title": "MarkdownParse - mention link format"
         },
         {
           "items": [
@@ -2339,7 +2365,7 @@
       ]
     },
     "list": {
-      "count": 56,
+      "count": 57,
       "groups": [
         {
           "items": [
@@ -2436,6 +2462,10 @@
             {
               "id": "EDIT-LIST-DROP-001",
               "text": "Admits a family copied between its own head and first child where it was dropped"
+            },
+            {
+              "id": "LST-08",
+              "text": "Clears an explicit start from the sibling created by a split"
             },
             {
               "id": "EDIT-TASK-ENTER-001",
