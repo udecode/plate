@@ -12,7 +12,7 @@ import {
   saveRuntimeImports,
   toolingReach,
 } from './affected.mjs';
-import { selectSteps } from './cli.mjs';
+import { selectSteps } from './check-cli.mjs';
 import {
   computeTestShadowSelection as computeShadow,
   fastTestSuiteFiles,

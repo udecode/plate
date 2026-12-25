@@ -22,7 +22,7 @@ import {
   legacyHeavyLandSteps,
   parseCheckCliArgs,
   selectSteps,
-} from './check/cli.mjs';
+} from './check/check-cli.mjs';
 import {
   chooseCheckSteps,
   computeTestShadowSelection,
@@ -30,14 +30,14 @@ import {
   planAffected,
   planRunnableSteps,
   planStepAffected,
-} from './check/plan.mjs';
+} from './check/check-plan.mjs';
 import {
   buildStepEnv,
   killStepGroup,
   logStepCompletion,
   reportCheckSummary,
   runStep,
-} from './check/runner.mjs';
+} from './check/check-runner.mjs';
 import { ensureUpfrontDistBuilds, schedule } from './check/scheduler.mjs';
 import {
   detectShadowMissedFailures,

@@ -20,7 +20,7 @@ import {
   evaluateLandSpeedGuard,
   formatStepFailure,
   resolveStepFix,
-} from './cli.mjs';
+} from './check-cli.mjs';
 import { formatShadowTelemetry } from './shadow.mjs';
 
 const FRESH_ENV = {
