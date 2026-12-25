@@ -8,7 +8,7 @@ const IGNORED = [
   /^(apps\/plite|benchmarks|execution|skills|templates)\//,
   // Package builds read tooling/config, tooling/entrypoints and these scripts
   // with their imports.
-  /^tooling\/(?!config\/|entrypoints\/|scripts\/(build-bun-package|check-package-build-artifacts|check-package-declaration-brands|finalize-plate-declarations|plite-internal-symbols)\.mjs$)/,
+  /^tooling\/(?!config\/|entrypoints\/|scripts\/(build-bun-package|check-package-build-artifacts|check-package-declaration-brands|check-package-runtime-graph|finalize-plate-declarations|plite-internal-symbols)\.mjs$)/,
   /\.md$/,
   /\.(spec|test)\.[cm]?[jt]sx?$/,
   /(^|\/)(__snapshots__|__tests__)\//,

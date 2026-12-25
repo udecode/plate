@@ -10,6 +10,7 @@ const PRIVATE_TEMPLATE_NAMES = ['space', 'paper', 'agent'];
 const ENSURE_DIST_SCRIPT_FILES = new Set([
   'tooling/scripts/check-package-build-artifacts.mjs',
   'tooling/scripts/check-package-declaration-brands.mjs',
+  'tooling/scripts/check-package-runtime-graph.mjs',
   'tooling/scripts/consumer-bundle-parsers.mjs',
   'tooling/scripts/consumer-bundle/chunk-scan.mjs',
   'tooling/scripts/consumer-bundle/entries.mjs',

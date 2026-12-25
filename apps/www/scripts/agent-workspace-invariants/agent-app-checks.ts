@@ -1,17 +1,14 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 
-import { scanAgentSourceViolations } from './agent-source-scanner';
-import {
-  collectTsFiles,
-  type InvariantCheckFn,
-  summarizeCommandFailure,
-} from './harness';
+import type { AgentBehaviorProofs } from './agent-behavior-runner';
+import { collectTsFiles, type InvariantCheckFn } from './harness';
 import {
   createAgentImportResolver,
   findIsomorphicSeedViolation,
 } from './import-graph';
+
+export { startAgentBehaviorProofs } from './agent-behavior-runner';
 
 export const AGENT_APP_SHELL_LAWS = [
   'agent-shell-no-raw-web-storage',
@@ -25,47 +22,39 @@ export const AGENT_APP_SHELL_LAWS = [
   'agent-sync-single-kernel-auth',
 ] as const;
 
-const ensureAgentAppSynced = (agentAppDir: string) => {
-  const syncScript = resolve(agentAppDir, 'tooling/sync-plate.mjs');
-  if (!existsSync(syncScript)) return { ok: true, summary: '' };
-  const platePrebuilt = (process.env.PLATE_DIST_PREBUILT ?? '')
-    .split(',')
-    .map((item) => item.trim())
-    .includes('platejs');
-  const proc = spawnSync(
-    'node',
-    [
-      'tooling/sync-plate.mjs',
-      '--local',
-      '--packages-only',
-      '--allow-unused',
-      ...(platePrebuilt ? ['--no-build'] : []),
-    ],
-    {
-      cwd: agentAppDir,
-      encoding: 'utf-8',
-      env: { ...process.env, CI: '1', LEFTHOOK: '0' },
-    }
-  );
-  if (proc.status === 0) return { ok: true, summary: '' };
-  const output = `${proc.stdout ?? ''}\n${proc.stderr ?? ''}`.trim();
-  return {
-    ok: false,
-    summary: summarizeCommandFailure(output, proc.error?.message),
-  };
-};
+const BASE_CANDIDATE_RE =
+  /CustomEvent|plate-agent-modality-updated|artifact-room-edit|isComposing|\\u|\\x/u;
+const STORAGE_CANDIDATE_RE = /localStorage|sessionStorage/u;
+const GUEST_STORE_CANDIDATE_RE = /guest-store/u;
+const CHROME_CANDIDATE_RE =
+  /pointer-coarse:|(?:text-(?:muted-foreground|foreground|subtle-foreground)|ring-ring)\/|ring-0|no-focus-ring/u;
+const ROOM_SEED_CANDIDATE_RE =
+  /agent-workspace-presets|agent-live-blocks-client|artifact-sandbox|chat-doc-artifact-presets|live-block-presets/u;
 
-export const runAgentAppChecks = (
+type SourceViolationHits = Readonly<{
+  bespokeCoarseSizing: boolean;
+  customEventBus: boolean;
+  focusRingKill: boolean;
+  guestStoreImport: boolean;
+  rawImeIsComposing: boolean;
+  rawWebStorage: boolean;
+  roomSeedDuplicate: boolean;
+  semanticAlpha: boolean;
+}>;
+
+export const runAgentAppStaticChecks = (
   check: InvariantCheckFn,
   {
-    agentAppDir,
     agentSrcDir,
+    scanAgentSourceViolations,
   }: Readonly<{
-    agentAppDir: string;
     agentSrcDir: string;
+    scanAgentSourceViolations: (
+      source: string,
+      filename?: string
+    ) => SourceViolationHits;
   }>
 ) => {
-  const agentSync = ensureAgentAppSynced(agentAppDir);
   const relFromAgent = (abs: string) =>
     relative(agentSrcDir, abs).replaceAll('\\', '/');
   const resolveAgentImport = createAgentImportResolver(agentSrcDir);
@@ -80,12 +69,30 @@ export const runAgentAppChecks = (
 
   for (const abs of guardedFiles) {
     const rel = relFromAgent(abs);
-    const hits = scanAgentSourceViolations(readFileSync(abs, 'utf-8'), abs);
+    const source = readFileSync(abs, 'utf-8');
 
     const allowedWebStorage =
       rel.startsWith('lib/session/') ||
       rel === 'lib/guest-store/import-prune.ts' ||
       rel === 'components/theme-provider.tsx';
+    const allowedGuestStore =
+      rel.startsWith('lib/session/') ||
+      rel.startsWith('lib/transport/') ||
+      rel.startsWith('lib/guest-store/');
+    const checkChrome = rel.startsWith('components/') || rel.startsWith('app/');
+    const checkRoomSeed = rel === 'server/sync/room-seeding.ts';
+
+    const needsAstScan =
+      BASE_CANDIDATE_RE.test(source) ||
+      (!allowedWebStorage && STORAGE_CANDIDATE_RE.test(source)) ||
+      (!allowedGuestStore && GUEST_STORE_CANDIDATE_RE.test(source)) ||
+      (checkChrome && CHROME_CANDIDATE_RE.test(source)) ||
+      (checkRoomSeed && ROOM_SEED_CANDIDATE_RE.test(source));
+
+    if (!needsAstScan) continue;
+
+    const hits = scanAgentSourceViolations(source, abs);
+
     if (!allowedWebStorage && hits.rawWebStorage) {
       storageViolations.push(rel);
     }
@@ -98,19 +105,15 @@ export const runAgentAppChecks = (
       rawImeViolations.push(rel);
     }
 
-    if (rel === 'server/sync/room-seeding.ts' && hits.roomSeedDuplicate) {
+    if (checkRoomSeed && hits.roomSeedDuplicate) {
       roomSeedViolations.push(rel);
     }
 
-    const allowedGuestStore =
-      rel.startsWith('lib/session/') ||
-      rel.startsWith('lib/transport/') ||
-      rel.startsWith('lib/guest-store/');
     if (!allowedGuestStore && hits.guestStoreImport) {
       guestStoreViolations.push(rel);
     }
 
-    if (rel.startsWith('components/') || rel.startsWith('app/')) {
+    if (checkChrome) {
       const problems: string[] = [];
       if (hits.bespokeCoarseSizing) problems.push('pointer-coarse sizing');
       if (hits.semanticAlpha) problems.push('semantic alpha dilution');
@@ -221,34 +224,12 @@ export const runAgentAppChecks = (
       : `Chrome guardrail violations in Agent components: ${chromeViolations.join('; ')}`,
     'Keep --control-h-* coarse tokens at >=2.5rem in globals.css and fix all chrome sizing/alpha/focus violations.'
   );
+};
 
-  const runAgentBehaviorSuite = (files: readonly string[]) => {
-    if (!agentSync.ok) {
-      return {
-        ok: false,
-        summary: `sync-plate failed: ${agentSync.summary}`,
-      };
-    }
-    const proc = spawnSync(
-      process.execPath,
-      ['test', '--conditions=production', ...files],
-      {
-        cwd: agentAppDir,
-        encoding: 'utf-8',
-      }
-    );
-    const output = `${proc.stdout ?? ''}\n${proc.stderr ?? ''}`.trim();
-    return {
-      ok: proc.status === 0,
-      summary: summarizeCommandFailure(output, proc.error?.message),
-    };
-  };
-
-  const signoutProof = runAgentBehaviorSuite([
-    'src/components/share/share-redemption-and-cache.test.ts',
-    'src/components/workspace/workspace-settings-dialog.test.ts',
-    'src/lib/session/agent-workspace-session.test.ts',
-  ]);
+export const recordAgentBehaviorChecks = (
+  check: InvariantCheckFn,
+  { signoutProof, syncProof }: AgentBehaviorProofs
+) => {
   check(
     'agent-shell-atomic-signout',
     'agent-app:behavioral-atomic-signout',
@@ -257,9 +238,6 @@ export const runAgentAppChecks = (
     'Run `cd private-apps/agent && bun test --conditions=production src/components/workspace/workspace-settings-dialog.test.ts src/lib/session/agent-workspace-session.test.ts` and fix failing assertions.'
   );
 
-  const syncProof = runAgentBehaviorSuite([
-    'src/server/sync/sync-cut1-unification.test.ts',
-  ]);
   check(
     'agent-sync-fail-closed-ws-auth',
     'agent-app:behavioral-fail-closed-ws-auth',
@@ -267,6 +245,7 @@ export const runAgentAppChecks = (
     `Behavioral fail-closed /rooms/* WS auth & sync suite failed: ${syncProof.summary}`,
     'Run `cd private-apps/agent && bun test --conditions=production src/server/sync/sync-cut1-unification.test.ts` and fix failing assertions.'
   );
+
   check(
     'agent-sync-single-kernel-auth',
     'agent-app:behavioral-single-kernel-auth',

@@ -8,245 +8,33 @@ import {
   entrypointDags,
   resolvePublicEntrypoint,
 } from '../entrypoints/entrypoint-dag.mjs';
+import {
+  extractChangesetDeclarations,
+  readChangesetFiles,
+  readShippedChangesetIds,
+  validateChangesetPackageDeclarations,
+  validateUnreleasedChangesetContracts,
+} from './check-changeset-contracts.mjs';
+import {
+  parsePnpmLockfileImporters,
+  parseWorkspacePackagePatterns,
+  readAllWorkspaceManifests,
+  validatePnpmLockfileImporters,
+} from './check-pnpm-lockfile-importers.mjs';
+
+export {
+  parsePnpmLockfileImporters,
+  parseWorkspacePackagePatterns,
+  validateChangesetPackageDeclarations,
+  validatePnpmLockfileImporters,
+  validateUnreleasedChangesetContracts,
+};
 
 const scriptPath = fileURLToPath(import.meta.url);
 const scriptDir = path.dirname(scriptPath);
 const repoRoot = path.resolve(scriptDir, '..', '..');
 const workspacePackageDir = path.join(repoRoot, 'packages');
-const changesetDir = path.join(repoRoot, '.changeset');
 const lockfilePath = path.join(repoRoot, 'pnpm-lock.yaml');
-const workspaceConfigPath = path.join(repoRoot, 'pnpm-workspace.yaml');
-const DEPENDENCY_SECTIONS = [
-  'dependencies',
-  'devDependencies',
-  'optionalDependencies',
-];
-
-const unquoteYamlScalar = (raw) => {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
-    return trimmed.slice(1, -1).replaceAll("''", "'");
-  }
-  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
-    return JSON.parse(trimmed);
-  }
-  return trimmed;
-};
-
-export const parseWorkspacePackagePatterns = (workspaceYaml) => {
-  const patterns = [];
-  let inPackages = false;
-
-  for (const line of workspaceYaml.replaceAll('\r\n', '\n').split('\n')) {
-    if (/^\S/u.test(line)) {
-      inPackages = line.trim() === 'packages:';
-      continue;
-    }
-    if (!inPackages) continue;
-    const match = /^\s*-\s+(.+?)\s*$/u.exec(line);
-    if (match) patterns.push(unquoteYamlScalar(match[1]));
-  }
-
-  return patterns;
-};
-
-const readAllWorkspaceManifests = async (root = repoRoot) => {
-  const manifests = [];
-  const rootManifestPath = path.join(root, 'package.json');
-  manifests.push({
-    importerKey: '.',
-    packageJson: JSON.parse(await readFile(rootManifestPath, 'utf-8')),
-    packageJsonPath: rootManifestPath,
-  });
-
-  const workspaceYaml = await readFile(
-    root === repoRoot
-      ? workspaceConfigPath
-      : path.join(root, 'pnpm-workspace.yaml'),
-    'utf-8'
-  );
-  const seen = new Set(['.']);
-
-  for (const pattern of parseWorkspacePackagePatterns(workspaceYaml)) {
-    if (pattern.endsWith('/*')) {
-      const parent = pattern.slice(0, -2);
-      const parentDir = path.join(root, parent);
-      const entries = await readdir(parentDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const importerKey = `${parent}/${entry.name}`;
-        if (seen.has(importerKey)) continue;
-        const packageJsonPath = path.join(
-          parentDir,
-          entry.name,
-          'package.json'
-        );
-        try {
-          const packageJson = JSON.parse(
-            await readFile(packageJsonPath, 'utf-8')
-          );
-          seen.add(importerKey);
-          manifests.push({ importerKey, packageJson, packageJsonPath });
-        } catch {
-          // Ignore directories without a readable package.json.
-        }
-      }
-      continue;
-    }
-
-    if (seen.has(pattern)) continue;
-    const packageJsonPath = path.join(root, pattern, 'package.json');
-    try {
-      const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf-8'));
-      seen.add(pattern);
-      manifests.push({ importerKey: pattern, packageJson, packageJsonPath });
-    } catch {
-      // Ignore entries without a readable package.json.
-    }
-  }
-
-  return manifests.sort((a, b) => a.importerKey.localeCompare(b.importerKey));
-};
-
-export const parsePnpmLockfileImporters = (lockfileContent) => {
-  // pnpm 12 can prepend a YAML boot document (`---`) for packageManagerDependencies;
-  // the workspace project lockfile is always the final non-empty document.
-  const projectDoc =
-    lockfileContent
-      .replaceAll('\r\n', '\n')
-      .split(/^---[ \t]*$/mu)
-      .map((doc) => doc.trim())
-      .findLast(Boolean) ?? '';
-
-  const importers = new Map();
-  let inImporters = false;
-  let currentImporter = null;
-  let currentSection = null;
-  let currentDependency = null;
-
-  for (const line of projectDoc.split('\n')) {
-    if (/^\S/u.test(line)) {
-      if (inImporters) break;
-      inImporters = line.trim() === 'importers:';
-      continue;
-    }
-    if (!inImporters || !line.trim() || line.trimStart().startsWith('#')) {
-      continue;
-    }
-
-    const importerMatch = /^ {2}([^\s].*?):(?:\s*\{\})?\s*$/u.exec(line);
-    if (importerMatch) {
-      const importerKey = unquoteYamlScalar(importerMatch[1]);
-      currentImporter = {
-        dependencies: {},
-        devDependencies: {},
-        optionalDependencies: {},
-      };
-      importers.set(importerKey, currentImporter);
-      currentSection = null;
-      currentDependency = null;
-      continue;
-    }
-
-    if (!currentImporter) continue;
-
-    const sectionMatch = /^ {4}([^\s].*?):(?:\s*\{\})?\s*$/u.exec(line);
-    if (sectionMatch) {
-      const section = unquoteYamlScalar(sectionMatch[1]);
-      currentSection = DEPENDENCY_SECTIONS.includes(section) ? section : null;
-      currentDependency = null;
-      continue;
-    }
-
-    if (!currentSection) continue;
-
-    const depMatch = /^ {6}([^\s].*?):\s*$/u.exec(line);
-    if (depMatch) {
-      currentDependency = unquoteYamlScalar(depMatch[1]);
-      continue;
-    }
-
-    if (!currentDependency) continue;
-
-    const specifierMatch = /^ {8}specifier:\s*(.+?)\s*$/u.exec(line);
-    if (specifierMatch) {
-      currentImporter[currentSection][currentDependency] = unquoteYamlScalar(
-        specifierMatch[1]
-      );
-    }
-  }
-
-  return importers;
-};
-
-export const validatePnpmLockfileImporters = (
-  workspaceManifests,
-  lockfileContent,
-  root = repoRoot
-) => {
-  const offenders = [];
-  const importers = parsePnpmLockfileImporters(lockfileContent);
-
-  if (importers.size === 0) {
-    return ['pnpm-lock.yaml: missing importers section'];
-  }
-
-  const manifestByKey = new Map(
-    workspaceManifests.map((manifest) => [manifest.importerKey, manifest])
-  );
-
-  for (const [importerKey, manifest] of manifestByKey) {
-    const relPath = path.relative(root, manifest.packageJsonPath);
-    const lockImporter = importers.get(importerKey);
-    if (!lockImporter) {
-      offenders.push(
-        `${relPath}: workspace importer '${importerKey}' is missing from pnpm-lock.yaml`
-      );
-      continue;
-    }
-
-    const optionalDeps = manifest.packageJson.optionalDependencies ?? {};
-
-    for (const section of DEPENDENCY_SECTIONS) {
-      const manifestDeps = manifest.packageJson[section] ?? {};
-      const lockDeps = lockImporter[section] ?? {};
-
-      for (const [dep, specifier] of Object.entries(manifestDeps)) {
-        if (section === 'dependencies' && dep in optionalDeps) continue;
-        if (!(dep in lockDeps)) {
-          offenders.push(
-            `${relPath}: ${section}.${dep}=${specifier} is missing from pnpm-lock.yaml`
-          );
-        } else if (lockDeps[dep] !== specifier) {
-          offenders.push(
-            `${relPath}: ${section}.${dep} is ${specifier} in package.json but ${lockDeps[dep]} in pnpm-lock.yaml`
-          );
-        }
-      }
-
-      for (const [dep, specifier] of Object.entries(lockDeps)) {
-        const presentInManifest =
-          dep in manifestDeps &&
-          !(section === 'dependencies' && dep in optionalDeps);
-        if (!presentInManifest) {
-          offenders.push(
-            `${relPath}: ${section}.${dep}=${specifier} remains in pnpm-lock.yaml after removal from package.json`
-          );
-        }
-      }
-    }
-  }
-
-  for (const importerKey of importers.keys()) {
-    if (!manifestByKey.has(importerKey)) {
-      offenders.push(
-        `pnpm-lock.yaml: stale importer '${importerKey}' has no workspace package.json`
-      );
-    }
-  }
-
-  return offenders;
-};
 
 const readWorkspacePackageManifests = async (
   packageDir = workspacePackageDir
@@ -368,123 +156,6 @@ export const validateWorkspacePackageManifests = (
   return offenders;
 };
 
-const CHANGESET_FILENAME_PATTERN = /^[a-z][a-z0-9-]*\.md$/u;
-const CHANGESET_FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---/u;
-const CHANGESET_QUOTED_ENTRY_PATTERN =
-  /^(?:"([^"]+)"|'([^']+)')\s*:\s*(major|minor|patch|none)$/u;
-const CHANGESET_ANY_PACKAGE_PATTERN =
-  /^\s*(?:['"]([^'"]+)['"]|([^\s:'"]+))\s*:/u;
-const CORE_NO_MINOR_PACKAGES = new Set(['platejs']);
-
-const readShippedChangesetIds = async (directory = changesetDir) => {
-  try {
-    const pre = JSON.parse(
-      await readFile(path.join(directory, 'pre.json'), 'utf-8')
-    );
-    return new Set(Array.isArray(pre?.changesets) ? pre.changesets : []);
-  } catch {
-    return new Set();
-  }
-};
-
-const readChangesetFiles = async (directory = changesetDir) => {
-  const files = [];
-  const entries = await readdir(directory, { withFileTypes: true });
-
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    if (entry.name === 'README.md') continue;
-
-    const changesetPath = path.join(directory, entry.name);
-    files.push({
-      changesetPath,
-      content: await readFile(changesetPath, 'utf-8'),
-      id: entry.name.slice(0, -'.md'.length),
-      name: entry.name,
-    });
-  }
-
-  return files;
-};
-
-export const validateUnreleasedChangesetContracts = (
-  changesetFiles,
-  shippedIds = new Set(),
-  root = repoRoot
-) => {
-  const offenders = [];
-
-  for (const { changesetPath, content, id, name } of changesetFiles) {
-    if (shippedIds.has(id)) continue;
-
-    const rel = path.relative(root, changesetPath);
-
-    if (!CHANGESET_FILENAME_PATTERN.test(name)) {
-      offenders.push(
-        `${rel}: invalid changeset filename; use lowercase letters, digits, and hyphens.`
-      );
-    }
-
-    const frontmatter = content.match(CHANGESET_FRONTMATTER_PATTERN)?.[1];
-    if (!frontmatter) {
-      offenders.push(`${rel}: missing YAML frontmatter.`);
-      continue;
-    }
-
-    const entries = frontmatter
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-
-    if (entries.length !== 1) {
-      offenders.push(
-        `${rel}: changeset must declare exactly one package per file (found ${entries.length}); split into one .changeset/*.md file per package.`
-      );
-    }
-
-    for (const entry of entries) {
-      const match = entry.match(CHANGESET_QUOTED_ENTRY_PATTERN);
-      if (!match) {
-        offenders.push(
-          `${rel}: invalid changeset frontmatter "${entry}"; quote the package name and use major|minor|patch|none (for example "'platejs': patch").`
-        );
-        continue;
-      }
-
-      const packageName = match[1] ?? match[2];
-      const bump = match[3];
-      if (CORE_NO_MINOR_PACKAGES.has(packageName) && bump === 'minor') {
-        offenders.push(
-          `${rel}: core package ${packageName} must not use minor; use patch (or major for real breaking changes).`
-        );
-      }
-    }
-  }
-
-  return offenders;
-};
-
-export const validateChangesetPackageDeclarations = (
-  declarations,
-  workspacePackages,
-  root = repoRoot
-) => {
-  const workspacePackageNames = new Set(
-    workspacePackages.map(({ packageJson }) => packageJson.name)
-  );
-
-  return declarations.flatMap(({ changesetPath, packageName }) =>
-    workspacePackageNames.has(packageName)
-      ? []
-      : [
-          `${path.relative(
-            root,
-            changesetPath
-          )}: changeset targets missing workspace package ${packageName}`,
-        ]
-  );
-};
-
 const JAVASCRIPT_EXTENSION_PATTERN = /\.(?:c|m)?js$/u;
 
 const readImportExportTarget = (value) => {
@@ -567,18 +238,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
     readShippedChangesetIds(),
     readFile(lockfilePath, 'utf-8'),
   ]);
-  const changesetDeclarations = changesetFiles.flatMap(
-    ({ changesetPath, content }) => {
-      const frontmatter = content.match(CHANGESET_FRONTMATTER_PATTERN)?.[1];
-      const declarations = [];
-      for (const line of frontmatter?.split(/\r?\n/) ?? []) {
-        const match = line.match(CHANGESET_ANY_PACKAGE_PATTERN);
-        const packageName = match?.[1] ?? match?.[2];
-        if (packageName) declarations.push({ changesetPath, packageName });
-      }
-      return declarations;
-    }
-  );
+  const changesetDeclarations = extractChangesetDeclarations(changesetFiles);
   const offenders = [
     ...validateWorkspacePackageManifests(workspacePackages),
     ...validateEntrypointDagExports(workspacePackages),

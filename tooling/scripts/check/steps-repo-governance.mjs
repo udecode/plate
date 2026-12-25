@@ -202,6 +202,7 @@ export const steps = [
       'private-apps/space/',
       'skills/plate/',
       'tooling/scripts/check-plate-brand.mjs',
+      'tooling/scripts/check-template-logos.mjs',
       'tooling/scripts/generate-template-logos.mjs',
       ...PRIVATE_FILES_INPUTS
     ),

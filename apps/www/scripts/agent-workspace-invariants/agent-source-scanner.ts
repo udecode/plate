@@ -15,6 +15,19 @@ const GUEST_STORE_SPEC_RE =
   /^(?:@\/lib\/guest-store(?:\/.*)?|\.\.?\/(?:.*\/)?guest-store(?:\/.*)?)$/u;
 const FORBIDDEN_ROOM_SEED_SPEC_RE =
   /(?:^|\/)(?:agent-workspace-presets|agent-live-blocks-client|artifact-sandbox|chat-doc-artifact-presets|live-block-presets)(?:\.[cm]?[jt]sx?)?$/u;
+const ANY_VIOLATION_CANDIDATE_RE =
+  /localStorage|sessionStorage|CustomEvent|plate-agent-modality-updated|artifact-room-edit|isComposing|guest-store|pointer-coarse:|(?:text-(?:muted-foreground|foreground|subtle-foreground)|ring-ring)\/|ring-0|no-focus-ring|agent-workspace-presets|agent-live-blocks-client|artifact-sandbox|chat-doc-artifact-presets|live-block-presets|\\u|\\x/u;
+
+export const createEmptyAgentSourceHits = () => ({
+  bespokeCoarseSizing: false,
+  customEventBus: false,
+  focusRingKill: false,
+  guestStoreImport: false,
+  rawImeIsComposing: false,
+  rawWebStorage: false,
+  roomSeedDuplicate: false,
+  semanticAlpha: false,
+});
 
 const isNonValueStorageIdentifier = (node: ts.Identifier): boolean => {
   const { parent } = node;
@@ -52,6 +65,11 @@ export const scanAgentSourceViolations = (
   source: string,
   filename = 'input.tsx'
 ) => {
+  const hits = createEmptyAgentSourceHits();
+  if (!ANY_VIOLATION_CANDIDATE_RE.test(source)) {
+    return hits;
+  }
+
   const scriptKind = filename.endsWith('.tsx')
     ? ts.ScriptKind.TSX
     : filename.endsWith('.jsx')
@@ -64,16 +82,6 @@ export const scanAgentSourceViolations = (
     true,
     scriptKind
   );
-  const hits = {
-    bespokeCoarseSizing: false,
-    customEventBus: false,
-    focusRingKill: false,
-    guestStoreImport: false,
-    rawImeIsComposing: false,
-    rawWebStorage: false,
-    roomSeedDuplicate: false,
-    semanticAlpha: false,
-  };
 
   const checkStringText = (text: string) => {
     if (BANNED_EVENT_BUS_RE.test(text)) hits.customEventBus = true;

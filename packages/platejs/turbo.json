@@ -2376,6 +2376,7 @@
         "$TURBO_ROOT$/tooling/entrypoints/turbo-tsconfigs.mjs",
         "$TURBO_ROOT$/tooling/scripts/bun-test-shard.mjs",
         "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
+        "$TURBO_ROOT$/tooling/scripts/entrypoint-task-runner.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph-store.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",

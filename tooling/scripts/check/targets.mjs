@@ -33,6 +33,7 @@ export {
 export const ENSURE_PLATEJS_DIST_INPUTS = [
   'tooling/scripts/check-package-build-artifacts.mjs',
   'tooling/scripts/check-package-declaration-brands.mjs',
+  'tooling/scripts/check-package-runtime-graph.mjs',
   'tooling/scripts/consumer-bundle-parsers.mjs',
   'tooling/scripts/consumer-bundle/',
   'tooling/scripts/ensure-platejs-dist.mjs',
@@ -56,6 +57,7 @@ const SHARED_ENTRYPOINT_PREFIXES = [
   'tooling/entrypoints/',
   'tooling/config/bun-test-shard-preload.mjs',
   'tooling/scripts/bun-test-shard.mjs',
+  'tooling/scripts/entrypoint-task-runner.mjs',
   'tooling/scripts/run-entrypoint-package-task.mjs',
   'tooling/scripts/run-entrypoint-task.mjs',
 ];
@@ -417,6 +419,7 @@ const WWW_BUILD_TOOLING_SCRIPTS = new Set([
   'tooling/scripts/build-bun-package.mjs',
   'tooling/scripts/check-package-build-artifacts.mjs',
   'tooling/scripts/check-package-declaration-brands.mjs',
+  'tooling/scripts/check-package-runtime-graph.mjs',
   'tooling/scripts/ensure-platejs-dist.mjs',
   'tooling/scripts/finalize-plate-declarations.mjs',
   'tooling/scripts/generate-ui-changelog-entries.mjs',

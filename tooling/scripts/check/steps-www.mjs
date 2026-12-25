@@ -107,6 +107,8 @@ export const steps = [
         'packages/platejs/scripts/subpath-source-map.json',
         'skills/plate/',
         'tooling/scripts/build-package-docs.mjs',
+        'tooling/scripts/package-docs-cache.mjs',
+        'tooling/scripts/package-docs-render.mjs',
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/finding-baseline.mjs',
         'tooling/scripts/plate-public-exports.mjs',

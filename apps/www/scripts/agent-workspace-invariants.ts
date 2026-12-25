@@ -3,9 +3,10 @@ import { resolve } from 'node:path';
 
 import {
   AGENT_APP_SHELL_LAWS,
-  runAgentAppChecks,
+  recordAgentBehaviorChecks,
+  runAgentAppStaticChecks,
+  startAgentBehaviorProofs,
 } from './agent-workspace-invariants/agent-app-checks';
-import { runAgentSourceScannerCalibration } from './agent-workspace-invariants/agent-source-scanner';
 import { createInvariantRunner } from './agent-workspace-invariants/harness';
 import { runHydrationInvariants } from './agent-workspace-invariants/hydration-invariants';
 import { runLightChromeBoundaryChecks } from './agent-workspace-invariants/import-graph';
@@ -25,15 +26,29 @@ const HAS_AGENT_APP = existsSync(AGENT_SRC_DIR);
 
 const { check, lawCounts, violations } = createInvariantRunner(caseFilter);
 
+const behaviorProofsPromise = HAS_AGENT_APP
+  ? startAgentBehaviorProofs(REPO_ROOT, AGENT_APP_DIR, caseFilter)
+  : null;
+
 runLightChromeBoundaryChecks(check, EDITOR_DIR);
-await runHydrationInvariants(check, { light });
+const hydrationPromise = runHydrationInvariants(check, { light });
+
+const { runAgentSourceScannerCalibration, scanAgentSourceViolations } =
+  await import('./agent-workspace-invariants/agent-source-scanner');
+
 runAgentSourceScannerCalibration(check);
 
 if (HAS_AGENT_APP) {
-  runAgentAppChecks(check, {
-    agentAppDir: AGENT_APP_DIR,
+  runAgentAppStaticChecks(check, {
     agentSrcDir: AGENT_SRC_DIR,
+    scanAgentSourceViolations,
   });
+}
+
+await hydrationPromise;
+
+if (behaviorProofsPromise) {
+  recordAgentBehaviorChecks(check, await behaviorProofsPromise);
 }
 
 const REQUIRED_LAWS = [

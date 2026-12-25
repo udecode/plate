@@ -1,14 +1,6 @@
 #!/usr/bin/env node
 
-import { spawn } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -27,6 +19,20 @@ import {
 } from './bun-test-shard.mjs';
 import { commonDir } from './check-steps.mjs';
 import {
+  buildBunCommandSpec,
+  computeBunParallelWorkers,
+  computeCoreBudget,
+  computeShardPoolCapacity,
+  computeVitestParallelArgs,
+  createJunitReporterArgs,
+  executeBatchesWithSlotPool,
+  orderTestFilesByWeight,
+  parseShardSpec,
+  readRecordedTestTimes,
+  resolveBunBin,
+  resolveBunTestTranspilerCacheDir,
+} from './entrypoint-task-runner.mjs';
+import {
   createMockModuleDetector,
   storedGraph,
   usesMockModule,
@@ -37,22 +43,8 @@ import {
   vitestShardFileWeight,
 } from './platejs-test-shards.mjs';
 
-const repoBun = path.join(repoRoot, 'node_modules/.bin/bun');
-const bunBin = existsSync(repoBun) ? repoBun : 'bun';
-
-// Bun gives a module its test globals when it transpiles it, and reuses a
-// transpile a plain `bun` run cached for a file over 4 KB. Keeping a cache
-// directory used only by `bun test` avoids plain-vs-test cache poisoning
-// while preserving warm transpiles across test runs.
-const bunTestTranspilerCacheDir = (() => {
-  const explicit = process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
-  if (explicit !== undefined && explicit !== '') return explicit;
-  const base =
-    commonDir(repoRoot) ?? path.join(repoRoot, 'node_modules/.cache');
-  const dir = path.join(base, 'plate-bun-test-transpiler');
-  mkdirSync(dir, { recursive: true });
-  return dir;
-})();
+const bunBin = resolveBunBin(repoRoot);
+const bunTestTranspilerCacheDir = resolveBunTestTranspilerCacheDir(repoRoot);
 
 const [command, packageName, partitionList = '', ...onlyFiles] =
   process.argv.slice(2);
@@ -74,74 +66,6 @@ const packageRoot = path.join(repoRoot, definition.packageRoot);
 const relativePackageFiles = (files) =>
   files.map((filename) => path.relative(packageRoot, filename));
 
-const writeStream = (stream, chunks) =>
-  chunks.length === 0
-    ? Promise.resolve()
-    : new Promise((resolve, reject) => {
-        stream.write(Buffer.concat(chunks), (error) => {
-          if (error) {
-            reject(error instanceof Error ? error : new Error(String(error)));
-          } else {
-            resolve();
-          }
-        });
-      });
-
-let flushQueue = Promise.resolve();
-
-const flushBufferedOutput = (stdout, stderr) => {
-  const flush = flushQueue.then(async () => {
-    await writeStream(process.stdout, stdout);
-    await writeStream(process.stderr, stderr);
-  });
-
-  flushQueue = flush.catch(() => {});
-
-  return flush;
-};
-
-const runProcessAsync = (
-  executable,
-  args,
-  cwd = packageRoot,
-  env = process.env,
-  { buffered = false } = {}
-) =>
-  new Promise((resolve, reject) => {
-    const child = spawn(executable, args, {
-      cwd,
-      env,
-      stdio: buffered ? ['ignore', 'pipe', 'pipe'] : 'inherit',
-    });
-    const stdout = [];
-    const stderr = [];
-
-    if (buffered) {
-      child.stdout.on('data', (chunk) => stdout.push(chunk));
-      child.stderr.on('data', (chunk) => stderr.push(chunk));
-    }
-
-    child.once('error', reject);
-    child.once('close', (code, signal) => {
-      if (code === null && signal) {
-        const message = `${executable} terminated by signal ${signal}\n`;
-
-        if (buffered) stderr.push(Buffer.from(message));
-        else process.stderr.write(message);
-      }
-
-      if (!buffered) {
-        resolve(code ?? 1);
-        return;
-      }
-
-      flushBufferedOutput(stdout, stderr).then(
-        () => resolve(code ?? 1),
-        reject
-      );
-    });
-  });
-
 const runTests = async (
   runtimeTestFiles,
   partitionOf,
@@ -149,131 +73,22 @@ const runTests = async (
   graph = null
 ) => {
   const files = relativePackageFiles(runtimeTestFiles);
-
   if (files.length === 0) return 0;
 
-  const junitDir = process.env.PLATE_TEST_JUNIT_DIR;
-  const reports = [];
-  // Bun names each file relative to its cwd, so reports.json pairs each
-  // report with the cwd its batch ran in.
-  const reporterArgs = (runner, cwd = packageRoot) => {
-    if (!junitDir) return [];
-    const outfile = path.join(junitDir, `batch-${reports.length + 1}.xml`);
-    reports.push({ cwd, path: outfile });
-    writeFileSync(path.join(junitDir, 'reports.json'), JSON.stringify(reports));
-    return runner === 'vitest'
-      ? [
-          '--reporter=default',
-          '--reporter=junit',
-          `--outputFile.junit=${outfile}`,
-        ]
-      : ['--reporter=junit', `--reporter-outfile=${outfile}`];
-  };
-
-  const parsedCheckCores = Number(process.env.CHECK_CORES);
-  const coreBudget =
-    Number.isInteger(parsedCheckCores) && parsedCheckCores > 0
-      ? Math.min(parsedCheckCores, availableParallelism())
-      : null;
-
-  const recordedTimes = (() => {
-    const common = commonDir(repoRoot);
-    if (!common) return {};
-    try {
-      return JSON.parse(
-        readFileSync(path.join(common, 'plate-test-times.json'), 'utf-8')
-      );
-    } catch {
-      return {};
-    }
-  })();
-
+  const reporterArgs = createJunitReporterArgs(
+    process.env.PLATE_TEST_JUNIT_DIR,
+    packageRoot
+  );
+  const coreBudget = computeCoreBudget();
+  const recordedTimes = readRecordedTestTimes(repoRoot);
   const recordedBatchMs = (testFiles) =>
     testFiles.reduce(
       (sum, filename) =>
         sum + (recordedTimes[path.join(definition.packageRoot, filename)] ?? 0),
       0
     );
-
-  const bunParallelWorkers = (
-    fileCount,
-    { batchMs = 0, isolated = false } = {}
-  ) => {
-    if (fileCount < (isolated ? 2 : 4)) return 1;
-
-    const cpus = coreBudget ?? availableParallelism();
-    // Turbo runs multiple partitions concurrently, so bound per-batch workers
-    // tightly under Turbo to avoid CPU oversubscription and test timeouts, and
-    // stay single-process on <= 4-core budgets except on large or heavy batches.
-    const turboCap = isolated
-      ? 2
-      : fileCount >= 35 || batchMs >= 15_000
-        ? 3
-        : 2;
-    let maxWorkers;
-    if (!process.env.TURBO_HASH) {
-      maxWorkers = Math.min(6, Math.floor(cpus / 2));
-    } else if (coreBudget === null) {
-      maxWorkers = Math.min(turboCap, Math.floor(cpus / 6));
-    } else if (coreBudget <= 4) {
-      if (
-        !isolated &&
-        coreBudget >= 4 &&
-        (fileCount >= 40 || batchMs >= 100_000)
-      ) {
-        maxWorkers = 3;
-      } else {
-        maxWorkers =
-          !isolated && coreBudget >= 2 && (fileCount >= 35 || batchMs >= 40_000)
-            ? 2
-            : 1;
-      }
-    } else {
-      maxWorkers = Math.min(turboCap, Math.max(2, Math.floor(coreBudget / 2)));
-    }
-
-    if (maxWorkers <= 1) return 1;
-
-    return isolated || batchMs >= 15_000
-      ? Math.min(maxWorkers, fileCount)
-      : Math.min(maxWorkers, Math.floor(fileCount / 2));
-  };
-
-  const parseShardSpec = (raw) => {
-    if (!raw?.trim()) return null;
-    const match = /^(\d+)\/(\d+)$/u.exec(raw.trim());
-    if (!match) {
-      throw new Error(
-        `Invalid VITEST_SHARD: ${raw} (expected <index>/<total>)`
-      );
-    }
-    const index = Number(match[1]);
-    const total = Number(match[2]);
-    if (index < 1 || total < 1 || index > total) {
-      throw new Error(`Invalid VITEST_SHARD: ${raw}`);
-    }
-    return { index, total };
-  };
   const vitestShard = parseShardSpec(process.env.VITEST_SHARD);
-
-  const vitestParallelArgs = (suite) => {
-    if (
-      (!process.env.TURBO_HASH && !vitestShard) ||
-      suite.browser ||
-      suite.config !== 'vitest.config.mjs'
-    ) {
-      return [];
-    }
-
-    const workers =
-      coreBudget !== null
-        ? vitestShard && coreBudget >= 4
-          ? Math.min(4, coreBudget - 1)
-          : Math.max(1, Math.min(4, Math.floor(coreBudget / 2)))
-        : Math.max(1, Math.min(6, Math.floor(availableParallelism() / 3)));
-
-    return [`--maxWorkers=${workers}`];
-  };
+  const poolCapacity = computeShardPoolCapacity({ coreBudget });
 
   const batches = [];
   const queueBatch = (
@@ -294,17 +109,6 @@ const runTests = async (
     });
   };
 
-  const shardPoolCapacity = () => {
-    const cpus = availableParallelism();
-    if (!process.env.TURBO_HASH) {
-      return Math.max(4, Math.min(8, Math.floor(cpus / 2)));
-    }
-    if (coreBudget === null) {
-      return Math.max(4, Math.min(8, Math.floor(cpus / 3)));
-    }
-    return Math.max(2, Math.min(8, coreBudget + (coreBudget >= 4 ? 2 : 0)));
-  };
-
   const queueShardedBunFile = ({ absFile, file, recordedMs, shardCount }) => {
     const priorityMs = recordedMs + recordedMs / shardCount;
     for (let shardIndex = 0; shardIndex < shardCount; shardIndex += 1) {
@@ -313,40 +117,21 @@ const runTests = async (
         PLATE_BUN_TEST_SHARD: `${shardIndex}/${shardCount}`,
         PLATE_BUN_TEST_SHARD_FILE: absFile,
       };
-      if (packageName === 'platejs') {
-        queueBatch(
-          path.join(repoRoot, 'bunfig.toml'),
-          bunBin,
-          [
-            `--config=${path.join(repoRoot, 'bunfig.toml')}`,
-            `--cwd=${repoRoot}`,
-            'test',
-            '--preload',
-            BUN_SHARD_PRELOAD_PATH,
-            `--timeout=${TEST_TIMEOUT_MS}`,
-            ...reporterArgs('bun', repoRoot),
-            `./${path.join(definition.packageRoot, file)}`,
-          ],
-          repoRoot,
-          { env: shardEnv, estimatedMs: priorityMs, slots: 1 }
-        );
-      } else {
-        queueBatch(
-          path.join(packageRoot, 'bunfig.toml'),
-          bunBin,
-          [
-            'test',
-            '--preload',
-            BUN_SHARD_PRELOAD_PATH,
-            `--timeout=${TEST_TIMEOUT_MS}`,
-            ...reporterArgs(),
-            `--preload=${path.join(repoRoot, 'config/plite-source-test-setup.ts')}`,
-            `./${file}`,
-          ],
-          packageRoot,
-          { env: shardEnv, estimatedMs: priorityMs, slots: 1 }
-        );
-      }
+      const spec = buildBunCommandSpec({
+        extraArgs: ['--preload', BUN_SHARD_PRELOAD_PATH],
+        packageName,
+        packageRoot,
+        packageRootRel: definition.packageRoot,
+        repoRoot,
+        reporterArgs,
+        testFiles: [file],
+        timeoutMs: TEST_TIMEOUT_MS,
+      });
+      queueBatch(spec.configFile, bunBin, spec.args, spec.cwd, {
+        env: shardEnv,
+        estimatedMs: priorityMs,
+        slots: 1,
+      });
     }
   };
 
@@ -363,8 +148,9 @@ const runTests = async (
         ),
       0
     );
-    const baseWorkers = bunParallelWorkers(testFiles.length, {
+    const baseWorkers = computeBunParallelWorkers(testFiles.length, {
       batchMs,
+      coreBudget,
       isolated,
     });
     const workers =
@@ -391,65 +177,24 @@ const runTests = async (
         testFiles.length * 150,
       slots: Math.max(1, Math.min(workers, 3)),
     };
-
-    if (packageName === 'platejs') {
-      queueBatch(
-        path.join(repoRoot, 'bunfig.toml'),
-        bunBin,
-        [
-          `--config=${path.join(repoRoot, 'bunfig.toml')}`,
-          `--cwd=${repoRoot}`,
-          'test',
-          ...parallelArgs,
-          `--timeout=${TEST_TIMEOUT_MS}`,
-          ...reporterArgs('bun', repoRoot),
-          // Without `./`, bun treats each path as a substring filter and scans the whole repository for matching test files.
-          ...testFiles.map(
-            (filename) => `./${path.join(definition.packageRoot, filename)}`
-          ),
-        ],
-        repoRoot,
-        batchMeta
-      );
-      return;
-    }
-
-    // Bun reads bunfig.toml from its cwd.
-    queueBatch(
-      path.join(packageRoot, 'bunfig.toml'),
-      bunBin,
-      [
-        'test',
-        ...parallelArgs,
-        `--timeout=${TEST_TIMEOUT_MS}`,
-        ...reporterArgs(),
-        `--preload=${path.join(repoRoot, 'config/plite-source-test-setup.ts')}`,
-        ...testFiles.map((filename) => `./${filename}`),
-      ],
+    const spec = buildBunCommandSpec({
+      extraArgs: parallelArgs,
+      packageName,
       packageRoot,
-      batchMeta
-    );
+      packageRootRel: definition.packageRoot,
+      repoRoot,
+      reporterArgs,
+      testFiles,
+      timeoutMs: TEST_TIMEOUT_MS,
+    });
+    queueBatch(spec.configFile, bunBin, spec.args, spec.cwd, batchMeta);
   };
 
-  // Schedule slowest files first (LPT) so large late-alphabet specs do not
-  // create tail latency at the end of a `--parallel` Bun batch.
   const orderByWeight = (testFiles) =>
-    [...testFiles].sort((left, right) => {
-      const leftKey = path.join(definition.packageRoot, left);
-      const rightKey = path.join(definition.packageRoot, right);
-      const leftTime = recordedTimes[leftKey] ?? 0;
-      const rightTime = recordedTimes[rightKey] ?? 0;
-
-      if (leftTime !== rightTime) return rightTime - leftTime;
-
-      const leftSize =
-        statSync(path.join(packageRoot, left), { throwIfNoEntry: false })
-          ?.size ?? 0;
-      const rightSize =
-        statSync(path.join(packageRoot, right), { throwIfNoEntry: false })
-          ?.size ?? 0;
-
-      return rightSize - leftSize || left.localeCompare(right);
+    orderTestFilesByWeight(testFiles, {
+      packageRoot,
+      packageRootRel: definition.packageRoot,
+      recordedTimes,
     });
 
   const queueBunTests = (testFiles) => {
@@ -470,7 +215,6 @@ const runTests = async (
     );
 
     if (sharedFiles.length > 0) {
-      const poolCapacity = shardPoolCapacity();
       const { sharded, unsharded } = planBunTestShards(sharedFiles, {
         maxShards: poolCapacity,
         recordedMsOf: (filename) =>
@@ -493,7 +237,10 @@ const runTests = async (
 
     if (
       isolatedFiles.length > 1 &&
-      bunParallelWorkers(isolatedFiles.length, { isolated: true }) > 1
+      computeBunParallelWorkers(isolatedFiles.length, {
+        coreBudget,
+        isolated: true,
+      }) > 1
     ) {
       queueBunTestBatch(isolatedFiles, { isolated: true });
     } else {
@@ -533,67 +280,14 @@ const runTests = async (
       '--config',
       `./${suite.config}`,
       `--testTimeout=${TEST_TIMEOUT_MS}`,
-      ...vitestParallelArgs(suite),
+      ...computeVitestParallelArgs(suite, { coreBudget, vitestShard }),
       ...reporterArgs('vitest'),
       ...suite.args,
       ...vitestFiles,
     ]);
   }
 
-  const buffered = batches.length > 1;
-  const capacity = shardPoolCapacity();
-  const pending = [...batches].sort(
-    (left, right) => right.estimatedMs - left.estimatedMs
-  );
-  let activeSlots = 0;
-  let firstFailure = 0;
-
-  await new Promise((resolveAll, rejectAll) => {
-    let inFlight = 0;
-    let settled = false;
-
-    const launchNext = () => {
-      if (settled) return;
-      if (pending.length === 0 && inFlight === 0) {
-        settled = true;
-        resolveAll();
-        return;
-      }
-
-      while (pending.length > 0) {
-        const nextIndex = pending.findIndex(
-          (batch) => inFlight === 0 || activeSlots + batch.slots <= capacity
-        );
-        if (nextIndex === -1) break;
-        const [batch] = pending.splice(nextIndex, 1);
-        activeSlots += batch.slots;
-        inFlight += 1;
-
-        runProcessAsync(batch.executable, batch.args, batch.cwd, batch.env, {
-          buffered,
-        }).then(
-          (status) => {
-            activeSlots -= batch.slots;
-            inFlight -= 1;
-            if (status !== 0 && firstFailure === 0) firstFailure = status;
-            launchNext();
-          },
-          (error) => {
-            if (!settled) {
-              settled = true;
-              rejectAll(
-                error instanceof Error ? error : new Error(String(error))
-              );
-            }
-          }
-        );
-      }
-    };
-
-    launchNext();
-  });
-
-  return firstFailure;
+  return executeBatchesWithSlotPool(batches, poolCapacity);
 };
 
 const runTestTask = async () => {

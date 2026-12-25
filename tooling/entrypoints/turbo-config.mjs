@@ -75,6 +75,7 @@ const packageBuildInputs = (packageName) =>
         ...sourceTestInputNegations,
         '$TURBO_ROOT$/tooling/scripts/build-bun-package.mjs',
         '$TURBO_ROOT$/tooling/scripts/check-package-build-artifacts.mjs',
+        '$TURBO_ROOT$/tooling/scripts/check-package-runtime-graph.mjs',
         'tsconfig.build.json',
         'build.mjs',
       ];

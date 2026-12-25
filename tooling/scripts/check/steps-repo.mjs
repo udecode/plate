@@ -415,6 +415,8 @@ export const steps = [
           file.startsWith('.changeset/') ||
           file.startsWith('packages/') ||
           file.startsWith('tooling/entrypoints/') ||
+          file === 'tooling/scripts/check-changeset-contracts.mjs' ||
+          file === 'tooling/scripts/check-pnpm-lockfile-importers.mjs' ||
           file === 'tooling/scripts/check-workspace-package-manifests.mjs' ||
           file === 'pnpm-lock.yaml' ||
           file === 'pnpm-workspace.yaml' ||

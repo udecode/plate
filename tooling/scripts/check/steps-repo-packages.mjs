@@ -167,6 +167,8 @@ export const steps = [
         'tooling/entrypoints/',
         'tooling/scripts/build-bun-package.mjs',
         'tooling/scripts/build-package-docs.mjs',
+        'tooling/scripts/package-docs-cache.mjs',
+        'tooling/scripts/package-docs-render.mjs',
         'tooling/scripts/check-plite-release-artifacts.mjs',
         'tooling/scripts/ensure-platejs-dist.mjs',
         'tooling/scripts/release-artifacts/',
