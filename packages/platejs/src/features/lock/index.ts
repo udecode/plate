@@ -2217,16 +2217,19 @@ export const LockPlugin = definePlugin<LockPluginOptions>({
         return next();
       }
       tx.history.newBatch();
-      nodesInsert(tx, [block], { at: [...parentPath, insertIdx], root });
-      const insertedPath: Path = [...parentPath, insertIdx, 0];
+      const insertedBlockPath: Path = [...parentPath, insertIdx];
+      nodesInsert(tx, [block], { at: insertedBlockPath, root });
+      const insertedPt = pointsStart(tx, insertedBlockPath, root);
+      const insertedPath: Path = insertedPt?.path ?? [...insertedBlockPath, 0];
+      const insertedOffset = insertedPt?.offset ?? 0;
       tx.setSelection({
         anchor: {
-          offset: 0,
+          offset: insertedOffset,
           path: insertedPath,
           ...(root !== undefined ? { root } : {}),
         },
         focus: {
-          offset: 0,
+          offset: insertedOffset,
           path: insertedPath,
           ...(root !== undefined ? { root } : {}),
         },

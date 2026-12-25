@@ -2611,20 +2611,36 @@ export const BaseDetailsPlugin =
           ) {
             if (first.type !== 'summary' && !isListElement(first)) {
               const headingLvl = readHeadingLevel(first);
-              if (headingLvl !== undefined) {
-                nodesSet(
-                  tx,
-                  { level: headingLvl, type: 'summary' },
-                  { at: [...path, 0], root }
-                );
-                return;
-              }
-              if (first.type === 'paragraph') {
-                nodesSet(
-                  tx,
-                  { level: undefined, type: 'summary' },
-                  { at: [...path, 0], root }
-                );
+              if (headingLvl !== undefined || first.type === 'paragraph') {
+                const patch: Record<string, unknown> = {
+                  level: headingLvl,
+                  type: 'summary',
+                };
+                for (const k of Object.keys(first)) {
+                  if (
+                    k === 'type' ||
+                    k === 'children' ||
+                    k === 'id' ||
+                    k === 'level'
+                  ) {
+                    continue;
+                  }
+                  if (
+                    tx.schema.property({
+                      key: k,
+                      placement: 'element',
+                      type: first.type,
+                    }) &&
+                    !tx.schema.property({
+                      key: k,
+                      placement: 'element',
+                      type: 'summary',
+                    })
+                  ) {
+                    patch[k] = undefined;
+                  }
+                }
+                nodesSet(tx, patch, { at: [...path, 0], root });
                 return;
               }
             }

@@ -2255,7 +2255,8 @@
         "descriptor": {
           "kind": "json",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:borders@1161f7efe55c616d",
@@ -2272,7 +2273,8 @@
         "descriptor": {
           "kind": "number",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:colSpan@263bf74d05ba194a",
@@ -2289,7 +2291,8 @@
         "descriptor": {
           "kind": "number",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:rowSpan@2d38017411f2ba58",
@@ -2306,7 +2309,8 @@
         "descriptor": {
           "kind": "json",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:columnWidths@ee103944498d7d99",
@@ -2393,7 +2397,8 @@
         "descriptor": {
           "kind": "json",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:crop@7de2160d5de7caa5",
@@ -2410,7 +2415,8 @@
         "descriptor": {
           "kind": "json",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:focus@653fe0b82ba3d3db",
@@ -2427,7 +2433,8 @@
         "descriptor": {
           "kind": "number",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:naturalHeight@e20ef9fcaa621321",
@@ -2444,7 +2451,8 @@
         "descriptor": {
           "kind": "number",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:naturalWidth@b685fe279997758e",
@@ -2482,7 +2490,8 @@
         "descriptor": {
           "kind": "number",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:wrapMargin@eaef5a95d1c639d9",
@@ -2517,7 +2526,8 @@
         "descriptor": {
           "kind": "json",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:url@d3baa48b6dc124c6",
@@ -2588,7 +2598,8 @@
         "descriptor": {
           "kind": "json",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:actions@057b045ae5c0d425",
@@ -2656,7 +2667,8 @@
         "descriptor": {
           "kind": "number",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:width@7231be0c06083662",
@@ -2709,7 +2721,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": true
+          "required": true,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:value@498b315ffbe887a5",
@@ -2726,7 +2739,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:kind@f7f05862dbae9010",
@@ -2743,7 +2757,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:label@1a006ba1885943ec",
@@ -2760,7 +2775,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": true
+          "required": true,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:ref@8cc45c192237f919",
@@ -2794,7 +2810,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:ref@9f1cb3043add19e8",
@@ -2811,7 +2828,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:ref@3b0dc884d77d0966",
@@ -2918,7 +2936,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "text:color@6093816ecb087592",
@@ -2933,7 +2952,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "text:backgroundColor@cb359bb332a9fb72",
@@ -2948,7 +2968,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "text:fontSize@5b3b0f080627a70d",
@@ -2963,7 +2984,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "text:fontFamily@b00b412164ea3c68",
@@ -2992,7 +3014,8 @@
         "descriptor": {
           "kind": "number",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:indent@ba6152917c42bb11",
@@ -3055,7 +3078,8 @@
         "descriptor": {
           "kind": "array",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:tabStops@492fc1aff401e7e1",
@@ -3069,7 +3093,8 @@
         "descriptor": {
           "kind": "number",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:listRestart@db6b7d96f88cf10e",
@@ -3083,7 +3108,8 @@
         "descriptor": {
           "kind": "number",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:listStart@9d2d9630c5dceb79",

@@ -738,7 +738,11 @@ function normalizePropertyDescriptor(
       ? raw.validationVersion
       : typeof opts?.validationVersion === 'number'
         ? opts.validationVersion
-        : undefined;
+        : kind !== 'enum' &&
+            (typeof raw.validate === 'function' ||
+              typeof opts?.validate === 'function')
+          ? 1
+          : undefined;
   const item =
     kind === 'set' && raw.item !== undefined
       ? normalizePropertyDescriptor(raw.item)
