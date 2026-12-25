@@ -763,7 +763,7 @@ function FormFieldElement({
     'aria-expanded': form ? open : undefined,
     'aria-haspopup': form ? ('dialog' as const) : undefined,
     className: cn(
-      'inline-flex w-fit items-baseline gap-1 rounded-sm px-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
+      'inline-flex w-fit max-w-full min-w-0 items-baseline gap-1 overflow-hidden rounded-sm px-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
       fills
         ? 'bg-background text-foreground shadow-xs ring-1 ring-input ring-inset hover:bg-accent hover:ring-ring/60 data-[state=open]:ring-ring dark:bg-input/30 dark:hover:bg-input/50'
         : 'bg-muted text-muted-foreground',
@@ -826,13 +826,13 @@ function FormFieldElement({
         </span>
       )}
       {customValue !== undefined ? (
-        <span className={cn('text-foreground', IN_SUGGESTION)}>
+        <span className={cn('min-w-0 truncate text-foreground', IN_SUGGESTION)}>
           {customValue}
         </span>
       ) : shownAnswer ? (
         <span
           className={cn(
-            'text-foreground',
+            'min-w-0 truncate text-foreground',
             (element.kind === 'signature' || element.kind === 'initials') &&
               'font-serif italic',
             IN_SUGGESTION
@@ -841,21 +841,30 @@ function FormFieldElement({
           {shownAnswer}
         </span>
       ) : showAnswer && element.kind !== 'checkbox' ? (
-        <span className={cn('text-muted-foreground', IN_SUGGESTION)}>
+        <span
+          className={cn(
+            'min-w-0 truncate text-muted-foreground',
+            IN_SUGGESTION
+          )}
+        >
           {element.label}
         </span>
       ) : (
-        element.label
+        <span className="min-w-0 truncate">{element.label}</span>
       )}
       {element.required &&
         (!filling || (ownField && !skipped && !answered)) && (
-          <span className="text-destructive [[data-editor-authored-change]>*>&]:text-current">
+          <span className="shrink-0 text-destructive [[data-editor-authored-change]>*>&]:text-current">
             *
           </span>
         )}
-      {roleBadge !== null && <span className={CHIP_NOTE}>{roleBadge}</span>}
-      {skipped && <span className={CHIP_NOTE}>skipped</span>}
-      {waitsForReview && <span className={CHIP_NOTE}>waits for review</span>}
+      {roleBadge !== null && (
+        <span className={cn('shrink-0', CHIP_NOTE)}>{roleBadge}</span>
+      )}
+      {skipped && <span className={cn('shrink-0', CHIP_NOTE)}>skipped</span>}
+      {waitsForReview && (
+        <span className={cn('shrink-0', CHIP_NOTE)}>waits for review</span>
+      )}
       {warning && (
         <span
           aria-label={warning}
@@ -873,7 +882,7 @@ function FormFieldElement({
   return (
     <EditorElement
       {...props}
-      className="inline-block"
+      className="inline-block max-w-full align-baseline"
       attributes={{
         ...props.attributes,
         contentEditable: false,

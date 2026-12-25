@@ -958,19 +958,19 @@ const LEASE_EXTRACTION: TemplateSourceExtraction = {
   ],
 };
 
+const ACME_SALES_ROW = salesRow('Acme GmbH', '2026-12-15', 'EU', [
+  ['Analytics Platform, Enterprise tier', '$48,000/yr'],
+  ['Onboarding and admin training', '$6,500 one-time'],
+]);
+
 export const TEMPLATE_SECTOR_PRESETS: readonly TemplateSectorPreset[] = [
   {
     extraction: SALES_EXTRACTION,
     id: 'sales-proposal',
-    intakeData: salesRow('Acme GmbH', '2026-12-15', 'EU', [
-      ['Analytics Platform, Enterprise tier', '$48,000/yr'],
-      ['Onboarding and admin training', '$6,500 one-time'],
-    ]).data,
+    intakeData: ACME_SALES_ROW.data,
     label: 'Sales Proposal',
     mergeRows: [
-      salesRow('Acme GmbH', '2026-12-15', 'EU', [
-        ['Analytics Platform, Enterprise tier', '$48,000/yr'],
-      ]),
+      ACME_SALES_ROW,
       salesRow('Northwind Labs Inc.', '2026-12-20', 'US', [
         ['Analytics Platform, Team tier', '$18,000/yr'],
         ['Premium Support SLA', '$4,800/yr'],

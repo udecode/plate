@@ -2,10 +2,10 @@
 
 import {
   CheckIcon,
+  ChevronRightIcon,
   Code2Icon,
   DownloadIcon,
   FileCodeIcon,
-  FileTextIcon,
   FileUp,
   ListPlusIcon,
   LockIcon,
@@ -17,16 +17,24 @@ import {
 } from 'lucide-react';
 import {
   createEditor,
+  decorationFacet,
+  definePlugin,
+  type Descendant,
   type DocumentValue,
   type EditorDocumentValue,
   type ElementNode,
+  isTextNode,
+  type Path,
   type PluginReference,
   nodesAbove,
   nodesBlock,
   nodesSet,
   nodesUnset,
+  nodeText,
+  provide,
   valueGet,
 } from 'platejs';
+import { BaseDetailsPlugin } from 'platejs/details';
 import {
   applyFieldValues,
   type FieldRefusal,
@@ -44,11 +52,17 @@ import {
   isOwnLocked,
 } from 'platejs/lock';
 import { useIsOwnLocked } from 'platejs/lock/react';
-import { toReactPlugin, useEditor, useModelEditor } from 'platejs/react';
+import {
+  type ReactDecoration,
+  toReactPlugin,
+  useEditor,
+  useModelEditor,
+} from 'platejs/react';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 import {
   compileTemplate,
   extractTemplateSchema,
+  isSafeTemplatePath,
   isTemplateClauseRule,
   runBatchMailMerge,
   type TemplateClauseRule,
@@ -62,6 +76,13 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
@@ -80,7 +101,7 @@ import { BaseBasicBlocksKit } from './basic-blocks-static';
 import { BasicMarksKit } from './basic-marks';
 import { BaseBasicMarksKit } from './basic-marks-static';
 import { DetailsKit } from './details';
-import { BaseDetailsKit } from './details-static';
+import { BaseDetailsKit, DetailsElementStatic } from './details-static';
 import { FieldKit } from './field';
 import { BaseFieldKit } from './field-static';
 import { LockKit } from './lock';
@@ -88,10 +109,23 @@ import { TableKit } from './table';
 import { BaseTableKit } from './table-static';
 import { BaseTemplateRulePlugin, TEMPLATE_RULE_KEY } from './template-plugin';
 
+/** A signer has to read every clause, so an agreement never folds one shut. */
+function OpenDetailsStatic(
+  props: React.ComponentProps<typeof DetailsElementStatic>
+) {
+  return (
+    <DetailsElementStatic
+      {...props}
+      attributes={{ ...props.attributes, open: true }}
+    />
+  );
+}
+
 const DEFAULT_STATIC_PLUGINS: readonly PluginReference[] = [
   ...BaseBasicBlocksKit,
   ...BaseBasicMarksKit,
   ...BaseDetailsKit,
+  BaseDetailsPlugin.configure({ component: OpenDetailsStatic }),
   ...BaseTableKit,
   ...BaseFieldKit,
   BaseLockPlugin,
@@ -179,15 +213,95 @@ export const TemplateRulePlugin = toReactPlugin(BaseTemplateRulePlugin, {
           'aria-label': label,
           className: isRow
             ? 'bg-emerald-500/8 outline-1 outline-dashed outline-emerald-500/50'
-            : kind === 'else'
-              ? 'border-l-2 border-amber-500/70 bg-amber-500/5 pl-2'
-              : 'border-l-2 border-indigo-500/70 bg-indigo-500/5 pl-2',
+            : cn(
+                'rounded-s-none! border-s-2',
+                kind === 'else'
+                  ? 'border-s-amber-500/70! bg-amber-500/5'
+                  : 'border-s-indigo-500/70! bg-indigo-500/5',
+                // The disclosure button sits in this padding, clear of the bar.
+                element.type === 'details' ? 'ps-8' : 'ps-2'
+              ),
           'data-template-rule': kind,
           'data-template-rule-label': label,
         };
       },
     },
   },
+});
+
+const TEMPLATE_TOKEN_KEY = 'templateToken';
+const TEMPLATE_TOKEN_RE = /\{\{([^{}]+)\}\}/gu;
+
+/**
+ * Selects the whole token. A native click would leave the caret inside the pill,
+ * where the editor ignores typing.
+ */
+function selectTemplateToken(event: React.MouseEvent<HTMLElement>) {
+  if (event.button !== 0 || event.shiftKey) return;
+  const token = event.currentTarget.closest('[data-editor-decoration-replace]');
+  const editable = token?.closest<HTMLElement>('[contenteditable="true"]');
+  if (!token || !editable) return;
+  event.preventDefault();
+  editable.focus({ preventScroll: true });
+  const range = document.createRange();
+  range.selectNode(token);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function readTemplateTokens(text: string, path: Path): ReactDecoration[] {
+  const decorations: ReactDecoration[] = [];
+
+  for (const match of text.matchAll(TEMPLATE_TOKEN_RE)) {
+    const variable = match[1].trim();
+    if (!isSafeTemplatePath(variable)) continue;
+    const end = match.index + match[0].length;
+
+    decorations.push({
+      key: `template-token:${match.index}:${variable}`,
+      kind: 'replace',
+      range: {
+        anchor: { offset: match.index, path },
+        focus: { offset: end, path },
+      },
+      render: () => (
+        <span
+          className="inline-flex max-w-full items-baseline rounded-md bg-blue-500/10 px-1.5 text-[0.875em] leading-[1.45] whitespace-nowrap text-blue-700 ring-1 ring-blue-500/25 ring-inset dark:bg-blue-400/15 dark:text-blue-300 dark:ring-blue-400/30"
+          data-slot="template-token"
+          data-template-token={variable}
+          onMouseDown={selectTemplateToken}
+          role="presentation"
+          title={match[0]}
+        >
+          <span className="truncate">{formatVariableLabel(variable)}</span>
+        </span>
+      ),
+    });
+  }
+
+  return decorations;
+}
+
+/**
+ * Shows each valid `{{variable}}` token as one labeled pill. The document keeps
+ * the raw token text, so `compileTemplate`, copy, and undo still see it.
+ */
+export const TemplateTokenPlugin = definePlugin({
+  key: TEMPLATE_TOKEN_KEY,
+  build: () => [
+    provide(decorationFacet, {
+      decorate: {
+        read: ({
+          entry: [node, path],
+        }: {
+          entry: readonly [Descendant, Path];
+        }) => (isTextNode(node) ? readTemplateTokens(node.text, path) : []),
+        static: false,
+      },
+      pluginKey: TEMPLATE_TOKEN_KEY,
+    }),
+  ],
 });
 
 export const TemplateKit = [
@@ -198,6 +312,7 @@ export const TemplateKit = [
   ...FieldKit,
   ...LockKit,
   TemplateRulePlugin,
+  TemplateTokenPlugin,
 ];
 
 function stripFieldAnswers(doc: TemplateDocumentInput): TemplateDocumentInput {
@@ -588,7 +703,42 @@ type ConfidenceHistogramBar = Readonly<{
 
 type IntakeViewTab = 'fields' | 'json' | 'schema';
 
+type SourceView = 'closed' | 'paste' | 'preview';
+
+type SignState = 'attempted' | 'open' | 'sealed';
+
+/** Where the agreement stands, which picks the one filled button. */
+type AgreementPhase = 'accepting' | 'ready' | 'review' | 'sealed';
+
+const AGREEMENT_PHASES: Readonly<
+  Record<
+    AgreementPhase,
+    Readonly<{ action: string; buttonState: string; status: string }>
+  >
+> = {
+  accepting: {
+    action: 'Accepting…',
+    buttonState: 'accepting',
+    status: 'Draft',
+  },
+  ready: {
+    action: 'Sign & seal',
+    buttonState: 'accepted',
+    status: 'Ready to sign',
+  },
+  review: { action: 'Accept all', buttonState: 'idle', status: 'Draft' },
+  sealed: { action: 'Download HTML', buttonState: 'sealed', status: 'Sealed' },
+};
+
+const AGREEMENT_SHEET_CLASS =
+  'mx-auto min-h-full max-w-3xl rounded-md border bg-background p-4 text-sm shadow-xs sm:p-7 [&_h1]:mt-0 [&_h1]:text-2xl [&_h2]:text-lg max-sm:[&_td_[aria-label=Blank]]:w-14';
+
 const LOW_CONFIDENCE_THRESHOLD = 85;
+
+/** Matches the `ps-6` that keeps the intake panel's left gutter free of text. */
+const TETHER_GUTTER_PX = 24;
+
+const EMPTY_OPTION = '__empty__';
 
 const SECTION_TONE_STYLES: Readonly<
   Record<
@@ -641,11 +791,91 @@ const SECTION_TONE_STYLES: Readonly<
   },
 };
 
+const VERIFIED_JSON_HOVER = 'bg-emerald-500/12 text-foreground';
 const VERIFIED_STROKE = '#10b981';
 
 function needsProvenanceReview(field: TemplateFieldProvenance): boolean {
   return field.inferred === true || field.confidence < LOW_CONFIDENCE_THRESHOLD;
 }
+
+/** Scrolls only `pane`, so hovering a field never moves the page. */
+function revealInPane(pane: HTMLElement, target: Element) {
+  const paneRect = pane.getBoundingClientRect();
+  const rect = target.getBoundingClientRect();
+  const center = rect.top + rect.height / 2;
+  if (center > paneRect.top && center < paneRect.bottom) return;
+  pane.scrollBy({
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    top: center - (paneRect.top + paneRect.height / 2),
+  });
+}
+
+function downloadHtml(html: string, title: string) {
+  const slug = title
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/gu, '-')
+    .replaceAll(/^-|-$/gu, '')
+    .slice(0, 80);
+  const url = URL.createObjectURL(
+    // The charset keeps non-ASCII names readable when the file opens on its own.
+    new Blob([`<!doctype html><meta charset="utf-8">${html}`], {
+      type: 'text/html',
+    })
+  );
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${slug || 'agreement'}.html`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function IntakeSelect({
+  id,
+  label,
+  onChange,
+  options,
+  value,
+}: {
+  id: string;
+  label: string;
+  onChange: (value: string) => void;
+  options: ReadonlyArray<Readonly<{ label: string; value: string }>>;
+  value: string;
+}) {
+  return (
+    <Select
+      value={value || EMPTY_OPTION}
+      onValueChange={(next) => {
+        if (next != null) onChange(next === EMPTY_OPTION ? '' : next);
+      }}
+    >
+      <SelectTrigger
+        aria-label={label}
+        className="w-full min-w-0 bg-background"
+        id={id}
+        size="sm"
+      >
+        <SelectValue>
+          {options.find((option) => option.value === value)?.label ?? 'Select…'}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value || EMPTY_OPTION}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+const JURISDICTION_OPTIONS = [
+  { label: 'EU Customers (GDPR Addendum)', value: 'EU' },
+  { label: 'Standard Terms (Delaware Law)', value: 'US' },
+];
 
 function prefersReducedMotion(): boolean {
   if (
@@ -724,6 +954,11 @@ export function resolveSourceSegments(
   return segments;
 }
 
+/**
+ * Curves a tether from a source quote to its field. Side-by-side panes connect
+ * across the gap between them. For stacked panes, pass `gutterPx` to bend the
+ * curve through the empty gutter left of both rects, so it never crosses text.
+ */
 export function computeProvenanceBezier(
   sourceRect: Pick<
     DOMRect,
@@ -735,7 +970,8 @@ export function computeProvenanceBezier(
   >,
   containerRect: Pick<DOMRect, 'left' | 'top'>,
   sourceClipRect?: Pick<DOMRect, 'bottom' | 'top'>,
-  targetClipRect?: Pick<DOMRect, 'bottom' | 'top'>
+  targetClipRect?: Pick<DOMRect, 'bottom' | 'top'>,
+  gutterPx?: number
 ): ProvenanceBezierGeometry | null {
   if (sourceRect.width <= 0 && sourceRect.height <= 0) return null;
   if (targetRect.width <= 0 && targetRect.height <= 0) return null;
@@ -755,10 +991,6 @@ export function computeProvenanceBezier(
     return null;
   }
 
-  const forward = targetRect.left >= sourceRect.right - 4;
-  const reverse = sourceRect.left >= targetRect.right - 4;
-  if (!forward && !reverse) return null;
-
   const rawStartY = sourceRect.top + sourceRect.height / 2;
   const rawEndY = targetRect.top + targetRect.height / 2;
 
@@ -775,12 +1007,26 @@ export function computeProvenanceBezier(
       )
     : rawEndY;
 
+  const startY = clampedStartY - containerRect.top;
+  const endY = clampedEndY - containerRect.top;
+
+  if (gutterPx !== undefined) {
+    const startX = sourceRect.left - containerRect.left;
+    const endX = targetRect.left - containerRect.left;
+    const bendX = Math.min(startX, endX) - gutterPx;
+    const path = `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${bendX.toFixed(1)} ${startY.toFixed(1)}, ${bendX.toFixed(1)} ${endY.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`;
+
+    return { endX, endY, path, startX, startY };
+  }
+
+  const forward = targetRect.left >= sourceRect.right - 4;
+  const reverse = sourceRect.left >= targetRect.right - 4;
+  if (!forward && !reverse) return null;
+
   const startX =
     (forward ? sourceRect.right : sourceRect.left) - containerRect.left;
-  const startY = clampedStartY - containerRect.top;
   const endX =
     (forward ? targetRect.left : targetRect.right) - containerRect.left;
-  const endY = clampedEndY - containerRect.top;
 
   const spanX = Math.abs(endX - startX);
   if (spanX < 8) return null;
@@ -1124,8 +1370,10 @@ export type TemplateIntakeViewProps = Readonly<{
 const loadReactServer = () => import('react-dom/server');
 
 /**
- * Schema-derived Q&A intake form, optional source-document provenance review
- * with cross-pane curved Bezier tethers, and live-compiled agreement preview.
+ * Live-compiled agreement beside a schema-derived intake form, with optional
+ * source-document provenance review and curved tethers from quote to field. One
+ * filled button moves the signer from accepting extracted fields, to signing,
+ * to downloading the sealed agreement.
  * Reads variables, repeating line-item rows, and signer fields directly from
  * the frozen template and compiles live into `<EditorStatic />` with zero
  * mutation of the source template.
@@ -1172,25 +1420,15 @@ export function TemplateIntakeView({
   const [roleValues, setRoleValues] = React.useState<
     Record<string, Record<string, FieldValue>>
   >({});
-  const [submitState, setSubmitState] = React.useState<
-    | null
-    | {
-        answers: ReturnType<typeof readFieldAnswers>;
-        ok: true;
-        pending: readonly string[];
-      }
-    | { ok: false; refusals: readonly FieldRefusal[] }
-  >(null);
-  const [exportedHtml, setExportedHtml] = React.useState<string | null>(null);
+  const [signState, setSignState] = React.useState<SignState>('open');
 
   const [extraction, setExtraction] =
     React.useState<TemplateSourceExtraction | null>(
       () => initialExtraction ?? null
     );
-  const [sourcePanelOpen, setSourcePanelOpen] = React.useState(
-    () => initialExtraction !== undefined
+  const [sourceView, setSourceView] = React.useState<SourceView>(() =>
+    initialExtraction ? 'preview' : 'closed'
   );
-  const [editingSource, setEditingSource] = React.useState(false);
   const [sourceDraft, setSourceDraft] = React.useState(
     () => initialExtraction?.sourceText ?? ''
   );
@@ -1208,9 +1446,7 @@ export function TemplateIntakeView({
   const [pinnedFieldKey, setPinnedFieldKey] = React.useState<string | null>(
     null
   );
-  const [acceptState, setAcceptState] = React.useState<
-    'accepted' | 'accepting' | 'idle'
-  >('idle');
+  const [accepting, setAccepting] = React.useState(false);
   const [streamStep, setStreamStep] = React.useState<number | null>(null);
   const [tetherGeometry, setTetherGeometry] =
     React.useState<ProvenanceBezierGeometry | null>(null);
@@ -1295,15 +1531,6 @@ export function TemplateIntakeView({
     [confirmedKeys, extraction]
   );
 
-  const sectionLegend = React.useMemo(() => {
-    if (!extraction) return [];
-    const seen = new Map<string, TemplateExtractionSectionTone>();
-    for (const entry of extraction.spans) {
-      if (!seen.has(entry.section)) seen.set(entry.section, entry.tone);
-    }
-    return [...seen.entries()].map(([section, tone]) => ({ section, tone }));
-  }, [extraction]);
-
   const activeFieldKey = hoveredFieldKey ?? pinnedFieldKey;
   const activeProvenance = activeFieldKey
     ? (provenanceByKey.get(activeFieldKey) ?? null)
@@ -1329,7 +1556,7 @@ export function TemplateIntakeView({
       !targetPane ||
       !activeFieldKey ||
       !activeSpan ||
-      editingSource ||
+      sourceView !== 'preview' ||
       activeViewTab === 'schema' ||
       !visibleSpanIds.has(activeSpan.id)
     ) {
@@ -1348,21 +1575,38 @@ export function TemplateIntakeView({
       return;
     }
 
-    const next = computeProvenanceBezier(
-      sourceEl.getBoundingClientRect(),
-      targetEl.getBoundingClientRect(),
-      container.getBoundingClientRect(),
-      sourcePane.getBoundingClientRect(),
-      targetPane.getBoundingClientRect()
+    const sourceCard = sourcePane.getBoundingClientRect();
+    const quote = sourceEl.getBoundingClientRect();
+
+    setTetherGeometry(
+      computeProvenanceBezier(
+        // Starts at the brief's edge, level with the quote.
+        {
+          bottom: quote.bottom,
+          height: quote.height,
+          left: sourceCard.left,
+          right: sourceCard.right,
+          top: quote.top,
+          width: sourceCard.width,
+        },
+        targetEl.getBoundingClientRect(),
+        container.getBoundingClientRect(),
+        sourceCard,
+        targetPane.getBoundingClientRect(),
+        TETHER_GUTTER_PX
+      )
     );
-    setTetherGeometry(next);
-  }, [
-    activeFieldKey,
-    activeSpan,
-    activeViewTab,
-    editingSource,
-    visibleSpanIds,
-  ]);
+  }, [activeFieldKey, activeSpan, activeViewTab, sourceView, visibleSpanIds]);
+
+  React.useEffect(() => {
+    const sourcePane = sourcePaneRef.current;
+    const quote =
+      activeSpan &&
+      sourcePane?.querySelector(
+        `[data-provenance-span="${CSS.escape(activeSpan.id)}"]`
+      );
+    if (sourcePane && quote) revealInPane(sourcePane, quote);
+  }, [activeSpan]);
 
   React.useLayoutEffect(() => {
     measureTether();
@@ -1371,7 +1615,7 @@ export function TemplateIntakeView({
   }, [measureTether, data, confirmedKeys, streamStep]);
 
   React.useEffect(() => {
-    if (!sourcePanelOpen || !extraction) return undefined;
+    if (sourceView !== 'preview' || !extraction) return undefined;
     const container = splitContainerRef.current;
     const sourcePane = sourcePaneRef.current;
     const targetPane = targetPaneRef.current;
@@ -1397,7 +1641,7 @@ export function TemplateIntakeView({
       targetPane?.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
     };
-  }, [extraction, measureTether, sourcePanelOpen]);
+  }, [extraction, measureTether, sourceView]);
 
   const startStreamingReplay = React.useCallback((totalSpans: number) => {
     if (streamTimerRef.current) {
@@ -1427,13 +1671,13 @@ export function TemplateIntakeView({
       setExtraction(nextExtraction);
       setSourceDraft(nextExtraction.sourceText);
       setSourceFileNameDraft(nextExtraction.fileName);
-      setEditingSource(false);
-      setSourcePanelOpen(true);
+      setSourceView('preview');
       setConfirmedKeys(new Set());
       setPinnedFieldKey(null);
       setHoveredFieldKey(null);
-      setAcceptState('idle');
-      setSubmitState(null);
+      if (acceptTimerRef.current) clearTimeout(acceptTimerRef.current);
+      setAccepting(false);
+      setSignState('open');
       setData((prev) =>
         applyExtractionToData(prev, nextExtraction, repeatKeySet)
       );
@@ -1455,59 +1699,41 @@ export function TemplateIntakeView({
     if (pinnedFieldKey === fieldKey) {
       setPinnedFieldKey(null);
     }
-    setAcceptState('idle');
+  };
+
+  const focusIntakeField = (selector: string) => {
+    setActiveViewTab('fields');
+    // The Fields tab may still have to mount.
+    requestAnimationFrame(() => {
+      const control =
+        targetPaneRef.current?.querySelector<HTMLElement>(selector);
+      control?.focus({ preventScroll: true });
+      control?.scrollIntoView({
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
+    });
   };
 
   const handleReviewNextField = () => {
     const nextField = needsCheckFields[0];
     if (!nextField) return;
-    setActiveViewTab('fields');
-    setEditingSource(false);
+    if (extraction) setSourceView('preview');
     setPinnedFieldKey(nextField.fieldKey);
-    requestAnimationFrame(() => {
-      const behavior: ScrollBehavior = prefersReducedMotion()
-        ? 'auto'
-        : 'smooth';
-      const targetEl = targetPaneRef.current?.querySelector<HTMLElement>(
-        `[data-provenance-target="${CSS.escape(nextField.fieldKey)}"]`
-      );
-      targetEl?.scrollIntoView({ behavior, block: 'nearest' });
-      const focusable = targetEl?.querySelector<HTMLElement>(
-        'input, select, button'
-      );
-      focusable?.focus();
-      const matchedSpan = spanByFieldKey.get(nextField.fieldKey);
-      if (matchedSpan) {
-        const spanEl = sourcePaneRef.current?.querySelector<HTMLElement>(
-          `[data-provenance-span="${CSS.escape(matchedSpan.id)}"]`
-        );
-        spanEl?.scrollIntoView({ behavior, block: 'nearest' });
-      }
-      measureTether();
-    });
+    focusIntakeField(
+      `[data-provenance-target="${CSS.escape(nextField.fieldKey)}"] :is(input, button)`
+    );
   };
 
   const handleAcceptAll = () => {
-    if (!extraction || acceptState === 'accepting') return;
-    if (acceptTimerRef.current) {
-      clearTimeout(acceptTimerRef.current);
-      acceptTimerRef.current = null;
-    }
-    const finalize = () => {
-      setConfirmedKeys(new Set(extraction.fields.map((f) => f.fieldKey)));
-      setData((prev) => applyExtractionToData(prev, extraction, repeatKeySet));
-      setPinnedFieldKey(null);
-      setAcceptState('accepted');
-      setSubmitState(null);
-    };
-    if (prefersReducedMotion()) {
-      finalize();
-      return;
-    }
-    setAcceptState('accepting');
+    if (!extraction) return;
+    setAccepting(true);
+    // The same button becomes `Sign & seal`, so a double-click must not sign.
     acceptTimerRef.current = setTimeout(() => {
       acceptTimerRef.current = null;
-      finalize();
+      setConfirmedKeys(new Set(extraction.fields.map((f) => f.fieldKey)));
+      setPinnedFieldKey(null);
+      setAccepting(false);
     }, 220);
   };
 
@@ -1541,7 +1767,6 @@ export function TemplateIntakeView({
       next.add(fieldKey);
       return next;
     });
-    setAcceptState('idle');
   };
 
   const compiled = React.useMemo(
@@ -1566,6 +1791,26 @@ export function TemplateIntakeView({
       if (entry.node.role !== 'app') roles.add(entry.node.role);
     }
     return [...roles];
+  }, [compiledFields]);
+
+  // Every repeated row carries the same field label, so number the copies.
+  const fieldLabels = React.useMemo(() => {
+    const idsByLabel = new Map<string, string[]>();
+    for (const { fieldId, node } of compiledFields) {
+      const key = `${node.role}\0${node.label}`;
+      idsByLabel.set(key, [...(idsByLabel.get(key) ?? []), fieldId]);
+    }
+    return new Map(
+      compiledFields.map(({ fieldId, node }) => {
+        const ids = idsByLabel.get(`${node.role}\0${node.label}`) ?? [];
+        return [
+          fieldId,
+          ids.length > 1
+            ? `${node.label} (${ids.indexOf(fieldId) + 1})`
+            : node.label,
+        ];
+      })
+    );
   }, [compiledFields]);
 
   const activeFieldIdsByRole = React.useMemo(() => {
@@ -1649,47 +1894,88 @@ export function TemplateIntakeView({
     []
   );
 
-  const previewResult = React.useMemo(() => {
+  const submissions = React.useMemo<readonly FieldSubmission[]>(() => {
+    if (!compiled.ok) return [];
+    const { prefillSubmission } = compiled;
+    const signers = signerRoles.map((role) => ({
+      role,
+      values: filterRoleValues(role),
+    }));
+
+    return compiledFields.some(
+      (entry) => entry.node.role === prefillSubmission.role
+    )
+      ? [prefillSubmission, ...signers]
+      : signers;
+  }, [compiled, compiledFields, filterRoleValues, signerRoles]);
+
+  const signResult = React.useMemo(
+    () =>
+      compiled.ok
+        ? applyFieldValues(
+            compiled.document as EditorDocumentValue,
+            submissions
+          )
+        : null,
+    [compiled, submissions]
+  );
+
+  // `applyFieldValues` stops at the first role it refuses. Check each role on top
+  // of the ones that passed, so the signer sees every missing field at once.
+  const signRefusals = React.useMemo<readonly FieldRefusal[]>(() => {
+    if (!compiled.ok || signResult?.ok !== false) return [];
+    const passed: FieldSubmission[] = [];
+    const found: FieldRefusal[] = [];
+    for (const submission of submissions) {
+      const checked = applyFieldValues(
+        compiled.document as EditorDocumentValue,
+        [...passed, submission]
+      );
+      if (checked.ok) passed.push(submission);
+      else found.push(...checked.refusals);
+    }
+    return found;
+  }, [compiled, signResult, submissions]);
+
+  const agreementEditor = React.useMemo(() => {
     if (!compiled.ok) return null;
-    const submissions: FieldSubmission[] = [];
-    if (Object.keys(compiled.prefillSubmission.values).length > 0) {
-      submissions.push(compiled.prefillSubmission);
-    }
-    for (const role of signerRoles) {
-      const values = filterRoleValues(role);
-      if (Object.keys(values).length > 0) {
-        submissions.push({ role, values });
-      }
-    }
+    const started = submissions.filter(
+      (submission) => Object.keys(submission.values).length > 0
+    );
     const applied = applyFieldValues(
       compiled.document as EditorDocumentValue,
-      submissions
+      started
     );
-    const doc = applied.ok
-      ? applied.document
-      : applyPartialPreviewValues(
-          compiled.document as EditorDocumentValue,
-          submissions
-        );
-    return {
-      applied,
-      editor: createEditor({
-        initialValue: doc,
-        plugins: [...plugins],
-      }),
-    };
-  }, [
-    applyPartialPreviewValues,
-    compiled,
-    filterRoleValues,
-    plugins,
-    signerRoles,
-  ]);
+    return createEditor({
+      initialValue: applied.ok
+        ? applied.document
+        : applyPartialPreviewValues(
+            compiled.document as EditorDocumentValue,
+            started
+          ),
+      plugins: [...plugins],
+    });
+  }, [applyPartialPreviewValues, compiled, plugins, submissions]);
+
+  const phase: AgreementPhase =
+    signState === 'sealed'
+      ? 'sealed'
+      : accepting
+        ? 'accepting'
+        : needsCheckFields.length > 0
+          ? 'review'
+          : 'ready';
+  const refusals =
+    signState === 'attempted' && phase === 'ready' ? signRefusals : [];
+
+  const reopenSealed = () => {
+    setSignState((prev) => (prev === 'sealed' ? 'open' : prev));
+  };
 
   const updateDataKey = (key: string, value: unknown) => {
     setData((prev) => ({ ...prev, [key]: value }));
     markFieldHumanVerified(key);
-    setSubmitState(null);
+    reopenSealed();
   };
 
   const updateRoleField = (
@@ -1709,50 +1995,80 @@ export function TemplateIntakeView({
         [role]: nextRole,
       };
     });
-    setSubmitState(null);
+    reopenSealed();
   };
 
-  const handleValidateSubmit = () => {
-    if (!compiled.ok) return;
-    const submissions: FieldSubmission[] = [];
-    if (Object.keys(compiled.prefillSubmission.values).length > 0) {
-      submissions.push(compiled.prefillSubmission);
-    }
-    for (const role of signerRoles) {
-      submissions.push({
-        role,
-        values: filterRoleValues(role),
-      });
-    }
-    const result = applyFieldValues(
-      compiled.document as EditorDocumentValue,
-      submissions
-    );
-    if (!result.ok) {
-      setSubmitState({ ok: false, refusals: result.refusals });
+  const readRefusal = (refusal: FieldRefusal) => {
+    const field =
+      'fieldId' in refusal
+        ? compiledFields.find((entry) => entry.fieldId === refusal.fieldId)
+        : undefined;
+    const prefillName =
+      compiled.ok && field?.node.role === compiled.prefillSubmission.role
+        ? field.node.name
+        : undefined;
+    const subject =
+      (field && fieldLabels.get(field.fieldId)) ??
+      formatVariableLabel('role' in refusal ? refusal.role : 'agreement');
+
+    return {
+      label:
+        refusal.code === 'missing-required'
+          ? subject
+          : `${subject}: ${refusal.code.replaceAll('-', ' ')}`,
+      selector: field
+        ? `#${CSS.escape(prefillName ? `var-${prefillName}` : `f-${field.fieldId}`)}`
+        : null,
+    };
+  };
+
+  const handleSign = () => {
+    if (!signResult) return;
+    if (!signResult.ok) {
+      setSignState('attempted');
+      const { selector } = readRefusal(signRefusals[0]);
+      if (selector) focusIntakeField(selector);
       return;
     }
-    const answers = readFieldAnswers(result.document);
-    setSubmitState({ answers, ok: true, pending: result.pending });
+    setSignState('sealed');
     onSubmitted?.({
-      answers,
-      document: result.document,
-      pending: result.pending,
+      answers: readFieldAnswers(signResult.document),
+      document: signResult.document,
+      pending: signResult.pending,
     });
   };
 
-  const handleExportHtml = async () => {
-    if (!previewResult) return;
-    const doc = previewResult.applied.ok
-      ? previewResult.applied.document
-      : valueGet(previewResult.editor);
+  const handleDownload = async () => {
+    if (!agreementEditor) return;
+    const doc = valueGet(agreementEditor);
     const { renderToStaticMarkup } = await loadReactServer();
-    const res = await renderStaticHtml(doc, {
+    const { data: html } = await renderStaticHtml(doc, {
       plugins: [...plugins],
       renderToStaticMarkup,
     });
-    setExportedHtml(res.data);
+    downloadHtml(html, nodeText(doc.children[0]));
   };
+
+  const handlePrimaryAction = () => {
+    if (phase === 'review') handleAcceptAll();
+    else if (phase === 'ready') handleSign();
+    else if (phase === 'sealed') void handleDownload();
+  };
+
+  const linkProvenance = (fieldKey: string) => ({
+    onBlur: () => {
+      setPinnedFieldKey((prev) => (prev === fieldKey ? null : prev));
+    },
+    onFocus: () => {
+      setPinnedFieldKey(fieldKey);
+    },
+    onMouseEnter: () => {
+      setHoveredFieldKey(fieldKey);
+    },
+    onMouseLeave: () => {
+      setHoveredFieldKey((prev) => (prev === fieldKey ? null : prev));
+    },
+  });
 
   const renderFieldsContent = () => (
     <div className="flex flex-col gap-3">
@@ -1796,20 +2112,7 @@ export function TemplateIntakeView({
                 }
                 data-provenance-target={provenance ? variable : undefined}
                 key={variable}
-                onBlur={() => {
-                  if (pinnedFieldKey === variable) setPinnedFieldKey(null);
-                }}
-                onFocus={() => {
-                  if (provenance) setPinnedFieldKey(variable);
-                }}
-                onMouseEnter={() => {
-                  if (provenance) setHoveredFieldKey(variable);
-                }}
-                onMouseLeave={() => {
-                  setHoveredFieldKey((prev) =>
-                    prev === variable ? null : prev
-                  );
-                }}
+                {...(provenance && linkProvenance(variable))}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
@@ -1870,24 +2173,19 @@ export function TemplateIntakeView({
                     <span>{displayLabel}</span>
                   </label>
                 ) : variable === 'jurisdiction' ? (
-                  <select
-                    aria-label={variable}
-                    className="h-8 rounded-md border bg-background px-2 text-xs"
+                  <IntakeSelect
                     id={`var-${variable}`}
-                    onChange={(event) =>
-                      updateDataKey(variable, event.target.value)
-                    }
+                    label={variable}
+                    onChange={(next) => updateDataKey(variable, next)}
+                    options={JURISDICTION_OPTIONS}
                     value={
                       typeof currentValue === 'string' ? currentValue : 'US'
                     }
-                  >
-                    <option value="EU">EU Customers (GDPR Addendum)</option>
-                    <option value="US">Standard Terms (Delaware Law)</option>
-                  </select>
+                  />
                 ) : (
                   <Input
                     aria-label={variable}
-                    className="h-8 text-xs"
+                    className="h-8"
                     id={`var-${variable}`}
                     onChange={(event) =>
                       updateDataKey(variable, event.target.value)
@@ -1982,17 +2280,7 @@ export function TemplateIntakeView({
                   )}
                   data-provenance-target={rowProvenance ? rowKey : undefined}
                   key={`${repeat.key}-${rowIndex}`}
-                  onFocus={() => {
-                    if (rowProvenance) setPinnedFieldKey(rowKey);
-                  }}
-                  onMouseEnter={() => {
-                    if (rowProvenance) setHoveredFieldKey(rowKey);
-                  }}
-                  onMouseLeave={() => {
-                    setHoveredFieldKey((prev) =>
-                      prev === rowKey ? null : prev
-                    );
-                  }}
+                  {...(rowProvenance && linkProvenance(rowKey))}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-1.5">
@@ -2034,7 +2322,7 @@ export function TemplateIntakeView({
                     {itemCols.map((col) => (
                       <Input
                         aria-label={`${repeat.key} row ${rowIndex + 1} ${col}`}
-                        className="h-8 text-xs"
+                        className="h-8"
                         key={col}
                         onChange={(event) => {
                           const nextRows = rows.map((entry, idx) =>
@@ -2088,17 +2376,18 @@ export function TemplateIntakeView({
         );
         return (
           <div className="flex flex-col gap-2 border-b pb-3" key={role}>
-            <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              Role: {role}
+            <p className="text-xs font-medium text-muted-foreground">
+              {formatVariableLabel(role)} fills in
             </p>
             {roleFields.map(({ fieldId, node }) => {
               const current = roleValues[role]?.[fieldId];
+              const label = fieldLabels.get(fieldId) ?? node.label;
               if (node.kind === 'signature') {
                 return (
                   <SignaturePadInput
-                    id={`sig-${fieldId}`}
+                    id={`f-${fieldId}`}
                     key={fieldId}
-                    label={node.label}
+                    label={label}
                     onChange={(val) => updateRoleField(role, fieldId, val)}
                     value={typeof current === 'string' ? current : ''}
                   />
@@ -2111,13 +2400,14 @@ export function TemplateIntakeView({
                     key={fieldId}
                   >
                     <input
+                      id={`f-${fieldId}`}
                       checked={current === true}
                       onChange={(event) =>
                         updateRoleField(role, fieldId, event.target.checked)
                       }
                       type="checkbox"
                     />
-                    <span>{node.label}</span>
+                    <span>{label}</span>
                   </label>
                 );
               }
@@ -2126,29 +2416,20 @@ export function TemplateIntakeView({
                 return (
                   <div className="flex flex-col gap-1" key={fieldId}>
                     <Label className="text-xs" htmlFor={`f-${fieldId}`}>
-                      {node.label}
+                      {label}
                     </Label>
-                    <select
-                      className="h-9 rounded-md border bg-background px-2 text-sm"
+                    <IntakeSelect
                       id={`f-${fieldId}`}
-                      onChange={(event) =>
-                        updateRoleField(
-                          role,
-                          fieldId,
-                          event.target.value === ''
-                            ? undefined
-                            : event.target.value
-                        )
+                      label={label}
+                      onChange={(next) =>
+                        updateRoleField(role, fieldId, next || undefined)
                       }
+                      options={[
+                        { label: 'Select…', value: '' },
+                        ...options.filter((option) => option.value !== ''),
+                      ]}
                       value={typeof current === 'string' ? current : ''}
-                    >
-                      <option value="">Select…</option>
-                      {options.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
                 );
               }
@@ -2156,10 +2437,13 @@ export function TemplateIntakeView({
                 const options = node.options ?? [];
                 const selected = Array.isArray(current) ? current : [];
                 return (
-                  <fieldset className="flex flex-col gap-1.5" key={fieldId}>
-                    <legend className="text-xs font-medium">
-                      {node.label}
-                    </legend>
+                  <fieldset
+                    className="flex flex-col gap-1.5"
+                    id={`f-${fieldId}`}
+                    key={fieldId}
+                    tabIndex={-1}
+                  >
+                    <legend className="text-xs font-medium">{label}</legend>
                     {options.map((opt) => {
                       const checked = selected.includes(opt.value);
                       return (
@@ -2188,7 +2472,7 @@ export function TemplateIntakeView({
                 return (
                   <div className="flex flex-col gap-1" key={fieldId}>
                     <Label className="text-xs" htmlFor={`f-${fieldId}`}>
-                      {node.label}
+                      {label}
                     </Label>
                     <Input
                       id={`f-${fieldId}`}
@@ -2211,7 +2495,7 @@ export function TemplateIntakeView({
               return (
                 <div className="flex flex-col gap-1" key={fieldId}>
                   <Label className="text-xs" htmlFor={`f-${fieldId}`}>
-                    {node.label}
+                    {label}
                   </Label>
                   <Input
                     id={`f-${fieldId}`}
@@ -2290,30 +2574,16 @@ export function TemplateIntakeView({
                           className={cn(
                             'flex w-full cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-0.5 text-left transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
                             isActive && toneStyle
-                              ? toneStyle.jsonHover
+                              ? isConfirmed
+                                ? VERIFIED_JSON_HOVER
+                                : toneStyle.jsonHover
                               : 'hover:bg-muted/60'
                           )}
                           data-provenance-json-key={rowKey}
                           data-provenance-target={rowKey}
                           key={rowKey}
-                          onBlur={() => {
-                            if (pinnedFieldKey === rowKey) {
-                              setPinnedFieldKey(null);
-                            }
-                          }}
-                          onClick={() =>
-                            setPinnedFieldKey((prev) =>
-                              prev === rowKey ? null : rowKey
-                            )
-                          }
-                          onFocus={() => setPinnedFieldKey(rowKey)}
-                          onMouseEnter={() => setHoveredFieldKey(rowKey)}
-                          onMouseLeave={() => {
-                            setHoveredFieldKey((prev) =>
-                              prev === rowKey ? null : prev
-                            );
-                          }}
                           type="button"
+                          {...linkProvenance(rowKey)}
                         >
                           <span className="min-w-0 truncate">
                             {JSON.stringify(item)}
@@ -2381,24 +2651,16 @@ export function TemplateIntakeView({
                 className={cn(
                   'flex w-full cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-0.5 text-left transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
                   isActive && toneStyle
-                    ? toneStyle.jsonHover
+                    ? isConfirmed
+                      ? VERIFIED_JSON_HOVER
+                      : toneStyle.jsonHover
                     : 'hover:bg-muted/60'
                 )}
                 data-provenance-json-key={key}
                 data-provenance-target={key}
                 key={key}
-                onBlur={() => {
-                  if (pinnedFieldKey === key) setPinnedFieldKey(null);
-                }}
-                onClick={() =>
-                  setPinnedFieldKey((prev) => (prev === key ? null : key))
-                }
-                onFocus={() => setPinnedFieldKey(key)}
-                onMouseEnter={() => setHoveredFieldKey(key)}
-                onMouseLeave={() => {
-                  setHoveredFieldKey((prev) => (prev === key ? null : prev));
-                }}
                 type="button"
+                {...linkProvenance(key)}
               >
                 <span className="min-w-0 truncate">
                   <span className="text-sky-700 dark:text-sky-300">
@@ -2441,7 +2703,8 @@ export function TemplateIntakeView({
           {schema.variables.length} variables
         </span>
         <span className="rounded bg-muted px-2 py-0.5">
-          {schema.repeats.length} repeat tables
+          {schema.repeats.length} repeat{' '}
+          {schema.repeats.length === 1 ? 'table' : 'tables'}
         </span>
         <span className="rounded bg-muted px-2 py-0.5">
           {schema.roles.length} roles
@@ -2514,598 +2777,474 @@ export function TemplateIntakeView({
     </div>
   );
 
-  const renderValidationAndPreview = () => (
-    <div className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-        <div className="flex items-center gap-2">
-          <h3 className="text-sm font-semibold">Agreement Preview</h3>
-          {compiled.ok && (
-            <div className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
-              <span className="rounded bg-muted px-2 py-0.5">
-                {compiled.stats.prunedBranches} pruned
-              </span>
-              <span className="rounded bg-muted px-2 py-0.5">
-                {compiled.stats.expandedRows} rows
-              </span>
-              <span className="rounded bg-muted px-2 py-0.5">
-                {compiled.stats.substitutedTokens} merged
-              </span>
-            </div>
-          )}
-        </div>
+  const totalSpans = extraction?.spans.length ?? 0;
 
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={handleValidateSubmit} size="sm" type="button">
-            <CheckIcon className="mr-1.5 size-4" />
-            Validate & Seal Preview
-          </Button>
-          <Button
-            onClick={() => void handleExportHtml()}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <DownloadIcon className="mr-1.5 size-4" />
-            Compile Static HTML
-          </Button>
-        </div>
+  const renderPasteForm = () => (
+    <div className="flex flex-col gap-2 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <Label
+          className="text-xs text-muted-foreground"
+          htmlFor="source-doc-paste"
+        >
+          Paste a source brief, email, or intake form
+        </Label>
+        <Input
+          aria-label="Source file name"
+          className="h-7 w-36 shrink-0 text-base md:text-xs"
+          onChange={(event) => setSourceFileNameDraft(event.target.value)}
+          value={sourceFileNameDraft}
+        />
       </div>
-
-      {submitState && submitState.ok && (
-        <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs">
-          <div className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-300">
-            <CheckIcon className="size-4" />
-            {submitState.pending.length === 0
-              ? 'All roles validated, ready to seal'
-              : `Validated, waiting on: ${submitState.pending.join(', ')}`}
-          </div>
-        </div>
-      )}
-
-      {submitState && !submitState.ok && (
-        <ul className="flex flex-col gap-1 rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive">
-          {submitState.refusals.map((refusal) => (
-            <li
-              key={`${refusal.code}:${'fieldId' in refusal ? refusal.fieldId : ''}:${'role' in refusal ? refusal.role : ''}`}
-            >
-              {refusal.code}
-              {'fieldId' in refusal ? `: ${refusal.fieldId}` : ''}
-              {'role' in refusal ? ` (${refusal.role})` : ''}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {!compiled.ok ? (
-        <ul className="flex flex-col gap-1 text-xs text-destructive">
-          {compiled.problems.map((p) => (
-            <li key={`${p.code}:${(p.path ?? []).join('.')}:${p.detail}`}>
-              {p.code}: {p.detail}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        previewResult && (
-          <div
-            className={cn(
-              'min-h-[300px] rounded-md border bg-background p-5 text-sm'
-            )}
-            data-slot="template-agreement-preview"
-          >
-            <EditorStatic
-              className="break-words whitespace-break-spaces"
-              editor={previewResult.editor}
-            />
-          </div>
-        )
-      )}
-
-      {exportedHtml && (
-        <details className="rounded-md border p-2 text-xs">
-          <summary className="cursor-pointer font-medium">
-            Compiled Static HTML ({exportedHtml.length} chars)
-          </summary>
-          <pre className="mt-2 max-h-48 overflow-auto font-mono text-xs break-all whitespace-pre-wrap">
-            {exportedHtml}
-          </pre>
-        </details>
-      )}
+      <textarea
+        className="min-h-36 w-full resize-y rounded-md border bg-background p-2.5 font-mono text-base leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:text-xs"
+        id="source-doc-paste"
+        onChange={(event) => setSourceDraft(event.target.value)}
+        placeholder="Company Name: Acme GmbH&#10;Effective Date: 2026-12-15&#10;- Analytics Platform | $48,000/yr"
+        value={sourceDraft}
+      />
+      <Button
+        className="self-end"
+        disabled={!sourceDraft.trim()}
+        onClick={handleParseDraftSource}
+        size="sm"
+        type="button"
+        variant="secondary"
+      >
+        Extract fields
+      </Button>
     </div>
   );
 
-  if (!sourcePanelOpen) {
-    return (
-      <div className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-        <div className="flex flex-col gap-4 rounded-lg border bg-card p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Contract Details</h3>
-            <div className="flex items-center gap-1.5">
-              <Button
-                className="h-7 px-2 text-xs"
-                onClick={() => {
-                  setSourcePanelOpen(true);
-                  setEditingSource(true);
-                }}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <FileTextIcon className="mr-1 size-3.5" />
-                Extract source
-              </Button>
-              <span className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                {schema.lockedBlockCount} locked clauses
-              </span>
-            </div>
-          </div>
-
-          {renderFieldsContent()}
-        </div>
-
-        {renderValidationAndPreview()}
-      </div>
-    );
-  }
-
-  const totalSpans = extraction?.spans.length ?? 0;
-  const streamStatusLabel =
-    streamStep === null
-      ? null
-      : streamStep === 0
-        ? `Reading the document 0 of ${totalSpans}`
-        : `Extracting fields ${streamStep} of ${totalSpans}`;
-
-  return (
-    <div className="flex flex-col gap-4" data-slot="template-intake-provenance">
-      <input
-        accept=".txt,.md,.json,.csv,text/*"
-        className="hidden"
-        onChange={(event) => void handleSourceFileUpload(event)}
-        ref={fileInputRef}
-        type="file"
-      />
-
-      <div className="overflow-hidden rounded-lg border bg-card">
-        <div
-          className="relative grid divide-y lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:divide-x lg:divide-y-0"
-          data-slot="provenance-split-pane"
-          ref={splitContainerRef}
-        >
-          <div className="flex min-w-0 flex-col bg-muted/15">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-3.5 py-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <MiddleTruncate className="text-xs font-medium text-foreground">
-                  {extraction?.fileName ?? sourceFileNameDraft}
-                </MiddleTruncate>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  className="h-6 px-2 text-xs"
-                  onClick={() => {
-                    setEditingSource((prev) => !prev);
-                    setHoveredFieldKey(null);
-                    setPinnedFieldKey(null);
-                  }}
-                  size="sm"
-                  type="button"
-                  variant={editingSource ? 'secondary' : 'ghost'}
-                >
-                  <PencilLine className="mr-1 size-3" />
-                  {editingSource ? 'Preview' : 'Paste'}
-                </Button>
-                <Button
-                  className="h-6 px-2 text-xs"
-                  onClick={() => fileInputRef.current?.click()}
-                  size="sm"
-                  type="button"
-                  variant="ghost"
-                >
-                  <FileUp className="mr-1 size-3" />
-                  Upload
-                </Button>
-                {extraction &&
-                  extraction.spans.length > 0 &&
-                  !editingSource && (
-                    <Button
-                      aria-label="Replay extraction highlights"
-                      className="h-6 px-2 text-xs"
-                      onClick={() =>
-                        startStreamingReplay(extraction.spans.length)
-                      }
-                      size="sm"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <RotateCcw className="mr-1 size-3" />
-                      Replay
-                    </Button>
-                  )}
-              </div>
-            </div>
-
-            {streamStatusLabel && (
-              <div
-                className="flex items-center justify-between gap-2 border-b bg-background/80 px-3.5 py-1.5 text-xs text-muted-foreground"
-                data-slot="extraction-stream-progress"
-              >
-                <span>{streamStatusLabel}</span>
-                <div className="h-1 w-24 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-foreground/70 transition-[width] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
-                    style={{
-                      width: `${totalSpans > 0 ? Math.round(((streamStep ?? totalSpans) / totalSpans) * 100) : 100}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-
-            <div
-              className="flex max-h-[430px] flex-1 flex-col gap-3 overflow-auto p-3.5"
-              data-slot="provenance-source-pane"
-              ref={sourcePaneRef}
+  const renderSourceText = () => (
+    <div className="px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
+      {sourceSegments.map((segment, index) => {
+        if (segment.kind === 'text' || !visibleSpanIds.has(segment.span.id)) {
+          return (
+            <React.Fragment
+              key={segment.kind === 'text' ? `txt-${index}` : segment.span.id}
             >
-              {editingSource || !extraction ? (
-                <div className="flex flex-1 flex-col gap-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label
-                      className="text-xs text-muted-foreground"
-                      htmlFor="source-doc-paste"
-                    >
-                      Paste a source brief, email, or intake form
-                    </Label>
-                    <Input
-                      aria-label="Source file name"
-                      className="h-7 w-44 text-xs"
-                      onChange={(event) =>
-                        setSourceFileNameDraft(event.target.value)
-                      }
-                      value={sourceFileNameDraft}
-                    />
-                  </div>
-                  <textarea
-                    className="min-h-[240px] w-full flex-1 resize-y rounded-md border bg-background p-3 font-mono text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                    id="source-doc-paste"
-                    onChange={(event) => setSourceDraft(event.target.value)}
-                    placeholder="Company Name: Acme GmbH&#10;Effective Date: 2026-12-15&#10;- Analytics Platform | $48,000/yr"
-                    value={sourceDraft}
-                  />
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      Extracts matching schema fields locally with span
-                      provenance.
-                    </span>
-                    <Button
-                      disabled={!sourceDraft.trim()}
-                      onClick={handleParseDraftSource}
-                      size="sm"
-                      type="button"
-                    >
-                      Extract fields
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="rounded-md border bg-background p-4 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap text-foreground/90 shadow-xs">
-                    {sourceSegments.map((segment, index) => {
-                      if (segment.kind === 'text') {
-                        return (
-                          <React.Fragment key={`txt-${index}`}>
-                            {segment.text}
-                          </React.Fragment>
-                        );
-                      }
+              {segment.text}
+            </React.Fragment>
+          );
+        }
 
-                      const { span: sourceSpan } = segment;
-                      const isVisible = visibleSpanIds.has(sourceSpan.id);
-                      if (!isVisible) {
-                        return (
-                          <React.Fragment key={sourceSpan.id}>
-                            {segment.text}
-                          </React.Fragment>
-                        );
-                      }
+        const { span: sourceSpan } = segment;
+        const isConfirmed = confirmedKeys.has(sourceSpan.fieldKey);
+        const isActive = activeFieldKey === sourceSpan.fieldKey;
+        const toneStyle = SECTION_TONE_STYLES[sourceSpan.tone];
 
-                      const isConfirmed = confirmedKeys.has(
-                        sourceSpan.fieldKey
-                      );
-                      const isActive = activeFieldKey === sourceSpan.fieldKey;
-                      const toneStyle = SECTION_TONE_STYLES[sourceSpan.tone];
-
-                      return (
-                        <button
-                          className="font-inherit inline cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-inherit"
-                          data-provenance-field={sourceSpan.fieldKey}
-                          data-provenance-span={sourceSpan.id}
-                          data-provenance-tone={
-                            isConfirmed ? 'verified' : sourceSpan.tone
-                          }
-                          data-state={isActive ? 'active' : 'idle'}
-                          key={sourceSpan.id}
-                          onBlur={() => {
-                            if (pinnedFieldKey === sourceSpan.fieldKey) {
-                              setPinnedFieldKey(null);
-                            }
-                          }}
-                          onClick={() =>
-                            setPinnedFieldKey((prev) =>
-                              prev === sourceSpan.fieldKey
-                                ? null
-                                : sourceSpan.fieldKey
-                            )
-                          }
-                          onFocus={() => setPinnedFieldKey(sourceSpan.fieldKey)}
-                          onMouseEnter={() =>
-                            setHoveredFieldKey(sourceSpan.fieldKey)
-                          }
-                          onMouseLeave={() =>
-                            setHoveredFieldKey((prev) =>
-                              prev === sourceSpan.fieldKey ? null : prev
-                            )
-                          }
-                          type="button"
-                        >
-                          <mark
-                            className={cn(
-                              'rounded-xs px-1 py-0.25 transition-[background-color,box-shadow,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
-                              isConfirmed
-                                ? isActive
-                                  ? 'bg-emerald-500/25 text-emerald-950 ring-2 ring-emerald-500 dark:bg-emerald-500/30 dark:text-emerald-50'
-                                  : 'bg-emerald-500/14 text-emerald-950 ring-1 ring-emerald-500/35 dark:bg-emerald-500/20 dark:text-emerald-100'
-                                : isActive
-                                  ? toneStyle.markActive
-                                  : toneStyle.mark
-                            )}
-                          >
-                            {segment.text}
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                'ml-1 inline-block size-1.5 rounded-full align-middle transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
-                                isConfirmed ? 'bg-emerald-500' : toneStyle.dot,
-                                isActive ? 'scale-125' : 'opacity-75'
-                              )}
-                              data-provenance-anchor={sourceSpan.id}
-                            />
-                          </mark>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {sectionLegend.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-3 px-0.5 text-xs text-muted-foreground">
-                      {sectionLegend.map((entry) => (
-                        <span
-                          className="inline-flex items-center gap-1.5"
-                          key={entry.section}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'size-2 rounded-full',
-                              SECTION_TONE_STYLES[entry.tone].dot
-                            )}
-                          />
-                          {entry.section}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="flex min-w-0 flex-col bg-card">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2">
-              <div
-                aria-label="Extraction views"
-                className="inline-flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5"
-                role="tablist"
-              >
-                {(
-                  [
-                    { id: 'fields', label: 'Fields' },
-                    { id: 'json', label: 'JSON' },
-                    { id: 'schema', label: 'Schema' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    aria-selected={activeViewTab === tab.id}
-                    className={cn(
-                      'cursor-pointer rounded-xs px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
-                      activeViewTab === tab.id
-                        ? 'bg-background text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground'
-                    )}
-                    key={tab.id}
-                    onClick={() => {
-                      setActiveViewTab(tab.id);
-                      setPinnedFieldKey(null);
-                    }}
-                    role="tab"
-                    type="button"
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              {extraction && (
-                <div className="flex items-center gap-1.5">
-                  {needsCheckFields.length > 0 ? (
-                    <div
-                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 py-0.5 pr-1 pl-2.5 text-xs font-medium text-amber-900 dark:text-amber-200"
-                      data-slot="provenance-review-counter"
-                    >
-                      <span>
-                        {needsCheckFields.length}{' '}
-                        {needsCheckFields.length === 1
-                          ? 'field needs'
-                          : 'fields need'}{' '}
-                        a check
-                      </span>
-                      <button
-                        className="cursor-pointer rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-semibold text-amber-950 transition-colors duration-150 hover:bg-amber-500/30 active:scale-[0.97] dark:text-amber-50"
-                        data-action="review-next-field"
-                        onClick={handleReviewNextField}
-                        type="button"
-                      >
-                        Review
-                      </button>
-                    </div>
-                  ) : (
-                    <span
-                      className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
-                      data-slot="provenance-review-counter"
-                    >
-                      <CheckIcon className="size-3" />
-                      All fields verified
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div
-              className="max-h-[430px] flex-1 overflow-auto p-3.5"
-              data-slot="provenance-target-pane"
-              ref={targetPaneRef}
-            >
-              {activeViewTab === 'fields' && renderFieldsContent()}
-              {activeViewTab === 'json' && renderJsonContent()}
-              {activeViewTab === 'schema' && renderSchemaContent()}
-            </div>
-          </div>
-
-          {tetherGeometry && (
-            <svg
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-20 size-full overflow-visible"
-              data-active-field={activeFieldKey ?? ''}
-              data-slot="provenance-bezier-overlay"
-            >
-              <path
-                d={tetherGeometry.path}
-                fill="none"
-                stroke={activeStroke}
-                strokeLinecap="round"
-                strokeOpacity={0.22}
-                strokeWidth={5}
-              />
-              <path
-                d={tetherGeometry.path}
-                data-slot="provenance-bezier-path"
-                fill="none"
-                stroke={activeStroke}
-                strokeLinecap="round"
-                strokeWidth={1.75}
-              />
-              <circle
-                cx={tetherGeometry.startX}
-                cy={tetherGeometry.startY}
-                fill={activeStroke}
-                r={4}
-                stroke="var(--background)"
-                strokeWidth={1.5}
-              />
-              <circle
-                cx={tetherGeometry.endX}
-                cy={tetherGeometry.endY}
-                fill={activeStroke}
-                r={3.5}
-                stroke="var(--background)"
-                strokeWidth={1.5}
-              />
-            </svg>
-          )}
-        </div>
-
-        {extraction && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-4 py-2.5 text-xs"
-            data-slot="provenance-receipt-footer"
+        return (
+          <button
+            className="font-inherit max-w-[calc(100%-3ch)] cursor-pointer appearance-none border-0 bg-transparent p-0 text-left align-top text-inherit"
+            data-provenance-field={sourceSpan.fieldKey}
+            data-provenance-span={sourceSpan.id}
+            data-provenance-tone={isConfirmed ? 'verified' : sourceSpan.tone}
+            data-state={isActive ? 'active' : 'idle'}
+            key={sourceSpan.id}
+            onClick={() => {
+              const targetPane = targetPaneRef.current;
+              const target = targetPane?.querySelector(
+                `[data-provenance-target="${CSS.escape(sourceSpan.fieldKey)}"]`
+              );
+              if (targetPane && target) revealInPane(targetPane, target);
+            }}
+            type="button"
+            {...linkProvenance(sourceSpan.fieldKey)}
           >
-            <div className="flex items-center gap-3">
-              <div
-                aria-label={`Confidence distribution: ${averageConfidence}% average, ${needsCheckFields.length} to check`}
-                className="flex h-5 items-end gap-0.5"
-                data-slot="confidence-sparkline"
-                role="img"
-              >
-                {histogramBars.map((bar) => (
-                  <span
-                    className={cn(
-                      'w-1 rounded-xs transition-[background-color,height] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
-                      bar.tone === 'verified'
-                        ? 'bg-emerald-500'
-                        : SECTION_TONE_STYLES[bar.tone].sparkBar
-                    )}
-                    data-bar-state={bar.needsCheck ? 'needs-check' : 'ok'}
-                    key={bar.id}
-                    style={{ height: `${bar.heightPct}%` }}
-                    title={`${bar.label}: ${bar.confidence}%`}
-                  />
-                ))}
-              </div>
-              <span className="font-medium text-foreground tabular-nums">
-                {averageConfidence}% average
-              </span>
-              <span className="text-muted-foreground">
-                {needsCheckFields.length > 0
-                  ? `${needsCheckFields.length} to check`
-                  : 'all checked'}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              {extraction.receipt && (
-                <span
-                  className="font-mono text-xs text-muted-foreground tabular-nums"
-                  data-slot="extraction-receipt"
-                >
-                  {[
-                    extraction.receipt.model,
-                    extraction.receipt.cost,
-                    extraction.receipt.latency,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
+            <mark
+              className={cn(
+                'rounded-xs box-decoration-clone px-1 py-0.25 transition-[background-color,box-shadow,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+                isConfirmed
+                  ? isActive
+                    ? 'bg-emerald-500/25 text-emerald-950 ring-2 ring-emerald-500 dark:bg-emerald-500/30 dark:text-emerald-50'
+                    : 'bg-emerald-500/14 text-emerald-950 ring-1 ring-emerald-500/35 dark:bg-emerald-500/20 dark:text-emerald-100'
+                  : isActive
+                    ? toneStyle.markActive
+                    : toneStyle.mark
               )}
-              <Button
-                className={cn(
-                  'h-7 min-w-[96px] px-3 text-xs transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:transition-none',
-                  acceptState === 'accepted' &&
-                    'bg-emerald-600 text-white hover:bg-emerald-600/90 dark:bg-emerald-500 dark:text-emerald-950'
-                )}
-                data-slot="accept-all-button"
-                data-state={acceptState}
-                disabled={acceptState === 'accepting'}
-                onClick={handleAcceptAll}
-                size="sm"
+            >
+              {segment.text}
+            </mark>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderAgreement = () => (
+    <section
+      aria-label="Live agreement"
+      className="flex min-h-0 min-w-0 flex-col"
+    >
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
+        <h3 className="truncate text-sm font-medium">Live agreement</h3>
+        <span
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
+            phase === 'sealed' || (phase === 'ready' && signResult?.ok)
+              ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+              : 'bg-muted text-muted-foreground'
+          )}
+          data-slot="agreement-status"
+          data-state={phase}
+          role="status"
+        >
+          {phase === 'sealed' && <LockIcon className="size-3" />}
+          {phase === 'ready' && !signResult?.ok
+            ? 'Awaiting signer'
+            : AGREEMENT_PHASES[phase].status}
+        </span>
+
+        <div className="ms-auto flex shrink-0 items-center gap-1.5">
+          {phase !== 'sealed' && (
+            <Button
+              aria-label="Download HTML"
+              className="extend-touch-target h-7 px-2 text-xs text-muted-foreground"
+              disabled={!compiled.ok}
+              onClick={() => void handleDownload()}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <DownloadIcon className="size-3.5" />
+              <span className="max-sm:hidden">Download HTML</span>
+            </Button>
+          )}
+          <Button
+            className="extend-touch-target h-7 min-w-24 px-3 text-xs"
+            data-slot="accept-all-button"
+            data-state={AGREEMENT_PHASES[phase].buttonState}
+            disabled={phase === 'accepting' || !compiled.ok}
+            onClick={handlePrimaryAction}
+            size="sm"
+            type="button"
+          >
+            {phase === 'sealed' && <DownloadIcon className="size-3.5" />}
+            {AGREEMENT_PHASES[phase].action}
+          </Button>
+        </div>
+      </header>
+
+      {refusals.length > 0 && (
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b bg-amber-500/[0.06] px-3 py-2 text-xs"
+          data-slot="agreement-refusals"
+          role="alert"
+        >
+          <span className="font-medium text-amber-900 dark:text-amber-200">
+            {refusals.length === 1
+              ? '1 field left:'
+              : `${refusals.length} fields left:`}
+          </span>
+          {refusals.map((refusal) => {
+            const { label, selector } = readRefusal(refusal);
+            return (
+              <button
+                className="cursor-pointer rounded-full border border-amber-500/45 bg-background px-2 py-0.5 text-amber-900 transition-colors duration-150 hover:bg-amber-500/15 dark:text-amber-200"
+                data-refusal={refusal.code}
+                key={`${refusal.code}:${selector ?? label}`}
+                onClick={() => {
+                  if (selector) focusIntakeField(selector);
+                }}
                 type="button"
               >
-                {acceptState === 'accepted' ? (
-                  <>
-                    <CheckIcon className="mr-1 size-3.5" />
-                    Accepted
-                  </>
-                ) : acceptState === 'accepting' ? (
-                  'Accepting…'
-                ) : (
-                  'Accept all'
-                )}
-              </Button>
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-auto bg-muted/40 p-3 max-lg:max-h-96 sm:p-5">
+        {!compiled.ok ? (
+          <ul className="flex flex-col gap-1 text-xs text-destructive">
+            {compiled.problems.map((p) => (
+              <li key={`${p.code}:${(p.path ?? []).join('.')}:${p.detail}`}>
+                {p.code}: {p.detail}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          agreementEditor && (
+            <div
+              className={AGREEMENT_SHEET_CLASS}
+              data-slot="template-agreement-preview"
+            >
+              <EditorStatic
+                className="break-words whitespace-pre-wrap"
+                editor={agreementEditor}
+              />
             </div>
-          </div>
+          )
+        )}
+      </div>
+    </section>
+  );
+
+  const renderIntake = () => (
+    <section
+      aria-label="Intake and sources"
+      className="relative flex min-h-0 min-w-0 flex-col"
+      data-slot="provenance-split-pane"
+      ref={splitContainerRef}
+    >
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b ps-3 pe-2">
+        <button
+          aria-expanded={sourceView !== 'closed'}
+          className="group/source me-auto flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs font-medium hover:bg-muted"
+          onClick={() => {
+            setSourceView((prev) =>
+              prev === 'closed' ? (extraction ? 'preview' : 'paste') : 'closed'
+            );
+          }}
+          type="button"
+        >
+          <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-aria-expanded/source:rotate-90 motion-reduce:transition-none" />
+          <MiddleTruncate>
+            {extraction ? extraction.fileName : 'Source brief'}
+          </MiddleTruncate>
+        </button>
+        <Button
+          className="h-7 px-2 text-xs"
+          onClick={() => {
+            setSourceView((prev) =>
+              prev === 'paste' && extraction ? 'preview' : 'paste'
+            );
+            setHoveredFieldKey(null);
+            setPinnedFieldKey(null);
+          }}
+          size="sm"
+          type="button"
+          variant={sourceView === 'paste' ? 'secondary' : 'ghost'}
+        >
+          <PencilLine className="size-3.5" />
+          {sourceView === 'paste' && extraction ? 'Preview' : 'Paste'}
+        </Button>
+        <Button
+          className="h-7 px-2 text-xs"
+          onClick={() => fileInputRef.current?.click()}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <FileUp className="size-3.5" />
+          Upload
+        </Button>
+        <input
+          accept=".txt,.md,.json,.csv,text/*"
+          className="hidden"
+          onChange={(event) => void handleSourceFileUpload(event)}
+          ref={fileInputRef}
+          type="file"
+        />
+        {totalSpans > 0 && sourceView === 'preview' && (
+          <Button
+            aria-label="Replay extraction highlights"
+            className="size-7"
+            onClick={() => startStreamingReplay(totalSpans)}
+            size="icon"
+            type="button"
+            variant="ghost"
+          >
+            <RotateCcw className="size-3.5" />
+          </Button>
         )}
       </div>
 
-      {renderValidationAndPreview()}
+      {sourceView !== 'closed' && (
+        <div className="shrink-0 border-b bg-muted/20 py-2.5 ps-6 pe-3">
+          <div
+            className="max-h-72 overflow-auto rounded-md border bg-background data-[view=paste]:max-h-none"
+            data-slot="provenance-source-pane"
+            data-view={sourceView}
+            ref={sourcePaneRef}
+          >
+            {sourceView === 'paste' ? renderPasteForm() : renderSourceText()}
+          </div>
+          {streamStep !== null && (
+            <div
+              className="flex items-center justify-between gap-2 pt-1.5 text-xs text-muted-foreground tabular-nums"
+              data-slot="extraction-stream-progress"
+            >
+              Extracting fields {streamStep} of {totalSpans}
+              <div className="h-1 w-24 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full origin-left rounded-full bg-foreground/70 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+                  style={{ transform: `scaleX(${streamStep / totalSpans})` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b ps-6 pe-3">
+        <div
+          aria-label="Extraction views"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-muted/60 p-0.5"
+          role="tablist"
+        >
+          {(
+            [
+              { id: 'fields', label: 'Fields' },
+              { id: 'json', label: 'JSON' },
+              { id: 'schema', label: 'Schema' },
+            ] as const
+          ).map((tab) => (
+            <button
+              aria-selected={activeViewTab === tab.id}
+              className={cn(
+                'cursor-pointer rounded-xs px-2 py-0.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+                activeViewTab === tab.id
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              key={tab.id}
+              onClick={() => {
+                setActiveViewTab(tab.id);
+                setPinnedFieldKey(null);
+              }}
+              role="tab"
+              type="button"
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {extraction &&
+          (needsCheckFields.length > 0 ? (
+            <button
+              className="extend-touch-target inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full border border-amber-500/40 bg-amber-500/10 py-0.5 pr-1 pl-2.5 text-xs font-medium whitespace-nowrap text-amber-900 tabular-nums transition-colors duration-150 hover:bg-amber-500/20 dark:text-amber-200"
+              data-action="review-next-field"
+              data-slot="provenance-review-counter"
+              onClick={handleReviewNextField}
+              title="Review the next field"
+              type="button"
+            >
+              {needsCheckFields.length}{' '}
+              {needsCheckFields.length === 1 ? 'field needs' : 'fields need'} a
+              check
+              <ChevronRightIcon className="size-3.5" />
+            </button>
+          ) : (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium whitespace-nowrap text-emerald-700 dark:text-emerald-300"
+              data-slot="provenance-review-counter"
+            >
+              <CheckIcon className="size-3" />
+              All fields verified
+            </span>
+          ))}
+      </div>
+
+      <div
+        className="min-h-0 flex-1 overflow-auto py-3 ps-6 pe-3 [&_:is(input,button,fieldset)]:scroll-my-16"
+        data-slot="provenance-target-pane"
+        ref={targetPaneRef}
+      >
+        {activeViewTab === 'fields' && renderFieldsContent()}
+        {activeViewTab === 'json' && renderJsonContent()}
+        {activeViewTab === 'schema' && renderSchemaContent()}
+      </div>
+
+      {extraction && (
+        <div
+          className="flex h-9 shrink-0 items-center gap-2 border-t bg-muted/20 ps-6 pe-3 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+          data-slot="provenance-receipt-footer"
+        >
+          <div
+            aria-label={`Confidence distribution: ${averageConfidence}% average, ${needsCheckFields.length} to check`}
+            className="flex h-4 shrink-0 items-end gap-0.5"
+            data-slot="confidence-sparkline"
+            role="img"
+          >
+            {histogramBars.map((bar) => (
+              <span
+                className={cn(
+                  'w-1 rounded-xs transition-colors duration-150 motion-reduce:transition-none',
+                  bar.tone === 'verified'
+                    ? 'bg-emerald-500'
+                    : SECTION_TONE_STYLES[bar.tone].sparkBar
+                )}
+                data-bar-state={bar.needsCheck ? 'needs-check' : 'ok'}
+                key={bar.id}
+                style={{ height: `${bar.heightPct}%` }}
+                title={`${bar.label}: ${bar.confidence}%`}
+              />
+            ))}
+          </div>
+          <span className="shrink-0 font-medium text-foreground">
+            {averageConfidence}% average
+          </span>
+          {extraction.receipt && (
+            <span
+              className="ms-auto min-w-0 truncate"
+              data-slot="extraction-receipt"
+            >
+              {[
+                extraction.receipt.model,
+                extraction.receipt.cost,
+                extraction.receipt.latency,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          )}
+        </div>
+      )}
+
+      {tetherGeometry && (
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-20 size-full overflow-visible"
+          data-active-field={activeFieldKey ?? ''}
+          data-slot="provenance-bezier-overlay"
+        >
+          <path
+            d={tetherGeometry.path}
+            fill="none"
+            stroke={activeStroke}
+            strokeLinecap="round"
+            strokeOpacity={0.22}
+            strokeWidth={5}
+          />
+          <path
+            d={tetherGeometry.path}
+            data-slot="provenance-bezier-path"
+            fill="none"
+            stroke={activeStroke}
+            strokeLinecap="round"
+            strokeWidth={1.75}
+          />
+          <circle
+            cx={tetherGeometry.startX}
+            cy={tetherGeometry.startY}
+            fill={activeStroke}
+            r={4}
+            stroke="var(--background)"
+            strokeWidth={1.5}
+          />
+          <circle
+            cx={tetherGeometry.endX}
+            cy={tetherGeometry.endY}
+            fill={activeStroke}
+            r={3.5}
+            stroke="var(--background)"
+            strokeWidth={1.5}
+          />
+        </svg>
+      )}
+    </section>
+  );
+
+  return (
+    <div
+      className="grid divide-y lg:h-full lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:divide-x lg:divide-y-0"
+      data-slot="template-intake-provenance"
+    >
+      {renderAgreement()}
+      {renderIntake()}
     </div>
   );
 }
@@ -3159,8 +3298,8 @@ export function TemplateMailMergePanel({
   }, [activePacket, plugins]);
 
   return (
-    <div className="flex flex-col gap-4 rounded-lg border bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex min-h-full flex-col gap-4 bg-muted/40 p-3 sm:p-5">
+      <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold">
             Mail Merge ({batch.packets.length} recipients)
@@ -3186,15 +3325,15 @@ export function TemplateMailMergePanel({
       </div>
 
       {previewEditor && (
-        <div className="rounded-md border bg-background p-5 text-sm">
+        <div className={cn(AGREEMENT_SHEET_CLASS, 'w-full')}>
           <EditorStatic
-            className="break-words whitespace-break-spaces"
+            className="break-words whitespace-pre-wrap"
             editor={previewEditor}
           />
         </div>
       )}
 
-      <details className="rounded-md border bg-muted/20 px-3 py-2 text-xs">
+      <details className="mx-auto w-full max-w-3xl rounded-md border bg-background px-3 py-2 text-xs">
         <summary className="cursor-pointer font-medium text-muted-foreground select-none hover:text-foreground">
           Export summary CSV
         </summary>

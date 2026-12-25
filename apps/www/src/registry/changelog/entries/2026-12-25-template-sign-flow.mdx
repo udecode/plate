@@ -1,0 +1,30 @@
+---
+id: 2026-12-25-template-sign-flow
+date: 2026-12-25
+status: draft
+kind: behavior
+summary: 'Open templates on a live agreement with one Accept, Sign, Download button and labeled variable pills'
+change: { 'type': 'source', 'date': '2026-12-25', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-25-template-sign-flow-agreement","kind":"behavior","migrationNotes":[]} -->
+
+- **`template`**, **`template-demo`**: Show the live agreement beside the intake form, with one button that moves from Accept all to Sign & seal to Download HTML
+
+<!-- entry: {"id":"2026-12-25-template-sign-flow-pills","kind":"new","migrationNotes":[]} -->
+
+- **`template`**, **`template-demo`**: Show each `{{variable}}` as a labeled pill while authoring; the document keeps the raw token
+
+<!-- entry: {"id":"2026-12-25-template-sign-flow-composer","kind":"behavior","migrationNotes":["Add `flex-col` to the container of `FormatAiComposer` when `dockMode` is `bottom-bar`."]} -->
+
+- **`format-blocks`**: Dock the `FormatAiComposer` bottom bar below the editor instead of over its text
+
+<!-- entry: {"id":"2026-12-25-template-sign-flow-lock","kind":"fix","migrationNotes":[]} -->
+
+- **`lock`**: Fix the disclosure triangle overlapping the left border of locked `details` blocks
+
+<!-- entry: {"id":"2026-12-25-template-sign-flow-field","kind":"fix","migrationNotes":[]} -->
+
+- **`field`**: Truncate long field chip labels inside narrow table cells so role badges stay visible without overflowing

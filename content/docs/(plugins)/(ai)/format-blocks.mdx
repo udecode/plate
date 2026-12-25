@@ -123,13 +123,18 @@ export const FormatMentionKit = [
 
 ### Add the composer and the picker
 
-Render `<BuildingBlocksPicker>` in your toolbar. Render `<FormatAiComposer>` inside a `relative` container beside the editor. Set `dockMode` to `'bottom-bar'` for a floating bar over the editor, or to `'side-panel'` for a panel beside it:
+Render `<BuildingBlocksPicker>` in your toolbar. Render `<FormatAiComposer>` after the editor in the same flex container. Set `dockMode` to `'bottom-bar'` for a bar below the editor, or to `'side-panel'` for a panel beside it. The bottom bar takes its own space, so its container needs `flex-col`. On small screens, the side panel opens over the editor, so keep the container `relative`:
 
 ```tsx
 <BuildingBlocksPicker blocks={blocks} onBlocksChange={setBlocks} />
 
-<div className="relative flex min-h-0 flex-1">
-  <EditorContainer className="flex-1">
+<div
+  className={cn(
+    'relative flex min-h-0 flex-1',
+    dockMode === 'bottom-bar' && 'flex-col'
+  )}
+>
+  <EditorContainer className="min-h-0 flex-1">
     <Editor />
   </EditorContainer>
   <FormatAiComposer

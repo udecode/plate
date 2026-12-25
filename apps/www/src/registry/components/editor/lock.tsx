@@ -44,7 +44,9 @@ const LOCKED_BLOCK_ICON_IMAGE =
 const LOCK_CONTENT_CLASS = [
   '[&_[data-editor-node=element][data-locked=true]:not(td,th,blockquote,[data-slot=clause])]:rounded-sm',
   '[&_[data-editor-node=element][data-locked=true]:not(td,th,blockquote,[data-slot=clause])]:-mx-2',
-  '[&_[data-editor-node=element][data-locked=true]:not(td,th,blockquote,[data-slot=clause])]:px-2',
+  '[&_[data-editor-node=element][data-locked=true]:not(td,th,blockquote,.editor-details,[data-slot=clause])]:px-2',
+  '[&_.editor-details[data-editor-node=element][data-locked=true]]:ps-8',
+  '[&_.editor-details[data-editor-node=element][data-locked=true]]:pe-2',
   '[&_blockquote[data-editor-node=element][data-locked=true]]:rounded-s-none',
   '[&_blockquote[data-editor-node=element][data-locked=true]]:rounded-e-sm',
   '[&_blockquote[data-editor-node=element][data-locked=true]]:-mx-2',

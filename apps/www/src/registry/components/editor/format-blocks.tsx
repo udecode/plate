@@ -623,8 +623,10 @@ export type FormatAiComposerProps = Readonly<{
 }>;
 
 /**
- * Format AI composer docked as a bottom bar or side panel. Every result lands
- * as a tracked suggestion by `agent:format-transfer` for Accept or Reject.
+ * Format AI composer docked below the editor (`bottom-bar`) or beside it
+ * (`side-panel`). The bottom bar takes its own space, so its container needs
+ * `flex-col`. Every result lands as a tracked suggestion by
+ * `agent:format-transfer` for Accept or Reject.
  */
 export function FormatAiComposer({
   blocks = BUILTIN_BUILDING_BLOCKS,
@@ -763,7 +765,7 @@ export function FormatAiComposer({
         'flex gap-2 bg-background text-sm',
         side
           ? 'w-80 shrink-0 flex-col border-s p-3 max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-10 max-md:shadow-lg'
-          : 'absolute inset-x-3 bottom-3 z-10 mx-auto max-w-2xl flex-col rounded-xl border p-2 shadow-lg',
+          : 'w-full shrink-0 flex-col border-t p-2',
         className
       )}
       data-dock={dockMode}
@@ -783,9 +785,21 @@ export function FormatAiComposer({
             </span>
           </span>
         )}
+        {!side && blueprint && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button className="ms-auto shrink-0" size="xs" variant="ghost">
+                Blueprint
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80">
+              <StyleBlueprintTokens blueprint={blueprint} />
+            </PopoverContent>
+          </Popover>
+        )}
         {onDockModeChange && (
           <Button
-            className="ms-auto shrink-0"
+            className={cn('shrink-0', (side || !blueprint) && 'ms-auto')}
             data-action="toggle-dock"
             onClick={() => onDockModeChange(side ? 'bottom-bar' : 'side-panel')}
             size="xs"
@@ -821,18 +835,6 @@ export function FormatAiComposer({
             {label}
           </Button>
         ))}
-        {!side && blueprint && (
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button className="rounded-full" size="sm" variant="ghost">
-                Blueprint
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80">
-              <StyleBlueprintTokens blueprint={blueprint} />
-            </PopoverContent>
-          </Popover>
-        )}
       </div>
       {side && blueprint && (
         <div className="flex flex-col gap-2 rounded-lg border p-2">

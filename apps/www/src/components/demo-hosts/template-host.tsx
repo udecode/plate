@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import { ArrowDownToLineIcon, Columns2Icon, FileTextIcon } from 'lucide-react';
 import {
   type BuildingBlockDefinition,
@@ -18,9 +19,12 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { AlignKit } from '@/registry/components/editor/align';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { CalloutKit } from '@/registry/components/editor/callout';
@@ -41,19 +45,12 @@ import {
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-import { LockedTemplatesPanel } from '@/registry/examples/template-demo';
+import TemplateDemo from '@/registry/examples/template-demo';
 import {
   FORMAT_EXEMPLARS,
   FORMAT_SPEC_TITLE,
   formatBlocksValue,
 } from '@/registry/examples/values/format-blocks-value';
-
-type TemplateDemoTab = 'blocks' | 'templates';
-
-const TABS: ReadonlyArray<{ id: TemplateDemoTab; label: string }> = [
-  { id: 'templates', label: 'Locked Templates' },
-  { id: 'blocks', label: 'Building Blocks & Pills' },
-];
 
 const OWNER_ID = 'priya';
 
@@ -156,7 +153,7 @@ function FormatBlocksPanel() {
       <BlocksContext.Provider value={blocks}>
         <EditorRoot editor={editor}>
           <div
-            className="flex h-[520px] max-h-full flex-col bg-background"
+            className="flex h-[clamp(560px,calc(100dvh-7.5rem),760px)] flex-col bg-background"
             data-slot="format-blocks-demo"
           >
             <header className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3">
@@ -169,19 +166,27 @@ function FormatBlocksPanel() {
                 blocks={blocks}
                 onBlocksChange={setBlocks}
               />
-              <NativeSelect
-                aria-label="Match format from"
-                className="w-36 shrink-0 sm:w-auto"
-                size="sm"
+              <Select
                 value={exemplarId}
-                onChange={(event) => setExemplarId(event.target.value)}
+                onValueChange={(next) => {
+                  if (next) setExemplarId(next);
+                }}
               >
-                {FORMAT_EXEMPLARS.map((option) => (
-                  <NativeSelectOption key={option.id} value={option.id}>
-                    {option.label}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+                <SelectTrigger
+                  aria-label="Match format from"
+                  className="w-32 shrink-0 gap-1 px-2 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate sm:w-48"
+                  size="sm"
+                >
+                  <SelectValue>{exemplar?.label}</SelectValue>
+                </SelectTrigger>
+                <SelectContent align="end">
+                  {FORMAT_EXEMPLARS.map((option) => (
+                    <SelectItem key={option.id} value={option.id}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Button
                 aria-label={
                   dockMode === 'side-panel'
@@ -206,11 +211,16 @@ function FormatBlocksPanel() {
               </Button>
             </header>
             <SuggestionReviewBar />
-            <div className="relative flex min-h-0 flex-1">
-              <EditorContainer className="flex-1 bg-background">
+            <div
+              className={cn(
+                'relative flex min-h-0 flex-1',
+                dockMode === 'bottom-bar' && 'flex-col'
+              )}
+            >
+              <EditorContainer className="min-h-0 flex-1 bg-background">
                 <Editor
                   aria-label={FORMAT_SPEC_TITLE}
-                  className="mx-auto max-w-3xl px-6 pt-6 pb-36 text-[16px] leading-[1.7] sm:px-10"
+                  className="mx-auto max-w-3xl px-6 pt-6 pb-10 text-[16px] leading-[1.7] sm:px-10"
                   variant="none"
                 />
               </EditorContainer>
@@ -231,48 +241,14 @@ function FormatBlocksPanel() {
 export default function TemplateHost({
   defaultTab = 'templates',
 }: {
-  defaultTab?: TemplateDemoTab;
+  defaultTab?: 'blocks' | 'templates';
 } = {}) {
-  const [activeTab, setActiveTab] = React.useState<TemplateDemoTab>(defaultTab);
+  if (defaultTab !== 'blocks') return <TemplateDemo />;
 
   return (
-    <div className="mx-auto max-w-6xl p-4" data-slot="template-demo">
+    <div className="mx-auto max-w-6xl p-2 sm:p-4" data-slot="template-demo">
       <div className="overflow-hidden rounded-lg border bg-background">
-        <div className="flex flex-wrap items-center gap-1 border-b bg-muted/40 px-3 py-1.5">
-          <div
-            aria-label="Template and block workflows"
-            className="flex flex-wrap items-center gap-1"
-            role="tablist"
-          >
-            {TABS.map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <Button
-                  key={tab.id}
-                  aria-selected={selected}
-                  className={
-                    selected
-                      ? 'h-7 px-2.5 text-xs'
-                      : 'h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground'
-                  }
-                  role="tab"
-                  size="sm"
-                  type="button"
-                  variant={selected ? 'secondary' : 'ghost'}
-                  onClick={() => setActiveTab(tab.id)}
-                >
-                  {tab.label}
-                </Button>
-              );
-            })}
-          </div>
-        </div>
-
-        {activeTab === 'templates' ? (
-          <LockedTemplatesPanel />
-        ) : (
-          <FormatBlocksPanel />
-        )}
+        <FormatBlocksPanel />
       </div>
     </div>
   );
