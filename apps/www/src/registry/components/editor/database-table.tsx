@@ -806,11 +806,19 @@ export function DatabaseTable({
     window: { colSegments, mountedRows, rowSegments },
   } = gridWindow;
   const renderedColCount = colSegments.length + (edit ? 2 : 0);
+  const hasMissingCols = colSegments.some((seg) => seg.kind === 'missing');
+  const rowLayoutKey = gridColTracks.map((track) => track.size).join(',');
+  const rowSnapshotRef = useRef(
+    new Map<string, { layoutKey: string; row: DatabaseRow }>()
+  );
 
   useLayoutEffect(() => {
     const tableEl = tableRef.current;
 
     if (!tableEl) return;
+
+    const rowById = new Map<string, DatabaseRow>();
+    for (const r of rows) rowById.set(r.id, r);
 
     for (const rowEl of tableEl.querySelectorAll<HTMLTableRowElement>(
       'tr[data-grid-row-index]'
@@ -820,11 +828,50 @@ export function DatabaseTable({
 
       if (!key) continue;
 
-      const { height } = rowEl.getBoundingClientRect();
+      const dataRow = key.startsWith('row:')
+        ? (rowById.get(key.slice(4)) ?? null)
+        : null;
+      const prev = dataRow ? rowSnapshotRef.current.get(dataRow.id) : null;
+      const sameRowLayout =
+        Boolean(dataRow) &&
+        prev?.row === dataRow &&
+        prev.layoutKey === rowLayoutKey;
 
-      if (height > 0) measureRow(index, key, height);
+      if (dataRow) {
+        rowSnapshotRef.current.set(dataRow.id, {
+          layoutKey: rowLayoutKey,
+          row: dataRow,
+        });
+      }
+
+      let height: number;
+      if (hasMissingCols && !sameRowLayout && rowEl.style.height) {
+        const prevHeight = rowEl.style.height;
+        rowEl.style.height = '';
+        ({ height } = rowEl.getBoundingClientRect());
+        rowEl.style.height = prevHeight;
+      } else {
+        ({ height } = rowEl.getBoundingClientRect());
+      }
+
+      const currentHeight = gridMap.rowHeightAt(index);
+
+      if (
+        height > 0 &&
+        (!hasMissingCols || !sameRowLayout || height > currentHeight)
+      ) {
+        measureRow(index, key, height);
+      }
     }
-  }, [gridMap, measureRow, mountedRows, rows]);
+  }, [
+    colSegments,
+    gridMap,
+    hasMissingCols,
+    measureRow,
+    mountedRows,
+    rowLayoutKey,
+    rows,
+  ]);
 
   const activeRow = activeCell?.row ?? null;
   const activeCol = activeCell?.col ?? null;
@@ -1532,6 +1579,11 @@ export function DatabaseTable({
       bounds !== null &&
       dataRowIndex >= bounds.top &&
       dataRowIndex <= bounds.bottom;
+    const measuredHeight = hasMissingCols
+      ? gridMap.rowHeightAt(gridRowIndex)
+      : 0;
+    const minRowHeight =
+      measuredHeight > DEFAULT_ROW_HEIGHT ? measuredHeight : undefined;
 
     return (
       <TableRow
@@ -1553,6 +1605,7 @@ export function DatabaseTable({
         isRowSelected={activeSelectedSet.has(row.id)}
         isScrolledLeft={isScrolledLeft}
         key={row.id}
+        minRowHeight={minRowHeight}
         onArchive={() => {
           void edit?.archiveRows([row.id]);
         }}

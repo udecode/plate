@@ -762,6 +762,7 @@ export function TableRow({
   isDragging = false,
   isRowSelected,
   isScrolledLeft = false,
+  minRowHeight,
   onArchive,
   onDragEnd,
   onDragOver,
@@ -800,6 +801,7 @@ export function TableRow({
   isDragging?: boolean;
   isRowSelected: boolean;
   isScrolledLeft?: boolean;
+  minRowHeight?: number;
   onArchive: () => void;
   onDragEnd: (event: DragEvent<HTMLButtonElement>) => void;
   onDragOver: (event: DragEvent<HTMLTableRowElement>) => void;
@@ -882,6 +884,7 @@ export function TableRow({
       className={cn('group/row', isDragging && 'opacity-40')}
       data-dragging={isDragging ? '' : undefined}
       data-grid-row-index={gridRowIndex}
+      style={minRowHeight !== undefined ? { height: minRowHeight } : undefined}
       onDragOver={onDragOver}
       onDrop={onDrop}
     >

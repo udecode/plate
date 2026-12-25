@@ -2162,6 +2162,34 @@ export function AILoadingBar() {
     stopRef.current?.focus({ preventScroll: true });
   }, [active]);
 
+  React.useEffect(() => {
+    if (!active) return undefined;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.key !== 'Escape' ||
+        isComposingKeyEvent(event)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      if (chat) {
+        chat.stop();
+      } else {
+        aiStop(editor);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [active, chat, editor]);
+
   if (!active) return null;
 
   const stop = () => {

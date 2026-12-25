@@ -2,10 +2,14 @@
   "schemaVersion": 1,
   "specs": {
     "ai": {
-      "count": 8,
+      "count": 14,
       "groups": [
         {
           "items": [
+            {
+              "id": "AI-10",
+              "text": "Ai-block: its panels mount and unmount without the editor reverting them"
+            },
             {
               "id": "AI-10",
               "text": "Ai-block: the slash menu inserts a block whose prompt takes focus and generates on Mod+Enter"
@@ -16,12 +20,28 @@
         {
           "items": [
             {
+              "id": "AI-04",
+              "text": "AI edit preserves unchanged blocks and suggests only added emoji"
+            },
+            {
               "id": "AI-01",
               "text": "AI review renders text, accepts it, and preserves undo on a narrow view"
             },
             {
+              "id": "AI-11",
+              "text": "AI streaming preview keeps remote media inert with zero network fetches and places one end marker outside inline code"
+            },
+            {
               "id": "AI-05",
               "text": "AI streaming preview parses registered Markdown tags split across chunks"
+            },
+            {
+              "id": "AI-12",
+              "text": "AI table edit parses streamed cell Markdown before acceptance"
+            },
+            {
+              "id": "AI-01",
+              "text": "Continue writing streams one complete block from"
             },
             {
               "id": "AI-03",
@@ -30,6 +50,10 @@
             {
               "id": "AI-08",
               "text": "The AI demo publishes generated comments without changing text"
+            },
+            {
+              "id": "AI-08",
+              "text": "The real Comment response publishes a normal thread from"
             }
           ],
           "title": "Ai-session"
@@ -1053,7 +1077,7 @@
       ]
     },
     "database": {
-      "count": 3,
+      "count": 4,
       "groups": [
         {
           "items": [
@@ -1063,6 +1087,15 @@
             }
           ],
           "title": "DatabasePlugin React & SSR"
+        },
+        {
+          "items": [
+            {
+              "id": "DB-09",
+              "text": "Moves one column horizontally and clamps at both ends"
+            }
+          ],
+          "title": "GridCommand"
         },
         {
           "items": [
@@ -1358,7 +1391,7 @@
       ]
     },
     "diff": {
-      "count": 6,
+      "count": 10,
       "groups": [
         {
           "items": [
@@ -1372,8 +1405,25 @@
         {
           "items": [
             {
+              "id": "DIF-08",
+              "text": "Resolves AI draft conflict, merges directly without suggestions, and undoes in one step"
+            },
+            {
+              "id": "DIF-10",
+              "text": "Supports non-blocking AI drafting while the live document is edited"
+            }
+          ],
+          "title": "Merge"
+        },
+        {
+          "items": [
+            {
               "id": "DIF-01",
               "text": "Appends and deletes a paragraph across saved revisions in inline and structured diff"
+            },
+            {
+              "id": "DIF-10",
+              "text": "Compares two saved revisions without offering a restore"
             },
             {
               "id": "DIF-07",
@@ -1386,6 +1436,10 @@
             {
               "id": "DIF-05",
               "text": "Restores a saved revision as one undoable edit"
+            },
+            {
+              "id": "DIF-09",
+              "text": "Selectively restores a checked diff group without suggestions and undoes in one step"
             },
             {
               "id": "DIF-03",
@@ -2072,8 +2126,38 @@
       ]
     },
     "ink": {
-      "count": 8,
+      "count": 30,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "INK-10",
+              "text": "Reflows a wrapped highlighter stroke across lines and supports scroll, lasso, erase, and undo"
+            },
+            {
+              "id": "INK-10",
+              "text": "Reflows left-margin symbols cleanly across column resize while pinning broken 2D ovals as drifted until widened back"
+            }
+          ],
+          "title": "Attached markups while writing"
+        },
+        {
+          "items": [
+            {
+              "id": "INK-11",
+              "text": "Anchors ink on images in /blocks/ink-demo, scales on resize, enables Send, erases, and deletes/undoes with the image"
+            },
+            {
+              "id": "INK-09",
+              "text": "Blends highlighters in sibling SVG over text in light and dark modes and erases with stylus eraser end over Draw"
+            },
+            {
+              "id": "INK-11",
+              "text": "Deletes ink atomically when text or block is deleted with Cmd+Z restore, and keeps ink during Suggesting deletions until accepted"
+            }
+          ],
+          "title": "Floating InkDock and always-visible void/delete proofs"
+        },
         {
           "items": [
             {
@@ -2085,20 +2169,56 @@
               "text": "Clips a mark in a table cell while the table scrolls past it inside the Editable, and draws the mark on its words again once the table scrolls back"
             },
             {
+              "id": "INK-08",
+              "text": "Draws every mark of a long document on its words when the page is about to print, before the next frame"
+            },
+            {
+              "id": "INK-12",
+              "text": "Ends the mark where typing in a second view of the document changes the block under the stroke"
+            },
+            {
               "id": "INK-02",
               "text": "Freezes typing while Draw is on and resumes at the preserved caret after Escape [plate-private#418, plate-private#420]"
+            },
+            {
+              "id": "INK-10",
+              "text": "Keeps a margin note visible and clamped inside the layer in a narrow window"
+            },
+            {
+              "id": "INK-03",
+              "text": "Keeps a mark far below the view on its words after paragraphs are added at the top, once the view scrolls back to it"
             },
             {
               "id": "INK-03",
               "text": "Keeps ink attached when a window resize rewraps the text and restores the width, with no commit"
             },
             {
+              "id": "INK-03",
+              "text": "Keeps ink on its words when an image above them loads inside the Editable"
+            },
+            {
+              "id": "INK-07",
+              "text": "Leaves a press on a sticky header that sits over the editor from outside its container to the header with Draw on, adding no mark"
+            },
+            {
+              "id": "INK-07",
+              "text": "Leaves a press on the part of a popup that hangs below its container, where the popup is not portaled, to the popup"
+            },
+            {
               "id": "INK-07",
               "text": "Leaves a right click on the layer to the page's context menu with Draw on, adding no mark"
             },
             {
+              "id": "INK-04",
+              "text": "Opens the saved value as a second user, who sees the first user's mark and adds their own under their user id"
+            },
+            {
               "id": "INK-06",
               "text": "Saves a stroke in Suggesting as ink and records no suggestion"
+            },
+            {
+              "id": "INK-12",
+              "text": "Seals the mark when a window resize moves the Editable mid-stroke"
             },
             {
               "id": "INK-05",
@@ -2112,9 +2232,56 @@
             {
               "id": "INK-01",
               "text": "Draws a mouse mark over text and a note in the margin, each saved and painted on its place, while the caret stays put"
+            },
+            {
+              "id": "INK-02",
+              "text": "Hides a block drag handle while Draw is on, draws from that margin cleanly, and restores the handle on exit"
+            },
+            {
+              "id": "INK-02",
+              "text": "Suppresses the floating formatting toolbar while Draw is on and restores Bold after exiting Draw"
             }
           ],
           "title": "Ink on every engine"
+        },
+        {
+          "items": [
+            {
+              "id": "INK-12",
+              "text": "Draws with a pen sent as trusted CDP input, and lets a finger scroll the document without a mark"
+            },
+            {
+              "id": "INK-12",
+              "text": "Lets a finger sent as trusted CDP input scroll the document with the eraser on, erasing nothing"
+            }
+          ],
+          "title": "Ink pen and finger input"
+        },
+        {
+          "items": [
+            {
+              "id": "INK-08",
+              "text": "Renders off-screen marks under real print media and resumes viewport slicing afterprint"
+            }
+          ],
+          "title": "Ink public demo, preview, two-peer sync, and print media"
+        },
+        {
+          "items": [
+            {
+              "id": "INK-09",
+              "text": "Clears a lasso pick with Escape, so Backspace then keeps the mark"
+            },
+            {
+              "id": "INK-09",
+              "text": "Erases two marks with one eraser stroke that one undo brings back, while a stroke beside a mark erases nothing"
+            },
+            {
+              "id": "INK-09",
+              "text": "Picks two of three marks with a lasso, and Backspace removes both in one undo step while the text and the caret stay"
+            }
+          ],
+          "title": "Ink tools on every engine"
         }
       ]
     },
@@ -2748,10 +2915,14 @@
       ]
     },
     "selection": {
-      "count": 19,
+      "count": 26,
       "groups": [
         {
           "items": [
+            {
+              "id": "SEL-09",
+              "text": "Single touch tap after dismissing keyboard preserves native focus without clearing DOM selection"
+            },
             {
               "id": "SEL-05",
               "text": "Swiping KeyboardToolbar horizontally scrolls only the toolbar without vertically scrolling the page or dropping selection"
@@ -2770,11 +2941,33 @@
         {
           "items": [
             {
+              "id": "SEL-07",
+              "text": "Right-clicking inside selected text preserves the selection and leaves contextmenu to the browser"
+            }
+          ],
+          "title": "Block-menu-focus-and-selection"
+        },
+        {
+          "items": [
+            {
               "id": "SEL-02",
               "text": "A click on the empty editor padding places a caret at the nearest text that typing uses"
+            },
+            {
+              "id": "SEL-06",
+              "text": "Clicking below a trailing bullet list appends and focuses an empty plain paragraph, reuses an empty one, undoes cleanly, and ignores marquee drags"
             }
           ],
           "title": "Editor-padding-click"
+        },
+        {
+          "items": [
+            {
+              "id": "SEL-05",
+              "text": "Scrolls a caret the bar would cover up above it"
+            }
+          ],
+          "title": "Floating-toolbar-touch-dock"
         },
         {
           "items": [
@@ -2818,6 +3011,10 @@
               "text": "ArrowDown scrolls each newly selected block into view"
             },
             {
+              "id": "SEL-08",
+              "text": "Chinese Pinyin IME over a node-selected paragraph replaces the block cleanly without committing the first letter"
+            },
+            {
               "id": "EDIT-SEL-BLOCK-ESCAPE-001",
               "text": "Escape clears a marquee block selection to the end of the second block"
             },
@@ -2856,6 +3053,19 @@
             }
           ],
           "title": "NodeSelection"
+        },
+        {
+          "items": [
+            {
+              "id": "SEL-02",
+              "text": "Block selection auto-scroll stays steady across tall and dense Playground blocks"
+            },
+            {
+              "id": "SEL-02",
+              "text": "Block selection scrolls by the text drag speed, faster nearer the edge"
+            }
+          ],
+          "title": "Selection-edge-scroll"
         },
         {
           "items": [
