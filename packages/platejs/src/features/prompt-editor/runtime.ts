@@ -1,3 +1,4 @@
+import type { PromptSlotSpec } from '../../ai/prompt';
 import {
   childrenGet,
   type Commit,
@@ -11,9 +12,11 @@ import {
   isEditorComposing,
   isElementNode,
   isTextNode,
+  nodeGet,
   nodesInsert,
   nodesReplaceChildren,
   type Path,
+  type Point,
   pluginOptions,
   PromptEditorPolicyPort,
   rangeIsCollapsed,
@@ -26,7 +29,7 @@ import { defaultParseValue, defaultSerializeValue } from './codec';
 /** Commit tag attached to controlled `promptEditorSyncValue` updates. */
 export const PROMPT_EDITOR_RECEIVE_TAG = 'prompt-editor-receive';
 
-const ACTIVE_AT_QUERY_RE = /(?:^|[\s"'])@[^\s]*$/;
+const EMPTY_SLOTS: readonly PromptSlotSpec[] = [];
 
 type DomElementLike = {
   closest?: (selector: string) => DomFormLike | null;
@@ -45,21 +48,28 @@ type DomFormLike = {
 
 export const defaultIsMenuOpen = (_editor: Editor): boolean => false;
 
+const defaultIsCodeContext = (_editor: Editor, _point?: Point): boolean =>
+  false;
+
 const defaultIsTriggerActive = (editor: Editor): boolean => {
   const sel = selectionGet(editor);
-  if (!sel || !rangeIsCollapsed(sel)) return false;
-  const block = childrenGet(editor)[sel.anchor.path[0] ?? 0];
-  if (!block || !isElementNode(block)) return false;
-  const leaf = block.children[sel.anchor.path[1] ?? 0];
-  if (!leaf || !isTextNode(leaf)) return false;
-  return ACTIVE_AT_QUERY_RE.test(leaf.text.slice(0, sel.anchor.offset));
+  if (!sel || sel.kind !== 'text' || !rangeIsCollapsed(sel)) return false;
+  const node = nodeGet(editor, sel.anchor.path, sel.root);
+  if (!node || !isTextNode(node)) return false;
+  const before = node.text.slice(0, sel.anchor.offset);
+  return /(?:^|\s)[@#$]\S*$/.test(before) || /^\/\S*$/.test(before);
 };
 
-const submitClosestForm = (editor: Editor): boolean => {
+const submitClosestForm = (
+  editor: Editor,
+  onBeforeSubmit?: ((editor: Editor) => void) | null
+): boolean => {
   const root: DomElementLike | null | undefined =
     getEditorRootElement(editor) ?? getEditableElement(editor);
   const form = root?.closest?.('form');
   if (!form?.elements) return false;
+
+  onBeforeSubmit?.(editor);
 
   const send = Array.from(form.elements).find(
     (control): control is DomControlLike => {
@@ -73,12 +83,14 @@ const submitClosestForm = (editor: Editor): boolean => {
   return true;
 };
 
-/** Plugin state governing prompt serialization, chip allowlisting, and submission. */
+/** Plugin state governing prompt serialization, slots, chip allowlisting, and submission. */
 export type PromptEditorPluginState = {
+  isCodeContext: (editor: Editor, point?: Point) => boolean;
   isKnownChip: (ref: string, label: string) => boolean;
   isMenuOpen: (editor: Editor) => boolean;
   isReceiving: boolean;
   isTriggerActive: (editor: Editor) => boolean;
+  onBeforeSubmit: ((editor: Editor) => void) | null;
   onSubmit:
     | ((ctx: {
         readonly editor: Editor;
@@ -87,7 +99,14 @@ export type PromptEditorPluginState = {
     | null;
   parseValue: (message: string, editor: Editor) => Descendant[];
   serializeValue: (children: readonly Descendant[], editor: Editor) => string;
+  slots: readonly PromptSlotSpec[];
 };
+
+/** Options for `promptEditorSubmit`. */
+export type PromptEditorSubmitOptions = Readonly<{
+  /** Skip `onBeforeSubmit` when the caller has already flushed state to its form. */
+  skipBeforeSubmit?: boolean;
+}>;
 
 /** Configuration options for `PromptEditorPlugin`. */
 export interface PromptEditorPluginOptions {
@@ -101,20 +120,23 @@ export type PromptEditorRuntime = {
   message: (editor: Editor) => string;
   onCommit: (commit: Commit) => void;
   setMessage: (tx: Transaction, editor: Editor, message: string) => void;
-  submit: (editor: Editor) => boolean;
+  submit: (editor: Editor, options?: PromptEditorSubmitOptions) => boolean;
   syncValue: (editor: Editor, value: string) => boolean;
 };
 
 const PROMPT_EDITOR_RUNTIMES = new WeakMap<object, PromptEditorRuntime>();
 
 export const initialPromptEditorState = (): PromptEditorPluginState => ({
+  isCodeContext: defaultIsCodeContext,
   isKnownChip: () => false,
   isMenuOpen: defaultIsMenuOpen,
   isReceiving: false,
   isTriggerActive: defaultIsTriggerActive,
+  onBeforeSubmit: null,
   onSubmit: null,
   parseValue: defaultParseValue,
   serializeValue: defaultSerializeValue,
+  slots: EMPTY_SLOTS,
 });
 
 const applySetMessageInTx = (
@@ -170,10 +192,13 @@ const createPromptEditorRuntime = (editor: Editor): PromptEditorRuntime => {
 
   let commitSeq = 0;
   let receiveDepth = 0;
-  const lastSyncedByRoot = new Map<
-    string,
-    { children: readonly Descendant[]; value: string }
-  >();
+  type CachedValue = {
+    children: readonly Descendant[];
+    serializeValue: PromptEditorPluginState['serializeValue'];
+    value: string;
+  };
+  const lastSerializedByRoot = new Map<string, CachedValue>();
+  const lastSyncedRawByRoot = new Map<string, CachedValue>();
 
   const getSerialize = () =>
     store.get('serializeValue') ??
@@ -187,6 +212,8 @@ const createPromptEditorRuntime = (editor: Editor): PromptEditorRuntime => {
     store.get('isTriggerActive') ??
     initial?.isTriggerActive ??
     defaultIsTriggerActive;
+  const getOnBeforeSubmit = () =>
+    store.get('onBeforeSubmit') ?? initial?.onBeforeSubmit ?? null;
   const getOnSubmit = () => store.get('onSubmit') ?? initial?.onSubmit ?? null;
 
   const isReceivingFor = (): boolean =>
@@ -195,35 +222,65 @@ const createPromptEditorRuntime = (editor: Editor): PromptEditorRuntime => {
   const isTriggerActiveFor = (target: Editor): boolean =>
     getIsTriggerActive()(target);
 
-  const messageFor = (target: Editor): string =>
-    getSerialize()(childrenGet(target), target);
+  const messageFor = (target: Editor): string => {
+    const rootKey = target.state.root ?? 'main';
+    const currentChildren = childrenGet(target);
+    const serializeValue = getSerialize();
+    const cached = lastSerializedByRoot.get(rootKey);
 
-  const submitFor = (target: Editor): boolean => {
+    if (
+      cached &&
+      cached.children === currentChildren &&
+      cached.serializeValue === serializeValue
+    ) {
+      return cached.value;
+    }
+
+    const serialized = serializeValue(currentChildren, target);
+
+    lastSerializedByRoot.set(rootKey, {
+      children: currentChildren,
+      serializeValue,
+      value: serialized,
+    });
+
+    return serialized;
+  };
+
+  const submitFor = (
+    target: Editor,
+    options?: PromptEditorSubmitOptions
+  ): boolean => {
     if (isEditorComposing(target) || target.state.readOnly) return false;
     if (getIsMenuOpen()(target)) return false;
 
+    const onBeforeSubmit = options?.skipBeforeSubmit
+      ? null
+      : getOnBeforeSubmit();
     const onSubmit = getOnSubmit();
     if (onSubmit) {
-      const message = getSerialize()(childrenGet(target), target);
+      onBeforeSubmit?.(target);
+      const message = messageFor(target);
       return onSubmit({ editor: target, message }) !== false;
     }
-    return submitClosestForm(target);
+    return submitClosestForm(target, onBeforeSubmit);
   };
 
   const syncValueFor = (target: Editor, value: string): boolean => {
     if (target.state.readOnly) return false;
     const rootKey = target.state.root ?? 'main';
     const currentChildren = childrenGet(target);
-    const lastSynced = lastSyncedByRoot.get(rootKey);
+    const serializeValue = getSerialize();
+    const lastSyncedRaw = lastSyncedRawByRoot.get(rootKey);
     if (
-      lastSynced &&
-      lastSynced.value === value &&
-      lastSynced.children === currentChildren
+      lastSyncedRaw &&
+      lastSyncedRaw.value === value &&
+      lastSyncedRaw.children === currentChildren &&
+      lastSyncedRaw.serializeValue === serializeValue
     ) {
       return false;
     }
     if (messageFor(target) === value) {
-      lastSyncedByRoot.set(rootKey, { children: currentChildren, value });
       return false;
     }
 
@@ -242,13 +299,15 @@ const createPromptEditorRuntime = (editor: Editor): PromptEditorRuntime => {
       if (receiveDepth === 0) store.set({ isReceiving: false });
     }
 
+    lastSerializedByRoot.delete(rootKey);
     if (commitSeq === seqBefore + 1) {
-      lastSyncedByRoot.set(rootKey, {
+      lastSyncedRawByRoot.set(rootKey, {
         children: childrenGet(target),
+        serializeValue,
         value,
       });
     } else {
-      lastSyncedByRoot.delete(rootKey);
+      lastSyncedRawByRoot.delete(rootKey);
     }
     return true;
   };
@@ -261,7 +320,8 @@ const createPromptEditorRuntime = (editor: Editor): PromptEditorRuntime => {
       if (commit?.docChanged) {
         commitSeq += 1;
         if (!commit.tags?.includes(PROMPT_EDITOR_RECEIVE_TAG)) {
-          lastSyncedByRoot.clear();
+          lastSerializedByRoot.clear();
+          lastSyncedRawByRoot.clear();
         }
       }
     },

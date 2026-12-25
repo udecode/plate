@@ -7,8 +7,6 @@ import {
   type CanTransaction,
   childrenGet,
   type ElementNode,
-  focusEditor,
-  getEditableElement,
   nodeSchema,
   nodeText,
   pathNext,
@@ -23,6 +21,7 @@ import {
   EditorElement,
   type EditorElementProps,
   EditorRoot,
+  openComboboxTrigger,
   ParagraphPlugin,
   useCreateEditor,
   useEditorSelector,
@@ -274,19 +273,7 @@ export default function SlashCommandItemsDemo() {
       if (!reuse) blocksInsert(tx, paragraph(), { at });
       selectionSet(tx, rangesGet(tx, at));
     });
-    focusEditor(editor);
-
-    // The slash menu opens on typed input only, once the editor holds focus.
-    requestAnimationFrame(() => {
-      getEditableElement(editor)?.dispatchEvent(
-        new InputEvent('beforeinput', {
-          bubbles: true,
-          cancelable: true,
-          data: '/',
-          inputType: 'insertText',
-        })
-      );
-    });
+    openComboboxTrigger(editor, '/', { leadingSpace: false });
   };
 
   return (

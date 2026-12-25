@@ -15,18 +15,25 @@
     "status": "unresolved"
   },
   "kind": "behavior",
-  "summary": "Unify prompt wire codec, live markdown, combobox state, chip rendering, and queue rail",
+  "summary": "Unify prompt wire codec, live markdown, combobox triggers, composer state, chip rendering, and modular UI",
   "targets": [
     {
       "name": "prompt-editor",
       "files": [
-        "apps/www/src/registry/components/editor/chat-turn-metadata.ts",
         "apps/www/src/registry/components/editor/prompt-cite-dom.ts",
         "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-composer-attachments.ts",
+        "apps/www/src/registry/components/editor/prompt-composer-state.ts",
+        "apps/www/src/registry/components/editor/prompt-editor-chips.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor-menus.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor-source-menus.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor-types.ts",
         "apps/www/src/registry/components/editor/prompt-editor.tsx",
         "apps/www/src/registry/components/editor/prompt-queue.tsx",
         "apps/www/src/registry/components/editor/prompt-token-chip.tsx",
-        "apps/www/src/registry/components/editor/use-prompt-queue.ts"
+        "apps/www/src/registry/components/editor/use-prompt-async-search.ts",
+        "apps/www/src/registry/components/editor/use-prompt-composer.ts",
+        "apps/www/src/registry/components/editor/use-prompt-editor-controller.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
@@ -35,7 +42,8 @@
       "name": "chat-viewer",
       "files": [
         "apps/www/src/registry/components/editor/chat-cite-reader.tsx",
-        "apps/www/src/registry/components/editor/chat-inline-citations.tsx"
+        "apps/www/src/registry/components/editor/chat-inline-citations.tsx",
+        "apps/www/src/registry/components/editor/chat-scroll-pin.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
@@ -43,7 +51,9 @@
     {
       "name": "agent-composer",
       "files": [
-        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx"
+        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx",
+        "apps/www/src/registry/components/editor/prompt-composer-menus.tsx",
+        "apps/www/src/registry/components/editor/prompt-voice-button.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
@@ -60,6 +70,9 @@
     {
       "name": "editor-prompt",
       "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-context.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-defaults.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-messages.tsx",
         "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
         "apps/www/src/registry/blocks/editor-prompt/page.tsx"
       ],
@@ -86,7 +99,7 @@
     {
       "id": "2026-12-25-prompt-editor-unify-wire-codec-live-9185fd87",
       "kind": "behavior",
-      "summary": "Unify prompt wire codec, live markdown, combobox state, chip rendering, and queue rail",
+      "summary": "Unify prompt wire codec, live markdown, imperative combobox triggers, `usePromptComposer` state, chip rendering, queue rail, and modular prompt components",
       "details": [],
       "migrationNotes": [],
       "targets": [

@@ -12,32 +12,66 @@ import {
 } from 'lucide-react';
 import {
   parsePromptMessage,
+  parsePromptTurnMetadata,
   type PromptChipKind,
   promptChipPrefix,
   type PromptCite,
   promptCiteLabel,
+  type PromptMessageAttachment,
   type PromptMessagePart,
   resolvePromptChipKind,
 } from 'platejs/ai/prompt';
 import * as React from 'react';
 
-import {
-  parsePromptTurnMetadata,
-  type PromptMessageAttachment,
-} from './chat-turn-metadata';
 import { MiddleTruncate } from './middle-truncate';
 import { PromptCiteEmbed } from './prompt-cite';
 
 export type PromptTokenChipVariant = 'compact' | 'composer' | 'inline';
 
+/** Shared base styling for inline prompt chips rendered inside `PromptEditor`. */
+export const PROMPT_COMPOSER_CHIP_BASE_CLASS =
+  'rounded-md border border-border/80 bg-muted/60 align-baseline text-[13px] leading-[18px] font-medium text-foreground shadow-2xs';
+
 const CHIP_VARIANT_CLASS: Record<PromptTokenChipVariant, string> = {
   compact:
     'mx-0.5 inline-flex items-baseline gap-1 rounded-sm bg-background/80 px-1 font-medium text-foreground ring-1 ring-border',
-  composer:
-    'mx-0.5 inline-flex items-center gap-1 rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 align-baseline text-[13px] leading-[18px] font-medium text-foreground shadow-2xs',
+  composer: `mx-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 ${PROMPT_COMPOSER_CHIP_BASE_CLASS}`,
   inline:
     'inline-flex max-w-40 items-center rounded bg-background/80 px-1 font-medium text-foreground ring-1 ring-border',
 };
+
+/** Shared inline chip shell for `PromptCiteElement` so cite and mention chips stay visually unified. */
+export function PromptCiteChipShell({
+  children,
+  className,
+  hasComment,
+  ref,
+  sourceKind,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  hasComment: boolean;
+  ref?: React.Ref<HTMLSpanElement>;
+  sourceKind: PromptCite['source'];
+}) {
+  return (
+    <span
+      ref={ref}
+      className={cn(
+        'inline-flex max-w-full items-baseline gap-1 py-0.5 ps-1.5 pe-0.5 select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
+        PROMPT_COMPOSER_CHIP_BASE_CLASS,
+        hasComment && 'border-primary/35 bg-primary/10',
+        className
+      )}
+      contentEditable={false}
+      data-cite-has-comment={hasComment ? 'true' : undefined}
+      data-cite-source-kind={sourceKind}
+      data-slot="prompt-cite-chip"
+    >
+      {children}
+    </span>
+  );
+}
 
 /**
  * Single canonical renderer for `@mention`, `#ref`, and `$skill` prompt chips

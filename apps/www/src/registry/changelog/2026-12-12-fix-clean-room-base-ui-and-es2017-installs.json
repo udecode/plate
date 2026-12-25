@@ -46,6 +46,9 @@
     {
       "name": "editor-prompt",
       "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-context.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-defaults.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-messages.tsx",
         "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
         "apps/www/src/registry/blocks/editor-prompt/page.tsx"
       ],

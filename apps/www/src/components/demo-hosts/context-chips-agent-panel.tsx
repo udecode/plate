@@ -1,6 +1,15 @@
 'use client';
 
-import { ArrowUpIcon, ClipboardPasteIcon, PlayIcon } from 'lucide-react';
+import {
+  ArrowUpIcon,
+  ClipboardPasteIcon,
+  MicIcon,
+  PlayIcon,
+} from 'lucide-react';
+import {
+  correctSpeechTranscript,
+  type SpeechCorrection,
+} from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -9,19 +18,19 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from '@/components/ui/input-group';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   PinnedSkillBar,
   PromptAttachmentStrip,
   PromptSlotStrip,
   PromptStashDrawer,
-  PromptVoiceControl,
-  usePromptComposer,
 } from '@/registry/components/editor/prompt-composer-bar';
 import {
   type PromptCommand,
   PromptEditor,
 } from '@/registry/components/editor/prompt-editor';
 import { PromptQueueRail } from '@/registry/components/editor/prompt-queue';
+import { usePromptComposer } from '@/registry/components/editor/use-prompt-composer';
 import {
   COMMAND_PRESETS,
   CONTEXT_SOURCES as COMPOSER_CONTEXT_SOURCES,
@@ -47,12 +56,85 @@ const COMPOSER_COMMANDS: readonly PromptCommand[] = COMMAND_PRESETS.map(
   })
 );
 
+function DemoVoiceCleanupControl({
+  aliases,
+  correctionCue,
+  samples,
+  terms,
+  onTranscript,
+}: {
+  aliases?: Readonly<Record<string, string>>;
+  correctionCue?: string;
+  samples: readonly string[];
+  terms: readonly string[];
+  onTranscript: (text: string) => void;
+}) {
+  const indexRef = React.useRef(0);
+  const [result, setResult] = React.useState<{
+    corrections: readonly SpeechCorrection[];
+    cue: boolean;
+  } | null>(null);
+
+  const dictate = () => {
+    const transcript = samples[indexRef.current % samples.length];
+
+    if (!transcript) return;
+
+    const cleaned = correctSpeechTranscript(transcript, {
+      aliases,
+      correctionCue,
+      projectTerms: terms,
+    });
+    const cue = Boolean(
+      correctionCue && transcript.toLowerCase().includes(correctionCue)
+    );
+
+    indexRef.current += 1;
+    setResult({ corrections: cleaned.corrections, cue });
+    onTranscript(cleaned.text);
+  };
+
+  const first = result?.corrections[0];
+  const extra = (result?.corrections.length ?? 0) - 1;
+
+  return (
+    <div className="flex min-w-0 items-center gap-1.5" data-slot="prompt-voice">
+      <Button
+        className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+        size="sm"
+        title="Dictate a spoken sample"
+        type="button"
+        variant="ghost"
+        onClick={dictate}
+      >
+        <MicIcon className="size-3.5" />
+        <span className="sr-only sm:not-sr-only">Voice cleanup</span>
+      </Button>
+      {first || result?.cue ? (
+        <span
+          aria-live="polite"
+          className="inline-flex h-6 min-w-0 items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+        >
+          <PlateAiIcon className="size-3 shrink-0" />
+          <span className="truncate">
+            {first
+              ? `Fixed: "${first.from}" → "${first.to}"`
+              : `Dropped text before "${correctionCue}"`}
+            {extra > 0 ? ` +${extra}` : ''}
+          </span>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export function AgentComposerPanel({
   modeSwitcher,
 }: {
   modeSwitcher: React.ReactNode;
 }) {
   const composer = usePromptComposer({
+    enableStash: true,
     foldLines: PASTE_FOLD_LINES,
     initialMessage: STARTER_PROMPT,
     initialPinned: ['review'],
@@ -192,7 +274,7 @@ export function AgentComposerPanel({
               values={composer.slotValues}
             />
             <div className="flex min-w-0 items-center gap-1">
-              <PromptVoiceControl
+              <DemoVoiceCleanupControl
                 aliases={VOICE_ALIASES}
                 correctionCue={VOICE_CUE}
                 onTranscript={composer.appendText}

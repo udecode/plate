@@ -46,6 +46,7 @@
     "check:ui-overlay-invariants": "bun apps/www/scripts/check-ui-overlay-invariants.mts",
     "check:mobile-layout-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/mobile-layout-invariants.ts",
     "check:agent-workspace-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/agent-workspace-invariants.ts",
+    "check:prompt-input-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/prompt-input-invariants.ts",
     "check:space-shell-invariants": "bun apps/www/scripts/space-shell-invariants.ts",
     "check:book-studio-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/book-studio-invariants.ts",
     "check:core": "node tooling/scripts/check-core.mjs",

@@ -14,11 +14,11 @@ docs:
 
 <ComponentInstallation name="prompt-editor" inline />
 
-The registry item adds `prompt-editor.tsx`, `prompt-cite.tsx`, `prompt-cite-dom.ts`, `prompt-token-chip.tsx`, `chat-turn-metadata.ts`, `prompt-queue.tsx`, `use-prompt-queue.ts`, and the `mention` and `inline-combobox` items it imports (server-safe codecs and composer state helpers ship in `platejs/ai/prompt`, and dimmed-delimiter live Markdown styling ships in `platejs/markdown/live`). Install `@plate/agent-composer` to add the composable `prompt-composer-bar.tsx` chrome for pinned Custom Modes, slot strips, stash drawer, paste attachments, voice cleanup, and Queue & Steer.
+The registry item adds `prompt-editor.tsx` (with its modular chip, menu, and controller helpers), `use-prompt-composer.ts`, `prompt-queue.tsx`, `prompt-cite.tsx`, `prompt-token-chip.tsx`, and the `mention` and `inline-combobox` items it imports. Server-safe wire codecs (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `parsePromptTurnMetadata`, `formatPromptTitle`), slots, paste folding, and Queue & Steer reduction ship in `platejs/ai/prompt`, and live Markdown reveal ships in `platejs/markdown/live`. Install `@plate/agent-composer` to add `prompt-composer-bar.tsx`, `prompt-composer-menus.tsx`, and `prompt-voice-button.tsx`, or `@plate/chat-viewer` for chat-thread citation popovers and scroll pinning.
 
 ### Vite and TanStack Start
 
-`@plate/prompt-editor` and the other agent registry items (`@plate/agent-chat`, `@plate/agent-artifact-workspace`, `@plate/agent-canvas`, `@plate/agent-starter`) have no `next/*` imports. After adding `@plate` to `components.json` and running `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor`, import `PromptEditor` from `@/components/editor/prompt-editor` and message codecs directly from `platejs/ai/prompt`:
+`@plate/prompt-editor` and the other agent registry items (`@plate/agent-chat`, `@plate/agent-artifact-workspace`, `@plate/agent-canvas`, `@plate/agent-starter`) have no `next/*` imports. After adding `@plate` to `components.json` and running `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor`, import `PromptEditor` from `@/components/editor/prompt-editor` and server-safe message codecs directly from `platejs/ai/prompt`:
 
 ```tsx title="src/routes/chat.tsx"
 import * as React from 'react';
@@ -57,7 +57,7 @@ function ChatRoute() {
 }
 ```
 
-Import each helper from its owning module instead of re-export barrels: codec and composer state helpers (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `stripPromptTokens`, `classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `platejs/ai/prompt`, citation embeds and comment popovers (`PromptCiteEmbed`, `PromptCiteCommentPopover`) from `@/components/editor/prompt-cite`, DOM jump helpers (`scrollAndHighlightCite`) from `@/components/editor/prompt-cite-dom`, message renderers (`PromptMessageContent`) from `@/components/editor/prompt-token-chip`, chat reader selection actions (`PromptCiteSelectionPopover`, `PromptCiteReplyButton`) from `@/components/editor/chat-cite-reader`, and parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`.
+Import each helper from its owning module instead of re-export barrels: codec and composer engine helpers (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `stripPromptTokens`, `parsePromptTurnMetadata`, `formatPromptTitle`, `classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `platejs/ai/prompt`, unified composer state (`usePromptComposer`, `promptAttachmentFiles`) from `@/components/editor/use-prompt-composer`, Queue & Steer UI (`PromptQueueRail`, `PromptComposerActions`) from `@/components/editor/prompt-queue`, chip and message rendering (`PromptTokenChip`, `PromptMessageContent`) from `@/components/editor/prompt-token-chip`, inline cite embeds (`PromptCiteEmbed`) from `@/components/editor/prompt-cite`, jump helpers (`scrollAndHighlightCite`) from `@/components/editor/prompt-cite-dom`, chat-thread cite popovers (`PromptCiteSelectionPopover`, `PromptCiteReplyButton`) from `@/components/editor/chat-cite-reader`, and parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`.
 
 If your app enforces `knip --production --include exports,files,types`, delete optional copied files you do not import (such as `prompt-queue.tsx` when you do not use Queue & Steer) or ignore your copied UI directories in `knip.json`:
 
@@ -160,7 +160,7 @@ Ghost completions stay suppressed while an `@`, `/`, `$`, or `#` menu is open, i
 
 ### Queue & Steer and Cite-to-Composer
 
-Import `usePromptQueue`, `PromptQueueRail`, and `PromptComposerActions` from `@/components/editor/prompt-queue`, and `PromptCiteSelectionPopover`, `PromptCiteReplyButton`, `PromptCiteEmbed`, `PromptMessageContent`, and `scrollAndHighlightCite` from `@/components/editor/prompt-cite` to add non-blocking queueing, mid-stream steering, and inline citations to any chat form (used by `context-chips-demo`, `AgentChat`, and `AgentStarter`):
+Import `usePromptComposer` from `@/components/editor/use-prompt-composer`, `PromptQueueRail` and `PromptComposerActions` from `@/components/editor/prompt-queue`, `PromptMessageContent` from `@/components/editor/prompt-token-chip`, `PromptCiteEmbed` from `@/components/editor/prompt-cite`, `scrollAndHighlightCite` from `@/components/editor/prompt-cite-dom`, and `PromptCiteSelectionPopover` / `PromptCiteReplyButton` from `@/components/editor/chat-cite-reader` to add non-blocking queueing, mid-stream steering, and inline citations to any chat form (used by `context-chips-demo`, `AgentChat`, and `AgentStarter`):
 
 - **Queue while streaming:** While the reply runs, plain `Enter` appends the draft to `PromptQueueRail` and clears the composer. Queued items send in order once `status` returns to `'ready'`, unless `Stop` pauses the queue.
 - **Steer immediately:** `Cmd+Enter` (`Ctrl+Enter` on Windows and Linux) interrupts the running reply and sends the current draft right away; `Cmd+Shift+Enter` promotes the oldest queued item.
@@ -169,7 +169,7 @@ Import `usePromptQueue`, `PromptQueueRail`, and `PromptComposerActions` from `@/
 
 ### Rich-text Agent Composer (`$` skills, `#` refs, slots, stash, voice & Queue/Steer)
 
-Enable `markdownReveal` for dimmed-delimiter live Markdown styling (zero hidden text and zero layout shift), pass `skills` and `onPinSkill` for `$` skills with `Alt+Enter` pinned Custom Modes, pass `refSources` for `#` PR/issue/commit pickers, pass `slots` for declared `{{slot}}` Tab-fill, and pair `PromptEditor` with `prompt-composer-bar.tsx` for `Cmd+S` Prompt Stash, `ArrowUp` chip-preserving history, paste folding (`Cmd+Shift+V` raw paste), voice dictionary cleanup, and Queue & Steer.
+Enable `markdownReveal` for dimmed-delimiter live Markdown styling (zero hidden text and zero layout shift), pass `skills` and `onPinSkill` for `$` skills with `Alt+Enter` pinned Custom Modes, pass `refSources` for `#` PR/issue/commit pickers, pass `slots` for declared `{{slot}}` Tab-fill, and pair `PromptEditor` with `usePromptComposer({ enableStash: true })`, `prompt-composer-bar.tsx`, `prompt-composer-menus.tsx`, and `prompt-voice-button.tsx` for opt-in `Cmd+S` Prompt Stash, `ArrowUp` chip-preserving history, paste folding (`Cmd+Shift+V` raw paste), voice dictation, and Queue & Steer.
 
 <ComponentPreview name="context-chips-demo" defaultMode="skills" caption="Type **bold**, $review (Alt+Enter to pin), #pr, press Tab across {{slot}} placeholders, Cmd+S to stash, or submit during a simulated run to Queue or Steer." />
 
@@ -338,17 +338,15 @@ promptEditorSubmit(editor);
 - `slots` (`readonly PromptSlotSpec[]` *(optional)*): Declared `{{slot}}` specs highlighted and navigated with non-trapping `Tab` / `Shift+Tab`.
 - `slotValues` (`Readonly<Record<string, string>>` *(optional)*): Current values for declared slots.
 - `onSlotChange` (`(name: string, value: string) => void` *(optional)*): Called when slot navigation targets a declared slot.
-- `history` (`readonly PromptDraftSnapshot[]` *(optional)*): Submitted drafts navigated with `ArrowUp` / `ArrowDown` at draft boundaries while preserving `<mention>` chips.
-- `onStash` (`(draft: PromptDraftSnapshot) => boolean | void` *(optional)*): Called on `Cmd/Ctrl+S` to stash the current draft. Returning `false` keeps the draft intact.
-- `rawPasteShortcut` (`boolean` *(optional)*): Arms a short `data-raw-paste="true"` window on `Cmd/Ctrl+Shift+V` without blocking native browser paste so host `onPaste` handlers can bypass auto-folding.
+- `rawPasteShortcut` (`boolean` *(optional)*): Passes `{ rawPaste: true }` to `onPaste` on `Cmd/Ctrl+Shift+V` without blocking native browser paste so host handlers can bypass auto-folding.
 - `loadChipPreview` (`(element: { label?: string; ref: string }, signal: AbortSignal) => Promise<React.ReactNode>` *(optional)*): Async preview loader for expanded chips with cancellation on close, unmount, or ref change.
 - `searchTimeoutMs` (`number` *(optional)*): Timeout in milliseconds for async `sources[].search` calls. Defaults to `5000`.
 - `name` (`string` *(optional)*): The key the message takes in the form's `FormData`.
 - `value` (`string` *(optional)*): The message of a controlled field.
 - `onChange` (`(message: string) => void` *(optional)*): Called with the message after each change, and before Enter sends.
 - `onFiles` (`(files: File[]) => void` *(optional)*): Called with the files of a paste or a drop.
-- `onPaste` (`React.ClipboardEventHandler<HTMLDivElement>` *(optional)*): Runs synchronously before `onFiles` and editor paste when the field is not disabled. Call `event.preventDefault()` to claim large plain-text pastes (such as folding them into attachment files) or custom clipboard payloads.
-- `onKeyDown` (`React.KeyboardEventHandler<HTMLDivElement>` *(optional)*): Runs after the @ and / menus and plain `Enter` send. Also receives `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` (after settling the latest draft) before the form-submit fallback. Call `event.preventDefault()` to claim a key without submitting.
+- `onPaste` (`(event: React.ClipboardEvent<HTMLDivElement>, info?: { readonly rawPaste?: boolean }) => void` *(optional)*): Runs synchronously before `onFiles` and editor paste when the field is not disabled. Call `event.preventDefault()` to claim large plain-text pastes (such as folding them into attachment files) or custom clipboard payloads.
+- `onKeyDown` (`(event: React.KeyboardEvent<HTMLDivElement>, info?: PromptEditorKeyDownInfo) => void` *(optional)*): Runs after the `@` and `/` menus and plain `Enter` send, passing Plate selection boundary info (`{ atEnd, atStart, menuOpen }`). Also receives `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` (after settling the latest draft) before the form-submit fallback. Call `event.preventDefault()` to claim a key without submitting.
 - `placeholder` (`string` *(optional)*): The text shown while the field is empty.
 - `disabled` (`boolean` *(optional)*): Turns off editing and file handling.
 - `autoFocus` (`boolean` *(optional)*): Focuses the field on mount when it is not disabled.

@@ -25,14 +25,12 @@ import {
 import type { EditorDocumentValue, InitialValue, Value } from 'platejs';
 import {
   classifyPromptChipKind,
-  createPromptQueueState,
   expandPromptCitations,
   parsePromptMessage,
   type PromptCite,
   type PromptQueueAction,
   type PromptQueueItem,
   type PromptSlotSpec,
-  reducePromptQueue,
   stripPromptTokens,
 } from 'platejs/ai/prompt';
 import {
@@ -104,7 +102,6 @@ import {
   PromptAttachmentStrip,
   PromptSlotStrip,
   PromptStashDrawer,
-  usePromptComposer,
 } from '@/registry/components/editor/prompt-composer-bar';
 import {
   type PromptContextSource,
@@ -116,6 +113,7 @@ import { PromptQueueRail } from '@/registry/components/editor/prompt-queue';
 import { PromptMessageContent } from '@/registry/components/editor/prompt-token-chip';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
+import { usePromptComposer } from '@/registry/components/editor/use-prompt-composer';
 import {
   UserDirectoryProvider,
   useUserDirectory,
@@ -1302,8 +1300,6 @@ export function AgentStarterWorkspace({
 }) {
   const [state, setState] = React.useState(initialState);
   const stateRef = React.useRef(initialState);
-  const [queue, setQueue] = React.useState(createPromptQueueState);
-  const queueRef = React.useRef(queue);
   const [access, setAccess] = React.useState(defaultAccess);
   const [webMcp, setWebMcp] = React.useState(false);
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
@@ -1322,7 +1318,28 @@ export function AgentStarterWorkspace({
   const seqRef = React.useRef(0);
   const promptRef = React.useRef<PromptEditorHandle>(null);
   const messagesRef = React.useRef<HTMLDivElement>(null);
-  const composer = usePromptComposer({ initialMessage: initialPrompt, slots });
+  const composer = usePromptComposer({
+    enableStash: true,
+    initialMessage: initialPrompt,
+    slots,
+    onFocus: () => promptRef.current?.focus(),
+    onQueueEffect: (effect) => {
+      if (effect.type === 'requeued-unread-steer') {
+        setNotice('The run ended before reading your steer, so it is queued.');
+      }
+      if (effect.type === 'rejected') {
+        setNotice(
+          effect.reason === 'slash-command'
+            ? 'Slash commands cannot steer a running agent.'
+            : 'The agent could not take that message right now.'
+        );
+      }
+    },
+  });
+  const activeSteerIdRef = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => {
+    activeSteerIdRef.current = composer.state.inFlightSteer?.deliveryId ?? null;
+  });
 
   const effectiveAccess: AgentStarterAccessMode =
     webMcp && access === 'direct' ? 'propose' : access;
@@ -1334,7 +1351,7 @@ export function AgentStarterWorkspace({
   );
   const model = models.find((item) => item.id === thread.modelId) ?? models[0];
   const modelLabel = model?.label ?? thread.modelId;
-  const running = Boolean(queue.activeRunId);
+  const running = composer.busy;
   const pendingQuestions = thread.messages.reduce(
     (count, message) =>
       message.pendingQuestionnaire?.status === 'pending'
@@ -1489,20 +1506,16 @@ export function AgentStarterWorkspace({
   };
 
   const dispatchQueue = (action: PromptQueueAction) => {
-    const { effect, state: nextQueue } = reducePromptQueue(
-      queueRef.current,
-      action
-    );
+    const effect = composer.dispatchQueue(action);
 
-    queueRef.current = nextQueue;
-    setQueue(nextQueue);
     if (effect?.type === 'dispatch-foreground') void startRun(effect.item);
     if (effect?.type === 'dispatch-steer') {
       const { deliveryId, item, runId } = effect;
       const threadId = stateRef.current.activeThreadId;
 
+      activeSteerIdRef.current = deliveryId;
       after(STEER_READ_MS, () => {
-        if (queueRef.current.inFlightSteer?.deliveryId !== deliveryId) return;
+        if (activeSteerIdRef.current !== deliveryId) return;
         dispatchQueue({ deliveryId, runId, type: 'ack-steer' });
         appendMessage(threadId, {
           createdAtMs: clockNow(),
@@ -1512,16 +1525,6 @@ export function AgentStarterWorkspace({
           text: item.message,
         });
       });
-    }
-    if (effect?.type === 'requeued-unread-steer') {
-      setNotice('The run ended before reading your steer, so it is queued.');
-    }
-    if (effect?.type === 'rejected') {
-      setNotice(
-        effect.reason === 'slash-command'
-          ? 'Slash commands cannot steer a running agent.'
-          : 'The agent could not take that message right now.'
-      );
     }
 
     return effect;
@@ -2161,20 +2164,10 @@ export function AgentStarterWorkspace({
               onSubmit={send}
             >
               <PromptQueueRail
+                {...composer.railProps}
                 showStatus
-                state={queue}
-                onBehaviorChange={(behavior) =>
-                  dispatchQueue({ behavior, type: 'set-behavior' })
-                }
-                onEditLatest={() => {
-                  const effect = dispatchQueue({ type: 'edit-latest' });
-
-                  if (effect?.type === 'load-into-composer') {
-                    composer.restore(effect.item);
-                    promptRef.current?.focus();
-                  }
-                }}
-                onRemove={(itemId) => dispatchQueue({ itemId, type: 'remove' })}
+                onBehaviorChange={composer.setBehavior}
+                onEditLatest={composer.editLatest}
                 onSteer={(itemId) =>
                   dispatchQueue({
                     deliveryId: nextId('promote'),
@@ -2256,7 +2249,7 @@ export function AgentStarterWorkspace({
                       variant="default"
                     >
                       {running
-                        ? queue.followUpBehavior === 'steer'
+                        ? composer.state.followUpBehavior === 'steer'
                           ? 'Steer'
                           : 'Queue'
                         : 'Send'}

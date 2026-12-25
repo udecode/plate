@@ -27,6 +27,7 @@ import type { AgentConnectorManifest } from 'platejs/ai/automations';
 import { type AgentMemoryEntry, forkThreadBranch } from 'platejs/ai/memory';
 import {
   createPromptCiteSelector,
+  formatPromptTitle,
   type PromptCite,
   stripPromptTokens,
 } from 'platejs/ai/prompt';
@@ -54,7 +55,6 @@ import {
 } from '@/registry/components/editor/agent-memory';
 import { jumpToEditorBlockAnchor } from '@/registry/components/editor/chat-cite-reader';
 import type { PromptInlineCitation } from '@/registry/components/editor/chat-inline-citations';
-import { formatPromptTitle } from '@/registry/components/editor/chat-turn-metadata';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { scrollAndHighlightCite } from '@/registry/components/editor/prompt-cite-dom';
 import type {
@@ -63,7 +63,10 @@ import type {
   PromptEditorHandle,
   PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
-import { usePromptQueue } from '@/registry/components/editor/use-prompt-queue';
+import {
+  promptAttachmentFiles,
+  usePromptComposer,
+} from '@/registry/components/editor/use-prompt-composer';
 import { getActionModes } from '@/registry/components/editor/workspace-ai-controls';
 import {
   type AiMessage,
@@ -280,10 +283,6 @@ export function useWorkspaceAiDrawerController({
   const [toolsOpen, setToolsOpen] = React.useState(false);
   const [toolsView, setToolsView] = React.useState<'pages' | 'root'>('root');
   const [webSearch, setWebSearch] = React.useState(false);
-  const [attachments, setAttachments] = React.useState<
-    readonly WorkspaceAiAttachment[]
-  >([]);
-  const [draft, setDraft] = React.useState('');
   const [activeMode, setActiveMode] = React.useState<ComposeMode | null>(null);
   const [localConnectors, setLocalConnectors] = React.useState<
     readonly AgentConnectorManifest[] | null
@@ -1025,9 +1024,12 @@ export function useWorkspaceAiDrawerController({
     }> = {}
   ) => {
     const prompt = raw.trim();
+    const hasFiles = (options.files?.length ?? 0) > 0;
 
     // `runRef` rather than `busy`, so a steer can send right after `stop()`.
-    if (!stripPromptTokens(prompt).trim() || runRef.current) return;
+    if ((!stripPromptTokens(prompt).trim() && !hasFiles) || runRef.current) {
+      return;
+    }
 
     const rerun = options.base !== undefined;
     const current = activeThread;
@@ -1152,7 +1154,9 @@ export function useWorkspaceAiDrawerController({
           },
         ],
       },
-      title: thread.title ?? formatPromptTitle(prompt),
+      title:
+        thread.title ??
+        (formatPromptTitle(prompt) || sentAttachments[0]?.name || 'New chat'),
       updatedAtMs: Date.now(),
     }));
     setPendingThreadId(threadId);
@@ -1368,31 +1372,6 @@ export function useWorkspaceAiDrawerController({
     setView('chat');
   }
 
-  const handledAskIdRef = React.useRef<number | null>(null);
-  const sendPendingAsk = React.useEffectEvent(
-    (ask: NonNullable<typeof pendingAsk>) => {
-      onPendingAskHandled?.(ask.id);
-
-      if (ask.mode === 'draft') {
-        setDraft(ask.query);
-        promptEditorRef.current?.focus();
-
-        return;
-      }
-
-      void send(ask.query, { pageIds: ask.pageIds });
-    }
-  );
-
-  React.useEffect(() => {
-    if (!pendingAsk || busy || handledAskIdRef.current === pendingAsk.id) {
-      return;
-    }
-
-    handledAskIdRef.current = pendingAsk.id;
-    sendPendingAsk(pendingAsk);
-  }, [busy, pendingAsk]);
-
   const resolvePending = (
     threadId: string,
     branchId: string,
@@ -1480,6 +1459,8 @@ export function useWorkspaceAiDrawerController({
     }));
   };
 
+  const resetQueueRef = React.useRef<() => void>(() => {});
+
   /** Opens a fresh chat; an Incognito chat being left is dropped for good. */
   const replaceActiveThread = (nextIncognito: boolean) => {
     const left = activeThread?.incognito ? activeThread.id : null;
@@ -1490,6 +1471,7 @@ export function useWorkspaceAiDrawerController({
     });
 
     if (left && runRef.current?.threadId === left) stop();
+    resetQueueRef.current();
     setThreads((current) => [
       thread,
       ...current.filter((item) => item.id !== left),
@@ -1528,6 +1510,7 @@ export function useWorkspaceAiDrawerController({
       const left = activeThread?.incognito ? activeThread.id : null;
 
       if (left && runRef.current?.threadId === left) stop();
+      resetQueueRef.current();
       if (left) {
         setThreads((current) => current.filter((item) => item.id !== left));
       }
@@ -1545,6 +1528,9 @@ export function useWorkspaceAiDrawerController({
   /** Moves off `threadId` when it is open, to the newest other chat or a new one. */
   const leaveThread = (threadId: string) => {
     if (activeThread?.id !== threadId) return;
+
+    if (runRef.current?.threadId === threadId) stop();
+    resetQueueRef.current();
 
     const next = threadsRef.current.find(
       (thread) => thread.id !== threadId && !thread.archivedAtMs
@@ -1905,40 +1891,84 @@ export function useWorkspaceAiDrawerController({
     });
   };
 
-  /** Focuses the composer and types `@`, which opens its page menu. */
-  const startMention = () => {
-    setToolsOpen(false);
-    setToolsView('root');
-    promptEditorRef.current?.focus();
-    window.requestAnimationFrame(() => {
-      const field = document.activeElement;
+  const pendingMentionRef = React.useRef(false);
 
-      if (!(field instanceof HTMLElement) || !field.isContentEditable) return;
-      field.dispatchEvent(
-        new InputEvent('beforeinput', {
-          bubbles: true,
-          cancelable: true,
-          data: draft && !/\s$/.test(draft) ? ' @' : '@',
-          inputType: 'insertText',
-        })
-      );
-    });
+  React.useEffect(() => {
+    if (!toolsOpen && pendingMentionRef.current) {
+      pendingMentionRef.current = false;
+      promptEditorRef.current?.insertText('@', { typed: true });
+    }
+  }, [toolsOpen]);
+
+  /** Focuses the composer and opens its `@` page menu imperatively. */
+  const startMention = () => {
+    setToolsView('root');
+    if (toolsOpen) {
+      pendingMentionRef.current = true;
+      setToolsOpen(false);
+    } else {
+      promptEditorRef.current?.insertText('@', { typed: true });
+    }
   };
 
-  const promptQueue = usePromptQueue({
-    draft: { files: attachments.map((item) => item.file), text: draft },
-    onLoad: (next) => {
-      for (const item of attachments) revokeAttachment(item);
-      setAttachments(next?.files ? next.files.map(toAttachment) : []);
-      setDraft(next?.text ?? '');
-      promptEditorRef.current?.focus();
-    },
+  const promptQueue = usePromptComposer({
+    status: busy ? 'streaming' : 'ready',
+    onFocus: () => promptEditorRef.current?.focus(),
     onSend: (item, steer) => {
       if (steer) stop();
-      void send(item.text, { files: item.files });
+      void send(item.message, {
+        files: promptAttachmentFiles(item.attachments),
+      });
     },
-    status: busy ? 'streaming' : 'ready',
   });
+  React.useLayoutEffect(() => {
+    resetQueueRef.current = promptQueue.reset;
+  });
+  const { draft, setDraft } = promptQueue;
+
+  const handledAskIdRef = React.useRef<number | null>(null);
+  const sendPendingAsk = React.useEffectEvent(
+    (ask: NonNullable<typeof pendingAsk>) => {
+      onPendingAskHandled?.(ask.id);
+
+      if (ask.mode === 'draft') {
+        promptQueue.setDraft(ask.query);
+        promptEditorRef.current?.focus();
+
+        return;
+      }
+
+      void send(ask.query, { pageIds: ask.pageIds });
+    }
+  );
+
+  React.useEffect(() => {
+    if (!pendingAsk || busy || handledAskIdRef.current === pendingAsk.id) {
+      return;
+    }
+
+    handledAskIdRef.current = pendingAsk.id;
+    sendPendingAsk(pendingAsk);
+  }, [busy, pendingAsk]);
+  const attachments: readonly WorkspaceAiAttachment[] = React.useMemo(
+    () =>
+      promptQueue.attachments.flatMap((item): WorkspaceAiAttachment[] => {
+        if (!item.file) return [];
+        const image = item.mimeType.startsWith('image/');
+        return [
+          {
+            file: item.file,
+            id: item.id,
+            kind: image ? 'image' : 'file',
+            name: item.name,
+            ...(item.dataUrl ? { previewUrl: item.dataUrl } : {}),
+            size: item.sizeBytes,
+            type: item.mimeType,
+          },
+        ];
+      }),
+    [promptQueue.attachments]
+  );
 
   const insertText = (text: string) => {
     if (onInsertText) {
@@ -1977,12 +2007,11 @@ export function useWorkspaceAiDrawerController({
   const addFiles = (files: FileList | readonly File[] | null) => {
     if (!files || files.length === 0) return;
 
-    setAttachments([...attachments, ...[...files].map(toAttachment)]);
+    void promptQueue.addFiles(files);
   };
 
   const removeAttachment = (attachment: WorkspaceAiAttachment) => {
-    revokeAttachment(attachment);
-    setAttachments(attachments.filter((item) => item.id !== attachment.id));
+    promptQueue.removeAttachment(attachment.id);
   };
 
   const editInstructions = (pageId: string, markdown: string) =>

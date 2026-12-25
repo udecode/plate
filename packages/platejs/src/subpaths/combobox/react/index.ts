@@ -11,20 +11,28 @@ import {
 } from 'react';
 
 import {
+  childrenGet,
   type Commit,
   type Descendant,
   type Editor,
+  focusEditor,
   getEditableElement,
   getEditorRootElement,
+  isEditorComposing,
   isElementNode,
   isTextNode,
   mapPoint,
   type Path,
   pathEquals,
+  pathPrevious,
   type Point,
+  pointsEnd,
   type Range,
+  rangeIsCollapsed,
+  selectionSet,
   type Step,
   type TextNode,
+  textInsert,
   type Transaction,
   marksGet,
   nodeGet,
@@ -83,6 +91,15 @@ export type ActiveComboboxState = Readonly<{
   match: ComboboxMatch;
   open: boolean;
   trigger: string;
+}>;
+
+/** Options for `openComboboxTrigger`. */
+export type OpenComboboxTriggerOptions = Readonly<{
+  /**
+   * Insert a leading space when the caret follows non-whitespace text or an
+   * inline element. Defaults to `true`.
+   */
+  leadingSpace?: boolean;
 }>;
 
 /** Options for `useCombobox`. */
@@ -183,7 +200,11 @@ const DEFAULT_MAX_QUERY_LENGTH = 75;
 const POPUP_KEYS = new Set(
   'ArrowDown ArrowLeft ArrowRight ArrowUp Backspace Enter Escape Tab'.split(' ')
 );
-const TYPED_ORIGINS = new Set(['input:compositionEnd', 'input:insertText']);
+const TYPED_ORIGINS = new Set([
+  'combobox:trigger',
+  'input:compositionEnd',
+  'input:insertText',
+]);
 const DEFAULT_VETO_ELEMENT_TYPES = new Set(
   'code-block code-line codeBlock codeLine code_block code_line'.split(' ')
 );
@@ -609,7 +630,9 @@ class ComboboxOwner {
   >();
   private readonly popupListeners = new Map<ComboboxPopup, Set<() => void>>();
   private activePublishedPopup: ComboboxPopup | null = null;
+  private completing = false;
   private composing = false;
+  private lastSeenChildren: readonly Descendant[] | null = null;
   private match: ComboboxMatch | null = null;
   private occurrence: Occurrence | null = null;
   private readonly popups: ComboboxPopup[] = [];
@@ -639,6 +662,7 @@ class ComboboxOwner {
       return false;
     }
     settleInput(this.view);
+    this.completing = true;
     try {
       this.view.tx(
         (tx) => {
@@ -671,6 +695,8 @@ class ComboboxOwner {
     } catch (error) {
       if (error === REFUSED) return false;
       throw error;
+    } finally {
+      this.completing = false;
     }
     this.close();
     return true;
@@ -681,18 +707,74 @@ class ComboboxOwner {
   }
 
   getActiveState(): ActiveComboboxState | null {
+    if (this.completing) return null;
     const popup = this.match ? this.occurrence?.popup : undefined;
-    if (!popup || !this.match) return null;
-    return {
-      activeOptionId: popup.open ? popup.activeOptionId : null,
-      activeValue: popup.open ? popup.activeValue : null,
-      busy: popup.busy,
-      hasOptions: popup.hasOptions,
-      listboxId: popup.listboxId,
-      match: this.match,
-      open: popup.open,
-      trigger: this.match.trigger,
-    };
+    if (popup && this.match) {
+      return {
+        activeOptionId: popup.open ? popup.activeOptionId : null,
+        activeValue: popup.open ? popup.activeValue : null,
+        busy: popup.busy,
+        hasOptions: popup.hasOptions,
+        listboxId: popup.listboxId,
+        match: this.match,
+        open: popup.open,
+        trigger: this.match.trigger,
+      };
+    }
+    if (
+      this.popups.length > 0 &&
+      this.lastSeenChildren !== childrenGet(this.view)
+    ) {
+      return this.peekPendingTriggerState();
+    }
+    return null;
+  }
+
+  private peekPendingTriggerState(): ActiveComboboxState | null {
+    const sel = selectionGet(this.view);
+    if (!sel || sel.kind !== 'text' || !pointEquals(sel.anchor, sel.focus)) {
+      return null;
+    }
+    if (!this.isEditable()) return null;
+    const caret = sel.focus;
+    const root = normalizeRoot(sel.root);
+    const leaf = nodeGet(this.view, caret.path, root);
+    if (!leaf || !isTextNode(leaf) || caret.offset === 0) return null;
+    const before = leaf.text.slice(0, caret.offset);
+
+    for (const popup of this.popups) {
+      const { policy } = popup;
+      if (policy.triggerQuery && !policy.triggerQuery(this.view)) continue;
+      const prevPat = policy.triggerPreviousCharPattern
+        ? stateless(policy.triggerPreviousCharPattern)
+        : null;
+      for (const trig of policy.triggers) {
+        const idx = before.lastIndexOf(trig);
+        if (idx === -1) continue;
+        const prevChar = idx > 0 ? (before[idx - 1] ?? '') : '';
+        if (prevPat && !prevPat.test(prevChar)) continue;
+        const query = before.slice(idx + trig.length);
+        if (!isComboboxQuery(query, policy)) continue;
+        const triggerStart: Point = { offset: idx, path: caret.path };
+        if (hasComboboxVetoAt(this.view, triggerStart, caret, root)) continue;
+        return {
+          activeOptionId: null,
+          activeValue: null,
+          busy: popup.busy,
+          hasOptions: popup.hasOptions,
+          listboxId: popup.listboxId,
+          match: {
+            composing: this.composing,
+            query,
+            range: { anchor: triggerStart, focus: caret },
+            trigger: trig,
+          },
+          open: popup.open,
+          trigger: trig,
+        };
+      }
+    }
+    return null;
   }
 
   getMatch = (popup: ComboboxPopup): ComboboxMatch | null =>
@@ -713,6 +795,104 @@ class ComboboxOwner {
         ownersByEditor.delete(this.view);
       }
     };
+  }
+
+  openTrigger(trigger: string, options?: OpenComboboxTriggerOptions): boolean {
+    if (
+      !trigger ||
+      !this.isEditable() ||
+      this.composing ||
+      isEditorComposing(this.view)
+    ) {
+      return false;
+    }
+
+    focusEditor(this.view);
+    const active = this.activeElement();
+    if (
+      !active ||
+      (active !== this.element && !this.element.contains(active))
+    ) {
+      this.element.focus();
+    }
+    const focused = this.activeElement();
+    if (
+      !focused ||
+      (focused !== this.element && !this.element.contains(focused))
+    ) {
+      return false;
+    }
+
+    const selection = selectionGet(this.view);
+    const root =
+      selection?.kind === 'text' ? normalizeRoot(selection.root) : undefined;
+    const [anchorPoint, endPoint] =
+      selection?.kind === 'text'
+        ? rangeEdges(selection)
+        : (() => {
+            const end = pointsEnd(this.view, []);
+            return [end, end] as const;
+          })();
+
+    if (!anchorPoint || !endPoint) return false;
+    if (hasComboboxVetoAt(this.view, anchorPoint, endPoint, root)) {
+      return false;
+    }
+
+    const addLeadingSpace = options?.leadingSpace !== false;
+    let prevChar = '';
+    const leaf = nodeGet(this.view, anchorPoint.path, root);
+    if (leaf && isTextNode(leaf) && anchorPoint.offset > 0) {
+      prevChar = leaf.text[anchorPoint.offset - 1] ?? '';
+    } else if (anchorPoint.offset === 0 && (anchorPoint.path.at(-1) ?? 0) > 0) {
+      const prev = nodeGet(this.view, pathPrevious(anchorPoint.path), root);
+      if (prev && isElementNode(prev)) {
+        prevChar = '\uFFFC';
+      } else if (prev && isTextNode(prev) && prev.text.length > 0) {
+        prevChar = prev.text.at(-1) ?? '';
+      }
+    }
+
+    const needsLeadingSpace =
+      addLeadingSpace && prevChar !== '' && !/\s/.test(prevChar);
+    const effectivePrevChar = needsLeadingSpace ? ' ' : prevChar;
+
+    const canMatch = this.popups.some((popup) => {
+      const { policy } = popup;
+      const matched = policy.triggers.some(
+        (t) =>
+          trigger === t ||
+          (trigger.startsWith(t) &&
+            isComboboxQuery(trigger.slice(t.length), policy))
+      );
+      if (!matched) return false;
+      const prevPat = policy.triggerPreviousCharPattern
+        ? stateless(policy.triggerPreviousCharPattern)
+        : null;
+      if (prevPat && !prevPat.test(effectivePrevChar)) return false;
+      if (policy.triggerQuery && !policy.triggerQuery(this.view)) return false;
+      return true;
+    });
+
+    if (!canMatch) return false;
+
+    this.view.tx(
+      (tx) => {
+        const curSel = tx.selection();
+        if (!curSel || curSel.kind !== 'text') {
+          const end = pointsEnd(tx, []);
+          if (!end) return;
+          selectionSet(tx, { anchor: end, focus: end });
+        } else if (!rangeIsCollapsed(curSel)) {
+          textDelete(tx, { at: curSel });
+        }
+        textInsert(tx, needsLeadingSpace ? ` ${trigger}` : trigger);
+      },
+      { merge: false, origin: 'combobox:trigger' }
+    );
+
+    focusEditor(this.view);
+    return Boolean(this.getActiveState());
   }
 
   subscribe(popup: ComboboxPopup, listener: () => void): () => void {
@@ -960,6 +1140,7 @@ class ComboboxOwner {
   }
 
   private onCommit(commit: Commit): void {
+    this.lastSeenChildren = childrenGet(this.view);
     if (commit.meta?.origin === 'input:compositionEnd') {
       this.composing = false;
       this.preeditData = '';
@@ -1071,6 +1252,7 @@ class ComboboxOwner {
   }
 
   private start(): void {
+    this.lastSeenChildren = childrenGet(this.view);
     const unsubscribe = this.view.subscribe((c) => this.onCommit(c));
     const endComp = () => {
       this.composing = false;
@@ -1148,6 +1330,24 @@ export function getActiveCombobox(editor: Editor): ActiveComboboxState | null {
   if (direct) return direct.getActiveState();
   const el = getEditableElement(editor) ?? getEditorRootElement(editor);
   return el ? (owners.get(el)?.getActiveState() ?? null) : null;
+}
+
+/**
+ * Focuses `editor`, inserts `trigger` at the caret (or document end when
+ * unselected), and opens any matching combobox popup synchronously through
+ * `ComboboxOwner`. Respects focus, `triggerPreviousCharPattern`, code and
+ * readOnly vetoes, `triggerQuery`, and IME composition state.
+ * Returns `true` when a combobox popup opened.
+ */
+export function openComboboxTrigger(
+  editor: Editor,
+  trigger: string,
+  options?: OpenComboboxTriggerOptions
+): boolean {
+  const direct = ownersByEditor.get(editor);
+  if (direct) return direct.openTrigger(trigger, options);
+  const el = getEditableElement(editor) ?? getEditorRootElement(editor);
+  return el ? (owners.get(el)?.openTrigger(trigger, options) ?? false) : false;
 }
 
 /**

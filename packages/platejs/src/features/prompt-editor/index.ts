@@ -8,6 +8,7 @@ import {
   type Descendant,
   type Editor,
   getPluginStore,
+  htmlParseSlice,
   isEditorComposing,
   keymap,
   lifecycleFacet,
@@ -33,18 +34,29 @@ import {
   type PromptCiteElement,
 } from './codec';
 import {
+  type PromptCiteInsertResult,
+  promptEditorInsertCite,
+  promptEditorInsertMention,
+  promptEditorInsertText,
+  promptEditorRemoveCite,
+  promptEditorUpdateCiteComment,
+  splitPromptMessageAtPoint,
+} from './commands';
+import {
   defaultIsMenuOpen,
   getPromptEditorRuntime,
   initialPromptEditorState,
   PROMPT_EDITOR_RECEIVE_TAG,
   type PromptEditorPluginOptions,
   type PromptEditorPluginState,
+  type PromptEditorSubmitOptions,
 } from './runtime';
 import {
   maxEdgeDepth,
   sanitizePastedNodesToPromptLines,
   toPlainTextSlice,
 } from './sanitize';
+import { createPromptSlotDecoration, promptEditorJumpSlot } from './slots';
 
 export {
   defaultParseValue,
@@ -52,9 +64,18 @@ export {
   nextPromptCiteKey,
   PROMPT_CITE_TYPE,
   type PromptCiteElement,
+  type PromptCiteInsertResult,
   PROMPT_EDITOR_RECEIVE_TAG,
+  promptEditorInsertCite,
+  promptEditorInsertMention,
+  promptEditorInsertText,
+  promptEditorJumpSlot,
   type PromptEditorPluginOptions,
   type PromptEditorPluginState,
+  promptEditorRemoveCite,
+  type PromptEditorSubmitOptions,
+  promptEditorUpdateCiteComment,
+  splitPromptMessageAtPoint,
 };
 
 const isNonEmptyString = (value: unknown): value is string =>
@@ -175,6 +196,17 @@ export const PromptEditorPlugin = definePlugin<PromptEditorPluginOptions>({
       });
     }),
     provide(dataTransferFormatFacet, {
+      decode: ({ data, editor }) => {
+        const parsed = htmlParseSlice(editor, data, {
+          lossPolicy: 'allow',
+        });
+
+        return parsed.ok ? parsed.slice : null;
+      },
+      mimeType: 'text/html',
+      scope: 'document',
+    }),
+    provide(dataTransferFormatFacet, {
       accept: (ctx) => {
         const { snapshot } = ctx as {
           readonly snapshot?: { readonly getData: (type: string) => string };
@@ -192,6 +224,7 @@ export const PromptEditorPlugin = definePlugin<PromptEditorPluginOptions>({
       priority: 10,
       scope: 'document',
     }),
+    createPromptSlotDecoration(),
     keymap('prompt_editor', {
       newline: {
         handler: ({ editor }) => {
@@ -252,8 +285,10 @@ export const promptEditorIsTriggerActive = (editor: Editor): boolean =>
   getPromptEditorRuntime(editor).isTriggerActive(editor);
 
 /** Triggers prompt submission through `onSubmit` or the closest HTML form. */
-export const promptEditorSubmit = (editor: Editor): boolean =>
-  getPromptEditorRuntime(editor).submit(editor);
+export const promptEditorSubmit = (
+  editor: Editor,
+  options?: PromptEditorSubmitOptions
+): boolean => getPromptEditorRuntime(editor).submit(editor, options);
 
 /** Synchronizes a controlled string value into the prompt editor without echo. */
 export const promptEditorSyncValue = (editor: Editor, value: string): boolean =>

@@ -490,6 +490,30 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/prompt-editor-types.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/prompt-editor-chips.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/prompt-editor-menus.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/prompt-editor-source-menus.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/use-prompt-async-search.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/use-prompt-editor-controller.ts',
+        type: 'registry:lib',
+      },
+      {
         path: 'components/editor/prompt-cite.tsx',
         type: 'registry:component',
       },
@@ -502,15 +526,19 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/chat-turn-metadata.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/prompt-queue.tsx',
         type: 'registry:component',
       },
       {
-        path: 'components/editor/use-prompt-queue.ts',
+        path: 'components/editor/prompt-composer-attachments.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/prompt-composer-state.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/use-prompt-composer.ts',
         type: 'registry:lib',
       },
     ],
@@ -534,6 +562,10 @@ export const editorComponents: Registry['items'] = [
         path: 'components/editor/chat-inline-citations.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/chat-scroll-pin.ts',
+        type: 'registry:lib',
+      },
     ],
     name: 'chat-viewer',
     title: 'Chat Viewer',
@@ -545,6 +577,14 @@ export const editorComponents: Registry['items'] = [
     files: [
       {
         path: 'components/editor/prompt-composer-bar.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/prompt-composer-menus.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/prompt-voice-button.tsx',
         type: 'registry:component',
       },
     ],

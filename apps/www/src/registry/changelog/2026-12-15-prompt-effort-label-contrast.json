@@ -20,7 +20,9 @@
     {
       "name": "agent-composer",
       "files": [
-        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx"
+        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx",
+        "apps/www/src/registry/components/editor/prompt-composer-menus.tsx",
+        "apps/www/src/registry/components/editor/prompt-voice-button.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []

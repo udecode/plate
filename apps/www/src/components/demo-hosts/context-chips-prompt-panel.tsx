@@ -3,11 +3,7 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { convertFileListToFileUIParts, type UIMessage } from 'ai';
 import { AtSignIcon, FileTextIcon, PlusIcon, XIcon } from 'lucide-react';
-import {
-  classifyPromptPaste,
-  formatPromptMention,
-  parsePromptMessage,
-} from 'platejs/ai/prompt';
+import { formatPromptMention, parsePromptMessage } from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -32,7 +28,10 @@ import {
   PromptQueueRail,
 } from '@/registry/components/editor/prompt-queue';
 import { PromptMessageContent } from '@/registry/components/editor/prompt-token-chip';
-import { usePromptQueue } from '@/registry/components/editor/use-prompt-queue';
+import {
+  promptAttachmentFiles,
+  usePromptComposer,
+} from '@/registry/components/editor/use-prompt-composer';
 import {
   createPromptDemoTransport,
   formatFilePartData,
@@ -49,8 +48,6 @@ export function PromptEditorPanel({
 }: {
   modeSwitcher: React.ReactNode;
 }) {
-  const [text, setText] = React.useState('');
-  const [files, setFiles] = React.useState<File[]>([]);
   const [modelParts, setParts] = React.useState<
     Record<string, PromptDemoModelParts>
   >({});
@@ -69,55 +66,28 @@ export function PromptEditorPanel({
   const listRef = React.useRef<HTMLOListElement>(null);
   const focus = () => editorRef.current?.focus();
 
-  const queue = usePromptQueue({
-    draft: { files, text },
-    onLoad: (draft) => {
-      setText(draft?.text ?? '');
-      setFiles([...(draft?.files ?? [])]);
-      focus();
-    },
+  const composer = usePromptComposer({
+    foldMaxChars: 2000,
+    pasteFilename: 'pasted-text.txt',
+    status,
+    onFocus: focus,
     onSend: async (item, steer) => {
       if (steer) await stop();
 
       const attached = new DataTransfer();
 
-      for (const file of item.files ?? []) attached.items.add(file);
+      for (const file of promptAttachmentFiles(item.attachments)) {
+        attached.items.add(file);
+      }
       void sendMessage({
         files: await convertFileListToFileUIParts(attached.files),
-        text: item.text,
+        text: item.message,
       });
     },
-    status,
   });
 
-  const addFiles = (added: File[]) => setFiles((cur) => [...cur, ...added]);
   const jumpToCite = (cite: Parameters<typeof scrollAndHighlightCite>[1]) => {
     scrollAndHighlightCite(listRef.current, cite);
-  };
-
-  const handlePaste = (
-    event: React.ClipboardEvent<HTMLDivElement>,
-    info?: { readonly rawPaste?: boolean }
-  ) => {
-    const pasted = event.clipboardData.getData('text/plain');
-
-    if (
-      event.clipboardData.files.length > 0 ||
-      event.clipboardData.getData('application/x-slate-fragment')
-    ) {
-      return;
-    }
-
-    const { disposition } = classifyPromptPaste(pasted, {
-      bypassAutoFold: Boolean(info?.rawPaste),
-      maxChars: 2000,
-      maxLines: 20,
-    });
-
-    if (disposition !== 'fold') return;
-
-    event.preventDefault();
-    addFiles([new File([pasted], 'pasted-text.txt', { type: 'text/plain' })]);
   };
 
   return (
@@ -253,7 +223,7 @@ export function PromptEditorPanel({
                   >
                     {reply}
                   </p>
-                  {!(queue.busy && message.id === messages.at(-1)?.id) && (
+                  {!(composer.busy && message.id === messages.at(-1)?.id) && (
                     <PromptCiteReplyButton
                       className="absolute top-2 right-2"
                       onCite={(cite) => editorRef.current?.cite(cite)}
@@ -277,14 +247,14 @@ export function PromptEditorPanel({
       <form
         className="shrink-0 border-t p-2"
         data-status={status}
-        onSubmit={queue.onSubmit}
+        onSubmit={composer.onSubmit}
       >
-        <PromptQueueRail {...queue.railProps} className="mb-2" />
+        <PromptQueueRail {...composer.railProps} className="mb-2" />
         <input
           className="sr-only"
           multiple
           onChange={(event) => {
-            addFiles(Array.from(event.target.files ?? []));
+            void composer.addFiles(event.target.files);
             event.target.value = '';
           }}
           ref={inputRef}
@@ -292,22 +262,21 @@ export function PromptEditorPanel({
           type="file"
         />
         <InputGroup className="bg-background">
-          {files.length > 0 && (
+          {composer.attachments.length > 0 && (
             <InputGroupAddon align="block-start" className="flex-wrap">
-              {files.map((file, index) => (
+              {composer.attachments.map((attachment) => (
                 <span
-                  // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Attachment chips hold no state, and two files can share a name.
-                  key={`${index}-${file.name}`}
+                  key={attachment.id}
                   className="flex max-w-full min-w-0 items-center gap-1.5 rounded-md border py-0.5 pr-0.5 pl-2 text-xs text-foreground"
-                  data-filename={file.name}
+                  data-filename={attachment.name}
                   data-slot="attachment"
                 >
                   <FileTextIcon className="shrink-0" />
-                  <MiddleTruncate>{file.name}</MiddleTruncate>
+                  <MiddleTruncate>{attachment.name}</MiddleTruncate>
                   <InputGroupButton
-                    aria-label={`Remove ${file.name}`}
+                    aria-label={`Remove ${attachment.name}`}
                     onClick={() => {
-                      setFiles(files.filter((f) => f !== file));
+                      composer.removeAttachment(attachment.id);
                       focus();
                     }}
                     size="icon-xs"
@@ -319,20 +288,15 @@ export function PromptEditorPanel({
             </InputGroupAddon>
           )}
           <PromptEditor
+            {...composer.editorProps}
             aria-label="Message"
             citeContainerRef={listRef}
             className="min-h-10 px-3 py-2"
             complete={suggestPromptContinuation}
             items={PROMPT_MENTION_ITEMS}
-            onChange={setText}
-            onFiles={addFiles}
             onJumpToCite={jumpToCite}
-            onKeyDown={queue.onKeyDown}
-            onPaste={handlePaste}
             placeholder="Ask the agent to change your code..."
-            rawPasteShortcut
             ref={editorRef}
-            value={text}
           />
           <InputGroupAddon align="block-end" className="gap-2 pt-1 pb-2">
             <InputGroupButton
@@ -345,7 +309,7 @@ export function PromptEditorPanel({
             <PromptComposerActions
               labeled
               onStop={() => void stop()}
-              queue={queue}
+              queue={composer}
             />
           </InputGroupAddon>
         </InputGroup>

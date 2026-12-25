@@ -20,7 +20,7 @@ import { observeResize } from '@/registry/lib/resize-observer';
 import {
   createChatResizeScrollPinController,
   getChatScrollEndTop,
-} from './chat-turn-metadata';
+} from './chat-scroll-pin';
 import {
   capturePromptCiteSelection,
   type PromptCiteSourceAnchor,

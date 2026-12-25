@@ -84,6 +84,7 @@ import {
 import { LockPlugin } from 'platejs/lock/react';
 import {
   type Editor,
+  openComboboxTrigger,
   type WrapRootProps,
   useEditor,
   useEditorFocused,
@@ -815,34 +816,6 @@ export function HandleActionItems({
   ));
 }
 
-// A slash plugin opens on typed input only, so the new block gets a real
-// beforeinput once the editor holds focus.
-const typeSlash = (editor: Editor) => {
-  const editorRoot = getEditorRootElement(editor);
-  const win = resolveWindow(editor);
-  const active = win?.document.activeElement ?? null;
-
-  if (
-    !editorRoot ||
-    !win ||
-    !active ||
-    !(active instanceof win.HTMLElement) ||
-    !active.isContentEditable ||
-    active.closest('[data-editor-root]') !== editorRoot
-  ) {
-    return;
-  }
-
-  active.dispatchEvent(
-    new win.InputEvent('beforeinput', {
-      bubbles: true,
-      cancelable: true,
-      data: '/',
-      inputType: 'insertText',
-    })
-  );
-};
-
 const addBlockBelow = (editor: Editor, element: ElementNode) => {
   let slash = false;
 
@@ -858,7 +831,7 @@ const addBlockBelow = (editor: Editor, element: ElementNode) => {
 
   focusEditor(editor);
 
-  if (slash) requestAnimationFrame(() => typeSlash(editor));
+  if (slash) openComboboxTrigger(editor, '/', { leadingSpace: false });
 };
 
 type HandleMenuState = DndBlockActions & { rtl: boolean };

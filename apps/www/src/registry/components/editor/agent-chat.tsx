@@ -70,7 +70,7 @@ import {
   PromptQueueRail,
 } from '@/registry/components/editor/prompt-queue';
 import { aiUser } from '@/registry/components/editor/use-chat';
-import { usePromptQueue } from '@/registry/components/editor/use-prompt-queue';
+import { usePromptComposer } from '@/registry/components/editor/use-prompt-composer';
 
 import {
   countRecentAssistantSteps,
@@ -246,7 +246,6 @@ function AgentChatSession({
   const markdownEditor = useCreateEditor({
     plugins: STREAMING_MARKDOWN_PLUGINS,
   });
-  const [input, setInput] = React.useState('');
   // Counts New chat presses, so a steer that resolves after one sends nothing.
   const chatSessionRef = React.useRef(0);
   const editorRef = React.useRef<PromptEditorHandle>(null);
@@ -463,13 +462,9 @@ function AgentChatSession({
     useAgentChatEditorContext(editor, agent);
 
   const focusComposer = () => editorRef.current?.focus();
-  const promptQueue = usePromptQueue({
-    draft: { text: input },
+  const promptQueue = usePromptComposer({
     status: chat.status,
-    onLoad: (draft) => {
-      setInput(draft?.text ?? '');
-      focusComposer();
-    },
+    onFocus: focusComposer,
     onSend: async (item, steer) => {
       const session = chatSessionRef.current;
 
@@ -483,11 +478,12 @@ function AgentChatSession({
 
       resetToolAbort();
       void chat.sendMessage({
-        parts: [{ text: item.text, type: 'text' }],
+        parts: [{ text: item.message, type: 'text' }],
         role: 'user',
       });
     },
   });
+  const { draft: input, setDraft: setInput } = promptQueue;
 
   const citeInComposer = (
     cite: PromptCite,

@@ -30,6 +30,7 @@ import {
   type WordDiffSpan,
 } from 'platejs/ai/artifacts';
 import type { PromptStashAttachment } from 'platejs/ai/prompt';
+import { formatPromptTitle } from 'platejs/ai/prompt';
 import {
   AuthoredPlugin,
   authoredChange,
@@ -50,7 +51,6 @@ import {
 } from './agent-workspace-types';
 import { ARTIFACT_PLUGINS } from './artifact-doc-pane';
 import type { ArtifactWorkspaceStore } from './artifact-workspace-store';
-import { formatPromptTitle } from './chat-turn-metadata';
 
 type TurnHandle = {
   controller: AbortController;

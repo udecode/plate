@@ -22,7 +22,6 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { InputGroupButton } from '@/components/ui/input-group';
 
 import { PromptMessageContent } from './prompt-token-chip';
 
@@ -358,7 +357,7 @@ export function PromptQueueRail({
 }
 
 /**
- * The composer's trailing buttons for `usePromptQueue`: Save while editing a
+ * The composer's trailing buttons for `usePromptComposer`: Save while editing a
  * queued message, Steer, Stop and Queue while a reply runs, Send otherwise.
  */
 export function PromptComposerActions({
@@ -406,26 +405,32 @@ export function PromptComposerActions({
           >
             Editing queued message
           </span>
-          <InputGroupButton size="xs" type="button" onClick={queue.cancelEdit}>
+          <Button
+            size="xs"
+            type="button"
+            variant="ghost"
+            onClick={queue.cancelEdit}
+          >
             Cancel
-          </InputGroupButton>
+          </Button>
         </>
       )}
       {busy && !editing && queue.hasDraft && (
-        <InputGroupButton
+        <Button
           data-slot="composer-steer"
           disabled={steerDisabled}
           size="xs"
           title="Interrupt and send now (⌘↵)"
           type="button"
+          variant="ghost"
           onClick={queue.steerDraft}
         >
           <ArrowUpIcon />
           Steer
-        </InputGroupButton>
+        </Button>
       )}
       {busy && !editing && (
-        <InputGroupButton
+        <Button
           aria-label="Stop"
           className="rounded-full"
           size="icon-sm"
@@ -437,10 +442,10 @@ export function PromptComposerActions({
           }}
         >
           <SquareIcon />
-        </InputGroupButton>
+        </Button>
       )}
       {(editing || !busy || queue.hasDraft) && (
-        <InputGroupButton
+        <Button
           aria-label={
             editing ? 'Save queued message' : busy ? 'Queue message' : 'Send'
           }
@@ -468,7 +473,7 @@ export function PromptComposerActions({
               className={labeled ? 'size-3.5' : undefined}
             />
           )}
-        </InputGroupButton>
+        </Button>
       )}
     </div>
   );

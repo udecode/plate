@@ -64,6 +64,12 @@ export {
   unescapePromptXmlText,
 } from './token-codec';
 export {
+  formatPromptTitle,
+  type ParsedPromptTurnMetadata,
+  parsePromptTurnMetadata,
+  type PromptMessageAttachment,
+} from './turn-metadata';
+export {
   buildVoiceCleanupPrompt,
   correctSpeechTranscript,
   parseVoiceCleanupResponse,

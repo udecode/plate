@@ -1,0 +1,491 @@
+'use client';
+
+import {
+  type Editor as BaseEditor,
+  childrenGet,
+  focusEditor,
+  getPluginStore,
+  HtmlPlugin,
+  nodesBlock,
+  nodesIsEmpty,
+  rangeIsCollapsed,
+  selectionGet,
+  selectionIsAtBlockEnd,
+  selectionIsCollapsed,
+} from 'platejs';
+import type { PromptEditorItem } from 'platejs/ai/prompt';
+import {
+  type CopilotCompleteOptions,
+  CopilotPlugin,
+  copilotAccept,
+  copilotAcceptNextWord,
+  copilotReject,
+  copilotStop,
+  copilotTriggerSuggestion,
+} from 'platejs/ai/react';
+import {
+  BaseLiveMarkdownPlugin,
+  isLiveMarkdownCodeContext,
+  liveMarkdownSetMode,
+} from 'platejs/markdown/live';
+import { MentionPlugin } from 'platejs/mention';
+import {
+  defaultParseValue,
+  PromptEditorPlugin,
+  promptEditorInsertCite,
+  promptEditorInsertMention,
+  promptEditorInsertText,
+  promptEditorIsTriggerActive,
+  promptEditorMessage,
+  promptEditorSubmit,
+  promptEditorSyncValue,
+  splitPromptMessageAtPoint,
+} from 'platejs/prompt-editor';
+import {
+  type Editor,
+  getActiveCombobox,
+  openComboboxTrigger,
+  toReactPlugin,
+  useCreateEditor,
+} from 'platejs/react';
+import * as React from 'react';
+// oxlint-disable-next-line react-doctor/no-flush-sync -- Enter presses Send in the same keydown, so a form that reads its own state must have rendered the text first.
+import { flushSync } from 'react-dom';
+
+import {
+  PromptCiteElement,
+  PromptCitePlugin,
+  PromptGhostText,
+  PromptMentionElement,
+} from './prompt-editor-chips';
+import { PromptEditorCombobox } from './prompt-editor-menus';
+import {
+  DEFAULT_COMPLETION_DEBOUNCE_MS,
+  DEFAULT_SEARCH_TIMEOUT_MS,
+  EMPTY_COMMANDS,
+  EMPTY_ITEMS,
+  EMPTY_PINNED_SKILLS,
+  EMPTY_SKILLS,
+  EMPTY_SLOTS,
+  EMPTY_SOURCES,
+  getFunctionId,
+  type OpenCiteCommentState,
+  type PromptCompletionProvider,
+  type PromptEditorCallbacks,
+  type PromptEditorHandle,
+  type PromptEditorProps,
+} from './prompt-editor-types';
+
+export const isPromptComboboxOpen = (editor: BaseEditor) =>
+  Boolean(getActiveCombobox(editor)?.match);
+
+export const isPromptMenuShowing = (editor: BaseEditor) => {
+  const active = getActiveCombobox(editor);
+
+  return Boolean(active?.open && (active.busy || active.hasOptions));
+};
+
+const canTriggerPromptCompletion = (editor: Editor) => {
+  if (
+    !getPluginStore(editor, CopilotPlugin).get('completeOptions') ||
+    getPluginStore(editor, PromptEditorPlugin).get('isReceiving') ||
+    editor.state.readOnly ||
+    promptEditorIsTriggerActive(editor) ||
+    isLiveMarkdownCodeContext(editor)
+  ) {
+    return false;
+  }
+
+  const selection = selectionGet(editor);
+
+  if (
+    !selection ||
+    !selectionIsCollapsed(editor) ||
+    !selectionIsAtBlockEnd(editor)
+  ) {
+    return false;
+  }
+
+  const block = nodesBlock(editor, { at: selection });
+
+  return Boolean(block && !nodesIsEmpty(editor, block[0]));
+};
+
+export function usePromptEditorController({
+  citeContainerRef,
+  commands,
+  complete,
+  completionDebounceMs = DEFAULT_COMPLETION_DEBOUNCE_MS,
+  disabled,
+  items,
+  loadChipPreview,
+  markdownReveal,
+  menuPlacement = 'bottom',
+  pinnedSkills,
+  ref,
+  refSources,
+  searchTimeoutMs = DEFAULT_SEARCH_TIMEOUT_MS,
+  skills,
+  slots,
+  sources,
+  value,
+  onChange,
+  onJumpToCite,
+  onKeyDown,
+  onPinSkill,
+}: PromptEditorProps) {
+  const editor = useCreateEditor(
+    {
+      plugins: [
+        HtmlPlugin,
+        toReactPlugin(MentionPlugin).configure({
+          component: PromptMentionElement,
+          slots: { afterEditable: PromptEditorCombobox },
+        }),
+        PromptCitePlugin.configure({
+          component: PromptCiteElement,
+        }),
+        CopilotPlugin.configure({
+          initialState: {
+            autoTriggerQuery: ({
+              editor: currentEditor,
+            }: {
+              readonly editor: Editor;
+            }) =>
+              getPluginStore(currentEditor, CopilotPlugin).get(
+                'suggestionNodes'
+              ).length === 0 && canTriggerPromptCompletion(currentEditor),
+            debounceDelay: DEFAULT_COMPLETION_DEBOUNCE_MS,
+            getPrompt: ({ editor: ed }: { readonly editor: Editor }) => {
+              const sel = selectionGet(ed);
+              if (sel?.kind !== 'text' || !rangeIsCollapsed(sel)) return '';
+              const { prefix, suffix } = splitPromptMessageAtPoint(
+                childrenGet(ed),
+                sel.anchor,
+                ed
+              );
+              if (!prefix.trim()) return '';
+              return suffix
+                ? `<prefix>${prefix}</prefix><suffix>${suffix}</suffix>`
+                : `<prefix>${prefix}</prefix>`;
+            },
+            renderGhostText: PromptGhostText,
+            triggerQuery: ({
+              editor: currentEditor,
+            }: {
+              readonly editor: Editor;
+            }) => canTriggerPromptCompletion(currentEditor),
+          },
+          shortcuts: {
+            accept: null,
+            promptAccept: {
+              handler: ({ editor: ed }) =>
+                isPromptComboboxOpen(ed) ? false : copilotAccept(ed),
+              keys: 'tab',
+              priority: 20,
+            },
+            promptAcceptNextWord: {
+              handler: ({ editor: ed }) =>
+                isPromptComboboxOpen(ed) ? false : copilotAcceptNextWord(ed),
+              keys: 'mod+right',
+            },
+            promptReject: {
+              handler: ({ editor: ed }) =>
+                isPromptComboboxOpen(ed) ? false : copilotReject(ed),
+              keys: 'escape',
+            },
+            promptTriggerSuggestion: {
+              handler: ({ editor: ed }) => {
+                if (!canTriggerPromptCompletion(ed)) return false;
+                void copilotTriggerSuggestion(ed);
+                return true;
+              },
+              keys: 'ctrl+space',
+            },
+            reject: null,
+          },
+        }),
+        BaseLiveMarkdownPlugin.configure({
+          commands: false,
+          defaultMode: markdownReveal ? 'live' : 'source',
+          reveal: 'always',
+          syntax: { highlight: false, math: false, wikilink: false },
+        }),
+        PromptEditorPlugin.configure({
+          initialState: {
+            isCodeContext: isLiveMarkdownCodeContext,
+            isMenuOpen: isPromptMenuShowing,
+            isTriggerActive: isPromptComboboxOpen,
+            slots: slots ?? EMPTY_SLOTS,
+          },
+        }),
+      ],
+      initialValue: ({ editor: created }) =>
+        defaultParseValue(value ?? '', created),
+    },
+    []
+  );
+
+  const promptStore = getPluginStore(editor, PromptEditorPlugin);
+  const copilotStore = getPluginStore(editor, CopilotPlugin);
+  const completionProviderRef = React.useRef<PromptCompletionProvider | null>(
+    typeof complete === 'function' ? complete : null
+  );
+  const providerCompleteOptions = React.useMemo<CopilotCompleteOptions>(
+    () => ({
+      complete: ({ editor: currentEditor, signal }) => {
+        const provider = completionProviderRef.current;
+
+        if (!provider) return null;
+
+        const selection = selectionGet(currentEditor);
+
+        if (selection?.kind !== 'text' || !rangeIsCollapsed(selection)) {
+          return null;
+        }
+
+        const { message, prefix, suffix } = splitPromptMessageAtPoint(
+          childrenGet(currentEditor),
+          selection.anchor,
+          currentEditor
+        );
+
+        return provider({ message, prefix, signal, suffix });
+      },
+    }),
+    []
+  );
+  const [openCiteComment, setOpenCiteComment] =
+    React.useState<OpenCiteCommentState | null>(null);
+  const resolvedItemsRef = React.useRef(new Map<string, PromptEditorItem>());
+  const insertedChipsRef = React.useRef(new Set<string>());
+  const [, renderAgain] = React.useReducer((count: number) => count + 1, 0);
+
+  const sourcesSignature = [
+    ...(sources ?? EMPTY_SOURCES),
+    ...(refSources ?? EMPTY_SOURCES),
+  ]
+    .map(
+      (source) =>
+        `${source.id}:${getFunctionId(source.search)}:${(source.items ?? EMPTY_ITEMS).map((item) => `${item.ref}=${item.label}`).join(',')}`
+    )
+    .join('\0');
+
+  React.useLayoutEffect(() => {
+    resolvedItemsRef.current.clear();
+  }, [sourcesSignature]);
+
+  const staticCatalogMap = React.useMemo(() => {
+    const map = new Map<string, PromptEditorItem>();
+
+    for (const item of items ?? EMPTY_ITEMS) map.set(item.ref, item);
+    for (const source of [
+      ...(sources ?? EMPTY_SOURCES),
+      ...(refSources ?? EMPTY_SOURCES),
+    ]) {
+      for (const item of source.items ?? EMPTY_ITEMS) {
+        if (!map.has(item.ref)) {
+          map.set(item.ref, { ...item, group: item.group ?? source.label });
+        }
+      }
+    }
+    for (const skill of skills ?? EMPTY_SKILLS) {
+      const refKey = `skill:${skill.name}`;
+
+      if (!map.has(refKey)) {
+        map.set(refKey, {
+          description: skill.description,
+          group: skill.group ?? 'Skills',
+          label: skill.label,
+          ref: refKey,
+        });
+      }
+    }
+
+    return map;
+  }, [items, refSources, skills, sources]);
+
+  const runtimeCallbacks = React.useMemo<PromptEditorCallbacks>(
+    () => ({
+      citeContainerRef,
+      commands: commands ?? EMPTY_COMMANDS,
+      findChipItem: (chipRef) =>
+        staticCatalogMap.get(chipRef) ?? resolvedItemsRef.current.get(chipRef),
+      isKnownChip: (chipRef, chipLabel) => {
+        if (insertedChipsRef.current.has(`${chipRef}\0${chipLabel}`)) {
+          return true;
+        }
+        const hit =
+          staticCatalogMap.get(chipRef) ??
+          resolvedItemsRef.current.get(chipRef);
+
+        return Boolean(hit && hit.label === chipLabel);
+      },
+      items: items ?? EMPTY_ITEMS,
+      loadChipPreview,
+      menuPlacement,
+      onJumpToCite,
+      onPinSkill,
+      onSubmitCiteAndSend: () => {
+        promptEditorSubmit(editor);
+      },
+      openCiteComment,
+      pinnedSkills: pinnedSkills ?? EMPTY_PINNED_SKILLS,
+      recordResolvedItems: (resolved) => {
+        for (const item of resolved) {
+          if (resolvedItemsRef.current.size > 500) {
+            const oldest = resolvedItemsRef.current.keys().next().value;
+
+            if (oldest !== undefined) resolvedItemsRef.current.delete(oldest);
+          }
+          resolvedItemsRef.current.set(item.ref, item);
+        }
+      },
+      refSources: refSources ?? EMPTY_SOURCES,
+      searchTimeoutMs,
+      setOpenCiteComment,
+      skills: skills ?? EMPTY_SKILLS,
+      sources: sources ?? EMPTY_SOURCES,
+    }),
+    [
+      citeContainerRef,
+      commands,
+      editor,
+      items,
+      loadChipPreview,
+      menuPlacement,
+      onJumpToCite,
+      onPinSkill,
+      openCiteComment,
+      pinnedSkills,
+      refSources,
+      searchTimeoutMs,
+      skills,
+      sources,
+      staticCatalogMap,
+    ]
+  );
+
+  const report = () => {
+    const message = promptEditorMessage(editor);
+
+    onChange?.(message);
+    if (value !== undefined) renderAgain();
+  };
+  const reportRef = React.useRef(report);
+  const onKeyDownRef = React.useRef(onKeyDown);
+
+  React.useImperativeHandle(
+    ref,
+    (): PromptEditorHandle => ({
+      cite: (cite, options) => {
+        if (disabled) return false;
+        const result = promptEditorInsertCite(editor, cite);
+
+        if (!result) return false;
+        if (options?.openComment === false) {
+          setOpenCiteComment(null);
+          focusEditor(editor);
+        } else {
+          setOpenCiteComment({
+            citeKey: result.citeKey,
+            removeOnCancel: {
+              addedLeadingSpace: result.addedLeadingSpace,
+              addedTrailingSpace: result.addedTrailingSpace,
+            },
+            sourceAnchor: options?.sourceAnchor,
+          });
+        }
+
+        return true;
+      },
+      focus: () => focusEditor(editor),
+      insertMention: (item, options) => {
+        if (disabled) return false;
+        const inserted = promptEditorInsertMention(editor, item, {
+          trailingSpace: options?.trailingSpace,
+        });
+
+        if (!inserted) return false;
+        const effectiveLabel = item.label?.trim() ? item.label : item.ref;
+
+        insertedChipsRef.current.add(`${item.ref}\0${effectiveLabel}`);
+        if (options?.focus !== false) focusEditor(editor);
+
+        return true;
+      },
+      insertText: (text, options) => {
+        if (disabled || editor.state.readOnly || text.length === 0) {
+          return false;
+        }
+        if (options?.typed) {
+          const before = childrenGet(editor);
+          if (openComboboxTrigger(editor, text)) return true;
+          if (childrenGet(editor) !== before) {
+            if (options.focus !== false) focusEditor(editor);
+            return true;
+          }
+        }
+        const inserted = promptEditorInsertText(editor, text);
+        if (inserted && options?.focus !== false) focusEditor(editor);
+        return inserted;
+      },
+    }),
+    [disabled, editor]
+  );
+
+  React.useLayoutEffect(() => {
+    reportRef.current = report;
+    onKeyDownRef.current = onKeyDown;
+    completionProviderRef.current =
+      typeof complete === 'function' ? complete : null;
+  });
+
+  React.useLayoutEffect(() => {
+    promptStore.set({
+      isKnownChip: runtimeCallbacks.isKnownChip,
+      onBeforeSubmit: () => {
+        flushSync(() => reportRef.current());
+      },
+      slots: slots ?? EMPTY_SLOTS,
+    });
+  }, [promptStore, runtimeCallbacks.isKnownChip, slots]);
+
+  React.useLayoutEffect(() => {
+    liveMarkdownSetMode(editor, markdownReveal ? 'live' : 'source');
+  }, [editor, markdownReveal]);
+
+  const canSyncCopilot = () => {
+    copilotStore.set({
+      completeOptions:
+        typeof complete === 'function'
+          ? providerCompleteOptions
+          : (complete ?? null),
+      debounceDelay: completionDebounceMs,
+    });
+    if (!complete) {
+      copilotStop(editor);
+      copilotReject(editor);
+    }
+  };
+  React.useLayoutEffect(canSyncCopilot, [
+    complete,
+    completionDebounceMs,
+    copilotStore,
+    editor,
+    providerCompleteOptions,
+  ]);
+
+  React.useLayoutEffect(() => {
+    if (value === undefined) return;
+    promptEditorSyncValue(editor, value);
+  });
+
+  return {
+    editor,
+    onKeyDownRef,
+    report,
+    reportRef,
+    runtimeCallbacks,
+  };
+}

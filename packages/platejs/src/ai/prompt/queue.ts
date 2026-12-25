@@ -60,6 +60,8 @@ export type PromptQueueAction =
       attachments?: readonly PromptStashAttachment[];
       itemId: string;
       message: string;
+      pinnedSkillIds?: readonly string[];
+      slotValues?: Readonly<Record<string, string>>;
       type: 'update-item';
     }>
   | Readonly<{ itemId: string; type: 'remove' }>;
@@ -305,6 +307,12 @@ export function reducePromptQueue(
         ...item,
         ...(action.attachments !== undefined
           ? { attachments: action.attachments }
+          : {}),
+        ...(action.pinnedSkillIds !== undefined
+          ? { pinnedSkillIds: action.pinnedSkillIds }
+          : {}),
+        ...(action.slotValues !== undefined
+          ? { slotValues: action.slotValues }
           : {}),
         message: action.message,
       });

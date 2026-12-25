@@ -31,6 +31,18 @@ export const registryBlocks: Registry['items'] = [
         path: 'blocks/editor-prompt/components/editor/prompt-composer.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'blocks/editor-prompt/components/editor/prompt-composer-context.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'blocks/editor-prompt/components/editor/prompt-composer-defaults.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'blocks/editor-prompt/components/editor/prompt-composer-messages.tsx',
+        type: 'registry:component',
+      },
     ],
     name: 'editor-prompt',
     type: 'registry:block',
