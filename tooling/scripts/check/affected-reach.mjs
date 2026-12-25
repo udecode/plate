@@ -261,7 +261,8 @@ export const toolingReach = (file) => {
         }
       } else if (isToolingScript(hit)) {
         if (
-          hit === 'tooling/scripts/test-suite.mjs' &&
+          (hit === 'tooling/scripts/test-suite.mjs' ||
+            hit === 'tooling/scripts/test-suite/test-suite-jobs.mjs') &&
           isTestSuiteNonRunnerSource(file)
         ) {
           continue;

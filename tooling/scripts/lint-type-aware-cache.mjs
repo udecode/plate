@@ -138,13 +138,24 @@ const parseGitLsFiles = (stdout, map) => {
   }
 };
 
-const parseGitStatus = (stdout, dirtySet) => {
+const parseGitStatus = (
+  stdout,
+  dirtySet,
+  { ignoreUntrackedIn = null } = {}
+) => {
   const parts = stdout.split('\0');
   for (let i = 0; i < parts.length; i += 1) {
     const entry = parts[i];
     if (!entry || entry.length < 4) continue;
     const xy = entry.slice(0, 2);
     const filePath = entry.slice(3);
+    if (
+      xy === '??' &&
+      ignoreUntrackedIn !== null &&
+      ignoreUntrackedIn.has(filePath)
+    ) {
+      continue;
+    }
     if (HASHABLE_FILE_RE.test(filePath) && !hasSkippedDirSegment(filePath)) {
       dirtySet.add(filePath);
     }
@@ -214,13 +225,25 @@ export const buildGitTreeSnapshot = async (root) => {
       const bunRes = results.at(-1);
       cachedBunVersion = bunRes?.stdout?.trim() || 'unknown';
     }
+    const publicBlobs = new Map();
+    const privateBlobs = new Map();
     const blobs = new Map();
     const dirty = new Set();
-    parseGitLsFiles(results[0].stdout, blobs);
-    parseGitStatus(results[1].stdout, dirty);
+    parseGitLsFiles(results[0].stdout, publicBlobs);
+    for (const [filePath, sha] of publicBlobs) blobs.set(filePath, sha);
     if (hasPrivate) {
-      parseGitLsFiles(results[2].stdout, blobs);
-      parseGitStatus(results[3].stdout, dirty);
+      parseGitLsFiles(results[2].stdout, privateBlobs);
+      for (const [filePath, sha] of privateBlobs) blobs.set(filePath, sha);
+    }
+    // Companion repos list each other's tracked files as `??`; ignore those so
+    // clean files keep their git blob SHAs for export-signature reuse.
+    parseGitStatus(results[1].stdout, dirty, {
+      ignoreUntrackedIn: hasPrivate ? privateBlobs : null,
+    });
+    if (hasPrivate) {
+      parseGitStatus(results[3].stdout, dirty, {
+        ignoreUntrackedIn: publicBlobs,
+      });
     }
     for (const filePath of dirty) {
       blobs.set(filePath, null);
@@ -302,6 +325,55 @@ const hashFromGitSnapshot = (
       hashPathRecursive(absPath, relPath, hasher, { prodOnly });
     }
   }
+};
+
+export const computeStatSignature = (
+  root,
+  relPath,
+  { typesOnly = false } = {}
+) => {
+  const hasher = createHash('sha256');
+  const walk = (absPath, relPrefix) => {
+    let stat;
+    try {
+      stat = statSync(absPath);
+    } catch {
+      hasher.update(`missing:${relPrefix}\0`);
+      return;
+    }
+    if (stat.isFile()) {
+      if (typesOnly && !DIST_TYPES_ONLY_FILE_RE.test(relPrefix)) return;
+      hasher.update(`stat:${relPrefix}:${stat.size}:${stat.mtimeMs}\0`);
+      return;
+    }
+    if (!stat.isDirectory()) return;
+    const entries = readdirSync(absPath, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        walk(
+          path.join(absPath, entry.name),
+          relPrefix ? `${relPrefix}/${entry.name}` : entry.name
+        );
+        continue;
+      }
+      if (!entry.isFile() || !HASHABLE_FILE_RE.test(entry.name)) continue;
+      const childRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (typesOnly && !DIST_TYPES_ONLY_FILE_RE.test(childRel)) continue;
+      let childStat;
+      try {
+        childStat = statSync(path.join(absPath, entry.name));
+      } catch {
+        continue;
+      }
+      hasher.update(
+        `stat:${childRel}:${childStat.size}:${childStat.mtimeMs}\0`
+      );
+    }
+  };
+  walk(path.join(root, relPath), relPath);
+  return hasher.digest('hex');
 };
 
 export const computeTreeHash = (

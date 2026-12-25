@@ -10,7 +10,11 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 
-import { computeTreeHash, digestDirtyFile } from './lint-type-aware-cache.mjs';
+import {
+  computeStatSignature,
+  computeTreeHash,
+  digestDirtyFile,
+} from './lint-type-aware-cache.mjs';
 import {
   hasUnchangedExportSignature,
   importerLeaksTargetIntoExports,
@@ -50,10 +54,27 @@ const GENERIC_STEMS = new Set([
   'types',
   'utils',
 ]);
-const MAX_DELTA_CHANGED = 25;
-const MAX_DELTA_CLOSURE = 120;
+const MAX_DELTA_CHANGED = 80;
+const MAX_DELTA_CLOSURE = 240;
 
-export const buildFileFingerprintState = (root, gitSnapshot, treeCache) => {
+const computeGeneratedStatSig = (root) => {
+  const hasher = createHash('sha256');
+  for (const dir of GENERATED_SNAPSHOT_DIRS) {
+    hasher.update(
+      `${dir}=${computeStatSignature(root, dir, {
+        typesOnly: dir.endsWith('/dist'),
+      })}\0`
+    );
+  }
+  return hasher.digest('hex');
+};
+
+export const buildFileFingerprintState = (
+  root,
+  gitSnapshot,
+  treeCache,
+  previousSnapshot = null
+) => {
   const files = {};
   for (const [filePath, blobSha] of gitSnapshot.entries) {
     if (blobSha !== null) {
@@ -63,13 +84,26 @@ export const buildFileFingerprintState = (root, gitSnapshot, treeCache) => {
       if (digest) files[filePath] = digest;
     }
   }
+  const generatedStatSig = computeGeneratedStatSig(root);
+  if (
+    previousSnapshot &&
+    typeof previousSnapshot.generatedStatSig === 'string' &&
+    previousSnapshot.generatedStatSig === generatedStatSig &&
+    typeof previousSnapshot.generatedHash === 'string'
+  ) {
+    return {
+      files,
+      generatedHash: previousSnapshot.generatedHash,
+      generatedStatSig,
+    };
+  }
   const genHasher = createHash('sha256');
   for (const dir of GENERATED_SNAPSHOT_DIRS) {
     genHasher.update(
       `${dir}=${computeTreeHash(root, dir, treeCache, gitSnapshot)}\0`
     );
   }
-  return { files, generatedHash: genHasher.digest('hex') };
+  return { files, generatedHash: genHasher.digest('hex'), generatedStatSig };
 };
 
 const snapshotPathFor = (cacheDir, globalHash) =>
@@ -97,13 +131,16 @@ export const readCleanSnapshot = (cacheDir, globalHash) => {
 export const writeCleanSnapshot = (
   cacheDir,
   globalHash,
-  { files, generatedHash }
+  { files, generatedHash, generatedStatSig }
 ) => {
   try {
     mkdirSync(cacheDir, { recursive: true });
     const target = snapshotPathFor(cacheDir, globalHash);
     const tmp = `${target}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ files, generatedHash, globalHash }));
+    writeFileSync(
+      tmp,
+      JSON.stringify({ files, generatedHash, generatedStatSig, globalHash })
+    );
     renameSync(tmp, target);
   } catch {
     // Best-effort snapshot persistence.
@@ -225,27 +262,42 @@ const readFileIfImportingTarget = (
   return null;
 };
 
-const siblingImportersOf = (root, relPath, stem) => {
-  const dir = path.dirname(relPath);
+const subtreeImportersOf = (root, relPath, stem, targetKeySet) => {
+  const dir = path.posix.dirname(relPath);
   const absDir = path.join(root, dir);
   if (!existsSync(absDir)) return [];
   const localNeedles = [`./${stem}`, `/${stem}`];
   const out = [];
-  for (const entry of readdirSync(absDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !LINTABLE_FILE_RE.test(entry.name)) continue;
-    const candidateRel = dir === '.' ? entry.name : `${dir}/${entry.name}`;
-    if (candidateRel === relPath) continue;
-    if (
-      readFileIfImportingTarget(
-        path.join(absDir, entry.name),
+  const walk = (curAbs, curRel) => {
+    for (const entry of readdirSync(curAbs, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (
+          entry.name === 'node_modules' ||
+          entry.name === 'dist' ||
+          entry.name.startsWith('.')
+        ) {
+          continue;
+        }
+        const nextRel = curRel === '.' ? entry.name : `${curRel}/${entry.name}`;
+        walk(path.join(curAbs, entry.name), nextRel);
+        continue;
+      }
+      if (!entry.isFile() || !LINTABLE_FILE_RE.test(entry.name)) continue;
+      const candidateRel =
+        curRel === '.' ? entry.name : `${curRel}/${entry.name}`;
+      if (candidateRel === relPath) continue;
+      const content = readFileIfImportingTarget(
+        path.join(curAbs, entry.name),
         candidateRel,
         localNeedles,
-        targetImportKeysOf(relPath)
-      ) !== null
-    ) {
-      out.push(candidateRel);
+        targetKeySet
+      );
+      if (content !== null) {
+        out.push({ content, path: candidateRel });
+      }
     }
-  }
+  };
+  walk(absDir, dir);
   return out;
 };
 
@@ -261,21 +313,33 @@ export const planIncrementalDeltaTargets = ({
   const prevFiles = previousSnapshot.files;
   const curFiles = currentState.files;
   const changed = [];
+  const deleted = [];
 
   for (const [filePath, hash] of Object.entries(curFiles)) {
     if (prevFiles[filePath] !== hash) changed.push(filePath);
   }
   for (const filePath of Object.keys(prevFiles)) {
-    if (!(filePath in curFiles)) {
-      // File deletion may break unknown importers; fail closed to unit cache.
-      return null;
-    }
+    if (!(filePath in curFiles)) deleted.push(filePath);
   }
-  if (changed.length === 0) return [];
-  if (changed.length > MAX_DELTA_CHANGED) return null;
+  if (changed.length === 0 && deleted.length === 0) return [];
+  if (changed.length + deleted.length > MAX_DELTA_CHANGED) return null;
 
   const closure = new Set();
   const queue = [];
+  for (const filePath of deleted) {
+    if (filePath.endsWith('.json')) {
+      if (CONFIG_JSON_BASENAME_RE.test(path.basename(filePath))) return null;
+      queue.push(filePath);
+      continue;
+    }
+    if (
+      !LINTABLE_FILE_RE.test(filePath) ||
+      DECLARATION_FILE_RE.test(filePath)
+    ) {
+      return null;
+    }
+    if (!TEST_FILE_RE.test(filePath)) queue.push(filePath);
+  }
   for (const filePath of changed) {
     const absPath = path.join(root, filePath);
     if (!existsSync(absPath)) return null;
@@ -312,6 +376,11 @@ export const planIncrementalDeltaTargets = ({
     queue.push(filePath);
   }
 
+  const addClosure = (p) => {
+    closure.add(p);
+    return closure.size <= MAX_DELTA_CLOSURE;
+  };
+
   while (queue.length > 0) {
     const batch = queue.splice(0);
     const needles = new Set();
@@ -321,20 +390,22 @@ export const planIncrementalDeltaTargets = ({
       if (
         /^packages\/[^/]+\/src\/(?:subpaths\/root\/|.*\/index\.[cm]?[jt]sx?$)/u.test(
           filePath
-        )
+        ) ||
+        filePath.startsWith('apps/www/src/components/site-registry/')
       ) {
         return null;
       }
-      for (const key of targetImportKeysOf(filePath)) targetKeySet.add(key);
+      const fileKeys = targetImportKeysOf(filePath);
+      for (const key of fileKeys) targetKeySet.add(key);
       const ext = path.extname(filePath);
       const stem = path.basename(filePath, ext);
+      const dir = path.posix.dirname(filePath);
+      const parentName = path.posix.basename(dir);
       if (NEXT_CONVENTION_STEMS.has(stem)) {
-        const parentName = path.basename(path.dirname(filePath));
-        for (const sib of siblingImportersOf(root, filePath, stem)) {
-          if (!closure.has(sib)) {
-            closure.add(sib);
-            if (closure.size > MAX_DELTA_CLOSURE) return null;
-            if (!TEST_FILE_RE.test(sib)) queue.push(sib);
+        for (const sib of subtreeImportersOf(root, filePath, stem, fileKeys)) {
+          if (!closure.has(sib.path)) {
+            if (!addClosure(sib.path)) return null;
+            if (!TEST_FILE_RE.test(sib.path)) queue.push(sib.path);
           }
         }
         if (parentName && parentName !== '.' && !parentName.startsWith('(')) {
@@ -342,7 +413,51 @@ export const planIncrementalDeltaTargets = ({
         }
         continue;
       }
-      if (stem.length < 4 || GENERIC_STEMS.has(stem)) return null;
+      if (stem.length < 4 || GENERIC_STEMS.has(stem)) {
+        if (
+          !parentName ||
+          parentName === '.' ||
+          parentName === 'src' ||
+          parentName.startsWith('(')
+        ) {
+          return null;
+        }
+        for (const sib of subtreeImportersOf(root, filePath, stem, fileKeys)) {
+          if (!closure.has(sib.path)) {
+            if (!addClosure(sib.path)) return null;
+            if (
+              !TEST_FILE_RE.test(sib.path) &&
+              importerLeaksTargetIntoExports({
+                importerPath: sib.path,
+                importerSource: sib.content,
+                matchesSpec: (spec) =>
+                  specMatchesTarget(
+                    sib.path,
+                    spec,
+                    [`./${stem}`, `/${stem}`],
+                    fileKeys
+                  ),
+                root,
+              })
+            ) {
+              queue.push(sib.path);
+            }
+          }
+        }
+        if (stem === 'index') {
+          if (
+            filePath.startsWith('packages/') ||
+            parentName.length < 4 ||
+            GENERIC_STEMS.has(parentName)
+          ) {
+            return null;
+          }
+          needles.add(parentName);
+        } else {
+          needles.add(`${parentName}/${stem}`);
+        }
+        continue;
+      }
       needles.add(stem);
     }
     if (needles.size === 0) continue;
@@ -362,8 +477,7 @@ export const planIncrementalDeltaTargets = ({
       if (hitContent === null) {
         continue;
       }
-      closure.add(hit);
-      if (closure.size > MAX_DELTA_CLOSURE) return null;
+      if (!addClosure(hit)) return null;
       if (
         !TEST_FILE_RE.test(hit) &&
         importerLeaksTargetIntoExports({

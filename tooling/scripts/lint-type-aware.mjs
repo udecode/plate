@@ -2,7 +2,7 @@
 // Single-process type-aware linter runner backed by Bun 1.5 `bun lint --type-aware`,
 // with fail-closed file-delta and per-workspace-unit content-hashed caching.
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -96,11 +96,57 @@ const parseArgs = (argv) => {
   return { jobs, noCache, targets, threads };
 };
 
-const isFullRepoRun = (rawTargets) => {
-  const cleaned = rawTargets
-    .map((target) => target.replace(/^\.\//u, '').replace(/\/+$/u, ''))
-    .filter(Boolean);
-  return cleaned.length === 0 || cleaned.includes('.');
+const DIRECT_SMALL_FILE_THRESHOLD = 3;
+
+const cleanTargetList = (rawTargets) => [
+  ...new Set(
+    rawTargets
+      .map((target) => target.replace(/^\.\//u, '').replace(/\/+$/u, ''))
+      .filter(Boolean)
+  ),
+];
+
+const isFullRepoRun = (cleaned) =>
+  cleaned.length === 0 || cleaned.includes('.');
+
+const matchesAnyTarget = (filePath, cleanedTargets) =>
+  cleanedTargets.some(
+    (target) =>
+      target === '.' || filePath === target || filePath.startsWith(`${target}/`)
+  );
+
+const isExistingFile = (target, root) => {
+  try {
+    return statSync(path.join(root, target)).isFile();
+  } catch {
+    return false;
+  }
+};
+
+export const resolveScopedDeltaTargets = ({
+  cleanedTargets,
+  currentState,
+  deltaTargets,
+  flatTargets,
+  hasKnownUnit,
+  root = REPO_ROOT,
+}) => {
+  const scoped = new Set();
+  for (const file of deltaTargets) {
+    if (matchesAnyTarget(file, cleanedTargets)) scoped.add(file);
+  }
+  if (!hasKnownUnit) {
+    for (const target of flatTargets) {
+      if (!(target in currentState.files) && isExistingFile(target, root)) {
+        scoped.add(target);
+      }
+    }
+  }
+  const list = [...scoped].sort((a, b) => a.localeCompare(b));
+  const coversAllDelta = deltaTargets.every((file) =>
+    matchesAnyTarget(file, cleanedTargets)
+  );
+  return { coversAllDelta, targets: list };
 };
 
 const runBunLint = (targets, { root, threads }) =>
@@ -133,17 +179,22 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
   if (units.length === 0) return 0;
 
   const threads = resolveLintThreads({ cliThreads });
+  const cleanedTargets = cleanTargetList(targets);
+  const fullRepoRequested = isFullRepoRun(cleanedTargets);
+  const flatTargets = units.flat();
   const hasKnownUnit = units.some(
     (unit) => unit.length === 1 && UNIT_DEPENDENCIES.has(unit[0])
   );
+  const skipCacheForSmallFileRun =
+    !fullRepoRequested &&
+    !hasKnownUnit &&
+    flatTargets.length <= DIRECT_SMALL_FILE_THRESHOLD;
   const cacheDir =
-    !hasKnownUnit || isLintCacheDisabled({ noCache })
+    skipCacheForSmallFileRun || isLintCacheDisabled({ noCache })
       ? null
       : resolveUnitCacheDir(root);
-  const hasCacheableUnit = Boolean(cacheDir) && hasKnownUnit;
 
-  if (!hasCacheableUnit) {
-    const flatTargets = units.flat();
+  if (!cacheDir) {
     const exitCode = await runBunLint(flatTargets, { root, threads });
     if (exitCode !== 0) {
       process.stderr.write(
@@ -156,36 +207,86 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
   const treeCache = new Map();
   const gitSnapshot = await buildGitTreeSnapshot(root);
   const globalHash = computeGlobalConfigHash(root, treeCache, gitSnapshot);
-  const fullRepo = Boolean(gitSnapshot) && isFullRepoRun(targets);
+  const fullRepo = Boolean(gitSnapshot) && fullRepoRequested;
 
   let currentState = null;
-  if (fullRepo) {
+  if (gitSnapshot) {
     const previousSnapshot = readCleanSnapshot(cacheDir, globalHash);
-    currentState = buildFileFingerprintState(root, gitSnapshot, treeCache);
-    if (previousSnapshot) {
+    if (previousSnapshot || fullRepo) {
+      currentState = buildFileFingerprintState(
+        root,
+        gitSnapshot,
+        treeCache,
+        previousSnapshot
+      );
+    }
+    if (previousSnapshot && currentState) {
       const deltaTargets = planIncrementalDeltaTargets({
         currentState,
         previousSnapshot,
         root,
       });
       if (deltaTargets !== null) {
-        if (deltaTargets.length === 0) {
+        if (fullRepo) {
+          if (deltaTargets.length === 0) {
+            process.stdout.write(
+              `✓ No problems (${Object.keys(currentState.files).length} files verified from clean snapshot)\n`
+            );
+            return 0;
+          }
+          const exitCode = await runBunLint(deltaTargets, { root, threads });
+          if (exitCode !== 0) {
+            process.stderr.write(
+              `[lint-type-aware] bun lint failed (exit ${exitCode})\n`
+            );
+            return exitCode;
+          }
+          writeCleanSnapshot(cacheDir, globalHash, currentState);
+          return 0;
+        }
+        const scoped = resolveScopedDeltaTargets({
+          cleanedTargets,
+          currentState,
+          deltaTargets,
+          flatTargets,
+          hasKnownUnit,
+          root,
+        });
+        if (scoped.targets.length === 0) {
           process.stdout.write(
-            `✓ No problems (${Object.keys(currentState.files).length} files verified from clean snapshot)\n`
+            `✓ No problems (scoped targets verified from clean snapshot)\n`
           );
           return 0;
         }
-        const exitCode = await runBunLint(deltaTargets, { root, threads });
-        if (exitCode !== 0) {
-          process.stderr.write(
-            `[lint-type-aware] bun lint failed (exit ${exitCode})\n`
-          );
-          return exitCode;
+        if (
+          hasKnownUnit ||
+          scoped.targets.length < flatTargets.length ||
+          scoped.coversAllDelta
+        ) {
+          const exitCode = await runBunLint(scoped.targets, { root, threads });
+          if (exitCode !== 0) {
+            process.stderr.write(
+              `[lint-type-aware] bun lint failed (exit ${exitCode})\n`
+            );
+            return exitCode;
+          }
+          if (scoped.coversAllDelta) {
+            writeCleanSnapshot(cacheDir, globalHash, currentState);
+          }
+          return 0;
         }
-        writeCleanSnapshot(cacheDir, globalHash, currentState);
-        return 0;
       }
     }
+  }
+
+  if (!hasKnownUnit) {
+    const exitCode = await runBunLint(flatTargets, { root, threads });
+    if (exitCode !== 0) {
+      process.stderr.write(
+        `[lint-type-aware] bun lint failed (exit ${exitCode})\n`
+      );
+    }
+    return exitCode;
   }
 
   const dirtyTargets = [];

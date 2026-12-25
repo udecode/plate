@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 
 import { REPO_ROOT } from './lint-type-aware-units.mjs';
 import { parseSourceAst, resolveAstParserStrict } from './vnext-esbuild.mjs';
@@ -207,15 +209,25 @@ export const computeExportSignature = (source, filePath, root) => {
 
 const readGitBlob = (root, blobSha) => {
   if (!GIT_BLOB_SHA_RE.test(blobSha)) return null;
+  const opts = {
+    cwd: root,
+    encoding: 'utf-8',
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  };
   try {
-    return execFileSync('git', ['cat-file', 'blob', blobSha], {
-      cwd: root,
-      encoding: 'utf-8',
-      maxBuffer: 16 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    return execFileSync('git', ['cat-file', 'blob', blobSha], opts);
   } catch {
-    return null;
+    if (!existsSync(path.join(root, '.git-private'))) return null;
+    try {
+      return execFileSync(
+        'git',
+        ['--git-dir=.git-private', 'cat-file', 'blob', blobSha],
+        opts
+      );
+    } catch {
+      return null;
+    }
   }
 };
 
