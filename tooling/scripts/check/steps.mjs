@@ -84,4 +84,6 @@ export const manualOnly = {
     'Composite script whose sub-checks are covered by the www-editor-schema, www-registry, www-docs, and www steps.',
   'www typecheck:docs':
     'Manual shortcut for www-docs; the www-docs step invokes apps/www/scripts/check-docs-source-parity.mts --ensure-source --with-color-reads directly with Bun.',
+  'www typecheck:tsc':
+    'Manual shortcut for www; the www step invokes apps/www/scripts/run-typecheck-tsc.mjs directly with Node.',
 };

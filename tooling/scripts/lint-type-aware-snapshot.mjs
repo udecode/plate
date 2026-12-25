@@ -20,6 +20,7 @@ import {
   hasValidGeneratedDirHashes,
   IMPORT_LIKE_RE,
 } from './lint-type-aware-generated.mjs';
+import { computeExportSignatureHash } from './lint-type-aware-signature.mjs';
 import {
   GENERATED_SNAPSHOT_DIRS,
   LINTABLE_FILE_RE,
@@ -136,12 +137,16 @@ export const buildFileFingerprintState = (
   options = {}
 ) => {
   const files = {};
+  const dirtyFiles = [];
   for (const [filePath, blobSha] of gitSnapshot.entries) {
     if (blobSha !== null) {
       files[filePath] = blobSha;
     } else {
       const digest = digestDirtyFile(root, filePath, gitSnapshot);
-      if (digest) files[filePath] = digest;
+      if (digest) {
+        files[filePath] = digest;
+        dirtyFiles.push(filePath);
+      }
     }
   }
   const generated =
@@ -151,16 +156,23 @@ export const buildFileFingerprintState = (
       globalHash: options.globalHash ?? null,
       previousSnapshot,
     });
-  return { files, ...generated };
+  return { dirtyFiles, files, ...generated };
 };
 
-const snapshotPathFor = (cacheDir, globalHash, generatedHash = null) =>
-  generatedHash
+const snapshotPathFor = (
+  cacheDir,
+  globalHash,
+  generatedHash = null,
+  { clean = false } = {}
+) => {
+  const prefix = clean ? 'snapshot-clean' : 'snapshot';
+  return generatedHash
     ? path.join(
         cacheDir,
-        `snapshot-${globalHash.slice(0, 16)}-${generatedHash.slice(0, 16)}.json`
+        `${prefix}-${globalHash.slice(0, 16)}-${generatedHash.slice(0, 16)}.json`
       )
-    : path.join(cacheDir, `snapshot-${globalHash.slice(0, 24)}.json`);
+    : path.join(cacheDir, `${prefix}-${globalHash.slice(0, 24)}.json`);
+};
 
 const parseSnapshotFile = (
   file,
@@ -189,50 +201,124 @@ const parseSnapshotFile = (
   return null;
 };
 
+const countSnapshotDiffs = (snapshotFiles, currentFiles) => {
+  let diffs = 0;
+  for (const [p, hash] of Object.entries(currentFiles)) {
+    if (snapshotFiles[p] !== hash) diffs += 1;
+  }
+  for (const p of Object.keys(snapshotFiles)) {
+    if (!(p in currentFiles)) diffs += 1;
+  }
+  return diffs;
+};
+
+const pickClosestSnapshot = (candidates, currentFiles, generatedHash) => {
+  const valid = candidates.filter(Boolean);
+  if (valid.length <= 1 || !currentFiles) return valid[0] ?? null;
+  let [best] = valid;
+  let bestExact =
+    generatedHash !== null && best.generatedHash === generatedHash;
+  let bestDiffs = countSnapshotDiffs(best.files, currentFiles);
+  for (const c of valid.slice(1)) {
+    const exact = generatedHash !== null && c.generatedHash === generatedHash;
+    const diffs = countSnapshotDiffs(c.files, currentFiles);
+    if ((exact && !bestExact) || (exact === bestExact && diffs < bestDiffs)) {
+      best = c;
+      bestExact = exact;
+      bestDiffs = diffs;
+    }
+  }
+  return best;
+};
+
 export const readCleanSnapshot = (
   cacheDir,
   globalHash,
-  generatedHash = null
+  generatedHash = null,
+  { currentFiles = null } = {}
 ) => {
-  if (generatedHash) {
-    const keyed = parseSnapshotFile(
-      snapshotPathFor(cacheDir, globalHash, generatedHash),
-      globalHash,
-      generatedHash
+  const readPair = (gen, allowDirDiffFallback = false) =>
+    [false, true].map((clean) =>
+      parseSnapshotFile(
+        snapshotPathFor(cacheDir, globalHash, gen, { clean }),
+        globalHash,
+        generatedHash,
+        { allowDirDiffFallback }
+      )
     );
-    if (keyed) return keyed;
+  const candidates = generatedHash ? readPair(generatedHash) : [];
+  if (candidates.every((c) => c === null)) {
+    candidates.push(...readPair(null, true));
   }
-  return parseSnapshotFile(
-    snapshotPathFor(cacheDir, globalHash),
-    globalHash,
-    generatedHash,
-    { allowDirDiffFallback: true }
-  );
+  return pickClosestSnapshot(candidates, currentFiles, generatedHash);
+};
+
+const buildDirtyExportSigs = (root, files, dirtyFiles) => {
+  if (!root || !Array.isArray(dirtyFiles) || !dirtyFiles.length) return null;
+  const sigs = {};
+  for (const filePath of dirtyFiles) {
+    const hash = files[filePath];
+    if (!/\.[cm]?tsx?$/u.test(filePath) || typeof hash !== 'string') continue;
+    try {
+      const sig = computeExportSignatureHash(
+        readFileSync(path.join(root, filePath), 'utf-8'),
+        filePath,
+        root
+      );
+      if (sig) sigs[filePath] = { hash, sig };
+    } catch {
+      // Fail closed on unreadable files.
+    }
+  }
+  return Object.keys(sigs).length > 0 ? sigs : null;
+};
+
+const writeAtomicSnapshotFile = (target, payload) => {
+  const tmp = `${target}.${process.pid}.tmp`;
+  writeFileSync(tmp, payload);
+  renameSync(tmp, target);
 };
 
 export const writeCleanSnapshot = (
   cacheDir,
   globalHash,
-  { files, generatedDirHashes, generatedHash, generatedStatSig }
+  {
+    dirtyFiles = [],
+    files,
+    generatedDirHashes,
+    generatedHash,
+    generatedStatSig,
+  },
+  { root = null } = {}
 ) => {
   try {
     mkdirSync(cacheDir, { recursive: true });
+    const dirtyExportSigs = buildDirtyExportSigs(root, files, dirtyFiles);
     const payload = JSON.stringify({
+      ...(dirtyExportSigs ? { dirtyExportSigs } : {}),
       files,
       ...(generatedDirHashes ? { generatedDirHashes } : {}),
       generatedHash,
       generatedStatSig,
       globalHash,
     });
-    const target = snapshotPathFor(cacheDir, globalHash, generatedHash);
-    const tmp = `${target}.${process.pid}.tmp`;
-    writeFileSync(tmp, payload);
-    renameSync(tmp, target);
+    const modes =
+      Array.isArray(dirtyFiles) && dirtyFiles.length === 0
+        ? [false, true]
+        : [false];
+    for (const clean of modes) {
+      writeAtomicSnapshotFile(
+        snapshotPathFor(cacheDir, globalHash, generatedHash, { clean }),
+        payload
+      );
+    }
     if (hasValidGeneratedDirHashes(generatedDirHashes)) {
-      const latest = snapshotPathFor(cacheDir, globalHash);
-      const latestTmp = `${latest}.${process.pid}.tmp`;
-      writeFileSync(latestTmp, payload);
-      renameSync(latestTmp, latest);
+      for (const clean of modes) {
+        writeAtomicSnapshotFile(
+          snapshotPathFor(cacheDir, globalHash, null, { clean }),
+          payload
+        );
+      }
       writeStatHash(
         cacheDir,
         globalHash,

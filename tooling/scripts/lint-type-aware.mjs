@@ -230,20 +230,19 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
       cacheDir,
       globalHash,
     });
+    currentState = buildFileFingerprintState(
+      root,
+      gitSnapshot,
+      treeCache,
+      null,
+      { generatedState }
+    );
     const previousSnapshot = readCleanSnapshot(
       cacheDir,
       globalHash,
-      generatedState.generatedHash
+      generatedState.generatedHash,
+      { currentFiles: currentState.files }
     );
-    if (previousSnapshot || fullRepo) {
-      currentState = buildFileFingerprintState(
-        root,
-        gitSnapshot,
-        treeCache,
-        previousSnapshot,
-        { generatedState }
-      );
-    }
     if (previousSnapshot && currentState) {
       const deltaTargets = planIncrementalDeltaTargets({
         currentState,
@@ -265,7 +264,7 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
             );
             return exitCode;
           }
-          writeCleanSnapshot(cacheDir, globalHash, currentState);
+          writeCleanSnapshot(cacheDir, globalHash, currentState, { root });
           return 0;
         }
         const scoped = resolveScopedDeltaTargets({
@@ -295,7 +294,7 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
             return exitCode;
           }
           if (scoped.coversAllDelta) {
-            writeCleanSnapshot(cacheDir, globalHash, currentState);
+            writeCleanSnapshot(cacheDir, globalHash, currentState, { root });
           }
           return 0;
         }
@@ -337,7 +336,7 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
 
   if (dirtyTargets.length === 0) {
     if (fullRepo && currentState) {
-      writeCleanSnapshot(cacheDir, globalHash, currentState);
+      writeCleanSnapshot(cacheDir, globalHash, currentState, { root });
     }
     process.stdout.write(
       `✓ No problems (${cachedUnits} workspace units verified from cache)\n`
@@ -357,7 +356,7 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
     writeCacheMarker(cacheDir, key);
   }
   if (fullRepo && currentState) {
-    writeCleanSnapshot(cacheDir, globalHash, currentState);
+    writeCleanSnapshot(cacheDir, globalHash, currentState, { root });
   }
   return 0;
 };

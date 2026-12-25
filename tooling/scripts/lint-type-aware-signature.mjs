@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   collectNormalizedIdentifiers,
   collectPatternNames,
@@ -298,17 +300,30 @@ export const importerLeaksTargetIntoExports = ({
   return false;
 };
 
+export const computeExportSignatureHash = (source, filePath, root) => {
+  if (!/\.[cm]?tsx?$/u.test(filePath)) return null;
+  const sig = computeExportSignature(source, filePath, root);
+  if (sig === null) return null;
+  return createHash('sha256').update(sig).digest('hex');
+};
+
 /**
- * Returns true only when `prevHash` is a readable git blob and both the previous
- * and current versions of `filePath` have identical fail-closed export signatures.
+ * Returns true only when both the previous version (via cached export signature
+ * hash or readable git blob) and current version of `filePath` have identical
+ * fail-closed export signatures.
  */
 export const hasUnchangedExportSignature = ({
   curSource,
   filePath,
+  prevExportSig = null,
   prevHash,
   root,
 }) => {
   if (!/\.[cm]?tsx?$/u.test(filePath)) return false;
+  if (typeof prevExportSig === 'string' && prevExportSig.length === 64) {
+    const curSigHash = computeExportSignatureHash(curSource, filePath, root);
+    return curSigHash !== null && curSigHash === prevExportSig;
+  }
   const prevSource = readGitBlob(root, prevHash);
   if (prevSource === null) return false;
   const prevSig = computeExportSignature(prevSource, filePath, root);

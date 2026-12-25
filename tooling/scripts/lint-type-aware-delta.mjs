@@ -181,12 +181,18 @@ export const planIncrementalDeltaTargets = ({
     const curSource = readFileSync(absPath, 'utf-8');
     if (AMBIENT_TYPE_RE.test(curSource)) return null;
     closure.add(filePath);
+    const prevExportSigEntry = previousSnapshot.dirtyExportSigs?.[filePath];
+    const prevExportSig =
+      prevExportSigEntry && prevExportSigEntry.hash === prevFiles[filePath]
+        ? prevExportSigEntry.sig
+        : null;
     if (
       !TEST_FILE_RE.test(filePath) &&
       typeof prevFiles[filePath] === 'string' &&
       hasUnchangedExportSignature({
         curSource,
         filePath,
+        prevExportSig,
         prevHash: prevFiles[filePath],
         root,
       })

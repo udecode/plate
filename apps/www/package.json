@@ -47,7 +47,7 @@
     "typecheck": "pnpm editor:check && pnpm typecheck:registry && pnpm typecheck:docs && pnpm typecheck:tsc",
     "typecheck:docs": "../../node_modules/.bin/bun scripts/check-docs-source-parity.mts --ensure-source --with-color-reads",
     "typecheck:registry": "pnpm build:changelog && node scripts/ensure-registry.mjs && pnpm check:registry-source",
-    "typecheck:tsc": "node scripts/ensure-typecheck-inputs.mjs && node scripts/sync-next-types.mjs && ../../node_modules/.bin/bun check --no-script -i -p tsconfig.typecheck.json --threads=4 --no-pretty",
+    "typecheck:tsc": "node scripts/run-typecheck-tsc.mjs",
     "typecheck:watch": "pnpm build:manifests && pnpm build:source && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json --watch"
   },
   "dependencies": {

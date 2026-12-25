@@ -1,5 +1,16 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import { resolveIsolatedTempParent } from './isolated-tmpdir.mjs';
 
 export const INTRA_FILE_SHARD_MIN_MS = 12_000;
 export const UNSATURATED_SHARD_MIN_MS = 5000;
@@ -61,6 +72,56 @@ const packBatches = (entries, maxPerBatch, maxBatchMs = MAX_BATCH_MS) => {
   }));
 };
 
+let cachedRealMacGitDir;
+
+const resolveRealMacGitDir = () => {
+  if (cachedRealMacGitDir !== undefined) return cachedRealMacGitDir;
+  if (process.platform !== 'darwin') {
+    cachedRealMacGitDir = null;
+    return null;
+  }
+  const probe = spawnSync('xcrun', ['-f', 'git'], { encoding: 'utf-8' });
+  const realGit = probe.status === 0 ? probe.stdout.trim() : '';
+  if (!realGit || realGit === '/usr/bin/git' || !existsSync(realGit)) {
+    cachedRealMacGitDir = null;
+    return null;
+  }
+  const uid = process.getuid?.() ?? 'u';
+  const dir = join(resolveIsolatedTempParent(), `plate-real-git-bin-${uid}`);
+  const linkPath = join(dir, 'git');
+  try {
+    mkdirSync(dir, { recursive: true });
+    let current = null;
+    try {
+      current = readlinkSync(linkPath);
+    } catch {
+      current = null;
+    }
+    if (current !== realGit) {
+      const tmpLink = `${linkPath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+      try {
+        symlinkSync(realGit, tmpLink);
+        renameSync(tmpLink, linkPath);
+      } catch {
+        rmSync(tmpLink, { force: true });
+      }
+    }
+    cachedRealMacGitDir = existsSync(linkPath) ? dir : null;
+  } catch {
+    cachedRealMacGitDir = null;
+  }
+  return cachedRealMacGitDir;
+};
+
+const firstGitDirOnPath = (pathValue) => {
+  if (typeof pathValue !== 'string' || !pathValue) return null;
+  for (const dir of pathValue.split(':')) {
+    if (!dir) continue;
+    if (existsSync(join(dir, 'git'))) return dir;
+  }
+  return null;
+};
+
 export const appendGitTestEnv = (env) => {
   const next = { ...env };
   const entries = [
@@ -76,6 +137,16 @@ export const appendGitTestEnv = (env) => {
     count += 1;
   }
   next.GIT_CONFIG_COUNT = String(count);
+  // On macOS, /usr/bin/git is an xcrun shim that double-execs Xcode's real git
+  // on every spawn (~5.5ms wasted per call). Bypass it with a git-only symlink
+  // when /usr/bin/git is the active git on PATH and no caller opted out.
+  if (
+    next.PLATE_DISABLE_REAL_GIT_BYPASS !== '1' &&
+    firstGitDirOnPath(next.PATH) === '/usr/bin'
+  ) {
+    const realGitDir = resolveRealMacGitDir();
+    if (realGitDir) next.PATH = `${realGitDir}:${next.PATH}`;
+  }
   return next;
 };
 

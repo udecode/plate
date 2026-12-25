@@ -154,6 +154,7 @@ export const steps = [
         'private-apps/pro-workbench/src/',
         'tooling/scripts/check-demo-craft.mjs',
         'tooling/scripts/check-demo-craft-catalog.mjs',
+        'tooling/scripts/check-demo-craft-contracts.mjs',
         'tooling/scripts/check-demo-craft-baseline.json',
         'tooling/scripts/finding-baseline.mjs'
       )(files) ||

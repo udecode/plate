@@ -283,7 +283,7 @@ export const steps = [
     land: true,
     cores: 4,
     holds: ['apps/www/.registry-build', 'apps/www/.source', 'apps/www/.next'],
-    run: 'pnpm --filter www typecheck:tsc',
+    run: 'node apps/www/scripts/run-typecheck-tsc.mjs',
     invariant: 'www Next route types and TypeScript targets compile cleanly.',
     affected: (files) =>
       touches(
