@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
 import { API, type Diagnostic, type Snapshot } from 'typescript/async';
@@ -101,6 +101,7 @@ const projectForHelper = async (
 export class NativeTypeScriptSession {
   readonly #api: API;
   readonly #cwd: string;
+  readonly #emptyConfigMtimeByPath = new Map<string, number>();
   readonly #helperPathByEntry = new Map<string, string>();
   readonly #virtualConfigPathByConfig = new Map<string, string>();
   #openFiles = new Set<string>();
@@ -142,6 +143,44 @@ export class NativeTypeScriptSession {
     return path;
   }
 
+  async #declarationFilesForConfig(configPath: string): Promise<string[]> {
+    let mtimeMs: number | undefined;
+    try {
+      ({ mtimeMs } = statSync(configPath));
+      if (this.#emptyConfigMtimeByPath.get(configPath) === mtimeMs) {
+        return [];
+      }
+    } catch {
+      mtimeMs = undefined;
+    }
+
+    const { fileNames } = await this.#api.parseConfigFile(configPath);
+    const declarationFiles = fileNames
+      .filter((fileName) => /\.d\.[cm]?ts$/iu.test(fileName))
+      .map((fileName) => resolve(fileName));
+
+    if (mtimeMs !== undefined && fileNames.length === 0) {
+      try {
+        const parsed = JSON.parse(readFileSync(configPath, 'utf-8')) as {
+          files?: unknown;
+          include?: unknown;
+        };
+        if (
+          Array.isArray(parsed.files) &&
+          parsed.files.length === 0 &&
+          Array.isArray(parsed.include) &&
+          parsed.include.length === 0
+        ) {
+          this.#emptyConfigMtimeByPath.set(configPath, mtimeMs);
+        }
+      } catch {
+        // Non-JSON or JSONC config: re-parse on subsequent calls.
+      }
+    }
+
+    return declarationFiles;
+  }
+
   async materialize(
     helpers: readonly NativeTypeHelper[]
   ): Promise<readonly NativeTypeMaterialization[]> {
@@ -163,10 +202,8 @@ export class NativeTypeScriptSession {
     });
     const virtualConfigs = await Promise.all(
       [...helperPathsByConfig].map(async ([configPath, helperPaths]) => {
-        const { fileNames } = await this.#api.parseConfigFile(configPath);
-        const declarationFiles = fileNames
-          .filter((fileName) => /\.d\.[cm]?ts$/iu.test(fileName))
-          .map((fileName) => resolve(fileName));
+        const declarationFiles =
+          await this.#declarationFilesForConfig(configPath);
 
         return [
           this.#virtualConfigPath(configPath),
@@ -335,6 +372,7 @@ export class NativeTypeScriptSession {
     } finally {
       this.#snapshot = undefined;
       try {
+        this.#emptyConfigMtimeByPath.clear();
         this.#helperPathByEntry.clear();
         this.#openFiles.clear();
         this.#openProjects.clear();

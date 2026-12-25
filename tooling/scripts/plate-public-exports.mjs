@@ -414,8 +414,10 @@ export function collectPackagePublicExports({
   packageDirectories,
   read,
   targetPackages = ['platejs'],
+  targetSpecifiers,
 }) {
   const targetSet = new Set(targetPackages);
+  const specifierFilter = targetSpecifiers ? new Set(targetSpecifiers) : null;
   const specTargets = new Map();
   const specToFile = new Map();
   const packages = new Set();
@@ -645,6 +647,7 @@ export function collectPackagePublicExports({
   const documentationByEntrypoint = new Map();
 
   for (const specifier of specTargets.keys()) {
+    if (specifierFilter && !specifierFilter.has(specifier)) continue;
     const pkgName = specifier.startsWith('@')
       ? specifier.split('/').slice(0, 2).join('/')
       : specifier.split('/')[0];
@@ -675,7 +678,7 @@ export function collectPackagePublicExports({
 
 export function collectWorkspacePlateExportsWithMeta(
   repoRoot,
-  { disableFastBarrel = false } = {}
+  { disableFastBarrel = false, targetSpecifiers } = {}
 ) {
   const packagesDir = path.join(repoRoot, 'packages');
   const packageDirectories = readdirSync(packagesDir, { withFileTypes: true })
@@ -702,18 +705,19 @@ export function collectWorkspacePlateExportsWithMeta(
       packageDirectories,
       read,
       targetPackages: ['platejs'],
+      targetSpecifiers,
     }),
     readFiles: readFiles.sort((a, b) => a.localeCompare(b)),
   };
 }
 
-export function collectWorkspacePlateExports(repoRoot) {
+export function collectWorkspacePlateExports(repoRoot, options) {
   const {
     documentationByEntrypoint,
     exportsByEntrypoint,
     packages,
     signaturesByEntrypoint,
-  } = collectWorkspacePlateExportsWithMeta(repoRoot);
+  } = collectWorkspacePlateExportsWithMeta(repoRoot, options);
   return {
     documentationByEntrypoint,
     exportsByEntrypoint,

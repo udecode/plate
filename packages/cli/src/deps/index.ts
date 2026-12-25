@@ -1,7 +1,6 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 
 import type { Command } from 'commander';
 import prompts from 'prompts';
@@ -11,27 +10,14 @@ import { getPackageManager } from './utils/get-package-manager';
 import { handleError } from './utils/handle-error';
 import { logger } from './utils/logger';
 import { spinner as createSpinner } from './utils/spinner';
-
-const execFilePromise = promisify(execFile);
-const VERSION_PREFIX_REGEX = /^\D*/;
-
-const PackageJsonSchema = z.looseObject({
-  dependencies: z.record(z.string(), z.string()).optional(),
-  devDependencies: z.record(z.string(), z.string()).optional(),
-});
-const NpmVersionsSchema = z.union([z.string(), z.array(z.string())]);
-
-const DepSyncOptionsSchema = z.object({
-  packageSpecifier: z.string().min(1, 'Package specifier is required.'),
-  targetVersion: z.string().optional(),
-  install: z.boolean().default(false),
-  yes: z.boolean().default(false),
-  cwd: z.string().default(process.cwd()),
-  silent: z.boolean().default(false),
-});
-
-type DepSyncOptions = z.infer<typeof DepSyncOptionsSchema>;
-type PackageJson = z.infer<typeof PackageJsonSchema>;
+import {
+  createPackageFilter,
+  type DepSyncOptions,
+  DepSyncOptionsSchema,
+  fetchPackageVersions,
+  getPackageJson,
+  preparePackageUpdates,
+} from './versions';
 
 const CliOptionsSchema = z.object({
   cwd: z.string(),
@@ -41,172 +27,14 @@ const CliOptionsSchema = z.object({
   yes: z.boolean(),
 });
 
-async function getPackageJson(
-  cwd: string,
-  options: Pick<DepSyncOptions, 'silent'>
-): Promise<PackageJson> {
-  const targetPath = path.join(cwd, './package.json');
-  const sp = createSpinner(`Reading package.json from ${targetPath}`, {
-    silent: options.silent,
-  })?.start();
-  try {
-    const fileContent = await fs.readFile(targetPath, 'utf-8');
-    sp?.succeed('Successfully read package.json');
-    return PackageJsonSchema.parse(JSON.parse(fileContent));
-  } catch (error) {
-    sp?.fail(`Error reading package.json at ${targetPath}`);
-    return handleError(error);
-  }
-}
-
-async function fetchPackageVersion(
-  pkg: string,
-  targetVersionString: string | undefined
-): Promise<string | null> {
-  try {
-    const versionSpecifier = targetVersionString
-      ? `${pkg}@<=${targetVersionString}`
-      : pkg;
-    const { stdout } = await execFilePromise('npm', [
-      'view',
-      '--json',
-      '--',
-      versionSpecifier,
-      'version',
-    ]);
-    const versions = NpmVersionsSchema.parse(JSON.parse(stdout));
-    const latestMatchingVersion = Array.isArray(versions)
-      ? versions.at(-1)
-      : versions;
-
-    if (latestMatchingVersion) {
-      return latestMatchingVersion.trim();
-    }
-    return null;
-  } catch (error) {
-    logger.error(error instanceof Error ? error.message : String(error));
-    return null;
-  }
-}
-
-async function fetchPackageVersions(
-  packagesToFetch: string[],
-  currentPackageJson: PackageJson,
-  options: DepSyncOptions
-): Promise<Map<string, { currentVersion: string; version: string }>> {
-  const specifierDisplay = options.packageSpecifier
-    ? ` matching "${options.packageSpecifier}"`
-    : '';
-  const fetchingMessage = options.targetVersion
-    ? `Fetching latest package versions${specifierDisplay} (up to ${options.targetVersion})`
-    : `Fetching latest package versions${specifierDisplay}`;
-  logger.info(fetchingMessage);
-
-  const sp = createSpinner('Fetching package versions in parallel...', {
-    silent: options.silent,
-  })?.start();
-
-  const versionPromises = packagesToFetch.map(async (pkg) => {
-    const version = await fetchPackageVersion(pkg, options.targetVersion);
-    if (version) {
-      const currentVersion =
-        currentPackageJson.dependencies?.[pkg]?.replace(
-          VERSION_PREFIX_REGEX,
-          ''
-        ) ||
-        currentPackageJson.devDependencies?.[pkg]?.replace(
-          VERSION_PREFIX_REGEX,
-          ''
-        ) ||
-        'Not installed';
-      return [pkg, { currentVersion, version }] as const;
-    }
-    return null;
-  });
-
-  const results = await Promise.all(versionPromises);
-  const versionMap = new Map(results.filter((result) => result !== null));
-  sp?.succeed('Finished fetching package versions.');
-  return versionMap;
-}
-
-function preparePackageUpdates(
-  currentPackageJson: PackageJson,
-  versionMap: Map<string, { currentVersion: string; version: string }>
-): {
-  updatedPackages: Array<{
-    name: string;
-    currentVersion: string;
-    newVersion: string;
-  }>;
-  newPackageJsonString: string;
-} {
-  const updatedPackages: Array<{
-    name: string;
-    currentVersion: string;
-    newVersion: string;
-  }> = [];
-  const newPackageJson = structuredClone(currentPackageJson);
-
-  for (const [name, versions] of Array.from(versionMap.entries())) {
-    let changed = false;
-    if (
-      newPackageJson.dependencies?.[name] &&
-      newPackageJson.dependencies[name].replace(VERSION_PREFIX_REGEX, '') !==
-        versions.version
-    ) {
-      // Or keep prefix if present: `^${versions.version}`
-      newPackageJson.dependencies[name] = versions.version;
-      changed = true;
-    }
-    if (
-      newPackageJson.devDependencies?.[name] &&
-      newPackageJson.devDependencies[name].replace(VERSION_PREFIX_REGEX, '') !==
-        versions.version
-    ) {
-      newPackageJson.devDependencies[name] = versions.version;
-      changed = true;
-    }
-
-    if (changed) {
-      updatedPackages.push({
-        name,
-        currentVersion: versions.currentVersion,
-        newVersion: versions.version,
-      });
-    }
-  }
-  return {
-    updatedPackages,
-    newPackageJsonString: JSON.stringify(newPackageJson, null, 2),
-  };
-}
-
 async function runSync(options: DepSyncOptions) {
   let mainSpinner = createSpinner('Starting dependency synchronization...', {
     silent: options.silent,
   })?.start();
 
-  let packageFilterFn: (pkgName: string) => boolean;
-  let matchDescription: string;
-
-  if (options.packageSpecifier.endsWith('*')) {
-    const prefix = options.packageSpecifier.slice(0, -1);
-    packageFilterFn = (pkgName) => pkgName.startsWith(prefix);
-    matchDescription = `packages starting with "${prefix}"`;
-  } else if (
-    options.packageSpecifier.startsWith('@') &&
-    !options.packageSpecifier.includes('/')
-  ) {
-    const scopeAsExact = options.packageSpecifier;
-    const scopeAsPrefix = `${options.packageSpecifier}/`;
-    packageFilterFn = (pkgName) =>
-      pkgName.startsWith(scopeAsPrefix) || pkgName === scopeAsExact;
-    matchDescription = `packages in scope "${options.packageSpecifier}"`;
-  } else {
-    packageFilterFn = (pkgName) => pkgName === options.packageSpecifier;
-    matchDescription = `package "${options.packageSpecifier}"`;
-  }
+  const { matchDescription, packageFilterFn } = createPackageFilter(
+    options.packageSpecifier
+  );
 
   logger.info(`\nSynchronizing ${matchDescription}`);
   if (options.targetVersion) {
@@ -262,7 +90,7 @@ async function runSync(options: DepSyncOptions) {
     );
     return;
   }
-  const { updatedPackages, newPackageJsonString } = preparePackageUpdates(
+  const { newPackageJsonString, updatedPackages } = preparePackageUpdates(
     currentPackageJson,
     versionMap
   );
@@ -270,7 +98,7 @@ async function runSync(options: DepSyncOptions) {
 
   if (updatedPackages.length > 0) {
     logger.info('The following packages will be updated:');
-    updatedPackages.forEach(({ name, currentVersion, newVersion }) => {
+    updatedPackages.forEach(({ currentVersion, name, newVersion }) => {
       logger.log(`  ${name}: ${currentVersion} -> ${newVersion}`);
     });
     logger.break();
@@ -278,10 +106,10 @@ async function runSync(options: DepSyncOptions) {
     let proceed = options.yes;
     if (!options.yes) {
       const answer: unknown = await prompts({
-        type: 'confirm',
-        name: 'confirmUpdate',
-        message: 'Apply these changes to package.json?',
         initial: true,
+        message: 'Apply these changes to package.json?',
+        name: 'confirmUpdate',
+        type: 'confirm',
       });
       const { confirmUpdate } = z
         .object({ confirmUpdate: z.boolean().optional() })
@@ -304,15 +132,14 @@ async function runSync(options: DepSyncOptions) {
         handleError(error);
       }
 
-      // Decide whether to run install
       let shouldRunInstall = options.install;
       if (!options.install && !options.yes) {
         const answer: unknown = await prompts({
-          type: 'confirm',
-          name: 'confirmInstall',
+          initial: true,
           message:
             'Run package manager install command to apply these changes?',
-          initial: true,
+          name: 'confirmInstall',
+          type: 'confirm',
         });
         const { confirmInstall } = z
           .object({ confirmInstall: z.boolean() })
@@ -401,9 +228,9 @@ export function registerDepsCommand(program: Command) {
 
           if (!pkgSpec && !cliOpts.yes) {
             const response = await prompts({
-              type: 'text',
-              name: 'packageSpecifier',
               message: 'Enter the package name or pattern to synchronize:',
+              name: 'packageSpecifier',
+              type: 'text',
               validate: (value) =>
                 value && value.trim().length > 0
                   ? true
@@ -420,34 +247,29 @@ export function registerDepsCommand(program: Command) {
           }
 
           if (!targetVer && !cliOpts.yes && !cliOpts.latest) {
-            // Skip if --latest is used
             const versionResponse = await prompts({
-              type: 'text',
-              name: 'targetVersion',
               message:
                 'Enter the target version (e.g., "1.2.3", or leave blank for latest):',
+              name: 'targetVersion',
+              type: 'text',
             });
             targetVer = z
               .string()
               .optional()
               .parse(versionResponse.targetVersion || undefined);
           } else if (cliOpts.latest) {
-            // Ensure targetVer is undefined if --latest is used
             targetVer = undefined;
           }
 
-          // Merge CLI options with defaults from schema for parsing
-          const rawOptions = {
-            packageSpecifier: pkgSpec,
-            targetVersion: targetVer,
-            install: cliOpts.install,
-            yes: cliOpts.yes,
+          const options = DepSyncOptionsSchema.parse({
             cwd: cliOpts.cwd,
+            install: cliOpts.install,
+            packageSpecifier: pkgSpec,
             silent: cliOpts.silent,
-          };
-          const options = DepSyncOptionsSchema.parse(rawOptions);
+            targetVersion: targetVer,
+            yes: cliOpts.yes,
+          });
           if (options.silent) {
-            // Suppress non-error console logs if silent is true
             logger.info = () => {};
             logger.success = () => {};
             logger.warn = () => {};

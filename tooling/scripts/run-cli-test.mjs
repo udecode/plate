@@ -25,8 +25,8 @@ export function parseCliTestFlags(rawArgs = []) {
 export function buildCliTestArgs(extraArgs = []) {
   return [
     'test',
-    '--parallel=4',
-    '--max-concurrency=4',
+    '--parallel=6',
+    '--max-concurrency=8',
     'src',
     'test',
     ...extraArgs,

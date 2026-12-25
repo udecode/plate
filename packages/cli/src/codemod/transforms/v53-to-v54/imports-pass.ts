@@ -2,14 +2,12 @@ import {
   type AstNode,
   getNodeEnd,
   getNodeStart,
-  isAstNode,
   makeDiagnostic,
 } from '../../ast';
 import {
   collectIdentifierRenameEdits,
   collectTopLevelBoundNames,
   detectQuote,
-  formatExportDeclaration,
   formatImportDeclaration,
   getImportedName,
   type SpecifierEntry,
@@ -25,8 +23,19 @@ import {
   V53_TO_V54_MANUAL_MODULES,
   V53_TO_V54_MODULE_MAP,
   V53_TO_V54_SYMBOL_RENAMES,
-  V54_KEPT_SCOPED_PACKAGES,
 } from '../v53-to-v54-classification';
+import {
+  collectExistingTargetImports,
+  flushTargetImports,
+  type NewTargetImport,
+} from './imports-pass-emit';
+import {
+  isLegacyScopedSpecifier,
+  isLegacyUdecodePlateSpecifier,
+  recordLegacyUdecodeTodo,
+  rewriteExportAllDeclaration,
+  rewriteExportNamedDeclaration,
+} from './imports-pass-reexports';
 
 export type Pass1Result = Readonly<{
   code: string;
@@ -34,27 +43,6 @@ export type Pass1Result = Readonly<{
   plateEditorCreators: ReadonlySet<string>;
   plateRootComponents: ReadonlySet<string>;
 }>;
-
-const LEGACY_UDECODE_MIGRATION_HINT =
-  'Pre-v49 `@udecode/plate*` packages are not auto-rewritten by `v53-to-v54`. Migrate `@udecode/plate*` packages to `platejs` v54 (see https://beta.platejs.org/docs/migration-v54).';
-
-const isLegacyUdecodePlateSpecifier = (specifier: string): boolean =>
-  specifier === '@udecode/plate' ||
-  specifier.startsWith('@udecode/plate/') ||
-  specifier.startsWith('@udecode/plate-');
-
-const getScopedPackageName = (specifier: string): string | null => {
-  if (!specifier.startsWith('@platejs/')) return null;
-  const parts = specifier.split('/');
-  if (parts.length < 2 || !parts[1]) return null;
-
-  return `${parts[0]}/${parts[1]}`;
-};
-
-const isLegacyScopedSpecifier = (specifier: string): boolean => {
-  const pkg = getScopedPackageName(specifier);
-  return pkg !== null && !V54_KEPT_SCOPED_PACKAGES.has(pkg);
-};
 
 export const runPass1 = (
   source: string,
@@ -68,88 +56,12 @@ export const runPass1 = (
   const allTopLevelNames = collectTopLevelBoundNames(body);
   const edits: CodemodEdit[] = [];
   const localRenames = new Map<string, string>();
-  const existingTargetImports = new Map<
-    string,
-    {
-      addedEntries: SpecifierEntry[];
-      defaultLocal?: string;
-      nodes: AstNode[];
-      quote: "'" | '"';
-      stmtEntries: Map<AstNode, SpecifierEntry[]>;
-      touched: boolean;
-    }
-  >();
-  const newTargetImports = new Map<
-    string,
-    { entries: SpecifierEntry[]; quote: "'" | '"' }
-  >();
+  const existingTargetImports = collectExistingTargetImports(body, source);
+  const newTargetImports = new Map<string, NewTargetImport>();
   const todoInsertions: CodemodEdit[] = [];
-
   const plateEditorCreators = new Set<string>();
   const plateRootComponents = new Set<string>();
-
   let firstLegacyImportNode: AstNode | null = null;
-
-  for (const stmt of body) {
-    if (stmt.type !== 'ImportDeclaration') continue;
-    const sourceNode = stmt.source as AstNode;
-    const mod = String(sourceNode.value);
-    const quote = detectQuote(
-      source.slice(getNodeStart(sourceNode), getNodeEnd(sourceNode))
-    );
-    const specifiers = (stmt.specifiers as AstNode[]) ?? [];
-    const declKind = stmt.importKind === 'type' ? 'type' : 'value';
-    const hasDefault = specifiers.some(
-      (s) => s.type === 'ImportDefaultSpecifier'
-    );
-    if (
-      specifiers.length === 0 ||
-      specifiers.some((s) => s.type === 'ImportNamespaceSpecifier') ||
-      (declKind === 'type' && hasDefault)
-    ) {
-      continue;
-    }
-
-    if (
-      mod === 'platejs' ||
-      mod.startsWith('platejs/') ||
-      mod === '@platejs/test/playwright'
-    ) {
-      let defaultLocal: string | undefined;
-      const entries: SpecifierEntry[] = [];
-
-      for (const spec of specifiers) {
-        if (spec.type === 'ImportDefaultSpecifier') {
-          defaultLocal = String((spec.local as AstNode).name);
-        } else if (spec.type === 'ImportSpecifier') {
-          const importedName = getImportedName(spec.imported as AstNode);
-          const localName = String((spec.local as AstNode).name);
-          const specKind =
-            declKind === 'type' || spec.importKind === 'type'
-              ? 'type'
-              : 'value';
-          entries.push({ importKind: specKind, importedName, localName });
-        }
-      }
-
-      const existing = existingTargetImports.get(mod);
-      if (existing) {
-        if (defaultLocal && existing.defaultLocal) continue;
-        if (defaultLocal) existing.defaultLocal = defaultLocal;
-        existing.nodes.push(stmt);
-        existing.stmtEntries.set(stmt, entries);
-      } else {
-        existingTargetImports.set(mod, {
-          addedEntries: [],
-          defaultLocal,
-          nodes: [stmt],
-          quote,
-          stmtEntries: new Map([[stmt, entries]]),
-          touched: false,
-        });
-      }
-    }
-  }
 
   const addImportedEntry = (
     targetModule: string,
@@ -197,24 +109,15 @@ export const runPass1 = (
       const declKind = stmt.importKind === 'type' ? 'type' : 'value';
 
       if (isLegacyUdecodePlateSpecifier(mod)) {
-        diagnostics.push(
-          makeDiagnostic(
-            filePath,
-            stmt,
-            'manual',
-            'v53-legacy-udecode-package',
-            `Legacy "@udecode/plate*" import "${mod}" requires manual migration to platejs v54.`,
-            LEGACY_UDECODE_MIGRATION_HINT
-          )
-        );
-        const todo = buildTodoCommentEdit(
+        recordLegacyUdecodeTodo(
           source,
-          getNodeStart(stmt),
-          false,
-          'v53-legacy-udecode-package',
-          `${mod}: ${LEGACY_UDECODE_MIGRATION_HINT}`
+          stmt,
+          filePath,
+          mod,
+          `Legacy "@udecode/plate*" import "${mod}" requires manual migration to platejs v54.`,
+          diagnostics,
+          todoInsertions
         );
-        if (todo) todoInsertions.push(todo);
         continue;
       }
 
@@ -414,202 +317,37 @@ export const runPass1 = (
       continue;
     }
 
-    if (stmt.type === 'ExportAllDeclaration' && isAstNode(stmt.source)) {
-      const mod = String(stmt.source.value);
-      if (isLegacyUdecodePlateSpecifier(mod)) {
-        diagnostics.push(
-          makeDiagnostic(
-            filePath,
-            stmt,
-            'manual',
-            'v53-legacy-udecode-package',
-            `Legacy "@udecode/plate*" re-export from "${mod}" requires manual migration to platejs v54.`,
-            LEGACY_UDECODE_MIGRATION_HINT
-          )
-        );
-        const todo = buildTodoCommentEdit(
-          source,
-          getNodeStart(stmt),
-          false,
-          'v53-legacy-udecode-package',
-          `${mod}: ${LEGACY_UDECODE_MIGRATION_HINT}`
-        );
-        if (todo) todoInsertions.push(todo);
-      }
+    if (stmt.type === 'ExportAllDeclaration') {
+      rewriteExportAllDeclaration(
+        source,
+        stmt,
+        filePath,
+        diagnostics,
+        todoInsertions
+      );
       continue;
     }
 
-    if (stmt.type === 'ExportNamedDeclaration' && isAstNode(stmt.source)) {
-      const sourceNode = stmt.source;
-      const mod = String(sourceNode.value);
-      if (isLegacyUdecodePlateSpecifier(mod)) {
-        diagnostics.push(
-          makeDiagnostic(
-            filePath,
-            stmt,
-            'manual',
-            'v53-legacy-udecode-package',
-            `Legacy "@udecode/plate*" re-export from "${mod}" requires manual migration to platejs v54.`,
-            LEGACY_UDECODE_MIGRATION_HINT
-          )
-        );
-        const todo = buildTodoCommentEdit(
-          source,
-          getNodeStart(stmt),
-          false,
-          'v53-legacy-udecode-package',
-          `${mod}: ${LEGACY_UDECODE_MIGRATION_HINT}`
-        );
-        if (todo) todoInsertions.push(todo);
-        continue;
-      }
-      if (!isLegacyScopedSpecifier(mod)) continue;
-
-      const quote = detectQuote(
-        source.slice(getNodeStart(sourceNode), getNodeEnd(sourceNode))
+    if (stmt.type === 'ExportNamedDeclaration') {
+      rewriteExportNamedDeclaration(
+        source,
+        stmt,
+        filePath,
+        edits,
+        diagnostics,
+        todoInsertions
       );
-      const specifiers = (stmt.specifiers as AstNode[]) ?? [];
-      const declKind = stmt.exportKind === 'type' ? 'type' : 'value';
-      const grouped = new Map<string, SpecifierEntry[]>();
-      const kept: SpecifierEntry[] = [];
-
-      for (const spec of specifiers) {
-        if (spec.type !== 'ExportSpecifier') continue;
-        const importedName = getImportedName(spec.local as AstNode);
-        const exportedName = getImportedName(spec.exported as AstNode);
-        const kind: 'type' | 'value' =
-          declKind === 'type' || spec.exportKind === 'type' ? 'type' : 'value';
-
-        const renameRule = V53_TO_V54_SYMBOL_RENAMES[`${mod}#${importedName}`];
-        if (renameRule) {
-          const list = grouped.get(renameRule.targetModule) ?? [];
-          list.push({
-            importKind: renameRule.isTypeOnly ? 'type' : kind,
-            importedName: renameRule.targetName,
-            localName: exportedName,
-          });
-          grouped.set(renameRule.targetModule, list);
-          continue;
-        }
-
-        const mapped = V53_TO_V54_MODULE_MAP[mod];
-        if (mapped) {
-          const list = grouped.get(mapped) ?? [];
-          list.push({
-            importKind: kind,
-            importedName,
-            localName: exportedName,
-          });
-          grouped.set(mapped, list);
-          continue;
-        }
-
-        kept.push({ importKind: kind, importedName, localName: exportedName });
-      }
-
-      if (grouped.size > 0) {
-        const rendered = [...grouped.entries()]
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([targetMod, list]) =>
-            formatExportDeclaration(targetMod, list, quote)
-          );
-        if (kept.length > 0) {
-          rendered.push(formatExportDeclaration(mod, kept, quote));
-        }
-        edits.push({
-          end: getNodeEnd(stmt),
-          replacement: rendered.join('\n'),
-          start: getNodeStart(stmt),
-        });
-      }
-
-      if (kept.length > 0) {
-        const manualReason =
-          V53_TO_V54_MANUAL_MODULES[mod] ??
-          `Legacy package "${mod}" has no direct v54 subpath.`;
-        diagnostics.push(
-          makeDiagnostic(
-            filePath,
-            stmt,
-            'manual',
-            'v53-manual-package',
-            `Manual migration required for re-export from "${mod}".`,
-            manualReason
-          )
-        );
-      }
     }
   }
 
-  for (const [mod, existing] of existingTargetImports) {
-    if (!existing.touched) continue;
-    const allEntries: SpecifierEntry[] = [];
-    for (const node of existing.nodes) {
-      allEntries.push(...(existing.stmtEntries.get(node) ?? []));
-    }
-    allEntries.push(...existing.addedEntries);
-
-    const primaryNode = existing.nodes[0];
-    if (!primaryNode) continue;
-
-    if (allEntries.length === 0 && !existing.defaultLocal) {
-      for (const node of existing.nodes) {
-        edits.push({
-          end: statementDeleteEnd(source, getNodeEnd(node)),
-          replacement: '',
-          start: getNodeStart(node),
-        });
-      }
-    } else {
-      edits.push({
-        end: getNodeEnd(primaryNode),
-        replacement: formatImportDeclaration(mod, allEntries, existing.quote, {
-          defaultLocal: existing.defaultLocal,
-        }),
-        start: getNodeStart(primaryNode),
-      });
-      for (const extraNode of existing.nodes.slice(1)) {
-        edits.push({
-          end: statementDeleteEnd(source, getNodeEnd(extraNode)),
-          replacement: '',
-          start: getNodeStart(extraNode),
-        });
-      }
-    }
-  }
-
-  if (newTargetImports.size > 0) {
-    const newLines = [...newTargetImports.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([mod, bucket]) =>
-        formatImportDeclaration(mod, bucket.entries, bucket.quote)
-      )
-      .join('\n');
-
-    const firstImport = firstLegacyImportNode
-      ? firstLegacyImportNode
-      : body.find((s) => s.type === 'ImportDeclaration');
-    const anchorOffset = firstImport ? getNodeStart(firstImport) : 0;
-
-    const existingAtAnchorIndex = edits.findIndex(
-      (e) => e.start === anchorOffset && e.replacement === ''
-    );
-    const existingAtAnchor =
-      existingAtAnchorIndex === -1 ? undefined : edits[existingAtAnchorIndex];
-    if (existingAtAnchor) {
-      edits[existingAtAnchorIndex] = {
-        end: existingAtAnchor.end,
-        replacement: `${newLines}\n`,
-        start: existingAtAnchor.start,
-      };
-    } else {
-      edits.push({
-        end: anchorOffset,
-        replacement: `${newLines}\n`,
-        start: anchorOffset,
-      });
-    }
-  }
+  flushTargetImports(
+    source,
+    body,
+    firstLegacyImportNode,
+    existingTargetImports,
+    newTargetImports,
+    edits
+  );
 
   collectIdentifierRenameEdits(program, localRenames, edits, {
     includeJsx: true,
