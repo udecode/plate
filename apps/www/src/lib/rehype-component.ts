@@ -12,6 +12,7 @@ import { highlightFiles } from './highlight-code';
 import {
   createFileTreeForRegistryItemFiles,
   fixImport,
+  formatRegistryTargetPath,
   getAllDependencies,
   getNodeAttributeByName,
   getRegistryDefinition,
@@ -139,12 +140,12 @@ export function rehypeComponent() {
 
               const file = normalizeRegistryFilePath(sourcePath);
               const language = path.extname(file).slice(1) || 'tsx';
-              const displayTitle = (
+              const displayTitle = formatRegistryTargetPath(
                 titleAttr ??
-                targetPath ??
-                sourcePath.replace(/^src\/registry\//, '') ??
-                path.basename(file)
-              ).replace(/^@(?=(?:components|hooks|lib|ui)\/)/, '');
+                  targetPath ??
+                  sourcePath.replace(/^src\/registry\//, '') ??
+                  path.basename(file)
+              );
 
               let source = fs.readFileSync(file, 'utf-8');
               source = fixImport(source);

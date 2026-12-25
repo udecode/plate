@@ -518,6 +518,12 @@ async function getFileContent(file: RegistryItemFile) {
   return fixImport(raw);
 }
 
+const REGISTRY_TARGET_ALIAS_PREFIX = /^@(?=(?:components|hooks|lib|ui)\/)/;
+
+export function formatRegistryTargetPath(target: string) {
+  return target.replace(REGISTRY_TARGET_ALIAS_PREFIX, '');
+}
+
 function getFileTarget(file: RegistryItemFile) {
   let { target } = file;
 
@@ -541,7 +547,7 @@ function getFileTarget(file: RegistryItemFile) {
     }
   }
 
-  return target ?? '';
+  return formatRegistryTargetPath(target ?? '');
 }
 
 function fixFilePaths(files: RegistryItem['files']) {
