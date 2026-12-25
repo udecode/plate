@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, join, matchesGlob } from 'node:path';
+import { basename, dirname, join, matchesGlob, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -75,9 +75,42 @@ const DOTTED_TOKEN = /[\w.-]+\.[\w.-]+/gu;
 export const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 const namePattern = (paths) =>
   new RegExp(
-    `(?<![\\w.-])(?:${paths.map((path) => literal(basename(path))).join('|')})`,
+    `(?<![\\w.-])(?:${[...new Set(paths.map((path) => basename(path)))].map(literal).join('|')})(?![\\w.-])`,
     'u'
   );
+const PATH_PREFIX_CHAR = /[\w./-]/u;
+const pathMatcher = (paths) => {
+  const byBase = new Map();
+  for (const target of paths) {
+    const name = basename(target);
+    const list = byBase.get(name);
+    if (list) list.push(target);
+    else byBase.set(name, [target]);
+  }
+  return (hit) => {
+    const hitDir = dirname(hit);
+    return (match, text) => {
+      const candidates = byBase.get(match[0]);
+      if (!candidates) return false;
+      let start = match.index;
+      while (start > 0 && PATH_PREFIX_CHAR.test(text[start - 1])) start -= 1;
+      const rawPrefix = text.slice(start, match.index);
+      if (!rawPrefix.endsWith('/')) return true;
+      const token = `${rawPrefix}${match[0]}`;
+      if (rawPrefix.startsWith('./') || rawPrefix.startsWith('../')) {
+        const fromHit = posix.normalize(posix.join(hitDir, token));
+        const fromRoot = posix.normalize(token);
+        return candidates.some(
+          (target) => target === fromHit || target === fromRoot
+        );
+      }
+      const clean = posix.normalize(token.replace(/^\/+/u, ''));
+      return candidates.some(
+        (target) => target === clean || target.endsWith(`/${clean}`)
+      );
+    };
+  };
+};
 let reachIndexCache;
 const reachIndex = () => {
   if (reachIndexCache) return reachIndexCache;
@@ -238,10 +271,13 @@ export const toolingReach = (file) => {
   let level = [file];
   while (level.length > 0) {
     const pattern = namePattern(level);
+    const acceptLevel = pathMatcher(level);
     const carriers = level.filter((path) => typeCarriers.has(path));
     const carrierPattern = carriers.length > 0 ? namePattern(carriers) : null;
+    const acceptCarrier = carriers.length > 0 ? pathMatcher(carriers) : null;
     const hits = hitsFor(level, pattern);
-    const named = (hit) => mentionsOutsideComments(join(root, hit), pattern);
+    const named = (hit) =>
+      mentionsOutsideComments(join(root, hit), pattern, acceptLevel(hit));
     const importsData = (hit) => {
       try {
         return dataImport.test(readFileSync(join(root, hit), 'latin1'));
@@ -251,7 +287,11 @@ export const toolingReach = (file) => {
     };
     const namesCarrier = (hit) =>
       carrierPattern !== null &&
-      mentionsOutsideComments(join(root, hit), carrierPattern);
+      mentionsOutsideComments(
+        join(root, hit),
+        carrierPattern,
+        acceptCarrier(hit)
+      );
     const carriesTypes = first && dataImport ? importsData : namesCarrier;
     level = [];
     for (const hit of hits) {

@@ -203,15 +203,16 @@ const certainlyCode = (text, index) => {
  * TypeScript comments come from Babel and shell comments from whole `#`
  * lines; every other file is all code, so a JSON config's mention counts.
  */
-export const mentionsOutsideComments = (filename, pattern) => {
+export const mentionsOutsideComments = (filename, pattern, accept) => {
   const text = fs.readFileSync(filename, 'utf-8');
   const flags = pattern.flags.includes('g')
     ? pattern.flags
     : `${pattern.flags}g`;
-  const indexes = Array.from(
-    text.matchAll(new RegExp(pattern.source, flags)),
-    (match) => match.index
-  );
+  const matches = Array.from(
+    text.matchAll(new RegExp(pattern.source, flags))
+  ).filter((match) => !accept || accept(match, text));
+  if (matches.length === 0) return false;
+  const indexes = matches.map((match) => match.index);
   if (
     /\.[cm]?[jt]sx?$/u.test(filename) &&
     indexes.some((index) => certainlyCode(text, index))
