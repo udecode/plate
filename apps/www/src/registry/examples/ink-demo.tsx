@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  MessageSquareTextIcon,
+  PanelRightIcon,
   PauseIcon,
   PlayIcon,
   RotateCcwIcon,
@@ -246,7 +246,7 @@ function InkDemoEditor({
                 onClick={chat.toggle}
                 tooltip={chatLabel}
               >
-                <MessageSquareTextIcon />
+                <PanelRightIcon />
                 <span className="max-sm:hidden">Agent</span>
               </ToolbarButton>
               <ToolbarButton

@@ -5,7 +5,7 @@ import {
   BoldIcon,
   Code2Icon,
   ItalicIcon,
-  MessageSquareTextIcon,
+  PanelRightIcon,
   UnderlineIcon,
 } from 'lucide-react';
 import {
@@ -256,7 +256,7 @@ function AIDemoToolbar({
           pressed={chatOpen}
           tooltip={chatLabel}
         >
-          <MessageSquareTextIcon />
+          <PanelRightIcon />
           Agent
         </ToolbarButton>
       </div>

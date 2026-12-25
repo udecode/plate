@@ -1,7 +1,7 @@
 'use client';
 
 import { IconMenu3 } from '@tabler/icons-react';
-import { ArrowUpIcon } from 'lucide-react';
+import { ArrowUpIcon, ChevronDownIcon } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -131,6 +131,78 @@ function scrollToTop() {
   });
 }
 
+function MobileTocScrollList({
+  activeHeading,
+  onSelect,
+  visibleToc,
+}: {
+  activeHeading: string | null;
+  onSelect: () => void;
+  visibleToc: Array<{
+    depth: number;
+    url: string;
+    title?: React.ReactNode;
+  }>;
+}) {
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [hasMoreBelow, setHasMoreBelow] = React.useState(false);
+
+  const measure = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const next =
+      el.scrollHeight - el.clientHeight > 2 &&
+      el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+
+    setHasMoreBelow((prev) => (prev === next ? prev : next));
+  }, []);
+
+  React.useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [measure]);
+
+  return (
+    <div className="relative">
+      <div
+        ref={scrollRef}
+        className="max-h-[min(56dvh,calc(var(--radix-dropdown-menu-content-available-height)-0.5rem))] overflow-y-auto overscroll-contain p-1"
+        onScroll={measure}
+      >
+        {visibleToc.map((item) => (
+          <DropdownMenuItem
+            key={item.url}
+            asChild
+            className="min-h-10 px-3 py-2 text-base leading-snug font-normal whitespace-normal data-[active=true]:font-medium data-[depth=3]:pl-6 sm:min-h-8 sm:px-2 sm:py-1.5 sm:text-sm"
+            data-active={item.url === `#${activeHeading}`}
+            data-depth={item.depth}
+            onClick={onSelect}
+          >
+            <a href={item.url}>{item.title}</a>
+          </DropdownMenuItem>
+        ))}
+      </div>
+      {hasMoreBelow ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 flex h-10 items-end justify-center bg-linear-to-t from-popover via-popover/90 to-transparent pb-1.5"
+        >
+          <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function DocsTableOfContents({
   className,
   toc,
@@ -199,22 +271,16 @@ export function DocsTableOfContents({
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="start"
-          className="no-scrollbar max-h-[70dvh] w-56 max-w-[calc(100vw-2rem)] animate-none! rounded-lg p-1 shadow-none sm:w-auto sm:min-w-44"
+          className="w-56 max-w-[calc(100vw-2rem)] animate-none! overflow-hidden rounded-lg p-0 shadow-none sm:w-auto sm:min-w-44"
           collisionPadding={16}
         >
-          {visibleToc.map((item) => (
-            <DropdownMenuItem
-              key={item.url}
-              asChild
-              className="min-h-10 px-3 py-2 text-base leading-snug font-normal whitespace-normal data-[depth=3]:pl-6 sm:min-h-8 sm:px-2 sm:py-1.5 sm:text-sm"
-              onClick={() => {
-                setOpen(false);
-              }}
-              data-depth={item.depth}
-            >
-              <a href={item.url}>{item.title}</a>
-            </DropdownMenuItem>
-          ))}
+          <MobileTocScrollList
+            activeHeading={activeHeading}
+            onSelect={() => {
+              setOpen(false);
+            }}
+            visibleToc={visibleToc}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
     );
