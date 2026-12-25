@@ -22,6 +22,7 @@ export const steps = [
       'tooling/scripts/check-vnext-dag.mjs',
       'tooling/scripts/vnext-dag/',
       'tooling/scripts/verify-vnext-benchmarks.mjs',
+      'tooling/scripts/vnext-wavea-bundles.mjs',
       'tooling/scripts/vnext-esbuild.mjs',
       'tooling/scripts/vnext-esbuild/',
       'tooling/scripts/vnext-ratchet.json'
@@ -333,6 +334,7 @@ export const steps = [
       'packages/platejs/scripts/subpath-source-map.json',
       'tooling/entrypoints/',
       'tooling/scripts/entrypoint-imports-scan.mjs',
+      'tooling/scripts/entrypoint-owners.mjs',
       'tooling/scripts/migrate-platejs-entrypoint-imports.mjs'
     ),
     key: [],

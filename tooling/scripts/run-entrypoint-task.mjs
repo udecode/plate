@@ -31,6 +31,7 @@ import {
   readRecordedTestTimes,
   resolveBunBin,
   resolveBunTestTranspilerCacheDir,
+  resolveVitestCommand,
 } from './entrypoint-task-runner.mjs';
 import {
   createMockModuleDetector,
@@ -273,9 +274,7 @@ const runTests = async (
 
     if (vitestFiles.length === 0) continue;
 
-    queueBatch(path.join(packageRoot, suite.config), 'pnpm', [
-      'exec',
-      'vitest',
+    const vitestCommand = resolveVitestCommand(packageRoot, repoRoot, [
       'run',
       '--config',
       `./${suite.config}`,
@@ -285,6 +284,11 @@ const runTests = async (
       ...suite.args,
       ...vitestFiles,
     ]);
+    queueBatch(
+      path.join(packageRoot, suite.config),
+      vitestCommand.executable,
+      vitestCommand.args
+    );
   }
 
   return executeBatchesWithSlotPool(batches, poolCapacity);

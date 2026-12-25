@@ -45,7 +45,7 @@ const isPackageAuxDir = (pkg, file) =>
   file.startsWith(`packages/${pkg}/scripts/`) ||
   file.startsWith(`packages/${pkg}/type-tests/`);
 const turboRunCommand = (tasks, filter, fallbackCores) =>
-  `pnpm turbo run ${tasks} --filter=${filter} --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
+  `./node_modules/.bin/turbo run ${tasks} --filter=${filter} --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
 const partitionTasks = (pkg, partitions) =>
   partitions
     .filter(
@@ -67,8 +67,17 @@ export const isPackageCodeOrConfig = (pkg) => (file) =>
   !file.startsWith(`packages/${pkg}/test/`) &&
   !TEST.test(file) &&
   !PROSE.test(file);
-export const turboPackageTestCommand = (filter, fallbackCores) =>
-  turboRunCommand('test', filter, fallbackCores);
+export const turboPackageTestCommand = (filter, fallbackCores) => {
+  const definition = entrypointDags[filter];
+  if (definition) {
+    const partitions = Object.keys(definition.taskPartitions).sort((a, b) =>
+      a === 'root' ? -1 : b === 'root' ? 1 : a.localeCompare(b)
+    );
+    const tasks = partitionTasks(filter, partitions);
+    if (tasks) return turboRunCommand(tasks, filter, fallbackCores);
+  }
+  return turboRunCommand('test', filter, fallbackCores);
+};
 const SHARED_PLATEJS_PREFIXES = [
   'packages/platejs/package.json',
   'packages/platejs/turbo.json',

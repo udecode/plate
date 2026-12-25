@@ -62,19 +62,21 @@ export const createDeviceTraceSession = (
     const made = (await act()) ?? step;
 
     let last = seqStart - 1;
-    let quietSince = Date.now();
-    const deadline = Date.now() + 4000;
+    if (root) {
+      let quietSince = Date.now();
+      const deadline = Date.now() + 4000;
 
-    while (Date.now() < deadline) {
-      await sleep(100);
+      while (Date.now() < deadline) {
+        await sleep(100);
 
-      const seq = await lastSeq();
+        const seq = await lastSeq();
 
-      if (seq !== last) {
-        last = seq;
-        quietSince = Date.now();
-      } else if (Date.now() - quietSince >= 400) {
-        break;
+        if (seq !== last) {
+          last = seq;
+          quietSince = Date.now();
+        } else if (Date.now() - quietSince >= 400) {
+          break;
+        }
       }
     }
 

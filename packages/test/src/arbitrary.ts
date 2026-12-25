@@ -1,10 +1,4 @@
-import type {
-  Descendant,
-  EditorJsonValue,
-  ElementNode,
-  TextNode,
-  Value,
-} from 'platejs';
+import type { Descendant, EditorJsonValue, ElementNode, Value } from 'platejs';
 import type {
   EditorSchemaContract,
   EditorSchemaContractContentProgram,
@@ -15,15 +9,13 @@ import {
   type ContractProperty,
   type EditorArbitraryOptions,
   type GenerationState,
-  SAMPLE_WORDS,
   applyProperties,
   createContractIndex,
   createSeededRandom,
   gridRole,
-  isDeepEqual,
-  pickFrom,
   pickInt,
 } from './arbitrary-schema';
+import { generateTextChildren, generateTextLeaf } from './arbitrary-text';
 
 export type {
   EditorArbitraryOptions,
@@ -54,114 +46,6 @@ export const createEditorArbitrary = (
   const propertyValues = options.propertyValues ?? {};
   const { elementsByType, pickElementType, propertiesById, textPropsByParent } =
     createContractIndex(contract);
-
-  const generateTextLeaf = (
-    parentElement: EditorSchemaContractElement | null,
-    text: string,
-    allowMarks: boolean,
-    state: GenerationState
-  ): TextNode => {
-    const leaf: Record<string, unknown> = { text };
-
-    if (allowMarks && text.length > 0 && parentElement) {
-      const allowedProps = textPropsByParent.get(parentElement.type) ?? [];
-
-      applyProperties(
-        leaf,
-        allowedProps,
-        new Set(),
-        parentElement.type,
-        'text',
-        parentElement.behavior.contentMarks !== false,
-        state
-      );
-    }
-
-    return leaf as TextNode;
-  };
-
-  const generateTextChildren = (
-    parentElement: EditorSchemaContractElement | null,
-    program: EditorSchemaContractContentProgram,
-    depth: number,
-    state: GenerationState
-  ): Descendant[] => {
-    const inlineTypes = program.allowedElementTypes.filter((type) => {
-      const child = elementsByType.get(type);
-
-      return child !== undefined && child.behavior.inline;
-    });
-    const maxCount =
-      program.max !== null
-        ? Math.min(program.max, state.maxChildren)
-        : state.maxChildren;
-    const minCount = Math.max(1, program.min);
-    const preferShallow = depth >= state.maxDepth;
-
-    if (
-      !preferShallow &&
-      inlineTypes.length > 0 &&
-      maxCount >= 3 &&
-      state.random() < 0.3
-    ) {
-      const inlineType = pickFrom(state.random, inlineTypes);
-      const inlineElement = generateElement(
-        inlineType,
-        depth + 1,
-        state,
-        undefined,
-        undefined
-      );
-
-      if (inlineElement) {
-        return [
-          generateTextLeaf(
-            parentElement,
-            pickFrom(state.random, SAMPLE_WORDS),
-            true,
-            state
-          ),
-          inlineElement,
-          generateTextLeaf(
-            parentElement,
-            pickFrom(state.random, SAMPLE_WORDS),
-            false,
-            state
-          ),
-        ];
-      }
-    }
-
-    const leafCount = pickInt(
-      state.random,
-      minCount,
-      Math.max(minCount, Math.min(2, maxCount))
-    );
-    const leaves: TextNode[] = [];
-
-    for (let index = 0; index < leafCount; index += 1) {
-      const word = pickFrom(state.random, SAMPLE_WORDS);
-      const text = index === 0 ? word : ` ${word}`;
-      const leaf = generateTextLeaf(parentElement, text, true, state);
-
-      if (leaves.length > 0) {
-        const prev = leaves.at(-1)!;
-        const { text: _prevText, ...prevMarks } = prev;
-        const { text: _nextText, ...nextMarks } = leaf;
-
-        if (isDeepEqual(prevMarks, nextMarks)) {
-          leaves[leaves.length - 1] = {
-            ...prev,
-            text: `${prev.text}${leaf.text}`,
-          };
-          continue;
-        }
-      }
-      leaves.push(leaf);
-    }
-
-    return leaves;
-  };
 
   const generateChildrenForProgram = (
     parentElement: EditorSchemaContractElement | null,
@@ -209,7 +93,15 @@ export const createEditorArbitrary = (
     });
 
     if (program.allowsText && blockTypes.length === 0) {
-      return generateTextChildren(parentElement, program, depth, state);
+      return generateTextChildren(
+        elementsByType,
+        textPropsByParent,
+        generateElement,
+        parentElement,
+        program,
+        depth,
+        state
+      );
     }
 
     const preferShallow = depth >= state.maxDepth;
@@ -235,7 +127,15 @@ export const createEditorArbitrary = (
             );
 
     if (program.allowsText && preferShallow && minCount <= 1) {
-      return generateTextChildren(parentElement, program, depth, state);
+      return generateTextChildren(
+        elementsByType,
+        textPropsByParent,
+        generateElement,
+        parentElement,
+        program,
+        depth,
+        state
+      );
     }
 
     const defaultType =
@@ -270,7 +170,9 @@ export const createEditorArbitrary = (
     }
 
     if (children.length === 0 && program.allowsText) {
-      return [generateTextLeaf(parentElement, '', false, state)];
+      return [
+        generateTextLeaf(textPropsByParent, parentElement, '', false, state),
+      ];
     }
 
     return children;
@@ -309,13 +211,7 @@ export const createEditorArbitrary = (
       state
     );
 
-    if (spec.behavior.void) {
-      node.children = [{ text: '' }];
-
-      return node as ElementNode;
-    }
-
-    if (!spec.content) {
+    if (spec.behavior.void || !spec.content) {
       node.children = [{ text: '' }];
 
       return node as ElementNode;

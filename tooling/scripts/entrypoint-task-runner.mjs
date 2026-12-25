@@ -16,6 +16,14 @@ export const resolveBunBin = (repoRoot) => {
   return existsSync(repoBun) ? repoBun : 'bun';
 };
 
+export const resolveVitestCommand = (packageRoot, repoRoot, args) => {
+  for (const dir of [packageRoot, repoRoot]) {
+    const bin = path.join(dir, 'node_modules/.bin/vitest');
+    if (existsSync(bin)) return { args, executable: bin };
+  }
+  return { args: ['exec', 'vitest', ...args], executable: 'pnpm' };
+};
+
 // Bun gives a module its test globals when it transpiles it, and reuses a
 // transpile a plain `bun` run cached for a file over 4 KB. Keeping a cache
 // directory used only by `bun test` avoids plain-vs-test cache poisoning

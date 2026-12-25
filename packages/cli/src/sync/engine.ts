@@ -9,12 +9,15 @@ import {
   writeFileAtomic,
 } from '../shared/safe-path';
 import { loadProjectEnv } from '../shared/secure-fetch';
-import { createUnifiedDiff, mergeThreeWay } from '../shared/unified-diff';
+import {
+  type PlannedSyncFile,
+  type PreflightSyncPaths,
+  reconcilePlannedFile,
+} from './reconcile';
 import {
   loadRegistryItem,
   readOptionalComponentsJson,
   readOptionalState,
-  readOptionalText,
   resolveItemSource,
 } from './registry-source';
 import {
@@ -25,11 +28,9 @@ import {
   type SyncRegistryResult,
   type TrackedItemSource,
   type UiSyncFileReport,
-  type UiSyncFileStatus,
   type UiSyncStateV1,
 } from './schemas';
 import {
-  matchesShadcnStrippedLeadingTrivia,
   resolveAliases,
   resolveAtAliasPrefix,
   resolveRegistryTargetPath,
@@ -40,21 +41,6 @@ const namespaceOf = (spec: string): string | null => {
   const match = /^(@[a-z0-9-]+)\//.exec(spec);
   return match ? match[1] : null;
 };
-
-const localMatchesReference = (
-  relPath: string,
-  localContent: string,
-  localHash: string,
-  referenceContent: string | null,
-  referenceHash: string | null
-): boolean =>
-  (referenceHash !== null && localHash === referenceHash) ||
-  (referenceContent !== null &&
-    matchesShadcnStrippedLeadingTrivia(
-      relPath,
-      localContent,
-      referenceContent
-    ));
 
 export async function syncRegistryItems(
   options: SyncRegistryOptions
@@ -161,12 +147,7 @@ export async function syncRegistryItems(
   }
 
   const aliases = resolveAliases(componentsConfig, atPrefix);
-  const planned: Array<{
-    content: string;
-    itemSpecifier: string;
-    relPath: string;
-    upstreamHash: string;
-  }> = [];
+  const planned: PlannedSyncFile[] = [];
 
   for (const { item, specifier } of loadedItems) {
     for (const file of item.files) {
@@ -195,7 +176,7 @@ export async function syncRegistryItems(
   assertNoPathCollisions(planned.map((entry) => entry.relPath));
 
   // Preflight all target, base, and review symlink checks before writing any byte to disk.
-  const preflightPaths = await Promise.all(
+  const preflightPaths: PreflightSyncPaths[] = await Promise.all(
     planned.map(async (entry) => ({
       baseAbs: await assertNoSymlinkChainUnderCanonicalRoot(
         baseRoot,
@@ -220,173 +201,17 @@ export async function syncRegistryItems(
   const dryRun = Boolean(options.check || options.dryRun);
 
   for (let i = 0; i < planned.length; i += 1) {
-    const entry = planned[i];
-    const { baseAbs, destAbs, patchAbs, upstreamAbs } = preflightPaths[i];
-    const localContent = await readOptionalText(destAbs);
-    const localHash = localContent === null ? null : sha256Hex(localContent);
-    const recordedBase = existingState?.files[entry.relPath];
-    const baseHash = recordedBase?.sha256 ?? null;
-    const rawBaseContent = baseHash ? await readOptionalText(baseAbs) : null;
-    const baseContent =
-      rawBaseContent !== null &&
-      baseHash !== null &&
-      sha256Hex(rawBaseContent) === baseHash
-        ? rawBaseContent
-        : null;
-
-    let status: UiSyncFileStatus;
-    let diffText = '';
-    let patchPath: string | undefined;
-    let upstreamPath: string | undefined;
-
-    if (localContent === null || localHash === null) {
-      status = 'added';
-      if (!dryRun) {
-        await writeFileAtomic(destAbs, entry.content);
-        await writeFileAtomic(baseAbs, entry.content);
-      }
-      nextFilesState[entry.relPath] = {
-        item: entry.itemSpecifier,
-        sha256: entry.upstreamHash,
-      };
-    } else if (
-      localMatchesReference(
-        entry.relPath,
-        localContent,
-        localHash,
-        entry.content,
-        entry.upstreamHash
-      )
-    ) {
-      status = baseHash === entry.upstreamHash ? 'unchanged' : 'synced';
-      if (!dryRun && baseHash !== entry.upstreamHash) {
-        await writeFileAtomic(baseAbs, entry.content);
-        await fs.rm(upstreamAbs, { force: true }).catch(() => undefined);
-        await fs.rm(patchAbs, { force: true }).catch(() => undefined);
-      }
-      nextFilesState[entry.relPath] = {
-        item: entry.itemSpecifier,
-        sha256: entry.upstreamHash,
-      };
-    } else if (baseHash !== null && entry.upstreamHash === baseHash) {
-      status = 'unchanged';
-      nextFilesState[entry.relPath] = {
-        item: entry.itemSpecifier,
-        sha256: baseHash,
-      };
-    } else if (
-      baseHash !== null &&
-      localMatchesReference(
-        entry.relPath,
-        localContent,
-        localHash,
-        baseContent,
-        baseHash
-      )
-    ) {
-      status = 'updated';
-      if (options.diff) {
-        diffText = createUnifiedDiff(
-          entry.relPath,
-          localContent,
-          entry.content
-        );
-      }
-      if (!dryRun) {
-        await writeFileAtomic(destAbs, entry.content);
-        await writeFileAtomic(baseAbs, entry.content);
-        await fs.rm(upstreamAbs, { force: true }).catch(() => undefined);
-        await fs.rm(patchAbs, { force: true }).catch(() => undefined);
-      }
-      nextFilesState[entry.relPath] = {
-        item: entry.itemSpecifier,
-        sha256: entry.upstreamHash,
-      };
-    } else {
-      const reviewedUpstream = options.accept
-        ? await readOptionalText(upstreamAbs)
-        : null;
-      const canAcceptReviewed =
-        Boolean(options.accept) &&
-        reviewedUpstream !== null &&
-        sha256Hex(reviewedUpstream) === entry.upstreamHash;
-
-      if (canAcceptReviewed) {
-        status = 'synced';
-        if (!dryRun) {
-          await writeFileAtomic(baseAbs, entry.content);
-          await fs.rm(upstreamAbs, { force: true }).catch(() => undefined);
-          await fs.rm(patchAbs, { force: true }).catch(() => undefined);
-        }
-        nextFilesState[entry.relPath] = {
-          item: entry.itemSpecifier,
-          sha256: entry.upstreamHash,
-        };
-      } else {
-        const merged =
-          baseContent !== null
-            ? mergeThreeWay(baseContent, localContent, entry.content)
-            : { ok: false as const };
-
-        if (merged.ok) {
-          status = 'merged';
-          if (options.diff) {
-            diffText = createUnifiedDiff(
-              entry.relPath,
-              localContent,
-              merged.content
-            );
-          }
-          if (!dryRun) {
-            await writeFileAtomic(destAbs, merged.content);
-            await writeFileAtomic(baseAbs, entry.content);
-            await fs.rm(upstreamAbs, { force: true }).catch(() => undefined);
-            await fs.rm(patchAbs, { force: true }).catch(() => undefined);
-          }
-          nextFilesState[entry.relPath] = {
-            item: entry.itemSpecifier,
-            sha256: entry.upstreamHash,
-          };
-        } else {
-          status = 'review';
-          if (baseContent !== null) {
-            diffText = createUnifiedDiff(
-              entry.relPath,
-              baseContent,
-              entry.content
-            );
-          } else if (options.diff) {
-            diffText = createUnifiedDiff(
-              entry.relPath,
-              localContent ?? '',
-              entry.content
-            );
-          }
-
-          upstreamPath = path.relative(cwd, upstreamAbs).replaceAll('\\', '/');
-          const hasPatch = baseContent !== null && diffText.length > 0;
-          if (hasPatch) {
-            patchPath = path.relative(cwd, patchAbs).replaceAll('\\', '/');
-          }
-
-          if (!dryRun) {
-            await writeFileAtomic(upstreamAbs, entry.content);
-            if (hasPatch) {
-              await writeFileAtomic(patchAbs, diffText);
-            }
-          }
-        }
-      }
-    }
-
-    reports.push({
-      diff: options.diff ? diffText : undefined,
-      item: entry.itemSpecifier,
-      path: entry.relPath,
-      patchPath,
-      status,
-      upstreamPath,
-    });
+    reports.push(
+      await reconcilePlannedFile({
+        cwd,
+        dryRun,
+        entry: planned[i],
+        existingState,
+        nextFilesState,
+        options,
+        paths: preflightPaths[i],
+      })
+    );
   }
 
   const changed = reports.some(
