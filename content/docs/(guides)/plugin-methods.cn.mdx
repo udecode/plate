@@ -208,10 +208,8 @@ update 方法用 `txLocate`、`locateAt` 和 `txSelection` 做同样的声明：
 ```ts title="highlight-plugin.ts" showLineNumbers
 import {
   definePlugin,
-  locateAt,
-  txLocate,
-  txSelection,
   type Location, marksAdd, nodesUnset, selectionCollapse } from 'platejs';
+import { locateAt, txLocate, txSelection } from 'platejs/core';
 
 export const HighlightPlugin = definePlugin({ key: 'highlight', build() { return []; } });
 ```
@@ -336,18 +334,18 @@ export const AppGridPlugins = [
 或添加 Plate-only behavior。应用用户不为设置 component 而插入转换。
 
 ```tsx title="script-plugin.tsx" showLineNumbers
-import { BaseScriptPlugin } from 'platejs';
+import { ScriptPlugin as CoreScriptPlugin } from 'platejs';
 import { EditorLeaf, markView, withReactExtensions } from 'platejs/react';
 
-export const ScriptPlugin = withReactExtensions(BaseScriptPlugin, () => [markView({ component: (props) => (
+export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [markView({ component: (props) => (
     <EditorLeaf
       {...props}
       as={props.leaf['script'] === 'sub' ? 'sub' : 'sup'}
     >
       {props.children}
     </EditorLeaf>
-  ), mark: BaseScriptPlugin.key })]);
+  ), mark: CoreScriptPlugin.key })]);
 ```
 
 package 的 React owner 发布 `ScriptPlugin`；static/RSC 代码可直接在
-`BaseScriptPlugin` 上绑定 server-safe component，无需导入 `platejs/react`。
+`ScriptPlugin` 上绑定 server-safe component，无需导入 `platejs/react`。

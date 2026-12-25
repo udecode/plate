@@ -3,7 +3,6 @@
 import { cn } from 'cn';
 import { ChevronRightIcon } from 'lucide-react';
 import {
-  BaseDetailsPlugin,
   DetailsPlugin,
   DetailsSummaryPlugin,
   detailsSetOpen,
@@ -28,7 +27,7 @@ export function DetailsElement(
   const editor = useEditor();
   const detailsKey = editor.key(element);
   const open = useViewStore(
-    BaseDetailsPlugin,
+    DetailsPlugin,
     (state) =>
       detailsKey !== undefined &&
       (state.openKeys.has(detailsKey) || state.openKeys.has(String(detailsKey)))

@@ -135,7 +135,7 @@ const editor = useCreateEditor({
 });
 ```
 
-`platejs/field` 中的 `readFields` 无需创建编辑器即可检查已保存模板或文档中的所有合法字段，而 `BaseFieldPlugin` 可在服务端无界面运行以执行命令或格式序列化：
+`platejs/field` 中的 `readFields` 无需创建编辑器即可检查已保存模板或文档中的所有合法字段，而 `FieldPlugin` 可在服务端无界面运行以执行命令或格式序列化：
 
 ```ts
 import type { EditorDocumentValue, Value } from 'platejs';
@@ -173,7 +173,7 @@ export const inspectTemplate = (document: EditorDocumentValue | Value) =>
 
 | 属性 | 类型 | 说明 |
 |------|------|------|
-| `type` | `'field'` | 由 `BaseFieldPlugin` 拥有的行内 void 元素。 |
+| `type` | `'field'` | 由 `FieldPlugin` 拥有的行内 void 元素。 |
 | `fieldId` | `string` | 在文档中唯一。新字段获得一个随机的 `nanoid`。 |
 | `kind` | `FieldKind` | `'text'`、`'number'`、`'date'`、`'checkbox'`、`'choice'`、`'multiple'` 或 `'signature'`。必需。 |
 | `role` | `string` | 填写该字段的角色，例如 `'tenant'`。必需。 |
@@ -242,7 +242,7 @@ fillsField({ kind: 'checkbox' }, false); // false
 `insert` 接收字段的设置并返回新字段的 `fieldId`。第二个参数接收节点插入选项，例如 `at` 和 `select`。
 
 ```tsx
-import { BaseFieldPlugin, fieldInsert } from 'platejs/field';
+import { FieldPlugin, fieldInsert } from 'platejs/field';
 
 const fieldId = fieldInsert(editor, {
   kind: 'text',
@@ -333,7 +333,7 @@ editor.update((tx) => {
 `read.conditionTargets(fieldId)` 按文档顺序返回所有没有条件路径指回 `fieldId` 的其他字段，以及该条件已经指向的每个字段（若测试指向自身，也包含该字段本身）。id 不指向任何字段时返回空列表。
 
 ```tsx
-import { BaseFieldPlugin, fieldConditionTargets, fieldList, fieldRead } from 'platejs/field';
+import { FieldPlugin, fieldConditionTargets, fieldList, fieldRead } from 'platejs/field';
 const tenant = fieldRead(editor, tenantId);
 const broken = fieldList(editor).filter((field) => field.problems.length > 0);
 const skipped = fieldList(editor).filter((field) => field.applies === false);
@@ -408,7 +408,7 @@ getPluginStore(editor, FieldPlugin).set({ fillRole: null });
 - 编辑器拒绝除该角色字段上符合的答案或清空答案之外的任何本地提交。输入、粘贴、剪切、拖放、回车和 AI 写入都不会改变文档。被拒绝的更新不会向调用者抛出错误，也不会改变任何内容。
 - 选区、没有 `persist` 的状态字段，以及既不持久化也不同步给其他协作者的副作用都可以通过，因此仍然可以选择和复制。
 - 撤销和重做只撤回该角色自己的答案。撤销在第一个修改了其他内容的步骤处停止，例如作者的编辑，并返回 `{ reason, status: 'blocked' }`。切换角色后的第一个答案会开启一个与之前编辑隔离的新撤销步骤，在正常的历史合并窗口内连续输入会合并进这同一个撤销步骤。
-- 在编辑模板模式（`fillRole: null`）下，当 `BaseLockPlugin` 锁定某个条款时，点击锁定区块内的字段仍会打开答案弹出框以填写其值，同时周围条款和字段设置保持锁定。
+- 在编辑模板模式（`fillRole: null`）下，当 `LockPlugin` 锁定某个条款时，点击锁定区块内的字段仍会打开答案弹出框以填写其值，同时周围条款和字段设置保持锁定。
 - 替换文档，例如 `tx.value.replace` 或加载另一个模板，会被拒绝，重新配置插件也会被拒绝。先加载模板并配置插件，再设置角色，或者先清除角色。
 - 评论可以添加，因为创建评论线程是一个本地副作用。由你的应用决定是否允许在只填写视图中评论。评论会增加一个撤销步骤，撤销会停在这个步骤，因此评论之前的答案无法再撤销。
 
@@ -528,7 +528,7 @@ const { data } = await renderStaticHtml(filled);
 ```ts
 import {
   applyFieldValues,
-  BaseFieldPlugin,
+  FieldPlugin,
   fieldSubmission,
   readFieldAnswers,
   startFieldValues, fieldGetSubmission } from 'platejs/field';
@@ -645,7 +645,7 @@ Pets allowed? <field kind="choice" label="Pets allowed" name="pets_allowed" opti
 
 ## Word
 
-Word 没有字段元素。Word 导出把每个字段的答案写成文本：选择字段为所选选项的标签，`multiple` 字段为所选选项的标签以逗号连接，没有答案的字段为方括号中的标签。无界面导出直接通过 `BaseFieldPlugin` 的 `formats.docx` mapping 保留答案。
+Word 没有字段元素。Word 导出把每个字段的答案写成文本：选择字段为所选选项的标签，`multiple` 字段为所选选项的标签以逗号连接，没有答案的字段为方括号中的标签。无界面导出直接通过 `FieldPlugin` 的 `formats.docx` mapping 保留答案。
 
 ```tsx
 import { exportDocx } from 'platejs/docx';
@@ -664,7 +664,7 @@ const dropped = result.diagnostics.filter(
 
 | API | 包 | 用途 |
 |-----|----|------|
-| `BaseFieldPlugin` | `platejs/field` | 无界面的行内 void 字段插件。 |
+| `FieldPlugin` | `platejs/field` | 无界面的行内 void 字段插件。 |
 | `FieldPlugin` | `platejs/field/react` | React 字段插件。 |
 | `fieldInsert(target, settings, options?)` | `platejs/field` | 插入字段并返回它的 `fieldId`。 |
 | `fieldUpdate(target, fieldId, patch)` | `platejs/field` | 修改字段的设置或值，并把值写入该角色中同名的每个字段。 |
@@ -672,7 +672,7 @@ const dropped = result.diagnostics.filter(
 | `fieldList(editor)` | `platejs/field` | 按阅读顺序返回每个字段及其问题和它是否适用。 |
 | `fieldConditionTargets(editor, fieldId)` | `platejs/field` | 按文档顺序返回 `fieldId` 的条件测试可指向而不形成循环的字段，以及该条件已指向的目标。 |
 | `fieldGetSubmission(editor, role)` | `platejs/field` | 一个角色的字段的值，以 `fieldId` 为键，用于传给 `applyFieldValues`。 |
-| `fillRole` | `BaseFieldPlugin` 状态 | 该编辑器填写时使用的角色，编辑模板时为 `null`。通过 `initialState` 或 `getPluginStore(editor, FieldPlugin).set({ fillRole })` 设置。 |
+| `fillRole` | `FieldPlugin` 状态 | 该编辑器填写时使用的角色，编辑模板时为 `null`。通过 `initialState` 或 `getPluginStore(editor, FieldPlugin).set({ fillRole })` 设置。 |
 | `useFieldRead(fieldId)` | `platejs/field/react` | 读取一个字段、它的问题、它是否适用，以及当前编辑器的访问状态（`locked`、`waitsForReview`），任一变化时重新渲染。 |
 | `applyFieldValues(template, submissions, options?)` | `platejs/field` | 按模板检查每个角色的答案，返回填写后的文档和 `pending`，或者返回拒绝。 |
 | `fieldSubmission(template, role, values, options?)` | `platejs/field` | 从以字段名称为键的记录构建一个角色的提交，以 `fieldId` 为键。 |

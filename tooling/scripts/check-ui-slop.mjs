@@ -218,18 +218,20 @@ export function checkSourceContent(relativePath, content, filePath) {
       }
     }
 
-    for (const { index, tag } of findJsxOpeningTags(content, 'EditorContent')) {
-      if (
-        hasDisableDefaultStylesEnabled(tag) &&
-        !tagHasPreservedWhitespace(content, tag, filePath)
-      ) {
-        const line = lineNumberAt(content, index);
-        const key = `editor-ws:${line}`;
-        if (!seenLines.has(key)) {
-          seenLines.add(key);
-          findings.push(
-            `${relativePath}:${line}: <EditorContent disableDefaultStyles> omits preserved whitespace (trailing spaces collapse at EOL). ${EDITOR_CONTENT_WHITESPACE_FIX_HINT}`
-          );
+    for (const tagName of ['PlateView', 'EditorContent']) {
+      for (const { index, tag } of findJsxOpeningTags(content, tagName)) {
+        if (
+          hasDisableDefaultStylesEnabled(tag) &&
+          !tagHasPreservedWhitespace(content, tag, filePath)
+        ) {
+          const line = lineNumberAt(content, index);
+          const key = `editor-ws:${line}`;
+          if (!seenLines.has(key)) {
+            seenLines.add(key);
+            findings.push(
+              `${relativePath}:${line}: <${tagName} disableDefaultStyles> omits preserved whitespace (trailing spaces collapse at EOL). ${EDITOR_CONTENT_WHITESPACE_FIX_HINT}`
+            );
+          }
         }
       }
     }

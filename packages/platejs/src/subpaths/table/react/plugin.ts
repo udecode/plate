@@ -17,11 +17,12 @@ import {
   selectionGet,
   slotFacet,
 } from '../../../core';
-import { usesAppleDOMHotkeys, writeDOMSelectionRange } from '../../../dom';
+import { usesAppleDOMHotkeys } from '../../../dom';
+import { writeDOMSelectionRange } from '../../../dom/selection-writes';
 import {
-  BaseTableCellPlugin,
-  BaseTablePlugin,
-  BaseTableRowPlugin,
+  TableCellPlugin,
+  TablePlugin as CoreTablePlugin,
+  TableRowPlugin as CoreTableRowPlugin,
   type TableElement,
   tablePasteCells,
 } from '../../../features/table';
@@ -44,29 +45,25 @@ import {
 } from './navigate';
 import { TableSelectionAttributesSync } from './selection-sync';
 
-/** React plugin for table cell elements. */
-// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
-export const TableCellPlugin = BaseTableCellPlugin;
-
 /** React plugin for table row elements with selection attribute syncing. */
 export const TableRowPlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseTableRowPlugin, () => [
+  withReactExtensions(CoreTableRowPlugin, () => [
     TableCellPlugin,
     provide(slotFacet, {
       component: TableSelectionAttributesSync,
       name: 'afterEditable',
-      pluginKey: BaseTableRowPlugin.key,
+      pluginKey: CoreTableRowPlugin.key,
     }),
   ]);
 
 /** React plugin for table blocks with keyboard navigation and cell selection. */
 export const TablePlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseTablePlugin, () => [
+  withReactExtensions(CoreTablePlugin, () => [
     TableRowPlugin,
     provideViewFeature(tableViewFeature),
-    keymap(BaseTablePlugin.key, {
+    keymap(CoreTablePlugin.key, {
       tab: {
         keys: 'tab',
         priority: 10,
@@ -528,6 +525,6 @@ export const TablePlugin =
           return undefined;
         },
       },
-      pluginKey: BaseTablePlugin.key,
+      pluginKey: CoreTablePlugin.key,
     }),
   ]);

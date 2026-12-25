@@ -1,3 +1,3 @@
-import { BaseLockPlugin } from 'platejs/lock';
+import { LockPlugin } from 'platejs/lock';
 
-export const BaseLockKit = [BaseLockPlugin];
+export const BaseLockKit = [LockPlugin];

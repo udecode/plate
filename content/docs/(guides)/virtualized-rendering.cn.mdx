@@ -1,9 +1,9 @@
 ---
 title: "虚拟化渲染"
-description: "通过 EditorContent 的 virtualized 属性从大型编辑器的 DOM 中省略视口外的顶层块。"
+description: "通过 PlateView 的 virtualized 属性从大型编辑器的 DOM 中省略视口外的顶层块。"
 ---
 
-`<EditorContent virtualized>` 仅挂载经过测量的视口窗口内的顶层块，并使用流内间隔占位保持滚动高度。当完整文档 DOM 超出产品经过测试的交互或内存预算时使用它。默认情况下（`virtualized={false}`），`EditorContent` 会挂载完整文档。
+`<PlateView virtualized>` 仅挂载经过测量的视口窗口内的顶层块，并使用流内间隔占位保持滚动高度。当完整文档 DOM 超出产品经过测试的交互或内存预算时使用它。默认情况下（`virtualized={false}`），`PlateView` 会挂载完整文档。
 
 ## 用法
 
@@ -13,16 +13,16 @@ description: "通过 EditorContent 的 virtualized 属性从大型编辑器的 D
 npm install platejs react react-dom
 ```
 
-在 `platejs/react` 的 `EditorContent` 上传入 `virtualized`。为其提供有界滚动区域，既可以设在可编辑区域本身，也可以设在祖先容器上。
+在 `platejs/react` 的 `PlateView` 上传入 `virtualized`。为其提供有界滚动区域，既可以设在可编辑区域本身，也可以设在祖先容器上。
 
 ```tsx
-import { EditorContent, EditorRoot, useCreateEditor } from "platejs/react";
+import { PlateView, EditorRoot, useCreateEditor } from "platejs/react";
 
 const editor = useCreateEditor({ initialValue });
 
 return (
   <EditorRoot editor={editor}>
-    <EditorContent
+    <PlateView
       style={{ height: 480, overflowY: "auto" }}
       virtualized={{
         estimatedBlockSize: 32,

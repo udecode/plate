@@ -153,7 +153,7 @@ const FloatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { r
 
 在 `caret` slot 中，持有光标的视图挂载在该 slot 的编辑区域内时，`useEditor()`、`useEditableRef()`、
 `useEditorFocused()` 和 `useFocusedLast()` 对应该视图，否则对应 slot 自己的视图。
-所以光标在正文中时，页眉 `EditorContent` 的浮动工具栏仍留在页眉。
+所以光标在正文中时，页眉 `PlateView` 的浮动工具栏仍留在页眉。
 
 ### 创建自定义按钮
 
@@ -223,7 +223,7 @@ export function BoldToolbarButton() {
 ```tsx
 import { hasPlugin } from 'platejs';
 
-if (hasPlugin(editor, BaseBlockquotePlugin)) {
+if (hasPlugin(editor, BlockquotePlugin)) {
   editor.update((tx) => {
     blockquoteToggle(tx);
   });

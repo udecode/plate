@@ -132,7 +132,7 @@ Plugin for indenting block elements. It injects an `indent` prop into the elemen
 | Name | Type | Description |
 | --- | --- | --- |
 | `inject.nodeProps.styleKey` | `string` *(optional)* | CSS property name for styling. **Default:** `'marginInlineStart'` |
-| `targetPlugins` | `readonly (PluginReference \| string)[]` *(optional)* | Element plugin descriptors or dynamic names targeted for indent storage and injection. **Default:** `[BaseParagraphPlugin]` |
+| `targetPlugins` | `readonly (PluginReference \| string)[]` *(optional)* | Element plugin descriptors or dynamic names targeted for indent storage and injection. **Default:** `[ParagraphPlugin]` |
 | `initialState.offset` | `number` *(optional)* | Indentation offset used in `(offset * element.indent) + unit`. **Default:** `24` |
 | `initialState.unit` | `string` *(optional)* | Indentation unit used in `(offset * element.indent) + unit`. **Default:** `'px'` |
 | `initialState.indentMax` | `number` *(optional)* | Maximum number of indentations allowed. |

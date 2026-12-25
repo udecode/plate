@@ -91,7 +91,6 @@
       "TS18004 | await cutClipboard(editor, { at });",
       "TS18004 | writeClipboardSlice(editor, dataTransfer, { slice });",
       "TS2304 | \"note:1\": decodedNote,",
-      "TS2304 | <EditorContent",
       "TS2304 | await cutClipboard(editor, { at });",
       "TS2304 | const editor = createEditor({",
       "TS2304 | content: decodedContent,",
@@ -107,10 +106,7 @@
       "TS2304 | writeClipboardSlice(editor, dataTransfer, { slice });",
       "TS2304 | writeClipboardSlice(editor, dataTransfer, { slice });",
       "TS7006 | editor.update((tx) => {",
-      "TS7006 | lifecycleErrorSink: (error) => {",
-      "TS7031 | if (diagnostics.some(({ impact }) => impact === 'lossy')) {",
-      "TS7031 | onPasteResult={({ diagnostics, inserted }) => {",
-      "TS7031 | onPasteResult={({ diagnostics, inserted }) => {"
+      "TS7006 | lifecycleErrorSink: (error) => {"
     ],
     "content/docs/(guides)/controlled.mdx": [
       "TS2304 | onPlainTextChange(serializePlainText(editor).data);"
@@ -140,9 +136,6 @@
     ],
     "content/docs/(guides)/document-meta.mdx": [
       "TS1108 | return (",
-      "TS2304 | </EditorRoot>",
-      "TS2304 | <EditorContent />",
-      "TS2304 | <EditorRoot",
       "TS2304 | await saveDocument(JSON.stringify(documentValue));",
       "TS2304 | children: Descendant[];",
       "TS2304 | const commit = lastCommitGet(editor);",
@@ -150,9 +143,7 @@
       "TS2304 | document: valueGet(editor),",
       "TS2304 | JSON.stringify(valueGet(editor))",
       "TS2304 | roots?: Record<string, Descendant[]>;",
-      "TS2322 | history: \"skip\",",
-      "TS7031 | onCommit={({ commit, editor }) => {",
-      "TS7031 | onCommit={({ commit, editor }) => {"
+      "TS2322 | history: \"skip\","
     ],
     "content/docs/(guides)/document-model.mdx": [
       "TS18004 | migrateDocument(value.map(stripNode), { migrations, source: 53 });",
@@ -234,8 +225,7 @@
       "TS2304 | setValue('content', valueGet(editor));",
       "TS2307 | } from '@/components/ui/field';",
       "TS2307 | import { EditorField } from './EditorField';",
-      "TS2307 | import { Field, FieldError, FieldLabel } from '@/components/ui/field';",
-      "TS2322 | <EditorContent {...props} placeholder={placeholder} ref={ref} />"
+      "TS2307 | import { Field, FieldError, FieldLabel } from '@/components/ui/field';"
     ],
     "content/docs/(guides)/history.mdx": [
       "TS2304 | await navigateToDocument(key);",
@@ -399,14 +389,7 @@
     ],
     "content/docs/(guides)/roots.mdx": [
       "TS1108 | return (",
-      "TS2304 | </EditorRoot>",
-      "TS2304 | <EditorContent aria-label=\"Body\" />",
-      "TS2304 | <EditorContent aria-label=\"Footer\" root=\"footer\" />",
-      "TS2304 | <EditorContent aria-label=\"Header\" root=\"header\" />",
-      "TS2304 | <EditorContent root=\"header\" />",
-      "TS2304 | <EditorRoot editor={editor}>",
       "TS2304 | const body = childrenGet(editor);",
-      "TS2304 | const chrome = useRootChrome(\"header\");",
       "TS2304 | const editor = createEditor({",
       "TS2304 | const editor = createEditor({",
       "TS2304 | const focusTarget = useRef<HTMLDivElement>(null);",
@@ -1169,9 +1152,6 @@
       "TS2304 | if (blocks.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: blocks.slice }); });",
       "TS2304 | if (inline.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: inline.slice }); });",
       "TS2304 | if (result.ok) downloadMarkdown(result.data);",
-      "TS2304 | plugins: [BaseParagraphPlugin, BaseHeadingPlugin, BaseBoldPlugin, MarkdownPlugin],",
-      "TS2304 | plugins: [BaseParagraphPlugin, BaseHeadingPlugin, BaseBoldPlugin, MarkdownPlugin],",
-      "TS2304 | plugins: [BaseParagraphPlugin, BaseHeadingPlugin, BaseBoldPlugin, MarkdownPlugin],",
       "TS2304 | renderPreview(snapshot.nodes);",
       "TS2304 | reportImportFailure(result.diagnostics);",
       "TS2304 | reportWarnings(result.diagnostics);",
@@ -1237,7 +1217,6 @@
       "TS2304 | <EditorRoot editor={editor}>",
       "TS2304 | 2: migrateDocumentV2,",
       "TS2304 | 3: migrateDocumentV3,",
-      "TS2304 | BaseDetailsPlugin,",
       "TS2304 | const { output, applied, source } = migrateDocument(persisted, {",
       "TS2304 | const armed = useViewStore(FormatPainterPlugin, \"armed\");",
       "TS2304 | const armed = useViewStore(FormatPainterPlugin, \"armed\");",
@@ -1443,7 +1422,6 @@
       "TS2304 | ...plugins,",
       "TS2304 | (editor) => childrenGet(editor).length,",
       "TS2304 | (editor) => lastCommitGet(editor)?.version ?? 0",
-      "TS2304 | <EditorContent",
       "TS2304 | at?: NodeKey | Path | null;",
       "TS2304 | at?: NodeKey | Path | null;",
       "TS2304 | bold: marksGet(editor)?.bold === true,",
@@ -1493,7 +1471,6 @@
       "TS2304 | return <button onClick={() => focusEditor(note)}>Edit note</button>;",
       "TS2304 | return <div {...chrome.props}>{children}</div>;",
       "TS2304 | return marksGet(editor)?.bold === true;",
-      "TS2304 | showHiddenChangeHint(direction, result.root);",
       "TS2304 | showHistoryConflict(direction, result);",
       "TS2304 | textString(editor, []).includes(query)",
       "TS2304 | textString(editor, []).includes(query)",
@@ -1506,9 +1483,7 @@
       "TS7006 | const mode = usePluginStore(editor, AIPlugin, (state) => state.mode);",
       "TS7006 | const open = useViewStore(DetailsPlugin, (state) => state.openKeys.has(key));",
       "TS7006 | const rowSize = useElementSelector(TableRowPlugin, (node) => node.height);",
-      "TS7006 | const selection = useEditorSelector((editor) => selectionGet(editor), {",
-      "TS7031 | onHistoryReplay={({ direction, result }) => {",
-      "TS7031 | onHistoryReplay={({ direction, result }) => {"
+      "TS7006 | const selection = useEditorSelector((editor) => selectionGet(editor), {"
     ],
     "content/docs/api/selection.mdx": [
       "TS2304 | | GridCellSelection",

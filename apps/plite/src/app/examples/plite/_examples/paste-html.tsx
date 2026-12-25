@@ -1,14 +1,13 @@
-import { HtmlPlugin } from 'platejs';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import {
   nodeViews,
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditorFocused,
   useElementSelected,
-  type RenderElementProps,
-  type RenderVoidProps,
+  type EditorElementProps,
 } from 'platejs/react';
 import { useMemo } from 'react';
 
@@ -56,7 +55,7 @@ const PasteHtmlExample = () => {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         placeholder="Paste in some HTML..."
         features={[
           nodeViews({
@@ -106,7 +105,7 @@ const SafeLink = ({
   children,
   element: { url: href },
   attributes,
-}: RenderElementProps<LinkElement>) => {
+}: EditorElementProps<LinkElement>) => {
   const safeHref = useMemo(() => {
     let parsedUrl: URL | null = null;
     try {
@@ -130,7 +129,7 @@ const SafeLink = ({
 const ImageElement = ({
   attributes,
   element,
-}: RenderVoidProps<ImageElementType>) => {
+}: EditorElementProps<ImageElementType>) => {
   const focused = useEditorFocused();
   const selected = useElementSelected();
 

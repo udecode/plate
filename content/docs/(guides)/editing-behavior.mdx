@@ -305,17 +305,17 @@ run inside another update. Ordinary feature commands use changed-range closeout.
 
 ## Trailing block
 
-`TrailingBlockPlugin` (`platejs`) runs as a normalizer to keep a required block (default `BaseParagraphPlugin`) at the end of the active root so users always have a safe paragraph to type into after tables, media, headings, or columns:
+`TrailingBlockPlugin` (`platejs`) runs as a normalizer to keep a required block (default `ParagraphPlugin`) at the end of the active root so users always have a safe paragraph to type into after tables, media, headings, or columns:
 
 ```tsx
-import { BaseParagraphPlugin, TrailingBlockPlugin } from 'platejs';
+import { ParagraphPlugin, TrailingBlockPlugin } from 'platejs';
 import { createEditor } from 'platejs/react';
 
 export const editor = createEditor({
   plugins: [
     TrailingBlockPlugin.configure({
       initialState: {
-        type: BaseParagraphPlugin,
+        type: ParagraphPlugin,
       },
     }),
   ],

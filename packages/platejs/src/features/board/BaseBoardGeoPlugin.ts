@@ -43,7 +43,7 @@ export type BoardGeoInsertInput = BoardShapeInsertProps<
 >;
 
 /** A geometric shape on a board, with a text label. */
-export const BaseBoardGeoPlugin = defineBoardShape<
+export const BoardGeoPlugin = defineBoardShape<
   typeof BOARD_GEO_TYPE,
   BoardGeoElement
 >(BOARD_GEO_TYPE, {

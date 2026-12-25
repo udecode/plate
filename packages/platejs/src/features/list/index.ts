@@ -19,4 +19,4 @@ export {
   listToggle,
   listUpsert,
 } from './api';
-export { BaseListPlugin } from './base-list-plugin';
+export { ListPlugin } from './base-list-plugin';

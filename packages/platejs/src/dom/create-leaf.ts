@@ -10,6 +10,7 @@ import {
   type Path,
   type TextNode,
 } from '../core';
+import { isFunction, isObj, isString as isStr } from '../core/plugin-utils';
 import {
   injectProps,
   resolveSanitizedAttrs,
@@ -21,6 +22,15 @@ import { ATTR_NODE, ATTR_NODE_KEY } from './dom-tree';
 import type { DOMSpec } from './types';
 
 export { isPlainTextLeaf, LEAF_MARK_TAGS as nativeMarks };
+
+export const resolveSchemaFrom = (
+  schema: CompiledSchema | undefined,
+  editor: unknown
+): CompiledSchema | undefined =>
+  schema ??
+  (isObj(editor) && 'state' in editor
+    ? (editor as unknown as Editor).state.schema
+    : undefined);
 
 export const canRenderPlainText = (spec?: DOMSpec, plugins?: CompiledPlugins) =>
   !spec?.leaf &&
@@ -122,8 +132,8 @@ export function createLeafDomNode(
   const attrs: Attrs = {};
   const style: Record<string, string | number | undefined> = {};
   const classes: string[] = [];
-  if (typeof leaf.color === 'string') style.color = leaf.color;
-  if (typeof leaf.backgroundColor === 'string') {
+  if (isStr(leaf.color)) style.color = leaf.color;
+  if (isStr(leaf.backgroundColor)) {
     style.backgroundColor = leaf.backgroundColor;
   }
   const tags: HTMLElement[] = [];
@@ -149,7 +159,7 @@ export function createLeafDomNode(
     }
     const prev = tags.length;
     for (const t of spec.tags ?? []) {
-      const tag = sanitizeTag(typeof t === 'string' ? t : t.tag, 'span');
+      const tag = sanitizeTag(isStr(t) ? t : t.tag, 'span');
       if (VOID_TAGS.has(tag)) continue;
       const existing = tags.find((v, i) => i < prev && v.localName === tag);
       const el = existing ?? doc.createElement(tag);
@@ -164,11 +174,7 @@ export function createLeafDomNode(
     Object.assign(style, spec.style);
   }
   let mergedClass = classes.join(' ');
-  const resolvedSchema =
-    schema ??
-    (editor && typeof editor === 'object' && 'state' in editor
-      ? (editor as Editor).state.schema
-      : undefined);
+  const resolvedSchema = resolveSchemaFrom(schema, editor);
   if (hasInjects && plugins && resolvedSchema) {
     const injected = injectProps(
       { attrs, className: mergedClass, style },
@@ -179,7 +185,7 @@ export function createLeafDomNode(
       editor,
       readOnly,
       (key, value) => {
-        if (typeof value === 'function') {
+        if (isFunction(value)) {
           placement ??= 'custom-leaf';
           return true;
         }

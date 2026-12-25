@@ -40,7 +40,7 @@ import {
 } from 'platejs/diff';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useIsomorphicLayoutEffect,
@@ -1867,7 +1867,7 @@ export function MergeView({
               ) : (
                 <div data-slot="merge-preview">
                   <EditorRoot editor={previewEditor} readOnly>
-                    <EditorContent
+                    <PlateView
                       features={editorViewFeatures}
                       aria-label="Merged preview"
                       className="cursor-default break-words whitespace-break-spaces outline-none"

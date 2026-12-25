@@ -8,13 +8,8 @@ import {
   StrikethroughIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import {
-  HtmlPlugin,
-  provide,
-  slotFacet,
-  TrailingBlockPlugin,
-  type Value,
-} from 'platejs';
+import { provide, slotFacet, TrailingBlockPlugin, type Value } from 'platejs';
+import { HtmlPlugin } from 'platejs/html';
 import {
   BoldPlugin,
   CodePlugin,

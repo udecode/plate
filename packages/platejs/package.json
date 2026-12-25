@@ -404,6 +404,11 @@
       "import": "./dist/ink/react/index.js",
       "default": "./dist/ink/react/index.js"
     },
+    "./lens": {
+      "types": "./dist/lens/index.d.ts",
+      "import": "./dist/lens/index.js",
+      "default": "./dist/lens/index.js"
+    },
     "./lint": {
       "types": "./dist/lint/index.d.ts",
       "import": "./dist/lint/index.js",
@@ -463,6 +468,11 @@
       "types": "./dist/migrations/index.d.ts",
       "import": "./dist/migrations/index.js",
       "default": "./dist/migrations/index.js"
+    },
+    "./non-printing": {
+      "types": "./dist/non-printing/index.d.ts",
+      "import": "./dist/non-printing/index.js",
+      "default": "./dist/non-printing/index.js"
     },
     "./non-printing/react": {
       "types": "./dist/non-printing/react/index.d.ts",

@@ -10,9 +10,9 @@ import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
   nodeViews,
-  EditorContent,
+  PlateView,
   EditorRoot,
-  type RenderVoidProps,
+  type EditorElementProps,
   useCreateEditor,
   useEditorFocused,
   useElementSelected,
@@ -41,7 +41,7 @@ type ChipElement = SchemaElementFor<typeof ChipSchema, 'chip'> & {
   label: string;
 };
 
-const Chip = ({ attributes, element }: RenderVoidProps<ChipElement>) => {
+const Chip = ({ attributes, element }: EditorElementProps<ChipElement>) => {
   const focused = useEditorFocused();
   const selected = useElementSelected();
   const isSelected = selected && focused;
@@ -81,7 +81,7 @@ const InlineVoidDragExample = () => {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         aria-label="Inline void drag editor"
         className="rounded border p-3 outline-none"
         domSpec={paragraphDOM}

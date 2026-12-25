@@ -1,5 +1,6 @@
-import React, {
+import {
   createContext,
+  type RefObject,
   useCallback,
   useContext,
   useMemo,
@@ -18,16 +19,21 @@ import {
   selectionGet,
   slotFacet,
 } from '../core';
-import { getOrInit } from '../core/plugin-utils';
+import { failErr, getOrInit } from '../core/plugin-utils';
 import { EDITOR_PRESENTATIONS } from '../core/presentation-bindings';
-import { isValidReactComponent, subscribeSet } from './plate-view-shared';
+import {
+  isValidReactComponent,
+  NOOP,
+  notifySetSafe,
+  subscribeSet,
+} from './plate-view-shared';
 
 export const EditorContext =
   /*#__PURE__*/
-  createContext<Editor | null>(null);
+  createContext<Editor | null | undefined>(undefined);
 export const EditableRefContext =
   /*#__PURE__*/
-  createContext<React.RefObject<HTMLDivElement | null> | null>(null);
+  createContext<RefObject<HTMLDivElement | null> | null>(null);
 
 export const usePlateEditableRef = () => useContext(EditableRefContext);
 
@@ -88,9 +94,7 @@ export function createEditorPresentationStore(
   const lastUse = new WeakMap<Editor, number>();
   let orderSeq = 0;
   let useSeq = 0;
-  const notify = () => {
-    for (const fn of [...listeners]) fn();
-  };
+  const notify = () => notifySetSafe(listeners);
   const drop = (m: Map<string, Editor>, k: string, ed: Editor) =>
     m.get(k) === ed && m.delete(k);
   const pickPrimary = (key: string, tie = false) => {
@@ -259,8 +263,7 @@ export const getEditorPresentation = (
 
 export function collectPluginSlotComponents(
   editor: Editor | null | undefined,
-  slotName: string,
-  _rtReplacesKit = false
+  slotName: string
 ): ReadonlyArray<
   Readonly<{
     readonly component: React.ComponentType<any>;
@@ -330,7 +333,7 @@ export function useEditorKit(editor: Editor | null | undefined) {
     (fn: () => void) =>
       editor
         ? subscribeReactCommits(editor, 'kit', (c) => Boolean(c.kitChanged), fn)
-        : () => {},
+        : NOOP,
     [editor]
   );
   const snap = () => editor?.state.plugins ?? null;
@@ -340,12 +343,13 @@ export function useEditorKit(editor: Editor | null | undefined) {
 export function useEditor(): Editor {
   const editor = useContext(EditorContext);
   if (!editor) {
-    throw new Error('useEditor() must be called inside <Plate editor={...}>');
+    failErr('useEditor() must be called inside <Plate editor={...}>');
   }
   return editor;
 }
 
-export const useOptionalEditor = (): Editor | null => useContext(EditorContext);
+export const useOptionalEditor = (): Editor | null =>
+  useContext(EditorContext) ?? null;
 
 type AnyHandle = PluginHandle<any> | { readonly key: string };
 
@@ -374,9 +378,7 @@ export function usePluginState<
   const ctxEditor = useContext(EditorContext);
   const editor = explicitEditor ?? ctxEditor;
   if (!editor) {
-    throw new Error(
-      'usePluginState() must be called inside <Plate editor={...}>'
-    );
+    failErr('usePluginState() must be called inside <Plate editor={...}>');
   }
   const store = useMemo(
     () => getPluginStore<Record<string, unknown>>(editor, handle),

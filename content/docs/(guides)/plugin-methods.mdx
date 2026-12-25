@@ -338,19 +338,19 @@ headless plugin. App consumers do not insert a
 conversion merely to set a component.
 
 ```tsx title="script-plugin.tsx" showLineNumbers
-import { BaseScriptPlugin } from 'platejs';
+import { ScriptPlugin as CoreScriptPlugin } from 'platejs';
 import { EditorLeaf, markView, withReactExtensions } from 'platejs/react';
 
-export const ScriptPlugin = withReactExtensions(BaseScriptPlugin, () => [markView({ component: (props) => (
+export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [markView({ component: (props) => (
     <EditorLeaf
       {...props}
       as={props.leaf.script === 'sub' ? 'sub' : 'sup'}
     >
       {props.children}
     </EditorLeaf>
-  ), mark: BaseScriptPlugin.key })]);
+  ), mark: CoreScriptPlugin.key })]);
 ```
 
 The package's React owner publishes `ScriptPlugin`; static/RSC code can bind a
-server-safe component directly on `BaseScriptPlugin` without importing
+server-safe component directly on `ScriptPlugin` without importing
 `platejs/react`.

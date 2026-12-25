@@ -354,7 +354,8 @@ Export the runtime inputs from one source file:
 ```ts title="src/editor.ts"
 import { HeadingPlugin } from "platejs/react";
 import { TablePlugin } from "platejs/table/react";
-import { property, schema as s, target } from "platejs";
+import { property, schema as s } from "platejs";
+import { target } from 'platejs/core';
 
 export const EditorKit = [HeadingPlugin, TablePlugin] as const;
 
@@ -552,7 +553,7 @@ const editor = createEditor({
 });
 ```
 
-The ID labels the model for application code. Use contextual `useEditor()` for the selected mounted view, or bind existing controls with `<EditorProvider editor={editor}>`. See [Plate Controller](/docs/api/core#controller-editorcontroller-and-editorprovider) for shared UI.
+The ID labels the model for application code. Use contextual `useEditor()` for the selected mounted view, or bind existing controls with `<Plate editor={editor}>`. See [Plate Controller](/docs/api/core#controller-editorroot-and-plate) for shared UI.
 
 ### Node identity
 
@@ -665,7 +666,8 @@ application's own generated element metadata with `unique: true` when two equal
 values would mean one copied identity:
 
 ```ts
-import { definePlugin, property, schema, target, schemaContribution } from "platejs";
+import { definePlugin, property, schema, schemaContribution } from "platejs";
+import { target } from 'platejs/core';
 
 const AnchorPlugin = definePlugin({ key: "anchor", build() { return [schemaContribution({
     properties: {

@@ -11,7 +11,7 @@ import {
   type Range,
 } from '../../../core';
 import {
-  BaseCommentsPlugin,
+  CommentsPlugin,
   type CommentData,
   type CommentRemoteUpsert,
   type CommentThread,
@@ -94,7 +94,7 @@ export const fromDocxComments = (
 ): ImportedDocxComments => {
   const storedEditor = getStoredDocxCommentEditor(editor);
 
-  if (!hasPlugin(storedEditor, BaseCommentsPlugin) || source.length === 0) {
+  if (!hasPlugin(storedEditor, CommentsPlugin) || source.length === 0) {
     return Object.freeze({
       imported: 0,
       originals: new Map(),

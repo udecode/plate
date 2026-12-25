@@ -1,5 +1,4 @@
 export * from './primitives';
-export { PlateView as EditorView } from './plate-view';
 export {
   type BasePluginInput,
   type Decoration,

@@ -52,7 +52,7 @@ export const editor = createEditor({
 The registry insert toolbar maps `PLUGINS.date` to the plugin-owned update.
 
 ```tsx title="components/editor/transforms.ts"
-import { BaseDatePlugin, dateInsert } from 'platejs/date';
+import { DatePlugin, dateInsert } from 'platejs/date';
 import { PLUGINS } from 'platejs';
 
 export const insertInlineMap = {
@@ -67,14 +67,14 @@ export const insertInlineMap = {
 
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
-| `platejs/date` | Package | Exports `BaseDatePlugin`, `formatDateValue` and `parseCanonicalDateValue`, and maps Markdown, HTML and DOCX formats. |
+| `platejs/date` | Package | Exports `DatePlugin`, `formatDateValue` and `parseCanonicalDateValue`, and maps Markdown, HTML and DOCX formats. |
 | `platejs/date` | Package | Exports `DatePlugin`. |
 | `date` | Registry | Adds `DatePlugin.configure({ component: DateElement })` and renders the label and calendar popover. |
-| `date-static` | Registry | Adds `BaseDatePlugin.configure({ component: DateElementStatic })` and renders the full-date label. |
-| `platejs/markdown` | Package | Runs `BaseDatePlugin`'s `<date>` mapping when Markdown is parsed or serialized. |
-| `platejs/docx` | Package | Runs `BaseDatePlugin`'s DOCX text encoder during Word export. |
+| `date-static` | Registry | Adds `DatePlugin.configure({ component: DateElementStatic })` and renders the full-date label. |
+| `platejs/markdown` | Package | Runs `DatePlugin`'s `<date>` mapping when Markdown is parsed or serialized. |
+| `platejs/docx` | Package | Runs `DatePlugin`'s DOCX text encoder during Word export. |
 
-`BaseDatePlugin` is inline and void. The text child exists only to satisfy Plate's element shape.
+`DatePlugin` is inline and void. The text child exists only to satisfy Plate's element shape.
 
 ## Manual usage
 
@@ -142,7 +142,7 @@ const value = [
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `type` | `'date'` | Persisted element type owned by `BaseDatePlugin`. |
+| `type` | `'date'` | Persisted element type owned by `DatePlugin`. |
 | `children` | `[{ text: '' }]` | Required Plate child for the inline void element. |
 | `value` | `string` | Required canonical date or authored date text. |
 
@@ -202,7 +202,7 @@ DOCX export writes `node.value` as plain inline text.
 
 | API | Package | Use |
 |-----|---------|-----|
-| `BaseDatePlugin` | `platejs/date` | Headless inline void date plugin. |
+| `DatePlugin` | `platejs/date` | Headless inline void date plugin. |
 | `DatePlugin` | `platejs/date` | React date plugin. |
 | `dateInsert(target, input?, options?)` | `platejs/date` | Inserts a date from a `Date` or string `value`, with node placement options. |
 | `formatDateValue(date)` | `platejs/date` | Formats a `Date` object's local day as `YYYY-MM-DD`. |

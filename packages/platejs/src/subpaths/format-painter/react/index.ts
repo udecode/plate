@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect } from 'react';
 import type { Range } from '../../../core';
 import { provide, selectionGet, slotFacet } from '../../../core';
 import {
-  BaseFormatPainterPlugin,
+  FormatPainterPlugin as CoreFormatPainterPlugin,
   formatPainterArm,
   formatPainterCapture,
   formatPainterCopy,
@@ -43,12 +43,12 @@ const mountedHosts =
   new WeakMap<object, number>();
 
 function FormatPainterHostAttribute({ editableRef }: EditableSiblingProps) {
-  useFormatPainter(BaseFormatPainterPlugin, editableRef);
+  useFormatPainter(CoreFormatPainterPlugin, editableRef);
   return null;
 }
 
 function useFormatPainter(
-  plugin: typeof BaseFormatPainterPlugin,
+  plugin: typeof CoreFormatPainterPlugin,
   editableRef: EditableSiblingProps['editableRef']
 ) {
   const editor = useEditor();
@@ -233,10 +233,10 @@ function useFormatPainter(
  */
 export const FormatPainterPlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseFormatPainterPlugin, () => [
+  withReactExtensions(CoreFormatPainterPlugin, () => [
     provide(slotFacet, {
       component: FormatPainterHostAttribute,
       name: 'afterEditable',
-      pluginKey: BaseFormatPainterPlugin.key,
+      pluginKey: CoreFormatPainterPlugin.key,
     }),
   ]);

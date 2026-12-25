@@ -142,12 +142,12 @@ For a custom layout, render `EditorContainer` inside `<EditorRoot>` and apply yo
 scrolling styles to it. `EditorContainer` registers that region with the editor.
 
 ```tsx
-import { EditorContainer, EditorContent } from 'platejs/react';
+import { EditorContainer, PlateView } from 'platejs/react';
 
 function Layout() {
   return (
     <EditorContainer className="h-[600px] overflow-y-auto">
-      <EditorContent />
+      <PlateView />
     </EditorContainer>
   );
 }
@@ -159,31 +159,31 @@ function Layout() {
 
 The copied `TocElement`, the static `TocElementStatic` and Word export all
 render [`tocHeadings(editor)`](#tocheadings). To
-change which headings they list, pass `filterHeadings` in `BaseTocPluginOptions`
+change which headings they list, pass `filterHeadings` in `TocPluginOptions`
 (or `readHeadingLevel` for custom heading nodes). Keep shared options in a
 module that imports only `platejs/toc`, so the server-rendered static kit can
 import it too.
 
 ```ts title="components/editor/app-toc-plugin.ts"
-import type { BaseTocPluginOptions } from 'platejs/toc';
+import type { TocPluginOptions } from 'platejs/toc';
 
-export const appTocOptions: BaseTocPluginOptions = {
+export const appTocOptions: TocPluginOptions = {
   filterHeadings: (headings) =>
     headings.filter((heading) => heading.level <= 3),
 };
 ```
 
-Configure `TocPlugin` in the client `toc` file and `BaseTocPlugin` in `toc-static` with the same options:
+Configure `TocPlugin` in the client `toc` file and `TocPlugin` in `toc-static` with the same options:
 
 ```tsx title="components/editor/toc.tsx"
-import type { BaseTocPluginOptions } from 'platejs/toc';
-import { BaseTocPlugin } from 'platejs/toc';
+import type { TocPluginOptions } from 'platejs/toc';
+import { TocPlugin as CoreTocPlugin } from 'platejs/toc';
 import { TocPlugin } from 'platejs/toc/react';
 
 import { TocElement } from '@/components/editor/toc';
 import { TocElementStatic } from '@/components/editor/toc-static';
 
-const appTocOptions: BaseTocPluginOptions = {
+const appTocOptions: TocPluginOptions = {
   filterHeadings: (headings) =>
     headings.filter((heading) => heading.level <= 3),
 };
@@ -193,7 +193,7 @@ export const TocKit = [
 ];
 
 export const BaseTocKit = [
-  BaseTocPlugin.configure({ ...appTocOptions, component: TocElementStatic }),
+  CoreTocPlugin.configure({ ...appTocOptions, component: TocElementStatic }),
 ];
 ```
 
@@ -243,7 +243,7 @@ Import standalone TOC helpers from `platejs/toc`.
 ### `tocHeadings`
 
 Lists the document's headings in document order. The copied TOC renders this
-list, and the static TOC and Word export read it through `BaseTocPlugin`.
+list, and the static TOC and Word export read it through `TocPlugin`.
 
 ### `tocPageOfHeading`
 
@@ -251,14 +251,14 @@ Resolves the 1-based `PageBlockLocation` for a heading key (including headings n
 
 ### Outline folding, hoisting, and React hooks
 
-`BaseTocPlugin` and `TocPlugin` manage view-local `FoldController` and
+`TocPlugin` manages view-local `FoldController` and
 `HoistController` instances per mounted view and root without mutating the
 document or static exports:
 
 - `tocFold(editor, target)` / `tocUnfold(editor, target)` / `tocToggleFold(editor, target)` / `tocCollapseAll(editor, options?)` / `tocUnfoldAll(editor)`: Collapse or expand heading sections by `NodeKey`, block `id`, `Path`, or `FoldAnchor`.
 - `tocIsFolded(editor, target)` / `tocFoldRegion(editor, target)` / `tocFoldSnapshot(editor)` / `tocFoldController(editor)`: Inspect collapsed state and subscribe from custom UI.
 - `tocHoist(editor, target)` / `tocUnhoist(editor)` / `tocZoomOut(editor)` / `tocHoistState(editor)` / `tocHoistController(editor)`: Zoom the current view into a heading section and navigate live ancestor breadcrumbs.
-- `useTocHeadings(editor?)` (`platejs/toc/react`): Subscribe reactively to the document's headings (respecting `BaseTocPlugin` heading overrides and falling back to `readTocHeadings` when only `BaseHeadingPlugin` is installed).
+- `useTocHeadings(editor?)` (`platejs/toc/react`): Subscribe reactively to the document's headings (respecting `TocPlugin` heading overrides and falling back to `readTocHeadings` when only `HeadingPlugin` is installed).
 - `useTocActiveHeading(headings, options?)` (`platejs/toc/react`): Track the active visible heading via rAF scroll-spy, returning `{ activeKey, navigate }` with click-pinning that clears on manual scroll or input.
 - `navigateToTocHeading(editor, key, options?)` (`platejs/toc/react`): Reveal collapsed Details, folded sections, or out-of-section hoists, scroll with `scrollMargin` and reduced-motion support, and flash the target via `NavigationFeedbackPlugin`.
 - `useTocHeadingPage(key, editableRef?)` (`platejs/toc/react`): Subscribe reactively to a heading's live or configured `PageBlockLocation`.
@@ -312,7 +312,7 @@ tocInsert(editor);
 | Name | Type | Description |
 | --- | --- | --- |
 | `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
-| `props` | `NodeProps<ElementOf<typeof BaseTocPlugin>>` *(optional)* | Initial table-of-contents element properties. |
+| `props` | `NodeProps<ElementOf<typeof TocPlugin>>` *(optional)* | Initial table-of-contents element properties. |
 | `options` | `NodeInsertNodesOptions` *(optional)* | Standard node insertion options such as `at` and `select`. |
 
 ## Registry UI

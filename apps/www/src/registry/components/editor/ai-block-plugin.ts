@@ -1,5 +1,5 @@
 import {
-  BaseParagraphPlugin,
+  ParagraphPlugin,
   type Descendant,
   definePlugin,
   type ElementNode,
@@ -175,7 +175,7 @@ export function setAiBlockConfig(
 
 export const BaseAiBlockPlugin = definePlugin({
   key: 'aiBlock',
-  requires: [BaseParagraphPlugin],
+  requires: [ParagraphPlugin],
   build() {
     return [
       schemaContribution(

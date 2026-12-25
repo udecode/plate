@@ -1,9 +1,9 @@
 import { history } from 'platejs/history';
 import {
-  EditorContent,
-  type RenderPlaceholderProps,
+  PlateView,
   EditorRoot,
   useCreateEditor,
+  type PlateViewProps,
 } from 'platejs/react';
 
 const PlainTextExample = () => {
@@ -19,12 +19,12 @@ const PlainTextExample = () => {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         placeholder="Type something"
         renderPlaceholder={({
           children,
           attributes,
-        }: RenderPlaceholderProps) => (
+        }: Parameters<NonNullable<PlateViewProps['renderPlaceholder']>>[0]) => (
           <div {...attributes}>
             <p>{children}</p>
             <pre>

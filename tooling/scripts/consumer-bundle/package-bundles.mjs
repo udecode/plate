@@ -235,7 +235,7 @@ export function startPackageConsumerBundles(
       : null,
     plateReactIndex && existsSync(plateReactIndex)
       ? {
-          entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(plateReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
+          entryCode: `import { createEditor, EditorRoot, PlateView } from ${JSON.stringify(plateReactIndex)};\nconsole.log(createEditor, EditorRoot, PlateView);\n`,
           forbiddenModules: [
             ...FORBIDDEN_NON_LENS_MODULES,
             ...FORBIDDEN_BROWSER_HTML_MODULES,

@@ -41,7 +41,7 @@ const editor = createEditor({
 });
 ```
 
-省略 `root` 时使用 Plate 标准的非空段落语法。标准段落块使用 `type: 'paragraph'`（由 React 中的 `ParagraphPlugin` 或无头模式下的 `BaseParagraphPlugin` 注册），而不是 `type: 'p'`。自定义 root 必须通过 `min` 或必需前缀要求至少一个子节点。将已安装的插件描述符传给 `schema.content.element`；需要允许多个元素族时使用 `schema.content.elements`，其中第一个描述符作为构造默认值。
+省略 `root` 时使用 Plate 标准的非空段落语法。标准段落块使用 `type: 'paragraph'`（由 React 中的 `ParagraphPlugin` 或无头模式下的 `ParagraphPlugin` 注册），而不是 `type: 'p'`。自定义 root 必须通过 `min` 或必需前缀要求至少一个子节点。将已安装的插件描述符传给 `schema.content.element`；需要允许多个元素族时使用 `schema.content.elements`，其中第一个描述符作为构造默认值。
 
 结构性子节点使用相同的 content 语法。对于不得参与常规流块内容的内部结构，请设置 `blockContent: false`。当容器接受常规流块时，在插件的 `schema: ({ plugins }) => ...` 回调中使用 `plugins.blockContent(...)`。
 
@@ -74,12 +74,12 @@ const editor = createEditor({
 当第一个块必须具备特定类型与属性值时，使用 prefix。其余块遵循常规内容规则：
 
 ```ts
-import { BaseHeadingPlugin, schema } from 'platejs';
+import { HeadingPlugin, schema } from 'platejs';
 import { createEditor } from 'platejs/react';
 
 const ArticleSchema = {
   root: schema.content.prefix(
-    [{ element: BaseHeadingPlugin, properties: { level: 1 } }],
+    [{ element: HeadingPlugin, properties: { level: 1 } }],
     schema.content.group('block', {
       default: { type: 'paragraph' },
       min: 1,
@@ -88,7 +88,7 @@ const ArticleSchema = {
 } as const;
 
 const editor = createEditor({
-  plugins: [BaseHeadingPlugin],
+  plugins: [HeadingPlugin],
   schema: ArticleSchema,
 });
 ```
@@ -128,7 +128,7 @@ editor.state.schema.assertFragment(children);
 
 校验会根据已编译的 Schema 检查完整文档或闭合子节点，但不会发布内容。除 `children`、`roots`、`meta` 和 `records` 之外的顶层字段、未知词汇、无效属性值、非法 root 归属以及语法违规都不会成为部分接受的文档。
 
-当文档包含未注册的元素类型时，校验会抛出 `code: 'unknown-element'` 的 `EditorSchemaValidationError`。默认段落节点必须使用 `type: 'paragraph'`（例如 `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`）。如果编辑器拒绝了 `'p'` 或 `'paragraph'`，请将 `'p'` 替换为 `'paragraph'`，确认已注册 `ParagraphPlugin`（或 `BaseParagraphPlugin`），或者对旧版 v53 文档运行 `platejs/migrations` 中的 `migrateV54`。
+当文档包含未注册的元素类型时，校验会抛出 `code: 'unknown-element'` 的 `EditorSchemaValidationError`。默认段落节点必须使用 `type: 'paragraph'`（例如 `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`）。如果编辑器拒绝了 `'p'` 或 `'paragraph'`，请将 `'p'` 替换为 `'paragraph'`，确认已注册 `ParagraphPlugin`（或 `ParagraphPlugin`），或者对旧版 v53 文档运行 `platejs/migrations` 中的 `migrateV54`。
 
 使用 `editor.state.schema.create(...)` 构造合法节点，并使用 `isMarkableVoid`、`isInline`、`isVoid`、`isIsolating` 和 `isObject` 查询行为。具体的读取方法详见 [Editor API](/docs/api/editor-api#schema-behavior)。
 

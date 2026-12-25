@@ -30,10 +30,10 @@ import {
   scrollEditorIntoView,
   selectionGet,
 } from '../../../core';
-import { clearDOMSelection, getMountedViewsForEditor } from '../../../dom';
+import { getMountedViewsForEditor } from '../../../dom/drag-registry';
+import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
-  BaseFootnoteDefinitionPlugin,
-  BaseFootnotePlugin,
+  FootnotePlugin as CoreFootnotePlugin,
   clearPendingPagedFootnoteFocus,
   createPageFootnotesLens,
   footnoteDefinition,
@@ -67,9 +67,9 @@ import type {
 } from '../../../pagination';
 import {
   type Editor,
-  EditorContent,
-  type EditorContentProps,
   EditorRoot,
+  PlateView,
+  type PlateViewProps,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
@@ -878,7 +878,7 @@ function PagedFootnoteRun({
       lens,
       readOnly,
     },
-    React.createElement(EditorContent, {
+    React.createElement(PlateView, {
       'aria-label': `Page ${pageIndex + 1} footnotes`,
       className: editorClassName,
       'data-slot': 'page-footnotes-editor',
@@ -887,7 +887,7 @@ function PagedFootnoteRun({
       readOnly,
       root: hostRoot === MAIN_ROOT_KEY ? undefined : hostRoot,
       style: editorClassName ? undefined : { outline: 'none' },
-    } as EditorContentProps),
+    } as PlateViewProps),
     // Render after EditorContent so getEditorRootElement(lensEditor) is mounted before the bridge layout effect hands off focus.
     React.createElement(PagedFootnoteLensBridge, {
       containerRef,
@@ -1330,11 +1330,11 @@ export type FootnoteReactPluginHandle = import('../../../core').PluginHandle<
 export const FootnotePlugin: FootnoteReactPluginHandle =
   /*#__PURE__*/
   withReactExtensions(
-    BaseFootnotePlugin as unknown as FootnoteReactPluginHandle,
+    CoreFootnotePlugin as unknown as FootnoteReactPluginHandle,
     () => [
       paginationFlowSource.of(footnotePageFlowIndex),
       paginationFootnotesRenderer.of(renderDefaultPagedFootnotes),
-      keymap(BaseFootnotePlugin.key, {
+      keymap(CoreFootnotePlugin.key, {
         exitDefinition: {
           handler: ({ editor }): boolean => {
             if (editor?.state.readOnly || isEditorViewing(editor)) {
@@ -1392,8 +1392,7 @@ export const FootnotePlugin: FootnoteReactPluginHandle =
     ]
   );
 /** React plugin for footnote definition blocks. */
-// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
-export const FootnoteDefinitionPlugin = BaseFootnoteDefinitionPlugin;
+export { FootnoteDefinitionPlugin } from '../../../features/footnote';
 
 function computeFootnoteLabel(
   hostEditor: Editor | null,
@@ -1405,7 +1404,7 @@ function computeFootnoteLabel(
     try {
       const state = getPluginStore<Partial<FootnotePluginState>>(
         documentEditor,
-        BaseFootnotePlugin
+        CoreFootnotePlugin
       ).get();
       const numbering = state?.numbering ?? 'document';
       const numberingFormat = state?.numberingFormat ?? 'decimal';
@@ -1464,7 +1463,7 @@ function getFootnoteStore(
   editor: Editor
 ): { readonly subscribe: (onChange: () => void) => () => void } | null {
   try {
-    return getPluginStore(editor, BaseFootnotePlugin);
+    return getPluginStore(editor, CoreFootnotePlugin);
   } catch {
     // Plugin store unavailable.
   }

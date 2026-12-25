@@ -1,9 +1,9 @@
 import {
-  BaseAudioPlugin,
-  BaseFilePlugin,
-  BaseImagePlugin,
-  BaseMediaEmbedPlugin,
-  BaseVideoPlugin,
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
 } from 'platejs/media';
 
 import { AudioElementStatic } from '@/registry/components/editor/media-audio-static';
@@ -13,11 +13,11 @@ import { ImageElementStatic } from '@/registry/components/editor/media-image-sta
 import { VideoElementStatic } from '@/registry/components/editor/media-video-static';
 
 export const BaseMediaKit = [
-  BaseImagePlugin.configure({ component: ImageElementStatic }),
-  BaseVideoPlugin.configure({ component: VideoElementStatic }),
-  BaseAudioPlugin.configure({ component: AudioElementStatic }),
-  BaseFilePlugin.configure({ component: FileElementStatic }),
-  BaseMediaEmbedPlugin.configure({
+  ImagePlugin.configure({ component: ImageElementStatic }),
+  VideoPlugin.configure({ component: VideoElementStatic }),
+  AudioPlugin.configure({ component: AudioElementStatic }),
+  FilePlugin.configure({ component: FileElementStatic }),
+  MediaEmbedPlugin.configure({
     component: MediaEmbedElementStatic,
   }),
 ];

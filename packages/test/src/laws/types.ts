@@ -1,5 +1,6 @@
 import type * as Plate from 'platejs';
 import type { EditorSchemaContract } from 'platejs/compiler';
+import type { htmlDeserialize, htmlSerialize } from 'platejs/html';
 
 import type { createEditorArbitrary } from '../arbitrary';
 
@@ -110,6 +111,8 @@ export interface KernelLawRunOptions {
 }
 export type PlateLawRuntime = typeof Plate & {
   createEditorArbitrary: typeof createEditorArbitrary;
+  htmlDeserialize: typeof htmlDeserialize;
+  htmlSerialize: typeof htmlSerialize;
   readEditorSchemaContract: (
     p: readonly Plate.Plugin[]
   ) => EditorSchemaContract | null;

@@ -42,16 +42,11 @@ import {
   authoredWithdraw,
 } from 'platejs/authored';
 import {
-  BaseCommentsPlugin,
+  CommentsPlugin,
   commentsCreateThread,
   commentsSetActive,
 } from 'platejs/comments';
-import {
-  BaseLockPlugin,
-  lockNodes,
-  unlockNodes,
-  isOwnLocked,
-} from 'platejs/lock';
+import { LockPlugin, lockNodes, unlockNodes, isOwnLocked } from 'platejs/lock';
 import { useIsOwnLocked } from 'platejs/lock/react';
 import {
   type ClauseEvaluationResult,
@@ -609,7 +604,7 @@ export function applyClauseInsertion(
   }>
 ): ClauseInsertionResult {
   const wantsLock = Boolean(options?.locked && !options?.tracked);
-  if (wantsLock && !hasPlugin(editor, BaseLockPlugin)) {
+  if (wantsLock && !hasPlugin(editor, LockPlugin)) {
     return { ok: false, reason: 'lock-refused', rolledBack: true };
   }
 
@@ -706,7 +701,7 @@ const sameIds = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((id, i) => id === right[i]);
 
 const collectOwnLockedKeys = (editor: Editor, blockIds: readonly string[]) => {
-  if (!hasPlugin(editor, BaseLockPlugin)) return [];
+  if (!hasPlugin(editor, LockPlugin)) return [];
 
   const keys: NodeKey[] = [];
   const seen = new Set<unknown>();
@@ -1077,7 +1072,7 @@ export async function applyClauseProposal(
   if (!changeId) {
     return { ok: false, reason: 'refused' };
   }
-  if (!hasPlugin(editor, BaseCommentsPlugin)) {
+  if (!hasPlugin(editor, CommentsPlugin)) {
     return { changeId, clauseOccurrenceId, ok: true };
   }
   const group = authoredGroupOf(editor, changeId);
@@ -1123,7 +1118,7 @@ export async function applyClauseProposal(
     if (pendingChange) {
       const rollback = updateResult(editor, (tx) => {
         authoredWithdraw(tx, [pendingChange]);
-        if (lockedKeys.length > 0 && hasPlugin(editor, BaseLockPlugin)) {
+        if (lockedKeys.length > 0 && hasPlugin(editor, LockPlugin)) {
           for (const key of lockedKeys) {
             lockNodes(tx, { at: key });
           }
@@ -1767,7 +1762,7 @@ function ProposalCard({
                   onClick={() => {
                     jump();
                     if (
-                      hasPlugin(editor, BaseCommentsPlugin) &&
+                      hasPlugin(editor, CommentsPlugin) &&
                       applied.commentThreadId
                     ) {
                       commentsSetActive(editor, [applied.commentThreadId]);

@@ -101,11 +101,11 @@ If your interactive editor uses client-side components (e.g., with `use client` 
 
 ```tsx title="components/editor/paragraph-static.tsx"
 import React from 'react';
-import type { BaseParagraphPlugin } from 'platejs';
+import type { ParagraphPlugin } from 'platejs';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 
 export function ParagraphElementStatic(
-  props: EditorElementProps<typeof BaseParagraphPlugin>
+  props: EditorElementProps<typeof ParagraphPlugin>
 ) {
   return (
     <EditorElement {...props}>
@@ -121,13 +121,13 @@ Create similar static components for headings, images, links, etc.
 Configure each server-safe component on its owning base plugin.
 
 ```ts title="components/static-editor-kit.ts"
-import { BaseHeadingPlugin, BaseParagraphPlugin } from 'platejs';
+import { HeadingPlugin, ParagraphPlugin } from 'platejs';
 import { ParagraphElementStatic } from './ui/paragraph-static';
 import { HeadingElementStatic } from './ui/heading-static';
 
 export const StaticEditorKit = [
-  BaseParagraphPlugin.configure({ component: ParagraphElementStatic }),
-  BaseHeadingPlugin.configure({ component: HeadingElementStatic }),
+  ParagraphPlugin.configure({ component: ParagraphElementStatic }),
+  HeadingPlugin.configure({ component: HeadingElementStatic }),
 ];
 ```
 

@@ -77,23 +77,23 @@ const isSelectionExpanded = useEditorSelector(
 
 ## Outside Plate
 
-Wrap shared UI in `EditorController` when a toolbar, side panel, or inspector
+Wrap shared UI in `EditorRoot` when a toolbar, side panel, or inspector
 lives outside a single `<EditorRoot>` tree.
 
 ```tsx title="components/editor-shell.tsx" showLineNumbers
 import type React from 'react';
 
-import { EditorController, useOptionalEditor } from 'platejs/react';
+import { EditorRoot, useOptionalEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
 import { focusEditor } from 'platejs';
 
 export function EditorShell({ children }: { children: React.ReactNode }) {
   return (
-    <EditorController>
+    <EditorRoot>
       <ActiveEditorToolbar />
       {children}
-    </EditorController>
+    </EditorRoot>
   );
 }
 
@@ -108,7 +108,7 @@ function ActiveEditorToolbar() {
 }
 ```
 
-`EditorController` resolves the focused editor, then primary editors.
+`EditorRoot` resolves the focused editor, then primary editors.
 `useOptionalEditor()` returns `null` while none is active. Components that
 require an editor should use `useEditor()` and fail fast.
 

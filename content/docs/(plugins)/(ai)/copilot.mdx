@@ -368,7 +368,7 @@ Control when suggestions are automatically triggered:
 
 ```tsx
 import {
-  BaseParagraphPlugin,
+  ParagraphPlugin,
   type Editor,
   nodesBlock,
   pluginElementType,
@@ -381,7 +381,7 @@ CopilotPlugin.configure({
   initialState: {
     triggerQuery: ({ editor }: { editor: Editor }) => {
       const block = nodesBlock(editor);
-      if (!block || block[0].type !== pluginElementType(editor, BaseParagraphPlugin)) return false;
+      if (!block || block[0].type !== pluginElementType(editor, ParagraphPlugin)) return false;
 
       return (
         selectionIsCollapsed(editor) &&

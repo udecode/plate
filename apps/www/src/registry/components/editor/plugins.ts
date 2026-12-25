@@ -1,5 +1,6 @@
-import { HistoryPlugin, HtmlPlugin, TrailingBlockPlugin } from 'platejs';
+import { HistoryPlugin, TrailingBlockPlugin } from 'platejs';
 import { WordPastePlugin } from 'platejs/docx/paste';
+import { HtmlPlugin } from 'platejs/html';
 
 import { AIKit } from './ai';
 import { AlignKit } from './align';

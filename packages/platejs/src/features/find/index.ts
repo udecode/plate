@@ -115,12 +115,12 @@ export type FindPluginState = Readonly<{
 }>;
 
 /** Configuration options for the find-and-replace plugin. */
-export interface BaseFindPluginOptions extends FindOptions {
+export interface FindPluginOptions extends FindOptions {
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }
 
-const DEFAULT_FIND_OPTIONS: BaseFindPluginOptions = {
+const DEFAULT_FIND_OPTIONS: FindPluginOptions = {
   caseSensitive: false,
   query: '',
   regexp: false,
@@ -1070,7 +1070,7 @@ const capability: CapabilitySlot = {
 };
 
 /** Document-wide search, navigation and replacement with view-local highlights. */
-export const BaseFindPlugin = definePlugin<BaseFindPluginOptions>({
+export const FindPlugin = definePlugin<FindPluginOptions>({
   build: ({ options }) => {
     const plugins: Plugin[] = [
       provide(capabilityFacet, capability),

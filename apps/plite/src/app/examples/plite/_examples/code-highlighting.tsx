@@ -14,7 +14,7 @@ import { PointerPlugin } from 'platejs/dnd';
 import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -93,7 +93,7 @@ const CodeHighlightingExample = () => {
       <Toolbar>
         <CodeBlockButton />
       </Toolbar>
-      <EditorContent
+      <PlateView
         onKeyDown={(event, { editor: viewEditor }) => {
           if (isHotkey(['mod+shift+c', 'mod+alt+c'], event)) {
             convertSelectionToCodeBlock(viewEditor);

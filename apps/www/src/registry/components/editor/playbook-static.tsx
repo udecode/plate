@@ -1,5 +1,5 @@
 import { hasPlugin } from 'platejs';
-import { BaseLockPlugin, isOwnLocked } from 'platejs/lock';
+import { LockPlugin, isOwnLocked } from 'platejs/lock';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { BaseLockKit } from './lock-static';
@@ -10,7 +10,7 @@ export function ClauseElementStatic(
 ) {
   const { clauseId, clauseVersion } = props.element;
   const locked =
-    hasPlugin(props.editor, BaseLockPlugin) &&
+    hasPlugin(props.editor, LockPlugin) &&
     isOwnLocked(props.editor, props.path);
 
   return (

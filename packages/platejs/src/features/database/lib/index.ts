@@ -1,5 +1,5 @@
 export {
-  BaseDatabasePlugin,
+  DatabasePlugin,
   type DatabaseAdditions,
   type DatabaseData,
   type DatabaseEdit,

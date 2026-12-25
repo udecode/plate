@@ -7,8 +7,8 @@ import {
   defineEditorSchema,
   property,
   schema,
-  target,
 } from 'platejs';
+import { target } from 'platejs/core';
 
 export const TEXT_MARK_TYPES = ['bold', 'italic', 'underline', 'code'] as const;
 export type RichTextMark = (typeof TEXT_MARK_TYPES)[number];

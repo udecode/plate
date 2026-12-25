@@ -63,7 +63,7 @@ The field forwards a form library's `ref`, `onBlur`, and ARIA props to the edita
 - Undo and redo (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, `Ctrl+Y`) apply to chip additions, removals, and reorders while skipping search-only text edits.
 - Click a chip's remove button to delete that chip without blurring the field or clearing an active search.
 - Copying chips as plain text joins adjacent labels with `, `. Dragging a chip before or after another chip moves it there.
-- `TagPlugin` validates stored `url` values with [`linkUrlValidation`](/docs/link#linkurlvalidation), and `SelectEditor` strips refused URLs before inserting chips. A read-only field renders a chip as a link when [`getLinkHref`](/docs/link#getlinkhref) accepts its `url` (passing `BaseLinkPlugin`'s `allowedSchemes` when installed, or default schemes otherwise).
+- `TagPlugin` validates stored `url` values with [`linkUrlValidation`](/docs/link#linkurlvalidation), and `SelectEditor` strips refused URLs before inserting chips. A read-only field renders a chip as a link when [`getLinkHref`](/docs/link#getlinkhref) accepts its `url` (passing `LinkPlugin`'s `allowedSchemes` when installed, or default schemes otherwise).
 
 Edit `SelectTagPlugin` in the copied `select-editor.tsx` (which also exposes `read.items()` and `update.{clearSearch, move, pick, remove, replaceItems}`) to customize these rules, and edit the field's key handler to change keys.
 

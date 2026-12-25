@@ -109,28 +109,28 @@ const waveAEntries = [
   },
   {
     name: 'publicDom',
-    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { mountEditor } from './dom/index.ts'; export { createEditor, BaseParagraphPlugin, mountEditor };`,
+    code: `import { createEditor, ParagraphPlugin } from './subpaths/root/index.ts'; import { mountEditor } from './dom/index.ts'; export { createEditor, ParagraphPlugin, mountEditor };`,
   },
   {
     name: 'publicReactPeer',
-    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { EditorContent, Plate } from './react/index.ts'; export { createEditor, BaseParagraphPlugin, EditorContent, Plate };`,
+    code: `import { createEditor, ParagraphPlugin } from './subpaths/root/index.ts'; import { Plate, PlateView } from './react/index.ts'; export { createEditor, ParagraphPlugin, Plate, PlateView };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {
     name: 'editorRootPeer',
     budget: 'publicReactPeer',
-    code: `import { createEditor, BaseParagraphPlugin } from './subpaths/root/index.ts'; import { EditorContent, EditorRoot } from './react/index.ts'; export { createEditor, BaseParagraphPlugin, EditorContent, EditorRoot };`,
+    code: `import { createEditor, ParagraphPlugin } from './subpaths/root/index.ts'; import { EditorRoot, PlateView } from './react/index.ts'; export { createEditor, ParagraphPlugin, EditorRoot, PlateView };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {
     name: 'platejsReactCreateEditorPeer',
-    code: `import { createEditor, EditorContent, ParagraphPlugin, Plate } from './react/index.ts'; export { createEditor, EditorContent, ParagraphPlugin, Plate };`,
+    code: `import { createEditor, ParagraphPlugin, Plate, PlateView } from './react/index.ts'; export { createEditor, ParagraphPlugin, Plate, PlateView };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {
     name: 'platejsReactEditorRootPeer',
     budget: 'platejsReactCreateEditorPeer',
-    code: `import { createEditor, EditorContent, EditorRoot, ParagraphPlugin } from './react/index.ts'; export { createEditor, EditorContent, EditorRoot, ParagraphPlugin };`,
+    code: `import { createEditor, EditorRoot, ParagraphPlugin, PlateView } from './react/index.ts'; export { createEditor, EditorRoot, ParagraphPlugin, PlateView };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {

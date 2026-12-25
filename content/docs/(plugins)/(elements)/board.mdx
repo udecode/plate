@@ -180,7 +180,7 @@ Every resize of an image shape keeps its proportions, with or without Shift. A s
 To add a picture from code, pass the image element as the shape's one child. The shape is 320 by 240 unless `width` and `height` say otherwise.
 
 ```ts
-import { BaseBoardImagePlugin, boardImageInsert } from 'platejs/board';
+import { BoardImagePlugin, boardImageInsert } from 'platejs/board';
 
 editor.update((tx) => {
   boardImageInsert(tx, {
@@ -462,10 +462,10 @@ Every board command runs inside `editor.update` with no selection, so a Node age
 
 ```ts
 import {
-  BaseBoardArrowPlugin,
-  BaseBoardGeoPlugin,
-  BaseBoardNotePlugin,
-  BaseBoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/board';
+  BoardArrowPlugin,
+  BoardGeoPlugin,
+  BoardNotePlugin,
+  BoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/board';
 
 editor.update((tx) => {
   const board = boardInsert(tx, { height: 480 }, { at: [1] });
@@ -517,9 +517,9 @@ In a toolbar, `setStyle` writes the selected shapes, as [Style panel](#style-pan
 ```tsx
 import { property } from 'platejs';
 import {
-  BaseBoardGeoPlugin,
-  BaseBoardNotePlugin,
-  BaseBoardPlugin,
+  BoardGeoPlugin,
+  BoardNotePlugin,
+  BoardPlugin,
   defineBoardShape,
 } from 'platejs/board';
 
@@ -530,11 +530,11 @@ const BaseCardPlugin = defineBoardShape('card', {
 });
 
 const plugins = [
-  BaseBoardPlugin.configure({
-    targetPlugins: [BaseBoardNotePlugin, BaseBoardGeoPlugin, BaseCardPlugin],
+  BoardPlugin.configure({
+    targetPlugins: [BoardNotePlugin, BoardGeoPlugin, BaseCardPlugin],
   }),
-  BaseBoardNotePlugin,
-  BaseBoardGeoPlugin,
+  BoardNotePlugin,
+  BoardGeoPlugin,
   BaseCardPlugin,
 ];
 ```
@@ -741,4 +741,4 @@ npx shadcn@latest add @plate/board
 <ComponentProps name="board" />
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/board-workspace`](/docs/pro/slices/board-workspace), a copy-owned visual canvas workspace combining `BaseBoardPlugin`, all seven shape plugins, `AuthoredPlugin`, confined headless and `SyncServer` board-agent tools (`board_read`, `board_edit` with `$ref` batch ops and propose-only mode), and ephemeral spatial canvas overlay projection (`board-agent-overlay`) wired for real-time sync with [`@plate-pro/collab-do`](/docs/pro/slices/collab-do). See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/board-workspace`](/docs/pro/slices/board-workspace), a copy-owned visual canvas workspace combining `BoardPlugin`, all seven shape plugins, `AuthoredPlugin`, confined headless and `SyncServer` board-agent tools (`board_read`, `board_edit` with `$ref` batch ops and propose-only mode), and ephemeral spatial canvas overlay projection (`board-agent-overlay`) wired for real-time sync with [`@plate-pro/collab-do`](/docs/pro/slices/collab-do). See [Pricing](/pricing).

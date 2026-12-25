@@ -6,7 +6,7 @@ import {
   hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredReviewOf } from 'platejs/authored';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
 
 /**
@@ -23,7 +23,7 @@ export const canEditNodeAt = (
   const view = options?.root
     ? createView(editor, { root: options.root })
     : editor;
-  if (hasPlugin(view, BaseLockPlugin) && isLocked(view, at)) {
+  if (hasPlugin(view, LockPlugin) && isLocked(view, at)) {
     return false;
   }
   if (!hasPlugin(editor, AuthoredPlugin)) return true;

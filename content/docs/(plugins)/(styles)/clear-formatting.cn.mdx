@@ -83,7 +83,7 @@ export const editor = createEditor({
 });
 ```
 
-`platejs` 的 `BaseFormattingPlugin` 是同一个插件，不带快捷键，用于无头编辑器。
+`platejs` 的 `FormattingPlugin` 是同一个插件，不带快捷键，用于无头编辑器。
 
 ### 清除格式
 
@@ -126,7 +126,8 @@ formattingClear(editor, {
 插件通过 `formatting` 插件点添加自己的块样式。`block` 列出清除格式从完整覆盖的块上去掉的元素属性。`keeps` 让某个块在属性表示结构时保留它。
 
 ```tsx
-import { definePlugin, formatting } from "platejs";
+import { definePlugin } from "platejs";
+import { formatting } from 'platejs/core';
 
 export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } });
 ```
@@ -137,7 +138,7 @@ export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } }
 
 | 接口 | 归属 | 作用 |
 | --- | --- | --- |
-| `BaseFormattingPlugin` | `platejs` | 与 `formattingClear` 配套的无头格式化插件。 |
+| `FormattingPlugin` | `platejs` | 与 `formattingClear` 配套的无头格式化插件。 |
 | `FormattingPlugin` | `platejs/react` | 带 `Mod+\` 快捷键的 React 插件。 |
 | `formatting` | `platejs` | 块样式及保留它们的块的插件点。 |
 | `FormattingKit` | Registry 套件 | 添加 `FormattingPlugin`。 |
@@ -148,7 +149,7 @@ export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } }
 | API | 包 | 用途 |
 | --- | --- | --- |
 | `FormattingPlugin` | `platejs/react` | React 清除格式插件。 |
-| `BaseFormattingPlugin` | `platejs` | 无头清除格式插件。 |
+| `FormattingPlugin` | `platejs` | 无头清除格式插件。 |
 | `formattingClear(editor, options?)` | `platejs` | 清除选区或 `options.at` 中的格式（接受 `editor` 或 `tx`）。 |
 | `formatting.of(contribution)` | `platejs` | 从插件提供 `block` 属性和 `keeps` 判断。 |
 

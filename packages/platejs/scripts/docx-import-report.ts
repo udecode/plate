@@ -241,12 +241,12 @@ type Shard = Readonly<{
 
 const runShard = async (shard: readonly Case[]): Promise<Shard> => {
   const { importDocx } = await import('../src/docx/import');
-  const { BaseLinkPlugin, BaseParagraphPlugin } =
+  const { LinkPlugin, ParagraphPlugin } =
     await import('../src/subpaths/root/base');
-  const { BaseTablePlugin } = await import('../src/features/table');
+  const { TablePlugin } = await import('../src/features/table');
   const plugins = {
-    'links and tables': [BaseParagraphPlugin, BaseLinkPlugin, BaseTablePlugin],
-    'paragraphs only': [BaseParagraphPlugin],
+    'links and tables': [ParagraphPlugin, LinkPlugin, TablePlugin],
+    'paragraphs only': [ParagraphPlugin],
   };
   type Node = Readonly<{ children?: readonly Node[]; text?: string }>;
   const textOf = (nodes: readonly Node[]): string =>

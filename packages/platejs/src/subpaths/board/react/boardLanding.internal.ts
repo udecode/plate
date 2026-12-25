@@ -3,12 +3,12 @@ import {
   facet,
   indicateEditorDrag,
   inputRuleFacet,
-  htmlParseSlice,
   isElementNode,
   selectionSet,
   nodesInsert,
   nodesReplaceChildren,
 } from '../../../core';
+import { htmlParseSlice } from '../../../core/api-html';
 import {
   boardImageInsert,
   boardInsertCopy,

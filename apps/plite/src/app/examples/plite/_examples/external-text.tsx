@@ -2,7 +2,6 @@
 
 import {
   type DecorationSource,
-  HtmlPlugin,
   InsertBreak,
   defineEditorSchema,
   definePlugin,
@@ -15,10 +14,11 @@ import {
   valueGet,
 } from 'platejs';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
-  type RenderElementProps,
+  type EditorElementProps,
   nodeViews,
   useCreateEditor,
   useEditorHistory,
@@ -69,7 +69,7 @@ const externalTextLines = definePlugin({
   ],
 });
 
-const ExternalText = ({ attributes, slots }: RenderElementProps) => (
+const ExternalText = ({ attributes, slots }: EditorElementProps) => (
   <div {...attributes} className="my-3">
     {slots.externalText({
       adapter: textareaAdapter,
@@ -258,7 +258,7 @@ const ExternalTextExample = () => {
           <div className="grid gap-6 md:grid-cols-2">
             <section className="min-w-0">
               <h3 className="mb-2 font-medium">Native Plite</h3>
-              <EditorContent
+              <PlateView
                 aria-label="Native document"
                 className="min-h-48 rounded-md border p-4"
                 id="external-text-native"
@@ -278,7 +278,7 @@ const ExternalTextExample = () => {
             </section>
             <section className="min-w-0">
               <h3 className="mb-2 font-medium">External text view</h3>
-              <EditorContent
+              <PlateView
                 aria-label="External document"
                 className="min-h-48 rounded-md border p-4"
                 id="external-text-primary"
@@ -298,7 +298,7 @@ const ExternalTextExample = () => {
             {second && (
               <section className="min-w-0">
                 <h3 className="mb-2 font-medium">Second external view</h3>
-                <EditorContent
+                <PlateView
                   aria-label="Second external document"
                   className="min-h-48 rounded-md border p-4"
                   id="external-text-secondary"

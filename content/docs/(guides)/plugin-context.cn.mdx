@@ -299,10 +299,10 @@ view store 的写入立即生效，因此同一个 update 中之后的读取能�
 该视图的订阅者，也不会添加历史记录。重新配置插件会把每个视图的状态重置为
 `initialViewState`。
 
-每个 `EditorRoot` 是一个视图。同一个 `EditorRoot` 中的 `EditorContent` 共享它的
+每个 `EditorRoot` 是一个视图。同一个 `EditorRoot` 中的 `PlateView` 共享它的
 视图，因此共享同一个光标和同一份视图状态。同一个编辑器上的两个 `EditorRoot` 是
 两个视图，各自有独立的状态。视图状态在其 `EditorRoot` 保持挂载期间一直存在，
-重新挂载其中的 `EditorContent` 不会丢失它。`createEditor` 或 `useCreateEditor`
+重新挂载其中的 `PlateView` 不会丢失它。`createEditor` 或 `useCreateEditor`
 返回的基础编辑器不是视图。它有自己的状态，因此通过视图设置的值不会出现在基础
 编辑器上。
 

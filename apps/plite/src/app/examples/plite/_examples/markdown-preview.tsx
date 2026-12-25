@@ -2,7 +2,7 @@ import { cva } from 'class-variance-authority';
 import { type Path, isTextNode } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   type Decoration,
   type DecorationSource,
@@ -82,10 +82,7 @@ const MarkdownPreviewExample = () => {
 
   return (
     <EditorRoot decorations={[markdownSource]} editor={editor}>
-      <EditorContent
-        id="markdown-preview"
-        placeholder="Write some markdown..."
-      />
+      <PlateView id="markdown-preview" placeholder="Write some markdown..." />
     </EditorRoot>
   );
 };

@@ -1,8 +1,8 @@
 import {
-  BaseBlockquotePlugin,
-  BaseHeadingPlugin,
-  BaseHorizontalRulePlugin,
-  BaseParagraphPlugin,
+  BlockquotePlugin,
+  HeadingPlugin,
+  HorizontalRulePlugin,
+  ParagraphPlugin,
 } from 'platejs';
 
 import { BlockquoteElementStatic } from '@/registry/components/editor/blockquote-static';
@@ -11,14 +11,14 @@ import { HrElementStatic } from '@/registry/components/editor/horizontal-rule-st
 import { ParagraphElementStatic } from '@/registry/components/editor/paragraph-static';
 
 export const BaseBasicBlocksKit = [
-  BaseParagraphPlugin.configure({
+  ParagraphPlugin.configure({
     component: ParagraphElementStatic,
   }),
-  BaseHeadingPlugin.configure({ component: HeadingElementStatic }),
-  BaseBlockquotePlugin.configure({
+  HeadingPlugin.configure({ component: HeadingElementStatic }),
+  BlockquotePlugin.configure({
     component: BlockquoteElementStatic,
   }),
-  BaseHorizontalRulePlugin.configure({
+  HorizontalRulePlugin.configure({
     component: HrElementStatic,
   }),
 ] as const;

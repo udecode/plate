@@ -26,22 +26,22 @@ import {
   createEditor as createCoreEditor,
   type Decoration,
   type DecorationSource,
-  defineLens,
   type Editor as CoreEditor,
   type EditorDocumentValue,
   HistoryPlugin,
   type PluginReference,
-  type ReadElement,
+  type ElementNode,
   valueGet,
   valueReplace,
   selectionGet,
   decorationFacet,
   provide,
 } from 'platejs';
+import { defineLens } from 'platejs/lens';
 import {
   createEditor as createReactEditor,
   definePlugin,
-  EditorContent,
+  PlateView,
   EditorRoot,
   type Editor as ReactEditor,
   useGlobalHistoryShortcuts,
@@ -972,7 +972,7 @@ const diffBranchBlocks = (
 
 const createLockedBlockLens = (lockedBlockIds?: readonly string[]) => {
   const extraLocked = new Set(lockedBlockIds);
-  const locked = (block: ReadElement) => isLockedElement(block, extraLocked);
+  const locked = (block: ElementNode) => isLockedElement(block, extraLocked);
 
   return defineLens({
     blocks: {
@@ -2252,7 +2252,7 @@ function BranchMultiBufferSurface({
         </div>
       ) : (
         <EditorRoot editor={session.multiBuffer.editor} readOnly={readOnly}>
-          <EditorContent
+          <PlateView
             aria-label="Branch live excerpts"
             features={editorViewFeatures}
             className={cn(

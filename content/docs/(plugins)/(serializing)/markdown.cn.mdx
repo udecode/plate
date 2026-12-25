@@ -20,7 +20,7 @@ import { MarkdownPlugin, markdownParse } from 'platejs/markdown';
 import { createEditor, valueReplace } from 'platejs';
 
 const editor = createEditor({
-  plugins: [BaseParagraphPlugin, BaseHeadingPlugin, BaseBoldPlugin, MarkdownPlugin],
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin, MarkdownPlugin],
 });
 
 const result = markdownParse(editor, '# Hello\n\n**Plate** document');
@@ -51,10 +51,10 @@ root。这些 native transfer 属性由 `DataTransferFormat` 拥有。
 ### Detached 转换
 
 ```ts
-import { BaseBoldPlugin, BaseHeadingPlugin } from 'platejs';
+import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { parseMarkdown } from 'platejs/markdown';
 
-const plugins = [BaseHeadingPlugin, BaseBoldPlugin] as const;
+const plugins = [HeadingPlugin, BoldPlugin] as const;
 
 const result = parseMarkdown(source, { plugins });
 ```
@@ -220,7 +220,7 @@ Hello [Jane Smith](mention:user_123).
 
 ### Wikilink 与嵌入
 
-安装 `platejs/reference` 的 `BaseReferencePlugin` 后，Markdown 会同时解析 `ref:` 链接与原生 Obsidian 风格 wikilink 和嵌入：
+安装 `platejs/reference` 的 `ReferencePlugin` 后，Markdown 会同时解析 `ref:` 链接与原生 Obsidian 风格 wikilink 和嵌入：
 
 ```md
 查看 [[Architecture]]、[[Architecture|Spec]]、[[Architecture#Storage]] 与 [[Architecture#^blk-1]]。
@@ -230,12 +230,12 @@ Hello [Jane Smith](mention:user_123).
 
 - 无论 `markdownFormat` 为何值，解析始终同时接受 `ref:` 链接与 `[[wikilink]]`/`![[embed]]` 语法。
 - `![[...]]` 会设置 `embed: true`，`#Heading` 设置 `heading`，`#^blockId` 设置 `blockId`，`|Alias` 设置 `alias`。在 GFM 表格单元格中，管道别名支持解析并序列化为 `\|`。
-- `markdownFormat` 控制 `BaseReferencePlugin` 的序列化格式：默认值 `'ref'` 输出 `[display](ref:...)`，`'wikilink'` 输出 `[[...]]` 或 `![[...]]`。
+- `markdownFormat` 控制 `ReferencePlugin` 的序列化格式：默认值 `'ref'` 输出 `[display](ref:...)`，`'wikilink'` 输出 `[[...]]` 或 `![[...]]`。
 
 ```ts
-import { BaseReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin } from 'platejs/reference';
 
-const WikilinkReferencePlugin = BaseReferencePlugin.configure({
+const WikilinkReferencePlugin = ReferencePlugin.configure({
   initialState: { markdownFormat: 'wikilink' },
 });
 ```
@@ -420,16 +420,16 @@ revision 时使用 DOCX review export。参阅
 <ComponentPreview name="vault-bridge-workbench-demo" caption="在 Plate 中输入并观察右侧原始 .md 文件：仅改动所编辑的块，wikilink 保持纯文本写法，且不会向文件写入任何块 ID。" />
 
 ```ts
-import { BaseHeadingPlugin, type EditorDocumentValue } from 'platejs';
+import { HeadingPlugin, type EditorDocumentValue } from 'platejs';
 import {
   parseMarkdownWithSpans,
   serializeMarkdownPreservingSpans,
 } from 'platejs/markdown';
-import { BaseReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin } from 'platejs/reference';
 
 const plugins = [
-  BaseHeadingPlugin,
-  BaseReferencePlugin.configure({
+  HeadingPlugin,
+  ReferencePlugin.configure({
     initialState: { markdownFormat: 'wikilink' },
   }),
 ] as const;
@@ -463,13 +463,13 @@ if (parsed.ok) {
 
 - `parseMarkdownWithSpans` 返回 `blockSpans`（带 `fidelity: 'exact' | 'lossy'` 及可选 Obsidian 行尾 `^block-id` 提示的临时 UTF-16 源码范围）、`frontmatterSpan` 与 `rawLineEnding`（`'\n'` 或 `'\r\n'`）。
 - `serializeMarkdownPreservingSpans` 直接从 `baseText` 拼接未改动的 front matter、未改动的顶层范围组及受保护的块间无关文本（trivia）。返回前会重新解析拼接结果，并在规范 `listId` 等价类意义下与 `nextDoc` 比对语义。若拼接会改变语义（例如惰性延续、脚注重编号、引用定义被删除或列表合并），则干净回退到全量序列化（`fellBackToFresh: true`、`preservedSpanCount: 0`），同时仍原样保留未改动的 front matter 字节。
-- 将 `createMarkdownBridgeCodec({ plugins, schema?, defaultReferenceFormat?, parseOptions?, serializeOptions? })` 传给 [`openWorkspaceFilesystemBridge`](/cn/docs/workspace#markdown-知识库桥接) 以驱动三方磁盘与 CRDT 同步。`createMarkdownBridgeCodec` 默认将未显式配置的 `BaseReferencePlugin` 设为 `defaultReferenceFormat: 'wikilink'`（保留用户显式配置），并将解析与序列化的 `lossPolicy` 默认设为 `'allow'`。
+- 将 `createMarkdownBridgeCodec({ plugins, schema?, defaultReferenceFormat?, parseOptions?, serializeOptions? })` 传给 [`openWorkspaceFilesystemBridge`](/cn/docs/workspace#markdown-知识库桥接) 以驱动三方磁盘与 CRDT 同步。`createMarkdownBridgeCodec` 默认将未显式配置的 `ReferencePlugin` 设为 `defaultReferenceFormat: 'wikilink'`（保留用户显式配置），并将解析与序列化的 `lossPolicy` 默认设为 `'allow'`。
 
 ```ts
 import { createMarkdownBridgeCodec } from 'platejs/markdown';
 
 const codec = createMarkdownBridgeCodec({
-  plugins: [BaseHeadingPlugin, BaseReferencePlugin],
+  plugins: [HeadingPlugin, ReferencePlugin],
 });
 ```
 

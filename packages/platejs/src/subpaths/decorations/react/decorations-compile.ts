@@ -26,13 +26,9 @@ import {
   getOrInit,
   isObj,
 } from '../../../core/plugin-utils';
-import {
-  type DOMSpec,
-  fromDOMPoint,
-  type MountedEditorHandle,
-  type WidgetHoleInfo,
-} from '../../../dom';
+import type { DOMSpec, MountedEditorHandle } from '../../../dom';
 import { orderedSelectionPoints } from '../../../dom/input-helpers';
+import { fromDOMPoint } from '../../../dom/input/controller';
 import { setExcludedCopyBlocks } from '../../../dom/input/points';
 import {
   buildRuntimeDecoratorPluginCtx,
@@ -49,6 +45,7 @@ import {
   syncInlineDecorationPortals,
 } from '../../../dom/mount-decorators';
 import { writeDOMSelectionPoints } from '../../../dom/selection-writes';
+import type { WidgetHoleInfo } from '../../../dom/types';
 import {
   type BlockDecorationBundle,
   comparePoints,

@@ -16,7 +16,7 @@ import {
 } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import {
-  BaseCommentsPlugin,
+  CommentsPlugin as CoreCommentsPlugin,
   commentsGetSnapshot,
   commentsGetThread,
   commentsSetActive,
@@ -132,7 +132,7 @@ const readItems = (
   [
     ...readFloatingDiscussionItems(editor, {
       authoredPlugin: suggestions ? AuthoredPlugin : undefined,
-      commentsPlugin: BaseCommentsPlugin,
+      commentsPlugin: CoreCommentsPlugin,
       includeSuggestions: suggestions,
       visibleThreadIds: openThreadIds,
     }),

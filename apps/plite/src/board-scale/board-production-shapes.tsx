@@ -9,7 +9,7 @@ import {
   BoardShape,
   type BoardShapeDescription,
 } from 'platejs/board/react';
-import { type RenderElementProps, useEditorSelector } from 'platejs/react';
+import { type EditorElementProps, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import type { BoardInstruments } from './board-instruments';
@@ -101,7 +101,7 @@ export const createProductionShapes = ({
 }>) => {
   const { plantWork, readTick, subscribeTick, useShapeMount } = instruments;
 
-  function Shape(props: RenderElementProps) {
+  function Shape(props: EditorElementProps) {
     'use no memo';
     const shape = props.element as unknown as StoredNode;
     useShapeMount();
@@ -137,14 +137,14 @@ export const createProductionShapes = ({
     );
   }
 
-  function TickingShape(props: RenderElementProps) {
+  function TickingShape(props: EditorElementProps) {
     'use no memo';
     React.useSyncExternalStore(subscribeTick, readTick, readTick);
 
     return <Shape {...props} />;
   }
 
-  function SelectingShape(props: RenderElementProps) {
+  function SelectingShape(props: EditorElementProps) {
     'use no memo';
     useEditorSelector(() => {
       plantWork.shapeSelectorRuns += 1;
@@ -162,7 +162,7 @@ export const createProductionShapes = ({
         ? SelectingShape
         : Shape;
 
-  function NoteShape(props: RenderElementProps) {
+  function NoteShape(props: EditorElementProps) {
     'use no memo';
 
     return (
@@ -177,7 +177,7 @@ export const createProductionShapes = ({
     );
   }
 
-  function FrameShape(props: RenderElementProps) {
+  function FrameShape(props: EditorElementProps) {
     'use no memo';
     const { name } = props.element as { name?: string };
 
@@ -195,7 +195,7 @@ export const createProductionShapes = ({
     );
   }
 
-  function ArrowShape(props: RenderElementProps) {
+  function ArrowShape(props: EditorElementProps) {
     'use no memo';
 
     return (

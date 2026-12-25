@@ -5,7 +5,7 @@ import {
   type RawPoint,
   resolveScopePath,
 } from './scope-coords';
-import { explicitRootOf, resolveSelectionRoot } from './selection-root';
+import { resolveSelectionRoot } from './selection-root';
 import { normalizeRoot } from './step-validate';
 import {
   assertOpen,
@@ -28,9 +28,7 @@ export const getSelectionRoot = (
 ): string | undefined =>
   !sel || sel.kind === 'record'
     ? undefined
-    : normalizeRoot(
-        sel.kind === 'text' ? resolveSelectionRoot(sel) : explicitRootOf(sel)
-      );
+    : normalizeRoot(resolveSelectionRoot(sel));
 
 const getSelectionMember = (sel: Selection | null): number | null => {
   if (!sel || sel.kind === 'record') return null;

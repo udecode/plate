@@ -1,4 +1,4 @@
-import type { SchemaTarget } from 'platejs';
+import type { SchemaTarget } from 'platejs/compiler';
 
 export type TargetTruth = 'always' | 'conditional' | 'never';
 

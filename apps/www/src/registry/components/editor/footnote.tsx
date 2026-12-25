@@ -37,12 +37,12 @@ import {
   footnoteFocusDefinition,
   footnoteFocusReference,
 } from 'platejs/footnote/react';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   type Editor,
   type EditorElementProps,
-  EditorContent,
+  PlateView,
   EditorElement,
   EditorRoot,
   useEditor,
@@ -137,7 +137,7 @@ const focusFootnoteControl = (editor: Editor, path?: Path) => {
 };
 
 const isPathLocked = (editor: Editor, path?: Path) =>
-  Boolean(path && hasPlugin(editor, BaseLockPlugin) && isLocked(editor, path));
+  Boolean(path && hasPlugin(editor, LockPlugin) && isLocked(editor, path));
 
 const getDefinitionPreviewText = (entry?: readonly [ElementNode, Path]) =>
   entry
@@ -217,7 +217,7 @@ function InlineFootnoteEditor({
       data-slot="footnote-inline-editor"
     >
       <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
-        <EditorContent
+        <PlateView
           features={editorViewFeatures}
           aria-label={`Edit footnote [^${refId}]`}
           className="min-h-10 outline-none"

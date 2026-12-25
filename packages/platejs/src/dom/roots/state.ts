@@ -10,7 +10,7 @@ import {
   EDITOR_INTERNALS,
   unwrapParentEditor,
 } from '../../core/commit-pipeline';
-import { getOrInit } from '../../core/plugin-utils';
+import { getOrInit, makeSub } from '../../core/plugin-utils';
 import { clearDOMSelection } from '../selection-writes';
 import type { MountedEditorHandle } from '../types';
 
@@ -63,12 +63,7 @@ export const initW = getOrInit as <K extends object, V>(
   k: K,
   init: () => V
 ) => V;
-export const subscribeSet = (s: Set<Fn>, fn: Fn) => {
-  s.add(fn);
-  return () => {
-    s.delete(fn);
-  };
-};
+export const subscribeSet = (s: Set<Fn>, fn: Fn) => makeSub(s)(fn);
 export const notifySetSafe = (s: ReadonlySet<Fn> | undefined) => {
   for (const fn of s ? [...s] : []) {
     try {

@@ -1,10 +1,9 @@
 import { parseAsBoolean, parseAsStringLiteral } from 'nuqs';
 import { definePlugin, schema, schemaContribution } from 'platejs';
-import type {
-  DOMCoverageCopyPolicy,
-  DOMCoverageSelectionPolicy,
-} from 'platejs/dom';
 import { createContext } from 'react';
+
+export type DOMCoverageCopyPolicy = 'exclude' | 'model';
+export type DOMCoverageSelectionPolicy = 'materialize' | 'model' | 'skip';
 
 export type HiddenBlocksState = {
   accordionOpen: boolean;

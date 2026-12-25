@@ -26,7 +26,7 @@ export {
   type MarkdownSpanSessionOptions,
 } from './markdownSpanSession';
 export {
-  BaseLiveMarkdownPlugin,
+  LiveMarkdownPlugin,
   isLiveMarkdownCodeContext,
   liveMarkdownGetMode,
   type LiveMarkdownMode,

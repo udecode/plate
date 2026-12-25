@@ -5,9 +5,9 @@ import { childrenGet, nodesInsert, selectionSet } from 'platejs';
 import { history } from 'platejs/history';
 import {
   nodeViews,
-  EditorContent,
+  PlateView,
   EditorRoot,
-  type RenderElementProps,
+  type EditorElementProps,
   useCreateEditor,
 } from 'platejs/react';
 import React, { useLayoutEffect, useRef, useState } from 'react';
@@ -36,13 +36,13 @@ const LatePortal = ({ children }: { children: React.ReactNode }) => {
   );
 };
 
-const PortalBlock = ({ attributes, children }: RenderElementProps) => (
+const PortalBlock = ({ attributes, children }: EditorElementProps) => (
   <div {...attributes} className="rounded border border-dashed p-2">
     <LatePortal>{children}</LatePortal>
   </div>
 );
 
-const Shell = ({ attributes }: RenderElementProps) => (
+const Shell = ({ attributes }: EditorElementProps) => (
   <div {...attributes} className="rounded border p-2" contentEditable={false}>
     Shell without its children
   </div>
@@ -93,7 +93,7 @@ const RenderContractExample = () => {
           Insert omitted child
         </button>
       </div>
-      <EditorContent
+      <PlateView
         aria-label="Render contract editor"
         className="rounded border p-3 outline-none"
         domSpec={paragraphDOM}

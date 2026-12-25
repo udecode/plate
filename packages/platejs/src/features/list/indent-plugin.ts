@@ -49,7 +49,7 @@ import {
 import { readListMarker } from './numbering';
 
 /** Configuration options for the indent plugin. */
-export interface BaseIndentPluginOptions {
+export interface IndentPluginOptions {
   readonly indentMax?: number | null;
   readonly initialState?: Readonly<Record<string, unknown>>;
   readonly offset?: number;
@@ -59,9 +59,9 @@ export interface BaseIndentPluginOptions {
 }
 
 /** Core plugin for block indentation and first-line indent properties. */
-export const BaseIndentPlugin =
+export const IndentPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseIndentPluginOptions>({
+  defineBuiltinPlugin<IndentPluginOptions>({
     build: ({ options }) => [
       provide(pluginStoreFacet, {
         initialState: () => ({

@@ -20,11 +20,6 @@ import {
   selectionGet,
 } from '../core';
 import { getOrInit } from '../core/plugin-utils';
-import type {
-  EditorDomElement,
-  WidgetHoleHooks,
-  WidgetHoleTracker,
-} from '../dom';
 import {
   ATTR_CE,
   ATTR_NODE,
@@ -61,6 +56,11 @@ import {
   type SlicedContentDOM,
   wrapTrailingSoftBreak,
 } from '../dom/reconciler';
+import type {
+  EditorDomElement,
+  WidgetHoleHooks,
+  WidgetHoleTracker,
+} from '../dom/types';
 import { useEditor } from './context';
 import {
   clearAttrs,

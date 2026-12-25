@@ -1,28 +1,30 @@
 import {
-  applyInjectsToSpec,
   type CompiledPlugins,
   type CompiledSchema,
-  defaultElementSpec,
   type Descendant,
   domElementSpecFacet,
   type DOMElementSpecHint,
   type Editor,
   editOnlyFacet,
   type ElementNode,
-  INLINE_CONTENT_TAGS,
   isElementNode,
   isTextNode,
   type NodeKey,
   nodeKey,
   type Path,
-  sanitizeTag,
   type TextNode,
-  VALID_ALIGNS,
-  VOID_TAGS,
 } from '../core';
 import { editOnly } from '../core/edit-only';
 import { injectedAnchors } from '../core/injected-anchor';
-import { isExtraEditorAttr } from '../core/render-spec';
+import {
+  isExtraEditorAttr,
+  applyInjectsToSpec,
+  defaultElementSpec,
+  INLINE_CONTENT_TAGS,
+  sanitizeTag,
+  VALID_ALIGNS,
+  VOID_TAGS,
+} from '../core/render-spec';
 import { getTextBlockDirection } from '../core/text-direction';
 import {
   applyAttrs,
@@ -30,6 +32,7 @@ import {
   createLeafDomNode,
   isPlainTextLeaf,
   nativeMarks,
+  resolveSchemaFrom,
 } from './create-leaf';
 import {
   ATTR_CE,
@@ -42,6 +45,7 @@ import {
   ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
   ATTR_WRAPPERS,
+  getAttr,
   getSingleTextChild,
   hasAttr,
   withClass,
@@ -137,7 +141,7 @@ function syncExtraEditorSpecAttrs(
 }
 
 /** Pre-allocates all EditorDomElement expandos in fixed order for a single V8 hidden class. */
-export function initEditorDomElementSlots(
+function initEditorDomElementSlots(
   el: EditorDomElement,
   blockIdx: number | undefined,
   key: NodeKey | undefined,
@@ -219,11 +223,7 @@ export function createBlockElement(
   editor?: unknown,
   patch?: BlockPatch
 ): EditorDomElement {
-  const schema =
-    compiledSchema ??
-    (editor && typeof editor === 'object' && 'state' in editor
-      ? (editor as Editor).state.schema
-      : undefined);
+  const schema = resolveSchemaFrom(compiledSchema, editor);
   const resolveKey =
     getKey ??
     (editor && typeof editor === 'object' && '~state' in editor
@@ -462,8 +462,7 @@ export function createBlockElement(
         widgetHooks.applyStaticFallback(
           portal,
           el,
-          container !== el &&
-            container.getAttribute(ATTR_WIDGET_CONTENT) === 'true'
+          container !== el && getAttr(container, ATTR_WIDGET_CONTENT) === 'true'
             ? container
             : null,
           node,

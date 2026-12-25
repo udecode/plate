@@ -207,10 +207,10 @@ function buildExternalCorpusVerifyScript(fixtureDirectory) {
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  BaseFontColorPlugin, BaseListPlugin, BaseTextAlignPlugin, BlockquotePlugin,
-  BoldPlugin, CodeBlockPlugin, CodePlugin, createEditor, HeadingPlugin,
-  HorizontalRulePlugin, ItalicPlugin, LinkPlugin, ParagraphPlugin,
-  serializePlainText, StrikethroughPlugin, valueGet,
+  BlockquotePlugin, BoldPlugin, CodeBlockPlugin, CodePlugin, createEditor,
+  FontColorPlugin, HeadingPlugin, HorizontalRulePlugin, ItalicPlugin,
+  LinkPlugin, ListPlugin, ParagraphPlugin, serializePlainText,
+  StrikethroughPlugin, TextAlignPlugin, valueGet,
 } from 'platejs';
 import { ImagePlugin } from 'platejs/media';
 import { MentionPlugin } from 'platejs/mention';
@@ -243,9 +243,9 @@ const stripAutoIds = (node) => {
 };
 const plugins = [
   ParagraphPlugin, HeadingPlugin, BlockquotePlugin, CodeBlockPlugin,
-  HorizontalRulePlugin, BaseListPlugin, LinkPlugin, ImagePlugin,
+  HorizontalRulePlugin, ListPlugin, LinkPlugin, ImagePlugin,
   MentionPlugin, TablePlugin, BoldPlugin, ItalicPlugin,
-  StrikethroughPlugin, CodePlugin, BaseFontColorPlugin, BaseTextAlignPlugin,
+  StrikethroughPlugin, CodePlugin, FontColorPlugin, TextAlignPlugin,
 ];
 
 for (const [name, fnName, expectedDetected] of cases) {

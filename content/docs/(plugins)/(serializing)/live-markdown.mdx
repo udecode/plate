@@ -14,7 +14,7 @@ description: Edit plain-text Markdown with cursor-revealed syntax and view modes
 
 - Keeps plain-text `paragraph` nodes with untouched Markdown source while hiding syntax delimiters (`# `, `**`, `_`, `` ` ``, `~~`, `[label](url)`, `> `, `- [ ] `, `---`) when the caret leaves a token and revealing them on caret entry.
 - Switches between `Live`, `Source`, and `Read` per mounted view through `viewStore` (`useViewStore(LiveMarkdownPlugin, 'mode')`) so split panes show independent views over one document and `Read` mode enforces view read-only.
-- Uses a rolling-state block scanner and CommonMark-flanking inline scanner in pure TypeScript with zero `remark-*` runtime imports in `BaseLiveMarkdownPlugin`, updating at most two blocks on collapsed caret moves.
+- Uses a rolling-state block scanner and CommonMark-flanking inline scanner in pure TypeScript with zero `remark-*` runtime imports in `LiveMarkdownPlugin`, updating at most two blocks on collapsed caret moves.
 - Supports headings, bold, italic, bold-italic, inline code, strikethrough, sanitized links and images, lists, interactive task checkboxes, nested blockquotes, horizontal rules, auto-closing fenced code blocks, aligned GFM pipe tables (`:---`, `:---:`, `---:`), soft breaks (`\n`), and optional `==highlight==`, `[[wikilink]]`, and `$math$` syntax.
 - Continues lists, ordered lists (incrementing ordinals), tasks, and blockquotes on `Enter`, exits or outdents empty items on `Enter`, indents and outdents lists or navigates table cells on `Tab` / `Shift+Tab`, and strips block prefixes in one press on `Backspace` in `live` mode.
 - Preserves raw Markdown in `text/plain` clipboard copy and cut, defers reveal while pointer-dragging or composing with IME, preserves caret and scroll position across mode switches, and renders clean Read output in `EditorStatic` and `serializeToHtml`.
@@ -47,7 +47,7 @@ Register `LiveMarkdownKit` with `ParagraphPlugin` and render `<LiveMarkdownModeT
 
 ```tsx
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   ParagraphPlugin,
   useCreateEditor,
@@ -76,7 +76,7 @@ export function NotesEditor() {
       <Toolbar>
         <LiveMarkdownModeToolbarButton />
       </Toolbar>
-      <EditorContent />
+      <PlateView />
     </EditorRoot>
   );
 }
@@ -98,7 +98,7 @@ import {
   liveMarkdownSetMode,
 } from 'platejs/markdown/react';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   ParagraphPlugin,
   useCreateEditor,
@@ -116,7 +116,7 @@ export function BareLiveMarkdown() {
   return (
     <EditorRoot editor={editor}>
       <ModeControls />
-      <EditorContent />
+      <PlateView />
     </EditorRoot>
   );
 }
@@ -128,7 +128,7 @@ function ModeControls() {
 }
 ```
 
-For headless, SSR, or `serializeToHtml` usage without React or DOM imports, import `BaseLiveMarkdownPlugin`, `liveMarkdownGetMode`, and `liveMarkdownSetMode` from `platejs/markdown`.
+For headless, SSR, or `serializeToHtml` usage without React or DOM imports, import `LiveMarkdownPlugin`, `liveMarkdownGetMode`, and `liveMarkdownSetMode` from `platejs/markdown`.
 
 ### Options
 
@@ -154,7 +154,7 @@ LiveMarkdownPlugin.configure({
 
 Mode lives in each view's `viewStore` (`LiveMarkdownViewState`). Calling `liveMarkdownSetMode(viewEditor, 'read')` switches only that view to read-only presentation (`setEditorViewing`) without affecting sibling views over the same document.
 
-`BaseLiveMarkdownPlugin` emits neutral `data-live-markdown*` attributes with zero hardcoded colors:
+`LiveMarkdownPlugin` emits neutral `data-live-markdown*` attributes with zero hardcoded colors:
 
 - Block attributes (`kind: 'node'`): `data-live-markdown-block` (`heading`, `blockquote`, `task`, `list-item`, `hr`, `code-fence`, `code-block`, `math-fence`, `math-block`, `table-header`, `table-delimiter`, `table-row`, `paragraph`), `data-live-markdown-level`, `data-live-markdown-quote-depth`, `data-live-markdown-checked`, `data-live-markdown-indent`, `data-live-markdown-lang`, `data-live-markdown-mode`, and `data-live-markdown-active`.
 - Inline marks (`kind: 'mark'`): `data-live-markdown="syntax"`, `data-live-markdown="list-number"`, `data-live-markdown="table-cell"`, `data-live-markdown-align` (`center`, `right`), `data-live-markdown-table-pipe` (`start`, `inner`, `end`), `data-live-markdown-heading`, `data-live-markdown-bold`, `data-live-markdown-italic`, `data-live-markdown-strike`, `data-live-markdown-code`, `data-live-markdown-highlight`, `data-live-markdown-math`, `data-live-markdown-math-var`, `data-live-markdown-link`, `data-live-markdown-href` (sanitized via `sanitizeUrl`), `data-live-markdown-wikilink`, `data-live-markdown-target`, and `data-live-markdown-task-done`.
@@ -176,7 +176,7 @@ Mode lives in each view's `viewStore` (`LiveMarkdownViewState`). Calling `liveMa
 
 ## API Reference
 
-Import standalone helpers from `platejs/markdown` alongside `LiveMarkdownPlugin` (`platejs/markdown/react`) or `BaseLiveMarkdownPlugin` (`platejs/markdown`).
+Import standalone helpers from `platejs/markdown` alongside `LiveMarkdownPlugin` (`platejs/markdown/react`) or `LiveMarkdownPlugin` (`platejs/markdown`).
 
 | Method | Result | Purpose |
 | --- | --- | --- |

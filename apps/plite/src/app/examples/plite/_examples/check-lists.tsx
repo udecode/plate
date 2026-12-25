@@ -17,8 +17,8 @@ import {
 import { history } from 'platejs/history';
 import {
   nodeViews,
-  EditorContent,
-  type RenderElementProps,
+  PlateView,
+  type EditorElementProps,
   EditorRoot,
   useEditor,
   useCreateEditor,
@@ -129,7 +129,7 @@ const CheckListsEditor = ({
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         autoFocus
         placeholder="Get to work…"
         domSpec={paragraphDOM}
@@ -186,7 +186,7 @@ const CheckListItemElement = ({
   attributes,
   children,
   element,
-}: RenderElementProps<CheckListItemType>) => {
+}: EditorElementProps<CheckListItemType>) => {
   const { checked } = element;
   const editor = useEditor();
   return (

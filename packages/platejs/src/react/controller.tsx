@@ -3,7 +3,6 @@ import {
   createElement,
   type ReactElement,
   type ReactNode,
-  type RefObject,
   useCallback,
   useContext,
   useState,
@@ -11,24 +10,18 @@ import {
 } from 'react';
 
 import type { Editor as CoreEditor } from '../core';
+import { failErr, failType } from '../core/plugin-utils';
 import {
+  EditorContext,
   FollowCaretContext,
   subscribeCaretView,
   useEditorPresentation,
-  useOptionalEditor as useCoreOptionalEditor,
 } from './context';
-import { isNativeTextControlTarget, NOOP, useStore } from './dom-state';
+import { NOOP, useStore } from './dom-state';
 import type { EditorRootProps } from './editor-root';
 import type { RenderUnknownElementRenderer } from './element';
 import { type PlateViewProps, subscribeSet } from './plate-view-shared';
 import type { Editor } from './types';
-
-/** Props for the EditorController context provider component. */
-export interface EditorControllerProps {
-  readonly children?: ReactNode;
-  readonly id?: string;
-  readonly [key: string]: unknown;
-}
 
 export interface EditorControllerEntry {
   readonly editor: CoreEditor;
@@ -70,54 +63,18 @@ function createEditorControllerStore() {
         entries.add(entry);
         notify();
       }
-    },
-    bindEditable(
-      el: HTMLDivElement,
-      entry: EditorControllerEntry,
-      isOwned: (t: EventTarget | null) => boolean,
-      widgetOwner: (t?: EventTarget | null) => CoreEditor | undefined
-    ) {
-      const release = store.mountContent(entry);
-      const ac = new AbortController();
-      const mark = (ev: Event) => {
-        if (isOwned(ev.target)) store.markUsed(entry, widgetOwner(ev.target));
-      };
-      const opt = { capture: true, signal: ac.signal };
-      el.addEventListener('focusin', mark, opt);
-      el.addEventListener('click', mark, opt);
-      el.addEventListener(
-        'pointerdown',
-        (ev) => {
-          if (
-            !el.isContentEditable &&
-            !isNativeTextControlTarget(el.ownerDocument.activeElement)
-          ) {
-            mark(ev);
-          }
-        },
-        opt
-      );
       return () => {
-        release();
-        ac.abort();
+        if (entries.delete(entry)) notify();
       };
     },
-    createRootEntry: (
-      editor: CoreEditor,
-      primary: boolean
-    ): EditorControllerEntry => ({
-      editor,
-      mountedCount: 0,
-      primary,
-      usedAt: 0,
-    }),
     getSnapshot: () => cached,
     markUsed(entry: EditorControllerEntry, widgetOwner?: CoreEditor) {
       entry.widgetOwner = widgetOwner;
-      if (!entries.has(entry) || entry.mountedCount <= 0) return;
-      useSeq += 1;
-      entry.usedAt = useSeq;
-      notify();
+      if (entries.has(entry) && entry.mountedCount > 0) {
+        useSeq += 1;
+        entry.usedAt = useSeq;
+        notify();
+      }
     },
     mountContent(entry: EditorControllerEntry) {
       entry.mountedCount += 1;
@@ -126,23 +83,19 @@ function createEditorControllerStore() {
       return () => {
         if (released) return;
         released = true;
-        entry.mountedCount = Math.max(0, entry.mountedCount - 1);
-        if (!entry.mountedCount) entry.usedAt = 0;
+        if (!(entry.mountedCount = Math.max(0, entry.mountedCount - 1))) {
+          entry.usedAt = 0;
+        }
         notify();
       };
     },
     setPrimary(entry: EditorControllerEntry, primary: boolean) {
-      if (entry.primary === primary) return;
-      entry.primary = primary;
-      notify();
+      if (entry.primary !== primary) {
+        entry.primary = primary;
+        notify();
+      }
     },
     subscribe: (listener: () => void) => subscribeSet(listeners, listener),
-    unregisterRoot(entry: EditorControllerEntry) {
-      if (!entries.delete(entry)) return;
-      entry.mountedCount = 0;
-      entry.usedAt = 0;
-      notify();
-    },
   };
   return store;
 }
@@ -156,7 +109,7 @@ export const initialAreaOwner =
 
 export interface EditorControllerRootMeta {
   readonly ContentHost?: React.ComponentType<{
-    readonly props: import('./content').EditorContentProps;
+    readonly props: PlateViewProps;
     readonly renderContent: (ctx: any) => React.ReactElement;
   }>;
   readonly createView: (editor: Editor, options?: any) => Editor;
@@ -181,19 +134,15 @@ export const EditorControllerRootContext =
     readonly unknownWidgetAdapter?: PlateViewProps['unknownWidgetAdapter'];
   } | null>(null);
 
-export interface EditorProviderContextValue {
-  readonly containerRef: RefObject<HTMLDivElement | null> | null;
-  readonly editableRef: RefObject<HTMLDivElement | null> | null;
-  readonly editor: CoreEditor | null;
-}
-export const EditorProviderContext =
-  /*#__PURE__*/
-  createContext<EditorProviderContextValue | null>(null);
+export const editorRootHostRef: {
+  current?: React.ComponentType<PlateViewProps>;
+} = {};
 
-/** Coordinates shared focus, active editor tracking, and mounting across multiple editors. */
-export function EditorController({
+export function EditorControllerHost({
   children,
-}: EditorControllerProps): ReactElement {
+}: {
+  readonly children?: ReactNode;
+}): ReactElement {
   const [controller] = useState(createEditorControllerStore);
   return createElement(
     EditorControllerContext.Provider,
@@ -219,11 +168,9 @@ const RET_NULL = () => null;
 export function useContextOrControllerEditor(
   explicitEditor?: CoreEditor | null
 ): CoreEditor | null {
-  const providerCtx = useContext(EditorProviderContext);
-  const ctxEditor = useCoreOptionalEditor();
+  const rawCtxEditor = useContext(EditorContext);
   const controller = useContext(EditorControllerContext);
-  const useCtrl =
-    explicitEditor === undefined && providerCtx === null && ctxEditor === null;
+  const useCtrl = explicitEditor === undefined && rawCtxEditor === undefined;
   const subscribe = useCallback(
     (fn: () => void) =>
       useCtrl && controller ? controller.subscribe(fn) : NOOP,
@@ -236,17 +183,16 @@ export function useContextOrControllerEditor(
   const ctrlEditor = useSyncExternalStore(subscribe, getSnapshot, RET_NULL);
   return explicitEditor !== undefined
     ? explicitEditor
-    : providerCtx !== null
-      ? providerCtx.editor
-      : (ctxEditor ?? ctrlEditor);
+    : rawCtxEditor !== undefined
+      ? rawCtxEditor
+      : ctrlEditor;
 }
 
 export function useCaretView(root?: string | null) {
   const editor = useContextOrControllerEditor();
   const follow = useContext(FollowCaretContext);
-  const provider = useContext(EditorProviderContext);
   const store = useEditorPresentation();
-  const presentation = follow && !provider ? store : null;
+  const presentation = follow ? store : null;
   const subscribe = useCallback(
     (notify: () => void) =>
       editor && presentation
@@ -268,9 +214,9 @@ export function useCaretView(root?: string | null) {
 /** Returns the active Plate editor from context, throwing if called outside an editor. */
 export function useEditor(): Editor;
 export function useEditor(...args: unknown[]): Editor {
-  if (args.length) throw new TypeError('useEditor() takes no arguments.');
+  if (args.length) failType('useEditor() takes no arguments.');
   const editor = useCaretView();
-  if (!editor) throw new Error('useEditor() requires an active Plate editor.');
+  if (!editor) failErr('useEditor() requires an active Plate editor.');
   return editor;
 }
 
@@ -278,7 +224,7 @@ export function useEditor(...args: unknown[]): Editor {
 export function useOptionalEditor(): Editor | null;
 export function useOptionalEditor(...args: unknown[]): Editor | null {
   if (args.length) {
-    throw new TypeError('useOptionalEditor() takes no arguments.');
+    failType('useOptionalEditor() takes no arguments.');
   }
   return useCaretView();
 }

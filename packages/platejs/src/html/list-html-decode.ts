@@ -6,8 +6,8 @@ import {
   formatFacet,
   isElementNode,
   pluginOptions,
-  sanitizeUrl,
 } from '../core';
+import { sanitizeUrl } from '../core/render-spec';
 import {
   type BaseHtmlCodecDescriptor,
   type BaseHtmlRuntimeApi,

@@ -97,7 +97,7 @@ const editor = createEditor({
 
 ### Row automations, action buttons, and Update Requests
 
-Install `@plate/row-automations` to attach Coda-style row action buttons (`DisableIf` expressions, multi-step cell updates, atomic approve-and-lock on `BaseLockPlugin`), status-change and field-change triggers, UTC Vixie cron rules, and Smartsheet-style scoped Update Request drawers to live Plate tables. Its headless automation logic ships in the edge-safe `platejs/database/automations` subpath (`evaluateRowCondition`, `evaluateRowTriggers`, `executeRowButton`, `evaluateCronRules`, `createRowUpdateRequest`, `submitRowUpdateRequest`, `unlockApprovedRow`, `checkRowApprovalSod`).
+Install `@plate/row-automations` to attach Coda-style row action buttons (`DisableIf` expressions, multi-step cell updates, atomic approve-and-lock on `LockPlugin`), status-change and field-change triggers, UTC Vixie cron rules, and Smartsheet-style scoped Update Request drawers to live Plate tables. Its headless automation logic ships in the edge-safe `platejs/database/automations` subpath (`evaluateRowCondition`, `evaluateRowTriggers`, `executeRowButton`, `evaluateCronRules`, `createRowUpdateRequest`, `submitRowUpdateRequest`, `unlockApprovedRow`, `checkRowApprovalSod`).
 
 ```bash
 pnpm dlx shadcn@latest add @plate/row-automations
@@ -127,7 +127,7 @@ if (tableCanMerge(editor)) {
 }
 ```
 
-For headless use, import `createEditor` from `platejs` and `BaseTablePlugin` from `platejs/table`.
+For headless use, import `createEditor` from `platejs` and `TablePlugin` from `platejs/table`.
 
 ### Target a cell
 
@@ -326,7 +326,7 @@ Import standalone table queries, transforms, and types directly from `platejs/ta
 | `tableCanMoveColumn(editor, options)` | `boolean` | Whether moving logical column `from` (or the selected single column) to `to` is valid without crossing `colSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
 | `tableCanMoveRow(editor, options)` | `boolean` | Whether moving logical row `from` (or the selected single row) to `to` is valid without crossing `rowSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
 | `tableCanSortColumn(editor, options?)` | `boolean` | Whether sorting body rows by column `colIndex` (or the selected single column) is valid without crossing `rowSpan > 1`, overlapping `colSpan > 1`, or authored restrictions. |
-| `tableLockState(editor, options?)` | `TableLockState` | Per-command lock availability flags matching `BaseLockPlugin` and `BaseTablePlugin` write-target rules; returns an O(1) unlocked constant when no lock exists. |
+| `tableLockState(editor, options?)` | `TableLockState` | Per-command lock availability flags matching `LockPlugin` and `TablePlugin` write-target rules; returns an O(1) unlocked constant when no lock exists. |
 | `tableSerialize(editor, options)` | `string \| null` | Serialize the target table or rectangular multi-cell selection as `'csv'` (RFC 4180), `'markdown'` (GFM pipe table), or `'tsv'`; returns `null` outside a table or on nonrectangular selections. |
 
 Read options are `TableTargetOptions`, except `tableCell` (`TableCellReadOptions`), `tableHeader` (`TableHeaderOptions`), `tableCanSplit` (`TableSplitOptions`), `tableCanMoveColumn` / `tableCanMoveRow` (`TableAxisMoveOptions`), `tableCanSortColumn` (`TableSortColumnTargetOptions`), `tableLockState` (`TableLockStateOptions`), and `tableSerialize` (`TableSerializeOptions`). `countTableLeadingHeaderRows(table)` counts contiguous leading header rows that do not span into body rows.
@@ -382,7 +382,7 @@ Sizing updates accept `at?: TableNodeTarget`. Inside an `editor.update` callback
 
 Import `useTableControls` from `platejs/table/react` to drive custom table chrome without copying geometry or pointer logic. Pass `{ element, tableRef, wrapperRef, onResize, onResizeEnd, onResizeStart?, controlColumnWidth?, deferColumnResize?, isAxisLocked?, onColumnHandleClick? }`.
 
-The hook returns ref-carrying prop getters (`wrapperProps`, `overlayProps`, `columnResizeProps`, `rowResizeProps`, `columnHandleContainerProps`, `columnHandleProps`, `dragIndicatorProps`, `hoverIndicatorProps`, `getExtendBarProps`, `getInsertButtonProps`), `extendAxis`, live `extendPreview`, `resolveAxisIndex`, and column target helpers. It measures rendered DOM column widths on fluid tables before the first resize drag, auto-fits a column on `columnResizeProps` double-click using offscreen unwrapped width measurement, positions hover `+` insert buttons between rows and columns, supports 6 px touch edge hit-testing, anchors column drags by `NodeKey`, and defaults `isAxisLocked` to `BaseLockPlugin` when installed while allowing a custom override.
+The hook returns ref-carrying prop getters (`wrapperProps`, `overlayProps`, `columnResizeProps`, `rowResizeProps`, `columnHandleContainerProps`, `columnHandleProps`, `dragIndicatorProps`, `hoverIndicatorProps`, `getExtendBarProps`, `getInsertButtonProps`), `extendAxis`, live `extendPreview`, `resolveAxisIndex`, and column target helpers. It measures rendered DOM column widths on fluid tables before the first resize drag, auto-fits a column on `columnResizeProps` double-click using offscreen unwrapped width measurement, positions hover `+` insert buttons between rows and columns, supports 6 px touch edge hit-testing, anchors column drags by `NodeKey`, and defaults `isAxisLocked` to `LockPlugin` when installed while allowing a custom override.
 
 ### `useTableActiveOverlay` and `useTableSurface`
 

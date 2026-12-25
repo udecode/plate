@@ -41,30 +41,31 @@ import {
   textDeleteForward,
 } from '../../../core';
 import { asObject, asString, isObj } from '../../../core/plugin-utils';
-import {
-  type ForeignSurfaceRegistry,
-  fromDOMPoint,
-  getContentContainer,
-  isComposingKeyEvent,
-  type MountedEditorHandle,
-  readDOMSelectionRange,
-  resolveLeafTextNode,
-  writeDOMSelectionPoints,
-} from '../../../dom';
+import { isComposingKeyEvent, type MountedEditorHandle } from '../../../dom';
 import {
   comparePoints,
   isCollapsedSelection,
   orderedSelectionPoints,
 } from '../../../dom/input-helpers';
+import { fromDOMPoint } from '../../../dom/input/controller';
 import { getActiveElement, usesAppleDOMHotkeys } from '../../../dom/platform';
 import { caretPointFromCoords } from '../../../dom/pointer';
-import { computeTextDiff } from '../../../dom/reconciler';
+import {
+  computeTextDiff,
+  getContentContainer,
+  resolveLeafTextNode,
+} from '../../../dom/reconciler';
 import {
   getBlockFirstPoint,
   getBlockLastPoint,
   getRootFirstPoint,
   getRootLastPoint,
 } from '../../../dom/roots/normalize';
+import {
+  readDOMSelectionRange,
+  writeDOMSelectionPoints,
+} from '../../../dom/selection-writes';
+import type { ForeignSurfaceRegistry } from '../../../dom/types';
 import {
   LazyExternalTextBridgeContext,
   linkWidgetContentDOM,

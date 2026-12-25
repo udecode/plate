@@ -80,12 +80,12 @@ npm install platejs
 配置可保存对齐属性的块元素。
 
 ```tsx
-import { BaseTextAlignPlugin, PLUGINS } from "platejs";
+import { TextAlignPlugin, PLUGINS } from "platejs";
 import { createEditor } from "platejs/react";
 
 export const editor = createEditor({
   plugins: [
-    BaseTextAlignPlugin.configure({
+    TextAlignPlugin.configure({
       targetPlugins: [
         PLUGINS.heading,
         PLUGINS.paragraph,
@@ -110,8 +110,8 @@ textAlignClear(editor, { at: [] });
 
 | 表面                             | 归属            | 职责                                                                                                 |
 | -------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------- |
-| `BaseTextAlignPlugin`            | `platejs`       | 无头插件，保存对齐属性、注入块级样式属性并解析 HTML `text-align` 样式。                              |
-| `TextAlignPlugin`                | `platejs/react` | `BaseTextAlignPlugin` 的 React 包装器。                                                              |
+| `TextAlignPlugin`            | `platejs`       | 无头插件，保存对齐属性、注入块级样式属性并解析 HTML `text-align` 样式。                              |
+| `TextAlignPlugin`                | `platejs/react` | `TextAlignPlugin` 的 React 包装器。                                                              |
 | `textAlignSet` | `platejs` | 保存对齐值的独立辅助函数（接受 `editor` 或 `tx`）。 |
 | `textAlignClear` | `platejs` | 移除对齐值的独立辅助函数（接受 `editor` 或 `tx`）。 |
 | `AlignKit` | Registry 套件 | 实时与静态套件共用的服务端安全配置。 |
@@ -126,7 +126,7 @@ textAlignClear(editor, { at: [] });
 | 插件名               | `PLUGINS.textAlign`                                                                          |
 | 存储属性             | `textAlign`                                                                                  |
 | 渲染的 CSS 样式      | `textAlign`                                                                                  |
-| 默认目标插件         | `[BaseParagraphPlugin]`                                                                      |
+| 默认目标插件         | `[ParagraphPlugin]`                                                                      |
 | Registry 目标插件    | 标题、段落、图片、媒体嵌入、音频、上传和视频                                                 |
 | 合法值               | `start`、`left`、`center`、`right`、`end`、`justify`                                         |
 | HTML 解析器          | 读取 `element.style.textAlign`。                                                             |
@@ -150,7 +150,7 @@ textAlignClear(editor, { at: [] });
 | API | 包 | 用途 |
 | --- | --- | --- |
 | `TextAlignPlugin` | `platejs/react` | React 对齐插件。 |
-| `BaseTextAlignPlugin` | `platejs` | 无头对齐插件。 |
+| `TextAlignPlugin` | `platejs` | 无头对齐插件。 |
 | `textAlignSet(editor, value, options?)` | `platejs` | 在匹配块上设置对齐（接受 `editor` 或 `tx`）。 |
 | `textAlignClear(editor, options?)` | `platejs` | 移除匹配块上的对齐（接受 `editor` 或 `tx`）。 |
 
@@ -158,6 +158,6 @@ textAlignClear(editor, { at: [] });
 
 | 选项 | 表面 | 用途 |
 | --- | --- | --- |
-| `targetPlugins` | `BaseTextAlignPlugin` | 可保存 `textAlign` 的元素插件 descriptor 或动态名称；注入目标由此派生。 |
-| `inject.nodeProps.styleKey` | `BaseTextAlignPlugin` | 渲染时使用的 CSS 属性名。 |
+| `targetPlugins` | `TextAlignPlugin` | 可保存 `textAlign` 的元素插件 descriptor 或动态名称；注入目标由此派生。 |
+| `inject.nodeProps.styleKey` | `TextAlignPlugin` | 渲染时使用的 CSS 属性名。 |
 | `options` | `textAlignSet`、`textAlignClear` | 用于指定目标范围和匹配条件的 Plate 节点更新选项。 |

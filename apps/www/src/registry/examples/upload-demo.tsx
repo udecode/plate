@@ -8,10 +8,10 @@ import {
   getPluginStore,
 } from 'platejs';
 import {
-  BaseAudioPlugin,
-  BaseFilePlugin,
-  BaseImagePlugin,
-  BaseVideoPlugin,
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  VideoPlugin,
 } from 'platejs/media';
 import { createEditor, EditorRoot } from 'platejs/react';
 import {
@@ -309,10 +309,10 @@ export default function UploadDemo({
     <EditorRoot editor={session.editor}>
       <EditorFrame className="h-full min-h-0 bg-background">
         <Toolbar className="shrink-0 flex-nowrap gap-0 border-b bg-background px-4 py-1.5 sm:gap-1 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-sm:[&_button[aria-label$='options']]:hidden">
-          <MediaToolbarButton plugin={BaseImagePlugin} />
-          <MediaToolbarButton plugin={BaseFilePlugin} />
-          <MediaToolbarButton plugin={BaseVideoPlugin} />
-          <MediaToolbarButton plugin={BaseAudioPlugin} />
+          <MediaToolbarButton plugin={ImagePlugin} />
+          <MediaToolbarButton plugin={FilePlugin} />
+          <MediaToolbarButton plugin={VideoPlugin} />
+          <MediaToolbarButton plugin={AudioPlugin} />
           {provider === 'browser' && (
             <div className="ms-auto flex shrink-0 items-center gap-1">
               <DropdownMenu

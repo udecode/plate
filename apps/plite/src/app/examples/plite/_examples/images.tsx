@@ -2,7 +2,6 @@ import imageExtensions from 'image-extensions';
 import isUrl from 'is-url';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import {
-  HtmlPlugin,
   InsertData,
   definePlugin,
   lifecycleFacet,
@@ -15,11 +14,12 @@ import {
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import {
   nodeViews,
-  EditorContent,
+  PlateView,
   type Editor,
-  type RenderVoidProps,
+  type EditorElementProps,
   EditorRoot,
   useEditor,
   useEditorFocused,
@@ -152,7 +152,7 @@ const ImagesEditor = ({ exampleCase }: { exampleCase: ImageExampleCase }) => {
       <Toolbar>
         <InsertImageButton />
       </Toolbar>
-      <EditorContent
+      <PlateView
         placeholder="Enter some text..."
         domSpec={{
           element: (element) =>
@@ -217,7 +217,7 @@ const insertImage = (editor: Editor, url: string) => {
   });
 };
 
-const Image = ({ attributes, element }: RenderVoidProps<ImageElement>) => {
+const Image = ({ attributes, element }: EditorElementProps<ImageElement>) => {
   const editor = useEditor();
   const focused = useEditorFocused();
   const selected = useElementSelected({ mode: 'collapsed' });

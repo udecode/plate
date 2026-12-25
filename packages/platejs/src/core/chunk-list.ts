@@ -1,4 +1,4 @@
-import { getOrInit } from './plugin-utils';
+import { getOrInit, isString } from './plugin-utils';
 import { countWork } from './ports';
 import type { Descendant, DocumentValue } from './types';
 
@@ -36,7 +36,7 @@ export function measureNodeUtf16AndBytes(
     readonly children?: readonly unknown[];
     readonly text?: string;
   };
-  if (typeof rec.text === 'string') {
+  if (isString(rec.text)) {
     let bytes = 0;
     const s = rec.text;
     for (let i = 0; i < s.length; i += 1) {
@@ -352,7 +352,7 @@ export function readChunkedRoot(
   const target: Descendant[] = [];
   target.length = list.length;
   const idx = (k: PropertyKey) =>
-    typeof k === 'string' && +k >= 0 && +k < list.length && String(+k | 0) === k
+    isString(k) && +k >= 0 && +k < list.length && String(+k | 0) === k
       ? +k
       : -1;
   const nodes = new Proxy(target, {

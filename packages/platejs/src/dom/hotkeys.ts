@@ -1,5 +1,6 @@
 import type { NodeKey } from '../core';
 import { SHORT_KEY_ALIASES, SHORT_MODS } from '../core/keymap-compile';
+import { isObj, isString } from '../core/plugin-utils';
 import {
   eventHotkeyKeys,
   type HotkeyEventLike,
@@ -119,9 +120,7 @@ function matchesSingleHotkey(
 }
 
 const isHotkeyEventLike = (value: unknown): value is HotkeyEventLike =>
-  typeof value === 'object' &&
-  value !== null &&
-  typeof (value as { key?: unknown }).key === 'string';
+  isObj(value) && isString((value as { key?: unknown }).key);
 
 const matchHotkeySpec = (
   spec: HotkeySpec,
@@ -131,7 +130,7 @@ const matchHotkeySpec = (
   const platform =
     options?.platform ?? (usesAppleDOMHotkeys(event) ? 'apple' : 'standard');
   const ignore = options?.ignoreModifiers === true;
-  return (typeof spec === 'string' ? [spec] : spec).some((item) =>
+  return (isString(spec) ? [spec] : spec).some((item) =>
     matchesSingleHotkey(item, event, platform, ignore)
   );
 };
@@ -179,7 +178,7 @@ export function ariaKeyShortcuts(
   const platform =
     options?.platform ?? (usesAppleDOMHotkeys() ? 'apple' : 'standard');
   const seen = new Set<string>();
-  for (const combo of typeof spec === 'string' ? [spec] : spec) {
+  for (const combo of isString(spec) ? [spec] : spec) {
     const parsed = parseHotkeyCombo(combo, platform);
     if (!parsed) continue;
     let keyPart = formatAriaKeyPart(parsed.key);

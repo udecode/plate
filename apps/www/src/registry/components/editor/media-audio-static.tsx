@@ -1,4 +1,4 @@
-import type { BaseAudioPlugin } from 'platejs/media';
+import type { AudioPlugin } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { CaptionStatic, getMediaTextAlign } from './caption-static';
@@ -8,7 +8,7 @@ import {
 } from './inert-remote-media';
 
 export function AudioElementStatic(
-  props: EditorElementProps<typeof BaseAudioPlugin>
+  props: EditorElementProps<typeof AudioPlugin>
 ) {
   return (
     <EditorElement {...props} className="mb-1">

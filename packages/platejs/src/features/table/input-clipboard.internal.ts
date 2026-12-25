@@ -1,17 +1,13 @@
 import {
   type Descendant,
   type ElementNode,
-  escapeHtmlAttr,
   getNodeAtDoc,
   hasPlugin,
   isElementNode,
   isTextNode,
-  isUnsafeCssValue,
   type Path,
   pathEquals,
   type Selection,
-  serializeAttrs,
-  serializeStyle,
   type TextNode,
   nodeGet,
   selectionGet,
@@ -20,7 +16,10 @@ import {
   nodesReplaceChildren,
   nodesSet,
 } from '../../core';
+import { isUnsafeCssValue, serializeStyle } from '../../core/render-spec';
+import { escapeHtmlAttr } from '../../core/render-values';
 import type { TableClipboardCtx } from '../../dom/input/table-types';
+import { serializeAttrs } from '../../html/core-html';
 
 function resolveSelectedTableCells(
   ctx: TableClipboardCtx,

@@ -1,11 +1,11 @@
-import { type BaseCodeBlockPlugin, nodeText } from 'platejs';
+import { type CodeBlockPlugin, nodeText } from 'platejs';
 import { renderMermaidFlowchartSvg, svgToSafeDataUrl } from 'platejs/explainer';
 import type { EditorElementProps } from 'platejs/static';
 import * as React from 'react';
 
 import { CodeBlockElementStatic } from '@/registry/components/editor/code-block-static';
 
-type CodeBlockStaticProps = EditorElementProps<typeof BaseCodeBlockPlugin>;
+type CodeBlockStaticProps = EditorElementProps<typeof CodeBlockPlugin>;
 
 const pictureOf = (
   language: string,

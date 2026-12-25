@@ -10,7 +10,7 @@ import {
 import { focusEditor, hasPlugin } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
-  BaseInkPlugin,
+  InkPlugin as CoreInkPlugin,
   type InkDigitizedMode,
   inkDropDigitized,
   inkMarks,
@@ -65,7 +65,7 @@ const sameStringArray = (a: readonly string[], b: readonly string[]) =>
 export function InkSwitchToolbarButton() {
   const editor = useEditor();
 
-  if (!hasPlugin(editor, InkPlugin) || !hasPlugin(editor, BaseInkPlugin)) {
+  if (!hasPlugin(editor, InkPlugin) || !hasPlugin(editor, CoreInkPlugin)) {
     return null;
   }
 

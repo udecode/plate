@@ -19,11 +19,11 @@ import {
 import {
   audioInsert,
   audioNormalizeUrl,
-  BaseAudioPlugin,
-  BaseFilePlugin,
-  BaseImagePlugin,
-  BaseMediaEmbedPlugin,
-  BaseVideoPlugin,
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
   fileInsert,
   fileNormalizeUrl,
   imageInsert,
@@ -56,11 +56,11 @@ import {
 import { Input } from '@/components/ui/input';
 
 const MEDIA_URL_PLUGINS = [
-  BaseAudioPlugin,
-  BaseFilePlugin,
-  BaseImagePlugin,
-  BaseMediaEmbedPlugin,
-  BaseVideoPlugin,
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
 ] as const;
 
 const MEDIA_NORMALIZE_URL: Readonly<Record<string, typeof audioNormalizeUrl>> =

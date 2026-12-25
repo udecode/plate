@@ -3,14 +3,14 @@ title: Components
 description: Render editable editors, static previews, and custom node primitives in React.
 ---
 
-Plate components connect an `Editor` to React rendering. Use `EditorRoot` and `EditorContent` for editable editors, `EditorPreview` for read-only static views, and the node primitives when writing custom plugin components.
+Plate components connect an `Editor` to React rendering. Use `EditorRoot` and `PlateView` for editable editors, `EditorPreview` for read-only static views, and the node primitives when writing custom plugin components.
 
 ## Editable editor
 
-`EditorRoot` owns one mounted editor view and provides its context. `EditorContent` renders the editable surface under that view.
+`EditorRoot` owns one mounted editor view and provides its context. `PlateView` renders the editable surface under that view.
 
 ```tsx title="components/editor.tsx"
-import { EditorRoot, EditorContent, useCreateEditor } from "platejs/react";
+import { EditorRoot, PlateView, useCreateEditor } from "platejs/react";
 
 export function Editor() {
   const editor = useCreateEditor({
@@ -24,14 +24,14 @@ export function Editor() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent placeholder="Write..." />
+      <PlateView placeholder="Write..." />
     </EditorRoot>
   );
 }
 ```
 
 <Callout type="warning" title="Provider required">
-  `EditorContent` must render below `EditorRoot`. `useEditor()` requires an active
+  `PlateView` must render below `EditorRoot`. `useEditor()` requires an active
   editor and throws otherwise. Use `useOptionalEditor()` only in controller UI
   that intentionally handles `null` while no editor is active.
 </Callout>
@@ -42,7 +42,7 @@ For an editor with [authored changes](/docs/authored-changes), pass `authored` t
 
 ```tsx
 <EditorRoot editor={editor} authored={{ intent: 'propose' }}>
-  <EditorContent />
+  <PlateView />
 </EditorRoot>
 ```
 
@@ -81,7 +81,7 @@ The default `onCopy` handler on `EditorPreview` writes Plate fragment data to th
 ## Editor layout
 
 `EditorFrame` and `EditorContainer` are optional. A minimal editor needs only
-`EditorRoot` and an editable surface: `EditorContent` from `platejs/react`, or
+`EditorRoot` and an editable surface: `PlateView` from `platejs/react`, or
 the styled `Editor` from the [Editor registry item](/docs/components/editor).
 
 | Layout | Composition | Where to set the height |
@@ -174,7 +174,7 @@ The frame does not impose a fixed height by itself.
 | Component                | Use For                                                                                          |
 | ------------------------ | ------------------------------------------------------------------------------------------------ |
 | `EditorRoot`                  | Lifecycle and context for one mounted editor view.                                               |
-| `EditorContent`           | Editable Plate surface with plugin events, decorations, renderers, shortcuts, and editor effects. |
+| `PlateView`           | Editable Plate surface with plugin events, decorations, renderers, shortcuts, and editor effects. |
 | `EditorPreview`              | Static read-only rendering with Plate fragment copy support.                                     |
 | `EditorContainer`         | Editor container `div` plus `beforeContainer` and `afterContainer` plugin slots.                 |
 | `NodeSelectionHighlight` | Highlight overlays for selected selectable blocks.                                               |
@@ -185,20 +185,20 @@ The frame does not impose a fixed height by itself.
 
 ## Render pipeline
 
-`EditorContent` composes its editable behavior from intrinsic surface props and
+`PlateView` composes its editable behavior from intrinsic surface props and
 installed plugins. Structural renderers and Decoration sources are plugin-owned.
-Compose the public components and plugin slots; `EditorContent` owns its internal
+Compose the public components and plugin slots; `PlateView` owns its internal
 lifecycle.
 
-`EditorContent` composes `slots.wrapRoot` around each editable view and supplies its `editableRef` to every root slot. The ref is `null` before attachment and after detach; integrations read it after commit and clean up the element they captured. Feature kits use this boundary for required React integration.
+`PlateView` composes `slots.wrapRoot` around each editable view and supplies its `editableRef` to every root slot. The ref is `null` before attachment and after detach; integrations read it after commit and clean up the element they captured. Feature kits use this boundary for required React integration.
 
 | Stage           | Source                                                                                                                  |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Editor context | `EditorRoot` provides the editor and plugin Decoration sources; `EditorContent` selects the content root. |
-| Editable props  | `EditorContent` pipes plugin DOM events and plugin-owned element, leaf, and text renderers.                              |
+| Editor context | `EditorRoot` provides the editor and plugin Decoration sources; `PlateView` selects the content root. |
+| Editable props  | `PlateView` pipes plugin DOM events and plugin-owned element, leaf, and text renderers.                              |
 | Plugin slots    | `slots.wrapRoot`, `slots.wrapContent`, `slots.beforeEditable`, and `slots.afterEditable` compose the editable surface.                    |
-| Lifecycle | `EditorContent` automatically manages shortcuts, editor refs, controller registration, and cleanup. |
-| Read-only state | `disabled` forces read-only; `EditorContent` can override the `readOnly` value supplied by `EditorRoot`. |
+| Lifecycle | `PlateView` automatically manages shortcuts, editor refs, controller registration, and cleanup. |
+| Read-only state | `disabled` forces read-only; `PlateView` can override the `readOnly` value supplied by `EditorRoot`. |
 
 ## Node primitives
 
@@ -238,10 +238,10 @@ contract instead:
 
 ```tsx
 import type { ElementNode } from "platejs";
-import type { RenderElementProps } from "platejs/react";
+import type { EditorElementProps } from "platejs/react";
 
 export function TypedElement<TElement extends ElementNode>(
-  props: RenderElementProps<TElement>
+  props: EditorElementProps<TElement>
 ) {
   return <div {...props.attributes}>{props.children}</div>;
 }
@@ -279,20 +279,20 @@ export function FigureElement({
 
 Plate stores node selection in the editor model. Plate React provides two
 independent DOM primitives for its visual presentation and its pointer and keyboard input.
-Compose them as siblings after `EditorContent` under the same `EditorRoot` provider.
+Compose them as siblings after `PlateView` under the same `EditorRoot` provider.
 
 ```tsx title="components/editor.tsx"
 import {
   NodeSelectionDrag,
   NodeSelectionHighlight,
-  EditorContent,
-  type EditorContentProps,
+  PlateView,
+  type PlateViewProps,
 } from "platejs/react";
 
-export function Editor(props: EditorContentProps) {
+export function Editor(props: PlateViewProps) {
   return (
     <>
-      <EditorContent {...props} />
+      <PlateView {...props} />
       <NodeSelectionHighlight className="z-1 bg-editor-primary/[.13]" />
       <NodeSelectionDrag
         className="z-50 border border-editor-primary/25 bg-editor-primary/15"
@@ -306,7 +306,7 @@ export function Editor(props: EditorContentProps) {
 selection. An object selection, such as a clicked image, gets no highlight; the
 object's component paints its own selected state.
 `NodeSelectionDrag` renders the active drag rectangle where you place it,
-beside `EditorContent`, so a stacking context around the editor also contains
+beside `PlateView`, so a stacking context around the editor also contains
 the rectangle. It clips the rectangle to the editor's visible area and
 writes intersecting blocks through the editor's selection API. Selection
 candidates must pass `editor.state.schema.isBlockContent(element)` and
@@ -372,7 +372,7 @@ export function Page({ cover }: { cover: string }) {
         <button type="button">Change cover</button>
       </div>
       <EditorRoot editor={editor}>
-        <EditorContent />
+        <PlateView />
         <NodeSelectionHighlight className="z-1 bg-editor-primary/[.13]" />
         <NodeSelectionDrag
           className="z-50 border border-editor-primary/25 bg-editor-primary/15"
@@ -386,7 +386,7 @@ export function Page({ cover }: { cover: string }) {
 
 The copied `Editor` renders its own `NodeSelectionDrag` without `container`.
 To start drags from the page around the editor, compose `EditorRoot`,
-`EditorContent` and `NodeSelectionDrag` as above.
+`PlateView` and `NodeSelectionDrag` as above.
 
 | Primitive                | DOM contract                                                                                                                  |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -411,10 +411,10 @@ Root provider for one editor instance.
 | `children` | `React.ReactNode` | React children that can read the selected editor context. |
 | `authored` | `EditorViewOptions['authored']` *(optional)* | Sets this mounted authored view: an `edit` or `propose` intent, or an `accepted` or `proposed` preview, which throws on a plain edit, though some other writes still change the document, such as an update that makes a decision, undo and redo, and remote collaboration changes. Changing the view does not accept or reject pending changes. |
 | `lens` | `EditorLens` *(optional)* | Bidirectional writable lens projecting this mounted view. |
-| `nested` | `NestedEditorOptions` *(optional)* | Policy when this independent `EditorRoot` is mounted inside a parent `EditorContent`. |
+| `nested` | `NestedEditorOptions` *(optional)* | Policy when this independent `EditorRoot` is mounted inside a parent `PlateView`. |
 | `readOnly` | `boolean` *(optional)* | Read-only state provided to content views. Defaults to `editor.state.readOnly`. |
 | `unknownWidget` | `RenderUnknownElementRenderer` *(optional)* | Renders opaque elements kept by the schema's preserve policy. |
-| `primary` | `boolean` *(optional)* | Registers the editor as a primary editor for `EditorController`. |
+| `primary` | `boolean` *(optional)* | Registers the editor as a primary editor for `EditorRoot`. |
 | `onCommit` | `({ commit, editor, snapshot }) => void` *(optional)* | Observes every published editor commit for the lifetime of the `EditorRoot` provider. |
 | `onValueChange` | `({ commit, editor, snapshot, value: EditorDocumentValue }) => void` *(optional)* | Observes commits that change the serializable document. `value` contains primary `children`, named `roots`, and persisted `meta`. |
 | `onSelectionChange` | `({ commit, editor, selection, snapshot }) => void` *(optional)* | Observes commits that change the primary-root selection. |
@@ -422,7 +422,7 @@ Root provider for one editor instance.
 | `onTextChange` | `({ editor, node, path, previousPath, previousText, text, commit }) => void` *(optional)* | Observes canonical text changes for the lifetime of the `EditorRoot` provider. |
 | `suppressInstanceWarning` | `boolean` *(optional)* | Turns off the warning shown when the app loads more than one copy of the `platejs` package. |
 
-### `EditorContent`
+### `PlateView`
 
 Editable surface for an `EditorRoot` editor.
 
@@ -441,15 +441,15 @@ Editable surface for an `EditorRoot` editor.
 | `ref` | `React.Ref<HTMLDivElement>` *(optional)* | Ref attached to the editable DOM element. |
 | `unknownWidget` | `RenderUnknownElementRenderer` *(optional)* | Overrides the root's fallback widget for opaque elements on this surface. |
 | `features` | `readonly ViewFeature[]` *(optional)* | Installs opt-in view features before the first input event. Import `nestedRoots()` for editing across roots, `decorations()` for view decorations, `externalText()` for embedded text editors, and `hiddenBoundaries()` for virtualized content. |
-| `virtualized` | `EditorContentProps['virtualized']` *(optional)* | Virtualization configuration for long documents. |
+| `virtualized` | `PlateViewProps['virtualized']` *(optional)* | Virtualization configuration for long documents. |
 | `scrollSelectionIntoView` | `(editor: Editor, domRange: Range) => void` *(optional)* | Plate selection scrolling hook. |
 | `onDOMBeforeInput` | `(event: InputEvent, context: EditableDOMBeforeInputContext) => EditableHandlerResult` *(optional)* | DOM before-input handler passed through the plugin handler pipeline. |
 | `onKeyDown` | `(event: React.KeyboardEvent<HTMLDivElement>, context: EditableHandlerContext) => EditableHandlerResult` *(optional)* | Keyboard handler passed through the plugin handler pipeline. |
-| `disableDefaultStyles` | `boolean` *(optional)* | Disable default editable styles on `EditorContent`. |
+| `disableDefaultStyles` | `boolean` *(optional)* | Disable default editable styles on `PlateView`. |
 | `role` | `string` *(optional)* | ARIA role for the editable element. |
 | `style` | `React.CSSProperties` *(optional)* | Style object for the editable element. |
 
-`EditorContent` also accepts the DOM handler props listed in `DOMHandlers`, including clipboard, composition, focus, keyboard, pointer, mouse, drag, touch, media, and form handlers.
+`PlateView` also accepts the DOM handler props listed in `DOMHandlers`, including clipboard, composition, focus, keyboard, pointer, mouse, drag, touch, media, and form handlers.
 
 ### `EditorPreview`
 
@@ -471,7 +471,7 @@ Read-only static renderer with Plate copy support. Accepts the same rendering pr
 ### `EditorContainer`
 
 Optional container `div` that registers the editor's scrolling element and
-renders plugin container slots. `EditorContent` works without it. The package
+renders plugin container slots. `PlateView` works without it. The package
 component has no scrolling styles; apply them yourself or use the styled
 [Editor registry item](/docs/components/editor). See [Editor layout](#editor-layout)
 for minimal, scrollable, and fixed-toolbar compositions.
@@ -493,4 +493,4 @@ for minimal, scrollable, and fixed-toolbar compositions.
 
 ## Exports
 
-<ApiReference entrypoint="platejs/react" symbols={['EditorRoot', 'EditorContent', 'EditorContainer', 'EditorPreview', 'EditorElement', 'EditorLeaf', 'EditorText', 'EditorController', 'EditorProvider', 'NodeSelectionDrag', 'NodeSelectionHighlight']} />
+<ApiReference entrypoint="platejs/react" symbols={['EditorRoot', 'PlateView', 'EditorContainer', 'EditorPreview', 'EditorElement', 'EditorLeaf', 'EditorText', 'EditorRoot', 'Plate', 'NodeSelectionDrag', 'NodeSelectionHighlight']} />

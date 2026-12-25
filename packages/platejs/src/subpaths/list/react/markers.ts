@@ -47,7 +47,7 @@ import type { EditableSiblingProps } from '../../../react/element';
 import { nodeViews } from '../../../react/node-views-feature';
 import { withReactExtensions } from '../../../react/react-facets';
 import { provideViewFeature } from '../../../react/view-features';
-import { BaseListPlugin } from '../../root/base';
+import { ListPlugin as CoreListPlugin } from '../../root/base';
 
 const getListMarkerOverflowPx = (
   label: string | undefined,
@@ -139,7 +139,7 @@ function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
     snapshot
   );
   const listStore = editor
-    ? getPluginStore<{ defaultLevelStyles?: unknown }>(editor, BaseListPlugin)
+    ? getPluginStore<{ defaultLevelStyles?: unknown }>(editor, CoreListPlugin)
     : undefined;
   const defaultLevelStyles = useSyncExternalStore(
     listStore?.subscribe ?? noopListStoreSubscribe,
@@ -224,17 +224,17 @@ function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
 /** React plugin for bulleted, numbered, and checklist blocks. */
 export const ListPlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseListPlugin, () => [
+  withReactExtensions(CoreListPlugin, () => [
     provideViewFeature(nodeViews()),
     provide(slotFacet, {
       component: ListNumberWriter,
       name: 'afterEditable',
-      pluginKey: BaseListPlugin.key,
+      pluginKey: CoreListPlugin.key,
     }),
     provide(slotFacet, {
       component: wrapListChildren,
       name: 'wrapNodeChildren',
-      pluginKey: BaseListPlugin.key,
+      pluginKey: CoreListPlugin.key,
     }),
   ]);
 

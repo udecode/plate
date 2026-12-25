@@ -24,9 +24,9 @@ import {
 } from 'platejs/database/records';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import {
-  BaseTableCellPlugin,
-  BaseTablePlugin,
-  BaseTableRowPlugin,
+  TableCellPlugin,
+  TablePlugin,
+  TableRowPlugin,
   tableCell,
 } from 'platejs/table';
 import * as React from 'react';
@@ -93,7 +93,7 @@ function readStaticLedger(
 }
 
 export function LedgerTableStatic(
-  props: EditorElementProps<typeof BaseTablePlugin>
+  props: EditorElementProps<typeof TablePlugin>
 ) {
   const canonicalTable =
     (props.path ? nodeGet(props.editor, props.path) : undefined) ??
@@ -141,13 +141,13 @@ export function LedgerTableStatic(
 }
 
 export function LedgerTableCellStatic(
-  props: EditorElementProps<typeof BaseTableCellPlugin>
+  props: EditorElementProps<typeof TableCellPlugin>
 ) {
   const { editor, path } = props;
   const info = tableCell(editor, { at: path }) ?? tableCell(editor, path);
   const tableEntry = nodesAbove(editor, {
     at: path,
-    type: BaseTablePlugin,
+    type: TablePlugin,
   });
   const evaluation = tableEntry
     ? readStaticLedger(childrenGet(editor), tableEntry[0]).evaluation
@@ -1108,8 +1108,8 @@ export function RelationalWorkspaceStatic({
 }
 
 export const RecordsStaticKit = [
-  BaseTablePlugin.configure({ component: LedgerTableStatic }),
-  BaseTableRowPlugin.configure({ component: TableRowElementStatic }),
-  BaseTableCellPlugin.configure({ component: LedgerTableCellStatic }),
+  TablePlugin.configure({ component: LedgerTableStatic }),
+  TableRowPlugin.configure({ component: TableRowElementStatic }),
+  TableCellPlugin.configure({ component: LedgerTableCellStatic }),
   BaseRecordsQueryPlugin.configure({ component: RecordsQueryStatic }),
 ];

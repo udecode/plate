@@ -52,7 +52,7 @@ import {
   type CreateEditorOptions,
   createEditor,
   type Editor,
-  EditorContent,
+  PlateView,
   EditorRoot,
   type RenderNodeWrapper,
   useEditorSelector,
@@ -5055,7 +5055,7 @@ function SplitDiffView({
               data-slot="document-diff-pane-content"
             >
               <EditorRoot editor={splitViews[pane]} readOnly>
-                <EditorContent
+                <PlateView
                   features={editorViewFeatures}
                   aria-label={`${label} document`}
                   className={cn(
@@ -6274,7 +6274,7 @@ export function DocumentDiff({
               editor={committedEditor}
               readOnly
             >
-              <EditorContent
+              <PlateView
                 features={editorViewFeatures}
                 aria-label="Document diff"
                 className={cn(

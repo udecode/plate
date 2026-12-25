@@ -132,7 +132,7 @@ Pass `ref` to reuse an existing ref; the transform skips creating a duplicate de
 
 ### Configure numbering and format
 
-Stored `ref` strings stay immutable on every edit so collaborative sync peers and named GFM references (`[^note]`) never collide. `BaseFootnotePlugin` defaults to `numbering: 'literal'` (showing stored `ref` directly), while `FootnoteKit` and `BaseFootnoteKit` default to `numbering: 'document'` (deriving reading-order labels `1, 2, 3` even when you insert a footnote ahead of `[1]`).
+Stored `ref` strings stay immutable on every edit so collaborative sync peers and named GFM references (`[^note]`) never collide. `FootnotePlugin` defaults to `numbering: 'literal'` (showing stored `ref` directly), while `FootnoteKit` and `BaseFootnoteKit` default to `numbering: 'document'` (deriving reading-order labels `1, 2, 3` even when you insert a footnote ahead of `[1]`).
 
 Configure `numbering` (`'literal' | 'document' | 'page'`) and `numberingFormat` (`'decimal' | 'lower-roman' | 'upper-roman' | 'lower-alpha' | 'upper-alpha' | 'symbol'`) through `initialState`, or update them at runtime via `store.set(...)`:
 

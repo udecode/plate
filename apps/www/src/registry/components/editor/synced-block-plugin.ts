@@ -1,6 +1,6 @@
 import {
-  BaseLinkPlugin,
-  BaseParagraphPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
   type CodecEntry,
   type ContentSlice,
   definePlugin,
@@ -19,7 +19,6 @@ import {
   schema,
   sliceExportFacet,
   sliceLandingFacet,
-  target,
   type Transaction,
   type Value,
   isElementNode,
@@ -46,7 +45,8 @@ import {
   getPluginStore,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
-import { BaseReferencePlugin } from 'platejs/reference';
+import { target } from 'platejs/core';
+import { ReferencePlugin } from 'platejs/reference';
 import {
   type DocId,
   formatDocUrl,
@@ -684,7 +684,7 @@ const applyMixedSyncedSlice = (
 export const BaseSyncedBlockPlugin = definePlugin({
   key: 'syncedBlock',
   options: { type: SYNCED_BLOCK_TYPE },
-  requires: [BaseParagraphPlugin, BaseSyncedComponentStatePlugin],
+  requires: [ParagraphPlugin, BaseSyncedComponentStatePlugin],
   build() {
     const getSyncedStore = (editor: Editor) =>
       getPluginStore<SyncedBlockPluginState>(editor, 'syncedBlock');
@@ -1460,8 +1460,8 @@ export function convertUnlinkedMentionToLink(
   if (!targetDocId) return false;
 
   const url = formatDocUrl(targetDocId);
-  const hasLinkPlugin = hasPlugin(editor, BaseLinkPlugin);
-  const hasRefPlugin = hasPlugin(editor, BaseReferencePlugin);
+  const hasLinkPlugin = hasPlugin(editor, LinkPlugin);
+  const hasRefPlugin = hasPlugin(editor, ReferencePlugin);
   const mode =
     options?.mode ??
     (hasLinkPlugin ? 'link' : hasRefPlugin ? 'reference' : 'link');

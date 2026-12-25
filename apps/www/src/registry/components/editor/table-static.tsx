@@ -2,9 +2,9 @@ import { cn } from 'cn';
 import { nodesGet } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import {
-  BaseTableCellPlugin,
-  BaseTablePlugin,
-  BaseTableRowPlugin,
+  TableCellPlugin,
+  TablePlugin,
+  TableRowPlugin,
   countTableLeadingHeaderRows,
   tableColumnWidths,
   tableCell,
@@ -14,7 +14,7 @@ import * as React from 'react';
 export function TableElementStatic({
   children,
   ...props
-}: EditorElementProps<typeof BaseTablePlugin>) {
+}: EditorElementProps<typeof TablePlugin>) {
   const { element } = props;
   const columnCount = tableColumnWidths(props.editor, element).length;
   const columnWidths: readonly unknown[] | undefined = Array.isArray(
@@ -122,7 +122,7 @@ export function TableElementStatic({
 }
 
 export function TableRowElementStatic(
-  props: EditorElementProps<typeof BaseTableRowPlugin>
+  props: EditorElementProps<typeof TableRowPlugin>
 ) {
   return (
     <EditorElement {...props} as="tr" className="h-full">
@@ -132,13 +132,13 @@ export function TableRowElementStatic(
 }
 
 export function TableCellElementStatic(
-  props: EditorElementProps<typeof BaseTableCellPlugin>
+  props: EditorElementProps<typeof TableCellPlugin>
 ) {
   const { editor, element, path } = props;
   const isHeader = element.header === true;
   const tableElement =
     path.length >= 2
-      ? nodesGet(editor, path.slice(0, -2), { type: BaseTablePlugin })?.[0]
+      ? nodesGet(editor, path.slice(0, -2), { type: TablePlugin })?.[0]
       : undefined;
   const compact = tableElement?.density === 'compact';
   const striped = tableElement?.striped === true;
@@ -232,11 +232,11 @@ export function TableCellElementStatic(
 }
 
 export const BaseTableKit = [
-  BaseTablePlugin.configure({ component: TableElementStatic }),
-  BaseTableRowPlugin.configure({
+  TablePlugin.configure({ component: TableElementStatic }),
+  TableRowPlugin.configure({
     component: TableRowElementStatic,
   }),
-  BaseTableCellPlugin.configure({
+  TableCellPlugin.configure({
     component: TableCellElementStatic,
   }),
 ];

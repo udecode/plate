@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import { CalendarIcon, PlayIcon, ShieldCheckIcon } from 'lucide-react';
 import { computeNextCronRunMs } from 'platejs/ai/workspace';
-import { EditorProvider } from 'platejs/react';
+import { Plate } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -422,7 +422,7 @@ export function WorkspaceAiToolsViews({
             </ul>
           )}
           {editor ? (
-            <EditorProvider editor={editor}>
+            <Plate editor={editor}>
               <ScheduledTasksPanel
                 approvals={automations.approvals}
                 className="min-w-0"
@@ -434,7 +434,7 @@ export function WorkspaceAiToolsViews({
                 skills={automations.skills}
                 tasks={automations.tasks}
               />
-            </EditorProvider>
+            </Plate>
           ) : (
             <p
               className="text-sm text-muted-foreground"

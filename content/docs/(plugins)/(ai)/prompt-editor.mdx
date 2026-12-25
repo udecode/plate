@@ -291,12 +291,12 @@ Import `PromptEditorPlugin` and `PROMPT_EDITOR_RECEIVE_TAG` from `platejs/prompt
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseMentionPlugin } from 'platejs/mention';
+import { MentionPlugin } from 'platejs/mention';
 import { PromptEditorPlugin, promptEditorSubmit, promptEditorSyncValue } from 'platejs/prompt-editor';
 
 const editor = createEditor({
   plugins: [
-    BaseMentionPlugin,
+    MentionPlugin,
     PromptEditorPlugin.configure({
       initialState: {
         isKnownChip: (ref) => ref.startsWith('docs/'),

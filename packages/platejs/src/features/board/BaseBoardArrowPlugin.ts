@@ -13,7 +13,7 @@ import {
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
-import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
+import { BoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   BOARD_ARROW_TYPE,
   type BoardArrowAnchor,
@@ -99,7 +99,7 @@ const storedOf = (input: BoardArrowEndInput): BoardArrowEnd =>
 
 const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
   const frameType = () =>
-    readInstalledBoardNodeType(editor, BaseBoardFramePlugin.key);
+    readInstalledBoardNodeType(editor, BoardFramePlugin.key);
 
   const endsToWrite = (
     ends: Readonly<Record<BoardArrowSide, BoardArrowEnd>>,
@@ -207,7 +207,7 @@ const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
  * An arrow on a board, holding a text label. Each end is stored on the arrow,
  * bound to a shape of the same board or free at a board point.
  */
-export const BaseBoardArrowPlugin = defineBuiltinPlugin<{
+export const BoardArrowPlugin = defineBuiltinPlugin<{
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }>({

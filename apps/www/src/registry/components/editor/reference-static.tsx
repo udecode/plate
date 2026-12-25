@@ -1,9 +1,9 @@
 import { cn } from 'cn';
-import { BaseReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin } from 'platejs/reference';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function ReferenceElementStatic(
-  props: EditorElementProps<typeof BaseReferencePlugin>
+  props: EditorElementProps<typeof ReferencePlugin>
 ) {
   const { element } = props;
   const label = element.alias ?? element.label ?? element.ref;
@@ -36,7 +36,7 @@ export function ReferenceElementStatic(
 }
 
 export const BaseReferenceKit = [
-  BaseReferencePlugin.configure({
+  ReferencePlugin.configure({
     component: ReferenceElementStatic,
   }),
 ];

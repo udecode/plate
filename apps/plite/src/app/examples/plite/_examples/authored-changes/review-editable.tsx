@@ -4,9 +4,8 @@ import type { AuthoredMark } from 'platejs/authored';
 import type { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
 import type { DOMSpec } from 'platejs/dom';
 import {
-  EditorContent,
-  type RenderElementProps,
-  type RenderVoidProps,
+  PlateView,
+  type EditorElementProps,
   nodeViews,
   useElementSelected,
 } from 'platejs/react';
@@ -45,7 +44,7 @@ const kindsOf = (node: object) =>
     )
   );
 
-const ReviewVoid = ({ attributes, element }: RenderVoidProps) => {
+const ReviewVoid = ({ attributes, element }: EditorElementProps) => {
   const selected = useElementSelected();
   const kinds = kindsOf(element);
   const marks = cn(
@@ -167,7 +166,7 @@ export const ReviewEditable = ({
   }, [cmAdapter, external]);
 
   const Code = useCallback(
-    ({ attributes, element, slots }: RenderElementProps) => (
+    ({ attributes, element, slots }: EditorElementProps) => (
       <div {...attributes} className={splitJoinMark(element)}>
         {external
           ? external === 'codemirror'
@@ -202,7 +201,7 @@ export const ReviewEditable = ({
   );
 
   return (
-    <EditorContent
+    <PlateView
       aria-label={label}
       className="min-h-44 rounded-lg border p-4 outline-none focus:ring-2 focus:ring-blue-500/30"
       domSpec={reviewDOM}

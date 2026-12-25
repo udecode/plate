@@ -49,23 +49,23 @@ const editor = createEditor({
 });
 ```
 
-`BaseFindPlugin` 管理查询、查询选项、私有按根索引、导航、替换命令与临时装饰数据。`FindKit` 提供悬浮查找与替换栏、快捷键、点击匹配项激活、延迟输入与按呈现隔离的 `<FindToolbarButton>` 桥接（未挂载工具栏按钮时显示备用角落按钮）。`FindKit` 还通过 `decorate.attributes` 配置普通与当前匹配项的高亮样式。每个 Editable 独立管理搜索栏的开关、输入草稿、焦点和滚动请求（通过 `scrollMargin` 配合 `scrollMode: 'if-needed'` 避开搜索栏）。同一编辑器的视图共享已提交的查询和结果，打开一个搜索栏不会打开另一个。没有待处理草稿的搜索栏会跟随共享查询，只有获得焦点的搜索栏会滚动其视图，卸载视图不会清除共享搜索。
+`FindPlugin` 管理查询、查询选项、私有按根索引、导航、替换命令与临时装饰数据。`FindKit` 提供悬浮查找与替换栏、快捷键、点击匹配项激活、延迟输入与按呈现隔离的 `<FindToolbarButton>` 桥接（未挂载工具栏按钮时显示备用角落按钮）。`FindKit` 还通过 `decorate.attributes` 配置普通与当前匹配项的高亮样式。每个 Editable 独立管理搜索栏的开关、输入草稿、焦点和滚动请求（通过 `scrollMargin` 配合 `scrollMode: 'if-needed'` 避开搜索栏）。同一编辑器的视图共享已提交的查询和结果，打开一个搜索栏不会打开另一个。没有待处理草稿的搜索栏会跟随共享查询，只有获得焦点的搜索栏会滚动其视图，卸载视图不会清除共享搜索。
 
 <ComponentSource name="find" />
 
 ## 搜索 API
 
-`platejs/find` 的 `BaseFindPlugin` 管理查询、匹配项、导航、替换与临时装饰数据。
+`platejs/find` 的 `FindPlugin` 管理查询、匹配项、导航、替换与临时装饰数据。
 
 ```ts
 import { createEditor, getPluginStore } from 'platejs';
-import { BaseFindPlugin, findGetMatches, findMove, findReplace, findReplaceAll, findSearch, findSelect } from 'platejs/find';
+import { FindPlugin, findGetMatches, findMove, findReplace, findReplaceAll, findSearch, findSelect } from 'platejs/find';
 
-const editor = createEditor({ plugins: [BaseFindPlugin] });
+const editor = createEditor({ plugins: [FindPlugin] });
 findSearch(editor, 'example', { caseSensitive: true, wholeWord: true });
 findMove(editor, 1);
 findGetMatches(editor);
-getPluginStore(editor, BaseFindPlugin).get('activeMatch');
+getPluginStore(editor, FindPlugin).get('activeMatch');
 findSelect(editor);
 findReplace(editor, 'sample');
 findReplaceAll(editor, 'sample');
@@ -107,7 +107,7 @@ export function FindButton() {
 
 `open(queryOrOptions?)` 打开并聚焦当前视图的搜索栏（支持字符串或 `{ query?, replace? }`）。`close()` 会在可写时选中当前匹配项、关闭搜索栏、清除共享查询，并将焦点移至当前匹配项所在根视图（无匹配项时回到来源编辑器）。输入草稿保留在本地直到延迟查询执行，替换操作前会先同步提交待处理草稿。
 
-搜索控件调用 `platejs/find` 导出的独立辅助函数（`findSearch`、`findMove`、`findReplace`、`findReplaceAll`、`findMatches`）。显示结果的控件可以通过 `usePluginStore(BaseFindPlugin, 'count')`、`'activeIndex'` 或 `'error'` 订阅状态。仅用于打开搜索栏的控件无需订阅结果。
+搜索控件调用 `platejs/find` 导出的独立辅助函数（`findSearch`、`findMove`、`findReplace`、`findReplaceAll`、`findMatches`）。显示结果的控件可以通过 `usePluginStore(FindPlugin, 'count')`、`'activeIndex'` 或 `'error'` 订阅状态。仅用于打开搜索栏的控件无需订阅结果。
 
 ## 键盘行为
 

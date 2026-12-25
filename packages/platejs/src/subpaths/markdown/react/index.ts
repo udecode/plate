@@ -26,7 +26,7 @@ import {
   serializeMarkdown,
 } from '../../../markdown';
 import {
-  BaseLiveMarkdownPlugin,
+  LiveMarkdownPlugin as CoreLiveMarkdownPlugin,
   flushLiveMarkdownDeferred,
   liveMarkdownGetMode,
   type LiveMarkdownMode,
@@ -162,16 +162,16 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
  */
 export const LiveMarkdownPlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseLiveMarkdownPlugin, () => [
+  withReactExtensions(CoreLiveMarkdownPlugin, () => [
     provide(slotFacet, {
       component: LiveMarkdownViewSync,
       name: 'afterEditable',
-      pluginKey: BaseLiveMarkdownPlugin.key,
+      pluginKey: CoreLiveMarkdownPlugin.key,
     }),
     provide(slotFacet, {
       component: runtimeDecoratorOps,
       name: 'runtimeDecorators',
-      pluginKey: BaseLiveMarkdownPlugin.key,
+      pluginKey: CoreLiveMarkdownPlugin.key,
     }),
   ]);
 

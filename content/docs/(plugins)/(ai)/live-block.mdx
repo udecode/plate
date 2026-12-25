@@ -216,14 +216,14 @@ const nextSpec = applyLiveBlockSpecStreamLine(
 Import `BaseLiveBlockKit` from `@/components/editor/live-block-static` in React Server Components, static pages, or route handlers. It depends only on `@json-render/core` and `platejs/static` and never imports `@json-render/react`:
 
 ```tsx
-import { BaseParagraphPlugin, createEditor } from 'platejs';
+import { ParagraphPlugin, createEditor } from 'platejs';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 
 import { BaseLiveBlockKit } from '@/components/editor/live-block-static';
 
 const editor = createEditor({
   initialValue,
-  plugins: [BaseParagraphPlugin, ...BaseLiveBlockKit],
+  plugins: [ParagraphPlugin, ...BaseLiveBlockKit],
 });
 
 // Server Component rendering:

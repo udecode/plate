@@ -1,4 +1,4 @@
-import { BaseParagraphPlugin, createEditor } from 'platejs';
+import { ParagraphPlugin, createEditor } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
 
 import {
@@ -43,7 +43,7 @@ export async function GET() {
         },
       },
     },
-    plugins: [BaseParagraphPlugin, ...BaseLiveBlockKit],
+    plugins: [ParagraphPlugin, ...BaseLiveBlockKit],
   });
 
   const { data: html } = await renderStaticHtml(editor);

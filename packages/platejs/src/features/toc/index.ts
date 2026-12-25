@@ -98,13 +98,13 @@ export interface TocElement extends ElementNode {
 }
 
 /** Configuration options for the table of contents plugin. */
-export interface BaseTocPluginOptions {
+export interface TocPluginOptions {
   readonly component?: unknown;
   readonly filterHeadings?: (
     headings: TocHeading[],
     editor: Editor
   ) => TocHeading[];
-  readonly initialState?: Partial<BaseTocPluginState>;
+  readonly initialState?: Partial<TocPluginState>;
   readonly layoutIntrospector?: TocLayoutIntrospector | null;
   readonly readHeadingLevel?: (node: ElementNode) => number | undefined;
   readonly render?: Readonly<
@@ -114,7 +114,7 @@ export interface BaseTocPluginOptions {
 }
 
 /** Runtime state configuring outline auto-unfold and layout introspection. */
-export type BaseTocPluginState = Readonly<{
+export type TocPluginState = Readonly<{
   autoUnfoldOnSelection: boolean;
   layoutIntrospector: TocLayoutIntrospector | null;
 }>;
@@ -849,14 +849,14 @@ const outlines =
 function resolveTocLayoutIntrospector(
   editor: Editor
 ): TocLayoutIntrospector | null {
-  const live = getPluginStore<BaseTocPluginState>(editor, 'toc').get();
+  const live = getPluginStore<TocPluginState>(editor, 'toc').get();
   if (
     live.layoutIntrospector !== undefined &&
     live.layoutIntrospector !== null
   ) {
     return live.layoutIntrospector;
   }
-  const raw = pluginOptions<BaseTocPluginOptions>(editor, 'toc');
+  const raw = pluginOptions<TocPluginOptions>(editor, 'toc');
   return (
     raw?.initialState?.layoutIntrospector ?? raw?.layoutIntrospector ?? null
   );
@@ -1167,7 +1167,7 @@ export const tocHeadings = (
     },
     options
   );
-  const filterHeadings = pluginOptions<BaseTocPluginOptions>(
+  const filterHeadings = pluginOptions<TocPluginOptions>(
     editor,
     'toc'
   )?.filterHeadings;
@@ -1200,7 +1200,7 @@ export const tocUpsert = (
     'toc:upsert'
   );
 
-const defaultTocOptions: BaseTocPluginOptions = {
+const defaultTocOptions: TocPluginOptions = {
   filterHeadings: undefined,
   initialState: undefined,
   layoutIntrospector: undefined,
@@ -1209,11 +1209,11 @@ const defaultTocOptions: BaseTocPluginOptions = {
 };
 
 /** Headless plugin providing table of contents blocks, folding, and hoisting. */
-export const BaseTocPlugin = defineBuiltinPlugin<BaseTocPluginOptions>({
+export const TocPlugin = defineBuiltinPlugin<TocPluginOptions>({
   build: ({ options }) => [
     nodeSchema({ type: 'toc', void: true }, 'toc'),
     provide(pluginStoreFacet, {
-      initialState: (): BaseTocPluginState => ({
+      initialState: (): TocPluginState => ({
         autoUnfoldOnSelection:
           options.initialState?.autoUnfoldOnSelection ?? true,
         layoutIntrospector:
@@ -1318,7 +1318,7 @@ export function readTocHeadings(
   }
   const headingType =
     pluginElementType(editor, { key: 'heading' }) ?? 'heading';
-  const customReadLevel = pluginOptions<BaseTocPluginOptions>(
+  const customReadLevel = pluginOptions<TocPluginOptions>(
     editor,
     'toc'
   )?.readHeadingLevel;

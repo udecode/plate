@@ -1,5 +1,5 @@
 export {
-  BaseLiveMarkdownPlugin,
+  LiveMarkdownPlugin,
   isLiveMarkdownCodeContext,
   liveMarkdownGetMode,
   type LiveMarkdownMode,

@@ -313,8 +313,8 @@ export async function POST(req: NextRequest) {
 受信任的第一方应用可传入 `access: 'edit'` 直接编辑文档（无待审阅建议标记）：
 
 ```ts
-import { defineLens } from 'platejs';
 import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+import { defineLens } from 'platejs/lens';
 
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
@@ -355,8 +355,8 @@ agent.dispose();
 要在协作房间中直接针对 `createSyncServer`（`platejs/sync/server`）运行后台 Agent，请将服务端实例传入 `createSyncServerAgent`，可选 `access: 'suggest'`（默认）或 `access: 'edit'`。每次工具调用都在串行房间回合内以 `{ access, actor: authorId, decide: false }` 授权执行，读写期间自动广播带版本租约的实时状态（`server.setPresence`），并将通过校验的提交与 `authored-meta` 持久化并广播给所有已连接的协作者。
 
 ```ts
-import { defineLens } from 'platejs';
 import { createSyncServerAgent } from 'platejs/ai';
+import { defineLens } from 'platejs/lens';
 
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
@@ -623,9 +623,9 @@ export function McpAppsEditorBridge({ ready }: { ready: boolean }) {
 
 ```ts
 import { createMcpHandler, withMcpAuth } from 'mcp-handler';
-import { defineLens } from 'platejs';
 import { createSyncServerAgent, getEditorTools } from 'platejs/ai';
 import { z } from 'zod';
+import { defineLens } from 'platejs/lens';
 
 const tools = getEditorTools({ prefix: 'server_editor' });
 const visibilityLens = defineLens({

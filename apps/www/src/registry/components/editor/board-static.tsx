@@ -7,20 +7,20 @@ import {
   pluginElementType,
 } from 'platejs';
 import {
-  BaseBoardArrowPlugin,
-  BaseBoardFramePlugin,
-  BaseBoardGeoPlugin,
-  BaseBoardImagePlugin,
-  BaseBoardNotePlugin,
-  BaseBoardPlugin,
-  BaseBoardStrokePlugin,
-  BaseBoardTextPlugin,
+  BoardArrowPlugin,
+  BoardFramePlugin,
+  BoardGeoPlugin,
+  BoardImagePlugin,
+  BoardNotePlugin,
+  BoardPlugin,
+  BoardStrokePlugin,
+  BoardTextPlugin,
   type BoardMemberEntry,
   boardArrowEnds,
   boardShape,
   boardStrokePath,
 } from 'platejs/board';
-import { BaseImagePlugin, type ImageElement } from 'platejs/media';
+import { ImagePlugin, type ImageElement } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
@@ -54,8 +54,8 @@ const boxOf = (entry: BoardMemberEntry | null): Box | null =>
 
 const placed = <
   TProps extends Readonly<{
-    attributes: EditorElementProps<typeof BaseBoardPlugin>['attributes'];
-    element: ElementWith<typeof BaseBoardPlugin>;
+    attributes: EditorElementProps<typeof BoardPlugin>['attributes'];
+    element: ElementWith<typeof BoardPlugin>;
   }>,
 >(
   props: TProps,
@@ -77,7 +77,7 @@ const placed = <
 });
 
 export function BoardElementStatic(
-  props: EditorElementProps<typeof BaseBoardPlugin>
+  props: EditorElementProps<typeof BoardPlugin>
 ) {
   return (
     <EditorElement
@@ -92,7 +92,7 @@ export function BoardElementStatic(
 }
 
 export function BoardNoteElementStatic(
-  props: EditorElementProps<typeof BaseBoardNotePlugin, typeof BaseBoardPlugin>
+  props: EditorElementProps<typeof BoardNotePlugin, typeof BoardPlugin>
 ) {
   const { editor, element } = props;
   const box = boxOf(boardShape(editor, element.shapeId ?? ''));
@@ -152,7 +152,7 @@ export function BoardNoteElementStatic(
 }
 
 export function BoardTextElementStatic(
-  props: EditorElementProps<typeof BaseBoardTextPlugin, typeof BaseBoardPlugin>
+  props: EditorElementProps<typeof BoardTextPlugin, typeof BoardPlugin>
 ) {
   const { editor, element } = props;
   const box = boxOf(boardShape(editor, element.shapeId ?? ''));
@@ -199,7 +199,7 @@ export function BoardTextElementStatic(
 }
 
 export function BoardGeoElementStatic(
-  props: EditorElementProps<typeof BaseBoardGeoPlugin, typeof BaseBoardPlugin>
+  props: EditorElementProps<typeof BoardGeoPlugin, typeof BoardPlugin>
 ) {
   const { editor, element } = props;
   const box = boxOf(boardShape(editor, element.shapeId ?? ''));
@@ -263,7 +263,7 @@ export function BoardGeoElementStatic(
 }
 
 export function BoardFrameElementStatic(
-  props: EditorElementProps<typeof BaseBoardFramePlugin, typeof BaseBoardPlugin>
+  props: EditorElementProps<typeof BoardFramePlugin, typeof BoardPlugin>
 ) {
   const { editor, element } = props;
   const clipId = `board-frame-clip-${(element.shapeId || 'frame').replaceAll(/[^A-Za-z0-9_-]/g, '_')}-${props.path.join('-')}`;
@@ -308,7 +308,7 @@ export function BoardFrameElementStatic(
 }
 
 export function BoardArrowElementStatic(
-  props: EditorElementProps<typeof BaseBoardArrowPlugin, typeof BaseBoardPlugin>
+  props: EditorElementProps<typeof BoardArrowPlugin, typeof BoardPlugin>
 ) {
   const { editor, element } = props;
   const ends = boardArrowEnds(editor, element.shapeId ?? '');
@@ -380,10 +380,7 @@ export function BoardArrowElementStatic(
 }
 
 export function BoardStrokeElementStatic(
-  props: EditorElementProps<
-    typeof BaseBoardStrokePlugin,
-    typeof BaseBoardPlugin
-  >
+  props: EditorElementProps<typeof BoardStrokePlugin, typeof BoardPlugin>
 ) {
   const { editor, element } = props;
   const id = element.shapeId ?? '';
@@ -417,15 +414,15 @@ export function BoardStrokeElementStatic(
 }
 
 export function BoardImageElementStatic(
-  props: EditorElementProps<typeof BaseBoardImagePlugin, typeof BaseBoardPlugin>
+  props: EditorElementProps<typeof BoardImagePlugin, typeof BoardPlugin>
 ) {
   const { editor, element } = props;
   const box = boxOf(boardShape(editor, element.shapeId ?? ''));
   const [child] = element.children;
   const uploaded =
-    hasPlugin(editor, BaseImagePlugin) &&
+    hasPlugin(editor, ImagePlugin) &&
     isElementNode(child) &&
-    child.type === pluginElementType(editor, BaseImagePlugin)
+    child.type === pluginElementType(editor, ImagePlugin)
       ? (child as ImageElement)
       : undefined;
 
@@ -467,17 +464,17 @@ export function BoardImageElementStatic(
 }
 
 export const BoardStaticKit = [
-  BaseBoardPlugin.configure({ component: BoardElementStatic }),
-  BaseBoardNotePlugin.configure({ component: BoardNoteElementStatic }),
-  BaseBoardTextPlugin.configure({ component: BoardTextElementStatic }),
-  BaseBoardGeoPlugin.configure({ component: BoardGeoElementStatic }),
-  BaseBoardArrowPlugin.configure({ component: BoardArrowElementStatic }),
-  BaseBoardFramePlugin.configure({ component: BoardFrameElementStatic }),
-  BaseBoardStrokePlugin.configure({ component: BoardStrokeElementStatic }),
+  BoardPlugin.configure({ component: BoardElementStatic }),
+  BoardNotePlugin.configure({ component: BoardNoteElementStatic }),
+  BoardTextPlugin.configure({ component: BoardTextElementStatic }),
+  BoardGeoPlugin.configure({ component: BoardGeoElementStatic }),
+  BoardArrowPlugin.configure({ component: BoardArrowElementStatic }),
+  BoardFramePlugin.configure({ component: BoardFrameElementStatic }),
+  BoardStrokePlugin.configure({ component: BoardStrokeElementStatic }),
 ];
 
 export const BoardImageStaticKit = [
-  BaseBoardImagePlugin.configure({ component: BoardImageElementStatic }),
+  BoardImagePlugin.configure({ component: BoardImageElementStatic }),
 ];
 
 const BOARD_TASK_CHECKMARK = (
@@ -499,7 +496,7 @@ const BOARD_TASK_CHECKMARK = (
 export const BoardPictureKit = [
   ...BoardStaticKit,
   ...BoardImageStaticKit,
-  BaseImagePlugin.configure({ component: ImageElementStatic }),
+  ImagePlugin.configure({ component: ImageElementStatic }),
   ...BaseBasicBlocksKit,
   ...BaseBasicMarksKit,
   ...BaseLinkKit,

@@ -8,9 +8,9 @@ import {
   nodeFindTextRanges,
   property,
 } from 'platejs';
-import { BaseFindPlugin, findSearch, findSetActiveIndex } from 'platejs/find';
+import { FindPlugin, findSearch, findSetActiveIndex } from 'platejs/find';
 import {
-  EditorContent,
+  PlateView,
   EditorLeaf,
   type EditorLeafProps,
   EditorRoot,
@@ -92,7 +92,7 @@ export function FindSurface({
 
   React.useEffect(
     () =>
-      getPluginStore(editor, BaseFindPlugin).subscribe(() => {
+      getPluginStore(editor, FindPlugin).subscribe(() => {
         counters.storeWrites += 1;
       }),
     [editor]
@@ -173,7 +173,7 @@ export function FindSurface({
   return (
     <div ref={containerRef} className="h-[70vh] overflow-auto p-4">
       <EditorRoot editor={editor}>
-        <EditorContent
+        <PlateView
           features={[decorations(), hiddenBoundaries()]}
           className="min-h-[70vh] outline-none"
           spellCheck={false}

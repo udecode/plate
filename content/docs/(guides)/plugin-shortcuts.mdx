@@ -186,7 +186,7 @@ export const ViewerCommentsPlugin = withReactExtensions(CommentsPlugin, () => [k
 ```
 
 - Remapping `keys` or `priority` with `.configure()` preserves `readOnly: true`; replacing `handler` resets `readOnly` unless you set `readOnly: true` again.
-- Disabled editors (`<EditorContent disabled />`) block all shortcuts and keydown handlers, including `readOnly: true`.
+- Disabled editors (`<PlateView disabled />`) block all shortcuts and keydown handlers, including `readOnly: true`.
 - Non-disabled read-only editors dispatch viewer shortcuts both when the editor root is focused and when the browser selection sits inside the read-only editor while focus is outside interactive controls.
 
 ## Configure existing shortcuts

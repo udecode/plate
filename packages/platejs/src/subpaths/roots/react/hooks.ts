@@ -12,9 +12,9 @@ import {
 import type { ElementNode, Selection } from '../../../core';
 import { nodeKey as plateNodeKey, selectionGet } from '../../../core';
 import { resolveParkedViewCaret } from '../../../core/view-carets';
-import { clearDOMSelection } from '../../../dom';
 import { recordFocusedRootEditable } from '../../../dom/roots/normalize';
 import { saveRootSelection } from '../../../dom/roots/state';
+import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
   useEditorPresentation,
   type EditorPresentationAreasSnapshot,

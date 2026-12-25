@@ -12,7 +12,7 @@ import {
   valueGet,
 } from '../../../core';
 import {
-  BaseCommentsPlugin,
+  CommentsPlugin,
   commentsAttachment,
   commentsGetThreads,
 } from '../../../features/comments';
@@ -202,7 +202,7 @@ export const toDocxComments = (
 ): ExportedDocxComments => {
   const storedEditor = getStoredDocxCommentEditor(editor);
 
-  if (!hasPlugin(storedEditor, BaseCommentsPlugin)) {
+  if (!hasPlugin(storedEditor, CommentsPlugin)) {
     return Object.freeze({
       comments: Object.freeze([]),
       omittedCount: 0,

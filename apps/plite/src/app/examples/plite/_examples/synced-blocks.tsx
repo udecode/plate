@@ -1,9 +1,7 @@
 import {
-  HtmlPlugin,
   definePlugin,
   property,
   schema,
-  target,
   nodesInsert,
   nodesSet,
   rootsCreate,
@@ -11,11 +9,13 @@ import {
   InsertNodes,
   schemaContribution,
 } from 'platejs';
+import { target } from 'platejs/core';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import {
   nodeViews,
-  EditorContent,
-  type RenderElementProps,
+  PlateView,
+  type EditorElementProps,
   EditorRoot,
   useEditor,
   usePath,
@@ -104,7 +104,7 @@ const SyncedBlocksExample = () => {
           <InsertSyncedBlockButton />
         </Toolbar>
 
-        <EditorContent
+        <PlateView
           aria-label="Synced blocks editor"
           placeholder="Write around synced blocks..."
           domSpec={SYNCED_BLOCKS_DOM_SPEC}
@@ -159,7 +159,7 @@ const SyncedBlock = ({
   attributes,
   element,
   slots,
-}: RenderElementProps<SyncedBlockElement>) => {
+}: EditorElementProps<SyncedBlockElement>) => {
   const editor = useEditor();
   const path = usePath();
   const nextCopyId = useContext(CopyIdContext);

@@ -11,7 +11,6 @@ import {
   domElementSpecFacet,
   type Editor,
   type ElementNode,
-  escapeHtmlAttr,
   getNodeAtDoc,
   getPluginStore,
   hasPlugin,
@@ -66,6 +65,7 @@ import {
 } from '../../core/commit-pipeline';
 import { defineEffect } from '../../core/effect';
 import { defineBuiltinPlugin } from '../../core/plugin';
+import { escapeHtmlAttr } from '../../core/render-values';
 import { getTxScope } from '../../core/scope-coords';
 import { selectionRoot } from '../../core/tree-selection';
 import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
@@ -569,7 +569,7 @@ export const MediaEmbedRules = Object.freeze({
 });
 
 /** Configuration options for headless media element plugins. */
-export interface BaseMediaPluginOptions {
+export interface MediaPluginOptions {
   readonly initialState?: Partial<MediaPluginState>;
   readonly inputRules?: readonly PluginInputRule[];
   readonly isUrl?: ((text: string) => boolean) | null;
@@ -577,7 +577,7 @@ export interface BaseMediaPluginOptions {
   readonly type?: string;
 }
 
-const DEFAULT_MEDIA_OPTIONS: BaseMediaPluginOptions = {
+const DEFAULT_MEDIA_OPTIONS: MediaPluginOptions = {
   inputRules: undefined,
   isUrl: undefined,
   transformUrl: undefined,
@@ -588,7 +588,7 @@ const createMediaInitialState = (): MediaPluginState => ({
 });
 
 interface MediaPluginConfigEntry {
-  readonly options: BaseMediaPluginOptions;
+  readonly options: MediaPluginOptions;
   readonly state?: StateStore<MediaPluginState>;
 }
 
@@ -645,7 +645,7 @@ const MEDIA_NORMALIZE_IMPLS =
 function registerMediaPluginConfig(
   editor: Editor,
   type: string,
-  options: BaseMediaPluginOptions,
+  options: MediaPluginOptions,
   state?: StateStore<MediaPluginState>
 ): () => void {
   const session = getRawSession(editor);
@@ -682,12 +682,12 @@ function registerMediaPluginConfig(
 function resolveMediaEffectiveOptions(
   editor: Editor,
   type: string,
-  explicitOptions?: BaseMediaPluginOptions,
+  explicitOptions?: MediaPluginOptions,
   explicitState?: { readonly get: () => Partial<MediaPluginState> }
-): BaseMediaPluginOptions {
+): MediaPluginOptions {
   const saved = MEDIA_PLUGIN_CONFIGS.get(getRawSession(editor))?.get(type);
   const installedOptions = hasPlugin(editor, type)
-    ? pluginOptions<BaseMediaPluginOptions>(editor, type)
+    ? pluginOptions<MediaPluginOptions>(editor, type)
     : undefined;
   const opts =
     explicitOptions ??
@@ -778,7 +778,7 @@ function isDefaultMediaUrl(value: string): boolean {
 function normalizeMediaUrlForType(
   rawUrl: string,
   type: string,
-  options?: BaseMediaPluginOptions
+  options?: MediaPluginOptions
 ): {
   readonly provider?: string;
   readonly sourceUrl?: string;
@@ -877,7 +877,7 @@ function mediaInsertInTx(
   type: string,
   input: string | (MediaInsertInput & Readonly<Record<string, unknown>>),
   insertOptions?: MediaInsertOptions,
-  explicitOptions?: BaseMediaPluginOptions,
+  explicitOptions?: MediaPluginOptions,
   explicitState?: { readonly get: () => Partial<MediaPluginState> }
 ): boolean {
   const rawInput = typeof input === 'string' ? { url: input } : input;
@@ -1014,7 +1014,7 @@ function mediaSetUrlInTx(
     | string
     | Readonly<{ readonly element?: ElementNode; readonly url: string }>,
   setOptions?: MediaSetOptions,
-  explicitOptions?: BaseMediaPluginOptions,
+  explicitOptions?: MediaPluginOptions,
   explicitState?: { readonly get: () => Partial<MediaPluginState> }
 ): boolean {
   const rawUrl = typeof input === 'string' ? input : input?.url;
@@ -1307,7 +1307,7 @@ function runMediaNormalizeUrl(
   editor: Editor,
   type: string,
   rawUrl: string,
-  explicitOptions?: BaseMediaPluginOptions,
+  explicitOptions?: MediaPluginOptions,
   explicitState?: { readonly get: () => MediaPluginState }
 ): NormalizedMediaUrl | undefined {
   if (typeof rawUrl !== 'string') return undefined;
@@ -1331,7 +1331,7 @@ function runMediaNormalizeUrl(
 
 function buildMediaFacets(
   type: 'audio' | 'file' | 'image' | 'mediaEmbed' | 'video',
-  options: BaseMediaPluginOptions,
+  options: MediaPluginOptions,
   extra: readonly Plugin[] = []
 ): Plugin[] {
   const nodeType = options.type ?? type;
@@ -1382,9 +1382,9 @@ function buildMediaFacets(
 }
 
 /** Headless plugin providing image blocks, commands, and URL sanitization. */
-export const BaseImagePlugin =
+export const ImagePlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseMediaPluginOptions>({
+  defineBuiltinPlugin<MediaPluginOptions>({
     build: ({ options }) => {
       const nodeType = options.type ?? 'image';
       return buildMediaFacets('image', options, [
@@ -1451,36 +1451,36 @@ export interface FileElement extends ElementNode {
 }
 
 /** Headless plugin providing video block elements and insertion commands. */
-export const BaseVideoPlugin =
+export const VideoPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseMediaPluginOptions>({
+  defineBuiltinPlugin<MediaPluginOptions>({
     build: ({ options }) => buildMediaFacets('video', options),
     key: 'video',
     options: DEFAULT_MEDIA_OPTIONS,
   });
 
 /** Headless plugin providing audio block elements and insertion commands. */
-export const BaseAudioPlugin =
+export const AudioPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseMediaPluginOptions>({
+  defineBuiltinPlugin<MediaPluginOptions>({
     build: ({ options }) => buildMediaFacets('audio', options),
     key: 'audio',
     options: DEFAULT_MEDIA_OPTIONS,
   });
 
 /** Headless plugin providing file attachment elements and insertion commands. */
-export const BaseFilePlugin =
+export const FilePlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseMediaPluginOptions>({
+  defineBuiltinPlugin<MediaPluginOptions>({
     build: ({ options }) => buildMediaFacets('file', options),
     key: 'file',
     options: DEFAULT_MEDIA_OPTIONS,
   });
 
 /** Headless plugin providing third-party media embed blocks and commands. */
-export const BaseMediaEmbedPlugin =
+export const MediaEmbedPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseMediaPluginOptions>({
+  defineBuiltinPlugin<MediaPluginOptions>({
     build: ({ options }) => buildMediaFacets('mediaEmbed', options),
     key: 'mediaEmbed',
     options: { ...DEFAULT_MEDIA_OPTIONS, transformUrl: extractMediaEmbedInput },
@@ -2570,16 +2570,7 @@ export interface MediaEmbedReactElement extends MediaEmbedElement {
 }
 
 /** Media descriptors accepted by shared media controls. */
-export type MediaPlugin = typeof BaseAudioPlugin;
-
-export {
-  BaseImagePlugin as ImagePlugin,
-  BaseAudioPlugin as AudioPlugin,
-  BaseVideoPlugin as VideoPlugin,
-  BaseFilePlugin as FilePlugin,
-  BaseMediaEmbedPlugin as MediaEmbedPlugin,
-};
-
+export type MediaPlugin = typeof AudioPlugin;
 /** Normalizes and policy-checks a media URL for the given media plugin `type` on `editor`. */
 export const mediaNormalizeUrl = (
   editor: Editor,

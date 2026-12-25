@@ -1,8 +1,9 @@
 'use client';
 
-import { HtmlPlugin, childrenGet, htmlParseSlice, valueReplace } from 'platejs';
+import { childrenGet, valueReplace } from 'platejs';
+import { HtmlPlugin, htmlParseSlice } from 'platejs/html';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor as useProductEditor,
   useEditor,
@@ -61,7 +62,7 @@ export const ApplicationRootEditor = () => {
     <EditorRoot editor={editor}>
       <div className="mt-4 flex flex-col gap-2">
         <ApplicationRootControls />
-        <EditorContent
+        <PlateView
           aria-label="Application root schema editor"
           className="min-h-24 rounded border p-3"
           id="plate-application-root-editor"

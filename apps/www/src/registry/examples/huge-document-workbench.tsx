@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import type { Value } from 'platejs';
 import {
-  EditorContent,
+  PlateView,
   EditorElement,
   type EditorElementProps,
   EditorRoot,
@@ -197,7 +197,7 @@ function PlatePaneContent({
   return (
     <EditorRoot editor={editor} onCommit={onCommit}>
       <EditorContainer className={boxClass}>
-        <EditorContent
+        <PlateView
           placeholder="Enter some text…"
           spellCheck
           features={[hiddenBoundaries()]}

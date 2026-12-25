@@ -24,13 +24,14 @@ import {
   type TextNode,
   valueGet,
 } from '../../../core';
-import type { DOMSpec, WidgetHoleInfo } from '../../../dom';
+import type { DOMSpec } from '../../../dom';
 import { setExcludedCopyBlocks } from '../../../dom/input/points';
 import {
   getInlineDecorationHostStore,
   syncInlineDecorationPortals,
 } from '../../../dom/mount-decorators';
 import { highlights } from '../../../dom/options';
+import type { WidgetHoleInfo } from '../../../dom/types';
 import { editableChromeAdapter } from '../../../react/editable-chrome';
 import {
   type PageGapSnapshot,

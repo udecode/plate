@@ -3,8 +3,6 @@ import {
   domElementSpecFacet,
   type Editor,
   type ElementNode,
-  escapeHtmlAttr,
-  escapeHtmlText,
   htmlRule,
   nodeSchema,
   nodesInsert,
@@ -17,6 +15,7 @@ import {
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
+import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
 import { runBlockUpdate } from '../../core/tx-internal';
 
 /** Target location options when inserting an inline date node. */
@@ -35,7 +34,7 @@ export interface DateElement extends ElementNode {
 }
 
 /** Configuration options for the inline date plugin. */
-export interface BaseDatePluginOptions {
+export interface DatePluginOptions {
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }
@@ -69,7 +68,7 @@ export function parseCanonicalDateValue(value: string): Date | null {
   return parsed;
 }
 
-const defaultDateOptions: BaseDatePluginOptions = {};
+const defaultDateOptions: DatePluginOptions = {};
 
 function googleDocsDate(raw: string): string | undefined {
   let chip: {
@@ -174,9 +173,9 @@ export function dateInsert(
 }
 
 /** Headless plugin providing inline date elements and HTML codecs. */
-export const BaseDatePlugin =
+export const DatePlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseDatePluginOptions>({
+  defineBuiltinPlugin<DatePluginOptions>({
     build: ({ options }) => [
       nodeSchema(
         {
@@ -311,5 +310,3 @@ export const BaseDatePlugin =
     key: 'date',
     options: defaultDateOptions,
   });
-
-export { BaseDatePlugin as DatePlugin };

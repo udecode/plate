@@ -16,7 +16,6 @@ import {
   type Editor,
   type EditorLensPort,
   type ElementNode,
-  escapeHtmlAttr,
   facet,
   getNodeAtDoc,
   getPlainText,
@@ -70,6 +69,7 @@ import {
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { defineBuiltinPlugin } from '../../core/plugin';
+import { escapeHtmlAttr } from '../../core/render-values';
 import { getEditorViewAuthored } from '../../core/scope';
 import { wrapProjectedTransaction } from '../../core/scope-projection';
 import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
@@ -175,7 +175,7 @@ export function formatFootnoteOrdinal(
 }
 
 /** Configuration options for the inline footnote plugin. */
-export interface BaseFootnotePluginOptions {
+export interface FootnotePluginOptions {
   readonly component?: unknown;
   readonly dataTransferFormats?: ReadonlyArray<
     Readonly<Record<string, unknown>>
@@ -205,7 +205,7 @@ export type FootnoteInsertInput = Readonly<{
 const footnoteProperties = {
   ref: { kind: 'string', validate: (value: string) => value.trim().length > 0 },
 };
-const defaultFootnoteOptions: BaseFootnotePluginOptions = {
+const defaultFootnoteOptions: FootnotePluginOptions = {
   dataTransferFormats: undefined,
   numbering: undefined,
   numberingFormat: undefined,
@@ -2167,7 +2167,7 @@ function resolveFootnoteState(editor: Editor): Partial<FootnotePluginState> {
     ).get();
     if (storeState) return storeState;
   }
-  const opts = pluginOptions<BaseFootnotePluginOptions>(editor, 'footnote');
+  const opts = pluginOptions<FootnotePluginOptions>(editor, 'footnote');
   return {
     numbering: opts?.initialState?.numbering ?? opts?.numbering,
     numberingFormat:
@@ -2433,470 +2433,469 @@ const defaultFootnoteTransferFormat: PluginDataTransferFormatDeclaration = {
 };
 
 /** Headless plugin providing inline footnote references, numbering, and commands. */
-export const BaseFootnotePlugin =
-  defineBuiltinPlugin<BaseFootnotePluginOptions>({
-    build: ({ options }) => {
-      const refType = options.type ?? 'footnoteReference';
-      const plugins: Plugin[] = [
-        nodeSchema(
-          {
-            blockContent: false,
-            inline: true,
-            object: true,
-            properties: footnoteProperties,
-            type: refType,
-            void: true,
-          },
-          'footnote'
-        ),
-        provide(pluginStoreFacet, {
-          initialState: (): FootnotePluginState => ({
-            numbering:
-              options.initialState?.numbering ?? options.numbering ?? 'literal',
-            numberingFormat:
-              options.initialState?.numberingFormat ??
-              options.numberingFormat ??
-              'decimal',
-          }),
-          initialViewState: () => ({}),
-          key: 'footnote',
+export const FootnotePlugin = defineBuiltinPlugin<FootnotePluginOptions>({
+  build: ({ options }) => {
+    const refType = options.type ?? 'footnoteReference';
+    const plugins: Plugin[] = [
+      nodeSchema(
+        {
+          blockContent: false,
+          inline: true,
+          object: true,
+          properties: footnoteProperties,
+          type: refType,
+          void: true,
+        },
+        'footnote'
+      ),
+      provide(pluginStoreFacet, {
+        initialState: (): FootnotePluginState => ({
+          numbering:
+            options.initialState?.numbering ?? options.numbering ?? 'literal',
+          numberingFormat:
+            options.initialState?.numberingFormat ??
+            options.numberingFormat ??
+            'decimal',
         }),
-        paginationFlowSource.of(footnotePageFlowIndex),
-        transferVeto.of(vetoNestedDefinition),
-        provide(domElementSpecFacet, {
-          renderer: (el) => ({
-            attrs: {
-              'data-editor-html-footnote-ref': extractFootnoteRef(el),
-              'data-footnote-id':
-                typeof el.footnoteId === 'string'
-                  ? el.footnoteId
-                  : typeof el.ref === 'string'
-                    ? el.ref
-                    : undefined,
-            },
+        initialViewState: () => ({}),
+        key: 'footnote',
+      }),
+      paginationFlowSource.of(footnotePageFlowIndex),
+      transferVeto.of(vetoNestedDefinition),
+      provide(domElementSpecFacet, {
+        renderer: (el) => ({
+          attrs: {
+            'data-editor-html-footnote-ref': extractFootnoteRef(el),
+            'data-footnote-id':
+              typeof el.footnoteId === 'string'
+                ? el.footnoteId
+                : typeof el.ref === 'string'
+                  ? el.ref
+                  : undefined,
+          },
+          tag: 'sup',
+          void: true,
+        }),
+        type: refType,
+      }),
+      htmlRule(refType, {
+        decode: ({
+          element,
+          preserve,
+        }: Readonly<{
+          element: HtmlElementLike;
+          preserve?: (...attrs: string[]) => void;
+        }>) => {
+          const ref = element.getAttribute('data-editor-html-footnote-ref');
+          if (!isNonBlankFootnoteRef(ref)) return undefined;
+          preserve?.('data-editor-html-footnote-ref');
+          return { children: [{ text: '' }], ref: ref.trim() };
+        },
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: Readonly<{
+          content?: unknown;
+          node: FootnoteElement;
+          preserve?: (...keys: string[]) => void;
+        }>) => {
+          const ref = extractFootnoteRef(node);
+          if (!ref) return null;
+          preserve?.('ref');
+          return {
+            children: [
+              {
+                attributes: {
+                  'data-editor-html-footnote-ref': ref,
+                },
+                children:
+                  content !== undefined
+                    ? [content, { text: ref }]
+                    : [{ text: ref }],
+                tag: 'a',
+              },
+            ],
             tag: 'sup',
-            void: true,
-          }),
-          type: refType,
-        }),
-        htmlRule(refType, {
-          decode: ({
-            element,
-            preserve,
-          }: Readonly<{
-            element: HtmlElementLike;
-            preserve?: (...attrs: string[]) => void;
-          }>) => {
-            const ref = element.getAttribute('data-editor-html-footnote-ref');
-            if (!isNonBlankFootnoteRef(ref)) return undefined;
-            preserve?.('data-editor-html-footnote-ref');
-            return { children: [{ text: '' }], ref: ref.trim() };
-          },
-          encode: ({
-            content,
-            node,
-            preserve,
-          }: Readonly<{
-            content?: unknown;
-            node: FootnoteElement;
-            preserve?: (...keys: string[]) => void;
-          }>) => {
-            const ref = extractFootnoteRef(node);
-            if (!ref) return null;
-            preserve?.('ref');
-            return {
-              children: [
-                {
-                  attributes: {
-                    'data-editor-html-footnote-ref': ref,
-                  },
-                  children:
-                    content !== undefined
-                      ? [content, { text: ref }]
-                      : [{ text: ref }],
-                  tag: 'a',
-                },
-              ],
-              tag: 'sup',
-            };
-          },
-          match: [
-            { attributes: { 'data-editor-html-footnote-ref': true }, tag: 'a' },
-          ],
-          prepareDocument: ({
-            document: doc,
-          }: Readonly<{ document: HtmlDocumentLike }>) => {
-            prepareGithubFootnoteHtmlDocument(doc);
-          },
-          priority: 10,
-        } as unknown as CodecEntry),
-        markdownRule('footnote', {
-          encode: ({ node }: Readonly<{ node: FootnoteElement }>) => {
-            const ref = extractFootnoteRef(node);
-            return ref ? `[^${ref}]` : '';
-          },
-        } as unknown as CodecEntry),
-        provide(dataTransferFormatFacet, defaultFootnoteTransferFormat),
-        provide(renderStaticFacet, {
-          options: options as Readonly<Record<string, unknown>>,
-          render: (node) => {
-            const id = isElementNode(node)
-              ? typeof node.footnoteId === 'string'
-                ? node.footnoteId
-                : typeof node.ref === 'string'
-                  ? node.ref
-                  : ''
-              : '';
-            return `<sup data-footnote-id="${escapeHtmlAttr(id)}" data-editor-html-footnote-ref="${escapeHtmlAttr(id)}"></sup>`;
-          },
-          type: refType,
-        }),
-        keymap('footnote', {
-          insert: {
-            handler: ({ editor }: { readonly editor: Editor }): boolean =>
-              footnoteInsert(editor, { focusDefinition: true }),
-            keys: 'mod+alt+f',
-          },
-        }),
-        provide(sliceExportFacet, ({ editor, input, next }) => {
-          const base = next();
-          const sel = (input as { selection?: import('../../core').Selection })
-            .selection;
-          if (sel?.kind !== 'text') return base;
-          const [start, end] = rangeEdges(sel);
-          const last = nodeGet(editor, [end.path[0]], sel.root);
-          if (!isElementNode(last) || last.type !== 'footnoteDefinition') {
-            return base;
-          }
-          if (
-            start.path[0] === end.path[0] &&
-            pathEquals(start.path, end.path) &&
-            base.content.length === 1 &&
-            isTextNode(base.content[0])
-          ) {
-            return {
-              ...base,
-              content: [{ type: 'paragraph', children: base.content }],
-              openStart: 1,
-              openEnd: 1,
-            };
-          }
-          const edge = pointsEnd(editor, [end.path[0]], sel.root);
-          if (
-            edge &&
-            pathEquals(edge.path, end.path) &&
-            edge.offset === end.offset
-          ) {
-            const first = pointsStart(editor, [start.path[0]], sel.root);
-            return {
-              ...base,
-              openEnd: 0,
-              openStart:
-                first &&
-                pathEquals(first.path, start.path) &&
-                first.offset === start.offset
-                  ? 0
-                  : base.openStart,
-            };
-          }
+          };
+        },
+        match: [
+          { attributes: { 'data-editor-html-footnote-ref': true }, tag: 'a' },
+        ],
+        prepareDocument: ({
+          document: doc,
+        }: Readonly<{ document: HtmlDocumentLike }>) => {
+          prepareGithubFootnoteHtmlDocument(doc);
+        },
+        priority: 10,
+      } as unknown as CodecEntry),
+      markdownRule('footnote', {
+        encode: ({ node }: Readonly<{ node: FootnoteElement }>) => {
+          const ref = extractFootnoteRef(node);
+          return ref ? `[^${ref}]` : '';
+        },
+      } as unknown as CodecEntry),
+      provide(dataTransferFormatFacet, defaultFootnoteTransferFormat),
+      provide(renderStaticFacet, {
+        options: options as Readonly<Record<string, unknown>>,
+        render: (node) => {
+          const id = isElementNode(node)
+            ? typeof node.footnoteId === 'string'
+              ? node.footnoteId
+              : typeof node.ref === 'string'
+                ? node.ref
+                : ''
+            : '';
+          return `<sup data-footnote-id="${escapeHtmlAttr(id)}" data-editor-html-footnote-ref="${escapeHtmlAttr(id)}"></sup>`;
+        },
+        type: refType,
+      }),
+      keymap('footnote', {
+        insert: {
+          handler: ({ editor }: { readonly editor: Editor }): boolean =>
+            footnoteInsert(editor, { focusDefinition: true }),
+          keys: 'mod+alt+f',
+        },
+      }),
+      provide(sliceExportFacet, ({ editor, input, next }) => {
+        const base = next();
+        const sel = (input as { selection?: import('../../core').Selection })
+          .selection;
+        if (sel?.kind !== 'text') return base;
+        const [start, end] = rangeEdges(sel);
+        const last = nodeGet(editor, [end.path[0]], sel.root);
+        if (!isElementNode(last) || last.type !== 'footnoteDefinition') {
           return base;
-        }),
-        override(ReplaceSlice, ({ input, next, tx }) => {
-          const slice = (
-            input as {
-              readonly slice?: {
-                readonly content?: readonly Descendant[];
-                readonly openEnd?: number;
-                readonly openStart?: number;
-              };
-            }
-          )?.slice;
-          const content = slice?.content;
-          if (!slice || !Array.isArray(content) || content.length === 0) {
-            return next();
-          }
-
-          const defNodes: ElementNode[] = [];
-          const split = (node: Descendant): Descendant[] => {
-            if (!isElementNode(node)) return [node];
-            if (
-              node.type === 'footnoteDefinition' ||
-              node.type === 'footnote_definition'
-            ) {
-              defNodes.push(node);
-              return [];
-            }
-            const children = node.children.flatMap(split);
-            if (!children.length && node.type === 'tableCell') {
-              children.push({ type: 'paragraph', children: [{ text: '' }] });
-            }
-            return [{ ...node, children }];
+        }
+        if (
+          start.path[0] === end.path[0] &&
+          pathEquals(start.path, end.path) &&
+          base.content.length === 1 &&
+          isTextNode(base.content[0])
+        ) {
+          return {
+            ...base,
+            content: [{ type: 'paragraph', children: base.content }],
+            openStart: 1,
+            openEnd: 1,
           };
-          const bodyNodes = content.flatMap(split);
-          const cmdEditor = resolveFootnoteTxEditor(tx);
-          const sel =
-            tx.selection() ?? (cmdEditor ? selectionGet(cmdEditor) : null);
-          if (
-            !defNodes.length &&
-            !(
-              sel?.kind === 'node' &&
-              sel.paths.length &&
-              slice.openStart === 1 &&
-              slice.openEnd === 1 &&
-              sel.paths.every(
-                (path) => nodeGet(tx, path, sel.root)?.type === 'tableCell'
-              )
-            )
-          ) {
-            return next();
-          }
-          const selRoot = input.root ?? sel?.root ?? cmdEditor?.state.root;
-          const { used } = collectFootnoteIndexFromNodes(
-            tx.children(selRoot),
-            cmdEditor
-          );
-          const incoming = new Set(
-            collectFootnoteIndexFromNodes(bodyNodes, cmdEditor).references.map(
-              ([node]) => extractFootnoteRef(node)
-            )
-          );
-          const remap = (
-            nodes: readonly Descendant[],
-            mapping: Map<string, string>
-          ): Descendant[] =>
-            nodes.map((node) => {
-              if (!isElementNode(node)) return node;
-              const ref =
-                node.type === refType ||
-                node.type === 'footnoteReference' ||
-                node.type === 'footnoteDefinition'
-                  ? mapping.get(extractFootnoteRef(node))
-                  : undefined;
-              return {
-                ...node,
-                ...(ref ? { ref } : {}),
-                children: remap(node.children, mapping),
-              };
-            });
-          const prepare = () => {
-            const mapping = new Map<string, string>();
-            for (const node of defNodes) {
-              const ref = extractFootnoteRef(node);
-              if (!incoming.has(ref) || mapping.has(ref)) continue;
-              let nextRef = ref;
-              if (used.has(ref)) {
-                if (/^\d+$/u.test(ref)) nextRef = nextFootnoteRef(used);
-                else {
-                  let n = 2;
-                  while (used.has(`${ref}-${n}`)) n += 1;
-                  nextRef = `${ref}-${n}`;
-                }
-              }
-              mapping.set(ref, nextRef);
-              used.add(nextRef);
-            }
-            return {
-              body: remap(bodyNodes, mapping),
-              definitions: remap(defNodes, mapping),
+        }
+        const edge = pointsEnd(editor, [end.path[0]], sel.root);
+        if (
+          edge &&
+          pathEquals(edge.path, end.path) &&
+          edge.offset === end.offset
+        ) {
+          const first = pointsStart(editor, [start.path[0]], sel.root);
+          return {
+            ...base,
+            openEnd: 0,
+            openStart:
+              first &&
+              pathEquals(first.path, start.path) &&
+              first.offset === start.offset
+                ? 0
+                : base.openStart,
+          };
+        }
+        return base;
+      }),
+      override(ReplaceSlice, ({ input, next, tx }) => {
+        const slice = (
+          input as {
+            readonly slice?: {
+              readonly content?: readonly Descendant[];
+              readonly openEnd?: number;
+              readonly openStart?: number;
             };
-          };
-          const isSinglePlainPara = Boolean(
-            bodyNodes.length === 1 &&
-            isElementNode(bodyNodes[0]) &&
-            bodyNodes[0].type === 'paragraph' &&
-            !bodyNodes[0].listStyleType &&
-            !bodyNodes[0].align &&
-            bodyNodes[0].indent === undefined
-          );
+          }
+        )?.slice;
+        const content = slice?.content;
+        if (!slice || !Array.isArray(content) || content.length === 0) {
+          return next();
+        }
 
-          const beforeSteps = tx.steps.length;
-          tx.tags.add('paste');
-          const cells =
+        const defNodes: ElementNode[] = [];
+        const split = (node: Descendant): Descendant[] => {
+          if (!isElementNode(node)) return [node];
+          if (
+            node.type === 'footnoteDefinition' ||
+            node.type === 'footnote_definition'
+          ) {
+            defNodes.push(node);
+            return [];
+          }
+          const children = node.children.flatMap(split);
+          if (!children.length && node.type === 'tableCell') {
+            children.push({ type: 'paragraph', children: [{ text: '' }] });
+          }
+          return [{ ...node, children }];
+        };
+        const bodyNodes = content.flatMap(split);
+        const cmdEditor = resolveFootnoteTxEditor(tx);
+        const sel =
+          tx.selection() ?? (cmdEditor ? selectionGet(cmdEditor) : null);
+        if (
+          !defNodes.length &&
+          !(
             sel?.kind === 'node' &&
-            sel.paths.every((path) => {
-              const node = nodeGet(tx, path, selRoot);
-              return (
-                isElementNode(node) &&
-                (node.type === 'tableCell' || node.type === 'tableCellHeader')
-              );
-            })
-              ? sel.paths
-              : [];
-          const toInsert: Descendant[] = [];
-          if (cells.length) {
-            for (const path of cells) {
-              const { body, definitions } = prepare();
-              const cell = getNodeAtDoc(tx.getValue(), path, selRoot);
-              if (!isElementNode(cell)) continue;
-              if (body.length) {
-                nodesReplaceChildren(tx, [], {
-                  at: path,
-                  count: cell.children.length,
-                  index: 0,
-                  root: selRoot,
-                });
-                nodesInsert(tx, body, { at: [...path, 0], root: selRoot });
+            sel.paths.length &&
+            slice.openStart === 1 &&
+            slice.openEnd === 1 &&
+            sel.paths.every(
+              (path) => nodeGet(tx, path, sel.root)?.type === 'tableCell'
+            )
+          )
+        ) {
+          return next();
+        }
+        const selRoot = input.root ?? sel?.root ?? cmdEditor?.state.root;
+        const { used } = collectFootnoteIndexFromNodes(
+          tx.children(selRoot),
+          cmdEditor
+        );
+        const incoming = new Set(
+          collectFootnoteIndexFromNodes(bodyNodes, cmdEditor).references.map(
+            ([node]) => extractFootnoteRef(node)
+          )
+        );
+        const remap = (
+          nodes: readonly Descendant[],
+          mapping: Map<string, string>
+        ): Descendant[] =>
+          nodes.map((node) => {
+            if (!isElementNode(node)) return node;
+            const ref =
+              node.type === refType ||
+              node.type === 'footnoteReference' ||
+              node.type === 'footnoteDefinition'
+                ? mapping.get(extractFootnoteRef(node))
+                : undefined;
+            return {
+              ...node,
+              ...(ref ? { ref } : {}),
+              children: remap(node.children, mapping),
+            };
+          });
+        const prepare = () => {
+          const mapping = new Map<string, string>();
+          for (const node of defNodes) {
+            const ref = extractFootnoteRef(node);
+            if (!incoming.has(ref) || mapping.has(ref)) continue;
+            let nextRef = ref;
+            if (used.has(ref)) {
+              if (/^\d+$/u.test(ref)) nextRef = nextFootnoteRef(used);
+              else {
+                let n = 2;
+                while (used.has(`${ref}-${n}`)) n += 1;
+                nextRef = `${ref}-${n}`;
               }
-              toInsert.push(...definitions);
             }
-            const point = pointsEnd(tx, cells.at(-1), selRoot);
-            if (point) {
-              tx.setSelection({ kind: 'text', anchor: point, focus: point });
-            }
-          } else {
+            mapping.set(ref, nextRef);
+            used.add(nextRef);
+          }
+          return {
+            body: remap(bodyNodes, mapping),
+            definitions: remap(defNodes, mapping),
+          };
+        };
+        const isSinglePlainPara = Boolean(
+          bodyNodes.length === 1 &&
+          isElementNode(bodyNodes[0]) &&
+          bodyNodes[0].type === 'paragraph' &&
+          !bodyNodes[0].listStyleType &&
+          !bodyNodes[0].align &&
+          bodyNodes[0].indent === undefined
+        );
+
+        const beforeSteps = tx.steps.length;
+        tx.tags.add('paste');
+        const cells =
+          sel?.kind === 'node' &&
+          sel.paths.every((path) => {
+            const node = nodeGet(tx, path, selRoot);
+            return (
+              isElementNode(node) &&
+              (node.type === 'tableCell' || node.type === 'tableCellHeader')
+            );
+          })
+            ? sel.paths
+            : [];
+        const toInsert: Descendant[] = [];
+        if (cells.length) {
+          for (const path of cells) {
             const { body, definitions } = prepare();
-            const table =
-              body.length === 1 &&
-              isElementNode(body[0]) &&
-              body[0].type === 'table'
-                ? body[0]
-                : null;
-            const cellPath =
-              sel?.kind === 'text' ? sel.anchor.path.slice(0, -2) : [];
-            const target = cellPath.length
-              ? getNodeAtDoc(tx.getValue(), cellPath, selRoot)
-              : null;
-            if (
-              table &&
-              isElementNode(target) &&
-              target.type === 'tableCell' &&
-              table.children.every(isElementNode)
-            ) {
-              const tablePath = cellPath.slice(0, -2);
-              const rowIndex = cellPath.at(-2) ?? 0;
-              const colIndex = cellPath.at(-1) ?? 0;
-              let last = cellPath;
-              for (const [dy, row] of table.children.entries()) {
-                const rowPath = [...tablePath, rowIndex + dy];
-                const current = getNodeAtDoc(tx.getValue(), rowPath, selRoot);
-                if (!isElementNode(current)) {
-                  nodesInsert(tx, [row], {
-                    at: [...tablePath, rowIndex + dy],
-                    root: selRoot,
-                  });
-                  last = [...rowPath, row.children.length - 1];
-                  continue;
-                }
-                const count = Math.min(
-                  row.children.length,
-                  current.children.length - colIndex
-                );
-                if (count > 0) {
-                  nodesReplaceChildren(tx, [], {
-                    at: rowPath,
-                    count,
-                    index: colIndex,
-                    root: selRoot,
-                  });
-                }
-                nodesInsert(tx, row.children, {
-                  at: [...rowPath, colIndex],
-                  root: selRoot,
-                });
-                last = [...rowPath, colIndex + row.children.length - 1];
-              }
-              if (pathEquals(last, cellPath)) {
-                const point = pointsEnd(tx, last, selRoot);
-                if (point) {
-                  tx.setSelection({
-                    kind: 'text',
-                    anchor: point,
-                    focus: point,
-                  });
-                }
-              } else {
-                tx.setSelection({
-                  kind: 'grid',
-                  tablePath,
-                  anchorCell: [rowIndex, colIndex],
-                  focusCell: [last.at(-2) ?? 0, last.at(-1) ?? 0],
-                  anchorCellPath: cellPath,
-                  focusCellPath: last,
-                  ...(selRoot ? { root: selRoot } : {}),
-                });
-              }
-            } else if (body.length) {
-              sliceReplace(
-                tx,
-                {
-                  content: body,
-                  openEnd: isSinglePlainPara ? 1 : (slice.openEnd ?? 0),
-                  openStart: isSinglePlainPara ? 1 : (slice.openStart ?? 0),
-                },
-                {
-                  ...(input as unknown as Record<string, unknown>),
-                  root: selRoot,
-                }
-              );
+            const cell = getNodeAtDoc(tx.getValue(), path, selRoot);
+            if (!isElementNode(cell)) continue;
+            if (body.length) {
+              nodesReplaceChildren(tx, [], {
+                at: path,
+                count: cell.children.length,
+                index: 0,
+                root: selRoot,
+              });
+              nodesInsert(tx, body, { at: [...path, 0], root: selRoot });
             }
             toInsert.push(...definitions);
           }
-          if (toInsert.length) {
-            const nodes = tx.children(selRoot);
-            const index = findEndMatterInsertIndex(nodes);
-            if (!cells.length && index === nodes.length) {
-              sliceReplace(
-                tx,
-                { content: toInsert, openEnd: 0, openStart: 0 },
-                { at: { kind: 'node', paths: [] }, root: selRoot }
+          const point = pointsEnd(tx, cells.at(-1), selRoot);
+          if (point) {
+            tx.setSelection({ kind: 'text', anchor: point, focus: point });
+          }
+        } else {
+          const { body, definitions } = prepare();
+          const table =
+            body.length === 1 &&
+            isElementNode(body[0]) &&
+            body[0].type === 'table'
+              ? body[0]
+              : null;
+          const cellPath =
+            sel?.kind === 'text' ? sel.anchor.path.slice(0, -2) : [];
+          const target = cellPath.length
+            ? getNodeAtDoc(tx.getValue(), cellPath, selRoot)
+            : null;
+          if (
+            table &&
+            isElementNode(target) &&
+            target.type === 'tableCell' &&
+            table.children.every(isElementNode)
+          ) {
+            const tablePath = cellPath.slice(0, -2);
+            const rowIndex = cellPath.at(-2) ?? 0;
+            const colIndex = cellPath.at(-1) ?? 0;
+            let last = cellPath;
+            for (const [dy, row] of table.children.entries()) {
+              const rowPath = [...tablePath, rowIndex + dy];
+              const current = getNodeAtDoc(tx.getValue(), rowPath, selRoot);
+              if (!isElementNode(current)) {
+                nodesInsert(tx, [row], {
+                  at: [...tablePath, rowIndex + dy],
+                  root: selRoot,
+                });
+                last = [...rowPath, row.children.length - 1];
+                continue;
+              }
+              const count = Math.min(
+                row.children.length,
+                current.children.length - colIndex
               );
-            } else {
-              nodesInsert(tx, toInsert, { at: [index], root: selRoot });
+              if (count > 0) {
+                nodesReplaceChildren(tx, [], {
+                  at: rowPath,
+                  count,
+                  index: colIndex,
+                  root: selRoot,
+                });
+              }
+              nodesInsert(tx, row.children, {
+                at: [...rowPath, colIndex],
+                root: selRoot,
+              });
+              last = [...rowPath, colIndex + row.children.length - 1];
             }
-          }
-          return tx.steps.length > beforeSteps;
-        }),
-      ];
-      if (Array.isArray(options.dataTransferFormats)) {
-        for (const fmt of options.dataTransferFormats) {
-          if (fmt) {
-            plugins.push(
-              provide(
-                dataTransferFormatFacet,
-                fmt as unknown as PluginDataTransferFormatDeclaration
-              )
+            if (pathEquals(last, cellPath)) {
+              const point = pointsEnd(tx, last, selRoot);
+              if (point) {
+                tx.setSelection({
+                  kind: 'text',
+                  anchor: point,
+                  focus: point,
+                });
+              }
+            } else {
+              tx.setSelection({
+                kind: 'grid',
+                tablePath,
+                anchorCell: [rowIndex, colIndex],
+                focusCell: [last.at(-2) ?? 0, last.at(-1) ?? 0],
+                anchorCellPath: cellPath,
+                focusCellPath: last,
+                ...(selRoot ? { root: selRoot } : {}),
+              });
+            }
+          } else if (body.length) {
+            sliceReplace(
+              tx,
+              {
+                content: body,
+                openEnd: isSinglePlainPara ? 1 : (slice.openEnd ?? 0),
+                openStart: isSinglePlainPara ? 1 : (slice.openStart ?? 0),
+              },
+              {
+                ...(input as unknown as Record<string, unknown>),
+                root: selRoot,
+              }
             );
           }
+          toInsert.push(...definitions);
         }
-      }
-      if (options.component != null) {
-        plugins.push(
-          provide(componentFacet, {
-            component: options.component,
-            pluginKey: 'footnote',
-            type: refType,
-          })
-        );
-      }
-      if (options.slots && typeof options.slots === 'object') {
-        for (const [name, component] of Object.entries(options.slots)) {
-          if (component != null) {
-            plugins.push(
-              provide(slotFacet, { component, name, pluginKey: 'footnote' })
+        if (toInsert.length) {
+          const nodes = tx.children(selRoot);
+          const index = findEndMatterInsertIndex(nodes);
+          if (!cells.length && index === nodes.length) {
+            sliceReplace(
+              tx,
+              { content: toInsert, openEnd: 0, openStart: 0 },
+              { at: { kind: 'node', paths: [] }, root: selRoot }
             );
+          } else {
+            nodesInsert(tx, toInsert, { at: [index], root: selRoot });
           }
         }
+        return tx.steps.length > beforeSteps;
+      }),
+    ];
+    if (Array.isArray(options.dataTransferFormats)) {
+      for (const fmt of options.dataTransferFormats) {
+        if (fmt) {
+          plugins.push(
+            provide(
+              dataTransferFormatFacet,
+              fmt as unknown as PluginDataTransferFormatDeclaration
+            )
+          );
+        }
       }
-      return plugins;
-    },
-    key: 'footnote',
-    options: defaultFootnoteOptions,
-  });
+    }
+    if (options.component != null) {
+      plugins.push(
+        provide(componentFacet, {
+          component: options.component,
+          pluginKey: 'footnote',
+          type: refType,
+        })
+      );
+    }
+    if (options.slots && typeof options.slots === 'object') {
+      for (const [name, component] of Object.entries(options.slots)) {
+        if (component != null) {
+          plugins.push(
+            provide(slotFacet, { component, name, pluginKey: 'footnote' })
+          );
+        }
+      }
+    }
+    return plugins;
+  },
+  key: 'footnote',
+  options: defaultFootnoteOptions,
+});
 
 /** Configuration options for the footnote definition block plugin. */
-export interface BaseFootnoteDefinitionPluginOptions {
+export interface FootnoteDefinitionPluginOptions {
   readonly component?: unknown;
   readonly initialState?: Readonly<Record<string, unknown>>;
   readonly slots?: Readonly<Record<string, unknown>>;
 }
 
-const defaultFootnoteDefinitionOptions: BaseFootnoteDefinitionPluginOptions = {
+const defaultFootnoteDefinitionOptions: FootnoteDefinitionPluginOptions = {
   slots: undefined,
 };
 
 /** Headless plugin defining footnote definition blocks and HTML codecs. */
-export const BaseFootnoteDefinitionPlugin =
-  defineBuiltinPlugin<BaseFootnoteDefinitionPluginOptions>({
+export const FootnoteDefinitionPlugin =
+  defineBuiltinPlugin<FootnoteDefinitionPluginOptions>({
     build: ({ options }) => {
       const plugins: Plugin[] = [
         nodeSchema(

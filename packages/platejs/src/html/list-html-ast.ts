@@ -1,11 +1,11 @@
 import {
-  decodeHtmlEntities,
   type Descendant,
   type ElementNode,
   getPlainText,
   isTextNode,
-  sanitizeUrl,
 } from '../core';
+import { sanitizeUrl } from '../core/render-spec';
+import { decodeHtmlEntities } from '../core/render-values';
 import {
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,

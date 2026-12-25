@@ -460,7 +460,7 @@ const gatedBlockquoteRule = {
 
 ```tsx showLineNumbers
 import {
-  BaseListPlugin,
+  ListPlugin,
   defineInputRule,
   matchBlockStart,
   type InsertTextInputRuleReadContext, pathParent, textDelete } from 'platejs';
@@ -475,7 +475,7 @@ export const BulletedListRules = {
     priority?: number;
     variant?: '*' | '-';
   } = {}) =>
-    defineInputRule(BaseListPlugin, {
+    defineInputRule(ListPlugin, {
       target: 'insertText',
       trigger: [' ', '\u00A0'],
       enabled,
@@ -500,7 +500,7 @@ export const BulletedListRules = {
 
 当选区位于代码块内时，任何规则都不会运行。输入 `# `、`**x**` 或 `->`，在 `$$` 后按 Enter，以及粘贴 URL，都会按原样保留文本。这对输入文本、Enter 和粘贴数据同样适用，且规则无法通过 `enabled` 或 `resolve` 重新启用。
 
-当折叠的光标位于行内代码标记（`BaseCodePlugin`）内部时，任何输入或换行规则也不会运行。将 URL 粘贴到选中的行内代码上仍然会将该选区包裹为链接，而外层格式（如 `` **a `c` b** ``）或围绕行内代码的智能引号仍然会跨代码片段生效。
+当折叠的光标位于行内代码标记（`CodePlugin`）内部时，任何输入或换行规则也不会运行。将 URL 粘贴到选中的行内代码上仍然会将该选区包裹为链接，而外层格式（如 `` **a `c` b** ``）或围绕行内代码的智能引号仍然会跨代码片段生效。
 
 当 `insertText` 调用传入了除当前选区范围之外的显式 `at` 时，任何规则也不会运行。文本会直接落在指定位置，因为规则读取的是光标之前的文本。
 
@@ -716,16 +716,16 @@ function createBlockFenceInputRule<TMatch>(config: {
 ```
 
 ```ts
-import { BaseCodeBlockPlugin, nodesReplace, hasPlugin, pluginElementType } from 'platejs';
+import { CodeBlockPlugin, nodesReplace, hasPlugin, pluginElementType } from 'platejs';
 import { createBlockFenceInputRule } from 'platejs';
 
 createBlockFenceInputRule({
   fence: '```',
   on: 'match',
-  enabled: ({ editor }) => hasPlugin(editor, BaseCodeBlockPlugin),
+  enabled: ({ editor }) => hasPlugin(editor, CodeBlockPlugin),
   apply: ({ decline, editor, tx }, match) => {
     if (!nodesReplace(tx, {
-        type: pluginElementType(editor, BaseCodeBlockPlugin),
+        type: pluginElementType(editor, CodeBlockPlugin),
         children: [{ text: '' }],
       }, { at: match.path })) return decline();
   },
@@ -767,7 +767,7 @@ createTextSubstitutionInputRule({
 
 ### inputRuleVeto
 
-一个接收字面量元素类型（`{ element }`）或标记键（`{ mark }`）的插件扩展点。当选区位于已贡献的元素内部时，任何目标的输入规则都不会运行。当折叠光标位于已贡献的标记内部时，任何 `insertText` 或 `insertBreak` 规则都不会运行。`BaseCodeBlockPlugin` 贡献了 `{ element: context.schema.type }`，`BaseCodePlugin` 贡献了 `{ mark: context.schema.key }`。
+一个接收字面量元素类型（`{ element }`）或标记键（`{ mark }`）的插件扩展点。当选区位于已贡献的元素内部时，任何目标的输入规则都不会运行。当折叠光标位于已贡献的标记内部时，任何 `insertText` 或 `insertBreak` 规则都不会运行。`CodeBlockPlugin` 贡献了 `{ element: context.schema.type }`，`CodePlugin` 贡献了 `{ mark: context.schema.key }`。
 
 ```ts
 contributions: [inputRuleVeto.of({ element: context.schema.type })];

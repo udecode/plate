@@ -45,7 +45,7 @@ void jsx;
 
 ## Testing React components
 
-Use `@platejs/test/react` when a test mounts `EditorContent` or drives DOM input:
+Use `@platejs/test/react` when a test mounts `PlateView` or drives DOM input:
 
 ```tsx showLineNumbers
 import { createTestEditor } from '@platejs/test/react';
@@ -91,7 +91,7 @@ Node elements such as `<hp />`, `<hheading />`, and `<htable />` represent docum
 4. Assert `childrenGet(editor)` and, when relevant, `selectionGet(editor)`.
 
 ```tsx showLineNumbers
-import { BaseBoldPlugin, createEditor, childrenGet, toggleMark } from 'platejs';
+import { BoldPlugin, createEditor, childrenGet, toggleMark } from 'platejs';
 
 it('applies bold formatting', () => {
   const input = (
@@ -113,7 +113,7 @@ it('applies bold formatting', () => {
   ) as TestEditorFixture;
 
   const editor = createEditor({
-    plugins: [BaseBoldPlugin],
+    plugins: [BoldPlugin],
     initialValue: input.children,
     initialSelection: input.selection,
   });
@@ -206,7 +206,7 @@ For multi-node plugins such as tables, assert both the resulting document tree a
 
 ```tsx showLineNumbers
 import { createEditor, childrenGet, selectionGet } from 'platejs';
-import { BaseTablePlugin, tableInsert } from 'platejs/table';
+import { TablePlugin, tableInsert } from 'platejs/table';
 
 describe('Table plugin', () => {
   it('inserts a table', () => {
@@ -247,7 +247,7 @@ describe('Table plugin', () => {
     const editor = createEditor({
       initialValue: input.children,
       initialSelection: input.selection,
-      plugins: [BaseTablePlugin],
+      plugins: [TablePlugin],
     });
 
     editor.update((tx) => {
@@ -268,7 +268,7 @@ Use `createDataTransfer` from `@platejs/test` when testing clipboard paste behav
 
 ```tsx showLineNumbers
 import { createDataTransfer } from '@platejs/test';
-import { BaseLinkPlugin, createEditor, LinkRules, childrenGet, insertClipboardData } from 'platejs';
+import { LinkPlugin, createEditor, LinkRules, childrenGet, insertClipboardData } from 'platejs';
 
 describe('when keepSelectedTextOnPaste is disabled', () => {
   it('replaces the selected text with the pasted url', () => {
@@ -293,7 +293,7 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
 
     const editor = createEditor({
       plugins: [
-        BaseLinkPlugin.configure({
+        LinkPlugin.configure({
           inputRules: [LinkRules.autolink({ variant: 'paste' })],
           initialState: {
             keepSelectedTextOnPaste: false,
@@ -337,10 +337,10 @@ Use `createEditorArbitrary` from `@platejs/test` with a compiled `EditorSchemaCo
 
 ```ts showLineNumbers
 import { createEditorArbitrary } from '@platejs/test';
-import { BaseBoldPlugin, BaseParagraphPlugin, createEditor } from 'platejs';
+import { BoldPlugin, ParagraphPlugin, createEditor } from 'platejs';
 import { compileEditor } from 'platejs/compiler';
 
-const plugins = [BaseParagraphPlugin, BaseBoldPlugin] as const;
+const plugins = [ParagraphPlugin, BoldPlugin] as const;
 const { schema } = compileEditor({ plugins });
 const arbitrary = createEditorArbitrary(schema, {
   maxChildren: 4,

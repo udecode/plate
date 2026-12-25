@@ -1,5 +1,4 @@
 import type { Editor } from '../core';
-import type { WidgetHoleInfo } from '../dom';
 import {
   ATTR_NODE,
   ATTR_NODE_KEY,
@@ -8,6 +7,7 @@ import {
   ATTR_WIDGET_KEY,
   hasAttr,
 } from '../dom/dom-tree';
+import type { WidgetHoleInfo } from '../dom/types';
 import {
   syncAttr,
   syncAttrs,

@@ -202,14 +202,14 @@ const nextSpec = applyLiveBlockSpecStreamLine(
 在 React Server Components、静态页面或路由处理程序中从 `@/components/editor/live-block-static` 导入 `BaseLiveBlockKit`。它仅依赖 `@json-render/core` 和 `platejs/static`，不导入 `@json-render/react`：
 
 ```tsx
-import { BaseParagraphPlugin, createEditor } from 'platejs';
+import { ParagraphPlugin, createEditor } from 'platejs';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 
 import { BaseLiveBlockKit } from '@/components/editor/live-block-static';
 
 const editor = createEditor({
   initialValue,
-  plugins: [BaseParagraphPlugin, ...BaseLiveBlockKit],
+  plugins: [ParagraphPlugin, ...BaseLiveBlockKit],
 });
 
 // Server Component 渲染：

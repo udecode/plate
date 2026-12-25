@@ -16,10 +16,10 @@ import {
 import { useIsLocked } from 'platejs/lock/react';
 import {
   audioNormalizeUrl,
-  BaseAudioPlugin,
-  BaseFilePlugin,
-  BaseImagePlugin,
-  BaseVideoPlugin,
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  VideoPlugin,
   fileNormalizeUrl,
   imageNormalizeUrl,
   videoNormalizeUrl,
@@ -84,10 +84,10 @@ const CONTENT: Record<
 };
 
 const MEDIA_PLUGINS = {
-  audio: BaseAudioPlugin,
-  file: BaseFilePlugin,
-  image: BaseImagePlugin,
-  video: BaseVideoPlugin,
+  audio: AudioPlugin,
+  file: FilePlugin,
+  image: ImagePlugin,
+  video: VideoPlugin,
 };
 
 const MEDIA_NORMALIZE_URL = {

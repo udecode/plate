@@ -352,7 +352,8 @@ const editor = createEditor({
 ```ts title="src/editor.ts"
 import { HeadingPlugin } from "platejs/react";
 import { TablePlugin } from "platejs/table/react";
-import { property, schema as s, target } from "platejs";
+import { property, schema as s } from "platejs";
+import { target } from 'platejs/core';
 
 export const EditorKit = [HeadingPlugin, TablePlugin] as const;
 
@@ -534,7 +535,7 @@ const editor = createEditor({
 });
 ```
 
-ID 用于应用代码标识模型。通过 `useEditor()` 获取上下文选择的挂载视图，或用 `<EditorProvider editor={editor}>` 绑定已有控件。共享 UI 参见 [Plate 控制器](/cn/docs/api/core/plate-controller)。
+ID 用于应用代码标识模型。通过 `useEditor()` 获取上下文选择的挂载视图，或用 `<Plate editor={editor}>` 绑定已有控件。共享 UI 参见 [Plate 控制器](/cn/docs/api/core/plate-controller)。
 
 ### 节点身份
 
@@ -632,7 +633,8 @@ const editor = createEditor({
 身份时，应用自己生成的元素元数据也可以通过 `unique: true` 声明：
 
 ```ts
-import { definePlugin, property, schema, target, schemaContribution } from "platejs";
+import { definePlugin, property, schema, schemaContribution } from "platejs";
+import { target } from 'platejs/core';
 
 const AnchorPlugin = definePlugin({ key: "anchor", build() { return [schemaContribution({
     properties: {

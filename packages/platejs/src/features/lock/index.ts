@@ -2246,8 +2246,6 @@ export const LockPlugin = definePlugin<LockPluginOptions>({
   },
 });
 
-export { LockPlugin as BaseLockPlugin };
-
 function dryRunTouchLock(editor: Editor, origin: string): void {
   editor.tx((tx) => tx.setSelection(selectionGet(editor)), {
     merge: false,

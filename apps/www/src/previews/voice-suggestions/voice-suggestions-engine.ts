@@ -23,7 +23,7 @@ import {
   authoredPropose,
 } from 'platejs/authored';
 import {
-  BaseBoardPlugin,
+  BoardPlugin,
   boardNoteInsert,
   boardShapes,
   boardShape,
@@ -345,7 +345,7 @@ export const readVoiceTargets = (editor: Editor): readonly VoiceTarget[] => {
 
   valueGet(editor).children.forEach((node, index) => {
     if (!isElementNode(node) || typeof node.id !== 'string') return;
-    if (node.type === 'board' && hasPlugin(editor, BaseBoardPlugin)) {
+    if (node.type === 'board' && hasPlugin(editor, BoardPlugin)) {
       const key = editor.key([index]);
       if (!key) return;
       for (const s of boardShapes(editor, key)) {

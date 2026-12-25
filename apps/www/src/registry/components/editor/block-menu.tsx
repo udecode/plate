@@ -21,10 +21,10 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
-  BaseBlockquotePlugin,
-  BaseIndentPlugin,
-  BaseListPlugin,
-  BaseTextAlignPlugin,
+  BlockquotePlugin,
+  IndentPlugin,
+  ListPlugin,
+  TextAlignPlugin,
   isElementNode,
   isNodeSelection,
   isTextSelection,
@@ -70,7 +70,7 @@ import { commentsBegin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { InkPlugin } from 'platejs/ink/react';
 import {
-  BaseLockPlugin,
+  LockPlugin as CoreLockPlugin,
   lockNodes,
   unlockNodes,
   containsLocked,
@@ -205,21 +205,21 @@ function useBlockMenuState() {
   );
   const numberedActive = useEditorSelector(
     (current) =>
-      hasPlugin(current, BaseListPlugin) &&
+      hasPlugin(current, ListPlugin) &&
       readBlocks(current).length > 0 &&
       listIsActive(current, { type: 'numbered' })
   );
   // A lock on the blocks, an ancestor or a descendant blocks editing them.
   const locked = useEditorSelector(
     (current) =>
-      hasPlugin(current, BaseLockPlugin) &&
+      hasPlugin(current, CoreLockPlugin) &&
       readBlocks(current).length > 0 &&
       containsLocked(current)
   );
   const can = useEditorSelector(
     (current) => {
       const blocks = readBlocks(current).length > 0;
-      const indent = hasPlugin(current, BaseIndentPlugin);
+      const indent = hasPlugin(current, IndentPlugin);
       return {
         duplicate:
           blocks &&
@@ -234,14 +234,14 @@ function useBlockMenuState() {
           }),
         continueNumbering:
           blocks &&
-          hasPlugin(current, BaseListPlugin) &&
+          hasPlugin(current, ListPlugin) &&
           listIsActive(current, { type: 'numbered' }) &&
           current.can((tx) => {
             listContinue(tx);
           }),
         restartNumbering:
           blocks &&
-          hasPlugin(current, BaseListPlugin) &&
+          hasPlugin(current, ListPlugin) &&
           listIsActive(current, { type: 'numbered' }) &&
           current.can((tx) => {
             listRestart(tx);
@@ -290,7 +290,7 @@ function useBlockMenuState() {
         onSelect: () => setLeafFormat(editor, value),
       })
     ),
-    ...(hasPlugin(editor, BaseListPlugin)
+    ...(hasPlugin(editor, ListPlugin)
       ? LIST_LEAF_FORMATS.map(([value, label]) => ({
           label,
           value,
@@ -300,17 +300,17 @@ function useBlockMenuState() {
   ];
 
   return {
-    alignInstalled: hasPlugin(editor, BaseTextAlignPlugin),
+    alignInstalled: hasPlugin(editor, TextAlignPlugin),
     alignValue,
     can,
     editable: hasSelection && !locked,
     hasSelection,
-    indentInstalled: hasPlugin(editor, BaseIndentPlugin),
+    indentInstalled: hasPlugin(editor, IndentPlugin),
     leafItems,
     leafValue,
     numberedActive,
     quoteActive,
-    quoteInstalled: hasPlugin(editor, BaseBlockquotePlugin),
+    quoteInstalled: hasPlugin(editor, BlockquotePlugin),
   };
 }
 
@@ -410,8 +410,8 @@ function TurnIntoSubContent({
     }
   );
   const quoteShortcut = formatShortcut(
-    hasPlugin(editor, BaseBlockquotePlugin)
-      ? pluginShortcuts(editor, BaseBlockquotePlugin).toggle?.keys
+    hasPlugin(editor, BlockquotePlugin)
+      ? pluginShortcuts(editor, BlockquotePlugin).toggle?.keys
       : undefined
   );
 
@@ -453,7 +453,7 @@ function TurnIntoSubContent({
           disabled={quoteRefused}
           onSelect={() => {
             if (
-              !hasPlugin(editor, BaseBlockquotePlugin) ||
+              !hasPlugin(editor, BlockquotePlugin) ||
               !readBlocks(editor).length ||
               editor.state.readOnly
             ) {
@@ -527,8 +527,8 @@ function TurnIntoSearchItems({
     }
   );
   const quoteShortcut = formatShortcut(
-    hasPlugin(editor, BaseBlockquotePlugin)
-      ? pluginShortcuts(editor, BaseBlockquotePlugin).toggle?.keys
+    hasPlugin(editor, BlockquotePlugin)
+      ? pluginShortcuts(editor, BlockquotePlugin).toggle?.keys
       : undefined
   );
 
@@ -567,7 +567,7 @@ function TurnIntoSearchItems({
             disabled={!state.editable || quoteRefused}
             onSelect={() => {
               if (
-                !hasPlugin(editor, BaseBlockquotePlugin) ||
+                !hasPlugin(editor, BlockquotePlugin) ||
                 !readBlocks(editor).length ||
                 editor.state.readOnly
               ) {
@@ -1008,7 +1008,7 @@ function LayoutItems({
 
               if (
                 !item ||
-                !hasPlugin(editor, BaseTextAlignPlugin) ||
+                !hasPlugin(editor, TextAlignPlugin) ||
                 blocks.length === 0 ||
                 editor.state.readOnly
               ) {
@@ -1052,7 +1052,7 @@ function LayoutItems({
               disabled={!state.can.indent}
               onSelect={() => {
                 if (
-                  !hasPlugin(editor, BaseIndentPlugin) ||
+                  !hasPlugin(editor, IndentPlugin) ||
                   !readBlocks(editor).length ||
                   editor.state.readOnly
                 ) {
@@ -1071,7 +1071,7 @@ function LayoutItems({
               disabled={!state.can.outdent}
               onSelect={() => {
                 if (
-                  !hasPlugin(editor, BaseIndentPlugin) ||
+                  !hasPlugin(editor, IndentPlugin) ||
                   !readBlocks(editor).length ||
                   editor.state.readOnly
                 ) {
@@ -1094,10 +1094,7 @@ function LayoutItems({
             <Item
               disabled={!state.can.restartNumbering}
               onSelect={() => {
-                if (
-                  !hasPlugin(editor, BaseListPlugin) ||
-                  editor.state.readOnly
-                ) {
+                if (!hasPlugin(editor, ListPlugin) || editor.state.readOnly) {
                   return;
                 }
 
@@ -1114,10 +1111,7 @@ function LayoutItems({
             <Item
               disabled={!state.can.continueNumbering}
               onSelect={() => {
-                if (
-                  !hasPlugin(editor, BaseListPlugin) ||
-                  editor.state.readOnly
-                ) {
+                if (!hasPlugin(editor, ListPlugin) || editor.state.readOnly) {
                   return;
                 }
 
@@ -1699,12 +1693,12 @@ function BlockContextMenuItems() {
   const editor = useEditor();
   const state = useBlockMenuState();
   const { can, editable, hasSelection } = state;
-  const lockInstalled = hasPlugin(editor, BaseLockPlugin);
+  const lockInstalled = hasPlugin(editor, CoreLockPlugin);
   const selectionLock = useEditorSelector(
     (current) => {
       const blocks = readBlocks(current);
 
-      if (!hasPlugin(current, BaseLockPlugin) || blocks.length === 0) {
+      if (!hasPlugin(current, CoreLockPlugin) || blocks.length === 0) {
         return {
           canToggle: false,
           isSelectionAllLocked: false,

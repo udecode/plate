@@ -4,19 +4,19 @@ import {
   type ElementNode,
   hasPlugin,
   isElementNode,
-  htmlParseSlice,
   nodesIsEmpty,
   pluginElementType,
   selectionGet,
 } from '../../../core';
+import { htmlParseSlice } from '../../../core/api-html';
 import {
-  BaseBoardArrowPlugin,
-  BaseBoardFramePlugin,
-  BaseBoardGeoPlugin,
-  BaseBoardImagePlugin,
-  BaseBoardNotePlugin,
-  BaseBoardStrokePlugin,
-  BaseBoardTextPlugin,
+  BoardArrowPlugin,
+  BoardFramePlugin,
+  BoardGeoPlugin,
+  BoardImagePlugin,
+  BoardNotePlugin,
+  BoardStrokePlugin,
+  BoardTextPlugin,
   type BoardPlace,
 } from '../../../features/board';
 import {
@@ -336,8 +336,7 @@ export const attachBoardClipboard = (
     if (!parsed?.ok || !parsed.slice) return undefined;
 
     const imageSpec = editor.state.schema.element(
-      pluginElementType(editor, BaseBoardImagePlugin) ??
-        BaseBoardImagePlugin.key
+      pluginElementType(editor, BoardImagePlugin) ?? BoardImagePlugin.key
     ) as
       | {
           readonly content?:
@@ -436,7 +435,7 @@ export const attachBoardClipboard = (
       const kind = el.getAttribute('data-editor-html-board');
 
       if (kind === 'note') {
-        const shape = hasPlugin(editor, BaseBoardNotePlugin)
+        const shape = hasPlugin(editor, BoardNotePlugin)
           ? decodeBoardShapeAttributes(el)
           : undefined;
 
@@ -447,11 +446,10 @@ export const attachBoardClipboard = (
           ...decodeBoardStyleAttributes(el, BOARD_NOTE_STYLES, styleCtx),
           children: parseShapeBlocks(el.innerHTML),
           type:
-            pluginElementType(editor, BaseBoardNotePlugin) ??
-            BaseBoardNotePlugin.key,
+            pluginElementType(editor, BoardNotePlugin) ?? BoardNotePlugin.key,
         });
       } else if (kind === 'text') {
-        const shape = hasPlugin(editor, BaseBoardTextPlugin)
+        const shape = hasPlugin(editor, BoardTextPlugin)
           ? decodeBoardTextAttributes(el)
           : undefined;
 
@@ -462,11 +460,10 @@ export const attachBoardClipboard = (
           ...decodeBoardStyleAttributes(el, BOARD_TEXT_STYLES, styleCtx),
           children: parseShapeBlocks(el.innerHTML),
           type:
-            pluginElementType(editor, BaseBoardTextPlugin) ??
-            BaseBoardTextPlugin.key,
+            pluginElementType(editor, BoardTextPlugin) ?? BoardTextPlugin.key,
         });
       } else if (kind === 'geo') {
-        const shape = hasPlugin(editor, BaseBoardGeoPlugin)
+        const shape = hasPlugin(editor, BoardGeoPlugin)
           ? decodeBoardShapeAttributes(el)
           : undefined;
 
@@ -486,12 +483,10 @@ export const attachBoardClipboard = (
           ...decodeBoardStyleAttributes(el, BOARD_GEO_STYLES, styleCtx),
           ...(geo ? { geo } : {}),
           children: parseShapeBlocks(el.innerHTML),
-          type:
-            pluginElementType(editor, BaseBoardGeoPlugin) ??
-            BaseBoardGeoPlugin.key,
+          type: pluginElementType(editor, BoardGeoPlugin) ?? BoardGeoPlugin.key,
         });
       } else if (kind === 'image') {
-        const shape = hasPlugin(editor, BaseBoardImagePlugin)
+        const shape = hasPlugin(editor, BoardImagePlugin)
           ? decodeBoardShapeAttributes(el)
           : undefined;
 
@@ -518,11 +513,10 @@ export const attachBoardClipboard = (
           ...shape,
           children: pic ? [pic] : [{ text: '' }],
           type:
-            pluginElementType(editor, BaseBoardImagePlugin) ??
-            BaseBoardImagePlugin.key,
+            pluginElementType(editor, BoardImagePlugin) ?? BoardImagePlugin.key,
         });
       } else if (kind === 'arrow') {
-        const arrow = hasPlugin(editor, BaseBoardArrowPlugin)
+        const arrow = hasPlugin(editor, BoardArrowPlugin)
           ? decodeBoardArrowAttributes(el)
           : undefined;
 
@@ -533,11 +527,10 @@ export const attachBoardClipboard = (
           ...decodeBoardStyleAttributes(el, BOARD_ARROW_STYLES, styleCtx),
           children: parseShapeBlocks(el.innerHTML),
           type:
-            pluginElementType(editor, BaseBoardArrowPlugin) ??
-            BaseBoardArrowPlugin.key,
+            pluginElementType(editor, BoardArrowPlugin) ?? BoardArrowPlugin.key,
         });
       } else if (kind === 'frame') {
-        const frame = hasPlugin(editor, BaseBoardFramePlugin)
+        const frame = hasPlugin(editor, BoardFramePlugin)
           ? decodeBoardFrameAttributes(el)
           : undefined;
 
@@ -546,11 +539,10 @@ export const attachBoardClipboard = (
           ...frame,
           children: [{ text: '' }],
           type:
-            pluginElementType(editor, BaseBoardFramePlugin) ??
-            BaseBoardFramePlugin.key,
+            pluginElementType(editor, BoardFramePlugin) ?? BoardFramePlugin.key,
         });
       } else if (kind === 'stroke') {
-        const stroke = hasPlugin(editor, BaseBoardStrokePlugin)
+        const stroke = hasPlugin(editor, BoardStrokePlugin)
           ? decodeBoardStrokeAttributes(el)
           : undefined;
 
@@ -561,8 +553,8 @@ export const attachBoardClipboard = (
           ...decodeBoardStyleAttributes(el, BOARD_STROKE_STYLES, styleCtx),
           children: [{ text: '' }],
           type:
-            pluginElementType(editor, BaseBoardStrokePlugin) ??
-            BaseBoardStrokePlugin.key,
+            pluginElementType(editor, BoardStrokePlugin) ??
+            BoardStrokePlugin.key,
         });
       }
     }
@@ -618,7 +610,7 @@ export const attachBoardClipboard = (
     const point = hover ? core.boardPointAt(hover) : core.viewCenter();
     const open = read.kind !== 'slice' && !core.editedShape();
     const pictures =
-      open && core.writable() && hasPlugin(editor, BaseBoardImagePlugin)
+      open && core.writable() && hasPlugin(editor, BoardImagePlugin)
         ? picturesIn(data)
         : undefined;
     const takesFiles = open && core.takesPictureFiles();

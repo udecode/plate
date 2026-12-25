@@ -63,14 +63,14 @@ import {
   useFootnoteLabel,
   footnoteFocusReference,
 } from 'platejs/footnote/react';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   type Editor,
   type EditorElementProps,
   type ReactDecoration,
   definePlugin,
-  EditorContent,
+  PlateView,
   EditorElement,
   EditorRoot,
   useEditor,
@@ -1354,7 +1354,7 @@ function SidenoteInlineEditor({
       ref={containerRef}
     >
       <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
-        <EditorContent
+        <PlateView
           features={editorViewFeatures}
           aria-label={`Edit sidenote [${refId}]`}
           className="min-h-8 outline-none"
@@ -1442,7 +1442,7 @@ export function TufteSidenoteLayout({
         seen.add(ref);
         const text = extractPlainText(node).trim();
         const locked = Boolean(
-          hasPlugin(editor, BaseLockPlugin) && isLocked(editor, defPath)
+          hasPlugin(editor, LockPlugin) && isLocked(editor, defPath)
         );
         out.push({ locked, ref, text });
       }

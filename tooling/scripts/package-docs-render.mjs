@@ -38,7 +38,7 @@ const PACKED_INDEX_DESC_MAX_LENGTH = 68;
 const PLATE_CORE_LOOP = `## Core Loop
 
 \`\`\`tsx
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
 import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 
 export function MyEditor() {
@@ -46,7 +46,7 @@ export function MyEditor() {
     initialValue: [{ children: [{ text: 'Hello Plate.' }], type: 'paragraph' }],
     plugins: [...BasicBlocksKit],
   });
-  return <EditorRoot editor={editor}><EditorContent /></EditorRoot>;
+  return <EditorRoot editor={editor}><PlateView /></EditorRoot>;
 }
 \`\`\`
 

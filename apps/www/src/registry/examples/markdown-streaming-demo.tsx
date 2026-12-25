@@ -1,7 +1,7 @@
 'use client';
 import { cn } from 'cn';
 import { ArrowDownIcon, Code2Icon, PauseIcon, PlayIcon } from 'lucide-react';
-import { BaseFootnotePlugin } from 'platejs/footnote';
+import { FootnotePlugin as CoreFootnotePlugin } from 'platejs/footnote';
 import { FootnotePlugin } from 'platejs/footnote/react';
 import { markdownStream } from 'platejs/markdown';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
@@ -92,7 +92,7 @@ export default function MarkdownStreamingDemo() {
     {
       plugins: [
         ...BaseEditorKit,
-        BaseFootnotePlugin.configure({
+        CoreFootnotePlugin.configure({
           initialState: { numbering: 'literal' },
         }),
       ],

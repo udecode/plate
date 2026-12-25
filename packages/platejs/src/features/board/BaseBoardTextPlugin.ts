@@ -34,7 +34,7 @@ export type BoardTextInsertInput = BoardShapeInsertProps<
 >;
 
 /** Free text on a board, growing with its content while `autoSize` is true until resized. */
-export const BaseBoardTextPlugin = defineBoardShape<
+export const BoardTextPlugin = defineBoardShape<
   typeof BOARD_TEXT_TYPE,
   BoardTextElement
 >(BOARD_TEXT_TYPE, {

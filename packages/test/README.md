@@ -100,10 +100,10 @@ test('types through the browser editor', async ({ page }) => {
 In a test or development entry, pass the browser handle to each view under test. Without it, `ready: { editor: 'visible' }` fails with "browser handle not installed".
 
 ```tsx
-import { EditorContent } from 'platejs/react';
+import { PlateView } from 'platejs/react';
 import { browserHandle } from 'platejs/testing';
 
-<EditorContent inspect={browserHandle} />;
+<PlateView inspect={browserHandle} />;
 ```
 
 For a test app, wrap the editor subtree with `<EditorInspectorContext.Provider value={browserHandle}>` from `platejs/react`. DOM mounts take `{ inspect: browserHandle }`. The handle is removed when the view unmounts.

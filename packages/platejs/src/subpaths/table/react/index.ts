@@ -1,4 +1,4 @@
-export type { TableResize } from '../../../features/table';
+export { TableCellPlugin, type TableResize } from '../../../features/table';
 /** Enable table range editing and clipboard handling for a custom grid schema. */
 export { tableInputSlots } from '../../../features/table/input';
 export {
@@ -6,7 +6,7 @@ export {
   schedulePassiveTableSync,
   useHasTables,
 } from './passive-table';
-export { TableCellPlugin, TablePlugin, TableRowPlugin } from './plugin';
+export { TablePlugin, TableRowPlugin } from './plugin';
 export { useSurfaceControls } from './surface/controls';
 export { useSurfaceMenus } from './surface/menus';
 export { useSurfacePlacement } from './surface/placement';

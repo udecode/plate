@@ -10,10 +10,8 @@ import {
   nodesGet,
   resolveDOMNode,
 } from '../../../core';
-import {
-  clearDOMSelection,
-  isComposingKeyEvent as domIsComposingKeyEvent,
-} from '../../../dom';
+import { isComposingKeyEvent as domIsComposingKeyEvent } from '../../../dom';
+import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
   captureTextQuoteAnchor,
   type EditorCommit,

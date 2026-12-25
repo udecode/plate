@@ -1,7 +1,7 @@
 import { rangeIsCollapsed, selectionGet, textString } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useEditor,
   useEditorFocused,
@@ -56,7 +56,7 @@ const HoveringMenuExample = () => {
   return (
     <EditorRoot editor={editor}>
       <HoveringToolbar editableRef={editableRef} />
-      <EditorContent
+      <PlateView
         ref={editableRef}
         onDOMBeforeInput={(event) => {
           switch (event.inputType) {

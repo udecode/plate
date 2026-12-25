@@ -3,12 +3,12 @@ import {
   type Editor,
   type ElementNode,
   type Path,
-  escapeHtmlAttr,
   HtmlCodecPort,
   isElementNode,
   isTextNode,
-  renderBasicNodeToHtml,
 } from '../core';
+import { escapeHtmlAttr } from '../core/render-values';
+import { renderBasicNodeToHtml } from '../html/core-html';
 import { sanitizeHtmlFragment } from '../html/static-html';
 import { toTrustedHtml } from './trusted-html';
 

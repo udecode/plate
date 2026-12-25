@@ -330,14 +330,14 @@ editor kit installs no renderer. An app that draws diagrams adds one to its copy
 of the insert menu:
 
 ```tsx
-import { BaseCodeBlockPlugin, codeBlockInsert, hasPlugin } from 'platejs';
+import { CodeBlockPlugin, codeBlockInsert, hasPlugin } from 'platejs';
 
 const insertItem = {
   icon: <WorkflowIcon />,
   label: 'Diagram',
   value: 'diagram',
   onSelect: () => {
-    if (!hasPlugin(editor, BaseCodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
 
     codeBlockInsert(editor, { language: 'mermaid' }, { select: true });
   },
@@ -458,7 +458,7 @@ const editor = createEditor({
   [`CodeBlockElement`](#components) to render code block
   containers.
 - `inputRules`: Registers triple-backtick fence rules. `on: 'space'` commits ```` ```ts ```` on Space (revertible with Backspace), `on: 'break'` commits ```` ```ts ```` on Enter (revertible with undo), and `on: 'match'` commits a bare fence on the closing backtick. Pass `normalizeLanguage` to map fence aliases such as `ts` to `typescript`.
-- `CodeHighlightPlugin.initialState.lowlight`: Lowlight instance for syntax highlighting. The plugin reads the supplied registry without modifying it. The copied `createCodeBlockLowlight()` resource preloads the 37 common Highlight.js grammars and the browser-safe Python grammar (`py`, `gyp`, `ipython`), and `CodeBlockElement` dynamically loads the 37 remaining picker grammars on demand via `loadCodeBlockLanguage()`. Static rendering (`BaseCodeBlockKit` and `renderStaticHtml`) has no client effect, and non-picker Highlight.js languages (such as `nginx`, `cmake`, `http`, or `properties`) are not lazy-loaded; for synchronous SSR or non-picker languages, pass `createCodeBlockLowlight(all)` (with `import { all } from 'lowlight'`) to `BaseCodeHighlightPlugin` or `CodeHighlightPlugin`, or call `await loadCodeBlockLanguage(lowlight, language)` on your own `lowlight` instance before `renderStaticHtml`.
+- `CodeHighlightPlugin.initialState.lowlight`: Lowlight instance for syntax highlighting. The plugin reads the supplied registry without modifying it. The copied `createCodeBlockLowlight()` resource preloads the 37 common Highlight.js grammars and the browser-safe Python grammar (`py`, `gyp`, `ipython`), and `CodeBlockElement` dynamically loads the 37 remaining picker grammars on demand via `loadCodeBlockLanguage()`. Static rendering (`BaseCodeBlockKit` and `renderStaticHtml`) has no client effect, and non-picker Highlight.js languages (such as `nginx`, `cmake`, `http`, or `properties`) are not lazy-loaded; for synchronous SSR or non-picker languages, pass `createCodeBlockLowlight(all)` (with `import { all } from 'lowlight'`) to `CodeHighlightPlugin`, or call `await loadCodeBlockLanguage(lowlight, language)` on your own `lowlight` instance before `renderStaticHtml`.
 - `CodeHighlightPlugin.initialState.defaultLanguage`: Default language when no language is specified.
 - `shortcuts.toggle`: Defines a keyboard [shortcut](/docs/plugin-shortcuts) to toggle code blocks.
 
@@ -485,17 +485,17 @@ For the runtime model, see [Plugin Input Rules](/docs/plugin-input-rules).
 
 ### Turn into toolbar button
 
-Add a structural action that calls `BaseCodeBlockPlugin` directly. Enable it only for a contiguous sibling selection with one homogeneous active state.
+Add a structural action that calls `CodeBlockPlugin` directly. Enable it only for a contiguous sibling selection with one homogeneous active state.
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS, codeBlockToggle, hasPlugin } from 'platejs';
+import { CodeBlockPlugin, PLUGINS, codeBlockToggle, hasPlugin } from 'platejs';
 
 const turnIntoItem = {
   icon: <FileCodeIcon />,
   label: 'Code',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    if (!hasPlugin(editor, BaseCodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
 
     codeBlockToggle(editor);
   },
@@ -507,14 +507,14 @@ const turnIntoItem = {
 Add an item whose callback calls the installed code-block feature:
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS, codeBlockInsert, hasPlugin } from 'platejs';
+import { CodeBlockPlugin, PLUGINS, codeBlockInsert, hasPlugin } from 'platejs';
 
 const insertItem = {
   icon: <FileCodeIcon />,
   label: 'Code',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    if (!hasPlugin(editor, BaseCodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
 
     codeBlockInsert(editor, {}, { select: true });
   },

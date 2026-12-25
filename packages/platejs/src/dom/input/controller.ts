@@ -4,8 +4,6 @@ import {
   childrenGet,
   chunksGet,
   type Commit,
-  dataTransferFormatFacet,
-  definePlugin,
   type Descendant,
   type Editor,
   type ElementNode,
@@ -20,9 +18,7 @@ import {
   type Path,
   pathCompare,
   pathEquals,
-  type PluginDataTransferFormatDeclaration,
   type Point,
-  provide,
   type Selection as EditorSelection,
   slotFacet,
   textDeleteAt,
@@ -38,6 +34,7 @@ import {
   unwrapParentEditor,
 } from '../../core/commit-pipeline';
 import { collectNodeText } from '../../core/node-query';
+import { isFunction, isObj, isString } from '../../core/plugin-utils';
 import { explicitRootOf } from '../../core/selection-root';
 import { mapPath, mapPoint } from '../../core/step-mapping';
 import { normalizeRoot } from '../../core/step-validate';
@@ -92,7 +89,6 @@ import {
   createDOMObserver,
   type DOMObserver,
   getComposedEventTarget,
-  type InputBackend,
 } from '../observer';
 import { getActiveElement, usesAppleDOMHotkeys } from '../platform';
 import { createDesktopDragTracker, posAtCoords } from '../pointer';
@@ -124,15 +120,7 @@ import { isObjectBlock } from './object-selection';
 import { fromDOMPoint, getDeco, isExcludedCopyBlock } from './points';
 import type { Transfer, TransferMount } from './transfer';
 
-export { fromDOMPoint, type InputBackend };
-
-/** Narrow lease letting the browser apply a trusted single-leaf text edit before verification. */
-export interface NativeEditLease {
-  readonly expect: string;
-  readonly leaf: { readonly path: Path; readonly root?: string };
-  readonly seq: number;
-  readonly text: Text;
-}
+export { fromDOMPoint };
 
 /** Lifecycle and selection-sync handle returned by attachInputController. */
 export interface InputControllerHandle {
@@ -158,41 +146,6 @@ export interface InputControllerHandle {
   readonly syncView: (focused: boolean) => boolean;
   readonly updateHandlers: (patch: Partial<MountOptions>) => void;
   readonly updateReadOnly: (readOnly: boolean) => void;
-}
-
-/** Policy controlling how off-screen virtualized content is handled on copy. */
-export type DOMCoverageCopyPolicy = 'exclude' | 'model';
-/** Policy controlling how off-screen virtualized content is handled on selection. */
-export type DOMCoverageSelectionPolicy = 'materialize' | 'model' | 'skip';
-
-/** Plugin descriptor declaring custom clipboard or drag DataTransfer format handlers. */
-export interface DataTransferFormatsDescriptor<TFormat = unknown> {
-  readonly formats: readonly TFormat[];
-  readonly key: string;
-}
-
-/** Creates a frozen plugin descriptor registering custom DataTransfer formats. */
-export function dataTransferFormats<TFormat = unknown>(
-  key: string,
-  formats: readonly TFormat[]
-): DataTransferFormatsDescriptor<TFormat> {
-  const formatList = Object.freeze([...formats]);
-  const plugin = definePlugin({
-    build: () =>
-      formatList.map((format) =>
-        provide(
-          dataTransferFormatFacet,
-          format as PluginDataTransferFormatDeclaration
-        )
-      ),
-    key,
-  });
-  return Object.freeze(
-    Object.create(plugin, {
-      formats: { enumerable: true, value: formatList },
-      key: { enumerable: true, value: key },
-    })
-  ) as DataTransferFormatsDescriptor<TFormat>;
 }
 
 const extractLeafMarks = (node: Descendant | null | undefined) => {
@@ -848,7 +801,7 @@ export function attachInputController(
               '',
               isElementNode(first) &&
                 first.type === paraType() &&
-                typeof first.id === 'string'
+                isString(first.id)
                 ? first.id
                 : undefined
             ),
@@ -1031,7 +984,7 @@ export function attachInputController(
         ? schema().element(beforeTarget.type)?.splitReset
         : undefined;
     if (reset && isElementNode(nextBlock)) {
-      const nextType = typeof reset === 'string' ? reset : paraType();
+      const nextType = isString(reset) ? reset : paraType();
       if (nextBlock.type !== nextType) {
         const clear: Record<string, unknown> = { type: nextType };
         for (const k of Object.keys(nextBlock)) {
@@ -1244,16 +1197,14 @@ export function attachInputController(
             (force ||
               trigger === undefined ||
               trigger instanceof RegExp ||
-              (typeof trigger === 'string'
-                ? trigger === text
-                : trigger.includes(text)))
+              (isString(trigger) ? trigger === text : trigger.includes(text)))
       )
     ) {
       return null;
     }
     const builtin = builtinCmd(isBreak ? 'insertBreak' : 'insertText');
     const dispatchFn = (
-      inputRules.find((r: any) => typeof r.dispatch === 'function') as any
+      inputRules.find((r: any) => isFunction(r.dispatch)) as any
     )?.dispatch;
     if (!builtin && !dispatchFn) return null;
     const committed = editor.tx(
@@ -1281,7 +1232,7 @@ export function attachInputController(
             (rep: unknown) => {
               if (isBreak) setCaret(tx, splitBlockAt(tx, at.focus, false));
               else {
-                const val = typeof rep === 'string' ? rep : (text ?? '');
+                const val = isString(rep) ? rep : (text ?? '');
                 if (!val) return;
                 const s = tx.selection() ?? at;
                 if (
@@ -1329,10 +1280,9 @@ export function attachInputController(
     );
     if (handled !== null) return handled;
     return command('insertText', { text }, origin, (value) => {
-      const rec =
-        value && typeof value === 'object'
-          ? (value as { at?: unknown; text?: string })
-          : undefined;
+      const rec = isObj(value)
+        ? (value as { at?: unknown; text?: string })
+        : undefined;
       const ra = rec?.at;
       const targetAt = isRangeLike(ra)
         ? (ra as TextSelection)
@@ -1341,7 +1291,7 @@ export function attachInputController(
           : at;
       return edit(
         targetAt,
-        typeof value === 'string' ? value : (rec?.text ?? text),
+        isString(value) ? value : (rec?.text ?? text),
         origin
       );
     });
@@ -1513,10 +1463,7 @@ export function attachInputController(
           : ('character' as const),
     };
     return command('delete', init, `input:${type}`, (value, tx) => {
-      const r =
-        value && typeof value === 'object'
-          ? (value as Record<string, any>)
-          : null;
+      const r = isObj(value) ? (value as Record<string, any>) : null;
       if (
         !r ||
         !tx ||
@@ -1762,7 +1709,7 @@ export function attachInputController(
       origin,
       (value, tx) => {
         const rec =
-          !soft && typeof value === 'object' && value
+          !soft && isObj(value)
             ? (value as {
                 readonly at?: unknown;
                 readonly root?: string;
@@ -2109,7 +2056,7 @@ export function attachInputController(
       (keyLower === 'v' || event.code?.toLowerCase() === 'keyv');
     const isNavKey = /^(Arrow|Home|End)/.test(key);
     const plain = !altKey && !metaKey && !ctrlKey;
-    const charKey = typeof key === 'string' && key.length === 1;
+    const charKey = isString(key) && key.length === 1;
     const composingKey = isComposingKeyEvent(event);
     if (!foreign) {
       if (!composingKey) {
@@ -2850,7 +2797,7 @@ export function attachInputController(
     onEd('keyup', (ev) => {
       const ke = ev as KeyboardEvent;
       const k = curSel()?.kind;
-      const isArrow = typeof ke.key === 'string' && ke.key.startsWith('Arrow');
+      const isArrow = isString(ke.key) && ke.key.startsWith('Arrow');
       if (k === 'grid' || (k === 'node' && isArrow)) {
         sync();
       } else if (ke.shiftKey && isArrow) importSelection();

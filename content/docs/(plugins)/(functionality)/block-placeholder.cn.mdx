@@ -3,7 +3,7 @@ title: 块占位符
 description: 在当前活动空块上显示上下文相关的占位文本。
 ---
 
-块占位符会在当前活动空块上发布临时的 `placeholder` 属性。它属于视图级 UI 状态，不会写入持久化文档数据。如果希望编辑器失焦时也显示占位文本，请使用 `EditorContent` 上的编辑器级 `placeholder` 属性。
+块占位符会在当前活动空块上发布临时的 `placeholder` 属性。它属于视图级 UI 状态，不会写入持久化文档数据。如果希望编辑器失焦时也显示占位文本，请使用 `PlateView` 上的编辑器级 `placeholder` 属性。
 
 <ComponentPreview name="block-placeholder-demo" caption="点击空块并输入 #、> 或 []，可以看到上下文占位符随输入消失。" />
 
@@ -61,7 +61,7 @@ BlockPlaceholderPlugin.configure({
 | `BlockPlaceholderPlugin` | `platejs/react` | 按挂载视图追踪活动空块并发布临时渲染属性。 |
 | `BlockPlaceholderKit` | 注册表 | 配置上下文占位文案与伪元素样式。 |
 | `block-placeholder-demo` | 注册表示例 | 在实时编辑器中演示空块上的上下文占位符。 |
-| `EditorContent` 的 `placeholder` 属性 | `platejs/react` | 覆盖全局空编辑器状态（包括失焦状态）。 |
+| `PlateView` 的 `placeholder` 属性 | `platejs/react` | 覆盖全局空编辑器状态（包括失焦状态）。 |
 
 活动目标归属每个挂载的编辑器视图，绝不进入插件状态或文档数据。
 
@@ -140,7 +140,7 @@ BlockPlaceholderPlugin.configure({
 | 焦点 | 编辑器已聚焦且存在选区。 |
 | 选区 | 选区处于折叠状态。 |
 | 活动块 | `nodesBlock(editor)` 返回一个空块。 |
-| 整个编辑器 | 当 `EditorContent` 设置了 `placeholder` 时，单块空编辑器（包括单个空容器，如引用块或提示块）只显示编辑器占位符。未设置编辑器 `placeholder` 时，任意聚焦的活动空块均符合条件。 |
+| 整个编辑器 | 当 `PlateView` 设置了 `placeholder` 时，单块空编辑器（包括单个空容器，如引用块或提示块）只显示编辑器占位符。未设置编辑器 `placeholder` 时，任意聚焦的活动空块均符合条件。 |
 | 解析器 | `placeholder` 解析为非空字符串。 |
 
 ## 样式

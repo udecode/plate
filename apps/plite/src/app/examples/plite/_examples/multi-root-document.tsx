@@ -8,7 +8,7 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useEditorSelector,
   useSetStateField,
@@ -171,7 +171,7 @@ const RootEditor = ({
         <span>{label}</span>
         <RootStatus id={`${id}-status`} label={rootLabel} root={root} />
       </div>
-      <EditorContent
+      <PlateView
         aria-label={label}
         autoFocus={root === undefined}
         className={className}

@@ -17,7 +17,7 @@ export {
   codeBlockUpsert,
 } from './code-block';
 export {
-  BaseCodeHighlightPlugin,
+  CodeHighlightPlugin,
   type CodeHighlightLowlight,
   type CodeHighlightPluginState,
 } from './code-highlight';

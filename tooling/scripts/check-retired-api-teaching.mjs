@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CODE_FENCE_LANGS, parseFenceMeta } from './doc-fence-meta.mjs';
 import { enforceBaseline, groupFindings } from './finding-baseline.mjs';
 import {
+  scanCodeSourceForRetiredApi,
   scanDocumentForRetiredApi,
   splitMarkdownDocument,
 } from './retired-api-teaching/markdown-scanner.mjs';
@@ -84,7 +85,12 @@ function collectTargetFiles(root) {
 
   walkDocs(path.join(root, 'content/docs'));
   walkSkills(path.join(root, 'skills/plate'));
-  for (const rel of ['README.md', 'packages/platejs/README.md']) {
+  for (const rel of [
+    'README.md',
+    'packages/platejs/README.md',
+    'apps/www/src/lib/llm-llms-index.ts',
+    'apps/www/src/lib/setup-prompts.ts',
+  ]) {
     if (existsSync(path.join(root, rel))) results.push(rel);
   }
   return results.sort(compareStrings);
@@ -108,11 +114,15 @@ export function checkRetiredApiTeaching({ root = DEFAULT_ROOT } = {}) {
 
   for (const relFile of files) {
     const source = readFileSync(path.join(resolvedRoot, relFile), 'utf-8');
-    findings.push(
-      ...scanDocumentForRetiredApi(relFile, source, {
-        includeLegacyFences: true,
-      })
-    );
+    if (/\.(?:ts|tsx|js|mjs)$/u.test(relFile)) {
+      findings.push(...scanCodeSourceForRetiredApi(relFile, source));
+    } else {
+      findings.push(
+        ...scanDocumentForRetiredApi(relFile, source, {
+          includeLegacyFences: true,
+        })
+      );
+    }
   }
 
   const grouped = groupRetiredFindings(findings);

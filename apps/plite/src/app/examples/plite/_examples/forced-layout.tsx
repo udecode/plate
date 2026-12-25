@@ -2,8 +2,8 @@ import { defineEditorSchema, schema, textString } from 'platejs';
 import { history } from 'platejs/history';
 import {
   nodeViews,
-  EditorContent,
-  type RenderElementProps,
+  PlateView,
+  type EditorElementProps,
   EditorRoot,
   useCreateEditor,
   useEditorComposing,
@@ -50,7 +50,7 @@ const ForcedLayoutExample = () => {
   });
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         autoFocus
         domSpec={paragraphDOM}
         features={FORCED_LAYOUT_STAGES}
@@ -60,7 +60,7 @@ const ForcedLayoutExample = () => {
   );
 };
 
-const Title = ({ attributes, children }: RenderElementProps<TitleElement>) => {
+const Title = ({ attributes, children }: EditorElementProps<TitleElement>) => {
   const composing = useEditorComposing();
   const selected = useElementSelected();
   const empty = useEditorSelector((editor) => textString(editor, [0]) === '', {

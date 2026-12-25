@@ -1,13 +1,13 @@
 import {
-  BaseBlockquotePlugin,
-  BaseBoldPlugin,
-  BaseCodePlugin,
-  BaseHeadingPlugin,
-  BaseHighlightPlugin,
-  BaseItalicPlugin,
-  BaseListPlugin,
-  BaseStrikethroughPlugin,
-  BaseUnderlinePlugin,
+  BlockquotePlugin,
+  BoldPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  ItalicPlugin,
+  ListPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
   type Editor,
   type Point,
   type Range,
@@ -114,13 +114,13 @@ type WebViewBridgeWindow = Window & {
   webkit?: { messageHandlers?: Record<string, MobileBridgeTransport> };
 };
 
-const MARK_PLUGINS = new Map<string, typeof BaseBoldPlugin>([
-  ['bold', BaseBoldPlugin],
-  ['code', BaseCodePlugin],
-  ['highlight', BaseHighlightPlugin],
-  ['italic', BaseItalicPlugin],
-  ['strikethrough', BaseStrikethroughPlugin],
-  ['underline', BaseUnderlinePlugin],
+const MARK_PLUGINS = new Map<string, typeof BoldPlugin>([
+  ['bold', BoldPlugin],
+  ['code', CodePlugin],
+  ['highlight', HighlightPlugin],
+  ['italic', ItalicPlugin],
+  ['strikethrough', StrikethroughPlugin],
+  ['underline', UnderlinePlugin],
 ]);
 
 const LIST_COMMANDS = new Map<string, 'bulleted' | 'numbered' | 'task'>([
@@ -296,27 +296,26 @@ export const readMobileEditorState = (
   }
   const lowest = selection ? nodesBlocks(editor, { mode: 'lowest' }) : [];
   const level =
-    hasPlugin(editor, BaseHeadingPlugin) && lowest.length > 0
+    hasPlugin(editor, HeadingPlugin) && lowest.length > 0
       ? headingLevel(editor, lowest[0][0])
       : undefined;
   active.h1 = level === 1;
   active.h2 = level === 2;
   active.h3 = level === 3;
   const highest =
-    hasPlugin(editor, BaseBlockquotePlugin) && selection
+    hasPlugin(editor, BlockquotePlugin) && selection
       ? nodesBlocks(editor, { mode: 'highest' })
       : [];
   active.blockquote =
     highest.length > 0 &&
     highest.every(
       ([node, path]) =>
-        node.type === pluginElementType(editor, BaseBlockquotePlugin) ||
-        Boolean(nodesAbove(editor, { at: path, type: BaseBlockquotePlugin }))
+        node.type === pluginElementType(editor, BlockquotePlugin) ||
+        Boolean(nodesAbove(editor, { at: path, type: BlockquotePlugin }))
     );
   for (const [name, listType] of LIST_COMMANDS) {
     active[name] =
-      hasPlugin(editor, BaseListPlugin) &&
-      listIsActive(editor, { type: listType });
+      hasPlugin(editor, ListPlugin) && listIsActive(editor, { type: listType });
   }
 
   const [range = null] = selectionRanges(editor);
@@ -363,7 +362,7 @@ const runBuiltinCommand = (
   if (name === 'paragraph') {
     editor.update((tx) => {
       blocksReset(tx, { unset: ['level'] });
-      if (hasPlugin(editor, BaseListPlugin)) {
+      if (hasPlugin(editor, ListPlugin)) {
         listClear(tx);
       }
     });
@@ -379,7 +378,7 @@ const runBuiltinCommand = (
         ? Number(headingMatch[1])
         : null;
   if (HEADING_LEVELS.includes(headingRaw as (typeof HEADING_LEVELS)[number])) {
-    if (!hasPlugin(editor, BaseHeadingPlugin)) {
+    if (!hasPlugin(editor, HeadingPlugin)) {
       throw new Error('Heading plugin is not installed');
     }
     headingToggle(editor, {
@@ -388,7 +387,7 @@ const runBuiltinCommand = (
     return true;
   }
   if (name === 'blockquote') {
-    if (!hasPlugin(editor, BaseBlockquotePlugin)) {
+    if (!hasPlugin(editor, BlockquotePlugin)) {
       throw new Error('Blockquote plugin is not installed');
     }
     blockquoteToggle(editor);
@@ -396,7 +395,7 @@ const runBuiltinCommand = (
   }
   const listType = LIST_COMMANDS.get(name);
   if (listType) {
-    if (!hasPlugin(editor, BaseListPlugin)) {
+    if (!hasPlugin(editor, ListPlugin)) {
       throw new Error('List plugin is not installed');
     }
     listToggle(editor, { type: listType });

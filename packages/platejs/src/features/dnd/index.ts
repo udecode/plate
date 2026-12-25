@@ -1061,7 +1061,6 @@ export const DndPlugin = definePlugin({
   key: 'dnd',
 });
 
-export { DndPlugin as BaseDndPlugin };
 /** Attach the block and file drag controller before the first pointer event. */
 export function dragRuntime() {
   return createDragRuntime();

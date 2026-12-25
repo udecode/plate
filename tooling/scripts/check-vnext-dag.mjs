@@ -76,9 +76,9 @@ export async function runVnextDagCheck({
     const keys = Object.keys(pkg.exports).filter(
       (key) => key !== './package.json'
     );
-    if (keys.length !== 102 || Object.keys(sources).length !== keys.length) {
+    if (keys.length !== 104 || Object.keys(sources).length !== keys.length) {
       fail(
-        `[Exports] Expected 102 public entries. Found ${keys.length} exports and ${Object.keys(sources).length} source entries`
+        `[Exports] Expected 104 public entries. Found ${keys.length} exports and ${Object.keys(sources).length} source entries`
       );
     }
     for (const key of keys) {

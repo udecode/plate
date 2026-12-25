@@ -17,8 +17,8 @@ import {
 } from '../../../core';
 import {
   applyViewQuery,
-  BaseDatabasePlugin,
-  type BaseDatabasePluginState,
+  DatabasePlugin as CoreDatabasePlugin,
+  type DatabasePluginState as CoreDatabasePluginState,
   type BoardProperty,
   type Cell,
   DATABASE_REPLAY_TAG_PREFIX,
@@ -67,7 +67,7 @@ const useNoDatabaseList: () => readonly DatabaseSummary[] = () =>
 const memorySnapshot = Symbol('memoryDatabaseSnapshot');
 
 /** React plugin state supplying database data hooks and focus handoff tracking. */
-export type DatabasePluginState = BaseDatabasePluginState & {
+export type DatabasePluginState = CoreDatabasePluginState & {
   entering: string | null;
   useDatabase: (databaseId: string) => DatabaseData;
   useDatabaseList: () => readonly DatabaseSummary[];
@@ -87,7 +87,7 @@ export interface DatabasePluginOptions {
 export const DatabasePlugin =
   /*#__PURE__*/
   withReactExtensions(
-    BaseDatabasePlugin as unknown as PluginHandle<
+    CoreDatabasePlugin as unknown as PluginHandle<
       DatabasePluginOptions,
       DatabasePluginState
     >,
@@ -103,7 +103,7 @@ export const DatabasePlugin =
             useDatabase: useNoDatabase,
             useDatabaseList: useNoDatabaseList,
           }),
-          key: BaseDatabasePlugin.key,
+          key: CoreDatabasePlugin.key,
         },
         { precedence: 'high' }
       ),
@@ -129,7 +129,7 @@ export const DatabasePlugin =
               : null;
           return renderDatabaseStatic(node, snapshot);
         },
-        type: BaseDatabasePlugin.key,
+        type: CoreDatabasePlugin.key,
       }),
     ]
   );

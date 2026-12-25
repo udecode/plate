@@ -12,16 +12,13 @@ import { getEditableElement, getEditorRootElement } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import {
   type EditorPresentationAreasSnapshot,
+  FollowCaretContext,
   getEditorPresentation,
   type useEditorPresentation,
   useOptionalEditor as useCoreOptionalEditor,
   usePlateEditableRef,
 } from './context';
-import {
-  EditorProviderContext,
-  useCaretView,
-  useContextOrControllerEditor,
-} from './controller';
+import { useCaretView, useContextOrControllerEditor } from './controller';
 import {
   getOrCreateDomRuntime,
   isEditorLike,
@@ -96,11 +93,11 @@ export function useComposedRef<T>(
 
 /** Returns the React ref pointing to the active editor's contenteditable DOM element. */
 export function useEditableRef(): RefObject<HTMLDivElement | null> {
-  const providerCtx = useContext(EditorProviderContext);
+  const follow = useContext(FollowCaretContext);
   const plateRef = usePlateEditableRef();
   const base = useCoreOptionalEditor();
   const editor = useCaretView();
-  const isNested = Boolean(editor && editor !== base && base && !providerCtx);
+  const isNested = Boolean(editor && editor !== base && base && follow);
   const nestedRef = useMemo(
     () => ({
       current:
@@ -111,7 +108,6 @@ export function useEditableRef(): RefObject<HTMLDivElement | null> {
     [editor, isNested]
   );
   if (isNested) return nestedRef;
-  if (providerCtx !== null) return providerCtx.editableRef ?? nestedRef;
   return (
     plateRef ?? (editor ? getOrCreateDomRuntime(editor).editableRef : nestedRef)
   );
@@ -119,14 +115,9 @@ export function useEditableRef(): RefObject<HTMLDivElement | null> {
 
 /** Returns the React ref pointing to the active editor's container DOM element. */
 export function useEditorContainerRef(): RefObject<HTMLDivElement | null> {
-  const providerCtx = useContext(EditorProviderContext);
   const editor = useContextOrControllerEditor();
   const fallback = useRef<HTMLDivElement | null>(null);
-  return providerCtx !== null
-    ? (providerCtx.containerRef ?? fallback)
-    : editor
-      ? getOrCreateDomRuntime(editor).containerRef
-      : fallback;
+  return editor ? getOrCreateDomRuntime(editor).containerRef : fallback;
 }
 
 export const resolveOptionalTargetEditor = (

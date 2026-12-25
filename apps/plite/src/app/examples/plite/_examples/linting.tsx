@@ -13,7 +13,7 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   type Decoration,
   type DecorationSource,
@@ -278,7 +278,7 @@ const LintingPanel = ({
           </li>
         ))}
       </ul>
-      <EditorContent className="editor-linting-editor" id="linting" />
+      <PlateView className="editor-linting-editor" id="linting" />
     </div>
   );
 };

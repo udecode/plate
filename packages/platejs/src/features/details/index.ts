@@ -113,7 +113,7 @@ export interface DetailsTargetOptions {
 }
 
 /** Configuration options for the details and summary plugins. */
-export interface BaseDetailsPluginOptions {
+export interface DetailsPluginOptions {
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }
@@ -123,7 +123,7 @@ export type BaseDetailsViewState = {
   openKeys: Set<NodeKey | string>;
 };
 
-const defaultDetailsOptions: BaseDetailsPluginOptions = {};
+const defaultDetailsOptions: DetailsPluginOptions = {};
 
 const NON_TEXT_BLOCK_TYPES = new Set([
   'blockquote',
@@ -703,9 +703,9 @@ function isTextBlockForSummary(editor: Editor, node: ElementNode): boolean {
 }
 
 /** Headless plugin defining the summary child node of a details block. */
-export const BaseDetailsSummaryPlugin =
+export const DetailsSummaryPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseDetailsPluginOptions>({
+  defineBuiltinPlugin<DetailsPluginOptions>({
     build: ({ options }) => [
       nodeSchema({ selectable: false, type: 'summary' }, 'detailsSummary'),
       provide(domElementSpecFacet, {
@@ -1842,9 +1842,9 @@ const resolveListTargetTypesForDetails = (
 };
 
 /** Headless plugin providing collapsible details toggle blocks and state. */
-export const BaseDetailsPlugin =
+export const DetailsPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseDetailsPluginOptions>({
+  defineBuiltinPlugin<DetailsPluginOptions>({
     build: ({ options }) => [
       provide(capabilityFacet, createDetailsCapability()),
       nodeSchema(
@@ -2758,10 +2758,5 @@ export const BaseDetailsPlugin =
     ],
     key: 'details',
     options: defaultDetailsOptions,
-    requires: [BaseDetailsSummaryPlugin],
+    requires: [DetailsSummaryPlugin],
   });
-
-export {
-  BaseDetailsPlugin as DetailsPlugin,
-  BaseDetailsSummaryPlugin as DetailsSummaryPlugin,
-};

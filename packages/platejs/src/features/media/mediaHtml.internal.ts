@@ -1,4 +1,5 @@
-import { type Descendant, type ElementNode, escapeHtmlAttr } from '../../core';
+import type { Descendant, ElementNode } from '../../core';
+import { escapeHtmlAttr } from '../../core/render-values';
 import {
   isCanonicalBlobUri,
   isStoredInterchangeUrl,

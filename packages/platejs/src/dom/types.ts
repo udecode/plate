@@ -13,18 +13,16 @@ import type {
   TextNode,
 } from '../core';
 
-/** Bitmask flag indicating a mounted block slot has no pending updates. */
-export const SLOT_DIRTY_NONE = 0;
 /** Bitmask flag indicating a block slot's text content changed. */
-export const SLOT_DIRTY_TEXT = 1 << 0;
+const SLOT_DIRTY_TEXT = 1 << 0;
 /** Bitmask flag indicating a block slot's inline marks changed. */
 export const SLOT_DIRTY_MARKS = 1 << 1;
 /** Bitmask flag indicating a block slot's element attributes changed. */
-export const SLOT_DIRTY_ATTRS = 1 << 2;
+const SLOT_DIRTY_ATTRS = 1 << 2;
 /** Bitmask flag indicating a block slot's layout or height changed. */
-export const SLOT_DIRTY_LAYOUT = 1 << 3;
+const SLOT_DIRTY_LAYOUT = 1 << 3;
 /** Bitmask flag indicating a block slot's widget holes changed. */
-export const SLOT_DIRTY_WIDGET = 1 << 4;
+const SLOT_DIRTY_WIDGET = 1 << 4;
 /** Bitmask combining all dirty flags for a full block slot re-render. */
 export const SLOT_DIRTY_ALL =
   SLOT_DIRTY_TEXT |
@@ -38,7 +36,7 @@ export type SlotPinReason = 'composition' | 'selection' | 'widget';
 
 /** Spec callbacks mapping document elements and text leaves to DOM rendering hints. */
 export interface DOMSpec {
-  readonly decorateTextLeaf?: import('../core').HtmlRenderSpec['decorateTextLeaf'];
+  readonly decorateTextLeaf?: import('../html/core-html').HtmlRenderSpec['decorateTextLeaf'];
   readonly element?: (
     element: ElementNode,
     path: Path
@@ -51,7 +49,7 @@ export interface DOMSpec {
   readonly renderDecoratedLeaf?: (
     doc: Document,
     text: string,
-    spans: ReadonlyArray<import('../core').LeafDecorationSpan>,
+    spans: ReadonlyArray<import('../html/core-html').LeafDecorationSpan>,
     ids: Set<string>,
     emptyBlock?: boolean
   ) => DocumentFragment;
@@ -185,10 +183,7 @@ export interface WidgetHoleHooks {
 }
 
 /** Classification of an embedded foreign DOM surface inside an editable. */
-export type ForeignSurfaceKind =
-  | 'external-text'
-  | 'foreign-widget'
-  | 'nested-editor';
+type ForeignSurfaceKind = 'external-text' | 'foreign-widget' | 'nested-editor';
 
 /** Registration entry describing a foreign DOM surface and its focus or reveal hooks. */
 export interface ForeignSurfaceEntry {

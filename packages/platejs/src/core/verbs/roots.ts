@@ -8,7 +8,7 @@ import {
 } from '../clone';
 import type { Editor } from '../editor-types';
 import { findEdgeTextPointIn } from '../node-query';
-import { asObject, isString, nonEmptyString } from '../plugin-utils';
+import { asObject, failErr, isString, nonEmptyString } from '../plugin-utils';
 import { readStateOf } from '../reader';
 import { getTxScope } from '../scope-coords';
 import { resolveSelectionRoot, trySelectionRoot } from '../selection-root';
@@ -82,21 +82,21 @@ export function rootsFork(
   assertOpen(d);
   assertSafeObjectKey(newRoot, 'root name');
   if (newRoot === 'main' || readR(d.curValue.roots, newRoot) !== undefined) {
-    throw new Error(`Root "${newRoot}" exists`);
+    failErr(`Root "${newRoot}" exists`);
   }
   const loc = resolveLocationPath(d, mapped.at, normalizeRoot(mapped.root));
   const oNode = loc ? getNode(d, loc.path, loc.root) : null;
   if (!loc || !isElementNode(oNode)) {
-    throw new Error(`Invalid target for root slot "${mapped.slot}"`);
+    failErr(`Invalid target for root slot "${mapped.slot}"`);
   }
   const cr = asObject(oNode.childRoots) as Record<string, string> | undefined;
   const oldR =
     cr && Object.hasOwn(cr, mapped.slot) ? cr[mapped.slot] : undefined;
   if (!isString(oldR) || !isSafeObjectKey(oldR)) {
-    throw new Error(`No root in slot "${mapped.slot}"`);
+    failErr(`No root in slot "${mapped.slot}"`);
   }
   const src = readR(d.curValue.roots, oldR);
-  if (src === undefined) throw new Error(`Missing root "${oldR}"`);
+  if (src === undefined) failErr(`Missing root "${oldR}"`);
   let seen = false;
   const shared = visitAllRootRefs(
     d.curValue.children,

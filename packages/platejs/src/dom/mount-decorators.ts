@@ -11,9 +11,7 @@ import {
   getPluginViewStore,
   hasPlugin,
   isElementNode,
-  isProtectedEditorAttr,
   isTextNode,
-  type LeafDecorationSpan,
   nodeGet,
   type NodeKey,
   nodesPath,
@@ -29,7 +27,11 @@ import {
   isObj,
   nonEmptyString,
 } from '../core/plugin-utils';
-import { resolveInlineReplaceWinners } from '../html/core-html';
+import { isProtectedEditorAttr } from '../core/render-spec';
+import {
+  resolveInlineReplaceWinners,
+  type LeafDecorationSpan,
+} from '../html/core-html';
 import { applyAttrs, createEmptyZeroWidthSpan } from './create-leaf';
 import {
   ATTR_DECORATION_REPLACE,

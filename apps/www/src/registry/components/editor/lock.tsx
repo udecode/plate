@@ -26,7 +26,7 @@ import {
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
-  BaseLockPlugin,
+  LockPlugin as CoreLockPlugin,
   type LockRefusal,
   isLocked,
   isOwnLocked,
@@ -205,7 +205,7 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
   const pulsedElementsRef = React.useRef<HTMLElement[]>([]);
 
   React.useEffect(() => {
-    if (!hasPlugin(editor, BaseLockPlugin)) return undefined;
+    if (!hasPlugin(editor, CoreLockPlugin)) return undefined;
 
     const clearPulse = () => {
       if (pulseTimerRef.current !== null) {

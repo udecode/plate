@@ -24,10 +24,9 @@ import type {
   HighlightRange,
   MountedEditorHandle,
   MountOptions,
-  WidgetHoleInfo,
 } from '../dom';
 import { getFlatTreeParentElement } from '../dom/clip-rect';
-import { syncAttr } from '../dom/dom-tree';
+import { isIdleEl, syncAttr } from '../dom/dom-tree';
 import {
   type ContentRootViewport,
   getDocumentSelection,
@@ -35,6 +34,7 @@ import {
   subscribeSet,
 } from '../dom/roots/state';
 import { writeDOMSelectionPoints } from '../dom/selection-writes';
+import type { WidgetHoleInfo } from '../dom/types';
 import type { ViewFeature } from './view-features';
 import type {
   BoundWidgetConfig,
@@ -121,6 +121,11 @@ export interface TableViewHostLike {
 
 interface RegistryHostModuleLike {
   readonly DefaultPromotedWidget: WidgetComp;
+  readonly WrapDispatcher?: React.ComponentType<{
+    readonly children?: React.ReactNode;
+    readonly editor: Editor;
+    readonly root?: string;
+  }>;
   readonly adaptUnknownWidget: AnyFn;
   readonly adaptVoidComponent: AnyFn;
   readonly buildElementSpecFn: AnyFn;
@@ -139,7 +144,7 @@ interface RegistryHostModuleLike {
   readonly syncPortalMountSelection: AnyFn;
   readonly syncRegistryHost: SyncRegistryHostFn;
   readonly tableView?: TableViewHostLike;
-  readonly widgetHost?: Partial<import('../dom').WidgetHoleHooks>;
+  readonly widgetHost?: Partial<import('../dom/types').WidgetHoleHooks>;
 }
 
 interface BoundaryControllerHandleLike {
@@ -151,8 +156,13 @@ interface BoundaryControllerHandleLike {
 
 interface ViewInteractionsHandleLike {
   readonly afterDestroy: Unsub;
+  readonly attach?: (handle: MountedEditorHandle) => void;
   readonly dispose: Unsub;
   readonly onCommit: (commit: any) => void;
+  readonly onCompositionEnd?: Unsub;
+  readonly pagedMountOpts?: Partial<MountOptions>;
+  readonly sharedCtx?: Record<string, unknown>;
+  readonly sync?: Unsub;
   readonly syncInjects?: (syncKeyed?: boolean) => void;
 }
 
@@ -224,12 +234,14 @@ export interface StructuralDecorationSource {
   readonly subscribe?: SubFn;
 }
 
+export const NOOP = () => {};
+
 export function assignRef<T>(
   ref: React.Ref<T> | undefined,
   node: T | null
-): void {
-  if (typeof ref === 'function') ref(node);
-  else if (isObj(ref)) (ref as { current: T | null }).current = node;
+): (() => void) | void {
+  if (isFunction(ref)) return ref(node);
+  if (isObj(ref)) (ref as { current: T | null }).current = node;
 }
 
 export function recoverFocusedSpacer(el: HTMLElement): void {
@@ -301,23 +313,61 @@ export type ChromeStateBridge = readonly [
   ) => PlaceholderSlotConfig | undefined,
 ];
 
+/** History replay notification event forwarded by `PlateView.onHistoryReplay`. */
+export interface ContentHistoryReplayEvent {
+  readonly direction: 'redo' | 'undo';
+  readonly result?: {
+    readonly reason?: string;
+    readonly status: string;
+  };
+}
+
+type PlateViewDivEvent<E> = (event: E, context?: any) => any;
+type PlateViewOmittedDivAttrs =
+  | 'autoFocus'
+  | 'className'
+  | 'onBlur'
+  | 'onClick'
+  | 'onCopy'
+  | 'onCut'
+  | 'onDragEnd'
+  | 'onDragLeave'
+  | 'onDragOver'
+  | 'onDragStart'
+  | 'onDrop'
+  | 'onFocus'
+  | 'onInput'
+  | 'onKeyDown'
+  | 'onPaste'
+  | 'placeholder'
+  | 'spellCheck'
+  | 'style'
+  | 'tabIndex';
+
 /** Props configuring the mounted `PlateView` editable surface component. */
-export interface PlateViewProps extends Pick<
-  MountOptions,
-  | 'dragRuntime'
-  | 'highlights'
-  | 'localReadOnly'
-  | 'peerViews'
-  | 'slotView'
-  | 'toroidal'
-> {
+export interface PlateViewProps
+  extends
+    Pick<
+      MountOptions,
+      | 'dragRuntime'
+      | 'highlights'
+      | 'localReadOnly'
+      | 'peerViews'
+      | 'slotView'
+      | 'toroidal'
+    >,
+    Omit<React.HTMLAttributes<HTMLDivElement>, PlateViewOmittedDivAttrs> {
   readonly attributes?: Readonly<Record<string, string | undefined>>;
+  readonly autoComplete?: string;
   readonly autoFocus?: boolean;
+  readonly autoFocusOnEditable?: boolean;
+  readonly onAutoFocusEditable?: () => void;
   readonly className?: string;
   readonly decorations?:
     | ((editor: Editor) => readonly HighlightRange[])
     | readonly StructuralDecorationSource[];
   readonly disableDefaultStyles?: boolean;
+  readonly disabled?: boolean;
   readonly domSpec?: DOMSpec;
   readonly editableChrome?: EditableChromeAdapter;
   readonly editableRef?: React.Ref<HTMLDivElement>;
@@ -331,18 +381,28 @@ export interface PlateViewProps extends Pick<
     | React.RefObject<HTMLElement | null>
     | null;
   readonly nodeViews?: ReadonlyArray<NodeViewSpec<any>>;
-  readonly onBlur?: React.FocusEventHandler<HTMLDivElement>;
-  readonly onDragLeave?: React.DragEventHandler<HTMLDivElement>;
-  readonly onDragOver?: React.DragEventHandler<HTMLDivElement>;
-  readonly onDrop?: React.DragEventHandler<HTMLDivElement>;
-  readonly onFocus?: React.FocusEventHandler<HTMLDivElement>;
-  readonly onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  readonly onBlur?: PlateViewDivEvent<any>;
+  readonly onCopy?: PlateViewDivEvent<React.ClipboardEvent<HTMLDivElement>>;
+  readonly onCut?: PlateViewDivEvent<React.ClipboardEvent<HTMLDivElement>>;
+  readonly onDOMBeforeInput?: PlateViewDivEvent<InputEvent>;
+  readonly onDragEnd?: PlateViewDivEvent<React.DragEvent<HTMLDivElement>>;
+  readonly onDragLeave?: PlateViewDivEvent<React.DragEvent<HTMLDivElement>>;
+  readonly onDragOver?: PlateViewDivEvent<React.DragEvent<HTMLDivElement>>;
+  readonly onDragStart?: PlateViewDivEvent<React.DragEvent<HTMLDivElement>>;
+  readonly onDrop?: PlateViewDivEvent<React.DragEvent<HTMLDivElement>>;
+  readonly onFocus?: PlateViewDivEvent<any>;
+  readonly onHistoryReplay?: (event: ContentHistoryReplayEvent) => void;
+  readonly onInput?: PlateViewDivEvent<any>;
+  readonly onKeyDown?: PlateViewDivEvent<any>;
   readonly onMounted?: (handle: MountedEditorHandle | null) => void;
+  readonly onPaste?: PlateViewDivEvent<React.ClipboardEvent<HTMLDivElement>>;
   readonly onPasteResult?: MountOptions['onPasteResult'];
+  readonly onPointerSelectionEnd?: (selection: import('../core').Range) => void;
   readonly onSemanticClick?: MountOptions['onSemanticClick'];
   readonly overscan?: number;
   readonly placeholder?: string;
   readonly readOnly?: boolean;
+  readonly ref?: React.Ref<HTMLDivElement>;
   readonly renderPlaceholder?: (props: any) => React.ReactNode;
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;
@@ -357,6 +417,13 @@ export interface PlateViewProps extends Pick<
   readonly viewport?: ContentRootViewport;
   readonly viewportHeightPx?: number;
   readonly virtualize?: boolean;
+  readonly virtualized?:
+    | boolean
+    | Readonly<{
+        readonly estimatedBlockSize?: number;
+        readonly overscan?: number;
+        readonly [key: string]: unknown;
+      }>;
   readonly widgets?: Readonly<Record<string, WidgetComp>>;
 }
 
@@ -477,7 +544,7 @@ type DecoBase = Readonly<{
   key: string;
   render?: () => React.ReactNode;
 }>;
-export type CompiledMarkSpan = import('../core').LeafDecorationSpan;
+export type CompiledMarkSpan = import('../html/core-html').LeafDecorationSpan;
 export type CompiledBlockWidget = DecoBase &
   Readonly<{ blockIndex: number; render: () => React.ReactNode; side: number }>;
 export type CompiledBlockFold = DecoBase &
@@ -615,7 +682,7 @@ export interface NativeViewFacetCtx {
       readonly children?: React.ReactNode;
     }>;
   }>;
-  hooks?: Partial<import('../dom').WidgetHoleHooks>;
+  hooks?: Partial<import('../dom/types').WidgetHoleHooks>;
   hydration?: {
     readonly Sync: AnyComp;
     readonly entries: ReadonlyMap<string, any>;
@@ -719,7 +786,7 @@ export function createInactiveSelectionStore(
     setVisible(next) {
       if (visible === next) return;
       visible = next;
-      for (const fn of listeners) fn();
+      notifySetSafe(listeners);
     },
     subscribe: (listener) => subscribeSet(listeners, listener),
   };
@@ -984,13 +1051,7 @@ export function restoreDOMSelectionIfDisturbed(
       ? (saved.anchorNode as HTMLElement)
       : saved.anchorNode.parentElement;
   const host = anchorEl?.closest?.('[data-editor="true"]');
-  if (
-    active &&
-    active !== doc.body &&
-    active !== doc.documentElement &&
-    host &&
-    !host.contains(active)
-  ) {
+  if (!isIdleEl(active, doc) && host && !host.contains(active)) {
     return false;
   }
   try {
@@ -1034,15 +1095,14 @@ export function toLeafSpecHint(
       name !== 'className' &&
       !SKIP_LEAF_ATTRS.has(name) &&
       !/^on[A-Z]/.test(name) &&
-      (typeof value === 'string' || typeof value === 'number' || value === true)
+      (isString(value) || typeof value === 'number' || value === true)
     ) {
       (attrs ??= {})[name] = String(value);
     }
   }
-  const className =
-    typeof props.className === 'string'
-      ? props.className.trim() || undefined
-      : undefined;
+  const className = isString(props.className)
+    ? props.className.trim() || undefined
+    : undefined;
   const style =
     isObj(props.style) && Object.keys(props.style).length
       ? (props.style as DOMLeafSpecHint['style'])

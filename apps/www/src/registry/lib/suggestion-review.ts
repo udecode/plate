@@ -34,7 +34,7 @@ import {
   commentsResolve,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { BaseLockPlugin, isLockRefusal, isLocked } from 'platejs/lock';
+import { LockPlugin, isLockRefusal, isLocked } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
 import { isSyncRefusal } from 'platejs/sync';
 
@@ -435,7 +435,7 @@ export const decideSuggestionBatch = ({
     }
   }
   const scoped = [...changes.values()];
-  const decidable = hasPlugin(editor, BaseLockPlugin)
+  const decidable = hasPlugin(editor, LockPlugin)
     ? scoped.filter(
         (change) => !change.ranges.some((range) => isLocked(editor, range))
       )

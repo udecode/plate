@@ -3,7 +3,7 @@
 import { childrenGet, createView as createRootView } from 'platejs';
 import {
   EditorElement,
-  type RenderElementProps,
+  type EditorElementProps,
   useEditor,
   useEditorSelector,
 } from 'platejs/react';
@@ -80,7 +80,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
       views,
     });
 
-  function Shape(props: RenderElementProps) {
+  function Shape(props: EditorElementProps) {
     'use no memo';
     const shape = props.element as unknown as ShapeFields;
     const box = shapeBox(shape);
@@ -113,14 +113,14 @@ export const createBoardRenderer = (config: RendererConfig) => {
     );
   }
 
-  function TickingShape(props: RenderElementProps) {
+  function TickingShape(props: EditorElementProps) {
     'use no memo';
     React.useSyncExternalStore(subscribeTick, readTick, readTick);
 
     return <Shape {...props} />;
   }
 
-  function SelectingShape(props: RenderElementProps) {
+  function SelectingShape(props: EditorElementProps) {
     'use no memo';
     useEditorSelector(() => {
       plantWork.shapeSelectorRuns += 1;
@@ -137,7 +137,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
     view,
   }: {
     content: React.ReactNode;
-    props: RenderElementProps;
+    props: EditorElementProps;
     view: BoardView;
   }) {
     'use no memo';
@@ -201,10 +201,10 @@ export const createBoardRenderer = (config: RendererConfig) => {
     );
   }
 
-  const rootOf = (props: RenderElementProps) =>
+  const rootOf = (props: EditorElementProps) =>
     (props.element as unknown as StoredNode).childRoots?.shapes ?? '';
 
-  function Board(props: RenderElementProps) {
+  function Board(props: EditorElementProps) {
     'use no memo';
     const [view] = React.useState(() => createView(rootOf(props)));
 
@@ -219,7 +219,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
     );
   }
 
-  function WindowBoard(props: RenderElementProps) {
+  function WindowBoard(props: EditorElementProps) {
     'use no memo';
     const [view] = React.useState(() => createView(rootOf(props)));
     const [unwindowed] = React.useState(() => {
@@ -251,7 +251,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
     );
   }
 
-  function TickingWindowBoard(props: RenderElementProps) {
+  function TickingWindowBoard(props: EditorElementProps) {
     'use no memo';
     React.useSyncExternalStore(subscribeTick, readTick, readTick);
 

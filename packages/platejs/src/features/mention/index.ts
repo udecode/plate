@@ -3,8 +3,6 @@ import {
   domElementSpecFacet,
   type Editor,
   type ElementNode,
-  escapeHtmlAttr,
-  escapeHtmlText,
   getNodeAtDoc,
   htmlRule,
   isElementNode,
@@ -19,6 +17,7 @@ import {
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
+import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
 import {
   isTransactionTarget,
   resolveEditorFromTarget,
@@ -49,7 +48,7 @@ export interface MentionInsertOptions {
 }
 
 /** Configuration options for the inline mention plugin. */
-export interface BaseMentionPluginOptions {
+export interface MentionPluginOptions {
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }
@@ -57,7 +56,7 @@ export interface BaseMentionPluginOptions {
 const isNonBlank = (value: unknown) =>
   typeof value === 'string' && value.trim().length > 0;
 
-const defaultMentionOptions: BaseMentionPluginOptions = {};
+const defaultMentionOptions: MentionPluginOptions = {};
 
 function applyMentionInsert(
   tx: import('../../core').Transaction,
@@ -118,7 +117,7 @@ export function mentionInsert(
 }
 
 /** Headless plugin providing inline mention elements and insertion commands. */
-export const BaseMentionPlugin = defineBuiltinPlugin<BaseMentionPluginOptions>({
+export const MentionPlugin = defineBuiltinPlugin<MentionPluginOptions>({
   build: ({ options }) => [
     schemaContribution(
       {
@@ -269,5 +268,3 @@ export const BaseMentionPlugin = defineBuiltinPlugin<BaseMentionPluginOptions>({
   key: 'mention',
   options: defaultMentionOptions,
 });
-
-export { BaseMentionPlugin as MentionPlugin };

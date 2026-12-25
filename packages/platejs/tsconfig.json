@@ -70,6 +70,7 @@
       "platejs/hyperscript": ["./src/subpaths/hyperscript/index.ts"],
       "platejs/ink": ["./src/features/ink/index.ts"],
       "platejs/ink/react": ["./src/subpaths/ink/react/index.ts"],
+      "platejs/lens": ["./src/lens/index.ts"],
       "platejs/lint": ["./src/features/lint/index.ts"],
       "platejs/lock": ["./src/features/lock/index.ts"],
       "platejs/lock/react": ["./src/subpaths/lock/react/index.ts"],
@@ -82,6 +83,7 @@
       "platejs/meeting-docs": ["./src/meeting-docs/index.ts"],
       "platejs/mention": ["./src/features/mention/index.ts"],
       "platejs/migrations": ["./src/migrations/index.ts"],
+      "platejs/non-printing": ["./src/features/non-printing/index.ts"],
       "platejs/non-printing/react": [
         "./src/subpaths/non-printing/react/index.ts"
       ],

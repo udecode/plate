@@ -1,7 +1,7 @@
-import type { BaseCodePlugin } from 'platejs';
+import type { CodePlugin } from 'platejs';
 import { type EditorLeafProps, EditorLeaf } from 'platejs/static';
 
-export function CodeLeafStatic(props: EditorLeafProps<typeof BaseCodePlugin>) {
+export function CodeLeafStatic(props: EditorLeafProps<typeof CodePlugin>) {
   return (
     <EditorLeaf
       {...props}

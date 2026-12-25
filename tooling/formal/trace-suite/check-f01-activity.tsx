@@ -10,7 +10,7 @@ import {
 import { createRoot } from 'react-dom/client';
 
 import type { Editor } from '../../../packages/platejs/src/core';
-import { getMountedViewsForEditor } from '../../../packages/platejs/src/dom';
+import { getMountedViewsForEditor } from '../../../packages/platejs/src/dom/drag-registry';
 import { useEditor } from '../../../packages/platejs/src/react/context';
 import { EditorRoot } from '../../../packages/platejs/src/react/editor-root';
 import { PlateView } from '../../../packages/platejs/src/react/plate-view';

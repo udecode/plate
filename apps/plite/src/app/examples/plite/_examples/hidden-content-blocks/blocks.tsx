@@ -1,5 +1,5 @@
 import { isElementNode } from 'platejs';
-import { nodeViews, type RenderElementProps } from 'platejs/react';
+import { nodeViews, type EditorElementProps } from 'platejs/react';
 import React from 'react';
 
 import {
@@ -30,7 +30,7 @@ const AccordionBlock = ({
   attributes,
   children,
   slots,
-}: RenderElementProps) => {
+}: EditorElementProps) => {
   const { accordionOpen, setAccordionOpen, copyPolicy, selectionPolicy } =
     React.useContext(HiddenBlocksContext);
   return (
@@ -79,7 +79,7 @@ const CollapsibleBlock = ({
   attributes,
   children,
   slots,
-}: RenderElementProps) => {
+}: EditorElementProps) => {
   const { collapsibleOpen, setCollapsibleOpen, copyPolicy, selectionPolicy } =
     React.useContext(HiddenBlocksContext);
   return (
@@ -123,7 +123,7 @@ const TabsBlock = ({
   children,
   element,
   slots,
-}: RenderElementProps) => {
+}: EditorElementProps) => {
   const { activeTab, setActiveTab, copyPolicy, selectionPolicy } =
     React.useContext(HiddenBlocksContext);
   const childNodes = React.Children.toArray(children);

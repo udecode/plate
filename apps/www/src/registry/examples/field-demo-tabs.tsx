@@ -2,9 +2,10 @@
 
 import { cn } from 'cn';
 import { TriangleAlertIcon } from 'lucide-react';
-import { childrenGet, htmlSerialize, valueGet } from 'platejs';
+import { childrenGet, valueGet } from 'platejs';
 import type { DocxDiagnostic } from 'platejs/docx';
 import type { FieldRead } from 'platejs/field';
+import { htmlSerialize } from 'platejs/html';
 import { markdownSerialize } from 'platejs/markdown';
 import { useEditorSelector, useModelEditor } from 'platejs/react';
 import * as React from 'react';

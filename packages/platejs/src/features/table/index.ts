@@ -42,8 +42,8 @@ export {
   tableUpsert,
 } from './api';
 export { measureDomColumnWidths } from './measure';
-export { TablePlugin, TablePlugin as BaseTablePlugin } from './plugin';
-export { BaseTableCellPlugin, BaseTableRowPlugin } from './repair';
+export { TablePlugin } from './plugin';
+export { TableCellPlugin, TableRowPlugin } from './repair';
 export {
   countTableLeadingHeaderRows,
   createEmptyCell,

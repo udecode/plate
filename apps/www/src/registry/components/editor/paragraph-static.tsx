@@ -1,9 +1,9 @@
 import { cn } from 'cn';
-import type { BaseParagraphPlugin } from 'platejs';
+import type { ParagraphPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function ParagraphElementStatic(
-  props: EditorElementProps<typeof BaseParagraphPlugin>
+  props: EditorElementProps<typeof ParagraphPlugin>
 ) {
   return (
     <EditorElement {...props} className={cn('m-0 px-0 py-1')}>

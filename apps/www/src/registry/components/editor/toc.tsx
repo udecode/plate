@@ -23,7 +23,7 @@ import {
 import {
   type FoldController,
   type FoldRegionInfo,
-  BaseTocPlugin,
+  TocPlugin as CoreTocPlugin,
   type Heading,
   tocToggleFold,
   tocFoldRegion,
@@ -142,7 +142,7 @@ const SIDEBAR_FLASH_ATTRIBUTES = Object.freeze({
 const readHeadingOutlineEntries = (
   editor: ReturnType<typeof useEditor>
 ): readonly HeadingOutlineEntry[] => {
-  if (!hasPlugin(editor, BaseTocPlugin)) return [];
+  if (!hasPlugin(editor, CoreTocPlugin)) return [];
 
   return tocHeadings(editor).map((item) => {
     const entry = nodesGet(editor, item.key);

@@ -5,8 +5,6 @@ import {
   definePlugin,
   type Editor,
   type ElementNode,
-  escapeHtmlAttr,
-  escapeHtmlText,
   markdownRule,
   nodeSchema,
   pluginStoreFacet,
@@ -16,6 +14,7 @@ import {
   type TextNode,
   type Transaction,
 } from '../../core';
+import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
 import { registerCollabHistory } from '../../history/rebase';
 import { buildDatabaseExportTable } from './lib/databaseCalc';
 
@@ -377,16 +376,16 @@ export interface DatabaseElementNode extends ElementNode {
 }
 
 /** Runtime state stored by the headless database plugin. */
-export type BaseDatabasePluginState = {
+export type DatabasePluginState = {
   aiAutofill: DatabaseAutofillAdapter | null;
   exportBaseUrl: string | null;
   exportSnapshots: Readonly<Record<string, DatabaseSnapshot>> | null;
 };
 
 /** Configuration options for the headless database plugin. */
-export interface BaseDatabasePluginOptions {
+export interface DatabasePluginOptions {
   readonly component?: unknown;
-  readonly initialState?: Partial<BaseDatabasePluginState>;
+  readonly initialState?: Partial<DatabasePluginState>;
   readonly [key: string]: unknown;
 }
 
@@ -400,7 +399,7 @@ export const databaseWriteEffect = Object.freeze({
   key: 'database.write' as const,
 });
 
-const defaultDatabaseOptions: BaseDatabasePluginOptions = {};
+const defaultDatabaseOptions: DatabasePluginOptions = {};
 
 export function renderDatabaseStatic(
   node: ElementNode | TextNode,
@@ -431,7 +430,7 @@ const DATABASE_HISTORY_CAPABILITY_ID =
   Symbol.for('platejs.database.history');
 
 /** Headless database block plugin owning the `database` void block schema and state. */
-export const BaseDatabasePlugin = definePlugin<BaseDatabasePluginOptions>({
+export const DatabasePlugin = definePlugin<DatabasePluginOptions>({
   build: ({ options }) => [
     provide(capabilityFacet, {
       createSessionState: (host: SessionHost) => {
@@ -462,7 +461,7 @@ export const BaseDatabasePlugin = definePlugin<BaseDatabasePluginOptions>({
         preserve,
       }: {
         node: DatabaseElementNode;
-        pluginState: BaseDatabasePluginState;
+        pluginState: DatabasePluginState;
         preserve: (...keys: string[]) => void;
       }) => {
         const snapshots = pluginState.exportSnapshots;
@@ -500,7 +499,7 @@ export const BaseDatabasePlugin = definePlugin<BaseDatabasePluginOptions>({
       type: 'database',
     }),
     provide(pluginStoreFacet, {
-      initialState: (): BaseDatabasePluginState => ({
+      initialState: (): DatabasePluginState => ({
         aiAutofill: null,
         exportBaseUrl: null,
         exportSnapshots: null,
@@ -511,8 +510,6 @@ export const BaseDatabasePlugin = definePlugin<BaseDatabasePluginOptions>({
   key: 'database',
   options: defaultDatabaseOptions,
 });
-
-export { BaseDatabasePlugin as DatabasePlugin };
 
 /** Inserts a database void block on `target` (`Editor` or `Transaction`). */
 export function databaseInsert(

@@ -1,8 +1,8 @@
 'use client';
 
-import { HtmlPlugin } from 'platejs';
 import { authored } from 'platejs/authored';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { HtmlPlugin } from 'platejs/html';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 import { useState } from 'react';
 
 import { ReviewCards, ReviewSurface } from './authored-changes/review-controls';
@@ -31,7 +31,7 @@ const IndependentDocument = ({
   });
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         aria-label="Independent document"
         className="min-h-20 rounded-lg border p-4"
       />

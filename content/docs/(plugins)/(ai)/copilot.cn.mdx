@@ -340,13 +340,13 @@ CopilotPlugin.configure({
 控制何时自动触发补全：
 
 ```tsx
-import { BaseParagraphPlugin, nodesBlock, selectionIsAtBlockEnd, selectionIsCollapsed, textString, pluginElementType } from 'platejs';
+import { ParagraphPlugin, nodesBlock, selectionIsAtBlockEnd, selectionIsCollapsed, textString, pluginElementType } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
     triggerQuery: ({ editor }) => {
       const block = nodesBlock(editor);
-      if (!block || block[0].type !== pluginElementType(editor, BaseParagraphPlugin)) return false;
+      if (!block || block[0].type !== pluginElementType(editor, ParagraphPlugin)) return false;
 
       return (
         selectionIsCollapsed(editor) &&

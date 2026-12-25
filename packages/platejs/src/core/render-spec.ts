@@ -26,6 +26,16 @@ import type { Descendant, ElementNode, Path } from './types';
 export const joinCls = (a: string, b?: string): string =>
   b ? (a ? `${a} ${b}` : b) : a;
 
+export const mergeClassName = (
+  prev: string | undefined,
+  next: string
+): string =>
+  !prev || next === prev || next.startsWith(`${prev} `)
+    ? next
+    : prev.includes(next)
+      ? prev
+      : `${prev} ${next}`;
+
 const SAFE_TAG_RE = /^[a-z][a-z0-9-]*$/i;
 export const SAFE_ATTR_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_:-]*$/;
 const URL_SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
@@ -377,7 +387,7 @@ export function isProtectedEditorAttr(attrName: string): boolean {
 }
 
 /** Reserved internal DOM attributes managed by the core HTML renderer. */
-export const CORE_INTERNAL_EDITOR_ATTRS =
+const CORE_INTERNAL_EDITOR_ATTRS =
   /*#__PURE__*/
   prefWords('', [
     [
@@ -614,11 +624,7 @@ export function injectProps(
         if (isString(v) && v) {
           className = leafAttr
             ? joinCls(className ?? '', v)
-            : !className || v === className || v.startsWith(`${className} `)
-              ? v
-              : className.includes(v)
-                ? className
-                : `${className} ${v}`;
+            : mergeClassName(className, v);
           modified = true;
         }
       } else if (k === 'style') {

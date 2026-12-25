@@ -1,5 +1,5 @@
 import { cloneValue, pathCompare, pathStartsWith } from './clone';
-import { asObject, nonEmptyString } from './plugin-utils';
+import { asObject, isObj, isString, nonEmptyString } from './plugin-utils';
 import type { CompiledSchema } from './schema';
 import { findInListDir, isRangeLike } from './tx-delete';
 import { optRoot } from './tx-utils';
@@ -26,7 +26,7 @@ export function queryBounds(at: unknown): readonly [Path, Path] | null {
     const b = at.focus.path;
     return pathCompare(a, b) <= 0 ? [a, b] : [b, a];
   }
-  return at && typeof at === 'object' && 'path' in at && Array.isArray(at.path)
+  return isObj(at) && 'path' in at && Array.isArray(at.path)
     ? [at.path, at.path]
     : null;
 }
@@ -45,9 +45,9 @@ export function extractFilterNodeTypes(
   if (typeSpec == null) return null;
   const out = new Set<string>();
   for (const item of Array.isArray(typeSpec) ? typeSpec : [typeSpec]) {
-    if (typeof item === 'string') out.add(item);
-    else if (item && typeof item === 'object') {
-      const rec = item as Record<string, unknown>;
+    if (isString(item)) out.add(item);
+    else if (isObj(item)) {
+      const rec = item;
       const h = asObject(rec.handle) ?? asObject(rec.base);
       const s = asObject(h?.spec) ?? asObject(rec.spec);
       const resolved =

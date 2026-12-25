@@ -13,7 +13,7 @@ import { focusEditor } from 'platejs';
 
 const editor = createEditor();
 
-// Once <EditorRoot editor={editor}> shows an EditorContent, this focuses the
+// Once <EditorRoot editor={editor}> shows an PlateView, this focuses the
 // view that holds the caret, or the only view.
 focusEditor(editor);
 ```
@@ -84,10 +84,10 @@ if (host) {
 
 ## 视图
 
-一个视图对应一个已挂载的 `EditorContent`，因此同时显示页眉、正文和页脚的 `EditorRoot` 持有三个视图。从 `platejs` 导入的每个 DOM 辅助函数都在单个视图中运行，具体由您传入的编辑器实例决定：
+一个视图对应一个已挂载的 `PlateView`，因此同时显示页眉、正文和页脚的 `EditorRoot` 持有三个视图。从 `platejs` 导入的每个 DOM 辅助函数都在单个视图中运行，具体由您传入的编辑器实例决定：
 
-- 视图自身的编辑器会在该视图中运行每一次调用，即使传入的是另一个视图的 DOM 节点、DOM 范围或事件也是如此，因此只应向它传入其所属视图的 DOM。如果查找该视图未显示的根中的节点、点或范围对应的 DOM，会返回 `null`；对于由其他视图或编辑器持有的 DOM，`resolveNode`、`resolvePoint` 和 `resolveRange` 也会返回 `null`。在 `EditorContent` 内部，`useEditor()` 返回该视图的编辑器。在 `EditorRoot` 内部的其他位置，它返回用户最后聚焦或按下的视图所对应的编辑器；否则返回最先挂载的视图的编辑器；在任意视图挂载之前，返回传入 `EditorRoot` 的编辑器。
-- 来自 `useRootEditor(root)` 的编辑器会在其跟踪的 `root` 视图中运行，详见 [`useRootEditor`](/cn/docs/api/react-hooks)，因此即便焦点移到按钮上，它的 DOM 调用和命令仍会作用于同一个视图。当其所属 `EditorRoot` 中没有任何 `EditorContent` 显示 `root` 时，即使另一个 `EditorRoot` 中的某个 `EditorContent` 持有光标，它也找不到任何 `EditorContent`，因此 `getEditableElement`、`resolveNode`、`resolvePoint` 和 `resolveRange` 会返回 `null`。
+- 视图自身的编辑器会在该视图中运行每一次调用，即使传入的是另一个视图的 DOM 节点、DOM 范围或事件也是如此，因此只应向它传入其所属视图的 DOM。如果查找该视图未显示的根中的节点、点或范围对应的 DOM，会返回 `null`；对于由其他视图或编辑器持有的 DOM，`resolveNode`、`resolvePoint` 和 `resolveRange` 也会返回 `null`。在 `PlateView` 内部，`useEditor()` 返回该视图的编辑器。在 `EditorRoot` 内部的其他位置，它返回用户最后聚焦或按下的视图所对应的编辑器；否则返回最先挂载的视图的编辑器；在任意视图挂载之前，返回传入 `EditorRoot` 的编辑器。
+- 来自 `useRootEditor(root)` 的编辑器会在其跟踪的 `root` 视图中运行，详见 [`useRootEditor`](/cn/docs/api/react-hooks)，因此即便焦点移到按钮上，它的 DOM 调用和命令仍会作用于同一个视图。当其所属 `EditorRoot` 中没有任何 `PlateView` 显示 `root` 时，即使另一个 `EditorRoot` 中的某个 `PlateView` 持有光标，它也找不到任何 `PlateView`，因此 `getEditableElement`、`resolveNode`、`resolvePoint` 和 `resolveRange` 会返回 `null`。
 - `createEditor` 返回的编辑器会在显示本次调用所涉及的根的视图中运行：优先取目标所在的根，其次取光标所在的根，最后取主文档。当光标是由某个 `EditorRoot`（通过其某个视图或其 `useRootEditor` 编辑器）放入该根中时，即使随后由 `createEditor` 返回的编辑器在该根内移动了光标，也只有该 `EditorRoot` 中显示此根的视图会计入候选。在计入候选的视图中，如果只有一个则选择该视图，否则选择当前聚焦的视图，即使该视图位于 iframe 或 Shadow Root 中也同样适用。
 - 对于 `createEditor` 返回的编辑器以及来自 `useRootEditor` 的编辑器，当调用传入 DOM 节点、DOM 范围或事件，且渲染该 DOM 的视图属于该编辑器时，调用会在该视图中运行；对于由其他视图或编辑器持有的 DOM，则拒绝并返回 `null`。跨越两个视图的 DOM 范围同样返回 `null`。
 - 在 `createEditor` 返回的编辑器以及来自 `useRootEditor` 的编辑器上，当 `resolveEditorDragTarget` 仅凭坐标查找块或文件放置目标，以及调用 `autoScrollEditorDrag` 时，会在上述选定视图所在的文档中对指针位置进行命中测试。如果该位置命中了属于该编辑器的视图，就在该视图中运行，否则退回到先前选定的视图。命中测试会进入 Shadow Root，但不会进入 iframe，因此位于 iframe 上方的指针会命中包含该 iframe 的视图（如果存在）。
@@ -97,7 +97,7 @@ if (host) {
 若要对多个视图中的某一个执行操作，请在该视图对应的编辑器上调用 DOM API：
 
 ```tsx
-import { EditorContent, EditorRoot, useEditor } from "platejs/react";
+import { PlateView, EditorRoot, useEditor } from "platejs/react";
 import { focusEditor } from 'platejs';
 
 function FocusThisView() {
@@ -108,11 +108,11 @@ function FocusThisView() {
 
 <>
   <EditorRoot editor={editor}>
-    <EditorContent />
+    <PlateView />
     <FocusThisView />
   </EditorRoot>
   <EditorRoot editor={editor}>
-    <EditorContent />
+    <PlateView />
     <FocusThisView />
   </EditorRoot>
 </>

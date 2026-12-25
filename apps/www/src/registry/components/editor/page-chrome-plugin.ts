@@ -1,12 +1,11 @@
 import {
-  BaseBookmarkPlugin as PlateBaseBookmarkPlugin,
-  BasePageFlowPlugin as PlateBasePageFlowPlugin,
-  BaseParagraphPlugin,
+  BookmarkPlugin as PlateBaseBookmarkPlugin,
+  PageFlowPlugin as PlateBasePageFlowPlugin,
+  ParagraphPlugin,
   type CodecEntry,
   PLUGINS,
   createView,
   type DocxBlock,
-  type DocxImportInline,
   type DocxInline,
   type Editor,
   type EditorDocumentValue,
@@ -265,8 +264,8 @@ export function getCaptionBookmark(
 }
 
 const stripCaptionPrefix = (
-  children: readonly DocxImportInline[]
-): Readonly<{ kind: InlineCaptionKind; rest: DocxImportInline[] }> | null => {
+  children: readonly DocxInline[]
+): Readonly<{ kind: InlineCaptionKind; rest: DocxInline[] }> | null => {
   const seqIndex = children.findIndex(
     (child) =>
       child.kind === 'wordField' &&
@@ -412,7 +411,7 @@ export const BaseSectionBreakPlugin = definePlugin({
 export const BasePageFlowPlugin = PlateBasePageFlowPlugin;
 
 export const PAGE_CHROME_BOOKMARK_TARGET_PLUGINS = [
-  BaseParagraphPlugin,
+  ParagraphPlugin,
   PLUGINS.heading,
   PAGE_CHROME_INLINE_CAPTION_TYPE,
 ] as const;
@@ -488,9 +487,9 @@ export const BaseInlineCaptionPlugin = definePlugin({
         decodeInlines,
         node,
       }: Readonly<{
-        decodeInlines: (inlines: readonly DocxImportInline[]) => unknown[];
+        decodeInlines: (inlines: readonly DocxInline[]) => unknown[];
         node: Readonly<{
-          children: readonly DocxImportInline[];
+          children: readonly DocxInline[];
           props?: Readonly<{ bookmark?: unknown }>;
         }>;
       }>) => {

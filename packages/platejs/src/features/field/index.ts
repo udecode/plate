@@ -13,8 +13,6 @@ import {
   domElementSpecFacet,
   type Editor,
   type ElementNode,
-  escapeHtmlAttr,
-  escapeHtmlText,
   getNodeAtDoc,
   getPluginStore,
   HOOK_BEFORE_COMMIT,
@@ -46,6 +44,7 @@ import {
 } from '../../core';
 import { isEditorDryRun } from '../../core/editor';
 import { requireParsedIds } from '../../core/element-ids';
+import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
 import { EditorSchemaValidationError } from '../../core/schema';
 import { getTxScope } from '../../core/scope-coords';
 import {
@@ -1782,7 +1781,7 @@ const buildFieldReads = (
  * document-wide unique `fieldId`. A field's `condition` names another field
  * by that id, so a paste that copies both names the copy.
  */
-export const BaseFieldPlugin = definePlugin<FieldPluginOptions>({
+export const FieldPlugin = definePlugin<FieldPluginOptions>({
   build: ({ options }) => {
     const fieldType = options.type ?? FIELD_TYPE;
     return [

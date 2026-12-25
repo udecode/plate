@@ -5,8 +5,7 @@ import { getActiveElement } from '../platform';
 export function replayHistory(editor: Editor, redo: boolean) {
   const history = editor.getPort(HistoryReplayPort);
   if (!history) return false;
-  if (redo) history.redo();
-  else history.undo();
+  history[redo ? 'redo' : 'undo']();
   return true;
 }
 

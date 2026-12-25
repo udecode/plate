@@ -18,7 +18,7 @@ Use [Sync](/docs/sync) for single-room real-time collaboration, or [Local Sync](
 ## Features
 
 - **Lazy document handles and LRU eviction:** Open documents on demand (`workspace.open(id)`) with bounded memory (`maxOpenDocs`, default `64`). Clean, unretained editors evict back to `'idle'` while keeping lightweight `DocSummary` metadata available.
-- **Plate-aware link and backlink graph:** `createPlateDocProjection()` extracts `doc://` links and embeds, `mention` `/<docId>` targets, `BaseReferencePlugin` `ref:` and `[[wikilink]]`/`![[embed]]` references, frontmatter `title`, `tags`, `aliases`, and `properties`, level-1 heading titles, and inline tags across primary `children` and named `roots`.
+- **Plate-aware link and backlink graph:** `createPlateDocProjection()` extracts `doc://` links and embeds, `mention` `/<docId>` targets, `ReferencePlugin` `ref:` and `[[wikilink]]`/`![[embed]]` references, frontmatter `title`, `tags`, `aliases`, and `properties`, level-1 heading titles, and inline tags across primary `children` and named `roots`.
 - **Incremental cross-document indexes:** Define singleton, keyed DAG, or `O(delta)` bucket indexes with `defineWorkspaceIndex`.
 - **Atomic multi-document branches (`platejs/workspace`):** Stage creates, edits, and deletes on a copy-on-write `WorkspaceBranch` via `createWorkspaceBranch(workspace)`, check `branch.merge()` status explicitly, and call `branch.destroy()` in `finally`.
 - **Shape partial sync and React bindings:** Subscribe to filtered document cohorts with `platejs/workspace/server` and `platejs/workspace/react` (`WorkspaceProvider`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape`).
@@ -39,8 +39,8 @@ npm install platejs
 
 ```ts title="workspace.ts"
 import {
-  BaseHeadingPlugin,
-  BaseLinkPlugin,
+  HeadingPlugin,
+  LinkPlugin,
   createEditor,
   type EditorDocumentValue,
 } from "platejs";
@@ -64,7 +64,7 @@ const workspace = createWorkspace({
       initialValue: initialValue ?? {
         children: [{ children: [{ text: "" }], type: "paragraph" }],
       },
-      plugins: [BaseHeadingPlugin, BaseLinkPlugin],
+      plugins: [HeadingPlugin, LinkPlugin],
     }),
   projection: createPlateDocProjection(),
 });
@@ -233,9 +233,9 @@ Use `openWorkspaceFilesystemBridge` with [`createMarkdownBridgeCodec`](/docs/mar
 The demo's `VaultBridgeWorkbench` wires the bridge with `conflictPolicy: 'conflict-file'`, so when both sides change the same lines the editor keeps its version and the disk version goes to a sibling `.conflict-<sha>.md` file. Keep mine deletes the sibling, Keep disk copies it back and reconciles, and Keep both merges the differing blocks into the note. From the overflow menu, Open local folder connects a real directory through `directoryHandleFileSystemAdapter` in Chromium browsers.
 
 ```ts title="vault-bridge.ts"
-import { BaseHeadingPlugin, createEditor } from "platejs";
+import { HeadingPlugin, createEditor } from "platejs";
 import { createMarkdownBridgeCodec } from "platejs/markdown";
-import { BaseReferencePlugin } from "platejs/reference";
+import { ReferencePlugin } from "platejs/reference";
 import { memoryStorageAdapter } from "platejs/sync";
 import {
   createPlateDocProjection,
@@ -246,7 +246,7 @@ import {
   openWorkspaceFilesystemBridge,
 } from "platejs/workspace";
 
-const plugins = [BaseHeadingPlugin, BaseReferencePlugin] as const;
+const plugins = [HeadingPlugin, ReferencePlugin] as const;
 
 const workspace = createWorkspace({
   createEditor: ({ docId, initialValue }) =>

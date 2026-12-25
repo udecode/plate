@@ -39,6 +39,7 @@ const vnextBase = isFinal
   : resolve(CWD, 'packages/platejs/src/vnext');
 
 const coreMod = await import(resolve(vnextBase, 'core/index.ts'));
+const renderSpecMod = await import(resolve(vnextBase, 'core/render-spec.ts'));
 const historyMod = await import(resolve(vnextBase, 'history/index.ts'));
 const domMod = await import(resolve(vnextBase, 'dom/index.ts'));
 const reactMod = await import(resolve(vnextBase, 'react/index.ts'));
@@ -59,7 +60,8 @@ const {
 } = coreMod;
 
 const { HistoryPlugin } = historyMod;
-const { mountEditor, sanitizeUrl } = domMod;
+const { mountEditor } = domMod;
+const { sanitizeUrl } = renderSpecMod;
 const { Plate, PlateView } = reactMod;
 const { serializeToHtml } = staticMod;
 const { TableMap } = tableMod;

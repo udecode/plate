@@ -1,4 +1,4 @@
-import { decodeHtmlEntities } from '../../core';
+import { decodeHtmlEntities } from '../../core/render-values';
 
 export const DEFAULT_LINK_ALLOWED_SCHEMES: readonly string[] =
   /*#__PURE__*/

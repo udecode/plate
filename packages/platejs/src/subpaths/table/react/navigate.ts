@@ -18,7 +18,7 @@ import {
   selectionSet,
   writeClipboardSelection,
 } from '../../../core';
-import { writeDOMSelectionRange } from '../../../dom';
+import { writeDOMSelectionRange } from '../../../dom/selection-writes';
 import {
   type TableElement,
   TableMap,

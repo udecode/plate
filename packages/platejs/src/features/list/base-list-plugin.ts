@@ -49,7 +49,7 @@ import {
 import { exitListOnBackwardDelete } from './commands';
 import type { BlockCorrection } from './indent-commands';
 import { activateListHtmlIfPresent, num } from './indent-options';
-import { BaseIndentPlugin, handleIndentKey } from './indent-plugin';
+import { IndentPlugin, handleIndentKey } from './indent-plugin';
 import { transferList } from './lib/listTransfer';
 import {
   type DefaultListStyleScheme,
@@ -60,7 +60,7 @@ import {
 import { advanceListIndex, readListMarker } from './numbering';
 
 /** Configuration options for the list plugin. */
-export interface BaseListPluginOptions {
+export interface ListPluginOptions {
   readonly defaultLevelStyles?: DefaultListStyleScheme;
   readonly initialState?: Readonly<{
     readonly defaultLevelStyles?: DefaultListStyleScheme;
@@ -196,9 +196,9 @@ function rebaseListSlice(
 }
 
 /** Manage list indentation, numbering, and task state on blocks. */
-export const BaseListPlugin =
+export const ListPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseListPluginOptions>({
+  defineBuiltinPlugin<ListPluginOptions>({
     build: ({ options }) => [
       provide(capabilityFacet, {
         createSessionState: (host) => {
@@ -403,5 +403,5 @@ export const BaseListPlugin =
       inputRules: undefined,
       targetPlugins: undefined,
     },
-    requires: [BaseIndentPlugin, BaseParagraphPlugin],
+    requires: [IndentPlugin, BaseParagraphPlugin],
   });

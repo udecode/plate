@@ -4,7 +4,7 @@ import {
   type DropIndicator,
   subscribeDropIndicator,
   readDropIndicator,
-} from '../../../dom';
+} from '../../../dom/drag-registry';
 import { NOOP } from '../../../react/dom-state';
 import { ViewEditableContext } from '../../../react/plate-view';
 import { useOptionalEditor as useCoreOptionalEditor } from '../../../react/primitives';

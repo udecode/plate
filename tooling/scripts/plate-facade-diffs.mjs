@@ -29,7 +29,7 @@ export const PLATE_FACADE_DIFFS = {
   },
   'platejs/react': {
     rebound: [
-      'EditorContent',
+      'PlateView',
       'EditorRoot',
       'createEditor',
       'definePlugin',

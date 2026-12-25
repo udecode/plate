@@ -16,7 +16,7 @@ import {
   type Point,
   selectionGet,
 } from '../../../core';
-import type { MountedBlockSlotView, MountedEditorHandle } from '../../../dom';
+import type { MountedEditorHandle } from '../../../dom';
 import {
   createViewportRect,
   cutViewportRect,
@@ -29,6 +29,7 @@ import {
   orderedSelectionPoints,
 } from '../../../dom/input-helpers';
 import { toDOMPoint } from '../../../dom/reconciler';
+import type { MountedBlockSlotView } from '../../../dom/types';
 import {
   DOCUMENT_TO_INACTIVE_SEL_COORDINATOR,
   type InactiveSelectionCoordinator,

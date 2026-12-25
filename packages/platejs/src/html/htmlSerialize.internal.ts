@@ -4,8 +4,6 @@ import {
   type DocumentValue as EditorDocumentValue,
   type Editor,
   type ElementNode as EditorElement,
-  escapeHtmlAttr,
-  escapeHtmlText,
   getNodeAt,
   type Path,
   type RootKey,
@@ -14,6 +12,7 @@ import {
   isElementNode,
   isTextNode,
 } from '../core';
+import { escapeHtmlAttr, escapeHtmlText } from '../core/render-values';
 import {
   isSafeStyleAttribute,
   isSafeStyleValue,

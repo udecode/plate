@@ -66,53 +66,50 @@ import {
   xmlTextContent,
 } from '../src/docx/internal/xmlTree';
 import {
-  BaseCommentsPlugin,
+  CommentsPlugin,
   commentsApplyRemote,
   commentsGetThreads,
   encodeCommentAnchor,
 } from '../src/features/comments';
-import { BaseFieldPlugin } from '../src/features/field';
+import { FieldPlugin } from '../src/features/field';
 import {
-  BaseFootnoteDefinitionPlugin,
-  BaseFootnotePlugin,
+  FootnoteDefinitionPlugin,
+  FootnotePlugin,
 } from '../src/features/footnote';
-import { BaseLockPlugin } from '../src/features/lock';
+import { LockPlugin } from '../src/features/lock';
+import { EquationPlugin, InlineEquationPlugin } from '../src/features/math';
+import { ImagePlugin } from '../src/features/media';
+import { MentionPlugin } from '../src/features/mention';
+import { TablePlugin } from '../src/features/table';
+import { TocPlugin } from '../src/features/toc';
 import {
-  BaseEquationPlugin,
-  BaseInlineEquationPlugin,
-} from '../src/features/math';
-import { BaseImagePlugin } from '../src/features/media';
-import { BaseMentionPlugin } from '../src/features/mention';
-import { BaseTablePlugin } from '../src/features/table';
-import { BaseTocPlugin } from '../src/features/toc';
-import {
-  BasePaginationPlugin,
+  PaginationPlugin,
   paginationGetPage,
   paginationSetPage,
 } from '../src/pagination';
 import {
-  BaseBlockquotePlugin,
-  BaseBoldPlugin,
-  BaseCodeBlockPlugin,
-  BaseCodePlugin,
-  BaseFontBackgroundColorPlugin,
-  BaseFontColorPlugin,
-  BaseFontSizePlugin,
-  BaseHeadingPlugin,
-  BaseHighlightPlugin,
-  BaseHorizontalRulePlugin,
-  BaseIndentPlugin,
-  BaseItalicPlugin,
-  BaseKbdPlugin,
-  BaseLineHeightPlugin,
-  BaseLinkPlugin,
-  BaseListPlugin,
-  BasePageFlowPlugin,
-  BaseParagraphPlugin,
-  BaseScriptPlugin,
-  BaseStrikethroughPlugin,
-  BaseTextAlignPlugin,
-  BaseUnderlinePlugin,
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  FontBackgroundColorPlugin,
+  FontColorPlugin,
+  FontSizePlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  HorizontalRulePlugin,
+  IndentPlugin,
+  ItalicPlugin,
+  KbdPlugin,
+  LineHeightPlugin,
+  LinkPlugin,
+  ListPlugin,
+  PageFlowPlugin,
+  ParagraphPlugin,
+  ScriptPlugin,
+  StrikethroughPlugin,
+  TextAlignPlugin,
+  UnderlinePlugin,
   createEditor,
   createView,
   definePlugin,
@@ -121,33 +118,33 @@ import {
 } from '../src/subpaths/root';
 
 const FULL_PLUGINS = [
-  BaseParagraphPlugin,
-  BaseHeadingPlugin,
-  BaseBlockquotePlugin,
-  BaseCodeBlockPlugin,
-  BaseHorizontalRulePlugin,
-  BaseImagePlugin,
-  BaseBoldPlugin,
-  BaseItalicPlugin,
-  BaseUnderlinePlugin,
-  BaseStrikethroughPlugin,
-  BaseCodePlugin,
-  BaseKbdPlugin,
-  BaseScriptPlugin,
-  BaseHighlightPlugin,
-  BaseFontColorPlugin,
-  BaseFontBackgroundColorPlugin,
-  BaseLineHeightPlugin,
-  BaseTextAlignPlugin,
-  BaseIndentPlugin,
-  BaseListPlugin,
-  BaseLinkPlugin,
-  BaseTablePlugin,
-  BaseTocPlugin,
-  BaseEquationPlugin,
-  BaseInlineEquationPlugin,
-  BaseFootnotePlugin,
-  BaseFootnoteDefinitionPlugin,
+  ParagraphPlugin,
+  HeadingPlugin,
+  BlockquotePlugin,
+  CodeBlockPlugin,
+  HorizontalRulePlugin,
+  ImagePlugin,
+  BoldPlugin,
+  ItalicPlugin,
+  UnderlinePlugin,
+  StrikethroughPlugin,
+  CodePlugin,
+  KbdPlugin,
+  ScriptPlugin,
+  HighlightPlugin,
+  FontColorPlugin,
+  FontBackgroundColorPlugin,
+  LineHeightPlugin,
+  TextAlignPlugin,
+  IndentPlugin,
+  ListPlugin,
+  LinkPlugin,
+  TablePlugin,
+  TocPlugin,
+  EquationPlugin,
+  InlineEquationPlugin,
+  FootnotePlugin,
+  FootnoteDefinitionPlugin,
 ] as const;
 
 const REVIEW_PLUGINS = [...FULL_PLUGINS, AuthoredPlugin] as const;
@@ -1009,7 +1006,7 @@ const checkCommentsRoundTrip = async (
 
           const commentEditor = createEditor({
             initialValue: imported.document,
-            plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+            plugins: [...FULL_PLUGINS, CommentsPlugin],
           });
           const adapted = fromDocxComments(commentEditor, imported.comments);
 
@@ -1265,7 +1262,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       expectedFeature: 'code-block',
       name: 'missing codeBlock plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [
         {
           children: [{ text: 'const x = 1;' }],
@@ -1277,7 +1274,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       expectedCode: 'resource-omitted',
       expectedFeature: 'image',
       name: 'missing image plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [
         {
           alt: 'Sample',
@@ -1293,7 +1290,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       expectedFeature: 'footnote',
       name: 'missing footnote plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [
         {
           children: [
@@ -1312,7 +1309,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       expectedFeature: 'link',
       name: 'missing link plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [
         {
           children: [
@@ -1329,7 +1326,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       expectedFeature: 'table',
       name: 'missing table plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [
         {
           children: [
@@ -1352,13 +1349,13 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       expectedFeature: 'heading',
       name: 'missing heading plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [{ children: [{ text: 'Title' }], level: 1, type: 'heading' }],
     },
     {
       expectedFeature: 'quote',
       name: 'missing blockquote plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [
         {
           children: [{ children: [{ text: 'Quoted' }], type: 'paragraph' }],
@@ -1369,7 +1366,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       expectedFeature: 'horizontal-rule',
       name: 'missing horizontalRule plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [
         { children: [{ text: 'Above' }], type: 'paragraph' },
         { children: [{ text: '' }], type: 'horizontalRule' },
@@ -1379,7 +1376,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     {
       expectedFeature: 'toc',
       name: 'missing toc plugin',
-      omittedPlugins: [BaseParagraphPlugin, BaseHeadingPlugin],
+      omittedPlugins: [ParagraphPlugin, HeadingPlugin],
       value: [
         { children: [{ text: '' }], type: 'toc' },
         { children: [{ text: 'Section' }], level: 1, type: 'heading' },
@@ -1389,7 +1386,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       expectedCode: 'property-dropped',
       expectedFeature: 'line-height',
       name: 'missing lineHeight plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [
         { children: [{ text: 'Spaced' }], lineHeight: 1.5, type: 'paragraph' },
       ],
@@ -1398,7 +1395,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       expectedCode: 'property-dropped',
       expectedFeature: 'indent',
       name: 'missing indent plugin',
-      omittedPlugins: [BaseParagraphPlugin],
+      omittedPlugins: [ParagraphPlugin],
       value: [
         { children: [{ text: 'Indented' }], indent: 2, type: 'paragraph' },
       ],
@@ -1987,7 +1984,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     initialValue: {
       children: [{ children: [{ text: 'Annotated line' }], type: 'paragraph' }],
     },
-    plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+    plugins: [...FULL_PLUGINS, CommentsPlugin],
   });
   const seededComments = fromDocxComments(commentEditor, [
     {
@@ -2032,7 +2029,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
   const commentReimport = await importDocx(commentExport.blob, {
-    plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+    plugins: [...FULL_PLUGINS, CommentsPlugin],
   });
 
   if (!commentReimport.ok || commentReimport.comments.length !== 1) {
@@ -2040,7 +2037,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   }
   const commentTargetEditor = createEditor({
     initialValue: commentReimport.document,
-    plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+    plugins: [...FULL_PLUGINS, CommentsPlugin],
   });
   const adaptedBack = fromDocxComments(
     commentTargetEditor,
@@ -2699,7 +2696,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         type: 'paragraph',
       },
     ],
-    plugins: [BaseParagraphPlugin, BaseBoldPlugin, MarkableBadgePlugin],
+    plugins: [ParagraphPlugin, BoldPlugin, MarkableBadgePlugin],
   });
   const badgeExport = await exportDocx(badgeEditor, {
     lossPolicy: 'reject',
@@ -2726,7 +2723,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   }
 
   // 17. Authored format time-bomb (locked: true on accepted) rejected, while real locked reviewed blocks round-trip under reject.
-  const lockPlugins = [...REVIEW_PLUGINS, BaseLockPlugin];
+  const lockPlugins = [...REVIEW_PLUGINS, LockPlugin];
   const timeBombBlob = await craftSmuggledReviewDocx(
     [{ children: [{ text: 'Plain line' }], type: 'paragraph' }],
     [
@@ -2870,7 +2867,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  // 19. BaseImagePlugin (object: true, non-void) deletion, duplication, and two-image URL swap in customXml must be rejected.
+  // 19. ImagePlugin (object: true, non-void) deletion, duplication, and two-image URL swap in customXml must be rejected.
   const imgDataUrlA =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   const imgDataUrlB =
@@ -3167,7 +3164,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         { children: [{ text: 'Short' }], type: 'paragraph' },
       ],
     },
-    plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+    plugins: [...FULL_PLUGINS, CommentsPlugin],
     userId: 'alice',
   });
   const replyOriginals = fromDocxComments(replyEditor, [
@@ -3445,7 +3442,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  // 25. Captioned BaseImagePlugin with pending caption edit must pass strict review export -> import round-trip.
+  // 25. Captioned ImagePlugin with pending caption edit must pass strict review export -> import round-trip.
   const captionedImgEditor = createEditor({
     initialValue: {
       children: [
@@ -3922,7 +3919,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       'Expected zero-revision script mark smuggling to fail lossPolicy: reject.'
     );
   }
-  const fontSizePlugins = [...REVIEW_PLUGINS, BaseFontSizePlugin] as const;
+  const fontSizePlugins = [...REVIEW_PLUGINS, FontSizePlugin] as const;
   const fontSizeSmuggleBlob = await craftSmuggledReviewDocx(
     [{ children: [{ text: 'Hidden clause' }], type: 'paragraph' }],
     [
@@ -4344,7 +4341,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  const eqCommentPlugins = [...REVIEW_PLUGINS, BaseCommentsPlugin] as const;
+  const eqCommentPlugins = [...REVIEW_PLUGINS, CommentsPlugin] as const;
   const eqCommentEd = createEditor({
     initialValue: {
       children: [
@@ -7023,17 +7020,11 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     // F5: Listed blockEquation latex edit and listed captioned blockImage width resize pass strict round-trip.
     {
-      const listedVoidTargets = [
-        BaseParagraphPlugin,
-        BaseEquationPlugin,
-        BaseImagePlugin,
-      ];
+      const listedVoidTargets = [ParagraphPlugin, EquationPlugin, ImagePlugin];
       const listedVoidPlugins = [
-        ...REVIEW_PLUGINS.filter(
-          (p) => p !== BaseIndentPlugin && p !== BaseListPlugin
-        ),
-        BaseIndentPlugin.configure({ targetPlugins: listedVoidTargets }),
-        BaseListPlugin.configure({ targetPlugins: listedVoidTargets }),
+        ...REVIEW_PLUGINS.filter((p) => p !== IndentPlugin && p !== ListPlugin),
+        IndentPlugin.configure({ targetPlugins: listedVoidTargets }),
+        ListPlugin.configure({ targetPlugins: listedVoidTargets }),
       ];
       const listedEq = createEditor({
         initialValue: [
@@ -8902,8 +8893,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
 
     // Case 65: Editable Word dynamic fields (PAGE, NUMPAGES, REF, MERGEFIELD, DATE, SEQ)
-    // round-trip strictly on BaseFieldPlugin via w:fldSimple and w:fldChar.
-    const fieldPlugins65 = [...REVIEW_PLUGINS, BaseFieldPlugin];
+    // round-trip strictly on FieldPlugin via w:fldSimple and w:fldChar.
+    const fieldPlugins65 = [...REVIEW_PLUGINS, FieldPlugin];
     const fieldEd65 = createEditor({
       initialValue: [
         {
@@ -9022,10 +9013,10 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // Case 66: Modern Word comment @mentions and w16cex reactions round-trip cleanly with retainSource.
   {
     const mentionPlugins66 = [
-      BaseParagraphPlugin,
-      BaseLinkPlugin,
-      BaseMentionPlugin,
-      BaseCommentsPlugin,
+      ParagraphPlugin,
+      LinkPlugin,
+      MentionPlugin,
+      CommentsPlugin,
     ];
     const ed66 = createEditor({
       initialValue: [
@@ -9165,14 +9156,14 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  // Case 67: Unified BasePaginationPlugin <-> platejs/docx multi-section layout (portrait + landscape,
+  // Case 67: Unified PaginationPlugin <-> platejs/docx multi-section layout (portrait + landscape,
   // 2-column w:cols, editable header/footer named roots with dynamic fields and tracked changes).
   {
     const layoutPlugins67 = [
       AuthoredPlugin,
-      BaseParagraphPlugin,
-      BaseFieldPlugin,
-      BasePaginationPlugin,
+      ParagraphPlugin,
+      FieldPlugin,
+      PaginationPlugin,
     ];
     const ed67 = createEditor({
       initialValue: {
@@ -9289,7 +9280,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   {
     const base68 = await exportDocx(
       { children: [{ children: [{ text: 'Body' }], type: 'paragraph' }] },
-      { plugins: [BaseParagraphPlugin], projection: 'proposed' }
+      { plugins: [ParagraphPlugin], projection: 'proposed' }
     );
 
     if (!base68.ok) throw new Error('Case 68 base export failed.');
@@ -9329,7 +9320,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     const customHdrBlob = await writeDocxPackage(entries68);
     const imp68 = await importDocx(customHdrBlob, {
       lossPolicy: 'allow',
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
       retainSource: true,
     });
 
@@ -9338,7 +9329,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
     const ed68 = createEditor({
       initialValue: imp68.document,
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
     });
     const acc68 = await exportDocx(ed68, {
       projection: 'accepted',
@@ -9384,7 +9375,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     msdtEntries.set('word/_rels/document.xml.rels', msdtRels);
     const msdtImp = await importDocx(await writeDocxPackage(msdtEntries), {
       lossPolicy: 'allow',
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
       retainSource: true,
     });
 
@@ -9396,7 +9387,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // Case 69: Retained source + edited setPage & header/footer edits apply cleanly (never reverted),
   // AND multi-section layout does not leak Section 0 columns/titlePg/size onto Section 1.
   {
-    const plugins69 = [BaseParagraphPlugin, BasePaginationPlugin];
+    const plugins69 = [ParagraphPlugin, PaginationPlugin];
     const ed69 = createEditor({
       initialValue: {
         children: [
@@ -9524,7 +9515,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   {
     const base70 = await exportDocx(
       { children: [{ children: [{ text: 'Intro' }], type: 'paragraph' }] },
-      { plugins: [BaseParagraphPlugin], projection: 'proposed' }
+      { plugins: [ParagraphPlugin], projection: 'proposed' }
     );
 
     if (!base70.ok) throw new Error('Case 70 base export failed.');
@@ -9545,7 +9536,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     entries70.set('word/document.xml', complexXml);
     const imp70 = await importDocx(await writeDocxPackage(entries70), {
       lossPolicy: 'reject',
-      plugins: [BaseParagraphPlugin, BaseFieldPlugin],
+      plugins: [ParagraphPlugin, FieldPlugin],
     });
 
     if (!imp70.ok) {
@@ -9564,7 +9555,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
             'header:*': [{ children: [{ text: 'Bad' }], type: 'paragraph' }],
           },
         },
-        plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+        plugins: [ParagraphPlugin, PaginationPlugin],
       });
       wildcardAccepted = true;
     } catch {
@@ -9580,10 +9571,10 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // and forged authored-events author rejected by verifyRestoredReview.
   {
     const plugins71 = [
-      BaseParagraphPlugin,
-      BaseBoldPlugin,
-      BasePaginationPlugin,
-      BaseCommentsPlugin,
+      ParagraphPlugin,
+      BoldPlugin,
+      PaginationPlugin,
+      CommentsPlugin,
       AuthoredPlugin,
     ];
     const ed71 = createEditor({
@@ -9776,9 +9767,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // (d) default paragraph style w:default="1" w:vanish never leaks in non-review exports.
   {
     const plugins72 = [
-      BaseParagraphPlugin,
-      BaseFieldPlugin,
-      BasePaginationPlugin,
+      ParagraphPlugin,
+      FieldPlugin,
+      PaginationPlugin,
       AuthoredPlugin,
     ];
     const ed72 = createEditor({
@@ -9845,7 +9836,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           ],
         },
       },
-      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+      plugins: [ParagraphPlugin, PaginationPlugin],
     });
 
     paginationSetPage(ed72b, {
@@ -9867,14 +9858,14 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     if (!exp72b.ok) throw new Error('Case 72b multi-break export failed.');
     const imp72b = await importDocx(exp72b.blob, {
       lossPolicy: 'reject',
-      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+      plugins: [ParagraphPlugin, PaginationPlugin],
     });
 
     if (!imp72b.ok) throw new Error('Case 72b multi-break import failed.');
     const page72b = paginationGetPage(
       createEditor({
         initialValue: imp72b.document,
-        plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+        plugins: [ParagraphPlugin, PaginationPlugin],
       })
     );
     const marginsOrder = page72b.sections?.map((s) => s.margins);
@@ -9897,7 +9888,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           { children: [{ text: 'Visible clause' }], type: 'paragraph' },
         ],
       },
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
     });
     const base72d = await exportDocx(ed72d, { projection: 'proposed' });
 
@@ -9931,7 +9922,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
     const imp72d = await importDocx(await writeDocxPackage(entries72d), {
       lossPolicy: 'allow',
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
       retainSource: true,
     });
 
@@ -9940,7 +9931,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
     const ed72dEdit = createEditor({
       initialValue: imp72d.document,
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
     });
 
     for (const proj of ['accepted', 'proposed'] as const) {
@@ -9981,11 +9972,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // (d) pageNumber: true with footerRoots.default emits zero unreferenced footerGenerated.xml.
   {
     const dec73 = new TextDecoder();
-    const plugins73 = [
-      BaseParagraphPlugin,
-      BasePaginationPlugin,
-      AuthoredPlugin,
-    ];
+    const plugins73 = [ParagraphPlugin, PaginationPlugin, AuthoredPlugin];
 
     // (a) docDefaults vanish overridden by Normal vanish="0" + DefaultParagraphFont
     const ed73a = createEditor({
@@ -9994,7 +9981,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           { children: [{ text: 'Visible override' }], type: 'paragraph' },
         ],
       },
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
     });
     const seed73a = await exportDocx(ed73a, { projection: 'proposed' });
 
@@ -10018,7 +10005,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
     const imp73a = await importDocx(await writeDocxPackage(entries73a), {
       lossPolicy: 'allow',
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
       retainSource: true,
     });
 
@@ -10027,7 +10014,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
     const ed73aEdit = createEditor({
       initialValue: imp73a.document,
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
     });
     const out73a = await exportDocx(ed73aEdit, {
       projection: 'proposed',
@@ -10271,7 +10258,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           ],
         },
       },
-      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+      plugins: [ParagraphPlugin, PaginationPlugin],
     });
 
     paginationSetPage(ed73d, {
@@ -10302,9 +10289,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // partial 3-level outline, redundant listStyle + listLevels) and fail-closed forgery check.
   {
     const listReviewPlugins = [
-      BaseParagraphPlugin,
-      BaseIndentPlugin,
-      BaseListPlugin,
+      ParagraphPlugin,
+      IndentPlugin,
+      ListPlugin,
       AuthoredPlugin,
     ];
     const insMark = [
@@ -10477,10 +10464,10 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // survive review round-trip while forged >1px shifts fail closed.
   {
     const layoutReviewPlugins = [
-      BaseParagraphPlugin,
-      BaseIndentPlugin,
-      BaseLineHeightPlugin,
-      BasePageFlowPlugin,
+      ParagraphPlugin,
+      IndentPlugin,
+      LineHeightPlugin,
+      PageFlowPlugin,
       AuthoredPlugin,
     ];
     const insMark = [
@@ -10588,9 +10575,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // and remapped sibling harmonizes listLevels without splitting.
   {
     const listPlugins = [
-      BaseParagraphPlugin,
-      BaseIndentPlugin,
-      BaseListPlugin,
+      ParagraphPlugin,
+      IndentPlugin,
+      ListPlugin,
       AuthoredPlugin,
     ];
     const insMark = [
@@ -10655,7 +10642,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           { children: [{ text: 'Confidential memo' }], type: 'paragraph' },
         ],
       },
-      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+      plugins: [ParagraphPlugin, PaginationPlugin],
     });
     const exp77 = await exportDocx(ed77, {
       lineNumbers: { enabled: true, restart: 'newPage', start: 1, step: 5 },
@@ -10678,7 +10665,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
     const imp77 = await importDocx(await exp77.blob.arrayBuffer(), {
       lossPolicy: 'reject',
-      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+      plugins: [ParagraphPlugin, PaginationPlugin],
       retainSource: true,
     });
 
@@ -10700,7 +10687,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     imp77.source.dispose();
   }
 
-  // Case 78: Unclaimed tabStops emit a property-dropped('tab-stops') warning when BaseIndentPlugin is absent.
+  // Case 78: Unclaimed tabStops emit a property-dropped('tab-stops') warning when IndentPlugin is absent.
   {
     const ed78 = createEditor({
       initialValue: {
@@ -10712,7 +10699,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           },
         ],
       },
-      plugins: [BaseParagraphPlugin, BaseIndentPlugin],
+      plugins: [ParagraphPlugin, IndentPlugin],
     });
     const exp78 = await exportDocx(ed78, {
       lossPolicy: 'reject',
@@ -10722,7 +10709,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     if (!exp78.ok) throw new Error('Case 78 export failed.');
     const imp78 = await importDocx(await exp78.blob.arrayBuffer(), {
       lossPolicy: 'reject',
-      plugins: [BaseParagraphPlugin],
+      plugins: [ParagraphPlugin],
     });
 
     if (!imp78.ok) throw new Error('Case 78 import failed.');

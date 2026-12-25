@@ -1,7 +1,6 @@
 import {
   blocksInsert,
   CodeBlockToggle,
-  compileHtmlToNodes,
   Delete,
   type Descendant,
   domElementSpecFacet,
@@ -51,6 +50,7 @@ import { defineBuiltinPlugin } from '../../core/plugin';
 import type { BaseInputRule } from '../../core/public-types';
 import { getTxDraft } from '../../core/tx-internal';
 import type { FeatureStage } from '../../dom/input/features';
+import { compileHtmlToNodes } from '../../html/html-parse';
 import {
   blockRuns,
   type BlockUpsertOptions,

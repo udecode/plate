@@ -50,7 +50,7 @@ Summary 的 `level` 属性支持 `1` 到 `6`；不设置时显示为普通标题
 安装 `HeadingPlugin` 后，可以在格式菜单或斜杠菜单中选择标题、使用标题快捷键，或在标题中输入 Markdown 标题前缀。同一菜单中的 Text 会移除等级。无界面调用如下：
 
 ```tsx
-import { BaseHeadingPlugin, blocksReset, headingSetLevel } from 'platejs';
+import { HeadingPlugin, blocksReset, headingSetLevel } from 'platejs';
 
 headingSetLevel(editor, 2);
 editor.update((tx) => blocksReset(tx, { unset: ['level'] }));
@@ -136,14 +136,14 @@ const editor = createEditor({
 
 ### 添加无界面支持
 
-服务端转换和序列化只需要 `BaseDetailsPlugin`：
+服务端转换和序列化只需要 `DetailsPlugin`：
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseDetailsPlugin } from 'platejs/details';
+import { DetailsPlugin } from 'platejs/details';
 
 const editor = createEditor({
-  plugins: [BaseDetailsPlugin],
+  plugins: [DetailsPlugin],
 });
 ```
 
@@ -192,7 +192,7 @@ detailsToggle(editor);
 
 每个视图都有自己的展开状态。在一个视图中展开或折叠 Details 节点，不会影响其他视图。该状态保存在插件的 [view store](/docs/plugin-context#view-state) 中，使用 `NodeKey`，而不是序列化的元素属性。
 
-每个 `EditorRoot` 是一个视图。同一个 `EditorRoot` 中的 `EditorContent` 共享它的视图，因此共享同一个光标和同一份展开状态。同一个编辑器上的两个 `EditorRoot` 是两个视图，各自有自己的光标和展开的区块。
+每个 `EditorRoot` 是一个视图。同一个 `EditorRoot` 中的 `PlateView` 共享它的视图，因此共享同一个光标和同一份展开状态。同一个编辑器上的两个 `EditorRoot` 是两个视图，各自有自己的光标和展开的区块。
 
 通过 `useEditor()` 返回的视图编辑器读取和更新展开状态：
 
@@ -213,14 +213,14 @@ const revealed = detailsReveal(editor, target);
 组件使用 [`useViewStore`](/docs/api/core#useviewstore) 订阅自己所在视图的展开状态：
 
 ```tsx title="details-toggle.tsx" showLineNumbers
-import { BaseDetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs/details';
+import { DetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs/details';
 import { useEditor, useViewStore } from 'platejs/react';
 
 export function DetailsToggle({ element }: { element: DetailsElement }) {
   const editor = useEditor();
   const detailsKey = editor.key(element);
   const open = useViewStore(
-    BaseDetailsPlugin,
+    DetailsPlugin,
     (state) => detailsKey !== undefined && state.openKeys.has(detailsKey)
   );
 
@@ -268,11 +268,11 @@ HTML 按浏览器的规则确定标题。第一个 `<summary>` 子元素无论�
 
 ## 插件
 
-### `BaseDetailsPlugin`
+### `DetailsPlugin`
 
 为 `details` 节点提供无界面 schema、编解码器、按视图保存的展开状态、转换，以及 Enter、Backspace 和 Delete 行为。
 
-### `BaseDetailsSummaryPlugin`
+### `DetailsSummaryPlugin`
 
 为持久化的 `summary` 节点类型提供无界面文本块 schema 和编解码器。
 

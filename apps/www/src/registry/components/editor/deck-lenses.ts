@@ -1,9 +1,4 @@
-import {
-  type Editor,
-  type EditorLens,
-  type EditorRuntimeCarrier,
-  defineLens,
-} from 'platejs';
+import type { Editor } from 'platejs';
 import {
   type DeckSlide,
   type DeckSlideLensTarget,
@@ -11,6 +6,7 @@ import {
   getDeckSlideKey,
   selectDeckSlideRootIndices,
 } from 'platejs/deck';
+import { type EditorLens, defineLens } from 'platejs/lens';
 import {
   type DocId,
   type DocUrl,
@@ -131,7 +127,7 @@ export function createDeckSlideExcerpt(
  * from one or more documents in a `Workspace`.
  */
 export function createDeckMultiBuffer<
-  TSourceEditor extends EditorRuntimeCarrier = Editor,
+  TSourceEditor extends Editor = Editor,
   TCompositeEditor extends Editor = Editor,
 >(
   workspace: Workspace<TSourceEditor>,

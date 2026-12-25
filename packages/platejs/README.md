@@ -30,7 +30,7 @@ Import core and standard plugins from `platejs` (headless) or `platejs/react` (c
 import type { Value } from 'platejs';
 import {
   BoldPlugin,
-  EditorContent,
+  PlateView,
   EditorRoot,
   ItalicPlugin,
   UnderlinePlugin,
@@ -56,7 +56,7 @@ export function MyEditor() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent placeholder="Start typing..." />
+      <PlateView placeholder="Start typing..." />
     </EditorRoot>
   );
 }
@@ -76,7 +76,7 @@ boldToggle(editor);
 | Entrypoint | Purpose |
 | --- | --- |
 | `platejs` | Headless editor runtime, `createEditor`, `definePlugin`, schemas, and standard base plugins |
-| `platejs/react` | React runtime (`EditorRoot`, `EditorContent`, `useCreateEditor`) and standard React plugins |
+| `platejs/react` | React runtime (`EditorRoot`, `PlateView`, `useCreateEditor`) and standard React plugins |
 | `platejs/static` | Server-safe static rendering without React client hooks |
 | `platejs/markdown`, `platejs/html` | Markdown and HTML serialization and deserialization |
 | `platejs/docx`, `platejs/docx/paste` | Word DOCX import, export, and clipboard paste |

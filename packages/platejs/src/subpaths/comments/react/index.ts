@@ -29,7 +29,7 @@ import {
   valueGet,
 } from '../../../core';
 import {
-  BaseCommentsPlugin,
+  CommentsPlugin as CoreCommentsPlugin,
   commentsActiveIds,
   commentsAnchors,
   commentsAttachment,
@@ -447,16 +447,15 @@ const clearActiveForViewRoot = (editor: Editor): void => {
   commentsSetActive(editor, remaining);
 };
 
-export { BaseCommentsPlugin };
 /** React plugin for anchored inline comment threads and active selection state. */
 export const CommentsPlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseCommentsPlugin, () => [
+  withReactExtensions(CoreCommentsPlugin, () => [
     provideViewFeature(nodeViews()),
     provide(slotFacet, {
       component: runtimeDecoratorOps,
       name: 'runtimeDecorators',
-      pluginKey: BaseCommentsPlugin.key,
+      pluginKey: CoreCommentsPlugin.key,
     }),
     provide(domEventFacet, {
       on: createCommentPointerHandlers({
@@ -474,9 +473,9 @@ export const CommentsPlugin =
           commentsSetActive(editor, ids);
         },
       }),
-      pluginKey: BaseCommentsPlugin.key,
+      pluginKey: CoreCommentsPlugin.key,
     }),
-    keymap(BaseCommentsPlugin.key, {
+    keymap(CoreCommentsPlugin.key, {
       comment: {
         handler: ({ editor }: { readonly editor: Editor }) =>
           commentsBegin(editor),
@@ -797,7 +796,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
     };
 
     let threads: readonly CommentThread[] = [];
-    const hasComments = Boolean(hasPlugin(editor, BaseCommentsPlugin));
+    const hasComments = Boolean(hasPlugin(editor, CoreCommentsPlugin));
     if (hasComments) {
       try {
         threads = commentsGetThreads(editor);
@@ -997,7 +996,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
       let unsubSnap: (() => void) | null = null;
       let unsubAnchors: (() => void) | null = null;
       let unsubAuthored: (() => void) | null = null;
-      if (hasPlugin(editor, BaseCommentsPlugin)) {
+      if (hasPlugin(editor, CoreCommentsPlugin)) {
         try {
           unsubAttachments = commentsSubscribeAttachments(editor, refresh);
           unsubThreads = commentsSubscribeThreads(editor, refresh);
@@ -1145,7 +1144,7 @@ export function useCommentThread(
       if (!editor) return emptySubscribe(onChange);
       let unsubThreads: (() => void) | null = null;
       let unsubSnap: (() => void) | null = null;
-      if (hasPlugin(editor, BaseCommentsPlugin)) {
+      if (hasPlugin(editor, CoreCommentsPlugin)) {
         try {
           unsubThreads = commentsSubscribeThreads(editor, onChange);
           unsubSnap = commentsSubscribeSnapshot(editor, onChange);
@@ -1171,7 +1170,7 @@ export function useCommentThread(
   );
   const getSnapshot = useCallback(() => {
     if (!editor || !id || !isSafeObjectKey(id)) return undefined;
-    if (hasPlugin(editor, BaseCommentsPlugin)) {
+    if (hasPlugin(editor, CoreCommentsPlugin)) {
       try {
         const val = commentsGetThread(editor, id);
         return isValidCommentThread(val) ? val : undefined;
@@ -1205,7 +1204,7 @@ export function useOpenCommentThreadIds(): readonly string[] {
       };
       let unsubThreads: (() => void) | null = null;
       let unsubSnap: (() => void) | null = null;
-      if (hasPlugin(editor, BaseCommentsPlugin)) {
+      if (hasPlugin(editor, CoreCommentsPlugin)) {
         try {
           unsubThreads = commentsSubscribeThreads(editor, refresh);
           unsubSnap = commentsSubscribeSnapshot(editor, refresh);
@@ -1237,7 +1236,7 @@ export function useOpenCommentThreadIds(): readonly string[] {
       return cached.ids;
     }
     let threads: readonly CommentThread[] = [];
-    if (hasPlugin(editor, BaseCommentsPlugin)) {
+    if (hasPlugin(editor, CoreCommentsPlugin)) {
       try {
         threads = commentsGetThreads(editor);
       } catch {
@@ -1270,7 +1269,7 @@ export function useActiveCommentIds(): readonly string[] {
 
   const subscribe = useCallback(
     (onChange: () => void) => {
-      if (!editor || !hasPlugin(editor, BaseCommentsPlugin)) {
+      if (!editor || !hasPlugin(editor, CoreCommentsPlugin)) {
         return emptySubscribe(onChange);
       }
       try {
@@ -1283,7 +1282,7 @@ export function useActiveCommentIds(): readonly string[] {
   );
 
   const getSnapshot = useCallback(() => {
-    if (!editor || !hasPlugin(editor, BaseCommentsPlugin)) {
+    if (!editor || !hasPlugin(editor, CoreCommentsPlugin)) {
       return EMPTY_STRING_IDS;
     }
     try {
@@ -1310,7 +1309,7 @@ export function usePendingComment(): PendingComment | null {
       if (!editor) return emptySubscribe(onChange);
       const unsubEd = editor.subscribe(onChange);
       let unsubComments: (() => void) | null = null;
-      if (hasPlugin(editor, BaseCommentsPlugin)) {
+      if (hasPlugin(editor, CoreCommentsPlugin)) {
         try {
           unsubComments = commentsSubscribeSnapshot(editor, onChange);
         } catch {
@@ -1326,7 +1325,7 @@ export function usePendingComment(): PendingComment | null {
   );
 
   const getSnapshot = useCallback((): PendingComment | null => {
-    if (!editor || !hasPlugin(editor, BaseCommentsPlugin)) {
+    if (!editor || !hasPlugin(editor, CoreCommentsPlugin)) {
       return null;
     }
     try {

@@ -136,7 +136,7 @@ Open the toolbar comments counter (**All comments**) or select text and click **
 
 Set `readOnly` on both `EditorRoot` and `Editor` to prevent document edits. Comment permissions remain an application decision; this example permits new comments and replies.
 
-For static rendering, configure `BaseCommentsPlugin` with `commentDecorationAttributes` from the copied `comment-static` item, then pass the editor to `EditorStatic`. Install those items when adding a static view:
+For static rendering, configure `CommentsPlugin` with `commentDecorationAttributes` from the copied `comment-static` item, then pass the editor to `EditorStatic`. Install those items when adding a static view:
 
 ```bash
 npx shadcn@latest add @plate/comment-static @plate/editor-static
@@ -307,13 +307,13 @@ For an explicit full-document import, construct the complete replacement editor 
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseCommentsPlugin, commentsApplyRemote } from 'platejs/comments';
+import { CommentsPlugin, commentsApplyRemote } from 'platejs/comments';
 
 const candidate = createEditor({
   initialValue: importedDocument,
   plugins: [
     ...documentPlugins,
-    BaseCommentsPlugin.configure({
+    CommentsPlugin.configure({
       initialState: {
         initialComments: null,
       },
@@ -419,10 +419,10 @@ commentsApplyRemote(editor, {
 
 #### Built-in CRDT sync
 
-Configure `CommentsPlugin` on the client editor and `BaseCommentsPlugin` on the `SyncServer` host editor with the same `storage: "crdt"` option:
+Configure `CommentsPlugin` on the client editor and `CommentsPlugin` on the `SyncServer` host editor with the same `storage: "crdt"` option:
 
 ```tsx
-import { BaseCommentsPlugin } from "platejs/comments";
+import { CommentsPlugin as CoreCommentsPlugin } from "platejs/comments";
 import { CommentsPlugin } from "platejs/comments/react";
 
 const clientComments = CommentsPlugin.configure({
@@ -431,7 +431,7 @@ const clientComments = CommentsPlugin.configure({
   },
 });
 
-const serverComments = BaseCommentsPlugin.configure({
+const serverComments = CoreCommentsPlugin.configure({
   initialState: {
     storage: "crdt",
   },
@@ -439,7 +439,7 @@ const serverComments = BaseCommentsPlugin.configure({
 ```
 
 - **Normalized CRDT record sets:** `storage: 'crdt'` declares two typed document record sets (`comment-threads` and `comment-messages` with `history: 'retain'` and `suggestWritable: true`). Concurrent replies, message edits, resolutions, and metadata updates converge automatically across synced editors.
-- **Schema parity and default isolation:** `storage: 'external'` stays the default with zero document record sets. When opting into `storage: 'crdt'`, configure `BaseCommentsPlugin` with `storage: 'crdt'` in the `SyncServer` host plugins so client and server schemas match.
+- **Schema parity and default isolation:** `storage: 'external'` stays the default with zero document record sets. When opting into `storage: 'crdt'`, configure `CommentsPlugin` with `storage: 'crdt'` in the `SyncServer` host plugins so client and server schemas match.
 - **Anchor freshness and authorization:** Local text edits refresh live CRDT anchors automatically so late joiners reattach cleanly, and anchor revisions fingerprint stored document content so comment record writes do not detach live anchors. Custom `mutate` adapters still run before CRDT record publication and roll back cleanly on refusal.
 
 ### Ownership
@@ -462,11 +462,11 @@ npm install platejs
 ```
 
 ```ts
-import { BaseParagraphPlugin, createEditor } from "platejs";
-import { BaseCommentsPlugin } from "platejs/comments";
+import { ParagraphPlugin, createEditor } from "platejs";
+import { CommentsPlugin } from "platejs/comments";
 
 const editor = createEditor({
-  plugins: [BaseParagraphPlugin, BaseCommentsPlugin.configure({
+  plugins: [ParagraphPlugin, CommentsPlugin.configure({
     initialState: {
       initialComments: { anchors: revision.commentAnchors, threads },
     },

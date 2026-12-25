@@ -89,7 +89,7 @@ export const createClientRuntimeProofSource = (rows) => {
 const ssrProofFactories = {
   'plate-html-server': ({ index, specifier }) => ({
     imports: [
-      `import { BaseParagraphPlugin as SsrParagraphPlugin${index} } from 'platejs';`,
+      `import { ParagraphPlugin as SsrParagraphPlugin${index} } from 'platejs';`,
       `import { parseHtml as parseSsrHtml${index} } from ${quoted(specifier)};`,
     ],
     proof: [
@@ -102,7 +102,7 @@ const ssrProofFactories = {
   }),
   'plate-static-html': ({ index, specifier }) => ({
     imports: [
-      `import { BaseParagraphPlugin as SsrParagraphPlugin${index}, createEditor as createSsrEditor${index} } from 'platejs';`,
+      `import { ParagraphPlugin as SsrParagraphPlugin${index}, createEditor as createSsrEditor${index} } from 'platejs';`,
       `import { renderStaticHtml as renderSsrHtml${index} } from ${quoted(specifier)};`,
     ],
     proof: [

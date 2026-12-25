@@ -1,13 +1,13 @@
 import {
-  BaseFootnoteDefinitionPlugin,
-  BaseFootnotePlugin,
+  FootnoteDefinitionPlugin,
+  FootnotePlugin,
   footnoteAnchor,
   footnoteLabel,
 } from 'platejs/footnote';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function FootnoteReferenceElementStatic(
-  props: EditorElementProps<typeof BaseFootnotePlugin>
+  props: EditorElementProps<typeof FootnotePlugin>
 ) {
   const { element } = props;
   const root = props.editor?.state.root;
@@ -37,7 +37,7 @@ export function FootnoteReferenceElementStatic(
 }
 
 export function FootnoteDefinitionElementStatic(
-  props: EditorElementProps<typeof BaseFootnoteDefinitionPlugin>
+  props: EditorElementProps<typeof FootnoteDefinitionPlugin>
 ) {
   const { element } = props;
   const root = props.editor?.state.root;
@@ -82,11 +82,11 @@ export function FootnoteDefinitionElementStatic(
 }
 
 export const BaseFootnoteKit = [
-  BaseFootnotePlugin.configure({
+  FootnotePlugin.configure({
     component: FootnoteReferenceElementStatic,
     initialState: { numbering: 'document' },
   }),
-  BaseFootnoteDefinitionPlugin.configure({
+  FootnoteDefinitionPlugin.configure({
     component: FootnoteDefinitionElementStatic,
   }),
 ];

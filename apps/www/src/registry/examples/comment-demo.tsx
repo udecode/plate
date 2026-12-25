@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { createEditor, provide, decorationFacet } from 'platejs';
-import { BaseCommentsPlugin, type SavedComments } from 'platejs/comments';
+import { CommentsPlugin, type SavedComments } from 'platejs/comments';
 import { EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
@@ -40,12 +40,12 @@ const reviewStaticEditor = createEditor({
   initialValue: basicSnapshot.document,
   plugins: [
     ...commentStaticKits,
-    BaseCommentsPlugin.configure({
+    CommentsPlugin.configure({
       initialState: { initialComments: basicSnapshot.comments },
     }),
     provide(decorationFacet, {
       decorate: { attributes: commentDecorationAttributes },
-      pluginKey: BaseCommentsPlugin.key,
+      pluginKey: CommentsPlugin.key,
     }),
   ],
 });

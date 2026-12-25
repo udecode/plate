@@ -212,7 +212,7 @@ const editor = createEditor({
 - 在 `EditorKit` 中，链接前后有空格或制表符，因为套件的 Markdown 或 HTML 粘贴会替换该行。开头的制表符或四个空格会成为代码块。
 
 如果剪贴板的 HTML 只包含该链接，即一个只有 `href` 属性、文本就是该 URL 的锚点，HTML 粘贴会去掉链接两侧的空格或制表符，链接会嵌入。
-引用、表格单元格、分栏或折叠内容中的空段落也会嵌入。在另一个根中，通过该根的视图（用 `createEditorView(editor, { root })` 创建）粘贴会嵌入到该根中；通过主编辑器粘贴到另一个根则保持为链接。
+引用、表格单元格、分栏或折叠内容中的空段落也会嵌入。在另一个根中，通过该根的视图（用 `createView(editor, { root })` 创建）粘贴会嵌入到该根中；通过主编辑器粘贴到另一个根则保持为链接。
 
 ### 标题
 
@@ -388,7 +388,7 @@ imageInsert(editor, {
 ### `UploadPlugin`
 
 管理持久化媒体草稿位和编辑器上传任务。`platejs/upload` 中的
-`BaseUploadPlugin` 拥有无 React 的相同状态机；React 插件还会按区块拖拽的放置规则放置拖入的文件。
+`UploadPlugin` 拥有无 React 的相同状态机；React 插件还会按区块拖拽的放置规则放置拖入的文件。
 
 <API name="UploadPlugin">
 <APIOptions type="UploadPluginState">
@@ -408,7 +408,7 @@ imageInsert(editor, {
 </API>
 
 React 版 `UploadPlugin` 会把拖入的文件放在指针所在区块的边缘，并遵循与[区块拖拽](/docs/dnd)相同的放置规则。被拒绝的拖放不会插入任何内容。
-只安装 `BaseUploadPlugin` 的编辑器会像粘贴一样处理拖入的文件，不经过放置规则和否决。
+只安装 `UploadPlugin` 的编辑器会像粘贴一样处理拖入的文件，不经过放置规则和否决。
 
 ## API
 
@@ -562,7 +562,7 @@ const inserted = await imageInsertUrl(editor, getUrlFromDialog, { caption: 'An o
 
 ## Registry Media UI
 
-`media-toolbar` 负责 URL 编辑、内联图片 `Alt text` 编辑、提交、取消和焦点恢复，并在块被锁定（`BaseLockPlugin`）时隐藏。
+`media-toolbar` 负责 URL 编辑、内联图片 `Alt text` 编辑、提交、取消和焦点恢复，并在块被锁定（`LockPlugin`）时隐藏。
 每个复制的媒体节点直接读取其类型化元素和编辑器原语状态。
 `media-image` 渲染图片并打开 `media-preview-dialog`（`MediaPreviewPlugin`，使用视图级 `initialViewState`）；预览对话框负责导航、缩放、平移和下载。
 `media-url-dialog`（`MediaUrlPlugin`，使用视图级 `initialViewState`）提供 `insert-toolbar-button`、`media-toolbar-button` 和 `slash`（`/embed` 以及 `UploadPlugin` 未开启某类型时的 URL 插入）共享的 URL 对话框。
@@ -618,7 +618,7 @@ import type { AudioElement, FileElement, ImageElement, MediaEmbedElement, VideoE
 import type { UploadElement } from 'platejs/upload';
 ```
 
-`UploadElement` 从 `BaseUploadPlugin` 派生，并且需要严格的
+`UploadElement` 从 `UploadPlugin` 派生，并且需要严格的
 `kind`：`'audio' | 'file' | 'image' | 'video'`。
 
 ### `ParsedMediaEmbed` 与 `MediaEmbedProvider`

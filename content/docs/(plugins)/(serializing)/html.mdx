@@ -17,11 +17,11 @@ Use `platejs/html` in the browser (powered by native inert `DOMParser` / `<templ
 Install `HtmlPlugin` to reuse the editor's compiled plugins, schema, and plugin state.
 
 ```ts
-import { BaseBoldPlugin, BaseParagraphPlugin, createEditor, valueReplace } from 'platejs';
+import { BoldPlugin, ParagraphPlugin, createEditor, valueReplace } from 'platejs';
 import { HtmlPlugin, htmlParse } from 'platejs/html';
 
 const editor = createEditor({
-  plugins: [BaseParagraphPlugin, BaseBoldPlugin, HtmlPlugin],
+  plugins: [ParagraphPlugin, BoldPlugin, HtmlPlugin],
 });
 
 const result = htmlParse(editor, '<p>Hello <strong>world</strong>.</p>');
@@ -87,16 +87,16 @@ const strictResult = parseHtml(source, {
 Node.js parsing and serialization use `parse5` with `linkedom` through the server entrypoint:
 
 ```ts
-import { BaseBoldPlugin, BaseParagraphPlugin } from 'platejs';
+import { BoldPlugin, ParagraphPlugin } from 'platejs';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
 
 const result = parseHtml(source, {
-  plugins: [BaseParagraphPlugin, BaseBoldPlugin],
+  plugins: [ParagraphPlugin, BoldPlugin],
 });
 
 if (result.ok) {
   const output = serializeHtml(result.document, {
-    plugins: [BaseParagraphPlugin, BaseBoldPlugin],
+    plugins: [ParagraphPlugin, BoldPlugin],
   });
 }
 ```

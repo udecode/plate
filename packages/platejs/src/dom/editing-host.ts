@@ -12,17 +12,6 @@ export const FORM_CONTROL_TAGS =
   /*#__PURE__*/
   new Set(['INPUT', 'SELECT', 'TEXTAREA']);
 
-/** Returns true when `node` is a native HTML form control that owns its own text selection. */
-export function isNativeTextControlElement(
-  node: Node | null | undefined
-): node is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement {
-  return Boolean(
-    node &&
-    node.nodeType === 1 &&
-    FORM_CONTROL_TAGS.has((node as Element).tagName)
-  );
-}
-
 /** Returns true when `active` is `editable` or an editable descendant owned by it rather than a form control, foreign surface, nested editor, or non-editable subtree. */
 export function isEditableActiveTarget(
   editable: HTMLElement,
@@ -97,18 +86,18 @@ export function invertWidgetChromeEditable(
     cur = cur.parentElement
   ) {
     if (
-      cur.hasAttribute('data-editor-root') ||
-      cur.hasAttribute('data-editor-content-root-key') ||
-      cur.getAttribute('data-editor-void') === 'true'
+      hasAttr(cur, 'data-editor-root') ||
+      hasAttr(cur, 'data-editor-content-root-key') ||
+      getAttr(cur, 'data-editor-void') === 'true'
     ) {
       break;
     }
-    if (cur.getAttribute(ATTR_CE) === 'false') {
+    if (getAttr(cur, ATTR_CE) === 'false') {
       invertNonEditableAncestor(cur, contentDOM);
     }
     if (cur === portalContainer) break;
   }
-  if (contentDOM.getAttribute(ATTR_CE) === 'true') {
+  if (getAttr(contentDOM, ATTR_CE) === 'true') {
     contentDOM.removeAttribute(ATTR_CE);
   }
 }
@@ -120,7 +109,7 @@ export function syncContentDOMEditable(
   readOnly: boolean
 ): void {
   if (readOnly) {
-    if (contentDOM.getAttribute(ATTR_CE) === 'true') {
+    if (getAttr(contentDOM, ATTR_CE) === 'true') {
       contentDOM.removeAttribute(ATTR_CE);
     }
     return;
@@ -170,7 +159,7 @@ export function syncWidgetContentReadOnly(
       }
     }
     const inlineVoid =
-      parent.getAttribute('data-editor-void') === 'true' &&
+      getAttr(parent, 'data-editor-void') === 'true' &&
       (hasAttr(parent, 'data-editor-inline') || el.tagName === 'SPAN');
     if (!inlineVoid && !readOnly) {
       for (

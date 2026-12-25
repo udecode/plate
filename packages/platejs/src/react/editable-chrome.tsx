@@ -1,4 +1,5 @@
-import React, {
+import type React from 'react';
+import {
   createElement,
   Fragment,
   useCallback,
@@ -21,8 +22,9 @@ import {
   type NodeKey,
   nodeKey,
 } from '../core';
-import { isObj, isString } from '../core/plugin-utils';
+import { isFunction, isObj, isString } from '../core/plugin-utils';
 import { reviveEditorView } from '../core/view-local-ports';
+import { isIdleEl } from '../dom/dom-tree';
 import { inputFeatures } from '../dom/input/features';
 import { hasScrollY, SCROLL_Y, scrollable } from '../dom/mount-scroll';
 import { observePrintMedia } from '../dom/observer';
@@ -38,7 +40,7 @@ import {
   EditorPresentationContext,
   subscribeCaretView,
 } from './context';
-import { findScrollContainer } from './dom-state';
+import { findScrollContainer, NOOP } from './dom-state';
 import {
   defaultRenderPlaceholder,
   findPlaceholderEl,
@@ -155,7 +157,7 @@ interface SlotProps {
 }
 
 const SlotHost = ({ Comp, editableRef, editor }: SlotProps) =>
-  typeof Comp === 'function' && !Comp.prototype?.isReactComponent
+  isFunction(Comp) && !Comp.prototype?.isReactComponent
     ? normSlot((Comp as any)({ editableRef, editor }))
     : createElement(Comp, { editableRef, editor });
 
@@ -217,7 +219,7 @@ const renderPluginSlots = (
     before,
     after,
     caret,
-    collectPluginSlotComponents(editor, 'wrapContent', true),
+    collectPluginSlotComponents(editor, 'wrapContent'),
   ] as const;
 };
 
@@ -275,12 +277,7 @@ function resolveScrollContainer(
   if (explicit !== undefined) return explicit;
   if (!virtualize) return SCROLL_Y.test(el.style.overflowY) ? el : undefined;
   const found = findScrollContainer(el);
-  if (
-    found &&
-    found !== el &&
-    found !== el.ownerDocument.body &&
-    found !== el.ownerDocument.documentElement
-  ) {
+  if (found && found !== el && !isIdleEl(found, el.ownerDocument)) {
     return scrollable(el) ? el : found;
   }
   return scrollable(el) || hasScrollY(el) ? el : undefined;
@@ -404,12 +401,11 @@ const cleanupActivity: EditableChromeAdapter[1] = (
   queueMicrotask(() => {
     if (el.isConnected) return;
     el.replaceChildren();
-    const a = doc.activeElement;
     if (
       focused &&
       evRoot?.isConnected &&
       typeof FocusEvent === 'function' &&
-      (!a || a === doc.body || a === doc.documentElement)
+      isIdleEl(doc.activeElement, doc)
     ) {
       evRoot.dispatchEvent(new FocusEvent('focusout', { bubbles: false }));
     }
@@ -467,7 +463,7 @@ function ChromeSync({
               onBump();
             }
           })
-        : () => {},
+        : NOOP,
     [editor, hasPh, onBump]
   );
   const isEmpty = useSyncExternalStore(subEmpty, emptySnap, emptySnap);
@@ -487,7 +483,7 @@ function ChromeSync({
     typeof renderPlaceholder === 'function'
       ? renderPlaceholder
       : defaultRenderPlaceholder;
-  chromeBox.set([
+  chromeBox.v = [
     before,
     after,
     caret,
@@ -521,10 +517,10 @@ function ChromeSync({
             showPlaceholder: showPh,
           }
         : undefined,
-  ]);
+  ];
   useLayoutEffect(
     () => () => {
-      chromeBox.set(null);
+      chromeBox.v = null;
     },
     [chromeBox]
   );

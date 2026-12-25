@@ -36,7 +36,7 @@ Typing `[[` opens an inline popup that searches workspace documents and blocks. 
 
 ### Add the kit
 
-`ReferenceKit` composes `BaseReferencePlugin` with `nodeView` for `ReferenceElement` and a `slotFacet` provision for the `ReferenceCombobox` (`[[`) slot. Wrap your editor and `BacklinksPanel` in `ReferenceWorkspaceProvider`.
+`ReferenceKit` composes `ReferencePlugin` with `nodeView` for `ReferenceElement` and a `slotFacet` provision for the `ReferenceCombobox` (`[[`) slot. Wrap your editor and `BacklinksPanel` in `ReferenceWorkspaceProvider`.
 
 <ComponentSource name="reference" />
 
@@ -57,7 +57,7 @@ export const editor = createEditor({
 
 ### Add static rendering
 
-`reference-static` pairs `BaseReferencePlugin` with `ReferenceElementStatic` for server-safe read-only rendering without recursive transclusion.
+`reference-static` pairs `ReferencePlugin` with `ReferenceElementStatic` for server-safe read-only rendering without recursive transclusion.
 
 <ComponentSource name="reference-static" />
 
@@ -67,10 +67,10 @@ export const editor = createEditor({
 
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
-| `platejs/reference` | Package | Exports `BaseReferencePlugin`, `extractDocumentReferences`, `evaluateReferenceDrift`, and reference TypeScript contracts. |
+| `platejs/reference` | Package | Exports `ReferencePlugin`, `extractDocumentReferences`, `evaluateReferenceDrift`, and reference TypeScript contracts. |
 | `platejs/react` | Package | Exports `useCombobox`, which opens the `[[` popup on typed input. |
-| `reference` | Registry UI | Pairs `BaseReferencePlugin` with `nodeView` and `slotFacet`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |
-| `reference-static` | Registry UI | Configures `BaseReferencePlugin` with `ReferenceElementStatic` in `BaseReferenceKit`. |
+| `reference` | Registry UI | Pairs `ReferencePlugin` with `nodeView` and `slotFacet`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |
+| `reference-static` | Registry UI | Configures `ReferencePlugin` with `ReferenceElementStatic` in `BaseReferenceKit`. |
 | `platejs/markdown` | Package | Serializes references as `ref:` links at priority `11` and parses them back alongside mentions and ordinary links. |
 
 ## Manual usage
@@ -86,7 +86,7 @@ npm install platejs
 ### Register the plugin
 
 ```tsx
-import { BaseReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin as CoreReferencePlugin } from 'platejs/reference';
 import { createEditor, nodeView } from 'platejs/react';
 
 import {
@@ -95,7 +95,7 @@ import {
 } from '@/components/editor/reference';
 import { provide, slotFacet } from 'platejs';
 
-const ReferencePlugin = BaseReferencePlugin;
+const ReferencePlugin = CoreReferencePlugin;
 
 export const editor = createEditor({
   plugins: [
@@ -189,7 +189,7 @@ const value = [
 
 ### Markdown
 
-`platejs/markdown` writes references at priority `11` (distinct from `BaseMentionPlugin` at `10` and `BaseLinkPlugin` at `0`) using RFC 3986 query-before-fragment `ref:` URLs: `[display](ref:<ref>[?root=...&rev=...&label=...&alias=1&quote=...][#<blockId>] "quote")`. Single-line quotes serialize in the CommonMark link title; multiline quotes serialize in the `quote` query parameter so blank lines remain lossless. Uniform marks on the reference child leaf round-trip cleanly; partial marks report a lossy diagnostic.
+`platejs/markdown` writes references at priority `11` (distinct from `MentionPlugin` at `10` and `LinkPlugin` at `0`) using RFC 3986 query-before-fragment `ref:` URLs: `[display](ref:<ref>[?root=...&rev=...&label=...&alias=1&quote=...][#<blockId>] "quote")`. Single-line quotes serialize in the CommonMark link title; multiline quotes serialize in the `quote` query parameter so blank lines remain lossless. Uniform marks on the reference child leaf round-trip cleanly; partial marks report a lossy diagnostic.
 
 ### HTML
 
@@ -197,15 +197,15 @@ Serializes as `<span data-editor-html-reference data-editor-html-reference-ref="
 
 ### DOCX and plain text
 
-Exports the resolved display text (`alias ?? label ?? ref`) without a prefix. DOCX export is encode-only and writes plain display text rather than overriding `BaseLinkPlugin`'s hyperlink decoder.
+Exports the resolved display text (`alias ?? label ?? ref`) without a prefix. DOCX export is encode-only and writes plain display text rather than overriding `LinkPlugin`'s hyperlink decoder.
 
 ## API Reference
 
 | API | Package | Use |
 |-----|---------|-----|
-| `BaseReferencePlugin` | `platejs/reference` | Stateless headless inline markable void reference plugin with insertion and format mappings. |
+| `ReferencePlugin` | `platejs/reference` | Stateless headless inline markable void reference plugin with insertion and format mappings. |
 | `ReferenceInsertInput`, `ReferenceInsertOptions` | `platejs/reference` | Input payload and insertion options (`trailingSpace?: boolean`) for `update.insert`. |
-| `ReferenceDefinition`, `ReferenceElement` | `platejs/reference` | Derived plugin definition and element types for `BaseReferencePlugin`. |
+| `ReferenceDefinition`, `ReferenceElement` | `platejs/reference` | Derived plugin definition and element types for `ReferencePlugin`. |
 | `extractDocumentReferences(document, options?)` | `platejs/reference` | Pure detached extractor returning outgoing reference occurrences across `main` and named `roots`. |
 | `evaluateReferenceDrift(reference, target)` | `platejs/reference` | Pure drift evaluator returning `'unpinned' \| 'unavailable' \| 'unverifiable' \| 'current' \| 'drifted'`, always verifying `quote` independently of `revision`. |
 | `ExtractedDocumentReference`, `ExtractDocumentReferencesOptions`, `ReferenceDriftTarget`, `ReferenceDriftResult` | `platejs/reference` | Type contracts for detached extraction and citation drift evaluation. |

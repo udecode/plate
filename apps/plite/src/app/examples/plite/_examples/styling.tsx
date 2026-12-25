@@ -1,5 +1,5 @@
 import { history } from 'platejs/history';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 const StylingExample = () => {
   const editor1 = useCreateEditor({
@@ -24,7 +24,7 @@ const StylingExample = () => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '40px' }}>
       <EditorRoot editor={editor1}>
-        <EditorContent
+        <PlateView
           style={{
             backgroundColor: 'rgb(255, 230, 156)',
             color: '#111827',
@@ -35,7 +35,7 @@ const StylingExample = () => {
       </EditorRoot>
 
       <EditorRoot editor={editor2}>
-        <EditorContent className="fancy" disableDefaultStyles />
+        <PlateView className="fancy" disableDefaultStyles />
       </EditorRoot>
     </div>
   );

@@ -35,7 +35,6 @@ import {
   type Descendant,
   type Editor,
   type EditorDocumentValue,
-  type EditorLens,
   type EditorViewOptions,
   createView,
   childrenGet,
@@ -73,8 +72,9 @@ import {
 } from 'platejs/deck';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/ink/react';
+import type { EditorLens } from 'platejs/lens';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useEditorSelector,
   useOptionalEditor,
@@ -1809,7 +1809,7 @@ export function DeckLiveSlide({
           readOnly={effectiveReadOnly}
           suppressInstanceWarning
         >
-          <EditorContent
+          <PlateView
             features={editorViewFeatures}
             aria-label={`Slide ${slideNumber}`}
             className={liveClassName}

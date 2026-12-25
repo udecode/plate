@@ -263,8 +263,9 @@ export type UploadRefusal = Readonly<{
   failure: Extract<UploadFailure, { phase: 'admission' | 'configuration' }>;
 }>;
 
-/** Configuration options for the headless file upload plugin. */
-export interface BaseUploadOptions {
+/** Configuration options for the file upload plugin. */
+export interface UploadOptions {
+  readonly dragDrop?: boolean;
   readonly initialState?: Partial<UploadPluginState>;
   readonly maxFiles?: number;
   readonly onError?: ((failure: UploadFailure) => void) | null;
@@ -273,7 +274,8 @@ export interface BaseUploadOptions {
   readonly upload?: UploadHandler | null;
 }
 
-const DEFAULT_UPLOAD_OPTIONS: BaseUploadOptions = {
+const DEFAULT_UPLOAD_OPTIONS: UploadOptions = {
+  dragDrop: true,
   initialState: undefined,
   maxFiles: undefined,
   onError: undefined,
@@ -301,16 +303,13 @@ interface InternalUploadEntry {
 }
 
 interface UploadSessionBinding {
-  readonly options: BaseUploadOptions;
+  readonly options: UploadOptions;
   readonly state: StateStore<UploadPluginState>;
 }
 
 const UPLOAD_BINDINGS_BY_SESSION =
   /*#__PURE__*/
   new WeakMap<object, UploadSessionBinding>();
-const UPLOAD_DRAG_SESSIONS =
-  /*#__PURE__*/
-  new WeakSet<object>();
 const UPLOAD_ENTRIES_BY_SESSION =
   /*#__PURE__*/
   new WeakMap<object, Map<string, InternalUploadEntry>>();
@@ -345,8 +344,7 @@ function requireUploadBinding(editor: Editor): UploadSessionBinding {
   let binding = UPLOAD_BINDINGS_BY_SESSION.get(session);
   if (!binding && hasPlugin(editor, 'upload')) {
     const options =
-      pluginOptions<BaseUploadOptions>(editor, 'upload') ??
-      DEFAULT_UPLOAD_OPTIONS;
+      pluginOptions<UploadOptions>(editor, 'upload') ?? DEFAULT_UPLOAD_OPTIONS;
     const state = getPluginStore<UploadPluginState>(editor, 'upload');
     binding = { options, state };
     initUploadState(binding.state, binding.options);
@@ -354,7 +352,7 @@ function requireUploadBinding(editor: Editor): UploadSessionBinding {
   }
   if (!binding) {
     throw new Error(
-      'BaseUploadPlugin is not installed on this editor. Add BaseUploadPlugin or UploadPlugin first.'
+      'UploadPlugin is not installed on this editor. Add UploadPlugin first.'
     );
   }
   return binding;
@@ -705,7 +703,7 @@ function readIsUrlFromPluginConfig(config: unknown): UrlPolicyPredicate | null {
 
 function resolveUploadIsUrlPolicy(
   editor: Editor,
-  options: BaseUploadOptions,
+  options: UploadOptions,
   kind: UploadKind
 ): UrlPolicyPredicate | null {
   const keys: readonly string[] =
@@ -724,7 +722,7 @@ function resolveUploadIsUrlPolicy(
 
 function sanitizeUploadUrl(
   editor: Editor,
-  options: BaseUploadOptions,
+  options: UploadOptions,
   raw: unknown,
   kind: UploadKind
 ): string | null {
@@ -749,9 +747,7 @@ function sanitizeUploadUrl(
   return null;
 }
 
-function createInitialUploadState(
-  options: BaseUploadOptions
-): UploadPluginState {
+function createInitialUploadState(options: UploadOptions): UploadPluginState {
   const initial = options.initialState;
   return {
     accept: () => null,
@@ -767,7 +763,7 @@ function createInitialUploadState(
 
 function initUploadState(
   state: StateStore<UploadPluginState>,
-  options: BaseUploadOptions
+  options: UploadOptions
 ): void {
   if (INITIALIZED_UPLOAD_STATES.has(state)) return;
   INITIALIZED_UPLOAD_STATES.add(state);
@@ -842,7 +838,7 @@ function toDestinationElement(
 
 function resolveUploadConfig(
   state: StateStore<UploadPluginState>,
-  options: BaseUploadOptions
+  options: UploadOptions
 ): {
   readonly maxFiles: number;
   readonly onError: ((failure: UploadFailure) => void) | null;
@@ -979,7 +975,7 @@ function applyUploadCompletion(
 function startUploadForSlot(
   editor: Editor,
   state: StateStore<UploadPluginState>,
-  options: BaseUploadOptions,
+  options: UploadOptions,
   key: NodeKey,
   file: File,
   kind: UploadKind,
@@ -1248,7 +1244,7 @@ function startUploadForSlot(
 function retryUploadForSlot(
   editor: Editor,
   state: StateStore<UploadPluginState>,
-  options: BaseUploadOptions,
+  options: UploadOptions,
   key: NodeKey,
   activeTx?: Transaction
 ): boolean | undefined {
@@ -1593,7 +1589,7 @@ function uploadActions(ctx: Record<string, unknown>) {
   const editor = ctx.editor as Editor;
   const tx = ctx.tx as Transaction;
   const state = (ctx.store ?? ctx.state) as StateStore<UploadPluginState>;
-  const options = (ctx.options ?? DEFAULT_UPLOAD_OPTIONS) as BaseUploadOptions;
+  const options = (ctx.options ?? DEFAULT_UPLOAD_OPTIONS) as UploadOptions;
   if (state) initUploadState(state, options);
   const getActiveRoot = (): string | undefined => {
     const txRoot =
@@ -1961,7 +1957,7 @@ const slotEntriesFrom = (
       provide(slotFacet, { component, name, pluginKey })
     );
 
-function buildBaseUploadFacets(options: BaseUploadOptions): Plugin[] {
+function buildBaseUploadFacets(options: UploadOptions): Plugin[] {
   const opts = options ?? DEFAULT_UPLOAD_OPTIONS;
   return [
     nodeSchema({ isolating: true, type: 'upload', void: true }, 'upload'),
@@ -2346,15 +2342,6 @@ function buildBaseUploadFacets(options: BaseUploadOptions): Plugin[] {
   ];
 }
 
-/** Track uploads for an editor and cancel pending transfers when it closes. */
-export const BaseUploadPlugin =
-  /*#__PURE__*/
-  definePlugin<BaseUploadOptions>({
-    build: ({ options }) => buildBaseUploadFacets(options),
-    key: 'upload',
-    options: DEFAULT_UPLOAD_OPTIONS,
-  });
-
 /** Void element node representing an in-progress media upload placeholder. */
 export type UploadElement = ElementNode & {
   readonly kind: UploadKind;
@@ -2426,82 +2413,8 @@ type DragEventLike = {
   readonly stopPropagation: () => void;
 };
 
-function findNodeByKeyAcrossRoots(
-  editor: Editor,
-  key: NodeKey
-): {
-  readonly node: unknown;
-  readonly path: Path;
-  readonly root?: string;
-} | null {
-  const mainFound = nodesGet(editor, key, 'main');
-  if (mainFound) {
-    return { node: mainFound[0], path: mainFound[1] };
-  }
-  const { roots } = valueGet(editor);
-  if (roots) {
-    for (const rootName of Object.keys(roots)) {
-      if (!Object.hasOwn(roots, rootName)) continue;
-      const found = nodesGet(editor, key, rootName);
-      if (found) {
-        return { node: found[0], path: found[1], root: rootName };
-      }
-    }
-  }
-  return null;
-}
-
-const MULTI_CHILD_CONTENT_RE = /[+*]|\{\s*\d+\s*,\s*(?:[2-9]|\d{2,}|)\s*\}/;
-
-function fitsAfterWithDrag(editor: Editor, key: NodeKey): boolean {
-  if (editor.state.readOnly) return false;
-  const found = findNodeByKeyAcrossRoots(editor, key);
-  if (!found || !isElementNode(found.node) || found.node.type !== 'upload') {
-    return false;
-  }
-  const rawSlotKind = (found.node as Record<string, unknown>).kind;
-  if (
-    typeof rawSlotKind !== 'string' ||
-    !(UPLOAD_KINDS as readonly string[]).includes(rawSlotKind)
-  ) {
-    return false;
-  }
-  const lockPort = editor.getPort(LockPolicyPort);
-  if (lockPort?.isPathLocked(found.path, found.root)) return false;
-  const parentPath = found.path.slice(0, -1);
-  if (parentPath.length > 0) {
-    if (lockPort?.isPathLocked(parentPath, found.root)) return false;
-    const parent = nodeGet(editor, parentPath, found.root);
-    if (!parent || !isElementNode(parent)) return false;
-    if (!editor.state.schema.canInsert(parent.type, 'upload')) {
-      return false;
-    }
-    const parentDef = editor.state.schema.element(parent.type) as
-      | { readonly content?: unknown; readonly object?: boolean }
-      | undefined;
-    if (parentDef?.object === true) return false;
-    if (
-      typeof parentDef?.content === 'string' &&
-      !MULTI_CHILD_CONTENT_RE.test(parentDef.content)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 function buildUploadDragFacets(): Plugin[] {
   return [
-    provide(lifecycleFacet, {
-      key: 'upload:drag',
-      mount: ({ editor }) => {
-        const session = getRawSession(editor);
-        UPLOAD_DRAG_SESSIONS.add(session);
-        return () => {
-          UPLOAD_DRAG_SESSIONS.delete(session);
-        };
-      },
-    }),
     ...slotEntriesFrom(dndInputSlots, 'upload'),
     provide(domEventFacet, {
       on: {
@@ -2593,13 +2506,13 @@ function buildUploadDragFacets(): Plugin[] {
   ];
 }
 
-/** Uploads with file drag and drop enabled. */
+/** Uploads with optional file drag and drop (`dragDrop: false` for headless mode). */
 export const UploadPlugin =
   /*#__PURE__*/
-  definePlugin<BaseUploadOptions>({
+  definePlugin<UploadOptions>({
     build: ({ options }) => [
       ...buildBaseUploadFacets(options),
-      ...buildUploadDragFacets(),
+      ...(options.dragDrop === false ? [] : buildUploadDragFacets()),
     ],
     key: 'upload',
     options: DEFAULT_UPLOAD_OPTIONS,
@@ -2655,9 +2568,6 @@ export const uploadCancel = (
 
 /** Returns whether additional upload drafts can be placed beside the upload draft at `key` on `editor`. */
 export const uploadFitsAfter = (editor: Editor, key: NodeKey): boolean => {
-  if (UPLOAD_DRAG_SESSIONS.has(getRawSession(editor))) {
-    return fitsAfterWithDrag(editor, key);
-  }
   const found = findNodeByKey(editor, key);
   if (!found || !isUploadElement(editor, found.node)) return false;
   const rawSlotKind = (found.node as Record<string, unknown>).kind;
@@ -2669,7 +2579,10 @@ export const uploadFitsAfter = (editor: Editor, key: NodeKey): boolean => {
     if (lockPort?.isPathLocked(parentPath, found.root)) return false;
     const parent = nodeGet(editor, parentPath, found.root);
     if (!parent || !isElementNode(parent)) return false;
-    if (!schemaCanPlace(editor, [found.node], { parent })) {
+    if (
+      editor.state.schema.isObject(parent) ||
+      !schemaCanPlace(editor, [found.node], { parent })
+    ) {
       return false;
     }
   }

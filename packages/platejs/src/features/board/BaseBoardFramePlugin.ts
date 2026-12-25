@@ -135,7 +135,7 @@ const insertFrameInTx = (
  * A frame on a board: a void that holds the shapes whose places name it.
  * Frames paint behind every other shape and hold no frame.
  */
-export const BaseBoardFramePlugin = defineBuiltinPlugin<{
+export const BoardFramePlugin = defineBuiltinPlugin<{
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }>({

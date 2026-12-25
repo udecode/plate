@@ -5,8 +5,6 @@ import { ArrowDownToLineIcon, CopyIcon, Loader2Icon } from 'lucide-react';
 import {
   type Editor,
   focusEditor,
-  HtmlPlugin,
-  htmlSerialize,
   nodeText,
   resolveWindow,
   valueGet,
@@ -23,6 +21,7 @@ import {
 } from 'platejs/authored';
 import { commentsAttachment, commentsGetThreads } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { HtmlPlugin, htmlSerialize } from 'platejs/html';
 import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
 import { type PageSettings, pageSettingsCodec } from 'platejs/pagination';
 import { paginationGetPage } from 'platejs/pagination/react';

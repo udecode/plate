@@ -21,7 +21,7 @@ import {
   selectionGet,
 } from '../../../core';
 import { getEditorViewAuthored } from '../../../core/scope';
-import { clearDOMSelection } from '../../../dom';
+import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
   type TableCellElement,
   type TableElement,

@@ -214,8 +214,8 @@ if (transferCheck(editor, { nodes: [editor.key(element)], to }).admitted) {
 区块落在目标 schema 接受它的任何位置。schema 允许但功能不允许的放置，例如把表格行放进另一个表格，由插件通过 `transferVeto` 贡献拒绝。它在列表等功能调整之后，对每次拖拽、键盘移动和 `transferMove` 调用的最终边缘运行。
 
 ```tsx
-import { transferVeto } from 'platejs';
 import { definePlugin } from 'platejs/react';
+import { transferVeto } from 'platejs/core';
 
 export const PinnedPlugin = definePlugin({ key: 'pinned', build() { return []; } });
 ```
@@ -235,9 +235,9 @@ import {
   provide,
   schema,
   schemaContribution,
-  sliceLandingFacet,
-  target,
+  sliceLandingFacet
 } from 'platejs';
+import { target } from 'platejs/core';
 
 export const GroupPlugin = definePlugin({
   key: 'group',
@@ -271,7 +271,8 @@ export const GroupPlugin = definePlugin({
 只有当某个功能通过 `transferAccept` 处理侧边传输时，区块侧边的放置才会落下。分栏插件通过 `transferAccept.of({ check, move })` 检查并执行侧边放置：
 
 ```tsx
-import { definePlugin, transferAccept } from 'platejs';
+import { definePlugin } from 'platejs';
+import { transferAccept } from 'platejs/core';
 
 export const SideColumnDropPlugin = definePlugin({
   key: 'sideColumnDrop',

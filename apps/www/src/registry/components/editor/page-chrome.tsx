@@ -81,7 +81,7 @@ import {
   PageFlowPlugin as PlatePageFlowPlugin,
   type Editor,
   type EditorElementProps,
-  EditorContent,
+  PlateView,
   EditorElement,
   useEditor,
   useEditorIndex,
@@ -671,7 +671,7 @@ export function PageChromeStoryEditor({
           </DropdownMenu>
         </div>
       </div>
-      <EditorContent
+      <PlateView
         features={editorViewFeatures}
         aria-label={label}
         autoFocus={!initialPoint}

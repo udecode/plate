@@ -7,7 +7,7 @@ import {
   RefreshCwIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { EditorContent, useEditor, useOptionalEditor } from 'platejs/react';
+import { PlateView, useEditor, useOptionalEditor } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
@@ -269,7 +269,7 @@ export function SyncCanvasViewport({
     'Live sync stopped unexpectedly. Recover to reconnect.';
 
   const editorNode = (
-    <EditorContent
+    <PlateView
       features={editorViewFeatures}
       aria-label={ariaLabel}
       className={cn(

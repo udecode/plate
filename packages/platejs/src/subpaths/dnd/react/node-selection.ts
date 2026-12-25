@@ -40,9 +40,10 @@ import {
   selectionSetNodes,
   toPath,
 } from '../../../core';
-import { clearDOMSelection, readDropIndicator } from '../../../dom';
+import { readDropIndicator } from '../../../dom/drag-registry';
 import { readShadowAwareSelectionPoints } from '../../../dom/foreign-surface';
 import { caretPointFromCoords } from '../../../dom/pointer';
+import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
   subscribeDomRuntime,
   EDITOR_DOM_RUNTIME,

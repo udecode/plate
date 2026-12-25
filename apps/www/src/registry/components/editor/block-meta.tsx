@@ -11,7 +11,7 @@ import {
   getPluginViewStore,
   hasPlugin,
 } from 'platejs';
-import { BaseDndPlugin, dndMenuBlocks } from 'platejs/dnd';
+import { DndPlugin, dndMenuBlocks } from 'platejs/dnd';
 import {
   copyBlockLink as copyNativeBlockLink,
   DndPlugin as BaseReactDndPlugin,
@@ -134,7 +134,7 @@ export const copyBlockLink = (editor: Editor, element: ElementNode) =>
   });
 
 export const readMenuBlocks = (editor: Editor) => {
-  if (hasPlugin(editor, BaseDndPlugin)) return dndMenuBlocks(editor);
+  if (hasPlugin(editor, DndPlugin)) return dndMenuBlocks(editor);
   if (selectionNodeMode(editor)) return selectionNodeEntries(editor);
   if (!selectionGet(editor)) return [];
 

@@ -3,7 +3,7 @@
 import { isElementNode, isTextNode, childrenGet } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   type ReactDecoration,
   type ReactDecorationSource,
@@ -166,7 +166,7 @@ const WidgetReplaceDecorationsExample = () => {
           Activate IME widget
         </button>
       </div>
-      <EditorContent
+      <PlateView
         aria-label="Widget replace decorations editor"
         className="rounded border p-3 outline-none"
       />

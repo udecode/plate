@@ -24,7 +24,7 @@ surface 都应复用同一策略时，使用 DOM insert-data command。
 ## Runtime pipeline
 
 1. Browser 生成带 `DataTransfer` 的 paste、copy、cut、dragstart 或 drop event。
-2. `EditorContent` handler 可以处理 event，或让 Plate 继续。
+2. `PlateView` handler 可以处理 event，或让 Plate 继续。
 3. `domCommands.insertData` interceptor 可以 claim、transform 或 delegate。
 4. Plate 依次尝试 internal fragment、注册的 DataTransfer format 与 plain text。
 5. 替换命令运行已安装的处理器，再通过 `sliceLandingFacet` 决定最终切片，并可为空块提出整块替换。
@@ -269,12 +269,12 @@ media 只保留 fallback content。没有可插入内容时，HTML format 仍会
 
 ### Paste 结果
 
-对 Plate 内置 format 处理的每次 paste，`EditorContent` 调用一次
+对 Plate 内置 format 处理的每次 paste，`PlateView` 调用一次
 `onPasteResult`：粘贴内容 commit 之后（`inserted: true`），或没有插入任何内容时
 （`inserted: false`），即没有 format 能插入 payload，或某个 format 以空 slice 认领了它。
 
 ```tsx
-<EditorContent
+<PlateView
   onPasteResult={({ diagnostics, inserted }) => {
     if (diagnostics.some(({ impact }) => impact === 'lossy')) {
       toast.warning(
@@ -298,7 +298,7 @@ plain text 并不能恢复 HTML 丢失的内容。
 `onPasteResult`。在 paste 期间通过 `insertData` 插入的 `onPaste` handler 会收到该次
 插入的结果。
 
-对于 drop，`EditorContent` 会用 `EditableDropResult` 调用 `onDropResult`：
+对于 drop，`PlateView` 会用 `EditableDropResult` 调用 `onDropResult`：
 
 - `{ kind: 'data', diagnostics, inserted }`：由内置数据 format 处理的外部 drop（形状与 `onPasteResult` 一致）。当目标可写但 drop 被拒绝或未插入任何内容时，选区保持不变且 `inserted` 为 `false`。
 - `{ kind: 'transfer', outcome }`：通过 Plate transfer 结算的同编辑器拖拽移动或复制。

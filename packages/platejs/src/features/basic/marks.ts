@@ -315,7 +315,7 @@ export const highlightToggle = (editor: Editor): void =>
   toggleBasicMark(editor, 'highlight');
 
 /** Configuration options accepted by basic mark plugins. */
-export interface BasicMarkPluginOptions {
+interface BasicMarkPluginOptions {
   readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
   readonly shortcuts?: Readonly<Record<string, PluginShortcutBinding>>;
 }

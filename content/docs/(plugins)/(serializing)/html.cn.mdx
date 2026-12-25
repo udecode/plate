@@ -19,11 +19,11 @@ HTML 转换包含两个方向：
 安装 `HtmlPlugin` 后，editor API 会复用已编译的 plugin、schema 与 plugin state。
 
 ```ts
-import { BaseBoldPlugin, BaseParagraphPlugin, createEditor, valueReplace } from 'platejs';
+import { BoldPlugin, ParagraphPlugin, createEditor, valueReplace } from 'platejs';
 import { HtmlPlugin, htmlParse } from 'platejs/html';
 
 const editor = createEditor({
-  plugins: [BaseParagraphPlugin, BaseBoldPlugin, HtmlPlugin],
+  plugins: [ParagraphPlugin, BoldPlugin, HtmlPlugin],
 });
 
 const result = htmlParse(editor, '<p>Hello <strong>world</strong>.</p>');
@@ -73,16 +73,16 @@ Standalone function 只为本次调用编译 declaration，完成后丢弃临时
 Node.js 通过 server entrypoint 解析与序列化 HTML，使用同一棵 parse5 tree 与同一套诊断：
 
 ```ts
-import { BaseBoldPlugin, BaseParagraphPlugin } from 'platejs';
+import { BoldPlugin, ParagraphPlugin } from 'platejs';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
 
 const result = parseHtml(source, {
-  plugins: [BaseParagraphPlugin, BaseBoldPlugin],
+  plugins: [ParagraphPlugin, BoldPlugin],
 });
 
 if (result.ok) {
   const html = serializeHtml(result.document, {
-    plugins: [BaseParagraphPlugin, BaseBoldPlugin],
+    plugins: [ParagraphPlugin, BoldPlugin],
   });
 }
 ```

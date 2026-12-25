@@ -22,10 +22,10 @@ Node 安全的 `@platejs/test` 根入口提供无头 fixture 和 JSX 测试构�
 在测试或开发入口中，将 `browserHandle` 传给被测视图。句柄允许读写编辑器，并在视图卸载时移除。请勿在生产入口中引入它。
 
 ```tsx
-import { EditorContent } from "platejs/react";
+import { PlateView } from "platejs/react";
 import { browserHandle } from "platejs/testing";
 
-<EditorContent inspect={browserHandle} />
+<PlateView inspect={browserHandle} />
 ```
 
 `PlateView` 也接受此属性。要检查测试应用中的所有编辑器，请用 `platejs/react` 导出的 `<EditorInspectorContext.Provider value={browserHandle}>` 包裹应用。直接挂载 DOM 时，请使用 `mountEditor(host, editor, { inspect: browserHandle })`。

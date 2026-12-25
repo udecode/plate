@@ -2,7 +2,9 @@ import {
   type AstNode,
   getNodeEnd,
   getNodeStart,
+  isAstNode,
   makeDiagnostic,
+  walkAst,
 } from '../../ast';
 import {
   collectIdentifierRenameEdits,
@@ -20,9 +22,14 @@ import {
 } from '../../splice';
 import type { CodemodDiagnostic, CodemodEdit } from '../../types';
 import {
+  AX_W11_REMOVED_EXPORTS,
+  resolveSymbolRename,
+  V53_PLATE_ROOT_PROPS,
+  V53_REACT_SIGNAL_IMPORTS,
   V53_TO_V54_MANUAL_MODULES,
   V53_TO_V54_MODULE_MAP,
-  V53_TO_V54_SYMBOL_RENAMES,
+  V54_PLATE_ONLY_PROPS,
+  type V53SymbolRenameRule,
 } from '../v53-to-v54-classification';
 import {
   collectExistingTargetImports,
@@ -37,9 +44,201 @@ import {
   rewriteExportNamedDeclaration,
 } from './imports-pass-reexports';
 
+const V54_SHELL_SIGNAL_IMPORTS = new Set([
+  'EditorController',
+  'EditorControllerProps',
+  'EditorProvider',
+  'EditorProviderProps',
+  'EditorRoot',
+  'EditorRootProps',
+]);
+
+const EDITABLE_VIEW_IMPORT_NAMES = new Set([
+  'EditorContent',
+  'EditorView',
+  'PlateContent',
+  'PlateView',
+]);
+
+const WRAPPER_CHILD_RE = /^(?:[a-z]|.*Provider$)/;
+
+const KNOWN_CONTROL_CHILD_RE =
+  /(?:Toolbar|Bar|Control|Controls|Menu|Button|Popover|Panel|Sidebar|Header|Footer|Status|Probe|Reader|Counter|Trigger|Toggle|Badge|Icon|Picker|Select|Input|Dialog|Modal|Tooltip)$/;
+
+const inspectControlChildren = (
+  children: readonly AstNode[]
+): { ok: boolean; sawControl: boolean } => {
+  let sawControl = false;
+  for (const ch of children) {
+    if (
+      ch.type === 'JSXText' &&
+      typeof ch.value === 'string' &&
+      ch.value.trim() === ''
+    ) {
+      continue;
+    }
+    if (ch.type === 'JSXFragment') {
+      const sub = inspectControlChildren((ch.children as AstNode[]) ?? []);
+      if (!sub.ok) return { ok: false, sawControl: false };
+      if (sub.sawControl) sawControl = true;
+      continue;
+    }
+    if (ch.type === 'JSXElement' && isAstNode(ch.openingElement)) {
+      const chName = jsxElementName(ch.openingElement);
+      if (!chName) return { ok: false, sawControl: false };
+      if (WRAPPER_CHILD_RE.test(chName)) {
+        const sub = inspectControlChildren((ch.children as AstNode[]) ?? []);
+        if (!sub.ok) return { ok: false, sawControl: false };
+        if (sub.sawControl) sawControl = true;
+        continue;
+      }
+      if (KNOWN_CONTROL_CHILD_RE.test(chName)) {
+        sawControl = true;
+        continue;
+      }
+    }
+    return { ok: false, sawControl: false };
+  }
+  return { ok: true, sawControl };
+};
+
+const jsxElementName = (node: AstNode): string | null => {
+  if (node.type !== 'JSXOpeningElement' || !isAstNode(node.name)) return null;
+  if (
+    node.name.type === 'JSXIdentifier' &&
+    typeof node.name.name === 'string'
+  ) {
+    return node.name.name;
+  }
+  return null;
+};
+
+const classifyReactPlateImport = (
+  program: AstNode,
+  body: readonly AstNode[],
+  plateLocalNames: ReadonlySet<string>
+): 'ambiguous' | 'v53' | 'v54' => {
+  let hasV53Import = false;
+  let hasV54Import = false;
+  const editableViewLocalNames = new Set<string>([
+    'EditorContent',
+    'PlateContent',
+    'PlateView',
+  ]);
+
+  for (const stmt of body) {
+    if (stmt.type !== 'ImportDeclaration') continue;
+    const mod = String((stmt.source as AstNode).value);
+    if (isLegacyScopedSpecifier(mod)) {
+      hasV53Import = true;
+      for (const spec of (stmt.specifiers as AstNode[]) ?? []) {
+        if (spec.type !== 'ImportSpecifier') continue;
+        const name = getImportedName(spec.imported as AstNode);
+        if (EDITABLE_VIEW_IMPORT_NAMES.has(name)) {
+          editableViewLocalNames.add(String((spec.local as AstNode).name));
+        }
+      }
+      continue;
+    }
+    if (mod !== 'platejs' && mod !== 'platejs/react') continue;
+    for (const spec of (stmt.specifiers as AstNode[]) ?? []) {
+      if (spec.type !== 'ImportSpecifier') continue;
+      const name = getImportedName(spec.imported as AstNode);
+      if (V53_REACT_SIGNAL_IMPORTS.has(name)) hasV53Import = true;
+      if (mod === 'platejs/react') {
+        if (V54_SHELL_SIGNAL_IMPORTS.has(name)) hasV54Import = true;
+        if (EDITABLE_VIEW_IMPORT_NAMES.has(name)) {
+          editableViewLocalNames.add(String((spec.local as AstNode).name));
+        }
+      }
+    }
+  }
+
+  let sawJsx = false;
+  let jsxHasV53Prop = false;
+  let jsxAllV54 = true;
+  let hasExplicitV54Prop = false;
+  let wrapsEditable = false;
+  let allChildrenAreControls = true;
+
+  if (plateLocalNames.size > 0) {
+    walkAst(program, (node, walk) => {
+      if (node.type !== 'JSXElement' || !isAstNode(node.openingElement)) {
+        return;
+      }
+      const open = node.openingElement;
+      const tagName = jsxElementName(open);
+      if (
+        !tagName ||
+        !plateLocalNames.has(tagName) ||
+        walk.isShadowed(tagName)
+      ) {
+        return;
+      }
+      sawJsx = true;
+      const attrs = (open.attributes as AstNode[]) ?? [];
+      let hasEditorAttr = false;
+      let hasSpread = false;
+      for (const attr of attrs) {
+        if (attr.type === 'JSXSpreadAttribute') {
+          hasSpread = true;
+          jsxAllV54 = false;
+          continue;
+        }
+        if (
+          attr.type !== 'JSXAttribute' ||
+          !isAstNode(attr.name) ||
+          attr.name.type !== 'JSXIdentifier' ||
+          typeof attr.name.name !== 'string'
+        ) {
+          continue;
+        }
+        const propName = attr.name.name;
+        if (propName === 'editor') hasEditorAttr = true;
+        if (propName === 'editableRef') hasExplicitV54Prop = true;
+        if (V53_PLATE_ROOT_PROPS.has(propName)) {
+          jsxHasV53Prop = true;
+          jsxAllV54 = false;
+        } else if (!V54_PLATE_ONLY_PROPS.has(propName)) {
+          jsxAllV54 = false;
+        }
+      }
+      if (!hasEditorAttr && !hasSpread) {
+        // Controller mode (<Plate>{children}</Plate>) is v53/EditorRoot, never v54 <Plate>.
+        jsxHasV53Prop = true;
+        jsxAllV54 = false;
+      }
+
+      walkAst(node, (desc) => {
+        if (desc === node) return;
+        if (desc.type === 'JSXElement' && isAstNode(desc.openingElement)) {
+          const descName = jsxElementName(desc.openingElement);
+          if (descName && editableViewLocalNames.has(descName)) {
+            wrapsEditable = true;
+          }
+        }
+      });
+      const childCheck = inspectControlChildren(
+        (node.children as AstNode[]) ?? []
+      );
+      if (!childCheck.ok || !childCheck.sawControl) {
+        allChildrenAreControls = false;
+      }
+    });
+  }
+
+  if (hasV53Import || jsxHasV53Prop) return 'v53';
+  if (wrapsEditable && !hasV54Import) return 'v53';
+  if (hasV54Import || hasExplicitV54Prop) return 'v54';
+  if (sawJsx && jsxAllV54 && allChildrenAreControls) return 'v54';
+  return 'ambiguous';
+};
+
 export type Pass1Result = Readonly<{
+  baseUploadLocalNames: ReadonlySet<string>;
   code: string;
   editsCount: number;
+  namespaceImports: ReadonlyMap<string, string>;
   plateEditorCreators: ReadonlySet<string>;
   plateRootComponents: ReadonlySet<string>;
 }>;
@@ -61,7 +260,48 @@ export const runPass1 = (
   const todoInsertions: CodemodEdit[] = [];
   const plateEditorCreators = new Set<string>();
   const plateRootComponents = new Set<string>();
+  const baseUploadLocalNames = new Set<string>();
+  const namespaceImports = new Map<string, string>();
   let firstLegacyImportNode: AstNode | null = null;
+
+  const reactPlateLocalNames = new Set<string>();
+  for (const stmt of body) {
+    if (stmt.type !== 'ImportDeclaration') continue;
+    if (String((stmt.source as AstNode).value) !== 'platejs/react') continue;
+    for (const spec of (stmt.specifiers as AstNode[]) ?? []) {
+      if (spec.type !== 'ImportSpecifier') continue;
+      if (getImportedName(spec.imported as AstNode) === 'Plate') {
+        reactPlateLocalNames.add(String((spec.local as AstNode).name));
+      }
+    }
+  }
+  const reactPlateMode = classifyReactPlateImport(
+    program,
+    body,
+    reactPlateLocalNames
+  );
+
+  const resolvePlateAwareRename = (
+    mod: string,
+    importedName: string
+  ): V53SymbolRenameRule | undefined => {
+    if (
+      mod === 'platejs/react' &&
+      (importedName === 'Plate' || importedName === 'PlateProps')
+    ) {
+      if (reactPlateMode === 'v53') {
+        return importedName === 'Plate'
+          ? { targetModule: 'platejs/react', targetName: 'EditorRoot' }
+          : {
+              isTypeOnly: true,
+              targetModule: 'platejs/react',
+              targetName: 'EditorRootProps',
+            };
+      }
+      return undefined;
+    }
+    return resolveSymbolRename(mod, importedName);
+  };
 
   const addImportedEntry = (
     targetModule: string,
@@ -122,31 +362,48 @@ export const runPass1 = (
       }
 
       const isLegacy = isLegacyScopedSpecifier(mod);
-      const isPlateDirect =
-        mod === 'platejs' ||
-        mod === 'platejs/react' ||
-        mod === 'platejs/static';
+      const isPlateDirect = mod === 'platejs' || mod.startsWith('platejs/');
 
       if (!isLegacy && !isPlateDirect) continue;
 
       if (isPlateDirect) {
-        let hasRenamedSpecifier = false;
+        for (const spec of specifiers) {
+          if (spec.type === 'ImportNamespaceSpecifier') {
+            namespaceImports.set(String((spec.local as AstNode).name), mod);
+          }
+        }
+        let hasActionableSpecifier = false;
         for (const spec of specifiers) {
           if (spec.type !== 'ImportSpecifier') continue;
           const importedName = getImportedName(spec.imported as AstNode);
-          if (
-            Object.hasOwn(V53_TO_V54_SYMBOL_RENAMES, `${mod}#${importedName}`)
+          const localName = String((spec.local as AstNode).name);
+          if (resolvePlateAwareRename(mod, importedName)) {
+            hasActionableSpecifier = true;
+          } else if (
+            Object.hasOwn(AX_W11_REMOVED_EXPORTS, `${mod}#${importedName}`)
           ) {
-            hasRenamedSpecifier = true;
+            hasActionableSpecifier = true;
           } else {
-            trackPlateBindings(
-              mod,
-              importedName,
-              String((spec.local as AstNode).name)
-            );
+            if (
+              mod === 'platejs/react' &&
+              (importedName === 'Plate' || importedName === 'PlateProps') &&
+              reactPlateMode === 'ambiguous'
+            ) {
+              diagnostics.push(
+                makeDiagnostic(
+                  filePath,
+                  spec,
+                  'warning',
+                  'v54-ambiguous-plate-import',
+                  `Ambiguous "${importedName}" import from "platejs/react"; left unchanged.`,
+                  'In v54, use <EditorRoot> (EditorRootProps) for the full editor shell (readOnly, onValueChange, controller mode) and <Plate editor={editor}> (PlateProps) only for the lightweight context-only provider.'
+                )
+              );
+            }
+            trackPlateBindings(mod, importedName, localName);
           }
         }
-        if (!hasRenamedSpecifier) continue;
+        if (!hasActionableSpecifier) continue;
       }
 
       if (isLegacy && !firstLegacyImportNode) {
@@ -159,6 +416,14 @@ export const runPass1 = (
       if (hasNamespace || specifiers.length === 0) {
         const mappedModule = V53_TO_V54_MODULE_MAP[mod];
         if (mappedModule) {
+          for (const spec of specifiers) {
+            if (spec.type === 'ImportNamespaceSpecifier') {
+              namespaceImports.set(
+                String((spec.local as AstNode).name),
+                mappedModule
+              );
+            }
+          }
           edits.push({
             end: getNodeEnd(sourceNode),
             replacement: `${quote}${mappedModule}${quote}`,
@@ -205,7 +470,7 @@ export const runPass1 = (
         const specKind: 'type' | 'value' =
           declKind === 'type' || spec.importKind === 'type' ? 'type' : 'value';
 
-        const renameRule = V53_TO_V54_SYMBOL_RENAMES[`${mod}#${importedName}`];
+        const renameRule = resolvePlateAwareRename(mod, importedName);
         if (renameRule) {
           if (renameRule.diagnostic) {
             diagnostics.push(
@@ -232,6 +497,13 @@ export const runPass1 = (
             localRenames.set(localName, renameRule.targetName);
             allTopLevelNames.add(renameRule.targetName);
           }
+          if (
+            importedName === 'BaseUploadPlugin' &&
+            renameRule.targetName === 'UploadPlugin' &&
+            specKind !== 'type'
+          ) {
+            baseUploadLocalNames.add(nextLocal);
+          }
 
           const nextKind: 'type' | 'value' =
             specKind === 'type' || renameRule.isTypeOnly ? 'type' : 'value';
@@ -254,6 +526,38 @@ export const runPass1 = (
         }
 
         const mappedModule = V53_TO_V54_MODULE_MAP[mod];
+        const removedReason =
+          AX_W11_REMOVED_EXPORTS[`${mod}#${importedName}`] ??
+          (mappedModule
+            ? AX_W11_REMOVED_EXPORTS[`${mappedModule}#${importedName}`]
+            : undefined);
+        if (removedReason) {
+          diagnostics.push(
+            makeDiagnostic(
+              filePath,
+              spec,
+              'manual',
+              'v54-removed-export',
+              `"${importedName}" was removed from "${mappedModule ?? mod}" in v54.`,
+              removedReason
+            )
+          );
+          const todo = buildTodoCommentEdit(
+            source,
+            getNodeStart(stmt),
+            false,
+            'v54-removed-export',
+            `${importedName}: ${removedReason}`
+          );
+          if (todo) todoInsertions.push(todo);
+          keptSpecifiers.push({
+            importKind: specKind,
+            importedName,
+            localName,
+          });
+          continue;
+        }
+
         if (mappedModule) {
           addImportedEntry(
             mappedModule,
@@ -356,8 +660,10 @@ export const runPass1 = (
   const allEdits = mergeTodoEdits(edits, todoInsertions);
 
   return {
+    baseUploadLocalNames,
     code: applyCodemodEdits(source, allEdits),
     editsCount: allEdits.length,
+    namespaceImports,
     plateEditorCreators,
     plateRootComponents,
   };

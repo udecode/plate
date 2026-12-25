@@ -8,7 +8,7 @@ import {
   LinkIcon,
 } from 'lucide-react';
 import { PLUGINS, focusEditor, hasPlugin } from 'platejs';
-import type { BaseAudioPlugin } from 'platejs/media';
+import type { AudioPlugin } from 'platejs/media';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import { type UploadKind, UploadPlugin, uploadSubmit } from 'platejs/upload';
 import * as React from 'react';
@@ -79,7 +79,7 @@ const toPickerAccept = (accept: readonly string[] | null) => {
   return accept.map((token) => token.trim());
 };
 
-type MediaPlugin = typeof BaseAudioPlugin;
+type MediaPlugin = typeof AudioPlugin;
 
 export function MediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
   const editor = useEditor();

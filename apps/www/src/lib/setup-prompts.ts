@@ -67,7 +67,7 @@ export function buildSetupPrompt({
       `Set up headless Plate in this ${frameworkMeta.label} project. It needs React 19.2+ and TypeScript moduleResolution "bundler".`,
       '',
       `1. If platejs is already installed, keep the project's installed version. Otherwise install ${packageSpec} with the project's package manager.`,
-      `2. Read node_modules/platejs/dist/docs/installation.md (or ${docsOrigin}/docs/installation.md if not yet installed) and wire a minimal useCreateEditor + EditorRoot + EditorContent page.`,
+      `2. Read node_modules/platejs/dist/docs/installation.md (or ${docsOrigin}/docs/installation.md if not yet installed) and wire a minimal useCreateEditor + EditorRoot + PlateView page.`,
       '3. Add a note to AGENTS.md, creating it if needed: before writing Plate editor code, read node_modules/platejs/dist/docs/llms.txt and the pages it lists so you target the installed version.',
       '4. If you support skills, run: npx skills add udecode/plate --skill plate',
       '5. Run the project typecheck and build and make sure both pass.',

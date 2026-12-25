@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import type { BaseImagePlugin, ImageCrop, ImageWrap } from 'platejs/media';
+import type { ImagePlugin, ImageCrop, ImageWrap } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
@@ -46,7 +46,7 @@ const getStaticWrapElementStyle = (
 };
 
 export function ImageElementStatic(
-  props: EditorElementProps<typeof BaseImagePlugin>
+  props: EditorElementProps<typeof ImagePlugin>
 ) {
   const {
     alt,

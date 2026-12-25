@@ -10,12 +10,12 @@ import {
   hiddenBoundaries,
   nestedRoots,
   decorations,
-  type EditorContentProps,
+  type PlateViewProps,
   type EditorPreviewProps,
   NodeSelectionDrag,
   NodeSelectionHighlight,
   EditorContainer as EditorContainerPrimitive,
-  EditorContent,
+  PlateView,
   EditorPreview,
   useEditorReadOnly,
   useEditorSelector,
@@ -162,7 +162,7 @@ export function Editor({
   variant,
   ref,
   ...props
-}: (EditorContentProps & VariantProps<typeof editorVariants>) & {
+}: (PlateViewProps & VariantProps<typeof editorVariants>) & {
   ref?: React.Ref<HTMLDivElement>;
 }) {
   const readOnly = useEditorReadOnly();
@@ -179,7 +179,7 @@ export function Editor({
 
   return (
     <>
-      <EditorContent
+      <PlateView
         features={
           features ? [...editorViewFeatures, ...features] : editorViewFeatures
         }

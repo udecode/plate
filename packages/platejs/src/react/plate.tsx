@@ -1,47 +1,36 @@
-import React, { useRef } from 'react';
+import type React from 'react';
 
 import type { Editor } from '../core';
 import {
-  collectPluginSlotComponents,
   EditableRefContext,
   EditorContext,
-  useEditorKit,
+  FollowCaretContext,
 } from './context';
+import { wrapProviders } from './widget-portals';
 
 /** Props for the root `Plate` React context provider component. */
-export interface PlateProps {
+export interface PlateProps<TEditor = Editor> {
   readonly children?: React.ReactNode;
   readonly editableRef?: React.RefObject<HTMLDivElement | null>;
-  readonly editor: Editor;
+  readonly editor: TEditor | null;
 }
 
 /**
  * Lightweight React context provider binding an `Editor` instance to a subtree.
- * Mounts no DOM and creates no view scope (fast path for multi-editor mounts).
+ * Pins the provided editor (disabling caret following) without mounting DOM or
+ * duplicating `wrapRoot` slots when binding external controls.
  */
-export function Plate({
+export function Plate<TEditor = Editor>({
   children,
   editableRef: providedEditableRef,
   editor,
-}: PlateProps): React.ReactElement {
-  const internalRef = useRef<HTMLDivElement | null>(null);
-  const editableRef = providedEditableRef ?? internalRef;
-  const kit = useEditorKit(editor);
-  let content: React.ReactNode = children;
-  if (kit) {
-    const wrappers = collectPluginSlotComponents(editor, 'wrapRoot');
-    for (let i = wrappers.length - 1; i >= 0; i -= 1) {
-      const { component: Wrapper, key } = wrappers[i];
-      content = React.createElement(Wrapper, { editableRef, key }, content);
-    }
-  }
-  return React.createElement(
-    EditorContext.Provider,
-    { value: editor },
-    React.createElement(
-      EditableRefContext.Provider,
-      { value: editableRef },
-      content
-    )
+}: PlateProps<TEditor>): React.ReactElement {
+  return wrapProviders(
+    [
+      [FollowCaretContext.Provider, false],
+      [EditorContext.Provider, editor ?? null],
+      [EditableRefContext.Provider, providedEditableRef ?? null],
+    ],
+    children
   );
 }

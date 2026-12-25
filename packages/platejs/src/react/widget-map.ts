@@ -40,6 +40,7 @@ import { getOrInit, isFunction, isObj, isString } from '../core/plugin-utils';
 import {
   forEachInjectProp,
   isUnsafeReactAttr,
+  mergeClassName,
   sanitizeReactStyle,
 } from '../core/render-spec';
 import type { DOMSpec } from '../dom';
@@ -56,6 +57,7 @@ import {
 } from '../dom/dom-tree';
 import { writeDOMSelectionPoints } from '../dom/selection-writes';
 import {
+  assignRef,
   clearWidgetContentDOMLogicalParent,
   collectNodeWrapperDescriptors,
   ElementProvider,
@@ -248,8 +250,6 @@ type AnyRef = ((node: unknown) => (() => void) | void) | { current: unknown };
 const REF_CACHE =
   /*#__PURE__*/
   new WeakMap<object, WeakMap<object, AnyRef>>();
-const setRef = (r: AnyRef, n: unknown) =>
-  isFunction(r) ? r(n) : ((r.current = n), undefined);
 const isRef = (v: unknown): v is AnyRef =>
   isFunction(v) || (isObj(v) && 'current' in v);
 const composeRefs = (a: AnyRef, b: AnyRef) =>
@@ -257,14 +257,17 @@ const composeRefs = (a: AnyRef, b: AnyRef) =>
     getOrInit(REF_CACHE, a, () => new WeakMap()),
     b,
     () => (n: unknown) => {
-      const ra = setRef(a, n);
-      const rb = setRef(b, n);
+      const ra = assignRef(a, n);
+      const rb = assignRef(b, n);
       return isFunction(ra) || isFunction(rb)
         ? () => {
-            if (isFunction(rb)) rb();
-            else setRef(b, null);
-            if (isFunction(ra)) ra();
-            else setRef(a, null);
+            for (const [r, c] of [
+              [b, rb],
+              [a, ra],
+            ] as const) {
+              if (isFunction(c)) c();
+              else assignRef(r, null);
+            }
           }
         : undefined;
     }
@@ -273,13 +276,7 @@ const composeRefs = (a: AnyRef, b: AnyRef) =>
 const mergeAttr = (t: Record<string, unknown>, k: string, v: unknown): void => {
   if (v === undefined) return;
   if (k === 'className' && isString(v)) {
-    const p = isString(t.className) ? t.className : '';
-    t.className =
-      !p || v === p || v.startsWith(`${p} `)
-        ? v
-        : p.includes(v)
-          ? p
-          : `${p} ${v}`;
+    t.className = mergeClassName(isString(t.className) ? t.className : '', v);
   } else if (k === 'style' && isObj(v) && !Array.isArray(v)) {
     const safe = sanitizeReactStyle(v);
     if (Object.keys(safe).length) {

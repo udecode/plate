@@ -7,7 +7,7 @@ import { AuthoredPlugin } from 'platejs/authored';
 import { applyDiff, compare, type Comparison, prepareDiff } from 'platejs/diff';
 import {
   decorations,
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditorSelector,
@@ -597,7 +597,7 @@ export default function VersionHistoryDemo() {
                   </Button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto">
-                  <EditorContent
+                  <PlateView
                     features={editorFeatures}
                     aria-label="Editable document"
                     className={cn(

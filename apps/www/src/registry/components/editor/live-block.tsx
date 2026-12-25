@@ -48,7 +48,7 @@ import {
   authoredReviewOf,
   authoredView,
 } from 'platejs/authored';
-import { BaseBoardPlugin } from 'platejs/board';
+import { BoardPlugin } from 'platejs/board';
 import {
   buildExplainerWorkbookSnapshot,
   type ExplainerWhatIfCellOverride,
@@ -917,8 +917,7 @@ function DiagramBoardActions({
   const { store } = React.useContext(LiveBlockRuntimeContext);
   const boardFound = useEditorSelector(
     (current) =>
-      hasPlugin(current, BaseBoardPlugin) &&
-      nodesById(current, boardId) !== null
+      hasPlugin(current, BoardPlugin) && nodesById(current, boardId) !== null
   );
 
   if (!canEdit || !boardFound) return null;

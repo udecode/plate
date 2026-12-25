@@ -85,7 +85,7 @@ export type LintPluginState = Readonly<{
 }>;
 
 /** Configuration options for the document lint plugin. */
-export interface BaseLintOptions {
+export interface LintOptions {
   readonly component?: unknown;
   readonly decorate?: unknown;
   readonly initialState?: Partial<LintPluginState>;
@@ -110,7 +110,7 @@ export type LintCommands = Readonly<{
   select: (id: string) => boolean;
 }>;
 
-const DEFAULT_LINT_OPTIONS: BaseLintOptions = {
+const DEFAULT_LINT_OPTIONS: LintOptions = {
   decorate: undefined,
   rules: [],
 };
@@ -438,7 +438,7 @@ interface FlattenedLeafSpan {
 }
 
 function extractConfiguredDecorateAttrs(
-  options: BaseLintOptions
+  options: LintOptions
 ): Readonly<Record<string, unknown>> | undefined {
   const raw = options.decorate;
   if (!raw || typeof raw !== 'object') return undefined;
@@ -450,7 +450,7 @@ function extractConfiguredDecorateAttrs(
 
 function createLintController(
   editor: Editor,
-  options: BaseLintOptions
+  options: LintOptions
 ): LintController {
   const state = getPluginStore<LintPluginState>(editor, 'lint');
 
@@ -1323,7 +1323,7 @@ function createLintController(
 }
 
 /** Headless plugin providing document lint rules, decorations, and fix commands. */
-export const BaseLintPlugin = definePlugin<BaseLintOptions>({
+export const LintPlugin = definePlugin<LintOptions>({
   build: ({ options }) => {
     const plugins: Plugin[] = [
       provide(pluginStoreFacet, {

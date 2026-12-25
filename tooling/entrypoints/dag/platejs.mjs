@@ -31,6 +31,7 @@ export const publicFeatureDependencies = Object.freeze({
   lock: [],
   media: [],
   mention: [],
+  'non-printing': [],
   'prompt-editor': [],
   reference: [],
   table: [],
@@ -46,10 +47,11 @@ export const publicFeatureReactEntrypoints = Object.freeze([
   'footnote',
   'ink',
   'lock',
+  'non-printing',
   'table',
   'toc',
 ]);
-export const publicReactOnlyEntrypoints = Object.freeze(['non-printing']);
+export const publicReactOnlyEntrypoints = Object.freeze([]);
 
 export const platejsEntrypointDag = {
   entrypoints: {

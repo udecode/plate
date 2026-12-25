@@ -1,5 +1,5 @@
 import { isTextNode, type Point, blockCount, nodeGet } from '../../../core';
-import { fromDOMPoint } from '../../../dom';
+import { fromDOMPoint } from '../../../dom/input/controller';
 import { caretPointFromCoords } from '../../../dom/pointer';
 import {
   collectBlockTextClientRects,

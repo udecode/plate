@@ -36,7 +36,7 @@ import {
   editOnlyFacet,
   injectFacet,
 } from 'platejs';
-import { BaseDetailsPlugin } from 'platejs/details';
+import { DetailsPlugin } from 'platejs/details';
 import {
   applyFieldValues,
   type FieldRefusal,
@@ -47,7 +47,7 @@ import {
   fieldInsert,
 } from 'platejs/field';
 import {
-  BaseLockPlugin,
+  LockPlugin,
   lockNodes,
   toggleLock,
   unlockNodes,
@@ -127,10 +127,10 @@ const DEFAULT_STATIC_PLUGINS: readonly PluginReference[] = [
   ...BaseBasicBlocksKit,
   ...BaseBasicMarksKit,
   ...BaseDetailsKit,
-  BaseDetailsPlugin.configure({ component: OpenDetailsStatic }),
+  DetailsPlugin.configure({ component: OpenDetailsStatic }),
   ...BaseTableKit,
   ...BaseFieldKit,
-  BaseLockPlugin,
+  LockPlugin,
 ];
 
 function formatVariableLabel(name: string): string {

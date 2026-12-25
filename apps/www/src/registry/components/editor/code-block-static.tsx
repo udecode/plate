@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { BaseCodeBlockPlugin, BaseCodeHighlightPlugin } from 'platejs';
+import { CodeBlockPlugin, CodeHighlightPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import {
@@ -14,7 +14,7 @@ export function CodeBlockElementStatic({
   lineWrap = false,
   showLanguageLabel = true,
   ...props
-}: EditorElementProps<typeof BaseCodeBlockPlugin> & {
+}: EditorElementProps<typeof CodeBlockPlugin> & {
   lineWrap?: boolean;
   showLanguageLabel?: boolean;
 }) {
@@ -67,10 +67,10 @@ export function CodeBlockElementStatic({
 const lowlight = createCodeBlockLowlight();
 
 export const BaseCodeBlockKit = [
-  BaseCodeBlockPlugin.configure({
+  CodeBlockPlugin.configure({
     component: CodeBlockElementStatic,
   }),
-  BaseCodeHighlightPlugin.configure({
+  CodeHighlightPlugin.configure({
     initialState: { lowlight },
   }),
 ];

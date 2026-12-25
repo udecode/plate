@@ -5,7 +5,7 @@ description: "Route copy, paste, drop, and fitted slice replacement through Plat
 
 Clipboard work crosses browser events, Plate fragments, transactions, DOM
 coverage, and browser proof. Use this page to decide whether a paste, copy, or
-drop policy belongs in `EditorContent`, a plugin, the standalone clipboard
+drop policy belongs in `PlateView`, a plugin, the standalone clipboard
 helpers in `platejs/dom` / `platejs/react`, or a fragment transform.
 
 ## Choose the right surface
@@ -36,7 +36,7 @@ Clipboard data enters Plate through explicit layers.
 | Stage                | What happens                                                                                                           | Owner                                       |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | Browser event        | The browser produces `paste`, `cut`, `copy`, `dragstart`, or `drop` with a `DataTransfer`.                             | Browser                                     |
-| EditorContent handler     | App handlers can handle the event or let Plate continue.                                                               | `platejs/react`                      |
+| PlateView handler     | App handlers can handle the event or let Plate continue.                                                               | `platejs/react`                      |
 | Insert-data command  | Typed `domCommands.insertData` interceptors can claim, transform, or delegate the payload.                              | `platejs/dom`                        |
 | DOM clipboard import | Plate reads its internal fragment, then registered DataTransfer formats, then plain text.                                       | `platejs/dom`                        |
 | Replacement command | Installed handlers delegate to `sliceLandingFacet`, which shapes the final slice and can propose whole blocks for an empty target. | `platejs` |
@@ -353,15 +353,25 @@ then returns `null` and plain text handles the paste.
 
 ### Paste results
 
-`EditorContent` calls `onPasteResult` once for each paste that Plate's
+`PlateView` calls `onPasteResult` once for each paste that Plate's
 built-in formats handle: after the pasted content commits (`inserted: true`),
 or when nothing is inserted (`inserted: false`), because no format could insert
 the payload or a format claimed it with an empty slice.
 
 ```tsx
-<EditorContent
+import { PlateView } from 'platejs/react';
+
+<PlateView
   onPasteResult={({ diagnostics, inserted }) => {
-    if (diagnostics.some(({ impact }) => impact === 'lossy')) {
+    if (
+      diagnostics.some(
+        (d) =>
+          typeof d === 'object' &&
+          d !== null &&
+          'impact' in d &&
+          d.impact === 'lossy'
+      )
+    ) {
       toast.warning(
         inserted
           ? 'Some pasted content was left out.'
@@ -386,7 +396,7 @@ call, which returns `true` when content landed, `false` when nothing landed
 and `undefined` when the editor refused the update. An `onPaste` handler that calls `insertData`
 during the paste gets that insertion's result.
 
-For drops, `EditorContent` calls `onDropResult` with an `EditableDropResult`:
+For drops, `PlateView` calls `onDropResult` with an `EditableDropResult`:
 
 - `{ kind: 'data', diagnostics, inserted }` for external drops handled by the built-in data formats (matching `onPasteResult`). When a drop onto a writable target is refused or inserts nothing, the selection stays untouched and `inserted` is `false`.
 - `{ kind: 'transfer', outcome }` for same-editor drag moves and copies settled through Plate transfer.
@@ -493,7 +503,7 @@ Use [Browser](/docs/browser) for clipboard helpers and
 
 ## Related docs
 
-- [EditorContent Component](/docs/api/core/plate-components)
+- [PlateView Component](/docs/api/core/plate-components)
 - [React Hooks](/docs/api/react-hooks)
 - [Plate DOM](/docs/api/dom)
 - [DOM Coverage Boundaries](/docs/dom-coverage)

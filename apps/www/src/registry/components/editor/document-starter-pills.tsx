@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import {
-  BaseParagraphPlugin,
+  ParagraphPlugin,
   isElementNode,
   isTextNode,
   nodeText,
@@ -48,7 +48,7 @@ export function isBlankDocumentEditor(editor: Editor, root?: string): boolean {
 
   return (
     isElementNode(block) &&
-    block.type === pluginElementType(editor, BaseParagraphPlugin) &&
+    block.type === pluginElementType(editor, ParagraphPlugin) &&
     block.listType === undefined &&
     block.children.every((child) => isTextNode(child)) &&
     nodeText(block).length === 0

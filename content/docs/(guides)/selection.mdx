@@ -13,7 +13,7 @@ its presentation from that state.
 | Job | Owner |
 | --- | --- |
 | Selection state, mapping, validation, reads, and updates | `platejs` |
-| Native DOM selection, focus synchronization, and inactive paint | `EditorContent` |
+| Native DOM selection, focus synchronization, and inactive paint | `PlateView` |
 | Exact node-selection highlighting and pointer-drag input | `NodeSelectionHighlight` and `NodeSelectionDrag` from `platejs/react` |
 | Focus markers, colors, borders, and stacking | Copied registry UI |
 
@@ -95,7 +95,7 @@ model updates back to the DOM. Application code should not patch
 
 <ComponentPreview name="inactive-selection-demo" caption="Click Add link with or without a selection. The passage stays highlighted while the URL field has focus." />
 
-Plate `EditorContent` renders an inactive selection when focus moves to a marked
+Plate `PlateView` renders an inactive selection when focus moves to a marked
 control, or when a click on a marked control takes focus from the editor
 without focusing the control, as Safari on Mac does for buttons. The behavior is
 built in; it does not require a prop, plugin, kit, or copied selection state.
@@ -111,7 +111,7 @@ ancestor:
 </div>
 ```
 
-The exact `EditorContent` that loses focus reads its live canonical selection. An
+The exact `PlateView` that loses focus reads its live canonical selection. An
 expanded range renders a highlight. A collapsed range renders a caret. Focus
 returning to the editor or moving to an unmarked target removes the inactive
 paint. A click outside a marked control removes it too, unless the click lands
@@ -143,8 +143,8 @@ The copied `Editor` registry component already styles both hooks.
 
 | Focus target | Inactive paint |
 | --- | --- |
-| Marked control or composed ancestor | One highlight or caret from the originating `EditorContent` |
-| Nothing, after a click on a marked control | One highlight or caret from the originating `EditorContent` |
+| Marked control or composed ancestor | One highlight or caret from the originating `PlateView` |
+| Nothing, after a click on a marked control | One highlight or caret from the originating `PlateView` |
 | The editor | None; the browser owns the active selection |
 | Any unmarked control | None |
 | Window blur, or nothing after any other click | None |
@@ -156,7 +156,7 @@ selection, history, clipboard, or collaboration state.
 
 Exact node selection is model state, not a native browser range. The copied
 `Editor` composes `NodeSelectionHighlight` and `NodeSelectionDrag` after
-`EditorContent` to render selected blocks and support blank-space pointer drag.
+`PlateView` to render selected blocks and support blank-space pointer drag.
 `NodeSelectionHighlight` paints block selections only; an object selection leaves its
 selected state to the object's component.
 
@@ -187,7 +187,7 @@ Keep feature-specific behavior with the feature that owns it:
 
 ## DOM reconciliation
 
-Each mounted `EditorContent` orders post-model work: model updates, DOM reads,
+Each mounted `PlateView` orders post-model work: model updates, DOM reads,
 DOM or React writes, then selection export and repair. Focus restoration,
 scrolling, composition repair, and selection projection share that view's
 lifetime. Normal application actions update model selection and let this owner

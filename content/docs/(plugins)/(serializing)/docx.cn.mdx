@@ -67,7 +67,7 @@ const editor = createEditor({
 
 Word 粘贴会省略隐藏文字、从 Excel 复制的表格中的隐藏行、批注标记和批注列表。粘贴会接受修订，因此插入的文字以普通文字落地，删除的文字被省略。Word 粘贴像 DOCX 导入一样把每个 Word 公式读成公式节点，未安装公式插件时读成 TeX 文字，无法读取的公式会被省略。每次粘贴会把隐藏文字、批注、修订和未能读取的公式各报告一次 `lossy` 诊断，由 [`onPasteResult`](/docs/clipboard) 接收。其余内容都被省略时，粘贴不插入任何内容，`onPasteResult` 收到 `inserted: false` 与这些报告。Word 省略了部分内容，而清理后的 HTML 的元素数量或嵌套深度超出 HTML 解析器的限制时，粘贴同样不插入任何内容，并报告内容过大或嵌套过深。超过 HTML 字节限制 5 MiB 的 Word 或 Excel 内容不经过 Word 粘贴，会以纯文本粘贴。
 
-配置了 `upload` 处理函数后，以 `data` 地址落入的 Word 图片会像拖入的文件一样上传；带 `blob` 地址的图片在粘贴读取其字节后也会上传，详见[粘贴的图片](/cn/docs/upload#粘贴的图片)。地址为 `http` 或 `https` 的图片保留原地址。Word 和 Excel 表格粘贴会规范化长度单位（`pt`、`in`、`cm`、`mm`）、`windowtext` 与单元格边框简写，让 `BaseTablePlugin` 保留列宽、行高、正值表格左缩进、单元格底纹与显式边框，同时丢弃 Word 的负值左边距偏移和非正长度。
+配置了 `upload` 处理函数后，以 `data` 地址落入的 Word 图片会像拖入的文件一样上传；带 `blob` 地址的图片在粘贴读取其字节后也会上传，详见[粘贴的图片](/cn/docs/upload#粘贴的图片)。地址为 `http` 或 `https` 的图片保留原地址。Word 和 Excel 表格粘贴会规范化长度单位（`pt`、`in`、`cm`、`mm`）、`windowtext` 与单元格边框简写，让 `TablePlugin` 保留列宽、行高、正值表格左缩进、单元格底纹与显式边框，同时丢弃 Word 的负值左边距偏移和非正长度。
 
 ## 导入 DOCX 文件
 
@@ -137,7 +137,7 @@ for (const diagnostic of result.diagnostics) {
 
 表格导入会保留匹配的 `w:tblGrid` 列宽、正值 `w:tblInd` 左边距、`w:trHeight` 行高（当 Word 设置 `hRule="exact"` 时警告 `row-height`）、直接单元格/行/表格底纹（`w:shd`）以及显式单元格或表格边框（`w:tcBorders` / `w:tblBorders`，包括隐藏的 `nil` 边；不支持的 Word 边框样式回退为 `solid` 并报告 `border-style`）。表格样式填充（`styles.xml`）、段落自身底纹、有填充的文本框以及页面背景仍计为丢失的 `background-color`。与白色（或所属单元格保留的背景色）对比度低于 1.5:1 的 run 颜色，只有在 run 带有自己的背景或黄色突出显示时才会导入；否则计为丢失的 `text-color`，以免深色背景丢失时白色文字变成白底白字。
 
-Word 目录（带有 `editor:toc` 标签的 `w:sdt` 内容控件、包裹 `TOC` 域并保留前置标题段落的 Word `Table of Contents` 库控件，以及 `w:fldSimple` 或跨段落 `TOC` 域，排除带 `\c`、`\a` 或 `\f` 的图表目录）在安装 `BaseTocPlugin` 时会解码为 `toc` 块；未安装该插件时则展开其缓存段落并报告有损的 `unsupported-content`（`feature: "toc"`）diagnostic。导出的 `toc` 块在 `<w:sdt>`（`editor:toc` 与 `Table of Contents` 库）中写出静态缓存标题链接，不输出 Word 动态更新域指令。
+Word 目录（带有 `editor:toc` 标签的 `w:sdt` 内容控件、包裹 `TOC` 域并保留前置标题段落的 Word `Table of Contents` 库控件，以及 `w:fldSimple` 或跨段落 `TOC` 域，排除带 `\c`、`\a` 或 `\f` 的图表目录）在安装 `TocPlugin` 时会解码为 `toc` 块；未安装该插件时则展开其缓存段落并报告有损的 `unsupported-content`（`feature: "toc"`）diagnostic。导出的 `toc` 块在 `<w:sdt>`（`editor:toc` 与 `Table of Contents` 库）中写出静态缓存标题链接，不输出 Word 动态更新域指令。
 
 每个 `unsupported-content` diagnostic 都声明 `impact`。`lossless` diagnostic 不会使导入失败，它报告导入展开并保留了读者可见文字的标记，例如 `w:customXml`、智能标记、内容控件或可能运行脚本的链接目标地址。
 
@@ -185,10 +185,10 @@ imported.source?.dispose();
 
 导入器返回批注格式事实，但不会写入应用的批注存储。`DocxComment` 可以包含富文本 Plate `body`、指向返回文档的精确 `target.range`、Word 作者与日期、durable ID、parent ID 和 resolved 状态。
 
-使用 `platejs/docx` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注映射到安装了 `BaseCommentsPlugin` 的编辑器，返回 `{ imported, originals, skipped, upserts, users }`，可直接交给 `applyRemote({ upserts })`、`toDocxComments` 和 `UserDirectoryProvider`：
+使用 `platejs/docx` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注映射到安装了 `CommentsPlugin` 的编辑器，返回 `{ imported, originals, skipped, upserts, users }`，可直接交给 `applyRemote({ upserts })`、`toDocxComments` 和 `UserDirectoryProvider`：
 
 ```ts
-import { BaseCommentsPlugin, commentsApplyRemote } from "platejs/comments";
+import { CommentsPlugin, commentsApplyRemote } from "platejs/comments";
 import { fromDocxComments, importDocx } from "platejs/docx";
 import { valueReplace } from 'platejs';
 
@@ -279,7 +279,8 @@ Review 文件包含 Word 显示的内容：文本、批注，以及带作者信�
 插件在 `defineFormats` 中通过 `formats.docx` 负责自身的 Word 导出与导入。声明 `{ encode }` 以输出类型化的 OOXML block、inline、run mark 或 block 属性，声明 `{ decode }`（element 搭配 `node`，mark 搭配 `mark`）将 WordprocessingML IR 读回 Plate 节点，没有原生 Word 形式时声明 `{ dropped }`：
 
 ```ts
-import { definePlugin, property, schema, target, schemaContribution } from 'platejs';
+import { definePlugin, property, schema, schemaContribution } from 'platejs';
+import { target } from 'platejs/core';
 
 const BadgePlugin = definePlugin({ key: 'badge', build() { return [schemaContribution({
     element: {
@@ -355,7 +356,7 @@ blockquote 中的标题、列表、表格或其他块会在原位置导出，但
 
 ### 导出批注
 
-传入范围指向编辑器存储文档（即 `valueGet(editor)` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx` 的 `toDocxComments(editor, { getAuthor, originals, projection })` 将实时 `BaseCommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
+传入范围指向编辑器存储文档（即 `valueGet(editor)` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx` 的 `toDocxComments(editor, { getAuthor, originals, projection })` 将实时 `CommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
 
 ```tsx
 import { exportDocx, toDocxComments } from "platejs/docx";
@@ -381,7 +382,7 @@ const result = await exportDocx(editor, {
 
 官方插件通过各自的 `formats.docx` 映射直接编译为 OOXML。省略 `styles` 时，`exportDocx` 仅写出中性的 Word 默认值，除了元素自身的值（例如 callout 的颜色）外不附加应用特定的颜色或字体。
 
-通过 `styles` 传入类型化的 `DocxExportStyles` 对象，可控制 `body`、`headings`（`1` 到 `6`）、`blockquote`、`callout`、`code`、`codeBlock`（包含匹配 `BaseCodeHighlightPlugin` 高亮 class 的 `syntax` 令牌样式）、`highlight`、`hr`、`keyboard`、`link`、`placeholder`（`equation` 与 `toc`）、`script`、`table`（`borderColor`、`cell`、`cellPaddingPt` 与 `header`）和 `taskChecked` 的字体、间距、边框和填充。`DOCX_EXPORT_STYLES` 是 registry 可复制的展示预设。
+通过 `styles` 传入类型化的 `DocxExportStyles` 对象，可控制 `body`、`headings`（`1` 到 `6`）、`blockquote`、`callout`、`code`、`codeBlock`（包含匹配 `CodeHighlightPlugin` 高亮 class 的 `syntax` 令牌样式）、`highlight`、`hr`、`keyboard`、`link`、`placeholder`（`equation` 与 `toc`）、`script`、`table`（`borderColor`、`cell`、`cellPaddingPt` 与 `header`）和 `taskChecked` 的字体、间距、边框和填充。`DOCX_EXPORT_STYLES` 是 registry 可复制的展示预设。
 
 传入 `styles.body.run.fontFamily` 时以其作为正文字体；否则使用 `options.fontFamily`，默认回退为 `Times New Roman`。
 

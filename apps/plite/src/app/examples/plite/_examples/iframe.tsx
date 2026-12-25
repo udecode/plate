@@ -2,7 +2,7 @@ import { deselectEditor } from 'platejs';
 import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -81,7 +81,7 @@ const IFrameExample = () => {
           deselectEditor(editor);
         }}
       >
-        <EditorContent
+        <PlateView
           autoFocus
           onKeyDown={(event) => {
             for (const [hotkey, mark] of MARK_HOTKEYS) {

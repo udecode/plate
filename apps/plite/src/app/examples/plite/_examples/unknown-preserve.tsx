@@ -9,9 +9,9 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
-  type RenderUnknownElementProps,
+  type EditorElementProps,
   useCreateEditor,
 } from 'platejs/react';
 import React, { useState } from 'react';
@@ -66,7 +66,7 @@ const renderUnknownElement = ({
   attributes,
   element,
   inline,
-}: RenderUnknownElementProps) => {
+}: EditorElementProps) => {
   const { childRoots } = element as { childRoots?: unknown };
   const hasChildRoots =
     typeof childRoots === 'object' &&
@@ -137,7 +137,7 @@ const UnknownPreserveExample = () => {
         <span data-last-error={lastError}>{lastError}</span>
       </div>
       <EditorRoot editor={editor} unknownWidget={renderUnknownElement}>
-        <EditorContent
+        <PlateView
           aria-label="Unknown preserve editor"
           className="min-h-[160px] rounded border p-3"
           id="unknown-preserve"

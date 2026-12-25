@@ -1,6 +1,6 @@
 import {
-  BaseFieldPlugin,
   type FieldAccess,
+  FieldPlugin,
   fieldRead,
   type FieldRead,
 } from '../../../features/field';
@@ -12,11 +12,7 @@ import {
 import { useEditor, useEditorSelector } from '../../../react/primitives';
 import { usePluginStore } from '../../store/react/hooks';
 
-export type { FieldAccess };
-
-/** The field plugin for a React editor. */
-// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
-export const FieldPlugin = BaseFieldPlugin;
+export { type FieldAccess, FieldPlugin };
 
 const FIELD_DEPENDENCIES = Object.freeze([
   'properties',
@@ -54,7 +50,7 @@ export function useFieldRead(
   fieldId: string
 ): (FieldRead & FieldAccess) | null {
   const editor = useEditor();
-  const fillRole = usePluginStore(BaseFieldPlugin, 'fillRole') ?? null;
+  const fillRole = usePluginStore(FieldPlugin, 'fillRole') ?? null;
   const watchAuthored =
     isFieldAuthoredInstalled(editor) &&
     (fillRole !== null || isFieldLockInstalled(editor));

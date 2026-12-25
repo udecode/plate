@@ -154,7 +154,7 @@ When you click **Send** on `InkDock` (or select marks with Lasso and click **Sen
 ### Dimmed ink, Bring back, and rejected suggestions
 
 - **Dimmed context:** Clicking **Send** switches digitized visibility to `'dim'` (`digitizedMode: 'dim'`) so addressed marks stay visible at 30% opacity beside inline suggestions and comments. Cycle **Dim** on `InkDock` (or pick `Hide`, `Dim`, or `Show` in `InkSwitchToolbarButton`) to hide, dim, or display addressed ink at full opacity at any time.
-- **Restoring marks:** Lassoing dimmed marks offers **Bring back** to mark them unaddressed again in one undo step. When every suggestion linked via `changeIds` (with no linked comment `threadIds`) is rejected, `BaseInkPlugin` automatically restores the handwritten mark live, with single-step Undo/Redo parity across chat toggles, reloads, and remote sync agents.
+- **Restoring marks:** Lassoing dimmed marks offers **Bring back** to mark them unaddressed again in one undo step. When every suggestion linked via `changeIds` (with no linked comment `threadIds`) is rejected, `InkPlugin` automatically restores the handwritten mark live, with single-step Undo/Redo parity across chat toggles, reloads, and remote sync agents.
 
 ## Persistence and compatibility
 
@@ -171,7 +171,7 @@ Addressed state lives in its own `ink-digitized` record set rather than mutating
 Addressed marks and their saved block copies remain stored in the document so **Dim** and **Bring back** work after reload. To permanently purge them, call `dropDigitized` inside `editor.update` (or choose **Drop digitized ink** from `InkSwitchToolbarButton`):
 
 ```ts
-import { BaseInkPlugin, inkDropDigitized } from 'platejs/ink';
+import { InkPlugin, inkDropDigitized } from 'platejs/ink';
 
 editor.update((tx) => {
   // Drop every digitized mark and every copy no remaining mark references.
@@ -279,9 +279,9 @@ if (layout) {
 
 ### `InkPlugin`
 
-React plugin built on `BaseInkPlugin` (`platejs/ink/react`). Owns each mounted view's `tool`, `hidden`, `digitizedMode`, `fingerDraws`, and `picked` state, keyboard handling for lasso picks, scale-normalized highlight and stroke SVG layers, atomic eraser ring preview, `[data-ink-passthrough]` click-through, stylus palm rejection, layout-relative anchoring (`api.measureAnchor`, `api.addAnchoredMark`), stroke-backed text playback (`api.setStrokeBlobStore`, `api.storeStrokePayload`, `api.registerStrokePayload`, `api.setStrokePlaybackTimeline`, `api.setStrokePlaybackTime`, `api.resolveStrokeTipAnchor`), and Round 2 suggestion-aware Canvas 2D passage image rendering (`api.images`).
+React plugin built on `InkPlugin` (`platejs/ink/react`). Owns each mounted view's `tool`, `hidden`, `digitizedMode`, `fingerDraws`, and `picked` state, keyboard handling for lasso picks, scale-normalized highlight and stroke SVG layers, atomic eraser ring preview, `[data-ink-passthrough]` click-through, stylus palm rejection, layout-relative anchoring (`api.measureAnchor`, `api.addAnchoredMark`), stroke-backed text playback (`api.setStrokeBlobStore`, `api.storeStrokePayload`, `api.registerStrokePayload`, `api.setStrokePlaybackTimeline`, `api.setStrokePlaybackTime`, `api.resolveStrokeTipAnchor`), and Round 2 suggestion-aware Canvas 2D passage image rendering (`api.images`).
 
-### `BaseInkPlugin`
+### `InkPlugin`
 
 Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-marks`, `ink-copies`, `ink-digitized`, `ink-rounds`, and `ink-stroke-text` record sets, mark placement, passage clusters, pure-JS SVG rendering (`renderInkPassageSvg`), stroke-text binding reads/updates, and update commands.
 
@@ -289,7 +289,7 @@ Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-mar
 
 | API | Package | Use |
 | --- | --- | --- |
-| `BaseInkPlugin` | `platejs/ink` | Headless ink plugin owning ink records, rounds, reads, and update commands. |
+| `InkPlugin` | `platejs/ink` | Headless ink plugin owning ink records, rounds, reads, and update commands. |
 | `inkAdd(target, input)` | `platejs/ink` | Saves one `InkMarkInput` and any new block copies as one undo step, returning the new mark id. |
 | `inkRemove(target, ids)` | `platejs/ink` | Drops the named marks that pass `inkCanRemoveMark(editor, id)` and their `ink-digitized` records while leaving copies intact for undo. |
 | `inkSetDigitized(target, ids, value)` | `platejs/ink` | Marks or unmarks existing marks in `ink-digitized` using `boolean` or `InkDigitizedMeta` (`{ at?, by?, changeIds?, roundId?, threadIds? }`). |
@@ -323,7 +323,7 @@ Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-mar
 | `InkContent` | `platejs/ink/react` | `wrapContent` slot component that renders sibling highlight (`--ink-highlight-blend`) and stroke SVG overlays (`data-ink-tool`, `data-ink-eraser-ring`, `var(--ink-cursor, crosshair)`, optional `className` and `style`) directly after the Editable. |
 | `InkAnchorTarget`, `InkAnchorMeasureOptions`, `InkAnchorLayout`, `InkAnchoredSample`, `InkAnchoredMarkInput`, `InkImagesOptions`, `InkPassageImages`, `InkStrokeBlobStore`, `InkStrokePlaybackOptions`, `InkStrokeTextPaintContext`, `InkStrokeTextPainter`, `InkStrokeTimeline`, `InkStrokeTimelineSnapshot`, `InkStrokeTipAnchor` | `platejs/ink/react` | Types for `api.measureAnchor`, `api.addAnchoredMark`, `api.images`, and stroke-backed editable text playback. |
 | `registerInkSendHandler(editor, handler)`, `registerInkApproveHandler(editor, handler)` | `ink-dock.tsx` | Reactive host hooks that enable the dock's **Send** and optional **Approve** actions without coupling `InkDock` to a specific chat or workflow component. |
-| `createEditorAgent` / `useEditorAgent({ ink: true })` | `platejs/ai`, `platejs/ai/react` | Opts into `<prefix>_read_ink` (`author?`, `roundId?`, `includePrior?`, returning `clusters`, `suggestions`, and pure-JS `svg` when Canvas 2D PNGs are absent, or `code: 'denied'` when `BaseInkPlugin` is uninstalled), `<prefix>_set_ink_digitized` (`roundId?`, `changeIds?`, `threadIds?`), and `<prefix>_comment` (`kind?: 'answer' \| 'note' \| 'question'` and `CommentInvalidReason` errors). Bridges mounted `InkPlugin.api.images` in React and strips raw PNG data URLs from WebMCP tool outputs. |
+| `createEditorAgent` / `useEditorAgent({ ink: true })` | `platejs/ai`, `platejs/ai/react` | Opts into `<prefix>_read_ink` (`author?`, `roundId?`, `includePrior?`, returning `clusters`, `suggestions`, and pure-JS `svg` when Canvas 2D PNGs are absent, or `code: 'denied'` when `InkPlugin` is uninstalled), `<prefix>_set_ink_digitized` (`roundId?`, `changeIds?`, `threadIds?`), and `<prefix>_comment` (`kind?: 'answer' \| 'note' \| 'question'` and `CommentInvalidReason` errors). Bridges mounted `InkPlugin.api.images` in React and strips raw PNG data URLs from WebMCP tool outputs. |
 | `createSyncServerAgent(server, { ink: true, ... })` | `platejs/ai` | Enables synchronous single-revision `<prefix>_read_ink` (returning pure-JS `svg`, `clusters`, `suggestions`, and `blockRevisions`) and `<prefix>_set_ink_digitized` on an authoritative sync room under `access: 'suggest'` or `'edit'` (edit-only; anchored comments stay client-side until synced comment records land). |
 
 
@@ -351,6 +351,6 @@ Build animated editor overlays, guided tours, and node- or range-pinned chrome w
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for an end-to-end handwriting annotation and server-side AI review room built on `BaseInkPlugin`, `createSyncServerAgent({ ink: true })`, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do), and a 1-command Cloudflare Worker deploy skill, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated Ink draw-and-send browser proofs.
+Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for an end-to-end handwriting annotation and server-side AI review room built on `InkPlugin`, `createSyncServerAgent({ ink: true })`, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do), and a 1-command Cloudflare Worker deploy skill, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated Ink draw-and-send browser proofs.
 
 Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.inkLoop`) for revision-pinned ink review execution gates with domain-separated `pir1.` signed receipts, separation-of-duties approval checks, wire-level ink passage and round redaction isolation, and tamper-evident WORM audit chains, paired with [`plate verify`](/docs/business/verify) CI coverage (`ink-loop-review-gate`). See [Pricing](/pricing).

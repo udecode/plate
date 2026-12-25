@@ -239,6 +239,13 @@ const createExportCollector = (diskCache) => {
 
   const sharesOwner = (binding, symbol, headlessFile) => {
     if (binding.isReactPlugin) return true;
+    const basePlugin = symbol.match(/^(.+Plugin)(?:Options|State)$/)?.[1];
+    if (
+      basePlugin &&
+      collectExports(binding.filename).get(basePlugin)?.isReactPlugin
+    ) {
+      return true;
+    }
     if (binding.elementType) {
       return (
         binding.elementType ===

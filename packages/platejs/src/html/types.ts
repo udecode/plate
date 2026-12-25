@@ -1,6 +1,5 @@
+import type { Descendant, DocumentValue } from '../core';
 import type {
-  Descendant,
-  DocumentValue,
   HtmlAuthoredProjectionDiagnostic,
   HtmlDiagnostic,
   HtmlDocumentParseResult,
@@ -11,7 +10,7 @@ import type {
   HtmlSliceParseResult,
   HtmlSourceLocation,
   HtmlWarningDiagnostic,
-} from '../core';
+} from '../core/api-html';
 
 export type {
   HtmlAuthoredProjectionDiagnostic,

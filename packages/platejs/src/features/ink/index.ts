@@ -503,7 +503,5 @@ export const InkPlugin = definePlugin({
   ],
   key: 'ink',
 });
-
-export { InkPlugin as BaseInkPlugin };
 export * from './api';
 export * from '../../timeline';

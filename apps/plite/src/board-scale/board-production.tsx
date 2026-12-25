@@ -1,7 +1,7 @@
 'use client';
 
 import { hasPlugin, nodeKey } from 'platejs';
-import { BaseBoardPlugin, boardShapes } from 'platejs/board';
+import { BoardPlugin as CoreBoardPlugin, boardShapes } from 'platejs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -261,7 +261,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
         if (typeof event.key !== 'string' || event.key.length !== 1) return;
         plantWork.viewScans += 1;
         stats.geometryScans += 1;
-        if (hasPlugin(mounted, BaseBoardPlugin)) {
+        if (hasPlugin(mounted, CoreBoardPlugin)) {
           boardShapes(mounted, board);
         }
       };

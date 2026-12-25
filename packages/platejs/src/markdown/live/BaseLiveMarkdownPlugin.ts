@@ -527,7 +527,7 @@ const defaultLiveMarkdownOptions: LiveMarkdownOptions = {
  * decorations that hide syntax delimiters when the caret leaves a token and
  * reveal them on caret entry without mutating the document.
  */
-export const BaseLiveMarkdownPlugin =
+export const LiveMarkdownPlugin =
   /*#__PURE__*/
   definePlugin({
     build: ({ options }) => [

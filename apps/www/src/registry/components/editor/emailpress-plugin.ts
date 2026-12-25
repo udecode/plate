@@ -9,9 +9,9 @@ import {
   property,
   schema,
   schemaContribution,
-  target,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
+import { target } from 'platejs/core';
 import {
   type BentoCardStyle,
   type CompileEmailPressIssueOptions,

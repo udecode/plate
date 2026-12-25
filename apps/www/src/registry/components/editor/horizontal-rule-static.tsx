@@ -1,8 +1,8 @@
-import type { BaseHorizontalRulePlugin } from 'platejs';
+import type { HorizontalRulePlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function HrElementStatic(
-  props: EditorElementProps<typeof BaseHorizontalRulePlugin>
+  props: EditorElementProps<typeof HorizontalRulePlugin>
 ) {
   return (
     <EditorElement {...props}>

@@ -10,7 +10,7 @@ import {
   selectionNodeEntries,
   hasPlugin,
 } from 'platejs';
-import { BaseDndPlugin, dndHasTableCellSelection } from 'platejs/dnd';
+import { DndPlugin, dndHasTableCellSelection } from 'platejs/dnd';
 import {
   type Editor,
   type RangeGeometry,
@@ -24,7 +24,7 @@ import {
   useIsomorphicLayoutEffect,
   useSelectionGeometry,
 } from 'platejs/react';
-import { BaseTablePlugin, tableSelection } from 'platejs/table';
+import { TablePlugin, tableSelection } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -44,8 +44,8 @@ import {
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
 export function hasTableCellSelection(editor: Editor): boolean {
-  if (hasPlugin(editor, BaseDndPlugin)) return dndHasTableCellSelection(editor);
-  const cells = hasPlugin(editor, BaseTablePlugin)
+  if (hasPlugin(editor, DndPlugin)) return dndHasTableCellSelection(editor);
+  const cells = hasPlugin(editor, TablePlugin)
     ? (tableSelection(editor)?.cells ?? [])
     : [];
 

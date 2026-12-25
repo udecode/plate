@@ -1,14 +1,14 @@
 import { getPluginStore } from 'platejs';
-import { BaseDatabasePlugin, buildDatabaseExportTable } from 'platejs/database';
+import { DatabasePlugin, buildDatabaseExportTable } from 'platejs/database';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 
 export const createDatabaseElementStatic = (
   pageUrl?: (databaseId: string) => string
 ) =>
   function DatabaseElementStatic(
-    props: EditorElementProps<typeof BaseDatabasePlugin>
+    props: EditorElementProps<typeof DatabasePlugin>
   ) {
-    const store = getPluginStore(props.editor, BaseDatabasePlugin);
+    const store = getPluginStore(props.editor, DatabasePlugin);
     const snapshot = store.get('exportSnapshots')?.[props.element.databaseId];
     const resolveUrl =
       pageUrl ??
@@ -69,7 +69,7 @@ export const createDatabaseElementStatic = (
   };
 
 export const BaseDatabaseKit = [
-  BaseDatabasePlugin.configure({
+  DatabasePlugin.configure({
     component: createDatabaseElementStatic(),
   }),
 ];

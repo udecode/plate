@@ -54,7 +54,7 @@ import {
 import {
   BlockquotePlugin,
   type Editor as PlateEditor,
-  EditorContent,
+  PlateView,
   EditorRoot,
   HeadingPlugin,
   PageFlowPlugin,
@@ -2771,7 +2771,7 @@ function BookReader({
                 });
               }}
             >
-              <EditorContent
+              <PlateView
                 features={editorViewFeatures}
                 aria-label={`${asset.title} by ${asset.author}`}
                 className={cn(

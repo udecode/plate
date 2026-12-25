@@ -1,9 +1,9 @@
-import { BaseColumnGroupPlugin, BaseColumnItemPlugin } from 'platejs/column';
+import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
 export function ColumnElementStatic(
-  props: EditorElementProps<typeof BaseColumnItemPlugin>
+  props: EditorElementProps<typeof ColumnItemPlugin>
 ) {
   return (
     <div
@@ -22,7 +22,7 @@ export function ColumnElementStatic(
 }
 
 export function ColumnGroupElementStatic(
-  props: EditorElementProps<typeof BaseColumnGroupPlugin>
+  props: EditorElementProps<typeof ColumnGroupPlugin>
 ) {
   return (
     <EditorElement className="my-4" {...props}>
@@ -32,10 +32,10 @@ export function ColumnGroupElementStatic(
 }
 
 export const BaseColumnKit = [
-  BaseColumnGroupPlugin.configure({
+  ColumnGroupPlugin.configure({
     component: ColumnGroupElementStatic,
   }),
-  BaseColumnItemPlugin.configure({
+  ColumnItemPlugin.configure({
     component: ColumnElementStatic,
   }),
 ];

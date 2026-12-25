@@ -77,13 +77,15 @@ Mutate the primary document with normal node and text transforms instead of
 
 ## Rendering roots
 
-Pass `root` to `EditorContent` when one React tree renders a named root.
+Pass `root` to `PlateView` when one React tree renders a named root.
 
 ```tsx
+import { EditorRoot, PlateView } from 'platejs/react';
+
 <EditorRoot editor={editor}>
-  <EditorContent aria-label="Header" root="header" />
-  <EditorContent aria-label="Body" />
-  <EditorContent aria-label="Footer" root="footer" />
+  <PlateView aria-label="Header" root="header" />
+  <PlateView aria-label="Body" />
+  <PlateView aria-label="Footer" root="footer" />
 </EditorRoot>
 ```
 
@@ -91,11 +93,13 @@ Use `useRootChrome(root)` on non-editable wrappers that should participate
 in mouse selection and focus restoration for that root.
 
 ```tsx
+import { PlateView, useRootChrome } from 'platejs/react';
+
 const chrome = useRootChrome("header");
 
 return (
   <section {...chrome.props}>
-    <EditorContent root="header" />
+    <PlateView root="header" />
   </section>
 );
 ```
@@ -103,7 +107,7 @@ return (
 Pair `useRootEditor(root)` with `useEditorSelector(rootEditor, selector, options?)`
 for UI that reads one root without subscribing to every editor change. Use
 `useRootEditor(root)` for commands that must run against a specific root. While
-an `EditorContent` shows that root, its DOM helpers (`focusEditor`, `toDOMNode`, etc.) run in the same
+an `PlateView` shows that root, its DOM helpers (`focusEditor`, `toDOMNode`, etc.) run in the same
 view of the root as its commands. [Views](/docs/api/dom#views) lists the calls
 that run elsewhere and how the editor `createEditor` returns picks a view.
 
@@ -295,7 +299,8 @@ write applies. Contribute a `nodeWriteVeto` that returns `true` for the writes
 it refuses:
 
 ```tsx
-import { definePlugin, nodeWriteVeto } from 'platejs';
+import { definePlugin } from 'platejs';
+import { nodeWriteVeto } from 'platejs/core';
 
 const SyncedBlockGuardPlugin = definePlugin({ key: 'syncedBlockGuard', build() { return []; } });
 ```
@@ -331,11 +336,11 @@ const SyncedBlock = ({ attributes, element, slots }) => (
 ```
 
 Undo and redo keys pressed in an editable move focus to the view that made the
-step, when that view shows another root inside the same `<EditorContent>`. Type in
+step, when that view shows another root inside the same `<PlateView>`. Type in
 the second of two copies of a synced block, click the page and press Mod+Z.
 Focus goes to the second copy, and the caret goes back to where it was before
 that typing. Focus stays where the key was pressed when the view that made the
-step is gone, hidden or read-only, when that view is outside the `<EditorContent>`,
+step is gone, hidden or read-only, when that view is outside the `<PlateView>`,
 or when the step's selection ran from one view into another. It also stays for
 a step whose plugin history effect settles after the replay, such as creating a
 comment thread. A history control from `useEditorHistory`, an external control

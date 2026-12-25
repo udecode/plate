@@ -21,7 +21,6 @@ import {
   codeIsActive,
   codeToggle,
   type Descendant,
-  HtmlPlugin,
   ItalicRules,
   StrikethroughRules,
   strikethroughIsActive,
@@ -38,6 +37,7 @@ import {
   keymap,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
+import { HtmlPlugin } from 'platejs/html';
 import { MentionPlugin } from 'platejs/mention';
 import {
   BoldPlugin,

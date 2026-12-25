@@ -8,9 +8,7 @@ import {
   domElementSpecFacet,
   type Editor,
   type ElementNode,
-  escapeHtmlAttr,
   hasPlugin,
-  htmlParseSlice,
   htmlRule,
   InsertData,
   invariantFacet,
@@ -45,16 +43,18 @@ import {
   transferVeto,
   valueGet,
 } from '../../core';
+import { htmlParseSlice } from '../../core/api-html';
 import { collectNodeText } from '../../core/node-query';
 import { defineBuiltinPlugin } from '../../core/plugin';
+import { escapeHtmlAttr } from '../../core/render-values';
 import type { SpatialRect } from '../../spatial';
-import { BaseBoardArrowPlugin } from './BaseBoardArrowPlugin';
-import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
-import { BaseBoardGeoPlugin } from './BaseBoardGeoPlugin';
-import { BaseBoardImagePlugin } from './BaseBoardImagePlugin';
-import { BaseBoardNotePlugin } from './BaseBoardNotePlugin';
-import { BaseBoardStrokePlugin } from './BaseBoardStrokePlugin';
-import { BaseBoardTextPlugin } from './BaseBoardTextPlugin';
+import { BoardArrowPlugin } from './BaseBoardArrowPlugin';
+import { BoardFramePlugin } from './BaseBoardFramePlugin';
+import { BoardGeoPlugin } from './BaseBoardGeoPlugin';
+import { BoardImagePlugin } from './BaseBoardImagePlugin';
+import { BoardNotePlugin } from './BaseBoardNotePlugin';
+import { BoardStrokePlugin } from './BaseBoardStrokePlugin';
+import { BoardTextPlugin } from './BaseBoardTextPlugin';
 import {
   ARROW_SIDES,
   type BoardArrowEnds,
@@ -934,13 +934,13 @@ const makeBoardTxOps = (editor: Editor, tx: Transaction, type = 'board') => {
 };
 
 const boardShapePlugins = [
-  BaseBoardNotePlugin,
-  BaseBoardTextPlugin,
-  BaseBoardGeoPlugin,
-  BaseBoardImagePlugin,
-  BaseBoardArrowPlugin,
-  BaseBoardFramePlugin,
-  BaseBoardStrokePlugin,
+  BoardNotePlugin,
+  BoardTextPlugin,
+  BoardGeoPlugin,
+  BoardImagePlugin,
+  BoardArrowPlugin,
+  BoardFramePlugin,
+  BoardStrokePlugin,
 ];
 
 /**
@@ -948,7 +948,7 @@ const boardShapePlugins = [
  * blocks are its shapes. Each shape holds a document-wide unique `shapeId` and
  * paints by its `zIndex`, a fractional key.
  */
-export const BaseBoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
+export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
   defineBuiltinPlugin<BoardPluginOptions>({
     build({ options }) {
       const configuredTargets = options.targetPlugins ?? boardShapePlugins;
@@ -1507,8 +1507,6 @@ export const BaseBoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
     key: 'board',
     options: defaultBoardOptions,
   });
-
-export { BaseBoardPlugin as BoardPlugin };
 export { findUniqueShapeHolder };
 
 /** Resolves the drawn start and end coordinates of board arrow `id` on `editor`. */

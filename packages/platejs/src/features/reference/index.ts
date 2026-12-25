@@ -1082,7 +1082,7 @@ const rawBaseReferencePlugin = definePlugin<ReferencePluginOptions>({
 });
 
 /** Headless plugin defining inline document reference void elements. */
-export const BaseReferencePlugin: PluginHandle<ReferencePluginOptions> & {
+export const ReferencePlugin: PluginHandle<ReferencePluginOptions> & {
   readonly name: 'reference';
 } = Object.freeze({
   ...rawBaseReferencePlugin,

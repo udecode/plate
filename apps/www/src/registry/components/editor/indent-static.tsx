@@ -1,7 +1,7 @@
-import { BaseIndentPlugin, PLUGINS } from 'platejs';
+import { IndentPlugin, PLUGINS } from 'platejs';
 
 export const BaseIndentKit = [
-  BaseIndentPlugin.configure({
+  IndentPlugin.configure({
     initialState: {
       offset: 24,
     },

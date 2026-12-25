@@ -83,7 +83,7 @@ npm install platejs katex@0.16.22 lucide-react react-textarea-autosize
 
 `math` 和 `math-static` 组件会导入 KaTeX 样式表 `katex/dist/katex.min.css`，以及 `lucide-react` 的图标。`math` 还会导入 `react-textarea-autosize` 作为公式源码输入框。
 
-`math-static` 导入了 KaTeX 样式表，因此只能在能加载 CSS 导入的打包工具中运行。纯 Node 遇到该导入会抛出错误。只转换公式、不渲染公式的 Node 进程使用 `platejs/math` 中的 `BaseEquationPlugin` 和 `BaseInlineEquationPlugin`。
+`math-static` 导入了 KaTeX 样式表，因此只能在能加载 CSS 导入的打包工具中运行。纯 Node 遇到该导入会抛出错误。只转换公式、不渲染公式的 Node 进程使用 `platejs/math` 中的 `EquationPlugin` 和 `InlineEquationPlugin`。
 
 ### 添加插件
 
@@ -157,7 +157,7 @@ Registry UI 中的 KaTeX 配置为 `throwOnError: false`、`strict: 'warn'` 和 
 
 ## Markdown
 
-Markdown 映射由公式插件负责。`BaseEquationPlugin` 将 `equation` 映射为 `math` 节点，`BaseInlineEquationPlugin` 将 `inlineEquation` 映射为 `inlineMath`。当 `remark-math` 位于 `platejs/markdown` 的 `MarkdownPlugin` 的 remark 插件中时，`MarkdownPlugin` 会运行这些映射；registry 的 `MarkdownKit` 就是这样配置的。
+Markdown 映射由公式插件负责。`EquationPlugin` 将 `equation` 映射为 `math` 节点，`InlineEquationPlugin` 将 `inlineEquation` 映射为 `inlineMath`。当 `remark-math` 位于 `platejs/markdown` 的 `MarkdownPlugin` 的 remark 插件中时，`MarkdownPlugin` 会运行这些映射；registry 的 `MarkdownKit` 就是这样配置的。
 
 ```mdx
 Inline $x+1$ math
@@ -197,7 +197,7 @@ HTML 映射由公式插件负责。`htmlSerialize` 和复制会把每个公式�
 
 只有安装了公式插件的编辑器才读取公式标记。在 `math` 元素中，MathML 元素经过与 HTML 元素相同的安全检查，会去掉所有 URL 属性，Plate 会移除其中的 HTML 或 SVG。没有公式插件的编辑器会丢弃粘贴的公式。
 
-只安装 `BaseInlineEquationPlugin` 时，所有粘贴的公式都成为 `inlineEquation`。只安装 `BaseEquationPlugin` 时，块级公式成为 `equation`。Plate 会丢弃行内公式，以及列表项或标题中的块级公式，并给出一条诊断。被丢弃的 KaTeX 公式会把它绘制的字形作为文本留下。
+只安装 `InlineEquationPlugin` 时，所有粘贴的公式都成为 `inlineEquation`。只安装 `EquationPlugin` 时，块级公式成为 `equation`。Plate 会丢弃行内公式，以及列表项或标题中的块级公式，并给出一条诊断。被丢弃的 KaTeX 公式会把它绘制的字形作为文本留下。
 
 ## 插件
 

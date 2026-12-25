@@ -44,7 +44,7 @@ import {
   scalarToScaled,
   type WorkbookEvaluation,
 } from 'platejs/database/records';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import { HistoryPlugin } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
 
@@ -1012,7 +1012,7 @@ export const writeLedgerTableCell = (
   }
 
   const cellPath: Path = [...tablePath, targetRawRowIdx, targetCellChildIdx];
-  if (hasPlugin(editor, BaseLockPlugin) && isLocked(editor, cellPath)) {
+  if (hasPlugin(editor, LockPlugin) && isLocked(editor, cellPath)) {
     return { ok: false, reason: 'Target cell is locked.' };
   }
 

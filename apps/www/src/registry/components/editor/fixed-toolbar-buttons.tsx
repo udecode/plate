@@ -15,10 +15,10 @@ import {
 } from 'lucide-react';
 import { isEditorViewing, provide, slotFacet } from 'platejs';
 import {
-  BaseAudioPlugin,
-  BaseFilePlugin,
-  BaseImagePlugin,
-  BaseVideoPlugin,
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  VideoPlugin,
 } from 'platejs/media';
 import {
   BoldPlugin,
@@ -34,7 +34,7 @@ import {
   UnderlinePlugin,
   useEditorReadOnly,
   useEditorSelector,
-  EditorProvider,
+  Plate,
   useEditor,
 } from 'platejs/react';
 import * as React from 'react';
@@ -186,10 +186,10 @@ export function FixedToolbarButtons({
           </ToolbarGroup>
 
           <ToolbarGroup>
-            <MediaToolbarButton plugin={BaseImagePlugin} />
-            <MediaToolbarButton plugin={BaseVideoPlugin} />
-            <MediaToolbarButton plugin={BaseAudioPlugin} />
-            <MediaToolbarButton plugin={BaseFilePlugin} />
+            <MediaToolbarButton plugin={ImagePlugin} />
+            <MediaToolbarButton plugin={VideoPlugin} />
+            <MediaToolbarButton plugin={AudioPlugin} />
+            <MediaToolbarButton plugin={FilePlugin} />
           </ToolbarGroup>
 
           <ToolbarGroup>
@@ -235,9 +235,9 @@ export function FixedToolbarButtons({
       </ToolbarGroup>
 
       <ToolbarGroup>
-        <EditorProvider editor={page}>
+        <Plate editor={page}>
           <ModeToolbarButton />
-        </EditorProvider>
+        </Plate>
         {trailing}
       </ToolbarGroup>
     </>

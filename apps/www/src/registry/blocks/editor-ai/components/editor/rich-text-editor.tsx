@@ -11,14 +11,14 @@ import {
 } from 'platejs';
 import { AuthoredPlugin, authoredSubscribeChanges } from 'platejs/authored';
 import {
-  BaseCommentsPlugin,
+  CommentsPlugin as CoreCommentsPlugin,
   type SavedComments,
   commentsSubscribeAttachments,
   commentsSubscribeSnapshot,
   commentsSubscribeThreads,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { BaseLintPlugin, type LintRule, lintRun } from 'platejs/lint';
+import { LintPlugin, type LintRule, lintRun } from 'platejs/lint';
 import { EditorRoot, useCreateEditor, type useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -84,7 +84,7 @@ type RuntimeEditor = ReturnType<typeof useEditor>;
 const readHasMarginCards = (editor: RuntimeEditor) =>
   readFloatingDiscussionItems(editor, {
     authoredPlugin: AuthoredPlugin,
-    commentsPlugin: BaseCommentsPlugin,
+    commentsPlugin: CoreCommentsPlugin,
     includeSuggestions: true,
   }).length > 0;
 
@@ -235,7 +235,7 @@ export function RichTextEditor({
 
   React.useEffect(() => {
     if (!lintEnabled) return;
-    if (!hasPlugin(editor, BaseLintPlugin)) return;
+    if (!hasPlugin(editor, LintPlugin)) return;
     lintRun(editor, lintRules);
   }, [editor, lintEnabled, lintRules]);
 

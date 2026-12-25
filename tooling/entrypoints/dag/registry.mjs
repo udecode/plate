@@ -32,7 +32,10 @@ export const entrypointDags = {
         })
       ),
       root: headless(
-        root([], ['platejs', 'platejs/compiler', 'platejs/testing'])
+        root(
+          [],
+          ['platejs', 'platejs/compiler', 'platejs/html', 'platejs/testing']
+        )
       ),
     },
     packageRoot: 'packages/test',

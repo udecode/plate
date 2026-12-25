@@ -4,7 +4,7 @@ description: 在经过测量的页面上渲染 Plate 编辑器，实现无卸载
 ---
 
 `PaginationPlugin` 使用原生浏览器 CSS 布局，在经过测量的页面上渲染普通的
-`EditorContent`（或复制的 `Editor`）。插件元素、mark、列表、复选框、提示框、
+`PlateView`（或复制的 `Editor`）。插件元素、mark、列表、复选框、提示框、
 表格、处理器、快捷键与槽位均保持正常的 DOM 流、选区与排版。编辑器值本身
 不含页面信息，页面几何结构是派生的视图状态。
 
@@ -20,7 +20,7 @@ npm install platejs
 
 ## 渲染分页编辑器
 
-在 `useCreateEditor` 中安装 `PaginationPlugin`，并正常渲染 `<EditorContent />`
+在 `useCreateEditor` 中安装 `PaginationPlugin`，并正常渲染 `<PlateView />`
 或 `<Editor />`。在 `<EditorRoot>` 内的任意位置通过 `usePageLayout()` 读取页数，
 并通过 `paginationToggle(editor)` 在 Pageless 与 Paged 模式
 之间切换，无需卸载可编辑宿主。
@@ -32,7 +32,7 @@ import {
   PaginationPlugin,
   usePageLayout, paginationToggle } from 'platejs/pagination/react';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -71,7 +71,7 @@ export function DocumentEditor() {
   return (
     <EditorRoot editor={editor}>
       <PageModeButton />
-      <EditorContent />
+      <PlateView />
     </EditorRoot>
   );
 }

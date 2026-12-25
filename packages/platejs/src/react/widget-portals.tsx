@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 
 import type { CompiledPlugins, Editor, NodeKey } from '../core';
 import { getOrInit } from '../core/plugin-utils';
-import type { WidgetHoleInfo } from '../dom';
+import type { WidgetHoleInfo } from '../dom/types';
 import {
   type BlockDecorationBundle,
   type EditableChromeAdapter,
@@ -185,7 +185,7 @@ function PortalSlotInner({
       createElement(WidgetErrorBoundary, null, node)
     ),
     container,
-    `${String(key)}:${getPortalContainerId(container)}`
+    `${key}:${getPortalContainerId(container)}`
   );
 }
 

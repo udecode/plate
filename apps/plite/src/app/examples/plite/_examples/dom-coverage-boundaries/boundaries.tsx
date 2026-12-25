@@ -1,4 +1,4 @@
-import type { RenderElementProps } from 'platejs/react';
+import type { EditorElementProps } from 'platejs/react';
 import React from 'react';
 
 import { CoverageContext, sectionBodyHidden } from './model';
@@ -19,7 +19,7 @@ const CoveragePlaceholder = ({
   </span>
 );
 
-export const EdgeBoundary = ({ element, slots }: RenderElementProps) => {
+export const EdgeBoundary = ({ element, slots }: EditorElementProps) => {
   const { headerHidden, footerHidden } = React.useContext(CoverageContext);
   const header = element.type === 'header';
   return (
@@ -45,7 +45,7 @@ export const SectionBoundary = ({
   children,
   element,
   slots,
-}: RenderElementProps) => {
+}: EditorElementProps) => {
   const hidden = React.useContext(CoverageContext);
   const childNodes = React.Children.toArray(children);
   const name =

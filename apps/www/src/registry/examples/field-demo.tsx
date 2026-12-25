@@ -2,16 +2,17 @@
 
 import { cn } from 'cn';
 import { ArrowRightIcon, CheckIcon } from 'lucide-react';
-import { createEditor, HtmlPlugin, valueGet, getPluginStore } from 'platejs';
+import { createEditor, valueGet, getPluginStore } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import {
-  BaseFieldPlugin,
+  FieldPlugin as CoreFieldPlugin,
   readFields,
   fieldGetSubmission,
   fieldList,
   fieldUpdate,
 } from 'platejs/field';
 import { FieldPlugin } from 'platejs/field/react';
+import { HtmlPlugin } from 'platejs/html';
 import {
   EditorRoot,
   useCreateEditor,
@@ -111,7 +112,7 @@ function LeaseFieldCn(props: FieldElementProps) {
   );
 }
 
-function PrintField(props: EditorElementProps<typeof BaseFieldPlugin>) {
+function PrintField(props: EditorElementProps<typeof CoreFieldPlugin>) {
   const { lease, skipped } = React.useContext(PrintContext);
   const isSkipped = skipped.has(props.element.fieldId);
   const field = (
@@ -146,7 +147,7 @@ const presentation = createEditor({
     ...BaseTableKit,
     ...BaseDateKit,
     ...BaseMentionKit,
-    BaseFieldPlugin.configure({ component: PrintField }),
+    CoreFieldPlugin.configure({ component: PrintField }),
   ],
 });
 

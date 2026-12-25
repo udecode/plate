@@ -202,14 +202,14 @@ Preview 模式中的图片会切换到 Both 以便编辑源码。视图保存在
 图表的应用在自己的插入菜单副本中添加一个条目：
 
 ```tsx
-import { BaseCodeBlockPlugin, codeBlockInsert, hasPlugin } from 'platejs';
+import { CodeBlockPlugin, codeBlockInsert, hasPlugin } from 'platejs';
 
 const insertItem = {
   icon: <WorkflowIcon />,
   label: 'Diagram',
   value: 'diagram',
   onSelect: () => {
-    if (!hasPlugin(editor, BaseCodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
 
     codeBlockInsert(editor, { language: 'mermaid' }, { select: true });
   },
@@ -353,17 +353,17 @@ const editor = createEditor({
 
 ### 转换为工具栏按钮
 
-添加一个直接调用`BaseCodeBlockPlugin`的结构化操作。只有连续的同级选择具有一致的激活状态时才启用它。
+添加一个直接调用`CodeBlockPlugin`的结构化操作。只有连续的同级选择具有一致的激活状态时才启用它。
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS, codeBlockToggle, hasPlugin } from 'platejs';
+import { CodeBlockPlugin, PLUGINS, codeBlockToggle, hasPlugin } from 'platejs';
 
 const turnIntoItem = {
   icon: <FileCodeIcon />,
   label: '代码',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    if (!hasPlugin(editor, BaseCodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
 
     codeBlockToggle(editor);
   },
@@ -375,14 +375,14 @@ const turnIntoItem = {
 添加一个回调直接调用已安装代码块功能的菜单项：
 
 ```tsx
-import { BaseCodeBlockPlugin, PLUGINS, codeBlockInsert, hasPlugin } from 'platejs';
+import { CodeBlockPlugin, PLUGINS, codeBlockInsert, hasPlugin } from 'platejs';
 
 const insertItem = {
   icon: <FileCodeIcon />,
   label: '代码',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    if (!hasPlugin(editor, BaseCodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
 
     codeBlockInsert(editor, {}, { select: true });
   },

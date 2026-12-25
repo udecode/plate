@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import {
-  type BaseListPlugin,
+  type ListPlugin,
   type Editor,
   type ElementNode,
   type ListType,
@@ -8,13 +8,13 @@ import {
   hasPlugin,
   pluginElementType,
 } from 'platejs';
-import { BaseDetailsPlugin } from 'platejs/details';
-import { BaseImagePlugin } from 'platejs/media';
+import { DetailsPlugin } from 'platejs/details';
+import { ImagePlugin } from 'platejs/media';
 import type { RenderStaticNodeWrapper } from 'platejs/static';
-import { BaseUploadPlugin } from 'platejs/upload';
+import { UploadPlugin } from 'platejs/upload';
 import * as React from 'react';
 
-type ListWrapper = RenderStaticNodeWrapper<typeof BaseListPlugin>;
+type ListWrapper = RenderStaticNodeWrapper<typeof ListPlugin>;
 
 const getMarkerOverflowPx = (
   label: string | undefined,
@@ -33,7 +33,7 @@ const getMarkerOverflowPx = (
 // the marker on the block itself.
 export const drawsBulletOnRoot = (editor: Editor, element: ElementNode) =>
   element.listType === 'bulleted' &&
-  [BaseDetailsPlugin, BaseImagePlugin, BaseUploadPlugin].some(
+  [DetailsPlugin, ImagePlugin, UploadPlugin].some(
     (descriptor) =>
       hasPlugin(editor, descriptor) &&
       element.type === pluginElementType(editor, descriptor)

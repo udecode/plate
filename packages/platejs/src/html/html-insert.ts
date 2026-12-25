@@ -1,5 +1,4 @@
 import {
-  compileHtmlToNodes,
   type Editor,
   type ElementNode,
   isElementNode,
@@ -9,6 +8,7 @@ import {
   type Transaction,
   sliceReplace,
 } from '../core';
+import { compileHtmlToNodes } from './html-parse';
 
 const WORD_FRAGMENT_RE = /<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i;
 

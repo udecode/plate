@@ -10,20 +10,20 @@ import {
   EditorHtmlApiPort,
   type EditorHtmlPortApi,
   type ElementNode,
-  escapeHtmlText,
   facet,
   formatFacet,
   hasPlugin,
   HtmlCodecPort,
   type HtmlCodecPortApi,
-  htmlSerialize,
   injectFacet,
   isElementNode,
   isTextNode,
   pluginOptions,
-  sanitizeUrl,
   type TextNode,
 } from '../../core';
+import { htmlSerialize } from '../../core/api-html';
+import { sanitizeUrl } from '../../core/render-spec';
+import { escapeHtmlText } from '../../core/render-values';
 import {
   MATHML_ELEMENTS,
   type MathmlAttrLike,

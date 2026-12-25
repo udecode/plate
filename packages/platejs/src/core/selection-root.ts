@@ -1,14 +1,9 @@
-import { failErr } from './plugin-utils';
+import { failErr, isObj, isString } from './plugin-utils';
 import type { Range, RootKey } from './tree';
 import type { Selection } from './types';
 
 export function explicitRootOf(at: unknown): string | undefined {
-  return at &&
-    typeof at === 'object' &&
-    'root' in at &&
-    typeof at.root === 'string'
-    ? at.root
-    : undefined;
+  return isObj(at) && isString(at.root) ? at.root : undefined;
 }
 
 export function resolveSelectionRoot(
@@ -33,3 +28,6 @@ export function trySelectionRoot(range: Selection | Range | null | undefined) {
     return undefined;
   }
 }
+
+export const getRootOpt = (v: unknown): string | undefined =>
+  explicitRootOf(v) ?? trySelectionRoot(v as Selection | Range | undefined);

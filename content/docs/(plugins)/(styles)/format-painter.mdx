@@ -87,10 +87,9 @@ export const editor = createEditor({
 The brush lives in each editor view. Read `armed` from the view store to show its state, and call the plugin API to change it.
 
 ```tsx
-import { FormatPainterPlugin } from "platejs/react";
+import { FormatPainterPlugin, formatPainterArm, formatPainterDisarm } from "platejs/react";
 import { useEditor, useViewStore } from "platejs/react";
 
-import { formatPainterArm, formatPainterDisarm } from 'platejs';
 
 export function PainterButton() {
   const editor = useEditor();
@@ -143,7 +142,7 @@ Only paragraphs and headings change type, so a paint never adds or removes a lis
 
 ## Paint from code
 
-Headless code uses the capture and apply methods of `BaseFormattingPlugin`. `capture` takes the look at the start of a range, and `apply` clears the target and gives it that look in one undo step. The captured format is opaque, so pass it back to `apply` and never read it.
+Headless code uses the capture and apply methods of `FormattingPlugin`. `capture` takes the look at the start of a range, and `apply` clears the target and gives it that look in one undo step. The captured format is opaque, so pass it back to `apply` and never read it.
 
 ```tsx
 const format = formatPainterCapture(editor, { at: source });
@@ -160,7 +159,8 @@ if (format) {
 A block keeps its type through a paint when a `formatting` contribution keeps `type` on it. The list plugin keeps the type of every list item this way.
 
 ```tsx
-import { definePlugin, formatting } from "platejs";
+import { definePlugin } from "platejs";
+import { formatting } from 'platejs/core';
 
 export const CalloutPlugin = definePlugin({ key: "callout", build() { return []; } });
 ```
@@ -193,7 +193,7 @@ export const SelectionLogPlugin = definePlugin({
 | Surface | Owner | What It Does |
 | --- | --- | --- |
 | `FormatPainterPlugin` | `platejs/react` | React plugin with the brush, its view store and its shortcuts. |
-| `BaseFormattingPlugin` | `platejs` | `capture` and `apply`, the headless half of the painter. |
+| `FormattingPlugin` | `platejs` | `capture` and `apply`, the headless half of the painter. |
 | `formatting` | `platejs` | Plugin point whose `keeps.type` keeps a block's type through a paint. |
 | `FormatPainterKit` | Registry kit | Adds `FormatPainterPlugin`. |
 | `FormatPainterToolbarButton` | Registry UI | Paintbrush button that arms the brush and shows it pressed while armed. |

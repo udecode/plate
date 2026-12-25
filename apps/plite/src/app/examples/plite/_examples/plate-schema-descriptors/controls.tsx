@@ -4,12 +4,12 @@ import {
   ContentSlice,
   childrenGet,
   getPluginStore,
-  htmlParseSlice,
   insertClipboardData,
   pluginElementType,
   valueReplace,
 } from 'platejs';
 import { writeDataTransferFragment } from 'platejs/dom';
+import { htmlParseSlice } from 'platejs/html';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
 import {
   CodeBlockPlugin,

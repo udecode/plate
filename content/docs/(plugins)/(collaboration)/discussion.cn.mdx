@@ -165,7 +165,7 @@ if (result.status === 'applied') {
 
 ## 只读和静态渲染
 
-将 `initialComments` 传给各个新编辑器，锚点须与文档值一起保存。只读 React 编辑器使用 `CommentsPlugin`；`EditorStatic` 使用 `BaseCommentsPlugin` 和复制的静态评论样式。每个编辑器绑定自己的附着位置和 suggestion view 状态，本地 undo stack 从空开始。
+将 `initialComments` 传给各个新编辑器，锚点须与文档值一起保存。只读 React 编辑器使用 `CommentsPlugin`；`EditorStatic` 使用 `CommentsPlugin` 和复制的静态评论样式。每个编辑器绑定自己的附着位置和 suggestion view 状态，本地 undo stack 从空开始。
 
 保存时，将 `commentsAnchors(editor)` 与 `valueGet(editor)` 按同一版本持久化，线程行保存在应用的表中。通过 `subscribeThreads` 观察对话数据，通过 `subscribeAttachments` 观察位置。加载、保存、加载问题、孤立锚点、自动保存、远程同步、历史目标关联和异步操作请参阅[评论](/cn/docs/comment#保存和加载)，模式和 authored decision 请参阅[建议](/cn/docs/suggestion)。
 

@@ -91,7 +91,6 @@
     "../src/features/comments/**/*",
     "../src/subpaths/comments/react/**/*",
     "../src/compiler/**/*",
-    "../src/subpaths/context/**/*",
     "../src/core/**/*",
     "../src/features/database/**/*",
     "../src/features/database/automations/**/*",
@@ -208,12 +207,6 @@
   "include": ["../src/**/*"],
   "references": [
     {
-      "path": "./compiler.json"
-    },
-    {
-      "path": "./context.json"
-    },
-    {
       "path": "./core.json"
     },
     {
@@ -227,12 +220,6 @@
     },
     {
       "path": "./interchange.json"
-    },
-    {
-      "path": "./lens.json"
-    },
-    {
-      "path": "./non-printing.json"
     }
   ]
 }

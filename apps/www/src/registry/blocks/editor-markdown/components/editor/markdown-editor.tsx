@@ -22,7 +22,6 @@ import {
 import {
   BoldRules,
   CodeRules,
-  HtmlPlugin,
   ItalicRules,
   MarkComboRules,
   provide,
@@ -32,6 +31,7 @@ import {
   focusEditor,
   keymap,
 } from 'platejs';
+import { HtmlPlugin } from 'platejs/html';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useMarkdownSpanSession } from 'platejs/markdown/react';
 import { ImageRules, ImagePlugin, imageInsert } from 'platejs/media';

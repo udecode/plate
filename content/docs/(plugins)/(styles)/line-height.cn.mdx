@@ -23,7 +23,7 @@ docs:
 
 ### 安装
 
-最快捷的方式是使用 `LineHeightKit`。它包含预配置的 `BaseLineHeightPlugin`，可安全地用于客户端和服务端渲染，并针对段落和标题元素。
+最快捷的方式是使用 `LineHeightKit`。它包含预配置的 `LineHeightPlugin`，可安全地用于客户端和服务端渲染，并针对段落和标题元素。
 
 <ComponentSource name="line-height" />
 
@@ -59,32 +59,32 @@ npm install platejs
 
 ### 添加插件
 
-在创建编辑器时将 `BaseLineHeightPlugin` 包含到 Plate 插件数组中。
+在创建编辑器时将 `LineHeightPlugin` 包含到 Plate 插件数组中。
 
 ```tsx
-import { BaseLineHeightPlugin } from "platejs";
+import { LineHeightPlugin } from "platejs";
 import { createEditor } from "platejs/react";
 
 const editor = createEditor({
   plugins: [
     // ...其他插件,
-    BaseLineHeightPlugin,
+    LineHeightPlugin,
   ],
 });
 ```
 
 ### 配置插件
 
-您可以配置 `BaseLineHeightPlugin` 来指定可以保存行高的元素。
+您可以配置 `LineHeightPlugin` 来指定可以保存行高的元素。
 
 ```tsx
-import { BaseLineHeightPlugin, PLUGINS } from "platejs";
+import { LineHeightPlugin, PLUGINS } from "platejs";
 import { createEditor } from "platejs/react";
 
 const editor = createEditor({
   plugins: [
     // ...其他插件,
-    BaseLineHeightPlugin.configure({
+    LineHeightPlugin.configure({
       targetPlugins: [
         PLUGINS.heading,
         PLUGINS.paragraph,
@@ -133,15 +133,15 @@ npx shadcn@latest add @plate/line-height-toolbar-button
 
 ## 插件
 
-### `BaseLineHeightPlugin`
+### `LineHeightPlugin`
 
 用于设置块级元素行高的插件。它允许 `targetPlugins` 指定的元素保存 `lineHeight` 属性，值为正数。
 
-<API name="BaseLineHeightPlugin">
+<API name="LineHeightPlugin">
   <APIOptions type="object">
     <APIItem name="targetPlugins" type="readonly (PluginReference | string)[]" optional>
       可保存行高的元素插件 descriptor 或动态 name；注入目标由此派生 - **默认值:**
-      `[BaseParagraphPlugin]`
+      `[ParagraphPlugin]`
     </APIItem>
   </APIOptions>
 </API>

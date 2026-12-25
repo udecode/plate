@@ -49,7 +49,7 @@ const editor = createEditor({
 
 </Steps>
 
-`LintKit` configures `BaseLintPlugin` with two example rules, `fillerWords` and
+`LintKit` configures `LintPlugin` with two example rules, `fillerWords` and
 `commaSpacing`, underline classes per severity, the `F8`, `Shift+F8`, and
 `Alt+Enter` keys, `LintPopover`, and the opt-in `SentenceLensPlugin` (off by
 default). The same file exports `useLintFindings`, `useLintFindingsAt`,
@@ -68,11 +68,11 @@ dropped so fixes cannot delete void elements. `check` also receives the block
 and the editor, so a rule can skip code:
 
 ```ts
-import { BaseCodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
+import { CodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
 import type { LintRule } from 'platejs/lint';
 
 const isProse = (editor: Editor, block: ElementNode) => {
-  return !hasPlugin(editor, BaseCodeBlockPlugin) || block.type !== pluginElementType(editor, BaseCodeBlockPlugin);
+  return !hasPlugin(editor, CodeBlockPlugin) || block.type !== pluginElementType(editor, CodeBlockPlugin);
 };
 
 export const commaSpacing: LintRule = {
@@ -143,7 +143,7 @@ the store's `version` moves. Subscribe to the store to read it in React:
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { BaseLintPlugin, lintFindings } from 'platejs/lint';
+import { LintPlugin, lintFindings } from 'platejs/lint';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -152,7 +152,7 @@ export function useLintFindings() {
   const getFindings = React.useCallback(() => lintFindings(editor), [editor]);
 
   return React.useSyncExternalStore(
-    getPluginStore(editor, BaseLintPlugin).subscribe,
+    getPluginStore(editor, LintPlugin).subscribe,
     getFindings,
     getFindings
   );
@@ -215,11 +215,11 @@ changes and commits, so a server reply that lands under a still caret opens
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { BaseLintPlugin, lintAt } from 'platejs/lint';
+import { LintPlugin, lintAt } from 'platejs/lint';
 
 export function useLintFindingsAt() {
   const editor = useEditor();
-  const lintStore = getPluginStore(editor, BaseLintPlugin);
+  const lintStore = getPluginStore(editor, LintPlugin);
   const subscribe = React.useCallback(
     (onChange: () => void) => {
       const offStore = lintStore.subscribe(onChange);
@@ -272,12 +272,12 @@ Use the headless plugin without the copied UI:
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseLintPlugin, lintFindings, lintFix } from 'platejs/lint';
+import { LintPlugin, lintFindings, lintFix } from 'platejs/lint';
 
 const editor = createEditor({
   initialValue,
   plugins: [
-    BaseLintPlugin.configure({ initialState: { rules: [commaSpacing] } }),
+    LintPlugin.configure({ initialState: { rules: [commaSpacing] } }),
   ],
 });
 const [first] = lintFindings(editor);
@@ -291,16 +291,16 @@ carrying `data-lint-rule` and `data-lint-severity` for the highest-severity
 finding:
 
 ```tsx
-import { BaseLintPlugin } from 'platejs/lint';
+import { LintPlugin as CoreLintPlugin } from 'platejs/lint';
 import { withReactExtensions } from 'platejs/react';
 import { provide, decorationFacet } from 'platejs';
 
-const LintPlugin = withReactExtensions(BaseLintPlugin, () => [BaseLintPlugin.configure({ initialState: { rules: [commaSpacing] } }), provide(decorationFacet, { decorate: {
+const LintPlugin = withReactExtensions(CoreLintPlugin, () => [CoreLintPlugin.configure({ initialState: { rules: [commaSpacing] } }), provide(decorationFacet, { decorate: {
     attributes: {
       className:
         'underline decoration-wavy data-[lint-severity=error]:decoration-destructive',
     },
-  }, pluginKey: BaseLintPlugin.key })]);
+  }, pluginKey: CoreLintPlugin.key })]);
 ```
 
 The plugin checks the main document only, not text in nested editable areas
@@ -308,7 +308,7 @@ inside blocks.
 
 ## Plugins
 
-### `BaseLintPlugin`
+### `LintPlugin`
 
 **Options**
 

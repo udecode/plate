@@ -1,6 +1,6 @@
 import {
-  BaseHeadingPlugin,
-  BaseParagraphPlugin,
+  HeadingPlugin,
+  ParagraphPlugin,
   createEditor,
   type Value,
   textDelete,
@@ -79,7 +79,7 @@ export const SPEC_VALUE: Value = [
 export function createLiveSpecValue() {
   const fixture = createEditor({
     initialValue: SPEC_VALUE,
-    plugins: [BaseParagraphPlugin, BaseHeadingPlugin, AuthoredPlugin],
+    plugins: [ParagraphPlugin, HeadingPlugin, AuthoredPlugin],
     userId: 'priya',
   });
   const at = (block: number, offset: number) => ({ offset, path: [block, 0] });

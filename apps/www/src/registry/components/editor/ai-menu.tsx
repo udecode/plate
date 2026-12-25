@@ -76,7 +76,7 @@ import {
   usePluginStore,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
-import { BaseTablePlugin, tableSelection } from 'platejs/table';
+import { TablePlugin, tableSelection } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -667,7 +667,7 @@ export function AIMenu() {
   const isSelecting = useEditorSelector((current) => {
     const selection = selectionGet(current);
     const hasTableCells =
-      hasPlugin(current, BaseTablePlugin) &&
+      hasPlugin(current, TablePlugin) &&
       (tableSelection(current)?.cells?.length ?? 0) > 0;
 
     return (
@@ -684,7 +684,7 @@ export function AIMenu() {
 
   const anchorNode = useEditorSelector((current) => {
     if (!storeOpen) return null;
-    const lastTableCell = hasPlugin(current, BaseTablePlugin)
+    const lastTableCell = hasPlugin(current, TablePlugin)
       ? (tableSelection(current)?.cells?.at(-1)?.[0] ?? null)
       : null;
 

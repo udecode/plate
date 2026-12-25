@@ -39,10 +39,10 @@ npm install linkedom
 ### Create a headless editor
 
 ```ts title="scripts/process-content.ts"
-import { BaseBoldPlugin, BaseHeadingPlugin, createEditor, valueGet } from 'platejs';
+import { BoldPlugin, HeadingPlugin, createEditor, valueGet } from 'platejs';
 
 const editor = createEditor({
-  plugins: [BaseHeadingPlugin, BaseBoldPlugin],
+  plugins: [HeadingPlugin, BoldPlugin],
   initialValue: {
     children: [
       { type: 'heading', level: 1, children: [{ text: 'Document title' }] },
@@ -62,10 +62,10 @@ persistent metadata. Use `editor.update(...)` for atomic transformations.
 Use direct functions when an editor lifecycle adds no value:
 
 ```ts title="scripts/markdown-io.ts"
-import { BaseBoldPlugin, BaseHeadingPlugin } from 'platejs';
+import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
 
-const plugins = [BaseHeadingPlugin, BaseBoldPlugin] as const;
+const plugins = [HeadingPlugin, BoldPlugin] as const;
 const parsed = parseMarkdown('# Title\n\n**Body**', { plugins });
 
 if (!parsed.ok) throw new Error(parsed.diagnostics[0].message);
@@ -85,7 +85,7 @@ compiled target:
 import { MarkdownPlugin, markdownParse, markdownSerialize } from 'platejs/markdown';
 
 const editor = createEditor({
-  plugins: [BaseHeadingPlugin, BaseBoldPlugin, MarkdownPlugin],
+  plugins: [HeadingPlugin, BoldPlugin, MarkdownPlugin],
 });
 
 const parsed = markdownParse(editor, source);
@@ -95,10 +95,10 @@ const output = markdownSerialize(editor, { projection: 'proposed' });
 ### Parse and serialize HTML
 
 ```ts title="scripts/html-import.ts"
-import { BaseBoldPlugin, BaseHeadingPlugin } from 'platejs';
+import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
 
-const plugins = [BaseHeadingPlugin, BaseBoldPlugin] as const;
+const plugins = [HeadingPlugin, BoldPlugin] as const;
 const result = parseHtml(source, { plugins });
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
@@ -119,11 +119,11 @@ DOCX import is detached and browser/client-only. Supply the complete plugin
 target in `options`; do not pass an editor.
 
 ```ts
-import { BaseBoldPlugin, BaseHeadingPlugin } from 'platejs';
+import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { importDocx } from 'platejs/docx';
 
 const result = await importDocx(file, {
-  plugins: [BaseHeadingPlugin, BaseBoldPlugin],
+  plugins: [HeadingPlugin, BoldPlugin],
   signal,
 });
 ```

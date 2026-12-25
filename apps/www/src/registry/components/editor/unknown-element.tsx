@@ -2,18 +2,18 @@
 
 import { cn } from 'cn';
 import { LockIcon, RefreshCwIcon } from 'lucide-react';
-import type { RenderUnknownElementProps } from 'platejs/react';
+import type { EditorElementProps } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
 
-export type UnknownElementProps = RenderUnknownElementProps &
+export type UnknownElementProps = EditorElementProps &
   Readonly<{
     className?: string;
     onRefresh?: () => void;
   }>;
 
 const hasAttachedChildRoots = (
-  element: RenderUnknownElementProps['element']
+  element: EditorElementProps['element']
 ): boolean => {
   const childRoots = 'childRoots' in element ? element.childRoots : undefined;
 
@@ -121,6 +121,6 @@ export function UnknownElement({
 }
 
 /** `EditorRoot` / `EditorContent` `renderUnknownElement` adapter for `UnknownElement`. */
-export const renderUnknownElement = (props: RenderUnknownElementProps) => (
+export const renderUnknownElement = (props: EditorElementProps) => (
   <UnknownElement {...props} />
 );

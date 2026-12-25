@@ -1,7 +1,7 @@
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import type { Value } from 'platejs';
 import { history } from 'platejs/history';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Label } from '@/components/ui/label';
 import {
@@ -266,7 +266,7 @@ const TestCase = ({
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent placeholder="Enter some text…" spellCheck />
+      <PlateView placeholder="Enter some text…" spellCheck />
     </EditorRoot>
   );
 };

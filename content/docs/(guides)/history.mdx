@@ -144,8 +144,8 @@ History preflights companion edits against view permissions, lens confinement, a
 When an external write is already in flight and the server can refuse it (for example a database cell save), pass its promise as `options.firstWrite` instead (mutually exclusive with `options.update`):
 
 ```typescript
-import type { EditorEffectHistoryReplayResult } from "platejs";
 import { historyRecord } from 'platejs';
+import type { EditorEffectHistoryReplayResult } from 'platejs/history';
 
 const firstWrite: Promise<EditorEffectHistoryReplayResult<CellStep>> =
   writeCell(step);

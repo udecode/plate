@@ -1,7 +1,7 @@
-import { HtmlPlugin } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { HtmlPlugin } from 'platejs/html';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Toolbar } from './components';
 import { richTextBlock } from './rich-text-dom';
@@ -70,7 +70,7 @@ const RichTextExample = () => {
         <BlockButton format="justify" icon="format_align_justify" />
         <ClearFormattingButton />
       </Toolbar>
-      <EditorContent
+      <PlateView
         autoFocus
         onKeyDown={(event, { editor: viewEditor }) =>
           handleRichTextKeyDown(viewEditor, event)

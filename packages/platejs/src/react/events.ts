@@ -19,7 +19,6 @@ import { getOrInit, isObj } from '../core/plugin-utils';
 import { isComposingKeyEvent } from '../dom';
 import { registerEditableKeyDownHandler } from '../dom/editable-keydown.internal';
 import { historyKey } from '../dom/input/android';
-import type { EditorContentProps } from './content';
 import type {
   EditorControllerEntry,
   EditorControllerStore,
@@ -32,7 +31,10 @@ import {
   notifyDomRuntime,
   setLastFocusedEditor,
 } from './dom-state';
-import { getEventTargetElement as elOf } from './plate-view-shared';
+import {
+  getEventTargetElement as elOf,
+  type PlateViewProps,
+} from './plate-view-shared';
 import { isReactOwnedDomNode } from './widget-host';
 
 const OWNED_STOP_SEL =
@@ -45,7 +47,7 @@ type CompiledHandler = readonly [
     readonly commit?: Commit;
     readonly editor: Editor;
     readonly event?: Event;
-    readonly onPasteResult?: EditorContentProps['onPasteResult'];
+    readonly onPasteResult?: PlateViewProps['onPasteResult'];
     readonly selection?: Range;
   }) => unknown,
   pluginKey: string,
@@ -97,7 +99,7 @@ export type ContentBindings = {
   editor: Editor | null;
   el: HTMLDivElement;
   getWidgetOwner?: (target?: EventTarget | null) => Editor | undefined;
-  handlersRef: RefObject<EditorContentProps>;
+  handlersRef: RefObject<PlateViewProps>;
   onInteract?: (target?: EventTarget | null) => void;
 };
 
@@ -376,12 +378,33 @@ export function bindContentEvents(
   const pointer = options.pointer?.(options);
   const unbindCtrl =
     controller && controllerEntry
-      ? controller.bindEditable(el, controllerEntry, isOwned, widgetOwner)
+      ? controller.mountContent(controllerEntry)
       : undefined;
   let pressed = false;
   const ac = new AbortController();
   const on = (type: string, fn: EventListener, capture = false) =>
     el.addEventListener(type, fn, { capture, signal: ac.signal });
+  if (controller && controllerEntry) {
+    const markCtrl = (ev: Event) => {
+      if (isOwned(ev.target)) {
+        controller.markUsed(controllerEntry, widgetOwner(ev.target));
+      }
+    };
+    on('focusin', markCtrl, true);
+    on('click', markCtrl, true);
+    on(
+      'pointerdown',
+      (ev) => {
+        if (
+          !el.isContentEditable &&
+          !isNativeTextControlTarget(el.ownerDocument.activeElement)
+        ) {
+          markCtrl(ev);
+        }
+      },
+      true
+    );
+  }
   on(
     'mousedown',
     (ev) => {

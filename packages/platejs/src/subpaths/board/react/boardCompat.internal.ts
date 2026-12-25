@@ -25,18 +25,20 @@ import {
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { runHistoryMeta } from '../../../core/queries/editor';
 import {
-  clearDOMSelection,
   isComposingKeyEvent,
   isHotkey,
   usesAppleDOMHotkeys as isApple,
-  writeDOMSelectionPoints,
 } from '../../../dom';
+import {
+  clearDOMSelection,
+  writeDOMSelectionPoints,
+} from '../../../dom/selection-writes';
 import {
   findUniqueShapeHolder,
   getBoardPresentationToken,
   readInstalledBoardNodeType,
 } from '../../../features/board/vnextBoardCore.internal';
-import { BaseUploadPlugin, uploadAdmit } from '../../../features/upload';
+import { UploadPlugin, uploadAdmit } from '../../../features/upload';
 import {
   type Editor,
   EditorElement,
@@ -486,7 +488,7 @@ export const readImageLink = (
 };
 
 export const uploadDraftsOf = (editor: Editor, tx: Transaction) =>
-  hasPlugin(editor, BaseUploadPlugin)
+  hasPlugin(editor, UploadPlugin)
     ? {
         admit: (
           files: FileList | readonly File[],

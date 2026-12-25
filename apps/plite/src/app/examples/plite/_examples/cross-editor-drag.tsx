@@ -1,9 +1,9 @@
 'use client';
 
-import { HtmlPlugin } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { HtmlPlugin } from 'platejs/html';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 const DragEditor = ({ label, text }: { label: string; text: string }) => {
   const editor = useCreateEditor({
@@ -18,7 +18,7 @@ const DragEditor = ({ label, text }: { label: string; text: string }) => {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         aria-label={label}
         className="min-h-20 rounded border p-3 outline-none"
       />

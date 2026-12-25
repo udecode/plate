@@ -48,7 +48,7 @@ import {
 import {
   EditorControllerRootContext,
   type EditorControllerRootMeta,
-  EditorProviderContext,
+  editorRootHostRef,
   initialAreaOwner,
 } from '../../../react/controller';
 import {
@@ -67,6 +67,7 @@ import { Plate } from '../../../react/plate';
 import {
   EditorReadOnlyContext,
   ElementContext,
+  type PlateViewProps,
 } from '../../../react/plate-view-shared';
 import type { Editor, EditorViewOptions } from '../../../react/types';
 import { adaptUnknownWidget } from '../../../react/unknown-widget';
@@ -293,7 +294,7 @@ function ScopedContentHost({
   props,
   renderContent,
 }: {
-  readonly props: import('../../../react/content').EditorContentProps;
+  readonly props: PlateViewProps;
   readonly renderContent: (ctx: {
     readonly areaEditor: Editor | null;
     readonly getWidgetOwner?: (
@@ -556,7 +557,13 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
     () => createEditorPresentationStore(caretSource),
     [caretSource]
   );
-  if (effEd) bindEditorPresentation(effEd, store);
+  if (effEd) {
+    const effInternals = EDITOR_INTERNALS.get(effEd);
+    if (effInternals && editorRootHostRef.current) {
+      effInternals.reactViewHost = editorRootHostRef.current;
+    }
+    bindEditorPresentation(effEd, store);
+  }
   const isNested = Boolean(nested);
   const meta = useMemo<EditorControllerRootMeta | null>(
     () =>
@@ -631,7 +638,6 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
   return wrapProviders(
     [
       [EditorPresentationContext.Provider, store],
-      [EditorProviderContext.Provider, null],
       [EditorControllerRootContext.Provider, rootContext],
     ],
     effEd

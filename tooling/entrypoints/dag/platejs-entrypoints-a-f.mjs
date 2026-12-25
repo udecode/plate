@@ -142,7 +142,6 @@ export const platejsEntrypointsAF = {
     )
   ),
   compiler: headless(directory('compiler', ['core'], [])),
-  context: headless(privateDirectory('subpaths/context', ['core'], [])),
   core: headless(directory('core', [], [], { edgeSafe: true })),
   database: headless(
     directory('features/database', ['core', 'history'], [], {

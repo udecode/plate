@@ -1,8 +1,8 @@
-import { BaseLinkPlugin, linkGetAttributes } from 'platejs';
+import { LinkPlugin, linkGetAttributes } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function LinkElementStatic(
-  props: EditorElementProps<typeof BaseLinkPlugin>
+  props: EditorElementProps<typeof LinkPlugin>
 ) {
   return (
     <EditorElement
@@ -20,5 +20,5 @@ export function LinkElementStatic(
 }
 
 export const BaseLinkKit = [
-  BaseLinkPlugin.configure({ component: LinkElementStatic }),
+  LinkPlugin.configure({ component: LinkElementStatic }),
 ];

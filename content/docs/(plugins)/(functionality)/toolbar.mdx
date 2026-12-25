@@ -173,7 +173,7 @@ const FloatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { r
 In the `caret` slot, `useEditor()`, `useEditableRef()`, `useEditorFocused()`
 and `useFocusedLast()` answer for the view that holds the caret while that view
 is mounted inside the slot's editing area, and for the slot's own view
-otherwise. So a header `EditorContent`'s floating toolbar stays on the header
+otherwise. So a header `PlateView`'s floating toolbar stays on the header
 while the caret is in the body.
 
 ### Creating custom button
@@ -242,9 +242,9 @@ The [`TurnIntoToolbarButton`](/docs/components/turn-into-toolbar-button) provide
 Each item calls its feature directly. Keep mutually exclusive text, heading, and list formats in the radio group. Render wrappers and layouts as separate actions with their own selection checks.
 
 ```tsx
-import { BaseBlockquotePlugin, blockquoteToggle, hasPlugin } from 'platejs';
+import { BlockquotePlugin, blockquoteToggle, hasPlugin } from 'platejs';
 
-if (hasPlugin(editor, BaseBlockquotePlugin)) {
+if (hasPlugin(editor, BlockquotePlugin)) {
   editor.update((tx) => {
     blockquoteToggle(tx);
   });

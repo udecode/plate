@@ -27,12 +27,12 @@ import {
   TableOfContentsIcon,
 } from 'lucide-react';
 import {
-  BaseBlockquotePlugin,
-  BaseCodeBlockPlugin,
-  BaseHeadingPlugin,
-  BaseHorizontalRulePlugin,
-  BaseListPlugin,
-  BaseParagraphPlugin,
+  BlockquotePlugin,
+  CodeBlockPlugin,
+  HeadingPlugin,
+  HorizontalRulePlugin,
+  ListPlugin,
+  ParagraphPlugin,
   PLUGINS,
   type PluginTransaction,
   pathNext,
@@ -50,21 +50,21 @@ import {
   hasPlugin,
   pluginElementType,
 } from 'platejs';
-import { BaseBoardPlugin, boardInsert } from 'platejs/board';
-import { BaseCalloutPlugin, calloutInsert } from 'platejs/callout';
-import { BaseColumnGroupPlugin, columnGroupInsert } from 'platejs/column';
-import { BaseDatePlugin, dateInsert } from 'platejs/date';
-import { BaseDetailsPlugin, detailsInsert } from 'platejs/details';
-import { BaseFootnotePlugin, footnoteInsert } from 'platejs/footnote';
+import { BoardPlugin, boardInsert } from 'platejs/board';
+import { CalloutPlugin, calloutInsert } from 'platejs/callout';
+import { ColumnGroupPlugin, columnGroupInsert } from 'platejs/column';
+import { DatePlugin, dateInsert } from 'platejs/date';
+import { DetailsPlugin, detailsInsert } from 'platejs/details';
+import { FootnotePlugin, footnoteInsert } from 'platejs/footnote';
 import {
-  BaseEquationPlugin,
-  BaseInlineEquationPlugin,
+  EquationPlugin,
+  InlineEquationPlugin,
   equationInsert,
   inlineEquationInsert,
 } from 'platejs/math';
 import {
-  BaseImagePlugin,
-  BaseMediaEmbedPlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
   imageInsert,
   mediaEmbedInsert,
 } from 'platejs/media';
@@ -74,8 +74,8 @@ import {
   useEditorReadOnly,
   useEditorSelector,
 } from 'platejs/react';
-import { BaseTablePlugin, tableInsert } from 'platejs/table';
-import { BaseTocPlugin, tocInsert } from 'platejs/toc';
+import { TablePlugin, tableInsert } from 'platejs/table';
+import { TocPlugin, tocInsert } from 'platejs/toc';
 import * as React from 'react';
 
 import {
@@ -137,9 +137,9 @@ function getGroups(
   const advancedBlocks: Item[] = [];
   const inline: Item[] = [];
   const headingLevels = getConfiguredHeadingLevels(editor);
-  if (hasPlugin(editor, BaseParagraphPlugin)) {
+  if (hasPlugin(editor, ParagraphPlugin)) {
     basicBlocks.push({
-      blockType: pluginElementType(editor, BaseParagraphPlugin),
+      blockType: pluginElementType(editor, ParagraphPlugin),
       icon: <PilcrowIcon />,
       label: 'Paragraph',
       value: PLUGINS.paragraph,
@@ -148,7 +148,7 @@ function getGroups(
           tx,
           {
             children: [{ text: '' }],
-            type: pluginElementType(editor, BaseParagraphPlugin),
+            type: pluginElementType(editor, ParagraphPlugin),
           },
           { select: true }
         ),
@@ -157,7 +157,7 @@ function getGroups(
 
   if (headingLevels.length > 0) {
     const allowedHeadingLevels = new Set<number>(headingLevels);
-    const headingType = pluginElementType(editor, BaseHeadingPlugin);
+    const headingType = pluginElementType(editor, HeadingPlugin);
 
     (
       [
@@ -178,9 +178,9 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseTablePlugin)) {
+  if (hasPlugin(editor, TablePlugin)) {
     basicBlocks.push({
-      blockType: pluginElementType(editor, BaseTablePlugin),
+      blockType: pluginElementType(editor, TablePlugin),
       icon: <TableIcon />,
       label: 'Table',
       value: PLUGINS.table,
@@ -188,9 +188,9 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseCodeBlockPlugin)) {
+  if (hasPlugin(editor, CodeBlockPlugin)) {
     basicBlocks.push({
-      blockType: pluginElementType(editor, BaseCodeBlockPlugin),
+      blockType: pluginElementType(editor, CodeBlockPlugin),
       icon: <FileCodeIcon />,
       label: 'Code',
       value: PLUGINS.codeBlock,
@@ -198,9 +198,9 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseBlockquotePlugin)) {
+  if (hasPlugin(editor, BlockquotePlugin)) {
     basicBlocks.push({
-      blockType: pluginElementType(editor, BaseBlockquotePlugin),
+      blockType: pluginElementType(editor, BlockquotePlugin),
       icon: <QuoteIcon />,
       label: 'Quote',
       value: PLUGINS.blockquote,
@@ -208,9 +208,9 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseCalloutPlugin)) {
+  if (hasPlugin(editor, CalloutPlugin)) {
     basicBlocks.push({
-      blockType: pluginElementType(editor, BaseCalloutPlugin),
+      blockType: pluginElementType(editor, CalloutPlugin),
       icon: <LightbulbIcon />,
       label: 'Callout',
       value: PLUGINS.callout,
@@ -218,9 +218,9 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseHorizontalRulePlugin)) {
+  if (hasPlugin(editor, HorizontalRulePlugin)) {
     basicBlocks.push({
-      blockType: pluginElementType(editor, BaseHorizontalRulePlugin),
+      blockType: pluginElementType(editor, HorizontalRulePlugin),
       icon: <MinusIcon />,
       label: 'Divider',
       value: PLUGINS.horizontalRule,
@@ -228,9 +228,9 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseListPlugin)) {
-    const listBlockType = hasPlugin(editor, BaseParagraphPlugin)
-      ? pluginElementType(editor, BaseParagraphPlugin)
+  if (hasPlugin(editor, ListPlugin)) {
+    const listBlockType = hasPlugin(editor, ParagraphPlugin)
+      ? pluginElementType(editor, ParagraphPlugin)
       : 'paragraph';
     (
       [
@@ -259,9 +259,9 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseDetailsPlugin)) {
+  if (hasPlugin(editor, DetailsPlugin)) {
     lists.push({
-      blockType: pluginElementType(editor, BaseDetailsPlugin),
+      blockType: pluginElementType(editor, DetailsPlugin),
       icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
       label: 'Details',
       value: PLUGINS.details,
@@ -269,9 +269,9 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseImagePlugin)) {
+  if (hasPlugin(editor, ImagePlugin)) {
     media.push({
-      blockType: pluginElementType(editor, BaseImagePlugin),
+      blockType: pluginElementType(editor, ImagePlugin),
       focusEditor: false,
       icon: <ImageIcon />,
       label: 'Image',
@@ -279,14 +279,14 @@ function getGroups(
         imageInsert(tx, { url: 'https://platejs.org/' }, { select: true }),
       value: PLUGINS.image,
       onSelect: () => {
-        openMediaUrl(BaseImagePlugin);
+        openMediaUrl(ImagePlugin);
       },
     });
   }
 
-  if (hasPlugin(editor, BaseMediaEmbedPlugin)) {
+  if (hasPlugin(editor, MediaEmbedPlugin)) {
     media.push({
-      blockType: pluginElementType(editor, BaseMediaEmbedPlugin),
+      blockType: pluginElementType(editor, MediaEmbedPlugin),
       focusEditor: false,
       icon: <FilmIcon />,
       label: 'Embed',
@@ -294,14 +294,14 @@ function getGroups(
         mediaEmbedInsert(tx, { url: 'https://platejs.org/' }, { select: true }),
       value: PLUGINS.mediaEmbed,
       onSelect: () => {
-        openMediaUrl(BaseMediaEmbedPlugin);
+        openMediaUrl(MediaEmbedPlugin);
       },
     });
   }
 
-  if (hasPlugin(editor, BaseTocPlugin)) {
+  if (hasPlugin(editor, TocPlugin)) {
     advancedBlocks.push({
-      blockType: pluginElementType(editor, BaseTocPlugin),
+      blockType: pluginElementType(editor, TocPlugin),
       icon: <TableOfContentsIcon />,
       label: 'Table of contents',
       value: PLUGINS.toc,
@@ -309,10 +309,10 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseColumnGroupPlugin)) {
+  if (hasPlugin(editor, ColumnGroupPlugin)) {
     for (const columns of [2, 3] as const) {
       advancedBlocks.push({
-        blockType: pluginElementType(editor, BaseColumnGroupPlugin),
+        blockType: pluginElementType(editor, ColumnGroupPlugin),
         icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
         label: `${columns} columns`,
         value: columns === 2 ? 'action_two_columns' : 'action_three_columns',
@@ -321,9 +321,9 @@ function getGroups(
     }
   }
 
-  if (hasPlugin(editor, BaseEquationPlugin)) {
+  if (hasPlugin(editor, EquationPlugin)) {
     advancedBlocks.push({
-      blockType: pluginElementType(editor, BaseEquationPlugin),
+      blockType: pluginElementType(editor, EquationPlugin),
       focusEditor: false,
       icon: <RadicalIcon />,
       label: 'Equation',
@@ -332,9 +332,9 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseBoardPlugin)) {
+  if (hasPlugin(editor, BoardPlugin)) {
     advancedBlocks.push({
-      blockType: pluginElementType(editor, BaseBoardPlugin),
+      blockType: pluginElementType(editor, BoardPlugin),
       icon: <PenToolIcon />,
       label: 'Board',
       value: PLUGINS.board,
@@ -358,7 +358,7 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseDatePlugin)) {
+  if (hasPlugin(editor, DatePlugin)) {
     inline.push({
       icon: <CalendarIcon />,
       label: 'Date',
@@ -367,7 +367,7 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseFootnotePlugin)) {
+  if (hasPlugin(editor, FootnotePlugin)) {
     inline.push({
       icon: <SuperscriptIcon />,
       label: 'Footnote',
@@ -376,7 +376,7 @@ function getGroups(
     });
   }
 
-  if (hasPlugin(editor, BaseInlineEquationPlugin)) {
+  if (hasPlugin(editor, InlineEquationPlugin)) {
     inline.push({
       focusEditor: false,
       icon: <RadicalIcon />,

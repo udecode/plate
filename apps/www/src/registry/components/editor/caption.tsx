@@ -16,7 +16,7 @@ import {
   selectionSet,
 } from 'platejs';
 import {
-  type RenderElementProps,
+  type EditorElementProps,
   useEditor,
   useEditorSelector,
   useElement,
@@ -73,7 +73,7 @@ export function Caption({
   align?: ReturnType<typeof getMediaTextAlign>;
   element: ElementNode;
   placeholder?: string;
-  slots: RenderElementProps['slots'];
+  slots: EditorElementProps['slots'];
 }) {
   const editor = useEditor();
   const path = usePath();

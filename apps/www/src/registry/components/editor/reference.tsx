@@ -23,7 +23,7 @@ import {
 } from 'platejs/react';
 import {
   type ReferenceDriftResult,
-  BaseReferencePlugin,
+  ReferencePlugin as CoreReferencePlugin,
   evaluateReferenceDrift,
   extractDocumentReferences,
   referenceInsert,
@@ -61,7 +61,7 @@ const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 200;
 const COMBOBOX_MAX_QUERY_LENGTH = 160;
 
-export const ReferencePlugin = BaseReferencePlugin;
+export const ReferencePlugin = CoreReferencePlugin;
 
 export type ReferenceTargetBlock = Readonly<{
   id: string;
@@ -352,7 +352,7 @@ const readNodeReadableText = (
     ref?: string;
     type?: string;
   };
-  if (el.type === BaseReferencePlugin.name && typeof el.ref === 'string') {
+  if (el.type === CoreReferencePlugin.name && typeof el.ref === 'string') {
     const liveTitle = store?.getDocument(el.ref)?.title;
     return el.alias ?? liveTitle ?? el.label ?? el.ref;
   }
@@ -1336,7 +1336,7 @@ export function BacklinksPanel({
                   child &&
                   typeof child === 'object' &&
                   'children' in child &&
-                  (child as ElementNode).type !== BaseReferencePlugin.name &&
+                  (child as ElementNode).type !== CoreReferencePlugin.name &&
                   (child as ElementNode).type !== 'link' &&
                   (child as ElementNode).type !== 'a' &&
                   (child as ElementNode).type !== 'mention' &&

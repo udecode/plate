@@ -2,7 +2,6 @@
 
 import { cva } from 'class-variance-authority';
 import {
-  HtmlPlugin,
   type Range,
   isTextNode,
   nodesInsert,
@@ -11,10 +10,11 @@ import {
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
-  type RenderVoidProps,
+  type EditorElementProps,
   nodeViews,
   useCreateEditor,
   useEditorFocused,
@@ -67,7 +67,10 @@ const mentionVariants = cva('editor-mentions-mention', {
   },
 });
 
-const Mention = ({ attributes, element }: RenderVoidProps<MentionElement>) => {
+const Mention = ({
+  attributes,
+  element,
+}: EditorElementProps<MentionElement>) => {
   const focused = useEditorFocused();
   const selected = useElementSelected();
   const text = isTextNode(element.children[0]) ? element.children[0] : null;
@@ -185,7 +188,7 @@ const MentionExample = () => {
         setTarget(null);
       }}
     >
-      <EditorContent
+      <PlateView
         onKeyDown={onKeyDown}
         placeholder="Enter some text..."
         domSpec={MENTIONS_DOM_SPEC}

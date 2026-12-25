@@ -15,8 +15,11 @@ const vnextBase = isFinal
   : resolve(CWD, 'packages/platejs/src/vnext');
 
 const core = await import(resolve(vnextBase, 'core/index.ts'));
+const renderSpec = await import(resolve(vnextBase, 'core/render-spec.ts'));
 const history = await import(resolve(vnextBase, 'history/index.ts'));
 const dom = await import(resolve(vnextBase, 'dom/index.ts'));
+const domHtmlRender = await import(resolve(vnextBase, 'dom/html-render.ts'));
+const domHighlights = await import(resolve(vnextBase, 'dom/highlights.ts'));
 const react = await import(resolve(vnextBase, 'react/index.ts'));
 const staticMod = await import(resolve(vnextBase, 'static/index.ts'));
 const lockMod = await import(resolve(vnextBase, 'features/lock/index.ts'));
@@ -29,18 +32,16 @@ export const {
   extractSlice,
   HistoryReplayPort,
   HOOK_BEFORE_COMMIT,
-  sanitizeUrl,
   transformTextSplice,
 } = core;
 
+export const { sanitizeUrl } = renderSpec;
+
 export const { HistoryPlugin } = history;
 
-export const {
-  createBlockElementFromHtml,
-  createHighlightDecorationDriver,
-  mountEditor,
-  renderNodeHtml,
-} = dom;
+export const { mountEditor } = dom;
+export const { createBlockElementFromHtml, renderNodeHtml } = domHtmlRender;
+export const { createHighlightDecorationDriver } = domHighlights;
 
 export const {
   bindWidget,

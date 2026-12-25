@@ -11,7 +11,7 @@ import {
   parsePromptTurnMetadata,
   reducePromptQueue,
 } from 'platejs/ai/prompt';
-import { BaseMentionPlugin } from 'platejs/mention';
+import { MentionPlugin } from 'platejs/mention';
 import {
   PromptEditorPlugin,
   promptEditorIsTriggerActive,
@@ -527,7 +527,7 @@ const runRuntimeChecks = () => {
   // Headless PromptEditorPlugin trigger detection + canonical non-canonical caching.
   const editor = createEditor({
     initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
-    plugins: [BaseMentionPlugin, PromptEditorPlugin],
+    plugins: [MentionPlugin, PromptEditorPlugin],
   });
   editor.update((tx) => {
     textInsert(tx, 'Check @sp', { at: { offset: 0, path: [0, 0] } });
@@ -755,7 +755,7 @@ const runCalibrations = () => {
     () => {
       const mutantEditor = createEditor({
         initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
-        plugins: [BaseMentionPlugin, PromptEditorPlugin],
+        plugins: [MentionPlugin, PromptEditorPlugin],
       });
       // Mutant skips promptEditorSyncValue and asserts canonical mention output.
       if (

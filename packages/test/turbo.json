@@ -66,6 +66,7 @@
     "source-hash:partition:root": {
       "cache": true,
       "dependsOn": [
+        "platejs#source-hash:partition:compiler",
         "platejs#source-hash:partition:root",
         "platejs#source-hash:partition:testing",
         "source-hash:tsconfig"

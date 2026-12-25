@@ -8,7 +8,7 @@ state, `usePluginStore` for plugin state, and event hooks for focus history.
 
 ## Editor state
 
-Render editor hooks below `EditorRoot`, or below an [EditorController](/docs/api/core#controller-editorcontroller-and-editorprovider)
+Render editor hooks below `EditorRoot`, or below a controller [EditorRoot](/docs/api/core#controller-editorroot-and-plate)
 that connects shared UI to its editors.
 
 | Hook | Returns |
@@ -17,7 +17,7 @@ that connects shared UI to its editors.
 | `useOptionalEditor()` | The matching editor, or `null` while its controller has no matching editor. |
 | `useEditorSelector(selector, options?)` | A subscribed value derived from the selected editor. |
 
-Hooks use the editor selected by the nearest `EditorContent`, `EditorRoot`, `EditorController`, or `EditorProvider`. `useOptionalEditor()` returns `null` without a provider or selected editor. Application IDs do not route mounted views.
+Hooks use the editor selected by the nearest `PlateView`, `EditorRoot`, or `Plate`. `useOptionalEditor()` returns `null` without a provider or selected editor. Application IDs do not route mounted views.
 
 ```tsx
 import { useEditorSelector } from 'platejs/react';
@@ -39,13 +39,13 @@ export function EditorStatus() {
 `current` value is `null` before mount and after unmount. Use it to anchor
 editor UI to its container; it does not identify the editable DOM element.
 
-`useEditableRef()` returns the matching view's `EditorContent` element ref. Its
+`useEditableRef()` returns the matching view's `PlateView` element ref. Its
 `current` value is `null` before mount. Use it to read the DOM selection or position UI against the text,
 as the copied floating toolbar does. In a plugin's
-[`caret` slot](/docs/toolbar#act-where-the-caret-is) it is the `EditorContent` of the view that
+[`caret` slot](/docs/toolbar#act-where-the-caret-is) it is the `PlateView` of the view that
 holds the caret while that view is mounted inside the slot's editing area.
 
-`EditorRoot` and `EditorContent` manage editor registration and mount status. Set
+`EditorRoot` and `PlateView` manage editor registration and mount status. Set
 primary-editor eligibility through `EditorRoot`'s `primary` prop and pass read-only
 state through their `readOnly` props.
 
@@ -96,14 +96,14 @@ export function EditorTools() {
 }
 ```
 
-Render this hook under `EditorRoot`, or under `EditorController` with an active editor.
+Render this hook under `EditorRoot` (either directly or in controller mode with an active editor).
 Use `useOptionalEditor()` to guard a child containing strict editor hooks while
 an empty controller has no editor. State, value and selection hooks require an
 active editor.
 
 ## Explicit editors
 
-Use `<EditorProvider editor={editor}>` to bind UI to an existing editor; `editor={null}` represents no target. This provider creates no document, history, or editable view. When `editor` is a mounted view from `useEditor()` inside an `EditorRoot`, `useEditorContainerRef()`, `useEditableRef()`, and `useRootEditor(root?)` read that mounted target live. To retain a concrete editor type in selectors without subscribing to provider context, use `useEditorSelector(editor, selector, options?)`, `usePluginStore(editor, Plugin, keyOrSelector, options?)`, or `useViewStore(editor, Plugin, keyOrSelector, options?)`. Pass the mounted view from `useEditor()` when external UI must share an `EditorRoot`'s view store; a headless model editor reads the base view store.
+Use `<Plate editor={editor}>` to bind UI to an existing editor; `editor={null}` represents no target. This provider creates no document, history, or editable view. When `editor` is a mounted view from `useEditor()` inside an `EditorRoot`, `useEditorContainerRef()`, `useEditableRef()`, and `useRootEditor(root?)` read that mounted target live. To retain a concrete editor type in selectors without subscribing to provider context, use `useEditorSelector(editor, selector, options?)`, `usePluginStore(editor, Plugin, keyOrSelector, options?)`, or `useViewStore(editor, Plugin, keyOrSelector, options?)`. Pass the mounted view from `useEditor()` when external UI must share an `EditorRoot`'s view store; a headless model editor reads the base view store.
 
 `useEditorReadOnly()` reads the selected view's current permission. A captured view rejects writes after unmount. Views of one model share document content, plugin stores, and undo history.
 

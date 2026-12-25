@@ -1,4 +1,4 @@
-import { BaseParagraphPlugin, createEditor } from 'platejs';
+import { ParagraphPlugin, createEditor } from 'platejs';
 import { EditorStatic } from 'platejs/static';
 
 import {
@@ -57,7 +57,7 @@ export default function LiveBlockStaticProofPage() {
         },
       },
     },
-    plugins: [BaseParagraphPlugin, ...BaseLiveBlockKit],
+    plugins: [ParagraphPlugin, ...BaseLiveBlockKit],
   });
 
   return (

@@ -1,8 +1,8 @@
-import { BaseLineHeightPlugin, BasePageFlowPlugin, PLUGINS } from 'platejs';
+import { LineHeightPlugin, PageFlowPlugin, PLUGINS } from 'platejs';
 
 export const LineHeightKit = [
-  BaseLineHeightPlugin.configure({
+  LineHeightPlugin.configure({
     targetPlugins: [PLUGINS.heading, PLUGINS.paragraph],
   }),
-  BasePageFlowPlugin,
+  PageFlowPlugin,
 ] as const;

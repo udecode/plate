@@ -2,8 +2,8 @@
 
 import { WrapText } from 'lucide-react';
 import {
-  BaseLineHeightPlugin,
-  BasePageFlowPlugin,
+  LineHeightPlugin,
+  PageFlowPlugin,
   focusEditor,
   lineHeightClear,
   lineHeightClearSpacing,
@@ -87,8 +87,8 @@ export function LineHeightToolbarButton({
 } = {}) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const installed = hasPlugin(editor, BaseLineHeightPlugin);
-  const pageFlowInstalled = hasPlugin(editor, BasePageFlowPlugin);
+  const installed = hasPlugin(editor, LineHeightPlugin);
+  const pageFlowInstalled = hasPlugin(editor, PageFlowPlugin);
   const beforeInputId = React.useId();
   const afterInputId = React.useId();
 

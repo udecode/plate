@@ -1,4 +1,5 @@
-import React, {
+import type React from 'react';
+import {
   createElement,
   Fragment,
   type ReactElement,
@@ -31,9 +32,11 @@ import type { CoreEditorViewScope } from '../core/editor-types';
 import { collectNodeText } from '../core/node-query';
 import { createView, reviveEditorView } from '../core/scope';
 import { setEditorViewAuthored } from '../core/view-authored-state';
-import { getMountedViewsForEditor, isComposingKeyEvent } from '../dom';
+import { isComposingKeyEvent } from '../dom';
+import { getMountedViewsForEditor } from '../dom/drag-registry';
 import { findFirstLeafPath, findLastLeafPoint } from '../dom/input-helpers';
 import { historyKey } from '../dom/input/android';
+import { EditorRootContentHost } from './content';
 import {
   bindEditorPresentation,
   createEditorPresentationStore,
@@ -43,10 +46,10 @@ import {
   useOptionalEditor as useCoreOptionalEditor,
 } from './context';
 import {
+  EditorControllerHost,
   EditorControllerRootContext,
   type EditorControllerRootMeta,
-  EditorProviderContext,
-  type EditorProviderContextValue,
+  editorRootHostRef,
 } from './controller';
 import {
   EDITOR_DOM_RUNTIME,
@@ -54,7 +57,6 @@ import {
   getEditorBinding,
   isNativeTextControlTarget,
   subscribeDomRuntime,
-  unwrapModelEditor,
   useIsomorphicLayoutEffect,
   useLatestRef,
 } from './dom-state';
@@ -428,6 +430,8 @@ function LeanEditorRoot(
     () => createEditorPresentationStore(root || isLensed ? view : editor),
     [editor, isLensed, root, view]
   );
+  const viewInternals = EDITOR_INTERNALS.get(view);
+  if (viewInternals) viewInternals.reactViewHost = EditorRootContentHost;
   bindEditorPresentation(view, store);
   const rootContext = useMemo(
     () => ({
@@ -463,7 +467,6 @@ function LeanEditorRoot(
     [
       [EditorPresentationContext.Provider, store],
       [EditorControllerRootContext.Provider, rootContext],
-      [EditorProviderContext.Provider, null],
       [EditorContext.Provider, view],
       readOnly !== undefined && [EditorReadOnlyContext.Provider, readOnly],
       [FollowCaretContext.Provider, true],
@@ -476,61 +479,23 @@ function LeanEditorRoot(
  * Sole view-scoping React component over `createView`.
  * Isolates root, lens, authored review intent/preview, readOnly, nested keyboard exit,
  * and commit/change observation, retiring its scoped view cleanly on unmount.
+ * When rendered without an `editor` prop (`<EditorRoot>{children}</EditorRoot>`),
+ * coordinates shared focus and active editor tracking across descendant `<EditorRoot>` instances.
  */
 export function EditorRoot<TEditor = Editor>(
   props: EditorRootProps<TEditor>
 ): ReactElement {
   const p = props as unknown as EditorRootProps;
-  return p.editor
-    ? createElement(
-        (getEditorBinding(editorProviders, p.editor) ??
-          LeanEditorRoot) as React.ComponentType<EditorRootProps>,
-        p
-      )
-    : createElement(Fragment, null, p.children);
-}
-
-/** Props for the EditorProvider context component. */
-export interface EditorProviderProps<TEditor = Editor> {
-  readonly children?: ReactNode;
-  readonly editor: TEditor | null;
-}
-
-/** Provide an existing editor to controls without creating a model or mounted view. */
-export function EditorProvider<TEditor = Editor>({
-  children,
-  editor,
-}: EditorProviderProps<TEditor>): ReactElement {
-  const value = useMemo<EditorProviderContextValue>(() => {
-    const core = (editor ?? null) as CoreEditor | null;
-    if (!core) return { containerRef: null, editableRef: null, editor: null };
-    const makeRef = (editable: boolean) => {
-      let own: HTMLDivElement | null = null;
-      return {
-        get current() {
-          if (own) return own;
-          const rt = EDITOR_DOM_RUNTIME.get(core);
-          const m = unwrapModelEditor(core);
-          const mrt = m !== core ? EDITOR_DOM_RUNTIME.get(m) : undefined;
-          const pick = (r: typeof rt) =>
-            editable
-              ? (r?.editableRef.current ?? r?.editableElement)
-              : r?.containerRef.current;
-          return (pick(rt) ??
-            (editable ? getEditableElement(core) : null) ??
-            pick(mrt) ??
-            null) as HTMLDivElement | null;
-        },
-        set current(next: HTMLDivElement | null) {
-          own = next;
-        },
-      };
-    };
-    return {
-      containerRef: makeRef(false),
-      editableRef: makeRef(true),
-      editor: core,
-    };
-  }, [editor]);
-  return createElement(EditorProviderContext.Provider, { value }, children);
+  if (p.editor === undefined) {
+    return createElement(EditorControllerHost, null, p.children);
+  }
+  if (!p.editor) {
+    return createElement(Fragment, null, p.children);
+  }
+  editorRootHostRef.current = EditorRootContentHost;
+  return createElement(
+    (getEditorBinding(editorProviders, p.editor) ??
+      LeanEditorRoot) as React.ComponentType<EditorRootProps>,
+    p
+  );
 }

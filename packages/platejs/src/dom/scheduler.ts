@@ -1,8 +1,8 @@
 /** CM6-style 3-state read/write scheduler state. */
-export type UpdateState = 'idle' | 'measuring' | 'updating';
+type UpdateState = 'idle' | 'measuring' | 'updating';
 
 /** Keyed or unkeyed DOM read/write measurement callback pair for DomScheduler. */
-export interface MeasureRequest<T = unknown> {
+interface MeasureRequest<T = unknown> {
   readonly key?: string;
   readonly read: () => T;
   readonly write?: (measured: T) => void;

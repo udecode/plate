@@ -58,7 +58,7 @@ import {
   sanitizeAudioButtonProps,
   summarizeSpeechBlocks,
 } from 'platejs/doc-audio';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type Editor,
   type EditorElementProps,
@@ -185,10 +185,7 @@ const canDictateAtSelection = (
       };
     }
   }
-  if (
-    hasPlugin(editor, BaseLockPlugin) &&
-    isLocked(editor, selection.focus.path)
-  ) {
+  if (hasPlugin(editor, LockPlugin) && isLocked(editor, selection.focus.path)) {
     return { ok: false, reason: 'Selected block is locked.' };
   }
   return { ok: true };

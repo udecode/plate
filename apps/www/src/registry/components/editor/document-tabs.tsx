@@ -28,7 +28,7 @@ import {
   usePageLayout,
 } from 'platejs/pagination/react';
 import {
-  EditorContent,
+  PlateView,
   type WrapContentProps,
   useEditorSelector,
   useModelEditor,
@@ -1351,7 +1351,7 @@ export function DocumentTabsWorkspace({
             data-slot="document-tabs-canvas"
           >
             {children ?? (
-              <EditorContent
+              <PlateView
                 features={editorViewFeatures}
                 className={cn(
                   'min-h-[480px] outline-none [&>:first-child]:mt-0',

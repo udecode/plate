@@ -2,7 +2,7 @@
 
 import { BracesIcon } from 'lucide-react';
 import { focusEditor, hasPlugin } from 'platejs';
-import { BaseFieldPlugin, fieldInsert, fieldList } from 'platejs/field';
+import { FieldPlugin, fieldInsert, fieldList } from 'platejs/field';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
@@ -30,7 +30,7 @@ export function FieldToolbarButton({
 }: { label?: React.ReactNode } = {}) {
   const editor = useEditor();
 
-  if (!hasPlugin(editor, BaseFieldPlugin)) return null;
+  if (!hasPlugin(editor, FieldPlugin)) return null;
 
   return <FieldToolbarButtonInner label={label} />;
 }
@@ -39,7 +39,7 @@ function FieldToolbarButtonInner({ label }: { label?: React.ReactNode }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const filling = usePluginStore(
-    BaseFieldPlugin,
+    FieldPlugin,
     (state) => state.fillRole != null
   );
   const [open, setOpen] = React.useState(false);

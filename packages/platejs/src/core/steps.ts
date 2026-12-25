@@ -72,11 +72,7 @@ const isTracker = (
 const getReplaceFn = (
   observer: StepNodeObserver | undefined
 ): NodeReplaceObserver | undefined =>
-  !observer
-    ? undefined
-    : isFunction(observer)
-      ? observer
-      : observer.preserveNodeKey;
+  isFunction(observer) ? observer : observer?.preserveNodeKey;
 
 function assertValidIndex(
   value: number,
@@ -141,13 +137,7 @@ function collectObjectRefs(
 
 const copyNullProto = <T>(
   src?: Readonly<Record<string, T>>
-): Record<string, T> => {
-  const out = createNullProtoRecord<T>();
-  if (src) {
-    for (const k of Object.keys(src)) out[k] = src[k];
-  }
-  return out;
-};
+): Record<string, T> => Object.assign(createNullProtoRecord<T>(), src);
 
 const withDoc = (
   value: DocumentValue,
@@ -206,8 +196,8 @@ export function invertStep(step: Step): Step {
         from: step.to,
         kind: 'moveNode',
         to: step.from,
-        ...(step.toRoot !== undefined ? { fromRoot: step.toRoot } : {}),
-        ...(step.fromRoot !== undefined ? { toRoot: step.fromRoot } : {}),
+        ...(step.toRoot !== undefined && { fromRoot: step.toRoot }),
+        ...(step.fromRoot !== undefined && { toRoot: step.fromRoot }),
       };
     }
     case 'splitNode':
@@ -233,8 +223,8 @@ export function invertStep(step: Step): Step {
         op:
           step.op === 'create' && step.prev === undefined ? 'delete' : 'create',
         root: step.root,
-        ...(step.prev !== undefined ? { next: step.prev } : {}),
-        ...(step.next !== undefined ? { prev: step.next } : {}),
+        ...(step.prev !== undefined && { next: step.prev }),
+        ...(step.next !== undefined && { prev: step.next }),
       };
     }
     default: {

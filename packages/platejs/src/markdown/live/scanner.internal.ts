@@ -15,9 +15,9 @@ import {
   pluginOptions,
   type Point,
   rangeIsCollapsed,
-  sanitizeUrl,
   selectionGet,
 } from '../../core';
+import { sanitizeUrl } from '../../core/render-spec';
 
 /** Presentation mode for `BaseLiveMarkdownPlugin` and `LiveMarkdownPlugin`. */
 export type LiveMarkdownMode = 'live' | 'read' | 'source';

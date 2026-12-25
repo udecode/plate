@@ -2,7 +2,7 @@
 
 import { historySnapshot, redo, undo } from 'platejs';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -241,7 +241,7 @@ const PeerPanelContent = ({
         id={`sync-peer-${peer.id}-editor-surface`}
         onKeyDownCapture={(event) => handleHistoryKeyDown(event, editor)}
       >
-        <EditorContent
+        <PlateView
           aria-busy={!ready}
           autoFocus={peer.id === 'a'}
           className="min-h-28 rounded-md border border-border bg-muted/50 px-3 py-2 text-sm leading-6 outline-none focus:border-ring focus:bg-card"

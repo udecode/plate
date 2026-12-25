@@ -9,7 +9,7 @@ description: 通过 Plate React hook 读取编辑器、插件和焦点状态。
 ## 编辑器状态
 
 编辑器 hook 需要位于 `EditorRoot` 下，或位于连接共享 UI 和编辑器的
-[EditorController](/docs/api/core/plate-controller) 下。
+[EditorRoot](/docs/api/core/plate-controller) 下。
 
 | Hook | 返回值 |
 | --- | --- |
@@ -17,7 +17,7 @@ description: 通过 Plate React hook 读取编辑器、插件和焦点状态。
 | `useOptionalEditor()` | 匹配的编辑器；控制器中没有匹配编辑器时返回 `null`。 |
 | `useEditorSelector(selector, options?)` | 从所选编辑器派生并订阅的值。 |
 
-hook 使用最近的 `EditorContent`、`EditorRoot`、`EditorController` 或 `EditorProvider` 所选的编辑器。`useOptionalEditor()` 在没有 provider 或没有所选编辑器时返回 `null`。应用 ID 不参与挂载视图的查找。
+hook 使用最近的 `PlateView`、`EditorRoot` 或 `Plate` 所选的编辑器。`useOptionalEditor()` 在没有 provider 或没有所选编辑器时返回 `null`。应用 ID 不参与挂载视图的查找。
 
 ```tsx
 import { useEditorSelector } from 'platejs/react';
@@ -38,12 +38,12 @@ export function EditorStatus() {
 `useEditorContainerRef()` 返回匹配的 `EditorContainer` 引用。挂载前和卸载后，
 其 `current` 值为 `null`。使用它将编辑器 UI 锚定到容器；它不代表可编辑 DOM 元素。
 
-`useEditableRef()` 返回匹配视图的 `EditorContent` 元素引用，其 `current` 值在挂载前为 `null`。用它读取 DOM 选区，
+`useEditableRef()` 返回匹配视图的 `PlateView` 元素引用，其 `current` 值在挂载前为 `null`。用它读取 DOM 选区，
 或根据文字定位 UI，复制的浮动工具栏就是这样做的。在插件的
 [`caret` slot](/docs/toolbar#act-where-the-caret-is) 中，持有光标的视图挂载在该 slot 的编辑区域内时，
-它是该视图的 `EditorContent`。
+它是该视图的 `PlateView`。
 
-`EditorRoot` 和 `EditorContent` 管理编辑器注册及挂载状态。通过 `EditorRoot` 的 `primary`
+`EditorRoot` 和 `PlateView` 管理编辑器注册及挂载状态。通过 `EditorRoot` 的 `primary`
 prop 设置主编辑器资格，通过它们的 `readOnly` prop 传入只读状态。
 
 ## 插件状态
@@ -90,12 +90,12 @@ export function EditorTools() {
 }
 ```
 
-在 `EditorRoot` 下使用此 hook，或在拥有活动编辑器的 `EditorController` 下使用。
+在 `EditorRoot` 下（直接渲染或控制器模式下有活动编辑器时）使用此 hook。
 控制器为空时，先用 `useOptionalEditor()` 判断是否挂载包含严格编辑器 hook 的子组件。
 状态、值和选区 hook 都需要活动编辑器。
 
 ## 显式编辑器
 
-用 `<EditorProvider editor={editor}>` 将 UI 绑定到已有编辑器；`editor={null}` 表示没有目标。此 provider 不创建文档、历史或可编辑视图。当 `editor` 是 `EditorRoot` 内通过 `useEditor()` 获取的挂载视图时，`useEditorContainerRef()`、`useEditableRef()` 和 `useRootEditor(root?)` 会实时读取该挂载目标。需要在保留具体编辑器类型的同时跳过 provider 上下文订阅时，使用 `useEditorSelector(editor, selector, options?)`、`usePluginStore(editor, Plugin, keyOrSelector, options?)` 或 `useViewStore(editor, Plugin, keyOrSelector, options?)`。外部 UI 需要共享某个 `EditorRoot` 的视图状态时，请传入 `useEditor()` 返回的挂载视图；无头模型编辑器读取的是基础视图 store。
+用 `<Plate editor={editor}>` 将 UI 绑定到已有编辑器；`editor={null}` 表示没有目标。此 provider 不创建文档、历史或可编辑视图。当 `editor` 是 `EditorRoot` 内通过 `useEditor()` 获取的挂载视图时，`useEditorContainerRef()`、`useEditableRef()` 和 `useRootEditor(root?)` 会实时读取该挂载目标。需要在保留具体编辑器类型的同时跳过 provider 上下文订阅时，使用 `useEditorSelector(editor, selector, options?)`、`usePluginStore(editor, Plugin, keyOrSelector, options?)` 或 `useViewStore(editor, Plugin, keyOrSelector, options?)`。外部 UI 需要共享某个 `EditorRoot` 的视图状态时，请传入 `useEditor()` 返回的挂载视图；无头模型编辑器读取的是基础视图 store。
 
 `useEditorReadOnly()` 读取所选视图当前的只读状态；捕获的视图卸载后会拒绝写入。一个模型的多个视图共享文档、插件 store 和撤销历史。

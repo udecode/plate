@@ -120,7 +120,7 @@ Use the base kit when rendering read-only output with `platejs/static`.
 
 <ComponentSource name="math-static" />
 
-`math-static` imports the KaTeX stylesheet, so it runs only where a bundler loads CSS imports. Plain Node throws on that import. A Node process that converts equations without rendering them uses `BaseEquationPlugin` and `BaseInlineEquationPlugin` from `platejs/math`.
+`math-static` imports the KaTeX stylesheet, so it runs only where a bundler loads CSS imports. Plain Node throws on that import. A Node process that converts equations without rendering them uses `EquationPlugin` and `InlineEquationPlugin` from `platejs/math`.
 
 ### Insert equations
 
@@ -128,8 +128,8 @@ Use each plugin's scoped update surface.
 
 ```tsx
 import {
-  BaseEquationPlugin,
-  BaseInlineEquationPlugin, equationInsert, inlineEquationInsert } from 'platejs/math';
+  EquationPlugin,
+  InlineEquationPlugin, equationInsert, inlineEquationInsert } from 'platejs/math';
 
 equationInsert(editor, {}, { select: true });
 inlineEquationInsert(editor, { latex: 'E = mc^2' }, { select: true });
@@ -165,8 +165,8 @@ const value = [
 
 | Node | Type | Behavior |
 |------|------|----------|
-| `BaseEquationPlugin` | `equation` | Block void equation. |
-| `BaseInlineEquationPlugin` | `inlineEquation` | Inline void equation. |
+| `EquationPlugin` | `equation` | Block void equation. |
+| `InlineEquationPlugin` | `inlineEquation` | Inline void equation. |
 | `EquationElement.latex` | `string` | LaTeX source rendered by KaTeX. |
 
 ## Input rules
@@ -200,7 +200,7 @@ KaTeX is configured with `throwOnError: false`, `strict: 'warn'`, and `trust: fa
 
 ## Markdown
 
-The equation plugins own the Markdown mapping. `BaseEquationPlugin` maps `equation` to the `math` node and `BaseInlineEquationPlugin` maps `inlineEquation` to `inlineMath`. `MarkdownPlugin` from `platejs/markdown` runs those mappings once `remark-math` is in its remark plugins, as the registry `MarkdownKit` configures it.
+The equation plugins own the Markdown mapping. `EquationPlugin` maps `equation` to the `math` node and `InlineEquationPlugin` maps `inlineEquation` to `inlineMath`. `MarkdownPlugin` from `platejs/markdown` runs those mappings once `remark-math` is in its remark plugins, as the registry `MarkdownKit` configures it.
 
 ```mdx
 Inline $x+1$ math
@@ -240,14 +240,14 @@ Math with `display="block"` becomes `equation` and splits its paragraph. Inside 
 
 An editor reads math markup only when it has an equation plugin. Inside a `math` element, MathML elements pass the same safety checks as HTML elements and lose every URL attribute, and Plate removes any HTML or SVG. An editor without the equation plugins drops pasted math.
 
-With only `BaseInlineEquationPlugin`, all pasted math becomes `inlineEquation`. With only `BaseEquationPlugin`, display math becomes `equation`. Plate drops inline math, and display math in a list item or heading, with a diagnostic. A dropped KaTeX formula leaves its drawn glyphs as text.
+With only `InlineEquationPlugin`, all pasted math becomes `inlineEquation`. With only `EquationPlugin`, display math becomes `equation`. Plate drops inline math, and display math in a list item or heading, with a diagnostic. A dropped KaTeX formula leaves its drawn glyphs as text.
 
 ## API Reference
 
 | API | Package | Use |
 |-----|---------|-----|
-| `BaseEquationPlugin` | `platejs/math` | Headless block equation plugin. |
-| `BaseInlineEquationPlugin` | `platejs/math` | Headless inline equation plugin. |
+| `EquationPlugin` | `platejs/math` | Headless block equation plugin. |
+| `InlineEquationPlugin` | `platejs/math` | Headless inline equation plugin. |
 | `EquationPlugin` | `platejs/math` | React block equation plugin. |
 | `InlineEquationPlugin` | `platejs/math` | React inline equation plugin. |
 | `equationInsert(editor, props?, options?)` | `platejs/math` | Inserts a block equation. |

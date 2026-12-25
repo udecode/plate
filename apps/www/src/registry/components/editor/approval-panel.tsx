@@ -30,7 +30,7 @@ import {
   actorMatchesOwners,
   evaluateDocumentGovernance,
 } from 'platejs/approvals';
-import { BaseLockPlugin, lockNodes, unlockNodes } from 'platejs/lock';
+import { LockPlugin, lockNodes, unlockNodes } from 'platejs/lock';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -528,7 +528,7 @@ export function ApprovalGovernancePanel({
       lock: boolean
     ) => {
       if (
-        !hasPlugin(editor, BaseLockPlugin) ||
+        !hasPlugin(editor, LockPlugin) ||
         (blockIds.length === 0 && fallbackIndices.length === 0)
       ) {
         return;

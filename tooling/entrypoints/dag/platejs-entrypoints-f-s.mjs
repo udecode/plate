@@ -44,7 +44,7 @@ export const platejsEntrypointsFS = {
   interchange: headless(
     privateDirectory('interchange', ['core', 'lens'], [], { edgeSafe: true })
   ),
-  lens: headless(privateDirectory('lens', ['core'], [], { edgeSafe: true })),
+  lens: headless(directory('lens', ['core'], [], { edgeSafe: true })),
   lint: headless(
     directory('features/lint', ['core'], [], { runtimeProof: 'plate-plugin' })
   ),
@@ -95,7 +95,9 @@ export const platejsEntrypointsFS = {
     directory('migrations', ['core', 'interchange'], [], { edgeSafe: true })
   ),
   'non-printing': headless(
-    privateDirectory('features/non-printing', ['core'], [])
+    directory('features/non-printing', ['core'], [], {
+      runtimeProof: 'plate-plugin',
+    })
   ),
   'non-printing/react': client(
     directory(
@@ -169,7 +171,6 @@ export const platejsEntrypointsFS = {
       [
         'authored',
         'compiler',
-        'context',
         'core',
         'features-basic',
         'history',

@@ -2,7 +2,7 @@ import { cn } from 'cn';
 
 import 'katex/dist/katex.min.css';
 import katex, { type KatexOptions } from 'katex';
-import { BaseEquationPlugin, BaseInlineEquationPlugin } from 'platejs/math';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 const BLOCK_KATEX_OPTIONS: KatexOptions = {
@@ -22,7 +22,7 @@ const INLINE_KATEX_OPTIONS: KatexOptions = {
 };
 
 export function EquationElementStatic(
-  props: EditorElementProps<typeof BaseEquationPlugin>
+  props: EditorElementProps<typeof EquationPlugin>
 ) {
   const { element } = props;
 
@@ -76,7 +76,7 @@ export function EquationElementStatic(
 }
 
 export function InlineEquationElementStatic(
-  props: EditorElementProps<typeof BaseInlineEquationPlugin>
+  props: EditorElementProps<typeof InlineEquationPlugin>
 ) {
   const html = katex.renderToString(props.element.latex, INLINE_KATEX_OPTIONS);
 
@@ -115,10 +115,10 @@ export function InlineEquationElementStatic(
 }
 
 export const BaseMathKit = [
-  BaseInlineEquationPlugin.configure({
+  InlineEquationPlugin.configure({
     component: InlineEquationElementStatic,
   }),
-  BaseEquationPlugin.configure({
+  EquationPlugin.configure({
     component: EquationElementStatic,
   }),
 ] as const;

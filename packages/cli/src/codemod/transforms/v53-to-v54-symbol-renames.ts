@@ -1,14 +1,13 @@
-export type V53SymbolRenameRule = Readonly<{
-  diagnostic?: Readonly<{
-    code: string;
-    hint?: string;
-    kind: 'manual' | 'warning';
-    message: string;
-  }>;
-  isTypeOnly?: boolean;
-  targetModule: string;
-  targetName: string;
-}>;
+import {
+  AX_W11_HTML_RENAMES,
+  AX_W11_REACT_ALIAS_RENAMES,
+  AX_W11_ROOT_RENAMES,
+  buildAxW11BasePluginRenames,
+  type V53SymbolRenameRule,
+} from './v53-to-v54-ax-w11-renames';
+
+export { AX_W11_REMOVED_EXPORTS } from './v53-to-v54-ax-w11-removed';
+export type { V53SymbolRenameRule } from './v53-to-v54-ax-w11-renames';
 
 const CORE_HEADLESS_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   createPlateEditor: {
@@ -39,26 +38,35 @@ const CORE_HEADLESS_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   },
 };
 
+const V53_ONLY_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
+  Plate: { targetModule: 'platejs/react', targetName: 'EditorRoot' },
+  PlateProps: {
+    isTypeOnly: true,
+    targetModule: 'platejs/react',
+    targetName: 'EditorRootProps',
+  },
+  PlateView: { targetModule: 'platejs/react', targetName: 'PlateView' },
+};
+
 const CORE_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   ...CORE_HEADLESS_RENAMES,
   createPlatePlugin: {
     targetModule: 'platejs/react',
     targetName: 'definePlugin',
   },
-  Plate: { targetModule: 'platejs/react', targetName: 'EditorRoot' },
   PlateContainer: {
     targetModule: 'platejs/react',
     targetName: 'EditorContainer',
   },
-  PlateContent: { targetModule: 'platejs/react', targetName: 'EditorContent' },
+  PlateContent: { targetModule: 'platejs/react', targetName: 'PlateView' },
   PlateContentProps: {
     isTypeOnly: true,
     targetModule: 'platejs/react',
-    targetName: 'EditorContentProps',
+    targetName: 'PlateViewProps',
   },
   PlateController: {
     targetModule: 'platejs/react',
-    targetName: 'EditorController',
+    targetName: 'EditorRoot',
   },
   PlateEditor: {
     isTypeOnly: true,
@@ -77,18 +85,12 @@ const CORE_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
     targetModule: 'platejs/react',
     targetName: 'EditorLeafProps',
   },
-  PlateProps: {
-    isTypeOnly: true,
-    targetModule: 'platejs/react',
-    targetName: 'EditorRootProps',
-  },
   PlateText: { targetModule: 'platejs/react', targetName: 'EditorText' },
   PlateTextProps: {
     isTypeOnly: true,
     targetModule: 'platejs/react',
     targetName: 'EditorTextProps',
   },
-  PlateView: { targetModule: 'platejs/react', targetName: 'EditorView' },
   toPlatePlugin: {
     diagnostic: {
       code: 'v53-to-plate-plugin',
@@ -169,9 +171,65 @@ const SCRIPT_DIAGNOSTIC = {
   code: 'v53-script-plugin',
   hint: 'Subscript and superscript share ScriptPlugin with `script: "sub" | "sup"` text marks.',
   kind: 'warning' as const,
-  message:
-    'SubscriptPlugin and SuperscriptPlugin merged into ScriptPlugin (or BaseScriptPlugin).',
+  message: 'SubscriptPlugin and SuperscriptPlugin merged into ScriptPlugin.',
 };
+
+export const V53_REACT_SIGNAL_IMPORTS: ReadonlySet<string> = new Set([
+  'PlateContainer',
+  'PlateContent',
+  'PlateContentProps',
+  'PlateController',
+  'PlateEditor',
+  'PlateElement',
+  'PlateElementProps',
+  'PlateLeaf',
+  'PlateLeafProps',
+  'PlateText',
+  'PlateTextProps',
+  'createPlateEditor',
+  'createPlatePlugin',
+  'createSlateEditor',
+  'createSlatePlugin',
+  'toPlatePlugin',
+  'useEditorPlugin',
+  'useEditorRef',
+  'useEditorState',
+  'useFocused',
+  'usePlateEditor',
+  'usePluginOption',
+  'usePluginOptions',
+  'useReadOnly',
+  'useSelected',
+]);
+
+export const V53_PLATE_ROOT_PROPS: ReadonlySet<string> = new Set([
+  'authored',
+  'decorate',
+  'decorations',
+  'lens',
+  'nested',
+  'normalizeInitialValue',
+  'onChange',
+  'onCommit',
+  'onNodeChange',
+  'onSelectionChange',
+  'onTextChange',
+  'onValueChange',
+  'primary',
+  'readOnly',
+  'renderElement',
+  'renderLeaf',
+  'root',
+  'suppressInstanceWarning',
+  'unknownWidget',
+]);
+
+export const V54_PLATE_ONLY_PROPS: ReadonlySet<string> = new Set([
+  'children',
+  'editableRef',
+  'editor',
+  'key',
+]);
 
 /**
  * Verified 1:1 symbol renames across v53 -> v54 entrypoints.
@@ -180,14 +238,22 @@ const SCRIPT_DIAGNOSTIC = {
 export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   Record<string, V53SymbolRenameRule>
 > = {
+  ...buildAxW11BasePluginRenames(),
   ...buildModuleKeyedRenames(
     ['@platejs/core', '@platejs/slate', '@platejs/utils', 'platejs'],
     CORE_HEADLESS_RENAMES
+  ),
+  ...buildModuleKeyedRenames(['platejs'], AX_W11_ROOT_RENAMES),
+  ...buildModuleKeyedRenames(['platejs/core'], AX_W11_HTML_RENAMES),
+  ...buildModuleKeyedRenames(
+    ['@platejs/core/react', '@platejs/utils/react'],
+    V53_ONLY_REACT_RENAMES
   ),
   ...buildModuleKeyedRenames(
     ['@platejs/core/react', '@platejs/utils/react', 'platejs/react'],
     CORE_REACT_RENAMES
   ),
+  ...buildModuleKeyedRenames(['platejs/react'], AX_W11_REACT_ALIAS_RENAMES),
   ...buildModuleKeyedRenames(
     ['@platejs/core/static', 'platejs/static'],
     CORE_STATIC_RENAMES
@@ -195,12 +261,12 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   '@platejs/basic-nodes#BaseSubscriptPlugin': {
     diagnostic: SCRIPT_DIAGNOSTIC,
     targetModule: 'platejs',
-    targetName: 'BaseScriptPlugin',
+    targetName: 'ScriptPlugin',
   },
   '@platejs/basic-nodes#BaseSuperscriptPlugin': {
     diagnostic: SCRIPT_DIAGNOSTIC,
     targetModule: 'platejs',
-    targetName: 'BaseScriptPlugin',
+    targetName: 'ScriptPlugin',
   },
   '@platejs/basic-nodes/react#SubscriptPlugin': {
     diagnostic: SCRIPT_DIAGNOSTIC,
@@ -214,7 +280,7 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   },
   '@platejs/comment#BaseCommentPlugin': {
     targetModule: 'platejs/comments',
-    targetName: 'BaseCommentsPlugin',
+    targetName: 'CommentsPlugin',
   },
   '@platejs/comment/react#CommentPlugin': {
     targetModule: 'platejs/comments/react',
@@ -234,7 +300,7 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   },
   '@platejs/excalidraw#BaseExcalidrawPlugin': {
     targetModule: 'platejs/board',
-    targetName: 'BaseBoardPlugin',
+    targetName: 'BoardPlugin',
   },
   '@platejs/excalidraw/react#ExcalidrawPlugin': {
     targetModule: 'platejs/board/react',
@@ -242,11 +308,11 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   },
   '@platejs/find-replace#FindReplacePlugin': {
     targetModule: 'platejs/find',
-    targetName: 'BaseFindPlugin',
+    targetName: 'FindPlugin',
   },
   '@platejs/layout#BaseColumnPlugin': {
     targetModule: 'platejs/column',
-    targetName: 'BaseColumnGroupPlugin',
+    targetName: 'ColumnGroupPlugin',
   },
   '@platejs/layout/react#ColumnPlugin': {
     targetModule: 'platejs/column',
@@ -262,7 +328,7 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   },
   '@platejs/toggle#BaseTogglePlugin': {
     targetModule: 'platejs/details',
-    targetName: 'BaseDetailsPlugin',
+    targetName: 'DetailsPlugin',
   },
   '@platejs/toggle/react#TogglePlugin': {
     targetModule: 'platejs/details',

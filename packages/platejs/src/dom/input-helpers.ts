@@ -11,6 +11,7 @@ import {
 } from '../core';
 import { comparePoints, hasSameLeafMarks } from '../core/clone';
 import { nextSiblingPath } from '../core/commit-pipeline';
+import { isFunction, isObj, isString } from '../core/plugin-utils';
 import { graphemeStep } from '../core/render-values';
 import { explicitRootOf } from '../core/selection-root';
 import { normalizeRoot } from '../core/step-validate';
@@ -20,13 +21,12 @@ import { FORM_CONTROL_TAGS as FORM_TAGS } from './selection-writes';
 import type { EditorDomElement } from './types';
 
 export function nodeFocusTarget(editable: HTMLElement, target: unknown) {
-  const node =
-    typeof target === 'function'
-      ? target()
-      : target && typeof target === 'object' && 'current' in target
-        ? target.current
-        : target;
-  if (typeof node === 'string') {
+  const node = isFunction(target)
+    ? target()
+    : isObj(target) && 'current' in target
+      ? target.current
+      : target;
+  if (isString(node)) {
     return editable.parentElement?.querySelector<HTMLElement>(node) ?? null;
   }
   const view = editable.ownerDocument.defaultView;

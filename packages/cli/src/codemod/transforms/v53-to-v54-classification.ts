@@ -1,8 +1,15 @@
-import { V53_TO_V54_SYMBOL_RENAMES } from './v53-to-v54-symbol-renames';
+import {
+  V53_TO_V54_SYMBOL_RENAMES,
+  type V53SymbolRenameRule,
+} from './v53-to-v54-symbol-renames';
 
 export {
-  type V53SymbolRenameRule,
+  AX_W11_REMOVED_EXPORTS,
+  V53_PLATE_ROOT_PROPS,
+  V53_REACT_SIGNAL_IMPORTS,
   V53_TO_V54_SYMBOL_RENAMES,
+  V54_PLATE_ONLY_PROPS,
+  type V53SymbolRenameRule,
 } from './v53-to-v54-symbol-renames';
 
 /**
@@ -114,7 +121,7 @@ export const V53_TO_V54_MANUAL_MODULES: Readonly<Record<string, string>> = {
   '@platejs/juice':
     'HTML inlining is no longer a `@platejs/*` package; use `platejs/html` or `platejs/html/server` for HTML serialization.',
   '@platejs/list-classic':
-    'Classic nested lists were replaced by the unified `BaseListPlugin` from `platejs`.',
+    'Classic nested lists were replaced by the unified `ListPlugin` from `platejs`.',
   '@platejs/list-classic/react':
     'Classic nested lists were replaced by the unified `ListPlugin` from `platejs/react`.',
   '@platejs/selection':
@@ -160,6 +167,34 @@ export const V53_STRUCTURAL_ELEMENT_DIAGNOSTICS: Readonly<
   img: 'v54 renamed element type "img" to "image" and stores caption inline nodes in children; update the literal or run migrateV54 from platejs/migrations.',
   media_embed:
     'v54 renamed element type "media_embed" to "mediaEmbed" and stores caption inline nodes in children; update the literal or run migrateV54 from platejs/migrations.',
+};
+
+export const resolveSymbolRename = (
+  mod: string,
+  importedName: string
+): V53SymbolRenameRule | undefined => {
+  const mappedModule = V53_TO_V54_MODULE_MAP[mod];
+  let rule =
+    V53_TO_V54_SYMBOL_RENAMES[`${mod}#${importedName}`] ??
+    (mappedModule
+      ? V53_TO_V54_SYMBOL_RENAMES[`${mappedModule}#${importedName}`]
+      : undefined);
+  if (rule) {
+    const chained =
+      V53_TO_V54_SYMBOL_RENAMES[`${rule.targetModule}#${rule.targetName}`];
+    if (
+      chained &&
+      (chained.targetModule !== rule.targetModule ||
+        chained.targetName !== rule.targetName)
+    ) {
+      rule = {
+        ...chained,
+        diagnostic: rule.diagnostic ?? chained.diagnostic,
+        isTypeOnly: rule.isTypeOnly || chained.isTypeOnly,
+      };
+    }
+  }
+  return rule;
 };
 
 export const V53_TO_V54_CLASSIFICATION = {

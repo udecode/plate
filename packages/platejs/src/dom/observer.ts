@@ -10,19 +10,11 @@ import {
 import type { ForeignSurfaceRegistry } from './types';
 
 /** Cached DOM selection endpoints mirrored by DOMObserver. */
-export interface DOMSelectionState {
+interface DOMSelectionState {
   anchorNode: Node | null;
   anchorOffset: number;
   focusNode: Node | null;
   focusOffset: number;
-}
-
-/** Input backend interface for contenteditable default and optional EditContext plug-in. */
-export interface InputBackend {
-  readonly attach: (host: HTMLElement) => () => void;
-  readonly isComposing: () => boolean;
-  readonly kind: 'contenteditable' | 'edit-context';
-  readonly syncSelection: () => void;
 }
 
 /** Journaled DOM mutation and echo-cached selection observer for an editable host. */

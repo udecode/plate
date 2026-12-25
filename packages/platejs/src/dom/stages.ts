@@ -1,5 +1,4 @@
 import type { Editor } from '../core';
-import { inputStages as collectStages } from '../core/input-stages';
 import { getOrInit } from '../core/plugin-utils';
 import { elOf } from './dom-tree';
 import { isInsideNestedEditorRoot } from './input-helpers';
@@ -28,13 +27,6 @@ export type InputStage<T extends Binding['intent'] = Intent> =
   | IntentBinding<T>;
 
 export type Listener = readonly [EventTarget, string, EventListener, boolean?];
-
-/** Contribute synchronous input handlers or intent overrides through a plugin's slots. */
-export function inputStages<T extends Array<Binding['intent']>>(
-  ...entries: { [K in keyof T]: InputStage<T[K]> }
-) {
-  return collectStages<InputStage<T[number]>>(...entries);
-}
 
 export function bindEditorStages(
   editor: Editor,

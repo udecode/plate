@@ -1,5 +1,6 @@
 import { getNodeAt } from './clone';
 import type { Editor } from './editor-types';
+import { getOrInit } from './plugin-utils';
 import type { RawPath, RawPoint } from './scope-coords';
 import { normalizeRoot } from './step-validate';
 import type { Transaction, TxDraft } from './tx-types';
@@ -27,22 +28,13 @@ export function interceptTxVerb<TFn extends (...args: any[]) => any>(
 ): () => void {
   const draft = getTxDraft(tx);
   draft.hasInterceptors = true;
-  let map = draft.verbInterceptors;
-  if (!map) {
-    map = new Map();
-    draft.verbInterceptors = map;
-  }
-  let list = map.get(verb);
-  if (!list) {
-    list = [];
-    map.set(verb, list);
-  }
-  list.push(wrapper);
+  getOrInit((draft.verbInterceptors ??= new Map()), verb, () => []).push(
+    wrapper
+  );
   return () => {
     const cur = draft.verbInterceptors?.get(verb);
-    if (!cur) return;
-    const idx = cur.lastIndexOf(wrapper);
-    if (idx !== -1) cur.splice(idx, 1);
+    const idx = cur ? cur.lastIndexOf(wrapper) : -1;
+    if (idx !== -1) cur?.splice(idx, 1);
   };
 }
 
@@ -53,21 +45,18 @@ export function runVerbInterceptor(
   args: readonly unknown[]
 ): unknown {
   const list = draft.verbInterceptors?.get(verb);
-  if (!list || !list.length) return NOT_INTERCEPTED;
-  let depthMap = draft.verbInterceptorDepth;
-  if (!depthMap) {
-    depthMap = new Map();
-    draft.verbInterceptorDepth = depthMap;
-  }
-  const prevIdx = depthMap.has(verb)
-    ? (depthMap.get(verb) as number)
-    : list.length;
+  if (!list?.length) return NOT_INTERCEPTED;
+  draft.verbInterceptorDepth ??= new Map();
+  const depthMap = draft.verbInterceptorDepth;
+  const prevIdx = depthMap.get(verb) ?? list.length;
   const nextIdx = prevIdx - 1;
   if (nextIdx < 0) return NOT_INTERCEPTED;
   depthMap.set(verb, nextIdx);
-  const nextFn = (...nextArgs: unknown[]) => verb(...nextArgs);
   try {
-    return list[nextIdx](nextFn, ...args);
+    return list[nextIdx](
+      (...nextArgs: unknown[]) => verb(...nextArgs),
+      ...args
+    );
   } finally {
     if (prevIdx === list.length) depthMap.delete(verb);
     else depthMap.set(verb, prevIdx);
@@ -79,11 +68,9 @@ export function isTxIntercepted(draft: TxDraft, fn?: unknown): boolean {
   if (fn !== undefined) {
     const key = fn as (...args: any[]) => unknown;
     const list = draft.verbInterceptors?.get(key);
-    if (!list?.length) return false;
-    const prevIdx = draft.verbInterceptorDepth?.has(key)
-      ? (draft.verbInterceptorDepth.get(key) as number)
-      : list.length;
-    return prevIdx > 0;
+    return Boolean(
+      list?.length && (draft.verbInterceptorDepth?.get(key) ?? list.length) > 0
+    );
   }
   return Boolean(
     draft.hasInterceptors ||

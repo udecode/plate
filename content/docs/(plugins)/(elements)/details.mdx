@@ -49,7 +49,7 @@ Set `level` from `1` to `6` on a Summary to render it as a heading. Omit `level`
 With `HeadingPlugin` installed, choose a heading in the formatting or slash menu, use the heading keyboard shortcuts, or type a Markdown heading prefix in the title. `SlashKit` includes `Toggle heading 1` through `Toggle heading 4` insert and `Turn into` commands whenever `DetailsPlugin` and `HeadingPlugin` enable those levels (see the [Inline tabs and AI blocks demo](/blocks/inline-tabs-ai-block-demo)). Text in the same menus removes the level. The headless equivalent is:
 
 ```tsx
-import { BaseHeadingPlugin, blocksReset, headingSetLevel } from 'platejs';
+import { HeadingPlugin, blocksReset, headingSetLevel } from 'platejs';
 
 headingSetLevel(editor, 2);
 editor.update((tx) => blocksReset(tx, { unset: ['level'] }));
@@ -133,14 +133,14 @@ const editor = createEditor({
 
 ### Add headless support
 
-Server transforms and serialization only need `BaseDetailsPlugin`:
+Server transforms and serialization only need `DetailsPlugin`:
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseDetailsPlugin } from 'platejs/details';
+import { DetailsPlugin } from 'platejs/details';
 
 const editor = createEditor({
-  plugins: [BaseDetailsPlugin],
+  plugins: [DetailsPlugin],
 });
 ```
 
@@ -190,7 +190,7 @@ detailsToggle(editor);
 
 Each view keeps its own open state. Opening or closing a Details node in one view leaves every other view as it is. The state lives in the plugin's [view store](/docs/plugin-context#view-state) and uses `NodeKey`, not a serialized element property.
 
-Every `EditorRoot` is one view. The `EditorContent` areas inside one `EditorRoot` share its view, so they share one caret and one open state. Two `EditorRoot`s on one editor are two views, each with its own caret and its own open sections.
+Every `EditorRoot` is one view. The `PlateView` areas inside one `EditorRoot` share its view, so they share one caret and one open state. Two `EditorRoot`s on one editor are two views, each with its own caret and its own open sections.
 
 Read and update the open state through the view editor that `useEditor()` returns:
 
@@ -211,14 +211,14 @@ const revealed = detailsReveal(editor, target);
 A component subscribes to its own view's open state with [`useViewStore`](/docs/api/core#useviewstore):
 
 ```tsx title="details-toggle.tsx" showLineNumbers
-import { BaseDetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs/details';
+import { DetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs/details';
 import { useEditor, useViewStore } from 'platejs/react';
 
 export function DetailsToggle({ element }: { element: DetailsElement }) {
   const editor = useEditor();
   const detailsKey = editor.key(element);
   const open = useViewStore(
-    BaseDetailsPlugin,
+    DetailsPlugin,
     (state) => detailsKey !== undefined && state.openKeys.has(detailsKey)
   );
 
@@ -293,11 +293,11 @@ const editor = useCreateEditor({
 
 ## Plugins
 
-### `BaseDetailsPlugin`
+### `DetailsPlugin`
 
 Headless schema, format mappings, per-view open state, transforms, and Enter, Backspace, and Delete behavior for `details` nodes.
 
-### `BaseDetailsSummaryPlugin`
+### `DetailsSummaryPlugin`
 
 Headless text-block schema and format mappings for the persisted `summary` node type.
 

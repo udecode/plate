@@ -6,7 +6,7 @@ import {
   type NodeInsertOptions,
   type Path,
   type PluginInputRule,
-  BaseLinkPlugin,
+  LinkPlugin,
   defineInputRule,
   definePlugin,
   docxRule,
@@ -41,7 +41,7 @@ import {
   hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type SmartChipAppearance,
   isCanonicalSmartChipUrl,
@@ -374,7 +374,7 @@ export const SmartChipRules = {
         if (match.hasLinkPlugin) {
           let linkEntry = nodesAbove(tx, {
             at: selection.anchor,
-            type: BaseLinkPlugin,
+            type: LinkPlugin,
           });
           if (
             !linkEntry &&
@@ -385,7 +385,7 @@ export const SmartChipRules = {
             if (idx > 0) {
               const prevPath = [...selection.anchor.path.slice(0, -1), idx - 1];
               const prevEntry = nodesGet(tx, prevPath, {
-                type: BaseLinkPlugin,
+                type: LinkPlugin,
               });
               if (prevEntry) linkEntry = prevEntry;
             }
@@ -488,7 +488,7 @@ export const SmartChipRules = {
           return undefined;
         }
         if (
-          hasPlugin(context.editor, BaseLockPlugin) &&
+          hasPlugin(context.editor, LockPlugin) &&
           isLocked(context.editor, selection)
         ) {
           return undefined;
@@ -505,10 +505,10 @@ export const SmartChipRules = {
           }
         }
         if (
-          hasPlugin(context.editor, BaseLinkPlugin) &&
+          hasPlugin(context.editor, LinkPlugin) &&
           nodesAbove(context.editor, {
             at: selection.anchor,
-            type: BaseLinkPlugin,
+            type: LinkPlugin,
           })
         ) {
           return undefined;
@@ -531,8 +531,8 @@ export const SmartChipRules = {
         return {
           blockKey,
           canonicalUrl: parsed.canonicalUrl,
-          hasLinkPlugin: hasPlugin(context.editor, BaseLinkPlugin),
-          hasLockPlugin: hasPlugin(context.editor, BaseLockPlugin),
+          hasLinkPlugin: hasPlugin(context.editor, LinkPlugin),
+          hasLockPlugin: hasPlugin(context.editor, LockPlugin),
           rawText,
           root: selectionRoot(selection),
         };

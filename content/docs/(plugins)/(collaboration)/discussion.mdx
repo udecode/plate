@@ -171,7 +171,7 @@ Add Discussion only when the product needs cards, replies, authors, dates, or po
 
 ## Read-only and static rendering
 
-Pass each fresh editor an `initialComments` whose anchors were saved with its document value. Use `CommentsPlugin` for a read-only React editor and `BaseCommentsPlugin` with copied static comment styling for `EditorStatic`. Each editor binds its own attachments and suggestion view state; local undo starts empty.
+Pass each fresh editor an `initialComments` whose anchors were saved with its document value. Use `CommentsPlugin` for a read-only React editor and `CommentsPlugin` with copied static comment styling for `EditorStatic`. Each editor binds its own attachments and suggestion view state; local undo starts empty.
 
 Save `commentsAnchors(editor)` alongside `valueGet(editor)` under the same revision, and keep thread rows in your tables. Observe conversation data through `subscribeThreads` and placement through `subscribeAttachments`. See [Comments](/docs/comment#save-and-load) for loading, saving, load issues, orphan anchors, autosave, remote sync, historical target joins, and awaited actions, and [Suggestions](/docs/suggestion) for modes and authored decisions.
 

@@ -9,7 +9,7 @@ import {
 } from 'platejs';
 import { type DOMSpec, isHotkey } from 'platejs/dom';
 import { useTableRowPageBreak } from 'platejs/pagination/react';
-import { type RenderElementProps, useEditor } from 'platejs/react';
+import { type EditorElementProps, useEditor } from 'platejs/react';
 import type { KeyboardEvent } from 'react';
 
 import type {
@@ -178,7 +178,7 @@ const PaginationTableRow = ({
   rowHeight,
 }: {
   rowHeight: number;
-} & RenderElementProps) => {
+} & EditorElementProps) => {
   const editor = useEditor();
   const path = nodesPath(editor, element);
   const pageBreakHeight = useTableRowPageBreak(element);
@@ -217,10 +217,10 @@ export const createPaginationComponents = (
   mediaHeight: number,
   tableRowHeight: number
 ) => ({
-  'table-row': (props: RenderElementProps) => (
+  'table-row': (props: EditorElementProps) => (
     <PaginationTableRow {...props} rowHeight={tableRowHeight} />
   ),
-  'table-cell': ({ attributes, children }: RenderElementProps) => (
+  'table-cell': ({ attributes, children }: EditorElementProps) => (
     <td
       {...attributes}
       data-testid="pagination-rich-table-cell"
@@ -235,7 +235,7 @@ export const createPaginationComponents = (
       {children}
     </td>
   ),
-  table: ({ attributes, children }: RenderElementProps) => (
+  table: ({ attributes, children }: EditorElementProps) => (
     <table
       {...attributes}
       className="editor-pagination-block"
@@ -254,7 +254,7 @@ export const createPaginationComponents = (
     attributes,
     children,
     element,
-  }: RenderElementProps<ImageElement>) => (
+  }: EditorElementProps<ImageElement>) => (
     <div
       {...attributes}
       className="editor-pagination-block"
@@ -279,7 +279,7 @@ export const createPaginationComponents = (
       {children}
     </div>
   ),
-  'thematic-break': ({ attributes, children }: RenderElementProps) => (
+  'thematic-break': ({ attributes, children }: EditorElementProps) => (
     <div
       {...attributes}
       className="editor-pagination-block"
@@ -296,7 +296,7 @@ export const createPaginationComponents = (
       {children}
     </div>
   ),
-  'block-quote': ({ attributes, children }: RenderElementProps) => (
+  'block-quote': ({ attributes, children }: EditorElementProps) => (
     <div
       {...attributes}
       className="editor-pagination-block"

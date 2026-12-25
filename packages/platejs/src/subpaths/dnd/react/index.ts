@@ -40,7 +40,7 @@ import {
 } from '../../../core';
 import type { DOMDropEdge } from '../../../dom';
 import {
-  BaseDndPlugin,
+  DndPlugin as CoreDndPlugin,
   BLOCK_LINK_KEYS,
   type CopyBlockLinkResult,
   dndBlockActions,
@@ -54,7 +54,7 @@ import {
   dndSelectBlocks,
   dndStartDrag,
 } from '../../../features/dnd';
-import { BaseTablePlugin } from '../../../features/table';
+import { TablePlugin } from '../../../features/table';
 import { type Editor, useOptionalEditor } from '../../../react/primitives';
 import { withReactExtensions } from '../../../react/react-facets';
 import { provideOverlay } from '../../../react/view-features';
@@ -318,13 +318,13 @@ const createInitialDndViewState = (): DndViewState => ({
 /** React plugin enabling block drag-and-drop and external drop handling. */
 export const DndPlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseDndPlugin, () => [
+  withReactExtensions(CoreDndPlugin, () => [
     provideOverlay(externalDropOverlay),
     provide(
       pluginStoreFacet,
       {
         initialViewState: createInitialDndViewState,
-        key: BaseDndPlugin.key,
+        key: CoreDndPlugin.key,
       },
       { precedence: 'high' }
     ),
@@ -462,9 +462,9 @@ export const DndPlugin =
           return true;
         },
       },
-      pluginKey: BaseDndPlugin.key,
+      pluginKey: CoreDndPlugin.key,
     }),
-    keymap(BaseDndPlugin.key, {
+    keymap(CoreDndPlugin.key, {
       copyBlockLink: {
         handler: ({ editor }: any) => {
           const block = dndMenuBlocks(editor)[0]?.[0];
@@ -969,8 +969,8 @@ export function readDndGutterTop(
     const local = (y: number) => (y - box.top) / (scale || 1);
 
     const isTable =
-      (hasPlugin(editor, BaseTablePlugin) &&
-        element.type === pluginElementType(editor, BaseTablePlugin)) ||
+      (hasPlugin(editor, TablePlugin) &&
+        element.type === pluginElementType(editor, TablePlugin)) ||
       element.type === 'table';
     const table = isTable ? block.querySelector('table') : null;
 

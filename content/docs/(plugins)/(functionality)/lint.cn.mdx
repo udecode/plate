@@ -52,7 +52,7 @@ const editor = createEditor({
 
 </Steps>
 
-`LintKit` 为 `BaseLintPlugin` 配置两条示例规则 `fillerWords` 和 `commaSpacing`、
+`LintKit` 为 `LintPlugin` 配置两条示例规则 `fillerWords` 和 `commaSpacing`、
 按严重程度区分的下划线样式、`F8` 与 `Shift+F8` 快捷键，以及 `LintPopover`。
 同一文件还导出 `useLintFindings` 和 `useLintFindingsAt`，用于构建自己的检查界面。
 
@@ -65,11 +65,11 @@ UTF-16 偏移量、提示信息和可选的修复。每个行内空节点（例�
 `U+FFFC`（`\uFFFC`），跨越行内空节点的匹配项会被丢弃，避免修复误删空节点。它还会收到块本身和编辑器，因此规则可以跳过代码：
 
 ```ts
-import { BaseCodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
+import { CodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
 import type { LintRule } from 'platejs/lint';
 
 const isProse = (editor: Editor, block: ElementNode) => {
-  return !hasPlugin(editor, BaseCodeBlockPlugin) || block.type !== pluginElementType(editor, BaseCodeBlockPlugin);
+  return !hasPlugin(editor, CodeBlockPlugin) || block.type !== pluginElementType(editor, CodeBlockPlugin);
 };
 
 export const commaSpacing: LintRule = {
@@ -126,7 +126,7 @@ const terminology: LintRule = {
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { BaseLintPlugin, lintFindings } from 'platejs/lint';
+import { LintPlugin, lintFindings } from 'platejs/lint';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -135,7 +135,7 @@ export function useLintFindings() {
   const getSnapshot = React.useCallback(() => lintFindings(editor), [editor]);
 
   return React.useSyncExternalStore(
-    getPluginStore(editor, BaseLintPlugin).subscribe,
+    getPluginStore(editor, LintPlugin).subscribe,
     getSnapshot,
     getSnapshot
   );
@@ -195,11 +195,11 @@ function LintList() {
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { BaseLintPlugin, lintAt } from 'platejs/lint';
+import { LintPlugin, lintAt } from 'platejs/lint';
 
 export function useLintFindingsAt() {
   const editor = useEditor();
-  const lintStore = getPluginStore(editor, BaseLintPlugin);
+  const lintStore = getPluginStore(editor, LintPlugin);
   const getSnapshot = React.useCallback(() => lintAt(editor), [editor]);
   const subscribe = React.useCallback(
     (onChange: () => void) => {
@@ -238,12 +238,12 @@ export function useLintFindingsAt() {
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseLintPlugin, lintFindings, lintFix } from 'platejs/lint';
+import { LintPlugin, lintFindings, lintFix } from 'platejs/lint';
 
 const editor = createEditor({
   initialValue,
   plugins: [
-    BaseLintPlugin.configure({ initialState: { rules: [commaSpacing] } }),
+    LintPlugin.configure({ initialState: { rules: [commaSpacing] } }),
   ],
 });
 const [first] = lintFindings(editor);
@@ -256,25 +256,25 @@ if (first) lintFix(editor, first.id);
 `data-lint-rule` 和 `data-lint-severity`：
 
 ```tsx
-import { BaseLintPlugin } from 'platejs/lint';
+import { LintPlugin as CoreLintPlugin } from 'platejs/lint';
 import { withReactExtensions } from 'platejs/react';
 import { provide, decorationFacet } from 'platejs';
 
-const LintPlugin = withReactExtensions(BaseLintPlugin, () => [BaseLintPlugin.configure({ initialState: { rules: [commaSpacing] } }), provide(decorationFacet, { decorate: {
+const LintPlugin = withReactExtensions(CoreLintPlugin, () => [CoreLintPlugin.configure({ initialState: { rules: [commaSpacing] } }), provide(decorationFacet, { decorate: {
     attributes: {
       className:
         'underline decoration-wavy data-[lint-severity=error]:decoration-destructive',
     },
-  }, pluginKey: BaseLintPlugin.key })]);
+  }, pluginKey: CoreLintPlugin.key })]);
 ```
 
 插件只检查主文档，不检查块内嵌套可编辑区域中的文本。
 
 ## 插件
 
-### `BaseLintPlugin`
+### `LintPlugin`
 
-<API name="BaseLintPlugin">
+<API name="LintPlugin">
 <APIOptions>
   <APIItem name="initialState.rules" type="readonly LintRule[]" optional>
     要运行的规则。默认值：`[]`。

@@ -1,4 +1,4 @@
-import { getOrInit } from './plugin-utils';
+import { failErr, getOrInit, isObj } from './plugin-utils';
 import { words } from './render-values';
 import type {
   Descendant,
@@ -24,7 +24,7 @@ export function isSafeObjectKey(key: string): boolean {
 /** Throws when a dynamic object key is a prototype pollution vector. */
 export function assertSafeObjectKey(key: string, label = 'key'): void {
   if (UNSAFE_OBJECT_KEYS.has(key)) {
-    throw new Error(`Unsafe ${label} "${key}" is forbidden`);
+    failErr(`Unsafe ${label} "${key}" is forbidden`);
   }
 }
 
@@ -184,16 +184,12 @@ export function cloneStateValue<T>(value: T, mode: 'draft' | 'snapshot'): T {
 }
 
 function sameBytes(a: ArrayBufferView, b: ArrayBufferView): boolean {
-  if (a.byteLength !== b.byteLength) return false;
-  if (objectTag(a) !== objectTag(b)) {
+  if (a.byteLength !== b.byteLength || objectTag(a) !== objectTag(b)) {
     return false;
   }
   const ua = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
   const ub = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-  for (let i = 0; i < ua.length; i += 1) {
-    if (ua[i] !== ub[i]) return false;
-  }
-  return true;
+  return ua.every((v, i) => v === ub[i]);
 }
 
 function sameUnordered<T>(
@@ -306,11 +302,7 @@ export function pathIsAncestor(ancestor: Path, descendant: Path): boolean {
 
 /** Returns true when a path begins with the given prefix. */
 export function pathStartsWith(path: Path, prefix: Path): boolean {
-  if (prefix.length > path.length) return false;
-  for (let i = 0; i < prefix.length; i += 1) {
-    if (path[i] !== prefix[i]) return false;
-  }
-  return true;
+  return prefix.length <= path.length && prefix.every((v, i) => path[i] === v);
 }
 
 /** Returns the Descendant node at a path within a node list, or null if absent. */
@@ -360,22 +352,22 @@ export function assertSafeValueGraph(
 ): void {
   const walk = (cur: unknown, depth: number): void => {
     if (depth > maxDepth) {
-      throw new Error(`Invalid ${label}: nesting depth exceeds ${maxDepth}`);
+      failErr(`Invalid ${label}: nesting depth exceeds ${maxDepth}`);
     }
-    if (cur === null || typeof cur !== 'object') return;
+    if (!isObj(cur)) return;
     if (Array.isArray(cur)) {
       for (const item of cur) walk(item, depth + 1);
       return;
     }
     const proto = Object.getPrototypeOf(cur) as unknown;
     if (proto !== Object.prototype && proto !== null) {
-      throw new Error(`Invalid ${label}: non-plain object value is forbidden`);
+      failErr(`Invalid ${label}: non-plain object value is forbidden`);
     }
     for (const key of Object.keys(cur)) {
       if (!isSafeObjectKey(key)) {
-        throw new Error(`Forbidden unsafe key "${key}" in ${label}`);
+        failErr(`Forbidden unsafe key "${key}" in ${label}`);
       }
-      walk((cur as Record<string, unknown>)[key], depth + 1);
+      walk(cur[key], depth + 1);
     }
   };
   walk(value, 0);

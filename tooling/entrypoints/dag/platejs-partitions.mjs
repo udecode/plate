@@ -86,7 +86,6 @@ export const platejsTaskPartitions = singletonPartitions([
   'comments',
   'comments/react',
   'compiler',
-  'context',
   'core',
   'database',
   'database/automations',

@@ -8,7 +8,6 @@ import {
   domElementSpecFacet,
   type Editor,
   type ElementNode,
-  escapeHtmlAttr,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
@@ -44,6 +43,7 @@ import { flattenNestedGroups } from '../../core/flatten-nested-groups';
 import { findAncestor } from '../../core/node-query';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import { transferAccept, transferVeto } from '../../core/plugin-points';
+import { escapeHtmlAttr } from '../../core/render-values';
 import { TABLE_BOUNDARY_TYPES } from '../../core/selected-cells';
 import { evaluateSideTransfer } from '../../core/transfer-plan';
 import {
@@ -69,7 +69,7 @@ export interface ColumnGroupElement extends ElementNode {
 }
 
 /** Configuration options for the column layout plugins. */
-export interface BaseColumnPluginOptions {
+export interface ColumnPluginOptions {
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }
@@ -102,7 +102,7 @@ export interface ResizeColumnsOptions {
   readonly widths: readonly [number, number];
 }
 
-const defaultColumnOptions: BaseColumnPluginOptions = {};
+const defaultColumnOptions: ColumnPluginOptions = {};
 
 const validWidth = (width: number) => Number.isFinite(width) && width > 0;
 const widthProps = (width: number) => (width === 1 ? {} : { width });
@@ -609,9 +609,9 @@ export const columnItemSelectAll = (target: Editor | Transaction): boolean =>
   runColumnItemOp(target, (ops) => ops.selectAll());
 
 /** Headless plugin defining individual column nodes inside column groups. */
-export const BaseColumnItemPlugin =
+export const ColumnItemPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseColumnPluginOptions>({
+  defineBuiltinPlugin<ColumnPluginOptions>({
     build: ({ options }) => [
       nodeSchema(
         {
@@ -907,9 +907,9 @@ function executeSideDropMove(editor: Editor, input: Record<string, unknown>) {
 }
 
 /** Headless plugin providing multi-column layout blocks and commands. */
-export const BaseColumnGroupPlugin =
+export const ColumnGroupPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseColumnPluginOptions>({
+  defineBuiltinPlugin<ColumnPluginOptions>({
     build: ({ options }) => [
       nodeSchema(
         { content: 'column+', contentMin: 2, type: 'columnGroup' },
@@ -1053,10 +1053,5 @@ export const BaseColumnGroupPlugin =
     ],
     key: 'columnGroup',
     options: defaultColumnOptions,
-    requires: [BaseColumnItemPlugin],
+    requires: [ColumnItemPlugin],
   });
-
-export {
-  BaseColumnGroupPlugin as ColumnGroupPlugin,
-  BaseColumnItemPlugin as ColumnItemPlugin,
-};

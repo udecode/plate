@@ -33,8 +33,8 @@ npx @platejs/cli@beta codemod v53-to-v54 ./src
 Codemod 会自动完成以下安全重写：
 
 - 将 `@platejs/*` 导入合并为 `platejs`、`platejs/react` 及各功能子路径（如 `platejs/table/react`、`platejs/markdown`、`platejs/comments/react`、`platejs/authored/react` 等），合并已有 `platejs` 导入并保留 `type` 导入与 `as` 别名。
-- 将 v53 核心 Hook、插件构建器和外壳组件重命名为 `useCreateEditor`、`createEditor`、`definePlugin`、`nodeView` / `markView` / `withReactExtensions`、`EditorRoot`、`EditorContent`、`EditorElement`、`EditorLeaf`、`EditorText`、`EditorStatic` 及其对应的 Props 类型。
-- 重命名发生合并或更名的功能插件（`CommentPlugin` -> `CommentsPlugin`、`SuggestionPlugin` -> `AuthoredReactPlugin`、`ColumnPlugin` -> `ColumnGroupPlugin`、`TogglePlugin` -> `DetailsPlugin`、`FindReplacePlugin` -> `BaseFindPlugin`、`DocxPlugin` -> `WordPastePlugin`、`ExcalidrawPlugin` -> `BoardPlugin`、`YjsPlugin` -> `SyncReactPlugin`、`SubscriptPlugin` / `SuperscriptPlugin` -> `ScriptPlugin`）。
+- 将 v53 核心 Hook、插件构建器和外壳组件重命名为 `useCreateEditor`、`createEditor`、`definePlugin`、`nodeView` / `markView` / `withReactExtensions`、`EditorRoot`、`PlateView`、`EditorElement`、`EditorLeaf`、`EditorText`、`EditorStatic` 及其对应的 Props 类型。
+- 重命名发生合并或更名的功能插件（`CommentPlugin` -> `CommentsPlugin`、`SuggestionPlugin` -> `AuthoredReactPlugin`、`ColumnPlugin` -> `ColumnGroupPlugin`、`TogglePlugin` -> `DetailsPlugin`、`FindReplacePlugin` -> `FindPlugin`、`DocxPlugin` -> `WordPastePlugin`、`ExcalidrawPlugin` -> `BoardPlugin`、`YjsPlugin` -> `SyncReactPlugin`、`SubscriptPlugin` / `SuperscriptPlugin` -> `ScriptPlugin`）。
 - 将单参数的 `.withComponent(Component)` 重写为 `.configure({ component: Component })`，并将 `useCreateEditor` / `createEditor` 中的 `value` 选项重写为 `initialValue`。
 - 重写源码中的元素字面量类型（`'p'` -> `'paragraph'`、`'a'` -> `'link'`、`'hr'` -> `'horizontalRule'`、`'code_block'` -> `'codeBlock'`、`'column_group'` -> `'columnGroup'`、`'inline_equation'` -> `'inlineEquation'`、`'tr'` -> `'tableRow'`、`'td'` -> `'tableCell'`、`'th'` -> `'tableCell'` 加 `header: true`，以及 `'h1'`..`'h6'` -> `'heading'` 加 `level: 1..6`）。
 - 更新 `package.json`：添加或升级 `platejs`，仅移除包内已无任何文件引用的旧 `@platejs/*` 包，同时保留 `@platejs/cli`、`@platejs/test` 以及未迁移文件仍在引用的旧 `@platejs/*` 包。
@@ -55,31 +55,31 @@ npm install platejs@beta
 | v53 包 | v54 替代路径 | 说明 |
 | --- | --- | --- |
 | `@platejs/core`、`@platejs/slate`、`@platejs/utils` | `platejs` | 核心运行时、文档模型、`SingleBlockPlugin`、`TrailingBlockPlugin` |
-| `@platejs/core/react`、`@platejs/utils/react` | `platejs/react` | `useCreateEditor`、`EditorRoot`、`EditorContent`、Hooks、标准 React 插件 |
+| `@platejs/core/react`、`@platejs/utils/react` | `platejs/react` | `useCreateEditor`、`EditorRoot`、`PlateView`、Hooks、标准 React 插件 |
 | `@platejs/core/static` | `platejs/static` | `EditorStatic`、`EditorElement`、`EditorLeaf`、`EditorText`；`serializeHtml` 迁至 `platejs/html` |
 | `@platejs/basic-nodes`、`@platejs/basic-styles`、`@platejs/code-block`、`@platejs/indent`、`@platejs/link`、`@platejs/list` | `platejs`（基础）/ `platejs/react`（React） | 标准插件直接由根入口与 `/react` 入口导出 |
 | `@platejs/ai` / `/react` | `platejs/ai` / `platejs/ai/react` | `AIPlugin`、`CopilotPlugin`、`createEditorAgent`、`useEditorAgent` |
-| `@platejs/callout` / `/react` | `platejs/callout` | `BaseCalloutPlugin`、`CalloutPlugin` |
+| `@platejs/callout` / `/react` | `platejs/callout` | `CalloutPlugin` |
 | `@platejs/combobox/react` | `platejs/react` | `useCombobox` 搭配复制 UI `@plate/combobox` |
-| `@platejs/comment` / `/react` | `platejs/comments` / `platejs/comments/react` | 更名为 `BaseCommentsPlugin` 与 `CommentsPlugin` |
-| `@platejs/date` / `/react` | `platejs/date` | `BaseDatePlugin`、`DatePlugin` |
+| `@platejs/comment` / `/react` | `platejs/comments` / `platejs/comments/react` | 更名为 `CommentsPlugin` |
+| `@platejs/date` / `/react` | `platejs/date` | `DatePlugin` |
 | `@platejs/diff` | `platejs/diff` | 结构化 Diff 工具 |
 | `@platejs/docx` | `platejs/docx/paste` | 更名为 `WordPastePlugin` |
 | `@platejs/docx-io` | `platejs/docx` | `importDocx` 与 `exportDocx` |
-| `@platejs/excalidraw` / `/react` | `platejs/board` / `platejs/board/react` | 由 `BaseBoardPlugin` / `BoardPlugin` 替代（`migrateV54` 会转换旧 `excalidraw` 块） |
-| `@platejs/find-replace` | `platejs/find` | 更名为 `BaseFindPlugin` |
-| `@platejs/footnote` / `/react` | `platejs/footnote` / `platejs/footnote/react` | `BaseFootnotePlugin`、`FootnotePlugin`、`FootnoteDefinitionPlugin` |
-| `@platejs/layout` / `/react` | `platejs/column` | 更名为 `BaseColumnGroupPlugin` / `ColumnGroupPlugin` 与 `ColumnItemPlugin` |
+| `@platejs/excalidraw` / `/react` | `platejs/board` / `platejs/board/react` | 由 `BoardPlugin` 替代（`migrateV54` 会转换旧 `excalidraw` 块） |
+| `@platejs/find-replace` | `platejs/find` | 更名为 `FindPlugin` |
+| `@platejs/footnote` / `/react` | `platejs/footnote` / `platejs/footnote/react` | `FootnotePlugin`、`FootnoteDefinitionPlugin` |
+| `@platejs/layout` / `/react` | `platejs/column` | 更名为 `ColumnGroupPlugin` 与 `ColumnItemPlugin` |
 | `@platejs/markdown` | `platejs/markdown` | `MarkdownPlugin`、`MarkdownSyncPlugin`、`parseMarkdown`、`serializeMarkdown` |
 | `@platejs/math` / `/react` | `platejs/math` | `EquationPlugin`、`InlineEquationPlugin` |
 | `@platejs/media` / `/react` | `platejs/media` | `ImagePlugin`、`VideoPlugin`、`AudioPlugin`、`FilePlugin`、`MediaEmbedPlugin`、`MediaPlugin` |
-| `@platejs/mention` / `/react` | `platejs/mention` | `BaseMentionPlugin`、`MentionPlugin` |
+| `@platejs/mention` / `/react` | `platejs/mention` | `MentionPlugin` |
 | `@platejs/resizable` | `platejs/react` | 尺寸调整工具与复制 UI `@plate/resize-handle` |
 | `@platejs/suggestion` / `/react` | `platejs/authored` / `platejs/authored/react` | 由 `AuthoredPlugin` 与 `AuthoredReactPlugin` 替代 |
 | `@platejs/tabbable` / `/react` | `platejs/tabbable/react` | `TabbablePlugin` |
 | `@platejs/table` / `/react` | `platejs/table` / `platejs/table/react` | `TablePlugin`、`TableRowPlugin`、`TableCellPlugin` |
-| `@platejs/toc` / `/react` | `platejs/toc` / `platejs/toc/react` | `BaseTocPlugin`、`TocPlugin` |
-| `@platejs/toggle` / `/react` | `platejs/details` | 由 `BaseDetailsPlugin` / `DetailsPlugin` 与 `DetailsSummaryPlugin` 替代 |
+| `@platejs/toc` / `/react` | `platejs/toc` / `platejs/toc/react` | `TocPlugin` |
+| `@platejs/toggle` / `/react` | `platejs/details` | 由 `DetailsPlugin` 与 `DetailsSummaryPlugin` 替代 |
 | `@platejs/yjs` / `/react` | `platejs/sync` / `platejs/sync/react` | 由 `SyncPlugin` 与 `SyncReactPlugin` 替代 |
 | `@platejs/playwright`、`@platejs/test-utils` | `@platejs/test/playwright`、`platejs/testing` | 浏览器与单元测试辅助工具 |
 | `@platejs/autoformat`、`@platejs/dnd`、`@platejs/emoji`、`@platejs/slash-command`、`@platejs/selection`、`@platejs/caption`、`@platejs/floating`、`@platejs/tag` | 复制的 Plate UI 套件（`@plate/*`）或内置运行时规则 | 使用 `npx shadcn@latest add @plate/<name>` 安装 |
@@ -112,7 +112,7 @@ npm install platejs@beta
 +
 + return (
 +   <EditorRoot editor={editor} onValueChange={({ value }) => save(value)}>
-+     <EditorContent placeholder="Write..." />
++     <PlateView placeholder="Write..." />
 +   </EditorRoot>
 + );
 ```
@@ -131,7 +131,7 @@ codemod 运行后需要核对的关键契约变化：
 import type { Value } from 'platejs';
 import {
   BoldPlugin,
-  EditorContent,
+  PlateView,
   EditorRoot,
   HeadingPlugin,
   ParagraphPlugin,
@@ -154,7 +154,7 @@ export function NoteEditor({ onSave }: { onSave: (value: Value) => void }) {
       editor={editor}
       onValueChange={({ value }) => onSave(value.children)}
     >
-      <EditorContent placeholder="Write a note..." />
+      <PlateView placeholder="Write a note..." />
     </EditorRoot>
   );
 }
@@ -180,10 +180,10 @@ Plate v54 会根据已安装插件构建封闭的 Schema 并校验文档。如�
 
 ```ts title="src/editor/migrations.ts"
 import {
-  BaseBoldPlugin,
-  BaseHeadingPlugin,
-  BaseLinkPlugin,
-  BaseParagraphPlugin,
+  BoldPlugin,
+  HeadingPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
 } from 'platejs';
 import {
   defineDocumentMigrations,
@@ -192,10 +192,10 @@ import {
 } from 'platejs/migrations';
 
 const plugins = [
-  BaseParagraphPlugin,
-  BaseHeadingPlugin,
-  BaseBoldPlugin,
-  BaseLinkPlugin,
+  ParagraphPlugin,
+  HeadingPlugin,
+  BoldPlugin,
+  LinkPlugin,
 ] as const;
 
 export const EditorMigrations = defineDocumentMigrations({

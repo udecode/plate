@@ -1,6 +1,6 @@
 export { type NavigationFlashTargetOptions } from './attributes';
 export * from './container';
-export * from './content';
+export type { ContentHistoryReplayEvent } from './plate-view-shared';
 export {
   ContentBoundaryHost,
   type ContentBoundaryProps,
@@ -18,8 +18,6 @@ export {
   syncWidgetContentReadOnly,
 } from './content-hole';
 export {
-  type EditorControllerProps,
-  EditorController,
   type EditorRootAreas,
   useEditor,
   useOptionalEditor,
@@ -31,8 +29,6 @@ export {
   useIsomorphicLayoutEffect,
 } from './dom-state';
 export {
-  EditorProvider,
-  type EditorProviderProps,
   EditorRoot,
   type EditorRootAuthoredOptions,
   type EditorRootExitDirection,
@@ -47,16 +43,10 @@ export {
   type EditorLeafProps,
   EditorText,
   type EditorTextProps,
-  type EditorElementProps as RenderElementProps,
-  type RenderLeafProps,
   type RenderNodeWrapper,
   type RenderNodeWrapperDescriptor,
   type RenderNodeWrapperProps,
-  type RenderPlaceholderProps,
-  type RenderTextProps,
-  type EditorElementProps as RenderUnknownElementProps,
   type RenderUnknownElementRenderer,
-  type RenderVoidProps,
   type WrapContentProps,
   type WrapRootProps,
 } from './element';
@@ -93,10 +83,7 @@ export {
   PlateView,
   type PlateViewProps,
 } from './plate-view';
-export {
-  type PlateViewProps as EditorViewProps,
-  type RegistryWidgetAdapterOptions,
-} from './plate-view-shared';
+export { type RegistryWidgetAdapterOptions } from './plate-view-shared';
 export {
   type ReactRenderEntry,
   reactRenderFacet,
@@ -136,7 +123,7 @@ export {
   shouldHandleShortcut,
 } from './shortcuts';
 export * from './types';
-export { createView, createView as createEditorView } from './view';
+export { createView } from './view';
 export {
   EditorViewFeatures,
   ManagedSlotHost,

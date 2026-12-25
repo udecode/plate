@@ -1,13 +1,13 @@
 import {
-  BaseBlockquotePlugin,
-  BaseBoldPlugin,
-  BaseCodePlugin,
-  BaseHeadingPlugin,
-  BaseItalicPlugin,
-  BaseLinkPlugin,
-  BaseListPlugin,
-  BaseParagraphPlugin,
-  BaseUnderlinePlugin,
+  BlockquotePlugin,
+  BoldPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ListPlugin,
+  ParagraphPlugin,
+  UnderlinePlugin,
   componentFacet,
   defineEditorSchema,
   definePlugin as definePlatePlugin,
@@ -17,18 +17,18 @@ import {
   provide,
   schema,
   schemaContribution,
-  target,
   TrailingBlockPlugin,
 } from 'platejs';
 import { authored } from 'platejs/authored';
 import {
-  BaseBoardArrowPlugin,
-  BaseBoardFramePlugin,
-  BaseBoardGeoPlugin,
-  BaseBoardNotePlugin,
-  BaseBoardPlugin,
-  BaseBoardStrokePlugin,
+  BoardArrowPlugin,
+  BoardFramePlugin,
+  BoardGeoPlugin,
+  BoardNotePlugin,
+  BoardPlugin,
+  BoardStrokePlugin,
 } from 'platejs/board';
+import { target } from 'platejs/core';
 
 import { SHAPE_TYPES } from './stub-board-types.ts';
 
@@ -204,23 +204,23 @@ export const stubBoardPlugins = (components: BoardComponents = {}) => [
   BoardPropertiesPlugin,
 ];
 
-export const NOTE_TARGETS = [BaseParagraphPlugin, BaseHeadingPlugin] as const;
+export const NOTE_TARGETS = [ParagraphPlugin, HeadingPlugin] as const;
 
 const shippedBoardPlugins = () => [
-  BaseBoardPlugin.configure({
+  BoardPlugin.configure({
     targetPlugins: [
-      BaseBoardNotePlugin,
-      BaseBoardGeoPlugin,
-      BaseBoardArrowPlugin,
-      BaseBoardFramePlugin,
-      BaseBoardStrokePlugin,
+      BoardNotePlugin,
+      BoardGeoPlugin,
+      BoardArrowPlugin,
+      BoardFramePlugin,
+      BoardStrokePlugin,
     ],
   }),
-  BaseBoardNotePlugin.configure({ targetPlugins: NOTE_TARGETS }),
-  BaseBoardGeoPlugin,
-  BaseBoardArrowPlugin,
-  BaseBoardFramePlugin,
-  BaseBoardStrokePlugin,
+  BoardNotePlugin.configure({ targetPlugins: NOTE_TARGETS }),
+  BoardGeoPlugin,
+  BoardArrowPlugin,
+  BoardFramePlugin,
+  BoardStrokePlugin,
 ];
 
 export const plateBoardPlugins = (
@@ -231,22 +231,22 @@ export const plateBoardPlugins = (
 
   return layer === 'plate'
     ? [
-        BaseParagraphPlugin,
-        BaseHeadingPlugin,
+        ParagraphPlugin,
+        HeadingPlugin,
         ListPropertiesPlugin,
         ...stubBoardPlugins(),
         authoredPlugin,
       ]
     : [
-        BaseParagraphPlugin,
-        BaseHeadingPlugin,
-        BaseListPlugin,
-        BaseBlockquotePlugin,
-        BaseBoldPlugin,
-        BaseItalicPlugin,
-        BaseUnderlinePlugin,
-        BaseCodePlugin,
-        BaseLinkPlugin,
+        ParagraphPlugin,
+        HeadingPlugin,
+        ListPlugin,
+        BlockquotePlugin,
+        BoldPlugin,
+        ItalicPlugin,
+        UnderlinePlugin,
+        CodePlugin,
+        LinkPlugin,
         ...(board ?? shippedBoardPlugins()),
         TrailingBlockPlugin,
         authoredPlugin,

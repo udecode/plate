@@ -9,7 +9,7 @@ import { runPass2 } from './v53-to-v54/ast-pass';
 import { runPass1 } from './v53-to-v54/imports-pass';
 
 const QUICK_V53_CHECK =
-  /(?:@platejs\/|@udecode\/plate(?:[-/'"]|$)|['"]platejs(?:\/(?:react|static))?['"]|\b(?:usePlateEditor|createPlateEditor|createSlateEditor|createPlatePlugin|createSlatePlugin|toPlatePlugin|usePluginOption|usePluginOptions|useEditorPlugin|PlateContent|PlateElement|PlateLeaf|PlateText|PlateStatic|SlateElement|SlateLeaf|serializePlainText)\b|\.withComponent\s*\(|\.tf\b|\??\.(?:getOption|setOption|getOptions)\s*\(|\b[A-Za-z0-9_$]*[Ee]ditor\??\.api\.)/;
+  /(?:@platejs\/|@udecode\/plate(?:[-/'"]|$)|['"]platejs(?:\/[^'"]+)?['"]|\b(?:usePlateEditor|createPlateEditor|createSlateEditor|createPlatePlugin|createSlatePlugin|toPlatePlugin|usePluginOption|usePluginOptions|useEditorPlugin|PlateContent|PlateElement|PlateLeaf|PlateText|PlateStatic|SlateElement|SlateLeaf|serializePlainText)\b|\.withComponent\s*\(|\.tf\b|\??\.(?:getOption|setOption|getOptions)\s*\(|\b[A-Za-z0-9_$]*[Ee]ditor\??\.api\.)/;
 
 export const transformV53ToV54 = ({
   filePath,
@@ -47,7 +47,7 @@ export const transformV53ToV54 = ({
 
 export const v53ToV54Codemod: CodemodDefinition = {
   description:
-    'Migrate a Plate v53 (@platejs/*) codebase to v54 (platejs/* imports, EditorRoot/EditorContent, useCreateEditor, .configure({ component }), literal element types, and structured TODOs).',
+    'Migrate a Plate v53 (@platejs/*) or pre-GA v54 codebase to the final v54 surface (platejs/* subpaths, EditorRoot/PlateView/Plate, canonical *Plugin names, useCreateEditor, .configure({ component }), literal element types, and structured TODOs).',
   id: 'v53-to-v54',
   packageJsonPolicy: 'v53-to-v54',
   transform: transformV53ToV54,

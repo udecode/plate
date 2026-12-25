@@ -13,7 +13,6 @@ import {
   type ElementNode,
   injectFacet,
   isElementNode,
-  isProtectedEditorAttr,
   isTextNode,
   type NodeKey,
   type Path,
@@ -22,6 +21,8 @@ import {
   childrenGet,
   chunksGet,
 } from '../core';
+import { getOrInit } from '../core/plugin-utils';
+import { isProtectedEditorAttr } from '../core/render-spec';
 import { getTextBlockDirection } from '../core/text-direction';
 import {
   type ChildPatch,
@@ -90,9 +91,8 @@ const KIT_INJECT_FLAGS =
 export function kitInjectFlags(plugins: CompiledPlugins | undefined): number {
   const injects = plugins?.getFacet(injectFacet);
   if (!plugins || !injects?.length) return 0;
-  let flags = KIT_INJECT_FLAGS.get(plugins);
-  if (flags === undefined) {
-    flags = 0;
+  return getOrInit(KIT_INJECT_FLAGS, plugins, () => {
+    let flags = 0;
     for (const { inject } of injects) {
       const { dependsOnPath, nodeProps } = inject as {
         dependsOnPath?: boolean;
@@ -101,16 +101,13 @@ export function kitInjectFlags(plugins: CompiledPlugins | undefined): number {
       if (dependsOnPath || nodeProps?.dependsOnPath) flags |= KIT_INJECT_PATH;
       if (nodeProps?.dependsOnSiblings) flags |= KIT_INJECT_SIBLINGS;
     }
-    KIT_INJECT_FLAGS.set(plugins, flags);
-  }
-  return flags;
+    return flags;
+  });
 }
 
 const TABLE_SECTIONS =
   /*#__PURE__*/
   new Set(['TBODY', 'TFOOT', 'THEAD']);
-
-export { initEditorDomElementSlots } from './create-dom';
 
 /** Safely detaches a DOM node, blurring active descendants outside external text hosts. */
 export function safeRemoveNode(node: ChildNode | null | undefined): void {
@@ -332,7 +329,7 @@ export function findDescendantEl(
 }
 
 /** Extracts the portal container and content DOM child elements from a widget host. */
-export function findWidgetParts(el: EditorDomElement): {
+function findWidgetParts(el: EditorDomElement): {
   readonly contentDOM: HTMLElement | null;
   readonly portalEl: HTMLElement;
 } {
@@ -713,7 +710,9 @@ function patchWrappedText(host: HTMLElement, next: Text, track?: DOMSyncTrack) {
   syncAttr(
     text.parentElement,
     'data-editor-length',
-    next.parentElement?.getAttribute('data-editor-length') ?? null
+    next.parentElement
+      ? getAttr(next.parentElement, 'data-editor-length')
+      : null
   );
   return true;
 }
@@ -733,7 +732,7 @@ function patchAttrs(el: HTMLElement, next: HTMLElement) {
   const keepCompactTextHost = isTextHost(el) && !next.attributes.length;
   for (const name of el.getAttributeNames()) {
     if (
-      !next.hasAttribute(name) &&
+      !hasAttr(next, name) &&
       !(virtual && (name === 'data-index' || name === 'data-virtual-slot')) &&
       !(nextText && name.startsWith('data-editor-text-flow')) &&
       !(
@@ -913,7 +912,8 @@ function patchLeaf(
     const updated = fresh.firstElementChild;
     if (
       leaf &&
-      updated?.hasAttribute('data-editor-leaf') &&
+      updated &&
+      hasAttr(updated, 'data-editor-leaf') &&
       hasAttr(fresh, SYNC_REASON)
     ) {
       patchAttrs(host, fresh);
@@ -967,14 +967,14 @@ function subtreeContainsAnyType(
 }
 
 /** Slice range entry mapping a child index window to a mounted host element. */
-export interface SlicedContentHostEntry {
+interface SlicedContentHostEntry {
   readonly from: number;
   readonly host: HTMLElement;
   readonly to: number;
 }
 
 /** Runtime state managing child elements partitioned across multiple sliced host containers. */
-export interface SlicedContentState {
+interface SlicedContentState {
   ordered: HTMLElement[];
   readonly reslice: () => void;
   readonly restore: () => void;
@@ -1178,7 +1178,8 @@ export function createDomReconcilerCore(
           wrapped !== hasAttr(shell, ATTR_WRAPPERS) ||
           el.tagName === 'FIGURE' ||
           (widget &&
-            (el.firstElementChild?.hasAttribute('data-widget-static') ||
+            ((el.firstElementChild &&
+              hasAttr(el.firstElementChild, 'data-widget-static')) ||
               (target === el && content !== shell && shell.contains(content))))
         ) {
           return undefined;

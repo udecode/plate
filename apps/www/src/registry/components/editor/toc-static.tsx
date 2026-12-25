@@ -3,7 +3,7 @@ import { cn } from 'cn';
 import { isValidBookmarkSlug, isElementNode, nodesGet } from 'platejs';
 import type { LayoutIntrospector } from 'platejs/pagination';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import { BaseTocPlugin, tocHeadings, tocPageOfHeading } from 'platejs/toc';
+import { TocPlugin, tocHeadings, tocPageOfHeading } from 'platejs/toc';
 
 import { buttonVariants } from '@/components/ui/button';
 
@@ -28,7 +28,7 @@ const indentLevels = [1, 2, 3, 4, 5, 6] as const;
 export function TocElementStatic({
   layoutIntrospector,
   ...props
-}: EditorElementProps<typeof BaseTocPlugin> & {
+}: EditorElementProps<typeof TocPlugin> & {
   layoutIntrospector?: LayoutIntrospector | null;
 }) {
   const allHeadings = tocHeadings(props.editor);
@@ -117,5 +117,5 @@ export function TocElementStatic({
 }
 
 export const BaseTocKit = [
-  BaseTocPlugin.configure({ component: TocElementStatic }),
+  TocPlugin.configure({ component: TocElementStatic }),
 ];

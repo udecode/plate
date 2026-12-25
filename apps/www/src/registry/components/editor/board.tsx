@@ -64,7 +64,7 @@ import {
   useStrokePath,
 } from 'platejs/board/react';
 import { getActiveElement } from 'platejs/dom';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import { type ImageElement, ImagePlugin } from 'platejs/media';
 import {
   type EditorElementProps,
@@ -728,7 +728,7 @@ export function BoardToolbar() {
   const frame = useEditorSelector(
     (editor) => {
       if (!selectedFrame) return null;
-      if (!hasPlugin(editor, BaseLockPlugin)) return selectedFrame.id;
+      if (!hasPlugin(editor, LockPlugin)) return selectedFrame.id;
       if (isLocked(editor, selectedFrame.key)) return null;
 
       const owner = rootsGet(editor).find(

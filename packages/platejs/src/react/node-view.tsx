@@ -48,8 +48,9 @@ import {
 import { editOnly } from '../core/edit-only';
 import { VOID_TAGS } from '../core/render-spec';
 import { getTextBlockDirection } from '../core/text-direction';
-import type { DOMSpec, WidgetHoleHooks, WidgetHoleInfo } from '../dom';
+import type { DOMSpec } from '../dom';
 import { isIOSBrowser, keepsIOSWidgetContents } from '../dom/platform';
+import type { WidgetHoleHooks, WidgetHoleInfo } from '../dom/types';
 import {
   ContentDOMSliceHost,
   ContentHole,
@@ -1290,8 +1291,29 @@ function mergeComponentsIntoWidgetMap(
   }
 }
 
+function WrapDispatcher({
+  children,
+  editor,
+  root,
+}: {
+  readonly children?: ReactNode;
+  readonly editor: Editor;
+  readonly root?: string;
+}) {
+  const dispatcher = useMemo(
+    () => createPortalViewDispatcher(editor, root),
+    [editor, root]
+  );
+  return createElement(
+    PortalViewDispatcherContext.Provider,
+    { value: dispatcher },
+    children
+  );
+}
+
 export const nativeNodeViewHost = {
   DefaultPromotedWidget,
+  WrapDispatcher,
   adaptUnknownWidget,
   adaptVoidComponent: (comp: ComponentType<any>) =>
     mountNodeViewComponent(comp, false, true),
@@ -1615,7 +1637,9 @@ function NativeHydrationSync({
   useLayoutEffect(() => store.subscribe(onBump), [onBump, store]);
   useLayoutEffect(() => {
     hydBox.set(store.getBridge());
-    return () => hydBox.set(null);
+    return () => {
+      hydBox.set(null);
+    };
   }, [hydBox, store]);
   useLayoutEffect(() => {
     const run = () => {

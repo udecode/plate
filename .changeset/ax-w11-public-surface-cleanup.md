@@ -1,0 +1,14 @@
+---
+'platejs': patch
+---
+
+Remove retired pre-54.0.0 public aliases and narrow leaky barrels:
+
+- Remove all `Base*Plugin`, `Base*PluginOptions`, `Base*PluginState`, `BaseLintOptions`, and `BaseUploadOptions` exports in favor of canonical `*Plugin`, `*PluginOptions`, `*PluginState`, `LintOptions`, and `UploadOptions` names (`UploadPlugin.configure({ dragDrop: false })` replaces `BaseUploadPlugin`).
+- Export headless `NonPrintingPlugin` and `NonPrintingPluginOptions` (plus its non-printing helpers) from the new `platejs/non-printing` subpath alongside `platejs/non-printing/react`. `FormatPainterPlugin` (browser/DOM-only) now lives solely in `platejs/react`.
+- Remove Slate-era `platejs/react` aliases (`EditorProvider`/`EditorProviderProps` -> `Plate`/`PlateProps`, `EditorController`/`EditorControllerProps` -> `EditorRoot`/`EditorRootProps`, React `EditorView`/`EditorViewProps` and `EditorContent`/`EditorContentProps` -> `PlateView`/`PlateViewProps`, `RenderElementProps`/`RenderUnknownElementProps`/`RenderVoidProps` -> `EditorElementProps`, `RenderLeafProps` -> `EditorLeafProps`, `RenderTextProps` -> `EditorTextProps`, and `RenderPlaceholderProps`). Core `type EditorView` on `platejs` and `platejs/core` is preserved.
+- Register the `platejs/lens` subpath and narrow `platejs`, `platejs/core`, and `platejs/dom` barrels to explicit public exports:
+  - Move `HtmlPlugin`, `compileHtmlToNodes`, `htmlParse*`, `htmlSerialize`, `htmlDeserialize`, and all `Html*` diagnostic/parse/serialize types (`HtmlAuthoredProjectionDiagnostic`, `HtmlDiagnostic`, `HtmlDocumentParseResult`, `HtmlErrorDiagnostic`, `HtmlModelLocation`, `HtmlParseLimits`, `HtmlSerializeResult`, `HtmlSliceParseResult`, `HtmlSourceLocation`, `HtmlWarningDiagnostic`) to `platejs/html`.
+  - Move `CollabHistoryPlugin` and replay types to `platejs/history`, all lens/sensitivity exports to `platejs/lens`, `SchemaPropertyKey`/`SchemaTarget` to `platejs/compiler`, and plugin points to `platejs/core`.
+  - Rename `createEditorView` -> `createView`, `Slice` -> `ContentSlice`, `DecorationSourceObject` -> `DecorationSource`, `DocxImportInline` -> `DocxInline`, `CanTransaction` -> `EditorCanTransaction`, `EditorRuntimeCarrier` -> `Editor`, and `ReadElement` -> `ElementNode`.
+  - Stop re-exporting internal HTML sanitizer/render helpers from `platejs` and `platejs/core` (`applyInjectsToSpec`, `defaultElementSpec`, `escapeHtml*`, `forEachInjectProp`, `render*ToHtml`, `sanitize*`, `serializeAttrs`, `serializeStyle`, etc.) and internal DOM reconciler/selection/controller plumbing from `platejs/dom` (`attachInputController`, `ChildTextIndex`, `createDomReconcilerCore`, `createDomScheduler`, `createForeignSurfaceRegistry`, `createLinearSlotView`, `dataTransferFormats`, `fromDOMPoint`, `parseHtmlElements`, `readDOMSelection*`, `reconcileCommitToDOM`, `toDOMPoint`, `writeDOMSelection*`, `SLOT_DIRTY_*`, etc.).

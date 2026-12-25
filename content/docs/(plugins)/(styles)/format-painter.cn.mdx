@@ -148,7 +148,7 @@ export function PainterButton() {
 
 ## 用代码刷格式
 
-无头代码用 `BaseFormattingPlugin` 的 capture 和 apply 方法。`capture` 读取范围起点处的样式，`apply` 清除目标并在一个撤销步骤里换成这个样式。复制的格式不透明，只能传回 `apply`，不要读取它。
+无头代码用 `FormattingPlugin` 的 capture 和 apply 方法。`capture` 读取范围起点处的样式，`apply` 清除目标并在一个撤销步骤里换成这个样式。复制的格式不透明，只能传回 `apply`，不要读取它。
 
 ```tsx
 const format = formatPainterCapture(editor, { at: source });
@@ -165,7 +165,8 @@ if (format) {
 当某个 `formatting` 插件点为块保留 `type` 时，刷格式不改变这个块的类型。列表插件就这样保留每个列表项的类型。
 
 ```tsx
-import { definePlugin, formatting } from "platejs";
+import { definePlugin } from "platejs";
+import { formatting } from 'platejs/core';
 
 export const CalloutPlugin = definePlugin({ key: "callout", build() { return []; } });
 ```
@@ -190,7 +191,7 @@ export const SelectionLogPlugin = definePlugin({ key: "selectionLog", build() { 
 | 接口 | 归属 | 作用 |
 | --- | --- | --- |
 | `FormatPainterPlugin` | `platejs/react` | 带格式刷、视图 store 和快捷键的 React 插件。 |
-| `BaseFormattingPlugin` | `platejs` | `capture` 和 `apply`，格式刷的无头部分。 |
+| `FormattingPlugin` | `platejs` | `capture` 和 `apply`，格式刷的无头部分。 |
 | `formatting` | `platejs` | 插件点，它的 `keeps.type` 让块在刷格式时保留类型。 |
 | `FormatPainterKit` | Registry 套件 | 添加 `FormatPainterPlugin`。 |
 | `FormatPainterToolbarButton` | Registry UI | 拿起格式刷、拿起时显示按下状态的格式刷按钮。 |

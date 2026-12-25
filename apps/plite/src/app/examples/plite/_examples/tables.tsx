@@ -14,7 +14,7 @@ import {
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -182,7 +182,7 @@ const TablesEditor = () => {
   };
 
   return (
-    <EditorContent
+    <PlateView
       onKeyDown={(event) => {
         if (event.key !== 'Tab') {
           return;

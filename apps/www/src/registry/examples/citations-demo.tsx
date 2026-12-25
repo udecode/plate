@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { BookOpenCheck, Columns2, ShieldCheck } from 'lucide-react';
-import { BaseBoldPlugin, BaseItalicPlugin, BaseLinkPlugin } from 'platejs';
+import { BoldPlugin, ItalicPlugin, LinkPlugin } from 'platejs';
 import type { GroundingFinding } from 'platejs/citations';
 import { EquationPlugin } from 'platejs/math';
 import { EditorRoot, useCreateEditor, nodeView } from 'platejs/react';
@@ -102,9 +102,9 @@ function CitationsWorkbench({
   const plugins = React.useMemo(
     () => [
       ...BasicBlocksKit,
-      BaseBoldPlugin,
-      BaseItalicPlugin,
-      BaseLinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      LinkPlugin,
       EquationPlugin,
       nodeView({
         component: EquationElement,

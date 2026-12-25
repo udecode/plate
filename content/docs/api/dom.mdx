@@ -14,7 +14,7 @@ import { focusEditor } from 'platejs';
 
 const editor = createEditor();
 
-// Once <EditorRoot editor={editor}> shows an EditorContent, this focuses the
+// Once <EditorRoot editor={editor}> shows an PlateView, this focuses the
 // view that holds the caret, or the only view.
 focusEditor(editor);
 ```
@@ -85,7 +85,7 @@ if (host) {
 
 ## Views
 
-A view is one mounted `EditorContent`, so an `EditorRoot` that shows a header,
+A view is one mounted `PlateView`, so an `EditorRoot` that shows a header,
 a body and a footer holds three views. Every DOM helper imported from `platejs` runs in one
 view, picked by the editor you pass:
 
@@ -93,15 +93,15 @@ view, picked by the editor you pass:
   view's DOM node, DOM range, or event, so pass it only its own view's DOM. A
   lookup of the DOM of a node, point, or range in a root the view does not show
   returns `null`, and `resolveNode`, `resolvePoint`, and `resolveRange` return
-  `null` for DOM owned by another view or editor. Inside an `EditorContent`,
+  `null` for DOM owned by another view or editor. Inside an `PlateView`,
   `useEditor()` returns that view's editor. Elsewhere inside an `EditorRoot`, it
   returns the editor of the view the user last focused or pressed, else of the
   first one mounted, and the editor passed to `EditorRoot` until one mounts.
 - An editor from `useRootEditor(root)` runs in the view of `root` it follows,
   as [`useRootEditor`](/docs/api/react-hooks) describes, so its DOM calls and
   its commands reach the same view, even after focus moves to a button. While
-  no `EditorContent` in its `EditorRoot` shows `root`, it finds no
-  `EditorContent`, even when one in another `EditorRoot` holds the caret, so
+  no `PlateView` in its `EditorRoot` shows `root`, it finds no
+  `PlateView`, even when one in another `EditorRoot` holds the caret, so
   `getEditableElement`, `resolveNode`, `resolvePoint`, and `resolveRange` return `null`.
 - The editor `createEditor` returns runs in a view that shows the root the
   call is about: its target's root, else the caret's root, else the primary
@@ -133,7 +133,7 @@ with `Activity`, the editor `createEditor` returns picks no view of that root.
 To act on one of several views, call the DOM API on that view's editor:
 
 ```tsx
-import { EditorContent, EditorRoot, useEditor } from "platejs/react";
+import { PlateView, EditorRoot, useEditor } from "platejs/react";
 import { focusEditor } from 'platejs';
 
 function FocusThisView() {
@@ -144,11 +144,11 @@ function FocusThisView() {
 
 <>
   <EditorRoot editor={editor}>
-    <EditorContent />
+    <PlateView />
     <FocusThisView />
   </EditorRoot>
   <EditorRoot editor={editor}>
-    <EditorContent />
+    <PlateView />
     <FocusThisView />
   </EditorRoot>
 </>

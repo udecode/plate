@@ -23,7 +23,7 @@ description: Lock blocks against edits and drag while keeping inline fields fill
 
 </PackageInfo>
 
-`BaseLockPlugin` protects locked blocks in both client editors (preventing accidental edits, deletes, drags, and undo replays) and MIT `SyncServer` rooms (refusing stale or compromised peer writes tagged with `'sync-admit'`). It enforces document-level lock integrity, not per-user role authorization or wire read redaction: restrict which `edit` peers may lock or unlock blocks in `SyncServerOptions.onAdmit`, and use Plate Business for section/field ACLs and wire redaction.
+`LockPlugin` protects locked blocks in both client editors (preventing accidental edits, deletes, drags, and undo replays) and MIT `SyncServer` rooms (refusing stale or compromised peer writes tagged with `'sync-admit'`). It enforces document-level lock integrity, not per-user role authorization or wire read redaction: restrict which `edit` peers may lock or unlock blocks in `SyncServerOptions.onAdmit`, and use Plate Business for section/field ACLs and wire redaction.
 
 ## Kit usage
 
@@ -56,7 +56,7 @@ const editor = useCreateEditor({
 
 ### Add static rendering
 
-`BaseLockKit` registers `BaseLockPlugin` for static HTML rendering and DOCX export diagnostics without React client hooks.
+`BaseLockKit` registers `LockPlugin` for static HTML rendering and DOCX export diagnostics without React client hooks.
 
 <ComponentSource name="lock-static" />
 
@@ -74,7 +74,7 @@ npm install platejs
 
 ### Add plugin
 
-Import `LockPlugin` from `platejs/lock/react` in React editors, or `BaseLockPlugin` from `platejs/lock` in headless code.
+Import `LockPlugin` from `platejs/lock/react` in React editors, or `LockPlugin` from `platejs/lock` in headless code.
 
 ```tsx
 import { LockPlugin } from 'platejs/lock/react';
@@ -97,7 +97,7 @@ const editor = useCreateEditor({
 Call `lock`, `unlock`, or `toggle` inside `editor.update`. Omit `at` to target the current selection, or pass a location or `NodeKey`.
 
 ```tsx
-import { BaseLockPlugin, lockNodes, toggleLock, unlockNodes } from 'platejs/lock';
+import { LockPlugin, lockNodes, toggleLock, unlockNodes } from 'platejs/lock';
 
 editor.update((tx) => {
   lockNodes(tx);
@@ -113,7 +113,7 @@ Direct property writes such as `nodesSet(tx, { locked: true })` or `nodesUnset(t
 Use `isLocked` when deciding whether an action can mutate a block (it includes ancestor and parent-root locks). Use `containsLocked` when checking whether removing, moving, or cutting a container or multi-block selection would touch any locked self, ancestor, descendant, or owned content root. Use `isOwnLocked` for toggle buttons and own-lock badges so a child inside a locked container shows **Locked by parent** instead of offering an unlock toggle that cannot clear the parent's flag.
 
 ```tsx
-import { BaseLockPlugin, containsLocked, isLocked, isOwnLocked } from 'platejs/lock';
+import { LockPlugin, containsLocked, isLocked, isOwnLocked } from 'platejs/lock';
 import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 
 // Imperative reads
@@ -128,7 +128,7 @@ const isBlockOwnLocked = useIsOwnLocked(elementKey);
 
 ### Custom write exemptions
 
-Plugins that own validated interactive widgets inside locked blocks can contribute to `lockWriteExemption`. `BaseFieldPlugin` uses this plugin point to allow validated `field.value` writes inside locked clauses.
+Plugins that own validated interactive widgets inside locked blocks can contribute to `lockWriteExemption`. `FieldPlugin` uses this plugin point to allow validated `field.value` writes inside locked clauses.
 
 ```tsx
 import { definePlugin } from 'platejs';
@@ -174,47 +174,47 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 
 ### Server sync admission (`'sync-admit'`)
 
-Install `BaseLockPlugin` inside the `editor` factory passed to `createSyncServer` from `platejs/sync/server` so locked blocks hold against stale or compromised peer submits, not only client UI checks.
+Install `LockPlugin` inside the `editor` factory passed to `createSyncServer` from `platejs/sync/server` so locked blocks hold against stale or compromised peer submits, not only client UI checks.
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseFieldPlugin } from 'platejs/field';
-import { BaseLockPlugin } from 'platejs/lock';
+import { FieldPlugin } from 'platejs/field';
+import { LockPlugin } from 'platejs/lock';
 import { createSyncServer, memoryStorage } from 'platejs/sync/server';
 
 const server = createSyncServer({
   authorize: ({ token }) => ({ access: 'edit', actor: token, decide: true }),
   editor: () =>
     createEditor({
-      plugins: [BaseFieldPlugin, BaseLockPlugin],
+      plugins: [FieldPlugin, LockPlugin],
     }),
   storage: memoryStorage(),
 });
 ```
 
-When `SyncServer` evaluates a peer submit, it tags the room editor admission commit with `'sync-admit'` (alongside `'collaboration'` and `'history-skip'`). `BaseLockPlugin` runs its full admission checks on `'sync-admit'` commits while continuing to accept settled remote collaboration broadcasts that omit `'sync-admit'`.
+When `SyncServer` evaluates a peer submit, it tags the room editor admission commit with `'sync-admit'` (alongside `'collaboration'` and `'history-skip'`). `LockPlugin` runs its full admission checks on `'sync-admit'` commits while continuing to accept settled remote collaboration broadcasts that omit `'sync-admit'`.
 
 - **Refused peer writes:** Text edits, property changes, deletes, wraps, unwraps, moves, merges, and authored `decide` commits touching a locked block or locked content root are refused with a non-abuse `'policy'` receipt (`{ status: 'refused', reason: 'policy', code: 'block-locked' }`) reported to `onRefused`. Combining an unlock with an edit to content locked in the pre-commit document in one peer submit is refused, and `suggest` peers cannot insert a locked pending suggestion or toggle `locked`.
-- **Allowed server writes:** Validated `lockWriteExemption` writes (such as `BaseFieldPlugin` inline field fills) inside locked blocks pass peer admission. Standalone `locked` toggles from authorized `edit` peers pass admission when no pending authored insertion sits on the node. Trusted `server.run` turns commit with `source: 'server'` (without `'sync-admit'`), so server code can unlock, edit, and relock a block in one turn.
-- **Per-actor lock authority:** `BaseLockPlugin` does not decide which `edit` peers may lock or unlock blocks. Add role checks for `locked` transitions in `SyncServerOptions.onAdmit` and return `{ allow: false, reason: 'policy', code: 'lock-authority' }` for unauthorized actors.
+- **Allowed server writes:** Validated `lockWriteExemption` writes (such as `FieldPlugin` inline field fills) inside locked blocks pass peer admission. Standalone `locked` toggles from authorized `edit` peers pass admission when no pending authored insertion sits on the node. Trusted `server.run` turns commit with `source: 'server'` (without `'sync-admit'`), so server code can unlock, edit, and relock a block in one turn.
+- **Per-actor lock authority:** `LockPlugin` does not decide which `edit` peers may lock or unlock blocks. Add role checks for `locked` transitions in `SyncServerOptions.onAdmit` and return `{ allow: false, reason: 'policy', code: 'lock-authority' }` for unauthorized actors.
 
 ## Behavior
 
 - **Selection, copy, and Cut.** Users can select, search, and copy (`Mod+C`) text inside locked blocks. Pasted copies drop `locked` so copied clauses become editable at the destination. Native Cut (`Mod+X`) and drag-handle Cut refuse before modifying the clipboard or removing blocks.
 - **Enter at block edges.** Pressing `Enter` inside a locked block is refused. Pressing `Enter` at the exact start or end of a locked block inserts a new unlocked sibling using the parent's default block (a paragraph at the document root).
 - **History and Suggesting mode.** Standalone `.lock()`, `.unlock()`, and `.toggle()` updates skip undo history and commit directly in Suggesting mode without creating a formatting suggestion. Local undo or redo steps that would edit a currently locked block are refused without dropping the undo stack.
-- **Sync server admission (`'sync-admit'`).** When `BaseLockPlugin` is installed on a `SyncServer` room editor, peer candidate writes tagged with `'sync-admit'` obey the same lock guards and return non-abuse `'policy'` receipts with `code: 'block-locked'`, while settled broadcasts without `'sync-admit'` and trusted `server.run` turns apply normally. Locking a block that already holds pending suggestions refuses peer `decide` commits until an authorized `edit` peer unlocks the block.
+- **Sync server admission (`'sync-admit'`).** When `LockPlugin` is installed on a `SyncServer` room editor, peer candidate writes tagged with `'sync-admit'` obey the same lock guards and return non-abuse `'policy'` receipts with `code: 'block-locked'`, while settled broadcasts without `'sync-admit'` and trusted `server.run` turns apply normally. Locking a block that already holds pending suggestions refuses peer `decide` commits until an authorized `edit` peer unlocks the block.
 - **HTML, Markdown, and DOCX.** Programmatic `htmlSerialize(editor)` and `htmlParse(editor, html)` round-trip `data-editor-html-locked="true"`. Clipboard paste drops `locked`. Markdown serialization reports a `markdown-property-omitted` warning, and `exportDocx` reports a `property-dropped` warning for locked blocks.
 
 ## Plugins
 
-### `BaseLockPlugin`
+### `LockPlugin`
 
 Headless plugin from `platejs/lock`. Declares the optional boolean `locked` property on block elements, enforces per-section commit protection across local edits, undo replays, and MIT `SyncServer` peer admission (`'sync-admit'`), enforces structural/transfer vetoes, handles edge `Enter` insertion, maps HTML/DOCX formats, and announces throttled refusal messages to screen readers.
 
 ### `LockPlugin`
 
-React plugin from `platejs/lock/react` wrapping `BaseLockPlugin` for client editors with a configurable `Mod+Shift+L` toggle shortcut (`shortcuts.toggle`). Pressing `Mod+Shift+L` inside an unlocked or own-locked table cell toggles the enclosing `tableCell` (or all selected cells in a multi-cell selection), while pressing it inside an inherited-locked child refuses without double-locking the child.
+React plugin from `platejs/lock/react` wrapping `LockPlugin` for client editors with a configurable `Mod+Shift+L` toggle shortcut (`shortcuts.toggle`). Pressing `Mod+Shift+L` inside an unlocked or own-locked table cell toggles the enclosing `tableCell` (or all selected cells in a multi-cell selection), while pressing it inside an inherited-locked child refuses without double-locking the child.
 
 ## API Reference
 
@@ -303,7 +303,7 @@ Helper from `platejs/ai` that serializes the active selection to Markdown withou
 
 ## Pro and Business
 
-Extend `BaseLockPlugin` with self-hosted governance slices and server-enforced access control (see [Pricing](/pricing)):
+Extend `LockPlugin` with self-hosted governance slices and server-enforced access control (see [Pricing](/pricing)):
 
 <Cards>
   <Card href="/docs/pro/slices/governance" title="Formal Approvals (@plate-pro/governance)">

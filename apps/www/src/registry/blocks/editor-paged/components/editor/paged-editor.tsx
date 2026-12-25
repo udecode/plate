@@ -16,11 +16,11 @@ import {
 } from 'lucide-react';
 import {
   type EditorDocumentValue,
-  HtmlPlugin,
   provide,
   slotFacet,
   TrailingBlockPlugin,
 } from 'platejs';
+import { HtmlPlugin } from 'platejs/html';
 import type { PagePreset } from 'platejs/pagination';
 import { paginationGetPage, paginationSetPage } from 'platejs/pagination';
 import {

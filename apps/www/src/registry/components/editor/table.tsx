@@ -60,7 +60,7 @@ import {
   authoredView as plateAuthoredView,
 } from 'platejs/authored';
 import {
-  BaseLockPlugin,
+  LockPlugin as CoreLockPlugin,
   isLocked as plateIsLocked,
   isOwnLocked,
   lockNodes,
@@ -589,7 +589,7 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
       const selection = tableSelection(current);
 
       if (
-        !hasPlugin(current, BaseLockPlugin) ||
+        !hasPlugin(current, CoreLockPlugin) ||
         !selection ||
         selection.tableKey !== tableNodeKey ||
         selection.cells.length === 0
@@ -962,7 +962,7 @@ function TableFloatingToolbarContent({
             )}
 
           <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
-            {hasPlugin(editor, BaseLockPlugin) && !toolbar.isDisabled && (
+            {hasPlugin(editor, CoreLockPlugin) && !toolbar.isDisabled && (
               <TableCellLockButton tableNodeKey={tableNodeKey} />
             )}
             <TableOptionsDropdownMenu

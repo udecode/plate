@@ -1,13 +1,13 @@
 import {
-  BaseFontBackgroundColorPlugin,
-  BaseFontColorPlugin,
-  BaseFontFamilyPlugin,
-  BaseFontSizePlugin,
+  FontBackgroundColorPlugin,
+  FontColorPlugin,
+  FontFamilyPlugin,
+  FontSizePlugin,
 } from 'platejs';
 
 export const BaseFontKit = [
-  BaseFontColorPlugin,
-  BaseFontBackgroundColorPlugin,
-  BaseFontSizePlugin,
-  BaseFontFamilyPlugin,
+  FontColorPlugin,
+  FontBackgroundColorPlugin,
+  FontSizePlugin,
+  FontFamilyPlugin,
 ];

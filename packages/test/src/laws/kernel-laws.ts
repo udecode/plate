@@ -1,5 +1,6 @@
 import * as platejs from 'platejs';
 import { readEditorSchemaContract } from 'platejs/compiler';
+import { htmlDeserialize, htmlSerialize } from 'platejs/html';
 
 import { createEditorArbitrary } from '../arbitrary';
 import { type KernelLawRunOptions, runKernelLawEngine } from './engine';
@@ -9,7 +10,13 @@ export const runKernelLaws = (
   options: KernelLawRunOptions = {}
 ) =>
   runKernelLawEngine(
-    { ...platejs, createEditorArbitrary, readEditorSchemaContract },
+    {
+      ...platejs,
+      createEditorArbitrary,
+      htmlDeserialize,
+      htmlSerialize,
+      readEditorSchemaContract,
+    },
     plugins,
     options
   );

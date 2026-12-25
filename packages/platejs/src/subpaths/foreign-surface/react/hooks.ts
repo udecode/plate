@@ -30,11 +30,8 @@ import {
   undo,
   valueGet,
 } from '../../../core';
-import {
-  clearDOMSelection,
-  getMountedViewsForEditor,
-  isComposingKeyEvent,
-} from '../../../dom';
+import { isComposingKeyEvent } from '../../../dom';
+import { getMountedViewsForEditor } from '../../../dom/drag-registry';
 import { historyKey } from '../../../dom/input/android';
 import {
   registerClosedShadowRoot,
@@ -49,6 +46,7 @@ import {
   setLastFocusedModelEditor,
   unwrapParentEditor,
 } from '../../../dom/roots/state';
+import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
   setLastFocusedEditor,
   useLatestRef,

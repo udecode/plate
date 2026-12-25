@@ -1,8 +1,8 @@
 export * from './lib';
 export {
-  type BaseDatabasePluginOptions,
-  type BaseDatabasePluginState,
   type DatabaseElementNode,
   databaseInsert,
   DatabasePlugin,
+  type DatabasePluginOptions,
+  type DatabasePluginState,
 } from './plugin';

@@ -60,7 +60,7 @@ import {
   useIsomorphicLayoutEffect,
   usePluginStore,
 } from 'platejs/react';
-import { BaseTablePlugin, tableSelection } from 'platejs/table';
+import { TablePlugin, tableSelection } from 'platejs/table';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -208,9 +208,7 @@ const isSelecting = (editor: Editor) => {
 };
 
 const selectedTableCells = (editor: Editor) =>
-  hasPlugin(editor, BaseTablePlugin)
-    ? (tableSelection(editor)?.cells ?? [])
-    : [];
+  hasPlugin(editor, TablePlugin) ? (tableSelection(editor)?.cells ?? []) : [];
 
 const blockRefOf = (editor: Editor, node: ElementNode) =>
   typeof node.id === 'string' ? node.id : String(editor.key(node) ?? '');

@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { AlarmClockIcon } from 'lucide-react';
-import { BaseDatePlugin } from 'platejs/date';
+import { DatePlugin } from 'platejs/date';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import {
@@ -9,7 +9,7 @@ import {
 } from '@/registry/lib/date-reminder';
 
 export function DateElementStatic(
-  props: EditorElementProps<typeof BaseDatePlugin>
+  props: EditorElementProps<typeof DatePlugin>
 ) {
   const { element } = props;
   const reminder = isReminderActive(element.value);
@@ -33,5 +33,5 @@ export function DateElementStatic(
 }
 
 export const BaseDateKit = [
-  BaseDatePlugin.configure({ component: DateElementStatic }),
+  DatePlugin.configure({ component: DateElementStatic }),
 ];

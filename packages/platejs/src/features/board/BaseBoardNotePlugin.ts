@@ -32,14 +32,14 @@ export type BoardNoteInsertInput = BoardShapeInsertProps<
 >;
 
 /** A sticky note on a board, holding rich text. */
-export const BaseBoardNotePlugin = defineBoardShape<
+export const BoardNotePlugin = defineBoardShape<'boardNote', BoardNoteElement>(
   'boardNote',
-  BoardNoteElement
->('boardNote', {
-  properties: {},
-  size: BOARD_NOTE_SIZE,
-  styles: BOARD_NOTE_STYLES,
-});
+  {
+    properties: {},
+    size: BOARD_NOTE_SIZE,
+    styles: BOARD_NOTE_STYLES,
+  }
+);
 
 /** Inserts a sticky note shape onto `options.board` in `target` and returns its `shapeId`. */
 export const boardNoteInsert = (

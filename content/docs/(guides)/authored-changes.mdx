@@ -34,11 +34,11 @@ Suggestion is a behavior and presentation layer over authored changes. It does n
 `AuthoredPlugin` resolves the author from the Plate editor's `userId` once per transaction:
 
 ```tsx title="editor.ts" showLineNumbers
-import { BaseParagraphPlugin, createEditor } from "platejs";
+import { ParagraphPlugin, createEditor } from "platejs";
 import { AuthoredPlugin, authoredChanges } from "platejs/authored";
 
 const editor = createEditor({
-  plugins: [BaseParagraphPlugin, AuthoredPlugin],
+  plugins: [ParagraphPlugin, AuthoredPlugin],
   initialValue: [
     { type: "paragraph", children: [{ text: "Review this sentence." }] },
   ],
@@ -91,9 +91,9 @@ ai.update((tx) => {
 
 Each change recorded through `ai` has `'ai'` as its `authorId`, and `ai.userId` reads `'ai'`. Comments created through `ai` record the same author. A view made or projected from `ai` keeps its author unless it names its own. The editor and views without an `authorId` keep the editor's user. `withdraw` through `ai` takes back only changes whose author is `'ai'`. Add `authored: { intent: "propose" }` to the same options to record every write through the view as a proposal.
 
-`authorId` is fixed for the life of the view. It must be a nonempty string without a NUL character; `createEditorView` throws on any other value.
+`authorId` is fixed for the life of the view. It must be a nonempty string without a NUL character; `createView` throws on any other value.
 
-For untrusted tools or headless agents, add `writePolicy: "propose-only"` to `createEditorView(editor, { authorId: "ai", writePolicy: "propose-only" })`. A `propose-only` view stays headless (mounting it in `EditorRoot` throws), inherits its policy and author monotonically across derived views, keeps its writes out of human undo history, and refuses `setView`, `decide`, and direct non-propose mutations (such as record, root, annotation, field, or plugin edits) with `{ reason: "write-policy", operation }`.
+For untrusted tools or headless agents, add `writePolicy: "propose-only"` to `createView(editor, { authorId: "ai", writePolicy: "propose-only" })`. A `propose-only` view stays headless (mounting it in `EditorRoot` throws), inherits its policy and author monotonically across derived views, keeps its writes out of human undo history, and refuses `setView`, `decide`, and direct non-propose mutations (such as record, root, annotation, field, or plugin edits) with `{ reason: "write-policy", operation }`.
 
 ## Import a compared revision
 
@@ -127,7 +127,7 @@ Set the starting intent on `EditorRoot`:
 
 ```tsx
 import { AuthoredPlugin } from "platejs/authored";
-import { EditorContent, EditorRoot, useCreateEditor } from "platejs/react";
+import { PlateView, EditorRoot, useCreateEditor } from "platejs/react";
 
 export function SuggestionEditor() {
   const editor = useCreateEditor({
@@ -137,7 +137,7 @@ export function SuggestionEditor() {
 
   return (
     <EditorRoot editor={editor} authored={{ intent: "propose" }}>
-      <EditorContent />
+      <PlateView />
     </EditorRoot>
   );
 }
@@ -166,7 +166,7 @@ authoredSetView(editor, { preview: "proposed" });
 | `{ preview: 'proposed' }` | Every pending change accepted                        | Plain edits throw; see below                 |
 | `{ preview: 'accepted' }` | Every pending change rejected                        | Plain edits throw; see below                 |
 
-A preview throws on a plain edit, but some other writes still change the stored document, such as an update that makes a decision, undo and redo, and remote collaboration changes. An `EditorContent` that shows a preview keeps its caret and selection, and drops typing, deleting, pasting, cutting and dropping. Undo and redo still work there.
+A preview throws on a plain edit, but some other writes still change the stored document, such as an update that makes a decision, undo and redo, and remote collaboration changes. An `PlateView` that shows a preview keeps its caret and selection, and drops typing, deleting, pasting, cutting and dropping. Undo and redo still work there.
 
 Typing inside struck text, or confirming a word with an input method there, lands at the caret and splits the pending deletion around it. Pasting inside struck text lands after the pending deletion, and typing in a line deleted whole lands at the end of the line before. An `edit` view applies the new text as written, and a `propose` view records it as an insertion. A `propose` view refuses a write it cannot record as a proposal, such as a partial edit inside an element whose content holds one text or a structural edit that breaks table rectangularity, and rolls it back; `api.subscribeRefusals(listener)` reports each refusal.
 
@@ -368,7 +368,7 @@ Save the complete result of `valueGet(editor)`. It holds the content with each n
 const savedDocument = valueGet(editor);
 
 const restored = createEditor({
-  plugins: [BaseParagraphPlugin, AuthoredPlugin],
+  plugins: [ParagraphPlugin, AuthoredPlugin],
   initialValue: savedDocument,
   userId: "alice",
 });
@@ -440,7 +440,7 @@ hidden Plate document and cannot restore exact review state.
 import { exportDocx } from "platejs/docx";
 import { renderStaticHtml } from "platejs/static";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
-import { htmlSerialize } from 'platejs';
+import { htmlSerialize } from 'platejs/html';
 
 const semanticHtml = htmlSerialize(editor, { projection: "proposed" });
 const styledHtml = await renderStaticHtml(editor, {

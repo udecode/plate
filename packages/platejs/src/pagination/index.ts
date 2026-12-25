@@ -127,7 +127,7 @@ export function paginationSetPage(editor: Editor, page: PageSettings): void {
 }
 
 /** Base editor plugin storing and updating document page layout settings. */
-export const BasePaginationPlugin = definePlugin({
+export const PaginationPlugin = definePlugin({
   build: () => [],
   key: 'pagination',
 });

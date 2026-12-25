@@ -3,7 +3,6 @@
 import {
   defineEditorSchema,
   definePluginCompartment,
-  HtmlPlugin,
   schema,
   isElementNode,
   lastCommitGet,
@@ -13,11 +12,12 @@ import {
 } from 'platejs';
 import type { DOMSpec } from 'platejs/dom';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import {
   nodeViews,
-  EditorContent,
+  PlateView,
   EditorRoot,
-  type RenderElementProps,
+  type EditorElementProps,
   useEditor,
   useEditorSelector,
   useCreateEditor,
@@ -96,7 +96,7 @@ const ProbeElement = ({
   attributes,
   children,
   element,
-}: Pick<RenderElementProps, 'attributes' | 'children' | 'element'>) => {
+}: Pick<EditorElementProps, 'attributes' | 'children' | 'element'>) => {
   const mode = useEditorSelector((current) => {
     const behavior = current.state.schema.getElementBehavior(element);
     return behavior.void
@@ -124,7 +124,7 @@ const ProbeElement = ({
   );
 };
 
-const ContentCard = ({ attributes, slots }: RenderElementProps) => (
+const ContentCard = ({ attributes, slots }: EditorElementProps) => (
   <section {...attributes} data-test-id="schema-reconfiguration-card">
     <span contentEditable={false}>Projected root</span>
     {slots.contentRoot('body', {
@@ -250,13 +250,13 @@ const SchemaReconfigurationExample = () => {
     <EditorRoot editor={editor}>
       <div className="flex flex-col gap-4">
         <SchemaControls />
-        <EditorContent
+        <PlateView
           aria-label="Primary root editor"
           id="schema-reconfiguration-main"
           domSpec={domSpec}
           features={stages}
         />
-        <EditorContent
+        <PlateView
           aria-label="Named root editor"
           id="schema-reconfiguration-notes"
           domSpec={domSpec}

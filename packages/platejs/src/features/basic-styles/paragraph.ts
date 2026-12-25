@@ -411,7 +411,7 @@ const resolveTargetKeys = (raw: readonly unknown[] | undefined): string[] =>
     : ['paragraph', 'heading'];
 
 /** Core plugin for paragraph line height and before/after spacing. */
-export const BaseLineHeightPlugin =
+export const LineHeightPlugin =
   /*#__PURE__*/
   defineBuiltinPlugin({
     build: ({ options }) => {
@@ -477,7 +477,7 @@ export const BaseLineHeightPlugin =
   });
 
 /** Core plugin for setting and clearing paragraph border properties. */
-export const BaseParagraphBorderPlugin =
+export const ParagraphBorderPlugin =
   /*#__PURE__*/
   definePlugin({
     options: {
@@ -565,7 +565,7 @@ export const BaseParagraphBorderPlugin =
   });
 
 /** Core plugin for setting and clearing paragraph background shading. */
-export const BaseParagraphShadingPlugin =
+export const ParagraphShadingPlugin =
   /*#__PURE__*/
   definePlugin({
     options: {
@@ -598,7 +598,7 @@ export const BaseParagraphShadingPlugin =
   });
 
 /** Core plugin for block horizontal text alignment. */
-export const BaseTextAlignPlugin =
+export const TextAlignPlugin =
   /*#__PURE__*/
   defineBuiltinPlugin({
     build: ({ options }) => {

@@ -3,7 +3,7 @@
 import type { FileUIPart, UIMessage } from 'ai';
 import { type Editor, hasPlugin } from 'platejs';
 import type { EditorAgent } from 'platejs/ai';
-import { BaseInkPlugin, inkMark } from 'platejs/ink';
+import { InkPlugin, inkMark } from 'platejs/ink';
 import * as React from 'react';
 
 /** One ink review request delivered from `InkDock` into `AgentChat`. */
@@ -172,10 +172,7 @@ async function runInkReviewRequest({
     Readonly<{ blockId: string; markIds: readonly string[] }>
   > = [];
 
-  if (
-    hasPlugin(editor, BaseInkPlugin) &&
-    previousSentMarksRef.current.size > 0
-  ) {
+  if (hasPlugin(editor, InkPlugin) && previousSentMarksRef.current.size > 0) {
     for (const [blockId, sentIds] of previousSentMarksRef.current) {
       const removed: string[] = [];
 

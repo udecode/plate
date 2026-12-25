@@ -1,9 +1,9 @@
 ---
 title: "Virtualized Rendering"
-description: "Omit offscreen top-level blocks from a large editor's DOM with EditorContent virtualized."
+description: "Omit offscreen top-level blocks from a large editor's DOM with PlateView virtualized."
 ---
 
-`<EditorContent virtualized>` mounts a measured window of top-level blocks directly in normal flow with in-flow gap spacers. Use it when a complete document DOM exceeds your product's tested interaction or memory budget. By default (`virtualized={false}`), `EditorContent` mounts the complete document.
+`<PlateView virtualized>` mounts a measured window of top-level blocks directly in normal flow with in-flow gap spacers. Use it when a complete document DOM exceeds your product's tested interaction or memory budget. By default (`virtualized={false}`), `PlateView` mounts the complete document.
 
 ## Usage
 
@@ -13,16 +13,16 @@ Install `platejs` with React:
 npm install platejs react react-dom
 ```
 
-Pass `virtualized` (either `true` or an `EditorVirtualizationOptions` object) on `EditorContent` from `platejs/react`. Give it a bounded scroll surface on the editable itself or on an ancestor.
+Pass `virtualized` (either `true` or an `EditorVirtualizationOptions` object) on `PlateView` from `platejs/react`. Give it a bounded scroll surface on the editable itself or on an ancestor.
 
 ```tsx
-import { EditorContent, EditorRoot, useCreateEditor } from "platejs/react";
+import { PlateView, EditorRoot, useCreateEditor } from "platejs/react";
 
 const editor = useCreateEditor({ initialValue });
 
 return (
   <EditorRoot editor={editor}>
-    <EditorContent
+    <PlateView
       style={{ height: 480, overflowY: "auto" }}
       virtualized={{
         estimatedBlockSize: 32,
@@ -34,7 +34,7 @@ return (
 );
 ```
 
-- `threshold` defaults to `0` (always virtualize when `virtualized` is enabled). When set above `0`, `EditorContent` renders the complete document below the threshold and activates viewport omission once the top-level block count reaches `threshold` (with hysteresis and IME composition hold so crossing the threshold never remounts the editor host or drops focus).
+- `threshold` defaults to `0` (always virtualize when `virtualized` is enabled). When set above `0`, `PlateView` renders the complete document below the threshold and activates viewport omission once the top-level block count reaches `threshold` (with hysteresis and IME composition hold so crossing the threshold never remounts the editor host or drops focus).
 - `estimatedBlockSize` defaults to `32` CSS pixels and must be a positive finite number.
 - `overscan` defaults to `2` and must be a nonnegative integer.
 - `heightHint` is an optional `(index, key) => number | undefined` oracle for unmeasured top-level block heights (for example, from a saved document skeleton).
@@ -86,7 +86,7 @@ const grid = useGridWindow({
 - `getCellProps(row, col)` emits 1-based `aria-rowindex`, `aria-colindex`, and
   optional `aria-rowspan`/`aria-colspan` (resolved to the canonical span origin
   for merged cells; native `<td>`/`<th>` elements continue using HTML `rowSpan`
-  and `colSpan`). Inside a live `EditorContent`, it omits `contentEditable` so
+  and `colSpan`). Inside a live `PlateView`, it omits `contentEditable` so
   mounted cells inherit the editor's native editing host, and promotes cells to
   native `contentEditable` on focus in standalone non-editor sheets.
 - `getRowSpacerProps(range)` and `getColSpacerProps(range)` emit valid
@@ -97,18 +97,18 @@ const grid = useGridWindow({
 - `printCellBudget` (default `5_000`) caps synchronous full-grid expansion on
   `beforeprint` and `matchMedia("print")`.
 
-For custom 1D sparse viewport surfaces outside `EditorContent`, `platejs/react` also exports `createSparseHeightMapViewport` and `useSparseHeightMapViewport`.
+For custom 1D sparse viewport surfaces outside `PlateView`, `platejs/react` also exports `createSparseHeightMapViewport` and `useSparseHeightMapViewport`.
 
 ## Accessibility and viewport-jump announcements
 
-- When `EditorContent` uses `role="feed"` or `role="list"`, top-level blocks render inside neutral `<div role="article">` or `<div role="listitem">` wrappers (preserving native heading, table, and blockquote semantics) with 1-based `aria-posinset` and `aria-setsize`. Default `role="textbox"` editors mount top-level blocks directly as children of the editable root with zero row wrappers.
-- Pass `announceViewportJump` inside `virtualized` on `EditorContent` or on `useGridWindow`
+- When `PlateView` uses `role="feed"` or `role="list"`, top-level blocks render inside neutral `<div role="article">` or `<div role="listitem">` wrappers (preserving native heading, table, and blockquote semantics) with 1-based `aria-posinset` and `aria-setsize`. Default `role="textbox"` editors mount top-level blocks directly as children of the editable root with zero row wrappers.
+- Pass `announceViewportJump` inside `virtualized` on `PlateView` or on `useGridWindow`
   to format polite live-region announcements on discontinuous viewport jumps
   (trailing-edge coalesced and silent during continuous scrolling, printing, or
   when omitted):
 
 ```tsx
-<EditorContent
+<PlateView
   virtualized={{
     announceViewportJump: ({ endIndex, startIndex, totalCount }) =>
       `Showing blocks ${startIndex + 1} to ${endIndex + 1} of ${totalCount}`,

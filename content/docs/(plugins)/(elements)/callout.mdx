@@ -52,13 +52,13 @@ const value = [
 ];
 ```
 
-`BaseCalloutPlugin` sets no default `icon`, `variant`, `backgroundColor`, or `actions` on the node. When `actions` is set, it must be a non-empty array of 1 to 16 `CalloutAction` objects with unique non-empty `id` values, non-empty `label` strings, optional `kind` and `confirm` strings, and optional plain-JSON `payload` objects (without prototype-polluting keys). Remove the `actions` property with `unset('actions')` instead of storing an empty array.
+`CalloutPlugin` sets no default `icon`, `variant`, `backgroundColor`, or `actions` on the node. When `actions` is set, it must be a non-empty array of 1 to 16 `CalloutAction` objects with unique non-empty `id` values, non-empty `label` strings, optional `kind` and `confirm` strings, and optional plain-JSON `payload` objects (without prototype-polluting keys). Remove the `actions` property with `unset('actions')` instead of storing an empty array.
 
 Copied UI (`CalloutElement` and `CalloutElementStatic`) owns visual styling, fallback icons, and button rendering. HTML serialization stores valid `actions` in `data-editor-html-callout-actions` and omits malformed values on import. For Word export, `exportDocx` keeps callouts neutral by default, applies per-variant tint shading and a left accent border when `styles.callout.variants` is provided (configured in `DOCX_EXPORT_STYLES`), and appends a readable `Actions: [Label]` paragraph with a `lossy-content` diagnostic when `actions` are present.
 
 ## Markdown serialization
 
-`BaseCalloutPlugin` registers two Markdown mappings:
+`CalloutPlugin` registers two Markdown mappings:
 
 - **GFM Alerts (priority `5`):** Decodes GitHub alert blockquotes (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`) into `callout` nodes with lowercase `variant`. Encodes clean alert callouts (one of those five variants and no custom `icon`, `backgroundColor`, `actions`, or extra block properties) back to GFM alert syntax.
 - **`<callout>` MDX fallback (priority `0`):** Decodes and encodes `<callout>` flow elements when custom `icon`, `backgroundColor`, `actions` (encoded as a quoted JSON attribute), custom `variant`, or extra block properties (such as `indent`) are present.
@@ -218,7 +218,7 @@ Unwrap when every selected block is inside a callout; otherwise wrap the selecte
 import type { CalloutAction, CalloutElement } from 'platejs/callout';
 ```
 
-`CalloutElement` is derived from `BaseCalloutPlugin`. Its schema holds block children (`min: 1`) and exposes optional `actions`, `backgroundColor`, `icon`, and `variant` properties.
+`CalloutElement` is derived from `CalloutPlugin`. Its schema holds block children (`min: 1`) and exposes optional `actions`, `backgroundColor`, `icon`, and `variant` properties.
 
 **Attributes**
 

@@ -12,7 +12,7 @@ import {
 import { getRawSession } from '../../../core/commit-pipeline';
 import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import {
-  BaseInkPlugin,
+  InkPlugin as CoreInkPlugin,
   inkMark,
   inkShownMarks,
   type InkDigitizedMode,
@@ -416,22 +416,22 @@ const buildInkReactApi = (
 /** React plugin for rendering and editing freehand ink overlays on a document. */
 export const InkPlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseInkPlugin, () => [
+  withReactExtensions(CoreInkPlugin, () => [
     provide(
       pluginStoreFacet,
       {
         initialState: createDefaultInkViewState,
         initialViewState: createDefaultInkViewState,
-        key: BaseInkPlugin.key,
+        key: CoreInkPlugin.key,
       },
       { precedence: 'high' }
     ),
     provide(decorationFacet, {
       decorate: createInkStrokeTextDecoration(),
-      pluginKey: BaseInkPlugin.key,
+      pluginKey: CoreInkPlugin.key,
     }),
     provide(lifecycleFacet, {
-      key: BaseInkPlugin.key,
+      key: CoreInkPlugin.key,
       mount: ({ editor }) => {
         const ed = editor;
         const rawSession = getRawSession(ed) as InternalSession | undefined;
@@ -468,12 +468,12 @@ export const InkPlugin =
             : undefined;
         },
       },
-      pluginKey: BaseInkPlugin.key,
+      pluginKey: CoreInkPlugin.key,
     }),
     provide(slotFacet, {
       component: runtimeDecoratorOps,
       name: 'runtimeDecorators',
-      pluginKey: BaseInkPlugin.key,
+      pluginKey: CoreInkPlugin.key,
     }),
   ]);
 

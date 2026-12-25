@@ -7,7 +7,7 @@ import {
   pathIsAncestor,
 } from './clone';
 import { findAncestor, findEdgeTextPointIn, isEmptyNode } from './node-query';
-import { isNumber, isObj, isString } from './plugin-utils';
+import { isNumber, isPlainObj, isString } from './plugin-utils';
 import { graphemeStep, words } from './render-values';
 import { findElement } from './schema';
 import { mintRawPath, rawChild, rawParent, type RawPath } from './scope-coords';
@@ -38,19 +38,16 @@ export const INVALID_ROOT =
   /*#__PURE__*/
   Symbol('invalidRoot');
 
-const isObjRec = (v: unknown): v is Record<string, unknown> =>
-  isObj(v) && !Array.isArray(v);
-
 export const isRangeLike = (
   v: unknown
 ): v is {
   readonly anchor: Point;
   readonly focus: Point;
   readonly root?: string;
-} => isObjRec(v) && Boolean(v.anchor && v.focus);
+} => isPlainObj(v) && Boolean(v.anchor && v.focus);
 
 export const isPointLike = (v: unknown): v is Point =>
-  isObjRec(v) && Array.isArray(v.path) && isNumber(v.offset);
+  isPlainObj(v) && Array.isArray(v.path) && isNumber(v.offset);
 
 export const isRangeExpanded = (anchor: Point, focus: Point): boolean =>
   !pathEquals(anchor.path, focus.path) || anchor.offset !== focus.offset;

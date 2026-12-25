@@ -30,7 +30,7 @@ The editor owns document reads, transactions, typed plugin access, DOM services,
 | `update` | `Editor['update']` | Transaction entrypoint for document, selection, history, and feature commands. |
 | `can` | `Editor['can']` | Dry-run a transaction callback without mutating state; returns whether a commit would succeed. |
 | `subscribe` | `Editor['subscribe']` | Subscribe to published `Commit` snapshots and receive an unsubscribe function. |
-| `userId` | `string` | The user this editor writes and comments as. It is the `createEditor` `userId`, or the local user, `'local'`, without one, and it stays fixed for the editor's life. On a view made with `createEditorView(editor, { authorId })`, it reads that author. |
+| `userId` | `string` | The user this editor writes and comments as. It is the `createEditor` `userId`, or the local user, `'local'`, without one, and it stays fixed for the editor's life. On a view made with `createView(editor, { authorId })`, it reads that author. |
 
 ## Runtime state
 
@@ -40,7 +40,7 @@ React and DOM runtime state is read through Plate runtime APIs. Compiled plugin 
 | ----------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
 | composition | `isEditorComposing(editor)`                                   | Plate React composition runtime.                      |
 | focus       | `isEditorFocused(editor)`                                     | Plate React focus runtime.                            |
-| read-only   | `isReadOnly(editor)` | `createEditor`, `<EditorRoot>`, and `<EditorContent>`. |
+| read-only   | `isReadOnly(editor)` | `createEditor`, `<EditorRoot>`, and `<PlateView>`. |
 
 ## Plugin access
 
@@ -186,7 +186,7 @@ Some core behavior is exposed by routing browser/editor events into the Plate tr
 | Plate change events    | Emits committed node and text change contexts through Plate `on.nodeChange` and `on.textChange`.                                                                                                                       |
 | Plate React runtime    | Handles editable keyboard, composition, focus, read-only, DOM selection export, and decoration refresh behavior.                                                                                                       |
 | `HtmlPlugin`           | Registers HTML codec parsing and serialization used by standalone `htmlParse`, `htmlParseSlice`, and `htmlSerialize`. Whole `text/html` browser payload policy stays in `DataTransferFormat`. |
-| `BaseParagraphPlugin`  | Registers the default paragraph element under name `paragraph` and maps HTML `<p>` elements, excluding code-font paragraphs.                                                                                           |
+| `ParagraphPlugin`  | Registers the default paragraph element under name `paragraph` and maps HTML `<p>` elements, excluding code-font paragraphs.                                                                                           |
 
 ## Type helpers
 
@@ -212,11 +212,11 @@ type BasicEditor = ReturnType<typeof createBasicEditor>;
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'createEditorView', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'facet', 'getEditorRuntimeOwner', 'setEditorReadOnly', 'setEditorViewing', 'EditorError']} />
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'createView', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'facet', 'getEditorRuntimeOwner', 'setEditorReadOnly', 'setEditorViewing', 'EditorError']} />
 
 ## Related APIs
 
-- [Plate components](/docs/api/core/plate-components) covers `EditorRoot`, `EditorContent`, `EditorPreview`, and component-layer runtime effects.
-- [EditorController](/docs/api/core#controller-editorcontroller-and-editorprovider) covers active, primary, and fallback editor lookup.
+- [Plate components](/docs/api/core/plate-components) covers `EditorRoot`, `PlateView`, `EditorPreview`, and component-layer runtime effects.
+- [EditorRoot](/docs/api/core#controller-editorroot-and-plate) covers active, primary, and fallback editor lookup.
 - [Plate plugin](/docs/api/core/plate-plugin) covers plugin definitions, methods, state, events, and render hooks.
 - [Controlled Value](/docs/controlled) covers React-owned value patterns around `editor.update`.

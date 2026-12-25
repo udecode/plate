@@ -16,6 +16,7 @@ import {
   nodeSelectableFacet,
   runReadHooks,
 } from './facets';
+import { isEmptyNode as isNodeEmpty } from './node-query';
 import { definePlugin } from './plugin';
 import { isObj } from './plugin-utils';
 import { nodeGet, rootsGet } from './queries/nodes';
@@ -61,10 +62,7 @@ const samePoint = (a: Point, b: Point) =>
   a.offset === b.offset && pathEquals(a.path, b.path);
 
 const isEmptyNode = (tx: Transaction, node: Descendant): boolean =>
-  isTextNode(node)
-    ? !node.text
-    : !tx.schema.isVoid(node.type) &&
-      node.children.every((child) => isEmptyNode(tx, child));
+  isNodeEmpty(node, (el) => tx.schema.isVoid(el.type));
 
 const elementAt = (tx: Transaction, path: Path, root?: string) => {
   const node = getNodeAtDoc(tx.getValue(), path, root);

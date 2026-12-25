@@ -1,9 +1,9 @@
 import {
   type Editor,
-  type EditorContentProps,
+  type PlateViewProps,
   type EditorRootProps,
   EditorRoot,
-  EditorContent,
+  PlateView,
 } from 'platejs/react';
 import React from 'react';
 
@@ -11,7 +11,7 @@ export type EditorTestProps<E extends Editor = Editor> = Omit<
   EditorRootProps<E>,
   'children' | 'editor'
 > & {
-  editableProps?: EditorContentProps & {
+  editableProps?: PlateViewProps & {
     [name: `data-${string}`]: boolean | number | string | undefined;
   };
   editor: E;
@@ -26,7 +26,7 @@ export function EditorTest<E extends Editor = Editor>({
 }: EditorTestProps<E>) {
   return (
     <EditorRoot {...props} editor={editor}>
-      <EditorContent data-variant={variant} autoFocus {...editableProps} />
+      <PlateView data-variant={variant} autoFocus {...editableProps} />
     </EditorRoot>
   );
 }

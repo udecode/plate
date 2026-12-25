@@ -1,12 +1,12 @@
 'use client';
 
-import { HtmlPlugin } from 'platejs';
+import { HtmlPlugin } from 'platejs/html';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
 import {
   BoldPlugin,
   CodeBlockPlugin,
-  EditorContent,
+  PlateView,
   EditorRoot,
   FontSizePlugin,
   LinkPlugin,
@@ -60,7 +60,7 @@ const PlateSchemaDescriptorsExample = () => {
       <EditorRoot editor={editor}>
         <div className="flex flex-col gap-2">
           <PlateSchemaDescriptorControls />
-          <EditorContent
+          <PlateView
             aria-label="Plate schema descriptor editor"
             className="min-h-24 rounded border p-3"
             id="plate-schema-descriptor-editor"

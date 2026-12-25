@@ -13,7 +13,7 @@ import {
 import { dragRuntime } from 'platejs/dnd';
 import {
   definePlugin,
-  EditorContent,
+  PlateView,
   EditorRoot,
   ParagraphPlugin,
   type RenderNodeWrapperProps,
@@ -132,7 +132,7 @@ const DndEditor = ({
     <section key={view} data-test-id={`${id}-view-${view}`}>
       <EditorRoot editor={editor}>
         {view === 0 && <EditorModel id={id} />}
-        <EditorContent
+        <PlateView
           aria-label={view === 0 ? label : `${label} view ${view + 1}`}
           className="grid min-h-24 gap-2 rounded border p-3 outline-none"
         />

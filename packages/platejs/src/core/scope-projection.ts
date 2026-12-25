@@ -21,7 +21,7 @@ import {
   viewToDocumentValue,
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
-import { isFunction, isObj, isString } from './plugin-utils';
+import { isFunction, isPlainObj as isRec, isString } from './plugin-utils';
 import {
   attachTxScope,
   mintRawPath,
@@ -38,7 +38,7 @@ import {
   matchesOriginOrKey,
   walkList,
 } from './scope-selection';
-import { explicitRootOf, trySelectionRoot } from './selection-root';
+import { getRootOpt } from './selection-root';
 import { normalizeRoot } from './step-validate';
 import type { Range } from './tree';
 import { bindTxRun, buildTxReadState } from './tx';
@@ -63,13 +63,10 @@ import {
 type OptRec = Record<string, unknown>;
 type NodeTarget = Path | Descendant | NodeKey | string | number;
 
-const isRec = (v: unknown): v is OptRec => isObj(v) && !Array.isArray(v);
 const docChildren = (
   doc: Pick<DocumentValue, 'children' | 'roots'>,
   root?: string
 ): readonly Descendant[] => getDocRootNodes(doc, normalizeRoot(root));
-const getRootOpt = (v: unknown): string | undefined =>
-  explicitRootOf(v) ?? trySelectionRoot(v as Selection | Range | undefined);
 
 type RawToProjIndex = {
   readonly byKey: Map<NodeKey, readonly [Descendant, Path]>;

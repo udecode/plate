@@ -1,4 +1,4 @@
-import { BaseLockPlugin } from 'platejs/lock';
+import { LockPlugin } from 'platejs/lock';
 
 import { BaseFieldKit } from './field-static';
 import { BaseTemplateRulePlugin } from './template-plugin';
@@ -10,6 +10,6 @@ import { BaseTemplateRulePlugin } from './template-plugin';
  */
 export const BaseTemplateKit = [
   ...BaseFieldKit,
-  BaseLockPlugin,
+  LockPlugin,
   BaseTemplateRulePlugin,
 ];

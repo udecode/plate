@@ -1,11 +1,11 @@
 import { cn } from 'cn';
-import { BaseDetailsPlugin, BaseDetailsSummaryPlugin } from 'platejs/details';
+import { DetailsPlugin, DetailsSummaryPlugin } from 'platejs/details';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { headingVariants } from '@/registry/components/editor/heading-static';
 
 export function DetailsElementStatic(
-  props: EditorElementProps<typeof BaseDetailsPlugin>
+  props: EditorElementProps<typeof DetailsPlugin>
 ) {
   const { element, slots } = props;
 
@@ -20,7 +20,7 @@ export function DetailsElementStatic(
 }
 
 export function DetailsSummaryElementStatic(
-  props: EditorElementProps<typeof BaseDetailsSummaryPlugin>
+  props: EditorElementProps<typeof DetailsSummaryPlugin>
 ) {
   const level = props.element.level as 1 | 2 | 3 | 4 | 5 | 6 | undefined;
   const Heading = level ? (`h${level}` as const) : null;
@@ -50,8 +50,8 @@ export function DetailsSummaryElementStatic(
 }
 
 export const BaseDetailsKit = [
-  BaseDetailsSummaryPlugin.configure({
+  DetailsSummaryPlugin.configure({
     component: DetailsSummaryElementStatic,
   }),
-  BaseDetailsPlugin.configure({ component: DetailsElementStatic }),
+  DetailsPlugin.configure({ component: DetailsElementStatic }),
 ] as const;

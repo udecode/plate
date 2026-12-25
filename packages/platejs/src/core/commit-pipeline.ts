@@ -50,17 +50,14 @@ export const EMPTY_CHILDREN: readonly Descendant[] =
   /*#__PURE__*/
   freeze([]);
 export const EMPTY_STEPS: readonly Step[] =
-  /*#__PURE__*/
-  freeze([]);
+  EMPTY_CHILDREN as unknown as readonly Step[];
 export const EMPTY_META: Readonly<Record<string, unknown>> =
   /*#__PURE__*/
   freeze({});
 export const EMPTY_RECORDS: ReadView['records'] =
-  /*#__PURE__*/
-  freeze({});
+  EMPTY_META as ReadView['records'];
 export const EMPTY_ROOTS: Readonly<Record<string, readonly Descendant[]>> =
-  /*#__PURE__*/
-  freeze({});
+  EMPTY_META as Readonly<Record<string, readonly Descendant[]>>;
 export const DESTROYED_READ_VIEW: ReadView =
   /*#__PURE__*/
   freeze({
@@ -159,6 +156,7 @@ export interface EditorInternalControls {
   readonly parentEditor?: Editor;
   readonly projectRawReadView: (skipCapIds?: ReadonlySet<symbol>) => ReadView;
   readonly queuedCommits?: () => readonly Commit[];
+  reactViewHost?: unknown;
   readonly registerAdmissionCheck?: (check: EditorAdmissionCheck) => () => void;
   readonly retireView?: () => void;
   retiring?: boolean;

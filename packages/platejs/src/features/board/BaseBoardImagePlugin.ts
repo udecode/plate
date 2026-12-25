@@ -13,7 +13,7 @@ import {
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
-import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
+import { BoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   boardFramesIn,
   boardLayerOf,
@@ -85,10 +85,7 @@ const insertImageInTx = (
 
   if (!root) return undefined;
 
-  const frameType = readInstalledBoardNodeType(
-    editor,
-    BaseBoardFramePlugin.key
-  );
+  const frameType = readInstalledBoardNodeType(editor, BoardFramePlugin.key);
   const shapes = readTxRootChildren(tx, root);
   const size = { height, width };
   const place = placeAmong(
@@ -125,7 +122,7 @@ const insertImageInTx = (
  * A picture on a board: an object block holding at most one child, its image
  * element or an upload draft.
  */
-export const BaseBoardImagePlugin = defineBuiltinPlugin<{
+export const BoardImagePlugin = defineBuiltinPlugin<{
   readonly component?: unknown;
   readonly targetPlugins?: ReadonlyArray<string | { readonly key: string }>;
   readonly [key: string]: unknown;

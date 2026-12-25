@@ -62,12 +62,12 @@ to its feature owner:
 | Ask AI                    | `AIPlugin`                   |
 | Cut, delete, and duplicate | editor clipboard and node transforms |
 | Move up and move down     | `transferMove`               |
-| Text, heading, and lists  | block and `BaseListPlugin` transforms |
-| List numbering            | `BaseListPlugin`             |
-| Quote                     | `BaseBlockquotePlugin`       |
-| Indent and outdent        | `BaseIndentPlugin`           |
-| Align                     | `BaseTextAlignPlugin`        |
-| Lock and unlock           | `BaseLockPlugin`             |
+| Text, heading, and lists  | block and `ListPlugin` transforms |
+| List numbering            | `ListPlugin`             |
+| Quote                     | `BlockquotePlugin`       |
+| Indent and outdent        | `IndentPlugin`           |
+| Align                     | `TextAlignPlugin`        |
+| Lock and unlock           | `LockPlugin`             |
 
 The menu hides actions whose plugins are absent. It keeps installed structural
 actions disabled when the current selection shape is unsupported.

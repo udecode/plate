@@ -14,7 +14,6 @@ import {
   provide,
   schema,
   schemaContribution,
-  target,
   type Transaction,
   isTextNode,
   pathEquals,
@@ -42,6 +41,7 @@ import {
   isValidCitationKeys,
   isValidCitationTextProp,
 } from 'platejs/citations';
+import { target } from 'platejs/core';
 
 export const CITATION_TARGET_KEY = 'citationTarget' as const;
 export const CITATION_TYPE = 'citation' as const;

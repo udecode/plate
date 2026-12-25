@@ -1,4 +1,4 @@
-import type { BaseFilePlugin } from 'platejs/media';
+import type { FilePlugin } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { CaptionStatic } from './caption-static';
@@ -18,7 +18,7 @@ const deriveExtension = (name?: string, url?: string) => {
 };
 
 export function FileElementStatic(
-  props: EditorElementProps<typeof BaseFilePlugin>
+  props: EditorElementProps<typeof FilePlugin>
 ) {
   const { name, url } = props.element;
   const extension = deriveExtension(name, url);

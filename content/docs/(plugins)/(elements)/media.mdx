@@ -210,7 +210,7 @@ When the clipboard's HTML holds only the link, as an anchor with no attribute bu
 and the link embeds.
 An empty paragraph inside a quote, table cell, column or details body embeds.
 In another root, the paste embeds when it goes through a view of that root,
-made with `createEditorView(editor, { root })`. A paste through the main
+made with `createView(editor, { root })`. A paste through the main
 editor into another root stays a link.
 
 ### Captions
@@ -317,9 +317,9 @@ paragraph; the media asset keeps its identity.
 
 ### Image wrapping and cropping
 
-`BaseImagePlugin` supports optional text-wrapping layout and non-destructive crop properties directly on image elements:
+`ImagePlugin` supports optional text-wrapping layout and non-destructive crop properties directly on image elements:
 
-- `wrap`: `'left' | 'right'` (`ImageWrap`). Omitting `wrap` keeps standard block image flow and clears preceding floats. `'left'` or `'right'` floats the image to that side so neighboring paragraphs flow beside it without coupling to `BaseTextAlignPlugin`.
+- `wrap`: `'left' | 'right'` (`ImageWrap`). Omitting `wrap` keeps standard block image flow and clears preceding floats. `'left'` or `'right'` floats the image to that side so neighboring paragraphs flow beside it without coupling to `TextAlignPlugin`.
 - `wrapMargin`: Non-negative finite pixel spacing applied when `wrap` is set. Defaults to `12` px when omitted.
 - `crop`: Non-destructive `{ top, right, bottom, left }` inset percentages (`0` to `< 100`, with `top + bottom < 100` and `left + right < 100`). The source `url` stays unchanged, so crops remain reversible across undo/redo and re-editable later.
 
@@ -419,7 +419,7 @@ from `platejs/media`.
 ### `UploadPlugin`
 
 Plugin for persisted media draft slots and editor-owned upload tasks. The
-headless `BaseUploadPlugin` from `platejs/upload` owns the same state machine;
+headless `UploadPlugin` from `platejs/upload` owns the same state machine;
 the React plugin also lands dropped files through the block-drag landing rules.
 
 **Options** (`UploadPluginState`)
@@ -433,7 +433,7 @@ the React plugin also lands dropped files through the block-drag landing rules.
 
 The React `UploadPlugin` lands dropped files at the block edge under the pointer,
 through the same landing rules as a [block drag](/docs/dnd). A refused drop
-inserts nothing. An editor with only `BaseUploadPlugin` treats a dropped file
+inserts nothing. An editor with only `UploadPlugin` treats a dropped file
 like a pasted one, without landing rules or vetoes.
 
 ## API Reference
@@ -588,7 +588,7 @@ The application owns the URL dialog and selects the media plugin.
 
 ## Registry media UI
 
-`media-toolbar` owns shared media controls (URL editing, optional inline field editing via `inlineEdit`, caption focus, deletion, focus restore, and `BaseLockPlugin` lock gating) and accepts `actions`, `footer`, `override`, and `keepOpen` slots. Each copied media node reads its typed element and primitive editor state directly. `media-image` composes `Alt text`, **Crop**, and its layout bar (`Block`, `Wrap left`, `Wrap right`, plus a `0` to `64` px margin stepper in `4` px steps while wrapped) into `media-toolbar`, renders non-destructive crops from **Crop** (eight edge and corner handles clamped to a `10%` minimum visible span, `Enter` or **Apply** to commit, `Escape` or **Cancel** to discard, and **Reset crop** to clear), and opens `media-preview-dialog` on double-click or **Preview** (`MediaPreviewPlugin`, using view-local `initialViewState`), which owns preview navigation, scale, translation, and download behavior. `media-image-static` renders the same wrap layout and crop insets in static output. `media-url-dialog` (`MediaUrlPlugin`, using view-local `initialViewState`) hosts the URL insertion dialog shared by `insert-toolbar-button`, `media-toolbar-button`, and `slash` (`/embed` plus URL fallback when `UploadPlugin` omits a kind).
+`media-toolbar` owns shared media controls (URL editing, optional inline field editing via `inlineEdit`, caption focus, deletion, focus restore, and `LockPlugin` lock gating) and accepts `actions`, `footer`, `override`, and `keepOpen` slots. Each copied media node reads its typed element and primitive editor state directly. `media-image` composes `Alt text`, **Crop**, and its layout bar (`Block`, `Wrap left`, `Wrap right`, plus a `0` to `64` px margin stepper in `4` px steps while wrapped) into `media-toolbar`, renders non-destructive crops from **Crop** (eight edge and corner handles clamped to a `10%` minimum visible span, `Enter` or **Apply** to commit, `Escape` or **Cancel** to discard, and **Reset crop** to clear), and opens `media-preview-dialog` on double-click or **Preview** (`MediaPreviewPlugin`, using view-local `initialViewState`), which owns preview navigation, scale, translation, and download behavior. `media-image-static` renders the same wrap layout and crop insets in static output. `media-url-dialog` (`MediaUrlPlugin`, using view-local `initialViewState`) hosts the URL insertion dialog shared by `insert-toolbar-button`, `media-toolbar-button`, and `slash` (`/embed` plus URL fallback when `UploadPlugin` omits a kind).
 
 `media-embed` renders recognized providers via `parseMediaEmbedUrl`, frames
 other cross-origin `http` or `https` URLs in a sandboxed `<iframe>`
@@ -651,7 +651,7 @@ the caption's direct inline content. Use
 import type { UploadElement } from 'platejs/upload';
 ```
 
-`UploadElement` is derived from `BaseUploadPlugin` and requires a
+`UploadElement` is derived from `UploadPlugin` and requires a
 strict `kind`: `'audio' | 'file' | 'image' | 'video'`.
 
 ### `ParsedMediaEmbed` and `MediaEmbedProvider`

@@ -170,9 +170,9 @@ const editor = createEditor({
 
 ## Image insertion fallback
 
-When `BaseUploadPlugin` is installed with a non-null `upload` handler and accepts `'image'`, selecting `/image` inserts an upload slot. When `BaseUploadPlugin` is absent or its `upload` handler is `null`, selecting `/image` opens a built-in dialog owned by `SlashPlugin` instead of hiding the item or inserting a broken upload slot.
+When `UploadPlugin` is installed with a non-null `upload` handler and accepts `'image'`, selecting `/image` inserts an upload slot. When `UploadPlugin` is absent or its `upload` handler is `null`, selecting `/image` opens a built-in dialog owned by `SlashPlugin` instead of hiding the item or inserting a broken upload slot.
 
-- **URL input:** accepts `https:`, `http:`, canonical `blob:<64-hex>`, and raster `data:image/*` URLs, respecting `BaseImagePlugin` `transformUrl` and `isUrl` when configured. Relative paths, `javascript:`, SVG `data:` URLs, and ephemeral browser `blob:` URLs are rejected unless a custom `isUrl` allows them.
+- **URL input:** accepts `https:`, `http:`, canonical `blob:<64-hex>`, and raster `data:image/*` URLs, respecting `ImagePlugin` `transformUrl` and `isUrl` when configured. Relative paths, `javascript:`, SVG `data:` URLs, and ephemeral browser `blob:` URLs are rejected unless a custom `isUrl` allows them.
 - **Local image files:** reads PNG, JPEG, GIF, WebP, AVIF, and BMP files up to 4 MB and encodes them as reload-safe `data:image/*;base64,...` URLs. Oversized files and SVG files are rejected with a toast error.
 - **Single-step undo and coexistence:** canceling or pressing `Escape` leaves `/image` in the paragraph. Submitting deletes `/image` and inserts the image block in one `history: 'new-batch'` transaction. When `CommandBarPlugin` runs without `SlashPlugin`, `/image` falls back to `MediaUrlPlugin` if installed.
 

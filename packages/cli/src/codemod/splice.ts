@@ -77,7 +77,12 @@ export const buildTodoCommentEdit = (
     ? statementStart
     : lineStartOffset(source, statementStart);
 
-  if (hasNearbyTodoTag(source, insertOffset, tag)) return null;
+  if (
+    hasNearbyTodoTag(source, insertOffset, tag) ||
+    source.includes(`${tag}: ${message}`)
+  ) {
+    return null;
+  }
 
   const indent = lineIndentAt(source, statementStart);
   const replacement = inJsxChildren

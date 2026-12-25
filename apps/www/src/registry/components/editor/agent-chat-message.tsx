@@ -7,7 +7,7 @@ import { nodesById, scrollEditorIntoView, hasPlugin } from 'platejs';
 import type { PromptCite } from 'platejs/ai/prompt';
 import { AuthoredPlugin, authoredChange } from 'platejs/authored';
 import {
-  BaseCommentsPlugin,
+  CommentsPlugin,
   commentsAttachment,
   commentsGetThread,
   commentsSetActive,
@@ -248,7 +248,7 @@ export function AgentMessage({
   const jumpToReceipt = (receipt: ToolReceipt) => {
     if (
       receipt.threadId &&
-      hasPlugin(editor, BaseCommentsPlugin) &&
+      hasPlugin(editor, CommentsPlugin) &&
       commentsGetThread(editor, receipt.threadId)
     ) {
       commentsSetActive(editor, [receipt.threadId]);

@@ -57,11 +57,8 @@ import {
 
 export {
   applyInjectsToSpec,
-  CORE_INTERNAL_EDITOR_ATTRS,
   defaultElementSpec,
-  forEachInjectProp,
   INLINE_CONTENT_TAGS,
-  isProtectedEditorAttr,
   isUnsafeCssValue,
   isUnsafeStyleAttr,
   type ResolvedSanitizedAttrs,
@@ -72,7 +69,6 @@ export {
   sanitizeUrl,
   serializeStyle,
   URL_ATTRS,
-  VALID_ALIGNS,
   VOID_TAGS,
 } from '../core/render-spec';
 
@@ -457,7 +453,7 @@ const hasDefinedProp = (obj: Record<string, unknown> | undefined) =>
   Boolean(obj && Object.values(obj).some((v) => v !== undefined));
 
 /** Renders a single text leaf node with marks and decorations to an HTML string. */
-export function renderLeafToHtml(
+function renderLeafToHtml(
   leaf: TextNode,
   path: Path,
   options: {

@@ -112,24 +112,33 @@ export const NAV_CLEANUP_BY_ROOT =
 export const getOrCreateDomRuntime = (
   editor: CoreEditor
 ): EditorDomRuntimeState =>
-  getOrInit(
-    EDITOR_DOM_RUNTIME,
-    editor,
-    () =>
-      ({
-        anchors: new Map(),
-        composing: false,
-        containerRef: { current: null },
-        editableElement: null,
-        editableRef: { current: null },
-        explicitScrollElement: null,
-        focused: false,
-        listeners: new Set(),
-        overlayOpen: false,
-        rootElement: null,
-        scrollElement: null,
-      }) as EditorDomRuntimeState
-  );
+  getOrInit(EDITOR_DOM_RUNTIME, editor, () => {
+    let explicitEditableRef: HTMLDivElement | null | undefined;
+    return {
+      anchors: new Map(),
+      composing: false,
+      containerRef: { current: null },
+      editableElement: null,
+      editableRef: {
+        get current() {
+          return (
+            explicitEditableRef ??
+            (getEditableElement(editor) as HTMLDivElement | null) ??
+            null
+          );
+        },
+        set current(v: HTMLDivElement | null) {
+          explicitEditableRef = v;
+        },
+      },
+      explicitScrollElement: null,
+      focused: false,
+      listeners: new Set(),
+      overlayOpen: false,
+      rootElement: null,
+      scrollElement: null,
+    } as EditorDomRuntimeState;
+  });
 
 export function notifyDomRuntime(editor: CoreEditor): void {
   const state = EDITOR_DOM_RUNTIME.get(editor);

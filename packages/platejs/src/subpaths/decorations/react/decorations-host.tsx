@@ -35,13 +35,13 @@ import {
   isComposingKeyEvent,
   isHotkey,
   type MountedEditorHandle,
-  type WidgetHoleInfo,
 } from '../../../dom';
 import { getFlatTreeParentElement } from '../../../dom/clip-rect';
 import {
   isCollapsedSelection,
   orderedSelectionPoints,
 } from '../../../dom/input-helpers';
+import type { WidgetHoleInfo } from '../../../dom/types';
 import { resolveSanitizedAttrs } from '../../../html/core-html';
 import {
   comparePoints,

@@ -12,7 +12,7 @@ import {
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
-import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
+import { BoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   boardFramesIn,
   boardLayerOf,
@@ -126,10 +126,7 @@ const insertShapeInTx = (
 
   if (!root) return undefined;
 
-  const frameType = readInstalledBoardNodeType(
-    editor,
-    BaseBoardFramePlugin.key
-  );
+  const frameType = readInstalledBoardNodeType(editor, BoardFramePlugin.key);
   const shapes = readTxRootChildren(tx, root);
   const place = placeAmong(
     boardFramesIn(shapes, frameType).values(),

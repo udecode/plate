@@ -412,19 +412,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:context": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
-      "inputs": [
-        "src/subpaths/context/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:partition:core": {
       "cache": true,
       "dependsOn": ["source-hash:tsconfig"],
@@ -1518,13 +1505,9 @@
     "source-hash:partition:root": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:compiler",
-        "source-hash:partition:context",
         "source-hash:partition:features-basic",
         "source-hash:partition:history",
         "source-hash:partition:html",
-        "source-hash:partition:lens",
-        "source-hash:partition:non-printing",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1608,7 +1591,6 @@
         "!src/features/comments/**",
         "!src/subpaths/comments/react/**",
         "!src/compiler/**",
-        "!src/subpaths/context/**",
         "!src/core/**",
         "!src/features/database/**",
         "!src/features/database/automations/**",
@@ -2509,6 +2491,7 @@
         "$TURBO_ROOT$/packages/platejs/src/features/math/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/media/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/mention/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/features/non-printing/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/prompt-editor/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/reference/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/table/index.ts",
@@ -2519,6 +2502,7 @@
         "$TURBO_ROOT$/packages/platejs/src/history/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/html/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/html/server/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/lens/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/markdown/live/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/mcp-apps/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/meeting-docs/index.ts",
@@ -3120,6 +3104,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:board-react",
+        "source-hash:partition:compiler",
         "source-hash:partition:find",
         "source-hash:partition:hyperscript",
         "source-hash:partition:lock",
@@ -3381,6 +3366,7 @@
       "dependsOn": [
         "source-hash:partition:database",
         "source-hash:partition:hyperscript",
+        "source-hash:partition:lens",
         "source-hash:partition:root",
         "source-hash:test-harness"
       ],
@@ -3443,6 +3429,7 @@
       "dependsOn": [
         "source-hash:partition:database-react",
         "source-hash:partition:hyperscript",
+        "source-hash:partition:lens",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -4260,6 +4247,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:hyperscript",
+        "source-hash:partition:lens",
         "source-hash:partition:root",
         "source-hash:test-harness"
       ],
@@ -4650,6 +4638,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:hyperscript",
+        "source-hash:partition:non-printing",
         "source-hash:partition:root",
         "source-hash:partition:sync",
         "source-hash:test-harness"
@@ -5000,7 +4989,6 @@
         "!src/features/comments/**",
         "!src/subpaths/comments/react/**",
         "!src/compiler/**",
-        "!src/subpaths/context/**",
         "!src/core/**",
         "!src/features/database/**",
         "!src/features/database/automations/**",
@@ -5187,9 +5175,6 @@
         "!test/compiler/**",
         "!test/compiler.*",
         "!test/compiler-*",
-        "!test/subpaths/context/**",
-        "!test/subpaths/context.*",
-        "!test/subpaths/context-*",
         "!test/core/**",
         "!test/core.*",
         "!test/core-*",
@@ -5562,6 +5547,7 @@
       "dependsOn": [
         "source-hash:partition:hyperscript",
         "source-hash:partition:ink",
+        "source-hash:partition:lens",
         "source-hash:partition:lock",
         "source-hash:partition:react",
         "source-hash:partition:sync-react",

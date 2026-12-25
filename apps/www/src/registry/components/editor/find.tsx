@@ -35,7 +35,7 @@ import {
   usesAppleDOMHotkeys,
 } from 'platejs/dom';
 import {
-  BaseFindPlugin,
+  FindPlugin,
   type FindOptions,
   findSelect,
   findMatchAt,
@@ -941,7 +941,7 @@ function FindRoot({
       if (replacement !== undefined) {
         getPluginViewStore(barEditor, FindBarPlugin).set({ replacement });
       }
-      const findQuery = getPluginStore(editor, BaseFindPlugin).get('query');
+      const findQuery = getPluginStore(editor, FindPlugin).get('query');
       const allowReplace =
         replace && !isViewNonWritable(origin?.view ?? editor);
 
@@ -988,12 +988,12 @@ function FindRoot({
 
           return;
         }
-        const activeMatch = getPluginStore(editor, BaseFindPlugin).get(
+        const activeMatch = getPluginStore(editor, FindPlugin).get(
           'activeMatch'
         );
         const { caseSensitive, regexp, wholeWord } = getPluginStore(
           editor,
-          BaseFindPlugin
+          FindPlugin
         ).get();
         const origin = originRef.current;
         originRef.current = null;
@@ -1232,7 +1232,7 @@ function FindRoot({
 
     if (!origin) return;
     if (shortcut === 'next' || shortcut === 'previous') {
-      if (getPluginStore(editor, BaseFindPlugin).get('query') === '') return;
+      if (getPluginStore(editor, FindPlugin).get('query') === '') return;
 
       event.preventDefault();
       findMove(editor, shortcut === 'next' ? 1 : -1);
@@ -1242,7 +1242,7 @@ function FindRoot({
         }));
       } else {
         closedScrollCleanupRef.current?.();
-        const activeMatch = getPluginStore(editor, BaseFindPlugin).get(
+        const activeMatch = getPluginStore(editor, FindPlugin).get(
           'activeMatch'
         );
         closedScrollCleanupRef.current = activeMatch
@@ -1306,7 +1306,7 @@ function FindRoot({
 
     if (!origin) return;
     if (shortcut === 'next' || shortcut === 'previous') {
-      if (getPluginStore(editor, BaseFindPlugin).get('query') === '') return;
+      if (getPluginStore(editor, FindPlugin).get('query') === '') return;
 
       event.preventDefault();
       findMove(editor, shortcut === 'next' ? 1 : -1);
@@ -1316,7 +1316,7 @@ function FindRoot({
         }));
       } else {
         closedScrollCleanupRef.current?.();
-        const activeMatch = getPluginStore(editor, BaseFindPlugin).get(
+        const activeMatch = getPluginStore(editor, FindPlugin).get(
           'activeMatch'
         );
         closedScrollCleanupRef.current = activeMatch
@@ -1343,7 +1343,7 @@ function FindRoot({
 
   const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
     if (!isOpen || event.button !== 0 || event.detail > 1) return;
-    if (getPluginStore(editor, BaseFindPlugin).get('count') === 0) return;
+    if (getPluginStore(editor, FindPlugin).get('count') === 0) return;
 
     const target = getEventTarget(event);
     const origin = resolveOrigin(target);
@@ -1598,16 +1598,16 @@ function FindBar({
     { dependsOn: 'authored' }
   );
   const readOnly = useEditorReadOnly() || isPreview;
-  const findStore = getPluginStore(editor, BaseFindPlugin);
+  const findStore = getPluginStore(editor, FindPlugin);
   const { close } = useFind();
-  const query = usePluginStore(BaseFindPlugin, 'query');
-  const count = usePluginStore(BaseFindPlugin, 'count');
-  const activeIndex = usePluginStore(BaseFindPlugin, 'activeIndex');
-  const error = usePluginStore(BaseFindPlugin, 'error');
-  const activeMatch = usePluginStore(BaseFindPlugin, 'activeMatch');
-  const caseSensitive = usePluginStore(BaseFindPlugin, 'caseSensitive');
-  const wholeWord = usePluginStore(BaseFindPlugin, 'wholeWord');
-  const regexp = usePluginStore(BaseFindPlugin, 'regexp');
+  const query = usePluginStore(FindPlugin, 'query');
+  const count = usePluginStore(FindPlugin, 'count');
+  const activeIndex = usePluginStore(FindPlugin, 'activeIndex');
+  const error = usePluginStore(FindPlugin, 'error');
+  const activeMatch = usePluginStore(FindPlugin, 'activeMatch');
+  const caseSensitive = usePluginStore(FindPlugin, 'caseSensitive');
+  const wholeWord = usePluginStore(FindPlugin, 'wholeWord');
+  const regexp = usePluginStore(FindPlugin, 'regexp');
   const options = React.useMemo<FindOptions>(
     () => ({ caseSensitive, regexp, wholeWord }),
     [caseSensitive, regexp, wholeWord]
@@ -2152,8 +2152,8 @@ function FindRootContextProvider({ children }: { children: React.ReactNode }) {
 }
 
 export const FindKit = [
-  BaseFindPlugin,
-  provide(editOnlyFacet, { key: BaseFindPlugin.key, policy: false }),
+  FindPlugin,
+  provide(editOnlyFacet, { key: FindPlugin.key, policy: false }),
   provide(decorationFacet, {
     decorate: {
       attributes: {
@@ -2161,22 +2161,22 @@ export const FindKit = [
           'rounded-[2px] bg-yellow-200 text-inherit dark:bg-yellow-500/35 data-find-active:bg-orange-400! dark:data-find-active:bg-orange-500/50! data-find-active:ring-1 data-find-active:ring-orange-600 dark:data-find-active:ring-orange-400',
       },
     },
-    pluginKey: BaseFindPlugin.key,
+    pluginKey: FindPlugin.key,
   }),
   provide(slotFacet, {
     component: runtimeDecorators(),
     name: 'runtimeDecorators',
-    pluginKey: BaseFindPlugin.key,
+    pluginKey: FindPlugin.key,
   }),
   provide(slotFacet, {
     component: FindRoot,
     name: 'wrapContent',
-    pluginKey: BaseFindPlugin.key,
+    pluginKey: FindPlugin.key,
   }),
   provide(slotFacet, {
     component: FindRootContextProvider,
     name: 'wrapRoot',
-    pluginKey: BaseFindPlugin.key,
+    pluginKey: FindPlugin.key,
   }),
   FindBarPlugin,
 ] as const;

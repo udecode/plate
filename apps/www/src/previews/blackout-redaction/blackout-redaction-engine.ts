@@ -1,12 +1,10 @@
 import {
   type CodecEntry,
-  defineLens,
   definePlugin,
   type Descendant,
   docxRule,
   type Editor,
   type EditorDocumentValue,
-  type EditorLens,
   type ElementNode,
   HistoryPlugin,
   htmlRule,
@@ -35,6 +33,7 @@ import {
   inkRemove,
   inkMark,
 } from 'platejs/ink';
+import { defineLens, type EditorLens } from 'platejs/lens';
 import { scanMigrationDlpMatches } from 'platejs/workspace/migrator';
 
 export const REDACTION_MARK = 'redacted' as const;

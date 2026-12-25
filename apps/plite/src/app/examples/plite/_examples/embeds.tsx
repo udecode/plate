@@ -1,16 +1,11 @@
-import {
-  HtmlPlugin,
-  definePlugin,
-  nodesPath,
-  SetNodes,
-  schemaContribution,
-} from 'platejs';
+import { definePlugin, nodesPath, SetNodes, schemaContribution } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import {
   nodeViews,
-  EditorContent,
-  type RenderVoidProps,
+  PlateView,
+  type EditorElementProps,
   EditorRoot,
   useEditor,
   useCreateEditor,
@@ -51,7 +46,7 @@ const EmbedsExample = () => {
   });
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         placeholder="Enter some text..."
         domSpec={{
           element: (element) =>
@@ -78,7 +73,7 @@ const allowedSchemes = new Set(['http:', 'https:']);
 const VideoElement = ({
   attributes,
   element,
-}: RenderVoidProps<VideoElementType>) => {
+}: EditorElementProps<VideoElementType>) => {
   const editor = useEditor();
   const { url } = element;
 

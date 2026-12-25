@@ -99,18 +99,18 @@ const editor = createEditor({
 
 ### 转换为工具栏按钮
 
-添加一个直接调用 `BaseColumnGroupPlugin` 的结构化操作。仅在选中一个位于分栏外的符合条件的区块时启用。
+添加一个直接调用 `ColumnGroupPlugin` 的结构化操作。仅在选中一个位于分栏外的符合条件的区块时启用。
 
 ```tsx
 import { hasPlugin } from 'platejs';
-import { BaseColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
+import { ColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
 
 const turnIntoItem = {
   icon: <Columns3Icon />,
   label: '3栏布局',
   value: 'action_three_columns',
   onSelect: () => {
-    if (!hasPlugin(editor, BaseColumnGroupPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, ColumnGroupPlugin) || editor.state.readOnly) return;
 
     columnGroupToggle(editor, { columns: 3 });
   },

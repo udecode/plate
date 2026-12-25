@@ -9,6 +9,7 @@ import {
 import { pathEquals, pathStartsWith } from '../core/clone';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import type { Editor } from '../core/editor-types';
+import { isObj as isRec } from '../core/plugin-utils';
 import {
   type CapabilitySlot,
   HistoryReplayPort,
@@ -34,8 +35,6 @@ const STRUCTURAL =
   /*#__PURE__*/
   new Set('moveNode spliceChildren splitNode joinNodes rootOp'.split(' '));
 const structural = (step: Step) => !step.kind || STRUCTURAL.has(step.kind);
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  Boolean(v && typeof v === 'object');
 
 type TextStep = Extract<Step, { kind: 'spliceText' }>;
 type PropsStep = Extract<Step, { kind: 'setProps' }>;

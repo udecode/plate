@@ -1,11 +1,7 @@
 'use client';
 
 import { InsertText, nodesInsert, selectionGet, selectionSet } from 'platejs';
-import {
-  EditorContent,
-  useEditorFocused,
-  useEditorSelector,
-} from 'platejs/react';
+import { PlateView, useEditorFocused, useEditorSelector } from 'platejs/react';
 import { useSyncExternalStore } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -90,7 +86,7 @@ export const WriterPane = ({
           document writes enabled
         </span>
       </div>
-      <EditorContent
+      <PlateView
         className="editor-comment-mode-editor"
         id="comment-mode-document"
         readOnly={false}

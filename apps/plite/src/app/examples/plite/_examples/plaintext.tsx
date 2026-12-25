@@ -1,6 +1,6 @@
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 const PlainTextExample = () => {
   const editor = useCreateEditor({
@@ -16,7 +16,7 @@ const PlainTextExample = () => {
   });
   return (
     <EditorRoot editor={editor}>
-      <EditorContent placeholder="Enter some plain text..." />
+      <PlateView placeholder="Enter some plain text..." />
     </EditorRoot>
   );
 };

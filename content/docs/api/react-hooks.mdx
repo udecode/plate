@@ -68,18 +68,18 @@ room cleanly without holding a duplicate lock.
 #### `useEditor(): Editor`
 
 Get the active editor from the nearest `EditorRoot` provider. Inside an
-`EditorContent`, `useEditor()` returns that editing area's editor. Outside every
-`EditorContent`, such as in a toolbar, it returns the editor of the root holding
+`PlateView`, `useEditor()` returns that editing area's editor. Outside every
+`PlateView`, such as in a toolbar, it returns the editor of the root holding
 the caret, or the `EditorRoot`'s own root editor while nothing is selected.
 
 #### `useOptionalEditor(): Editor | null`
 
-Get the active editor from the nearest `EditorRoot`, `EditorController`, or
-`EditorProvider`, or return `null` when rendered outside every provider.
+Get the active editor from the nearest `EditorRoot` or
+`Plate`, or return `null` when rendered outside every provider.
 
 #### `useEditableRef(): React.RefObject<HTMLElement | null>`
 
-Get the ref object attached to the selected view's `EditorContent` host element.
+Get the ref object attached to the selected view's `PlateView` host element.
 Its `current` value is `null` before mount or outside a mounted view.
 
 #### `useEditorContainerRef(): React.RefObject<HTMLDivElement | null>`
@@ -230,7 +230,7 @@ const mode = usePluginStore(editor, AIPlugin, (state) => state.mode);
 
 Subscribe to one view-state field or derived value from a plugin's per-view
 store on the active editor or an explicit editor passed as the first argument.
-Every `EditorRoot` owns one view store shared across its `EditorContent` areas,
+Every `EditorRoot` owns one view store shared across its `PlateView` areas,
 and a headless model editor reads the base view store. Pass the mounted editor
 from `useEditor()` when UI rendered outside `EditorRoot` must share that
 `EditorRoot`'s view state. Writes in another view do not run this selector.
@@ -277,28 +277,28 @@ UI and DOM focus should stay outside the editor.
 With `options.root`, the controls follow the view that `useRootEditor` follows
 for that root, and `history.undo()` and `history.redo()` run in that view
 wherever DOM focus is. Each reads its root and that root's view when it runs.
-While no `EditorContent` shows that root, they are off and do nothing.
+While no `PlateView` shows that root, they are off and do nothing.
 
 Without `options.editor` and `options.root`, the controls follow the change
 their next undo or redo takes back. History is document-wide, so an undo takes
 back the document's latest change in whichever root that change is, through the
-writable `EditorContent` the user used most recently. `canUndo` and `canRedo`
+writable `PlateView` the user used most recently. `canUndo` and `canRedo`
 each answer for their own direction, so undo can be on while redo is off
-because its change edits a root no `EditorContent` shows.
+because its change edits a root no `PlateView` shows.
 `canUndo(editor)` and `hasRedo()` read the whole document's
 history, so they tell an empty history from a change the control cannot reach.
 
 A control without `options.editor` and `options.root` is off while no shown,
-writable `EditorContent` reaches a root its next undo or redo changes. That
-happens when no `EditorContent` shows the root or every one that shows it is
+writable `PlateView` reaches a root its next undo or redo changes. That
+happens when no `PlateView` shows the root or every one that shows it is
 read-only. While the control is off, its commands do nothing. A content root
 that an element owns, such as a footnote's body, counts through its own
-`EditorContent` while one is shown, and otherwise through a root that holds its
+`PlateView` while one is shown, and otherwise through a root that holds its
 owner, because a windowed page unmounts the body with its owner. The undo and
-redo shortcuts inside an `EditorContent` follow the same rule. A control with
+redo shortcuts inside an `PlateView` follow the same rule. A control with
 `options.editor` or `options.root` skips the rule and takes back the next change
 wherever it is, as `undo(editor)` does. With `options.editor`, it
-can stay on while no `EditorContent` runs that editor, and its commands then do
+can stay on while no `PlateView` runs that editor, and its commands then do
 nothing. While any control's view is read-only or composes text, `canUndo` and
 `canRedo` are `false`.
 
@@ -326,16 +326,18 @@ const outcome = result.status === "pending" ? await result.settled : result;
 
 Mounted controls deliver every final outcome to the exact initiating editor
 surface. Handle expected outcomes such as `blocked`, `busy`, `empty`,
-`failed`, and `unavailable` on `EditorContent`:
+`failed`, and `unavailable` on `PlateView`:
 
 ```tsx
-<EditorContent
+import { PlateView } from 'platejs/react';
+
+<PlateView
   onHistoryReplay={({ direction, result }) => {
-    if (result.status === "blocked") {
+    if (result?.status === "blocked") {
       showHistoryConflict(direction, result);
     }
-    if (result.status === "unavailable" && result.reason === "hidden") {
-      showHiddenChangeHint(direction, result.root);
+    if (result?.status === "unavailable" && result.reason === "hidden") {
+      console.info(direction, result.reason);
     }
   }}
 />
@@ -343,7 +345,7 @@ surface. Handle expected outcomes such as `blocked`, `busy`, `empty`,
 
 When the rule above refuses the undo shortcut or a native history input, the
 outcome is `unavailable` with the `root` that stopped it, `undefined` for the
-primary document. Its reason is `hidden` when no `EditorContent` reaches that
+primary document. Its reason is `hidden` when no `PlateView` reaches that
 root and `read-only` when only read-only ones do. A refused shortcut stays
 consumed, so the browser's own undo does not run. A click on a control that is
 off runs nothing and reports no outcome.
@@ -367,8 +369,8 @@ Use these when one editor owns multiple roots or external chrome.
   subscribe to whole-runtime or single-root derived state.
 
 Prefer `useRootEditor(root)` when UI knows its root. Outside every
-`EditorContent`, `useEditor()` already follows the root that holds the caret.
-Inside an `EditorContent`, `useEditor()` returns that editing area's editor, so
+`PlateView`, `useEditor()` already follows the root that holds the caret.
+Inside an `PlateView`, `useEditor()` returns that editing area's editor, so
 select the caret's root from `useModelEditor()` and pass it to `useRootEditor`
 when an inner component must track the global selection root:
 
@@ -397,7 +399,7 @@ Get the complete document editor owned by the nearest `EditorRoot`. Pass it to
 #### `useRootEditor(root?, options?)`
 
 Create a command-capable editor for one root under the active `EditorRoot`,
-`EditorController`, or `EditorProvider`. Its only type argument is the
+`EditorRoot`, or `Plate`. Its only type argument is the
 root key, inferred from `root`; call standalone plugin helpers on the returned
 editor or read its store with `getPluginStore(editor, Plugin)`.
 
@@ -406,30 +408,30 @@ true }` to lock a single handle (for example, copy-only drags while sibling
 controls on the same writable surface stay writable).
 Omit `root` for the primary document.
 
-The editor follows the `EditorContent` that shows its root inside the
+The editor follows the `PlateView` that shows its root inside the
 `EditorRoot` around the hook. When several show the root, it follows the one
 the user last focused or pressed. Until the user has focused or pressed one,
 it follows the first one mounted. Once the one it follows unmounts, it follows
 the one the user focused or pressed before that, or the first one mounted when
-the user has focused or pressed no other. While every `EditorContent` of the
+the user has focused or pressed no other. While every `PlateView` of the
 root there is hidden, as under an `Activity` or a plugin whose `wrapRoot`
 returns `null`, it follows a hidden one. While none of the root is mounted
-there, it follows the `EditorRoot`, or the `EditorContent` around the hook when
+there, it follows the `EditorRoot`, or the `PlateView` around the hook when
 the hook renders inside one. An `EditorRoot`'s `readOnly` holds for every
 write of the render that sets it. That includes writes through each
-`EditorContent` inside it that sets no `readOnly` and that the render keeps,
-mounts, removes, hides or suspends. An `EditorContent` inside another
-`EditorContent`, or inside an `EditorReadOnlyProvider` that sets `readOnly`,
+`PlateView` inside it that sets no `readOnly` and that the render keeps,
+mounts, removes, hides or suspends. An `PlateView` inside another
+`PlateView`, or inside an `EditorReadOnlyProvider` that sets `readOnly`,
 takes the lock through its own `readOnly` instead. The lock covers a control's unmount code and a custom
 element's connect. It does not cover the first `attributeChangedCallback` of a
 custom element that React creates in that render with an observed attribute,
 because React runs that callback while it renders. When `readOnly` turns off,
 writes stay refused until React has removed and inserted the nodes of that
 render. A preview takes hold in the `EditorRoot`'s layout effect, and an
-`EditorContent`'s own `readOnly` takes hold in its layout effect in the render
+`PlateView`'s own `readOnly` takes hold in its layout effect in the render
 that mounts it. In such a render, a write from code that runs before that
 layout effect can still land, such as a control's mount or unmount code or an
-earlier layout effect. An `EditorContent` that the render keeps applies its
+earlier layout effect. An `PlateView` that the render keeps applies its
 own `readOnly` where it sits in the tree. So a class component's
 `getSnapshotBeforeUpdate` placed before it can still write, and a render that
 hides or suspends it applies the lock only once it shows again.
@@ -438,7 +440,7 @@ hides or suspends it applies the lock only once it shows again.
 those writes too. A preview set while the user composes text takes hold when
 the composition ends.
 
-The editor never acts in another `EditorRoot`, even while an `EditorContent`
+The editor never acts in another `EditorRoot`, even while an `PlateView`
 there holds the caret in the hook's root, and that `EditorRoot`'s lock and
 authored mode never apply to it. So a press in a writable `EditorRoot` writes
 plain text into a root that another `EditorRoot` shows read-only or in
@@ -447,7 +449,7 @@ caret moves the caret into its own `EditorRoot`. Under an `EditorRoot` that
 shows a preview, its content edits throw and its selection changes go through.
 
 While what it follows is read-only, every update through the editor throws,
-and `{ readOnly: false }` does not make the editor writable. An `EditorContent`
+and `{ readOnly: false }` does not make the editor writable. An `PlateView`
 that overrides the `readOnly` of its `EditorRoot` decides for the editor too.
 The editor also takes the
 [authored view](/docs/api/core/plate-components#authored-view) of what it
@@ -465,8 +467,8 @@ const note = useRootEditor("note");
 return <button onClick={() => focusEditor(note)}>Edit note</button>;
 ```
 
-While no `EditorContent` in its `EditorRoot` shows the root, `editable()`
-returns `null` and `focus()` does nothing, even when an `EditorContent` in
+While no `PlateView` in its `EditorRoot` shows the root, `editable()`
+returns `null` and `focus()` does nothing, even when an `PlateView` in
 another `EditorRoot` holds the caret. A call given a
 DOM node, an event or pointer coordinates runs in the view of the root that
 holds them, when that view belongs to the same `EditorRoot`, as
@@ -600,7 +602,7 @@ describes, and `options.equalityFn` replaces that comparison.
 #### `useSelectionGeometry({ editableRef }): RangeGeometry | null`
 
 Read immutable viewport rectangles for the current selection in one mounted
-`EditorContent`. Pass the exact `editableRef` from the render slot. The hook
+`PlateView`. Pass the exact `editableRef` from the render slot. The hook
 returns `null` during server rendering or when the ref is unmounted, belongs to
 another editor, or has no native selection range.
 
@@ -615,7 +617,7 @@ const referenceRect = geometry?.boundingRect ?? null;
 - `boundingRect`, `focusRect` and `rects` cover the whole range, scrolled out
   of view or not. Use `boundingRect` to place a toolbar and `focusRect` to
   place a caret or label.
-- `clipRect` is the area where the `EditorContent`'s text can show: the
+- `clipRect` is the area where the `PlateView`'s text can show: the
   viewport cut by every box that clips it, its own box included when its
   overflow clips. It is `null` when that area is empty.
 - `visible` holds the same three boxes cut to `clipRect`. A line that only
@@ -636,15 +638,15 @@ if (!caret || !geometry.clipRect) return null;
 ```
 
 The geometry updates on scroll, resize and layout changes, and when a `class`
-or `style` attribute changes on a box around the `EditorContent`. When a
+or `style` attribute changes on a box around the `PlateView`. When a
 stylesheet change starts or stops clipping, or a box around the
-`EditorContent` moves to another parent, the geometry shows it at its next
+`PlateView` moves to another parent, the geometry shows it at its next
 update.
 
 #### `useEditableClip({ editableRef }): (rects) => readonly ViewportRect[]`
 
 Cut boxes your UI measured itself, such as the lines a popover anchors to, to
-the `clipRect` of one mounted `EditorContent`, by the rule of `visible`. `rects`
+the `clipRect` of one mounted `PlateView`, by the rule of `visible`. `rects`
 accepts any iterable of viewport boxes with `top`, `right`, `bottom`, and `left`
 (including `DOMRectReadOnly`, `ViewportRect`, and `getClientRects()`). The
 returned function is stable and returns `[]` when no part of the boxes shows or

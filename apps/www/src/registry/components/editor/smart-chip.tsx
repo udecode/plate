@@ -23,7 +23,7 @@ import {
 import {
   type Editor,
   type Path,
-  BaseLinkPlugin,
+  LinkPlugin,
   createView,
   getLinkHref,
   IS_APPLE,
@@ -43,7 +43,7 @@ import {
   hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   type EditorElementProps,
@@ -510,7 +510,7 @@ export function SmartChipProvider({
 function canMutateAt(editor: Editor, at: Path, root?: string): boolean {
   if (editor.state.readOnly) return false;
   const rootedAt = root ? { offset: 0, path: [...at, 0], root } : at;
-  if (hasPlugin(editor, BaseLockPlugin) && isLocked(editor, rootedAt)) {
+  if (hasPlugin(editor, LockPlugin) && isLocked(editor, rootedAt)) {
     return false;
   }
   if (hasPlugin(editor, AuthoredPlugin)) {
@@ -538,7 +538,7 @@ export function convertLinkToSmartChip(
   at?: Path,
   explicitRoot?: string
 ): boolean {
-  if (!hasPlugin(editor, BaseLinkPlugin)) return false;
+  if (!hasPlugin(editor, LinkPlugin)) return false;
 
   const selection = selectionGet(editor);
   const root = explicitRoot ?? (at ? undefined : plateSelectionRoot(selection));
@@ -547,10 +547,10 @@ export function convertLinkToSmartChip(
   if (!lookupAt) return false;
 
   const linkEntry =
-    (at ? nodesGet(view, at, { type: BaseLinkPlugin }) : undefined) ??
+    (at ? nodesGet(view, at, { type: LinkPlugin }) : undefined) ??
     nodesAbove(view, {
       at: lookupAt,
-      type: BaseLinkPlugin,
+      type: LinkPlugin,
     });
   if (!linkEntry) return false;
 
@@ -623,7 +623,7 @@ export function convertSmartChipToLink(
 
   let converted = false;
   view.update((tx) => {
-    if (hasPlugin(editor, BaseLinkPlugin)) {
+    if (hasPlugin(editor, LinkPlugin)) {
       const afterPoint = pointsAfter(tx, chipPath);
       if (!afterPoint) return;
       const result = linkUpsert(tx, {
@@ -636,7 +636,7 @@ export function convertSmartChipToLink(
       const candidatePaths = [chipPath, pathNext(chipPath)];
       for (const candidatePath of candidatePaths) {
         const insertedLink = nodesGet(tx, candidatePath, {
-          type: BaseLinkPlugin,
+          type: LinkPlugin,
         });
         if (insertedLink && insertedLink[0].url === url) {
           const [, insertedLinkPath] = insertedLink;
@@ -1560,12 +1560,12 @@ export function SmartChipToolbarButton() {
   const readOnly = useEditorReadOnly();
   const convertibleUrl = useEditorSelector(
     (currentEditor) => {
-      if (!hasPlugin(currentEditor, BaseLinkPlugin)) return null;
+      if (!hasPlugin(currentEditor, LinkPlugin)) return null;
       const selection = selectionGet(currentEditor);
       if (!selection) return null;
       const entry = nodesAbove(currentEditor, {
         at: selection.anchor,
-        type: BaseLinkPlugin,
+        type: LinkPlugin,
       });
       if (!entry) return null;
       const [linkNode] = entry;

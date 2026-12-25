@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import { Fzf } from 'fzf';
 import { ArrowUpRightIcon, PlusIcon, XIcon } from 'lucide-react';
 import {
-  BaseLinkPlugin,
+  LinkPlugin,
   correctionFacet,
   Delete,
   DeleteSlice,
@@ -319,7 +319,7 @@ function ReadOnlyTag({
 }
 
 function ConfiguredReadOnlyTag({ url, value }: { url: string; value: string }) {
-  const allowedSchemes = usePluginStore(BaseLinkPlugin, 'allowedSchemes');
+  const allowedSchemes = usePluginStore(LinkPlugin, 'allowedSchemes');
 
   return (
     <ReadOnlyTag href={getLinkHref(url, { allowedSchemes })} value={value} />
@@ -764,7 +764,7 @@ export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
       <span className="flex min-w-0" contentEditable={false}>
         {!readOnly ? (
           editableTag
-        ) : element.url && hasPlugin(editor, BaseLinkPlugin) ? (
+        ) : element.url && hasPlugin(editor, LinkPlugin) ? (
           <ConfiguredReadOnlyTag url={element.url} value={element.value} />
         ) : (
           <ReadOnlyTag

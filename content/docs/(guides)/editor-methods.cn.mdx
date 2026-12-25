@@ -54,16 +54,16 @@ const isSelectionExpanded = useEditorSelector(
 
 ### Plate组件外部
 
-要在`EditorRoot`组件外部访问编辑器或处理多个编辑器，使用`EditorController`组件：
+要在`EditorRoot`组件外部访问编辑器或处理多个编辑器，使用`EditorRoot`组件：
 
 ```ts
-import { EditorController, useOptionalEditor } from 'platejs/react';
+import { EditorRoot, useOptionalEditor } from 'platejs/react';
 
 const App = () => (
-  <EditorController>
+  <EditorRoot>
     <Toolbar />
     <MyEditor />
-  </EditorController>
+  </EditorRoot>
 );
 
 const Toolbar = () => {
@@ -74,7 +74,7 @@ const Toolbar = () => {
 };
 ```
 
-`EditorController`管理活动编辑器：
+`EditorRoot`管理活动编辑器：
 - 默认第一个挂载的编辑器为活动状态（可通过`EditorRoot`上的`primary={false}`覆盖）。
 - 焦点改变会切换活动编辑器。
 - 编辑器保持活动状态直到另一个编辑器获得焦点或自身卸载。
@@ -176,9 +176,9 @@ const codeBlockOptions = pluginOptions(editor, CodeBlockPlugin);
 获取插件身份：
 
 ```ts
-import { BaseParagraphPlugin, pluginElementType } from 'platejs';
+import { ParagraphPlugin, pluginElementType } from 'platejs';
 
-const paragraphType = pluginElementType(editor, BaseParagraphPlugin);
+const paragraphType = pluginElementType(editor, ParagraphPlugin);
 ```
 
 ## 插件 Store

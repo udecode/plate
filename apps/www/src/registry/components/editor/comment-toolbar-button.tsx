@@ -46,7 +46,7 @@ import {
 } from 'platejs/comments/react';
 import {
   type Editor,
-  EditorProvider,
+  Plate,
   useEditor,
   useEditorSelector,
   useRootEditor,
@@ -335,14 +335,14 @@ function AllCommentsButtonImpl({
           </ToolbarButton>
         </DialogTrigger>
         {open && (
-          <EditorProvider editor={editor}>
+          <Plate editor={editor}>
             <AllCommentsDialog
               editor={editor}
               message={message}
               onBlockedChange={setBlocked}
               onNavigate={navigate}
             />
-          </EditorProvider>
+          </Plate>
         )}
       </Dialog>
       {revealing && (

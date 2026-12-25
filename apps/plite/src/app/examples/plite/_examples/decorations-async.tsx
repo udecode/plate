@@ -8,7 +8,7 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   type Decoration,
   type DecorationSource,
@@ -128,7 +128,7 @@ const AsyncDecorationsExample = () => {
           scheduleAsyncDecorations(value.children);
         }}
       >
-        <EditorContent
+        <PlateView
           className="editor-decorations-async-editor"
           id="decorations-async"
         />

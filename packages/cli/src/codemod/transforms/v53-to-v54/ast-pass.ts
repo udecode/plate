@@ -17,6 +17,8 @@ import {
 } from '../../splice';
 import type { CodemodDiagnostic, CodemodEdit } from '../../types';
 import {
+  AX_W11_REMOVED_EXPORTS,
+  resolveSymbolRename,
   V53_STRUCTURAL_ELEMENT_DIAGNOSTICS,
   V53_TO_V54_ELEMENT_TYPE_RENAMES,
 } from '../v53-to-v54-classification';
@@ -59,7 +61,13 @@ export const runPass2 = (
   source: string,
   ast: AstNode,
   filePath: string,
-  pass1: Pick<Pass1Result, 'plateEditorCreators' | 'plateRootComponents'>,
+  pass1: Pick<
+    Pass1Result,
+    | 'baseUploadLocalNames'
+    | 'namespaceImports'
+    | 'plateEditorCreators'
+    | 'plateRootComponents'
+  >,
   diagnostics: CodemodDiagnostic[]
 ): { code: string; editsCount: number } => {
   const program = ast.program as AstNode;
@@ -99,6 +107,146 @@ export const runPass2 = (
   };
 
   walkAst(program, (node, walk) => {
+    if (
+      node.type === 'Identifier' &&
+      typeof node.name === 'string' &&
+      pass1.baseUploadLocalNames.has(node.name) &&
+      !walk.isShadowed(node.name)
+    ) {
+      const { parent } = walk;
+      if (
+        !parent ||
+        parent.type === 'ImportSpecifier' ||
+        parent.type === 'ExportSpecifier' ||
+        parent.type === 'TSTypeQuery' ||
+        parent.type === 'TSTypeReference' ||
+        (parent.type === 'MemberExpression' &&
+          !parent.computed &&
+          parent.property === node) ||
+        (parent.type === 'ObjectProperty' &&
+          !parent.computed &&
+          parent.key === node &&
+          !parent.shorthand)
+      ) {
+        return;
+      }
+
+      const grand = walk.ancestors.at(-2);
+      if (
+        parent.type === 'MemberExpression' &&
+        parent.object === node &&
+        !parent.computed &&
+        isAstNode(parent.property) &&
+        parent.property.type === 'Identifier' &&
+        parent.property.name === 'configure' &&
+        grand &&
+        grand.type === 'CallExpression' &&
+        grand.callee === parent
+      ) {
+        const callArgs = (grand.arguments as AstNode[]) ?? [];
+        const firstArg = callArgs[0];
+        if (!firstArg) {
+          edits.push({
+            end: getNodeEnd(grand),
+            replacement: 'configure({ dragDrop: false })',
+            start: getNodeStart(parent.property),
+          });
+        } else if (firstArg.type === 'ObjectExpression') {
+          const props = (firstArg.properties as AstNode[]) ?? [];
+          const hasDragDrop = props.some(
+            (p) =>
+              p.type === 'ObjectProperty' && getPropertyName(p) === 'dragDrop'
+          );
+          if (!hasDragDrop) {
+            if (props.length === 0) {
+              edits.push({
+                end: getNodeEnd(firstArg),
+                replacement: '{ dragDrop: false }',
+                start: getNodeStart(firstArg),
+              });
+            } else {
+              const firstPropStart = getNodeStart(props[0]);
+              edits.push({
+                end: firstPropStart,
+                replacement: 'dragDrop: false, ',
+                start: firstPropStart,
+              });
+            }
+          }
+        } else {
+          const argText = source.slice(
+            getNodeStart(firstArg),
+            getNodeEnd(firstArg)
+          );
+          edits.push({
+            end: getNodeEnd(firstArg),
+            replacement: `{ dragDrop: false, ...${argText} }`,
+            start: getNodeStart(firstArg),
+          });
+        }
+        return;
+      }
+
+      if (
+        parent.type === 'ObjectProperty' &&
+        parent.shorthand &&
+        parent.value === node
+      ) {
+        edits.push({
+          end: getNodeEnd(node),
+          replacement: `${node.name}: ${node.name}.configure({ dragDrop: false })`,
+          start: getNodeStart(node),
+        });
+      } else {
+        edits.push({
+          end: getNodeEnd(node),
+          replacement: `${node.name}.configure({ dragDrop: false })`,
+          start: getNodeStart(node),
+        });
+      }
+      return;
+    }
+
+    if (
+      (node.type === 'MemberExpression' ||
+        node.type === 'OptionalMemberExpression') &&
+      !node.computed &&
+      isAstNode(node.object) &&
+      node.object.type === 'Identifier' &&
+      typeof node.object.name === 'string' &&
+      pass1.namespaceImports.has(node.object.name) &&
+      !walk.isShadowed(node.object.name) &&
+      isAstNode(node.property) &&
+      node.property.type === 'Identifier' &&
+      typeof node.property.name === 'string'
+    ) {
+      const nsMod = pass1.namespaceImports.get(node.object.name);
+      if (!nsMod) return;
+      const propName = node.property.name;
+      const renamed = resolveSymbolRename(nsMod, propName);
+      if (renamed) {
+        scheduleTodo(
+          node,
+          walk.ancestors,
+          'manual',
+          'v54-namespace-retired-member',
+          `Namespace access "${node.object.name}.${propName}" on "${nsMod}" targets a moved/renamed export; import "${renamed.targetName}" from "${renamed.targetModule}" instead.`
+        );
+      } else {
+        const removedReason = AX_W11_REMOVED_EXPORTS[`${nsMod}#${propName}`];
+        if (removedReason) {
+          scheduleTodo(
+            node,
+            walk.ancestors,
+            'manual',
+            'v54-removed-export',
+            `Namespace access "${node.object.name}.${propName}" references a removed v54 export.`,
+            removedReason
+          );
+        }
+      }
+    }
+
     if (
       node.type === 'CallExpression' ||
       node.type === 'OptionalCallExpression'

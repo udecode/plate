@@ -155,6 +155,8 @@ function buildLiveVnext() {
       './docx',
       '.',
       './history',
+      './lens',
+      './non-printing',
       './toc',
       './find',
       './sync',

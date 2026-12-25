@@ -26,7 +26,7 @@ import {
   pluginElementType,
 } from 'platejs';
 import {
-  BaseBoardPlugin,
+  BoardPlugin,
   boardArrowInsert,
   boardArrowSetEnd,
   boardGeoInsert,
@@ -82,14 +82,11 @@ const labelParagraph = (text: string) => [
 ];
 
 const readExplainerBoard = (editor: Editor, boardId: string) => {
-  const entry = hasPlugin(editor, BaseBoardPlugin)
+  const entry = hasPlugin(editor, BoardPlugin)
     ? nodesById(editor, boardId)
     : null;
 
-  if (
-    !entry ||
-    entry.node.type !== pluginElementType(editor, BaseBoardPlugin)
-  ) {
+  if (!entry || entry.node.type !== pluginElementType(editor, BoardPlugin)) {
     return null;
   }
 
@@ -136,12 +133,12 @@ const readExplainerBoard = (editor: Editor, boardId: string) => {
 
 /** The id of the first board in the document that has one, or null. */
 export const findFirstBoardId = (editor: Editor): string | null => {
-  if (!hasPlugin(editor, BaseBoardPlugin)) return null;
+  if (!hasPlugin(editor, BoardPlugin)) return null;
 
   for (const node of childrenGet(editor)) {
     if (
       isElementNode(node) &&
-      node.type === pluginElementType(editor, BaseBoardPlugin) &&
+      node.type === pluginElementType(editor, BoardPlugin) &&
       typeof node.id === 'string' &&
       node.id
     ) {

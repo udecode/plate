@@ -10,11 +10,11 @@ Use decorations for transient text paint and annotations for ranges with durable
 The [Find plugin](/docs/find) supplies search ranges and refreshes them as the query or document changes. Configure its appearance on the owning plugin:
 
 ```tsx title="search-editor.tsx" showLineNumbers
-import { BaseFindPlugin, findSearch } from 'platejs/find';
-import { EditorContent, EditorRoot, useCreateEditor, withReactExtensions } from 'platejs/react';
+import { FindPlugin as CoreFindPlugin, findSearch } from 'platejs/find';
+import { PlateView, EditorRoot, useCreateEditor, withReactExtensions } from 'platejs/react';
 import { provide, decorationFacet } from 'platejs';
 
-const FindPlugin = withReactExtensions(BaseFindPlugin, () => [provide(decorationFacet, { decorate: { attributes: { className: 'rounded bg-yellow-200' } }, pluginKey: BaseFindPlugin.key })]);
+const FindPlugin = withReactExtensions(CoreFindPlugin, () => [provide(decorationFacet, { decorate: { attributes: { className: 'rounded bg-yellow-200' } }, pluginKey: CoreFindPlugin.key })]);
 
 export function SearchEditor() {
   const editor = useCreateEditor({ plugins: [FindPlugin] });
@@ -25,7 +25,7 @@ export function SearchEditor() {
         aria-label="Find text"
         onChange={(event) => findSearch(editor, event.target.value)}
       />
-      <EditorContent />
+      <PlateView />
     </EditorRoot>
   );
 }

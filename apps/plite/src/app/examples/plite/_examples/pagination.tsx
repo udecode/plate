@@ -7,7 +7,7 @@ import { history } from 'platejs/history';
 import type { PageLayoutSnapshot, PageSettings } from 'platejs/pagination';
 import { PaginationSurface, usePageLayout } from 'platejs/pagination/react';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   nodeViews,
   useCreateEditor,
@@ -251,7 +251,7 @@ const PaginationSurfaceView = ({
                 pageGap={PAGE_GAP}
                 renderPage={renderPage}
               >
-                <EditorContent
+                <PlateView
                   className={cn(
                     'editor-pagination-editor',
                     controls.debugFrames && 'editor-pagination-debug'

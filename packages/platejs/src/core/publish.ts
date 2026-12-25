@@ -230,13 +230,14 @@ export function createEditorUpdate(
       | ((tx: Transaction, ctx: UpdateContext) => unknown)
       | CommitMeta
   ): unknown => {
-    const fn = isFunction(fnOrMeta)
+    const fnFirst = isFunction(fnOrMeta);
+    const fn = fnFirst
       ? fnOrMeta
       : isFunction(maybeFnOrMeta)
         ? maybeFnOrMeta
         : undefined;
     if (!fn || before?.() === false) return null;
-    const extra = isFunction(fnOrMeta)
+    const extra = fnFirst
       ? (maybeFnOrMeta as CommitMeta | undefined)
       : fnOrMeta;
     let result: unknown;

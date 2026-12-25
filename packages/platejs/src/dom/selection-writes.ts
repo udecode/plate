@@ -1,4 +1,4 @@
-import { getOrInit } from '../core/plugin-utils';
+import { getOrInit, isFunction } from '../core/plugin-utils';
 import {
   ATTR_CE,
   ATTR_FOREIGN,
@@ -22,7 +22,7 @@ export interface DOMSelectionPoints {
 export type DOMSelectionRecordSource = 'judged' | 'moved' | 'write';
 
 /** Last recorded DOM selection snapshot and source for a document or shadow tree. */
-export interface DOMSelectionRecord {
+interface DOMSelectionRecord {
   readonly points: DOMSelectionPoints | null;
   readonly source: DOMSelectionRecordSource;
 }
@@ -102,7 +102,7 @@ function getSelectionForRoot(
   if (rn.nodeType === 11) {
     const fn = (rn as ShadowRoot & { getSelection?: () => Selection | null })
       .getSelection;
-    if (typeof fn === 'function') return fn.call(rn);
+    if (isFunction(fn)) return fn.call(rn);
   }
   const doc = editable.ownerDocument;
   return doc.defaultView?.getSelection?.() ?? doc.getSelection?.() ?? null;

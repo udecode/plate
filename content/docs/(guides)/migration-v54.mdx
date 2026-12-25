@@ -33,8 +33,8 @@ npx @platejs/cli@beta codemod v53-to-v54 ./src
 The codemod performs these safe rewrites automatically:
 
 - Consolidates `@platejs/*` imports into `platejs`, `platejs/react`, and feature subpaths (`platejs/table/react`, `platejs/markdown`, `platejs/comments/react`, `platejs/authored/react`, and others), merging into existing `platejs` imports while preserving `type` imports and `as` aliases.
-- Renames v53 core hooks, plugin builders, and shell components to `useCreateEditor`, `createEditor`, `definePlugin`, `nodeView` / `markView` / `withReactExtensions`, `EditorRoot`, `EditorContent`, `EditorElement`, `EditorLeaf`, `EditorText`, `EditorStatic`, and their companion props types.
-- Renames feature plugins whose packages merged or changed names (`CommentPlugin` -> `CommentsPlugin`, `SuggestionPlugin` -> `AuthoredReactPlugin`, `ColumnPlugin` -> `ColumnGroupPlugin`, `TogglePlugin` -> `DetailsPlugin`, `FindReplacePlugin` -> `BaseFindPlugin`, `DocxPlugin` -> `WordPastePlugin`, `ExcalidrawPlugin` -> `BoardPlugin`, `YjsPlugin` -> `SyncReactPlugin`, `SubscriptPlugin` / `SuperscriptPlugin` -> `ScriptPlugin`).
+- Renames v53 core hooks, plugin builders, and shell components to `useCreateEditor`, `createEditor`, `definePlugin`, `nodeView` / `markView` / `withReactExtensions`, `EditorRoot`, `PlateView`, `EditorElement`, `EditorLeaf`, `EditorText`, `EditorStatic`, and their companion props types.
+- Renames feature plugins whose packages merged or changed names (`CommentPlugin` -> `CommentsPlugin`, `SuggestionPlugin` -> `AuthoredReactPlugin`, `ColumnPlugin` -> `ColumnGroupPlugin`, `TogglePlugin` -> `DetailsPlugin`, `FindReplacePlugin` -> `FindPlugin`, `DocxPlugin` -> `WordPastePlugin`, `ExcalidrawPlugin` -> `BoardPlugin`, `YjsPlugin` -> `SyncReactPlugin`, `SubscriptPlugin` / `SuperscriptPlugin` -> `ScriptPlugin`).
 - Rewrites single-argument `.withComponent(Component)` calls to `.configure({ component: Component })` and `value` options on `useCreateEditor` / `createEditor` to `initialValue`.
 - Rewrites literal element types in source code (`'p'` -> `'paragraph'`, `'a'` -> `'link'`, `'hr'` -> `'horizontalRule'`, `'code_block'` -> `'codeBlock'`, `'column_group'` -> `'columnGroup'`, `'inline_equation'` -> `'inlineEquation'`, `'tr'` -> `'tableRow'`, `'td'` -> `'tableCell'`, `'th'` -> `'tableCell'` with `header: true`, and `'h1'`..`'h6'` -> `'heading'` with `level: 1..6`).
 - Updates `package.json`: adds or upgrades `platejs`, removes `@platejs/*` packages that no file in the package still imports, and keeps `@platejs/cli`, `@platejs/test`, and any legacy `@platejs/*` package still referenced by unmigrated files.
@@ -55,31 +55,31 @@ npm install platejs@beta
 | v53 package | v54 replacement | Notes |
 | --- | --- | --- |
 | `@platejs/core`, `@platejs/slate`, `@platejs/utils` | `platejs` | Core runtime, document model, `SingleBlockPlugin`, `TrailingBlockPlugin` |
-| `@platejs/core/react`, `@platejs/utils/react` | `platejs/react` | `useCreateEditor`, `EditorRoot`, `EditorContent`, hooks, standard React plugins |
+| `@platejs/core/react`, `@platejs/utils/react` | `platejs/react` | `useCreateEditor`, `EditorRoot`, `PlateView`, hooks, standard React plugins |
 | `@platejs/core/static` | `platejs/static` | `EditorStatic`, `EditorElement`, `EditorLeaf`, `EditorText`; `serializeHtml` moved to `platejs/html` |
 | `@platejs/basic-nodes`, `@platejs/basic-styles`, `@platejs/code-block`, `@platejs/indent`, `@platejs/link`, `@platejs/list` | `platejs` (base) / `platejs/react` (React) | Standard plugins ship at the root and `/react` entrypoints |
 | `@platejs/ai` / `/react` | `platejs/ai` / `platejs/ai/react` | `AIPlugin`, `CopilotPlugin`, `createEditorAgent`, `useEditorAgent` |
-| `@platejs/callout` / `/react` | `platejs/callout` | `BaseCalloutPlugin`, `CalloutPlugin` |
+| `@platejs/callout` / `/react` | `platejs/callout` | `CalloutPlugin` |
 | `@platejs/combobox/react` | `platejs/react` | `useCombobox` plus copied `@plate/inline-combobox` UI |
-| `@platejs/comment` / `/react` | `platejs/comments` / `platejs/comments/react` | Renamed to `BaseCommentsPlugin` and `CommentsPlugin` |
-| `@platejs/date` / `/react` | `platejs/date` | `BaseDatePlugin`, `DatePlugin` |
+| `@platejs/comment` / `/react` | `platejs/comments` / `platejs/comments/react` | Renamed to `CommentsPlugin` |
+| `@platejs/date` / `/react` | `platejs/date` | `DatePlugin` |
 | `@platejs/diff` | `platejs/diff` | Structural diff utilities |
 | `@platejs/docx` | `platejs/docx/paste` | Renamed to `WordPastePlugin` |
 | `@platejs/docx-io` | `platejs/docx` | `importDocx` and `exportDocx` |
-| `@platejs/excalidraw` / `/react` | `platejs/board` / `platejs/board/react` | Replaced by `BaseBoardPlugin` / `BoardPlugin` (`migrateV54` converts stored `excalidraw` blocks) |
-| `@platejs/find-replace` | `platejs/find` | Renamed to `BaseFindPlugin` |
-| `@platejs/footnote` / `/react` | `platejs/footnote` / `platejs/footnote/react` | `BaseFootnotePlugin`, `FootnotePlugin`, `FootnoteDefinitionPlugin` |
-| `@platejs/layout` / `/react` | `platejs/column` | Renamed to `BaseColumnGroupPlugin` / `ColumnGroupPlugin` and `ColumnItemPlugin` |
+| `@platejs/excalidraw` / `/react` | `platejs/board` / `platejs/board/react` | Replaced by `BoardPlugin` (`migrateV54` converts stored `excalidraw` blocks) |
+| `@platejs/find-replace` | `platejs/find` | Renamed to `FindPlugin` |
+| `@platejs/footnote` / `/react` | `platejs/footnote` / `platejs/footnote/react` | `FootnotePlugin`, `FootnoteDefinitionPlugin` |
+| `@platejs/layout` / `/react` | `platejs/column` | Renamed to `ColumnGroupPlugin` and `ColumnItemPlugin` |
 | `@platejs/markdown` | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `MarkdownSyncPlugin`, `parseMarkdown`, `serializeMarkdown`, plus `useMarkdownSpanSession` |
 | `@platejs/math` / `/react` | `platejs/math` | `EquationPlugin`, `InlineEquationPlugin` |
 | `@platejs/media` / `/react` | `platejs/media` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`, `type MediaPlugin` |
-| `@platejs/mention` / `/react` | `platejs/mention` | `BaseMentionPlugin`, `MentionPlugin` |
+| `@platejs/mention` / `/react` | `platejs/mention` | `MentionPlugin` |
 | `@platejs/resizable` | `platejs/react` | Resizable helpers and copied `@plate/resize-handle` UI |
 | `@platejs/suggestion` / `/react` | `platejs/authored` / `platejs/authored/react` | Replaced by `AuthoredPlugin` and `AuthoredReactPlugin` |
 | `@platejs/tabbable` / `/react` | `platejs/tabbable/react` | `TabbablePlugin` |
 | `@platejs/table` / `/react` | `platejs/table` / `platejs/table/react` | `TablePlugin`, `TableRowPlugin`, `TableCellPlugin` |
-| `@platejs/toc` / `/react` | `platejs/toc` / `platejs/toc/react` | `BaseTocPlugin`, `TocPlugin` |
-| `@platejs/toggle` / `/react` | `platejs/details` | Replaced by `BaseDetailsPlugin` / `DetailsPlugin` and `DetailsSummaryPlugin` |
+| `@platejs/toc` / `/react` | `platejs/toc` / `platejs/toc/react` | `TocPlugin` |
+| `@platejs/toggle` / `/react` | `platejs/details` | Replaced by `DetailsPlugin` and `DetailsSummaryPlugin` |
 | `@platejs/yjs` / `/react` | `platejs/sync` / `platejs/sync/react` | Replaced by `SyncPlugin` and `SyncReactPlugin` |
 | `@platejs/playwright`, `@platejs/test-utils` | `@platejs/test/playwright`, `platejs/testing` | Browser and unit test helpers |
 | `@platejs/autoformat`, `@platejs/dnd`, `@platejs/emoji`, `@platejs/slash-command`, `@platejs/selection`, `@platejs/caption`, `@platejs/floating`, `@platejs/tag` | Copied Plate UI kits (`@plate/*`) or built-in runtime rules | Install with `npx shadcn@latest add @plate/<name>` |
@@ -95,10 +95,10 @@ Before and after import consolidation:
 - import { SuggestionPlugin } from '@platejs/suggestion/react';
 + import {
 +   BoldPlugin,
-+   EditorContent,
 +   EditorRoot,
 +   HeadingPlugin,
 +   LinkPlugin,
++   PlateView,
 +   useCreateEditor,
 + } from 'platejs/react';
 + import { TablePlugin } from 'platejs/table/react';
@@ -134,7 +134,7 @@ Replace v53 editor creators, shell components, component attachment calls, and c
 +
 + return (
 +   <EditorRoot editor={editor} onValueChange={({ value }) => save(value)}>
-+     <EditorContent placeholder="Write..." />
++     <PlateView placeholder="Write..." />
 +   </EditorRoot>
 + );
 ```
@@ -156,7 +156,7 @@ Minimal v54 React editor:
 import type { Value } from 'platejs';
 import {
   BoldPlugin,
-  EditorContent,
+  PlateView,
   EditorRoot,
   HeadingPlugin,
   ParagraphPlugin,
@@ -179,7 +179,7 @@ export function NoteEditor({ onSave }: { onSave: (value: Value) => void }) {
       editor={editor}
       onValueChange={({ value }) => onSave(value.children)}
     >
-      <EditorContent placeholder="Write a note..." />
+      <PlateView placeholder="Write a note..." />
     </EditorRoot>
   );
 }
@@ -191,8 +191,8 @@ Plate v54 validates documents against the closed schema built from your installe
 
 | v53 stored shape | v54 stored shape | Notes |
 | --- | --- | --- |
-| `type: 'p'` | `type: 'paragraph'` | Owned by `ParagraphPlugin` (`BaseParagraphPlugin`) |
-| `type: 'a'` | `type: 'link'` | Owned by `LinkPlugin` (`BaseLinkPlugin`) |
+| `type: 'p'` | `type: 'paragraph'` | Owned by `ParagraphPlugin` |
+| `type: 'a'` | `type: 'link'` | Owned by `LinkPlugin` |
 | `type: 'hr'` | `type: 'horizontalRule'` | Owned by `HorizontalRulePlugin` |
 | `type: 'h1'`..`'h6'` | `type: 'heading', level: 1..6` | One `HeadingPlugin` with numeric `level` |
 | `type: 'code_block'` + `code_line` children, `lang` | `type: 'codeBlock'`, single newline-delimited text child, `language` | Flattens `code_line` wrappers |
@@ -212,10 +212,10 @@ Use `migrateV54` from `platejs/migrations` with `defineDocumentMigrations` and `
 
 ```ts title="src/editor/migrations.ts"
 import {
-  BaseBoldPlugin,
-  BaseHeadingPlugin,
-  BaseLinkPlugin,
-  BaseParagraphPlugin,
+  BoldPlugin,
+  HeadingPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
 } from 'platejs';
 import {
   defineDocumentMigrations,
@@ -224,10 +224,10 @@ import {
 } from 'platejs/migrations';
 
 const plugins = [
-  BaseParagraphPlugin,
-  BaseHeadingPlugin,
-  BaseBoldPlugin,
-  BaseLinkPlugin,
+  ParagraphPlugin,
+  HeadingPlugin,
+  BoldPlugin,
+  LinkPlugin,
 ] as const;
 
 export const EditorMigrations = defineDocumentMigrations({
@@ -281,13 +281,13 @@ For detached conversion outside a mounted editor (such as an API route or worker
 
 ```ts title="src/lib/extract-plain-text.ts"
 import {
-  BaseHeadingPlugin,
-  BaseParagraphPlugin,
+  HeadingPlugin,
+  ParagraphPlugin,
   serializePlainText,
   type EditorDocumentValue,
 } from 'platejs';
 
-const plugins = [BaseParagraphPlugin, BaseHeadingPlugin] as const;
+const plugins = [ParagraphPlugin, HeadingPlugin] as const;
 
 export function extractPlainText(document: EditorDocumentValue): string {
   return serializePlainText(document, { plugins }).data;

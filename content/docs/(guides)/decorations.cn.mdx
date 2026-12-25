@@ -10,11 +10,11 @@ description: 绘制瞬时范围并保留应用持有的范围标识。
 [Find 插件](/cn/docs/find)提供搜索范围，并在查询词或文档变化时刷新它们。你可以在所属插件上配置其外观：
 
 ```tsx title="search-editor.tsx" showLineNumbers
-import { BaseFindPlugin, findSearch } from 'platejs/find';
-import { EditorContent, EditorRoot, useCreateEditor, withReactExtensions } from 'platejs/react';
+import { FindPlugin as CoreFindPlugin, findSearch } from 'platejs/find';
+import { PlateView, EditorRoot, useCreateEditor, withReactExtensions } from 'platejs/react';
 import { provide, decorationFacet } from 'platejs';
 
-const FindPlugin = withReactExtensions(BaseFindPlugin, () => [provide(decorationFacet, { decorate: { attributes: { className: 'rounded bg-yellow-200' } }, pluginKey: BaseFindPlugin.key })]);
+const FindPlugin = withReactExtensions(CoreFindPlugin, () => [provide(decorationFacet, { decorate: { attributes: { className: 'rounded bg-yellow-200' } }, pluginKey: CoreFindPlugin.key })]);
 
 export function SearchEditor() {
   const editor = useCreateEditor({ plugins: [FindPlugin] });
@@ -25,7 +25,7 @@ export function SearchEditor() {
         aria-label="Find text"
         onChange={(event) => findSearch(editor, event.target.value)}
       />
-      <EditorContent />
+      <PlateView />
     </EditorRoot>
   );
 }

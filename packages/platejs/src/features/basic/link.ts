@@ -74,7 +74,7 @@ export interface LinkUpsertOptions {
 }
 
 /** Configuration options for the link plugin. */
-export interface LinkPluginOptions {
+interface LinkPluginOptions {
   readonly allowedSchemes?: readonly string[];
   readonly defaultLinkAttributes?: Readonly<Record<string, unknown>>;
   readonly getAttributes?: (

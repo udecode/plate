@@ -5,7 +5,6 @@ import {
   childrenGet,
   focusEditor,
   getPluginStore,
-  HtmlPlugin,
   nodesBlock,
   nodesIsEmpty,
   rangeIsCollapsed,
@@ -25,8 +24,9 @@ import {
   copilotStop,
   copilotTriggerSuggestion,
 } from 'platejs/ai/react';
+import { HtmlPlugin } from 'platejs/html';
 import {
-  BaseLiveMarkdownPlugin,
+  LiveMarkdownPlugin,
   isLiveMarkdownCodeContext,
   liveMarkdownSetMode,
 } from 'platejs/markdown/live';
@@ -209,7 +209,7 @@ export function usePromptEditorController({
             reject: null,
           },
         }),
-        BaseLiveMarkdownPlugin.configure({
+        LiveMarkdownPlugin.configure({
           commands: false,
           defaultMode: markdownReveal ? 'live' : 'source',
           reveal: 'always',

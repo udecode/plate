@@ -9,7 +9,7 @@ import {
   pluginElementType,
 } from 'platejs';
 import { CopilotPlugin } from 'platejs/ai/react';
-import { BaseFootnotePlugin } from 'platejs/footnote';
+import { FootnotePlugin } from 'platejs/footnote';
 import { useOptionalEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
@@ -215,9 +215,9 @@ function GhostTextContent() {
   if (suggestionNodes.length === 0) return null;
   const footnoteType =
     editor &&
-    hasPlugin(editor, BaseFootnotePlugin) &&
-    typeof pluginElementType(editor, BaseFootnotePlugin) === 'string'
-      ? pluginElementType(editor, BaseFootnotePlugin)
+    hasPlugin(editor, FootnotePlugin) &&
+    typeof pluginElementType(editor, FootnotePlugin) === 'string'
+      ? pluginElementType(editor, FootnotePlugin)
       : 'footnoteReference';
 
   return (

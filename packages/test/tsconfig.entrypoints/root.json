@@ -27,6 +27,9 @@
       "path": "../../platejs/tsconfig.entrypoints/compiler.json"
     },
     {
+      "path": "../../platejs/tsconfig.entrypoints/html.json"
+    },
+    {
       "path": "../../platejs/tsconfig.entrypoints/root.json"
     },
     {

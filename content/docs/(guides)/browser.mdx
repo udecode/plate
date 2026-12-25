@@ -29,10 +29,10 @@ The handle exposes editor reads and writes until that view unmounts. Keep it
 out of production entries.
 
 ```tsx
-import { EditorContent } from "platejs/react";
+import { PlateView } from "platejs/react";
 import { browserHandle } from "platejs/testing";
 
-<EditorContent inspect={browserHandle} />
+<PlateView inspect={browserHandle} />
 ```
 
 `PlateView` accepts the same prop. To inspect every editor in a test app,

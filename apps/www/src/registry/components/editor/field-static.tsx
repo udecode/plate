@@ -1,4 +1,4 @@
-import { BaseFieldPlugin, fillsField } from 'platejs/field';
+import { FieldPlugin, fillsField } from 'platejs/field';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
@@ -21,11 +21,9 @@ const optionLabel = (
   return label.trim().length > 0 ? label : `Option ${index + 1}`;
 };
 
-export type FieldElementStaticProps = EditorElementProps<
-  typeof BaseFieldPlugin
-> & {
+export type FieldElementStaticProps = EditorElementProps<typeof FieldPlugin> & {
   renderFieldStatic?: (
-    element: EditorElementProps<typeof BaseFieldPlugin>['element']
+    element: EditorElementProps<typeof FieldPlugin>['element']
   ) => React.ReactNode | undefined;
 };
 
@@ -96,5 +94,5 @@ export function FieldElementStatic({
 }
 
 export const BaseFieldKit = [
-  BaseFieldPlugin.configure({ component: FieldElementStatic }),
+  FieldPlugin.configure({ component: FieldElementStatic }),
 ];

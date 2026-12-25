@@ -58,11 +58,11 @@ Behavior-only plugins such as `PLUGINS.fixedToolbar` still have a name but do
 not create a document node or property.
 
 ```ts title="Configure a target identity"
-import { BaseParagraphPlugin, TrailingBlockPlugin } from 'platejs';
+import { ParagraphPlugin, TrailingBlockPlugin } from 'platejs';
 
 export const trailingBlock = TrailingBlockPlugin.configure({
   initialState: {
-    type: BaseParagraphPlugin,
+    type: ParagraphPlugin,
   },
 });
 ```

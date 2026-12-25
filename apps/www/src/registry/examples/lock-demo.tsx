@@ -22,7 +22,7 @@ import {
   pluginShortcuts,
 } from 'platejs';
 import {
-  BaseLockPlugin,
+  LockPlugin as CoreLockPlugin,
   isLocked,
   isOwnLocked,
   lockNodes,
@@ -65,7 +65,7 @@ function LockToolbar() {
     : undefined;
   const state = useEditorSelector(
     (currentEditor) => {
-      if (!hasPlugin(currentEditor, BaseLockPlugin)) {
+      if (!hasPlugin(currentEditor, CoreLockPlugin)) {
         return {
           allCells: false,
           allOwnLocked: false,

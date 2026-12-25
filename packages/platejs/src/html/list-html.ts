@@ -3,17 +3,17 @@ import {
   type Editor,
   EditorHtmlApiPort,
   type EditorHtmlPortApi,
-  escapeHtmlAttr,
   facet,
   formatFacet,
   hasPlugin,
   HtmlCodecPort,
   type HtmlCodecPortApi,
-  htmlSerialize,
   isElementNode,
   pluginOptions,
 } from '../core';
+import { htmlSerialize } from '../core/api-html';
 import { getRawSession } from '../core/commit-pipeline';
+import { escapeHtmlAttr } from '../core/render-values';
 import {
   assertOptionsObject,
   type FormatLossPolicy,

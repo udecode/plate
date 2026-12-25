@@ -5,10 +5,10 @@ import type { Value } from 'platejs';
 import { history } from 'platejs/history';
 import {
   createEditor as createReactEditor,
-  EditorContent,
+  PlateView,
   EditorRoot,
   nodeViews,
-  type RenderElementProps,
+  type EditorElementProps,
   useElementSelected,
 } from 'platejs/react';
 import {
@@ -34,7 +34,7 @@ import { replaceQueryOptions } from './query-controls';
 const createEditor = (_config: Config, initialValue: Value) =>
   createReactEditor({ plugins: [history()], initialValue });
 
-const SelectedHeading = ({ attributes, children }: RenderElementProps) => {
+const SelectedHeading = ({ attributes, children }: EditorElementProps) => {
   const selected = useElementSelected();
   return (
     <h1 {...attributes} style={{ color: selected ? 'green' : undefined }}>
@@ -179,7 +179,7 @@ const HugeDocumentExample = () => {
     <div>Rendering&hellip;</div>
   ) : (
     <EditorRoot editor={editor} key={editorVersion}>
-      <EditorContent
+      <PlateView
         autoFocus
         className={
           config.contentVisibilityMode === 'element'

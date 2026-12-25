@@ -18,8 +18,8 @@ import {
   SquareIcon,
 } from 'lucide-react';
 import {
-  BaseCodeBlockPlugin,
-  BaseLinkPlugin,
+  CodeBlockPlugin,
+  LinkPlugin,
   type Value,
   isElementList,
   nodeText,
@@ -108,7 +108,7 @@ function ReplyMermaidDiagram({
   props,
   source,
 }: {
-  props: EditorElementProps<typeof BaseCodeBlockPlugin>;
+  props: EditorElementProps<typeof CodeBlockPlugin>;
   source: string;
 }) {
   const cachedUrl = replyMermaidCache.get(source) ?? null;
@@ -190,7 +190,7 @@ function ReplyMermaidDiagram({
 
 /** Draws Mermaid code blocks as sanitized diagrams once finished streaming. */
 export function ReplyCodeBlockStatic(
-  props: EditorElementProps<typeof BaseCodeBlockPlugin>
+  props: EditorElementProps<typeof CodeBlockPlugin>
 ) {
   const streaming = React.useContext(ReplyStreamingContext);
   const language = (props.element.language ?? '').trim().toLowerCase();
@@ -207,9 +207,7 @@ export function ReplyCodeBlockStatic(
 }
 
 /** Draws `prompt-cite-ref://<n>` links as citation chips, other links as usual. */
-export function ReplyLinkStatic(
-  props: EditorElementProps<typeof BaseLinkPlugin>
-) {
+export function ReplyLinkStatic(props: EditorElementProps<typeof LinkPlugin>) {
   const replyCitations = React.useContext(ReplyCitationsContext);
   const index = parseInlineCitationHref(String(props.element.url ?? ''));
   const citation = index ? replyCitations?.citations[index - 1] : undefined;
@@ -239,14 +237,14 @@ export const REPLY_LINK_SCHEMES = [
 export const REPLY_MARKDOWN_PLUGINS = createStreamingMarkdownPlugins(
   BaseEditorKit.map((plugin) => {
     const key = 'key' in plugin ? plugin.key : undefined;
-    if (key === BaseLinkPlugin.key) {
-      return BaseLinkPlugin.configure({
+    if (key === LinkPlugin.key) {
+      return LinkPlugin.configure({
         component: ReplyLinkStatic,
         initialState: { allowedSchemes: REPLY_LINK_SCHEMES },
       });
     }
-    if (key === BaseCodeBlockPlugin.key) {
-      return BaseCodeBlockPlugin.configure({
+    if (key === CodeBlockPlugin.key) {
+      return CodeBlockPlugin.configure({
         component: ReplyCodeBlockStatic,
       });
     }

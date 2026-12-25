@@ -43,15 +43,15 @@ import {
 } from 'lucide-react';
 import {
   type Anchor,
-  BaseBlockquotePlugin,
-  BaseCodeBlockPlugin,
-  BaseCodePlugin,
-  BaseFontBackgroundColorPlugin,
-  BaseFontColorPlugin,
-  BaseHeadingPlugin,
-  BaseHorizontalRulePlugin,
-  BaseListPlugin,
-  BaseParagraphPlugin,
+  BlockquotePlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  FontBackgroundColorPlugin,
+  FontColorPlugin,
+  HeadingPlugin,
+  HorizontalRulePlugin,
+  ListPlugin,
+  ParagraphPlugin,
   type ElementNode,
   InsertText,
   override,
@@ -117,45 +117,41 @@ import {
   getPluginViewStore,
 } from 'platejs';
 import { AIPlugin, aiShow } from 'platejs/ai/react';
-import { BaseBoardPlugin, boardInsert } from 'platejs/board';
+import { BoardPlugin, boardInsert } from 'platejs/board';
+import { CalloutPlugin, calloutToggle, calloutUpsert } from 'platejs/callout';
 import {
-  BaseCalloutPlugin,
-  calloutToggle,
-  calloutUpsert,
-} from 'platejs/callout';
-import {
-  BaseColumnGroupPlugin,
-  BaseColumnItemPlugin,
+  ColumnGroupPlugin,
+  ColumnItemPlugin,
   columnGroupToggle,
   columnGroupUpsert,
 } from 'platejs/column';
-import { BaseDatePlugin, dateInsert } from 'platejs/date';
+import { DatePlugin, dateInsert } from 'platejs/date';
 import {
-  BaseDetailsPlugin,
-  BaseDetailsSummaryPlugin,
+  DetailsPlugin,
+  DetailsSummaryPlugin,
   detailsToggle,
   detailsUpsert,
   detailsWrap,
 } from 'platejs/details';
 import {
-  BaseFieldPlugin,
+  FieldPlugin,
   type FieldKind,
   fieldInsert,
   fieldList,
 } from 'platejs/field';
-import { BaseFootnotePlugin, footnoteInsert } from 'platejs/footnote';
+import { FootnotePlugin, footnoteInsert } from 'platejs/footnote';
 import {
-  BaseEquationPlugin,
-  BaseInlineEquationPlugin,
+  EquationPlugin,
+  InlineEquationPlugin,
   equationUpsert,
   inlineEquationInsert,
 } from 'platejs/math';
 import {
-  BaseAudioPlugin,
-  BaseFilePlugin,
-  BaseImagePlugin,
-  BaseMediaEmbedPlugin,
-  BaseVideoPlugin,
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
   imageInsert,
   imageNormalizeUrl,
 } from 'platejs/media';
@@ -168,13 +164,9 @@ import {
   usePluginStore,
   useViewStore,
 } from 'platejs/react';
-import { BaseTablePlugin, tableUpsert } from 'platejs/table';
-import { BaseTocPlugin, tocUpsert } from 'platejs/toc';
-import {
-  BaseUploadPlugin,
-  type UploadKind,
-  uploadUpsert,
-} from 'platejs/upload';
+import { TablePlugin, tableUpsert } from 'platejs/table';
+import { TocPlugin, tocUpsert } from 'platejs/toc';
+import { UploadPlugin, type UploadKind, uploadUpsert } from 'platejs/upload';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
@@ -285,8 +277,8 @@ const columnsItem = (columns: 2 | 3): Item =>
       icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
       // Column groups do not nest, so the insert is a no-op inside a column.
       isAvailable: (editor) =>
-        hasPlugin(editor, BaseColumnGroupPlugin) &&
-        !nodesAbove(editor, { type: BaseColumnItemPlugin }),
+        hasPlugin(editor, ColumnGroupPlugin) &&
+        !nodesAbove(editor, { type: ColumnItemPlugin }),
       keywords: ['col', 'layout'],
       label: `${columns} columns`,
       onSelect: (_editor, tx) =>
@@ -294,7 +286,7 @@ const columnsItem = (columns: 2 | 3): Item =>
     },
     {
       kind: 'insert',
-      type: (editor) => pluginElementType(editor, BaseColumnGroupPlugin),
+      type: (editor) => pluginElementType(editor, ColumnGroupPlugin),
     }
   );
 
@@ -315,9 +307,9 @@ const RASTER_DATA_URL_RE =
 const BUILT_IN_IMAGE_FALLBACK_ITEMS = new WeakSet<SlashMenuItem>();
 
 const acceptsUpload = (editor: Editor, kind: UploadKind) =>
-  hasPlugin(editor, BaseUploadPlugin) &&
-  getPluginStore(editor, BaseUploadPlugin).get('upload') !== null &&
-  getPluginStore(editor, BaseUploadPlugin).get('accept', kind) !== null;
+  hasPlugin(editor, UploadPlugin) &&
+  getPluginStore(editor, UploadPlugin).get('upload') !== null &&
+  getPluginStore(editor, UploadPlugin).get('accept', kind) !== null;
 
 const resolveImageFallbackUrl = (
   editor: Editor,
@@ -325,7 +317,7 @@ const resolveImageFallbackUrl = (
 ): Readonly<{ kind: 'data' | 'normalized'; url: string }> | null => {
   const trimmed = rawUrl.trim();
 
-  if (!hasPlugin(editor, BaseImagePlugin) || !trimmed) return null;
+  if (!hasPlugin(editor, ImagePlugin) || !trimmed) return null;
 
   const normalized = imageNormalizeUrl(editor, trimmed);
 
@@ -335,7 +327,7 @@ const resolveImageFallbackUrl = (
 
   const { isUrl: customIsUrl, transformUrl } = getPluginStore(
     editor,
-    BaseImagePlugin
+    ImagePlugin
   ).get();
   const candidate = transformUrl ? transformUrl(trimmed) : trimmed;
 
@@ -417,11 +409,11 @@ const builtInImageItem = (): Item => {
     block: (editor) =>
       acceptsUpload(editor, 'image')
         ? undefined
-        : mediaUrlBlock(editor, BaseImagePlugin),
+        : mediaUrlBlock(editor, ImagePlugin),
     focusEditor: false,
     icon: <ImageIcon />,
     isAvailable: (editor) =>
-      hasPlugin(editor, BaseImagePlugin) &&
+      hasPlugin(editor, ImagePlugin) &&
       (acceptsUpload(editor, 'image') ||
         hasPlugin(editor, SlashPlugin) ||
         hasPlugin(editor, MediaUrlPlugin)),
@@ -432,7 +424,7 @@ const builtInImageItem = (): Item => {
         if (hasPlugin(editor, SlashPlugin)) {
           openSlashImageFallback(editor, { replaceEmpty: true });
         } else {
-          openMediaUrl(editor, BaseImagePlugin);
+          openMediaUrl(editor, ImagePlugin);
         }
       } else if (!editor.state.readOnly) {
         plateFocusEditor(editor);
@@ -448,7 +440,7 @@ const builtInImageItem = (): Item => {
 
   return withProbe(item, {
     kind: 'insert',
-    type: (editor) => pluginElementType(editor, BaseUploadPlugin),
+    type: (editor) => pluginElementType(editor, UploadPlugin),
   });
 };
 
@@ -465,7 +457,7 @@ const mediaItem = ({
   keywords: readonly string[];
   kind: UploadKind;
   label: string;
-  plugin: typeof BaseAudioPlugin;
+  plugin: typeof AudioPlugin;
 }): Item =>
   withProbe(
     {
@@ -492,7 +484,7 @@ const mediaItem = ({
     },
     {
       kind: 'insert',
-      type: (editor) => pluginElementType(editor, BaseUploadPlugin),
+      type: (editor) => pluginElementType(editor, UploadPlugin),
     }
   );
 
@@ -514,15 +506,14 @@ export type SlashItem = Omit<Item, 'icon'> & {
 };
 
 const isTitle = (editor: Editor, tx: CanTransaction) =>
-  hasPlugin(editor, BaseDetailsSummaryPlugin) &&
-  nodesBlock(tx)?.[0].type ===
-    pluginElementType(editor, BaseDetailsSummaryPlugin);
+  hasPlugin(editor, DetailsSummaryPlugin) &&
+  nodesBlock(tx)?.[0].type === pluginElementType(editor, DetailsSummaryPlugin);
 
 type SlashHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
 const hasHeadingLevel = (editor: Editor, level: SlashHeadingLevel) =>
-  hasPlugin(editor, BaseHeadingPlugin) &&
-  getPluginStore(editor, BaseHeadingPlugin).get().levels.includes(level);
+  hasPlugin(editor, HeadingPlugin) &&
+  getPluginStore(editor, HeadingPlugin).get().levels.includes(level);
 
 const upsertHeading = (
   editor: Editor,
@@ -534,15 +525,15 @@ const upsertHeading = (
     : headingUpsert(tx, { level }, { select: true });
 
 const hasToggleHeading = (editor: Editor, level: SlashHeadingLevel) =>
-  hasPlugin(editor, BaseDetailsPlugin) &&
-  hasPlugin(editor, BaseDetailsSummaryPlugin) &&
+  hasPlugin(editor, DetailsPlugin) &&
+  hasPlugin(editor, DetailsSummaryPlugin) &&
   hasHeadingLevel(editor, level);
 
 const summaryLevelAtSelection = (editor: Editor) => {
   const block = selectionGet(editor) ? nodesBlock(editor) : undefined;
 
-  return hasPlugin(editor, BaseDetailsSummaryPlugin) &&
-    block?.[0].type === pluginElementType(editor, BaseDetailsSummaryPlugin)
+  return hasPlugin(editor, DetailsSummaryPlugin) &&
+    block?.[0].type === pluginElementType(editor, DetailsSummaryPlugin)
     ? ((block[0].level as number | undefined) ?? 0)
     : undefined;
 };
@@ -559,7 +550,7 @@ export const applyToggleHeading = (
   level: SlashHeadingLevel,
   mode: 'insert' | 'turn-into'
 ): boolean => {
-  const summaryType = pluginElementType(editor, BaseDetailsSummaryPlugin);
+  const summaryType = pluginElementType(editor, DetailsSummaryPlugin);
   const block = nodesBlock(tx);
 
   if (block?.[0].type === summaryType) {
@@ -583,7 +574,7 @@ export const applyToggleHeading = (
 
   if (!applied) return false;
 
-  const detailsType = pluginElementType(editor, BaseDetailsPlugin);
+  const detailsType = pluginElementType(editor, DetailsPlugin);
   const after = tx.selection();
   const detailsPath = firstSelectedPath
     ? isElementType(nodesGet(tx, firstSelectedPath)?.[0], detailsType)
@@ -592,7 +583,7 @@ export const applyToggleHeading = (
     : after && !isNodeSelection(after)
       ? nodesAbove(tx, {
           at: rangeStart(after),
-          type: BaseDetailsPlugin,
+          type: DetailsPlugin,
         })?.[1]
       : undefined;
 
@@ -639,7 +630,7 @@ const headingItem = (
     {
       kind: 'insert',
       summarySafe: true,
-      type: (editor) => pluginElementType(editor, BaseHeadingPlugin),
+      type: (editor) => pluginElementType(editor, HeadingPlugin),
     }
   );
 
@@ -661,7 +652,7 @@ const toggleHeadingItem = (level: SlashHeadingLevel): Item =>
     },
     {
       kind: 'insert',
-      type: (editor) => pluginElementType(editor, BaseDetailsPlugin),
+      type: (editor) => pluginElementType(editor, DetailsPlugin),
     }
   );
 
@@ -688,7 +679,7 @@ const turnIntoToggleHeadingItem = (level: SlashHeadingLevel): Item =>
     {
       kind: 'turn-into',
       summarySafe: true,
-      type: (editor) => pluginElementType(editor, BaseDetailsPlugin),
+      type: (editor) => pluginElementType(editor, DetailsPlugin),
     }
   );
 
@@ -713,25 +704,25 @@ const turnIntoLeafItem = ({
         !(
           isLeafFormatActive(editor, format) &&
           (format !== 'text' ||
-            !hasPlugin(editor, BaseCodeBlockPlugin) ||
-            !nodesSome(editor, { type: BaseCodeBlockPlugin }))
+            !hasPlugin(editor, CodeBlockPlugin) ||
+            !nodesSome(editor, { type: CodeBlockPlugin }))
         ),
       keywords: ['convert', ...keywords],
       label: `${TURN_INTO_PREFIX}${target}`,
       onSelect: (editor, tx) =>
-        applyLeafFormat(tx, format, hasPlugin(editor, BaseListPlugin)),
+        applyLeafFormat(tx, format, hasPlugin(editor, ListPlugin)),
     },
     format === 'text'
       ? {
           kind: 'turn-into',
           summarySafe: true,
-          type: (editor) => pluginElementType(editor, BaseParagraphPlugin),
+          type: (editor) => pluginElementType(editor, ParagraphPlugin),
         }
       : format.startsWith('heading-')
         ? {
             kind: 'turn-into',
             summarySafe: true,
-            type: (editor) => pluginElementType(editor, BaseHeadingPlugin),
+            type: (editor) => pluginElementType(editor, HeadingPlugin),
           }
         : { kind: 'turn-into-list' }
   );
@@ -741,8 +732,8 @@ const turnIntoColumnsItem = (columns: 2 | 3): Item =>
     {
       icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
       isAvailable: (editor) =>
-        hasPlugin(editor, BaseColumnGroupPlugin) &&
-        !nodesAbove(editor, { type: BaseColumnItemPlugin }),
+        hasPlugin(editor, ColumnGroupPlugin) &&
+        !nodesAbove(editor, { type: ColumnItemPlugin }),
       keywords: [
         'convert',
         `turn ${columns} col`,
@@ -756,13 +747,13 @@ const turnIntoColumnsItem = (columns: 2 | 3): Item =>
     },
     {
       kind: 'turn-into',
-      type: (editor) => pluginElementType(editor, BaseColumnGroupPlugin),
+      type: (editor) => pluginElementType(editor, ColumnGroupPlugin),
     }
   );
 
 const isFieldInsertAvailable = (editor: Editor) =>
-  hasPlugin(editor, BaseFieldPlugin) &&
-  getPluginStore(editor, BaseFieldPlugin).get('fillRole') == null;
+  hasPlugin(editor, FieldPlugin) &&
+  getPluginStore(editor, FieldPlugin).get('fillRole') == null;
 
 const fieldSlashItem = ({
   defaultLabel,
@@ -791,7 +782,7 @@ const fieldSlashItem = ({
     },
     {
       kind: 'inline',
-      type: (editor) => pluginElementType(editor, BaseFieldPlugin),
+      type: (editor) => pluginElementType(editor, FieldPlugin),
     }
   );
 
@@ -865,7 +856,7 @@ const slashColorItems = (): Item[] => [
           A
         </span>
       ),
-      isAvailable: (editor) => hasPlugin(editor, BaseFontColorPlugin),
+      isAvailable: (editor) => hasPlugin(editor, FontColorPlugin),
       keywords: ['color', 'default', 'reset', 'clear color', 'text color'],
       label: 'Default text',
       onSelect: (_editor, tx) => applyBlockMarkColor(tx, 'color'),
@@ -883,7 +874,7 @@ const slashColorItems = (): Item[] => [
             A
           </span>
         ),
-        isAvailable: (editor) => hasPlugin(editor, BaseFontColorPlugin),
+        isAvailable: (editor) => hasPlugin(editor, FontColorPlugin),
         keywords: ['color', 'text color', name.toLowerCase()],
         label: `${name} text`,
         onSelect: (_editor, tx) => applyBlockMarkColor(tx, 'color', value),
@@ -896,7 +887,7 @@ const slashColorItems = (): Item[] => [
       icon: (
         <span className="size-3.5 rounded-[3px] border border-border/80 bg-background" />
       ),
-      isAvailable: (editor) => hasPlugin(editor, BaseFontBackgroundColorPlugin),
+      isAvailable: (editor) => hasPlugin(editor, FontBackgroundColorPlugin),
       keywords: [
         'background',
         'highlight',
@@ -919,8 +910,7 @@ const slashColorItems = (): Item[] => [
             style={{ backgroundColor: value }}
           />
         ),
-        isAvailable: (editor) =>
-          hasPlugin(editor, BaseFontBackgroundColorPlugin),
+        isAvailable: (editor) => hasPlugin(editor, FontBackgroundColorPlugin),
         keywords: [
           'background',
           'highlight',
@@ -952,10 +942,7 @@ export const recordSlashColor = (
 
   const isText = probe.key === 'color';
   if (
-    !hasPlugin(
-      editor,
-      isText ? BaseFontColorPlugin : BaseFontBackgroundColorPlugin
-    ) ||
+    !hasPlugin(editor, isText ? FontColorPlugin : FontBackgroundColorPlugin) ||
     (isText ? fontColorValue(editor) : fontBackgroundColorValue(editor)) !==
       probe.value
   ) {
@@ -989,7 +976,7 @@ const groups: Group[] = [
       withProbe(
         {
           icon: <Table />,
-          isAvailable: (editor) => hasPlugin(editor, BaseTablePlugin),
+          isAvailable: (editor) => hasPlugin(editor, TablePlugin),
           keywords: ['grid'],
           label: 'Table',
           onSelect: (_editor, tx) =>
@@ -997,20 +984,20 @@ const groups: Group[] = [
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseTablePlugin),
+          type: (editor) => pluginElementType(editor, TablePlugin),
         }
       ),
       withProbe(
         {
           icon: <LightbulbIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BaseCalloutPlugin),
+          isAvailable: (editor) => hasPlugin(editor, CalloutPlugin),
           keywords: ['note', 'info', 'alert', 'tip'],
           label: 'Callout',
           onSelect: (_editor, tx) => calloutUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseCalloutPlugin),
+          type: (editor) => pluginElementType(editor, CalloutPlugin),
         }
       ),
     ],
@@ -1021,7 +1008,7 @@ const groups: Group[] = [
       withProbe(
         {
           icon: <TypeIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BaseParagraphPlugin),
+          isAvailable: (editor) => hasPlugin(editor, ParagraphPlugin),
           keywords: ['paragraph'],
           label: 'Text',
           onSelect: (editor, tx) =>
@@ -1032,7 +1019,7 @@ const groups: Group[] = [
         {
           kind: 'insert',
           summarySafe: true,
-          type: (editor) => pluginElementType(editor, BaseParagraphPlugin),
+          type: (editor) => pluginElementType(editor, ParagraphPlugin),
         }
       ),
       headingItem(1, ['title']),
@@ -1041,7 +1028,7 @@ const groups: Group[] = [
       withProbe(
         {
           icon: <ListIcon className="[&:dir(rtl)]:-scale-x-100" />,
-          isAvailable: (editor) => hasPlugin(editor, BaseListPlugin),
+          isAvailable: (editor) => hasPlugin(editor, ListPlugin),
           keywords: ['unordered', 'ul', '-'],
           label: 'Bulleted list',
           shortcut: '-',
@@ -1051,15 +1038,15 @@ const groups: Group[] = [
         {
           kind: 'insert',
           type: (editor) =>
-            hasPlugin(editor, BaseParagraphPlugin)
-              ? pluginElementType(editor, BaseParagraphPlugin)
+            hasPlugin(editor, ParagraphPlugin)
+              ? pluginElementType(editor, ParagraphPlugin)
               : 'paragraph',
         }
       ),
       withProbe(
         {
           icon: <ListOrdered />,
-          isAvailable: (editor) => hasPlugin(editor, BaseListPlugin),
+          isAvailable: (editor) => hasPlugin(editor, ListPlugin),
           keywords: ['ordered', 'ol', '1'],
           label: 'Numbered list',
           shortcut: '1.',
@@ -1069,15 +1056,15 @@ const groups: Group[] = [
         {
           kind: 'insert',
           type: (editor) =>
-            hasPlugin(editor, BaseParagraphPlugin)
-              ? pluginElementType(editor, BaseParagraphPlugin)
+            hasPlugin(editor, ParagraphPlugin)
+              ? pluginElementType(editor, ParagraphPlugin)
               : 'paragraph',
         }
       ),
       withProbe(
         {
           icon: <Square />,
-          isAvailable: (editor) => hasPlugin(editor, BaseListPlugin),
+          isAvailable: (editor) => hasPlugin(editor, ListPlugin),
           keywords: ['checklist', 'task', 'checkbox', 'todo', '[]'],
           label: 'To-do list',
           shortcut: '[]',
@@ -1087,28 +1074,28 @@ const groups: Group[] = [
         {
           kind: 'insert',
           type: (editor) =>
-            hasPlugin(editor, BaseParagraphPlugin)
-              ? pluginElementType(editor, BaseParagraphPlugin)
+            hasPlugin(editor, ParagraphPlugin)
+              ? pluginElementType(editor, ParagraphPlugin)
               : 'paragraph',
         }
       ),
       withProbe(
         {
           icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
-          isAvailable: (editor) => hasPlugin(editor, BaseDetailsPlugin),
+          isAvailable: (editor) => hasPlugin(editor, DetailsPlugin),
           keywords: ['toggle', 'collapsible', 'expandable', 'accordion'],
           label: 'Details',
           onSelect: (_editor, tx) => detailsUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseDetailsPlugin),
+          type: (editor) => pluginElementType(editor, DetailsPlugin),
         }
       ),
       withProbe(
         {
           icon: <Code2 />,
-          isAvailable: (editor) => hasPlugin(editor, BaseCodeBlockPlugin),
+          isAvailable: (editor) => hasPlugin(editor, CodeBlockPlugin),
           keywords: ['codeblock', '```'],
           label: 'Code block',
           shortcut: '```',
@@ -1116,13 +1103,13 @@ const groups: Group[] = [
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseCodeBlockPlugin),
+          type: (editor) => pluginElementType(editor, CodeBlockPlugin),
         }
       ),
       withProbe(
         {
           icon: <Quote />,
-          isAvailable: (editor) => hasPlugin(editor, BaseBlockquotePlugin),
+          isAvailable: (editor) => hasPlugin(editor, BlockquotePlugin),
           keywords: ['citation', 'blockquote', 'quote', '>'],
           label: 'Blockquote',
           shortcut: '>',
@@ -1130,13 +1117,13 @@ const groups: Group[] = [
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseBlockquotePlugin),
+          type: (editor) => pluginElementType(editor, BlockquotePlugin),
         }
       ),
       withProbe(
         {
           icon: <MinusIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BaseHorizontalRulePlugin),
+          isAvailable: (editor) => hasPlugin(editor, HorizontalRulePlugin),
           keywords: ['hr', 'horizontal rule', 'line', 'separator', '---'],
           label: 'Divider',
           shortcut: '---',
@@ -1145,7 +1132,7 @@ const groups: Group[] = [
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseHorizontalRulePlugin),
+          type: (editor) => pluginElementType(editor, HorizontalRulePlugin),
         }
       ),
     ],
@@ -1171,33 +1158,33 @@ const groups: Group[] = [
         keywords: ['movie'],
         kind: 'video',
         label: 'Video',
-        plugin: BaseVideoPlugin,
+        plugin: VideoPlugin,
       }),
       mediaItem({
         icon: <AudioLinesIcon />,
         keywords: ['sound'],
         kind: 'audio',
         label: 'Audio',
-        plugin: BaseAudioPlugin,
+        plugin: AudioPlugin,
       }),
       mediaItem({
         icon: <FileUpIcon />,
         keywords: ['document', 'attachment'],
         kind: 'file',
         label: 'File',
-        plugin: BaseFilePlugin,
+        plugin: FilePlugin,
       }),
       {
-        block: (editor) => mediaUrlBlock(editor, BaseMediaEmbedPlugin),
+        block: (editor) => mediaUrlBlock(editor, MediaEmbedPlugin),
         focusEditor: false,
         icon: <FrameIcon />,
         isAvailable: (editor) =>
-          hasPlugin(editor, BaseMediaEmbedPlugin) &&
+          hasPlugin(editor, MediaEmbedPlugin) &&
           hasPlugin(editor, MediaUrlPlugin),
         keywords: ['iframe', 'youtube', 'vimeo', 'tweet', 'link'],
         label: 'Embed',
         onClick: (editor) => {
-          openMediaUrl(editor, BaseMediaEmbedPlugin);
+          openMediaUrl(editor, MediaEmbedPlugin);
         },
       },
       withProbe(
@@ -1235,14 +1222,14 @@ const groups: Group[] = [
       withProbe(
         {
           icon: <TableOfContentsIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BaseTocPlugin),
+          isAvailable: (editor) => hasPlugin(editor, TocPlugin),
           keywords: ['toc'],
           label: 'Table of contents',
           onSelect: (_editor, tx) => tocUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseTocPlugin),
+          type: (editor) => pluginElementType(editor, TocPlugin),
         }
       ),
       withProbe(
@@ -1305,10 +1292,7 @@ const groups: Group[] = [
               return false;
             }
 
-            const paragraphType = pluginElementType(
-              editor,
-              BaseParagraphPlugin
-            );
+            const paragraphType = pluginElementType(editor, ParagraphPlugin);
 
             return (
               blocksInsert(
@@ -1363,20 +1347,20 @@ const groups: Group[] = [
         {
           focusEditor: false,
           icon: <RadicalIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BaseEquationPlugin),
+          isAvailable: (editor) => hasPlugin(editor, EquationPlugin),
           keywords: ['math', 'latex', 'katex', 'formula', '$$'],
           label: 'Equation',
           onSelect: (_editor, tx) => equationUpsert(tx, {}, { select: true }),
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseEquationPlugin),
+          type: (editor) => pluginElementType(editor, EquationPlugin),
         }
       ),
       withProbe(
         {
           icon: <PenToolIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BaseBoardPlugin),
+          isAvailable: (editor) => hasPlugin(editor, BoardPlugin),
           keywords: ['draw', 'diagram', 'sketch', 'whiteboard', 'canvas'],
           label: 'Board',
           onSelect: (_editor, tx) =>
@@ -1384,7 +1368,7 @@ const groups: Group[] = [
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseBoardPlugin),
+          type: (editor) => pluginElementType(editor, BoardPlugin),
         }
       ),
     ],
@@ -1395,34 +1379,34 @@ const groups: Group[] = [
       withProbe(
         {
           icon: <CalendarIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BaseDatePlugin),
+          isAvailable: (editor) => hasPlugin(editor, DatePlugin),
           keywords: ['time'],
           label: 'Date',
           onSelect: (_editor, tx) => dateInsert(tx, {}, { select: true }),
         },
         {
           kind: 'inline',
-          type: (editor) => pluginElementType(editor, BaseDatePlugin),
+          type: (editor) => pluginElementType(editor, DatePlugin),
         }
       ),
       withProbe(
         {
           icon: <SuperscriptIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BaseFootnotePlugin),
+          isAvailable: (editor) => hasPlugin(editor, FootnotePlugin),
           keywords: ['citation', 'fn', 'footnote', '[^]'],
           label: 'Footnote',
           onSelect: (_editor, tx) => footnoteInsert(tx),
         },
         {
           kind: 'inline',
-          type: (editor) => pluginElementType(editor, BaseFootnotePlugin),
+          type: (editor) => pluginElementType(editor, FootnotePlugin),
         }
       ),
       withProbe(
         {
           focusEditor: false,
           icon: <RadicalIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BaseInlineEquationPlugin),
+          isAvailable: (editor) => hasPlugin(editor, InlineEquationPlugin),
           keywords: ['math', 'latex', 'katex', 'formula', '$'],
           label: 'Inline Equation',
           onSelect: (_editor, tx) =>
@@ -1430,7 +1414,7 @@ const groups: Group[] = [
         },
         {
           kind: 'inline',
-          type: (editor) => pluginElementType(editor, BaseInlineEquationPlugin),
+          type: (editor) => pluginElementType(editor, InlineEquationPlugin),
         }
       ),
     ],
@@ -1502,7 +1486,7 @@ const groups: Group[] = [
       turnIntoLeafItem({
         format: 'text',
         icon: <TypeIcon />,
-        isInstalled: (editor) => hasPlugin(editor, BaseParagraphPlugin),
+        isInstalled: (editor) => hasPlugin(editor, ParagraphPlugin),
         keywords: [
           'turn text',
           'turn paragraph',
@@ -1557,7 +1541,7 @@ const groups: Group[] = [
       turnIntoLeafItem({
         format: 'bulleted',
         icon: <ListIcon className="[&:dir(rtl)]:-scale-x-100" />,
-        isInstalled: (editor) => hasPlugin(editor, BaseListPlugin),
+        isInstalled: (editor) => hasPlugin(editor, ListPlugin),
         keywords: [
           'turn bullet',
           'turnbullet',
@@ -1570,7 +1554,7 @@ const groups: Group[] = [
       turnIntoLeafItem({
         format: 'numbered',
         icon: <ListOrdered />,
-        isInstalled: (editor) => hasPlugin(editor, BaseListPlugin),
+        isInstalled: (editor) => hasPlugin(editor, ListPlugin),
         keywords: [
           'turn numbered',
           'turnnumber',
@@ -1584,7 +1568,7 @@ const groups: Group[] = [
       turnIntoLeafItem({
         format: 'task',
         icon: <Square />,
-        isInstalled: (editor) => hasPlugin(editor, BaseListPlugin),
+        isInstalled: (editor) => hasPlugin(editor, ListPlugin),
         keywords: [
           'turn todo',
           'turntodo',
@@ -1599,8 +1583,8 @@ const groups: Group[] = [
         {
           icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
           isAvailable: (editor) =>
-            hasPlugin(editor, BaseDetailsPlugin) &&
-            !nodesAbove(editor, { type: BaseDetailsPlugin }),
+            hasPlugin(editor, DetailsPlugin) &&
+            !nodesAbove(editor, { type: DetailsPlugin }),
           keywords: [
             'convert',
             'turn toggle',
@@ -1613,7 +1597,7 @@ const groups: Group[] = [
         },
         {
           kind: 'turn-into',
-          type: (editor) => pluginElementType(editor, BaseDetailsPlugin),
+          type: (editor) => pluginElementType(editor, DetailsPlugin),
         }
       ),
       turnIntoToggleHeadingItem(1),
@@ -1624,8 +1608,8 @@ const groups: Group[] = [
         {
           icon: <Code2 />,
           isAvailable: (editor) =>
-            hasPlugin(editor, BaseCodeBlockPlugin) &&
-            !nodesSome(editor, { type: BaseCodeBlockPlugin }),
+            hasPlugin(editor, CodeBlockPlugin) &&
+            !nodesSome(editor, { type: CodeBlockPlugin }),
           keywords: [
             'convert',
             'turn code',
@@ -1640,15 +1624,15 @@ const groups: Group[] = [
         },
         {
           kind: 'turn-into',
-          type: (editor) => pluginElementType(editor, BaseCodeBlockPlugin),
+          type: (editor) => pluginElementType(editor, CodeBlockPlugin),
         }
       ),
       withProbe(
         {
           icon: <Quote />,
           isAvailable: (editor) =>
-            hasPlugin(editor, BaseBlockquotePlugin) &&
-            !nodesAbove(editor, { type: BaseBlockquotePlugin }),
+            hasPlugin(editor, BlockquotePlugin) &&
+            !nodesAbove(editor, { type: BlockquotePlugin }),
           keywords: [
             'convert',
             'turn quote',
@@ -1660,7 +1644,7 @@ const groups: Group[] = [
           onSelect: (editor, tx) => {
             const toggled = blockquoteToggle(tx);
 
-            if (toggled && hasPlugin(editor, BaseListPlugin)) {
+            if (toggled && hasPlugin(editor, ListPlugin)) {
               listClear(tx);
             }
 
@@ -1669,22 +1653,22 @@ const groups: Group[] = [
         },
         {
           kind: 'turn-into',
-          type: (editor) => pluginElementType(editor, BaseBlockquotePlugin),
+          type: (editor) => pluginElementType(editor, BlockquotePlugin),
         }
       ),
       withProbe(
         {
           icon: <LightbulbIcon />,
           isAvailable: (editor) =>
-            hasPlugin(editor, BaseCalloutPlugin) &&
-            !nodesAbove(editor, { type: BaseCalloutPlugin }),
+            hasPlugin(editor, CalloutPlugin) &&
+            !nodesAbove(editor, { type: CalloutPlugin }),
           keywords: ['convert', 'turn callout', 'turncallout', 'turn note'],
           label: `${TURN_INTO_PREFIX}Callout`,
           onSelect: (_editor, tx) => calloutToggle(tx),
         },
         {
           kind: 'turn-into',
-          type: (editor) => pluginElementType(editor, BaseCalloutPlugin),
+          type: (editor) => pluginElementType(editor, CalloutPlugin),
         }
       ),
       turnIntoColumnsItem(2),
@@ -1737,9 +1721,9 @@ const groups: Group[] = [
 ];
 
 export const isNotInCode = (editor: Editor) =>
-  (!hasPlugin(editor, BaseCodeBlockPlugin) ||
-    !nodesSome(editor, { type: BaseCodeBlockPlugin })) &&
-  (!hasPlugin(editor, BaseCodePlugin) || !codeIsActive(editor));
+  (!hasPlugin(editor, CodeBlockPlugin) ||
+    !nodesSome(editor, { type: CodeBlockPlugin })) &&
+  (!hasPlugin(editor, CodePlugin) || !codeIsActive(editor));
 
 const SLASH_BLOCKING_MARKS = [
   'bold',
@@ -1911,8 +1895,8 @@ const computeRefusedSlashLabels = (
   const nextPath = blockPath ? pathNext(blockPath) : undefined;
   const inSummary = Boolean(
     blockNode &&
-    hasPlugin(editor, BaseDetailsSummaryPlugin) &&
-    blockNode.type === pluginElementType(editor, BaseDetailsSummaryPlugin)
+    hasPlugin(editor, DetailsSummaryPlugin) &&
+    blockNode.type === pluginElementType(editor, DetailsSummaryPlugin)
   );
   const emptyAfterDelete =
     blockNode && blockPath
@@ -1950,8 +1934,8 @@ const computeRefusedSlashLabels = (
       return false;
     }
 
-    const paragraphType = hasPlugin(editor, BaseParagraphPlugin)
-      ? pluginElementType(editor, BaseParagraphPlugin)
+    const paragraphType = hasPlugin(editor, ParagraphPlugin)
+      ? pluginElementType(editor, ParagraphPlugin)
       : 'paragraph';
 
     canResetToList =
@@ -2030,17 +2014,14 @@ const computeRefusedSlashLabels = (
           );
         } else if (probe.kind === 'mark') {
           const plugin =
-            probe.key === 'color'
-              ? BaseFontColorPlugin
-              : BaseFontBackgroundColorPlugin;
+            probe.key === 'color' ? FontColorPlugin : FontBackgroundColorPlugin;
 
           allowed =
             hasPlugin(editor, plugin) &&
             !editor.state.schema.isVoid(blockNode) &&
-            (!hasPlugin(editor, BaseCodeBlockPlugin) ||
-              (blockNode.type !==
-                pluginElementType(editor, BaseCodeBlockPlugin) &&
-                !nodesSome(editor, { type: BaseCodeBlockPlugin })));
+            (!hasPlugin(editor, CodeBlockPlugin) ||
+              (blockNode.type !== pluginElementType(editor, CodeBlockPlugin) &&
+                !nodesSome(editor, { type: CodeBlockPlugin })));
         } else if (probe.kind === 'duplicate') {
           canDuplicate ??= inSummary
             ? true
@@ -2151,7 +2132,7 @@ const insertImageFallback = (
   request: SlashImageFallbackRequest,
   rawUrl: string
 ): boolean => {
-  if (editor.state.readOnly || !hasPlugin(editor, BaseImagePlugin)) {
+  if (editor.state.readOnly || !hasPlugin(editor, ImagePlugin)) {
     return false;
   }
 
@@ -2196,7 +2177,7 @@ const insertImageFallback = (
               tx,
               {
                 children: [{ text: '' }],
-                type: pluginElementType(editor, BaseImagePlugin),
+                type: pluginElementType(editor, ImagePlugin),
                 url: resolved.url,
               },
               insertOptions
@@ -2634,7 +2615,7 @@ function SlashComboboxContent({
 }) {
   const editor = useEditor();
 
-  if (hasPlugin(editor, BaseUploadPlugin)) {
+  if (hasPlugin(editor, UploadPlugin)) {
     return (
       <UploadAwareSlashComboboxContent
         onOpenParameterized={onOpenParameterized}
@@ -2660,9 +2641,9 @@ function UploadAwareSlashComboboxContent({
     inlineArg: string
   ) => void;
 }) {
-  const uploadRules = usePluginStore(BaseUploadPlugin, 'rules');
+  const uploadRules = usePluginStore(UploadPlugin, 'rules');
   const hasUploadHandler = usePluginStore(
-    BaseUploadPlugin,
+    UploadPlugin,
     (state) => state.upload !== null
   );
 
@@ -2957,7 +2938,7 @@ export function openSlashImageFallback(
   editor: Editor,
   options: SlashImageFallbackOptions = {}
 ): boolean {
-  if (editor.state.readOnly || !hasPlugin(editor, BaseImagePlugin)) {
+  if (editor.state.readOnly || !hasPlugin(editor, ImagePlugin)) {
     return false;
   }
   if (!hasPlugin(editor, SlashPlugin)) return false;
@@ -3042,8 +3023,8 @@ export const SlashPlugin = definePlugin({
           return next();
         }
         if (
-          hasPlugin(tx, BaseCodeBlockPlugin) &&
-          nodesSome(tx, { at: selection, type: BaseCodeBlockPlugin })
+          hasPlugin(tx, CodeBlockPlugin) &&
+          nodesSome(tx, { at: selection, type: CodeBlockPlugin })
         ) {
           return next();
         }

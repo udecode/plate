@@ -2,7 +2,6 @@ import {
   createView,
   type Descendant,
   type Editor,
-  EditorLensError,
   type ElementNode,
   type Path,
   isElementNode,
@@ -18,6 +17,7 @@ import {
 } from 'platejs';
 import type { AIVisibilityLens } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
+import { EditorLensError } from 'platejs/lens';
 import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
 import * as React from 'react';
 

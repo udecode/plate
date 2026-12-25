@@ -1,5 +1,5 @@
 export {
-  BaseListPlugin,
+  ListPlugin,
   type ListActiveOptions,
   type ListClearOptions,
   type ListContinueOptions,

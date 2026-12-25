@@ -1,5 +1,5 @@
 import {
-  BaseParagraphPlugin,
+  ParagraphPlugin,
   childrenGet,
   createEditor,
   HistoryPlugin,
@@ -125,7 +125,7 @@ function replayRuntimeTrace(
   const editor = createEditor({
     initialValue: [{ children: [{ text: INITIAL_TEXT }], type: 'paragraph' }],
     plugins: [
-      BaseParagraphPlugin,
+      ParagraphPlugin,
       HistoryPlugin,
       authored({ authorId: 'bfs', mode: 'editing' }),
     ],

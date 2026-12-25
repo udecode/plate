@@ -52,7 +52,7 @@ export interface HeadingInsertProps {
 }
 
 /** Configuration options for the heading plugin. */
-export interface HeadingPluginOptions {
+interface HeadingPluginOptions {
   readonly initialState?: {
     readonly levels?: ReadonlyArray<1 | 2 | 3 | 4 | 5 | 6>;
   };

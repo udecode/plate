@@ -9,7 +9,7 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -103,7 +103,7 @@ const ContentCompletionExample = () => {
     <EditorRoot editor={editor}>
       <div className="flex flex-col gap-4" id="content-completion-surface">
         <Commands />
-        <EditorContent
+        <PlateView
           aria-label="Content completion editor"
           id="content-completion"
           domSpec={{

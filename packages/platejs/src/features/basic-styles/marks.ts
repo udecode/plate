@@ -191,26 +191,26 @@ const defineStyleMarkPlugin = <const TKey extends string>(
   });
 
 /** Core plugin for text background color marks. */
-export const BaseFontBackgroundColorPlugin =
+export const FontBackgroundColorPlugin =
   /*#__PURE__*/
   defineStyleMarkPlugin('backgroundColor');
 /** Core plugin for text foreground color marks. */
-export const BaseFontColorPlugin =
+export const FontColorPlugin =
   /*#__PURE__*/
   defineStyleMarkPlugin('color');
 /** Core plugin for text font family marks. */
-export const BaseFontFamilyPlugin =
+export const FontFamilyPlugin =
   /*#__PURE__*/
   defineStyleMarkPlugin('fontFamily');
 /** Core plugin for text font size marks. */
-export const BaseFontSizePlugin =
+export const FontSizePlugin =
   /*#__PURE__*/
   defineStyleMarkPlugin('fontSize', (v) =>
     typeof v === 'number' ? `${v}px` : typeof v === 'string' ? v : undefined
   );
 
 /** Core plugin for inline keyboard shortcut marks. */
-export const BaseKbdPlugin =
+export const KbdPlugin =
   /*#__PURE__*/
   defineBuiltinPlugin<{
     readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
@@ -232,7 +232,7 @@ export const BaseKbdPlugin =
   });
 
 /** Core plugin for subscript and superscript text marks. */
-export const BaseScriptPlugin =
+export const ScriptPlugin =
   /*#__PURE__*/
   defineBuiltinPlugin<{
     readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;

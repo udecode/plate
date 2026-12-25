@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import {
   ContentSlice,
-  HtmlPlugin,
   type BasePluginInput,
   type Editor,
   type EditorApplicationSchema,
@@ -28,7 +27,7 @@ import {
 import { commentsApplyRemote } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx';
-import { parseHtml, htmlParseSlice } from 'platejs/html';
+import { parseHtml, htmlParseSlice, HtmlPlugin } from 'platejs/html';
 import {
   MarkdownPlugin,
   parseMarkdown,
@@ -42,7 +41,7 @@ import {
   useModelEditor,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
-import { BaseUploadPlugin } from 'platejs/upload';
+import { UploadPlugin } from 'platejs/upload';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -246,7 +245,7 @@ function useDocumentImportController({
   const userDirectory = useUserDirectory();
   const htmlInstalled = hasPlugin(model, HtmlPlugin);
   const markdownInstalled = hasPlugin(model, MarkdownPlugin);
-  const uploadInstalled = hasPlugin(model, BaseUploadPlugin);
+  const uploadInstalled = hasPlugin(model, UploadPlugin);
   const [mode, setMode] = React.useState<ImportMode>('replace');
   const [isImporting, setIsImporting] = React.useState(false);
   const [lastImportState, setLastImportState] = React.useState<{

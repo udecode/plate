@@ -1,14 +1,11 @@
 import { getOwn, isSafeObjectKey } from '../clone';
-import { isObj, isString } from '../plugin-utils';
+import { isObj, isPlainObj as isRec, isString } from '../plugin-utils';
 import { type Reader, readStateOf } from '../reader';
 import { getTxScope } from '../scope-coords';
 import { getTxDraft, TX_DRAFT } from '../tx-internal';
 import { deleteRecord, getRecordCollection, setRecord } from '../tx-operations';
 import type { RecordCollectionRef, Transaction } from '../tx-types';
 import { resolveCollectionKey } from '../tx-utils';
-
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  isObj(v) && !Array.isArray(v);
 
 /** Reads a record collection or single record by `id` from any `Reader` (`Editor`, `Tx`, `EditorState`). */
 export function recordGet(

@@ -10,7 +10,7 @@ import {
 } from 'platejs';
 import {
   type Editor,
-  EditorProvider,
+  Plate,
   useEditorFocused,
   useEditorOverlay,
   useEditorReadOnly,
@@ -1329,11 +1329,11 @@ export function ToolbarOverlayProvider({
     <ToolbarTooltipSideContext.Provider value={tooltipSide}>
       <ToolbarOverlayContext.Provider value={reportOverlayOpen}>
         <ToolbarElementContext.Provider value={element}>
-          <EditorProvider
+          <Plate
             editor={capturedEditor === undefined ? editor : capturedEditor}
           >
             {children}
-          </EditorProvider>
+          </Plate>
         </ToolbarElementContext.Provider>
       </ToolbarOverlayContext.Provider>
     </ToolbarTooltipSideContext.Provider>

@@ -48,7 +48,7 @@ const editor = useCreateEditor({
 });
 ```
 
-`BaseFindPlugin` owns the current query, query options, private per-root match index, navigation, replacement commands, and transient decoration data. `FindKit` supplies the floating Find & Replace bar, shortcuts, click-a-match activation, deferred input, and presentation-scoped `<FindToolbarButton>` bridge (with a fallback corner button when no toolbar opener is mounted). Its configured `decorate.attributes` supplies ordinary and active match styling. Each mounted Editable owns its open bar, draft, focus, and scroll requests (passing the measured bar height via `scrollMargin` with `scrollMode: 'if-needed'`). Views of the same editor share committed queries and results; opening one bar does not open another. Open bars follow the committed query when they have no pending draft. Only the focused bar scrolls its view. Detaching a view preserves the shared search. Search state stays outside the document and history.
+`FindPlugin` owns the current query, query options, private per-root match index, navigation, replacement commands, and transient decoration data. `FindKit` supplies the floating Find & Replace bar, shortcuts, click-a-match activation, deferred input, and presentation-scoped `<FindToolbarButton>` bridge (with a fallback corner button when no toolbar opener is mounted). Its configured `decorate.attributes` supplies ordinary and active match styling. Each mounted Editable owns its open bar, draft, focus, and scroll requests (passing the measured bar height via `scrollMargin` with `scrollMode: 'if-needed'`). Views of the same editor share committed queries and results; opening one bar does not open another. Open bars follow the committed query when they have no pending draft. Only the focused bar scrolls its view. Detaching a view preserves the shared search. Search state stays outside the document and history.
 
 <ComponentSource name="find" />
 
@@ -60,13 +60,13 @@ Use the headless feature for search and replacement without the copied bar:
 
 ```ts
 import { createEditor, getPluginStore } from 'platejs';
-import { BaseFindPlugin, findGetMatches, findMove, findReplace, findReplaceAll, findSearch, findSelect } from 'platejs/find';
+import { FindPlugin, findGetMatches, findMove, findReplace, findReplaceAll, findSearch, findSelect } from 'platejs/find';
 
-const editor = createEditor({ plugins: [BaseFindPlugin] });
+const editor = createEditor({ plugins: [FindPlugin] });
 findSearch(editor, 'example', { caseSensitive: true, wholeWord: true });
 findMove(editor, 1);
 findGetMatches(editor);
-getPluginStore(editor, BaseFindPlugin).get('activeMatch');
+getPluginStore(editor, FindPlugin).get('activeMatch');
 findSelect(editor);
 findReplace(editor, 'sample', { preserveCase: true });
 findReplaceAll(editor, 'sample', { preserveCase: true });
@@ -178,7 +178,7 @@ In the copied `FindKit` configuration, add `beforeEditable: FindButton` alongsid
 
 `open(queryOrOptions?)` opens and focuses this view's bar (accepting a query string or `{ query?, replace? }`). `close()` selects the active match when writable, closes this view's bar, clears the shared query, and returns focus to the active match's root view (or the originating editable when no match is active). Typing stays local until the bar applies its deferred query, and Replace flushes any pending draft before mutating the document.
 
-Search controls call standalone helpers from `platejs/find` (`findSearch`, `findMove`, `findReplace`, `findReplaceAll`, `findMatches`). Controls that display results can subscribe with `usePluginStore(BaseFindPlugin, 'count')`, `'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
+Search controls call standalone helpers from `platejs/find` (`findSearch`, `findMove`, `findReplace`, `findReplaceAll`, `findMatches`). Controls that display results can subscribe with `usePluginStore(FindPlugin, 'count')`, `'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
 
 ## Streaming search and structural matching
 

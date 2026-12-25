@@ -1,6 +1,6 @@
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditorFocused,
@@ -44,7 +44,7 @@ const FocusRingEditable = ({
   const focused = useEditorFocused();
 
   return (
-    <EditorContent
+    <PlateView
       aria-label={label}
       readOnly={readOnly}
       style={{

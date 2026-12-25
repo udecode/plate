@@ -1,5 +1,5 @@
 import {
-  BaseParagraphPlugin,
+  ParagraphPlugin,
   type Descendant,
   definePlugin,
   type Editor,
@@ -124,7 +124,7 @@ const tabContentOf = (group: ElementNode): Descendant[] =>
 /** One tab of an inline tab group. Holds blocks, never another tab group. */
 export const BaseInlineTabItemPlugin = definePlugin({
   key: 'inlineTabItem',
-  requires: [BaseParagraphPlugin],
+  requires: [ParagraphPlugin],
   build() {
     return [
       schemaContribution(

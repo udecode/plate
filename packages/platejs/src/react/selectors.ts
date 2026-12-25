@@ -20,6 +20,7 @@ import {
   getEditorViewingState,
   subscribeEditorViewState,
 } from '../core/editor-create';
+import { failErr, failType } from '../core/plugin-utils';
 import { countWork } from '../core/ports';
 import { getEditorViewAuthored } from '../core/view-authored-state';
 import {
@@ -27,11 +28,7 @@ import {
   subscribeReactCommits,
   useEditorPresentation,
 } from './context';
-import {
-  EditorProviderContext,
-  useCaretView,
-  useContextOrControllerEditor,
-} from './controller';
+import { useCaretView, useContextOrControllerEditor } from './controller';
 import {
   EDITOR_DOM_RUNTIME,
   isObj,
@@ -164,7 +161,7 @@ function parseDependsOn(dependsOn: unknown): ParsedDeps {
   if (dependsOn === undefined) return DEFAULT_DEPS;
   const items = Array.isArray(dependsOn) ? dependsOn : [dependsOn];
   if (!items.length) {
-    throw new TypeError('Expected at least one selector dependency.');
+    failType('Expected at least one selector dependency.');
   }
   const kinds: string[] = [];
   const keys: unknown[] = [];
@@ -187,7 +184,7 @@ function parseDependsOn(dependsOn: unknown): ParsedDeps {
       }
     } else if (isObj(item)) {
       if ('nodeKey' in item) {
-        if (item.nodeKey == null) throw new TypeError('Expected a node key.');
+        if (item.nodeKey == null) failType('Expected a node key.');
         keys.push(item.nodeKey);
       } else if ('recordSet' in item) kinds.push('records');
       else if (!('index' in item) && typeof item.key === 'string') {
@@ -324,15 +321,14 @@ export function useEditorSelector<T>(
     isFn ? undefined : selectorOrEditor
   );
   const target = isFn ? ctxEditor : selectorOrEditor;
-  if (!target) throw new Error('useEditor() requires an active Plate editor.');
+  if (!target) failErr('useEditor() requires an active Plate editor.');
   const selector = isFn
     ? selectorOrEditor
     : (depsOrOptionsOrSelector as (editor: Editor) => T);
   const opts = isFn ? (maybeOptions ?? depsOrOptionsOrSelector) : maybeOptions;
   const follow = useContext(FollowCaretContext);
-  const provider = useContext(EditorProviderContext);
   const presentation = useEditorPresentation();
-  const caretStore = isFn && follow && !provider ? presentation : null;
+  const caretStore = isFn && follow ? presentation : null;
   const parsed = parseDependsOn(
     !Array.isArray(opts) && isObj(opts) ? opts.dependsOn : undefined
   );

@@ -601,7 +601,7 @@ export function bookmarkSet(
 }
 
 /** Core plugin managing named document bookmarks and anchor navigation. */
-export const BaseBookmarkPlugin =
+export const BookmarkPlugin =
   /*#__PURE__*/
   definePlugin({
     build: ({ options }) => {

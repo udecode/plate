@@ -72,21 +72,21 @@ import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { commentsSetActive, commentsCreateThread } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
-  BaseDndPlugin,
+  DndPlugin,
   dndBlockActions,
   dndBlockSelection,
   dndInsertBlockBelow,
 } from 'platejs/dnd';
 import {
-  BaseLockPlugin,
+  LockPlugin,
   containsLocked,
   isLocked as plateIsLocked,
   isOwnLocked,
   lockNodes,
   unlockNodes,
 } from 'platejs/lock';
-import { BaseImagePlugin } from 'platejs/media';
-import { BaseMentionPlugin } from 'platejs/mention';
+import { ImagePlugin } from 'platejs/media';
+import { MentionPlugin } from 'platejs/mention';
 import {
   BoldPlugin,
   CodePlugin,
@@ -193,7 +193,7 @@ const readBlockSelection = (editor: Editor): NodeSelection | null => {
   const primary = readPrimaryBlock(editor);
 
   if (!primary) return null;
-  if (hasPlugin(editor, BaseDndPlugin)) {
+  if (hasPlugin(editor, DndPlugin)) {
     return dndBlockSelection(editor, primary);
   }
 
@@ -234,7 +234,7 @@ const readMobileBlockActions = (
       ? `${blocks.length} blocks`
       : formatBlockTypeLabel(primary);
 
-  if (hasPlugin(editor, BaseDndPlugin)) {
+  if (hasPlugin(editor, DndPlugin)) {
     const actions = dndBlockActions(editor, primary);
 
     return {
@@ -245,7 +245,7 @@ const readMobileBlockActions = (
       element: primary,
       keys: actions.keys,
       label,
-      lockInstalled: hasPlugin(editor, BaseLockPlugin),
+      lockInstalled: hasPlugin(editor, LockPlugin),
       lockState: actions.lockState,
       selection: actions.selection,
     };
@@ -253,10 +253,9 @@ const readMobileBlockActions = (
 
   const keys = transferNodes(editor, { node: primary });
   const selection = readBlockSelection(editor);
-  const locked =
-    hasPlugin(editor, BaseLockPlugin) && containsLocked(editor, keys);
+  const locked = hasPlugin(editor, LockPlugin) && containsLocked(editor, keys);
   const lockState: 'inherited' | 'none' | 'own' =
-    !hasPlugin(editor, BaseLockPlugin) || keys.length === 0
+    !hasPlugin(editor, LockPlugin) || keys.length === 0
       ? 'none'
       : keys.every((key) => plateIsLocked(editor, key))
         ? keys.some((key) => isOwnLocked(editor, key))
@@ -278,7 +277,7 @@ const readMobileBlockActions = (
     element: primary,
     keys,
     label,
-    lockInstalled: hasPlugin(editor, BaseLockPlugin),
+    lockInstalled: hasPlugin(editor, LockPlugin),
     lockState,
     selection,
   };
@@ -301,7 +300,7 @@ const moveCurrentBlock = (
 
 const insertBlockAfterElement = (editor: Editor, element: ElementNode) => {
   if (editor.state.readOnly) return;
-  if (hasPlugin(editor, BaseDndPlugin)) {
+  if (hasPlugin(editor, DndPlugin)) {
     dndInsertBlockBelow(editor, element);
 
     return;
@@ -398,7 +397,7 @@ function MobileMentionToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const installed = useEditorSelector(
-    (current) => hasPlugin(current, BaseMentionPlugin),
+    (current) => hasPlugin(current, MentionPlugin),
     { dependsOn: 'configuration' }
   );
 
@@ -445,7 +444,7 @@ const toImagePickerAccept = (accept: readonly string[] | null) => {
 function MobileImageToolbarButton() {
   const installed = useEditorSelector(
     (current) => ({
-      image: hasPlugin(current, BaseImagePlugin),
+      image: hasPlugin(current, ImagePlugin),
       upload: hasPlugin(current, UploadPlugin),
     }),
     {
@@ -518,9 +517,9 @@ function MobileImageToolbarButtonView({
             return;
           }
           if (hasPlugin(editor, MediaUrlPlugin)) {
-            openMediaUrlDialog(editor, BaseImagePlugin, { select: true });
+            openMediaUrlDialog(editor, ImagePlugin, { select: true });
           } else {
-            localUrlDialog.open(BaseImagePlugin, { select: true });
+            localUrlDialog.open(ImagePlugin, { select: true });
           }
         }}
       >
@@ -1091,7 +1090,7 @@ function MobileKeyboardToolbarButtons() {
       const keys = transferNodes(current, { node: primary });
       const isLocked =
         keys.length > 0 &&
-        hasPlugin(current, BaseLockPlugin) &&
+        hasPlugin(current, LockPlugin) &&
         containsLocked(current, keys);
 
       return {

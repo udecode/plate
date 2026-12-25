@@ -97,18 +97,18 @@ const editor = createEditor({
 
 ### Turn into toolbar button
 
-Add a structural action that calls `BaseColumnGroupPlugin` directly. Enable it only when exactly one eligible block outside a column is selected.
+Add a structural action that calls `ColumnGroupPlugin` directly. Enable it only when exactly one eligible block outside a column is selected.
 
 ```tsx
 import { hasPlugin } from 'platejs';
-import { BaseColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
+import { ColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
 
 const turnIntoItem = {
   icon: <Columns3Icon />,
   label: '3 columns',
   value: 'action_three_columns',
   onSelect: () => {
-    if (!hasPlugin(editor, BaseColumnGroupPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, ColumnGroupPlugin) || editor.state.readOnly) return;
 
     columnGroupToggle(editor, { columns: 3 });
   },

@@ -22,12 +22,12 @@ import {
   type Point,
   valueGet,
 } from '../../../core';
-import { readDOMSelectionRange } from '../../../dom';
 import {
   attachFragmentMetadataToHtml,
   encodeEditorFragment,
 } from '../../../dom/html-clipboard';
 import { writeDataTransferFragment } from '../../../dom/html-clipboard-write';
+import { readDOMSelectionRange } from '../../../dom/selection-writes';
 import { useLatestRef } from '../../../react/dom-state';
 import { assignRef } from '../../../react/plate-view-shared';
 import { EditorStatic } from '../../../static';

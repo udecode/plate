@@ -1,5 +1,5 @@
 import {
-  BaseParagraphPlugin,
+  ParagraphPlugin,
   type CodecEntry,
   definePlugin,
   docxRule,
@@ -23,7 +23,7 @@ export const CLAUSE_TYPE = 'clause' as const;
  */
 export const BaseClausePlugin = definePlugin({
   key: CLAUSE_TYPE,
-  requires: [BaseParagraphPlugin],
+  requires: [ParagraphPlugin],
   build: () => [
     schemaContribution(
       ({
@@ -35,7 +35,7 @@ export const BaseClausePlugin = definePlugin({
       }) => ({
         element: {
           content: plugins.blockContent({
-            default: BaseParagraphPlugin,
+            default: ParagraphPlugin,
             min: 1,
           }),
           properties: {

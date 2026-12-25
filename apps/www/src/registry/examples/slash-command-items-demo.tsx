@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import { PenLineIcon, ShieldCheckIcon } from 'lucide-react';
 import {
   blocksInsert,
-  type CanTransaction,
+  type EditorCanTransaction,
   childrenGet,
   type ElementNode,
   nodeSchema,
@@ -192,7 +192,7 @@ const heading = (level: number, text: string): ElementNode => ({
 
 /** Inserts the next unused record as a block and moves the caret below it. */
 const insertNext = (
-  tx: CanTransaction,
+  tx: EditorCanTransaction,
   type: string,
   records: ReadonlyArray<Readonly<Record<string, string>>>
 ) => {

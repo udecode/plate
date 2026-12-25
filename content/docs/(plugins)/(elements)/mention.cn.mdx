@@ -57,7 +57,7 @@ export const editor = createEditor({
 
 ### 添加静态渲染
 
-`mention-static` 使用 `BaseMentionPlugin` 和静态提及节点进行只读渲染。
+`mention-static` 使用 `MentionPlugin` 和静态提及节点进行只读渲染。
 
 <ComponentSource name="mention-static" />
 
@@ -67,11 +67,11 @@ export const editor = createEditor({
 
 | 层级 | 所有者 | 职责 |
 |------|--------|------|
-| `platejs/mention` | 包 | 导出 `BaseMentionPlugin`、`MentionInsertOptions`、`MentionDefinition`、`MentionElement` 和作用域提及更新。 |
+| `platejs/mention` | 包 | 导出 `MentionPlugin`、`MentionInsertOptions`、`MentionDefinition`、`MentionElement` 和作用域提及更新。 |
 | `platejs/mention` | 包 | 导出 `MentionPlugin`。 |
 | `platejs/react` | 包 | 导出 `useCombobox`，按输入触发打开弹出框。 |
 | `mention` | 注册表 | 组合 `MentionPlugin`、提及节点与弹出框。 |
-| `mention-static` | 注册表 | 导出 `BaseMentionPlugin.configure({ component: MentionElementStatic })`。 |
+| `mention-static` | 注册表 | 导出 `MentionPlugin.configure({ component: MentionElementStatic })`。 |
 | `mention` | 注册表 UI | 渲染提及原子节点、弹出框和示例条目。 |
 | `inline-combobox` | 注册表 UI | 渲染触发位置处的浮动列表框、分组、条目和空状态。 |
 | `platejs/markdown` | 包 | 将提及序列化为 `mention:` 链接并解析回提及节点。 |
@@ -189,9 +189,9 @@ const value = [
 
 | API | 包 | 用途 |
 |-----|----|------|
-| `BaseMentionPlugin` | `platejs/mention` | 无状态无头行内可标记 void 提及插件，提供插入和格式映射。 |
+| `MentionPlugin` | `platejs/mention` | 无状态无头行内可标记 void 提及插件，提供插入和格式映射。 |
 | `MentionInsertOptions` | `platejs/mention` | 扩展 `NodeInsertOptions`，增加 `trailingSpace?: boolean`。 |
-| `MentionDefinition`、`MentionElement` | `platejs/mention` | `BaseMentionPlugin` 派生的定义与元素类型。 |
+| `MentionDefinition`、`MentionElement` | `platejs/mention` | `MentionPlugin` 派生的定义与元素类型。 |
 | `MentionPlugin` | `platejs/mention` | React 提及插件。 |
 | `mentionInsert(target, { ref, label? }, options?)` | `platejs/mention` | 在当前选区（或 `options.at`）插入提及节点；当 `options.trailingSpace` 为 `true` 且位于块末尾时追加空格。 |
 | `useCombobox` | `platejs/react` | 在输入 `@` 时打开弹出框并完成查询替换。 |

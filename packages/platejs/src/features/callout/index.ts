@@ -8,7 +8,6 @@ import {
   type Editor,
   type EditorJsonValue,
   type ElementNode,
-  escapeHtmlAttr,
   htmlRule,
   InsertBreak,
   isElementNode,
@@ -38,6 +37,7 @@ import {
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
+import { escapeHtmlAttr } from '../../core/render-values';
 import {
   resolveEditorFromTarget,
   runBlockUpdate,
@@ -63,7 +63,7 @@ export interface CalloutElement extends ElementNode {
 }
 
 /** Configuration options for the callout plugin. */
-export interface BaseCalloutPluginOptions {
+export interface CalloutPluginOptions {
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }
@@ -326,7 +326,7 @@ function prepareCalloutHtmlDocument({ document }: { document: Document }) {
   }
 }
 
-const defaultCalloutOptions: BaseCalloutPluginOptions = {};
+const defaultCalloutOptions: CalloutPluginOptions = {};
 
 const isCalloutPathLocked = (
   editor: Editor,
@@ -668,9 +668,9 @@ const unwrapCalloutOnBackwardDelete = (
 };
 
 /** Headless plugin providing callout block nodes, commands, and codecs. */
-export const BaseCalloutPlugin =
+export const CalloutPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<BaseCalloutPluginOptions>({
+  defineBuiltinPlugin<CalloutPluginOptions>({
     build: ({ options }) => [
       nodeSchema(
         {
@@ -889,5 +889,3 @@ export const BaseCalloutPlugin =
     key: 'callout',
     options: defaultCalloutOptions,
   });
-
-export { BaseCalloutPlugin as CalloutPlugin };

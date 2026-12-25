@@ -1,9 +1,9 @@
 import { cn } from 'cn';
-import { BaseMentionPlugin } from 'platejs/mention';
+import { MentionPlugin } from 'platejs/mention';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function MentionElementStatic(
-  props: EditorElementProps<typeof BaseMentionPlugin> & {
+  props: EditorElementProps<typeof MentionPlugin> & {
     prefix?: string;
   }
 ) {
@@ -39,7 +39,7 @@ export function MentionElementStatic(
 }
 
 export const BaseMentionKit = [
-  BaseMentionPlugin.configure({
+  MentionPlugin.configure({
     component: MentionElementStatic,
   }),
 ];

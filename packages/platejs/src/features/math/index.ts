@@ -8,10 +8,8 @@ import {
   docxRule,
   type Editor,
   type ElementNode,
-  escapeHtmlText,
   hasPlugin,
   htmlRule,
-  htmlSerialize,
   inputRuleFacet,
   InsertText,
   isContentSlice,
@@ -42,7 +40,9 @@ import {
   textString,
   type Transaction,
 } from '../../core';
+import { htmlSerialize } from '../../core/api-html';
 import { defineBuiltinPlugin } from '../../core/plugin';
+import { escapeHtmlText } from '../../core/render-values';
 import {
   resolveEditorFromTarget,
   runBlockUpdate,
@@ -921,122 +921,116 @@ export const MathPlugin = defineBuiltinPlugin<EquationPluginOptions>({
   key: 'equation',
   options: defaultEquationOptions,
 });
-
-export { MathPlugin as BaseEquationPlugin };
-
 /** Headless plugin providing inline math equation void elements. */
-export const BaseInlineEquationPlugin =
-  defineBuiltinPlugin<EquationPluginOptions>({
-    build: ({ options }) => [
-      provide(lifecycleFacet, {
-        key: 'inlineEquation',
-        mount: ({ editor }) => installEquationHtmlRuntime(editor),
-      }),
-      provide(dataTransferFormatFacet, EQUATION_HTML_TRANSFER_FORMAT as any),
-      nodeSchema(
-        {
-          inline: true,
+export const InlineEquationPlugin = defineBuiltinPlugin<EquationPluginOptions>({
+  build: ({ options }) => [
+    provide(lifecycleFacet, {
+      key: 'inlineEquation',
+      mount: ({ editor }) => installEquationHtmlRuntime(editor),
+    }),
+    provide(dataTransferFormatFacet, EQUATION_HTML_TRANSFER_FORMAT as any),
+    nodeSchema(
+      {
+        inline: true,
+        properties: { latex: LATEX_STRING_PROP },
+        type: 'inlineEquation',
+        void: true,
+      },
+      'inlineEquation'
+    ),
+    schemaContribution(
+      {
+        element: {
           properties: { latex: LATEX_STRING_PROP },
-          type: 'inlineEquation',
-          void: true,
+          void: 'inline',
         },
-        'inlineEquation'
-      ),
-      schemaContribution(
-        {
-          element: {
-            properties: { latex: LATEX_STRING_PROP },
-            void: 'inline',
+      },
+      'inlineEquation'
+    ),
+    provide(domElementSpecFacet, {
+      renderer: (el) => {
+        const latex = readEquationLatex(el);
+        return {
+          attrs: {
+            'data-editor-html-equation': '',
+            'data-editor-html-equation-latex': latex,
+            'data-tex': latex,
           },
-        },
-        'inlineEquation'
-      ),
-      provide(domElementSpecFacet, {
-        renderer: (el) => {
-          const latex = readEquationLatex(el);
-          return {
-            attrs: {
-              'data-editor-html-equation': '',
-              'data-editor-html-equation-latex': latex,
-              'data-tex': latex,
-            },
-            tag: 'span',
-            void: true,
-          };
-        },
+          tag: 'span',
+          void: true,
+        };
+      },
+      type: 'inlineEquation',
+    }),
+    docxRule('inlineEquation', {
+      decode: ({ node }: { readonly node: { readonly latex: string } }) => ({
+        children: [{ text: '' }],
+        latex: node.latex,
         type: 'inlineEquation',
       }),
-      docxRule('inlineEquation', {
-        decode: ({ node }: { readonly node: { readonly latex: string } }) => ({
-          children: [{ text: '' }],
-          latex: node.latex,
-          type: 'inlineEquation',
-        }),
-        encode: ({ node }: { readonly node: EquationElement }) => {
-          const latex = readEquationLatex(node);
-          return latex
-            ? { kind: 'inlineEquation', latex }
-            : {
-                children: [
-                  {
-                    kind: 'text',
-                    placeholder: 'equation',
-                    text: '[equation]',
-                  },
-                ],
-                kind: 'paragraph',
-              };
-        },
-        node: 'inlineEquation',
-      } as unknown as CodecEntry),
-      htmlRule('inlineEquation', {
-        decode: decodeEquationHtmlElement,
-        match: [
-          { attributes: { 'data-editor-html-equation': true } },
-          { tag: 'math' },
-        ],
-        priority: 11,
-        serialize: (node: EquationElement) =>
-          serializeEquationNodeHtml(readEquationLatex(node), false),
-      } as unknown as CodecEntry),
-      markdownRule('inlineEquation', {
-        decode: ({ node }: { readonly node: { readonly value: string } }) => ({
-          children: [{ text: '' }],
-          latex: node.value,
-          type: 'inlineEquation',
-        }),
-        encode: ({
-          node,
-          preserve,
-        }: {
-          readonly node: EquationElement;
-          readonly preserve?: (...keys: readonly string[]) => void;
-        }) => {
-          preserve?.('latex');
-          return { type: 'inlineMath', value: readEquationLatex(node) };
-        },
-        node: 'inlineMath',
-      } as unknown as CodecEntry),
-      plainTextRule('inlineEquation', {
-        encode: ({ node }: { readonly node: EquationElement }) =>
-          readEquationLatex(node),
-      } as unknown as CodecEntry),
-      provide(renderStaticFacet, {
-        options,
-        render: (node) => {
-          const latex = readEquationLatex(node);
-          return `<span data-inline-equation="true">${escapeHtmlText(latex)}</span>`;
-        },
+      encode: ({ node }: { readonly node: EquationElement }) => {
+        const latex = readEquationLatex(node);
+        return latex
+          ? { kind: 'inlineEquation', latex }
+          : {
+              children: [
+                {
+                  kind: 'text',
+                  placeholder: 'equation',
+                  text: '[equation]',
+                },
+              ],
+              kind: 'paragraph',
+            };
+      },
+      node: 'inlineEquation',
+    } as unknown as CodecEntry),
+    htmlRule('inlineEquation', {
+      decode: decodeEquationHtmlElement,
+      match: [
+        { attributes: { 'data-editor-html-equation': true } },
+        { tag: 'math' },
+      ],
+      priority: 11,
+      serialize: (node: EquationElement) =>
+        serializeEquationNodeHtml(readEquationLatex(node), false),
+    } as unknown as CodecEntry),
+    markdownRule('inlineEquation', {
+      decode: ({ node }: { readonly node: { readonly value: string } }) => ({
+        children: [{ text: '' }],
+        latex: node.value,
         type: 'inlineEquation',
       }),
-      ...buildMathCommandOverrides(),
-      ...(options.inputRules ?? []).map((rule) =>
-        provide(inputRuleFacet, rule)
-      ),
-    ],
-    key: 'inlineEquation',
-    options: defaultEquationOptions,
-  });
+      encode: ({
+        node,
+        preserve,
+      }: {
+        readonly node: EquationElement;
+        readonly preserve?: (...keys: readonly string[]) => void;
+      }) => {
+        preserve?.('latex');
+        return { type: 'inlineMath', value: readEquationLatex(node) };
+      },
+      node: 'inlineMath',
+    } as unknown as CodecEntry),
+    plainTextRule('inlineEquation', {
+      encode: ({ node }: { readonly node: EquationElement }) =>
+        readEquationLatex(node),
+    } as unknown as CodecEntry),
+    provide(renderStaticFacet, {
+      options,
+      render: (node) => {
+        const latex = readEquationLatex(node);
+        return `<span data-inline-equation="true">${escapeHtmlText(latex)}</span>`;
+      },
+      type: 'inlineEquation',
+    }),
+    ...buildMathCommandOverrides(),
+    ...(options.inputRules ?? []).map((rule) => provide(inputRuleFacet, rule)),
+  ],
+  key: 'inlineEquation',
+  options: defaultEquationOptions,
+});
 
 const createInlineMathRule = (
   opts?: Readonly<Record<string, unknown>>
@@ -1120,7 +1114,4 @@ export const MathRules = Object.freeze({
   },
 });
 
-export {
-  MathPlugin as EquationPlugin,
-  BaseInlineEquationPlugin as InlineEquationPlugin,
-};
+export { MathPlugin as EquationPlugin };

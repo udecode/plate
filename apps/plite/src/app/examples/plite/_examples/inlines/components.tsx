@@ -1,5 +1,5 @@
 import {
-  type RenderElementProps,
+  type EditorElementProps,
   useEditor,
   useEditorSelector,
   useElementSelected,
@@ -31,7 +31,7 @@ export const LinkComponent = ({
   attributes,
   children,
   element,
-}: RenderElementProps<LinkElement>) => {
+}: EditorElementProps<LinkElement>) => {
   const selected = useElementSelected();
   const safeUrl = useMemo(() => {
     let parsedUrl: URL | null = null;
@@ -65,7 +65,7 @@ export const LinkComponent = ({
 export const EditableButtonComponent = ({
   attributes,
   children,
-}: RenderElementProps<ButtonElement>) => (
+}: EditorElementProps<ButtonElement>) => (
   /*
       This is a span with button-like CSS rather than a native button.
       Chrome and Safari handle display:inline-block poorly inside
@@ -88,7 +88,7 @@ export const EditableButtonComponent = ({
 export const BadgeComponent = ({
   attributes,
   children,
-}: RenderElementProps<BadgeElement>) => {
+}: EditorElementProps<BadgeElement>) => {
   const selected = useElementSelected();
 
   return (

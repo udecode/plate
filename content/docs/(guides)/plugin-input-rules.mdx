@@ -524,7 +524,7 @@ group.
 
 ```tsx showLineNumbers
 import {
-  BaseListPlugin,
+  ListPlugin,
   defineInputRule,
   matchBlockStart,
   type InsertTextInputRuleReadContext, pathParent, textDelete } from 'platejs';
@@ -539,7 +539,7 @@ export const BulletedListRules = {
     priority?: number;
     variant?: '*' | '-';
   } = {}) =>
-    defineInputRule(BaseListPlugin, {
+    defineInputRule(ListPlugin, {
       target: 'insertText',
       trigger: [' ', '\u00A0'],
       enabled,
@@ -574,7 +574,7 @@ typed. This holds for typed text, Enter and pasted data alike, and a rule
 cannot opt back in through `enabled` or `resolve`.
 
 No typing or break rule runs either while a collapsed caret sits inside an
-inline code mark (`BaseCodePlugin`). Pasting a URL over selected inline code
+inline code mark (`CodePlugin`). Pasting a URL over selected inline code
 still wraps that selection in a link, and outer formatting such as `` **a `c` b** ``
 or smart quotes around inline code still apply across the code span.
 
@@ -852,14 +852,14 @@ function createBlockFenceInputRule<TMatch>(config: {
 
 ```ts
 import {
-  BaseCodeBlockPlugin,
+  CodeBlockPlugin,
   createBlockFenceInputRule,
   nodesReplace,
   pluginElementType,
 } from 'platejs';
 
 createBlockFenceInputRule({
-  block: BaseCodeBlockPlugin,
+  block: CodeBlockPlugin,
   fence: '```',
   on: 'match',
   apply: ({ editor, tx }, match) => {
@@ -870,7 +870,7 @@ createBlockFenceInputRule({
     nodesReplace(
       tx,
       {
-        type: pluginElementType(editor, BaseCodeBlockPlugin),
+        type: pluginElementType(editor, CodeBlockPlugin),
         children: [{ text: '' }],
       },
       at ? { at } : undefined
@@ -927,8 +927,8 @@ needs overriding.
 A plugin point that takes a literal element type (`{ element }`) or mark key
 (`{ mark }`). While the selection is inside a contributed element, no input
 rule runs for any target. While a collapsed caret sits inside a contributed
-mark, no `insertText` or `insertBreak` rule runs. `BaseCodeBlockPlugin`
-contributes `{ element: context.schema.type }`, and `BaseCodePlugin`
+mark, no `insertText` or `insertBreak` rule runs. `CodeBlockPlugin`
+contributes `{ element: context.schema.type }`, and `CodePlugin`
 contributes `{ mark: context.schema.key }`.
 
 ```ts

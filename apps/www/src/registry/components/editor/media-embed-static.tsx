@@ -1,5 +1,5 @@
 import {
-  type BaseMediaEmbedPlugin,
+  type MediaEmbedPlugin,
   type MediaEmbedProvider,
   parseMediaEmbedUrl,
 } from 'platejs/media';
@@ -85,7 +85,7 @@ export const getMediaEmbedAspectClass = (provider: MediaEmbedProvider) => {
 };
 
 export function MediaEmbedElementStatic(
-  props: EditorElementProps<typeof BaseMediaEmbedPlugin>
+  props: EditorElementProps<typeof MediaEmbedPlugin>
 ) {
   const { url, width } = props.element;
   const textAlign = getMediaTextAlign(props.element);

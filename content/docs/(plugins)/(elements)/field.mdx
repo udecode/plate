@@ -61,7 +61,7 @@ const editor = useCreateEditor({
 
 ### Add the insert menu
 
-`FieldToolbarButton` inserts a field of each kind. A new field takes the role of the document's first field, or `signer` in a document with no field. When `BaseFieldPlugin` is installed and `fillRole` is `null`, `@plate/slash` also exposes a **Fields** group (`Signature field`, `Initials field`, `Text field`, `Number field`, `Date field`, `Checkbox field`, `Choice field`, and `Multiple choice field`) that inserts with the same default role.
+`FieldToolbarButton` inserts a field of each kind. A new field takes the role of the document's first field, or `signer` in a document with no field. When `FieldPlugin` is installed and `fillRole` is `null`, `@plate/slash` also exposes a **Fields** group (`Signature field`, `Initials field`, `Text field`, `Number field`, `Date field`, `Checkbox field`, `Choice field`, and `Multiple choice field`) that inserts with the same default role.
 
 <ComponentSource name="field-toolbar-button" />
 
@@ -146,7 +146,7 @@ const editor = useCreateEditor({
 });
 ```
 
-`readFields` from `platejs/field` inspects every well-formed field in a saved template or document without creating an editor, and `BaseFieldPlugin` runs headless when you need commands or format serialization on a server:
+`readFields` from `platejs/field` inspects every well-formed field in a saved template or document without creating an editor, and `FieldPlugin` runs headless when you need commands or format serialization on a server:
 
 ```ts
 import type { EditorDocumentValue, Value } from 'platejs';
@@ -184,7 +184,7 @@ A field sits inside a paragraph, like a date or a mention.
 
 | Property | Type | Notes |
 |----------|------|-------|
-| `type` | `'field'` | Inline void element owned by `BaseFieldPlugin`. |
+| `type` | `'field'` | Inline void element owned by `FieldPlugin`. |
 | `fieldId` | `string` | Unique in the document. A new field gets a random `nanoid`. |
 | `kind` | `FieldKind` | `'text'`, `'number'`, `'date'`, `'checkbox'`, `'choice'`, `'multiple'`, `'signature'` or `'initials'`. Required. |
 | `role` | `string` | The role that fills the field, such as `'tenant'`. Required. |
@@ -254,7 +254,7 @@ Each field of a name whose fields hold different values reads `answer-conflict`.
 `insert` takes a field's settings and returns its new `fieldId`. Its second argument takes node insert options, such as `at` and `select`.
 
 ```tsx
-import { BaseFieldPlugin, fieldInsert } from 'platejs/field';
+import { FieldPlugin, fieldInsert } from 'platejs/field';
 
 const fieldId = fieldInsert(editor, {
   kind: 'text',
@@ -345,7 +345,7 @@ A list folds its tests over three states: holds, fails and waits.
 `read.conditionTargets(fieldId)` returns, in document order, every other field with no path of conditions leading back to `fieldId`, plus every field the condition already names (the field itself included when a test names it). An id that names no field returns an empty list.
 
 ```tsx
-import { BaseFieldPlugin, fieldConditionTargets, fieldList, fieldRead } from 'platejs/field';
+import { FieldPlugin, fieldConditionTargets, fieldList, fieldRead } from 'platejs/field';
 const tenant = fieldRead(editor, tenantId);
 const broken = fieldList(editor).filter((field) => field.problems.length > 0);
 const skipped = fieldList(editor).filter((field) => field.applies === false);
@@ -420,7 +420,7 @@ While a role is set:
 - The editor refuses a local commit that writes anything besides a fitting or cleared answer on the role's fields. Typing, paste, cut, a drop, Enter and AI writes change nothing. A refused update throws nothing to its caller and changes nothing.
 - Selection, state fields without `persist` and effects that neither persist nor sync to peers pass, so a person can still select and copy.
 - Undo and redo take back only the role's own answers. Undo stops at the first step that changed anything else, such as the author's edit, and returns `{ reason, status: 'blocked' }`. The first answer after a switch starts a new undo step isolated from earlier edits, and continuous typing within the normal history merge window merges into that single undo step.
-- When `BaseLockPlugin` locks a clause while authoring (`fillRole: null`), clicking a field inside the locked section opens the answer popover so its value can still be filled while the surrounding clause and field settings stay locked.
+- When `LockPlugin` locks a clause while authoring (`fillRole: null`), clicking a field inside the locked section opens the answer popover so its value can still be filled while the surrounding clause and field settings stay locked.
 - A document replacement, such as `tx.value.replace` or loading another template, is refused, and so is a plugin reconfiguration. Load the template and configure plugins before you set the role, or clear the role first.
 - A comment lands, because creating its thread is a local effect. Your app decides whether people may comment in a fill view. The comment adds an undo step, and undo stops at that step, so the answers before the comment can no longer be undone.
 
@@ -540,7 +540,7 @@ In a lease whose `app` role holds fields named `address` and `rent`, and whose t
 ```ts
 import {
   applyFieldValues,
-  BaseFieldPlugin,
+  FieldPlugin,
   fieldSubmission,
   readFieldAnswers,
   startFieldValues, fieldGetSubmission } from 'platejs/field';
@@ -676,7 +676,7 @@ The reader needs `kind`, `label` and `role`, drops a malformed condition while k
 
 ## Word
 
-Word has no field element. Word export writes each field's answer as text, a choice as its option's label, a `multiple` field as its selected options' labels joined by a comma, or the label in brackets when the field has no answer. Headless export keeps the answers directly through `BaseFieldPlugin`'s `formats.docx` mapping.
+Word has no field element. Word export writes each field's answer as text, a choice as its option's label, a `multiple` field as its selected options' labels joined by a comma, or the label in brackets when the field has no answer. Headless export keeps the answers directly through `FieldPlugin`'s `formats.docx` mapping.
 
 ```tsx
 import { exportDocx } from 'platejs/docx';

@@ -5,11 +5,7 @@ import {
   selectionSet,
   writeClipboardSelection,
 } from 'platejs';
-import type {
-  DOMCoverageCopyPolicy,
-  DOMCoverageSelectionPolicy,
-} from 'platejs/dom';
-import { EditorContent, useEditor } from 'platejs/react';
+import { PlateView, useEditor } from 'platejs/react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -28,6 +24,8 @@ import { HIDDEN_CONTENT_STAGES } from './blocks';
 import {
   HIDDEN_CONTENT_DOM_SPEC,
   HiddenBlocksContext,
+  type DOMCoverageCopyPolicy,
+  type DOMCoverageSelectionPolicy,
   type HiddenBlocksState,
   copyPolicyOptions,
   hiddenContentQueryParsers,
@@ -269,7 +267,7 @@ export const HiddenContentBlocksContent = () => {
           </CardContent>
         </Card>
 
-        <EditorContent
+        <PlateView
           aria-label="Hidden content blocks editor"
           className="min-h-[220px] rounded-lg border border-border bg-background p-3"
           id="hidden-content-blocks-editor"

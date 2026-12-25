@@ -2,7 +2,7 @@
 
 import { RadicalIcon } from 'lucide-react';
 import { hasPlugin } from 'platejs';
-import { BaseInlineEquationPlugin, inlineEquationInsert } from 'platejs/math';
+import { InlineEquationPlugin, inlineEquationInsert } from 'platejs/math';
 import { useEditor, useEditorReadOnly } from 'platejs/react';
 import * as React from 'react';
 
@@ -13,7 +13,7 @@ export function InlineEquationToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  if (!hasPlugin(editor, BaseInlineEquationPlugin)) return null;
+  if (!hasPlugin(editor, InlineEquationPlugin)) return null;
 
   return (
     <ToolbarButton

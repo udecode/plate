@@ -58,13 +58,13 @@ editor.update((tx) => {
 
 ## 渲染根
 
-当一个 React 树渲染命名根时，向 `EditorContent` 传入 `root`。
+当一个 React 树渲染命名根时，向 `PlateView` 传入 `root`。
 
 ```tsx
 <EditorRoot editor={editor}>
-  <EditorContent aria-label="Header" root="header" />
-  <EditorContent aria-label="Body" />
-  <EditorContent aria-label="Footer" root="footer" />
+  <PlateView aria-label="Header" root="header" />
+  <PlateView aria-label="Body" />
+  <PlateView aria-label="Footer" root="footer" />
 </EditorRoot>
 ```
 
@@ -75,12 +75,12 @@ const chrome = useRootChrome("header");
 
 return (
   <section {...chrome.props}>
-    <EditorContent root="header" />
+    <PlateView root="header" />
   </section>
 );
 ```
 
-将 `useRootEditor(root)` 与 `useEditorSelector(rootEditor, selector, options?)` 配合使用，可让 UI 只读取单个根，而无需订阅编辑器的每一次变更。对于必须针对特定根执行的命令，请使用 `useRootEditor(root)`。当 `EditorContent` 显示该根时，其 DOM 辅助函数调用（如 `focusEditor`、`toDOMNode`）会在与命令相同的根视图中运行。[视图](/docs/api/dom#views)列出了在其他位置运行的调用，以及 `createEditor` 返回的编辑器如何选择视图。
+将 `useRootEditor(root)` 与 `useEditorSelector(rootEditor, selector, options?)` 配合使用，可让 UI 只读取单个根，而无需订阅编辑器的每一次变更。对于必须针对特定根执行的命令，请使用 `useRootEditor(root)`。当 `PlateView` 显示该根时，其 DOM 辅助函数调用（如 `focusEditor`、`toDOMNode`）会在与命令相同的根视图中运行。[视图](/docs/api/dom#views)列出了在其他位置运行的调用，以及 `createEditor` 返回的编辑器如何选择视图。
 
 ## 内容根 [#content-roots]
 
@@ -205,7 +205,8 @@ const CanvasPlugin = definePlugin({ key: 'canvas', build() { return [schemaContr
 插件可以在写入应用之前拒绝针对其自身所属元素的类型变更、包裹（wrap）或解包（unwrap）操作。贡献一个 `nodeWriteVeto`，并对要拒绝的写入返回 `true`：
 
 ```tsx
-import { definePlugin, nodeWriteVeto } from 'platejs';
+import { definePlugin } from 'platejs';
+import { nodeWriteVeto } from 'platejs/core';
 
 const SyncedBlockGuardPlugin = definePlugin({ key: 'syncedBlockGuard', build() { return []; } });
 ```
@@ -226,7 +227,7 @@ const SyncedBlock = ({ attributes, element, slots }) => (
 );
 ```
 
-在可编辑区域中按下撤销或重做快捷键时，如果创建该步骤的视图显示了同一个 `<EditorContent>` 内的另一个根，焦点会移动到该视图。例如在两个同步块副本中的第二个副本内输入文字，点击页面后再按 Mod+Z，焦点会回到第二个副本，光标也会回到输入之前的位置。当创建该步骤的视图已不存在、被隐藏或处于只读状态，当该视图位于 `<EditorContent>` 之外，或当该步骤的选区跨越了两个视图时，焦点会停留在按键所在的位置。对于插件历史效果在重放之后才完成结算的步骤（例如创建评论串），焦点同样不会移动。来自 `useEditorHistory` 的历史控件、绑定到历史记录的外部控件以及浏览器句柄的 `undo()`，都不会将焦点移动到创建该步骤的视图。
+在可编辑区域中按下撤销或重做快捷键时，如果创建该步骤的视图显示了同一个 `<PlateView>` 内的另一个根，焦点会移动到该视图。例如在两个同步块副本中的第二个副本内输入文字，点击页面后再按 Mod+Z，焦点会回到第二个副本，光标也会回到输入之前的位置。当创建该步骤的视图已不存在、被隐藏或处于只读状态，当该视图位于 `<PlateView>` 之外，或当该步骤的选区跨越了两个视图时，焦点会停留在按键所在的位置。对于插件历史效果在重放之后才完成结算的步骤（例如创建评论串），焦点同样不会移动。来自 `useEditorHistory` 的历史控件、绑定到历史记录的外部控件以及浏览器句柄的 `undo()`，都不会将焦点移动到创建该步骤的视图。
 
 当根中的块作为整体对象被选中时（例如画板中的图形），可以将焦点交给根自身的元素而非其可编辑区域。传入指向该元素的 ref 作为 `nodeSelectionFocus`，并为该元素设置 `contentEditable={false}`。当编辑器将焦点移入该根时（例如在撤销之后、点击选中根中的对象时，或调用 `focusEditor(editor)` 时），该元素会获得焦点。仅当根中未显示任何范围选区，且根自身的选区为空或为其顶层块的节点选区时，它才会获得焦点。当光标位于其他根期间该根保留了节点选区，一旦该元素持有焦点，该节点选区就会重新成为当前选区，从而使该元素处理的按键作用于它。如果该元素的焦点处理器将焦点留在其他元素上、请求将焦点移至别处或修改了选区，则该节点选区不会恢复。在更新或读取回调内部发起的焦点调用会改为聚焦可编辑区域。请确保该元素在多次渲染之间保持挂载；如果焦点调用之后的渲染替换了它，焦点将回落到页面上。继承了可编辑属性的元素会触发可编辑区域自身的焦点处理器，这在 Firefox 中会将焦点移回可编辑区域。除非该元素本身是控件（例如按钮），否则编辑器不会从中读取按键，因此它必须自行处理所需按键，例如通过 `useEditorHistory` 的 `onKeyDown` 处理撤销与重做。当创建步骤的视图或按下按键的视图渲染在传入了 `nodeSelectionFocus` 的槽位内时，撤销或重做按键会将焦点留在按键按下的位置。因此，在文档中按下撤销来撤销画板上的步骤时，焦点和光标仍留在文档中；在画板上按下撤销来撤销文档中的步骤时，焦点和光标仍留在画板上。
 

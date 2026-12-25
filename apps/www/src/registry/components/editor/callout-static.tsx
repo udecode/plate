@@ -6,7 +6,7 @@ import {
   StickyNoteIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { BaseCalloutPlugin } from 'platejs/callout';
+import { CalloutPlugin } from 'platejs/callout';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
@@ -87,7 +87,7 @@ const VARIANT_BY_NAME = new Map<string, CalloutStaticVariant>([
 export function CalloutElementStatic({
   children,
   ...props
-}: EditorElementProps<typeof BaseCalloutPlugin>) {
+}: EditorElementProps<typeof CalloutPlugin>) {
   const { element } = props;
   const variant = element.variant
     ? VARIANT_BY_NAME.get(element.variant)
@@ -158,7 +158,7 @@ export function CalloutElementStatic({
 }
 
 export const BaseCalloutKit = [
-  BaseCalloutPlugin.configure({
+  CalloutPlugin.configure({
     component: CalloutElementStatic,
   }),
 ];

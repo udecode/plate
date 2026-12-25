@@ -1,14 +1,10 @@
-import {
-  HtmlPlugin,
-  MoveSelection,
-  rangeIsCollapsed,
-  selectionGet,
-} from 'platejs';
+import { MoveSelection, rangeIsCollapsed, selectionGet } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import * as PliteReact from 'platejs/react';
-import { EditorContent, nodeViews, useCreateEditor } from 'platejs/react';
+import { PlateView, nodeViews, useCreateEditor } from 'platejs/react';
 import type React from 'react';
 
 import { Toolbar } from './components';
@@ -109,7 +105,7 @@ const InlinesExample = () => {
         <RemoveLinkButton />
         <ToggleEditableButtonButton />
       </Toolbar>
-      <EditorContent
+      <PlateView
         onKeyDown={onKeyDown}
         placeholder="Enter some text..."
         domSpec={{

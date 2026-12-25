@@ -4,8 +4,8 @@ import {
   isElementNode,
   isTextNode,
   sameValue,
-  sanitizeUrl,
 } from '../core';
+import { sanitizeUrl } from '../core/render-spec';
 import { htmlInlineMarks } from './html-inline-style';
 import {
   type BaseHtmlCodecDescriptor,

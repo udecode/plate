@@ -98,7 +98,7 @@ Import core and standard plugins from `platejs` or `platejs/react`, and feature 
 
 import {
   BoldPlugin,
-  EditorContent,
+  PlateView,
   EditorRoot,
   ItalicPlugin,
   UnderlinePlugin,
@@ -115,7 +115,7 @@ export function HeadlessEditor() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent placeholder="Type here..." />
+      <PlateView placeholder="Type here..." />
     </EditorRoot>
   );
 }

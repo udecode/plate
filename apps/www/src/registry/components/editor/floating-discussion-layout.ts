@@ -18,7 +18,7 @@ import {
   authoredViewBlocks,
 } from 'platejs/authored';
 import {
-  type BaseCommentsPlugin,
+  type CommentsPlugin,
   commentsAttachment,
   commentsGetSnapshot,
   commentsGetThreads,
@@ -47,7 +47,7 @@ export type FloatingDiscussionCardPosition = Readonly<{
   top: number;
 }>;
 
-export type FloatingDiscussionPluginRef = typeof BaseCommentsPlugin;
+export type FloatingDiscussionPluginRef = typeof CommentsPlugin;
 
 export type FloatingDiscussionColumnMetrics = Readonly<{
   containerClientWidth?: number;
@@ -521,7 +521,7 @@ export type FloatingDiscussionEditorLike = Reader;
 
 export type ReadFloatingDiscussionItemsOptions = Readonly<{
   authoredPlugin?: typeof AuthoredPlugin;
-  commentsPlugin: typeof BaseCommentsPlugin;
+  commentsPlugin: typeof CommentsPlugin;
   includeSuggestions?: boolean;
   visibleThreadIds?: readonly string[];
 }>;

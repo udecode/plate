@@ -184,10 +184,10 @@ import {
   property,
   provide,
   schema,
-  schemaContribution,
-  target,
+  schemaContribution
 } from 'platejs';
 import { definePlugin } from 'platejs/react';
+import { target } from 'platejs/core';
 
 const TextAlignPlugin = definePlugin({
   key: 'textAlign',
@@ -357,11 +357,11 @@ See [Plugin Context](/docs/plugin-context) and [Editor Methods](/docs/editor-met
 Declare required plugins in `requires` with their plugin handles. Plate installs the dependency graph recursively, deduplicates plugins by `key`, and loads dependencies before their dependents.
 
 ```ts
-import { BaseParagraphPlugin, definePlugin } from 'platejs';
+import { ParagraphPlugin, definePlugin } from 'platejs';
 
 const MyPlugin = definePlugin({
   key: 'myPlugin',
-  requires: [BaseParagraphPlugin],
+  requires: [ParagraphPlugin],
   build: () => [],
 });
 ```
@@ -408,13 +408,13 @@ Use `requires` for a real installation requirement. Competing shortcuts, input r
 Configure `decorate.attributes` in the copied feature file. The existing `read` keeps ownership of ranges and semantic markers, and `observe` keeps ownership of invalidation.
 
 ```tsx
-import { BaseFindPlugin } from 'platejs/find';
+import { FindPlugin as CoreFindPlugin } from 'platejs/find';
 import { withReactExtensions } from 'platejs/react';
 import { provide, decorationFacet } from 'platejs';
 
-const FindPlugin = withReactExtensions(BaseFindPlugin, () => [provide(decorationFacet, { decorate: {
+const FindPlugin = withReactExtensions(CoreFindPlugin, () => [provide(decorationFacet, { decorate: {
     attributes: { className: 'rounded-sm bg-yellow-200' },
-  }, pluginKey: BaseFindPlugin.key })]);
+  }, pluginKey: CoreFindPlugin.key })]);
 ```
 
 Use a pure callback for per-range presentation. It receives the inferred plugin context, `entry`, and `decoration`. `null` clears inherited presentation. Classes concatenate and styles merge shallowly; later attributes win other collisions. Keep feature selectors out of shared `Editor` skins. See the [decoration API](/docs/api/core/plate-plugin#properties-attrs-decorate).

@@ -30,11 +30,11 @@ Suggestion 是 authored change 上的行为和展示层。它不会定义另一�
 `AuthoredPlugin` 在每个 transaction 中从 Plate editor 的 `userId` 解析一次作者：
 
 ```tsx title="editor.ts" showLineNumbers
-import { BaseParagraphPlugin, createEditor } from "platejs";
+import { ParagraphPlugin, createEditor } from "platejs";
 import { AuthoredPlugin, authoredChanges } from "platejs/authored";
 
 const editor = createEditor({
-  plugins: [BaseParagraphPlugin, AuthoredPlugin],
+  plugins: [ParagraphPlugin, AuthoredPlugin],
   initialValue: [
     { type: "paragraph", children: [{ text: "Review this sentence." }] },
   ],
@@ -85,9 +85,9 @@ ai.update((tx) => {
 
 通过 `ai` 记录的每个 change 的 `authorId` 都是 `'ai'`，`ai.userId` 也读取 `'ai'`。通过 `ai` 创建的评论记录同一作者。从 `ai` 创建或投影出的视图沿用其作者，除非自己指定作者。编辑器本身和没有 `authorId` 的视图仍使用编辑器用户。通过 `ai` 调用 `withdraw` 只能撤回作者为 `'ai'` 的 change。在同一选项中加上 `authored: { intent: "propose" }`，即可把经过该视图的每次写入都记录为 proposal。
 
-`authorId` 在视图生命周期内固定。它必须是不含 NUL 字符的非空字符串；其他值会让 `createEditorView` 抛出错误。
+`authorId` 在视图生命周期内固定。它必须是不含 NUL 字符的非空字符串；其他值会让 `createView` 抛出错误。
 
-对于不受信任的工具或无头代理，请在 `createEditorView(editor, { authorId: "ai", writePolicy: "propose-only" })` 中传入 `writePolicy: "propose-only"`。`propose-only` 视图只能无头使用（挂载到 `EditorRoot` 会抛出错误），在派生视图中单调继承策略和作者，不把写入记入人工撤销历史，并以 `{ reason: "write-policy", operation }` 拒绝 `setView`、`decide` 以及直接的非 proposal 写入（例如 record、root、annotation、field 或插件修改）。
+对于不受信任的工具或无头代理，请在 `createView(editor, { authorId: "ai", writePolicy: "propose-only" })` 中传入 `writePolicy: "propose-only"`。`propose-only` 视图只能无头使用（挂载到 `EditorRoot` 会抛出错误），在派生视图中单调继承策略和作者，不把写入记入人工撤销历史，并以 `{ reason: "write-policy", operation }` 拒绝 `setView`、`decide` 以及直接的非 proposal 写入（例如 record、root、annotation、field 或插件修改）。
 
 ## 导入比较得到的版本
 
@@ -119,7 +119,7 @@ const imported = authoredProposeComparison(editor, { comparison });
 
 ```tsx
 import { AuthoredPlugin } from "platejs/authored";
-import { EditorContent, EditorRoot, useCreateEditor } from "platejs/react";
+import { PlateView, EditorRoot, useCreateEditor } from "platejs/react";
 
 export function SuggestionEditor() {
   const editor = useCreateEditor({
@@ -129,7 +129,7 @@ export function SuggestionEditor() {
 
   return (
     <EditorRoot editor={editor} authored={{ intent: "propose" }}>
-      <EditorContent />
+      <PlateView />
     </EditorRoot>
   );
 }
@@ -158,7 +158,7 @@ authoredSetView(editor, { preview: "proposed" });
 | `{ preview: 'proposed' }` | 接受全部待处理 change 后的内容   | 普通编辑会抛出错误，见下文     |
 | `{ preview: 'accepted' }` | 拒绝全部待处理 change 后的内容   | 普通编辑会抛出错误，见下文     |
 
-Preview 遇到普通编辑会抛出错误，但部分其他写入仍会修改存储文档，例如带决定的 update、撤销和重做，以及远程协作变更。显示 preview 的 `EditorContent` 保留光标和选区，但会忽略输入、删除、粘贴、剪切和拖放。撤销和重做仍然可用。
+Preview 遇到普通编辑会抛出错误，但部分其他写入仍会修改存储文档，例如带决定的 update、撤销和重做，以及远程协作变更。显示 preview 的 `PlateView` 保留光标和选区，但会忽略输入、删除、粘贴、剪切和拖放。撤销和重做仍然可用。
 
 在被划掉的文本中输入，或用输入法确认一个词时，新文本落在光标处，并把待处理删除拆到它的两侧。在被划掉的文本中粘贴时，新文本落在待处理删除之后；在整行被删除的行中输入时，新文本落在上一行末尾。`edit` view 按原样应用新文本，`propose` view 把它记录为插入。`propose` view 会拒绝无法记录为 proposal 的写入，例如移动表格行，或在内容只有一个 text 的元素内的部分编辑，并将其回滚；`api.subscribeRefusals(listener)` 会报告每次拒绝。
 
@@ -309,7 +309,7 @@ const outcome = authoredOutcome(editor, changeId, incarnation);
 const savedDocument = valueGet(editor);
 
 const restored = createEditor({
-  plugins: [BaseParagraphPlugin, AuthoredPlugin],
+  plugins: [ParagraphPlugin, AuthoredPlugin],
   initialValue: savedDocument,
   userId: "alice",
 });
@@ -364,7 +364,7 @@ Plain text 与 Markdown 只携带可见 content。Feature 自己拥有的 format
 import { exportDocx } from "platejs/docx";
 import { renderStaticHtml } from "platejs/static";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
-import { htmlSerialize } from 'platejs';
+import { htmlSerialize } from 'platejs/html';
 
 const semanticHtml = htmlSerialize(editor, { projection: "proposed" });
 const styledHtml = await renderStaticHtml(editor, {

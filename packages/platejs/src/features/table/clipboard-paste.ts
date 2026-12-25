@@ -23,12 +23,12 @@ import {
   ReplaceSlice,
   selectionGet,
   selectionIsCollapsed,
-  htmlParseSlice,
   sliceDelete,
   sliceReplace,
   nodesInsert,
   nodesReplaceChildren,
 } from '../../core';
+import { htmlParseSlice } from '../../core/api-html';
 import {
   clearTableCellsInTx,
   deleteBesideTable,

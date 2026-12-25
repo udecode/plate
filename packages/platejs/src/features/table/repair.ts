@@ -75,7 +75,7 @@ function validTableBorders(value: unknown) {
 }
 
 /** Headless plugin defining table data and header cell nodes. */
-export const BaseTableCellPlugin =
+export const TableCellPlugin =
   /*#__PURE__*/
   defineBuiltinPlugin<typeof defaultTableOptions>({
     build: () => [
@@ -114,7 +114,7 @@ export const BaseTableCellPlugin =
   });
 
 /** Headless plugin defining table row nodes inside table elements. */
-export const BaseTableRowPlugin =
+export const TableRowPlugin =
   /*#__PURE__*/
   defineBuiltinPlugin<typeof defaultTableOptions>({
     build: () => [
@@ -136,7 +136,7 @@ export const BaseTableRowPlugin =
     ],
     key: 'tableRow',
     options: defaultTableOptions,
-    requires: [BaseTableCellPlugin],
+    requires: [TableCellPlugin],
   });
 
 const isCellNode = (node: unknown): boolean => isCellElement(node);

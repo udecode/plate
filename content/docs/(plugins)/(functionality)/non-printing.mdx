@@ -58,7 +58,7 @@ const editor = useCreateEditor({
 
 ## Manual usage
 
-Install `platejs` and register `NonPrintingPlugin` (React) or `BaseNonPrintingPlugin` (headless):
+Install `platejs` and register `NonPrintingPlugin` (React) or `NonPrintingPlugin` (headless):
 
 ```tsx
 import { NonPrintingPlugin, useNonPrinting, nonPrintingSetEnabled, nonPrintingToggle } from 'platejs/non-printing/react';
@@ -81,13 +81,13 @@ nonPrintingSetEnabled(editor, true);
 nonPrintingToggle(editor);
 ```
 
-For headless editors or custom decoration renderers without React, import `BaseNonPrintingPlugin`, `DEFAULT_NON_PRINTING_SYMBOLS`, `resolveNonPrintingSymbols`, `collectNonPrintingTextDecorations`, and `collectNonPrintingEntryDecorations` from `platejs`.
+For headless editors or custom decoration renderers without React, import `NonPrintingPlugin`, `DEFAULT_NON_PRINTING_SYMBOLS`, `resolveNonPrintingSymbols`, `collectNonPrintingTextDecorations`, and `collectNonPrintingEntryDecorations` from `platejs`.
 
 ### View scope and styling contract
 
 Visibility lives in each mounted view's `initialViewState` (`enabled: boolean | null`), falling back to `initialState.defaultEnabled` (`false` by default). Two views mounted on the same editor toggle independently.
 
-`BaseNonPrintingPlugin` emits mark decorations for inline whitespace (`data-non-printing="space" | "nbsp" | "tab" | "soft-break"` with `data-non-printing-glyph`). In React, `NonPrintingPlugin` emits `aria-hidden="true"` zero-shift widget decorations for leaf block endings (`data-non-printing="paragraph"`) and manual breaks (`data-non-printing="page-break" | "column-break" | "section-break"` with `data-non-printing-label`), while headless `BaseNonPrintingPlugin` emits node decorations for those entries. Static rendering skips non-printing decorations (`decorate.static = false`).
+`NonPrintingPlugin` emits mark decorations for inline whitespace (`data-non-printing="space" | "nbsp" | "tab" | "soft-break"` with `data-non-printing-glyph`). In React, `NonPrintingPlugin` emits `aria-hidden="true"` zero-shift widget decorations for leaf block endings (`data-non-printing="paragraph"`) and manual breaks (`data-non-printing="page-break" | "column-break" | "section-break"` with `data-non-printing-label`), while headless `NonPrintingPlugin` emits node decorations for those entries. Static rendering skips non-printing decorations (`decorate.static = false`).
 
 ## Keyboard behavior
 

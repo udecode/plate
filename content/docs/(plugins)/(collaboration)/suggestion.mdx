@@ -47,7 +47,7 @@ npx shadcn@latest add @plate/basic-blocks @plate/suggestion @plate/discussion @p
 
 <ComponentSource name="suggestion" />
 
-`SuggestionKit` configures `AuthoredReactPlugin` with `render.contentAttributes` for its default styles and mounts a hover quick-action pill above suggested spans after a 250ms hover-intent delay. The pill identifies the author (or AI badge), flags competing conflicts, and exposes one-click **Accept** and **Reject** without `DiscussionKit`; installing `CommentsPlugin` or `DiscussionKit` adds a **Comment** button that opens the review card and focuses its reply composer. The pill stays hidden while typing, during non-collapsed selection, in Viewing or preview modes, and while a review card is already open for that change. For click-only apps, opt out with `createSuggestionKit({ hoverActions: false })`. `platejs/authored` supplies semantic attributes, and `platejs/authored/react` supplies active-card behavior and authored-change hooks. Core applies the kit's classes to the existing content root, including when you render `EditorContent` directly. `DiscussionKit` adds block buttons, Accept and Reject cards, and comment replies.
+`SuggestionKit` configures `AuthoredReactPlugin` with `render.contentAttributes` for its default styles and mounts a hover quick-action pill above suggested spans after a 250ms hover-intent delay. The pill identifies the author (or AI badge), flags competing conflicts, and exposes one-click **Accept** and **Reject** without `DiscussionKit`; installing `CommentsPlugin` or `DiscussionKit` adds a **Comment** button that opens the review card and focuses its reply composer. The pill stays hidden while typing, during non-collapsed selection, in Viewing or preview modes, and while a review card is already open for that change. For click-only apps, opt out with `createSuggestionKit({ hoverActions: false })`. `platejs/authored` supplies semantic attributes, and `platejs/authored/react` supplies active-card behavior and authored-change hooks. Core applies the kit's classes to the existing content root, including when you render `PlateView` directly. `DiscussionKit` adds block buttons, Accept and Reject cards, and comment replies.
 
 ### Add the kits
 
@@ -94,7 +94,7 @@ export function SuggestionEditor() {
 }
 ```
 
-Replace `'alice'` with the authenticated user's ID. The editor's `userId` attributes document changes and comments, and `UserDirectoryProvider` supplies names and optional avatars. A solo editor can omit `userId`; it then suggests and comments as the local user, `'local'`. To suggest or comment as another author, such as an AI, write through a view made with `createEditorView(editor, { authorId })`, as [Authored Changes](/docs/authored-changes#write-as-another-author) shows.
+Replace `'alice'` with the authenticated user's ID. The editor's `userId` attributes document changes and comments, and `UserDirectoryProvider` supplies names and optional avatars. A solo editor can omit `userId`; it then suggests and comments as the local user, `'local'`. To suggest or comment as another author, such as an AI, write through a view made with `createView(editor, { authorId })`, as [Authored Changes](/docs/authored-changes#write-as-another-author) shows.
 
 `AuthoredReactPlugin` extends `AuthoredPlugin`, which reads the author of the writing view, else the editor's `userId`, once per write transaction. Do not install a second authored descriptor alongside the kit.
 
@@ -279,7 +279,7 @@ if (authoredCanRewind(editor, target)) {
 
 Omit `target` to rewind the newest recorded decision step, pass `{ changeId }` to target the newest decision step that settled that change ID, or pass `{ stepId }` for an exact commit step. `rewind` returns a `HistoryResult`: it blocks with `'history-not-installed'`, `'read-only'`, or `'propose-only'` when the calling view cannot replay history, returns `'empty'` when no matching decision step exists, or returns `'busy'` while another history replay is pending.
 
-Editor and view commits auto-attribute to the author set on `createEditor({ userId })` or `createEditorView(editor, { authorId })`, while system, sync, workspace remote, branch, and history replay commits stay unattributed. To offer per-author selective undo in React controls (as `<SuggestionReviewBar>` does when filtered to one author), pass `filter` to `useEditorHistory`:
+Editor and view commits auto-attribute to the author set on `createEditor({ userId })` or `createView(editor, { authorId })`, while system, sync, workspace remote, branch, and history replay commits stay unattributed. To offer per-author selective undo in React controls (as `<SuggestionReviewBar>` does when filtered to one author), pass `filter` to `useEditorHistory`:
 
 ```tsx
 import { useEditorHistory } from 'platejs/react';
@@ -330,11 +330,11 @@ for Word revisions.
 Use `AuthoredPlugin` for semantic decorations without React, Comments, or copied UI, and set Suggestion mode through its API:
 
 ```tsx title="suggestion-editor.ts" showLineNumbers
-import { BaseParagraphPlugin, createEditor } from 'platejs';
+import { ParagraphPlugin, createEditor } from 'platejs';
 import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
 
 const editor = createEditor({
-  plugins: [BaseParagraphPlugin, AuthoredPlugin],
+  plugins: [ParagraphPlugin, AuthoredPlugin],
   initialValue: [
     { type: 'paragraph', children: [{ text: 'Edit this sentence.' }] },
   ],

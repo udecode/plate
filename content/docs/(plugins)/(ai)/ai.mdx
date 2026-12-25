@@ -318,8 +318,8 @@ Create an agent with `createEditorAgent(editor, options)`. It requires an explic
 Pass `access: 'edit'` for trusted first-party agents that edit directly without pending suggestion marks:
 
 ```ts
-import { defineLens } from 'platejs';
 import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+import { defineLens } from 'platejs/lens';
 
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
@@ -360,8 +360,8 @@ Browser WebMCP registrations stay confined to `'suggest'` regardless of agent `a
 To run a background agent directly against a collaborative room on `createSyncServer` (`platejs/sync/server`), pass the server instance to `createSyncServerAgent`. Pass `access: 'suggest'` (default) or `access: 'edit'`. Every call runs inside one serialized room turn under `{ access, actor: authorId, decide: false }`, publishes versioned presence leases (`server.setPresence`) while reading or writing, and persists accepted commits and `authored-meta` rationale through server admission.
 
 ```ts
-import { defineLens } from 'platejs';
 import { createSyncServerAgent } from 'platejs/ai';
+import { defineLens } from 'platejs/lens';
 
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
@@ -386,7 +386,7 @@ When an app drives AI over a custom HTTP route, structured output response, or c
 Read visible blocks and AST-extracted record references on the client with `agent.executeSync('editor_read', ...)`, hydrate external records with `resolveAIContextRecords` (on the client or a zero-editor server route under your own ACL), share the `editor_edit` schema from `getEditorTools({ access: 'edit' })`, validate untrusted model output with `parseEditorEdits`, and either apply atomically with `agent.executeSync('editor_edit', ...)` or stage on an isolated `createBranch(confinedView)` and merge on approval with `agent.commitBranch(branch, ...)`:
 
 ```ts
-import { createBranch, createView, defineLens } from 'platejs';
+import { createBranch, createView } from 'platejs';
 import {
   type AIContextRecordProvider,
   createEditorAgent,
@@ -394,6 +394,7 @@ import {
   parseEditorEdits,
   resolveAIContextRecords,
 } from 'platejs/ai';
+import { defineLens } from 'platejs/lens';
 
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
@@ -744,9 +745,9 @@ Expose a server-side `createSyncServerAgent` through a stateless Streamable HTTP
 
 ```ts
 import { createMcpHandler, withMcpAuth } from 'mcp-handler';
-import { defineLens } from 'platejs';
 import { createSyncServerAgent, getEditorTools } from 'platejs/ai';
 import { z } from 'zod';
+import { defineLens } from 'platejs/lens';
 
 const tools = getEditorTools({ prefix: 'server_editor' });
 const visibilityLens = defineLens({

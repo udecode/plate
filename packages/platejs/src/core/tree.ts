@@ -9,7 +9,14 @@ import {
   pathIsAncestor,
   pathStartsWith,
 } from './clone';
-import { isFunction, isNumber, isObj, isString } from './plugin-utils';
+import {
+  failErr,
+  failType,
+  isFunction,
+  isNumber,
+  isObj,
+  isString,
+} from './plugin-utils';
 import { resolveSelectionRoot } from './selection-root';
 import {
   type Descendant,
@@ -570,7 +577,7 @@ export const nodeHas = (root: NodeRoot, path: Path) =>
 export function nodeLeaf(root: NodeRoot, path: Path): TextNode {
   const node = nodeAtOrThrow(root, path);
   if (!isTextNode(node)) {
-    throw new TypeError(`Node at [${path.join(',')}] is not a TextNode`);
+    failType(`Node at [${path.join(',')}] is not a TextNode`);
   }
   return node;
 }
@@ -619,7 +626,7 @@ export const nodeDescendant = (root: NodeRoot, path: Path): Descendant =>
 export function nodeAncestor(root: NodeRoot, path: Path): ElementNode {
   const node = nodeAtOrThrow(root, path);
   if (!isElementNode(node)) {
-    throw new TypeError(`Node at [${path.join(',')}] is not an ElementNode`);
+    failType(`Node at [${path.join(',')}] is not an ElementNode`);
   }
   return node;
 }
@@ -886,7 +893,7 @@ export function contentSliceFromJSON(input: {
     !Number.isSafeInteger(openEnd) ||
     openEnd < 0
   ) {
-    throw new Error('Content slice open depths must be non-negative integers.');
+    failErr('Content slice open depths must be non-negative integers.');
   }
   const slice = Object.freeze({
     content: deepFreezeValue(cloneValue(input.content)),

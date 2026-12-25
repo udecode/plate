@@ -17,7 +17,7 @@ import {
   hasPlugin,
 } from 'platejs';
 import { isHotkey } from 'platejs/dom';
-import { BaseImagePlugin } from 'platejs/media';
+import { ImagePlugin } from 'platejs/media';
 import {
   type EditableSiblingProps,
   definePlugin,
@@ -169,7 +169,7 @@ export function openMediaPreview(
   if (!hasPlugin(editor, MediaPreviewPlugin)) return;
   const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
   const currentKey = editor.key(at);
-  const current = nodesGet(editor, at, { type: BaseImagePlugin });
+  const current = nodesGet(editor, at, { type: ImagePlugin });
   const blocked = (url: unknown, node: ElementNode) =>
     isInertRemoteMedia(editor, url) ||
     isPendingRemoteMediaNode(editor, node, editor.userId);
@@ -183,7 +183,7 @@ export function openMediaPreview(
     currentPreview: { key: currentKey, url: resolvedUrl },
     host: getEditableElement(editor),
     previewList: Array.from(
-      nodesEntries(editor, { at: [], type: BaseImagePlugin })
+      nodesEntries(editor, { at: [], type: ImagePlugin })
     ).flatMap(([node, path]) => {
       const key = editor.key(path);
 

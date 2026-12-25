@@ -55,7 +55,7 @@ export const editor = createEditor({
 注册表插入工具栏将 `PLUGINS.date` 映射到插件提供的更新命令。
 
 ```tsx title="components/editor/transforms.ts"
-import { BaseDatePlugin, dateInsert } from 'platejs/date';
+import { DatePlugin, dateInsert } from 'platejs/date';
 import { PLUGINS } from 'platejs';
 
 export const insertInlineMap = {
@@ -70,14 +70,14 @@ export const insertInlineMap = {
 
 | 层级 | 归属 | 职责 |
 |-------|-------|--------------|
-| `platejs/date` | 包 | 导出 `BaseDatePlugin`、`formatDateValue` 与 `parseCanonicalDateValue`，并映射 Markdown、HTML 与 DOCX 格式。 |
+| `platejs/date` | 包 | 导出 `DatePlugin`、`formatDateValue` 与 `parseCanonicalDateValue`，并映射 Markdown、HTML 与 DOCX 格式。 |
 | `platejs/date` | 包 | 导出 `DatePlugin`。 |
 | `date` | 注册表 | 提供 `DatePlugin.configure({ component: DateElement })` 并渲染标签与日历弹出框。 |
-| `date-static` | 注册表 | 提供 `BaseDatePlugin.configure({ component: DateElementStatic })` 并渲染完整日期标签。 |
-| `platejs/markdown` | 包 | 在解析或序列化 Markdown 时运行 `BaseDatePlugin` 的 `<date>` 映射。 |
-| `platejs/docx` | 包 | 在导出 Word 时运行 `BaseDatePlugin` 的 DOCX 文本编码器。 |
+| `date-static` | 注册表 | 提供 `DatePlugin.configure({ component: DateElementStatic })` 并渲染完整日期标签。 |
+| `platejs/markdown` | 包 | 在解析或序列化 Markdown 时运行 `DatePlugin` 的 `<date>` 映射。 |
+| `platejs/docx` | 包 | 在导出 Word 时运行 `DatePlugin` 的 DOCX 文本编码器。 |
 
-`BaseDatePlugin` 是内联空元素。其中的文本子节点仅用于满足 Plate 的元素结构。
+`DatePlugin` 是内联空元素。其中的文本子节点仅用于满足 Plate 的元素结构。
 
 ## 手动配置
 
@@ -145,7 +145,7 @@ const value = [
 
 | 字段 | 类型 | 说明 |
 |-------|------|-------|
-| `type` | `'date'` | `BaseDatePlugin` 拥有的持久化元素类型。 |
+| `type` | `'date'` | `DatePlugin` 拥有的持久化元素类型。 |
 | `children` | `[{ text: '' }]` | 内联空元素必需的 Plate 子节点。 |
 | `value` | `string` | 必填的规范日期或作者文本。 |
 
@@ -205,7 +205,7 @@ DOCX 导出将 `node.value` 写为普通内联文本。
 
 | API | 包 | 用途 |
 |-----|---------|-----|
-| `BaseDatePlugin` | `platejs/date` | 无头内联空日期插件。 |
+| `DatePlugin` | `platejs/date` | 无头内联空日期插件。 |
 | `DatePlugin` | `platejs/date` | React 日期插件。 |
 | `dateInsert(target, input?, options?)` | `platejs/date` | 从 `Date` 或字符串 `value` 插入日期，支持节点插入选项。 |
 | `formatDateValue(date)` | `platejs/date` | 将 `Date` 对象的本地日期格式化为 `YYYY-MM-DD`。 |

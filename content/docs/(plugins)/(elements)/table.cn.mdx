@@ -98,7 +98,7 @@ const editor = createEditor({
 
 ### 行级自动化、操作按钮与更新请求
 
-安装 `@plate/row-automations`，为实时 Plate 表格挂载 Coda 风格的行操作按钮（`DisableIf` 表达式、多步骤单元格更新、基于 `BaseLockPlugin` 的原子审批并锁定）、状态变更与字段变更触发器、UTC Vixie Cron 定时规则，以及 Smartsheet 风格的限定字段外部更新请求抽屉。
+安装 `@plate/row-automations`，为实时 Plate 表格挂载 Coda 风格的行操作按钮（`DisableIf` 表达式、多步骤单元格更新、基于 `LockPlugin` 的原子审批并锁定）、状态变更与字段变更触发器、UTC Vixie Cron 定时规则，以及 Smartsheet 风格的限定字段外部更新请求抽屉。
 
 ```bash
 pnpm dlx shadcn@latest add @plate/row-automations
@@ -128,7 +128,7 @@ if (tableCanMerge(editor)) {
 }
 ```
 
-无界面用法从 `platejs` 导入 `createEditor`，从 `platejs/table` 导入 `BaseTablePlugin`。
+无界面用法从 `platejs` 导入 `createEditor`，从 `platejs/table` 导入 `TablePlugin`。
 
 ### 指定目标单元格
 

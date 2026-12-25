@@ -11,7 +11,7 @@ import {
   type RenderNodeWrapperProps,
   useCreateEditor,
 } from 'platejs/react';
-import { BaseTablePlugin, BaseTableRowPlugin } from 'platejs/table';
+import { TablePlugin, TableRowPlugin } from 'platejs/table';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -118,7 +118,7 @@ function TableGrip({
           onDragStart={(event) => {
             const table = nodesAbove(editor, {
               at: element,
-              type: BaseTablePlugin,
+              type: TablePlugin,
             })?.[0];
 
             if (table) startBlockDrag(editor, event, table);
@@ -132,7 +132,7 @@ function TableGrip({
           onDragStart={(event) => {
             const row = nodesAbove(editor, {
               at: element,
-              type: BaseTableRowPlugin,
+              type: TableRowPlugin,
             })?.[0];
 
             if (row) startBlockDrag(editor, event, row);
@@ -158,7 +158,7 @@ const BlockGripPlugin = definePlugin({
             readonly renderPath: readonly number[];
           }) =>
             renderPath.length === 1 &&
-            !nodesGet(editor, renderPath, { type: BaseTablePlugin }),
+            !nodesGet(editor, renderPath, { type: TablePlugin }),
         },
         name: 'wrapNode',
         pluginKey: 'demoBlockGrip',
@@ -184,7 +184,7 @@ const TableGripPlugin = definePlugin({
             block === 0 &&
             rest.length === 0 &&
             (row === 0 || (row > 0 && cell === 0)) &&
-            Boolean(nodesGet(editor, [table], { type: BaseTablePlugin })),
+            Boolean(nodesGet(editor, [table], { type: TablePlugin })),
         },
         name: 'wrapNode',
         pluginKey: 'demoTableGrip',

@@ -10,7 +10,7 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   ReactUpdatePolicy,
   useEditor,
@@ -266,7 +266,7 @@ const DocumentStatePanel = () => {
         className="editor-document-state-editor-surface"
         id="document-state-editor-surface"
       >
-        <EditorContent
+        <PlateView
           className="editor-document-state-editor"
           id="document-state"
           spellCheck={spellcheckEnabled}

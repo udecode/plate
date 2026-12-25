@@ -6,8 +6,8 @@ import {
   property,
   schema,
   schemaContribution,
-  target,
 } from 'platejs';
+import { target } from 'platejs/core';
 import {
   type TemplateClauseRule,
   isTemplateClauseRule,

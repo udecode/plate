@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import {
   type BasePluginInput,
-  BaseParagraphPlugin,
+  ParagraphPlugin,
   defineFacet,
   type ElementNode,
   facet,
@@ -40,11 +40,7 @@ import {
   reactRenderFacet,
   withReactExtensions,
 } from 'platejs/react';
-import {
-  BaseTableCellPlugin,
-  BaseTablePlugin,
-  BaseTableRowPlugin,
-} from 'platejs/table';
+import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
 import * as React from 'react';
 
 import {
@@ -96,7 +92,7 @@ const hasDetachedDraft = (state: Pick<AIPluginState, 'draftNodes' | 'mode'>) =>
   state.mode === 'detached' && state.draftNodes.length > 0;
 
 const isTableStructure = (editor: Editor, element: ElementNode) =>
-  [BaseTablePlugin, BaseTableRowPlugin, BaseTableCellPlugin].some(
+  [TablePlugin, TableRowPlugin, TableCellPlugin].some(
     (plugin) =>
       hasPlugin(editor, plugin) &&
       element.type === pluginElementType(editor, plugin)
@@ -149,7 +145,7 @@ function AIInlinePreview({
   const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
   const replacesEmptyParagraph = useEditorSelector((current) => {
     const paragraph = nodesGet(current, element, {
-      type: pluginElementType(current, BaseParagraphPlugin),
+      type: pluginElementType(current, ParagraphPlugin),
     });
 
     return !!paragraph && nodesIsEmpty(current, paragraph[0]);
@@ -283,8 +279,8 @@ const AIInlinePlugin = withReactExtensions(AIPlugin, () => [
 
         const [node] = block;
         if (
-          !hasPlugin(editor, BaseParagraphPlugin) ||
-          node.type !== pluginElementType(editor, BaseParagraphPlugin) ||
+          !hasPlugin(editor, ParagraphPlugin) ||
+          node.type !== pluginElementType(editor, ParagraphPlugin) ||
           !nodesIsEmpty(editor, node)
         ) {
           return false;

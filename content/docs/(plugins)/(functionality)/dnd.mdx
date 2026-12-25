@@ -27,7 +27,7 @@ description: Drag blocks to move them within a document or copy them between edi
 
 ### Installation
 
-`DndKit` builds on `platejs/dnd` (`BaseDndPlugin`) and `platejs/dnd/react` (`DndPlugin`, `DndExternalDropProvider`, `useDndDropIndicator`, `readDndGutterTop`, `startNativeBlockDrag`, `setExternalDragGhost`, `copyBlockLink`). It adds a handle to each selectable block at any depth, such as blocks inside blockquotes, details, columns and table cells, and shows only the handle of the innermost hovered block. Rows, cells, column items, the details summary and the blocks inside an object, such as a board's note, shape or arrow label, get none. It also paints the drop indicator, routes external drops (such as sidebar pages) onto block edges or pane side docks, and binds the keyboard moves. Drag and drop uses the browser's native events; it needs no external drag library or extra dependency.
+`DndKit` builds on `platejs/dnd` (`DndPlugin`) and `platejs/dnd/react` (`DndPlugin`, `DndExternalDropProvider`, `useDndDropIndicator`, `readDndGutterTop`, `startNativeBlockDrag`, `setExternalDragGhost`, `copyBlockLink`). It adds a handle to each selectable block at any depth, such as blocks inside blockquotes, details, columns and table cells, and shows only the handle of the innermost hovered block. Rows, cells, column items, the details summary and the blocks inside an object, such as a board's note, shape or arrow label, get none. It also paints the drop indicator, routes external drops (such as sidebar pages) onto block edges or pane side docks, and binds the keyboard moves. Drag and drop uses the browser's native events; it needs no external drag library or extra dependency.
 
 <ComponentSource name="dnd" />
 
@@ -211,8 +211,8 @@ if (transferCheck(editor, { nodes: [editor.key(element)], to }).admitted) {
 A block lands wherever the target's schema accepts it. A plugin refuses what its schema allows but the feature does not, such as a row in another table, with a `transferVeto` contribution. It runs on the final edge for every drag, keyboard move and `transferMove` call, after features such as lists have adjusted it.
 
 ```tsx
-import { transferVeto } from 'platejs';
 import { definePlugin } from 'platejs/react';
+import { transferVeto } from 'platejs/core';
 
 export const PinnedPlugin = definePlugin({ key: 'pinned', build() { return []; } });
 ```
@@ -232,9 +232,9 @@ import {
   provide,
   schema,
   schemaContribution,
-  sliceLandingFacet,
-  target,
+  sliceLandingFacet
 } from 'platejs';
+import { target } from 'platejs/core';
 
 export const GroupPlugin = definePlugin({
   key: 'group',
@@ -268,7 +268,8 @@ A patch on a property that the node's type does not declare with `landing: 'adop
 A drop at a block's side lands only when a feature handles side transfers through `transferAccept`. The Column plugin checks and executes side drops via `transferAccept.of({ check, move })`:
 
 ```tsx
-import { type Editor, definePlugin, transferAccept } from 'platejs';
+import { type Editor, definePlugin } from 'platejs';
+import { transferAccept } from 'platejs/core';
 
 export const SideColumnDropPlugin = definePlugin({
   key: 'sideColumnDrop',

@@ -1,4 +1,4 @@
-import type { BaseVideoPlugin } from 'platejs/media';
+import type { VideoPlugin } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { CaptionStatic, getMediaTextAlign } from './caption-static';
@@ -9,7 +9,7 @@ import {
 import { resolveMediaEmbed } from './media-embed-static';
 
 export function VideoElementStatic(
-  props: EditorElementProps<typeof BaseVideoPlugin>
+  props: EditorElementProps<typeof VideoPlugin>
 ) {
   const { provider, url, width } = props.element;
   const textAlign = getMediaTextAlign(props.element);

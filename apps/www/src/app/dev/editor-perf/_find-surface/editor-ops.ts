@@ -10,7 +10,7 @@ import {
   nodesPath,
   selectionSet,
 } from 'platejs';
-import { BaseFindPlugin, findGetMatches, findSearch } from 'platejs/find';
+import { FindPlugin, findGetMatches, findSearch } from 'platejs/find';
 
 import {
   type FindAction,
@@ -59,7 +59,7 @@ export const getBlockTextKeys = (editor: Editor, index: number) => {
 };
 
 export const getEditedBlock = (editor: Editor): EditedBlock => {
-  const active = getPluginStore(editor, BaseFindPlugin).get('activeMatch');
+  const active = getPluginStore(editor, FindPlugin).get('activeMatch');
 
   return {
     activeId: active?.id ?? null,
@@ -69,7 +69,7 @@ export const getEditedBlock = (editor: Editor): EditedBlock => {
 };
 
 const collectFreshHighlights = (editor: Editor): Highlight[] => {
-  const query = getPluginStore(editor, BaseFindPlugin).get('query');
+  const query = getPluginStore(editor, FindPlugin).get('query');
   const fresh: Highlight[] = [];
 
   childrenGet(editor).forEach((block, index) => {
@@ -105,7 +105,7 @@ export const checkPaintedHighlights = (
 
 export const runFindStep = (editor: Editor, step: FindStep) => {
   const children = childrenGet(editor);
-  const query = getPluginStore(editor, BaseFindPlugin).get('query');
+  const query = getPluginStore(editor, FindPlugin).get('query');
 
   switch (step.kind) {
     case 'delete-backward': {
@@ -152,7 +152,7 @@ export const runFindStep = (editor: Editor, step: FindStep) => {
   }
 
   return childrenGet(editor) !== children ||
-    getPluginStore(editor, BaseFindPlugin).get('query') !== query
+    getPluginStore(editor, FindPlugin).get('query') !== query
     ? 1
     : 0;
 };
@@ -229,7 +229,7 @@ export const readFindSurfaceState = (
     matches: matches.length,
     paintedMatches: painted.length,
     paintMismatch: mismatch,
-    query: getPluginStore(editor, BaseFindPlugin).get('query'),
+    query: getPluginStore(editor, FindPlugin).get('query'),
     renderedBlocks: root.childElementCount,
   };
 };

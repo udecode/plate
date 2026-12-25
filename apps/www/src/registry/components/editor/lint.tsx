@@ -3,8 +3,8 @@
 import { cn } from 'cn';
 import { HighlighterIcon } from 'lucide-react';
 import {
-  BaseCodeBlockPlugin,
-  BaseHeadingPlugin,
+  CodeBlockPlugin,
+  HeadingPlugin,
   type DecorationAttributes,
   definePlugin,
   type Descendant,
@@ -49,7 +49,7 @@ import {
   type DiagnosticStore,
 } from 'platejs/diagnostics';
 import {
-  BaseLintPlugin,
+  LintPlugin,
   type LintFinding,
   type LintRule,
   lintMove,
@@ -59,7 +59,7 @@ import {
   lintFindings,
   lintFix,
 } from 'platejs/lint';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   useEditor,
@@ -83,8 +83,8 @@ import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-ov
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
 export const isProse = (editor: Editor, block: ElementNode) =>
-  !hasPlugin(editor, BaseCodeBlockPlugin) ||
-  block.type !== pluginElementType(editor, BaseCodeBlockPlugin);
+  !hasPlugin(editor, CodeBlockPlugin) ||
+  block.type !== pluginElementType(editor, CodeBlockPlugin);
 
 export const fillerWords: LintRule = {
   id: 'style/filler-words',
@@ -245,7 +245,7 @@ export function useLintFindings() {
   const getSnapshot = React.useCallback(() => lintFindings(editor), [editor]);
 
   return React.useSyncExternalStore(
-    getPluginStore(editor, BaseLintPlugin).subscribe,
+    getPluginStore(editor, LintPlugin).subscribe,
     getSnapshot,
     getSnapshot
   );
@@ -254,7 +254,7 @@ export function useLintFindings() {
 /** Findings under the selection focus, ordered by severity descending. */
 export function useLintFindingsAt() {
   const editor = useEditor();
-  const lintStore = getPluginStore(editor, BaseLintPlugin);
+  const lintStore = getPluginStore(editor, LintPlugin);
   const subscribe = React.useCallback(
     (onChange: () => void) => {
       const offStore = lintStore.subscribe(onChange);
@@ -278,10 +278,10 @@ export function LintPopover({
 }: EditableSiblingProps &
   Readonly<{ nonDismissableRuleIds?: ReadonlySet<string> }>) {
   const editor = useEditor();
-  const lintStore = getPluginStore(editor, BaseLintPlugin);
+  const lintStore = getPluginStore(editor, LintPlugin);
   const caretFindings = useLintFindingsAt();
   const allFindings = useLintFindings();
-  const version = usePluginStore(BaseLintPlugin, 'version');
+  const version = usePluginStore(LintPlugin, 'version');
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const editableElement = useEditorEditableElement(editor);
@@ -405,7 +405,7 @@ export function LintPopover({
       if (primaryId === undefined) return false;
       const range = lintRange(current, primaryId);
       return Boolean(
-        hasPlugin(current, BaseLockPlugin) && range && isLocked(current, range)
+        hasPlugin(current, LockPlugin) && range && isLocked(current, range)
       );
     },
     { equalityFn: Object.is }
@@ -1635,8 +1635,8 @@ export function classifySentenceRoles(
 const isSentenceProseBlock = (editor: Editor, block: ElementNode): boolean => {
   if (!isProse(editor, block)) return false;
   if (
-    hasPlugin(editor, BaseHeadingPlugin) &&
-    block.type === pluginElementType(editor, BaseHeadingPlugin)
+    hasPlugin(editor, HeadingPlugin) &&
+    block.type === pluginElementType(editor, HeadingPlugin)
   ) {
     return false;
   }
@@ -2729,7 +2729,7 @@ const isCaretInsideDiagnosticSpan = (
   editor: Editor,
   editable: HTMLElement | null
 ): boolean => {
-  if (hasPlugin(editor, BaseLintPlugin) && lintAt(editor).length > 0) {
+  if (hasPlugin(editor, LintPlugin) && lintAt(editor).length > 0) {
     return true;
   }
   if (!editable) return false;
@@ -3463,7 +3463,7 @@ export const SentenceLensPlugin = withReactExtensions(
 );
 
 export const LintKit = [
-  BaseLintPlugin.configure({
+  LintPlugin.configure({
     initialState: { rules: [fillerWords, commaSpacing] },
   }),
   provide(decorationFacet, {
@@ -3473,9 +3473,9 @@ export const LintKit = [
           'underline decoration-wavy decoration-from-font underline-offset-4 data-[lint-severity=error]:decoration-destructive data-[lint-severity=info]:decoration-sky-600 dark:data-[lint-severity=info]:decoration-sky-400 data-[lint-severity=warning]:decoration-amber-600 dark:data-[lint-severity=warning]:decoration-amber-400',
       },
     },
-    pluginKey: BaseLintPlugin.key,
+    pluginKey: LintPlugin.key,
   }),
-  keymap(BaseLintPlugin.key, {
+  keymap(LintPlugin.key, {
     fix: {
       keys: 'alt+enter',
       handler: ({ editor }: { editor: Editor }) => applyPrimaryLintFix(editor),
@@ -3496,7 +3496,7 @@ export const LintKit = [
   provide(slotFacet, {
     component: LintPopover,
     name: 'afterEditable',
-    pluginKey: BaseLintPlugin.key,
+    pluginKey: LintPlugin.key,
   }),
   SentenceLensPlugin,
 ] as const;

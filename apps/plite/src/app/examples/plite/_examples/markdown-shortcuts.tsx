@@ -31,7 +31,7 @@ import {
   textString,
 } from 'platejs';
 import { history } from 'platejs/history';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 import type {
   BulletedListElement,
@@ -106,7 +106,7 @@ const MarkdownShortcutsExample = () => {
   });
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         autoFocus
         placeholder="Write some markdown..."
         domSpec={{ element: richTextBlock }}

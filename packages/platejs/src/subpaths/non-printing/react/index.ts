@@ -18,7 +18,7 @@ import {
   slotFacet,
 } from '../../../core';
 import {
-  BaseNonPrintingPlugin,
+  NonPrintingPlugin as CoreNonPrintingPlugin,
   collectNonPrintingEntryDecorations,
   getNonPrintingBreakElementKind,
   getNonPrintingSessionStore,
@@ -202,7 +202,7 @@ function NonPrintingBlockWidgets({ editableRef }: EditableSiblingProps) {
 /** React plugin for decorating non-printing characters such as spaces and line breaks. */
 export const NonPrintingPlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseNonPrintingPlugin, () => [
+  withReactExtensions(CoreNonPrintingPlugin, () => [
     provide(decorationFacet, {
       decorate: {
         observe: ({
@@ -252,17 +252,17 @@ export const NonPrintingPlugin =
         },
         static: false,
       },
-      pluginKey: BaseNonPrintingPlugin.key,
+      pluginKey: CoreNonPrintingPlugin.key,
     }),
     provide(slotFacet, {
       component: NonPrintingBlockWidgets,
       name: 'afterEditable',
-      pluginKey: BaseNonPrintingPlugin.key,
+      pluginKey: CoreNonPrintingPlugin.key,
     }),
     provide(slotFacet, {
       component: runtimeDecoratorOps,
       name: 'runtimeDecorators',
-      pluginKey: BaseNonPrintingPlugin.key,
+      pluginKey: CoreNonPrintingPlugin.key,
     }),
   ]);
 

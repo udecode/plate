@@ -2,7 +2,7 @@
 
 import { cva } from 'class-variance-authority';
 import { type Range, selectionGet, textString } from 'platejs';
-import { EditorContent, useEditorSelector } from 'platejs/react';
+import { PlateView, useEditorSelector } from 'platejs/react';
 import {
   type Dispatch,
   type PointerEvent,
@@ -210,7 +210,7 @@ export const CommentModePane = ({
           read-only document, writable comments
         </span>
       </div>
-      <EditorContent
+      <PlateView
         className="editor-comment-mode-editor"
         id="comment-mode"
         readOnly

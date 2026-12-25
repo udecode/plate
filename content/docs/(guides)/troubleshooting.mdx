@@ -16,7 +16,7 @@ check runtime ownership, then inspect plugin resolution with `DebugPlugin`.
 | Server Component crashes on import. | A Server Component imported `platejs/react` or `platejs/<feature>/react`. |
 | `requires disabled plugin` in the console. | An explicitly disabled plugin is required by an enabled plugin. |
 | `Pass a plugin descriptor, not its name.` | A dependency contains a string instead of a plugin descriptor. |
-| `EditorSchemaValidationError: Unknown editor element type "p"` (or another element type). | Use `type: 'paragraph'` instead of `'p'`, confirm the owning plugin (such as `ParagraphPlugin` or `BaseParagraphPlugin`) is registered, or migrate legacy v53 values with `migrateV54`. |
+| `EditorSchemaValidationError: Unknown editor element type "p"` (or another element type). | Use `type: 'paragraph'` instead of `'p'`, confirm the owning plugin (such as `ParagraphPlugin`) is registered, or migrate legacy v53 values with `migrateV54`. |
 | Markdown, HTML, or static rendering misses nodes. | The static/base plugin kit does not include the serializer or node plugin. |
 
 Use the focused guide when the issue belongs to one area:
@@ -74,7 +74,7 @@ Use React entrypoints only in client-side editor code.
 
 <Callout type="warning" title="No React plugins on the server">
   Server Components and Node scripts should not import `platejs/react` or
-  `platejs/<feature>/react`. Use base plugins such as `BaseHeadingPlugin` from
+  `platejs/<feature>/react`. Use base plugins such as `HeadingPlugin` from
   `platejs`, not `HeadingPlugin` from `platejs/react`.
 </Callout>
 
@@ -84,7 +84,7 @@ If a server route only needs serialization or transforms, use the Node path from
 
 ## Fix unknown element type errors
 
-Every element in `initialValue` or a validated document must match a registered element type in the compiled schema. Paragraph elements use `type: 'paragraph'` (owned by `ParagraphPlugin` in React or `BaseParagraphPlugin` headless), not `'p'`.
+Every element in `initialValue` or a validated document must match a registered element type in the compiled schema. Paragraph elements use `type: 'paragraph'` (owned by `ParagraphPlugin` in React or `ParagraphPlugin` headless), not `'p'`.
 
 ```ts dont
 const initialValue = [{ type: 'p', children: [{ text: 'Hello' }] }];
@@ -94,7 +94,7 @@ const initialValue = [{ type: 'p', children: [{ text: 'Hello' }] }];
 const initialValue = [{ type: 'paragraph', children: [{ text: 'Hello' }] }];
 ```
 
-If `EditorSchemaValidationError` reports an unknown `'paragraph'` type, confirm `ParagraphPlugin` (or `BaseParagraphPlugin`) is enabled in your plugin list or custom schema. For stored v53 documents that use legacy types such as `'p'`, `'h1'`, or `'code_block'`, run `migrateV54` from `platejs/migrations` before loading them; see [Document Model](/docs/document-model) and [Schema](/docs/schema).
+If `EditorSchemaValidationError` reports an unknown `'paragraph'` type, confirm `ParagraphPlugin` (or `ParagraphPlugin`) is enabled in your plugin list or custom schema. For stored v53 documents that use legacy types such as `'p'`, `'h1'`, or `'code_block'`, run `migrateV54` from `platejs/migrations` before loading them; see [Document Model](/docs/document-model) and [Schema](/docs/schema).
 
 ## Check component wiring
 

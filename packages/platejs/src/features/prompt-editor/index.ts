@@ -8,7 +8,6 @@ import {
   type Descendant,
   type Editor,
   getPluginStore,
-  htmlParseSlice,
   isEditorComposing,
   keymap,
   lifecycleFacet,
@@ -20,6 +19,7 @@ import {
   schemaContribution,
   type Transaction,
 } from '../../core';
+import { htmlParseSlice } from '../../core/api-html';
 import {
   isTransactionTarget,
   resolveEditorFromTarget,

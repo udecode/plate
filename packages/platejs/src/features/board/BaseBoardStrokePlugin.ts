@@ -11,7 +11,7 @@ import {
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
-import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
+import { BoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   boardFramesIn,
   boardLayerOf,
@@ -108,10 +108,7 @@ const insertStrokeInTx = (
     height: extent.height + 2 * reach,
     width: extent.width + 2 * reach,
   };
-  const frameType = readInstalledBoardNodeType(
-    editor,
-    BaseBoardFramePlugin.key
-  );
+  const frameType = readInstalledBoardNodeType(editor, BoardFramePlugin.key);
   const shapes = readTxRootChildren(tx, root);
   const shapeId = nanoid();
 
@@ -148,7 +145,7 @@ const insertStrokeInTx = (
  * in its box, so a move writes only its place and a resize scales the line
  * while the box keeps its padding.
  */
-export const BaseBoardStrokePlugin = defineBuiltinPlugin<{
+export const BoardStrokePlugin = defineBuiltinPlugin<{
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }>({

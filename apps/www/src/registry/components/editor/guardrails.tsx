@@ -2,8 +2,8 @@
 
 import { cn } from 'cn';
 import {
-  BaseCodeBlockPlugin,
-  BaseParagraphPlugin,
+  CodeBlockPlugin,
+  ParagraphPlugin,
   type DecorationAttributes,
   defineIndex,
   definePlugin,
@@ -63,7 +63,7 @@ import {
   type GuardrailFix,
   type GuardrailRulepack,
 } from 'platejs/guardrails';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   useEditor,
@@ -581,8 +581,8 @@ export function createGuardrailAnalyzers(
     {
       check: ({ block, text }): BlockDiagnosticInput[] => {
         const isCodeBlock = plateEditor
-          ? hasPlugin(plateEditor, BaseCodeBlockPlugin) &&
-            block.type === pluginElementType(plateEditor, BaseCodeBlockPlugin)
+          ? hasPlugin(plateEditor, CodeBlockPlugin) &&
+            block.type === pluginElementType(plateEditor, CodeBlockPlugin)
           : CODE_BLOCK_TYPES.has(block.type);
 
         return evaluateGuardrailText(compiled, text, {
@@ -629,8 +629,8 @@ export function createGuardrailAnalyzers(
             edit: {
               apply: ({ tx }) => {
                 const paragraphType =
-                  plateEditor && hasPlugin(plateEditor, BaseParagraphPlugin)
-                    ? pluginElementType(plateEditor, BaseParagraphPlugin)
+                  plateEditor && hasPlugin(plateEditor, ParagraphPlugin)
+                    ? pluginElementType(plateEditor, ParagraphPlugin)
                     : 'paragraph';
 
                 nodesInsert(
@@ -756,9 +756,7 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
 
   const canWrite: DiagnosticActionWriteGuard = (_currentEditor, target) => {
     if (target.kind !== 'range') return true;
-    return (
-      !hasPlugin(editor, BaseLockPlugin) || !isLocked(editor, target.range)
-    );
+    return !hasPlugin(editor, LockPlugin) || !isLocked(editor, target.range);
   };
 
   const readSatisfiedDisclosures = (
@@ -1379,7 +1377,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       if (primaryId === undefined) return false;
       const range = guardrailsRange(current, primaryId);
       return Boolean(
-        hasPlugin(current, BaseLockPlugin) && range && isLocked(current, range)
+        hasPlugin(current, LockPlugin) && range && isLocked(current, range)
       );
     },
     { equalityFn: Object.is }

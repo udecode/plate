@@ -45,7 +45,7 @@ npx shadcn@latest add @plate/basic-blocks @plate/suggestion @plate/discussion @p
 
 <ComponentSource name="suggestion" />
 
-`SuggestionKit` 通过 `render.contentAttributes` 配置 `AuthoredReactPlugin` 的默认样式。`platejs/authored` 提供语义属性，`platejs/authored/react` 提供活动卡片行为和 authored-change hooks。Core 将 kit 的类名应用到现有内容根节点，直接使用 `EditorContent` 时也适用。`DiscussionKit` 添加区块按钮、接受和拒绝卡片以及评论回复。
+`SuggestionKit` 通过 `render.contentAttributes` 配置 `AuthoredReactPlugin` 的默认样式。`platejs/authored` 提供语义属性，`platejs/authored/react` 提供活动卡片行为和 authored-change hooks。Core 将 kit 的类名应用到现有内容根节点，直接使用 `PlateView` 时也适用。`DiscussionKit` 添加区块按钮、接受和拒绝卡片以及评论回复。
 
 ### 添加套件
 
@@ -92,7 +92,7 @@ export function SuggestionEditor() {
 }
 ```
 
-将 `'alice'` 替换为已认证用户的 ID。编辑器的 `userId` 记录文档修改和评论的作者；`UserDirectoryProvider` 提供姓名和可选头像。单人编辑器可以省略 `userId`，此时以本地用户 `'local'` 提出建议和评论。要以其他作者身份提出建议或评论，例如 AI，请通过 `createEditorView(editor, { authorId })` 创建的视图写入，见 [Authored Changes](/cn/docs/authored-changes#以其他作者身份写入)。
+将 `'alice'` 替换为已认证用户的 ID。编辑器的 `userId` 记录文档修改和评论的作者；`UserDirectoryProvider` 提供姓名和可选头像。单人编辑器可以省略 `userId`，此时以本地用户 `'local'` 提出建议和评论。要以其他作者身份提出建议或评论，例如 AI，请通过 `createView(editor, { authorId })` 创建的视图写入，见 [Authored Changes](/cn/docs/authored-changes#以其他作者身份写入)。
 
 `AuthoredReactPlugin` 扩展了 `AuthoredPlugin`，后者在每个写入 transaction 中读取一次写入视图的作者；视图没有作者时读取 editor 的 `userId`。不要在套件旁安装第二个 authored 描述符。
 
@@ -284,11 +284,11 @@ const savedAnchors = commentsAnchors(editor);
 使用 `AuthoredPlugin` 可在不安装 React、Comments 或复制 UI 的情况下获得语义 decoration，并通过其 API 设置建议模式：
 
 ```tsx title="suggestion-editor.ts" showLineNumbers
-import { BaseParagraphPlugin, createEditor } from 'platejs';
+import { ParagraphPlugin, createEditor } from 'platejs';
 import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
 
 const editor = createEditor({
-  plugins: [BaseParagraphPlugin, AuthoredPlugin],
+  plugins: [ParagraphPlugin, AuthoredPlugin],
   initialValue: [
     { type: 'paragraph', children: [{ text: 'Edit this sentence.' }] },
   ],

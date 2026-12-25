@@ -53,9 +53,11 @@ await saveDocument(JSON.stringify(documentValue));
 `EditorRoot` passes the full `EditorDocumentValue` to `onValueChange`, including changes to named roots and persistent metadata. Use `onCommit` when a consumer also needs commit tags, selection changes, or changed-field information.
 
 ```tsx
+import { EditorRoot, PlateView } from 'platejs/react';
+
 <EditorRoot
   editor={editor}
-  onCommit={({ commit, editor }) => {
+  onCommit={(commit) => {
     if (!commit.changed.has("document") && commit.dirtyStateKeys.length === 0) {
       return;
     }
@@ -66,7 +68,7 @@ await saveDocument(JSON.stringify(documentValue));
     );
   }}
 >
-  <EditorContent />
+  <PlateView />
 </EditorRoot>
 ```
 

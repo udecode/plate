@@ -1,7 +1,12 @@
 import { getOwn, isSafeObjectKey } from './clone';
 import { EDITOR_INTERNALS } from './commit-pipeline';
 import type { Editor } from './editor-types';
-import { isFunction, isObj, isString } from './plugin-utils';
+import {
+  isFunction,
+  isObj,
+  isPlainObj as isRec,
+  isString,
+} from './plugin-utils';
 import {
   attachTxScope,
   mintRawPath,
@@ -9,8 +14,7 @@ import {
   type RawOpts,
   type TxScopeResolver,
 } from './scope-coords';
-import { explicitRootOf, trySelectionRoot } from './selection-root';
-import type { Range } from './tree';
+import { getRootOpt } from './selection-root';
 import { bindTxRun, buildTxReadState } from './tx';
 import { getTxDraft, TX_DRAFT } from './tx-internal';
 import type { RecordCollectionRef, Transaction } from './tx-types';
@@ -23,10 +27,6 @@ type OptRec = Record<string, unknown>;
 export const VIEW_LENS_ERROR_FACTORIES =
   /*#__PURE__*/
   new WeakMap<object, (message: string, code?: string) => Error>();
-
-const isRec = (v: unknown): v is OptRec => isObj(v) && !Array.isArray(v);
-const getRootOpt = (v: unknown): string | undefined =>
-  explicitRootOf(v) ?? trySelectionRoot(v as Selection | Range | undefined);
 
 export function wrapRootScopedTransaction(
   rawTx: Transaction,

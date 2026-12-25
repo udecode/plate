@@ -3,7 +3,7 @@ import { parseAsString, useQueryState } from 'nuqs';
 import { isElementNode, isTextNode, nodeFindTextRanges } from 'platejs';
 import { history } from 'platejs/history';
 import {
-  EditorContent,
+  PlateView,
   type Editor,
   EditorRoot,
   type DecorationSource,
@@ -116,7 +116,7 @@ const SearchHighlightingEditor = memo(
     searchSource: DecorationSource;
   }) => (
     <EditorRoot decorations={[searchSource]} editor={editor}>
-      <EditorContent
+      <PlateView
         id="search-highlighting"
         domSpec={{
           leaf: (marks) => ({

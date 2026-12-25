@@ -33,7 +33,7 @@ import {
 } from '../../../core';
 import { detailsReveal } from '../../../features/details';
 import {
-  BaseTocPlugin,
+  TocPlugin as CoreTocPlugin,
   type Heading,
   type HeadingLevel,
   tocFoldController,
@@ -244,13 +244,13 @@ function TocFoldPlaceholderHost({
     Readonly<{
       readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
     }>
-  >(editor, BaseTocPlugin);
+  >(editor, CoreTocPlugin);
   useSyncExternalStore(
     tocStore.subscribe,
     tocStore.snapshot,
     tocStore.snapshot
   );
-  const installed = hasPlugin(editor, BaseTocPlugin);
+  const installed = hasPlugin(editor, CoreTocPlugin);
   const fromState = installed
     ? (tocStore.get().renderFoldPlaceholder ?? null)
     : null;
@@ -259,7 +259,7 @@ function TocFoldPlaceholderHost({
         readonly initialState?: Readonly<{
           readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
         }>;
-      }>(editor, BaseTocPlugin)?.initialState?.renderFoldPlaceholder ?? null)
+      }>(editor, CoreTocPlugin)?.initialState?.renderFoldPlaceholder ?? null)
     : null;
   const renderPlaceholder = fromState ?? fromOptions;
   return renderPlaceholder ? renderPlaceholder(region, controller) : null;
@@ -299,11 +299,11 @@ export type TocReactPluginHandle = PluginHandle<TocReactPluginConfigOptions>;
 /** React plugin for document outlines, heading folding, and section hoisting. */
 export const TocPlugin: TocReactPluginHandle =
   /*#__PURE__*/
-  withReactExtensions(BaseTocPlugin as unknown as TocReactPluginHandle, () => [
+  withReactExtensions(CoreTocPlugin as unknown as TocReactPluginHandle, () => [
     provide(slotFacet, {
       component: runtimeDecoratorOps,
       name: 'runtimeDecorators',
-      pluginKey: BaseTocPlugin.key,
+      pluginKey: CoreTocPlugin.key,
     }),
     provide(decorationFacet, {
       decorate: {
@@ -434,7 +434,7 @@ export const TocPlugin: TocReactPluginHandle =
         },
         static: false,
       },
-      pluginKey: BaseTocPlugin.key,
+      pluginKey: CoreTocPlugin.key,
     }),
   ]);
 
@@ -544,7 +544,7 @@ export function useTocHeadings(
       const target = resolvedEditor ?? ed;
       const blocks = rootScope ? rootScope.children() : childrenGet(target);
       const all = collectTocHeadings(target, blocks, rootScope?.name);
-      if (!hasPlugin(target, BaseTocPlugin) || rootScope) return all;
+      if (!hasPlugin(target, CoreTocPlugin) || rootScope) return all;
       const byKey = new Map(all.map((h) => [h.key, h]));
       const customHeadings = tocHeadings(target);
       return customHeadings.flatMap(

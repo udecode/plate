@@ -14,7 +14,6 @@ import {
   nodeKey,
   selectionGet,
 } from '../../../core';
-import type { MountedBlockSlotView } from '../../../dom';
 import {
   isCollapsedSelection,
   orderedSelectionPoints,
@@ -25,6 +24,7 @@ import {
   sameDOMSelectionPoints,
   writeDOMSelectionPoints,
 } from '../../../dom/selection-writes';
+import type { MountedBlockSlotView } from '../../../dom/types';
 import {
   clearRootSelection,
   comparePoints,

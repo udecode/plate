@@ -24,7 +24,7 @@ Connect `EditorRoot` to `react-hook-form` with `<Controller>` so registration, v
 ```tsx showLineNumbers
 import { Controller, useForm } from 'react-hook-form';
 import { type EditorDocumentValue, nodeText } from 'platejs';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 type FormData = {
   content: EditorDocumentValue;
@@ -62,7 +62,7 @@ export function RHFEditorForm() {
             editor={editor}
             onValueChange={({ value }) => field.onChange(value)}
           >
-            <EditorContent
+            <PlateView
               placeholder="Type here..."
               ref={field.ref}
               onBlur={field.onBlur}
@@ -86,7 +86,7 @@ Wrap the `<Controller>` render output in shadcn/ui `Field`, `FieldLabel`, and `F
 ```tsx showLineNumbers
 import { Controller, useForm } from 'react-hook-form';
 import type { EditorDocumentValue } from 'platejs';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 
 type FormValues = {
@@ -127,7 +127,7 @@ export function EditorForm() {
               editor={editor}
               onValueChange={({ value }) => field.onChange(value)}
             >
-              <EditorContent
+              <PlateView
                 aria-invalid={fieldState.invalid}
                 placeholder="Type..."
                 ref={field.ref}
@@ -151,7 +151,7 @@ When you only need the final document when the user leaves the editor, clicks Sa
 
 ```tsx
 <EditorRoot editor={editor}>
-  <EditorContent
+  <PlateView
     onBlur={() => {
       setValue('content', valueGet(editor));
     }}
@@ -180,7 +180,7 @@ Sync changes into the form with `onValueChange`, and replace the editor document
 ```tsx showLineNumbers
 import { useForm } from 'react-hook-form';
 import type { EditorDocumentValue } from 'platejs';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 import { valueReplace } from 'platejs';
 
 type FormValues = {
@@ -212,7 +212,7 @@ export function SaveAndResetForm() {
         editor={editor}
         onValueChange={({ value }) => form.setValue('content', value)}
       >
-        <EditorContent />
+        <PlateView />
       </EditorRoot>
 
       <button type="submit">Save</button>
@@ -272,12 +272,14 @@ Create an uncontrolled wrapper that reads `initialValue` once and reports each c
 
 import * as React from 'react';
 import type { EditorDocumentValue, Value } from 'platejs';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import {
+  EditorRoot,
+  PlateView,
+  type PlateViewProps,
+  useCreateEditor,
+} from 'platejs/react';
 
-export type EditorFieldProps = Omit<
-  React.ComponentPropsWithRef<'div'>,
-  'onChange'
-> & {
+export type EditorFieldProps = Omit<PlateViewProps, 'onChange'> & {
   initialValue?: EditorDocumentValue | Value;
   onChange?: (value: EditorDocumentValue) => void;
   placeholder?: string;
@@ -300,7 +302,7 @@ export function EditorField({
       editor={editor}
       onValueChange={({ value }) => onChange?.(value)}
     >
-      <EditorContent {...props} placeholder={placeholder} ref={ref} />
+      <PlateView {...props} placeholder={placeholder} ref={ref} />
     </EditorRoot>
   );
 }

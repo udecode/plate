@@ -14,9 +14,10 @@ import {
 import { buildTodoCommentEdit } from '../../splice';
 import type { CodemodDiagnostic, CodemodEdit } from '../../types';
 import {
+  AX_W11_REMOVED_EXPORTS,
+  resolveSymbolRename,
   V53_TO_V54_MANUAL_MODULES,
   V53_TO_V54_MODULE_MAP,
-  V53_TO_V54_SYMBOL_RENAMES,
   V54_KEPT_SCOPED_PACKAGES,
 } from '../v53-to-v54-classification';
 
@@ -115,7 +116,9 @@ export const rewriteExportNamedDeclaration = (
     );
     return;
   }
-  if (!isLegacyScopedSpecifier(mod)) return;
+  const isLegacy = isLegacyScopedSpecifier(mod);
+  const isPlateDirect = mod === 'platejs' || mod.startsWith('platejs/');
+  if (!isLegacy && !isPlateDirect) return;
 
   const quote = detectQuote(
     source.slice(getNodeStart(sourceNode), getNodeEnd(sourceNode))
@@ -124,6 +127,7 @@ export const rewriteExportNamedDeclaration = (
   const declKind = stmt.exportKind === 'type' ? 'type' : 'value';
   const grouped = new Map<string, SpecifierEntry[]>();
   const kept: SpecifierEntry[] = [];
+  let changedAny = false;
 
   for (const spec of specifiers) {
     if (spec.type !== 'ExportSpecifier') continue;
@@ -132,20 +136,64 @@ export const rewriteExportNamedDeclaration = (
     const kind: 'type' | 'value' =
       declKind === 'type' || spec.exportKind === 'type' ? 'type' : 'value';
 
-    const renameRule = V53_TO_V54_SYMBOL_RENAMES[`${mod}#${importedName}`];
+    const renameRule = resolveSymbolRename(mod, importedName);
     if (renameRule) {
+      changedAny = true;
+      if (renameRule.diagnostic) {
+        diagnostics.push(
+          makeDiagnostic(
+            filePath,
+            spec,
+            renameRule.diagnostic.kind,
+            renameRule.diagnostic.code,
+            renameRule.diagnostic.message,
+            renameRule.diagnostic.hint
+          )
+        );
+      }
+      const nextExported =
+        exportedName === importedName ? renameRule.targetName : exportedName;
       const list = grouped.get(renameRule.targetModule) ?? [];
       list.push({
         importKind: renameRule.isTypeOnly ? 'type' : kind,
         importedName: renameRule.targetName,
-        localName: exportedName,
+        localName: nextExported,
       });
       grouped.set(renameRule.targetModule, list);
       continue;
     }
 
     const mapped = V53_TO_V54_MODULE_MAP[mod];
+    const removedReason =
+      AX_W11_REMOVED_EXPORTS[`${mod}#${importedName}`] ??
+      (mapped
+        ? AX_W11_REMOVED_EXPORTS[`${mapped}#${importedName}`]
+        : undefined);
+    if (removedReason) {
+      diagnostics.push(
+        makeDiagnostic(
+          filePath,
+          spec,
+          'manual',
+          'v54-removed-export',
+          `"${importedName}" was removed from "${mapped ?? mod}" in v54.`,
+          removedReason
+        )
+      );
+      const todo = buildTodoCommentEdit(
+        source,
+        getNodeStart(stmt),
+        false,
+        'v54-removed-export',
+        `${importedName}: ${removedReason}`
+      );
+      if (todo) todoInsertions.push(todo);
+      kept.push({ importKind: kind, importedName, localName: exportedName });
+      continue;
+    }
+
     if (mapped) {
+      changedAny = true;
       const list = grouped.get(mapped) ?? [];
       list.push({
         importKind: kind,
@@ -156,10 +204,17 @@ export const rewriteExportNamedDeclaration = (
       continue;
     }
 
+    if (isPlateDirect) {
+      const list = grouped.get(mod) ?? [];
+      list.push({ importKind: kind, importedName, localName: exportedName });
+      grouped.set(mod, list);
+      continue;
+    }
+
     kept.push({ importKind: kind, importedName, localName: exportedName });
   }
 
-  if (grouped.size > 0) {
+  if (changedAny && grouped.size > 0) {
     const rendered = [...grouped.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([targetMod, list]) =>
@@ -175,7 +230,7 @@ export const rewriteExportNamedDeclaration = (
     });
   }
 
-  if (kept.length > 0) {
+  if (isLegacy && kept.length > 0) {
     const manualReason =
       V53_TO_V54_MANUAL_MODULES[mod] ??
       `Legacy package "${mod}" has no direct v54 subpath.`;

@@ -19,7 +19,7 @@ import {
 } from '../../../core';
 import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import { withReactExtensions } from '../../../react/react-facets';
-import { BaseCodeHighlightPlugin } from '../../root/base';
+import { CodeHighlightPlugin as CoreCodeHighlightPlugin } from '../../root/base';
 
 type FastCodeHighlightToken = Readonly<{
   readonly className: string;
@@ -427,11 +427,11 @@ function computeFastCodeBlockDecorations(
 /** React plugin providing fast syntax-highlight decorations inside code blocks. */
 export const CodeHighlightPlugin =
   /*#__PURE__*/
-  withReactExtensions(BaseCodeHighlightPlugin, () => [
+  withReactExtensions(CoreCodeHighlightPlugin, () => [
     provide(slotFacet, {
       component: runtimeDecoratorOps,
       name: 'runtimeDecorators',
-      pluginKey: BaseCodeHighlightPlugin.key,
+      pluginKey: CoreCodeHighlightPlugin.key,
     }),
     provide(decorationFacet, {
       decorate: {
@@ -442,7 +442,7 @@ export const CodeHighlightPlugin =
           readonly editor: CoreEditor;
           readonly refresh: (opts?: unknown) => void;
         }) => {
-          const store = getPluginStore(editor, BaseCodeHighlightPlugin);
+          const store = getPluginStore(editor, CoreCodeHighlightPlugin);
           return store.subscribe(() => {
             FAST_CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
             const nodeKeys: NodeKey[] = [];
@@ -486,14 +486,14 @@ export const CodeHighlightPlugin =
         }): readonly FastCodeHighlightDecoration[] => {
           const st = getPluginStore(
             editor,
-            BaseCodeHighlightPlugin
+            CoreCodeHighlightPlugin
           ).snapshot() as
             | {
                 readonly defaultLanguage?: string | null;
                 readonly lowlight?: unknown;
               }
             | undefined;
-          const opts = pluginOptions(editor, BaseCodeHighlightPlugin) as
+          const opts = pluginOptions(editor, CoreCodeHighlightPlugin) as
             | {
                 readonly defaultLanguage?: string | null;
                 readonly lowlight?: unknown;
@@ -568,6 +568,6 @@ export const CodeHighlightPlugin =
           return FAST_CODE_HIGHLIGHT_EMPTY;
         },
       },
-      pluginKey: BaseCodeHighlightPlugin.key,
+      pluginKey: CoreCodeHighlightPlugin.key,
     }),
   ]);

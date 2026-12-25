@@ -306,7 +306,7 @@ export function formatPainterPaintFromPointer(
 }
 
 /** Copies formatting from a selection and applies it to text by shortcut or pointer. */
-export const BaseFormatPainterPlugin =
+export const FormatPainterPlugin =
   /*#__PURE__*/
   definePlugin({
     build: () => [

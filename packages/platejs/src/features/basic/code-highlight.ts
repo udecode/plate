@@ -484,6 +484,6 @@ const createBaseCodeHighlightPlugin = (codeBlockPlugin: Plugin) => {
 };
 
 /** Core plugin providing syntax highlighting decorations for code blocks. */
-export const BaseCodeHighlightPlugin =
+export const CodeHighlightPlugin =
   /*#__PURE__*/
   createBaseCodeHighlightPlugin(CodeBlockPlugin);

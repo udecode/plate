@@ -54,7 +54,7 @@ import {
 import { useActiveAuthored } from 'platejs/authored/react';
 import { useActiveCommentIds } from 'platejs/comments/react';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { BaseLockPlugin, isLocked } from 'platejs/lock';
+import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   BookmarkPlugin,
   type EditableSiblingProps,
@@ -415,7 +415,7 @@ export function submitLinkForm(
         const selection = selectionGet(editor);
         if (
           !selection ||
-          (hasPlugin(editor, BaseLockPlugin) && isLocked(editor, selection))
+          (hasPlugin(editor, LockPlugin) && isLocked(editor, selection))
         ) {
           return LOCKED_LINK;
         }
@@ -543,7 +543,7 @@ export function submitLinkForm(
       const selection = selectionGet(editor);
       if (
         !selection ||
-        (hasPlugin(editor, BaseLockPlugin) && isLocked(editor, selection))
+        (hasPlugin(editor, LockPlugin) && isLocked(editor, selection))
       ) {
         return LOCKED_LINK;
       }
@@ -675,7 +675,7 @@ export function triggerLinkInsert(
   const selection = selectionGet(editor);
 
   if (!selection) return undefined;
-  if (hasPlugin(editor, BaseLockPlugin) && isLocked(editor, selection)) {
+  if (hasPlugin(editor, LockPlugin) && isLocked(editor, selection)) {
     return undefined;
   }
   // A selection that already holds links still opens Insert link: the

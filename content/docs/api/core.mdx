@@ -80,7 +80,7 @@ Creates a new `Editor` with the supplied plugins and configuration. To render an
   writes as the local user, `'local'`. Pass one whenever more than one person
   writes the document. It stays fixed for the editor's life, and a `userId`
   that contains a NUL character throws. A view made with
-  `createEditorView(editor, { authorId })` writes and comments as that author
+  `createView(editor, { authorId })` writes and comments as that author
   instead.
 
 For more details on editor configuration, refer to the [Editor Configuration](/docs/editor) guide.
@@ -253,7 +253,7 @@ return (
 
 ### `useEditor`
 
-`useEditor(): Editor` returns the nearest provider's selected editor and throws when no target exists. It rerenders when the provider changes targets without subscribing to document commits. Inside `EditorContent`, it binds commands to that mount's root, DOM, and permissions.
+`useEditor(): Editor` returns the nearest provider's selected editor and throws when no target exists. It rerenders when the provider changes targets without subscribing to document commits. Inside `PlateView`, it binds commands to that mount's root, DOM, and permissions.
 
 ### `useOptionalEditor`
 
@@ -271,11 +271,11 @@ return (
 
 `useEditorReadOnly(): boolean` reads the selected view's current permission. Captured views become read-only after unmount; an empty controller is also read-only.
 
-### `EditorProvider`
+### `Plate`
 
-`<EditorProvider editor={editor}>` binds descendant controls to an existing editor; `editor={null}` represents no target. It creates no editable view.
+`<Plate editor={editor}>` binds descendant controls to an existing editor; `editor={null}` represents no target. It creates no editable view.
 
-See [Editor Context](/docs/api/core/plate-store) and [Controller](/docs/api/core#controller-editorcontroller-and-editorprovider).
+See [Editor Context](/docs/api/core/plate-store) and [Controller](/docs/api/core#controller-editorroot-and-plate).
 
 ### `useSelectionFragmentProp`
 
@@ -339,9 +339,9 @@ const pair = usePluginStore(
 ### `useViewStore`
 
 Subscribe to a field or derived value from a plugin's view state on the active
-editor (from `EditorRoot`, `EditorController`, or `EditorProvider`) or an
+editor (from `EditorRoot` or `Plate`) or an
 explicit editor passed as the first argument. Every `EditorRoot` is one view,
-and the `EditorContent` areas inside it share that view's state. A write in
+and the `PlateView` areas inside it share that view's state. A write in
 another view runs no selector here. Plate throws when the plugin is not
 installed.
 
@@ -362,8 +362,10 @@ describes. Pass `{ equalityFn }` to replace that comparison.
 | `options` | `{ equalityFn?: (a: T, b: T) => boolean }` *(optional)* | Comparison options when passing a selector callback. |
 
 ```tsx
+import { DetailsPlugin } from 'platejs/details';
+
 const open = useViewStore(
-  BaseDetailsPlugin,
+  DetailsPlugin,
   (state) => detailsKey !== undefined && state.openKeys.has(detailsKey)
 );
 const armed = useViewStore(FormatPainterPlugin, "armed");
@@ -552,12 +554,12 @@ Generic component for rendering text.
   The component type to render as.
   - **Default:** `'span'`
 
-## Controller (`EditorController` and `EditorProvider`)
+## Controller (`EditorRoot` and `Plate`)
 
-Wrap shared toolbars, panels, and multiple `<EditorRoot>` instances in `EditorController` (`platejs/react`) so `useEditor()` and `useOptionalEditor()` follow the last focused or pressed view (falling back to the first mounted `primary` view; set `primary={false}` on secondary roots). Use `EditorProvider` (`editor: Editor | null`) to bind a popover or portal to a captured editor target without creating an editable view. See [Editor Context](/docs/api/core/plate-store) for store subscriptions.
+Wrap shared toolbars, panels, and multiple `<EditorRoot>` instances in `EditorRoot` (`platejs/react`) so `useEditor()` and `useOptionalEditor()` follow the last focused or pressed view (falling back to the first mounted `primary` view; set `primary={false}` on secondary roots). Use `Plate` (`editor: Editor | null`) to bind a popover or portal to a captured editor target without creating an editable view. See [Editor Context](/docs/api/core/plate-store) for store subscriptions.
 
 ## Exports
 
 <ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'pluginOptions', 'pluginElementType', 'getPluginStore', 'defineCommand', 'defineEffect', 'defineStateField', 'definePluginPoint', 'definePluginCompartment', 'defineEditorSchema', 'defineIndex', 'defineLens']} />
 
-<ApiReference entrypoint="platejs/react" symbols={['EditorController', 'EditorProvider', 'useCreateEditor']} />
+<ApiReference entrypoint="platejs/react" symbols={['EditorRoot', 'Plate', 'useCreateEditor']} />

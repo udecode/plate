@@ -1,5 +1,4 @@
 import {
-  HtmlPlugin,
   definePlugin,
   schema,
   nodesInsert,
@@ -10,10 +9,11 @@ import {
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import {
   nodeViews,
-  EditorContent,
-  type RenderVoidProps,
+  PlateView,
+  type EditorElementProps,
   EditorRoot,
   useChildRoot,
   useCreateEditor,
@@ -134,7 +134,7 @@ const EditableVoidsExample = () => {
           <InsertEditableVoidButton />
         </Toolbar>
 
-        <EditorContent
+        <PlateView
           placeholder="Enter some text..."
           domSpec={EDITABLE_VOIDS_DOM_SPEC}
           features={stages}
@@ -172,7 +172,7 @@ const EditableVoid = ({
   attributes,
   element,
   slots,
-}: RenderVoidProps<EditableVoidElement>) => {
+}: EditorElementProps<EditableVoidElement>) => {
   const bodyRoot = useChildRoot(element, 'body');
   const bodyEditor = useRootEditor(bodyRoot);
   const [mountedWithCaret] = useState(() => selectionGet(bodyEditor) !== null);

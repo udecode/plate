@@ -16,7 +16,7 @@ import {
   pathStartsWith,
   selectionGet,
 } from '../core';
-import type { WidgetHoleInfo } from '../dom';
+import type { WidgetHoleInfo } from '../dom/types';
 import {
   ContentDOMSliceHost,
   ContentHole,

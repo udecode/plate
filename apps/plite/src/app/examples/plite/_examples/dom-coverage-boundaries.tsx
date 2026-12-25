@@ -1,6 +1,5 @@
 import { useQueryStates } from 'nuqs';
 import {
-  HtmlPlugin,
   type ElementNode,
   childrenGet,
   nodeText,
@@ -11,8 +10,9 @@ import {
   writeClipboardSelection,
 } from 'platejs';
 import { history } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   nodeViews,
   useCreateEditor,
@@ -285,7 +285,7 @@ const DomCoverageBoundariesExample = () => {
       <div className="editor-dom-coverage-editor-wrap">
         <EditorRoot editor={editor}>
           <CoverageContext.Provider value={hiddenBoundaries}>
-            <EditorContent
+            <PlateView
               autoFocus
               className="editor-dom-coverage-editor"
               placeholder="Try toggles, selection, and copy"

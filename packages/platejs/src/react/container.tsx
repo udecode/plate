@@ -5,7 +5,6 @@ import React, {
   type ReactElement,
   type Ref,
   useCallback,
-  useContext,
   useEffect,
   useRef,
   useState,
@@ -17,7 +16,6 @@ import {
   useEditorKit,
   useOptionalEditor as useCoreOptionalEditor,
 } from './context';
-import { EditorProviderContext } from './controller';
 import {
   assignRef,
   getOrCreateDomRuntime,
@@ -41,9 +39,7 @@ export function EditorContainer({
 }: HTMLAttributes<HTMLDivElement> & {
   readonly ref?: Ref<HTMLDivElement>;
 }): ReactElement {
-  const providerCtx = useContext(EditorProviderContext);
-  const rootEditor = useCoreOptionalEditor();
-  const editor = providerCtx ? providerCtx.editor : rootEditor;
+  const editor = useCoreOptionalEditor();
   useEditorKit(editor);
   const editorRef = useLatestRef(editor);
   const [node, setNode] = useState<HTMLDivElement | null>(null);

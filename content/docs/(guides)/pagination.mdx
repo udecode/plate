@@ -3,7 +3,7 @@ title: Pagination
 description: Render a Plate editor on measured pages with zero-remount Pageless and Paged switching.
 ---
 
-`PaginationPlugin` renders an ordinary `EditorContent` (or copied `Editor`) on
+`PaginationPlugin` renders an ordinary `PlateView` (or copied `Editor`) on
 measured pages using native browser CSS layout. Plugin elements, marks, lists,
 checkboxes, callouts, tables, handlers, shortcuts, and slots keep normal DOM
 flow, selection, and typography. The editor value stays page-free, and page
@@ -23,7 +23,7 @@ npm install platejs
 ## Render a paged editor
 
 Install `PaginationPlugin` in `useCreateEditor` and render your normal
-`<EditorContent />` or `<Editor />`. Read page counts anywhere inside
+`<PlateView />` or `<Editor />`. Read page counts anywhere inside
 `<EditorRoot>` with `usePageLayout()`, and toggle between Pageless and Paged
 mode through `paginationToggle(editor)` without unmounting
 the editable host.
@@ -35,7 +35,7 @@ import {
   PaginationPlugin,
   usePageLayout, paginationToggle } from 'platejs/pagination/react';
 import {
-  EditorContent,
+  PlateView,
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -74,7 +74,7 @@ export function DocumentEditor() {
   return (
     <EditorRoot editor={editor}>
       <PageModeButton />
-      <EditorContent />
+      <PlateView />
     </EditorRoot>
   );
 }
@@ -233,7 +233,7 @@ multi-column layouts emit native CSS `column-count`, `column-gap`,
 `column-fill`, and `column-rule` declarations; heterogeneous multi-section
 column changes print in single-column sequential flow.
 
-Both `LineHeightKit` and `PageChromeKit` include first-party `PageFlowPlugin` (`BasePageFlowPlugin` from `platejs`, `PageFlowPlugin` from `platejs/react`), which stores `pageBreakBefore`, `keepWithNext`, `keepLinesTogether`, and `widowControl` as block properties, emits these DOM attributes and `@media print` break hints (`break-after: avoid`, `break-inside: avoid`, `break-before: page`), and round-trips them through HTML and DOCX. `PaginationContent` also re-measures incremental paragraph margin changes across active page-break gaps so `spaceBefore` and `spaceAfter` updates reflow pages accurately.
+Both `LineHeightKit` and `PageChromeKit` include first-party `PageFlowPlugin` (`PageFlowPlugin` from `platejs`, `PageFlowPlugin` from `platejs/react`), which stores `pageBreakBefore`, `keepWithNext`, `keepLinesTogether`, and `widowControl` as block properties, emits these DOM attributes and `@media print` break hints (`break-after: avoid`, `break-inside: avoid`, `break-before: page`), and round-trips them through HTML and DOCX. `PaginationContent` also re-measures incremental paragraph margin changes across active page-break gaps so `spaceBefore` and `spaceAfter` updates reflow pages accurately.
 
 Tables split row by row across page breaks. Inside a custom table row component,
 call `useTableRowPageBreak(element)` from `platejs/pagination/react` to render a
@@ -285,7 +285,7 @@ measurement activates after hydration without swapping the editable DOM node.
 
 ### `platejs/pagination`
 
-- `BasePaginationPlugin`: headless pagination plugin registering `layout.page`
+- `PaginationPlugin`: headless pagination plugin registering `layout.page`
   and `header:*` / `footer:*` roots for server and DOCX pipelines.
 - `DEFAULT_PAGE_SETTINGS`, `DEFAULT_PAGE_INSERTION_BUDGET`,
   `MAX_LAYOUT_INTROSPECTION_ITERS`, `PAGE_SETTINGS_FIELD_KEY`,
@@ -318,7 +318,7 @@ measurement activates after hydration without swapping the editable DOM node.
   `renderHeader`, `renderFooter`, `renderFootnotes`, `flow`, `budget`, `page`,
   `matchRoot`, `enabled`, `fitToContainer`, `className`, and `style`. Set
   `fitToContainer` as a static mount-time prop to scale paged sheets to narrow
-  viewports without remounting `<EditorContent />` across `Paged <-> Pageless`
+  viewports without remounting `<PlateView />` across `Paged <-> Pageless`
   toggles.
 - `PaginationRenderPageProps`, `PaginationRenderFootnotesProps`: render prop
   payloads including the committed `introspector`.
@@ -355,7 +355,7 @@ measurement activates after hydration without swapping the editable DOM node.
   occupying the most viewport area (backed by `usePageBox({ pageIndex: 'visible' })`),
   or `null` when pageless or disabled (`UseVisiblePageNumberOptions`).
 - Re-exports all data, codec, and index symbols from `platejs/pagination`
-  (excluding `BasePaginationPlugin`).
+  (excluding `PaginationPlugin`).
 
 ## Pro and Business
 

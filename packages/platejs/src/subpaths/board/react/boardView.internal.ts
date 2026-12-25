@@ -28,7 +28,7 @@ import {
   resolveDOMPoint,
 } from '../../../core';
 import {
-  BaseBoardImagePlugin,
+  BoardImagePlugin,
   boardFrameInsert,
   boardGeoInsert,
   boardMove,
@@ -681,12 +681,12 @@ export const createBoardView = (
   };
 
   const takesPictureFiles = () => {
-    if (!writable() || !hasPlugin(editor, BaseBoardImagePlugin)) {
+    if (!writable() || !hasPlugin(editor, BoardImagePlugin)) {
       return false;
     }
     const opts = pluginOptions<{
       readonly targetPlugins?: ReadonlyArray<string | { readonly key: string }>;
-    }>(editor, BaseBoardImagePlugin);
+    }>(editor, BoardImagePlugin);
     const targets = opts?.targetPlugins;
     const holds = (key: string) =>
       hasPlugin(editor, key) &&

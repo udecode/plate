@@ -41,59 +41,6 @@ const DEFAULT_ELEMENT_PATH: Path =
 
 type TagName = keyof React.JSX.IntrinsicElements | (string & {});
 
-/** Props passed to custom leaf renderers for styled text runs. */
-export type RenderLeafProps = {
-  attributes: {
-    'data-editor-leaf': true;
-    'data-editor-leaf-end'?: number;
-    'data-editor-leaf-start'?: number;
-    [key: string]: unknown;
-  };
-  children: ReactNode;
-  leaf: Omit<TextNode, 'text'>;
-  leafPosition?: { end: number; isFirst?: true; isLast?: true; start: number };
-  path?: Path;
-  text: Omit<TextNode, 'text'>;
-};
-
-/** Props passed to custom text node renderers. */
-export type RenderTextProps = {
-  attributes: {
-    'data-editor-dom-sync'?: true;
-    'data-editor-dom-sync-reason'?: string;
-    'data-editor-node': 'text';
-    'data-editor-node-key'?: string;
-    ref?: Ref<HTMLSpanElement>;
-  };
-  children: ReactNode;
-  text: TextNode;
-};
-
-/** Props passed to custom empty-editor placeholder renderers. */
-export type RenderPlaceholderProps = {
-  attributes: {
-    'aria-hidden': true;
-    contentEditable: false;
-    'data-editor-placeholder': true;
-    dir?: 'rtl';
-    ref: React.RefCallback<HTMLElement>;
-    style: CSSProperties;
-  };
-  children: ReactNode;
-};
-
-/** Props and slot handles passed to void element renderers. */
-export type RenderVoidProps<TElement extends ElementNode = ElementNode> = {
-  attributes?: Readonly<Record<string, unknown>>;
-  children?: ReactNode;
-  editor?: Editor;
-  element: TElement;
-  focused?: boolean;
-  path?: Path;
-  selected?: boolean;
-  slots: { contentRoot: any };
-};
-
 type UnwrapReactNode<T, TBase, TFallback = TBase> = T extends {
   readonly __nodeType?: infer N;
 }
@@ -387,13 +334,19 @@ export const EditorLeaf = <TText = TextNode, TPlugin = unknown>({
 }: EditorLeafProps<TText, TPlugin>): ReactElement =>
   createElement(as, { ...attributes, className, style }, children);
 
-/** Props accepted by EditorText node components. */
+/** Props accepted by EditorText node components and custom text node renderers. */
 export interface EditorTextProps<TText = TextNode> {
-  readonly attributes?: Readonly<Record<string, unknown>>;
-  readonly children?: ReactNode;
+  readonly attributes: {
+    'data-editor-dom-sync'?: true;
+    'data-editor-dom-sync-reason'?: string;
+    'data-editor-node': 'text';
+    'data-editor-node-key'?: string;
+    ref?: Ref<HTMLSpanElement>;
+  };
+  readonly children: ReactNode;
   readonly className?: string;
-  readonly text?: TText;
-  readonly [key: string]: unknown;
+  readonly editor?: Editor;
+  readonly text: UnwrapReactTextType<TText>;
 }
 
 /** Base wrapper component rendering a text node span with editor attributes. */

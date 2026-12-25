@@ -1,6 +1,6 @@
 import {
-  BaseHeadingPlugin,
-  BaseParagraphPlugin,
+  HeadingPlugin,
+  ParagraphPlugin,
   type Descendant,
   type Editor,
   type EditorDocumentValue,
@@ -111,7 +111,7 @@ export const BaseDocumentTabMainPlugin = definePlugin({
  */
 export const BaseDocumentTabPlugin = definePlugin({
   key: 'documentTab',
-  requires: [BaseParagraphPlugin, BaseDocumentTabMainPlugin],
+  requires: [ParagraphPlugin, BaseDocumentTabMainPlugin],
   build() {
     return [
       schemaContribution(
@@ -121,7 +121,7 @@ export const BaseDocumentTabPlugin = definePlugin({
             contentRoots: {
               [DOCUMENT_TAB_CONTENT_SLOT]: {
                 content: plugins.blockContent({
-                  default: BaseParagraphPlugin,
+                  default: ParagraphPlugin,
                   min: 1,
                 }),
                 ownership: 'exclusive',
@@ -318,7 +318,7 @@ export function createDocumentTab(
   const doc = valueGet(editor);
   const existingRootNames = new Set<string>(Object.keys(doc.roots ?? {}));
   const extraRoots: Record<string, Value> = {};
-  const hasHeading = hasPlugin(editor, BaseHeadingPlugin);
+  const hasHeading = hasPlugin(editor, HeadingPlugin);
   const initialChildren: Value =
     options?.children && options.children.length > 0
       ? cloneNodesForDuplicate(

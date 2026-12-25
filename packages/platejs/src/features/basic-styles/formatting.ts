@@ -318,7 +318,7 @@ export function formattingClear(
 }
 
 /** Core plugin for clearing formatting and transforming text capitalization. */
-export const BaseFormattingPlugin =
+export const FormattingPlugin =
   /*#__PURE__*/
   definePlugin({
     build: () => [

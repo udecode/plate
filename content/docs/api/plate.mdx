@@ -60,7 +60,7 @@ export const editor = createEditor({
 Use `platejs/react` for app editors.
 
 ```tsx title="components/basic-editor.tsx"
-import { EditorRoot, EditorContent, useCreateEditor } from 'platejs/react';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
 
 export function BasicEditor() {
   const editor = useCreateEditor({
@@ -74,7 +74,7 @@ export function BasicEditor() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent />
+      <PlateView />
     </EditorRoot>
   );
 }
@@ -112,5 +112,5 @@ export const editor = createEditor({
 | [Compiler](/docs/api/compiler) | Schema compilation, serialized schema contract reading and diffing, and document IR summaries. |
 | [Utilities](/docs/api/utils) | Plate-owned identities and utility plugins. |
 | [React Hooks](/docs/api/react-hooks) | React hooks for editor state, selection, geometry, and element context. |
-| [Components](/docs/api/core/plate-components) | `EditorRoot`, `EditorContent`, `EditorPreview`, and component primitives. |
+| [Components](/docs/api/core/plate-components) | `EditorRoot`, `PlateView`, `EditorPreview`, and component primitives. |
 | [Editor](/docs/api/core/plate-editor) | Runtime editor type, core APIs, transforms, DOM state, and metadata. |

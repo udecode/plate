@@ -195,7 +195,7 @@ export const pageFlowWidowControl = (editor: Editor): boolean =>
   Boolean(readActivePageFlowBlock(editor)?.widowControl);
 
 /** Core plugin for pagination flow properties such as keep-with-next and page breaks. */
-export const BasePageFlowPlugin =
+export const PageFlowPlugin =
   /*#__PURE__*/
   definePlugin({
     build: ({ options }) => [

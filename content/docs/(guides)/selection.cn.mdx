@@ -12,7 +12,7 @@ Plate 将选择保存在编辑器模型中，并由已挂载的编辑器把文�
 | 工作 | 所有者 |
 | --- | --- |
 | 选择状态、映射、校验、读取和更新 | Plate 核心，由 `platejs` 重新导出 |
-| 浏览器原生选择、焦点同步和非活动绘制 | Plate React，由 `EditorContent` 继承 |
+| 浏览器原生选择、焦点同步和非活动绘制 | Plate React，由 `PlateView` 继承 |
 | 精确节点选择的高亮和指针拖选 | `platejs/react` 的 `NodeSelectionHighlight` 和 `NodeSelectionDrag` |
 | 焦点标记、颜色、边框和层叠 | 复制的注册表 UI |
 
@@ -86,9 +86,9 @@ focusEditor(editor);
 
 <ComponentPreview name="inactive-selection-demo" />
 
-当焦点移到带标记的控件时，Plate `EditorContent` 会绘制非活动选择。点击带标记的
+当焦点移到带标记的控件时，Plate `PlateView` 会绘制非活动选择。点击带标记的
 控件使编辑器失去焦点、但控件本身没有获得焦点时（Safari 在 Mac 上点击按钮即是
-如此），也会绘制。此行为内置于 `EditorContent`，不需要属性、插件、套件或复制的选择
+如此），也会绘制。此行为内置于 `PlateView`，不需要属性、插件、套件或复制的选择
 状态。
 
 ### 标记焦点目标
@@ -102,7 +102,7 @@ focusEditor(editor);
 </div>
 ```
 
-失去焦点的确切 `EditorContent` 会读取其实时规范选择。展开范围显示高亮，折叠
+失去焦点的确切 `PlateView` 会读取其实时规范选择。展开范围显示高亮，折叠
 范围显示光标。焦点返回编辑器或移到未标记目标时，非活动绘制会被清除。点击
 带标记控件以外的位置也会清除，但点击编辑器中不可编辑的部分（例如 void 元素的
 控件）时除外。
@@ -131,8 +131,8 @@ Plate 提供中性的输出标记，产品 CSS 决定外观：
 
 | 焦点目标 | 非活动绘制 |
 | --- | --- |
-| 带标记的控件或组合树祖先 | 来自原始 `EditorContent` 的一个高亮或光标 |
-| 点击带标记的控件后没有焦点目标 | 来自原始 `EditorContent` 的一个高亮或光标 |
+| 带标记的控件或组合树祖先 | 来自原始 `PlateView` 的一个高亮或光标 |
+| 点击带标记的控件后没有焦点目标 | 来自原始 `PlateView` 的一个高亮或光标 |
 | 编辑器 | 无；浏览器绘制活动选择 |
 | 任意未标记控件 | 无 |
 | 窗口失焦，或其他点击后没有焦点目标 | 无 |
@@ -142,7 +142,7 @@ Plate 提供中性的输出标记，产品 CSS 决定外观：
 ## 节点选择渲染
 
 精确节点选择是模型状态，不是浏览器原生范围。复制的 `Editor` 在
-`EditorContent` 后组合 `NodeSelectionHighlight` 和 `NodeSelectionDrag`，
+`PlateView` 后组合 `NodeSelectionHighlight` 和 `NodeSelectionDrag`，
 用于绘制已选区块并支持空白区域指针拖选。`NodeSelectionHighlight` 只绘制区块
 选择；对象选择的选中状态由对象自己的组件绘制。
 

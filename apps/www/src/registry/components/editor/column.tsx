@@ -29,8 +29,6 @@ import {
   slotFacet,
 } from 'platejs';
 import {
-  BaseColumnGroupPlugin,
-  BaseColumnItemPlugin,
   ColumnGroupPlugin,
   ColumnItemPlugin,
   columnGroupInsertColumn,
@@ -39,7 +37,7 @@ import {
   columnGroupSetColumns,
   columnGroupUnwrap,
 } from 'platejs/column';
-import { BaseLockPlugin, containsLocked, isLocked } from 'platejs/lock';
+import { LockPlugin, containsLocked, isLocked } from 'platejs/lock';
 import {
   type Editor,
   type EditorElementProps,
@@ -98,7 +96,7 @@ const readGroupColumns = (editor: Editor, element: ElementNode) => {
 
   const [, path] = entry;
   const group = nodesGet(editor, pathParent(path), {
-    type: BaseColumnGroupPlugin,
+    type: ColumnGroupPlugin,
   })?.[0];
 
   if (!group) return null;
@@ -125,7 +123,7 @@ const readResizePartner = (editor: Editor, element: ElementNode) => {
 
   const key = editor.key(next);
   if (
-    hasPlugin(editor, BaseLockPlugin) &&
+    hasPlugin(editor, LockPlugin) &&
     (containsLocked(editor, editor.key(element)) || containsLocked(editor, key))
   ) {
     return null;
@@ -213,10 +211,10 @@ type ColumnDividerDrag = {
 // that landed during the drag is not overwritten with stale pointer-down weights.
 const restoreDragWeights = (editor: Editor, current: ColumnDividerDrag) => {
   const liveLeft = nodesGet(editor, current.leftKey, {
-    type: BaseColumnItemPlugin,
+    type: ColumnItemPlugin,
   })?.[0];
   const liveRight = nodesGet(editor, current.rightKey, {
-    type: BaseColumnItemPlugin,
+    type: ColumnItemPlugin,
   })?.[0];
 
   current.left.style.setProperty(
@@ -244,7 +242,7 @@ function ColumnDivider({
   const [resizing, setResizing] = React.useState(false);
   const partnerWeight = useEditorSelector((current) => {
     const node = nodesGet(current, partner, {
-      type: BaseColumnItemPlugin,
+      type: ColumnItemPlugin,
     })?.[0];
 
     return node ? weightOf(node) : 1;
@@ -442,8 +440,7 @@ function ColumnDragHandle({ element }: { element: ElementNode }) {
               const key = editor.key(element);
               // A lock on the column, around it or inside it keeps it in place.
               const locked =
-                hasPlugin(editor, BaseLockPlugin) &&
-                containsLocked(editor, key);
+                hasPlugin(editor, LockPlugin) && containsLocked(editor, key);
               const admits = (to: 'next' | 'previous') =>
                 !locked && transferCheck(editor, { nodes: [key], to }).admitted;
 
@@ -547,14 +544,14 @@ const sharesOf = (weights: readonly number[]) => {
 
 // The preset whose split the group's content columns match, if any.
 const readActivePreset = (editor: Editor, at: Path) => {
-  const group = nodesGet(editor, at, { type: BaseColumnGroupPlugin })?.[0];
+  const group = nodesGet(editor, at, { type: ColumnGroupPlugin })?.[0];
 
   if (!group) return null;
 
   const shares = sharesOf(
     group.children.flatMap((child) => {
       const column = nodesGet(editor, editor.key(child), {
-        type: BaseColumnItemPlugin,
+        type: ColumnItemPlugin,
       })?.[0];
 
       return column && nodesIsContent(editor, column) ? [weightOf(column)] : [];
@@ -582,7 +579,7 @@ function ColumnFloatingToolbarOverlay() {
     (current) => {
       if (!selectionIsCollapsed(current)) return null;
 
-      const entry = nodesAbove(current, { type: BaseColumnGroupPlugin });
+      const entry = nodesAbove(current, { type: ColumnGroupPlugin });
 
       if (!entry) return null;
 
@@ -645,13 +642,12 @@ function ColumnFloatingToolbarControls({
         nodesIsContent(current, child)
       );
       const groupSelfLocked =
-        hasPlugin(current, BaseLockPlugin) &&
-        isLocked(current, current.key(group));
+        hasPlugin(current, LockPlugin) && isLocked(current, current.key(group));
       const allColumnsLocked =
         liveColumns.length > 0 &&
         liveColumns.every(
           (column: any) =>
-            hasPlugin(current, BaseLockPlugin) &&
+            hasPlugin(current, LockPlugin) &&
             containsLocked(current, current.key(column))
         );
       const presetDisabled = COLUMN_PRESETS.map(({ label, widths }) => {

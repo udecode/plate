@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import {
   type BasePluginInput,
-  BaseParagraphPlugin,
+  ParagraphPlugin,
   type ElementNode,
   rangeIsCollapsed,
   nodesBlock,
@@ -36,11 +36,7 @@ import {
   reactRenderFacet,
   withReactExtensions,
 } from 'platejs/react';
-import {
-  BaseTableCellPlugin,
-  BaseTablePlugin,
-  BaseTableRowPlugin,
-} from 'platejs/table';
+import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
 import * as React from 'react';
 
 import type { DemoTransportFactory } from './ai-lazy-runtime';
@@ -104,7 +100,7 @@ const isAiActive = (
 ) => state.open || state.status === 'streaming' || hasDetachedDraft(state);
 
 const isTableStructure = (editor: Editor, element: ElementNode) =>
-  [BaseTablePlugin, BaseTableRowPlugin, BaseTableCellPlugin].some(
+  [TablePlugin, TableRowPlugin, TableCellPlugin].some(
     (plugin) =>
       hasPlugin(editor, plugin) &&
       element.type === pluginElementType(editor, plugin)
@@ -187,7 +183,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
     const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
     const replacesEmptyParagraph = useEditorSelector((current) => {
       const paragraph = nodesGet(current, element, {
-        type: pluginElementType(current, BaseParagraphPlugin),
+        type: pluginElementType(current, ParagraphPlugin),
       });
 
       return !!paragraph && nodesIsEmpty(current, paragraph[0]);
@@ -352,8 +348,8 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
 
           const [node] = block;
           if (
-            !hasPlugin(editor, BaseParagraphPlugin) ||
-            node.type !== pluginElementType(editor, BaseParagraphPlugin) ||
+            !hasPlugin(editor, ParagraphPlugin) ||
+            node.type !== pluginElementType(editor, ParagraphPlugin) ||
             !nodesIsEmpty(editor, node)
           ) {
             return false;

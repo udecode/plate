@@ -1,5 +1,5 @@
-import { HtmlPlugin } from 'platejs';
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { HtmlPlugin } from 'platejs/html';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 const ReadOnlyExample = () => {
   const editor = useCreateEditor({
@@ -17,7 +17,7 @@ const ReadOnlyExample = () => {
   });
   return (
     <EditorRoot editor={editor}>
-      <EditorContent
+      <PlateView
         aria-label="Read-only editor"
         placeholder="Enter some plain text..."
         readOnly

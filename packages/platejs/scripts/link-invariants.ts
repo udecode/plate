@@ -1,19 +1,18 @@
 import {
-  BaseBoldPlugin,
-  BaseBookmarkPlugin,
-  BaseCodeBlockPlugin,
-  BaseCodePlugin,
-  BaseHeadingPlugin,
-  BaseItalicPlugin,
-  BaseLinkPlugin,
-  BaseParagraphPlugin,
+  BoldPlugin,
+  BookmarkPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
   createEditor,
   definePlugin,
   type Descendant,
   type EditorDocumentValue,
   type ElementNode,
   getLinkHref,
-  HtmlPlugin,
   LinkRules,
   linkUrlValidation,
   PLUGINS,
@@ -30,15 +29,16 @@ import {
   schemaContribution,
 } from 'platejs';
 import { exportDocx } from 'platejs/docx';
+import { HtmlPlugin } from 'platejs/html';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
 import {
   MarkdownPlugin,
   markdownParse,
   markdownSerialize,
 } from 'platejs/markdown';
-import { BaseMentionPlugin } from 'platejs/mention';
+import { MentionPlugin } from 'platejs/mention';
 import {
-  BaseReferencePlugin,
+  ReferencePlugin,
   evaluateReferenceDrift,
   extractDocumentReferences,
   referenceInsert,
@@ -263,8 +263,8 @@ const runUrlPolicyFamily = (
 
       const freshEditor = createEditor({
         plugins: [
-          BaseParagraphPlugin,
-          BaseLinkPlugin.configure({
+          ParagraphPlugin,
+          LinkPlugin.configure({
             initialState: { allowedSchemes: [...permissiveSchemes] },
           }),
         ],
@@ -294,8 +294,8 @@ const runUrlPolicyFamily = (
         `<p><a href="${payload.replaceAll('"', '&quot;')}">label</a></p>`,
         {
           plugins: [
-            BaseParagraphPlugin,
-            BaseLinkPlugin.configure({
+            ParagraphPlugin,
+            LinkPlugin.configure({
               initialState: { allowedSchemes: [...permissiveSchemes] },
             }),
           ],
@@ -314,7 +314,7 @@ const runUrlPolicyFamily = (
 
     // Padded valid URL must trim surrounding spaces and succeed in upsert.
     const paddedEditor = createEditor({
-      plugins: [BaseParagraphPlugin, BaseLinkPlugin],
+      plugins: [ParagraphPlugin, LinkPlugin],
       initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
     });
     const paddedUpsert = linkUpsert(paddedEditor, {
@@ -327,7 +327,7 @@ const runUrlPolicyFamily = (
     });
     const paddedLink = nodesFind(paddedEditor, {
       at: [],
-      type: BaseLinkPlugin,
+      type: LinkPlugin,
     });
     if (
       paddedUpsert !== true ||
@@ -468,11 +468,11 @@ const runLinkRulesAndWrapFamily = (
       },
       initialValue: value,
       plugins: [
-        BaseParagraphPlugin,
-        BaseBoldPlugin,
-        BaseCodePlugin,
-        BaseCodeBlockPlugin,
-        BaseLinkPlugin.configure({
+        ParagraphPlugin,
+        BoldPlugin,
+        CodePlugin,
+        CodeBlockPlugin,
+        LinkPlugin.configure({
           inputRules: [
             LinkRules.markdown(),
             LinkRules.autolink({ variant: 'paste' }),
@@ -517,7 +517,7 @@ const runLinkRulesAndWrapFamily = (
       });
       const linkEntry = nodesFind(editor, {
         at: [],
-        type: BaseLinkPlugin,
+        type: LinkPlugin,
       });
       if (!linkEntry || linkEntry[0].url !== tc.expectedUrl) {
         push(
@@ -558,7 +558,7 @@ const runLinkRulesAndWrapFamily = (
     editor.update((tx) => {
       tx.run(InsertText, { text: ')' });
     });
-    const linkEntry = nodesFind(editor, { at: [], type: BaseLinkPlugin });
+    const linkEntry = nodesFind(editor, { at: [], type: LinkPlugin });
     if (
       !linkEntry ||
       linkEntry[0].url !== 'https://en.wikipedia.org/wiki/Foo_(bar)'
@@ -583,7 +583,7 @@ const runLinkRulesAndWrapFamily = (
     badEditor.update((tx) => {
       tx.run(InsertText, { text: ')' });
     });
-    const badLink = nodesFind(badEditor, { at: [], type: BaseLinkPlugin });
+    const badLink = nodesFind(badEditor, { at: [], type: LinkPlugin });
     if (badLink !== undefined) {
       push(
         'link-rules:markdown-emoji-and-balanced-parens',
@@ -607,7 +607,7 @@ const runLinkRulesAndWrapFamily = (
     });
     const codeBlockLink = nodesFind(editor, {
       at: [],
-      type: BaseLinkPlugin,
+      type: LinkPlugin,
     });
     if (codeBlockLink !== undefined) {
       push('link-rules:veto-code', 'autolink fired inside vetoed codeBlock');
@@ -627,7 +627,7 @@ const runLinkRulesAndWrapFamily = (
     });
     const codeMarkLink = nodesFind(markEditor, {
       at: [],
-      type: BaseLinkPlugin,
+      type: LinkPlugin,
     });
     if (codeMarkLink !== undefined) {
       push('link-rules:veto-code', 'autolink fired inside vetoed code mark');
@@ -664,10 +664,10 @@ const runLinkRulesAndWrapFamily = (
         },
       ],
       plugins: [
-        BaseParagraphPlugin,
+        ParagraphPlugin,
         StrictHeadingPlugin,
-        BaseMentionPlugin,
-        BaseLinkPlugin,
+        MentionPlugin,
+        LinkPlugin,
       ],
     });
 
@@ -675,7 +675,7 @@ const runLinkRulesAndWrapFamily = (
     // the existing link inside block 0 must NOT be destroyed if block 0 refuses.
     linkUpsert(editor, { url: 'https://new.example' });
     const linksInBlock0 = [
-      ...nodesEntries(editor, { at: [0], type: BaseLinkPlugin }),
+      ...nodesEntries(editor, { at: [0], type: LinkPlugin }),
     ];
     if (linksInBlock0.length === 0) {
       push(
@@ -705,7 +705,7 @@ const runLinkRulesAndWrapFamily = (
           type: 'paragraph',
         },
       ],
-      plugins: [BaseParagraphPlugin, BaseLinkPlugin],
+      plugins: [ParagraphPlugin, LinkPlugin],
     });
 
     const noopRes = linkUpsert(noopEditor, {
@@ -753,7 +753,7 @@ const runLinkRulesAndWrapFamily = (
     editor.update((tx) => {
       tx.run(InsertText, { text: ' ' });
     });
-    const found = nodesFind(editor, { at: [], type: BaseLinkPlugin });
+    const found = nodesFind(editor, { at: [], type: LinkPlugin });
     if (!found || found[0].url !== expectedUrl) {
       push(
         caseId,
@@ -781,11 +781,11 @@ const runReferenceCodecFamily = (
     findings.push({ caseId, detail, family: 'reference-codecs' });
 
   const plugins = [
-    BaseParagraphPlugin,
-    BaseBoldPlugin,
-    BaseItalicPlugin,
-    BaseLinkPlugin,
-    BaseReferencePlugin,
+    ParagraphPlugin,
+    BoldPlugin,
+    ItalicPlugin,
+    LinkPlugin,
+    ReferencePlugin,
     HtmlPlugin,
     MarkdownPlugin,
   ];
@@ -1510,7 +1510,7 @@ const runDraftAndAnchorFamily = async (
 
   if (shouldRunCase('draft:parity-and-classification', caseFilter)) {
     const editor = createEditor({
-      plugins: [BaseParagraphPlugin, BaseLinkPlugin],
+      plugins: [ParagraphPlugin, LinkPlugin],
       initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
     });
     const expectedValid = [
@@ -1535,7 +1535,7 @@ const runDraftAndAnchorFamily = async (
       }
 
       const probe = createEditor({
-        plugins: [BaseParagraphPlugin, BaseLinkPlugin],
+        plugins: [ParagraphPlugin, LinkPlugin],
         initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
       });
       const upserted = linkUpsert(probe, {
@@ -1590,10 +1590,10 @@ const runDraftAndAnchorFamily = async (
 
   if (shouldRunCase('anchors:html-and-docx-reload-durability', caseFilter)) {
     const plugins = [
-      BaseParagraphPlugin,
-      BaseHeadingPlugin,
-      BaseLinkPlugin,
-      BaseBookmarkPlugin,
+      ParagraphPlugin,
+      HeadingPlugin,
+      LinkPlugin,
+      BookmarkPlugin,
       HtmlPlugin,
     ];
     const doc = [
@@ -1734,7 +1734,7 @@ const runDraftAndAnchorFamily = async (
     const host = pick(rng, hosts);
     const port = pick(rng, badPorts);
     const editor = createEditor({
-      plugins: [BaseParagraphPlugin, BaseLinkPlugin],
+      plugins: [ParagraphPlugin, LinkPlugin],
       initialValue: [{ children: [{ text: 'x' }], type: 'paragraph' }],
     });
     const res = linkParseDraft(editor, `${host}:${port}`);

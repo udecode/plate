@@ -36,7 +36,7 @@ import { handleTableTxCommand } from './grid-ops.internal';
 import { tableInputSlots } from './input';
 import { readTableSelectionInfo } from './queries-selection';
 import {
-  BaseTableRowPlugin,
+  TableRowPlugin,
   repairTableGrid,
   replaceGridSlice,
   tableSliceExportHook,
@@ -226,5 +226,5 @@ export const TablePlugin =
     ],
     key: 'table',
     options: defaultTableOptions,
-    requires: [BaseTableRowPlugin],
+    requires: [TableRowPlugin],
   });

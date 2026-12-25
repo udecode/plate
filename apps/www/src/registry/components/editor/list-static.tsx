@@ -1,5 +1,5 @@
 import {
-  BaseListPlugin,
+  ListPlugin,
   injectFacet,
   PLUGINS,
   listMarker,
@@ -27,7 +27,7 @@ export function createBaseListKit(checkmark?: React.ReactNode) {
 
   return [
     ...BaseIndentKit,
-    BaseListPlugin.configure({
+    ListPlugin.configure({
       targetPlugins,
     }),
     provide(injectFacet, {
@@ -65,13 +65,13 @@ export function createBaseListKit(checkmark?: React.ReactNode) {
           },
         },
       },
-      pluginKey: BaseListPlugin.key,
+      pluginKey: ListPlugin.key,
       targetPlugins,
     }),
     provide(slotFacet, {
       component: createBlockListStatic(checkmark),
       name: 'wrapNodeChildren',
-      pluginKey: BaseListPlugin.key,
+      pluginKey: ListPlugin.key,
     }),
   ];
 }

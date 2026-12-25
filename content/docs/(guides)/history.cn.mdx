@@ -144,8 +144,8 @@ History 会在调用 `replay` 之前按视图权限、lens 边界、准入检查
 当外部写入已在途且服务端可能拒绝（例如数据库单元格保存）时，改传 `options.firstWrite` Promise（与 `options.update` 互斥）：
 
 ```typescript
-import type { EditorEffectHistoryReplayResult } from "platejs";
 import { historyRecord } from 'platejs';
+import type { EditorEffectHistoryReplayResult } from 'platejs/history';
 
 const firstWrite: Promise<EditorEffectHistoryReplayResult<CellStep>> =
   writeCell(step);

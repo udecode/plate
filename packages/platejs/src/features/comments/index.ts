@@ -12,7 +12,7 @@ export {
   isSameCommentThread,
   parseCommentCommand,
 } from './command-codec';
-export { CommentsPlugin, CommentsPlugin as BaseCommentsPlugin } from './plugin';
+export { CommentsPlugin } from './plugin';
 export * from './sync';
 export type {
   CommentAnchor,

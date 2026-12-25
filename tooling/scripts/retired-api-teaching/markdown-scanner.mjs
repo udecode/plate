@@ -13,10 +13,16 @@ import {
 
 export function splitMarkdownDocument(source) {
   const rawLines = source.split(/\r?\n/u);
+  const frontmatterLines = [];
   let startIndex = 0;
   if (rawLines[0] === '---') {
     const closeIndex = rawLines.indexOf('---', 1);
-    if (closeIndex !== -1) startIndex = closeIndex + 1;
+    if (closeIndex !== -1) {
+      for (let i = 1; i < closeIndex; i += 1) {
+        frontmatterLines.push({ line: i + 1, text: rawLines[i] });
+      }
+      startIndex = closeIndex + 1;
+    }
   }
 
   const fences = [];
@@ -90,7 +96,7 @@ export function splitMarkdownDocument(source) {
 
   if (open) pushFence(open);
 
-  return { fences, proseLines, rawLines };
+  return { fences, frontmatterLines, proseLines, rawLines };
 }
 
 function maskComments(text) {
@@ -174,16 +180,97 @@ function scanProseInlineBackticks(file, proseLines, rawLines) {
   return findings;
 }
 
+function scanPlainLinesForRetiredSymbols(
+  file,
+  entries,
+  rawLines,
+  rule = 'inline-retired-api'
+) {
+  const findings = [];
+  const seen = new Set();
+  const pushUnique = (r, lineNum, pattern) => {
+    const key = `${r}:${lineNum}:${pattern}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    findings.push(
+      makeFinding(r, file, lineNum, pattern, rawLines[lineNum - 1] ?? '')
+    );
+  };
+
+  for (const { line, text } of entries) {
+    scanTextPatterns(text, line, pushUnique, {
+      getter: rule,
+      member: rule,
+    });
+    for (const match of text.matchAll(RETIRED_SYMBOL_WORD_RE)) {
+      pushUnique(rule, line, match[1]);
+    }
+  }
+  return findings;
+}
+
+function scanDiffAfterSide(file, fence, rawLines) {
+  const diffLines = fence.code.split(/\r?\n/u);
+  const addedEntries = [];
+  for (let i = 0; i < diffLines.length; i += 1) {
+    const lineText = diffLines[i];
+    if (!lineText.startsWith('+') || lineText.startsWith('+++')) continue;
+    addedEntries.push({
+      line: fence.startLine + i,
+      text: lineText.slice(1),
+    });
+  }
+  if (addedEntries.length === 0) return [];
+  return scanPlainLinesForRetiredSymbols(
+    file,
+    addedEntries,
+    rawLines,
+    'inline-retired-api'
+  );
+}
+
+export function scanCodeSourceForRetiredApi(file, source) {
+  const rawLines = source.split(/\r?\n/u);
+  const entries = [];
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i];
+    const trimmed = line.trim();
+    if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+    entries.push({ line: i + 1, text: line });
+  }
+  return scanPlainLinesForRetiredSymbols(
+    file,
+    entries,
+    rawLines,
+    'inline-retired-api'
+  );
+}
+
 export function scanDocumentForRetiredApi(
   file,
   source,
   { includeLegacyFences = false } = {}
 ) {
-  const { fences, proseLines, rawLines } = splitMarkdownDocument(source);
+  const { fences, frontmatterLines, proseLines, rawLines } =
+    splitMarkdownDocument(source);
   const findings = [];
 
+  if (frontmatterLines.length > 0) {
+    findings.push(
+      ...scanPlainLinesForRetiredSymbols(
+        file,
+        frontmatterLines,
+        rawLines,
+        'inline-retired-api'
+      )
+    );
+  }
+
   for (const fence of fences) {
-    if (fence.isDiff) continue;
+    if (fence.isDiff) {
+      findings.push(...scanDiffAfterSide(file, fence, rawLines));
+      continue;
+    }
     if (!CODE_FENCE_LANGS.has(fence.lang)) continue;
     if (fence.isLegacy) {
       if (includeLegacyFences) {

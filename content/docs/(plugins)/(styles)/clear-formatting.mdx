@@ -81,7 +81,7 @@ export const editor = createEditor({
 });
 ```
 
-`BaseFormattingPlugin` from `platejs` is the same plugin without the shortcut, for headless editors.
+`FormattingPlugin` from `platejs` is the same plugin without the shortcut, for headless editors.
 
 ### Clear formatting
 
@@ -124,7 +124,8 @@ A text style is any text property whose schema role is `content`. Comments, sugg
 A plugin adds its own block styles through the `formatting` plugin point. `block` lists the element properties clear formatting removes from a fully covered block. `keeps` lets a block keep a property when it means structure there.
 
 ```tsx
-import { definePlugin, formatting } from "platejs";
+import { definePlugin } from "platejs";
+import { formatting } from 'platejs/core';
 
 export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } });
 ```
@@ -135,7 +136,7 @@ The line height, text align, and indent plugins contribute their keys this way. 
 
 | Surface | Owner | What It Does |
 | --- | --- | --- |
-| `BaseFormattingPlugin` | `platejs` | Headless formatting plugin paired with `formattingClear`. |
+| `FormattingPlugin` | `platejs` | Headless formatting plugin paired with `formattingClear`. |
 | `FormattingPlugin` | `platejs/react` | React plugin with the `Mod+\` shortcut. |
 | `formatting` | `platejs` | Plugin point for block styles and the blocks that keep them. |
 | `FormattingKit` | Registry kit | Adds `FormattingPlugin`. |
@@ -146,7 +147,7 @@ The line height, text align, and indent plugins contribute their keys this way. 
 | API | Package | Use |
 | --- | --- | --- |
 | `FormattingPlugin` | `platejs/react` | React clear formatting plugin. |
-| `BaseFormattingPlugin` | `platejs` | Headless clear formatting plugin. |
+| `FormattingPlugin` | `platejs` | Headless clear formatting plugin. |
 | `formattingClear(editor, options?)` | `platejs` | Clears formatting in the selection or `options.at` (accepts `editor` or `tx`). |
 | `formatting.of(contribution)` | `platejs` | Contributes `block` keys and `keeps` predicates from a plugin. |
 

@@ -25,6 +25,7 @@ import {
   type TextSelection,
 } from '../core';
 import { EDITOR_INTERNALS, unwrapParentEditor } from '../core/commit-pipeline';
+import { isFunction, isObj, isString } from '../core/plugin-utils';
 import { resolveSelectionRoot } from '../core/selection-root';
 import { normalizeRoot } from '../core/step-validate';
 import { isPointLike, isRangeLike } from '../core/tx-delete';
@@ -84,10 +85,9 @@ const isElFocused = (el: HTMLElement) =>
 
 const isSameRootEditor = (target: unknown, ed: Editor) => {
   if (target === ed) return true;
-  const ti =
-    target && typeof target === 'object'
-      ? EDITOR_INTERNALS.get(target as Editor)
-      : undefined;
+  const ti = isObj(target)
+    ? EDITOR_INTERNALS.get(target as unknown as Editor)
+    : undefined;
   return Boolean(
     ti &&
     (ti.getRawSession() === EDITOR_INTERNALS.get(ed)?.getRawSession() ||
@@ -388,7 +388,7 @@ export function mountEditor(
       : null;
   };
   const findDOMNodeInView = (v: MountedViewEntry, target: unknown) => {
-    if (typeof target === 'string' || typeof target === 'number') {
+    if (isString(target) || typeof target === 'number') {
       const el = findByKey(v.editable, target);
       if (el) return el;
     }
@@ -623,20 +623,19 @@ export function mountEditor(
     if (dragDriver === attachDrag) return;
     dragDriver = attachDrag;
     dragHandle?.destroy();
-    dragHandle =
-      typeof attachDrag === 'function'
-        ? (attachDrag as NonNullable<MountOptions['dragRuntime']>)(
-            editable,
-            editor,
-            {
-              isReadOnly: getRo,
-              root,
-              scrollContainer: scrollTarget,
-              syncSelectionToDOM,
-              view: viewEntry,
-            }
-          )
-        : null;
+    dragHandle = isFunction(attachDrag)
+      ? (attachDrag as NonNullable<MountOptions['dragRuntime']>)(
+          editable,
+          editor,
+          {
+            isReadOnly: getRo,
+            root,
+            scrollContainer: scrollTarget,
+            syncSelectionToDOM,
+            view: viewEntry,
+          }
+        )
+      : null;
   };
   syncDragRuntime();
 
@@ -781,7 +780,7 @@ export function mountEditor(
       return () => {};
     },
     select: (t) => {
-      if (t === null || (typeof t === 'object' && 'kind' in t)) {
+      if (t === null || (isObj(t) && 'kind' in t)) {
         editor.tx((tx) => tx.setSelection(t as Selection | null));
       }
     },

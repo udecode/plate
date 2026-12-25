@@ -174,7 +174,7 @@ export function FormatSummary() {
 
 ## Runtime contracts
 
-- **Pill data:** A pill never stores `locked`, because `BaseLockPlugin` owns that key. A preset-bound pill stores no options. The lock badge comes from the preset (`locked: true` and `allowCustomValues: false`).
+- **Pill data:** A pill never stores `locked`, because `LockPlugin` owns that key. A preset-bound pill stores no options. The lock badge comes from the preset (`locked: true` and `allowCustomValues: false`).
 - **Paste and import:** HTML and Markdown exports write the portable form (`label`, `options`, `selectedValue`) and never write `presetId`. On decode, the plugin drops any `presetId`, so pasted content cannot claim an org preset. Invalid pill data decodes as plain text.
 - **Building Blocks:** `sanitizeBuildingBlockNodes` checks every block against an allowlist of block types, properties, and URLs before insert or save. Before insert, the composer and the picker also drop marks and properties that your editor's schema does not declare.
 - **Match doc format:** `applyStyleBlueprint` changes only heading levels, block alignment, line height, and callout variants. It can also insert an empty status-pill row. The document text stays the same. The whole result is one tracked change by `agent:format-transfer`.

@@ -140,7 +140,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 在 `EditorRoot` 和 `Editor` 上同时设置 `readOnly` 以禁止文档编辑。评论权限始终由应用决定；本示例允许新建评论和回复。
 
-静态渲染时，使用复制的 `comment-static` 项中的 `commentDecorationAttributes` 配置 `BaseCommentsPlugin`，然后将编辑器传给 `EditorStatic`。添加静态视图时安装以下项：
+静态渲染时，使用复制的 `comment-static` 项中的 `commentDecorationAttributes` 配置 `CommentsPlugin`，然后将编辑器传给 `EditorStatic`。添加静态视图时安装以下项：
 
 ```bash
 npx shadcn@latest add @plate/comment-static @plate/editor-static
@@ -316,13 +316,13 @@ React.useEffect(
 
 ```ts
 import { createEditor } from 'platejs';
-import { BaseCommentsPlugin, commentsApplyRemote } from 'platejs/comments';
+import { CommentsPlugin, commentsApplyRemote } from 'platejs/comments';
 
 const candidate = createEditor({
   initialValue: importedDocument,
   plugins: [
     ...documentPlugins,
-    BaseCommentsPlugin.configure({
+    CommentsPlugin.configure({
       initialState: {
         initialComments: null,
       },
@@ -445,11 +445,11 @@ npm install platejs
 ```
 
 ```ts
-import { BaseParagraphPlugin, createEditor } from "platejs";
-import { BaseCommentsPlugin } from "platejs/comments";
+import { ParagraphPlugin, createEditor } from "platejs";
+import { CommentsPlugin } from "platejs/comments";
 
 const editor = createEditor({
-  plugins: [BaseParagraphPlugin, BaseCommentsPlugin.configure({
+  plugins: [ParagraphPlugin, CommentsPlugin.configure({
     initialState: {
       initialComments: { anchors: revision.commentAnchors, threads },
     },
@@ -493,7 +493,7 @@ console.table(report);
 
 ### 插件
 
-- `platejs/comments` 的 `BaseCommentsPlugin` 和 `encodeCommentAnchor` 负责无界面数据、引用校验锚点、版本化远程同步以及统一的范围与建议目标附着解析。
+- `platejs/comments` 的 `CommentsPlugin` 和 `encodeCommentAnchor` 负责无界面数据、引用校验锚点、版本化远程同步以及统一的范围与建议目标附着解析。
 - `platejs/comments/react` 的 `CommentsPlugin` 和 `useCommentThreadIndex` 添加 React 视图交互以及按区域作用域索引的未解决线程。
 
 ### 数据与锚点

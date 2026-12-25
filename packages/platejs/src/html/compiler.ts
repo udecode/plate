@@ -7,33 +7,26 @@ import {
 } from '../authored/projection';
 import {
   cloneValue,
-  compileHtmlToNodes,
   type CompiledPlugins,
   compilePlugins,
   compileSchema,
   contributionFacet,
-  defaultElementSpec,
   definePlugin,
   type Descendant,
   type DocumentValue,
   type Editor,
   EditorHtmlApiPort,
   type EditorHtmlPortApi,
-  escapeHtmlAttr,
   formatFacet,
   getPluginStore,
   HtmlCodecPort,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
-  isUnsafeCssValue,
-  isUnsafeStyleAttr,
   lifecycleFacet,
   type Plugin,
   pluginStoreFacet,
   provide,
-  renderBasicNodeToHtml,
-  sanitizeUrl,
   schemaFacet,
   slotFacet,
   type TextNode,
@@ -42,6 +35,13 @@ import {
 import { getRawSession } from '../core/commit-pipeline';
 import { withParsedIds } from '../core/element-ids';
 import { flattenNestedGroups } from '../core/flatten-nested-groups';
+import {
+  defaultElementSpec,
+  isUnsafeCssValue,
+  isUnsafeStyleAttr,
+  sanitizeUrl,
+} from '../core/render-spec';
+import { escapeHtmlAttr } from '../core/render-values';
 import { editorHtmlTransfers } from '../core/transfer-formats';
 import { collectSchemaContributions } from '../core/validate';
 import {
@@ -62,11 +62,12 @@ import {
   renderEncodedDescriptor,
   STYLE_MARK_CSS,
 } from './clipboard-codec';
-import { sanitizeStyleString } from './core-html';
+import { sanitizeStyleString, renderBasicNodeToHtml } from './core-html';
 import { htmlInlineMarks } from './html-inline-style';
 import {
   matchesSingleHtmlRule,
   parseStyleDeclarations as parseInlineStyleDecls,
+  compileHtmlToNodes,
 } from './html-parse';
 import {
   decodeHtmlEntities,

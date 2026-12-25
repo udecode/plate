@@ -1,9 +1,6 @@
-import {
-  type Descendant,
-  type ElementNode,
-  isUnsafeCssValue,
-  serializeAttrs,
-} from '../core';
+import type { Descendant, ElementNode } from '../core';
+import { isUnsafeCssValue } from '../core/render-spec';
+import { serializeAttrs } from './core-html';
 import { parseStyleDeclarations as parseInlineStyleDecls } from './html-parse';
 
 type HtmlNode = HtmlElement | { readonly kind: 'text'; readonly text: string };

@@ -161,7 +161,7 @@ uploadFitsAfter(editor, draftKey);
 `submit` 把草稿作为块插入。如果容器要把每个草稿包在自己的元素中，例如图库卡片或白板的[图片图形](/cn/docs/board#图片文件)，就由容器自己插入草稿。在同一次更新中，先用 `admit` 检查批次，插入它返回的草稿，再用 `fill` 指明每个文件的草稿：
 
 ```ts
-import { BaseUploadPlugin, uploadAdmit } from 'platejs/upload';
+import { UploadPlugin, uploadAdmit } from 'platejs/upload';
 import { blocksInsert } from 'platejs';
 
 editor.update((tx) => {
@@ -201,15 +201,15 @@ editor.update((tx) => {
 
 React 版 `UploadPlugin` 会把拖入编辑器的文件放在指针所在区块的边缘，并遵循与
 [区块拖拽](/cn/docs/dnd)相同的放置规则。被拒绝的拖放不会插入任何内容。文件悬停时，
-复制的 DnD 套件会画出放置指示线。只安装 `BaseUploadPlugin` 的编辑器会像粘贴一样
+复制的 DnD 套件会画出放置指示线。只安装 `UploadPlugin` 的编辑器会像粘贴一样
 处理拖入的文件：替换放置点处的空区块或插入到该区块之后，不经过放置规则和否决，
 拖入内容带有 HTML 时以 HTML 为准。
 
 要保留上传、但拒绝拖入的文件，就否决文件的放置。否决需要 React 版 `UploadPlugin`：
 
 ```tsx
-import { transferVeto } from 'platejs';
 import { definePlugin } from 'platejs/react';
+import { transferVeto } from 'platejs/core';
 
 export const RefuseFileDropsPlugin = definePlugin({ key: 'refuseFileDrops', build() { return []; } });
 ```
@@ -299,7 +299,7 @@ export function createLocalBlobEditor() {
 }
 ```
 
-- **媒体与粘贴集成：** 媒体插件（`BaseImagePlugin`、`BaseFilePlugin`、`BaseMediaPlugin`）默认接受规范 `blob:<sha256>` URI 且不会把原始 SHA-256 摘要显示为文件名；`UploadPlugin` 的粘贴拦截器只上传浏览器临时 `blob:<origin>/...` 与 `data:` 图片，不会重复上传已保存的 `blob:<sha256>` 句柄。
+- **媒体与粘贴集成：** 媒体插件（`ImagePlugin`、`FilePlugin`、`BaseMediaPlugin`）默认接受规范 `blob:<sha256>` URI 且不会把原始 SHA-256 摘要显示为文件名；`UploadPlugin` 的粘贴拦截器只上传浏览器临时 `blob:<origin>/...` 与 `data:` 图片，不会重复上传已保存的 `blob:<sha256>` 句柄。
 - **渲染 `blob:<sha256>` 节点：** 在自定义媒体组件中通过 `blobUrls.acquire(url, { signal })` 解析存储的 `blob:<sha256>` URI，并在卸载时调用 `handle.release()`。`createBlobUrlCache` 会合并并发读取，在创建对象 URL 前通过 `sniffSafeBlobMimeType` 校验安全 MIME 类型，并在引用计数归零时立即撤销对象 URL。
 - **存储、同步与垃圾回收：** 磁盘知识库可使用 `fileSystemBlobStorageAdapter(fs, '.workspace/blobs')`，通过 `scanDocumentBlobRefs` 扫描文档引用，使用 `syncWorkspaceBlobs` 与 `BlobRemote` 推送或拉取对象，并通过 `collectWorkspaceBlobGarbage` 执行默认拒绝垃圾回收。完整存储、URI 辅助函数（`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`）与 E2EE 契约详见[工作区 Blob 存储](/cn/docs/workspace)。
 
@@ -307,7 +307,7 @@ export function createLocalBlobEditor() {
 
 | 接口 | 用途 |
 | --- | --- |
-| `platejs/upload` 的 `BaseUploadPlugin` | 无 React 的草稿 schema、接收、任务和完成逻辑。 |
+| `platejs/upload` 的 `UploadPlugin` | 无 React 的草稿 schema、接收、任务和完成逻辑。 |
 | `platejs/upload` 的 `UploadPlugin` | React 适配器，把拖入的文件放在指针所在区块的边缘。 |
 | `UploadPlugin.configure({ initialState })` | 配置 `upload: UploadHandler \| null`、`rules`、`maxFiles` 和 `onError`。 |
 | `uploadSubmit(editor, files, options)` | 插入已验证批次或填充草稿；`slot` 与块位置选项不能混用，非 `slot` 选项支持可选 `kind`。 |
@@ -322,7 +322,7 @@ export function createLocalBlobEditor() {
 草稿持久化类型是 `upload`，并且需要 `kind`。`File`、进度和错误只留在
 编辑器状态中。已完成的媒体保存 URL 和普通媒体字段。JSON 保留未完成草稿；
 外部 HTML、Markdown 和静态渲染会省略它们。为静态渲染加载草稿的编辑器须包含
-`BaseUploadPlugin`；只渲染已完成媒体时只需媒体插件。
+`UploadPlugin`；只渲染已完成媒体时只需媒体插件。
 
 ## Pro 与 Business
 
