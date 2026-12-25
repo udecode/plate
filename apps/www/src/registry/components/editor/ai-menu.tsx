@@ -2165,11 +2165,30 @@ export function AILoadingBar() {
   React.useEffect(() => {
     if (!active) return undefined;
 
+    const doc = stopRef.current?.ownerDocument ?? document;
+    const view = doc.defaultView ?? window;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
         event.key !== 'Escape' ||
         isComposingKeyEvent(event)
+      ) {
+        return;
+      }
+
+      const activeEl = doc.activeElement;
+      const ownerEditable = getEditableElement(editor);
+      const focusedEditor = activeEl?.closest('[data-editor="true"]');
+      if (focusedEditor && focusedEditor !== ownerEditable) return;
+
+      const focusedOverlay = activeEl?.closest(
+        'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+      );
+      if (
+        focusedOverlay &&
+        !focusedOverlay.hasAttribute('data-editor-ai-surface') &&
+        !focusedOverlay.closest('[data-editor-ai-surface]') &&
+        !focusedOverlay.contains(stopRef.current)
       ) {
         return;
       }
@@ -2183,10 +2202,10 @@ export function AILoadingBar() {
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
+    view.addEventListener('keydown', onKeyDown);
 
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      view.removeEventListener('keydown', onKeyDown);
     };
   }, [active, chat, editor]);
 

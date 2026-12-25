@@ -807,9 +807,17 @@ export function DatabaseTable({
   } = gridWindow;
   const renderedColCount = colSegments.length + (edit ? 2 : 0);
   const hasMissingCols = colSegments.some((seg) => seg.kind === 'missing');
-  const rowLayoutKey = gridColTracks.map((track) => track.size).join(',');
-  const rowSnapshotRef = useRef(
-    new Map<string, { layoutKey: string; row: DatabaseRow }>()
+  const titleColId =
+    visProperties.find((property) => property.type === 'title')?.id ??
+    gridMap.colKeyAt(0);
+  const rowLayoutKey = gridColTracks
+    .map((track) => `${track.key}:${track.size}`)
+    .join(',');
+  const rowColHeightsRef = useRef(
+    new Map<
+      string,
+      Map<string, { height: number; value: unknown; width: number }>
+    >()
   );
 
   useLayoutEffect(() => {
@@ -819,6 +827,21 @@ export function DatabaseTable({
 
     const rowById = new Map<string, DatabaseRow>();
     for (const r of rows) rowById.set(r.id, r);
+
+    for (const cachedRowId of rowColHeightsRef.current.keys()) {
+      if (!rowById.has(cachedRowId)) {
+        rowColHeightsRef.current.delete(cachedRowId);
+      }
+    }
+
+    const colWidthById = new Map<string, number>();
+    for (let col = 0; col < gridMap.colCount; col += 1) {
+      const colId = gridMap.colKeyAt(col);
+      if (colId) colWidthById.set(colId, gridMap.colWidthAt(col));
+    }
+
+    const readCellValue = (dataRow: DatabaseRow, colId: string): unknown =>
+      colId === titleColId ? dataRow.title : dataRow.cells[colId];
 
     for (const rowEl of tableEl.querySelectorAll<HTMLTableRowElement>(
       'tr[data-grid-row-index]'
@@ -831,36 +854,91 @@ export function DatabaseTable({
       const dataRow = key.startsWith('row:')
         ? (rowById.get(key.slice(4)) ?? null)
         : null;
-      const prev = dataRow ? rowSnapshotRef.current.get(dataRow.id) : null;
-      const sameRowLayout =
-        Boolean(dataRow) &&
-        prev?.row === dataRow &&
-        prev.layoutKey === rowLayoutKey;
 
-      if (dataRow) {
-        rowSnapshotRef.current.set(dataRow.id, {
-          layoutKey: rowLayoutKey,
-          row: dataRow,
-        });
+      const prevHeight = rowEl.style.height;
+      if (prevHeight) rowEl.style.height = '';
+      const { height: mountedHeight } = rowEl.getBoundingClientRect();
+
+      if (!dataRow) {
+        if (prevHeight) rowEl.style.height = prevHeight;
+        if (mountedHeight > 0) measureRow(index, key, mountedHeight);
+        continue;
       }
 
-      let height: number;
-      if (hasMissingCols && !sameRowLayout && rowEl.style.height) {
-        const prevHeight = rowEl.style.height;
-        rowEl.style.height = '';
-        ({ height } = rowEl.getBoundingClientRect());
-        rowEl.style.height = prevHeight;
-      } else {
-        ({ height } = rowEl.getBoundingClientRect());
+      let colMap = rowColHeightsRef.current.get(dataRow.id);
+      if (!colMap) {
+        colMap = new Map();
+        rowColHeightsRef.current.set(dataRow.id, colMap);
       }
 
-      const currentHeight = gridMap.rowHeightAt(index);
+      const mountedColIds = new Set<string>();
+      const cellMeasurements: Array<{
+        childHeight: number;
+        colId: string;
+        tdHeight: number;
+      }> = [];
+      let maxChildHeight = 0;
 
-      if (
-        height > 0 &&
-        (!hasMissingCols || !sameRowLayout || height > currentHeight)
-      ) {
-        measureRow(index, key, height);
+      for (const td of rowEl.querySelectorAll<HTMLTableCellElement>(
+        'td[data-column]'
+      )) {
+        const colId = td.dataset.column;
+        if (!colId) continue;
+        mountedColIds.add(colId);
+        const child = td.firstElementChild;
+        const childHeight = child ? child.getBoundingClientRect().height : 0;
+        const { height: tdHeight } = td.getBoundingClientRect();
+        if (childHeight > maxChildHeight) maxChildHeight = childHeight;
+        cellMeasurements.push({ childHeight, colId, tdHeight });
+      }
+
+      if (prevHeight) rowEl.style.height = prevHeight;
+
+      for (const [colId, entry] of colMap) {
+        const width = colWidthById.get(colId);
+        if (
+          width === undefined ||
+          width !== entry.width ||
+          !Object.is(readCellValue(dataRow, colId), entry.value)
+        ) {
+          colMap.delete(colId);
+        }
+      }
+
+      const chromeHeight =
+        maxChildHeight > 0 ? Math.max(0, mountedHeight - maxChildHeight) : 0;
+      for (const { childHeight, colId, tdHeight } of cellMeasurements) {
+        const width = colWidthById.get(colId);
+        if (width === undefined) continue;
+        const colHeight =
+          maxChildHeight > 0
+            ? childHeight > 0
+              ? Math.min(mountedHeight, Math.ceil(childHeight + chromeHeight))
+              : DEFAULT_ROW_HEIGHT
+            : tdHeight > 0
+              ? tdHeight
+              : mountedHeight;
+        if (colHeight > 0) {
+          colMap.set(colId, {
+            height: colHeight,
+            value: readCellValue(dataRow, colId),
+            width,
+          });
+        }
+      }
+
+      let offscreenPeak = 0;
+      if (hasMissingCols) {
+        for (const [colId, entry] of colMap) {
+          if (!mountedColIds.has(colId) && entry.height > offscreenPeak) {
+            offscreenPeak = entry.height;
+          }
+        }
+      }
+
+      const effectiveHeight = Math.max(mountedHeight, offscreenPeak);
+      if (effectiveHeight > 0) {
+        measureRow(index, key, effectiveHeight);
       }
     }
   }, [
@@ -871,6 +949,7 @@ export function DatabaseTable({
     mountedRows,
     rowLayoutKey,
     rows,
+    titleColId,
   ]);
 
   const activeRow = activeCell?.row ?? null;

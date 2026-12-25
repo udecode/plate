@@ -74,6 +74,22 @@ export function DemoAiProvider({
 
 const loadAiRuntime = createRetryableLoader(() => import('./ai-lazy-runtime'));
 
+const resolveOwnerEditor = (editor: Editor): Editor => {
+  let current = editor;
+  const seen = new Set<Editor>([current]);
+
+  while (true) {
+    const parent = (current as { readonly editor?: Editor }).editor;
+
+    if (!parent || seen.has(parent)) break;
+
+    seen.add(parent);
+    current = parent;
+  }
+
+  return current;
+};
+
 const hasDetachedDraft = (state: Pick<AIPluginState, 'draftNodes' | 'mode'>) =>
   state.mode === 'detached' && state.draftNodes.length > 0;
 
@@ -338,16 +354,23 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
       },
       stop: {
         handler: ({ editor }) => {
-          if (
-            getPluginStore<AIPluginState>(editor, AIPlugin).get().status !==
-            'streaming'
-          ) {
-            return false;
+          const ownerEditor = resolveOwnerEditor(editor);
+          const snapshot = getPluginStore<AIPluginState>(
+            ownerEditor,
+            AIPlugin
+          ).get();
+          if (snapshot.status === 'streaming') {
+            aiStop(ownerEditor);
+
+            return true;
+          }
+          if (snapshot.open || (snapshot.draftNodes?.length ?? 0) > 0) {
+            aiHide(ownerEditor);
+
+            return true;
           }
 
-          aiStop(editor);
-
-          return true;
+          return false;
         },
         keys: 'escape',
       },
