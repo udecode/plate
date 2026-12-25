@@ -4,10 +4,7 @@ import { cn } from 'cn';
 import {
   ArchiveIcon,
   ChevronDownIcon,
-  FileCodeIcon,
-  FileTextIcon,
   GlobeIcon,
-  ImageIcon,
   PinIcon,
   XIcon,
 } from 'lucide-react';
@@ -36,14 +33,11 @@ import {
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 import type { PromptSkill } from './prompt-editor';
+import { PromptAttachmentChipIcon } from './prompt-token-chip';
 
 const EMPTY_NAMES: readonly string[] = [];
 // Radio items need a non-empty value, so the unset choice maps to this.
 const EMPTY_OPTION = '__empty__';
-const CODE_FILE =
-  /\.(?:md|mdx|json|jsonc|csv|tsv|ya?ml|toml|xml|html?|css|scss|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|sql|graphql)$/i;
-const CODE_MIME =
-  /(?:json|csv|markdown|xml|yaml|javascript|typescript|x-sh|sql|html|css)/;
 
 /** Default `accept` for composer file pickers: images, PDFs, text and code. */
 export const PROMPT_FILE_ACCEPT =
@@ -55,7 +49,7 @@ const pillClass =
   'inline-flex h-6 max-w-full items-center gap-1 rounded-md border bg-background ps-2 pe-1 text-xs font-medium text-foreground shadow-xs';
 
 const dismissClass =
-  'inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground';
+  'extend-touch-target inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground';
 
 /** Pinned `$` Custom Mode pills that apply to every message until unpinned. */
 export function PinnedSkillBar({
@@ -242,7 +236,7 @@ export function PromptStashDrawer({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
-          className="h-7 gap-1 px-2 text-xs text-muted-foreground"
+          className="extend-touch-target h-7 gap-1 px-2 text-xs text-muted-foreground"
           size="sm"
           type="button"
           variant="ghost"
@@ -293,19 +287,6 @@ const formatFileSize = (bytes: number) =>
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
-function AttachmentIcon({ attachment }: { attachment: PromptStashAttachment }) {
-  const className = 'size-3 shrink-0 text-muted-foreground';
-
-  if (attachment.mimeType.startsWith('image/')) {
-    return <ImageIcon className={className} />;
-  }
-  if (CODE_MIME.test(attachment.mimeType) || CODE_FILE.test(attachment.name)) {
-    return <FileCodeIcon className={className} />;
-  }
-
-  return <FileTextIcon className={className} />;
-}
-
 /** Folded large pastes, attached files, and the active web search mode. */
 export function PromptAttachmentStrip({
   attachments,
@@ -351,7 +332,7 @@ export function PromptAttachmentStrip({
           data-slot="attachment"
           title={attachment.name}
         >
-          <AttachmentIcon attachment={attachment} />
+          <PromptAttachmentChipIcon attachment={attachment} />
           <MiddleTruncate title="">{attachment.name}</MiddleTruncate>
           {attachment.id.startsWith('paste-') ? null : (
             <span className="shrink-0 font-normal text-muted-foreground tabular-nums">

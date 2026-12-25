@@ -210,7 +210,7 @@ export function PromptVoiceButton({
       aria-label={label}
       aria-pressed={listening}
       className={cn(
-        'relative size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground',
+        'extend-touch-target relative size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground',
         listening &&
           'bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive',
         className

@@ -25,6 +25,7 @@ import * as React from 'react';
 
 import { MiddleTruncate } from './middle-truncate';
 import { PromptCiteEmbed } from './prompt-cite';
+import { isPromptCodeAttachment } from './prompt-composer-attachments';
 
 export type PromptTokenChipVariant = 'compact' | 'composer' | 'inline';
 
@@ -117,30 +118,21 @@ export function PromptTokenChip({
   );
 }
 
-const ATTACHMENT_CODE_FILE_RE =
-  /\.(?:md|mdx|json|jsonc|csv|tsv|ya?ml|toml|xml|html?|css|scss|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|sql|graphql)$/i;
-
-const ATTACHMENT_CODE_MIME_RE =
-  /(?:json|csv|markdown|xml|yaml|javascript|typescript|x-sh|sql|html|css)/i;
-
 const META_CHIP_CLASS =
   'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md border border-border/80 bg-background px-2 text-xs font-medium text-foreground shadow-2xs';
 
-function PromptAttachmentChipIcon({
+/** Renders a neutral icon for an image, code/structured-text, or generic file attachment. */
+export function PromptAttachmentChipIcon({
   attachment,
 }: {
-  attachment: PromptMessageAttachment;
+  attachment: Pick<PromptMessageAttachment, 'mimeType' | 'name'>;
 }) {
   const iconClass = 'size-3 shrink-0 text-muted-foreground';
 
   if (attachment.mimeType?.startsWith('image/')) {
     return <ImageIcon aria-hidden className={iconClass} />;
   }
-  if (
-    (attachment.mimeType &&
-      ATTACHMENT_CODE_MIME_RE.test(attachment.mimeType)) ||
-    ATTACHMENT_CODE_FILE_RE.test(attachment.name)
-  ) {
+  if (isPromptCodeAttachment(attachment.name, attachment.mimeType)) {
     return <FileCodeIcon aria-hidden className={iconClass} />;
   }
 

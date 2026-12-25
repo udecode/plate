@@ -96,7 +96,7 @@ export function PromptToolsPalette({
           <Button
             aria-label="Add files and tools"
             className={cn(
-              'size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground',
+              'extend-touch-target size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground',
               className
             )}
             data-slot="prompt-tools-trigger"
@@ -247,7 +247,7 @@ export function PromptModelEffortPicker({
             effortOption ? `, ${effortOption.label} effort` : ''
           }`}
           className={cn(
-            'group h-7 max-w-[132px] min-w-0 gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground',
+            'extend-touch-target group h-7 max-w-[132px] min-w-0 gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground',
             className
           )}
           data-slot="prompt-model-effort-trigger"
@@ -319,7 +319,7 @@ export function PromptModelEffortPicker({
                 <button
                   key={option.id}
                   aria-checked={option.id === effort}
-                  className="h-6 truncate rounded-sm px-1.5 text-xs font-medium text-muted-foreground hover:text-foreground aria-checked:bg-muted aria-checked:text-foreground"
+                  className="extend-touch-target h-6 truncate rounded-sm px-1.5 text-xs font-medium text-muted-foreground hover:text-foreground aria-checked:bg-muted aria-checked:text-foreground"
                   role="radio"
                   type="button"
                   onClick={() => onEffortChange?.(option.id)}

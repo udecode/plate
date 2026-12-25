@@ -418,7 +418,7 @@ function PromptSkillOptions({
               {onPinSkill ? (
                 <button
                   aria-label={`Pin ${skill.label}`}
-                  className="ms-auto inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="extend-touch-target ms-auto inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                   title="Pin as Custom Mode (Alt+Enter)"
                   type="button"
                   onClick={(event) => {

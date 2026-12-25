@@ -252,6 +252,7 @@ export function AgentComposerPanel({
           <PromptEditor
             {...composer.editorProps}
             aria-label="Message the agent"
+            menuPlacement="top"
             className="max-h-24 min-h-10 px-3 py-2"
             commands={COMPOSER_COMMANDS}
             markdownReveal

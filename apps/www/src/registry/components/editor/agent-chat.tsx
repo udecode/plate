@@ -860,6 +860,7 @@ function AgentChatSession({
           <PromptEditor
             ref={editorRef}
             aria-label="Message the document agent"
+            menuPlacement="top"
             citeContainerRef={messagesRef}
             className="max-h-40 min-h-10 overflow-y-auto px-3 py-2 text-base md:min-h-16 md:py-3 md:text-sm"
             items={mentionItems}

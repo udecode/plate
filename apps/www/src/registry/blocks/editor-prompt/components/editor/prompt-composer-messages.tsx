@@ -1,15 +1,20 @@
 'use client';
 
 import { cn } from 'cn';
-import { FileTextIcon } from 'lucide-react';
-import { parsePromptMessage, promptChipPrefix } from 'platejs/ai/prompt';
+import {
+  parsePromptMessage,
+  promptChipPrefix,
+  promptCiteLabel,
+} from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-import { PromptMessageContent } from '@/registry/components/editor/prompt-token-chip';
+import {
+  PromptAttachmentChipIcon,
+  PromptMessageContent,
+} from '@/registry/components/editor/prompt-token-chip';
 
-import { formatReplyCite } from './prompt-composer-context';
 import type {
   PromptChatMessage,
   PromptSuggestion,
@@ -32,7 +37,7 @@ export function buildSimulatedPromptReply(
   }
   if (cites.length > 0) {
     summaryParts.push(
-      `Quoted: ${cites.map((c) => `"${formatReplyCite(c.cite)}"`).join(', ')}`
+      `Quoted: ${cites.map((c) => `"${promptCiteLabel(c.cite)}"`).join(', ')}`
     );
   }
   if (files.length > 0) {
@@ -112,7 +117,9 @@ export function PromptMessageList({
                       key={`${filename}-${index}`}
                       className="inline-flex max-w-48 items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground"
                     >
-                      <FileTextIcon className="size-3 shrink-0" />
+                      <PromptAttachmentChipIcon
+                        attachment={{ name: filename }}
+                      />
                       <MiddleTruncate>{filename}</MiddleTruncate>
                     </span>
                   ))}

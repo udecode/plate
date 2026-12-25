@@ -11,7 +11,6 @@ import {
 import {
   parsePromptMessage,
   promptChipPrefix,
-  type PromptCite,
   type PromptEditorItem,
 } from 'platejs/ai/prompt';
 import * as React from 'react';
@@ -41,20 +40,6 @@ function renderContextIcon(icon: PromptContextItem['icon']) {
   }
 
   return <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />;
-}
-
-export function formatReplyCite(cite: PromptCite, maxLength = 64) {
-  const raw = (cite.comment?.trim() || cite.text).replace(/\s+/g, ' ').trim();
-  if (raw.length <= maxLength) return raw;
-
-  const slice = raw.slice(0, maxLength);
-  const lastSpace = slice.lastIndexOf(' ');
-  const cut =
-    lastSpace >= Math.floor(maxLength * 0.5)
-      ? slice.slice(0, lastSpace)
-      : slice;
-
-  return `${cut.replace(/[,.;:\s]+$/, '')}…`;
 }
 
 function formatAttachmentSize(bytes: number) {

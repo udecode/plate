@@ -18,7 +18,6 @@ import type {
 } from './prompt-composer-attachments';
 
 export const EMPTY_NAMES: readonly string[] = [];
-export const EMPTY_SLOTS: readonly PromptSlotSpec[] = [];
 export const EMPTY_VALUES: Readonly<Record<string, string>> = {};
 
 /** Options for the unified `usePromptComposer` state owner. */

@@ -308,6 +308,7 @@ export default function ContextChipsDemo({
             <PromptEditor
               aria-label="Review prompt"
               className="max-h-24 min-h-10 px-3 py-2"
+              menuPlacement="top"
               commands={promptCommands}
               onChange={setDraft}
               placeholder="Ask about this release, @ to add context, / for commands"

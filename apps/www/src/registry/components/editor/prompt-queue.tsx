@@ -152,7 +152,7 @@ export function PromptQueueRail({
               <button
                 key={behavior}
                 aria-pressed={state.followUpBehavior === behavior}
-                className="h-5 rounded-sm px-1.5 text-xs font-medium text-muted-foreground capitalize aria-pressed:bg-muted aria-pressed:text-foreground"
+                className="extend-touch-target h-5 rounded-sm px-1.5 text-xs font-medium text-muted-foreground capitalize aria-pressed:bg-muted aria-pressed:text-foreground"
                 type="button"
                 onClick={() => onBehaviorChange(behavior)}
               >
@@ -188,7 +188,7 @@ export function PromptQueueRail({
           {items.length > 0 && onEditLatest ? (
             <Button
               aria-label="Edit latest queued message"
-              className="size-6"
+              className="extend-touch-target size-6"
               size="icon-xs"
               title="Edit latest queued message"
               type="button"
@@ -201,7 +201,7 @@ export function PromptQueueRail({
 
           {items.length > 0 && hasStatusHeader ? (
             <Button
-              className="h-6 px-2 text-xs"
+              className="extend-touch-target h-6 px-2 text-xs"
               disabled={steerDisabled}
               size="xs"
               type="button"
@@ -308,7 +308,7 @@ export function PromptQueueRail({
                   <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-focus-within/queue-item:opacity-100 group-hover/queue-item:opacity-100 motion-reduce:transition-none max-sm:opacity-100 pointer-coarse:opacity-100">
                     <Button
                       aria-label={running ? 'Steer now' : 'Send now'}
-                      className="text-muted-foreground hover:text-foreground"
+                      className="extend-touch-target text-muted-foreground hover:text-foreground"
                       data-slot="prompt-queue-steer"
                       disabled={steerDisabled}
                       size="icon-xs"
@@ -322,7 +322,7 @@ export function PromptQueueRail({
                     {onEdit ? (
                       <Button
                         aria-label="Edit queued message"
-                        className="text-muted-foreground hover:text-foreground"
+                        className="extend-touch-target text-muted-foreground hover:text-foreground"
                         data-slot="prompt-queue-edit"
                         size="icon-xs"
                         title="Edit"
@@ -335,7 +335,7 @@ export function PromptQueueRail({
                     ) : null}
                     <Button
                       aria-label="Remove queued message"
-                      className="text-muted-foreground hover:text-destructive"
+                      className="extend-touch-target text-muted-foreground hover:text-destructive"
                       data-slot="prompt-queue-remove"
                       size="icon-xs"
                       title="Remove"

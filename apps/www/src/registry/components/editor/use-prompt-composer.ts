@@ -31,7 +31,6 @@ import {
   createInitialDraftState,
   deliverPromptQueueEffect,
   drainReadyPromptQueue,
-  EMPTY_SLOTS,
   nextPromptComposerId,
   type PromptComposerDraftState,
   type PromptComposerOptions,
@@ -43,9 +42,10 @@ import {
   toDraftSnapshot,
   toDraftState,
 } from './prompt-composer-state';
-import type {
-  PromptEditorKeyDownInfo,
-  PromptSkill,
+import {
+  EMPTY_SLOTS,
+  type PromptEditorKeyDownInfo,
+  type PromptSkill,
 } from './prompt-editor-types';
 import type { PromptQueueRailProps } from './prompt-queue';
 

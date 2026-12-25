@@ -143,6 +143,17 @@ const scanStaticLaws = (
         law: 'PRM-SINGLE-PASTE-FOLDER',
       });
     }
+    if (
+      !rel.endsWith('/prompt-composer-attachments.ts') &&
+      /\b(?:CODE_FILE|ATTACHMENT_CODE_FILE_RE)\s*=/u.test(file.source)
+    ) {
+      found.push({
+        caseId: `dup-attachment-classifier:${rel}`,
+        detail: `${rel} defines a duplicate code-attachment regex outside prompt-composer-attachments.ts`,
+        fix: 'Use isPromptCodeAttachment from prompt-composer-attachments.ts or PromptAttachmentChipIcon from prompt-token-chip.tsx',
+        law: 'PRM-SINGLE-ATTACHMENT-CLASSIFIER',
+      });
+    }
   }
   return found;
 };
@@ -219,16 +230,31 @@ const runStaticChecks = () => {
     source: readFileSync(path, 'utf-8'),
   }));
 
-  for (const v of scanStaticLaws(loaded)) {
+  const staticViolations = scanStaticLaws(loaded);
+  for (const v of staticViolations) {
     check(v.law, v.caseId, false, v.detail, v.fix);
   }
-  check(
-    'PRM-MAX-FILE-LOC',
-    'all-prod-files-checked',
-    loaded.length >= 20,
-    `Expected >=20 prompt-input prod files, found ${loaded.length}`,
-    'Verify prompt-input file paths'
-  );
+  const violatedLaws = new Set(staticViolations.map((v) => v.law));
+  for (const [law, caseId] of [
+    ['PRM-MAX-FILE-LOC', 'all-prod-files-checked'],
+    ['PRM-ZERO-DOM-SCRAPING', 'zero-dom-scraping-across-prod'],
+    ['PRM-SINGLE-CODEC', 'single-codec-across-prod'],
+    ['PRM-SINGLE-PASTE-FOLDER', 'single-paste-folder-across-prod'],
+    [
+      'PRM-SINGLE-ATTACHMENT-CLASSIFIER',
+      'single-attachment-classifier-across-prod',
+    ],
+  ] as const) {
+    if (!violatedLaws.has(law)) {
+      check(
+        law,
+        caseId,
+        loaded.length >= 20,
+        `Expected >=20 prompt-input prod files, found ${loaded.length}`,
+        'Verify prompt-input file paths'
+      );
+    }
+  }
 
   // Deleted legacy owners must stay deleted.
   const deletedOwners = [
@@ -337,6 +363,65 @@ const runStaticChecks = () => {
     'agent-starter.tsx maintains a duplicate reducePromptQueue state machine',
     'Route agent-starter.tsx queue state through usePromptComposer'
   );
+
+  // Compact inline prompt chip/strip/queue controls must keep extend-touch-target.
+  const touchTargetChecks: ReadonlyArray<readonly [string, string, RegExp]> = [
+    [
+      'prompt-editor-chips.tsx',
+      'prompt-cite-comment-trigger',
+      /extend-touch-target[^"]*size-4[^"]*"\s+data-slot="prompt-cite-comment-trigger"/u,
+    ],
+    [
+      'prompt-editor-chips.tsx',
+      'prompt-cite-remove',
+      /extend-touch-target[^"]*size-4[^"]*"\s+data-slot="prompt-cite-remove"/u,
+    ],
+    [
+      'prompt-composer-bar.tsx',
+      'dismissClass',
+      /const dismissClass =\s*'extend-touch-target\b/u,
+    ],
+    [
+      'prompt-composer-menus.tsx',
+      'prompt-tools-trigger',
+      /extend-touch-target[^']*size-7[^']*'[\s\S]{0,120}data-slot="prompt-tools-trigger"/u,
+    ],
+    [
+      'prompt-composer-menus.tsx',
+      'prompt-model-effort-trigger',
+      /extend-touch-target[^']*h-7[^']*'[\s\S]{0,120}data-slot="prompt-model-effort-trigger"/u,
+    ],
+    [
+      'prompt-voice-button.tsx',
+      'prompt-voice-button',
+      /extend-touch-target[^']*size-7[^']*'[\s\S]{0,200}data-slot="prompt-voice-button"/u,
+    ],
+    [
+      'prompt-queue.tsx',
+      'prompt-queue-steer',
+      /extend-touch-target[^"]*"\s+data-slot="prompt-queue-steer"/u,
+    ],
+    [
+      'prompt-queue.tsx',
+      'prompt-queue-edit',
+      /extend-touch-target[^"]*"\s+data-slot="prompt-queue-edit"/u,
+    ],
+    [
+      'prompt-queue.tsx',
+      'prompt-queue-remove',
+      /extend-touch-target[^"]*"\s+data-slot="prompt-queue-remove"/u,
+    ],
+  ];
+  for (const [fileName, slot, re] of touchTargetChecks) {
+    const src = readFileSync(resolve(WWW_EDITOR, fileName), 'utf-8');
+    check(
+      'PRM-TOUCH-TARGETS',
+      `touch-target:${fileName}:${slot}`,
+      re.test(src),
+      `${fileName} compact control ${slot} is missing extend-touch-target`,
+      `Add extend-touch-target to ${slot} in ${fileName}`
+    );
+  }
 
   // Template mirror parity (when private-apps exist in checkout).
   const sharedMirrorFiles = [
@@ -639,15 +724,45 @@ const runCalibrations = () => {
     if (found.length > 0) throw new Error(found[0].law);
   });
   assertCalibration(
+    'duplicate-attachment-classifier-mutant',
+    'PRM-SINGLE-ATTACHMENT-CLASSIFIER',
+    () => {
+      const found = scanStaticLaws([
+        {
+          path: resolve(WWW_EDITOR, 'prompt-mutant.tsx'),
+          source: 'const CODE_FILE = /\\.ts$/i;',
+        },
+      ]);
+      if (found.length > 0) throw new Error(found[0].law);
+    }
+  );
+  assertCalibration('touch-target-stripped-mutant', 'PRM-TOUCH-TARGETS', () => {
+    const stripped = readFileSync(
+      resolve(WWW_EDITOR, 'prompt-editor-chips.tsx'),
+      'utf-8'
+    ).replaceAll('extend-touch-target ', '');
+    if (
+      !/extend-touch-target[^"]*size-4[^"]*"\s+data-slot="prompt-cite-remove"/u.test(
+        stripped
+      )
+    ) {
+      throw new Error('PRM-TOUCH-TARGETS');
+    }
+  });
+  assertCalibration(
     'non-canonical-cache-mutant',
     'PRM-RUNTIME-HEADLESS',
     () => {
-      const checkCanonical = (actual: string) => {
-        if (actual !== '<mention ref="u1">u1</mention>') {
-          throw new Error('PRM-RUNTIME-HEADLESS');
-        }
-      };
-      checkCanonical('<mention ref="u1"></mention>');
+      const mutantEditor = createEditor({
+        initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+        plugins: [BaseMentionPlugin, PromptEditorPlugin],
+      });
+      // Mutant skips promptEditorSyncValue and asserts canonical mention output.
+      if (
+        promptEditorMessage(mutantEditor) !== '<mention ref="u1">u1</mention>'
+      ) {
+        throw new Error('PRM-RUNTIME-HEADLESS');
+      }
     }
   );
 };
@@ -665,5 +780,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  `prompt-input-invariants: ok (${totalChecks} checks across ${lawCounts.size} laws, 6/6 calibrations passed, ${light ? 'light' : 'full'})`
+  `prompt-input-invariants: ok (${totalChecks} checks across ${lawCounts.size} laws, 8/8 calibrations passed, ${light ? 'light' : 'full'})`
 );

@@ -2202,6 +2202,7 @@ export function AgentStarterWorkspace({
                 <PromptEditor
                   {...composer.editorProps}
                   ref={promptRef}
+                  menuPlacement="top"
                   aria-label="Message the agent"
                   citeContainerRef={messagesRef}
                   className="max-h-32 min-h-10 overflow-y-auto px-3 py-2"

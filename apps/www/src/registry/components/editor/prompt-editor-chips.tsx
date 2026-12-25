@@ -176,7 +176,7 @@ export function PromptCiteElement(props: EditorElementProps<PromptCiteNode>) {
                   ? 'Edit citation comment'
                   : 'Add comment to citation'
               }
-              className="inline-flex size-4 shrink-0 items-center justify-center self-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              className="extend-touch-target inline-flex size-4 shrink-0 items-center justify-center self-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
               data-slot="prompt-cite-comment-trigger"
               title={cite.comment ? 'Edit comment' : 'Add comment'}
               type="button"
@@ -194,7 +194,7 @@ export function PromptCiteElement(props: EditorElementProps<PromptCiteNode>) {
             </button>
             <button
               aria-label="Remove citation"
-              className="inline-flex size-4 shrink-0 items-center justify-center self-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              className="extend-touch-target inline-flex size-4 shrink-0 items-center justify-center self-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
               data-slot="prompt-cite-remove"
               title="Remove citation"
               type="button"
@@ -335,7 +335,7 @@ export function PromptMentionElement(
                   {readOnly ? null : (
                     <button
                       aria-label={`Remove ${element.label ?? element.ref}`}
-                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                      className="extend-touch-target inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                       type="button"
                       onClick={() => removeChip(close)}
                     >

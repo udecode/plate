@@ -290,6 +290,7 @@ export function PromptEditorPanel({
           <PromptEditor
             {...composer.editorProps}
             aria-label="Message"
+            menuPlacement="top"
             citeContainerRef={listRef}
             className="min-h-10 px-3 py-2"
             complete={suggestPromptContinuation}

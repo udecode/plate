@@ -17,6 +17,15 @@ const TEXT_MIME =
   /^(?:text\/|application\/(?:json|xml|yaml|x-yaml|javascript|typescript|x-sh|sql))/;
 const CODE_FILE =
   /\.(?:md|mdx|json|jsonc|csv|tsv|ya?ml|toml|xml|html?|css|scss|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|sql|graphql)$/i;
+const CODE_MIME =
+  /(?:json|csv|markdown|xml|yaml|javascript|typescript|x-sh|sql|html|css)/i;
+
+/** Returns whether an attachment filename or MIME type represents code/structured text. */
+export const isPromptCodeAttachment = (
+  name: string,
+  mimeType?: string
+): boolean =>
+  Boolean((mimeType && CODE_MIME.test(mimeType)) || CODE_FILE.test(name));
 
 /** Client attachment preserving server-safe metadata alongside the optional live `File`. */
 export type PromptComposerAttachment = PromptStashAttachment &
