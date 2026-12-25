@@ -349,14 +349,14 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           kbd: true,
-          text: '* ',
+          text: '*',
         },
         {
           text: ' for lists, ',
         },
         {
           kbd: true,
-          text: '# ',
+          text: '#',
         },
         {
           text: ' for H1).',

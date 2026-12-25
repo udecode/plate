@@ -575,7 +575,7 @@ function ContextCard({ item }: { item: PromptContextItem }) {
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <kbd className="inline-flex h-4 min-w-4 items-center justify-center rounded-[4px] border bg-muted px-1 font-sans text-[10px] leading-none font-medium text-muted-foreground">
+    <kbd className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm border bg-muted px-1 font-sans text-[10px] leading-none font-medium text-muted-foreground">
       {children}
     </kbd>
   );
@@ -829,7 +829,7 @@ export function PromptComposer({
                     key={message.id}
                     className="flex flex-col items-end gap-1.5 self-end"
                   >
-                    <div className="max-w-[85%] rounded-2xl rounded-ee-sm bg-muted px-3.5 py-2 leading-6 whitespace-pre-wrap text-foreground">
+                    <div className="max-w-[85%] rounded-xl rounded-ee-sm bg-muted px-3.5 py-2 leading-6 whitespace-pre-wrap text-foreground">
                       {renderUserText(message.text)}
                     </div>
                     {message.attachments && message.attachments.length > 0 ? (
@@ -879,7 +879,7 @@ export function PromptComposer({
                 {suggestions.map((suggestion) => (
                   <button
                     key={suggestion.label}
-                    className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full border bg-background px-2.5 text-xs font-medium whitespace-nowrap text-foreground shadow-2xs transition-colors hover:bg-muted motion-reduce:transition-none pointer-coarse:h-9 pointer-coarse:px-3"
+                    className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-lg border bg-background px-2.5 text-xs font-medium whitespace-nowrap text-foreground shadow-2xs transition-colors hover:bg-muted motion-reduce:transition-none pointer-coarse:h-9 pointer-coarse:px-3"
                     type="button"
                     onClick={() => {
                       if (text.trim().length === 0) {
@@ -903,11 +903,11 @@ export function PromptComposer({
                 ))}
               </div>
             ) : null}
-            <InputGroup className="rounded-xl bg-background shadow-xs">
+            <InputGroup className="rounded-xl border-input bg-background shadow-xs">
               {files.length > 0 ? (
                 <InputGroupAddon
                   align="block-start"
-                  className="flex-wrap gap-1.5"
+                  className="flex-wrap gap-1.5 px-3"
                 >
                   {files.map((file, index) => (
                     <span
@@ -952,7 +952,7 @@ export function PromptComposer({
               />
               <InputGroupAddon
                 align="block-end"
-                className="items-center justify-between gap-2"
+                className="items-center justify-between gap-2 px-3"
               >
                 <div className="flex min-w-0 items-center gap-1">
                   <DropdownMenu modal={false}>

@@ -19,8 +19,11 @@ const itemClassName =
 const contentClassName =
   'cn-menu-target dark no-scrollbar fixed max-h-(--available-height) w-56 max-w-[calc(var(--available-width)-(--spacing(3)))] min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-neutral-950/95 p-1 text-neutral-100 shadow-2xl ring-1 ring-white/15 backdrop-blur-xl outline-none dark:bg-neutral-900/95';
 
-export function Picker(props: React.ComponentProps<typeof MenuPrimitive.Menu>) {
-  return <MenuPrimitive.Menu {...props} />;
+export function Picker({
+  modal = false,
+  ...props
+}: React.ComponentProps<typeof MenuPrimitive.Menu>) {
+  return <MenuPrimitive.Menu modal={modal} {...props} />;
 }
 
 export function PickerTrigger({
@@ -152,7 +155,7 @@ export function PickerCheckboxItem({
 }) {
   return (
     <MenuPrimitive.MenuCheckboxItem
-      className={cn(itemClassName, 'pr-8', className)}
+      className={cn(itemClassName, 'pr-9', className)}
       render={<div data-slot="dropdown-menu-checkbox-item" />}
       {...props}
     >
