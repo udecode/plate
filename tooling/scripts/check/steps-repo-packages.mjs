@@ -20,6 +20,7 @@ export const steps = [
       'packages/platejs/tsconfig.json',
       'pnpm-lock.yaml',
       'tooling/scripts/check-vnext-dag.mjs',
+      'tooling/scripts/vnext-dag/',
       'tooling/scripts/verify-vnext-benchmarks.mjs',
       'tooling/scripts/vnext-esbuild.mjs',
       'tooling/scripts/vnext-ratchet.json'

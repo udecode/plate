@@ -110,6 +110,8 @@ const wrapReportContext = (context, report) =>
 const EMPTY_VISITORS = Object.freeze({});
 const PLATE_TIMER_RE = /\b(?:set|clear)(?:Timeout|Interval)\b/u;
 const PLATE_DOT_KEY_RE = /\b(?:key|code)\b/u;
+const PLATE_KEYBOARD_CONTEXT_RE =
+  /KeyboardEvent|\bGridKey\b|key(?:down|up|press)|\b(?:altKey|ctrlKey|getModifierState|isComposing|keyCode|metaKey|repeat|shiftKey|which)\b/iu;
 const PLATE_BRAND_RE = /plite|plate/iu;
 const PLATE_PEER_DELIVERY_RE =
   /(?:deliver|postMessage|send|client|connection|peer|sink|socket)/iu;
@@ -168,7 +170,8 @@ const PLATE_TEXT_GUARDS = {
   'no-snapshot': (t) => t.includes('Snapshot'),
   'no-source-text-test': (t) => t.includes('readFile'),
   'no-ts-suppression': (t) => PLATE_TS_SUPPRESSION_RE.test(t),
-  'no-unguarded-keyboard-event-key': (t) => PLATE_DOT_KEY_RE.test(t),
+  'no-unguarded-keyboard-event-key': (t) =>
+    PLATE_DOT_KEY_RE.test(t) && PLATE_KEYBOARD_CONTEXT_RE.test(t),
   'no-unjustified-prevent-default': (t) => t.includes('preventDefault'),
   'no-unreasoned-state-sync': (t) =>
     (t.includes('useEffect') || t.includes('useLayoutEffect')) &&

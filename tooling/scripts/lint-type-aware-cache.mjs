@@ -28,6 +28,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const HASHABLE_FILE_RE = /\.(?:[cm]?[jt]sx?|json|ya?ml|toml)$/u;
+const DIST_TYPES_ONLY_FILE_RE = /(?:^|\/)(?:package\.json|[^/]+\.d\.[cm]?ts)$/u;
 const IGNORED_SNAPSHOT_TOP_DIRS = new Set([
   '.agents',
   '.claude',
@@ -59,7 +60,7 @@ const hashPathRecursive = (
   absPath,
   relPrefix,
   hasher,
-  { allowSpecialDir = false, prodOnly = false } = {}
+  { allowSpecialDir = false, prodOnly = false, typesOnly = false } = {}
 ) => {
   let stat;
   try {
@@ -70,6 +71,7 @@ const hashPathRecursive = (
   }
   if (stat.isFile()) {
     if (prodOnly && TEST_FILE_RE.test(relPrefix)) return;
+    if (typesOnly && !DIST_TYPES_ONLY_FILE_RE.test(relPrefix)) return;
     hasher.update(`file:${relPrefix}:${stat.size}\0`);
     hasher.update(readFileSync(absPath));
     hasher.update('\0');
@@ -93,13 +95,14 @@ const hashPathRecursive = (
         path.join(absPath, entry.name),
         relPrefix ? `${relPrefix}/${entry.name}` : entry.name,
         hasher,
-        { allowSpecialDir, prodOnly }
+        { allowSpecialDir, prodOnly, typesOnly }
       );
       continue;
     }
     if (!entry.isFile() || !HASHABLE_FILE_RE.test(entry.name)) continue;
     const childRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
     if (prodOnly && TEST_FILE_RE.test(childRel)) continue;
+    if (typesOnly && !DIST_TYPES_ONLY_FILE_RE.test(childRel)) continue;
     const childAbs = path.join(absPath, entry.name);
     hasher.update(`file:${childRel}\0`);
     hasher.update(readFileSync(childAbs));
@@ -308,18 +311,21 @@ export const computeTreeHash = (
   gitSnapshot = null,
   { prodOnly = false } = {}
 ) => {
-  const cacheKey = prodOnly ? `prod:${relPath}` : relPath;
+  const typesOnly = relPath.endsWith('/dist');
+  const cacheKey = `${prodOnly ? 'prod:' : ''}${typesOnly ? 'dts:' : ''}${relPath}`;
   if (cache.has(cacheKey)) return cache.get(cacheKey);
   const absPath = path.join(root, relPath);
   const hasher = createHash('sha256');
   const allowSpecialDir =
-    relPath.endsWith('/dist') ||
-    relPath.includes('/.next/') ||
-    relPath.endsWith('/.source');
+    typesOnly || relPath.includes('/.next/') || relPath.endsWith('/.source');
   if (gitSnapshot && !allowSpecialDir) {
     hashFromGitSnapshot(root, relPath, gitSnapshot, hasher, { prodOnly });
   } else {
-    hashPathRecursive(absPath, relPath, hasher, { allowSpecialDir, prodOnly });
+    hashPathRecursive(absPath, relPath, hasher, {
+      allowSpecialDir,
+      prodOnly,
+      typesOnly,
+    });
   }
   const digest = hasher.digest('hex');
   cache.set(cacheKey, digest);

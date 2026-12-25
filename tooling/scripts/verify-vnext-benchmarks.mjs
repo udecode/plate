@@ -146,23 +146,145 @@ const waveAEntries = [
   },
 ];
 
+const hasReachableDynamicImport = (metaInputs, outMeta) => {
+  const seen = new Set(Object.keys(outMeta?.inputs ?? {}));
+  if (outMeta?.entryPoint) seen.add(outMeta.entryPoint);
+  for (const current of seen) {
+    const info = metaInputs?.[current];
+    if (!info?.imports) continue;
+    for (const imp of info.imports) {
+      if (imp.kind === 'dynamic-import') return true;
+      if (!imp.external && imp.path && metaInputs[imp.path]) {
+        seen.add(imp.path);
+      }
+    }
+  }
+  return false;
+};
+
 export async function verifyWaveABundles(fail, { log = console.log } = {}) {
-  const results = await Promise.all(
-    waveAEntries.map(async (entry) => {
-      const { name, budget = name } = entry;
-      const maxKbGz = ratchet.maxGzipKiB[budget];
-      const maxLazy = ratchet.maxLazyChunks[budget];
+  const groups = new Map();
+  for (const entry of waveAEntries) {
+    const external = entry.external ?? [];
+    const key = external.join('\0');
+    let group = groups.get(key);
+    if (!group) {
+      group = { entries: [], external };
+      groups.set(key, group);
+    }
+    group.entries.push(entry);
+  }
+
+  const measuredByName = new Map();
+  let groupIndex = 0;
+  await Promise.all(
+    [...groups.values()].map(async (group) => {
+      const idx = groupIndex;
+      groupIndex += 1;
+      const codeByName = new Map(
+        group.entries.map((entry) => [entry.name, entry.code])
+      );
+      const entryPoints = Object.fromEntries(
+        group.entries.map((entry) => [entry.name, `wavea:${entry.name}`])
+      );
       try {
-        const [total, split] = await Promise.all([
-          measureEntry({ ...entry, maxKbGz }),
-          measureSplit(entry),
-        ]);
-        return { maxKbGz, maxLazy, name, split, total };
+        const res = await esbuild.build({
+          absWorkingDir: CWD,
+          bundle: true,
+          conditions: ['production', 'browser', 'module', 'import', 'default'],
+          define: { 'process.env.NODE_ENV': '"production"' },
+          entryPoints,
+          external: group.external,
+          format: 'esm',
+          metafile: true,
+          minify: true,
+          outdir: resolve(CWD, '.tmp/vnext-wavea-batch', `g${idx}`),
+          platform: 'browser',
+          plugins: [
+            {
+              name: 'wavea-virtual-entries',
+              setup(build) {
+                build.onResolve({ filter: /^wavea:/ }, (args) => ({
+                  namespace: 'wavea',
+                  path: args.path.slice('wavea:'.length),
+                }));
+                build.onLoad({ filter: /.*/, namespace: 'wavea' }, (args) => ({
+                  contents: codeByName.get(args.path),
+                  loader: 'tsx',
+                  resolveDir: vnextRoot,
+                }));
+              },
+            },
+          ],
+          splitting: false,
+          target: 'es2022',
+          write: false,
+        });
+
+        const outputByRel = new Map(
+          res.outputFiles.map((file) => [
+            relative(CWD, file.path).replaceAll('\\', '/'),
+            file,
+          ])
+        );
+        const outMetaByName = new Map();
+        for (const [outRel, outMeta] of Object.entries(
+          res.metafile.outputs ?? {}
+        )) {
+          if (outMeta.entryPoint?.startsWith('wavea:')) {
+            outMetaByName.set(outMeta.entryPoint.slice('wavea:'.length), {
+              file: outputByRel.get(outRel),
+              outMeta,
+            });
+          }
+        }
+
+        await Promise.all(
+          group.entries.map(async (entry) => {
+            const { name, budget = name } = entry;
+            const maxKbGz = ratchet.maxGzipKiB[budget];
+            const maxLazy = ratchet.maxLazyChunks[budget];
+            const found = outMetaByName.get(name);
+            if (!found?.file || !found.outMeta) {
+              measuredByName.set(name, {
+                error: new Error(`Missing batched output for ${name}`),
+                name,
+              });
+              return;
+            }
+            const { contents } = found.file;
+            const retained = Object.entries(found.outMeta.inputs ?? {})
+              .filter(([, input]) => input.bytesInOutput > 0)
+              .map(([path]) => path);
+            const gzBytes = gzipSync(contents).length;
+            const kbGz = Number((gzBytes / 1024).toFixed(2));
+            const total = {
+              bytes: contents.length,
+              gzBytes,
+              kbGz,
+              maxKbGz,
+              name,
+              ok: gzBytes <= maxKbGz * 1024,
+              retained,
+            };
+            const split = hasReachableDynamicImport(
+              res.metafile.inputs,
+              found.outMeta
+            )
+              ? await measureSplit(entry)
+              : { initialGzBytes: gzBytes, lazyChunks: 0 };
+            measuredByName.set(name, { maxKbGz, maxLazy, name, split, total });
+          })
+        );
       } catch (error) {
-        return { error, name };
+        for (const entry of group.entries) {
+          measuredByName.set(entry.name, { error, name: entry.name });
+        }
       }
     })
   );
+
+  const results = waveAEntries.map((entry) => measuredByName.get(entry.name));
 
   for (const res of results) {
     if (res.error) {

@@ -1,0 +1,295 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+
+import {
+  extractImportsFromParsedAst,
+  parseSourceAst,
+} from '../vnext-esbuild.mjs';
+
+export const LAYER_0 = new Set(['core', 'internal']);
+
+// Only these relocated modules retain their original headless layer rules.
+export const CORE_LEAVES = new Set([
+  'html/html-inline-style',
+  'html/html-scan',
+  'html/html-dom.internal',
+  'html/core-html',
+  'html/html-parse',
+  'html/static-html',
+]);
+
+// Keep moved headless modules separate in the cycle graph. Only the adapters
+// and re-exports below may point back out of core.
+export const CORE_ADAPTER_IMPORTS = new Map([
+  ['core/index.ts', ['html/core-html', 'html/html-parse', 'html/static-html']],
+]);
+
+export const LAYER_1 = new Set(['dom']);
+export const LAYER_2_REACT = new Set(['react']);
+export const LAYER_2_STATIC = new Set(['static']);
+export const LAYER_3_ORDERED = ['history', 'sync', 'authored', 'workspace'];
+export const LAYER_3_SIBLINGS = new Set([
+  'calc',
+  'compiler',
+  'diagnostics',
+  'diff',
+  'interchange',
+  'lens',
+  'migrations',
+  'outline',
+  'pagination',
+  'search',
+  'spatial',
+  'template',
+  'timeline',
+]);
+
+// Browser clients still have to pass the React ban.
+export const BROWSER_CLIENT_DOMAINS = [
+  'ai/workspace',
+  'doc-share',
+  'docx/html',
+  'docx/paste',
+  'features/dnd/browser',
+  'subpaths/testing/index.ts',
+  'subpaths/workspace',
+  'testing/browser-handle.ts',
+  'testing/physics.ts',
+];
+
+export const DEFAULT_REQUIRED_CLOSURE_NAMES = [
+  'core',
+  'static',
+  'history',
+  'dom',
+  'subpaths/testing/fixtures',
+  'sync/server',
+  'workspace',
+  'workspace/query',
+  'workspace/server',
+  'authored',
+  'lens',
+  'markdown',
+  'docx',
+  'subpaths/docx',
+  'docx/paste',
+  'html',
+  'html/server',
+];
+
+export function walkTsFiles(dir, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = resolve(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (
+        entry.name === 'node_modules' ||
+        entry.name === 'dist' ||
+        entry.name === '__tests__'
+      ) {
+        continue;
+      }
+      walkTsFiles(full, out);
+    } else if (
+      /\.(?:ts|tsx|mts)$/.test(entry.name) &&
+      !entry.name.endsWith('.d.ts') &&
+      !/\.(?:spec|test)\.(?:ts|tsx|mts)$/.test(entry.name)
+    ) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+export const isBrowserClientFile = (vnextRoot, absFile) => {
+  const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
+  return BROWSER_CLIENT_DOMAINS.some(
+    (prefix) => rel === prefix || rel.startsWith(`${prefix}/`)
+  );
+};
+
+export const getDomain = (vnextRoot, absFile) => {
+  const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
+  if (rel.startsWith('..')) return null;
+  if (CORE_LEAVES.has(rel.replace(/\.[jt]s$/, ''))) return 'core';
+  return rel.split('/')[0];
+};
+
+export const getSubDomain = (vnextRoot, absFile, domain) => {
+  if (domain === 'core') {
+    const key = relative(vnextRoot, absFile)
+      .replaceAll('\\', '/')
+      .replace(/\.[jt]s$/, '');
+    if (CORE_LEAVES.has(key)) return key;
+  }
+  if (domain === 'features') {
+    const feature = relative(vnextRoot, absFile)
+      .replaceAll('\\', '/')
+      .split('/')[1];
+    if (feature) return `features/${feature}`;
+  }
+  return domain;
+};
+
+export const isReactAllowedFile = (vnextRoot, absFile, domain) => {
+  if (LAYER_2_REACT.has(domain)) return true;
+  const rel = relative(vnextRoot, absFile);
+  return (
+    rel === 'react.ts' ||
+    rel === 'react.tsx' ||
+    rel.includes('/react/') ||
+    rel.endsWith('/react.ts') ||
+    rel.endsWith('/react.tsx')
+  );
+};
+
+export const checkLayerRule = ({
+  fail,
+  fromDomain,
+  fromFile,
+  rootDir,
+  spec,
+  toDomain,
+  vnextRoot,
+}) => {
+  if (!toDomain || fromDomain === toDomain) return;
+
+  if (LAYER_0.has(fromDomain)) {
+    fail(
+      `[DAG Layer 0] ${relative(rootDir, fromFile)} cannot import "${spec}" (target domain "${toDomain}")`
+    );
+    return;
+  }
+  if (LAYER_1.has(fromDomain)) {
+    if (!LAYER_0.has(toDomain)) {
+      fail(
+        `[DAG Layer 1] ${relative(rootDir, fromFile)} may import Layer 0 only, found "${spec}" -> "${toDomain}"`
+      );
+    }
+    return;
+  }
+  if (LAYER_2_STATIC.has(fromDomain)) {
+    if (!LAYER_0.has(toDomain)) {
+      fail(
+        `[DAG Layer 2 static] ${relative(rootDir, fromFile)} must be DOM/React-free (Layer 0 only), found "${spec}" -> "${toDomain}"`
+      );
+    }
+    return;
+  }
+  if (LAYER_2_REACT.has(fromDomain)) {
+    if (!LAYER_0.has(toDomain) && !LAYER_1.has(toDomain)) {
+      fail(
+        `[DAG Layer 2 react] ${relative(rootDir, fromFile)} may import Layers 0-1 only, found "${spec}" -> "${toDomain}"`
+      );
+    }
+    return;
+  }
+
+  const fromOrderIdx = LAYER_3_ORDERED.indexOf(fromDomain);
+  if (fromOrderIdx !== -1) {
+    const toOrderIdx = LAYER_3_ORDERED.indexOf(toDomain);
+    if (toOrderIdx > fromOrderIdx) {
+      fail(
+        `[DAG Layer 3 order] ${relative(rootDir, fromFile)} ("${fromDomain}") cannot import later capability "${toDomain}" ("${spec}")`
+      );
+    }
+    if (
+      !LAYER_0.has(toDomain) &&
+      toOrderIdx === -1 &&
+      !LAYER_3_SIBLINGS.has(toDomain)
+    ) {
+      fail(
+        `[DAG Layer 3] ${relative(rootDir, fromFile)} cannot import "${toDomain}" ("${spec}")`
+      );
+    }
+    return;
+  }
+
+  if (LAYER_3_SIBLINGS.has(fromDomain)) {
+    const allowed =
+      LAYER_0.has(toDomain) ||
+      LAYER_3_ORDERED.includes(toDomain) ||
+      LAYER_3_SIBLINGS.has(toDomain);
+    if (!allowed) {
+      fail(
+        `[DAG Layer 3 sibling] ${relative(rootDir, fromFile)} ("${fromDomain}") cannot import "${toDomain}" ("${spec}")`
+      );
+    }
+    return;
+  }
+
+  // Layer 4 headless files cannot import Layer 2 react
+  if (
+    LAYER_2_REACT.has(toDomain) &&
+    !isReactAllowedFile(vnextRoot, fromFile, fromDomain)
+  ) {
+    fail(
+      `[DAG Layer 4] Headless file ${relative(rootDir, fromFile)} cannot import React layer ("${spec}")`
+    );
+  }
+};
+
+export const checkDomainAcyclicity = (domainGraph, fail) => {
+  const state = new Map();
+  const stack = [];
+  const visit = (node) => {
+    state.set(node, 1);
+    stack.push(node);
+    const neighbors = domainGraph.get(node);
+    if (neighbors) {
+      for (const next of neighbors) {
+        const st = state.get(next) ?? 0;
+        if (st === 1) {
+          const cycleStart = stack.indexOf(next);
+          const cycle = [...stack.slice(cycleStart), next].join(' -> ');
+          fail(`[DAG Cycle] Circular dependency detected: ${cycle}`);
+        } else if (st === 0) {
+          visit(next);
+        }
+      }
+    }
+    stack.pop();
+    state.set(node, 2);
+  };
+  for (const node of domainGraph.keys()) {
+    if ((state.get(node) ?? 0) === 0) visit(node);
+  }
+};
+
+export const checkLegacyReverseEdges = ({
+  astParser,
+  fail,
+  rootDir,
+  vnextRoot,
+}) => {
+  const legacyPlateFiles = walkTsFiles(
+    resolve(rootDir, 'packages/platejs/src')
+  ).filter((file) => !file.startsWith(`${vnextRoot}/`));
+  const legacyPliteFiles = walkTsFiles(
+    resolve(rootDir, 'packages/plitejs/src')
+  );
+  for (const file of [...legacyPlateFiles, ...legacyPliteFiles]) {
+    const content = readFileSync(file, 'utf-8');
+    if (
+      content.includes('vnext') ||
+      content.includes('platejs/core') ||
+      content.includes('platejs/lens')
+    ) {
+      const specs = extractImportsFromParsedAst(
+        parseSourceAst(astParser, content, file, { attachComment: false }),
+        content
+      );
+      for (const spec of specs) {
+        if (
+          spec.includes('vnext') ||
+          spec === 'platejs/core' ||
+          spec === 'platejs/lens'
+        ) {
+          fail(
+            `[No-Edge Reverse] Legacy file ${relative(rootDir, file)} imports vNext "${spec}"`
+          );
+        }
+      }
+    }
+  }
+};
