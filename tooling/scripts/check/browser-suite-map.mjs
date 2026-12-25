@@ -36,8 +36,13 @@ const SUITE_SHARD_BY_NAME = {
 };
 const SUITE_EXTRA_TRIGGERS = {
   'ai-copilot-agent.spec.ts': [
+    'apps/www/src/registry/components/editor/agent-artifact-workspace.tsx',
+    'apps/www/src/registry/components/editor/artifact-design.tsx',
+    'apps/www/src/registry/components/editor/artifact-doc-pane.tsx',
     'apps/www/src/registry/components/editor/artifact-sandbox.tsx',
+    'apps/www/src/registry/components/editor/artifact-ux.tsx',
     'apps/www/src/registry/examples/mcp-app-artifact-demo.tsx',
+    'apps/www/src/registry/examples/values/chat-doc-artifact-presets.ts',
     'packages/platejs/src/mcp-apps/',
   ],
   'clipboard.spec.ts': [
