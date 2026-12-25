@@ -28,7 +28,7 @@ const GOALS_TEXT =
 const RISK_TEXT =
   'Biggest risk: large tables (50k+ rows) still take 40 seconds to hydrate on first open, which pilot admins flagged in three of the last five calls.';
 const WAVE_3_TEXT =
-  'Wave 3 · Dec 12: remaining pilots plus self-serve Growth and Scale teams if p95 hydrate time stays under 4 seconds.';
+  'Wave 3 · Two weeks before quarter end: remaining pilots plus self-serve Growth and Scale teams if p95 hydrate time stays under 4 seconds.';
 
 const CODE_SOURCE = [
   'export const syncRateLimit = {',
@@ -79,11 +79,11 @@ export const CHAT_DOC_ARTIFACTS: readonly AgentWorkspaceArtifact[] = [
         heading('plan-title', 2, 'Rollout Plan'),
         paragraph(
           'plan-wave-1',
-          'Wave 1 · Nov 18: internal dogfood on the Growth and Support workspaces, with sync logs streamed to #sync-alerts.'
+          'Wave 1 · Complete: internal dogfood on the Growth and Support workspaces, with sync logs streamed to #sync-alerts.'
         ),
         paragraph(
           'plan-wave-2',
-          'Wave 2 · Dec 2: twelve pilot customers behind the workspace_sync flag, with a daily error budget review.'
+          'Wave 2 · Current sprint: twelve pilot customers behind the workspace_sync flag, with a daily error budget review.'
         ),
         paragraph('plan-wave-3', WAVE_3_TEXT),
         heading('plan-rollback-heading', 3, 'Rollback'),
@@ -198,12 +198,12 @@ const REWRITES: Readonly<
     reply:
       'Pinned the review to a fixed time so the owners know when to show up.',
     rewrite:
-      'Wave 2 · Dec 2: twelve pilot customers behind the workspace_sync flag, with an error budget review every morning at 9:30.',
+      'Wave 2 · Current sprint: twelve pilot customers behind the workspace_sync flag, with an error budget review every morning at 9:30.',
   },
   'plan-wave-3': {
     reply: 'Added a hold condition and a fallback, as Maya asked.',
     rewrite:
-      'Wave 3 · Dec 12: remaining pilots and self-serve Growth and Scale teams, only if p95 hydrate time holds under 4 seconds for five straight days. Otherwise we hold Wave 3 and ship lazy hydration first.',
+      'Wave 3 · Two weeks before quarter end: remaining pilots and self-serve Growth and Scale teams, only if p95 hydrate time holds under 4 seconds for five straight days. Otherwise we hold Wave 3 and ship lazy hydration first.',
   },
   'rl-code': {
     reply: 'Raised the ceiling for the bulk importer. Burst stays at 20.',
@@ -211,9 +211,9 @@ const REWRITES: Readonly<
   },
   'spec-goals': {
     reply:
-      'Turned the goal into a dated commitment and named who owns each dependency.',
+      'Turned the goal into a firm commitment and named who owns each dependency.',
     rewrite:
-      'Move all 42 pilot customers to Workspace Sync by December 18. Elena owns the cutover, Priya gets 50k-row table hydration under 4s by December 11, and Sam leads on-call support through launch week.',
+      'Move all 42 pilot customers to Workspace Sync two weeks before quarter end. Elena owns the cutover, Priya gets 50k-row table hydration under 4s one week earlier, and Sam leads on-call support through launch week.',
   },
   'spec-risk': {
     reply: 'Kept the risk and named the fix with a target.',

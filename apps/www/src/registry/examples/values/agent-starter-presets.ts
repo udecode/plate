@@ -556,10 +556,21 @@ const LAUNCH_MESSAGES: readonly StarterChatMessage[] = [
   },
 ];
 
+const SHORT_MILESTONE_DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+});
+
+const formatShortMilestoneDate = (daysAhead: number) =>
+  SHORT_MILESTONE_DATE_FORMAT.format(
+    new Date(Date.now() + daysAhead * 86_400_000)
+  );
+
 const MIGRATION_DOC = [
   heading('API v3 migration'),
   paragraph(
-    'Move every webhook consumer to signed v3 payloads before v2 sunsets on Oct 15.'
+    `Move every webhook consumer to signed v3 payloads before v2 sunsets on ${formatShortMilestoneDate(21)}.`
   ),
   paragraph(
     'Remaining work: rotate signing secrets, replay failed deliveries and update the SDK examples.'

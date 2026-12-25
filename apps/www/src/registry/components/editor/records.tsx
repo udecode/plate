@@ -266,14 +266,16 @@ function LedgerViewsPanel({
               aria-label={label}
               aria-pressed={view === value}
               className={cn(
-                'h-7 shrink-0 gap-1.5 px-2 text-xs has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5',
-                view !== value && 'text-muted-foreground hover:text-foreground'
+                'h-7 shrink-0 gap-1.5 rounded-full px-2 text-xs has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5',
+                view === value
+                  ? 'bg-accent font-medium text-foreground hover:bg-accent'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
               )}
               data-ledger-view-option={value}
               size="sm"
               title={label}
               type="button"
-              variant={view === value ? 'secondary' : 'ghost'}
+              variant="ghost"
               onClick={() => onViewChange(value)}
             >
               {icon}
@@ -458,7 +460,7 @@ export function LedgerTableElement(
       <TableElement
         {...props}
         className={cn(
-          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:me-0 [&>[data-editor-root-chrome-ignore]]:ps-0 md:[&>[data-editor-root-chrome-ignore]]:pe-0 [&_[data-table-scroll-frame]]:before:top-0 [&_[data-table-scroll-frame]]:before:bottom-0 [&_[data-table-scroll-frame]]:before:from-card [&_[data-table-scroll-frame]]:before:via-card/85 [&_[data-table-scroll-frame]]:before:shadow-none [&_[data-table-scroll-frame]]:after:top-0 [&_[data-table-scroll-frame]]:after:bottom-0 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll-frame]]:after:shadow-none max-md:[&_[data-table-scroll]]:pt-1.5 max-md:[&_[data-table-scroll]]:pb-3 md:[&_[data-table-scroll]]:pt-4 md:[&_[data-table-scroll]]:pb-4 md:[&_[data-table-scroll]]:pe-0 [&_[data-table-wrapper]]:w-fit [&_[data-table-wrapper]]:min-w-full max-md:[&_[data-table-wrapper]]:px-3 md:[&_[data-table-wrapper]]:px-5 [&_[data-table-row-handle-slot]]:start-1 [&_[data-table-extend-bar]]:hidden [&_colgroup_col]:max-w-none! [&_colgroup_col]:min-w-0! [&_table]:w-full! [&_table]:min-w-[max(100%,var(--table-min-width,0px))] [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground',
+          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:me-0 [&>[data-editor-root-chrome-ignore]]:ps-0 md:[&>[data-editor-root-chrome-ignore]]:pe-0 [&_[data-table-scroll-frame]]:before:top-0 [&_[data-table-scroll-frame]]:before:bottom-0 [&_[data-table-scroll-frame]]:before:from-card [&_[data-table-scroll-frame]]:before:via-card/85 [&_[data-table-scroll-frame]]:before:shadow-none [&_[data-table-scroll-frame]]:after:top-0 [&_[data-table-scroll-frame]]:after:bottom-0 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll-frame]]:after:shadow-none max-md:[&_[data-table-scroll]]:pt-1.5 max-md:[&_[data-table-scroll]]:pb-3 md:[&_[data-table-scroll]]:pt-4 md:[&_[data-table-scroll]]:pb-4 md:[&_[data-table-scroll]]:pe-0 [&_[data-table-wrapper]]:w-fit [&_[data-table-wrapper]]:min-w-full max-md:[&_[data-table-wrapper]]:px-3 md:[&_[data-table-wrapper]]:px-5 [&_[data-table-row-handle-slot]]:start-1 [&_[data-table-extend-bar]]:hidden [&_colgroup_col]:max-w-none! [&_colgroup_col]:min-w-0! [&_table]:w-full! [&_table]:min-w-[max(100%,var(--table-min-width,0px))] [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-sm [&_td_p]:py-1 [&_td_p]:leading-5 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground',
           evaluation.colCount <= 4 && 'max-sm:[&_:is(td,th)]:px-1.5',
           view !== 'table' && '[&_[data-table-scroll-frame]]:hidden'
         )}
@@ -733,7 +735,7 @@ function LedgerCurrencyDisplay({
       {...surfaceProps}
       ref={attach}
       className={cn(
-        '-mx-1 inline-flex items-center rounded px-1 py-1 text-xs leading-4 whitespace-nowrap tabular-nums select-none group-focus-within/formula-cell:hidden',
+        '-mx-1 inline-flex items-center rounded px-1 py-1 text-sm leading-5 whitespace-nowrap tabular-nums select-none group-focus-within/formula-cell:hidden',
         !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
       )}
       data-ledger-currency="true"
@@ -773,7 +775,7 @@ function LedgerDateDisplay({
       {...surfaceProps}
       ref={attach}
       className={cn(
-        '-mx-1 inline-flex items-center rounded px-1 py-1 text-xs leading-4 whitespace-nowrap tabular-nums select-none group-focus-within/formula-cell:hidden',
+        '-mx-1 inline-flex items-center rounded px-1 py-1 text-sm leading-5 whitespace-nowrap tabular-nums select-none group-focus-within/formula-cell:hidden',
         !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
       )}
       data-ledger-date="true"
@@ -820,7 +822,7 @@ function LedgerFormulaResultBadge({
       ref={attach}
       className={cn(
         '-mx-1 inline-flex items-center rounded px-1 py-1 whitespace-nowrap tabular-nums select-none',
-        'text-xs leading-4 font-medium',
+        'text-sm leading-5 font-medium',
         'group-focus-within/formula-cell:mt-1 group-focus-within/formula-cell:rounded group-focus-within/formula-cell:px-1.5 group-focus-within/formula-cell:py-0.5 group-focus-within/formula-cell:font-mono group-focus-within/formula-cell:text-xs',
         cellResult.error
           ? 'text-destructive group-focus-within/formula-cell:bg-destructive/15'
