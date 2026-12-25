@@ -160,6 +160,7 @@ function AgentArtifactWorkspaceRoot(props: AgentArtifactWorkspaceProps) {
       initialMessages: props.initialMessages ?? NO_MESSAGES,
       items: props.artifacts,
       onActiveArtifactChange: props.onActiveArtifactChange,
+      onDocumentChange: props.onDocumentChange,
       onPanelModeChange: props.onPanelModeChange,
       onPromptChange: props.onPromptChange,
       onTierChange: props.onTierChange,
@@ -176,6 +177,7 @@ function AgentArtifactWorkspaceRoot(props: AgentArtifactWorkspaceProps) {
     cap,
     items: props.artifacts,
     onActiveArtifactChange: props.onActiveArtifactChange,
+    onDocumentChange: props.onDocumentChange,
     onPanelModeChange: props.onPanelModeChange,
     onPromptChange: props.onPromptChange,
     onTierChange: props.onTierChange,
@@ -337,18 +339,22 @@ function AgentArtifactWorkspaceView({
 
   React.useEffect(() => store.resolveShareFromUrl(), [resolveShare, store]);
 
-  const editorPlugins = [
-    ...ARTIFACT_PLUGINS,
-    ...(extraPlugins ?? []),
-    ...(extraPluginsForArtifact?.(activeId) ?? []),
-  ];
-  const diffPlugins = [
-    ...DIFF_PLUGINS,
-    ...(extraPlugins ?? []),
-    ...(extraPluginsForArtifact?.(activeId) ?? []).filter(
-      (plugin) => !isLiveSyncPlugin(plugin)
-    ),
-  ];
+  const artifactPlugins = React.useMemo(
+    () => extraPluginsForArtifact?.(activeId) ?? [],
+    [activeId, extraPluginsForArtifact]
+  );
+  const editorPlugins = React.useMemo(
+    () => [...ARTIFACT_PLUGINS, ...(extraPlugins ?? []), ...artifactPlugins],
+    [artifactPlugins, extraPlugins]
+  );
+  const diffPlugins = React.useMemo(
+    () => [
+      ...DIFF_PLUGINS,
+      ...(extraPlugins ?? []),
+      ...artifactPlugins.filter((plugin) => !isLiveSyncPlugin(plugin)),
+    ],
+    [artifactPlugins, extraPlugins]
+  );
 
   React.useLayoutEffect(() => {
     if (

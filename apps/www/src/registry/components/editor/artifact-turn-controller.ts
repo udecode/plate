@@ -997,19 +997,17 @@ export function useArtifactTurnController({
       store.patchTurn(message.id, {
         status: action === 'accept' ? 'approved' : 'rejected',
       });
-      if (action === 'accept') {
-        if (message.checkpointId) {
-          store.updateCheckpointSnapshot(message.checkpointId, nextDoc);
-        } else {
-          store.attachCheckpointToMessage(
-            message.id,
-            store.recordCheckpointFromDoc(nextDoc, targetArtifact, {
-              label: 'Approved edit',
-              tier: derived.tier,
-              turnIndex: store.nextTurnIndex(targetArtifact.id),
-            })
-          );
-        }
+      if (message.checkpointId) {
+        store.updateCheckpointSnapshot(message.checkpointId, nextDoc);
+      } else if (action === 'accept') {
+        store.attachCheckpointToMessage(
+          message.id,
+          store.recordCheckpointFromDoc(nextDoc, targetArtifact, {
+            label: 'Approved edit',
+            tier: derived.tier,
+            turnIndex: store.nextTurnIndex(targetArtifact.id),
+          })
+        );
       }
       return;
     }

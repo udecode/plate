@@ -178,6 +178,20 @@ const collectUsedInlineAuthoredIds = (ctx: AuthoredTxContext): Set<string> => {
   if (existingSugs && typeof existingSugs === 'object') {
     for (const k of Object.keys(existingSugs)) used.add(k);
   }
+  const existingVerdicts = docVal.records?.['authored-verdicts'];
+  if (existingVerdicts && typeof existingVerdicts === 'object') {
+    for (const [k, raw] of Object.entries(existingVerdicts)) {
+      const baseKey = k.replace(/:(?:accepted|rejected|contested)$/, '');
+      if (baseKey.length > 0) used.add(baseKey);
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        const rec = raw as Record<string, unknown>;
+        for (const field of ['change', 'changeId', 'groupId']) {
+          const v = rec[field];
+          if (typeof v === 'string' && v.length > 0) used.add(v);
+        }
+      }
+    }
+  }
   const walkIds = (nodes: readonly Descendant[]): void => {
     for (const n of nodes) {
       for (const m of getAuthoredEntries(n)) {

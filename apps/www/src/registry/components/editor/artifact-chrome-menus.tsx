@@ -196,8 +196,10 @@ export function ArtifactSharePopover({
       <PopoverTrigger asChild>
         <Button
           aria-label="Share"
+          aria-pressed={state.shareOpen}
           className="extend-touch-target size-9 gap-1.5 px-0 text-xs md:size-7 @[600px]:h-9 @[600px]:w-auto @[600px]:px-2 md:@[600px]:h-7 md:@[600px]:w-auto md:@[600px]:px-2"
           data-slot="artifact-share-trigger"
+          data-state={state.shareOpen ? 'on' : 'off'}
           size="sm"
           title="Share"
           type="button"

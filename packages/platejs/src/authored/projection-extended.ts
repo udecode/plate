@@ -12,6 +12,7 @@ import {
   applyAcceptedReverts,
   coalesceProjectedTextLeaves,
   extractFirstProjectedContentBlock,
+  getAuthoredMarkVerdictOutcome,
   getExtendedAuthoredEntries,
   isAuthoredMarkVerdictSettled,
   isExtendedReviewMarkKey,
@@ -88,26 +89,57 @@ export function resolveExtendedInlineProjectionNodes(
   nodes: readonly Descendant[],
   mode: AuthoredFormatProjection,
   schemaLess: boolean,
-  withinDeletedCell = false
+  withinDeletedCell = false,
+  verdicts?: Readonly<Record<string, unknown>>
 ): Descendant[] {
   const out: Descendant[] = [];
   for (const node of nodes) {
     const entries = getExtendedAuthoredEntries(node);
-    const hasDelete = entries.some((m) => m.kind === 'delete');
-    const hasInsert = entries.some((m) => m.kind === 'insert');
-    const hasWrap = entries.some((m) => m.kind === 'wrap');
-    const hasUnwrap = entries.some((m) => m.kind === 'unwrap');
-    const hasJoin = entries.some((m) => m.kind === 'join');
-    const hasSplit = entries.some((m) => m.kind === 'split');
+    let hasDelete = false;
+    let hasInsert = false;
+    let hasWrap = false;
+    let hasUnwrap = false;
+    let hasJoin = false;
+    let hasSplit = false;
+    let settledOmit = false;
+    let settledLift = false;
+    const settledRevertEntries: Array<Record<string, unknown>> = [];
+    const pendingEntries: Array<Record<string, unknown>> = [];
+    for (const m of entries) {
+      const outcome = getAuthoredMarkVerdictOutcome(m, verdicts);
+      if (outcome !== null) {
+        if (outcome === 'accepted') {
+          if (m.kind === 'delete') settledOmit = true;
+          else if (m.kind === 'unwrap') settledLift = true;
+        } else if (outcome === 'rejected') {
+          if (m.kind === 'insert') settledOmit = true;
+          else if (m.kind === 'wrap') settledLift = true;
+          else if (m.kind === 'format' || m.kind === 'update') {
+            settledRevertEntries.push(m);
+          }
+        }
+        continue;
+      }
+      if (isAuthoredMarkVerdictSettled(m, verdicts)) continue;
+      pendingEntries.push(m);
+      if (m.kind === 'delete') hasDelete = true;
+      else if (m.kind === 'insert') hasInsert = true;
+      else if (m.kind === 'wrap') hasWrap = true;
+      else if (m.kind === 'unwrap') hasUnwrap = true;
+      else if (m.kind === 'join') hasJoin = true;
+      else if (m.kind === 'split') hasSplit = true;
+    }
 
     // Without a table schema, preserve the ancestor chain of a peer's
     // inserted text even when the enclosing cell is marked for deletion.
     const retainInserts =
+      !settledOmit &&
       schemaLess &&
       mode === 'proposed' &&
       !hasInsert &&
       (withinDeletedCell || (hasDelete && isTableCell(node)));
     if (
+      settledOmit ||
       (mode === 'accepted' && hasInsert) ||
       (mode === 'proposed' && hasDelete && !retainInserts) ||
       (retainInserts && isTextNode(node))
@@ -117,10 +149,15 @@ export function resolveExtendedInlineProjectionNodes(
 
     const revertEntries =
       mode === 'accepted'
-        ? entries.filter((m) => m.kind === 'format' || m.kind === 'update')
+        ? pendingEntries.filter(
+            (m) => m.kind === 'format' || m.kind === 'update'
+          )
         : [];
     if (isTextNode(node)) {
       const cleaned = stripInlineAuthoredProps(node);
+      if (settledRevertEntries.length > 0) {
+        applyAcceptedReverts(cleaned, settledRevertEntries);
+      }
       if (revertEntries.length > 0) {
         applyAcceptedReverts(cleaned, revertEntries);
       }
@@ -134,13 +171,16 @@ export function resolveExtendedInlineProjectionNodes(
         node.children,
         mode,
         schemaLess,
-        retainInserts
+        retainInserts,
+        verdicts
       );
       if (retainInserts && !nextChildren.length) continue;
 
       // Accepted wrap lifts children; proposed unwrap lifts children.
       const shouldLift =
-        (mode === 'accepted' && hasWrap) || (mode === 'proposed' && hasUnwrap);
+        settledLift ||
+        (mode === 'accepted' && hasWrap) ||
+        (mode === 'proposed' && hasUnwrap);
       if (shouldLift) {
         out.push(...nextChildren);
         continue;
@@ -227,11 +267,14 @@ export function resolveExtendedInlineProjectionNodes(
         }
         cleaned[key] = cloneValue((node as Record<string, unknown>)[key]);
       }
+      if (settledRevertEntries.length > 0) {
+        applyAcceptedReverts(cleaned, settledRevertEntries);
+      }
       if (revertEntries.length > 0) {
         applyAcceptedReverts(cleaned, revertEntries);
       }
       if (mode === 'proposed') {
-        for (const entry of entries) {
+        for (const entry of pendingEntries) {
           if (
             entry.kind === 'format' &&
             (entry.key === 'columnWidths' || entry.key === 'colSizes') &&

@@ -307,6 +307,8 @@ export function projectAuthoredDocument(
   if (!needsExtended) {
     return projectBaseAuthoredDocument(doc, options);
   }
+  const rawVerdicts = doc.records?.['authored-verdicts'];
+  const verdicts = isPlainRec(rawVerdicts) ? rawVerdicts : undefined;
   const suggestions = readSuggestionsFromValue(doc);
   const afterMain = projectAuthoredNodes(
     doc.children,
@@ -316,7 +318,9 @@ export function projectAuthoredDocument(
   const children = resolveExtendedInlineProjectionNodes(
     afterMain,
     options.projection,
-    !options.editor
+    !options.editor,
+    false,
+    verdicts
   );
   let nextRoots: Record<string, readonly Descendant[]> | undefined;
   if (doc.roots) {
@@ -332,13 +336,13 @@ export function projectAuthoredDocument(
       nextRoots[rKey] = resolveExtendedInlineProjectionNodes(
         afterRoot,
         options.projection,
-        !options.editor
+        !options.editor,
+        false,
+        verdicts
       );
     }
     pruneHiddenRoots(doc, children, nextRoots);
   }
-  const rawVerdicts = doc.records?.['authored-verdicts'];
-  const verdicts = isPlainRec(rawVerdicts) ? rawVerdicts : undefined;
   const pendingInlineIds = new Set<string>();
   countExtendedPendingInlineIds(
     doc.children,

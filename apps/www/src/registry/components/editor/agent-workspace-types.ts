@@ -439,6 +439,10 @@ export type AgentArtifactWorkspaceProps = Readonly<{
   onClosePanel?: () => void;
   /** With `renderComposerInput`, sends the host draft through `api.sendPrompt`. */
   onComposerSubmit?: (api: AgentWorkspaceApi) => void;
+  onDocumentChange?: (
+    artifactId: string,
+    document: EditorDocumentValue
+  ) => void;
   onPanelModeChange?: (mode: AgentPanelMode) => void;
   /** Built-in textarea draft changes, for hosts that persist drafts. */
   onPromptChange?: (prompt: string) => void;

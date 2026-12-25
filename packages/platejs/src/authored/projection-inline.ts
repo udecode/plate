@@ -83,7 +83,15 @@ function resolveInlineAuthoredNodesInternal(
 
     const localNamed = new Set<string>();
     const localAnon = { value: 0 };
-    const { hasDelete, hasInsert, hasJoin, hasSplit, revertEntries } =
+    const {
+      hasDelete,
+      hasInsert,
+      hasJoin,
+      hasSplit,
+      revertEntries,
+      settledOmit,
+      settledRevertEntries,
+    } =
       ownProps || (isElementNode(node) && node.type === 'suggestion')
         ? collectInlineMarkKinds(node, localNamed, localAnon, verdicts)
         : {
@@ -92,6 +100,10 @@ function resolveInlineAuthoredNodesInternal(
             hasJoin: false,
             hasSplit: false,
             revertEntries: [] as ReadonlyArray<
+              Readonly<Record<string, unknown>>
+            >,
+            settledOmit: false,
+            settledRevertEntries: [] as ReadonlyArray<
               Readonly<Record<string, unknown>>
             >,
           };
@@ -106,6 +118,7 @@ function resolveInlineAuthoredNodesInternal(
     };
 
     if (
+      settledOmit ||
       (mode === 'accepted' && hasInsert) ||
       (mode === 'proposed' && hasDelete)
     ) {
@@ -118,13 +131,20 @@ function resolveInlineAuthoredNodesInternal(
         );
       }
       const retained =
+        !settledOmit &&
         schemaLess &&
         mode === 'proposed' &&
         isTableCell(node) &&
         getExtendedAuthoredEntries(node).some(
           (entry) => entry.kind === 'delete'
         )
-          ? resolveExtendedInlineProjectionNodes([node], mode, true)[0]
+          ? resolveExtendedInlineProjectionNodes(
+              [node],
+              mode,
+              true,
+              false,
+              verdicts
+            )[0]
           : null;
       if (retained) out.push(retained);
       const pendingList = emitLocalPending();
@@ -139,6 +159,9 @@ function resolveInlineAuthoredNodesInternal(
 
     if (isTextNode(node)) {
       const cleaned = stripInlineAuthoredProps(node);
+      if (settledRevertEntries.length > 0) {
+        applyAcceptedReverts(cleaned, settledRevertEntries);
+      }
       if (mode === 'accepted' && revertEntries.length > 0) {
         applyAcceptedReverts(cleaned, revertEntries);
       }
@@ -270,6 +293,9 @@ function resolveInlineAuthoredNodesInternal(
       }
 
       const cleaned = stripInlineAuthoredProps(node, true);
+      if (settledRevertEntries.length > 0) {
+        applyAcceptedReverts(cleaned, settledRevertEntries);
+      }
       if (mode === 'accepted' && revertEntries.length > 0) {
         applyAcceptedReverts(cleaned, revertEntries);
       }

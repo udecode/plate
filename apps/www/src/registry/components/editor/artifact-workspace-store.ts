@@ -80,6 +80,10 @@ export type ArtifactWorkspaceHostConfig = Readonly<{
   cap: AgentPermissionTier;
   items: readonly AgentWorkspaceItem[];
   onActiveArtifactChange?: (artifactId: string) => void;
+  onDocumentChange?: (
+    artifactId: string,
+    document: EditorDocumentValue
+  ) => void;
   onPanelModeChange?: (mode: AgentPanelMode) => void;
   onPromptChange?: (prompt: string) => void;
   onTierChange?: (tier: AgentPermissionTier) => void;
@@ -189,6 +193,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     cap: init.cap,
     items: init.items,
     onActiveArtifactChange: init.onActiveArtifactChange,
+    onDocumentChange: init.onDocumentChange,
     onPanelModeChange: init.onPanelModeChange,
     onPromptChange: init.onPromptChange,
     onTierChange: init.onTierChange,
@@ -417,7 +422,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     artifactId: string,
     document: EditorDocumentValue,
     options?: Readonly<{ markDirty?: boolean }>
-  ) =>
+  ) => {
     update((prev) => {
       const docs = { ...prev.docs, [artifactId]: document };
       return {
@@ -433,6 +438,8 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         targetLabels: computeTargetLabels(getAllDocs(), docs),
       };
     });
+    host.onDocumentChange?.(artifactId, document);
+  };
 
   const handleEditorDocChange = (
     artifactId: string,
@@ -534,6 +541,9 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
                   prev.history.checkpoints
                 ),
         }));
+        if (hydratedDoc) {
+          host.onDocumentChange?.(artifactId, hydratedDoc);
+        }
       })
       .catch(() => {
         if (!isStale()) {
@@ -954,8 +964,13 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       ? state.history.snapshots[found.checkpoint.id]
       : undefined;
     if (!found || !snapshot) return null;
+    const projection = getDerived().rejectedCheckpointIds.has(
+      found.checkpoint.id
+    )
+      ? 'accepted'
+      : 'proposed';
     const cleanSnapshot = projectAuthoredDocument(structuredClone(snapshot), {
-      projection: 'proposed',
+      projection,
     }).document;
     const pendingChanges = hasPlugin(editor, AuthoredPlugin)
       ? authoredChanges(editor).items
@@ -1097,8 +1112,8 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     if (!hasPendingTurn) return;
     const latestCheckpointId = latestCp(artifactId)?.id;
     let changed = false;
-    let hasApprovedTurn = false;
-    let liveApprovedCheckpointId: string | null = null;
+    let hasSettledTurn = false;
+    let liveSettledCheckpointId: string | null = null;
     const changedMessageIds: string[] = [];
     const nextMessages = state.messages.map((item) => {
       if (
@@ -1140,34 +1155,34 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       const isLiveSessionTurn = liveSessionChangeIds.delete(item.turn.changeId);
       changed = true;
       changedMessageIds.push(item.id);
-      if (nextStatus === 'approved') {
-        hasApprovedTurn = true;
-        // Only rewrite the latest checkpoint when accepted live in this session;
+      if (nextStatus === 'approved' || nextStatus === 'rejected') {
+        hasSettledTurn = true;
+        // Only rewrite the latest checkpoint when decided live in this session;
         // reload reconciliation of historical turns must leave prior snapshots intact.
         if (
           (wasPending || isLiveSessionTurn) &&
           item.checkpointId &&
           item.checkpointId === latestCheckpointId
         ) {
-          liveApprovedCheckpointId = item.checkpointId;
+          liveSettledCheckpointId = item.checkpointId;
         }
       }
       return { ...item, turn: { ...item.turn, status: nextStatus } };
     });
     if (changed) {
-      if (liveApprovedCheckpointId) {
-        const checkpointId = liveApprovedCheckpointId;
-        const acceptedDoc = structuredClone(valueGet(editor));
-        const documentJson = canonicalizeWorkspaceJson(acceptedDoc);
+      if (liveSettledCheckpointId) {
+        const checkpointId = liveSettledCheckpointId;
+        const settledDoc = structuredClone(valueGet(editor));
+        const documentJson = canonicalizeWorkspaceJson(settledDoc);
         update((prev) => ({
-          docs: { ...prev.docs, [artifactId]: acceptedDoc },
+          docs: { ...prev.docs, [artifactId]: settledDoc },
           history: {
             checkpoints: prev.history.checkpoints.map((cp) =>
               cp.id === checkpointId ? { ...cp, documentJson } : cp
             ),
             snapshots: {
               ...prev.history.snapshots,
-              [checkpointId]: acceptedDoc,
+              [checkpointId]: settledDoc,
             },
           },
           messages: nextMessages,
@@ -1178,16 +1193,18 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
             saveUpdate({
               artifactId,
               checkpointId,
-              document: acceptedDoc,
+              document: settledDoc,
             })
           );
         }
-      } else if (hasApprovedTurn) {
-        const acceptedDoc = structuredClone(valueGet(editor));
+        host.onDocumentChange?.(artifactId, settledDoc);
+      } else if (hasSettledTurn) {
+        const settledDoc = structuredClone(valueGet(editor));
         update((prev) => ({
-          docs: { ...prev.docs, [artifactId]: acceptedDoc },
+          docs: { ...prev.docs, [artifactId]: settledDoc },
           messages: nextMessages,
         }));
+        host.onDocumentChange?.(artifactId, settledDoc);
       } else {
         update({ messages: nextMessages });
       }
@@ -1446,6 +1463,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         Object.is(host.cap, next.cap) &&
         Object.is(host.items, next.items) &&
         Object.is(host.onActiveArtifactChange, next.onActiveArtifactChange) &&
+        Object.is(host.onDocumentChange, next.onDocumentChange) &&
         Object.is(host.onPanelModeChange, next.onPanelModeChange) &&
         Object.is(host.onPromptChange, next.onPromptChange) &&
         Object.is(host.onTierChange, next.onTierChange) &&

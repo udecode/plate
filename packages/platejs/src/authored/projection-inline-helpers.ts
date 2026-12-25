@@ -14,6 +14,7 @@ import {
   getProjectedNodeOrigin,
   recordProjectedCoalescedLeaves,
 } from '../core/clone';
+import { readVerdictOutcomeFromMap } from './verdict-helpers';
 
 export function isPlainRec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -71,6 +72,32 @@ function hasVerdictForId(
   return false;
 }
 
+export function getAuthoredMarkVerdictOutcome(
+  entry: Readonly<Record<string, unknown>>,
+  verdicts: Readonly<Record<string, unknown>> | undefined
+): 'accepted' | 'contested' | 'rejected' | null {
+  if (!verdicts) return null;
+  const changeId =
+    typeof entry.change === 'string' && entry.change.length > 0
+      ? entry.change
+      : typeof entry.id === 'string' && entry.id.length > 0
+        ? entry.id
+        : undefined;
+  const groupId =
+    typeof entry.groupId === 'string' && entry.groupId.length > 0
+      ? entry.groupId
+      : undefined;
+  if (changeId !== undefined) {
+    const out = readVerdictOutcomeFromMap(verdicts, changeId);
+    if (out !== null) return out;
+  }
+  if (groupId !== undefined) {
+    const out = readVerdictOutcomeFromMap(verdicts, groupId);
+    if (out !== null) return out;
+  }
+  return null;
+}
+
 export function isAuthoredMarkVerdictSettled(
   entry: Readonly<Record<string, unknown>>,
   verdicts: Readonly<Record<string, unknown>> | undefined
@@ -103,17 +130,35 @@ export function collectInlineMarkKinds(
   readonly hasJoin: boolean;
   readonly hasSplit: boolean;
   readonly revertEntries: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  readonly settledOmit: boolean;
+  readonly settledRevertEntries: ReadonlyArray<
+    Readonly<Record<string, unknown>>
+  >;
 } {
   let hasInsert = false;
   let hasDelete = false;
   let hasJoin = false;
   let hasSplit = false;
+  let settledOmit = false;
   const revertEntries: Array<Readonly<Record<string, unknown>>> = [];
+  const settledRevertEntries: Array<Readonly<Record<string, unknown>>> = [];
 
   const { authored } = node;
   if (Array.isArray(authored)) {
     for (const entry of authored) {
       if (!isPlainRec(entry)) continue;
+      const settledOutcome = getAuthoredMarkVerdictOutcome(entry, verdicts);
+      if (settledOutcome !== null) {
+        if (settledOutcome === 'accepted') {
+          if (entry.kind === 'delete') settledOmit = true;
+        } else if (settledOutcome === 'rejected') {
+          if (entry.kind === 'insert') settledOmit = true;
+          else if (entry.kind === 'update' || entry.kind === 'format') {
+            settledRevertEntries.push(entry);
+          }
+        }
+        continue;
+      }
       if (isAuthoredMarkVerdictSettled(entry, verdicts)) continue;
       if (entry.kind === 'insert') hasInsert = true;
       else if (entry.kind === 'delete') hasDelete = true;
@@ -178,7 +223,15 @@ export function collectInlineMarkKinds(
     anonCount.value += 1;
   }
 
-  return { hasDelete, hasInsert, hasJoin, hasSplit, revertEntries };
+  return {
+    hasDelete,
+    hasInsert,
+    hasJoin,
+    hasSplit,
+    revertEntries,
+    settledOmit,
+    settledRevertEntries,
+  };
 }
 
 export function applyAcceptedReverts(

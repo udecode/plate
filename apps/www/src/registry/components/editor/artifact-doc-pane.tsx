@@ -102,7 +102,7 @@ export const ARTIFACT_PLUGINS: readonly PluginReference[] = [
 
 export const isLiveSyncPlugin = (plugin: PluginReference) => {
   const { key } = plugin as { readonly key?: string };
-  return key === 'sync' || key === 'localSync';
+  return key === 'sync' || key === 'localSync' || key === 'sync_react';
 };
 
 // Insertions read green and deletions red regardless of the author color.
@@ -320,6 +320,7 @@ function TurnDiff({
 
 function VersionPreviewPane({
   againstLabel,
+  againstProjection = 'proposed',
   againstSnapshot,
   artifact,
   checkpoint,
@@ -328,9 +329,11 @@ function VersionPreviewPane({
   onRestore,
   onToggleCompare,
   plugins,
+  projection = 'proposed',
   snapshot,
 }: Readonly<{
   againstLabel: string;
+  againstProjection?: 'accepted' | 'proposed';
   againstSnapshot: EditorDocumentValue;
   artifact: AgentArtifactDescriptor;
   checkpoint: ArtifactCheckpoint;
@@ -339,6 +342,7 @@ function VersionPreviewPane({
   onRestore: () => void;
   onToggleCompare: () => void;
   plugins: readonly PluginReference[];
+  projection?: 'accepted' | 'proposed';
   snapshot: EditorDocumentValue;
 }>) {
   const designDiffs = diffArtifactDesignRecords(
@@ -427,14 +431,11 @@ function VersionPreviewPane({
           <DocumentDiff
             after={
               projectAuthoredDocument(againstSnapshot, {
-                projection: 'proposed',
+                projection: againstProjection,
               }).document
             }
             afterLabel={againstLabel}
-            before={
-              projectAuthoredDocument(snapshot, { projection: 'proposed' })
-                .document
-            }
+            before={projectAuthoredDocument(snapshot, { projection }).document}
             beforeLabel={`v${checkpoint.version}`}
             contentClassName={ARTIFACT_TYPOGRAPHY}
             defaultView="unified"
@@ -469,7 +470,7 @@ function VersionPreviewPane({
               'm-0 sm:m-0'
             )}
             permissionTier={checkpoint.permissionTier}
-            projection="proposed"
+            projection={projection}
           />
         </div>
       )}
@@ -872,32 +873,100 @@ export function ArtifactDocPane({
   const state = useWorkspaceState();
   const derived = useWorkspaceDerived();
   const host = useWorkspaceHost();
-  const { activeDoc: active, liveDoc } = derived;
-  if (!active || !liveDoc) return null;
-
   const {
     activeCheckpoints,
+    activeDoc: active,
     activePreview,
     againstSnapshot,
     hydratedRevision,
     hydratingVersion,
     liveCheckpoint,
+    liveDoc,
     previewCheckpoint,
     previewSnapshot,
     proposedCheckpointIds,
+    rejectedCheckpointIds,
     savedVersion,
   } = derived;
+  const baselineDoc = active
+    ? (state.baselines[active.id] ?? active.document)
+    : undefined;
+  const acceptedBaseline = React.useMemo(
+    () =>
+      baselineDoc
+        ? projectAuthoredDocument(baselineDoc, {
+            projection: 'accepted',
+          }).document
+        : undefined,
+    [baselineDoc]
+  );
+  const proposedLive = React.useMemo(
+    () =>
+      liveDoc
+        ? projectAuthoredDocument(liveDoc, {
+            projection: 'proposed',
+          }).document
+        : undefined,
+    [liveDoc]
+  );
+  const hasCurrentChanges = React.useMemo(
+    () =>
+      Boolean(
+        acceptedBaseline &&
+        proposedLive &&
+        (proposedCheckpointIds.size > 0 ||
+          JSON.stringify(proposedLive) !== JSON.stringify(acceptedBaseline))
+      ),
+    [acceptedBaseline, proposedCheckpointIds.size, proposedLive]
+  );
+  const diffBaseOptions: readonly DiffBaseOption[] = React.useMemo(() => {
+    const earlierBaseOptions: DiffBaseOption[] = [...activeCheckpoints]
+      .reverse()
+      .flatMap((cp) => {
+        if (cp.id === liveCheckpoint?.id || proposedCheckpointIds.has(cp.id)) {
+          return [];
+        }
+        const snapshot = state.history.snapshots[cp.id];
+        if (!snapshot) return [];
+        const projection = rejectedCheckpointIds.has(cp.id)
+          ? 'accepted'
+          : 'proposed';
+        return [
+          {
+            description: cp.label,
+            document: projectAuthoredDocument(snapshot, {
+              projection,
+            }).document,
+            id: cp.id,
+            label: `v${cp.version}`,
+          },
+        ];
+      });
+    return hasCurrentChanges && acceptedBaseline
+      ? [
+          {
+            description: liveCheckpoint ? liveCheckpoint.label : 'Before edits',
+            document: acceptedBaseline,
+            id: 'baseline',
+            label: liveCheckpoint
+              ? `v${liveCheckpoint.version}`
+              : 'Before turn',
+          },
+          ...earlierBaseOptions,
+        ]
+      : earlierBaseOptions;
+  }, [
+    acceptedBaseline,
+    activeCheckpoints,
+    hasCurrentChanges,
+    liveCheckpoint,
+    proposedCheckpointIds,
+    rejectedCheckpointIds,
+    state.history.snapshots,
+  ]);
+  if (!active || !liveDoc || !baselineDoc) return null;
+
   const cacheScope = host.persist?.cacheScope;
-  const baselineDoc = state.baselines[active.id] ?? active.document;
-  const acceptedBaseline = projectAuthoredDocument(baselineDoc, {
-    projection: 'accepted',
-  }).document;
-  const proposedLive = projectAuthoredDocument(liveDoc, {
-    projection: 'proposed',
-  }).document;
-  const hasCurrentChanges =
-    proposedCheckpointIds.size > 0 ||
-    JSON.stringify(proposedLive) !== JSON.stringify(acceptedBaseline);
   const latestCheckpoint = activeCheckpoints.at(-1);
   const currentDiffLabel =
     latestCheckpoint && proposedCheckpointIds.has(latestCheckpoint.id)
@@ -905,36 +974,6 @@ export function ArtifactDocPane({
       : liveCheckpoint
         ? `v${liveCheckpoint.version}`
         : `v${active.version}`;
-  const earlierBaseOptions: DiffBaseOption[] = [...activeCheckpoints]
-    .reverse()
-    .flatMap((cp) => {
-      if (cp.id === liveCheckpoint?.id || proposedCheckpointIds.has(cp.id)) {
-        return [];
-      }
-      const snapshot = state.history.snapshots[cp.id];
-      if (!snapshot) return [];
-      return [
-        {
-          description: cp.label,
-          document: projectAuthoredDocument(snapshot, {
-            projection: 'proposed',
-          }).document,
-          id: cp.id,
-          label: `v${cp.version}`,
-        },
-      ];
-    });
-  const diffBaseOptions: readonly DiffBaseOption[] = hasCurrentChanges
-    ? [
-        {
-          description: liveCheckpoint ? liveCheckpoint.label : 'Before edits',
-          document: acceptedBaseline,
-          id: 'baseline',
-          label: liveCheckpoint ? `v${liveCheckpoint.version}` : 'Before turn',
-        },
-        ...earlierBaseOptions,
-      ]
-    : earlierBaseOptions;
   const canDiff = diffBaseOptions.length > 0;
   const designRecord = readArtifactDesignRecord(liveDoc, ARTIFACT_FRAME_ID);
   const designDiffs = diffArtifactDesignRecords(
@@ -1119,6 +1158,12 @@ export function ArtifactDocPane({
                       ? `v${activeCheckpoints.find((item) => item.id === activePreview.againstId)?.version ?? '?'}`
                       : `v${liveCheckpoint?.version ?? active.version} live`
                   }
+                  againstProjection={
+                    activePreview.againstId &&
+                    rejectedCheckpointIds.has(activePreview.againstId)
+                      ? 'accepted'
+                      : 'proposed'
+                  }
                   againstSnapshot={againstSnapshot ?? liveDoc}
                   artifact={active}
                   checkpoint={previewCheckpoint}
@@ -1129,6 +1174,11 @@ export function ArtifactDocPane({
                   }
                   onToggleCompare={store.toggleCompare}
                   plugins={diffPlugins}
+                  projection={
+                    rejectedCheckpointIds.has(activePreview.checkpointId)
+                      ? 'accepted'
+                      : 'proposed'
+                  }
                   snapshot={previewSnapshot}
                 />
               ) : state.paneMode === 'edit' ? (
