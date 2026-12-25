@@ -103,7 +103,6 @@ export function BulletedListToolbarButton() {
 
         <DropdownMenuContent
           className="w-60"
-          data-editor-keep-selection-visible=""
           onFinalFocus={(event) => {
             event.preventDefault();
             focusEditor(editor);
@@ -256,7 +255,6 @@ export function NumberedListToolbarButton() {
 
         <DropdownMenuContent
           className="w-76"
-          data-editor-keep-selection-visible=""
           onFinalFocus={(event) => {
             event.preventDefault();
             focusEditor(editor);
@@ -416,7 +414,6 @@ export function TodoListToolbarButton({
           align="start"
           alignOffset={-32}
           className="w-64"
-          data-editor-keep-selection-visible=""
           onFinalFocus={(event) => {
             event.preventDefault();
             focusEditor(editor);

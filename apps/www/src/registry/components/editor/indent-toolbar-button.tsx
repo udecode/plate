@@ -357,7 +357,6 @@ export function IndentToolbarButton(
           align="start"
           alignOffset={-34}
           className="w-64 p-3"
-          data-editor-keep-selection-visible=""
           sideOffset={8}
           onFinalFocus={(event) => {
             event.preventDefault();

@@ -123,7 +123,6 @@ export function TableToolbarButton() {
       <DropdownMenuContent
         className="flex w-[180px] min-w-0 flex-col"
         align="start"
-        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           focusEditor(editor);
@@ -135,10 +134,7 @@ export function TableToolbarButton() {
               <Grid3x3Icon className="size-4" />
               <span>Table</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent
-              className="m-0 p-0"
-              data-editor-keep-selection-visible=""
-            >
+            <DropdownMenuSubContent className="m-0 p-0">
               <TablePicker
                 onInsert={() => {
                   setOpen(false);
@@ -155,7 +151,7 @@ export function TableToolbarButton() {
               <div className="size-4" />
               <span>Cell</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent data-editor-keep-selection-visible="">
+            <DropdownMenuSubContent>
               <DropdownMenuItem
                 className="min-w-[180px]"
                 disabled={!canMerge}
@@ -188,10 +184,7 @@ export function TableToolbarButton() {
                   <SquareSplitHorizontalIcon className="size-4" />
                   <span>Split cell</span>
                 </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent
-                  className="w-[180px]"
-                  data-editor-keep-selection-visible=""
-                >
+                <DropdownMenuSubContent className="w-[180px]">
                   <TableSplitCellPicker
                     columnsLocked={!canSplitColumns}
                     rowsLocked={!canSplitRows}
@@ -228,7 +221,7 @@ export function TableToolbarButton() {
               <div className="size-4" />
               <span>Row</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent data-editor-keep-selection-visible="">
+            <DropdownMenuSubContent>
               <DropdownMenuItem
                 className="min-w-[180px]"
                 disabled={!canInsertRowBefore}
@@ -278,7 +271,7 @@ export function TableToolbarButton() {
               <div className="size-4" />
               <span>Column</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent data-editor-keep-selection-visible="">
+            <DropdownMenuSubContent>
               <DropdownMenuItem
                 className="min-w-[180px]"
                 disabled={!canInsertColBefore}
@@ -353,10 +346,7 @@ export function TableToolbarButton() {
               <SlidersHorizontalIcon className="size-4" />
               <span>Style</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent
-              className="min-w-[200px]"
-              data-editor-keep-selection-visible=""
-            >
+            <DropdownMenuSubContent className="min-w-[200px]">
               <DropdownMenuGroup>
                 <DropdownMenuLabel>Borders</DropdownMenuLabel>
                 <DropdownMenuRadioGroup

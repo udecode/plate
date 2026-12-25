@@ -267,7 +267,6 @@ function MountedFontColorToolbarButton({
       <DropdownMenuContent
         align="start"
         className="ignore-click-outside/toolbar"
-        data-editor-keep-selection-visible=""
         data-slot="font-color-menu"
         onFinalFocus={(event) => {
           event.preventDefault();
@@ -442,7 +441,6 @@ export function TextColorToolbarButton({
             : 'overflow-hidden',
           'ignore-click-outside/toolbar flex w-[204px] flex-col gap-2.5 rounded-xl border border-border/80 p-2.5 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]'
         )}
-        data-editor-keep-selection-visible=""
         data-slot="text-color-menu"
         side={resolvedSide}
         onFinalFocus={(event) => {

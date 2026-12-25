@@ -752,7 +752,6 @@ export function TurnIntoToolbarButton({
             'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
           'ignore-click-outside/toolbar w-max min-w-[204px] max-w-[calc(100vw-16px)] rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role=menuitemcheckbox]]:py-1.5 [&_[role=menuitemradio]]:py-1.5 [&_svg:not([class*=size-])]:size-4'
         )}
-        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           focusEditor(editor);

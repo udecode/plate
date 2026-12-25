@@ -378,6 +378,7 @@ export function DropdownMenuContent({
   return (
     <FinalFocusContext.Provider value={finalFocusRef}>
       <ShadcnDropdownMenuContent
+        data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
         {...props}
         ref={composedRef}
         container={resolvedContainer}
@@ -434,6 +435,7 @@ export function DropdownMenuSubContent({
 
   return (
     <ShadcnDropdownMenuSubContent
+      data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
       {...props}
       className={cn('data-closed:animate-none!', className)}
       container={resolvedContainer}

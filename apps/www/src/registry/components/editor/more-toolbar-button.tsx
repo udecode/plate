@@ -178,7 +178,6 @@ function MountedMoreToolbarButton({
           'ignore-click-outside/toolbar flex min-w-[180px] flex-col overflow-y-auto'
         )}
         align="start"
-        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           focusEditor(editor);

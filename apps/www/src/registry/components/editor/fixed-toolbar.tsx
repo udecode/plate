@@ -43,6 +43,135 @@ const layoutKey = ({ lastVisibleGroupId, overflowItems }: OverflowLayout) =>
 
 const px = (value: string | undefined) => Number.parseFloat(value ?? '') || 0;
 
+const OVERFLOW_ITEM_GAP_PX = 4;
+const OVERFLOW_GROUP_SEPARATOR_PX = 13;
+
+export type FixedToolbarMeasuredItem = {
+  group: string;
+  id: string;
+  width: number;
+};
+
+export function planFixedToolbarOverflowLayout(
+  overflowList: readonly FixedToolbarMeasuredItem[],
+  {
+    isCompactTouch,
+    trayBudget,
+  }: {
+    isCompactTouch: boolean;
+    trayBudget: number;
+  }
+): FixedToolbarOverflow['overflowItems'] {
+  const overflowItems = new Map<
+    string,
+    { order: number; rowBreakBefore?: boolean; separatorBefore: boolean }
+  >();
+  const visibleOverflow = overflowList.filter((item) => item.width > 0);
+  const groupRuns: Array<{
+    firstId: string;
+    group: string;
+    size: number;
+    width: number;
+  }> = [];
+
+  for (const item of visibleOverflow) {
+    const estimatedWidth = isCompactTouch
+      ? Math.max(item.width + 6, 38)
+      : item.width;
+    const lastRun = groupRuns.at(-1);
+
+    if (lastRun && lastRun.group === item.group) {
+      lastRun.size += 1;
+      lastRun.width += OVERFLOW_ITEM_GAP_PX + estimatedWidth;
+    } else {
+      groupRuns.push({
+        firstId: item.id,
+        group: item.group,
+        size: 1,
+        width: estimatedWidth,
+      });
+    }
+  }
+
+  const multiRow = visibleOverflow.length > 8;
+  const rows: Array<{
+    runs: typeof groupRuns;
+    width: number;
+  }> = [];
+
+  for (const run of groupRuns) {
+    const currentRow = rows.at(-1);
+
+    if (!currentRow) {
+      rows.push({ runs: [run], width: run.width });
+      continue;
+    }
+
+    const nextWidth =
+      currentRow.width + OVERFLOW_GROUP_SEPARATOR_PX + run.width;
+    const withinBudget = nextWidth <= trayBudget;
+    const withinGroupCap =
+      !multiRow || currentRow.runs.length < 2 || run.size === 1;
+
+    if (withinBudget && withinGroupCap) {
+      currentRow.runs.push(run);
+      currentRow.width = nextWidth;
+    } else {
+      rows.push({ runs: [run], width: run.width });
+    }
+  }
+
+  // Pull the preceding run down to avoid a single-item trailing orphan row
+  // whenever the previous row keeps at least one run and both fit in budget.
+  const lastRow = rows.at(-1);
+  const prevRow = rows.at(-2);
+  const loneTrailingRun =
+    lastRow && lastRow.runs.length === 1 ? lastRow.runs[0] : undefined;
+  const movableRun =
+    prevRow && prevRow.runs.length >= 2 ? prevRow.runs.at(-1) : undefined;
+
+  if (
+    lastRow &&
+    prevRow &&
+    loneTrailingRun &&
+    loneTrailingRun.size === 1 &&
+    movableRun
+  ) {
+    const combinedWidth =
+      movableRun.width + OVERFLOW_GROUP_SEPARATOR_PX + loneTrailingRun.width;
+
+    if (combinedWidth <= trayBudget) {
+      prevRow.runs.pop();
+      prevRow.width -= OVERFLOW_GROUP_SEPARATOR_PX + movableRun.width;
+      lastRow.runs.unshift(movableRun);
+      lastRow.width = combinedWidth;
+    }
+  }
+
+  const breakBeforeIds = new Set<string>();
+  const separatorBeforeIds = new Set<string>();
+
+  for (const [rowIndex, { runs }] of rows.entries()) {
+    for (const [runIndex, run] of runs.entries()) {
+      if (runIndex === 0) {
+        if (rowIndex > 0) breakBeforeIds.add(run.firstId);
+      } else {
+        separatorBeforeIds.add(run.firstId);
+      }
+    }
+  }
+
+  for (const [order, item] of overflowList.entries()) {
+    overflowItems.set(item.id, {
+      order,
+      rowBreakBefore: breakBeforeIds.has(item.id),
+      separatorBefore: separatorBeforeIds.has(item.id),
+    });
+  }
+
+  return overflowItems;
+}
+
 function syncObserved(
   toolbar: HTMLDivElement,
   resizeObserver: ResizeObserver,
@@ -251,85 +380,12 @@ export function FixedToolbar({
       const budget = available - triggerWidth - gap;
       const kept = fit(items, budget);
       const overflowList = items.slice(kept.count);
-      const overflowItems = new Map<
-        string,
-        { order: number; rowBreakBefore?: boolean; separatorBefore: boolean }
-      >();
-      const visibleOverflow = overflowList.filter((item) => item.width > 0);
-      const multiRow = visibleOverflow.length > 8;
       const trayBudget = Math.min(324, Math.max(240, view.innerWidth - 52));
       const isCompactTouch = view.innerWidth < 640;
-      const itemGap = 4;
-      const groupRuns: Array<{
-        firstId: string;
-        group: string;
-        size: number;
-        width: number;
-      }> = [];
-
-      for (const item of visibleOverflow) {
-        const estimatedWidth = isCompactTouch
-          ? Math.max(item.width + 6, 38)
-          : item.width;
-        const lastRun = groupRuns.at(-1);
-
-        if (lastRun && lastRun.group === item.group) {
-          lastRun.size += 1;
-          lastRun.width += itemGap + estimatedWidth;
-        } else {
-          groupRuns.push({
-            firstId: item.id,
-            group: item.group,
-            size: 1,
-            width: estimatedWidth,
-          });
-        }
-      }
-
-      const breakBeforeIds = new Set<string>();
-      const separatorBeforeIds = new Set<string>();
-
-      if (multiRow) {
-        let rowWidth = 0;
-        let rowGroups = 0;
-
-        for (let index = 0; index < groupRuns.length; index += 1) {
-          const run = groupRuns[index];
-
-          if (index === 0) {
-            rowWidth = run.width;
-            rowGroups = 1;
-            continue;
-          }
-
-          const isSingleTrailing = run.size === 1;
-          const fitsCurrentRow =
-            rowWidth + 13 + run.width <= trayBudget &&
-            (rowGroups < 2 || isSingleTrailing);
-
-          if (fitsCurrentRow || isSingleTrailing) {
-            separatorBeforeIds.add(run.firstId);
-            rowWidth += 13 + run.width;
-            rowGroups += 1;
-          } else {
-            breakBeforeIds.add(run.firstId);
-            rowWidth = run.width;
-            rowGroups = 1;
-          }
-        }
-      } else {
-        for (let index = 1; index < groupRuns.length; index += 1) {
-          separatorBeforeIds.add(groupRuns[index].firstId);
-        }
-      }
-
-      for (const [order, item] of overflowList.entries()) {
-        overflowItems.set(item.id, {
-          order,
-          rowBreakBefore: breakBeforeIds.has(item.id),
-          separatorBefore: separatorBeforeIds.has(item.id),
-        });
-      }
+      const overflowItems = planFixedToolbarOverflowLayout(overflowList, {
+        isCompactTouch,
+        trayBudget,
+      });
 
       apply({
         lastVisibleGroupId: kept.lastGroup,
@@ -350,10 +406,12 @@ export function FixedToolbar({
       measure();
     });
     mutationObserver.observe(toolbar, { childList: true, subtree: true });
+    view?.addEventListener('resize', measure);
     measure();
 
     return () => {
       measureRef.current = null;
+      view?.removeEventListener('resize', measure);
       resizeObserver.disconnect();
       mutationObserver.disconnect();
     };

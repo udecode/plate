@@ -202,7 +202,6 @@ export function LineHeightToolbarButton({
       <DropdownMenuContent
         className="w-70"
         align="start"
-        data-editor-keep-selection-visible=""
         sideOffset={6}
         onFinalFocus={(event) => {
           event.preventDefault();

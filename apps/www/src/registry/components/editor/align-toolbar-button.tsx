@@ -131,7 +131,6 @@ export function AlignToolbarButton() {
       <DropdownMenuContent
         className="min-w-0"
         align="start"
-        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           focusEditor(editor);

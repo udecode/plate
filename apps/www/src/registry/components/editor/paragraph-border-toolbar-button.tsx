@@ -422,7 +422,6 @@ function MountedParagraphBorderToolbarButton(
       <FloatingPopoverContent
         align="start"
         className="w-[280px] p-3"
-        data-editor-keep-selection-visible=""
         data-slot="paragraph-border-popover"
         onFinalFocus={(event) => {
           event.preventDefault();

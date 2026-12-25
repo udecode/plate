@@ -596,7 +596,6 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
       <DropdownMenuContent
         align="start"
         className={`${MENU_CONTENT} flex gap-0.5 p-1`}
-        data-editor-keep-selection-visible=""
         data-slot="reaction-menu"
         side={side}
         sideOffset={6}
@@ -723,7 +722,6 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
     <DropdownMenuContent
       align="end"
       className={`${MENU_CONTENT} flex max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))] min-w-[210px] flex-col overflow-y-auto`}
-      data-editor-keep-selection-visible=""
       data-slot="mobile-more-menu"
       side={side}
       sideOffset={6}
@@ -1574,7 +1572,6 @@ function FloatingMoreToolbarButton({
               ? 'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]'
               : ''
           }`}
-          data-editor-keep-selection-visible=""
           side={side}
           sideOffset={6}
           onFinalFocus={(event) => {

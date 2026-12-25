@@ -229,6 +229,7 @@ export function DropdownMenuContent({
   return (
     <FinalFocusContext.Provider value={finalFocusRef}>
       <RadixDropdownMenuContent
+        data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
         {...props}
         ref={composedRef}
         avoidCollisions={avoidCollisions}
@@ -329,6 +330,7 @@ export function DropdownMenuSubContent({
 
   return (
     <RadixDropdownMenuSubContent
+      data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
       {...props}
       // Upstream shadcn Radix SubContent uses overflow-hidden with no max-height; clamp tall submenus to available viewport height.
       className={cn(

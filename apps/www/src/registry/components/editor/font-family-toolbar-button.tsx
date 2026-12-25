@@ -392,7 +392,6 @@ function MountedFontFamilyToolbarButton({
       <DropdownMenuContent
         align="start"
         className="ignore-click-outside/toolbar min-w-[188px]"
-        data-editor-keep-selection-visible=""
         data-slot="font-family-menu"
         onFinalFocus={(event) => {
           event.preventDefault();

@@ -623,6 +623,8 @@ export function checkUiOverlaySource(
   let wrapsCanvasFlipDynamically = false;
   let callsUseMenuTriggerDisabled = false;
   let callsHandleRadixMenuCloseAutoFocus = false;
+  let fixedToolbarListensViewResize = false;
+  let hasFixedToolbarFn = false;
   let resolvesDialogPortalInTooltip = false;
   let guardsRadixMenubarRoot = false;
   let guardsRadixMenubarContent = false;
@@ -952,6 +954,136 @@ export function checkUiOverlaySource(
             });
           }
         }
+      }
+    }
+
+    if (namedFnBody) {
+      const fnName = namedFnBody.name;
+
+      const hasResizeListenerOnOwnerView = (
+        scope: ts.Node,
+        methodName: 'addEventListener' | 'removeEventListener'
+      ): boolean => {
+        let found = false;
+        const walk = (n: ts.Node) => {
+          if (found) return;
+          if (
+            ts.isCallExpression(n) &&
+            ts.isPropertyAccessExpression(n.expression) &&
+            n.expression.name.text === methodName &&
+            n.arguments[0] &&
+            (ts.isStringLiteral(n.arguments[0]) ||
+              ts.isNoSubstitutionTemplateLiteral(n.arguments[0])) &&
+            n.arguments[0].text === 'resize'
+          ) {
+            const receiver = n.expression.expression.getText(sourceFile).trim();
+            if (receiver !== 'window' && receiver !== 'globalThis') {
+              found = true;
+              return;
+            }
+          }
+          ts.forEachChild(n, walk);
+        };
+        walk(scope);
+        return found;
+      };
+
+      const hasKeepSelectionVisibleBeforeSpread = (
+        scope: ts.Node,
+        conditionPattern: RegExp
+      ): boolean => {
+        let found = false;
+        const walk = (n: ts.Node) => {
+          if (found) return;
+          if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
+            let keepIndex = -1;
+            let spreadIndex = -1;
+            const props = n.attributes.properties;
+
+            for (const [index, prop] of props.entries()) {
+              if (ts.isJsxSpreadAttribute(prop) && spreadIndex === -1) {
+                spreadIndex = index;
+              } else if (
+                ts.isJsxAttribute(prop) &&
+                ts.isIdentifier(prop.name) &&
+                prop.name.text === 'data-editor-keep-selection-visible' &&
+                prop.initializer &&
+                ts.isJsxExpression(prop.initializer) &&
+                prop.initializer.expression &&
+                ts.isConditionalExpression(prop.initializer.expression)
+              ) {
+                const cond = prop.initializer.expression;
+                const condText = cond.condition.getText(sourceFile).trim();
+                const { whenTrue } = cond;
+                const { whenFalse } = cond;
+                const trueIsEmptyStr =
+                  ts.isStringLiteral(whenTrue) && whenTrue.text === '';
+                const falseIsUndefined =
+                  ts.isIdentifier(whenFalse) && whenFalse.text === 'undefined';
+
+                if (
+                  conditionPattern.test(condText) &&
+                  trueIsEmptyStr &&
+                  falseIsUndefined
+                ) {
+                  keepIndex = index;
+                }
+              }
+            }
+
+            if (
+              keepIndex !== -1 &&
+              (spreadIndex === -1 || keepIndex < spreadIndex)
+            ) {
+              found = true;
+              return;
+            }
+          }
+          ts.forEachChild(n, walk);
+        };
+        walk(scope);
+        return found;
+      };
+
+      if (fnName === 'FixedToolbar' && FIXED_TOOLBAR_FILES.has(normalized)) {
+        hasFixedToolbarFn = true;
+
+        if (
+          hasResizeListenerOnOwnerView(namedFnBody.body, 'addEventListener') &&
+          hasResizeListenerOnOwnerView(namedFnBody.body, 'removeEventListener')
+        ) {
+          fixedToolbarListensViewResize = true;
+        }
+      }
+
+      if (
+        DROPDOWN_DISABLED_CLOSE_FILES.has(normalized) &&
+        (fnName === 'DropdownMenuContent' ||
+          fnName === 'DropdownMenuSubContent') &&
+        !hasKeepSelectionVisibleBeforeSpread(
+          namedFnBody.body,
+          /^root\?\.toolbar$/u
+        )
+      ) {
+        violations.push({
+          file: normalized,
+          fix: `Derive data-editor-keep-selection-visible={root?.toolbar ? '' : undefined} inside ${fnName} (before {...props}) so every portaled toolbar dropdown and submenu inherits inactive-selection visibility from one owner.`,
+          invariant: 'toolbar-overlay-keeps-selection-visible',
+          line: lineOf(sourceFile, node),
+        });
+      }
+
+      if (
+        FLOATING_POPOVER_FILES.has(normalized) &&
+        fnName === 'FloatingPopoverContent' &&
+        !hasKeepSelectionVisibleBeforeSpread(namedFnBody.body, /^inToolbar$/u)
+      ) {
+        violations.push({
+          file: normalized,
+          fix: "Derive data-editor-keep-selection-visible={inToolbar ? '' : undefined} inside FloatingPopoverContent (before {...props}) so toolbar popovers and FixedToolbar overflow trays inherit inactive-selection visibility automatically.",
+          invariant: 'toolbar-overlay-keeps-selection-visible',
+          line: lineOf(sourceFile, node),
+        });
       }
     }
 
@@ -2154,6 +2286,19 @@ export function checkUiOverlaySource(
       file: normalized,
       fix: "Bind openBlockMenu ('mod+/') in DndPlugin.shortcuts so desktop keyboard users can open the block action menu without touching the gutter handle.",
       invariant: 'dnd-binds-open-block-menu-shortcut',
+      line: 1,
+    });
+  }
+
+  if (
+    FIXED_TOOLBAR_FILES.has(normalized) &&
+    hasFixedToolbarFn &&
+    !fixedToolbarListensViewResize
+  ) {
+    violations.push({
+      file: normalized,
+      fix: "Subscribe to owner-window resize (view?.addEventListener('resize', measure) with matching removeEventListener cleanup) in FixedToolbar so trayBudget and compact-touch overflow layout recompute when viewport width changes.",
+      invariant: 'fixed-toolbar-resizes-with-view',
       line: 1,
     });
   }

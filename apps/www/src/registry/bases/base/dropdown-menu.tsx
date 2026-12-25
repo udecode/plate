@@ -268,6 +268,7 @@ export function DropdownMenuContent({
   return (
     <FinalFocusContext.Provider value={finalFocusRef}>
       <BaseDropdownMenuContent
+        data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
         {...props}
         ref={composedRef}
         data-no-flip={lockSide ? '' : undefined}
@@ -321,6 +322,7 @@ export function DropdownMenuSubContent({
 
   return (
     <ShadcnDropdownMenuSubContent
+      data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
       {...props}
       className={cn('data-closed:animate-none!', className)}
       onFocusCapture={(event) => {

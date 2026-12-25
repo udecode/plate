@@ -64,6 +64,7 @@ type FloatingPopoverContextValue = {
   floatingRef: React.RefObject<HTMLDivElement | null>;
   hostElement: Element | null;
   hostRef: React.RefObject<Element | null>;
+  inToolbar: boolean;
   open: boolean;
   pinned: boolean;
   reactTreeHandlers: FloatingReactTreeHandlers;
@@ -786,6 +787,7 @@ export function FloatingPopover({
       floatingRef,
       hostElement,
       hostRef,
+      inToolbar: Boolean(toolbar),
       open: resolvedOpen,
       pinned,
       reactTreeHandlers,
@@ -803,6 +805,7 @@ export function FloatingPopover({
       setFloating,
       setHost,
       setOpen,
+      toolbar,
     ]
   );
 
@@ -1143,6 +1146,7 @@ export function FloatingPopoverContent({
     contentCallbacksRef,
     hostElement,
     hostRef,
+    inToolbar,
     open,
     pinned,
     reactTreeHandlers,
@@ -1490,6 +1494,7 @@ export function FloatingPopoverContent({
     >
       <div
         data-align={placedAlign}
+        data-editor-keep-selection-visible={inToolbar ? '' : undefined}
         data-open=""
         data-side={placedSide}
         data-state="open"

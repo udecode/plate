@@ -97,7 +97,6 @@ function MountedCapitalizationToolbarButton(
       <DropdownMenuContent
         align="start"
         className="min-w-44"
-        data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
           focusEditor(editor);
