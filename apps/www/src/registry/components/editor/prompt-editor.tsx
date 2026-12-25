@@ -1005,12 +1005,12 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
     <EditorElement
       {...props}
       as="span"
-      className="group/selected mx-0.5 inline-block align-baseline"
+      className="group/selected mx-0.5 inline-block max-w-[min(18rem,calc(100%-0.25rem))] align-baseline"
     >
       <span
         ref={setChipElement}
         className={cn(
-          'inline-flex max-w-72 items-baseline gap-1 rounded-md border border-border/80 bg-muted/60 py-0.5 ps-1.5 pe-0.5 align-baseline text-[13px] leading-[18px] font-medium text-foreground shadow-2xs select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
+          'inline-flex max-w-full items-baseline gap-1 rounded-md border border-border/80 bg-muted/60 py-0.5 ps-1.5 pe-0.5 align-baseline text-[13px] leading-[18px] font-medium text-foreground shadow-2xs select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
           cite.comment && 'border-primary/35 bg-primary/10'
         )}
         contentEditable={false}
