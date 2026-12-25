@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-fix-font-size-heading-remeasure",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-fix-font-size-heading-remeasure.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep heading computed font size after typing and live remeasure",
+  "targets": [
+    {
+      "name": "font-size-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-size-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-font-size-toolbar-keep-heading-computed-after-b2a2b6e1",
+      "kind": "fix",
+      "summary": "Keep heading computed font size after typing and live remeasure",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["font-size-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-fix-font-size-heading-remeasure",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

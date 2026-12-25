@@ -87,18 +87,18 @@ const toDisplaySize = (value: string | number) =>
 
 function readBlockSizes(
   editor: ReturnType<typeof useEditor>,
-  blocks: readonly ElementNode[]
+  blockKeys: readonly string[]
 ) {
-  const next = new Map<object, string>();
+  const next = new Map<string, string>();
 
-  for (const block of blocks) {
-    const dom = resolveDOMNode(editor, block);
+  for (const blockKey of blockKeys) {
+    const dom = resolveDOMNode(editor, blockKey);
     const fontSize = dom
       ? getOwnerWindow(dom)?.getComputedStyle(dom).fontSize
       : undefined;
     const size = fontSize ? toPixels(fontSize) : undefined;
 
-    if (size !== undefined) next.set(block, String(size));
+    if (size !== undefined) next.set(blockKey, String(size));
   }
 
   return next;
@@ -106,11 +106,11 @@ function readBlockSizes(
 
 function observeBlockTypography(
   editor: ReturnType<typeof useEditor>,
-  block: ElementNode,
+  blockKey: string,
   inputEl: HTMLElement | null,
   onChange: () => void
 ) {
-  const firstDom = resolveDOMNode(editor, block);
+  const firstDom = resolveDOMNode(editor, blockKey);
   const editorRoot = firstDom?.closest<HTMLElement>('[data-editor="true"]');
   const stopResize = observeResize(
     [
@@ -142,20 +142,20 @@ function observeBlockTypography(
 }
 
 function sameBlockSizes(
-  prev: ReadonlyMap<object, string>,
-  next: ReadonlyMap<object, string>
+  prev: ReadonlyMap<string, string>,
+  next: ReadonlyMap<string, string>
 ) {
   if (prev.size !== next.size) return false;
 
-  for (const [block, value] of next) {
-    if (prev.get(block) !== value) return false;
+  for (const [blockKey, value] of next) {
+    if (prev.get(blockKey) !== value) return false;
   }
 
   return true;
 }
 
 type FontSizeSources = Readonly<{
-  blocks: readonly ElementNode[];
+  blockKeys: readonly string[];
   /** Each block with its containers, outermost first: what its drawn size depends on. */
   chains: ReadonlyArray<readonly ElementNode[]>;
   mixed: boolean;
@@ -258,9 +258,10 @@ function MountedFontSizeToolbarButton() {
           ? fontSizeValue(innerEditor)
           : undefined;
         const entry = fontSize ? undefined : nodesBlock(innerEditor);
+        const blockKey = entry ? innerEditor.key(entry[0]) : null;
 
         return {
-          blocks: entry ? [entry[0]] : [],
+          blockKeys: blockKey ? [blockKey] : [],
           chains: entry ? [readChain(entry[1])] : [],
           mixed: false,
           sizes: fontSize ? [toDisplaySize(fontSize)] : [],
@@ -269,7 +270,7 @@ function MountedFontSizeToolbarButton() {
 
       const [start, end] = rangeEdges(selection);
       const crossesTexts = !pathEquals(start.path, end.path);
-      const blocks: ElementNode[] = [];
+      const blockKeys: string[] = [];
       const chains: Array<readonly ElementNode[]> = [];
       const sizes: string[] = [];
       let scanned = 0;
@@ -297,7 +298,7 @@ function MountedFontSizeToolbarButton() {
 
           if (!sizes.includes(size)) sizes.push(size);
           if (sizes.length > 1) {
-            return { blocks: [], chains: [], mixed: true, sizes: [] };
+            return { blockKeys: [], chains: [], mixed: true, sizes: [] };
           }
 
           continue;
@@ -306,14 +307,15 @@ function MountedFontSizeToolbarButton() {
         const entry = nodesBlock(innerEditor, {
           at: selectionRoot ? { path, root: selectionRoot } : path,
         });
+        const blockKey = entry ? innerEditor.key(entry[0]) : null;
 
-        if (entry && !blocks.includes(entry[0])) {
-          blocks.push(entry[0]);
+        if (entry && blockKey && !blockKeys.includes(blockKey)) {
+          blockKeys.push(blockKey);
           chains.push(readChain(entry[1]));
         }
       }
 
-      return { blocks, chains, mixed: false, sizes };
+      return { blockKeys, chains, mixed: false, sizes };
     },
     {
       dependsOn: ['document', 'selection', 'marks'],
@@ -324,11 +326,7 @@ function MountedFontSizeToolbarButton() {
           right !== null &&
           left.mixed === right.mixed &&
           sameList(left.sizes, right.sizes, Object.is) &&
-          sameList(
-            left.blocks,
-            right.blocks,
-            (a, b) => editor.key(a) === editor.key(b)
-          ) &&
+          sameList(left.blockKeys, right.blockKeys, Object.is) &&
           sameList(left.chains, right.chains, (a, b) =>
             sameList(a, b, sameOwnProps)
           )),
@@ -336,13 +334,13 @@ function MountedFontSizeToolbarButton() {
   );
 
   const [blockSizes, setBlockSizes] = React.useState<
-    ReadonlyMap<object, string>
+    ReadonlyMap<string, string>
   >(() => new Map());
 
   useIsomorphicLayoutEffect(() => {
-    const blocks = sources?.blocks ?? [];
+    const blockKeys = sources?.blockKeys ?? [];
     const sync = () => {
-      const next = readBlockSizes(editor, blocks);
+      const next = readBlockSizes(editor, blockKeys);
 
       setBlockSizes((prev) => (sameBlockSizes(prev, next) ? prev : next));
 
@@ -351,7 +349,7 @@ function MountedFontSizeToolbarButton() {
 
     const synced = sync();
 
-    if (blocks.length === 0) return undefined;
+    if (blockKeys.length === 0) return undefined;
 
     let cancelled = false;
     const onLiveChange = () => {
@@ -359,12 +357,12 @@ function MountedFontSizeToolbarButton() {
     };
     let observation = observeBlockTypography(
       editor,
-      blocks[0],
+      blockKeys[0],
       inputRef.current,
       onLiveChange
     );
 
-    if (synced < blocks.length || !observation.attachedBlock) {
+    if (synced < blockKeys.length || !observation.attachedBlock) {
       // Toolbar layout effects run before later-sibling <EditorContent> attaches
       // refs for replaced block tags (e.g. <p> or <summary> -> <h2>), so re-read
       // once the commit's refs and layout effects settle.
@@ -375,7 +373,7 @@ function MountedFontSizeToolbarButton() {
           observation.disconnect();
           observation = observeBlockTypography(
             editor,
-            blocks[0],
+            blockKeys[0],
             inputRef.current,
             onLiveChange
           );
@@ -395,8 +393,8 @@ function MountedFontSizeToolbarButton() {
 
     const effective = new Set(sources.sizes);
 
-    for (const block of sources.blocks) {
-      effective.add(blockSizes.get(block) ?? DEFAULT_FONT_SIZE);
+    for (const blockKey of sources.blockKeys) {
+      effective.add(blockSizes.get(blockKey) ?? DEFAULT_FONT_SIZE);
     }
 
     if (effective.size > 1) return '';
