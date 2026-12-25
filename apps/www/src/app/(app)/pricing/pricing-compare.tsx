@@ -29,10 +29,10 @@ function MatrixCell({
   if (cell.tone === 'no') {
     return (
       <span
-        className="inline-flex align-middle text-muted-foreground/45"
+        className="inline-flex align-middle text-muted-foreground"
         title={t.legend.no}
       >
-        <MinusIcon aria-hidden className="size-3.5" />
+        <MinusIcon aria-hidden className="size-4" strokeWidth={3} />
         <span className="sr-only">{t.legend.no}</span>
       </span>
     );

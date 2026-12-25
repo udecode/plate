@@ -23,7 +23,6 @@ export const COPY = {
       },
       invoiceCta: '发票 / PO 付款',
       moduleLink: `全部 ${BUSINESS_MODULE_COUNT} 个安全包与 ${BUSINESS_CANARY_COUNT} 项检查（Business 文档）`,
-      moduleStrip: `${BUSINESS_MODULE_COUNT} 个独立安全包 + plate verify CI`,
       securityLink: '安全与采购说明',
       subtitle: `Business 在你自己的同步服务器上安装 ${BUSINESS_MODULE_COUNT} 个安全包与 plate verify CI。Plate 永远看不到任何文档。`,
       tiles: {
@@ -204,7 +203,6 @@ export const COPY = {
       },
       invoiceCta: 'Pay by invoice / PO',
       moduleLink: `All ${BUSINESS_MODULE_COUNT} packs & ${BUSINESS_CANARY_COUNT} checks in Business docs`,
-      moduleStrip: `${BUSINESS_MODULE_COUNT} standalone security packs + plate verify CI`,
       securityLink: 'Security & Procurement sheet',
       subtitle: `Business installs ${BUSINESS_MODULE_COUNT} security packs + plate verify CI on your own sync server. Plate never sees a document.`,
       tiles: {

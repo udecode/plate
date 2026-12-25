@@ -74,10 +74,10 @@ export function StatusPill({
 
     return (
       <span
-        className="relative inline-flex align-middle text-muted-foreground/50"
+        className="relative inline-flex align-middle text-muted-foreground"
         title={label}
       >
-        <MinusIcon aria-hidden className="size-4" />
+        <MinusIcon aria-hidden className="size-4" strokeWidth={3} />
         <span className="sr-only">{label}</span>
       </span>
     );
@@ -138,8 +138,8 @@ export function ToneLegend({
         if (item.tone === 'no') {
           return (
             <li key={item.tone} className="inline-flex items-center gap-1.5">
-              <span className="inline-flex size-4 items-center justify-center text-muted-foreground/60">
-                <MinusIcon aria-hidden className="size-3.5" />
+              <span className="inline-flex size-4 items-center justify-center text-muted-foreground">
+                <MinusIcon aria-hidden className="size-4" strokeWidth={3} />
               </span>
               {item.label[locale]}
             </li>
