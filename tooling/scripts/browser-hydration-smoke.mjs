@@ -34,6 +34,15 @@ export const checkBrowserHydration = async (
       normalized.map(async (target) => {
         const startedAt = Date.now();
         const pageErrors = [];
+        const failedRequests = [];
+        const seenFailedRequests = new Set();
+        const recordFailedRequest = (entry) => {
+          if (failedRequests.length >= 5 || seenFailedRequests.has(entry)) {
+            return;
+          }
+          seenFailedRequests.add(entry);
+          failedRequests.push(entry);
+        };
         let context;
         let status = null;
         let domMounted = false;
@@ -46,6 +55,18 @@ export const checkBrowserHydration = async (
             pageErrors.push(
               error instanceof Error ? error.message : String(error)
             );
+          });
+          page.on('response', (res) => {
+            if (res.status() < 400) return;
+            const headers = res.headers();
+            const contentType = headers['content-type']?.split(';')[0]?.trim();
+            recordFailedRequest(
+              `${res.status()} ${res.url()}${contentType ? ` (${contentType})` : ''}`
+            );
+          });
+          page.on('requestfailed', (req) => {
+            const reason = req.failure()?.errorText ?? 'failed';
+            recordFailedRequest(`ERR(${reason}) ${req.url()}`);
           });
 
           const response = await page.goto(target.url, {
@@ -152,6 +173,9 @@ export const checkBrowserHydration = async (
               `empty mounted DOM (white screen; textLength=${snapshot.textLength}, emptySpaRoot=${snapshot.emptySpaRoot})`
             );
           }
+          if (reasons.length > 0 && failedRequests.length > 0) {
+            reasons.push(`failedRequests: ${failedRequests.join(' | ')}`);
+          }
 
           const ok = reasons.length === 0;
           return {
@@ -160,6 +184,7 @@ export const checkBrowserHydration = async (
               : reasons.join('; '),
             domMounted,
             durationMs: Date.now() - startedAt,
+            failedRequests,
             id: target.id,
             ok,
             pageErrors,
