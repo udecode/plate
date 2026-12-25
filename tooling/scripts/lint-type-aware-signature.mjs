@@ -1,163 +1,71 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import path from 'node:path';
+import {
+  collectNormalizedIdentifiers,
+  collectPatternNames,
+  getParser,
+  hasAnyTypeQuery,
+  jsxComponentReturnKind,
+  normalizeNode,
+  paramsExplicitlyTyped,
+  readGitBlob,
+} from './lint-type-aware-ast.mjs';
+import { parseSourceAst } from './vnext-esbuild.mjs';
 
-import { REPO_ROOT } from './lint-type-aware-units.mjs';
-import { parseSourceAst, resolveAstParserStrict } from './vnext-esbuild.mjs';
+export { readGitBlob };
 
-const GIT_BLOB_SHA_RE = /^[0-9a-f]{40}$/u;
-const SKIP_KEYS = new Set([
-  'comments',
-  'end',
-  'extra',
-  'innerComments',
-  'leadingComments',
-  'loc',
-  'start',
-  'tokens',
-  'trailingComments',
+const EXPORT_TYPES = new Set([
+  'ExportAllDeclaration',
+  'ExportDefaultDeclaration',
+  'ExportNamedDeclaration',
 ]);
 
-let cachedParser = null;
-const getParser = (root) => {
-  if (!cachedParser) {
-    cachedParser =
-      resolveAstParserStrict(root) ?? resolveAstParserStrict(REPO_ROOT);
-  }
-  return cachedParser;
-};
+const OPAQUE_TOP_LEVEL_TYPES = new Set([
+  'TSExportAssignment',
+  'TSImportEqualsDeclaration',
+  'TSModuleDeclaration',
+  'TSNamespaceExportDeclaration',
+]);
 
-const classifyJsxReturnExpr = (expr) => {
-  if (!expr) return 'undef';
-  if (expr.type === 'JSXElement' || expr.type === 'JSXFragment') return 'jsx';
-  if (expr.type === 'NullLiteral') return 'null';
-  if (expr.type === 'ParenthesizedExpression') {
-    return classifyJsxReturnExpr(expr.expression);
-  }
-  if (expr.type === 'ConditionalExpression') {
-    const left = classifyJsxReturnExpr(expr.consequent);
-    const right = classifyJsxReturnExpr(expr.alternate);
-    if (
-      left === 'other' ||
-      right === 'other' ||
-      left === 'undef' ||
-      right === 'undef'
-    ) {
-      return 'other';
-    }
-    return left === right ? left : 'jsx|null';
-  }
-  return 'other';
-};
-
-const jsxComponentReturnKind = (fn) => {
-  if (fn.async || fn.generator) return null;
-  if (fn.body?.type !== 'BlockStatement') {
-    const kind = classifyJsxReturnExpr(fn.body);
-    return kind === 'other' || kind === 'undef' ? null : kind;
-  }
-  const kinds = new Set();
-  let pure = true;
-  const walk = (node) => {
-    if (!pure || !node || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      for (const item of node) walk(item);
-      return;
-    }
-    if (
-      node.type === 'FunctionDeclaration' ||
-      node.type === 'FunctionExpression' ||
-      node.type === 'ArrowFunctionExpression' ||
-      node.type === 'ClassMethod' ||
-      node.type === 'ObjectMethod'
-    ) {
-      return;
-    }
-    if (node.type === 'ReturnStatement') {
-      const kind = classifyJsxReturnExpr(node.argument);
-      if (kind === 'other' || kind === 'undef') {
-        pure = false;
-        return;
-      }
-      for (const part of kind.split('|')) kinds.add(part);
-      return;
-    }
-    for (const key in node) {
-      if (SKIP_KEYS.has(key)) continue;
-      const val = node[key];
-      if (val && typeof val === 'object') walk(val);
-    }
-  };
-  walk(fn.body.body);
-  if (!pure || kinds.size === 0) return null;
-  const last = fn.body.body.at(-1);
-  const mayFallThrough =
-    !last ||
-    (last.type !== 'ReturnStatement' && last.type !== 'ThrowStatement');
-  if (mayFallThrough) kinds.add('undef');
-  return [...kinds].sort((a, b) => a.localeCompare(b)).join('|');
-};
-
-const paramsExplicitlyTyped = (params) =>
-  (params ?? []).every((param) => {
-    const target =
-      param.type === 'AssignmentPattern'
-        ? param.left
-        : param.type === 'RestElement'
-          ? param.argument
-          : param;
-    return Boolean(target?.typeAnnotation);
-  });
-
-const normalizeNode = (node, isTsx) => {
-  if (!node || typeof node !== 'object') return node;
-  if (Array.isArray(node)) {
-    return node.map((item) => normalizeNode(item, isTsx));
-  }
-  const { type } = node;
+const topLevelDeclaredNames = (stmt) => {
+  const names = new Set();
   if (
-    type === 'FunctionDeclaration' ||
-    type === 'FunctionExpression' ||
-    type === 'ArrowFunctionExpression'
+    stmt.type === 'FunctionDeclaration' ||
+    stmt.type === 'ClassDeclaration' ||
+    stmt.type === 'TSTypeAliasDeclaration' ||
+    stmt.type === 'TSInterfaceDeclaration' ||
+    stmt.type === 'TSEnumDeclaration' ||
+    stmt.type === 'TSDeclareFunction'
   ) {
-    if (node.returnType) {
-      return {
-        async: Boolean(node.async),
-        body: '__EXPLICIT_RETURN__',
-        generator: Boolean(node.generator),
-        id: node.id?.name ?? null,
-        params: normalizeNode(node.params, isTsx),
-        returnType: normalizeNode(node.returnType, isTsx),
-        type,
-        typeParameters: normalizeNode(node.typeParameters, isTsx),
-      };
-    }
-    if (isTsx && paramsExplicitlyTyped(node.params)) {
-      const returnKind = jsxComponentReturnKind(node);
-      if (returnKind) {
-        return {
-          body: `__JSX_${returnKind}__`,
-          id: node.id?.name ?? null,
-          params: normalizeNode(node.params, isTsx),
-          type,
-          typeParameters: normalizeNode(node.typeParameters, isTsx),
-        };
-      }
-    }
+    if (stmt.id?.name) names.add(stmt.id.name);
+    return names;
   }
-  const out = {};
-  for (const key in node) {
-    if (SKIP_KEYS.has(key)) continue;
-    out[key] = normalizeNode(node[key], isTsx);
+  if (stmt.type === 'VariableDeclaration') {
+    for (const decl of stmt.declarations ?? []) {
+      collectPatternNames(decl.id, names);
+    }
+    return names;
   }
-  return out;
+  return null;
+};
+
+const expandoAssignmentRootName = (stmt) => {
+  if (
+    stmt.type !== 'ExpressionStatement' ||
+    stmt.expression?.type !== 'AssignmentExpression'
+  ) {
+    return null;
+  }
+  let cur = stmt.expression.left;
+  if (cur?.type !== 'MemberExpression') return null;
+  while (cur?.type === 'MemberExpression') cur = cur.object;
+  return cur?.type === 'Identifier' ? cur.name : null;
 };
 
 /**
  * Computes a fail-closed structural fingerprint of a module's exported TypeScript
- * surface. Only strips bodies of functions/arrows with an explicit return type
- * annotation or provably JSX/null-returning TSX components with typed params.
- * Returns null if the file cannot be parsed cleanly.
+ * surface. Keeps exported declarations plus only non-exported top-level
+ * declarations and expando assignments reachable from them, stripping bodies of
+ * explicitly typed functions/JSX components and explicitly typed variable
+ * initializers. Returns null if the file cannot be parsed cleanly.
  */
 export const computeExportSignature = (source, filePath, root) => {
   const parser = getParser(root);
@@ -169,22 +77,85 @@ export const computeExportSignature = (source, filePath, root) => {
     return null;
   }
   const isTsx = filePath.endsWith('.tsx') || filePath.endsWith('.jsx');
-  const statements = [];
   const imports = [];
-  for (const stmt of ast.program.body) {
+  const entries = [];
+  let hasOpaque = false;
+
+  for (let i = 0; i < ast.program.body.length; i += 1) {
+    const stmt = ast.program.body[i];
     if (stmt.type === 'ImportDeclaration') {
       imports.push(stmt);
       continue;
     }
-    statements.push(normalizeNode(stmt, isTsx));
+    if (OPAQUE_TOP_LEVEL_TYPES.has(stmt.type)) {
+      hasOpaque = true;
+      entries.push({ always: true, index: i, names: null, stmt });
+      continue;
+    }
+    if (EXPORT_TYPES.has(stmt.type)) {
+      entries.push({ always: true, index: i, names: null, stmt });
+      continue;
+    }
+    const declared = topLevelDeclaredNames(stmt);
+    if (declared) {
+      entries.push({ always: false, index: i, names: declared, stmt });
+      continue;
+    }
+    const expandoRoot = expandoAssignmentRootName(stmt);
+    if (expandoRoot) {
+      entries.push({
+        always: false,
+        index: i,
+        names: new Set([expandoRoot]),
+        stmt,
+      });
+    }
   }
+
+  const keptByIndex = new Map();
+  const seenNames = new Set();
+  const nameQueue = [];
+  const keepEntry = (entry) => {
+    if (keptByIndex.has(entry.index)) return;
+    const normalized = normalizeNode(entry.stmt, isTsx);
+    keptByIndex.set(entry.index, normalized);
+    const ids = new Set();
+    collectNormalizedIdentifiers(normalized, ids);
+    for (const name of ids) {
+      if (seenNames.has(name)) continue;
+      seenNames.add(name);
+      nameQueue.push(name);
+    }
+  };
+
+  for (const entry of entries) {
+    if (hasOpaque || entry.always) keepEntry(entry);
+  }
+  if (!hasOpaque) {
+    const entriesByName = new Map();
+    for (const entry of entries) {
+      if (entry.always) continue;
+      for (const name of entry.names) {
+        const list = entriesByName.get(name);
+        if (list) list.push(entry);
+        else entriesByName.set(name, [entry]);
+      }
+    }
+    for (const name of nameQueue) {
+      const candidates = entriesByName.get(name);
+      if (!candidates) continue;
+      for (const entry of candidates) keepEntry(entry);
+    }
+  }
+
+  const statements = [...keptByIndex.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, normalized]) => normalized);
   const bodyJson = JSON.stringify(statements);
   const usedImports = [];
   for (const stmt of imports) {
-    // Keep side-effect imports and any import whose local binding appears
-    // outside stripped bodies.
     if ((stmt.specifiers?.length ?? 0) === 0) {
-      usedImports.push({ sideEffect: true, source: stmt.source?.value });
+      usedImports.push(['side-effect', stmt.source?.value ?? '']);
       continue;
     }
     const kept = stmt.specifiers.filter(
@@ -205,47 +176,6 @@ export const computeExportSignature = (source, filePath, root) => {
     }
   }
   return JSON.stringify({ statements, usedImports });
-};
-
-export const readGitBlob = (root, blobSha) => {
-  if (!GIT_BLOB_SHA_RE.test(blobSha)) return null;
-  const opts = {
-    cwd: root,
-    encoding: 'utf-8',
-    maxBuffer: 16 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'ignore'],
-  };
-  try {
-    return execFileSync('git', ['cat-file', 'blob', blobSha], opts);
-  } catch {
-    if (!existsSync(path.join(root, '.git-private'))) return null;
-    try {
-      return execFileSync(
-        'git',
-        ['--git-dir=.git-private', 'cat-file', 'blob', blobSha],
-        opts
-      );
-    } catch {
-      return null;
-    }
-  }
-};
-
-const EXPORT_TYPES = new Set([
-  'ExportAllDeclaration',
-  'ExportDefaultDeclaration',
-  'ExportNamedDeclaration',
-]);
-
-const hasAnyTypeQuery = (node) => {
-  if (!node || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some(hasAnyTypeQuery);
-  if (node.type === 'TSTypeQuery') return true;
-  for (const key in node) {
-    if (SKIP_KEYS.has(key)) continue;
-    if (hasAnyTypeQuery(node[key])) return true;
-  }
-  return false;
 };
 
 const isExplicitlyTypedExport = (stmt, isTsx, importedFromOther) => {
