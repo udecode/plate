@@ -19,13 +19,27 @@ import {
   assertWorkspaceSourcePathsGenerated,
   writeWorkspaceSourcePathsGenerated,
 } from '../entrypoints/workspace-source-paths.mjs';
+import {
+  checkPlatejsEntrypointImports,
+  findRootImportCandidatesAsync,
+} from './migrate-platejs-entrypoint-imports.mjs';
 
-const mode = process.argv[2] ?? 'generate';
+const args = process.argv.slice(2);
+const mode = args.find((arg) => !arg.startsWith('--')) ?? 'generate';
+const withImports = args.includes('--with-imports');
 
 if (!['check', 'generate'].includes(mode)) {
-  console.error('Usage: generate-entrypoint-turbo.mjs [generate|check]');
+  console.error(
+    'Usage: generate-entrypoint-turbo.mjs [generate|check] [--with-imports]'
+  );
   process.exit(1);
 }
+
+const candidateFilesPromise =
+  mode === 'check' && withImports
+    ? findRootImportCandidatesAsync(repoRoot)
+    : null;
+candidateFilesPromise?.catch(() => {});
 
 const changedFiles = [];
 
@@ -74,3 +88,11 @@ console.log(
     ? `Entrypoint Turbo config is current for ${entrypointPackageNames.join(', ')}.`
     : `Generated entrypoint Turbo config for ${entrypointPackageNames.join(', ')}.`
 );
+
+if (mode === 'check' && withImports) {
+  await checkPlatejsEntrypointImports({
+    candidateFilesPromise,
+    root: repoRoot,
+    write: false,
+  });
+}

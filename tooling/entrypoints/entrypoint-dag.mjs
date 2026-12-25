@@ -274,11 +274,24 @@ export const entrypointTaskSlug = (entrypointName) =>
 export const partitionSourceHashTask = (partitionName) =>
   `source-hash:partition:${partitionName}`;
 
-export const entrypointTaskPartition = (packageName, entrypointName) => {
-  const partition = Object.entries(
-    entrypointDags[packageName].taskPartitions
-  ).find(([, entrypoints]) => entrypoints.includes(entrypointName))?.[0];
+const partitionByEntrypointCache = new WeakMap();
 
+export const entrypointTaskPartition = (packageName, entrypointName) => {
+  const definition = entrypointDags[packageName];
+  let byEntrypoint = partitionByEntrypointCache.get(definition);
+  if (!byEntrypoint) {
+    byEntrypoint = new Map();
+    for (const [partitionName, entrypoints] of Object.entries(
+      definition.taskPartitions
+    )) {
+      for (const name of entrypoints) {
+        if (!byEntrypoint.has(name)) byEntrypoint.set(name, partitionName);
+      }
+    }
+    partitionByEntrypointCache.set(definition, byEntrypoint);
+  }
+
+  const partition = byEntrypoint.get(entrypointName);
   if (!partition) {
     throw new Error(`${packageName}/${entrypointName} has no task partition.`);
   }
@@ -310,16 +323,27 @@ export const findPackageSource = (filename) => {
   return null;
 };
 
+const ownedEntrypointsCache = new WeakMap();
+
+const getOwnedEntrypoints = (definition) => {
+  let owned = ownedEntrypointsCache.get(definition);
+  if (!owned) {
+    owned = Object.entries(definition.entrypoints)
+      .filter(([, entrypoint]) => entrypoint.sourceKind !== 'root')
+      .toSorted(
+        ([, left], [, right]) => right.source.length - left.source.length
+      );
+    ownedEntrypointsCache.set(definition, owned);
+  }
+  return owned;
+};
+
 export const classifyEntrypoint = (definition, relativePath) => {
   const normalizedRelativePath = normalizeSourcePath(relativePath);
   if (Object.hasOwn(definition.sourceOwners ?? {}, normalizedRelativePath)) {
     return definition.sourceOwners[normalizedRelativePath];
   }
-  const ownedEntrypoints = Object.entries(definition.entrypoints)
-    .filter(([, entrypoint]) => entrypoint.sourceKind !== 'root')
-    .toSorted(
-      ([, left], [, right]) => right.source.length - left.source.length
-    );
+  const ownedEntrypoints = getOwnedEntrypoints(definition);
 
   for (const [entrypointName, entrypoint] of ownedEntrypoints) {
     if (

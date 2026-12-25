@@ -63,7 +63,7 @@
     "dev": "turbo --filter=www dev",
     "dev:plite": "pnpm --filter www dev:plite",
     "devt": "pnpm --filter www devt",
-    "entrypoint:turbo:check": "node tooling/scripts/generate-entrypoint-turbo.mjs check && node tooling/scripts/migrate-platejs-entrypoint-imports.mjs",
+    "entrypoint:turbo:check": "node tooling/scripts/generate-entrypoint-turbo.mjs check --with-imports",
     "entrypoint:turbo:generate": "node tooling/scripts/generate-entrypoint-turbo.mjs generate",
     "e2e": "pnpm exec playwright test --config tooling/config/playwright.config.ts",
     "generate": "node tooling/scripts/check.mjs --write",

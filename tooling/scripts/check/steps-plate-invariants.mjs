@@ -389,6 +389,7 @@ export const steps = [
     fix: "Fix the reported mobile viewport overflow/clipping invariant and rerun pnpm check mobile-layout-invariants (or debug with pnpm check:mobile-layout-invariants --case='<id>')",
     affected: runsScript(
       'apps/www/scripts/mobile-layout-invariants.ts',
+      'apps/www/scripts/mobile-layout-invariants/',
       'apps/www/src/components/code-block-command.tsx',
       'apps/www/src/components/demo-hosts/pagination-host.tsx',
       'apps/www/src/components/ui/alert.tsx',
@@ -438,6 +439,7 @@ export const steps = [
     fix: "Fix apps/www/src/registry/components/editor/{agent-artifact-workspace,agent-workspace-*,artifact-*}.ts(x) or private-apps/agent/src/{components,lib,server/sync}/**; debug with pnpm check:agent-workspace-invariants --case='<id>'",
     affected: runsScript(
       'apps/www/scripts/agent-workspace-invariants.ts',
+      'apps/www/scripts/agent-workspace-invariants/',
       'apps/www/src/registry/components/editor/agent-artifact-workspace.tsx',
       'apps/www/src/registry/components/editor/agent-workspace-chat-pane.tsx',
       'apps/www/src/registry/components/editor/agent-workspace-shell.tsx',

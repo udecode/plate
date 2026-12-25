@@ -426,6 +426,7 @@ export const steps = [
       'tooling/config/retired-api-teaching-baseline.json',
       'tooling/scripts/check-retired-api-teaching.mjs',
       'tooling/scripts/check-retired-api-teaching.test.mjs',
+      'tooling/scripts/retired-api-teaching/',
       'tooling/scripts/doc-fence-meta.mjs',
       'tooling/scripts/finding-baseline.mjs'
     ),

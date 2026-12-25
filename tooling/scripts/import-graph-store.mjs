@@ -704,11 +704,13 @@ export const openStoredGraph = (
           })
         );
       }
-      sweepStore(
-        directory,
-        store,
-        new Set([specifiersFile, resolutionsFile, checkoutFile])
-      );
+      if (parsed || sharedResolved || localResolved || restamped) {
+        sweepStore(
+          directory,
+          store,
+          new Set([specifiersFile, resolutionsFile, checkoutFile])
+        );
+      }
     } catch {
       // The store only saves time; a scan that cannot write it is still right.
     }

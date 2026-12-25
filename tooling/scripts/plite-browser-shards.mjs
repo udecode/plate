@@ -54,6 +54,7 @@ const SHARED_BROWSER_PREFIXES = [
   'tooling/scripts/plite-browser-shards.mjs',
   'tooling/scripts/run-bounded-process.mjs',
   'tooling/scripts/shared-playwright-browser.mjs',
+  'tooling/scripts/shared-playwright-browser/',
   'tooling/scripts/shared-playwright-global-setup.mjs',
 ];
 

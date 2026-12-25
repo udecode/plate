@@ -301,7 +301,8 @@ export const steps = [
         ...PRIVATE_FILES_INPUTS,
         'tooling/scripts/serving-fingerprint.mjs',
         'tooling/scripts/shared-playwright-browser.d.mts',
-        'tooling/scripts/shared-playwright-browser.mjs'
+        'tooling/scripts/shared-playwright-browser.mjs',
+        'tooling/scripts/shared-playwright-browser/'
       )(files) ||
       files.some((file) => {
         if (/^packages\/(?:platejs|test)\/package\.json$/u.test(file)) {

@@ -31,12 +31,14 @@ const WWW_BROWSER_INFRA_FILES = [
   'apps/www/playwright.config.ts',
   'apps/www/scripts/run-www-browser.mjs',
   'apps/www/scripts/www-browser-prewarm.mjs',
+  'apps/www/scripts/www-browser-prewarm/',
   'apps/www/scripts/www-browser-prod.mjs',
   'apps/www/scripts/www-browser-server.mjs',
   'apps/www/src/components/browser-route-reset.tsx',
   'apps/www/tests/browser/global-setup.ts',
   'tooling/scripts/check/browser-suite-map.mjs',
   'tooling/scripts/shared-playwright-browser.mjs',
+  'tooling/scripts/shared-playwright-browser/',
   'packages/test/src/playwright/',
 ];
 

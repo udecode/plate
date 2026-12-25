@@ -1,108 +1,71 @@
 #!/usr/bin/env node
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-
-import { parse } from '@babel/parser';
 
 import {
   publicFeatureDependencies,
   publicFeatureReactEntrypoints,
   publicReactOnlyEntrypoints,
 } from '../entrypoints/entrypoint-dag.mjs';
+import { commonDir } from './check-steps.mjs';
+import {
+  documentationExtensions,
+  exportName,
+  findRootImportCandidatesAsync,
+  getBabelParse,
+  maskNonJsMarkdownFences,
+  MD_IMPORT_PATTERN,
+  mightHaveMovedMarkdownImport,
+  mightHaveMovedRootImport,
+  RESOLVE_EXT_ORDER,
+  rewriteModuleDeclaration,
+  sourceExtensions,
+} from './entrypoint-imports-scan.mjs';
+
+export { findRootImportCandidatesAsync, mightHaveMovedRootImport };
 
 const repoRoot = path.resolve(import.meta.dirname, '../..');
-const sourceExtensions = new Set([
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-]);
-const documentationExtensions = new Set(['.md', '.mdx']);
-const jsCodeFenceLanguages = new Set([
-  'cjs',
-  'cts',
-  'javascript',
-  'js',
-  'jsx',
-  'mjs',
-  'mts',
-  'ts',
-  'tsx',
-  'typescript',
-]);
+const OWNERS_CACHE_VERSION = 1;
 
-const maskNonJsMarkdownFences = (source) => {
-  const lines = source.split('\n');
-  let activeFence = null;
+const sha1 = (value) => createHash('sha1').update(value).digest('hex');
 
-  return lines
-    .map((line) => {
-      if (activeFence) {
-        const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line);
-        if (
-          closeMatch &&
-          closeMatch[1].startsWith(activeFence.char) &&
-          closeMatch[1].length >= activeFence.len
-        ) {
-          activeFence = null;
-          return line;
-        }
-
-        return activeFence.keep ? line : ' '.repeat(line.length);
-      }
-
-      const openMatch = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/u.exec(line);
-      if (
-        openMatch &&
-        (!openMatch[1].startsWith('`') || !openMatch[2].includes('`'))
-      ) {
-        const lang = openMatch[2].trim().split(/\s+/u)[0]?.toLowerCase() ?? '';
-        activeFence = {
-          char: openMatch[1][0],
-          keep: jsCodeFenceLanguages.has(lang),
-          len: openMatch[1].length,
-        };
-      }
-
-      return line;
-    })
-    .join('\n');
+let selfScriptHash;
+const getSelfScriptHash = () => {
+  selfScriptHash ??= sha1(fs.readFileSync(fileURLToPath(import.meta.url)));
+  return selfScriptHash;
 };
 
 const resolveLocalModule = (filename, specifier) => {
   const target = path.resolve(path.dirname(filename), specifier);
   const candidates = [
     target,
-    ...[...sourceExtensions].map((extension) => `${target}${extension}`),
-    ...[...sourceExtensions].map((extension) =>
-      path.join(target, `index${extension}`)
-    ),
+    ...RESOLVE_EXT_ORDER.map((ext) => `${target}${ext}`),
+    ...RESOLVE_EXT_ORDER.map((ext) => path.join(target, `index${ext}`)),
   ];
 
-  return candidates.find(
-    (candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+  return candidates.find((candidate) =>
+    fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()
   );
 };
 
-const elementType = (node) => {
+const elementTypeOf = (node) => {
   if (
     node?.type !== 'TSInterfaceDeclaration' ||
     !node.extends?.some(({ expression }) => expression.name === 'ElementNode')
   ) {
-    return undefined;
+    return null;
   }
-  return node.body.body.find((member) => member.key?.name === 'type')
-    ?.typeAnnotation?.typeAnnotation.literal?.value;
+  return (
+    node.body.body.find((member) => member.key?.name === 'type')?.typeAnnotation
+      ?.typeAnnotation.literal?.value ?? null
+  );
 };
 
-const isReactPlugin = (node) => {
+const isReactPluginNode = (node) => {
   let call = node?.init;
   while (
     call?.type === 'CallExpression' &&
@@ -117,12 +80,130 @@ const isReactPlugin = (node) => {
   );
 };
 
-const exportName = (node) =>
-  node?.type === 'Identifier' || node?.type === 'StringLiteral'
-    ? (node.name ?? node.value)
-    : undefined;
+const parseFileExportsSummary = (source) => {
+  const { program } = getBabelParse()(source, {
+    plugins: ['jsx', 'typescript'],
+    sourceType: 'module',
+  });
+  const exportAlls = [];
+  const names = [];
+  const imports = new Map();
 
-const createExportCollector = () => {
+  for (const statement of program.body) {
+    if (statement.type !== 'ImportDeclaration') continue;
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === 'ImportSpecifier') {
+        imports.set(specifier.local.name, {
+          name: exportName(specifier.imported),
+          source: statement.source.value,
+        });
+      }
+    }
+  }
+
+  for (const statement of program.body) {
+    if (statement.type === 'ExportAllDeclaration') {
+      if (statement.source.value.startsWith('.')) {
+        exportAlls.push(statement.source.value);
+      }
+      continue;
+    }
+    if (statement.type !== 'ExportNamedDeclaration') continue;
+
+    const { declaration } = statement;
+    const declarations =
+      declaration?.type === 'VariableDeclaration'
+        ? declaration.declarations
+        : [declaration];
+    for (const node of declarations) {
+      if (node?.id?.type === 'Identifier') {
+        names.push([
+          node.id.name,
+          {
+            elementType: elementTypeOf(node),
+            isReactPlugin: isReactPluginNode(node),
+          },
+        ]);
+      }
+    }
+    for (const specifier of statement.specifiers) {
+      const name = exportName(specifier.exported);
+      if (!name) continue;
+      const local = exportName(specifier.local);
+      const binding = statement.source
+        ? { name: local, source: statement.source.value }
+        : imports.get(local);
+      names.push([
+        name,
+        {
+          elementType: null,
+          isReactPlugin: false,
+          ...(binding ? { name: binding.name, source: binding.source } : {}),
+        },
+      ]);
+    }
+  }
+
+  return { exportAlls, names };
+};
+
+const loadOwnersCache = (root) => {
+  if (process.env.PLATE_FRESH === '1') return null;
+  const common = commonDir(root);
+  if (!common) return null;
+  const filePath = path.join(
+    common,
+    'plate-imports',
+    'entrypoint-owners-v1.json'
+  );
+  const salt = `${OWNERS_CACHE_VERSION}:${getSelfScriptHash()}`;
+  const entries = new Map();
+  if (fs.existsSync(filePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      if (
+        parsed?.salt === salt &&
+        parsed.entries &&
+        typeof parsed.entries === 'object'
+      ) {
+        for (const [k, v] of Object.entries(parsed.entries)) {
+          entries.set(k, v);
+        }
+      }
+    } catch {
+      // Rebuild corrupt cache cleanly.
+    }
+  }
+  return { dirty: false, entries, filePath, salt };
+};
+
+const saveOwnersCache = (cache) => {
+  if (!cache?.dirty) return;
+  const maxEntries = 2048;
+  while (cache.entries.size > maxEntries) {
+    cache.entries.delete(cache.entries.keys().next().value);
+  }
+  const tmpPath = `${cache.filePath}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(cache.filePath), { recursive: true });
+    fs.writeFileSync(
+      tmpPath,
+      JSON.stringify({
+        entries: Object.fromEntries(cache.entries),
+        salt: cache.salt,
+      })
+    );
+    fs.renameSync(tmpPath, cache.filePath);
+  } catch {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // Best-effort cache persistence.
+    }
+  }
+};
+
+const createExportCollector = (diskCache) => {
   const exportCache = new Map();
   const collectExports = (filename, stack = new Set()) => {
     if (exportCache.has(filename)) return exportCache.get(filename);
@@ -130,58 +211,31 @@ const createExportCollector = () => {
 
     const nextStack = new Set(stack).add(filename);
     const source = fs.readFileSync(filename, 'utf-8');
-    const { program } = parse(source, {
-      plugins: ['jsx', 'typescript'],
-      sourceType: 'module',
-    });
-    const names = new Map();
-    const imports = new Map();
-    for (const statement of program.body) {
-      if (statement.type !== 'ImportDeclaration') continue;
-      for (const specifier of statement.specifiers) {
-        if (specifier.type === 'ImportSpecifier') {
-          imports.set(specifier.local.name, {
-            name: exportName(specifier.imported),
-            source: statement.source.value,
-          });
-        }
+    let summary;
+    if (diskCache) {
+      const hash = sha1(source);
+      summary = diskCache.entries.get(hash);
+      if (!summary) {
+        summary = parseFileExportsSummary(source);
+        diskCache.entries.set(hash, summary);
+        diskCache.dirty = true;
       }
+    } else {
+      summary = parseFileExportsSummary(source);
     }
 
-    for (const statement of program.body) {
-      if (statement.type === 'ExportAllDeclaration') {
-        if (!statement.source.value.startsWith('.')) continue;
-
-        const target = resolveLocalModule(filename, statement.source.value);
-        if (!target) {
-          throw new Error(
-            `Cannot resolve ${statement.source.value} from ${filename}`
-          );
-        }
-        for (const [name, binding] of collectExports(target, nextStack)) {
-          names.set(name, binding);
-        }
-        continue;
+    const names = new Map();
+    for (const specifier of summary.exportAlls) {
+      const target = resolveLocalModule(filename, specifier);
+      if (!target) {
+        throw new Error(`Cannot resolve ${specifier} from ${filename}`);
       }
-      if (statement.type !== 'ExportNamedDeclaration') continue;
-
-      const { declaration } = statement;
-      const declarations =
-        declaration?.type === 'VariableDeclaration'
-          ? declaration.declarations
-          : [declaration];
-      for (const node of declarations) {
-        if (node?.id?.type === 'Identifier') names.set(node.id.name, { node });
+      for (const [name, binding] of collectExports(target, nextStack)) {
+        names.set(name, binding);
       }
-      for (const specifier of statement.specifiers) {
-        const name = exportName(specifier.exported);
-        if (!name) continue;
-        const local = exportName(specifier.local);
-        const binding = statement.source
-          ? { name: local, source: statement.source.value }
-          : imports.get(local);
-        names.set(name, { ...binding, filename });
-      }
+    }
+    for (const [name, meta] of summary.names) {
+      names.set(name, { ...meta, filename });
     }
 
     exportCache.set(filename, names);
@@ -189,20 +243,20 @@ const createExportCollector = () => {
   };
 
   const sharesOwner = (binding, symbol, headlessFile) => {
-    if (isReactPlugin(binding.node)) return true;
-    const type = elementType(binding.node);
-    if (type) {
+    if (binding.isReactPlugin) return true;
+    if (binding.elementType) {
       return (
-        type === elementType(collectExports(headlessFile).get(symbol)?.node)
+        binding.elementType ===
+        collectExports(headlessFile).get(symbol)?.elementType
       );
     }
-    if (binding?.name !== symbol || !binding.source.startsWith('.')) {
+    if (binding?.name !== symbol || !binding.source?.startsWith('.')) {
       return false;
     }
     const target = resolveLocalModule(binding.filename, binding.source);
     return (
       target === headlessFile ||
-      (target && isReactPlugin(collectExports(target).get(symbol)?.node))
+      Boolean(target && collectExports(target).get(symbol)?.isReactPlugin)
     );
   };
 
@@ -220,7 +274,8 @@ const addOwner = (owners, symbol, specifier) => {
 };
 
 export const checkPlatejsEntrypointOwners = (root = repoRoot) => {
-  const { collectExports, sharesOwner } = createExportCollector();
+  const diskCache = loadOwnersCache(root);
+  const { collectExports, sharesOwner } = createExportCollector(diskCache);
   const subpathMap = JSON.parse(
     fs.readFileSync(
       path.join(root, 'packages/platejs/scripts/subpath-source-map.json'),
@@ -288,126 +343,39 @@ export const checkPlatejsEntrypointOwners = (root = repoRoot) => {
     specifier: 'platejs/react',
   });
 
+  saveOwnersCache(diskCache);
   return { headlessOwners, reactOwners };
 };
 
-const renderImport = (node, specifiers, moduleSpecifier, source) => {
-  const typePrefix = node.importKind === 'type' ? ' type' : '';
-  const defaultSpecifier = specifiers.find(
-    ({ type }) => type === 'ImportDefaultSpecifier'
-  );
-  const namespaceSpecifier = specifiers.find(
-    ({ type }) => type === 'ImportNamespaceSpecifier'
-  );
-  const namedSpecifiers = specifiers.filter(
-    ({ type }) => type === 'ImportSpecifier'
-  );
-  const parts = [];
-
-  if (defaultSpecifier) {
-    parts.push(source.slice(defaultSpecifier.start, defaultSpecifier.end));
-  }
-  if (namespaceSpecifier) {
-    parts.push(source.slice(namespaceSpecifier.start, namespaceSpecifier.end));
-  }
-  if (namedSpecifiers.length > 0) {
-    parts.push(
-      `{ ${namedSpecifiers.map((item) => source.slice(item.start, item.end)).join(', ')} }`
-    );
-  }
-
-  return `import${typePrefix} ${parts.join(', ')} from '${moduleSpecifier}';`;
-};
-
-const renderExport = (node, specifiers, moduleSpecifier, source) => {
-  const typePrefix = node.exportKind === 'type' ? ' type' : '';
-  return `export${typePrefix} { ${specifiers
-    .map((item) => source.slice(item.start, item.end))
-    .join(', ')} } from '${moduleSpecifier}';`;
-};
-
-const rewriteModuleDeclaration = (
-  node,
-  source,
-  { headlessOwners, reactOwners }
-) => {
-  const moduleSpecifier = node.source?.value;
-  if (!['platejs', 'platejs/react'].includes(moduleSpecifier)) return null;
-
-  const owners = moduleSpecifier === 'platejs' ? headlessOwners : reactOwners;
-  const namedType =
-    node.type === 'ImportDeclaration' ? 'ImportSpecifier' : 'ExportSpecifier';
-  const movable = node.specifiers.filter(({ type }) => type === namedType);
-  const groups = new Map();
-  const remaining = node.specifiers.filter(({ type }) => type !== namedType);
-
-  for (const specifier of movable) {
-    const imported = exportName(
-      node.type === 'ImportDeclaration' ? specifier.imported : specifier.local
-    );
-    const owner = owners.get(imported);
-
-    if (!owner) {
-      remaining.push(specifier);
-      continue;
-    }
-    const group = groups.get(owner) ?? [];
-    group.push(specifier);
-    groups.set(owner, group);
-  }
-
-  if (groups.size === 0) return null;
-
-  const render =
-    node.type === 'ImportDeclaration' ? renderImport : renderExport;
-  const statements = [];
-  if (remaining.length > 0) {
-    statements.push(render(node, remaining, moduleSpecifier, source));
-  }
-  for (const [owner, specifiers] of [...groups].sort(([left], [right]) =>
-    left.localeCompare(right)
-  )) {
-    statements.push(render(node, specifiers, owner, source));
-  }
-
-  return statements.join('\n');
-};
-
-const run = async () => {
-  const write = process.argv.includes('--write');
-  const ownersOnly = process.argv.includes('--owners-only');
-  const rootArg = process.argv.find((arg) => arg.startsWith('--root='));
-  const targetRoot = rootArg
-    ? path.resolve(rootArg.slice('--root='.length))
-    : repoRoot;
-
+export const checkPlatejsEntrypointImports = async ({
+  candidateFilesPromise = null,
+  ownersOnly = false,
+  root = repoRoot,
+  write = false,
+} = {}) => {
   if (ownersOnly && write) {
-    console.error('Cannot combine --owners-only with --write.');
-    process.exit(1);
+    throw new Error('Cannot combine --owners-only with --write.');
   }
 
-  const ownerMaps = checkPlatejsEntrypointOwners(targetRoot);
+  const candidatesTask = ownersOnly
+    ? null
+    : (candidateFilesPromise ?? findRootImportCandidatesAsync(root));
+  const ownerMaps = checkPlatejsEntrypointOwners(root);
   if (ownersOnly) {
     console.log(
       `Plate entrypoint symbol ownership is unique (${ownerMaps.headlessOwners.size} headless, ${ownerMaps.reactOwners.size} react symbols).`
     );
-    return;
+    return { changed: [], ownerMaps, scannedCount: 0 };
   }
 
-  const { trackedFiles } = await import('./private-files.mjs');
-  // List via git so ignored build artifacts such as apps/www/next-env.d.ts are
-  // never read (ripgrep's multi-root parallel walk misses anchored .gitignore
-  // entries), matching the exact tracked set step-reads covers.
-  const files = trackedFiles(targetRoot, {
-    pathspecs: ['apps', 'content', 'packages', 'tooling'],
-    untracked: true,
-  });
-
+  const files = await candidatesTask;
   const changed = [];
+  let scannedCount = 0;
+
   for (const relativeFilename of files) {
     if (relativeFilename.startsWith('apps/www/public/r/')) continue;
 
-    const filename = path.join(targetRoot, relativeFilename);
+    const filename = path.join(root, relativeFilename);
     const extension = path.extname(filename);
     if (
       !sourceExtensions.has(extension) &&
@@ -417,18 +385,13 @@ const run = async () => {
     }
     if (!fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) continue;
 
+    scannedCount += 1;
     const source = fs.readFileSync(filename, 'utf-8');
-    if (
-      !source.includes("from 'platejs") &&
-      !source.includes('from "platejs')
-    ) {
-      continue;
-    }
     if (documentationExtensions.has(extension)) {
+      if (!mightHaveMovedMarkdownImport(source, ownerMaps)) continue;
       const scanSource = maskNonJsMarkdownFences(source);
-      const importPattern =
-        /(?:import|export)\s+(?:type\s+)?(?:[$\w]+\s*,\s*)?\{[^}]*\}\s+from\s+(['"])platejs(?:\/react)?\1\s*;?/gu;
-      const replacements = [...scanSource.matchAll(importPattern)]
+      const parse = getBabelParse();
+      const replacements = [...scanSource.matchAll(MD_IMPORT_PATTERN)]
         .map((match) => {
           let statement;
           try {
@@ -469,9 +432,11 @@ const run = async () => {
       continue;
     }
 
+    if (!mightHaveMovedRootImport(source, ownerMaps)) continue;
+
     let program;
     try {
-      ({ program } = parse(source, {
+      ({ program } = getBabelParse()(source, {
         errorRecovery: false,
         plugins: ['jsx', 'typescript'],
         sourceType: 'unambiguous',
@@ -517,6 +482,27 @@ const run = async () => {
       ? `Migrated ${changed.length} files to canonical Plate feature entrypoints.`
       : 'Plate root imports use canonical entrypoint owners.'
   );
+  return { changed, ownerMaps, scannedCount };
+};
+
+const run = async () => {
+  const write = process.argv.includes('--write');
+  const ownersOnly = process.argv.includes('--owners-only');
+  const rootArg = process.argv.find((arg) => arg.startsWith('--root='));
+  const targetRoot = rootArg
+    ? path.resolve(rootArg.slice('--root='.length))
+    : repoRoot;
+
+  if (ownersOnly && write) {
+    console.error('Cannot combine --owners-only with --write.');
+    process.exit(1);
+  }
+
+  await checkPlatejsEntrypointImports({
+    ownersOnly,
+    root: targetRoot,
+    write,
+  });
 };
 
 const isMain =

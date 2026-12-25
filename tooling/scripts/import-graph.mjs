@@ -548,6 +548,17 @@ const compilerOptions = (directory) => {
 
 const tsconfigChainByDirectory = new Map();
 
+const findNearestTsconfig = (startDir) => {
+  let dir = path.resolve(startDir);
+  while (true) {
+    const candidate = path.join(dir, 'tsconfig.json');
+    if (fs.existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+};
+
 // Bun and Vite compile each file with its nearest tsconfig.json and the files
 // that one extends.
 export const tsconfigChain = (filename) => {
@@ -555,17 +566,27 @@ export const tsconfigChain = (filename) => {
   const cached = tsconfigChainByDirectory.get(directory);
   if (cached) return cached;
 
-  const ts = loadTypeScript();
   const chain = [];
   const visitConfig = (configPath) => {
     if (!configPath || chain.includes(configPath)) return;
 
     chain.push(configPath);
 
-    const { config, error } = ts.readConfigFile(configPath, ts.sys.readFile);
-
-    if (error) {
-      throw new Error(`${configPath} does not parse, so its chain is unknown`);
+    let config;
+    try {
+      config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    } catch {
+      const ts = loadTypeScript();
+      const { config: parsedConfig, error } = ts.readConfigFile(
+        configPath,
+        ts.sys.readFile
+      );
+      if (error) {
+        throw new Error(
+          `${configPath} does not parse, so its chain is unknown`
+        );
+      }
+      config = parsedConfig;
     }
 
     for (const parent of [config.extends ?? []].flat()) {
@@ -579,7 +600,7 @@ export const tsconfigChain = (filename) => {
     }
   };
 
-  visitConfig(ts.findConfigFile(directory, ts.sys.fileExists));
+  visitConfig(findNearestTsconfig(directory));
   tsconfigChainByDirectory.set(directory, chain);
 
   return chain;

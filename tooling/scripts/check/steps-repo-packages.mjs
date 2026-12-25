@@ -326,6 +326,7 @@ export const steps = [
       'packages/platejs/package.json',
       'packages/platejs/scripts/subpath-source-map.json',
       'tooling/entrypoints/',
+      'tooling/scripts/entrypoint-imports-scan.mjs',
       'tooling/scripts/migrate-platejs-entrypoint-imports.mjs'
     ),
     key: [],
@@ -333,7 +334,7 @@ export const steps = [
   {
     name: 'entrypoint-graph',
     private: true,
-    run: 'pnpm entrypoint:turbo:check',
+    run: 'node tooling/scripts/generate-entrypoint-turbo.mjs check --with-imports',
     write: 'pnpm entrypoint:turbo:generate',
     invariant:
       'Package entrypoint DAG, turbo partitions, and moved-symbol imports match tooling/entrypoints/entrypoint-dag.mjs.',
