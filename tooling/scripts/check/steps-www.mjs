@@ -243,9 +243,11 @@ export const steps = [
   },
   {
     name: 'www-editor-schema',
+    land: true,
     cores: 2,
-    reads: ['packages/platejs/dist', 'packages/cli/dist'],
-    run: 'node tooling/scripts/ensure-platejs-dist.mjs --cli && pnpm --filter www editor:check',
+    run: './node_modules/.bin/bun --cwd apps/www ../../packages/cli/src/bin.ts generate --check src/registry/components/editor/plugins.ts',
+    readsRun:
+      'pnpm --filter www exec tsx ../../packages/cli/src/bin.ts generate --check src/registry/components/editor/plugins.ts',
     invariant:
       'www generated editor schema and TypeScript contract match EditorKit plugins.',
     affected: (files) =>
@@ -253,11 +255,7 @@ export const steps = [
         'apps/www/package.json',
         'apps/www/tsconfig.json',
         'packages/cli/',
-        'packages/platejs/package.json',
-        'tooling/scripts/consumer-bundle-parsers.mjs',
-        'tooling/scripts/consumer-bundle/',
-        'tooling/scripts/ensure-platejs-dist.mjs',
-        'tooling/scripts/template-layout.mjs'
+        'packages/platejs/package.json'
       )(files) ||
       files.some(
         (file) =>
@@ -265,14 +263,13 @@ export const steps = [
           (file.startsWith('packages/platejs/src/') ||
             file.startsWith('apps/www/src/components/') ||
             file.startsWith('apps/www/src/lib/') ||
+            file.startsWith('apps/www/src/registry/bases/') ||
             file.startsWith('apps/www/src/registry/components/editor/') ||
             file.startsWith('apps/www/src/registry/hooks/') ||
             file.startsWith('apps/www/src/registry/lib/'))
       ),
     key: [],
-    ignoredReads: ['packages/platejs/dist/', 'packages/cli/dist/'],
-    write:
-      'node tooling/scripts/ensure-platejs-dist.mjs --cli && pnpm --filter www editor:generate',
+    write: 'pnpm --filter www editor:generate',
   },
   {
     name: 'www',

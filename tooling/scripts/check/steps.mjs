@@ -78,6 +78,8 @@ export const manualOnly = {
   'typecheck:watch': 'Watch mode.',
   'www api-reference:check':
     'Manual shortcut for api-reference; the api-reference step invokes apps/www/scripts/build-api-reference.mts --check directly with Bun.',
+  'www editor:check':
+    'Manual shortcut for www-editor-schema; the www-editor-schema step invokes packages/cli/src/bin.ts generate --check directly with Bun.',
   'www typecheck':
     'Composite script whose sub-checks are covered by the www-editor-schema, www-registry, www-docs, and www steps.',
   'www typecheck:docs':
