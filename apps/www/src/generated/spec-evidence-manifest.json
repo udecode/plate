@@ -64,7 +64,7 @@
       ]
     },
     "autoformat": {
-      "count": 13,
+      "count": 18,
       "groups": [
         {
           "items": [
@@ -78,12 +78,20 @@
         {
           "items": [
             {
-              "id": "AFMT-08",
-              "text": "Autoformat:native-autolink-"
-            },
-            {
               "id": "AFMT-05",
               "text": "Ime substitution trigger"
+            },
+            {
+              "id": "AFMT-08",
+              "text": "Native autolink enter"
+            },
+            {
+              "id": "AFMT-08",
+              "text": "Native autolink paste"
+            },
+            {
+              "id": "AFMT-08",
+              "text": "Native autolink space"
             },
             {
               "id": "AFMT-03",
@@ -94,8 +102,16 @@
               "text": "Native code block plain paste"
             },
             {
+              "id": "AFMT-03",
+              "text": "Native code fence"
+            },
+            {
               "id": "AFMT-08",
               "text": "Native divider"
+            },
+            {
+              "id": "AFMT-01",
+              "text": "Native heading"
             },
             {
               "id": "AFMT-08",
@@ -104,6 +120,10 @@
             {
               "id": "AFMT-04",
               "text": "Native inline marks and comparisons"
+            },
+            {
+              "id": "AFMT-02",
+              "text": "Native list"
             }
           ],
           "title": "Autoformat"
@@ -1627,7 +1647,7 @@
       ]
     },
     "format-painter": {
-      "count": 16,
+      "count": 18,
       "groups": [
         {
           "items": [
@@ -1690,6 +1710,15 @@
         {
           "items": [
             {
+              "id": "FPT-15",
+              "text": "Refuses to arm in a read-only view"
+            }
+          ],
+          "title": "FormatPainterPlugin view state"
+        },
+        {
+          "items": [
+            {
               "id": "FPT-11",
               "text": "Format painter marks the editable host and sets crosshair cursor while armed"
             }
@@ -1708,7 +1737,11 @@
             },
             {
               "id": "FPT-14",
-              "text": "Passes %s through to the next key handler"
+              "text": "Passes Escape through to the next key handler when the brush is off"
+            },
+            {
+              "id": "FPT-15",
+              "text": "Refuses to paste a copied look in a read-only view"
             }
           ],
           "title": "Verified behavior"
@@ -2238,7 +2271,7 @@
       ]
     },
     "media": {
-      "count": 5,
+      "count": 6,
       "groups": [
         {
           "items": [
@@ -2248,6 +2281,15 @@
             }
           ],
           "title": "Media-caption"
+        },
+        {
+          "items": [
+            {
+              "id": "MED-06",
+              "text": "Delete clears a fully selected caption without deleting its image"
+            }
+          ],
+          "title": "Media-caption-delete"
         },
         {
           "items": [
@@ -2301,7 +2343,7 @@
       ]
     },
     "pagination": {
-      "count": 1,
+      "count": 7,
       "groups": [
         {
           "items": [
@@ -2311,6 +2353,35 @@
             }
           ],
           "title": "PageRuler interactive browser proofs"
+        },
+        {
+          "items": [
+            {
+              "id": "PAG-09",
+              "text": "Tier 2: rich-block geometry invariants, real checkbox/link hits, click-to-edit stability, and Page 2 table top border"
+            },
+            {
+              "id": "PAG-05",
+              "text": "Tier 3: paper preset switch reflows pages, cross-page keyboard editing & undo restore layout cleanly"
+            },
+            {
+              "id": "PAG-03",
+              "text": "Tier 3: typing overflows a block cleanly onto Page 2, Backspace pulls it back, and margin drag + Shift+click track native selection without jumping to start"
+            },
+            {
+              "id": "PAG-08",
+              "text": "Tier 3: zero-remount Pageless <-> Paged toggle preserves DOM host identity, activeElement focus, caret, and immediate typing"
+            },
+            {
+              "id": "PAG-13",
+              "text": "Tier 4: @media print hides screen page gaps, dark mode preserves contrast, and RTL + zoom reflow cleanly"
+            },
+            {
+              "id": "PAG-09",
+              "text": "Tier 4: pinned split table repeats non-editable continuation header mirrors across page breaks, mirrors live edits, isolates selection/copy/resize, and hands off to <thead> in @media print"
+            }
+          ],
+          "title": "Plate native-DOM pagination (Tiers 2, 3 & 4)"
         }
       ]
     },
@@ -2504,17 +2575,8 @@
       ]
     },
     "suggestion": {
-      "count": 15,
+      "count": 12,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "SUG-05",
-              "text": "Backspace and Delete at the end of struck text strike the nearest live letters in Suggesting"
-            }
-          ],
-          "title": "Authored review tree native input"
-        },
         {
           "items": [
             {
@@ -2530,20 +2592,8 @@
               "text": "Hover quick-action pill waits for hover intent, bridges pointer movement, decides in 1 click, and opens Comment"
             },
             {
-              "id": "SUG-20",
-              "text": "Keeps markup visible when changing mode and restores the initial mode when reloading a snapshot"
-            },
-            {
-              "id": "SUG-20",
-              "text": "Loads the saved editor-ai suggestions with linked replies and empty initial history"
-            },
-            {
               "id": "SUG-01",
               "text": "Paints each typed suggestion at the first frame"
-            },
-            {
-              "id": "SUG-13",
-              "text": "Playground types and pastes direct edits without changing pending suggestions"
             },
             {
               "id": "SUG-08",
@@ -2556,6 +2606,10 @@
             {
               "id": "SUG-17",
               "text": "Restores another author's suggestion after canceling text typed inside it"
+            },
+            {
+              "id": "SUG-20",
+              "text": "Saves suggestions and replies, discards post-save edits on reload, and restores initial mode"
             }
           ],
           "title": "Suggestion"
@@ -2585,8 +2639,8 @@
         {
           "items": [
             {
-              "id": "SUG-09",
-              "text": "Records bold toggle cancel, heading input rule, nested second-author edits, accept-all/reject-all, and select-all empty page typing"
+              "id": "SUG-05",
+              "text": "Records word Delete, mode switch to Editing, bold toggle cancel, heading input rule, nested second-author edits, accept-all/reject-all, and select-all empty page typing"
             }
           ],
           "title": "Verified behavior"

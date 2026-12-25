@@ -260,7 +260,13 @@ function getCallKind(
 ): 'describe' | 'test' | 'testEach' | null {
   if (ts.isIdentifier(expression)) {
     if (expression.text === 'describe') return 'describe';
-    if (expression.text === 'it' || expression.text === 'test') return 'test';
+    if (
+      expression.text === 'it' ||
+      expression.text === 'test' ||
+      expression.text === 'demoTest'
+    ) {
+      return 'test';
+    }
   }
 
   if (ts.isPropertyAccessExpression(expression)) {
