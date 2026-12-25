@@ -115,18 +115,14 @@ function cloneTreeWithDedup(
   countWork('allocatedNodes');
   const isDuplicate = seenRefs.has(node) || Boolean(tracker?.isLiveNode(node));
   seenRefs.add(node);
-  let cloned: Descendant;
-  if (isTextNode(node)) {
-    cloned = cloneValue(node);
-  } else {
-    const { children, ...props } = node;
-    cloned = {
-      ...cloneValue(props),
-      children: children.map((c) =>
-        cloneTreeWithDedup(c, tracker, onReplace, seenRefs)
-      ),
-    };
-  }
+  const cloned: Descendant = isTextNode(node)
+    ? cloneValue(node)
+    : {
+        ...cloneValue({ ...node, children: undefined }),
+        children: node.children.map((c) =>
+          cloneTreeWithDedup(c, tracker, onReplace, seenRefs)
+        ),
+      };
   if (!isDuplicate && onReplace && (!tracker || tracker.hasNodeKey(node))) {
     onReplace(node, cloned);
   }
