@@ -697,15 +697,27 @@ export const deleteExpandedTextRange = (
       return { ...result, offset: 0, path: [...startBlockPath, 0] };
     }
     const stripMarks = startPlain && !endPlain;
-    const endKids = stripMarks
-      ? endBlockAfter.children.map((ch) =>
-          isTextNode(ch)
+    const endKids: readonly Descendant[] = stripMarks
+      ? endBlockAfter.children.reduce<Descendant[]>((acc, ch) => {
+          const next = isTextNode(ch)
             ? {
                 text: ch.text,
                 ...(ch.authored ? { authored: ch.authored } : {}),
               }
-            : cloneValue(ch)
-        )
+            : cloneValue(ch);
+          const prev = acc.at(-1);
+          if (
+            prev &&
+            isTextNode(prev) &&
+            isTextNode(next) &&
+            hasSameLeafMarks(prev, next)
+          ) {
+            acc[acc.length - 1] = { ...prev, text: prev.text + next.text };
+          } else {
+            acc.push(next);
+          }
+          return acc;
+        }, [])
       : cloneValue(endBlockAfter.children);
     const isTrivial =
       !endKids.length ||

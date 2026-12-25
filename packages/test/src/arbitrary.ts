@@ -34,6 +34,8 @@ export type {
 export type EditorArbitrary = Readonly<{
   /** Generate one deterministic schema-valid document for an integer seed. */
   generate: (seed: number) => Value;
+  /** Generate one deterministic schema-valid block of a specific contract type. */
+  generateBlock: (type: string, seed?: number) => ElementNode | null;
   /** Generate one schema-valid document using a caller-supplied `[0, 1)` PRNG. */
   next: (random: () => number) => Value;
 }>;
@@ -346,10 +348,11 @@ export const createEditorArbitrary = (
     return node as ElementNode;
   };
 
-  const next = (random: () => number): Value => {
+  const createState = (random: () => number): GenerationState => {
     let suffixCounter = 0;
     const uniqueCounters = new Map<string, number>();
-    const state: GenerationState = {
+
+    return {
       maxChildren,
       maxDepth,
       nextSuffix: () => {
@@ -367,12 +370,14 @@ export const createEditorArbitrary = (
       propertyValues,
       random,
     };
+  };
 
+  const next = (random: () => number): Value => {
     const children = generateChildrenForProgram(
       null,
       contract.primaryRoot.content,
       0,
-      state,
+      createState(random),
       undefined,
       undefined
     );
@@ -385,6 +390,14 @@ export const createEditorArbitrary = (
 
   return Object.freeze({
     generate: (seed: number) => next(createSeededRandom(seed)),
+    generateBlock: (type: string, seed = 1) =>
+      generateElement(
+        type,
+        1,
+        createState(createSeededRandom(seed)),
+        undefined,
+        undefined
+      ),
     next,
   });
 };
