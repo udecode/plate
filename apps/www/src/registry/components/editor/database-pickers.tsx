@@ -247,7 +247,7 @@ function SelectPicker({
             </div>
           ) : (
             <div
-              className="group flex items-center gap-1 rounded pl-2 hover:bg-accent md:px-2 md:py-1 pointer-coarse:py-0 pointer-coarse:pr-0"
+              className="group relative flex items-center gap-1 rounded px-2 focus-within:bg-accent hover:bg-accent md:py-1 pointer-coarse:py-0 pointer-coarse:pr-0 [@media(hover:none)]:pr-0"
               key={option.id}
             >
               <button
@@ -257,39 +257,41 @@ function SelectPicker({
               >
                 <OptionTag option={option} status={status} />
                 {selected.has(option.id) && (
-                  <CheckIcon className="ml-auto size-3.5 text-muted-foreground" />
+                  <CheckIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:invisible [@media(hover:hover)_and_(pointer:fine)]:group-hover:invisible" />
                 )}
               </button>
-              <button
-                aria-label={`Edit option ${option.name}`}
-                className="inline-flex size-12 shrink-0 items-center justify-center text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 md:size-auto pointer-coarse:size-12 [@media(hover:none)]:opacity-100"
-                data-arrow-skip=""
-                onClick={() =>
-                  setEditingOption({
-                    color: option.color,
-                    id: option.id,
-                    name: option.name,
-                  })
-                }
-                type="button"
-              >
-                <PencilIcon className="size-3" />
-              </button>
-              <button
-                aria-label={`Delete option ${option.name}`}
-                className="inline-flex size-12 shrink-0 items-center justify-center text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 md:size-auto pointer-coarse:size-12 [@media(hover:none)]:opacity-100"
-                data-arrow-skip=""
-                onClick={() =>
-                  edit.changeSchema({
-                    optionId: option.id,
-                    propertyId: property.id,
-                    type: 'deleteOption',
-                  })
-                }
-                type="button"
-              >
-                <XIcon className="size-3.5" />
-              </button>
+              <div className="pointer-events-none absolute inset-y-0 right-1.5 flex items-center gap-1 rounded bg-accent pl-1.5 opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:shrink-0 pointer-coarse:bg-transparent pointer-coarse:pl-0 pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:shrink-0 [@media(hover:none)]:bg-transparent [@media(hover:none)]:pl-0 [@media(hover:none)]:opacity-100">
+                <button
+                  aria-label={`Edit option ${option.name}`}
+                  className="inline-flex size-12 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground md:size-auto pointer-coarse:size-12"
+                  data-arrow-skip=""
+                  onClick={() =>
+                    setEditingOption({
+                      color: option.color,
+                      id: option.id,
+                      name: option.name,
+                    })
+                  }
+                  type="button"
+                >
+                  <PencilIcon className="size-3" />
+                </button>
+                <button
+                  aria-label={`Delete option ${option.name}`}
+                  className="inline-flex size-12 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground md:size-auto pointer-coarse:size-12"
+                  data-arrow-skip=""
+                  onClick={() =>
+                    edit.changeSchema({
+                      optionId: option.id,
+                      propertyId: property.id,
+                      type: 'deleteOption',
+                    })
+                  }
+                  type="button"
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              </div>
             </div>
           )
         )}
