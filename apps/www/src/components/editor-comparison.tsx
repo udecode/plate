@@ -133,7 +133,7 @@ function PricingTable({ locale }: { locale: EditorComparisonLocale }) {
             {EDITOR_PRICING_COLUMNS.map((column) => (
               <th
                 key={column.id}
-                className="border-b px-3 py-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground"
+                className="snap-start border-b px-3 py-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground"
                 scope="col"
               >
                 {column.label[locale]}

@@ -233,6 +233,9 @@ export function ScrollFade({
       }
     }
 
+    el.style.scrollPaddingLeft =
+      nextStickyWidth > 0 ? `${nextStickyWidth}px` : '';
+
     const nextLeft = el.scrollLeft > 1;
     const nextRight = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
 
@@ -315,7 +318,11 @@ export function ScrollFade({
     <div className={cn('relative min-w-0', className)}>
       <div
         ref={scrollRef}
-        className="relative overflow-x-auto rounded-xl border bg-card motion-safe:scroll-smooth"
+        className={cn(
+          'relative overflow-x-auto rounded-xl border bg-card motion-safe:scroll-smooth',
+          stickyWidth > 0 && 'snap-x snap-mandatory'
+        )}
+        style={stickyWidth > 0 ? { scrollPaddingLeft: stickyWidth } : undefined}
         onScroll={measure}
       >
         {children}

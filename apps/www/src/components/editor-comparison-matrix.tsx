@@ -215,7 +215,7 @@ function MatrixTable({
           {editors.map((id) => (
             <th
               key={id}
-              className="w-[37%] border-b px-1 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground min-[375px]:w-35.5 sm:w-[32%] md:w-(--col-w) md:px-1"
+              className="w-[37%] border-b px-1 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground min-[375px]:w-35.5 sm:w-[32%] md:w-(--col-w) md:snap-start md:px-1"
               scope="col"
             >
               {getEditorName(id)}

@@ -73,7 +73,7 @@ function MobileTocScrollList({
   visibleToc,
 }: {
   activeHeading: string | null;
-  onSelect: () => void;
+  onSelect: (url: string) => void;
   visibleToc: Array<{
     depth: number;
     url: string;
@@ -121,7 +121,7 @@ function MobileTocScrollList({
             className="min-h-10 px-3 py-2 text-base leading-snug font-normal whitespace-normal data-[active=true]:font-medium data-[depth=3]:pl-6 sm:min-h-8 sm:px-2 sm:py-1.5 sm:text-sm"
             data-active={item.url === `#${activeHeading}`}
             data-depth={item.depth}
-            onClick={onSelect}
+            onClick={() => onSelect(item.url)}
           >
             <a href={item.url}>{item.title}</a>
           </DropdownMenuItem>
@@ -153,6 +153,7 @@ export function DocsTableOfContents({
   variant?: 'dropdown' | 'list';
 }) {
   const [open, setOpen] = React.useState(false);
+  const pendingHashRef = React.useRef<string | null>(null);
   const navRef = React.useRef<HTMLElement>(null);
   const visibleToc = React.useMemo(
     () => toc.filter((item) => item.depth <= 3),
@@ -209,10 +210,21 @@ export function DocsTableOfContents({
           align="start"
           className="w-56 max-w-[calc(100vw-2rem)] animate-none! overflow-hidden rounded-lg p-0 shadow-none sm:w-auto sm:min-w-44"
           collisionPadding={16}
+          onCloseAutoFocus={(event) => {
+            const hash = pendingHashRef.current;
+            if (!hash) return;
+            pendingHashRef.current = null;
+            event.preventDefault();
+            const id = decodeURIComponent(hash.replace(/^#/, ''));
+            requestAnimationFrame(() => {
+              document.getElementById(id)?.scrollIntoView({ block: 'start' });
+            });
+          }}
         >
           <MobileTocScrollList
             activeHeading={activeHeading}
-            onSelect={() => {
+            onSelect={(url) => {
+              pendingHashRef.current = url;
               setOpen(false);
             }}
             visibleToc={visibleToc}
