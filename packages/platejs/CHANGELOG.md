@@ -1,5 +1,16 @@
 # platejs
 
+## 54.0.0-beta.161
+
+### Patch Changes
+
+- [`92170b1`](https://github.com/udecode/plate/commit/92170b18d11b374c541492788ef6d0f9e97aca45) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `platejs/markdown/live` zero-remark subpath with `commands: false`, void-chip span isolation, bounded inline scanning, and incremental `isLiveMarkdownCodeContext`
+  - Unify `<mention>` and `<cite>` wire codecs in `platejs/ai/prompt` with explicit `kind` support, XML entity unescaping, and `escapeSlotPlainText` tag-breakout protection
+  - Fix `reducePromptQueue` idle `promote-next`, `inFlightSteer` overwrite guard, recovery item-cap retention, and `stopReachedRun` pause on `run-ended`, and add optional `maxChars` to `classifyPromptPaste`
+  - Fix `PromptEditorPlugin` `ReplaceSlice` to preserve inline `promptCite` chips on copy/paste, remove the unused `prompt_chip` schema, and extend `PromptEditorPolicyPort` for `CopilotPlugin`
+  - Export `getActiveCombobox` from `platejs/react` to inspect active combobox state without DOM queries
+
 ## 54.0.0-beta.160
 
 ### Patch Changes
