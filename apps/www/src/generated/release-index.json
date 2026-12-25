@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/83f3d2c1a367f364277fb5e540523cb6f95db959/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Preserve the board viewport center when the board container resizes ([`ce9584c`](https://github.com/udecode/plate/commit/ce9584c36cf92f84188fe0e8c9588a3894046c82))\n\n[`v54.0.0-beta.165...v54.0.0-beta.166`](https://github.com/udecode/plate/compare/v54.0.0-beta.165...v54.0.0-beta.166) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-25",
+    "packageTag": "platejs@54.0.0-beta.166",
+    "tag": "v54.0.0-beta.166",
+    "title": "v54.0.0-beta.166",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5585",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.166"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/adaf16a69ef8869309279cb3d2c89d0ff6c8d45b/packages/platejs/CHANGELOG.md",
     "content": "`@platejs/test`\n\n### Bug Fixes\n\n- Make `runKernelLaws` async with explicit `KernelLawStatus` (`pass`, `fail`, `skipped`, `inconclusive`), deterministic work-unit termination bounds, `EditorArbitrary.generateBlock`, and repaired oracles across all 12 kernel laws. ([`1dd58f2`](https://github.com/udecode/plate/commit/1dd58f2ddb9a2899d426b23e9a55b1ef687f8738))\n\n`platejs`\n\n### Bug Fixes\n\n- Synthesize `validationVersion: 1` for custom property validators in `platejs/compiler`, coalesce adjacent plain text leaves after mark stripping in `deleteExpandedTextRange`, strip disallowed element properties when `details` promotes a first child to `summary`, and place the caret at the first text leaf when `BaseLockPlugin` inserts a nested container block on `InsertBreak`. ([`1dd58f2`](https://github.com/udecode/plate/commit/1dd58f2ddb9a2899d426b23e9a55b1ef687f8738))\n\n[`v54.0.0-beta.164...v54.0.0-beta.165`](https://github.com/udecode/plate/compare/v54.0.0-beta.164...v54.0.0-beta.165) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
