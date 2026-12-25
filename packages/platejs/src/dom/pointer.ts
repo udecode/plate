@@ -122,7 +122,7 @@ export function rangeForClick(
 }
 
 export function createDesktopDragTracker(
-  hit: (e: MouseEvent) => Point | null,
+  hit: (e: MouseEvent, down?: boolean) => Point | null,
   apply: (anchor: Point, focus: Point) => void
 ) {
   let anchor: Point | null = null;
@@ -132,6 +132,7 @@ export function createDesktopDragTracker(
     anchor = null;
   };
   return {
+    active: () => Boolean(anchor),
     clear,
     onDown(e: PointerEvent) {
       const t = elOf(e.target);
@@ -149,7 +150,7 @@ export function createDesktopDragTracker(
         e.detail > 1 ||
         e.pointerType === 'touch'
           ? null
-          : hit(e);
+          : hit(e, true);
       dx = e.clientX;
       dy = e.clientY;
     },

@@ -2495,13 +2495,23 @@ export function attachInputController(
   };
 
   const desktopDrag = createDesktopDragTracker(
-    (e) =>
-      projectedSelection() ||
-      editable.querySelector(
-        '[data-editor-content-root-key],[data-editor-root-structure="set"]'
-      ) !== null
+    (e, down) => {
+      const pt =
+        projectedSelection() ||
+        editable.querySelector(
+          '[data-editor-content-root-key],[data-editor-root-structure="set"]'
+        )
+          ? null
+          : hitEvent(e);
+      if (!pt || !down) return pt;
+      const sel = selection();
+      const [a, b] =
+        sel && !isCollapsedSelection(sel) ? orderedSelectionPoints(sel) : [];
+      return voidAt(pt) ||
+        (a && b && comparePoints(pt, a) >= 0 && comparePoints(pt, b) <= 0)
         ? null
-        : hitEvent(e),
+        : pt;
+    },
     (a, b) => commitSelection(range(a, b), true)
   );
 
@@ -2629,6 +2639,11 @@ export function attachInputController(
       }
     }),
     onEd('dragstart', (ev) => {
+      if (desktopDrag.active() && !ev.defaultPrevented) {
+        // native-override: cancel browser text drag triggered after pointermove writes selection past macOS drag delay
+        prevent(ev);
+        return;
+      }
       if (options.dragRuntime || facet(editor, slotFacet).has('dragRuntime')) {
         options.dragSession?.handleDragStart(ev as DragEvent);
       } else if (!readOnly) dragSource = index(ev);
@@ -2876,31 +2891,33 @@ export function attachInputController(
       const target = getComposedEventTarget(ev);
       if (isForeign(target) || feats().mountPointer || isSetRoot()) return;
       peers?.onPointerDown();
-      desktopDrag.onDown(ev as PointerEvent);
       const i = index(ev);
       if (
-        i == null ||
-        (ev as MouseEvent).button !== 0 ||
-        ev.defaultPrevented ||
-        (target as Element | null)?.closest?.('[data-widget-content]')
+        i != null &&
+        !(ev as MouseEvent).button &&
+        !ev.defaultPrevented &&
+        !(target as Element | null)?.closest?.('[data-widget-content]')
       ) {
-        return;
+        const node = getBlock(i);
+        if (isElementNode(node)) {
+          if (isObjectBlock(editor, node)) {
+            commitSelection(objectSelection([i]));
+            return;
+          }
+          if (isVoid(node)) {
+            if (!readOnly) {
+              prevent(ev);
+              editable.focus({ preventScroll: true });
+            }
+            commitSelection(
+              range(firstLeaf(node.children, [i])),
+              readOnly ? undefined : true
+            );
+            return;
+          }
+        }
       }
-      const node = getBlock(i);
-      if (!isElementNode(node)) return;
-      if (isObjectBlock(editor, node)) {
-        commitSelection(objectSelection([i]));
-        return;
-      }
-      if (!isVoid(node)) return;
-      if (!readOnly) {
-        prevent(ev);
-        editable.focus({ preventScroll: true });
-      }
-      commitSelection(
-        range(firstLeaf(node.children, [i])),
-        readOnly ? undefined : true
-      );
+      desktopDrag.onDown(ev as PointerEvent);
     }),
     ...(['pointerdown', 'pointerup', 'pointercancel'] as const).map(
       (e) => [win ?? doc, e, onWinPointer, true] as const
