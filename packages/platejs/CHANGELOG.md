@@ -1,5 +1,23 @@
 # platejs
 
+## 54.0.0-beta.162
+
+### Patch Changes
+
+- [`325120d`](https://github.com/udecode/plate/commit/325120dd26e71ae8e795d5df1bde730be52d2d54) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Unify `isHotkey`, plugin shortcut dispatch, and `<CommandBar>` onto one realm-aware, AltGr-safe hotkey engine with strict platform `Mod+` isolation, typed-character priority over layout fallbacks, literal digit fallback, and narrow Apple `Cmd/Ctrl+Option+<letter>` fallback (preventing AZERTY `Cmd+W` and QWERTZ `Ctrl+Y` from misfiring `Mod+Z`)
+  - Fix `CodeBlockPlugin.configure({ shortcuts })` so configured `toggle` keys override the default unbound binding
+  - Remove unused `preventDefault` and `target` fields from `PluginShortcutSpec` and shortcut compilation
+
+- [`d189165`](https://github.com/udecode/plate/commit/d1891650cc90c4ee8030a3aefdca3cfcf1ac0afa) by [@zbeyens](https://github.com/zbeyens) – Prevent decorator block refreshes from stealing focus from nested inputs and non-editable controls inside the editor
+
+- [`1bca3cb`](https://github.com/udecode/plate/commit/1bca3cb2413baff74089549b2e9bb2ebd604ebaa) by [@zbeyens](https://github.com/zbeyens) – Preserve block `position` and `min-height` styles when reconciling an empty block that hosts a placeholder anchor so placeholders do not shift on the first keystroke
+
+- [`0e5cb48`](https://github.com/udecode/plate/commit/0e5cb4844a6a1cb536304c09fdb043e84f6a83cc) by [@zbeyens](https://github.com/zbeyens) – Fix Safari selection highlight gaps when in-place decorator refreshes reveal new syntax spans inside an expanded selection
+
+- [`ef201fe`](https://github.com/udecode/plate/commit/ef201fe8a83193abd96be62f693a5fe0a1702197) by [@zbeyens](https://github.com/zbeyens) – Fix Turkish dotted I (`i\u0307` / `İ`) hotkey matching and declare HTML rule fields on `CodecEntry`
+
 ## 54.0.0-beta.161
 
 ### Patch Changes
