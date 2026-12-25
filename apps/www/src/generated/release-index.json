@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/d744331003a4430cd1a3e1c3fd571cc51f423299/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Hide viewport-culled widget hosts in `PlateView` and skip them in portal readiness checks so off-screen board shapes never leak unpositioned text at the board origin. ([`a892209`](https://github.com/udecode/plate/commit/a8922098dfa1f1391f9dbe026ff74b9b178c5e90))\n- Subscribe `useEditorHistory` to editor view-state changes so `canUndo` and `canRedo` stay accurate after toggling `readOnly` on and off.\n\n[`v54.0.0-beta.163...v54.0.0-beta.164`](https://github.com/udecode/plate/compare/v54.0.0-beta.163...v54.0.0-beta.164) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-25",
+    "packageTag": "platejs@54.0.0-beta.164",
+    "tag": "v54.0.0-beta.164",
+    "title": "v54.0.0-beta.164",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5583",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.164"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/5f4f16f9619ecb63870dfa1ca1e267dccbb803c8/packages/platejs/CHANGELOG.md",
     "content": "`@platejs/test`\n\n### Bug Fixes\n\n- Export `runKernelLaws` and `ALL_KERNEL_LAWS` for universal 12-law headless kernel verification across 2-block matrices and schema-derived Swarm documents. ([`f9cec78`](https://github.com/udecode/plate/commit/f9cec78d6e28878562b4203acb55821ece940bbc))\n\n`platejs`\n\n### Bug Fixes\n\n- Cancel browser text `dragstart` during desktop drag selection started outside an existing selection so press-and-hold delays do not hijack text selection into drag-and-drop ([`23f7a08`](https://github.com/udecode/plate/commit/23f7a08364c5f43e3a5b9719b28533d33304c4eb))\n\n- Fix 6 kernel-law regressions across `columnGroup`, `deleteSlice`, `Delete({ at })`, and `authored` Suggesting mode (`authoredAcceptAll`/`authoredRejectAll`, expanded `breakInsert`, empty non-void heading classification). ([`f9cec78`](https://github.com/udecode/plate/commit/f9cec78d6e28878562b4203acb55821ece940bbc))\n\n[`v54.0.0-beta.162...v54.0.0-beta.163`](https://github.com/udecode/plate/compare/v54.0.0-beta.162...v54.0.0-beta.163) · By [@natamox](https://github.com/natamox), [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
