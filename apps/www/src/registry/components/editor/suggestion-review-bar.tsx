@@ -1041,8 +1041,13 @@ function SuggestionReviewBarContent({
         ? { authorId: authorFilter }
         : undefined;
       const remaining = authoredGroups(editor, query);
-      const nextIndex = Math.min(previousIndex, remaining.length - 1);
-      const next = remaining[nextIndex] ?? null;
+      const nextIndex =
+        remaining.length === 0
+          ? -1
+          : previousIndex < remaining.length
+            ? previousIndex
+            : 0;
+      const next = nextIndex >= 0 ? (remaining[nextIndex] ?? null) : null;
 
       setLastIndex(Math.max(0, nextIndex));
       setActiveId(activeId && next ? next.id : null);

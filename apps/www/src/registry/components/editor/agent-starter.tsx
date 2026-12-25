@@ -553,36 +553,138 @@ function AgentAuthorName({ name }: { name: string }) {
   return null;
 }
 
-function InitialActiveProposal({
+function scrollAuthoredGroupIntoView(
+  docRoot: HTMLElement,
+  groupId: string,
+  margin = 24
+) {
+  const escaped = groupId.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  const matches = [
+    ...docRoot.querySelectorAll<HTMLElement>(
+      `[data-editor-authored-groups~="${escaped}"]`
+    ),
+  ];
+
+  if (matches.length === 0) return;
+
+  let container: HTMLElement | null = matches[0].parentElement;
+
+  while (container && container !== docRoot) {
+    const { overflowY } = getComputedStyle(container);
+
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      container.scrollHeight > container.clientHeight + 1
+    ) {
+      break;
+    }
+    container = container.parentElement;
+  }
+
+  if (!container || container === docRoot) return;
+
+  const containerRect = container.getBoundingClientRect();
+  let groupTop = Number.POSITIVE_INFINITY;
+  let groupBottom = Number.NEGATIVE_INFINITY;
+
+  for (const el of matches) {
+    const rect = el.getBoundingClientRect();
+
+    if (rect.height === 0 && rect.width === 0) continue;
+    if (rect.top < groupTop) groupTop = rect.top;
+    if (rect.bottom > groupBottom) groupBottom = rect.bottom;
+  }
+
+  if (!Number.isFinite(groupTop) || !Number.isFinite(groupBottom)) return;
+
+  let delta = 0;
+
+  if (groupBottom > containerRect.bottom - margin) {
+    const needed = groupBottom - (containerRect.bottom - margin);
+    const maxDown = Math.max(0, groupTop - (containerRect.top + margin));
+
+    delta = Math.min(needed, maxDown);
+  } else if (groupTop < containerRect.top + margin) {
+    delta = groupTop - (containerRect.top + margin);
+  }
+
+  if (Math.abs(delta) >= 2) {
+    container.scrollBy({ behavior: 'smooth', top: delta });
+  }
+}
+
+function ActiveProposalFocus({
+  docRef,
   preferredChangeId,
 }: {
+  docRef: React.RefObject<HTMLDivElement | null>;
   preferredChangeId?: string | null;
 }) {
   const editor = useEditor();
   const { activeId, setActiveId } = useActiveAuthored();
+  const initializedEditorRef = React.useRef<typeof editor | null>(null);
+  const lastScrolledKeyRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     const groups = authoredGroups(editor);
-    const target =
-      (preferredChangeId &&
-        groups.find((group) => group.id === preferredChangeId)) ||
-      groups[0];
 
-    if (!target) return;
-    setActiveId(target.id);
-    if (preferredChangeId && target.id === preferredChangeId) {
-      requestAnimationFrame(() => {
-        const escapedTarget = target.id
-          .replaceAll('\\', '\\\\')
-          .replaceAll('"', '\\"');
-        const el = document.querySelector(
-          `[data-slot="agent-starter-doc"] [data-editor-authored-groups~="${escapedTarget}"]`
-        );
+    if (groups.length === 0) return;
 
-        el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
+    const preferred = preferredChangeId
+      ? groups.find((group) => group.id === preferredChangeId)
+      : undefined;
+
+    if (preferred) {
+      initializedEditorRef.current = editor;
+      setActiveId(preferred.id);
+
+      return;
     }
-  }, [editor, preferredChangeId, setActiveId]);
+
+    const currentValid =
+      activeId !== null && groups.some((group) => group.id === activeId);
+
+    if (!currentValid) {
+      if (initializedEditorRef.current !== editor) {
+        initializedEditorRef.current = editor;
+        // Skip auto-scroll on cold initial mount when no preferred change was requested.
+        lastScrolledKeyRef.current = `init:${groups[0].id}`;
+      }
+      setActiveId(groups[0].id);
+    }
+  }, [activeId, editor, preferredChangeId, setActiveId]);
+
+  React.useEffect(() => {
+    if (!activeId) return undefined;
+
+    const key = preferredChangeId === activeId ? `pref:${activeId}` : activeId;
+
+    if (lastScrolledKeyRef.current === `init:${activeId}`) {
+      lastScrolledKeyRef.current = activeId;
+
+      return undefined;
+    }
+    if (lastScrolledKeyRef.current === key) return undefined;
+    lastScrolledKeyRef.current = key;
+
+    let innerFrame = 0;
+    const outerFrame = requestAnimationFrame(() => {
+      // Wait a second frame so newly mounted proposal spans and review bar
+      // scroll adjustments settle before measuring the full group bounds.
+      innerFrame = requestAnimationFrame(() => {
+        const docRoot = docRef.current;
+
+        if (docRoot) {
+          scrollAuthoredGroupIntoView(docRoot, activeId);
+        }
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(outerFrame);
+      cancelAnimationFrame(innerFrame);
+    };
+  }, [activeId, docRef, preferredChangeId]);
 
   if (!activeId) return null;
 
@@ -610,6 +712,7 @@ function DocPane({
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...SuggestionKit],
     userId: 'user',
   });
+  const docRef = React.useRef<HTMLDivElement | null>(null);
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   React.useEffect(
@@ -637,11 +740,18 @@ function DocPane({
         }}
       >
         <div
+          ref={docRef}
           className="flex h-full min-h-0 flex-col"
           data-slot="agent-starter-doc"
         >
-          <InitialActiveProposal preferredChangeId={preferredChangeId} />
-          <SuggestionReviewBar className="min-h-10" showViewToggle={false} />
+          <ActiveProposalFocus
+            docRef={docRef}
+            preferredChangeId={preferredChangeId}
+          />
+          <SuggestionReviewBar
+            className="min-h-10 md:min-h-10 md:py-1"
+            showViewToggle={false}
+          />
           <EditorContainer className="min-h-0 flex-1">
             <Editor
               aria-label={artifact.title}
@@ -852,22 +962,25 @@ function InkPane({
   return (
     <div className="flex h-full min-h-0 flex-col" data-slot="agent-starter-ink">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
-        <span className="text-sm font-medium">Mark up the passage</span>
-        <span className="text-xs text-muted-foreground">
+        <span className="min-w-0 truncate text-sm font-medium">
+          Mark up the passage
+        </span>
+        <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
           {ink.strokes.length} {ink.strokes.length === 1 ? 'mark' : 'marks'}
         </span>
         <Button
-          className="ms-auto h-7 gap-1 px-2 text-xs"
+          aria-label="Clear ink marks"
+          className="ms-auto h-7 shrink-0 gap-1 px-2 text-xs"
           disabled={ink.strokes.length === 0}
           size="sm"
           variant="ghost"
           onClick={() => save([], 'Ink cleared')}
         >
           <Trash2Icon className="size-3.5" />
-          Clear
+          <span className="sr-only sm:not-sr-only">Clear</span>
         </Button>
         <Button
-          className="h-7 gap-1 px-2 text-xs"
+          className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
           disabled={ink.strokes.length === 0}
           size="sm"
           variant="outline"
@@ -971,10 +1084,20 @@ function TablePane({
   const save = (next: StarterTablePayload, label: string) =>
     onCommit(JSON.stringify(next), label);
 
-  const editCell = (row: StarterTableRow, column: 'q1' | 'q2', raw: string) => {
-    const value = Number(raw);
+  const editCell = (
+    row: StarterTableRow,
+    column: 'q1' | 'q2',
+    input: HTMLInputElement
+  ) => {
+    const cleaned = input.value.replaceAll(',', '').trim();
+    const value = cleaned === '' ? Number.NaN : Number(cleaned);
 
-    if (!Number.isFinite(value) || value === row[column]) return;
+    if (!Number.isFinite(value)) {
+      input.value = formatNumber(row[column]);
+      return;
+    }
+    input.value = formatNumber(value);
+    if (value === row[column]) return;
     save(
       {
         ...table,
@@ -1020,7 +1143,7 @@ function TablePane({
           ))}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto p-4">
+      <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
         {activeView === 'table' ? (
           <table className="w-full border-separate border-spacing-0 text-sm">
             <thead>
@@ -1028,7 +1151,10 @@ function TablePane({
                 {['Metric', 'Owner', 'Q1', 'Q2', 'Δ', 'Status'].map((head) => (
                   <th
                     key={head}
-                    className="border-b px-2 py-2 font-medium first:ps-0 data-[num]:text-right"
+                    className={cn(
+                      'border-b px-1.5 py-2 font-medium first:ps-0 last:pe-0 sm:px-2 data-[num]:text-right',
+                      head === 'Owner' && 'hidden sm:table-cell'
+                    )}
                     data-num={['Q1', 'Q2', 'Δ'].includes(head) || undefined}
                   >
                     {head}
@@ -1048,21 +1174,28 @@ function TablePane({
                 return (
                   <tr
                     key={row.id}
-                    className="[&>td]:border-b [&>td]:px-2 [&>td]:py-2"
+                    className="[&>td]:border-b [&>td]:px-1.5 [&>td]:py-2 sm:[&>td]:px-2"
                   >
-                    <td className="ps-0! font-medium">{row.metric}</td>
-                    <td className="text-muted-foreground">{row.owner}</td>
+                    <td className="ps-0! font-medium">
+                      <div>{row.metric}</div>
+                      <div className="text-xs font-normal text-muted-foreground sm:hidden">
+                        {row.owner}
+                      </div>
+                    </td>
+                    <td className="hidden text-muted-foreground sm:table-cell">
+                      {row.owner}
+                    </td>
                     {(['q1', 'q2'] as const).map((column) => (
                       <td key={column} className="text-right">
                         <input
                           key={`${row.id}-${column}-${artifact.revision}`}
                           aria-label={`${row.metric} ${column.toUpperCase()}`}
-                          className="-me-1.5 h-7 w-20 [appearance:textfield] rounded-md bg-transparent px-1.5 text-right tabular-nums ring-1 ring-transparent outline-none ring-inset hover:ring-input focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                          defaultValue={row[column]}
+                          className="-me-1 h-7 w-13 rounded-md bg-transparent px-1 text-right tabular-nums ring-1 ring-transparent outline-none ring-inset hover:ring-input focus-visible:ring-2 focus-visible:ring-ring/50 sm:-me-1.5 sm:w-20 sm:px-1.5"
+                          defaultValue={formatNumber(row[column])}
                           inputMode="numeric"
-                          type="number"
+                          type="text"
                           onBlur={(event) =>
-                            editCell(row, column, event.target.value)
+                            editCell(row, column, event.currentTarget)
                           }
                           onKeyDown={(event) => {
                             if (event.key === 'Enter') {
@@ -1074,7 +1207,7 @@ function TablePane({
                     ))}
                     <td
                       className={cn(
-                        'text-right tabular-nums',
+                        'text-right whitespace-nowrap tabular-nums',
                         favorable && 'text-emerald-600 dark:text-emerald-400',
                         unfavorable && 'text-rose-600 dark:text-rose-400'
                       )}
@@ -1082,10 +1215,10 @@ function TablePane({
                     >
                       {formatDelta(delta)}
                     </td>
-                    <td>
+                    <td className="pe-0!">
                       <span
                         className={cn(
-                          'inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset',
+                          'inline-flex rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset',
                           STATUS_TONES[row.status]
                         )}
                       >
@@ -1102,14 +1235,14 @@ function TablePane({
                   const totalDelta = totals.q2 - totals.q1;
 
                   return (
-                    <tr className="text-sm font-semibold [&>td]:px-2 [&>td]:pt-2.5">
+                    <tr className="text-sm font-semibold [&>td]:px-1.5 [&>td]:pt-2.5 sm:[&>td]:px-2">
                       <td className="ps-0!">
                         Total ARR {CURRENCY_UNIT}
-                        <span className="ms-1.5 text-xs font-normal text-muted-foreground">
+                        <span className="block text-xs font-normal text-muted-foreground sm:ms-1.5 sm:inline">
                           New + Expansion
                         </span>
                       </td>
-                      <td>
+                      <td className="hidden sm:table-cell">
                         <span className="sr-only">No owner</span>
                       </td>
                       <td className="text-right tabular-nums">
@@ -1123,7 +1256,7 @@ function TablePane({
                       </td>
                       <td
                         className={cn(
-                          'text-right tabular-nums',
+                          'text-right whitespace-nowrap tabular-nums',
                           totalDelta > 0 &&
                             'text-emerald-600 dark:text-emerald-400',
                           totalDelta < 0 && 'text-rose-600 dark:text-rose-400'
@@ -1131,7 +1264,7 @@ function TablePane({
                       >
                         {formatDelta(totalDelta)}
                       </td>
-                      <td>
+                      <td className="pe-0!">
                         <span className="sr-only">No status</span>
                       </td>
                     </tr>
