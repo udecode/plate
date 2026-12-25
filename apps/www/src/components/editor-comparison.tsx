@@ -17,11 +17,8 @@ import {
 import { cn } from '@/lib/utils';
 
 import { ComparisonMatrixTable } from './editor-comparison-matrix';
-import {
-  COMPARISON_COPY,
-  ScrollFade,
-  StatusPill,
-} from './editor-comparison-primitives';
+import { COMPARISON_COPY, StatusPill } from './editor-comparison-primitives';
+import { ScrollFade } from './editor-comparison-scroll-fade';
 
 const STICKY_EDGE =
   'border-r border-r-border/60 shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] md:border-r-0 md:shadow-none';

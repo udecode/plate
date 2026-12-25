@@ -144,9 +144,9 @@ export function StackRows({
           if (!open) onPreviewEnd();
         }}
       >
-        <PickerTrigger className="flex h-9 items-center justify-between gap-2 py-0 text-xs font-medium text-neutral-300 hover:text-white data-open:text-white">
+        <PickerTrigger className="flex h-9 items-center justify-between gap-2 py-0 text-sm font-medium text-neutral-50">
           More
-          <span className="truncate font-normal text-neutral-400">
+          <span className="truncate text-xs font-normal text-neutral-300">
             Color, fonts, menu, RTL
           </span>
         </PickerTrigger>

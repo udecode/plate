@@ -203,7 +203,7 @@ export const steps = [
         'apps/www/src/lib/editor-comparison.ts',
         'apps/www/src/lib/editor-comparison-data.ts',
         'apps/www/src/lib/editor-comparison/',
-        'apps/www/src/lib/plate-create-theme.ts',
+        'apps/www/src/lib/plate-create-',
         'apps/www/src/lib/plate-create.ts',
         'apps/www/src/lib/plate-registry-config.ts',
         'apps/www/src/lib/plate-registry-styles.ts',

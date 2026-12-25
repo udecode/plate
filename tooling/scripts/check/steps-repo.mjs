@@ -447,14 +447,14 @@ export const steps = [
     // lasts one day.
     name: 'create-options',
     run: 'pnpm --filter www check:create-options',
-    fix: 'Drop rejected preset values from apps/www/src/lib/plate-create.ts (or retry on transient network error)',
+    fix: 'Drop rejected preset values from apps/www/src/lib/plate-create-config.ts (or retry on transient network error)',
     invariant:
       'Every /create preset option offered by www is accepted by the shadcn theme service.',
     optIn: '--audit',
     affected: touches(
       'apps/www/package.json',
       'apps/www/scripts/check-create-options.mts',
-      'apps/www/src/lib/plate-create-theme.ts',
+      'apps/www/src/lib/plate-create-',
       'apps/www/src/lib/plate-create.ts',
       'apps/www/src/lib/plate-registry-styles.ts'
     ),

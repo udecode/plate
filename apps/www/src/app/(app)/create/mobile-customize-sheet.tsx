@@ -260,12 +260,12 @@ export function MobileCustomizeSheet({
           );
         })}
         <button
-          className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-0 text-xs font-medium text-neutral-300 ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] hover:text-white focus-visible:ring-2 focus-visible:ring-white/80"
+          className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-0 text-sm font-medium text-neutral-50 ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-white/80"
           onClick={() => setDrill('more')}
           type="button"
         >
           <span>More</span>
-          <span className="flex min-w-0 items-center gap-1 font-normal text-neutral-400">
+          <span className="flex min-w-0 items-center gap-1 text-xs font-normal text-neutral-300">
             <span className="truncate">Color, fonts, menu, RTL</span>
             <ChevronRightIcon
               aria-hidden="true"

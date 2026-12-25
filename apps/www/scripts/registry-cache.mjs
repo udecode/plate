@@ -55,6 +55,9 @@ const REGISTRY_SCRIPT_INPUTS = [
 ];
 
 const REGISTRY_LIB_INPUTS = [
+  'src/lib/plate-create-catalog.ts',
+  'src/lib/plate-create-commands.ts',
+  'src/lib/plate-create-config.ts',
   'src/lib/plate-create-theme.ts',
   'src/lib/plate-create.ts',
   'src/lib/plate-registry-config.ts',

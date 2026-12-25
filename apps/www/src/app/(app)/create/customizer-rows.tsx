@@ -301,7 +301,7 @@ export function ProBridge() {
             {item.title}
             <ArrowUpRightIcon
               aria-hidden="true"
-              className="size-3 text-neutral-500 transition-colors group-hover/pro:text-neutral-300 max-md:hidden"
+              className="size-3 text-neutral-400 transition-colors group-hover/pro:text-neutral-200 max-md:hidden"
             />
             <span className="sr-only"> live demo (opens in new tab)</span>
           </a>

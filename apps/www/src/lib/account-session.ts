@@ -130,7 +130,7 @@ export async function fetchAccountSession(
     error:
       locale === 'cn'
         ? '无法连接 api.platejs.org，请稍后重试或重新登录。'
-        : 'Could not reach api.platejs.org. Sign in again or retry once the API is reachable.',
+        : 'Could not reach api.platejs.org. Retry in a moment, or sign in again.',
     status: 'error',
   };
 }

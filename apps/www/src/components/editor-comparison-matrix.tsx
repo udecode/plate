@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import * as React from 'react';
 
+import { useRailOverflow } from '@/hooks/use-rail-overflow';
 import {
   EDITOR_COMPARISON_FILTERS,
   type EditorComparisonGroup,
@@ -14,13 +15,13 @@ import { cn } from '@/lib/utils';
 
 import {
   COMPARISON_COPY,
-  ScrollFade,
   setComparisonView,
   StatusPill,
   toDocsLinkHref,
   ToneLegend,
   useComparisonView,
 } from './editor-comparison-primitives';
+import { ScrollFade } from './editor-comparison-scroll-fade';
 
 const PLATE_COLUMN =
   'border-x border-x-emerald-500/30 bg-card bg-linear-to-r from-emerald-50/90 to-emerald-50/90 px-1 text-center md:sticky md:left-(--cap-w) md:w-(--plate-w) md:min-w-(--plate-w) md:max-w-(--plate-w) md:px-1 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] dark:from-emerald-950/50 dark:to-emerald-950/50';
@@ -109,6 +110,7 @@ function CompetitorPicker({
 }) {
   const t = COMPARISON_COPY[locale];
   const stripRef = React.useRef<HTMLDivElement>(null);
+  const overflow = useRailOverflow(stripRef);
 
   // Sync scroll when the other matrix changes selection, snapping to a whole pill.
   React.useEffect(() => {
@@ -142,7 +144,8 @@ function CompetitorPicker({
     <div
       ref={stripRef}
       aria-label={t.compareWith}
-      className="-mx-4 -my-2 no-scrollbar flex w-[calc(100%+2rem)] items-center gap-1.5 overflow-x-auto overscroll-x-contain [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] px-4 py-2 motion-safe:scroll-smooth md:hidden"
+      className="-mx-4 -my-2 no-scrollbar flex w-[calc(100%+2rem)] items-center gap-1.5 overflow-x-auto overscroll-x-contain px-4 py-2 data-[overflow=both]:mask-[linear-gradient(to_right,transparent,#000_1rem,#000_calc(100%-3rem),transparent)] data-[overflow=left]:mask-[linear-gradient(to_right,transparent,#000_1rem)] data-[overflow=right]:mask-[linear-gradient(to_right,#000_calc(100%-3rem),transparent)] motion-safe:scroll-smooth md:hidden"
+      data-overflow={overflow}
       role="group"
     >
       <span

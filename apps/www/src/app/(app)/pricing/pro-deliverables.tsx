@@ -14,9 +14,14 @@ import { COPY } from './pricing-deliverables-copy';
 import { QUIET_LINK, SectionHeader } from './pricing-primitives';
 import { ProDetailsDialog } from './pro-details-dialog';
 
+const TEMPLATE_DOCS_ANCHOR = {
+  agent: 'plate-agent',
+  paper: 'paper',
+  space: 'plate-space',
+} as const;
+
 export function ProDeliverables({ locale }: { locale: PricingLocale }) {
   const t = COPY[locale].pro;
-  const docsHref = hrefWithLocale('/docs/pro/templates', locale);
 
   return (
     <section
@@ -89,7 +94,10 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
                     QUIET_LINK,
                     'text-muted-foreground hover:text-foreground'
                   )}
-                  href={docsHref}
+                  href={hrefWithLocale(
+                    `/docs/pro/templates#${TEMPLATE_DOCS_ANCHOR[template.id]}`,
+                    locale
+                  )}
                 >
                   {t.docs}
                   <ArrowRightIcon aria-hidden className="size-3.5" />

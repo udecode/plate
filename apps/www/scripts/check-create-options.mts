@@ -198,7 +198,7 @@ const count = (outcome: Outcome) =>
 
 if (count('rejected') > 0) {
   console.error(
-    `shadcn rejected ${count('rejected')} of ${cases.size} /create presets; drop each rejected value from what plate-create.ts offers.`
+    `shadcn rejected ${count('rejected')} of ${cases.size} /create presets; drop each rejected value from what plate-create-config.ts offers.`
   );
   process.exit(1);
 }
