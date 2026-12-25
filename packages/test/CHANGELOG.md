@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.165
+
+### Patch Changes
+
+- [`1dd58f2`](https://github.com/udecode/plate/commit/1dd58f2ddb9a2899d426b23e9a55b1ef687f8738) by [@zbeyens](https://github.com/zbeyens) – Make `runKernelLaws` async with explicit `KernelLawStatus` (`pass`, `fail`, `skipped`, `inconclusive`), deterministic work-unit termination bounds, `EditorArbitrary.generateBlock`, and repaired oracles across all 12 kernel laws.
+
 ## 54.0.0-beta.164
 
 ## 54.0.0-beta.163
