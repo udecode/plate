@@ -80,7 +80,10 @@ export const BROWSER_HANDLE_KEY = '__EDITOR_BROWSER_HANDLE__';
 export interface BrowserHandle {
   readonly applyChange: (
     change: unknown,
-    policy?: { readonly tags?: string | readonly string[] }
+    policy?: {
+      readonly skipSelectionSync?: boolean;
+      readonly tags?: string | readonly string[];
+    }
   ) => void;
   readonly applyValueChange: (
     value: {
@@ -129,6 +132,14 @@ export interface BrowserHandle {
   readonly redo: () => void;
   readonly selectAll: () => void;
   readonly selectRange: (selection: Range) => void;
+  /** Updates model selection without focusing the editable element. */
+  readonly setModelSelection: (
+    selection: Selection | null,
+    policy?: {
+      readonly skipSelectionSync?: boolean;
+      readonly tags?: string | readonly string[];
+    }
+  ) => void;
   readonly setNativeDOMSelection: (selection: Range) => boolean;
   readonly undo: () => void;
   readonly waitForIdle: () => Promise<void>;
@@ -2627,39 +2638,43 @@ export function browserHandle(options: MountInspection): () => void {
           : Array.isArray(policy.tags)
             ? [...policy.tags]
             : [policy.tags];
-      const rawSteps =
-        change &&
-        typeof change === 'object' &&
-        Array.isArray((change as { readonly steps?: unknown }).steps)
-          ? (change as { readonly steps: readonly Step[] }).steps
-          : Array.isArray(change)
-            ? (change as readonly Step[])
-            : null;
-      if (rawSteps && rawSteps.length > 0) {
-        const origin = tags?.includes('remote') ? 'remote' : 'applyChange';
-        editor.applySteps(rawSteps, {
-          origin,
-          ...(tags ? { tags } : {}),
-        });
-        if (!isComposing && !skipSelectionSync) syncSelectionToDOM();
-        return;
-      }
-      editor.tx(
-        (tx) => {
-          const changesApi = (
-            tx as unknown as {
-              readonly changes?: {
-                readonly apply?: (c: unknown) => void;
-              };
+      try {
+        const rawSteps =
+          change &&
+          typeof change === 'object' &&
+          Array.isArray((change as { readonly steps?: unknown }).steps)
+            ? (change as { readonly steps: readonly Step[] }).steps
+            : Array.isArray(change)
+              ? (change as readonly Step[])
+              : null;
+        if (rawSteps && rawSteps.length > 0) {
+          const origin = tags?.includes('remote') ? 'remote' : 'applyChange';
+          editor.applySteps(rawSteps, {
+            origin,
+            ...(tags ? { tags } : {}),
+          });
+          if (!isComposing && !skipSelectionSync) syncSelectionToDOM();
+          return;
+        }
+        editor.tx(
+          (tx) => {
+            const changesApi = (
+              tx as unknown as {
+                readonly changes?: {
+                  readonly apply?: (c: unknown) => void;
+                };
+              }
+            ).changes;
+            if (changesApi?.apply) {
+              changesApi.apply(change);
             }
-          ).changes;
-          if (changesApi?.apply) {
-            changesApi.apply(change);
-          }
-        },
-        tags ? { tags } : undefined
-      );
-      if (!isComposing && !skipSelectionSync) syncSelectionToDOM();
+          },
+          tags ? { tags } : undefined
+        );
+        if (!isComposing && !skipSelectionSync) syncSelectionToDOM();
+      } finally {
+        skipSelectionSync = false;
+      }
     },
     applyValueChange: (
       value: {
@@ -3452,6 +3467,48 @@ export function browserHandle(options: MountInspection): () => void {
         return;
       }
       syncSelectionToDOM();
+    },
+    setModelSelection: (
+      selection: Selection | null,
+      policy?: {
+        readonly skipSelectionSync?: boolean;
+        readonly tags?: string | readonly string[];
+      }
+    ) => {
+      skipSelectionSync = policy?.skipSelectionSync === true;
+      if (skipSelectionSync) mutationObserver?.takeRecords();
+      const tags =
+        policy?.tags === undefined
+          ? undefined
+          : Array.isArray(policy.tags)
+            ? [...policy.tags]
+            : [policy.tags];
+      try {
+        editor.tx(
+          (tx) => {
+            tx.setSelection(
+              selection === null
+                ? null
+                : selection.kind === 'text'
+                  ? {
+                      anchor: clonePoint(selection.anchor),
+                      focus: clonePoint(selection.focus),
+                      kind: 'text',
+                      ...(selection.root
+                        ? { root: selection.root }
+                        : root
+                          ? { root }
+                          : {}),
+                    }
+                  : selection
+            );
+          },
+          tags ? { tags } : undefined
+        );
+        if (!isComposing && !skipSelectionSync) syncSelectionToDOM();
+      } finally {
+        skipSelectionSync = false;
+      }
     },
     setNativeDOMSelection: (selection: Range): boolean => {
       if (

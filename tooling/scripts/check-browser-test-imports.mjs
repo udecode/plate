@@ -36,6 +36,7 @@ const ANY_RECEIVER_OPENERS = new Set([
 ]);
 const BROWSER_TYPES = new Set(['browserType', 'chromium', 'firefox', 'webkit']);
 const MARKER = /^\s*\/\/ browser-test-imports:(.*)$/u;
+const REACT_INTERNAL_KEY = /__react(?:Fiber|Props|Container|Events)\$?/u;
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/u;
 const OPENS = 'which opens a context or browser the capture does not read';
 const FORMATTER_WIDTH = 80;
@@ -247,6 +248,29 @@ const findProblems = (fileName, text) => {
         position: node.expression.name.getStart(),
         problem: `${opened}, ${OPENS}`,
       });
+    }
+
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      const match = REACT_INTERNAL_KEY.exec(node.text);
+      if (match) {
+        at(
+          node,
+          `a React internal probe (${match[0]}); use BROWSER_HANDLE_KEY from ${PACKAGE} instead`
+        );
+      }
+    } else if (ts.isIdentifier(node)) {
+      const match = REACT_INTERNAL_KEY.exec(node.text);
+      if (match) {
+        at(
+          node,
+          `a React internal probe (${match[0]}); use BROWSER_HANDLE_KEY from ${PACKAGE} instead`
+        );
+      }
     }
 
     ts.forEachChild(node, visit);

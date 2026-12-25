@@ -96,6 +96,8 @@ const SUITE_EXTRA_TRIGGERS = {
   'focus-continuity.spec.ts': [
     'apps/www/src/registry/components/editor/comment.tsx',
     'apps/www/src/registry/components/editor/discussion.tsx',
+    'apps/www/src/registry/components/editor/fixed-toolbar.tsx',
+    'apps/www/src/registry/components/editor/fixed-toolbar-buttons.tsx',
     'apps/www/src/registry/components/editor/menu-close-focus.tsx',
     'apps/www/src/registry/components/editor/tabbable.tsx',
     'apps/www/src/registry/components/editor/upload.tsx',
@@ -103,6 +105,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/examples/tabbable-demo.tsx',
     'apps/www/src/registry/examples/upload-demo.tsx',
     'apps/www/src/registry/examples/version-history-demo.tsx',
+    'apps/www/tests/browser/fixed-toolbar-helpers.ts',
     'apps/www/tests/browser/suites/fields-tabbable/tabbable.ts',
     'packages/platejs/src/subpaths/tabbable/',
   ],
