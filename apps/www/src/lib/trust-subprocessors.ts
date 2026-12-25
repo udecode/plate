@@ -8,7 +8,7 @@ export type TrustSubprocessor = {
 export const TRUST_SUBPROCESSORS: readonly TrustSubprocessor[] = [
   {
     region: 'US & EEA (DPF / SCCs)',
-    role: 'Subscription checkout, PCI DSS Level 1 card processing, EU VAT calculation, PDF invoices, and Billing Portal.',
+    role: 'Where card checkout is enabled: PCI DSS Level 1 card processing, EU VAT calculation, PDF invoices, and Billing Portal.',
     surface: 'api.platejs.org / Billing',
     vendor: 'Stripe',
   },

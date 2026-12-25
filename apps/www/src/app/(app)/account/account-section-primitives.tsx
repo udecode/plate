@@ -6,6 +6,30 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
+export function AccountSectionHeader({
+  action,
+  heading,
+  lead,
+}: {
+  action?: React.ReactNode;
+  heading: string;
+  lead: React.ReactNode;
+}) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5">
+      <h2 className="text-base font-semibold tracking-tight text-balance max-sm:self-center">
+        {heading}
+      </h2>
+      {action && (
+        <div className="col-start-2 row-start-1 sm:row-span-2">{action}</div>
+      )}
+      <p className="text-sm text-pretty text-muted-foreground max-sm:col-span-2 max-sm:mt-1 sm:col-start-1">
+        {lead}
+      </p>
+    </div>
+  );
+}
+
 export function StatusDot({
   active,
   label,

@@ -133,12 +133,12 @@ export function AccountProfileSection({
           </div>
         )}
         <Button
-          className="ml-auto"
+          className="-mr-2 ml-auto text-muted-foreground"
           disabled={isSigningOut}
           onClick={onSignOut}
           size="sm"
           type="button"
-          variant="outline"
+          variant="ghost"
         >
           <LogOutIcon />
           <span className="max-sm:sr-only">

@@ -18,7 +18,10 @@ import {
   GITHUB_ORG_INVITATION_URL,
   PLATE_GITHUB_ORG,
 } from './account-page-copy';
-import { InlineRevokeConfirm } from './account-section-primitives';
+import {
+  AccountSectionHeader,
+  InlineRevokeConfirm,
+} from './account-section-primitives';
 
 function SeatRow({
   acceptHref,
@@ -44,7 +47,7 @@ function SeatRow({
     <li
       className={cn(
         'flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 sm:flex-nowrap sm:py-2',
-        hasTrailingControl && 'sm:pr-2 sm:pl-4'
+        hasTrailingControl && 'pr-2'
       )}
       data-slot={slot}
     >
@@ -139,6 +142,9 @@ export function AccountOrgSeatsSection({
     showOwnerSeatRow,
   } = seatState;
   const [capBefore, capAfter] = t.seatsCap(seatCap);
+  const [leadBefore, leadAfter] = entitlement.unlimitedOrgDevs
+    ? t.seatsLead
+    : t.seatsLeadSolo;
   const [armedLicenseId, setArmedLicenseId] = React.useState<string | null>(
     null
   );
@@ -151,47 +157,50 @@ export function AccountOrgSeatsSection({
       )}
       id="seats"
     >
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold tracking-tight">
-            {t.seatsHeading}
-          </h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            {(entitlement.unlimitedOrgDevs ? t.seatsLead : t.seatsLeadSolo)[0]}{' '}
+      <AccountSectionHeader
+        action={
+          canAddSelf && githubUsername ? (
+            <Button
+              className="max-sm:max-w-32"
+              disabled={isInviting}
+              onClick={() => onInviteMember(githubUsername)}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <span className="truncate">
+                {t.addSelf}
+                {githubUsername}
+              </span>
+            </Button>
+          ) : (
+            entitlement.unlimitedOrgDevs &&
+            !githubUsername && (
+              <Button
+                data-slot="link-github-button"
+                disabled={isLinkingGitHub}
+                onClick={onLinkGitHub}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <Link2Icon />
+                {isLinkingGitHub ? t.linkingGitHub : t.linkGitHub}
+              </Button>
+            )
+          )
+        }
+        heading={t.seatsHeading}
+        lead={
+          <>
+            {leadBefore}{' '}
             <code className="font-mono text-xs whitespace-nowrap text-foreground">
               {PLATE_GITHUB_ORG}
             </code>{' '}
-            {(entitlement.unlimitedOrgDevs ? t.seatsLead : t.seatsLeadSolo)[1]}
-          </p>
-        </div>
-        {canAddSelf && githubUsername && (
-          <Button
-            className="shrink-0"
-            disabled={isInviting}
-            onClick={() => onInviteMember(githubUsername)}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            {t.addSelf}
-            {githubUsername}
-          </Button>
-        )}
-        {entitlement.unlimitedOrgDevs && !githubUsername && (
-          <Button
-            className="shrink-0"
-            data-slot="link-github-button"
-            disabled={isLinkingGitHub}
-            onClick={onLinkGitHub}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <Link2Icon />
-            {isLinkingGitHub ? t.linkingGitHub : t.linkGitHub}
-          </Button>
-        )}
-      </div>
+            {leadAfter}
+          </>
+        }
+      />
 
       {entitlement.unlimitedOrgDevs ? (
         <>
@@ -215,7 +224,7 @@ export function AccountOrgSeatsSection({
               />
             </div>
             <Button
-              className="shrink-0"
+              className="shrink-0 sm:min-w-33"
               disabled={isInviting}
               type="submit"
               variant={isPrimaryAction ? 'default' : 'outline'}

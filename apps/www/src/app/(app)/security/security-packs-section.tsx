@@ -7,19 +7,13 @@ import {
   BUSINESS_VERIFY_SUITE_COUNT,
   BUSINESS_VERIFY_SUITES,
 } from '@/app/(app)/account/account-catalog-business';
+import { HAIRLINE_GRID, HAIRLINES } from '@/components/trust-document-layout';
 import { PLATE_VERIFY_DEMO_PR_URL } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { toLinkHref } from '@/lib/withLocale';
 
 import { CHECK_GROUPS, SECURITY_PACKS } from './security-facts';
-import {
-  Code,
-  HAIRLINE_GRID,
-  HAIRLINES,
-  MONO_CHIP,
-  QUIET_LINK,
-  TEXT_LINK,
-} from './security-primitives';
+import { Code, MONO_CHIP, QUIET_LINK, TEXT_LINK } from './security-primitives';
 
 export function PacksAndChecks() {
   return (
@@ -92,8 +86,8 @@ export function PacksAndChecks() {
             </div>
           ))}
         </dl>
-        <div className="flex flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
-          <p className="shrink-0 text-xs font-medium text-foreground tabular-nums">
+        <div className="flex flex-col gap-2 border-t px-4 py-3">
+          <p className="text-xs font-medium text-foreground tabular-nums">
             {BUSINESS_VERIFY_SUITE_COUNT} suites
           </p>
           <ul className="flex flex-wrap gap-1.5">

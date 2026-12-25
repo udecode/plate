@@ -13,6 +13,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import Link from 'next/link';
+import type * as React from 'react';
 
 import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -37,10 +38,7 @@ function SignInConsentNotice({
 }) {
   return (
     <p
-      className={cn(
-        'text-center text-xs leading-relaxed text-muted-foreground',
-        className
-      )}
+      className={cn('text-xs leading-relaxed text-muted-foreground', className)}
     >
       {locale === 'cn' ? (
         <>
@@ -317,14 +315,43 @@ const SIGN_IN_CUES = [
   { icon: PackageIcon, id: 'packs' },
 ] as const;
 
-const CARD_CLASS =
-  'mx-auto mt-4 w-full max-w-[400px] overflow-hidden rounded-xl border bg-card md:mt-8';
-
-function AuthCardHeader({ heading, lead }: { heading: string; lead: string }) {
+function AuthCard({
+  children,
+  heading,
+  lead,
+  locale,
+  notes,
+  ...props
+}: {
+  children: React.ReactNode;
+  heading: string;
+  lead: string;
+  locale: AccountLocale;
+  notes: readonly string[];
+} & Pick<React.ComponentProps<'div'>, 'role'> & { 'data-slot': string }) {
   return (
-    <div className="mb-2 text-center">
-      <h2 className="text-lg font-semibold tracking-tight">{heading}</h2>
-      <p className="mt-1 text-sm text-pretty text-muted-foreground">{lead}</p>
+    <div
+      className="grid overflow-hidden rounded-xl border bg-card md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]"
+      {...props}
+    >
+      <div className="flex flex-col gap-2.5 p-5 md:p-6 lg:p-8">
+        <div className="mb-2.5">
+          <h2 className="text-lg font-semibold tracking-tight">{heading}</h2>
+          <p className="mt-1 text-sm text-pretty text-muted-foreground">
+            {lead}
+          </p>
+        </div>
+        {children}
+        <SignInConsentNotice className="mt-1.5" locale={locale} />
+      </div>
+      <div className="flex flex-col border-t md:border-t-0 md:border-l">
+        <SignInCues locale={locale} />
+        <div className="space-y-1.5 border-t bg-muted/30 px-5 py-4 text-xs leading-relaxed text-pretty text-muted-foreground md:px-3 lg:px-8">
+          {notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -333,12 +360,18 @@ function SignInCues({ locale }: { locale: AccountLocale }) {
   const t = COPY[locale];
 
   return (
-    <ul className="grid grid-cols-3 divide-x border-t text-center text-xs">
+    <ul className="grid flex-1 grid-cols-3 divide-x text-xs lg:text-sm">
       {SIGN_IN_CUES.map(({ icon: Icon, id }) => {
         const [title, detail] = t.signInCues[id];
         return (
-          <li key={id} className="px-1 py-3">
-            <Icon className="mx-auto mb-1.5 size-4 text-muted-foreground" />
+          <li
+            key={id}
+            className="flex flex-col justify-center px-1 py-3.5 max-md:items-center max-md:text-center md:px-3 lg:px-8"
+          >
+            <Icon
+              aria-hidden
+              className="mb-1.5 size-4 text-muted-foreground lg:mb-3 lg:size-5"
+            />
             <div className="font-medium tabular-nums">{title}</div>
             <div className="text-muted-foreground tabular-nums">{detail}</div>
           </li>
@@ -417,28 +450,27 @@ export function AccountSignedOutCard({
   const t = COPY[locale];
 
   return (
-    <div className={CARD_CLASS} data-slot="account-signin-card">
-      <div className="flex flex-col gap-2.5 p-6">
-        <AuthCardHeader heading={t.signInHeading} lead={t.signInLead} />
-        <GitHubButton href={githubSignInHref} locale={locale} />
-        <GoogleButton
-          enabled={providers.google}
-          href={googleSignInHref}
-          locale={locale}
-        />
-        {!providers.google && (
-          <p className="text-center text-xs text-muted-foreground">
-            {t.googleUnavailable}
-          </p>
-        )}
-        <SignInConsentNotice className="mt-1.5" locale={locale} />
-      </div>
-      <SignInCues locale={locale} />
-      <div className="space-y-1.5 border-t bg-muted/30 px-6 py-4 text-xs leading-relaxed text-muted-foreground">
-        {providers.google && <p>{t.signInManagers}</p>}
-        <p>{t.signInFounding}</p>
-      </div>
-    </div>
+    <AuthCard
+      data-slot="account-signin-card"
+      heading={t.signInHeading}
+      lead={t.signInLead}
+      locale={locale}
+      notes={
+        providers.google
+          ? [t.signInManagers, t.signInFounding]
+          : [t.signInFounding]
+      }
+    >
+      <GitHubButton href={githubSignInHref} locale={locale} />
+      <GoogleButton
+        enabled={providers.google}
+        href={googleSignInHref}
+        locale={locale}
+      />
+      {!providers.google && (
+        <p className="text-xs text-muted-foreground">{t.googleUnavailable}</p>
+      )}
+    </AuthCard>
   );
 }
 
@@ -462,26 +494,24 @@ export function AccountErrorCard({
   const t = COPY[locale];
 
   return (
-    <div className={CARD_CLASS} data-slot="account-error-card" role="alert">
-      <div className="flex flex-col gap-2.5 p-6">
-        <AuthCardHeader heading={t.errorHeading} lead={error} />
-        <Button className="w-full" onClick={onRetry} type="button">
-          <RefreshCwIcon />
-          {t.retry}
-        </Button>
-        <GitHubButton
-          href={githubSignInHref}
-          locale={locale}
-          variant="outline"
-        />
-        <GoogleButton
-          enabled={!providersVerified || providers.google}
-          href={googleSignInHref}
-          locale={locale}
-        />
-        <SignInConsentNotice className="mt-1.5" locale={locale} />
-      </div>
-      <SignInCues locale={locale} />
-    </div>
+    <AuthCard
+      data-slot="account-error-card"
+      heading={t.errorHeading}
+      lead={error}
+      locale={locale}
+      notes={[t.signInFounding]}
+      role="alert"
+    >
+      <Button className="w-full" onClick={onRetry} type="button">
+        <RefreshCwIcon />
+        {t.retry}
+      </Button>
+      <GitHubButton href={githubSignInHref} locale={locale} variant="outline" />
+      <GoogleButton
+        enabled={!providersVerified || providers.google}
+        href={googleSignInHref}
+        locale={locale}
+      />
+    </AuthCard>
   );
 }

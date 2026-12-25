@@ -9,8 +9,6 @@ import { ComplianceScope, DeliverySpecs } from './security-compliance-section';
 import { PacksAndChecks } from './security-packs-section';
 import { VendorRecord } from './security-vendor-section';
 
-export { HAIRLINE_GRID } from './security-primitives';
-
 export const SECURITY_SECTIONS: readonly TrustDocumentSection[] = [
   {
     body: <BoundaryMatrix />,

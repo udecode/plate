@@ -1,11 +1,12 @@
 import { XIcon } from 'lucide-react';
 import type * as React from 'react';
 
+import { HAIRLINE_GRID } from '@/components/trust-document-layout';
 import { TRUST_SUBPROCESSORS } from '@/lib/trust-subprocessors';
 import { cn } from '@/lib/utils';
 
 import { STRIPE_SUBPROCESSOR_SCOPE } from './security-facts';
-import { Code, HAIRLINE_GRID, TEXT_LINK } from './security-primitives';
+import { Code, TEXT_LINK } from './security-primitives';
 
 const NOT_HELD = ['SOC 2 Type II', 'ISO 27001', 'HIPAA BAA'] as const;
 

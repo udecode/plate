@@ -140,10 +140,10 @@ export function TrustDocumentRail({
 export function TrustPrintButton() {
   return (
     <Button
-      className="h-8 gap-1.5 px-3 text-xs shadow-none"
+      className="extend-touch-target px-2 text-xs has-[>svg]:px-2"
       size="sm"
       type="button"
-      variant="outline"
+      variant="ghost"
       onClick={() => {
         window.print();
       }}

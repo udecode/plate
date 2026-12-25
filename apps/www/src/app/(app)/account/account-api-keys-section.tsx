@@ -25,7 +25,10 @@ import {
   COPY,
   formatDate,
 } from './account-page-copy';
-import { InlineRevokeConfirm } from './account-section-primitives';
+import {
+  AccountSectionHeader,
+  InlineRevokeConfirm,
+} from './account-section-primitives';
 import { SetupPanel } from './account-setup-panel';
 
 export function AccountApiKeysSection({
@@ -75,27 +78,23 @@ export function AccountApiKeysSection({
       id="keys"
       tabIndex={-1}
     >
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold tracking-tight">
-            {t.keysHeading}
-          </h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            {entitlement.hasPlateVerifyCi ? t.keysLeadVerify : t.keysLead}
-          </p>
-        </div>
-        {!visibleCreatedToken && (
-          <Button
-            aria-expanded={isSetupOpen}
-            onClick={onToggleSetup}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            {isSetupOpen ? t.setupHide : t.setupGuide}
-          </Button>
-        )}
-      </div>
+      <AccountSectionHeader
+        action={
+          !visibleCreatedToken && (
+            <Button
+              aria-expanded={isSetupOpen}
+              onClick={onToggleSetup}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {isSetupOpen ? t.setupHide : t.setupGuide}
+            </Button>
+          )
+        }
+        heading={t.keysHeading}
+        lead={entitlement.hasPlateVerifyCi ? t.keysLeadVerify : t.keysLead}
+      />
       <form
         className="mt-4 flex flex-col gap-2 sm:flex-row"
         onSubmit={onCreateKey}
@@ -138,7 +137,7 @@ export function AccountApiKeysSection({
           </Select>
         )}
         <Button
-          className="shrink-0"
+          className="shrink-0 sm:min-w-33"
           disabled={isCreatingKey}
           type="submit"
           variant={primaryAction === 'create-api-key' ? 'default' : 'outline'}
@@ -182,7 +181,7 @@ export function AccountApiKeysSection({
             return (
               <li
                 key={key.id}
-                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 lg:flex-nowrap lg:py-2 lg:pr-2"
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 pr-2 pl-4 lg:flex-nowrap lg:py-2"
               >
                 <div className="flex min-w-0 flex-1 flex-col gap-x-3 xl:flex-row xl:items-center">
                   <span

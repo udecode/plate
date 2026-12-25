@@ -1,6 +1,7 @@
 import { ArrowRightIcon, ArrowUpRightIcon } from 'lucide-react';
 import Link from 'next/link';
 
+import { HAIRLINE_GRID } from '@/components/trust-document-layout';
 import { PLATE_SALES_EMAIL } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { toLinkHref } from '@/lib/withLocale';
@@ -12,7 +13,7 @@ import {
   INVOICE_HREF,
   VAT_NUMBER,
 } from './security-facts';
-import { HAIRLINE_GRID, QUIET_LINK, TEXT_LINK } from './security-primitives';
+import { QUIET_LINK, TEXT_LINK } from './security-primitives';
 
 const VENDOR_RECORD = [
   { label: 'Legal entity', value: 'UDECODE SRL' },

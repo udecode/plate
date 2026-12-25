@@ -1,17 +1,5 @@
 import type * as React from 'react';
 
-import { cn } from '@/lib/utils';
-
-// Browsers drop backgrounds when printing, so the 1px gaps lose their color.
-// Cell outlines draw the same hairlines on paper.
-export const HAIRLINES =
-  'grid gap-px bg-border print:*:outline print:*:outline-border';
-
-export const HAIRLINE_GRID = cn(
-  HAIRLINES,
-  'overflow-hidden rounded-xl border print:break-inside-avoid'
-);
-
 export const TEXT_LINK =
   'rounded-sm font-medium text-foreground underline decoration-foreground/30 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50';
 

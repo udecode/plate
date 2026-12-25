@@ -121,8 +121,6 @@ const PLITE_ALLOWLISTED_FILES = new Set([
 ]);
 
 const V2_ONLY_FILES = new Set([
-  'apps/www/src/app/(app)/terms/page.tsx',
-  'apps/www/src/app/(app)/privacy/page.tsx',
   'apps/www/src/lib/docs-markdown.ts',
   'apps/www/src/lib/editor-comparison.ts',
   'apps/www/src/lib/editor-comparison-data.ts',
@@ -135,8 +133,6 @@ const V2_ONLY_FILES = new Set([
 const SINGLE_FILES = [
   'apps/www/src/app/(app)/page.tsx',
   'apps/www/src/app/cn/page.tsx',
-  'apps/www/src/app/(app)/terms/page.tsx',
-  'apps/www/src/app/(app)/privacy/page.tsx',
   'apps/www/src/lib/docs-markdown.ts',
   'apps/www/src/lib/editor-comparison.ts',
   'apps/www/src/lib/editor-comparison-data.ts',
@@ -154,7 +150,9 @@ const SCANNED_DIRS = [
   { dir: 'apps/www/src/app/(app)/pricing.md', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/account', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/blocks', ext: /\.(?:ts|tsx)$/u },
+  { dir: 'apps/www/src/app/(app)/privacy', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/security', ext: /\.(?:ts|tsx)$/u },
+  { dir: 'apps/www/src/app/(app)/terms', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/pricing', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/account', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/registry/examples', ext: /-demo\.tsx$/u },
@@ -190,7 +188,10 @@ export const scanPlateBrandText = (file, source) => {
     return [];
   }
   const checkPlite =
-    !PLITE_ALLOWLISTED_FILES.has(file) && !V2_ONLY_FILES.has(file);
+    !PLITE_ALLOWLISTED_FILES.has(file) &&
+    !V2_ONLY_FILES.has(file) &&
+    !file.startsWith('apps/www/src/app/(app)/terms/') &&
+    !file.startsWith('apps/www/src/app/(app)/privacy/');
   const checkCommercial = isCommercialDoc(file);
   const checkBuyerCopy = isCommercialBuyerCopy(file);
   const checkPrelaunch = isPrelaunchGuardedSurface(file);
