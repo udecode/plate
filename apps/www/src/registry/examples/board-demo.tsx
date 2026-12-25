@@ -259,7 +259,7 @@ function BoardEditorView({
             <Toolbar className="gap-0.5">
               <UndoToolbarButton />
               <RedoToolbarButton />
-              <FindToolbarButton className="gap-1.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground">
+              <FindToolbarButton className="gap-1.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground aria-pressed:text-foreground data-[state=on]:text-foreground">
                 <SearchIcon className="size-3.5" />
                 <span>Find</span>
               </FindToolbarButton>
@@ -269,7 +269,7 @@ function BoardEditorView({
             <EditorContainer
               className={
                 isPage
-                  ? 'overflow-hidden [&_[data-dnd-gutter-for]]:hidden [&_[data-slot="context-menu-trigger"]]:h-full [&_[data-slot="context-menu-trigger"]>div]:h-full'
+                  ? 'overflow-hidden has-[[data-slot=find-bar-anchor]]:[&_[data-board-dock="right"]]:top-16 [&_[data-dnd-gutter-for]]:hidden [&_[data-slot="context-menu-trigger"]]:h-full [&_[data-slot="context-menu-trigger"]>div]:h-full'
                   : undefined
               }
             >

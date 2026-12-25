@@ -213,9 +213,19 @@ export const createBoardCamera = ({
       y: rect.top + surface.clientTop,
     };
     if (rect.width === size.width && rect.height === size.height) return;
-    const unmeasured = size.width <= 0 || size.height <= 0;
+    const prev = size;
+    const unmeasured = prev.width <= 0 || prev.height <= 0;
 
     size = { height: rect.height, width: rect.width };
+    if (!unmeasured && size.width > 0 && size.height > 0) {
+      const current = camera();
+
+      setCamera({
+        x: current.x - (size.width - prev.width) / (2 * current.zoom),
+        y: current.y - (size.height - prev.height) / (2 * current.zoom),
+        zoom: current.zoom,
+      });
+    }
     onRefresh(unmeasured && size.width > 0 && size.height > 0);
   };
 

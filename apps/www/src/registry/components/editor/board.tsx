@@ -1502,7 +1502,7 @@ export function BoardGeoElement(
           aria-hidden
           className="pointer-events-none size-full overflow-visible"
           data-board-geo-outline={geo}
-          preserveAspectRatio="none"
+          preserveAspectRatio={geo === 'rectangle' ? undefined : 'none'}
           strokeDasharray={dashArray(element.dash, width)}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -1516,13 +1516,17 @@ export function BoardGeoElement(
               ? paint(element.strokeColor)
               : 'currentColor',
           }}
-          viewBox="0 0 100 100"
+          viewBox={geo === 'rectangle' ? undefined : '0 0 100 100'}
         >
-          {geoOutline(geo, {
-            height: 100,
-            vectorEffect: 'non-scaling-stroke',
-            width: 100,
-          })}
+          {geo === 'rectangle' ? (
+            <rect height="100%" rx={8} width="100%" />
+          ) : (
+            geoOutline(geo, {
+              height: 100,
+              vectorEffect: 'non-scaling-stroke',
+              width: 100,
+            })
+          )}
         </svg>
       </div>
       <div
@@ -1530,7 +1534,7 @@ export function BoardGeoElement(
         style={{
           color:
             element.strokeColor && element.strokeColor !== 'currentColor'
-              ? `color-mix(in oklab, ${paint(element.strokeColor)} 72%, var(--foreground))`
+              ? `color-mix(in oklab, ${paint(element.strokeColor)} 62%, var(--foreground))`
               : undefined,
           opacity: element.opacity,
         }}

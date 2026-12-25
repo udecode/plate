@@ -1,0 +1,18 @@
+---
+id: 2026-12-25-polish-board-demo-pass3
+date: 2026-12-25
+status: draft
+kind: fix
+summary: 'Keep board rectangle corners circular, improve geo label contrast, and refine board-demo polish'
+change: { 'type': 'source', 'date': '2026-12-25', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-25-board-keep-rectangle-corners-circular-439668f5","kind":"fix","migrationNotes":[]} -->
+
+- **`board`**: Render rectangle geo shapes at 1:1 SVG user units (`rx={8}`) so corners stay circular at any aspect ratio, and darken colored geo label text to clear WCAG AA contrast.
+
+<!-- entry: {"id":"2026-12-25-board-demo-find-and-callout-polish","kind":"fix","migrationNotes":[]} -->
+
+- **`board-demo`**: Offset the Full Page style panel below an open Find bar, keep the active Find button label dark, clear the mobile callout ring past the orange arrowhead, and align the highlighter behind "Lock p99 before Fri".
