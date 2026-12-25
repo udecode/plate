@@ -271,6 +271,7 @@ export const plateUiInvariantSteps = [
     fix: "Fix the reported pricing/account state-owner, CN/skills parity, ga-cutover coverage, or api/ contract drift and rerun pnpm check pricing-launch-invariants (or debug with bun --cwd apps/www scripts/pricing-launch-invariants.ts --case='<id>')",
     affected: runsScript(
       'apps/www/scripts/pricing-launch-invariants.ts',
+      'apps/www/scripts/pricing-launch-invariants/',
       'apps/www/src/app/(app)/account/',
       'apps/www/src/app/(app)/pricing/',
       'apps/www/src/app/(app)/pricing.md/',

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -11,8 +10,9 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 
 import { lineIdentity } from './finding-baseline.mjs';
-import { privatePaths } from './private-files.mjs';
+import { privatePaths, resolveGitCommonDirFs } from './private-files.mjs';
 import {
+  auditRegistryReactSource,
   collectNoMemoLineRanges,
   copiedUiRoot,
   registryHooksRoot,
@@ -21,8 +21,26 @@ import {
 export const COMPILER_BAILOUT = 'react-compiler-bailout';
 
 const exactReactVersion = '19.2.8';
+const CONTRACT_CACHE_SCHEMA_VERSION = 2;
 const TEST_FILE_RE =
   /(?:\.(?:spec|test)\.[cm]?[jt]sx?|-test-support\.[cm]?[jt]sx?)$/u;
+
+let cachedCompilerVersions = null;
+const readReactCompilerVersions = (repoRoot) => {
+  if (cachedCompilerVersions) return cachedCompilerVersions;
+  const rootRequire = createRequire(resolve(repoRoot, 'package.json'));
+  const platePkg = resolve(repoRoot, 'packages/platejs/package.json');
+  const babelRequire = existsSync(platePkg)
+    ? createRequire(platePkg)
+    : rootRequire;
+  const babelVersion =
+    babelRequire('@babel/core/package.json').version ?? 'unknown';
+  const compilerVersion =
+    rootRequire('babel-plugin-react-compiler/package.json').version ??
+    'unknown';
+  cachedCompilerVersions = { babelVersion, compilerVersion };
+  return cachedCompilerVersions;
+};
 
 let cachedCompilerRuntime = null;
 const loadReactCompilerRuntime = (repoRoot) => {
@@ -34,33 +52,45 @@ const loadReactCompilerRuntime = (repoRoot) => {
     : rootRequire;
   const babel = babelRequire('@babel/core');
   const compiler = rootRequire('babel-plugin-react-compiler');
-  const babelVersion = babel.version ?? 'unknown';
-  const compilerVersion =
-    rootRequire('babel-plugin-react-compiler/package.json').version ??
-    'unknown';
+  const { babelVersion, compilerVersion } = readReactCompilerVersions(repoRoot);
   cachedCompilerRuntime = { babel, babelVersion, compiler, compilerVersion };
   return cachedCompilerRuntime;
 };
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
-const resolveBailoutCachePath = (repoRoot) => {
-  try {
-    const common = execFileSync(
-      'git',
-      ['rev-parse', '--path-format=absolute', '--git-common-dir'],
-      { cwd: repoRoot, encoding: 'utf-8' }
-    ).trim();
-    if (common) {
-      return resolve(common, 'plate-cache/react-compiler-bailouts.json');
-    }
-  } catch {
-    // Fall back to workspace node_modules cache outside git checkouts.
+const isBailoutTarget = (file) =>
+  (file.startsWith(copiedUiRoot) || file.startsWith(registryHooksRoot)) &&
+  !TEST_FILE_RE.test(file);
+
+const resolveContractCachePath = (repoRoot) => {
+  const common = resolveGitCommonDirFs(repoRoot);
+  if (common) {
+    return resolve(common, 'plate-cache/react-compiler-contract.json');
   }
   return resolve(
     repoRoot,
-    'node_modules/.cache/plate-react-compiler-bailouts.json'
+    'node_modules/.cache/plate-react-compiler-contract.json'
   );
+};
+
+let cachedAnalyzerHashes = null;
+const readAnalyzerHashes = () => {
+  if (cachedAnalyzerHashes) return cachedAnalyzerHashes;
+  const astHash = sha256(
+    readFileSync(
+      resolve(import.meta.dirname, 'react-compiler-contract-ast.mjs'),
+      'utf-8'
+    )
+  );
+  const bailoutHash = sha256(
+    readFileSync(
+      resolve(import.meta.dirname, 'react-compiler-contract-bailouts.mjs'),
+      'utf-8'
+    )
+  );
+  cachedAnalyzerHashes = { astHash, bailoutHash };
+  return cachedAnalyzerHashes;
 };
 
 export function auditReactCompilerBailouts(
@@ -68,10 +98,7 @@ export function auditReactCompilerBailouts(
   file = 'fixture.tsx',
   repoRoot = resolve(import.meta.dirname, '../..')
 ) {
-  if (
-    (!file.startsWith(copiedUiRoot) && !file.startsWith(registryHooksRoot)) ||
-    TEST_FILE_RE.test(file)
-  ) {
+  if (!isBailoutTarget(file)) {
     return [];
   }
   const optOutRanges = collectNoMemoLineRanges(source, file);
@@ -145,70 +172,160 @@ export function auditReactCompilerBailouts(
   return issues;
 }
 
+const readContractCache = (cachePath, versions, hashes) => {
+  try {
+    const raw = JSON.parse(readFileSync(cachePath, 'utf-8'));
+    if (
+      raw?.schemaVersion === CONTRACT_CACHE_SCHEMA_VERSION &&
+      raw?.files &&
+      typeof raw.files === 'object'
+    ) {
+      return {
+        astValid: raw.astHash === hashes.astHash,
+        bailoutValid:
+          raw.bailoutHash === hashes.bailoutHash &&
+          raw.babelVersion === versions.babelVersion &&
+          raw.compilerVersion === versions.compilerVersion,
+        files: raw.files,
+      };
+    }
+  } catch {
+    // Seed bailouts from legacy v1 cache when upgrading to avoid a one-time cold Babel rebuild.
+    try {
+      const legacyPath = cachePath.replace(
+        'react-compiler-contract.json',
+        'react-compiler-bailouts.json'
+      );
+      if (legacyPath !== cachePath && existsSync(legacyPath)) {
+        const legacy = JSON.parse(readFileSync(legacyPath, 'utf-8'));
+        if (
+          legacy?.babelVersion === versions.babelVersion &&
+          legacy?.compilerVersion === versions.compilerVersion &&
+          legacy?.files &&
+          typeof legacy.files === 'object'
+        ) {
+          const seeded = {};
+          for (const [file, entry] of Object.entries(legacy.files)) {
+            if (entry?.sha256 && Array.isArray(entry.issues)) {
+              seeded[file] = {
+                bailoutIssues: entry.issues,
+                sha256: entry.sha256,
+              };
+            }
+          }
+          return { astValid: false, bailoutValid: true, files: seeded };
+        }
+      }
+    } catch {
+      // Cache miss or corrupt cache rebuilds cleanly below.
+    }
+  }
+  return { astValid: false, bailoutValid: false, files: {} };
+};
+
+const writeContractCache = (cachePath, payload) => {
+  try {
+    mkdirSync(dirname(cachePath), { recursive: true });
+    const tmp = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(payload)}\n`);
+    renameSync(tmp, cachePath);
+  } catch {
+    // Cache persistence is best-effort; audit results remain authoritative.
+  }
+};
+
+export function auditCachedRegistryContract(
+  registryFiles,
+  repoRoot,
+  { partial = false } = {}
+) {
+  if (registryFiles.length === 0) {
+    return { bailoutIssues: [], registryIssues: [] };
+  }
+  const bailoutTargets = registryFiles.filter(isBailoutTarget);
+  const hidden =
+    bailoutTargets.length > 0
+      ? privatePaths(repoRoot, bailoutTargets)
+      : new Set();
+  const publicBailoutTargets = new Set(
+    bailoutTargets.filter((file) => !hidden.has(file))
+  );
+
+  const versions = readReactCompilerVersions(repoRoot);
+  const hashes = readAnalyzerHashes();
+  const cachePath = resolveContractCachePath(repoRoot);
+  const cache = readContractCache(cachePath, versions, hashes);
+
+  let dirty = !cache.astValid || !cache.bailoutValid;
+  const registryIssues = [];
+  const bailoutIssues = [];
+  const nextFiles = partial ? { ...cache.files } : {};
+
+  for (const file of registryFiles) {
+    const source = readFileSync(resolve(repoRoot, file), 'utf-8');
+    const hash = sha256(source);
+    const hit = cache.files[file];
+    const sameSource = hit?.sha256 === hash;
+    const needsBailout = publicBailoutTargets.has(file);
+
+    let fileAstIssues;
+    if (sameSource && cache.astValid && Array.isArray(hit.astIssues)) {
+      fileAstIssues = hit.astIssues;
+    } else {
+      fileAstIssues = auditRegistryReactSource(source, file);
+      dirty = true;
+    }
+    registryIssues.push(...fileAstIssues);
+
+    let fileBailoutIssues;
+    if (needsBailout) {
+      if (
+        sameSource &&
+        cache.bailoutValid &&
+        Array.isArray(hit.bailoutIssues)
+      ) {
+        fileBailoutIssues = hit.bailoutIssues;
+      } else {
+        fileBailoutIssues = auditReactCompilerBailouts(source, file, repoRoot);
+        dirty = true;
+      }
+      bailoutIssues.push(...fileBailoutIssues);
+    } else if (
+      sameSource &&
+      cache.bailoutValid &&
+      Array.isArray(hit.bailoutIssues)
+    ) {
+      fileBailoutIssues = hit.bailoutIssues;
+    }
+
+    nextFiles[file] =
+      fileBailoutIssues === undefined
+        ? { astIssues: fileAstIssues, sha256: hash }
+        : {
+            astIssues: fileAstIssues,
+            bailoutIssues: fileBailoutIssues,
+            sha256: hash,
+          };
+  }
+
+  if (dirty) {
+    writeContractCache(cachePath, {
+      ...hashes,
+      ...versions,
+      files: nextFiles,
+      schemaVersion: CONTRACT_CACHE_SCHEMA_VERSION,
+    });
+  }
+  return { bailoutIssues, registryIssues };
+}
+
 export function auditCachedRegistryBailouts(
   registryFiles,
   repoRoot,
   { partial = false } = {}
 ) {
-  const targets = registryFiles.filter(
-    (file) =>
-      (file.startsWith(copiedUiRoot) || file.startsWith(registryHooksRoot)) &&
-      !TEST_FILE_RE.test(file)
-  );
-  if (targets.length === 0) return [];
-  const hidden = privatePaths(repoRoot, targets);
-  const publicTargets = targets.filter((file) => !hidden.has(file));
-  if (publicTargets.length === 0) return [];
-
-  const { babelVersion, compilerVersion } = loadReactCompilerRuntime(repoRoot);
-  const cachePath = resolveBailoutCachePath(repoRoot);
-  let cache = { babelVersion, compilerVersion, files: {} };
-  try {
-    const raw = JSON.parse(readFileSync(cachePath, 'utf-8'));
-    if (
-      raw?.babelVersion === babelVersion &&
-      raw?.compilerVersion === compilerVersion &&
-      raw?.files &&
-      typeof raw.files === 'object'
-    ) {
-      cache = raw;
-    }
-  } catch {
-    // Cache miss or corrupt cache rebuilds cleanly below.
-  }
-
-  let dirty = false;
-  const issues = [];
-  const nextFiles = partial ? { ...cache.files } : {};
-  for (const file of publicTargets) {
-    const source = readFileSync(resolve(repoRoot, file), 'utf-8');
-    const hash = sha256(source);
-    const hit = cache.files[file];
-    if (hit && hit.sha256 === hash && Array.isArray(hit.issues)) {
-      nextFiles[file] = hit;
-      issues.push(...hit.issues);
-    } else {
-      const fileIssues = auditReactCompilerBailouts(source, file, repoRoot);
-      nextFiles[file] = { issues: fileIssues, sha256: hash };
-      issues.push(...fileIssues);
-      dirty = true;
-    }
-  }
-
-  if (dirty) {
-    try {
-      mkdirSync(dirname(cachePath), { recursive: true });
-      const tmp = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
-      writeFileSync(
-        tmp,
-        `${JSON.stringify({ babelVersion, compilerVersion, files: nextFiles })}\n`
-      );
-      renameSync(tmp, cachePath);
-    } catch {
-      // Cache persistence is best-effort; audit results remain authoritative.
-    }
-  }
-  return issues;
+  return auditCachedRegistryContract(registryFiles, repoRoot, { partial })
+    .bailoutIssues;
 }
 
 export function auditReactCompilerTextContract({

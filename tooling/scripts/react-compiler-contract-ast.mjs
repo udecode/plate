@@ -1,4 +1,4 @@
-import { parse } from '@babel/parser';
+import { createRequire } from 'node:module';
 
 import { lineIdentity } from './finding-baseline.mjs';
 
@@ -39,6 +39,15 @@ const handleCalls = new Set([
   'useOptionalEditor',
 ]);
 
+let cachedBabelParse = null;
+const getBabelParse = () => {
+  if (!cachedBabelParse) {
+    const require = createRequire(import.meta.url);
+    cachedBabelParse = require('@babel/parser').parse;
+  }
+  return cachedBabelParse;
+};
+
 const isRenderFunctionName = (name) =>
   /^[A-Z]/.test(name) || /^use[A-Z]/.test(name);
 
@@ -46,7 +55,7 @@ const isStoreHook = (name) => /^use\w*Store$/.test(name ?? '');
 const isStaticRenderer = (file) => file.endsWith('-static.tsx');
 
 export const parseReactSource = (source, file) =>
-  parse(source, {
+  getBabelParse()(source, {
     errorRecovery: false,
     plugins: ['decorators-legacy', 'importAttributes', 'jsx', 'typescript'],
     sourceFilename: file,
@@ -75,13 +84,11 @@ export const unwrapExpression = (node) => {
 
   while (
     current &&
-    [
-      'TSAsExpression',
-      'TSInstantiationExpression',
-      'TSNonNullExpression',
-      'TSSatisfiesExpression',
-      'TypeCastExpression',
-    ].includes(current.type)
+    (current.type === 'TSAsExpression' ||
+      current.type === 'TSInstantiationExpression' ||
+      current.type === 'TSNonNullExpression' ||
+      current.type === 'TSSatisfiesExpression' ||
+      current.type === 'TypeCastExpression')
   ) {
     current = current.expression;
   }
@@ -93,8 +100,10 @@ export const walk = (node, visit) => {
   if (!node || typeof node !== 'object') return;
   if (typeof node.type === 'string') visit(node);
 
-  for (const [key, value] of Object.entries(node)) {
+  for (const key in node) {
     if (skippedKeys.has(key)) continue;
+    const value = node[key];
+    if (!value || typeof value !== 'object') continue;
     if (Array.isArray(value)) {
       for (const child of value) walk(child, visit);
     } else {
@@ -163,23 +172,12 @@ const chainOf = (expression) => {
   return { called, names };
 };
 
-const createHandleExpander = (ast) => {
+const createHandleExpander = (declarations) => {
   const chains = new Map();
-  const declarations = [];
   const expand = (names) => [
     ...(chains.get(names[0]) ?? names.slice(0, 1)),
     ...names.slice(1),
   ];
-
-  walk(ast, (node) => {
-    if (
-      node.type === 'VariableDeclarator' &&
-      node.init &&
-      !functionTypes.has(unwrapExpression(node.init).type)
-    ) {
-      declarations.push(node);
-    }
-  });
 
   let changed = true;
   while (changed) {
@@ -267,8 +265,10 @@ const visitRender = (node, onCall) => {
       }
     }
   }
-  for (const [key, value] of Object.entries(node)) {
-    if (!skippedKeys.has(key)) visitRender(value, onCall);
+  for (const key in node) {
+    if (skippedKeys.has(key)) continue;
+    const value = node[key];
+    if (value && typeof value === 'object') visitRender(value, onCall);
   }
 };
 
@@ -295,10 +295,10 @@ const topLevelFunctions = (ast) =>
     });
   });
 
-const auditRenderStateReads = (ast, source, file) => {
+const auditRenderStateReads = (ast, source, file, handleDeclarations) => {
   if (isStaticRenderer(file)) return [];
 
-  const expand = createHandleExpander(ast);
+  const expand = createHandleExpander(handleDeclarations);
   const functions = topLevelFunctions(ast);
   const readingHelpers = new Map();
   const readOf = (call) => {
@@ -357,13 +357,37 @@ const auditRenderStateReads = (ast, source, file) => {
 export function auditRegistryReactSource(source, file = 'fixture.tsx') {
   if (!file.startsWith(registryRoot)) return [];
 
+  const hasUnicodeEscape = source.includes('\\u');
+  const mayHaveMemo =
+    hasUnicodeEscape || (source.includes('memo') && source.includes('react'));
+  const mayHaveDisplayName = hasUnicodeEscape || source.includes('displayName');
+  const checkStateReads =
+    file.startsWith(copiedUiRoot) && !isStaticRenderer(file);
+  const mayHaveStateRead =
+    checkStateReads &&
+    (hasUnicodeEscape ||
+      source.includes('read') ||
+      (source.includes('plugin') && source.includes('api')) ||
+      source.includes('get'));
+
+  if (!mayHaveMemo && !mayHaveDisplayName && !mayHaveStateRead) {
+    return [];
+  }
+
   const ast = parseReactSource(source, file);
   const namespaces = new Set();
   const memoBindings = new Set();
   const variableDeclarations = [];
+  const handleDeclarations = [];
+  const callNodes = [];
+  const displayNameNodes = [];
 
   walk(ast, (node) => {
-    if (node.type === 'ImportDeclaration' && node.source.value === 'react') {
+    if (
+      mayHaveMemo &&
+      node.type === 'ImportDeclaration' &&
+      node.source.value === 'react'
+    ) {
       for (const specifier of node.specifiers) {
         if (
           specifier.type === 'ImportDefaultSpecifier' ||
@@ -378,41 +402,61 @@ export function auditRegistryReactSource(source, file = 'fixture.tsx') {
           memoBindings.add(specifier.local.name);
         }
       }
+      return;
     }
+
+    if (node.type === 'VariableDeclarator' && node.init) {
+      if (mayHaveMemo && node.id.type === 'Identifier') {
+        variableDeclarations.push(node);
+      }
+      if (
+        mayHaveStateRead &&
+        !functionTypes.has(unwrapExpression(node.init).type)
+      ) {
+        handleDeclarations.push(node);
+      }
+      return;
+    }
+
+    if (mayHaveMemo && node.type === 'CallExpression') {
+      callNodes.push(node);
+      return;
+    }
+
     if (
-      node.type === 'VariableDeclarator' &&
-      node.id.type === 'Identifier' &&
-      node.init
+      mayHaveDisplayName &&
+      node.type === 'AssignmentExpression' &&
+      getMemberName(unwrapExpression(node.left)) === 'displayName'
     ) {
-      variableDeclarations.push(node);
+      displayNameNodes.push(node);
     }
   });
 
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const declaration of variableDeclarations) {
-      const init = unwrapExpression(declaration.init);
-      if (init?.type === 'Identifier' && namespaces.has(init.name)) {
-        changed ||= !namespaces.has(declaration.id.name);
-        namespaces.add(declaration.id.name);
-      }
-      if (
-        (init?.type === 'Identifier' && memoBindings.has(init.name)) ||
-        (init?.type === 'MemberExpression' &&
-          getMemberName(init) === 'memo' &&
-          unwrapExpression(init.object)?.type === 'Identifier' &&
-          namespaces.has(unwrapExpression(init.object).name))
-      ) {
-        changed ||= !memoBindings.has(declaration.id.name);
-        memoBindings.add(declaration.id.name);
+  const issues = [];
+  if (mayHaveMemo && (namespaces.size > 0 || memoBindings.size > 0)) {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const declaration of variableDeclarations) {
+        const init = unwrapExpression(declaration.init);
+        if (init?.type === 'Identifier' && namespaces.has(init.name)) {
+          changed ||= !namespaces.has(declaration.id.name);
+          namespaces.add(declaration.id.name);
+        }
+        if (
+          (init?.type === 'Identifier' && memoBindings.has(init.name)) ||
+          (init?.type === 'MemberExpression' &&
+            getMemberName(init) === 'memo' &&
+            unwrapExpression(init.object)?.type === 'Identifier' &&
+            namespaces.has(unwrapExpression(init.object).name))
+        ) {
+          changed ||= !memoBindings.has(declaration.id.name);
+          memoBindings.add(declaration.id.name);
+        }
       }
     }
-  }
 
-  const issues = [];
-  walk(ast, (node) => {
-    if (node.type === 'CallExpression') {
+    for (const node of callNodes) {
       const callee = unwrapExpression(node.callee);
       const isMemoBinding =
         callee?.type === 'Identifier' && memoBindings.has(callee.name);
@@ -436,23 +480,22 @@ export function auditRegistryReactSource(source, file = 'fixture.tsx') {
         );
       }
     }
+  }
 
-    if (
-      node.type === 'AssignmentExpression' &&
-      getMemberName(unwrapExpression(node.left)) === 'displayName'
-    ) {
-      issues.push(
-        createIssue(
-          file,
-          node,
-          'copied registry components must use named functions instead of displayName assignments'
-        )
-      );
-    }
-  });
+  for (const node of displayNameNodes) {
+    issues.push(
+      createIssue(
+        file,
+        node,
+        'copied registry components must use named functions instead of displayName assignments'
+      )
+    );
+  }
 
-  if (file.startsWith(copiedUiRoot)) {
-    issues.push(...auditRenderStateReads(ast, source, file));
+  if (mayHaveStateRead) {
+    issues.push(
+      ...auditRenderStateReads(ast, source, file, handleDeclarations)
+    );
   }
 
   return issues;

@@ -87,6 +87,7 @@ export const steps = [
         'apps/www/scripts/build-component-props.mts',
         'apps/www/scripts/check-docs-color-reads.mts',
         'apps/www/scripts/check-docs-source-parity.mts',
+        'apps/www/scripts/docs-source-parity/',
         'apps/www/scripts/css-reads.mts',
         'apps/www/scripts/prepare-www-build.mjs',
         'apps/www/scripts/registry-cache.mjs',

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -17,12 +17,17 @@ import {
 } from './react-compiler-contract-ast.mjs';
 import {
   auditCachedRegistryBailouts,
+  auditCachedRegistryContract,
   auditReactCompilerBailouts,
   auditReactCompilerTextContract,
   COMPILER_BAILOUT,
 } from './react-compiler-contract-bailouts.mjs';
 
-export { auditReactCompilerBailouts, auditRegistryReactSource };
+export {
+  auditCachedRegistryBailouts,
+  auditReactCompilerBailouts,
+  auditRegistryReactSource,
+};
 
 const repoRoot = resolve(import.meta.dirname, '../..');
 const BASELINE = 'tooling/scripts/check-react-compiler-contract-baseline.json';
@@ -32,6 +37,21 @@ const skippedManifestRoots = [
   // Isolated non-workspace @0no-co/react-tla harness intentionally pinning React 19.3.1 alongside workspace 19.2.8.
   'tooling/formal/',
 ];
+
+const walkRegistryTsFiles = (dir, relBase, out = []) => {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const nextRel = `${relBase}/${entry.name}`;
+    const full = resolve(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules') continue;
+      walkRegistryTsFiles(full, nextRel, out);
+    } else if (entry.isFile() && /\.tsx?$/u.test(entry.name)) {
+      out.push(nextRel);
+    }
+  }
+  return out;
+};
 
 const collectFiles = (...args) => {
   try {
@@ -87,20 +107,14 @@ const collectFiles = (...args) => {
 };
 
 function auditReactCompilerContract() {
-  const registryFiles = collectFiles(
-    'apps/www/src/registry',
-    '-g',
-    '*.ts',
-    '-g',
-    '*.tsx'
+  const registryFiles = walkRegistryTsFiles(
+    resolve(repoRoot, 'apps/www/src/registry'),
+    'apps/www/src/registry'
+  ).sort((a, b) => a.localeCompare(b));
+  const { bailoutIssues, registryIssues } = auditCachedRegistryContract(
+    registryFiles,
+    repoRoot
   );
-  const registryIssues = registryFiles.flatMap((file) =>
-    auditRegistryReactSource(
-      readFileSync(resolve(repoRoot, file), 'utf-8'),
-      file
-    )
-  );
-  const bailoutIssues = auditCachedRegistryBailouts(registryFiles, repoRoot);
   const manifestFiles = collectFiles('-g', 'package.json').filter(
     (file) => !skippedManifestRoots.some((root) => file.startsWith(root))
   );
@@ -167,15 +181,11 @@ function resolveScopedRegistryFiles(explicitFiles) {
 export function auditScopedRegistryFiles(explicitFiles) {
   const scopedFiles = resolveScopedRegistryFiles(explicitFiles);
   if (scopedFiles === null) return null;
-  const registryIssues = scopedFiles.flatMap((file) =>
-    auditRegistryReactSource(
-      readFileSync(resolve(repoRoot, file), 'utf-8'),
-      file
-    )
+  const { bailoutIssues, registryIssues } = auditCachedRegistryContract(
+    scopedFiles,
+    repoRoot,
+    { partial: true }
   );
-  const bailoutIssues = auditCachedRegistryBailouts(scopedFiles, repoRoot, {
-    partial: true,
-  });
   return {
     fileCount: scopedFiles.length,
     issues: [...registryIssues, ...bailoutIssues],
