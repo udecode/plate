@@ -570,16 +570,10 @@ editor.update((tx) => {
 });
 ```
 
-Wrap a transaction-only plugin method with `txOnly(...)`. TypeScript omits
-it from direct update groups, and dynamic direct dispatch rejects it at runtime.
-
-Wrap a method whose arguments hold locations with `txLocate(locate, method)`,
-using `locateAt(index, ...keys)` for an options argument, a method whose
-arguments hold no location with `txLocate(false, method)`, and a method that
-only moves the selection with `txSelection(method)`. [Plugin
-Methods](/docs/plugin-methods#place-locations-under-suggestions) says when
-these declarations apply under suggestions and [which root they run
-in](/docs/plugin-methods#run-in-the-targets-root).
+Commands executed inside `editor.update((tx) => tx.run(Command, input))`
+inherit the caller's view or selection root unless an explicit root-scoped
+target is passed. See [Plugin Methods](/docs/plugin-methods#target-roots-and-suggestions)
+for root targeting and suggestions behavior.
 
 ## Immutable node and location utilities
 

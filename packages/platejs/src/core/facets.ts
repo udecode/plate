@@ -142,7 +142,6 @@ export type PluginShortcutHandler = (
 export interface PluginShortcutSpec {
   readonly handler?: PluginShortcutHandler;
   readonly keys?: string | readonly string[] | null;
-  readonly preventDefault?: boolean;
   readonly priority?: number;
   readonly readOnly?: boolean;
 }

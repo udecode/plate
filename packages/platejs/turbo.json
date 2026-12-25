@@ -2600,6 +2600,7 @@
         "test:partition:docx-export",
         "test:partition:docx-import",
         "test:partition:docx-paste",
+        "test:partition:dom",
         "test:partition:e2ee-vault",
         "test:partition:edge-crypto",
         "test:partition:edge-zip",
@@ -3773,6 +3774,27 @@
         "test/docx/paste-*",
         "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html"
       ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:dom": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:react",
+        "source-hash:test-harness"
+      ],
+      "inputs": ["src/dom/**", "test/dom/**", "test/dom.*", "test/dom-*"],
       "env": [
         "BENCH_MEASURE",
         "CI",

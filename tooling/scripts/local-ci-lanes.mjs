@@ -114,7 +114,6 @@ const PACKAGES_STEPS = new Set([
   'cli-test',
   'clipboard-invariants',
   'combobox-invariants',
-  'commands-invariants',
   'comments-invariants',
   'composing-gate-invariants',
   'consumer-bundle-packages',

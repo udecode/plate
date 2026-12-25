@@ -15,17 +15,17 @@ export interface KeymapEntry {
   readonly shortcuts: Readonly<Record<string, PluginShortcutBinding>>;
 }
 
-const VALID_SPEC = /^(?:handler|keys|preventDefault|priority|readOnly|target)$/;
+const VALID_SPEC = /^(?:handler|keys|priority|readOnly)$/;
 const MOD_ORDER = ['Mod', 'Meta', 'Ctrl', 'Alt', 'Shift'];
-const MODS =
+export const SHORT_MODS =
   /*#__PURE__*/
   parsePairs(
-    'alt:Alt cmd:Meta command:Meta control:Ctrl ctrl:Ctrl meta:Meta mod:Mod opt:Alt option:Alt shift:Shift'
+    'alt:Alt cmd:Meta command:Meta control:Ctrl ctl:Ctrl ctrl:Ctrl meta:Meta mod:Mod opt:Alt option:Alt shift:Shift win:Meta windows:Meta'
   );
-const ALIASES =
+export const SHORT_KEY_ALIASES =
   /*#__PURE__*/
   parsePairs(
-    'del:delete down:arrowdown esc:escape left:arrowleft return:enter right:arrowright up:arrowup'
+    "add:+ backquote:` backslash:\\ bracketleft:[ bracketright:] comma:, del:delete down:arrowdown equal:= esc:escape ins:insert left:arrowleft minus:- period:. plus:+ quote:' return:enter right:arrowright semicolon:; slash:/ spacebar:space up:arrowup"
   );
 
 /** Normalizes a shortcut combo to canonical Mod+Alt+Shift+<key> form. */
@@ -45,16 +45,17 @@ export function normalizeShortcutCombo(
   const low = rawKey === ' ' ? rawKey : rawKey.trim().toLowerCase();
   const mods = new Set<string>();
   for (const raw of parts) {
-    const mod = MODS[raw.trim().toLowerCase()];
+    const mod = SHORT_MODS[raw.trim().toLowerCase()];
     if (!mod || mods.has(mod)) {
       fail(`${mod ? 'Duplicate' : 'Unknown'} modifier "${raw}" in "${combo}"`);
     }
     mods.add(mod);
   }
-  if (!low || MODS[low]) fail(`malformed shortcut "${combo}"`);
-  return [...MOD_ORDER.filter((m) => mods.has(m)), ALIASES[low] ?? low].join(
-    '+'
-  );
+  if (!low || SHORT_MODS[low]) fail(`malformed shortcut "${combo}"`);
+  return [
+    ...MOD_ORDER.filter((m) => mods.has(m)),
+    SHORT_KEY_ALIASES[low] ?? low,
+  ].join('+');
 }
 
 /** Compiles merged, precedence-ordered shortcut entries into a frozen read-only lookup map. */

@@ -156,7 +156,7 @@ sync opening), Plate rolls back the draft and publishes no commit.
 of throwing. Unexpected faults such as `TypeError` are not refusals; they roll
 back the draft and rethrow.
 
-Use `updateResult(editor, fn, policy?)` when a caller needs to distinguish
+Use `updateResult(editor, fn)` or `updateResult(editor, meta, fn)` when a caller needs to distinguish
 `committed`, `unchanged`, and `refused` outcomes without firing UI refusal
 listeners:
 
@@ -173,46 +173,34 @@ if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
 }
 ```
 
-Use `editor.can(fn)` to preflight availability before enabling a control or
-opening a dialog. It runs an isolated dry run through corrections, schema
-admission, and pure admission checks without committing, mutating live state, or
-notifying listeners. It works inside `useEditorSelector(...)`, catches only
-editor refusals (`EditorRefusalError`, schema admission, and read-only
-refusals), and rethrows programming errors. Pass pure transaction callbacks
-only.
+Use `editor.can(fn)` or `canCommand(editor, command, ...input)` to preflight
+availability before enabling a control or opening a dialog. Both run an isolated
+dry run through corrections, schema admission, and pure admission checks without
+committing, mutating live state, or notifying listeners. `editor.can(fn)` works
+inside `useEditorSelector(...)`, catches only editor refusals
+(`EditorRefusalError`, schema admission, and read-only refusals), and rethrows
+programming errors. Pass pure transaction callbacks only.
 
 ```ts title="preflight.ts" showLineNumbers
-import { InsertBreak, toggleMark } from 'platejs';
+import { InsertBreak, canCommand, toggleMark } from 'platejs';
 
-const canBreak = editor.can((tx) => tx.run(InsertBreak));
+const canBreak = canCommand(editor, InsertBreak);
 const canBold = editor.can((tx) => {
   toggleMark(tx, 'bold');
 });
 ```
 
-### Place locations under suggestions
+### Target roots and suggestions
 
-The review tree keeps pending [suggestions](/docs/suggestion) inside the
-edited document. It runs commands and plugin update methods on the proposed
-document, the one with every pending suggestion accepted, and records the
-result back as suggestions. A parameterized `defineCommand<Input>` must declare
-`locate` (or `locate: false`) or `selection: true` at compile time, and an
-update method that takes arguments must wrap in `txLocate`, `txSelection`, or
-`txOnly`. A void command or parameterless update method needs no location
-declaration because the editor places the selection itself. Plate's built-in
-commands and plugins declare theirs.
-
-<Callout type="info">
-  `SuggestionKit` does not run commands on the review tree. There,
-  commands use the view's coordinates, as [Authored
-  changes](/docs/authored-changes#configure-a-view) describes, and the
-  declarations have no effect.
-</Callout>
-
-A command receives `(tx, input)` and runs inside the active transaction:
+Commands execute inside the active transaction (`tx`) and inherit the caller's
+view or selection root when no explicit target is passed. When you pass an
+explicit `at` location that carries its root (such as a node key, a live node,
+or a root-scoped point or range), the transaction targets that root. Under
+[Authored changes](/docs/authored-changes#configure-a-view) and
+`SuggestionKit`, commands operate in the active view's coordinates.
 
 ```ts title="clear-highlight.ts" showLineNumbers
-import { defineCommand, type Location, nodesUnset } from 'platejs';
+import { type Editor, type Location, defineCommand, nodesUnset } from 'platejs';
 
 export const clearHighlight = defineCommand<{ at?: Location } | undefined>(
   'highlight.clear',
@@ -225,89 +213,15 @@ export const clearHighlight = defineCommand<{ at?: Location } | undefined>(
     return true;
   }
 );
-```
-
-A point lands where typing there would land, and a range leaves the stored
-content at its edges out. A path lands on its node's path, and a node or node
-key stays as given. Declare `locate: false` when the input holds no location,
-or `selection: true` for a command that only moves the selection. A
-`selection: true` command runs on the stored document and checks before applying
-its spec, so any content write throws and never commits even if a caller catches
-the error inside a transaction.
-
-Update methods declare the same choices with `txLocate`, `locateAt`, and
-`txSelection`:
-
-```ts title="highlight-plugin.ts" showLineNumbers
-import {
-  definePlugin,
-  locateAt,
-  txLocate,
-  txSelection,
-  type Location, marksAdd, nodesUnset, selectionCollapse } from 'platejs';
-
-export const HighlightPlugin = definePlugin({ key: 'highlight', build() { return []; } });
-```
-
-| Helper | Use it for |
-| --- | --- |
-| `txLocate(locate, method)` | A method whose arguments hold locations. `locate(args, place)` returns the arguments with each location placed, or `null` to do nothing. |
-| `locateAt(index, ...keys)` | A `locate` for an options argument at `index` whose targets sit under `keys`, `at` by default. |
-| `txLocate(false, method)` | A method whose arguments hold no location. |
-| `txSelection(method)` | A method that only moves the selection. It runs on the stored document and throws if it changes content. |
-| `txOnly(method)` | A control that only changes the active transaction, such as `tx.history.merge()`. Call it on `tx`. |
-
-On the review tree, the editor places a method's arguments in the proposed
-document when a call on the editor comes from outside a command or another
-update method. A call made inside one, such as from a method's body, a command handler
-or an input rule, already reads the proposed document, so its arguments stay as
-given. Either way, when `locate` places a node key the proposed document hides,
-the method does nothing. A call through a view decides on the stored document,
-so a hidden key still reaches the method there.
-
-TypeScript refuses an update method on a Plate plugin definition (up to two
-levels deep) that takes arguments and is wrapped in none of `txLocate`,
-`txSelection`, or `txOnly`, so the plugin fails to compile. At runtime, calling
-any undeclared update method with an argument throws at any depth. A method
-without parameters needs no wrapper.
-
-### Run in the target's root
-
-The same declarations pick the [root](/docs/roots) an update method runs in.
-A target that carries its root, such as a node key, a live node, or a point or
-range that names its root, runs the method in that root, as if you called it
-through that root's view. A bare path stays in the root of the editor or view
-you call. A method called with no target runs in a view's own root, or where
-the caret is when you call it on the editor.
-
-```ts
-import { type Editor, type Location, defineCommand, nodesUnset } from 'platejs';
-
-const clearHighlight = defineCommand<{ at?: Location } | undefined>(
-  'highlight.clear',
-  (tx, input) => {
-    nodesUnset(tx, 'highlight', {
-      at: input?.at ?? [],
-      match: (node) => Boolean(Reflect.get(node, 'highlight')),
-    });
-    return true;
-  }
-);
 
 // The caret sits in the `header` root.
 export function clearHeaderAndBody(editor: Editor, bodyBlock: Location) {
   editor.update((tx) => {
-    tx.run(clearHighlight); // clears highlights across the header
-    tx.run(clearHighlight, { at: bodyBlock }); // clears one primary-document block
+    tx.run(clearHighlight);
+    tx.run(clearHighlight, { at: bodyBlock });
   });
 }
 ```
-
-A call whose targets sit in two roots throws before the method runs.
-`txSelection` and `txOnly` methods, and a call that passes a function, run in
-the caller's root. A `txLocate` method called with a node key or live node that
-no root holds does nothing and returns `undefined`, even when the call passes a
-function.
 
 ## Declare feature format mappings
 
@@ -316,18 +230,26 @@ describe how one plugin's schema maps to semantic HTML, Markdown, structural
 plain text, and DOCX inside `definePlugin({ key, build })`.
 
 ```ts title="strong-plugin.ts" showLineNumbers
-import { definePlugin, property, schemaContribution } from 'platejs';
+import { definePlugin, htmlRule, property, schemaContribution } from 'platejs';
 
-export const StrongPlugin = definePlugin({ key: 'strong', build() { return [schemaContribution({ mark: property.boolean() }, 'strong')]; } });
+export const StrongPlugin = definePlugin({
+  key: 'strong',
+  build: () => [
+    schemaContribution({ mark: property.boolean() }, 'strong'),
+    htmlRule(
+      'strong',
+      {
+        decode: () => true,
+        encode: () => ({ tag: 'strong' }),
+        match: ['strong'],
+      },
+      true
+    ),
+  ],
+});
 ```
 
-Use `defineFormats(map)` for self mappings, `defineFormats(TargetPlugin, map)`
-for a foreign mapping, or return a non-empty tuple of `defineFormats(...)` calls
-to register several targets together. The semantic keys are `html`, `markdown`,
-`plainText`, and `docx`; `html`, `markdown`, `plainText`, and multi-property
-`docx` mappings each accept one rule or a non-empty ordered tuple. Whole-payload
-MIME admission and emission belongs to `dataTransferFormats`. Do not annotate
-mapping callback parameters.
+Return format rules directly from `build()` alongside the plugin's schema contributions. Whole-payload MIME admission and emission belongs to `dataTransferFormats`. Do not annotate mapping callback parameters.
 
 ## Bind a component
 

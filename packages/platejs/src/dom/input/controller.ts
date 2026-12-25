@@ -58,6 +58,7 @@ import {
   isTextDOM,
 } from '../dom-tree';
 import { runEditableKeyDownHandler } from '../editable-keydown.internal';
+import { isAltGraphEvent } from '../hotkey-match.internal';
 import {
   type CompositionLeaseState,
   DEFER_COMPOSITION_MERGE_TAG,
@@ -2071,7 +2072,7 @@ export function attachInputController(
       shiftKey &&
       metaKey === apple &&
       ctrlKey === !apple &&
-      !(ctrlKey && altKey && event.getModifierState?.('AltGraph')) &&
+      !isAltGraphEvent(event) &&
       (keyLower === 'v' || event.code?.toLowerCase() === 'keyv');
     const isNavKey = /^(Arrow|Home|End)/.test(key);
     const plain = !altKey && !metaKey && !ctrlKey;

@@ -443,7 +443,6 @@ export const CodeBlockPlugin =
           plugin: { key: 'codeBlock' },
         })
       ),
-      ...(options.shortcuts ? [keymap('codeBlock', options.shortcuts)] : []),
       provide(domElementSpecFacet, {
         renderer: (el) => {
           const lang =
@@ -493,6 +492,7 @@ export const CodeBlockPlugin =
           keys: 'shift+tab',
         },
       }),
+      ...(options.shortcuts ? [keymap('codeBlock', options.shortcuts)] : []),
       provide(slotFacet, {
         component: inputStages<FeatureStage>(
           {

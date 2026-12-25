@@ -9,7 +9,6 @@ import {
   getPluginStore,
   getPluginViewStore,
   hasPlugin,
-  IS_APPLE,
   keymap,
   pluginStoreFacet,
   provide,
@@ -19,7 +18,7 @@ import {
   selectionSet,
   slotFacet,
 } from 'platejs';
-import { isComposingKeyEvent } from 'platejs/dom';
+import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import {
   type EditableSiblingProps,
   type Editor,
@@ -77,47 +76,6 @@ export type EditorCommandBarAction = Omit<CommandBarAction, 'icon'> & {
 
 const renderCommandIcon = (icon?: React.ReactNode | (() => React.ReactNode)) =>
   typeof icon === 'function' ? icon() : icon;
-
-const matchesKeyBinding = (event: KeyboardEvent, shortcut: string) => {
-  if (event.repeat) return false;
-
-  const parts = shortcut
-    .toLowerCase()
-    .split('+')
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const key = parts.at(-1);
-
-  if (!key) return false;
-
-  const normalizedKey =
-    typeof event.key === 'string' ? event.key.toLowerCase() : '';
-  const codeKey =
-    key.length === 1 && /^[a-z]$/u.test(key) ? `key${key}` : undefined;
-  const keyMatches =
-    normalizedKey === key ||
-    (codeKey !== undefined &&
-      typeof event.code === 'string' &&
-      event.code.toLowerCase() === codeKey);
-
-  if (!keyMatches) return false;
-
-  const modifiers = new Set(parts.slice(0, -1));
-  const needsMeta = modifiers.has('meta') || (modifiers.has('mod') && IS_APPLE);
-  const needsCtrl =
-    modifiers.has('ctrl') ||
-    modifiers.has('control') ||
-    (modifiers.has('mod') && !IS_APPLE);
-  const needsShift = modifiers.has('shift');
-  const needsAlt = modifiers.has('alt');
-
-  if (needsMeta !== event.metaKey) return false;
-  if (needsCtrl !== event.ctrlKey) return false;
-  if (needsShift !== event.shiftKey) return false;
-  if (needsAlt !== event.altKey) return false;
-
-  return true;
-};
 
 const EMPTY_BAR_COMMANDS: readonly CommandBarAction[] = [];
 const EMPTY_BAR_ITEMS: readonly MentionSourceItem[] = [];
@@ -209,8 +167,14 @@ export function CommandBar({
     if (!shortcut) return undefined;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isComposingKeyEvent(event)) return;
-      if (!matchesKeyBinding(event, shortcut)) return;
+      if (
+        event.repeat ||
+        event.defaultPrevented ||
+        isComposingKeyEvent(event)
+      ) {
+        return;
+      }
+      if (!isHotkey(shortcut, event)) return;
 
       event.preventDefault();
       onToggleShortcut();

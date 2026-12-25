@@ -7,11 +7,7 @@ import {
   normalizeInsertData,
   runCommand,
 } from './command';
-import {
-  EDITOR_INTERNALS,
-  type EditorSurfaceRuntime,
-  getSurfaceRuntime,
-} from './commit-pipeline';
+import { EDITOR_INTERNALS, getSurfaceRuntime } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { facet } from './facet';
 import { inputRuleFacet } from './facets';
@@ -174,7 +170,6 @@ const txEditor = (tx: Transaction, d = getTxDraft(tx)): Editor | undefined =>
 
 const lowerTextCmdInput = (
   ed: Editor,
-  rt: EditorSurfaceRuntime | undefined,
   tx: Transaction,
   raw: unknown
 ): unknown => {
@@ -250,7 +245,7 @@ const runBuiltinTxCommand = <In, Out>(
   const rt = name !== 'toggleMark' ? surfaceRt : undefined;
   const normalizedRaw =
     name === 'insertText' || name === 'delete'
-      ? lowerTextCmdInput(ed, rt, targetTx, raw)
+      ? lowerTextCmdInput(ed, targetTx, raw)
       : name.endsWith('Nodes')
         ? lowerNodeCmdInput(ed, targetTx, raw)
         : raw;
