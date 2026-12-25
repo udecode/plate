@@ -73,7 +73,7 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
           .
         </p>
       </div>
-      <div className="grid shrink-0 grid-cols-2 content-center gap-2 border-t border-border/70 bg-muted/30 p-5 sm:p-6 md:w-60 md:grid-cols-1 md:border-t-0 md:border-l">
+      <div className="grid shrink-0 grid-cols-1 content-center gap-2 border-t border-border/70 bg-muted/30 p-5 sm:grid-cols-2 sm:p-6 md:w-60 md:grid-cols-1 md:border-t-0 md:border-l">
         {DOCS_TIER_ACTIONS[tier].map(({ href, label }, index) => (
           <Button
             key={href}
@@ -115,10 +115,10 @@ function DocsSummaryTable({
       <Table>
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
-            <TableHead className="w-36 px-4 text-xs text-muted-foreground sm:w-48">
+            <TableHead className="w-32 pr-2 pl-4 text-xs text-muted-foreground sm:w-48 sm:pr-4">
               {labelHeading}
             </TableHead>
-            <TableHead className="px-4 text-xs text-muted-foreground">
+            <TableHead className="pr-4 pl-2 text-xs text-muted-foreground sm:pl-4">
               {bodyHeading}
             </TableHead>
           </TableRow>
@@ -127,7 +127,7 @@ function DocsSummaryTable({
           {rows.map(({ body, href, label, sublabel }) => (
             <TableRow key={`${href}:${label}`}>
               <TableHead
-                className="h-auto px-4 py-3.5 align-top whitespace-normal"
+                className="h-auto py-3.5 pr-2 pl-4 align-top whitespace-normal sm:pr-4"
                 scope="row"
               >
                 <Link
@@ -145,7 +145,7 @@ function DocsSummaryTable({
                   {sublabel}
                 </span>
               </TableHead>
-              <TableCell className="px-4 py-3.5 align-top leading-relaxed text-pretty whitespace-normal">
+              <TableCell className="py-3.5 pr-4 pl-2 align-top leading-relaxed text-pretty whitespace-normal sm:pl-4">
                 {body.split(/(`[^`]+`)/gu).map((part) =>
                   part.startsWith('`') && part.endsWith('`') ? (
                     <code

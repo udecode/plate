@@ -1,17 +1,16 @@
+import { FG_PALETTE, viewOf } from './opentype-lens-binary';
 import {
   makeRectGlyph,
   makeWaveGlyph,
   scaleSimpleGlyph,
 } from './opentype-lens-glyph-geometry';
-import {
-  type ColrEntry,
-  type ColrLayer,
-  FG_PALETTE,
-  type GlyphBank,
-  type GlyphVariant,
-  type ParsedTrueTypeFont,
-  type StyledFamily,
-  viewOf,
+import type {
+  ColrEntry,
+  ColrLayer,
+  GlyphBank,
+  GlyphVariant,
+  ParsedTrueTypeFont,
+  StyledFamily,
 } from './opentype-lens-sfnt';
 
 const ASCII_START = 0x20;

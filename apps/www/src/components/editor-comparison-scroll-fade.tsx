@@ -28,7 +28,6 @@ function getScrollColumns(el: HTMLDivElement) {
 export function ScrollFade({
   children,
   className,
-  equalColumns = false,
   hint,
   leftHint,
 }: {
@@ -36,7 +35,6 @@ export function ScrollFade({
   hint: string;
   leftHint: string;
   className?: string;
-  equalColumns?: boolean;
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const [{ canScrollLeft, canScrollRight, stickyWidth }, setScrollState] =
@@ -51,19 +49,7 @@ export function ScrollFade({
 
     if (!el) return;
 
-    const { columns, stickyWidth: nextStickyWidth } = getScrollColumns(el);
-
-    if (equalColumns && columns.length > 0) {
-      const trackWidth = el.clientWidth - nextStickyWidth;
-
-      if (trackWidth > 0) {
-        const visibleCount = Math.max(
-          2,
-          Math.min(columns.length, Math.floor(trackWidth / 120))
-        );
-        el.style.setProperty('--col-w', `${trackWidth / visibleCount}px`);
-      }
-    }
+    const { stickyWidth: nextStickyWidth } = getScrollColumns(el);
 
     el.style.scrollPaddingLeft =
       nextStickyWidth > 0 ? `${nextStickyWidth}px` : '';
@@ -82,7 +68,7 @@ export function ScrollFade({
             stickyWidth: nextStickyWidth,
           }
     );
-  }, [equalColumns]);
+  }, []);
 
   React.useEffect(() => {
     const el = scrollRef.current;
@@ -151,7 +137,7 @@ export function ScrollFade({
       <div
         ref={scrollRef}
         className={cn(
-          'relative overflow-x-auto rounded-xl border bg-card motion-safe:scroll-smooth',
+          '@container relative overflow-x-auto rounded-xl border bg-card motion-safe:scroll-smooth',
           stickyWidth > 0 && 'snap-x snap-mandatory'
         )}
         style={stickyWidth > 0 ? { scrollPaddingLeft: stickyWidth } : undefined}

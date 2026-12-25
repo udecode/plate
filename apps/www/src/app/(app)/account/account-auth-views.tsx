@@ -103,7 +103,7 @@ function AuthCard({
       <div className="flex flex-col gap-2.5 p-5 md:p-6 lg:p-8">
         <div className="mb-2.5">
           <h2 className="text-lg font-semibold tracking-tight">{heading}</h2>
-          <p className="mt-1 text-sm text-pretty text-muted-foreground">
+          <p className="mt-1 text-sm text-balance text-muted-foreground">
             {lead}
           </p>
         </div>

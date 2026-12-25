@@ -144,8 +144,8 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
       className="flex h-full flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 font-mono text-xs leading-5 text-zinc-400 dark:border-border dark:bg-card"
       data-slot="verify-check-run"
     >
-      <div className="flex flex-col items-start gap-2 border-b border-zinc-800 px-3 py-2 sm:flex-row sm:items-center sm:justify-between dark:border-border">
-        <span className="max-w-full min-w-0 text-zinc-200 sm:truncate">
+      <div className="flex flex-col gap-2 border-b border-zinc-800 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:py-2 dark:border-border">
+        <span className="min-w-0 pl-[2ch] -indent-[2ch] text-zinc-200 sm:truncate">
           $ npx @platejs/cli@beta verify{' '}
           <span className="whitespace-nowrap">--format sarif</span>
         </span>
@@ -162,7 +162,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
         </button>
       </div>
 
-      <ul className="flex-1 px-3 py-2 [&>li]:py-0.5">
+      <ul className="flex-1 divide-zinc-800/60 max-sm:divide-y sm:px-3 sm:py-2 dark:divide-border/60">
         {VERIFY_CHECK_IDS.map((id) => {
           const leaked = regression && id === 'SYNC-READ-CANARY-LEAK';
 
@@ -170,7 +170,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
             <li
               key={id}
               className={cn(
-                '-mx-1.5 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 rounded-sm px-1.5 sm:grid-cols-[22ch_minmax(0,1fr)_auto] lg:max-xl:grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto]',
+                'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 px-3 py-1.5 sm:-mx-1.5 sm:rounded-sm sm:px-1.5 sm:py-0.5 sm:grid-cols-[22ch_minmax(0,1fr)_auto] lg:max-xl:grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto]',
                 leaked && 'bg-rose-500/15'
               )}
             >
@@ -194,20 +194,22 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
             </li>
           );
         })}
-        <li>{t.more(BUSINESS_CANARY_COUNT - VERIFY_CHECK_IDS.length)}</li>
+        <li className="px-3 py-1.5 sm:px-0 sm:py-0.5">
+          {t.more(BUSINESS_CANARY_COUNT - VERIFY_CHECK_IDS.length)}
+        </li>
       </ul>
 
       <div
         aria-live="polite"
-        className="flex flex-col gap-1.5 border-t border-zinc-800 px-3 py-2 dark:border-border"
+        className="flex flex-col gap-1.5 border-t border-zinc-800 px-3 py-2.5 sm:py-2 dark:border-border"
       >
         <p className={regression ? 'text-rose-400' : 'text-emerald-400'}>
           {regression ? t.summaryBad : t.summaryOk}
         </p>
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
           <p className="text-zinc-400">{t.sarif}</p>
           <a
-            className="inline-flex items-center gap-1 font-sans text-xs font-medium text-zinc-100 underline underline-offset-4 hover:text-white"
+            className="extend-touch-target inline-flex items-center gap-1 font-sans text-xs font-medium text-zinc-100 underline underline-offset-4 hover:text-white"
             href={PLATE_VERIFY_DEMO_PR_URL}
             rel="noreferrer"
             target="_blank"

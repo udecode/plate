@@ -1,3 +1,4 @@
+import { FG_PALETTE } from './opentype-lens-binary';
 import { encodeSimpleGlyph } from './opentype-lens-glyph-geometry';
 import type { GlyphRegistry } from './opentype-lens-glyph-registry';
 import {
@@ -7,11 +8,7 @@ import {
   subst0,
   substAll,
 } from './opentype-lens-gsub';
-import {
-  FG_PALETTE,
-  type GlyphBank,
-  type ParsedTrueTypeFont,
-} from './opentype-lens-sfnt';
+import type { GlyphBank, ParsedTrueTypeFont } from './opentype-lens-sfnt';
 
 const XRAY_ZERO_WIDTH_CODE_POINTS = [0x20_0b, 0xfe_ff];
 const XRAY_HOMOGLYPH_CODE_POINTS = [

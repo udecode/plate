@@ -1,12 +1,12 @@
 ---
 title: Plate Pro
-description: Build a workspace with 3 web app templates, 20 TypeScript modules, and 4 deploy and upgrade skills.
+description: Build a workspace with 3 web app templates, 20 TypeScript source packs, and 4 deploy and upgrade skills.
 ---
 
 <TierCallout tier="pro" />
 
-- **The editor stays free and MIT.** Plate Pro adds finished workspace templates, deployable backend and UI modules, and deploy/upgrade skills on top of the MIT `platejs` core.
-- **Own the source.** Copy templates and modules into your repo, change them, and merge updates with `plate sync`.
+- **The editor stays free and MIT.** Plate Pro adds finished workspace templates, deployable backend and UI source packs, and deploy/upgrade skills on top of the MIT `platejs` core.
+- **Own the source.** Copy templates and source packs into your repo, change them, and merge updates with `plate sync`.
 - **Host it yourself.** Deploy to your own Cloudflare, Vercel, or private infrastructure with your own LLM keys and cloud accounts.
 - **Plan for beta upgrades.** APIs can change before 54.0.0. Use the `plate-upgrade` skill and follow the [release notes](/docs/releases).
 
@@ -20,9 +20,9 @@ description: Build a workspace with 3 web app templates, 20 TypeScript modules, 
 
 Space also includes [desktop and mobile companions](/docs/pro/templates#plate-space) in Early preview.
 
-## 20 modules
+## 20 source packs
 
-Add one module at a time to an existing app:
+Add one source pack at a time to an existing app:
 
 ```bash
 npx shadcn@latest add @plate-pro/collab-do
@@ -32,7 +32,7 @@ npx shadcn@latest add @plate-pro/collab-do
 
 ### Collaboration and sync
 
-| Module | What you can do | Demo |
+| Pack | What you can do | Demo |
 | --- | --- | --- |
 | [@plate-pro/collab-do](/docs/pro/slices/collab-do) | Deploy real-time rooms and end-to-end encrypted relays on Cloudflare Durable Objects, built on MIT `platejs/sync`. | |
 | [@plate-pro/doc-share](/docs/pro/slices/doc-share) | Set guest permissions, expire links, and compare versions. | [Demo](/blocks/doc-share-demo) |
@@ -43,7 +43,7 @@ npx shadcn@latest add @plate-pro/collab-do
 
 ### AI agents
 
-| Module | What you can do | Demo |
+| Pack | What you can do | Demo |
 | --- | --- | --- |
 | [@plate-pro/agent-starter](/docs/pro/slices/agent-starter) | Start a Next.js agent app with sign-in, chats, and approvals. | [Demo](/blocks/agent-starter-demo) |
 | [@plate-pro/agent-runtime](/docs/pro/slices/agent-runtime) | Resume agent tasks, rewind changes, and limit connectors. | [Demo](/blocks/agent-skills-tasks-demo) |
@@ -54,7 +54,7 @@ npx shadcn@latest add @plate-pro/collab-do
 
 ### Data and publishing
 
-| Module | What you can do | Demo |
+| Pack | What you can do | Demo |
 | --- | --- | --- |
 | [@plate-pro/database-block](/docs/pro/slices/database-block) | Turn records into boards, calendars, and charts. | [Demo](/blocks/records-demo) |
 | [@plate-pro/board-workspace](/docs/pro/slices/board-workspace) | Add AI tools and live cursors to a whiteboard. | [Demo](/blocks/board-demo) |
@@ -64,7 +64,7 @@ npx shadcn@latest add @plate-pro/collab-do
 
 ### Review and testing
 
-| Module | What you can do | Demo |
+| Pack | What you can do | Demo |
 | --- | --- | --- |
 | [@plate-pro/governance](/docs/pro/slices/governance) | Require approval and check writing rules before publishing. | [Demo](/blocks/approvals-demo) |
 | [@plate-pro/legal-redlines](/docs/pro/slices/legal-redlines) | Review Word redlines against clause playbooks. | [Demo](/blocks/playbook-demo) |
@@ -84,5 +84,5 @@ npx shadcn@latest add @plate-pro/collab-do
 ## Get started
 
 1. Subscribe from [Pricing](/pricing?from=docs&tier=pro#pro), then create a `PLATE_API_KEY` and invite developers in [Account](/account).
-2. Follow [Installation](/docs/pro/installation), then clone a [template](/docs/pro/templates) or add a module.
+2. Follow [Installation](/docs/pro/installation), then clone a [template](/docs/pro/templates) or add a source pack.
 3. Check the [License](/docs/license) before you ship, and add [Plate Business](/docs/business) for server-side redaction and security checks.

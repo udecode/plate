@@ -263,7 +263,7 @@ export const COPY = {
     setupPlaceholderHint:
       'Replace <your-api-key> with a saved key, or create a new one above.',
     signInCues: {
-      keys: ['Org API keys', 'Install private modules and skills.'],
+      keys: ['Org API keys', 'Install private source packs and skills.'],
       packs: [
         `${PRO_TEMPLATES.length} templates and ${PRO_SLICES.length + BUSINESS_MODULES.length} source packs`,
         `Space, Paper, and Agent, plus ${PRO_SLICES.length} Pro and ${BUSINESS_MODULES.length} Business packs.`,

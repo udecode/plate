@@ -1,4 +1,5 @@
-import { BinaryWriter, type GsubLookup, MAX_U16 } from './opentype-lens-sfnt';
+import { BinaryWriter, MAX_U16 } from './opentype-lens-binary';
+import type { GsubLookup } from './opentype-lens-sfnt';
 
 export const charsOf = (str: string): string[] => Array.from(str);
 export const subst0 = (lookupIndex: number) => [{ lookupIndex, seqIndex: 0 }];

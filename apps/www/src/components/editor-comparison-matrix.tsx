@@ -27,7 +27,7 @@ const PLATE_COLUMN =
   'border-x border-x-emerald-500/30 bg-card bg-linear-to-r from-emerald-50/90 to-emerald-50/90 px-1 text-center md:sticky md:left-(--cap-w) md:w-(--plate-w) md:min-w-(--plate-w) md:max-w-(--plate-w) md:px-1 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] dark:from-emerald-950/50 dark:to-emerald-950/50';
 
 const CAPABILITY_COLUMN =
-  'bg-card pr-1 pl-2.5 md:sticky md:left-0 md:w-(--cap-w) md:min-w-(--cap-w) md:max-w-(--cap-w)';
+  'bg-card pr-2 pl-3 md:sticky md:left-0 md:w-(--cap-w) md:min-w-(--cap-w) md:max-w-(--cap-w) md:pr-2.5';
 
 export function ComparisonMatrixTable({
   dataName,
@@ -89,7 +89,6 @@ export function ComparisonMatrixTable({
       <ScrollFade
         key={filter.id}
         className="hidden md:block"
-        equalColumns
         hint={t.scrollHint}
         leftHint={t.scrollLeftHint}
       >
@@ -190,7 +189,7 @@ function MatrixTable({
 
   return (
     <table
-      className="w-full table-fixed border-separate border-spacing-0 text-left text-sm [--cap-w:144px] [--col-w:130px] [--plate-w:100px] md:w-[calc(var(--cap-w)+var(--plate-w)+var(--col-w)*var(--cols))]"
+      className="w-full table-fixed border-separate border-spacing-0 text-left text-sm [--cap-w:160px] [--col-w:calc((100cqw-var(--cap-w)-var(--plate-w))/min(var(--cols),var(--fit)))] [--fit:3] [--plate-w:100px] md:w-[calc(var(--cap-w)+var(--plate-w)+var(--col-w)*var(--cols))] @min-[748px]:[--fit:4] @min-[870px]:[--fit:5] @min-[992px]:[--fit:6]"
       style={{ '--cols': editors.length } as React.CSSProperties}
     >
       <thead>
@@ -218,7 +217,7 @@ function MatrixTable({
           {editors.map((id) => (
             <th
               key={id}
-              className="w-[37%] border-b px-1 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground min-[375px]:w-35.5 sm:w-[32%] md:w-(--col-w) md:snap-start md:px-1"
+              className="w-[37%] border-b px-1 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground min-[375px]:w-33.5 sm:w-[32%] md:w-(--col-w) md:snap-start md:px-1"
               scope="col"
             >
               {getEditorName(id)}
@@ -248,7 +247,7 @@ function MatrixTable({
               <tr key={row.id}>
                 <th
                   className={cn(
-                    'py-2 text-[13px] leading-snug font-medium text-foreground md:z-10',
+                    'py-2 text-[13px] leading-snug font-medium text-pretty text-foreground md:z-10',
                     CAPABILITY_COLUMN,
                     !last && 'border-b border-b-border/60'
                   )}

@@ -83,12 +83,12 @@ Tiptap, BlockNote, Lexical, and SuperDoc pair with Yjs for real-time collaborati
 
 Plate ships native `platejs/sync` with server-authoritative rooms, sticky room routing, durable outbox recovery, capability-subset mixed-version sync (`unknown: 'preserve'`), and optional `platejs/sync` causal oplogs. Schema validation, per-connection grants, scoped `EditorLens` redaction, authored suggestions, and server AI agents share one commit log without CRDT-to-editor translation drift.
 
-### Full-stack sync cost (`Tiptap/Lexical + Liveblocks` vs Plate)
+### Full-stack sync cost (Tiptap/Lexical + Liveblocks vs Plate)
 
 Liveblocks is a hosted sync backend (not a rich-text editor) that pairs with Tiptap, Lexical, BlockNote, or Slate, so compare the full stack rather than a single line item:
 
-- **`Tiptap/Lexical + Liveblocks`:** Free (`$0`, 500 active rooms, 3k collab minutes, branding) steps to Pro at `$300/yr` (`$25/mo` annual, 1k rooms) and then jumps 20x to Team at `$6,000/yr` (`$500/mo` annual, 100k rooms, annual SOC 2) plus metered overages starting at `$0.002/collab min`. Self-hosting requires an Enterprise contract.
-- **Plate MIT + self-hosted Pro:** `platejs/sync` is MIT and self-hosted with zero room or minute metering. Teams that want full Cloudflare Durable Object rooms, workspace templates, and deploy skills pay flat `$1,490/yr` for Plate Pro (1 org, unlimited developers and own apps).
+- **Tiptap/Lexical + Liveblocks:** Free ($0, 500 active rooms, 3k collab minutes, branding) steps to Pro at $300/yr ($25/mo annual, 1k rooms) and then jumps 20x to Team at $6,000/yr ($500/mo annual, 100k rooms, annual SOC 2) plus metered overages starting at $0.002/collab min. Self-hosting requires an Enterprise contract.
+- **Plate MIT + self-hosted Pro:** `platejs/sync` is MIT and self-hosted with zero room or minute metering. Teams that want full Cloudflare Durable Object rooms, workspace templates, and deploy skills pay flat $1,490/yr for Plate Pro (1 org, unlimited developers and own apps).
 
 Choose by the stack you already run:
 

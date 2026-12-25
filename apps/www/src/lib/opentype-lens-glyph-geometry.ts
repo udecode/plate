@@ -1,8 +1,5 @@
-import {
-  BinaryWriter,
-  type ParsedSimpleGlyph,
-  viewOf,
-} from './opentype-lens-sfnt';
+import { BinaryWriter, viewOf } from './opentype-lens-binary';
+import type { ParsedSimpleGlyph } from './opentype-lens-sfnt';
 
 export function encodeSimpleGlyph(
   points: ReadonlyArray<readonly [number, number]>

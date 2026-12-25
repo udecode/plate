@@ -1,5 +1,6 @@
 import type { GuardrailRulepack } from 'platejs/guardrails';
 
+import { BinaryWriter, MAX_U16, viewOf } from './opentype-lens-binary';
 import {
   createGlyphRegistry,
   type GlyphRegistry,
@@ -21,17 +22,14 @@ import {
   emitXrayLookups,
 } from './opentype-lens-lookups-redaction';
 import {
-  BinaryWriter,
   buildSfnt,
   type ColrEntry,
   type ColrLayer,
-  MAX_U16,
   type OpenTypeLensPhraseRule,
   type OpenTypeLensRewriteRule,
   type ParsedTrueTypeFont,
   parseTrueTypeFont,
   type RgbaColor,
-  viewOf,
 } from './opentype-lens-sfnt';
 
 export type {
