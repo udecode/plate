@@ -32,12 +32,13 @@ export const readWindowServerPressure = ({
   };
   const explicitPath = env.MAC_WATCHDOG_WS_PRESSURE_FILE?.trim();
   if (platform !== 'darwin' && !explicitPath) return empty;
+  // Fall back to os.homedir() only for the live process env so injected test
+  // envs without HOME stay isolated from the host's watchdog state file.
+  const homeDir = env.HOME?.trim() || (env === process.env ? os.homedir() : '');
+  if (!explicitPath && !homeDir) return empty;
   const filePath =
     explicitPath ||
-    path.join(
-      env.HOME || os.homedir(),
-      'Library/Logs/mac-watchdog/windowserver-pressure.json'
-    );
+    path.join(homeDir, 'Library/Logs/mac-watchdog/windowserver-pressure.json');
   if (!existsSync(filePath)) return empty;
   try {
     const raw = JSON.parse(readFileSync(filePath, 'utf-8'));
