@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/075bde6edf996c18de9679f1ba52a91601d18e98/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Add `platejs/markdown/live` zero-remark subpath with `commands: false`, void-chip span isolation, bounded inline scanning, and incremental `isLiveMarkdownCodeContext` ([`92170b1`](https://github.com/udecode/plate/commit/92170b18d11b374c541492788ef6d0f9e97aca45))\n- Unify `<mention>` and `<cite>` wire codecs in `platejs/ai/prompt` with explicit `kind` support, XML entity unescaping, and `escapeSlotPlainText` tag-breakout protection\n- Fix `reducePromptQueue` idle `promote-next`, `inFlightSteer` overwrite guard, recovery item-cap retention, and `stopReachedRun` pause on `run-ended`, and add optional `maxChars` to `classifyPromptPaste`\n- Fix `PromptEditorPlugin` `ReplaceSlice` to preserve inline `promptCite` chips on copy/paste, remove the unused `prompt_chip` schema, and extend `PromptEditorPolicyPort` for `CopilotPlugin`\n- Export `getActiveCombobox` from `platejs/react` to inspect active combobox state without DOM queries\n\n[`v54.0.0-beta.160...v54.0.0-beta.161`](https://github.com/udecode/plate/compare/v54.0.0-beta.160...v54.0.0-beta.161) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-25",
+    "packageTag": "platejs@54.0.0-beta.161",
+    "tag": "v54.0.0-beta.161",
+    "title": "v54.0.0-beta.161",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5580",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.161"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/172f7d2abe7c40919b45eba45f5ddd08fc177d38/packages/platejs/CHANGELOG.md",
     "content": "`platejs`\n\n### Bug Fixes\n\n- Fix `projectAuthoredDocument` to respect settled verdict outcomes in `records['authored-verdicts']` instead of concatenating deleted and inserted leaves, and prevent `authoredPropose` ID allocation from colliding with previously settled verdict IDs. ([`31c56dd`](https://github.com/udecode/plate/commit/31c56dd293f7c34a830f16463a44e5dc4b4b4c57))\n\n- Fix `NodeSelectionHighlight` keeping `position: relative` pinned on highlighted blocks across DOM and style updates. ([`697b0ab`](https://github.com/udecode/plate/commit/697b0abd6e10697b0814eac1d1cf009b7f20d694))\n\n[`v54.0.0-beta.159...v54.0.0-beta.160`](https://github.com/udecode/plate/compare/v54.0.0-beta.159...v54.0.0-beta.160) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
