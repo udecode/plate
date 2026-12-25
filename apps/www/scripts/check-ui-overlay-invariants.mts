@@ -625,6 +625,10 @@ export function checkUiOverlaySource(
   let callsHandleRadixMenuCloseAutoFocus = false;
   let fixedToolbarListensViewResize = false;
   let hasFixedToolbarFn = false;
+  const topLevelStringConsts = new Map<string, string>();
+  let fixedToolbarCompactTokens = new Set<string>();
+  let fixedToolbarOverflowTrayCompactTokens = new Set<string>();
+  let hasFixedToolbarOverflowTray = false;
   let resolvesDialogPortalInTooltip = false;
   let guardsRadixMenubarRoot = false;
   let guardsRadixMenubarContent = false;
@@ -706,6 +710,17 @@ export function checkUiOverlaySource(
   };
 
   const visit = (node: ts.Node) => {
+    if (
+      FIXED_TOOLBAR_FILES.has(normalized) &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      (ts.isStringLiteral(node.initializer) ||
+        ts.isNoSubstitutionTemplateLiteral(node.initializer))
+    ) {
+      topLevelStringConsts.set(node.name.text, node.initializer.text);
+    }
+
     if (BLOCK_MENU_FILES.has(normalized)) {
       if (ts.isFunctionDeclaration(node) && node.name && node.body) {
         const fnName = node.name.text;
@@ -1054,6 +1069,83 @@ export function checkUiOverlaySource(
         ) {
           fixedToolbarListensViewResize = true;
         }
+
+        const collectClassTokens = (expr: ts.Node): string[] => {
+          const tokens: string[] = [];
+          const walkExpr = (e: ts.Node) => {
+            if (
+              ts.isStringLiteral(e) ||
+              ts.isNoSubstitutionTemplateLiteral(e)
+            ) {
+              tokens.push(...e.text.split(/\s+/u).filter(Boolean));
+            } else if (ts.isIdentifier(e)) {
+              const value = topLevelStringConsts.get(e.text);
+              if (value) {
+                tokens.push(...value.split(/\s+/u).filter(Boolean));
+              }
+            } else {
+              ts.forEachChild(e, walkExpr);
+            }
+          };
+          walkExpr(expr);
+          return tokens;
+        };
+
+        const extractGroupToggleTokens = (
+          el: ts.JsxOpeningElement | ts.JsxSelfClosingElement
+        ) => {
+          const result = new Set<string>();
+          for (const prop of el.attributes.properties) {
+            if (
+              ts.isJsxAttribute(prop) &&
+              ts.isIdentifier(prop.name) &&
+              prop.name.text === 'className' &&
+              prop.initializer
+            ) {
+              for (const token of collectClassTokens(prop.initializer)) {
+                if (
+                  token.includes("group/toggle']") ||
+                  token.includes('group/toggle"]')
+                ) {
+                  result.add(token);
+                }
+              }
+            }
+          }
+          return result;
+        };
+
+        const readDataSlot = (
+          el: ts.JsxOpeningElement | ts.JsxSelfClosingElement
+        ): string | null => {
+          for (const prop of el.attributes.properties) {
+            if (
+              ts.isJsxAttribute(prop) &&
+              ts.isIdentifier(prop.name) &&
+              prop.name.text === 'data-slot' &&
+              prop.initializer &&
+              ts.isStringLiteral(prop.initializer)
+            ) {
+              return prop.initializer.text;
+            }
+          }
+          return null;
+        };
+
+        const walkJsx = (n: ts.Node) => {
+          if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
+            const slot = readDataSlot(n);
+            if (slot === 'fixed-toolbar') {
+              fixedToolbarCompactTokens = extractGroupToggleTokens(n);
+            } else if (slot === 'fixed-toolbar-overflow-tray') {
+              hasFixedToolbarOverflowTray = true;
+              fixedToolbarOverflowTrayCompactTokens =
+                extractGroupToggleTokens(n);
+            }
+          }
+          ts.forEachChild(n, walkJsx);
+        };
+        walkJsx(namedFnBody.body);
       }
 
       if (
@@ -2301,6 +2393,25 @@ export function checkUiOverlaySource(
       invariant: 'fixed-toolbar-resizes-with-view',
       line: 1,
     });
+  }
+
+  if (
+    FIXED_TOOLBAR_FILES.has(normalized) &&
+    hasFixedToolbarFn &&
+    hasFixedToolbarOverflowTray &&
+    fixedToolbarCompactTokens.size > 0
+  ) {
+    const missingDensityTokens = [...fixedToolbarCompactTokens].filter(
+      (token) => !fixedToolbarOverflowTrayCompactTokens.has(token)
+    );
+    if (missingDensityTokens.length > 0) {
+      violations.push({
+        file: normalized,
+        fix: `Share FixedToolbar compact toggle density classes (${missingDensityTokens.join(' ')}) on data-slot="fixed-toolbar-overflow-tray" so portaled overflow items render at the same width measured in group/fixed-toolbar and never wrap onto unplanned orphan rows.`,
+        invariant: 'fixed-toolbar-overflow-tray-matches-density',
+        line: 1,
+      });
+    }
   }
 
   return violations;

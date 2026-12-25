@@ -45,6 +45,8 @@ const px = (value: string | undefined) => Number.parseFloat(value ?? '') || 0;
 
 const OVERFLOW_ITEM_GAP_PX = 4;
 const OVERFLOW_GROUP_SEPARATOR_PX = 13;
+const FIXED_TOOLBAR_BUTTON_DENSITY_CLASS =
+  "[&_[class~='group/toggle']]:px-1.5 [&_[class~='group/toggle']:has([data-icon])]:pe-1";
 
 export type FixedToolbarMeasuredItem = {
   group: string;
@@ -475,7 +477,8 @@ export function FixedToolbar({
       }}
       ref={toolbarRef}
       className={cn(
-        "group/fixed-toolbar z-50 w-full shrink-0 justify-start overflow-hidden rounded-t-lg border-b border-b-border bg-background p-1 print:hidden [&_[class~='group/toggle']]:px-1.5 [&_[class~='group/toggle']:has([data-icon])]:pe-1 [&_[data-slot=toolbar-group-separator]]:mx-1",
+        'group/fixed-toolbar z-50 w-full shrink-0 justify-start overflow-hidden rounded-t-lg border-b border-b-border bg-background p-1 print:hidden [&_[data-slot=toolbar-group-separator]]:mx-1',
+        FIXED_TOOLBAR_BUTTON_DENSITY_CLASS,
         className
       )}
       data-overflow={hasOverflow ? 'true' : undefined}
@@ -529,7 +532,11 @@ export function FixedToolbar({
             >
               <div
                 ref={setOverflowContainer}
-                className="flex flex-wrap items-center gap-1 outline-none max-sm:[&_[data-slot=toolbar-split-button]]:rounded-md max-sm:[&_[data-slot=toolbar-split-button]]:bg-muted/50 max-sm:[&_[data-slot=toolbar-split-button]>button:first-child]:min-w-7 max-sm:[&_[data-slot=toolbar-split-button]>button:first-child]:px-1.5 max-sm:[&_[data-slot=toolbar-split-button]>button:last-child]:w-4 max-sm:[&_[data-slot=toolbar-split-button]>button:last-child]:min-w-0 max-sm:[&_button]:min-h-9 max-sm:[&_button]:min-w-9"
+                className={cn(
+                  'flex flex-wrap items-center gap-1 outline-none',
+                  FIXED_TOOLBAR_BUTTON_DENSITY_CLASS,
+                  'max-sm:[&_[data-slot=toolbar-split-button]]:rounded-md max-sm:[&_[data-slot=toolbar-split-button]]:bg-muted/50 max-sm:[&_[data-slot=toolbar-split-button]>button:first-child]:min-w-7 max-sm:[&_[data-slot=toolbar-split-button]>button:first-child]:px-1.5 max-sm:[&_[data-slot=toolbar-split-button]>button:last-child]:w-4 max-sm:[&_[data-slot=toolbar-split-button]>button:last-child]:min-w-0 max-sm:[&_button]:min-h-9 max-sm:[&_button]:min-w-9'
+                )}
                 aria-label="More toolbar items"
                 data-slot="fixed-toolbar-overflow-tray"
                 role="toolbar"
