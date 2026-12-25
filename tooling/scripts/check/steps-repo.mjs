@@ -113,6 +113,8 @@ export const steps = [
             file.startsWith('private-apps/agent/src/')) &&
             !TEST.test(file))
       ),
+    // sync-plate.mjs materializes gitignored private-apps/* copies from tracked sources covered by templateSharedPathsFor.
+    ignoredReads: [MATERIALIZED_PRIVATE_APP_RE],
     key: [],
     filesOnly: true,
   },
