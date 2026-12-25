@@ -155,7 +155,9 @@ export const steps = [
     affected: (files) =>
       touches(
         'apps/www/scripts/build-api-reference.mts',
+        'apps/www/scripts/build-api-reference/',
         'apps/www/scripts/build-component-props.mts',
+        'apps/www/scripts/build-component-props/',
         'apps/www/src/generated/spec-evidence-manifest.json',
         'apps/www/src/lib/docs-index-annotations.ts',
         'apps/www/src/lib/docs-markdown.ts',

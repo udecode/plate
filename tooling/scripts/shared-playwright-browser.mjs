@@ -1,3 +1,5 @@
+import http from 'node:http';
+
 import {
   hasInteractivePlaywrightFlags,
   isSharedPlaywrightBrowserEnabled,
@@ -46,12 +48,41 @@ export const ensureSharedPlaywrightBrowserPool = async ({
   if (hasInteractivePlaywrightFlags({ argv, env })) return null;
 
   const existing = env[SHARED_BROWSER_ENV_VAR]?.trim();
-  if (existing && (await isSharedBrowserEndpointReachable(existing))) {
+  const trusted = env.PLATE_PW_SHARED_BROWSER_TRUSTED === '1';
+  if (
+    existing &&
+    (trusted || (await isSharedBrowserEndpointReachable(existing)))
+  ) {
+    const prewarmUrl = new URL(existing.replace(/^ws/u, 'http'));
+    prewarmUrl.pathname = `${prewarmUrl.pathname.replace(/\/+$/u, '')}/prewarm`;
     return {
       close: async () => {},
       env: Object.freeze({ [SHARED_BROWSER_ENV_VAR]: existing }),
       owned: false,
-      prewarm: async () => {},
+      prewarm: (browserName, launchOptions = {}, { scope } = {}) =>
+        new Promise((resolve) => {
+          const body = JSON.stringify({ browserName, launchOptions, scope });
+          const req = http.request(
+            prewarmUrl,
+            {
+              headers: {
+                'content-length': Buffer.byteLength(body),
+                'content-type': 'application/json',
+              },
+              method: 'POST',
+            },
+            (res) => {
+              res.resume();
+              res.once('end', resolve);
+            }
+          );
+          req.setTimeout(2000, () => {
+            req.destroy();
+            resolve();
+          });
+          req.once('error', () => resolve());
+          req.end(body);
+        }),
       wsEndpoint: existing,
     };
   }

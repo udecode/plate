@@ -2,8 +2,6 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { transformStyle } from 'shadcn/utils';
-
 import {
   PLATE_DEFAULT_REGISTRY_STYLE,
   PLATE_REGISTRY_BASES,
@@ -12,6 +10,10 @@ import {
   type PlateRegistryStyleName,
 } from '@/lib/plate-registry-styles';
 
+import {
+  hasMappedStyleMarker,
+  transformStyleFast,
+} from './compile-base-ui-style.mts';
 import { loadRegistryStyleMaps } from './registry-style-transform.mts';
 
 const TRANSITION_ALL_PATTERN = /\btransition-all\b(\s+duration-\d+)?/g;
@@ -87,23 +89,6 @@ const applyUiSdkStyleTokens = (
 
   return next;
 };
-
-const STYLE_MARKER_PATTERN = /\bcn-[\w-]+\b/g;
-
-function hasMappedStyleMarker(
-  source: string,
-  styleMap: Record<string, string>
-) {
-  STYLE_MARKER_PATTERN.lastIndex = 0;
-  let match = STYLE_MARKER_PATTERN.exec(source);
-
-  while (match !== null) {
-    if (Object.hasOwn(styleMap, match[0])) return true;
-    match = STYLE_MARKER_PATTERN.exec(source);
-  }
-
-  return false;
-}
 
 const baseUiSourceCache = new Map<
   PlateRegistryBase,
@@ -222,20 +207,13 @@ export async function compileBaseUi(
   const compiled: Record<string, string> = {};
 
   for (const { fileName, source } of files) {
-    let styled =
+    const prepared =
       base === 'ui-sdk' && fileName === 'select.tsx'
         ? source.replaceAll(UI_SDK_SELECT_RELATIVE_PATTERN, '')
         : source;
-
-    // Upstream deduplicates a marker within one pass; loop until fixed point.
-    for (let pass = 0; pass < 8; pass += 1) {
-      if (!hasMappedStyleMarker(styled, styleMap)) break;
-
-      const next = await transformStyle(styled, { styleMap });
-
-      if (next === styled) break;
-      styled = next;
-    }
+    const styled = hasMappedStyleMarker(prepared, styleMap)
+      ? transformStyleFast(prepared, styleMap)
+      : prepared;
 
     const normalized =
       base === 'ui-sdk'

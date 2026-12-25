@@ -33,7 +33,9 @@ const WWW_BROWSER_INFRA_FILES = [
   'apps/www/scripts/www-browser-prewarm.mjs',
   'apps/www/scripts/www-browser-prewarm/',
   'apps/www/scripts/www-browser-prod.mjs',
+  'apps/www/scripts/www-browser-prod/',
   'apps/www/scripts/www-browser-server.mjs',
+  'apps/www/scripts/www-browser-server/',
   'apps/www/src/components/browser-route-reset.tsx',
   'apps/www/tests/browser/global-setup.ts',
   'tooling/scripts/check/browser-suite-map.mjs',
@@ -255,8 +257,8 @@ export const steps = [
   ...[
     {
       name: 'www-tokens-browser',
-      cores: 8,
-      run: `node apps/www/scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_TOKENS_SPECS.join(' ')}`,
+      cores: 4,
+      run: `node apps/www/scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 ${WWW_TOKENS_SPECS.join(' ')}`,
       files: wwwShardFiles('tokens'),
     },
     {

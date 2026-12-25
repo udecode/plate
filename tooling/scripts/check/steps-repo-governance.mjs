@@ -496,7 +496,9 @@ export const steps = [
       touches(
         'apps/plite/src/app/examples/plite/plite-example-loaders.tsx',
         'apps/www/scripts/registry-cache.mjs',
+        'apps/www/scripts/registry-cache/',
         'apps/www/scripts/www-browser-prod.mjs',
+        'apps/www/scripts/www-browser-prod/',
         'apps/www/src/app/(app)/account/',
         'apps/www/src/generated/release-index.json',
         'apps/www/src/lib/',

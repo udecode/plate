@@ -11,31 +11,8 @@ import {
   resolveSharedBrowserShardCount,
   SHARED_BROWSER_SHARDS_ENV_VAR,
 } from '../../../tooling/scripts/shared-playwright-browser.mjs';
-import {
-  buildSharedBrowserPrewarmSpecs,
-  pruneRedundantPrewarmRoutes,
-  resolvePrewarmRoutes,
-  resolveWavePlan,
-  shouldUseSharedServerWavePlan,
-} from './www-browser-prewarm.mjs';
-import {
-  BROWSER_PROD_DIST_DIR,
-  resolveBrowserServerMode,
-} from './www-browser-prod.mjs';
-import {
-  acquireSharedDistLock,
-  killProcessGroup,
-  prewarmRoutes,
-  readWarmState,
-  recordWarmedRoutes,
-  SERVER_START_TIMEOUT_MS,
-  SHARED_DIST_DIR_NAME,
-  sharedDistLockPath,
-  startManagedWwwServer,
-} from './www-browser-server.mjs';
 
 const appRoot = path.resolve(import.meta.dirname, '..');
-const SHARED_DIST_LOCK_PATH = sharedDistLockPath(appRoot);
 const [projectArg, ...rawArgs] = process.argv.slice(2);
 const projects = (projectArg ?? '')
   .split(',')
@@ -73,7 +50,13 @@ const handleSignal = (signal) => {
     activeChild.kill(signal);
   }
 
-  killProcessGroup(serverChild, signal);
+  if (serverChild?.pid) {
+    try {
+      process.kill(-serverChild.pid, signal);
+    } catch {
+      serverChild.kill(signal);
+    }
+  }
 };
 
 process.on('SIGINT', () => handleSignal('SIGINT'));
@@ -184,16 +167,34 @@ const isSharedProdEnv =
   !needsManagedServer &&
   process.env.PLATE_WWW_SHARED_SERVER === '1' &&
   process.env.PLATE_WWW_SERVER_MODE === 'prod';
-const prewarmTargetRoutes =
-  isListMode || isSharedProdEnv
-    ? []
-    : pruneRedundantPrewarmRoutes(
-        resolvePrewarmRoutes(appRoot, passthroughArgs)
-      );
-const wavePlan =
-  isListMode || isSharedProdEnv
-    ? null
-    : resolveWavePlan(appRoot, passthroughArgs);
+
+let prewarmModule = null;
+const loadPrewarmModule = async () => {
+  prewarmModule ??= await import('./www-browser-prewarm.mjs');
+  return prewarmModule;
+};
+
+let serverModule = null;
+const loadServerModule = async () => {
+  serverModule ??= await import('./www-browser-server.mjs');
+  return serverModule;
+};
+
+const prewarmSharedBrowsers = async (pool) => {
+  if (
+    !pool?.prewarm ||
+    isListMode ||
+    process.env.PLATE_PW_SHARED_BROWSER_PREWARMED === '1'
+  ) {
+    return;
+  }
+  const { buildSharedBrowserPrewarmSpecs } = await loadPrewarmModule();
+  for (const spec of buildSharedBrowserPrewarmSpecs(projects, {
+    env: { ...process.env, ...sharedShardEnv },
+  })) {
+    void pool.prewarm(spec.browserName, spec.launchOptions, spec.options);
+  }
+};
 
 const runWavePipeline = async ({
   baseEnv,
@@ -201,6 +202,12 @@ const runWavePipeline = async ({
   plan,
   warmStatePath = null,
 }) => {
+  const {
+    prewarmRoutes,
+    readWarmState,
+    recordWarmedRoutes,
+    SERVER_START_TIMEOUT_MS,
+  } = await loadServerModule();
   const prewarmDeadline = Date.now() + SERVER_START_TIMEOUT_MS;
   const stageReady = [];
   const warmedSet = warmStatePath ? readWarmState(warmStatePath) : new Set();
@@ -264,79 +271,20 @@ const runWavePipeline = async ({
   };
 };
 
-const prewarmSharedBrowsers = (pool) => {
-  if (!pool?.prewarm || isListMode) return;
-  for (const spec of buildSharedBrowserPrewarmSpecs(projects, {
-    env: { ...process.env, ...sharedShardEnv },
-  })) {
-    void pool.prewarm(spec.browserName, spec.launchOptions, spec.options);
-  }
+const acquirePrewarmedPool = async () => {
+  const pool = await ensureSharedPlaywrightBrowserPool({
+    argv: passthroughArgs,
+  });
+  await prewarmSharedBrowsers(pool);
+  return pool;
 };
 
-if (!needsManagedServer) {
+if (isSharedProdEnv || isListMode) {
   let sharedBrowserPool = null;
   try {
-    const isSharedServer =
-      !isListMode &&
-      Boolean(process.env.PLAYWRIGHT_BASE_URL) &&
-      process.env.PLATE_WWW_SHARED_SERVER === '1';
-    const isSharedProdServer =
-      isSharedServer && process.env.PLATE_WWW_SERVER_MODE === 'prod';
-    const warmStatePath = process.env.PLATE_WWW_SHARED_WARM_STATE;
-    const alreadyWarmed =
-      isSharedServer && !isSharedProdServer
-        ? readWarmState(warmStatePath)
-        : new Set();
-
-    if (
-      isSharedServer &&
-      !isSharedProdServer &&
-      shouldUseSharedServerWavePlan(wavePlan, alreadyWarmed)
-    ) {
-      sharedBrowserPool = await ensureSharedPlaywrightBrowserPool({
-        argv: passthroughArgs,
-      });
-      prewarmSharedBrowsers(sharedBrowserPool);
-      const result = await runWavePipeline({
-        baseEnv: {
-          ...process.env,
-          ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
-          PLATE_WWW_PREWARMED: '1',
-        },
-        baseURL: process.env.PLAYWRIGHT_BASE_URL,
-        plan: wavePlan,
-        warmStatePath,
-      });
-
-      exitForSignal(result.signal);
-      process.exit(result.code);
-    }
-
     if (!isListMode) {
-      const [warmed, poolResult] = await Promise.all([
-        isSharedServer && !isSharedProdServer && prewarmTargetRoutes.length > 0
-          ? prewarmRoutes(
-              process.env.PLAYWRIGHT_BASE_URL,
-              prewarmTargetRoutes,
-              Date.now() + SERVER_START_TIMEOUT_MS,
-              abortController.signal,
-              { alreadyWarmed }
-            )
-          : Promise.resolve([]),
-        ensureSharedPlaywrightBrowserPool({
-          argv: passthroughArgs,
-        }).then((pool) => {
-          prewarmSharedBrowsers(pool);
-          return pool;
-        }),
-      ]);
-      sharedBrowserPool = poolResult;
-      if (terminatingSignal) {
-        exitForSignal(terminatingSignal);
-      }
-      if (isSharedServer && !isSharedProdServer && warmed.length > 0) {
-        recordWarmedRoutes(warmStatePath, warmed);
-      }
+      sharedBrowserPool = await acquirePrewarmedPool();
+      if (terminatingSignal) exitForSignal(terminatingSignal);
     }
     const result = await runPlaywright({
       ...process.env,
@@ -356,11 +304,107 @@ if (!needsManagedServer) {
   }
 }
 
-const serverMode = resolveBrowserServerMode({
-  env: process.env,
-  routes: prewarmTargetRoutes,
-});
+const [
+  {
+    pruneRedundantPrewarmRoutes,
+    resolvePrewarmRoutes,
+    resolveWavePlan,
+    shouldUseSharedServerWavePlan,
+  },
+  { BROWSER_PROD_DIST_DIR, resolveBrowserServerMode },
+  {
+    acquireSharedDistLock,
+    prewarmRoutes,
+    readWarmState,
+    recordWarmedRoutes,
+    SERVER_START_TIMEOUT_MS,
+    SHARED_DIST_DIR_NAME,
+    sharedDistLockPath,
+    startManagedWwwServer,
+  },
+] = await Promise.all([
+  loadPrewarmModule(),
+  import('./www-browser-prod.mjs'),
+  loadServerModule(),
+]);
+
+const SHARED_DIST_LOCK_PATH = sharedDistLockPath(appRoot);
+const prewarmTargetRoutes = pruneRedundantPrewarmRoutes(
+  resolvePrewarmRoutes(appRoot, passthroughArgs)
+);
+const serverMode = needsManagedServer
+  ? resolveBrowserServerMode({
+      env: process.env,
+      routes: prewarmTargetRoutes,
+    })
+  : 'dev';
 const isProdServerMode = serverMode === 'prod';
+const wavePlan = isProdServerMode
+  ? null
+  : resolveWavePlan(appRoot, passthroughArgs);
+
+if (!needsManagedServer) {
+  let sharedBrowserPool = null;
+  try {
+    const isSharedDevServer = process.env.PLATE_WWW_SHARED_SERVER === '1';
+    const warmStatePath = process.env.PLATE_WWW_SHARED_WARM_STATE;
+    const alreadyWarmed = isSharedDevServer
+      ? readWarmState(warmStatePath)
+      : new Set();
+
+    if (
+      isSharedDevServer &&
+      shouldUseSharedServerWavePlan(wavePlan, alreadyWarmed)
+    ) {
+      sharedBrowserPool = await acquirePrewarmedPool();
+      const result = await runWavePipeline({
+        baseEnv: {
+          ...process.env,
+          ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
+          PLATE_WWW_PREWARMED: '1',
+        },
+        baseURL: process.env.PLAYWRIGHT_BASE_URL,
+        plan: wavePlan,
+        warmStatePath,
+      });
+
+      exitForSignal(result.signal);
+      process.exit(result.code);
+    }
+
+    const [warmed, poolResult] = await Promise.all([
+      isSharedDevServer && prewarmTargetRoutes.length > 0
+        ? prewarmRoutes(
+            process.env.PLAYWRIGHT_BASE_URL,
+            prewarmTargetRoutes,
+            Date.now() + SERVER_START_TIMEOUT_MS,
+            abortController.signal,
+            { alreadyWarmed }
+          )
+        : Promise.resolve([]),
+      acquirePrewarmedPool(),
+    ]);
+    sharedBrowserPool = poolResult;
+    if (terminatingSignal) exitForSignal(terminatingSignal);
+    if (isSharedDevServer && warmed.length > 0) {
+      recordWarmedRoutes(warmStatePath, warmed);
+    }
+    const result = await runPlaywright({
+      ...process.env,
+      ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
+      ...(isSharedDevServer ? { PLATE_WWW_PREWARMED: '1' } : {}),
+    });
+
+    exitForSignal(terminatingSignal ?? result.signal);
+    process.exit(result.code ?? 1);
+  } catch (error) {
+    console.error(error);
+    process.exit(1);
+  } finally {
+    await sharedBrowserPool?.close();
+  }
+}
+
 const holdsSharedDistLock =
   !isProdServerMode &&
   !process.env.PLATE_WWW_DIST_DIR &&
@@ -399,12 +443,7 @@ try {
         isProdServerMode || wavePlan ? [] : prewarmTargetRoutes,
       signal: abortController.signal,
     }),
-    ensureSharedPlaywrightBrowserPool({
-      argv: passthroughArgs,
-    }).then((pool) => {
-      prewarmSharedBrowsers(pool);
-      return pool;
-    }),
+    acquirePrewarmedPool(),
   ]);
   managedServer = serverResult;
   sharedBrowserPool = poolResult;

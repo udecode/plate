@@ -1,472 +1,54 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import {
-  closeSync,
-  existsSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { get as httpGet } from 'node:http';
-import { get as httpsGet } from 'node:https';
-import { createRequire } from 'node:module';
+import { realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
-import { ensureRegistry, hasRegistryOutputs } from './registry-cache.mjs';
-import {
-  orderPrewarmRoutes,
-  staticParamsFamily,
-} from './www-browser-prewarm.mjs';
 import {
   BROWSER_PROD_DIST_DIR,
   buildWwwBrowserProdIfStale,
   resolveBrowserServerMode,
 } from './www-browser-prod.mjs';
+import {
+  acquireSharedDistLock,
+  ensureWwwBrowserPrereqs,
+  isDevSourceFresh,
+  prepareWwwBrowserPrereqs,
+  SERVER_START_TIMEOUT_MS,
+  SHARED_DIST_DIR_NAME,
+  sharedDistLockPath,
+} from './www-browser-server/prereqs.mjs';
+import {
+  prewarmRoutes,
+  readWarmState,
+  recordWarmedRoutes,
+  requestReady,
+} from './www-browser-server/prewarm.mjs';
+import {
+  killProcessGroup,
+  resolveNextCli,
+  stopServer,
+  waitForAbortableDelay,
+} from './www-browser-server/process.mjs';
 
-export const SERVER_START_TIMEOUT_MS = 300_000;
-const READY_POLL_INTERVAL_MS = 50;
-const SERVER_STOP_GRACE_MS = 5000;
+export {
+  acquireSharedDistLock,
+  ensureWwwBrowserPrereqs,
+  isDevSourceFresh,
+  killProcessGroup,
+  prepareWwwBrowserPrereqs,
+  prewarmRoutes,
+  readWarmState,
+  recordWarmedRoutes,
+  SERVER_START_TIMEOUT_MS,
+  SHARED_DIST_DIR_NAME,
+  sharedDistLockPath,
+  stopServer,
+};
+
+const READY_POLL_INTERVAL_MS = 15;
 const MAX_BUFFERED_LINES = 200;
-const PREWARM_CONCURRENCY = 6;
 const LOCAL_URL_PATTERN = /^\s*-\s*Local:\s*(https?:\/\/\S+)\s*$/;
-export const SHARED_DIST_DIR_NAME = '.next-plite-browser';
-const REQUIRED_GENERATED_MANIFESTS = [
-  'src/generated/api-reference-manifest.json',
-  'src/generated/component-props-manifest.json',
-  'src/generated/docs-search-index-en.json',
-  'src/generated/docs-search-index-cn.json',
-  'src/generated/docs-search-api-anchors.json',
-];
-const DEV_SOURCE_OUTPUTS = [
-  '.source-dev/browser.ts',
-  '.source-dev/dynamic.ts',
-  '.source-dev/server.ts',
-  '.source-dev/source.config.mjs',
-];
-
-const require = createRequire(import.meta.url);
-const resolveNextCli = (appRoot) => {
-  let nextPackagePath;
-  try {
-    nextPackagePath = require.resolve('next/package.json');
-  } catch (error) {
-    if (!appRoot) throw error;
-    nextPackagePath = createRequire(path.join(appRoot, 'package.json')).resolve(
-      'next/package.json'
-    );
-  }
-  return path.join(path.dirname(nextPackagePath), 'dist', 'bin', 'next');
-};
-
-const maxMtimeMs = (targetPath) => {
-  let latest = 0;
-  const stack = [targetPath];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    let stat;
-    try {
-      stat = statSync(current);
-    } catch {
-      return Number.POSITIVE_INFINITY;
-    }
-    if (stat.mtimeMs > latest) latest = stat.mtimeMs;
-    if (stat.isDirectory()) {
-      for (const entry of readdirSync(current, { withFileTypes: true })) {
-        if (entry.name === '.DS_Store') continue;
-        stack.push(path.join(current, entry.name));
-      }
-    }
-  }
-  return latest;
-};
-
-export const isDevSourceFresh = (appRoot) => {
-  let minOutputMtimeMs = Number.POSITIVE_INFINITY;
-  for (const relPath of DEV_SOURCE_OUTPUTS) {
-    const fullPath = path.join(appRoot, relPath);
-    if (!existsSync(fullPath)) return false;
-    const stat = statSync(fullPath);
-    if (stat.size === 0) return false;
-    if (stat.mtimeMs < minOutputMtimeMs) minOutputMtimeMs = stat.mtimeMs;
-  }
-
-  const repoRoot = path.resolve(appRoot, '../..');
-  const docsDir = path.join(repoRoot, 'content/docs');
-  if (!existsSync(docsDir)) return false;
-
-  const newestInputMtimeMs = Math.max(
-    maxMtimeMs(path.join(appRoot, 'source.config.ts')),
-    maxMtimeMs(docsDir)
-  );
-  return minOutputMtimeMs >= newestInputMtimeMs;
-};
-
-export const killProcessGroup = (child, signal) => {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
-    return;
-  }
-
-  if (process.platform !== 'win32') {
-    try {
-      process.kill(-child.pid, signal);
-
-      return;
-    } catch (error) {
-      if (error?.code === 'ESRCH') return;
-    }
-  }
-
-  try {
-    child.kill(signal);
-  } catch (error) {
-    if (error?.code !== 'ESRCH') throw error;
-  }
-};
-
-export const stopServer = async (child) => {
-  if (!child || child.exitCode !== null || child.signalCode !== null) {
-    return;
-  }
-
-  const closed = new Promise((resolve) => {
-    child.once('close', resolve);
-  });
-
-  killProcessGroup(child, 'SIGTERM');
-
-  const timer = setTimeout(() => {
-    killProcessGroup(child, 'SIGKILL');
-  }, SERVER_STOP_GRACE_MS);
-
-  await closed;
-  clearTimeout(timer);
-};
-
-const isProcessAlive = (pid) => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code === 'EPERM';
-  }
-};
-
-export const sharedDistLockPath = (appRoot) => {
-  const expectedRoot = realpathSync(appRoot);
-  const lockDir =
-    process.platform !== 'win32' && existsSync('/tmp') ? '/tmp' : tmpdir();
-  return path.join(
-    lockDir,
-    `plate-www-browser-${createHash('sha256').update(expectedRoot).digest('hex').slice(0, 12)}.lock`
-  );
-};
-
-export const acquireSharedDistLock = (lockPath) => {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const fd = openSync(lockPath, 'wx');
-      writeFileSync(fd, `${process.pid}\n`, 'utf-8');
-      closeSync(fd);
-      return true;
-    } catch (error) {
-      if (error?.code !== 'EEXIST') return false;
-      try {
-        const ownerPid = Number(readFileSync(lockPath, 'utf-8').trim());
-        if (isProcessAlive(ownerPid)) return false;
-        unlinkSync(lockPath);
-      } catch {
-        return false;
-      }
-    }
-  }
-  return false;
-};
-
-const waitForAbortableDelay = (ms, signal) =>
-  new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve();
-
-      return;
-    }
-
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-
-const requestReady = (url, timeoutMs, signal) =>
-  new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error('Aborted'));
-
-      return;
-    }
-
-    let settled = false;
-    const finish = (fn, value) => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener('abort', onAbort);
-      fn(value);
-    };
-
-    const request = (url.protocol === 'https:' ? httpsGet : httpGet)(
-      url,
-      (response) => {
-        const chunks = [];
-        response.on('data', (chunk) => chunks.push(chunk));
-        response.once('end', () => {
-          finish(resolve, {
-            body: Buffer.concat(chunks).toString('utf-8'),
-            statusCode: response.statusCode ?? 0,
-          });
-        });
-        response.once('error', (error) => finish(reject, error));
-      }
-    );
-
-    const onAbort = () => {
-      request.destroy(new Error('Aborted'));
-    };
-
-    signal?.addEventListener('abort', onAbort, { once: true });
-    request.setTimeout(Math.max(1000, timeoutMs), () => {
-      request.destroy(new Error(`Timed out probing ${url}`));
-    });
-    request.once('error', (error) => finish(reject, error));
-  });
-
-export const readWarmState = (statePath) => {
-  if (!statePath || !existsSync(statePath)) return new Set();
-  try {
-    const parsed = JSON.parse(readFileSync(statePath, 'utf-8'));
-    return new Set(Array.isArray(parsed) ? parsed : []);
-  } catch {
-    return new Set();
-  }
-};
-
-export const recordWarmedRoutes = (statePath, routes) => {
-  if (!statePath || routes.length === 0) return;
-  const warmed = readWarmState(statePath);
-  for (const route of routes) warmed.add(route);
-  writeFileSync(statePath, `${JSON.stringify([...warmed])}\n`, 'utf-8');
-};
-
-export const prewarmRoutes = async (
-  baseURL,
-  routes,
-  deadline,
-  signal,
-  { alreadyWarmed = new Set(), concurrency = PREWARM_CONCURRENCY } = {}
-) => {
-  const pending = orderPrewarmRoutes(routes).filter(
-    (route) => !alreadyWarmed.has(route)
-  );
-  if (pending.length === 0) return [];
-
-  const warmedStaticFamilies = new Set(
-    [...alreadyWarmed].map((route) => staticParamsFamily(route)).filter(Boolean)
-  );
-  const sequentialStatic = [];
-  const parallelStaticByFamily = new Map();
-  const readyParallelStatic = [];
-  const parallelIndependent = [];
-
-  // Next.js dev updates prerender-manifest.json with non-atomic readFile +
-  // writeFile inside getStaticPaths. Warm one route per unwarmed
-  // generateStaticParams family sequentially first, then warm sibling routes
-  // concurrently once their family's leader finishes. Routes without
-  // generateStaticParams compile independently in parallel.
-  for (const route of pending) {
-    const spFamily = staticParamsFamily(route);
-    if (!spFamily) {
-      parallelIndependent.push(route);
-    } else if (warmedStaticFamilies.has(spFamily)) {
-      const familyBucket = parallelStaticByFamily.get(spFamily);
-      if (familyBucket) familyBucket.push(route);
-      else readyParallelStatic.push(route);
-    } else {
-      warmedStaticFamilies.add(spFamily);
-      sequentialStatic.push({ family: spFamily, route });
-      parallelStaticByFamily.set(spFamily, []);
-    }
-  }
-
-  const warmOne = async (route) => {
-    if (signal?.aborted) return;
-    const response = await requestReady(
-      new URL(route, baseURL),
-      Math.max(1000, deadline - Date.now()),
-      signal
-    );
-
-    if (response.statusCode >= 500) {
-      throw new Error(
-        `Managed www server at ${baseURL} returned ${response.statusCode} while prewarming ${route}`
-      );
-    }
-  };
-
-  const warmPool = async (batch, limit) => {
-    if (batch.length === 0 || signal?.aborted) return;
-    let cursor = 0;
-    const workerCount = Math.min(limit, batch.length);
-    await Promise.all(
-      Array.from({ length: workerCount }, async () => {
-        while (cursor < batch.length) {
-          if (signal?.aborted) return;
-          const index = cursor;
-          cursor += 1;
-          await warmOne(batch[index]);
-        }
-      })
-    );
-  };
-
-  // On a cold Next dev server with multiple independent route trees (e.g. /,
-  // /blocks/playground, /dev/*), warm the first static-params route alone so
-  // Turbopack builds the shared React/Plate/layout graph once without multi-way
-  // contention, then warm its siblings and remaining routes in parallel.
-  const coldBaseGraph =
-    alreadyWarmed.size === 0 &&
-    sequentialStatic.length > 0 &&
-    parallelIndependent.length >= 2;
-  const remainingSequential = coldBaseGraph
-    ? sequentialStatic.slice(1)
-    : sequentialStatic;
-  const unlockedStatic = [...readyParallelStatic];
-
-  if (coldBaseGraph) {
-    await warmOne(sequentialStatic[0].route);
-    unlockedStatic.push(
-      ...(parallelStaticByFamily.get(sequentialStatic[0].family) ?? [])
-    );
-  }
-
-  const siblingTasks = [];
-  const warmStaticLeaders = async () => {
-    for (const entry of remainingSequential) {
-      await warmOne(entry.route);
-      const siblings = parallelStaticByFamily.get(entry.family) ?? [];
-      if (siblings.length > 0) {
-        siblingTasks.push(warmPool(siblings, concurrency));
-      }
-    }
-  };
-
-  const concurrentBatch = [...parallelIndependent, ...unlockedStatic];
-  const concurrentLimit = Math.max(
-    1,
-    concurrency - (remainingSequential.length > 0 ? 1 : 0)
-  );
-
-  await Promise.all([
-    warmStaticLeaders(),
-    warmPool(concurrentBatch, concurrentLimit),
-  ]);
-  await Promise.all(siblingTasks);
-
-  return pending;
-};
-
-const runSetupChild = (appRoot, command, args, env, onActiveChild) =>
-  new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd: appRoot,
-      env,
-      stdio: 'inherit',
-    });
-
-    onActiveChild?.(child);
-
-    child.once('error', (error) => {
-      onActiveChild?.(null);
-      reject(error);
-    });
-
-    child.once('close', (code, signal) => {
-      onActiveChild?.(null);
-      resolve({ code, signal });
-    });
-  });
-
-export const ensureWwwBrowserPrereqs = async ({
-  appRoot,
-  env = process.env,
-  onActiveChild,
-  signal,
-}) => {
-  if (env.PLATE_WWW_PREREQS_READY === '1') return true;
-
-  const skipRegistryBuild = env.PLATE_WWW_SKIP_REGISTRY_BUILD === '1';
-
-  if (!skipRegistryBuild || !hasRegistryOutputs(appRoot)) {
-    ensureRegistry(appRoot, {
-      onlyIfMissing: skipRegistryBuild,
-      quiet: skipRegistryBuild,
-    });
-    if (signal?.aborted) return false;
-  }
-
-  const missingManifests = REQUIRED_GENERATED_MANIFESTS.some(
-    (manifestPath) => !existsSync(path.join(appRoot, manifestPath))
-  );
-
-  if (missingManifests) {
-    const manifestsResult = await runSetupChild(
-      appRoot,
-      'pnpm',
-      ['run', 'build:manifests'],
-      { ...env },
-      onActiveChild
-    );
-
-    if (signal?.aborted) return false;
-    if (manifestsResult.code !== 0) {
-      throw new Error(
-        `pnpm run build:manifests failed with exit code ${manifestsResult.code ?? 1}`
-      );
-    }
-  }
-
-  if (!isDevSourceFresh(appRoot)) {
-    const docsResult = await runSetupChild(
-      appRoot,
-      'pnpm',
-      ['run', 'build:source:dev'],
-      { ...env, PLATE_WWW_DYNAMIC_DOCS: '1' },
-      onActiveChild
-    );
-
-    if (signal?.aborted) return false;
-    if (docsResult.code !== 0) {
-      throw new Error(
-        `pnpm run build:source:dev failed with exit code ${docsResult.code ?? 1}`
-      );
-    }
-  }
-
-  return true;
-};
-
-export const prepareWwwBrowserPrereqs = ensureWwwBrowserPrereqs;
 
 export const startManagedWwwServer = async ({
   appRoot,

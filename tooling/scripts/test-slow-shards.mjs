@@ -47,7 +47,7 @@ export const TEST_SLOW_SHARDS = Object.freeze([
   Object.freeze({
     after: ['www'],
     areas: ['apps/www'],
-    cores: 4,
+    cores: 6,
     holds: ['apps/www/.source'],
     id: 'www',
     matches: (file) => file.startsWith('apps/www/'),

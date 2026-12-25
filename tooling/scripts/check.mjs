@@ -3,6 +3,7 @@ import { constants as osConstants, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { buildSharedBrowserPrewarmSpecs } from '../../apps/www/scripts/www-browser-prewarm.mjs';
 import {
   prepareWwwBrowserPrereqs,
   startSharedWwwBrowserServer,
@@ -52,7 +53,11 @@ import {
   steps,
 } from './check/steps.mjs';
 import { createIsolatedTempRoot } from './isolated-tmpdir.mjs';
-import { ensureSharedPlaywrightBrowserPool } from './shared-playwright-browser.mjs';
+import {
+  ensureSharedPlaywrightBrowserPool,
+  resolveSharedBrowserShardCount,
+  SHARED_BROWSER_SHARDS_ENV_VAR,
+} from './shared-playwright-browser.mjs';
 import { workerBudget } from './worker-budget.mjs';
 
 export {
@@ -198,6 +203,7 @@ const main = async () => {
     !process.env.PLAYWRIGHT_BASE_URL &&
     selected.filter(({ step }) => isWwwBrowserStep(step)).length >= 2;
   let sharedBrowserPool = null;
+  let sharedBrowserPrewarmed = false;
   let sharedWwwServer = null;
   let sharedWwwServerPromise = null;
   let preparedWwwPrereqs = false;
@@ -266,7 +272,15 @@ const main = async () => {
       ...(forceWwwBuild ? { PLATE_WWW_BROWSER_FORCE_BUILD: '1' } : {}),
       ...(step.optIn === '--browser'
         ? {
-            ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
+            ...(sharedBrowserPool
+              ? {
+                  ...sharedBrowserPool.env,
+                  PLATE_PW_SHARED_BROWSER_TRUSTED: '1',
+                  ...(sharedBrowserPrewarmed && isWwwStep
+                    ? { PLATE_PW_SHARED_BROWSER_PREWARMED: '1' }
+                    : {}),
+                }
+              : {}),
             ...(wwwServer ? wwwServer.env : {}),
           }
         : {}),
@@ -329,6 +343,49 @@ const main = async () => {
         baseEnv: stepBaseEnv,
         env: stepBaseEnv,
       });
+      if (sharedBrowserPool?.prewarm) {
+        const wwwBrowserSteps = selected.filter(({ step }) =>
+          isWwwBrowserStep(step)
+        );
+        if (wwwBrowserSteps.length > 0) {
+          const prewarmProjects = ['chromium'];
+          if (
+            wwwBrowserSteps.some(({ step }) => step.run.includes('firefox'))
+          ) {
+            prewarmProjects.push('firefox');
+          }
+          const maxWorkers = wwwBrowserSteps.reduce((max, { step }) => {
+            const match = /--workers(?:=|\s+)(\d+)/u.exec(step.run);
+            const count = match ? Number.parseInt(match[1], 10) : 1;
+            return Math.max(max, Number.isInteger(count) ? count : 1);
+          }, 1);
+          const prewarmShardCount = Math.max(
+            ...prewarmProjects.map((project) =>
+              resolveSharedBrowserShardCount(project, {
+                env: stepBaseEnv,
+                requestedWorkers: maxWorkers,
+              })
+            )
+          );
+          const prewarmEnv =
+            prewarmShardCount > 1
+              ? {
+                  ...stepBaseEnv,
+                  [SHARED_BROWSER_SHARDS_ENV_VAR]: String(prewarmShardCount),
+                }
+              : stepBaseEnv;
+          for (const spec of buildSharedBrowserPrewarmSpecs(prewarmProjects, {
+            env: prewarmEnv,
+          })) {
+            void sharedBrowserPool.prewarm(
+              spec.browserName,
+              spec.launchOptions,
+              spec.options
+            );
+          }
+          sharedBrowserPrewarmed = true;
+        }
+      }
     }
     if (writing) {
       for (const entry of selected) {

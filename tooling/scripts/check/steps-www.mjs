@@ -14,6 +14,7 @@ export const steps = [
       touches(
         'apps/www/api-reference-baseline.json',
         'apps/www/scripts/build-api-reference.mts',
+        'apps/www/scripts/build-api-reference/',
         'tooling/scripts/ensure-platejs-dist.mjs'
       )(files) ||
       files.some(
@@ -32,7 +33,9 @@ export const steps = [
     affected: (files) =>
       touches(
         'apps/www/scripts/build-component-props.mts',
+        'apps/www/scripts/build-component-props/',
         'apps/www/scripts/registry-cache.mjs',
+        'apps/www/scripts/registry-cache/',
         'apps/www/src/registry/registry'
       )(files) ||
       files.some(
@@ -84,13 +87,16 @@ export const steps = [
         'apps/www/docs-redirects.json',
         'apps/www/package.json',
         'apps/www/scripts/build-api-reference.mts',
+        'apps/www/scripts/build-api-reference/',
         'apps/www/scripts/build-component-props.mts',
+        'apps/www/scripts/build-component-props/',
         'apps/www/scripts/check-docs-color-reads.mts',
         'apps/www/scripts/check-docs-source-parity.mts',
         'apps/www/scripts/docs-source-parity/',
         'apps/www/scripts/css-reads.mts',
         'apps/www/scripts/prepare-www-build.mjs',
         'apps/www/scripts/registry-cache.mjs',
+        'apps/www/scripts/registry-cache/',
         'apps/www/scripts/tsconfig.scripts.json',
         'apps/www/source.config.ts',
         'apps/www/tsconfig.json',
@@ -184,6 +190,9 @@ export const steps = [
         'apps/www/scripts/registry-build-publication.mts',
         'apps/www/scripts/registry-build-targets.mts',
         'apps/www/scripts/registry-cache.mjs',
+        'apps/www/scripts/registry-cache/',
+        'apps/www/scripts/compile-base-ui.mts',
+        'apps/www/scripts/compile-base-ui-style.mts',
         'apps/www/scripts/registry-dependencies.mts',
         'apps/www/scripts/registry-imports.mts',
         'apps/www/scripts/registry-imports/',

@@ -27,6 +27,7 @@ export const startSharedPlaywrightBrowserPool = async ({
   const token = randomBytes(16).toString('hex');
   const expectedPath = `/${token}`;
   const healthPath = `${expectedPath}/health`;
+  const prewarmPath = `${expectedPath}/prewarm`;
   const entries = new Map();
   const activeSockets = new Set();
   let runtime = playwrightRuntime ?? null;
@@ -163,6 +164,25 @@ export const startSharedPlaywrightBrowserPool = async ({
             pid: process.pid,
           })
         );
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === prewarmPath) {
+        const chunks = [];
+        req.on('data', (chunk) => chunks.push(chunk));
+        req.once('end', () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+            if (payload && typeof payload === 'object') {
+              void prewarm(payload.browserName, payload.launchOptions, {
+                scope: payload.scope,
+              });
+            }
+          } catch {
+            // Ignore malformed prewarm requests.
+          }
+          res.writeHead(202, { connection: 'close' });
+          res.end();
+        });
         return;
       }
       res.writeHead(404, { connection: 'close' });

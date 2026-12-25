@@ -86,6 +86,7 @@ export const plateUiInvariantSteps = [
       files.some(
         (file) =>
           file === 'apps/www/scripts/check-database-ui-invariants.mts' ||
+          file.startsWith('apps/www/scripts/check-database-ui-invariants/') ||
           file === 'apps/www/scripts/check-database-ui-invariants.test.mts' ||
           file === 'apps/www/src/registry/bases/base/ui/checkbox.tsx' ||
           file === 'apps/www/src/registry/registry-features.ts' ||
@@ -307,6 +308,7 @@ export const plateUiInvariantSteps = [
     fix: "Fix the reported prompt-input architecture, LOC, mirror-parity, or runtime invariant and rerun pnpm check prompt-input-invariants (or debug with pnpm check:prompt-input-invariants --case='<id>')",
     affected: runsScript(
       'apps/www/scripts/prompt-input-invariants.ts',
+      'apps/www/scripts/prompt-input-invariants/',
       'packages/platejs/src/features/prompt-editor/',
       'packages/platejs/src/ai/prompt/',
       'apps/www/src/registry/components/editor/prompt-',
