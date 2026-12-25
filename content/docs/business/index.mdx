@@ -46,7 +46,8 @@ Each run reports the checks it ran and skipped. See the [complete coverage table
 ## Run it in CI
 
 ```bash
-PLATE_VERIFY_KEY=$PLATE_API_KEY \
+env \
+  PLATE_VERIFY_KEY=$PLATE_API_KEY \
   npx @platejs/cli@beta verify \
   --suite auto
 ```

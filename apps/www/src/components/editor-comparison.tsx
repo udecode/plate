@@ -60,7 +60,7 @@ export function EditorPricingComparison({
   locale?: EditorComparisonLocale;
 }) {
   return (
-    <div className="mt-2" data-editor-comparison="pricing">
+    <div className="mt-6" data-editor-comparison="pricing">
       <PricingCards locale={locale} />
       <PricingTable locale={locale} />
     </div>
@@ -113,7 +113,11 @@ function PricingTable({ locale }: { locale: EditorComparisonLocale }) {
   const t = COMPARISON_COPY[locale];
 
   return (
-    <ScrollFade className="hidden sm:block" hint={t.scrollHint}>
+    <ScrollFade
+      className="hidden sm:block"
+      hint={t.scrollHint}
+      leftHint={t.scrollLeftHint}
+    >
       <table className="w-full min-w-[640px] border-separate border-spacing-0 text-left text-sm">
         <thead>
           <tr className="bg-muted/40">

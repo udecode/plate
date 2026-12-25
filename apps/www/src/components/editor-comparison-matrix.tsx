@@ -23,10 +23,10 @@ import {
 } from './editor-comparison-primitives';
 
 const PLATE_COLUMN =
-  'border-x border-x-emerald-500/30 bg-card bg-linear-to-r from-emerald-50/90 to-emerald-50/90 px-1 text-center md:sticky md:left-(--cap-w) md:px-1.5 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] dark:from-emerald-950/50 dark:to-emerald-950/50';
+  'border-x border-x-emerald-500/30 bg-card bg-linear-to-r from-emerald-50/90 to-emerald-50/90 px-1 text-center md:sticky md:left-(--cap-w) md:w-(--plate-w) md:min-w-(--plate-w) md:max-w-(--plate-w) md:px-1 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] dark:from-emerald-950/50 dark:to-emerald-950/50';
 
 const CAPABILITY_COLUMN =
-  'bg-card pr-1.5 pl-3 md:sticky md:left-0 md:w-(--cap-w) md:min-w-(--cap-w)';
+  'bg-card pr-1 pl-2.5 md:sticky md:left-0 md:w-(--cap-w) md:min-w-(--cap-w) md:max-w-(--cap-w)';
 
 export function ComparisonMatrixTable({
   dataName,
@@ -38,14 +38,14 @@ export function ComparisonMatrixTable({
   locale: EditorComparisonLocale;
 }) {
   const t = COMPARISON_COPY[locale];
-  const { competitorId, filter } = useComparisonView();
+  const { allEditors, competitorId, filter } = useComparisonView();
 
   return (
     <div className="mt-6 flex flex-col gap-3" data-editor-comparison={dataName}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           aria-label={t.filter}
-          className="flex w-full items-center rounded-lg border bg-muted/40 p-1 sm:w-auto"
+          className="hidden items-center rounded-lg border bg-muted/40 p-1 md:flex"
           role="group"
         >
           {EDITOR_COMPARISON_FILTERS.map((item) => (
@@ -68,21 +68,29 @@ export function ComparisonMatrixTable({
           ))}
         </div>
         <CompetitorPicker
-          key={filter.id}
           competitorId={competitorId}
-          editors={filter.editors}
+          editors={allEditors}
           locale={locale}
         />
-        <ToneLegend locale={locale} />
+        <ToneLegend
+          className="hidden md:flex md:flex-wrap md:gap-x-3"
+          locale={locale}
+        />
       </div>
 
       <div className="overflow-x-auto rounded-xl border bg-card md:hidden">
         <MatrixTable editors={[competitorId]} groups={groups} locale={locale} />
       </div>
+      <ToneLegend
+        className="grid w-fit grid-cols-2 sm:flex sm:flex-wrap sm:gap-x-3 md:hidden"
+        locale={locale}
+      />
       <ScrollFade
         key={filter.id}
         className="hidden md:block"
+        equalColumns
         hint={t.scrollHint}
+        leftHint={t.scrollLeftHint}
       >
         <MatrixTable editors={filter.editors} groups={groups} locale={locale} />
       </ScrollFade>
@@ -102,7 +110,7 @@ function CompetitorPicker({
   const t = COMPARISON_COPY[locale];
   const stripRef = React.useRef<HTMLDivElement>(null);
 
-  // The other matrix can change the selection while its pill is off-screen here.
+  // Sync scroll when the other matrix changes selection, snapping to a whole pill.
   React.useEffect(() => {
     const strip = stripRef.current;
     const pill = strip?.querySelector<HTMLElement>(
@@ -111,42 +119,57 @@ function CompetitorPicker({
 
     if (!strip || !pill) return;
 
-    strip.scrollTo({
-      left: pill.offsetLeft - (strip.clientWidth - pill.offsetWidth) / 2,
-    });
-  }, [competitorId]);
+    if (competitorId === editors[0]) {
+      strip.scrollTo({ left: 0 });
+
+      return;
+    }
+
+    const paddingLeft =
+      Number.parseFloat(getComputedStyle(strip).paddingLeft) || 0;
+    const ideal = Math.max(
+      0,
+      pill.offsetLeft - (strip.clientWidth - pill.offsetWidth) / 2
+    );
+    const pills = [...strip.querySelectorAll<HTMLElement>('[data-editor]')];
+    const anchor =
+      pills.find((item) => item.offsetLeft - paddingLeft >= ideal) ?? pill;
+
+    strip.scrollTo({ left: Math.max(0, anchor.offsetLeft - paddingLeft) });
+  }, [competitorId, editors]);
 
   return (
-    <div className="-mr-4 flex w-[calc(100%+1rem)] items-center gap-0.5 md:hidden">
-      <span aria-hidden className="shrink-0 text-xs text-muted-foreground">
+    <div
+      ref={stripRef}
+      aria-label={t.compareWith}
+      className="-mx-4 -my-2 no-scrollbar flex w-[calc(100%+2rem)] items-center gap-1.5 overflow-x-auto overscroll-x-contain [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] px-4 py-2 motion-safe:scroll-smooth md:hidden"
+      role="group"
+    >
+      <span
+        aria-hidden
+        className="mr-0.5 shrink-0 text-xs text-muted-foreground"
+      >
         {t.versus}
       </span>
-      <div
-        ref={stripRef}
-        aria-label={t.compareWith}
-        className="relative -my-2 no-scrollbar flex min-w-0 flex-1 gap-1.5 overflow-x-auto overscroll-x-contain [mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-2rem),transparent)] py-2 pr-8 pl-2 motion-safe:scroll-smooth"
-        role="group"
-      >
-        {editors.map((id) => (
-          <button
-            key={id}
-            aria-pressed={id === competitorId}
-            className={cn(
-              'extend-touch-target shrink-0 rounded-full border px-3 py-1 text-[13px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              id === competitorId
-                ? 'border-transparent bg-primary text-primary-foreground'
-                : 'bg-background text-muted-foreground hover:text-foreground'
-            )}
-            data-editor={id}
-            type="button"
-            onClick={() => {
-              setComparisonView({ competitorId: id });
-            }}
-          >
-            {getEditorName(id)}
-          </button>
-        ))}
-      </div>
+      {editors.map((id) => (
+        <button
+          key={id}
+          aria-pressed={id === competitorId}
+          className={cn(
+            'extend-touch-target shrink-0 rounded-full border px-3 py-1 text-[13px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            id === competitorId
+              ? 'border-transparent bg-primary text-primary-foreground'
+              : 'bg-background text-muted-foreground hover:text-foreground'
+          )}
+          data-editor={id}
+          type="button"
+          onClick={() => {
+            setComparisonView({ competitorId: id });
+          }}
+        >
+          {getEditorName(id)}
+        </button>
+      ))}
     </div>
   );
 }
@@ -163,7 +186,10 @@ function MatrixTable({
   const t = COMPARISON_COPY[locale];
 
   return (
-    <table className="w-full table-fixed border-separate border-spacing-0 text-left text-sm [--cap-w:168px] md:table-auto">
+    <table
+      className="w-full table-fixed border-separate border-spacing-0 text-left text-sm [--cap-w:144px] [--col-w:130px] [--plate-w:100px] md:w-[calc(var(--cap-w)+var(--plate-w)+var(--col-w)*var(--cols))]"
+      style={{ '--cols': editors.length } as React.CSSProperties}
+    >
       <thead>
         <tr>
           <th
@@ -177,7 +203,7 @@ function MatrixTable({
           </th>
           <th
             className={cn(
-              'w-[29%] border-b py-2.5 min-[375px]:w-26.5 sm:w-[28%] md:z-20 md:w-auto',
+              'w-[29%] border-b py-2.5 min-[375px]:w-26.5 sm:w-[28%] md:z-20 md:w-(--plate-w)',
               PLATE_COLUMN
             )}
             scope="col"
@@ -189,7 +215,7 @@ function MatrixTable({
           {editors.map((id) => (
             <th
               key={id}
-              className="w-[37%] border-b px-1 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground min-[375px]:w-35.5 sm:w-[32%] md:w-auto md:px-1.5"
+              className="w-[37%] border-b px-1 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground min-[375px]:w-35.5 sm:w-[32%] md:w-(--col-w) md:px-1"
               scope="col"
             >
               {getEditorName(id)}
@@ -249,7 +275,7 @@ function MatrixTable({
                   <td
                     key={id}
                     className={cn(
-                      'overflow-clip px-1 py-2 text-center md:px-1.5',
+                      'overflow-clip px-1 py-2 text-center md:px-1',
                       !last && 'border-b border-border/60'
                     )}
                   >

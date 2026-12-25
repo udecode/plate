@@ -10,6 +10,26 @@ import { useConfig } from '@/hooks/use-config';
 import { cn } from '@/lib/utils';
 import type { NpmCommands } from '@/types/unist';
 
+function renderCommandTokens(value: string) {
+  const nodes: React.ReactNode[] = [];
+  let offset = 0;
+
+  for (const part of value.split(/(\s+)/u)) {
+    if (part && !/^\s+$/u.test(part) && part.length <= 34) {
+      nodes.push(
+        <span key={`${offset}:${part}`} className="whitespace-nowrap">
+          {part}
+        </span>
+      );
+    } else if (part) {
+      nodes.push(part);
+    }
+    offset += part.length;
+  }
+
+  return nodes;
+}
+
 export function CodeBlockCommand({
   __bunCommand__,
   __npmCommand__,
@@ -111,10 +131,12 @@ export function CodeBlockCommand({
             >
               <pre className="break-words whitespace-pre-wrap">
                 <code
-                  className="relative font-mono text-sm leading-relaxed"
+                  className="relative font-mono text-[0.8125rem] leading-relaxed sm:text-sm"
                   data-language="bash"
                 >
-                  {value}
+                  {typeof value === 'string'
+                    ? renderCommandTokens(value)
+                    : value}
                 </code>
               </pre>
             </TabsContent>
