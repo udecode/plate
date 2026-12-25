@@ -493,7 +493,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Attach composable #supertags with C3 MRO inherited fields, edit live .base Table/Board/Cards views backed by SQLite JSON1, evaluate bounded /= rollups, and trigger /button workspace actions.',
+      'Attach composable #supertags with inherited fields, switch live Table, Board, and Cards views, calculate inline rollups, and trigger one-click workspace actions.',
     files: [
       {
         path: 'examples/supertags-demo.tsx',

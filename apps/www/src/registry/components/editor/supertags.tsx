@@ -27,7 +27,6 @@ import {
   type SupertagSchemaRegistry,
   type WorkspaceButtonAction,
   type WorkspaceButtonDefinition,
-  compileSupertagBaseToShapeFilter,
   evaluateInlineFormula,
   evaluateSupertagBaseView,
   evaluateWorkspaceButtonDisabled,
@@ -48,6 +47,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Tooltip,
   TooltipContent,
@@ -110,10 +116,48 @@ const numberFormat = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
 });
 
-const formatScalar = (value: SupertagScalarValue | undefined) => {
+const usdFormat = new Intl.NumberFormat('en-US', {
+  currency: 'USD',
+  maximumFractionDigits: 0,
+  style: 'currency',
+});
+
+const usdCompactFormat = new Intl.NumberFormat('en-US', {
+  currency: 'USD',
+  maximumFractionDigits: 0,
+  notation: 'compact',
+  style: 'currency',
+});
+
+const isCurrencyField = (
+  field?: Pick<ResolvedSupertagField, 'key' | 'label'>
+) =>
+  field?.key === 'amount' ||
+  field?.key === 'budget' ||
+  Boolean(field?.label?.includes('$'));
+
+const isCurrencyFormula = (expression: string) =>
+  /\.(?:amount|budget)\b/i.test(expression);
+
+const formatOptionLabel = (option: string) =>
+  option.length > 0 && option === option.toLowerCase()
+    ? option[0].toUpperCase() + option.slice(1)
+    : option;
+
+const formatScalar = (
+  value: SupertagScalarValue | undefined,
+  field?: Pick<ResolvedSupertagField, 'key' | 'label' | 'type'>
+) => {
   if (value === null || value === undefined || value === '') return '—';
-  if (typeof value === 'number') return numberFormat.format(value);
+  if (typeof value === 'number') {
+    return isCurrencyField(field)
+      ? usdFormat.format(value)
+      : numberFormat.format(value);
+  }
   if (Array.isArray(value)) return value.join(', ');
+  if (typeof value === 'string' && field?.type === 'select') {
+    return formatOptionLabel(value);
+  }
   return String(value);
 };
 
@@ -142,67 +186,98 @@ export function SupertagPill({
   );
 }
 
+function SupertagInfoPopover({
+  children,
+  onSelectTag,
+  registry,
+  tag,
+}: {
+  children: React.ReactNode;
+  onSelectTag?: (tag: string) => void;
+  registry: SupertagSchemaRegistry;
+  tag: string;
+}) {
+  const schema = registry.schemas[tag];
+  const resolved = resolveSupertagRegistry(registry).resolved[tag];
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent align="start" className="w-64 p-3 text-xs">
+        <div className="flex items-center gap-2">
+          <SupertagPill registry={registry} tag={tag} />
+          <span className="font-medium">{schema?.label ?? 'Unknown tag'}</span>
+        </div>
+        {schema?.description && (
+          <p className="mt-2 text-muted-foreground">{schema.description}</p>
+        )}
+        <div className="mt-3 text-xs font-medium text-muted-foreground uppercase">
+          Inherits
+        </div>
+        <ol
+          className="mt-1 flex flex-wrap items-center gap-1"
+          data-slot="supertag-mro"
+        >
+          {(resolved?.mro ?? [tag]).map((id, index) => (
+            <li className="flex items-center gap-1" key={id}>
+              {index > 0 && <span className="text-muted-foreground">→</span>}
+              <SupertagPill registry={registry} tag={id} />
+            </li>
+          ))}
+        </ol>
+        {resolved && (
+          <div className="mt-2.5 space-y-1 text-muted-foreground">
+            {Object.values(resolved.fields).map((field) => (
+              <div
+                className="flex items-center justify-between gap-2"
+                key={field.key}
+              >
+                <span className="text-foreground">
+                  {field.label ?? field.key}
+                </span>
+                <span className="font-mono text-xs">#{field.definedOn}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {onSelectTag && (
+          <button
+            className="mt-3 text-xs font-medium text-foreground underline-offset-2 hover:underline"
+            onClick={() => onSelectTag(tag)}
+            type="button"
+          >
+            Filter view by #{tag}
+          </button>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function SupertagElement(
   props: EditorElementProps<typeof BaseSupertagPlugin>
 ) {
   const { onSelectTag, registry } = React.useContext(SupertagsRuntimeContext);
   const tag = normalizeSupertagId(props.element.tag) || props.element.tag;
-  const schema = registry.schemas[tag];
-  const resolved = resolveSupertagRegistry(registry).resolved[tag];
 
   return (
     <EditorElement
       {...props}
       attributes={{ ...props.attributes, contentEditable: false }}
-      className="mx-0.5 inline-block align-baseline"
+      className="my-1 me-1 inline-flex h-6 items-center align-middle"
     >
-      <Popover>
-        <PopoverTrigger
-          className="cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      <SupertagInfoPopover
+        onSelectTag={onSelectTag}
+        registry={registry}
+        tag={tag}
+      >
+        <button
+          className="inline-flex h-6 cursor-pointer items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
           type="button"
         >
-          <SupertagPill registry={registry} tag={tag} />
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-64 p-3 text-xs">
-          <div className="flex items-center gap-2">
-            <SupertagPill registry={registry} tag={tag} />
-            <span className="font-medium">
-              {schema?.label ?? 'Unknown tag'}
-            </span>
-          </div>
-          {schema?.description && (
-            <p className="mt-2 text-muted-foreground">{schema.description}</p>
-          )}
-          <div className="mt-3 text-[11px] font-medium text-muted-foreground uppercase">
-            Inherits
-          </div>
-          <ol
-            className="mt-1 flex flex-wrap items-center gap-1"
-            data-slot="supertag-mro"
-          >
-            {(resolved?.mro ?? [tag]).map((id, index) => (
-              <li className="flex items-center gap-1" key={id}>
-                {index > 0 && <span className="text-muted-foreground">→</span>}
-                <SupertagPill registry={registry} tag={id} />
-              </li>
-            ))}
-          </ol>
-          {resolved && (
-            <p className="mt-2 text-muted-foreground">
-              {Object.keys(resolved.fields).join(' · ')}
-            </p>
-          )}
-          {onSelectTag && (
-            <button
-              className="mt-3 text-xs font-medium text-foreground underline-offset-2 hover:underline"
-              onClick={() => onSelectTag(tag)}
-              type="button"
-            >
-              Show all #{tag} in .base
-            </button>
-          )}
-        </PopoverContent>
-      </Popover>
+          <SupertagPill className="h-6" registry={registry} tag={tag} />
+        </button>
+      </SupertagInfoPopover>
     </EditorElement>
   );
 }
@@ -222,7 +297,9 @@ export function InlineFormulaElement(
   });
   const display = result.ok
     ? typeof result.value === 'number'
-      ? numberFormat.format(result.value)
+      ? isCurrencyFormula(expression)
+        ? usdFormat.format(result.value)
+        : numberFormat.format(result.value)
       : result.formatted || '—'
     : 'error';
 
@@ -230,13 +307,13 @@ export function InlineFormulaElement(
     <EditorElement
       {...props}
       attributes={{ ...props.attributes, contentEditable: false }}
-      className="mx-0.5 inline-block align-baseline"
+      className="my-1 me-1 inline-flex h-6 items-center align-middle"
     >
       <Tooltip>
         <TooltipTrigger asChild>
           <span
             className={cn(
-              'inline-flex h-5 items-center gap-1 rounded-md bg-muted px-1.5 font-mono text-xs tabular-nums',
+              'inline-flex h-6 items-center gap-1 rounded-md bg-muted px-1.5 font-mono text-xs font-medium tabular-nums',
               result.ok ? 'text-foreground' : 'text-destructive'
             )}
             data-slot="inline-formula"
@@ -260,6 +337,16 @@ const isButtonAction = (value: unknown): value is WorkspaceButtonAction =>
   'kind' in value &&
   typeof value.kind === 'string';
 
+const completedButtonLabel = (
+  action: WorkspaceButtonAction | null,
+  fallback: string
+) => {
+  if (action?.kind === 'setProperty' && typeof action.value === 'string') {
+    return formatOptionLabel(action.value);
+  }
+  return fallback;
+};
+
 export function ActionButtonElement(
   props: EditorElementProps<typeof BaseActionButtonPlugin>
 ) {
@@ -269,33 +356,42 @@ export function ActionButtonElement(
   const readOnly = useEditorReadOnly();
   const { action, buttonId, disableIf, label } = props.element;
   const currentDoc = docs.find((doc) => doc.docId === activeDocId);
-  const button: WorkspaceButtonDefinition | null = isButtonAction(action)
-    ? { action, disableIf, id: buttonId, label }
+  const validAction = isButtonAction(action) ? action : null;
+  const button: WorkspaceButtonDefinition | null = validAction
+    ? { action: validAction, disableIf, id: buttonId, label }
     : null;
   const state = button
     ? evaluateWorkspaceButtonDisabled(button, { currentDoc, docs, registry })
     : { disabled: true };
+  const completed = !readOnly && Boolean(currentDoc) && state.disabled;
   const disabled = readOnly || state.disabled || !currentDoc;
 
   return (
     <EditorElement
       {...props}
       attributes={{ ...props.attributes, contentEditable: false }}
-      className="mx-0.5 inline-block align-baseline"
+      className="my-1 me-1 inline-flex h-6 items-center align-middle"
     >
       <button
-        className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium shadow-xs transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 disabled:hover:bg-background"
+        className={cn(
+          'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          completed
+            ? 'cursor-default border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            : 'border-transparent bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 disabled:cursor-default disabled:opacity-50'
+        )}
         data-slot="action-button"
         data-state={disabled ? 'disabled' : 'ready'}
         disabled={disabled}
         onClick={() => {
           if (button && currentDoc) onRunButton?.(button, currentDoc.docId);
         }}
-        title={disableIf ? `Disabled when ${disableIf}` : undefined}
+        title={disableIf ? `Completed when ${disableIf}` : undefined}
         type="button"
       >
-        {disabled && !readOnly && <CheckIcon className="size-3" />}
-        {label}
+        {completed && <CheckIcon className="size-3 shrink-0" />}
+        <span>
+          {completed ? completedButtonLabel(validAction, label) : label}
+        </span>
       </button>
     </EditorElement>
   );
@@ -349,7 +445,11 @@ export function readSupertagRecord(
 /** Builds a new document whose title, `#supertag` chips, and `#1` records match `doc`. */
 export function createSupertagDocValue(
   doc: SupertagDocumentRecord,
-  body = ''
+  body = '',
+  checklist?: ReadonlyArray<{
+    readonly checked?: boolean;
+    readonly text: string;
+  }>
 ): EditorDocumentValue {
   return {
     children: [
@@ -363,6 +463,22 @@ export function createSupertagDocValue(
         type: 'paragraph',
       },
       { children: [{ text: body }], type: 'paragraph' },
+      ...(checklist && checklist.length > 0
+        ? [
+            {
+              children: [{ text: 'Kickoff checklist' }],
+              level: 3,
+              type: 'heading',
+            },
+            ...checklist.map((item) => ({
+              checked: Boolean(item.checked),
+              children: [{ text: item.text }],
+              indent: 1,
+              listType: 'task',
+              type: 'paragraph',
+            })),
+          ]
+        : []),
     ],
     records: {
       [SUPERTAG_PROPS_RECORD_SET]: {
@@ -391,11 +507,13 @@ const parseFieldInput = (
 ): SupertagScalarValue => {
   if (raw.trim() === '') return null;
   if (field.type === 'number') {
-    const parsed = Number(raw.replaceAll(',', ''));
+    const parsed = Number(raw.replaceAll(/[$,\s]/gu, ''));
     return Number.isFinite(parsed) ? parsed : raw;
   }
   return raw.trim();
 };
+
+const EMPTY_SELECT_VALUE = '__empty__';
 
 function SupertagFieldControl({
   doc,
@@ -409,21 +527,26 @@ function SupertagFieldControl({
   registry: SupertagSchemaRegistry;
 }) {
   const [error, setError] = React.useState<string>();
+  const [editing, setEditing] = React.useState(false);
   const value = Object.hasOwn(doc.properties, field.key)
     ? doc.properties[field.key]
     : (field.defaultValue ?? null);
-  const shown = value === null || value === undefined ? '' : String(value);
+  const rawShown = value === null || value === undefined ? '' : String(value);
+  const formattedShown =
+    field.type === 'number' && typeof value === 'number'
+      ? formatScalar(value, field)
+      : rawShown;
 
   if (field.locked) {
     return (
       <span
-        className="inline-flex h-6 items-center gap-1 px-1.5 text-xs text-muted-foreground tabular-nums"
+        className="inline-flex h-6 items-center gap-1 px-1.5 text-xs font-medium text-foreground tabular-nums"
         data-slot="supertag-field"
         data-state="locked"
         title={`Locked by #${field.definedOn}`}
       >
-        {formatScalar(value)}
-        <LockIcon className="size-3" />
+        {formatScalar(value, field)}
+        <LockIcon className="size-3 text-muted-foreground" />
       </span>
     );
   }
@@ -439,41 +562,86 @@ function SupertagFieldControl({
     setError(plan.ok ? undefined : plan.errorMessage);
     if (plan.ok) onPatch(field.key, next);
   };
+
   const controlClass =
-    'h-6 min-w-0 rounded-md border border-transparent bg-transparent px-1.5 text-xs text-foreground outline-none hover:border-border focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 data-[state=invalid]:border-destructive';
+    'h-6 min-w-0 rounded-md border border-transparent bg-transparent px-1.5 text-xs leading-normal text-foreground outline-none hover:border-border focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 data-[state=invalid]:border-destructive';
 
   if (field.type === 'select') {
+    const selectValue = rawShown || EMPTY_SELECT_VALUE;
     return (
-      <select
+      <Select
+        onValueChange={(next) =>
+          commit(next === EMPTY_SELECT_VALUE ? null : next)
+        }
+        value={selectValue}
+      >
+        <SelectTrigger
+          aria-label={field.label ?? field.key}
+          className={cn(
+            controlClass,
+            'w-auto gap-1 py-0 shadow-none data-[size=sm]:h-6 *:data-[slot=select-value]:line-clamp-none [&_svg]:size-3'
+          )}
+          data-slot="supertag-field"
+          data-state={error ? 'invalid' : 'idle'}
+          size="sm"
+        >
+          <SelectValue placeholder="—">
+            {rawShown ? formatOptionLabel(rawShown) : '—'}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent align="start" className="min-w-28">
+          <SelectItem className="py-1 text-xs" value={EMPTY_SELECT_VALUE}>
+            —
+          </SelectItem>
+          {field.options?.map((option) => (
+            <SelectItem className="py-1 text-xs" key={option} value={option}>
+              {formatOptionLabel(option)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  if (!editing) {
+    return (
+      <button
         aria-label={field.label ?? field.key}
-        className={cn(controlClass, 'cursor-pointer pe-1')}
+        className={cn(
+          controlClass,
+          'inline-flex items-center whitespace-nowrap tabular-nums',
+          !formattedShown && 'text-muted-foreground'
+        )}
         data-slot="supertag-field"
         data-state={error ? 'invalid' : 'idle'}
-        onChange={(event) => commit(event.target.value || null)}
-        value={shown}
+        onClick={() => setEditing(true)}
+        title={error}
+        type="button"
       >
-        <option value="">—</option>
-        {field.options?.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
+        {formattedShown || 'Empty'}
+      </button>
     );
   }
 
   return (
     <input
       aria-label={field.label ?? field.key}
-      className={cn(controlClass, 'w-28 tabular-nums')}
+      autoFocus
+      className={cn(
+        controlClass,
+        'w-28 border-ring ring-2 ring-ring/30 tabular-nums'
+      )}
       data-slot="supertag-field"
       data-state={error ? 'invalid' : 'idle'}
-      defaultValue={shown}
+      defaultValue={rawShown}
       inputMode={field.type === 'number' ? 'decimal' : undefined}
-      key={shown}
-      onBlur={(event) => commit(parseFieldInput(field, event.target.value))}
+      onBlur={(event) => {
+        setEditing(false);
+        commit(parseFieldInput(field, event.target.value));
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') event.currentTarget.blur();
+        if (event.key === 'Escape') setEditing(false);
       }}
       placeholder="Empty"
       title={error}
@@ -495,20 +663,41 @@ export function SupertagPropertyBar({
   onToggleTag: (tag: string, present: boolean) => void;
   registry: SupertagSchemaRegistry;
 }) {
+  const { onSelectTag } = React.useContext(SupertagsRuntimeContext);
   const effective = resolveEffectiveDocSchema(doc.supertags, registry);
-  const fields = Object.values(effective.fields);
+  const directTags = new Set(doc.supertags);
+  const allFields = Object.values(effective.fields);
+  const ownFields = allFields.filter((field) =>
+    directTags.has(field.definedOn)
+  );
+  const inheritedFields = allFields.filter(
+    (field) => !directTags.has(field.definedOn)
+  );
+  const orderedFields = [...ownFields, ...inheritedFields];
 
   return (
     <div
       className={cn(
-        'flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs',
+        'grid grid-cols-2 items-center gap-x-3 gap-y-1.5 text-xs sm:flex sm:flex-wrap',
         className
       )}
       data-slot="supertag-property-bar"
     >
-      <div className="flex items-center gap-1">
+      <div className="col-span-2 flex items-center gap-1 sm:col-span-1">
         {effective.supertags.map((tag) => (
-          <SupertagPill key={tag} registry={registry} tag={tag} />
+          <SupertagInfoPopover
+            key={tag}
+            onSelectTag={onSelectTag}
+            registry={registry}
+            tag={tag}
+          >
+            <button
+              className="inline-flex cursor-pointer items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              type="button"
+            >
+              <SupertagPill registry={registry} tag={tag} />
+            </button>
+          </SupertagInfoPopover>
         ))}
         <Popover>
           <PopoverTrigger
@@ -541,19 +730,38 @@ export function SupertagPropertyBar({
           </PopoverContent>
         </Popover>
       </div>
-      {fields.map((field) => (
-        <label className="flex items-center gap-0.5" key={field.key}>
-          <span className="text-muted-foreground">
-            {field.label ?? field.key}
-          </span>
-          <SupertagFieldControl
-            doc={doc}
-            field={field}
-            onPatch={onPatchProperty}
-            registry={registry}
-          />
-        </label>
-      ))}
+
+      {orderedFields.map((field, index) => {
+        const inherited = !directTags.has(field.definedOn);
+        const firstInherited =
+          inherited && ownFields.length > 0 && index === ownFields.length;
+        return (
+          <React.Fragment key={field.key}>
+            {firstInherited && (
+              <span
+                aria-hidden="true"
+                className="hidden h-3.5 w-px bg-border sm:-ms-1.5 sm:me-0.5 sm:inline-block"
+              />
+            )}
+            <div
+              className="flex items-center gap-1"
+              title={
+                inherited ? `Inherited from #${field.definedOn}` : undefined
+              }
+            >
+              <span className="text-muted-foreground">
+                {field.label ?? field.key}
+              </span>
+              <SupertagFieldControl
+                doc={doc}
+                field={field}
+                onPatch={onPatchProperty}
+                registry={registry}
+              />
+            </div>
+          </React.Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -576,8 +784,6 @@ const VIEW_TYPES: ReadonlyArray<{
   },
 ];
 
-const SQL_TYPES = { boolean: 'INTEGER', number: 'REAL', text: 'TEXT' } as const;
-const NO_GENERATED_COLUMNS: readonly SupertagGeneratedColumnSpec[] = [];
 const DEFAULT_FILTER_TAGS: readonly string[] = [
   'entity',
   'deal',
@@ -597,19 +803,7 @@ const toBaseYaml = (spec: SupertagBaseViewSpec) =>
     .filter(Boolean)
     .join('\n');
 
-function BaseSourcePopover({
-  generatedColumns,
-  registry,
-  spec,
-}: {
-  generatedColumns: readonly SupertagGeneratedColumnSpec[];
-  registry: SupertagSchemaRegistry;
-  spec: SupertagBaseViewSpec;
-}) {
-  const compiled = compileSupertagBaseToShapeFilter(spec, registry);
-  const block =
-    'overflow-x-auto rounded-md bg-muted p-2 font-mono text-[11px] leading-relaxed whitespace-pre';
-
+function BaseSourcePopover({ spec }: { spec: SupertagBaseViewSpec }) {
   return (
     <Popover>
       <PopoverTrigger
@@ -621,42 +815,168 @@ function BaseSourcePopover({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-96 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-xs"
+        className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-xs"
+        side="top"
       >
-        <div className="font-medium">workspace.base</div>
-        <pre className={block}>{toBaseYaml(spec)}</pre>
-        <div className="font-medium">
-          ShapeFilter ·{' '}
-          {compiled.ok ? `${compiled.nodeCount} nodes` : compiled.error}
+        <div className="flex items-center justify-between">
+          <span className="font-medium">workspace.base</span>
+          <span className="font-mono text-xs text-muted-foreground">YAML</span>
         </div>
-        <pre className={cn(block, 'max-h-40')}>
-          {JSON.stringify(compiled.filter ?? null, null, 2)}
-        </pre>
-        <div className="font-medium">SQLite JSON1 generated columns</div>
-        <pre className={cn(block, 'max-h-32')}>
-          {generatedColumns
-            .map(
-              (column) =>
-                `${column.name} ${
-                  SQL_TYPES[column.type]
-                } AS (json_extract(properties, '$.${column.path.replace(
-                  /^properties\./,
-                  ''
-                )}')) ${(column.storage ?? 'virtual').toUpperCase()}`
-            )
-            .join('\n')}
+        <pre className="rounded-md bg-muted p-2.5 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
+          {toBaseYaml(spec)}
         </pre>
       </PopoverContent>
     </Popover>
   );
 }
 
+const resolveColumnLabel = (
+  registry: SupertagSchemaRegistry,
+  column: string
+) => {
+  for (const schema of Object.values(registry.schemas)) {
+    const match = schema.fields.find((field) => field.key === column);
+    if (match?.label) return match.label;
+  }
+  return formatOptionLabel(column);
+};
+
+const CARD_VISIBLE_FIELDS = new Set([
+  'owner',
+  'priority',
+  'amount',
+  'budget',
+  'date',
+]);
+
+const resolveViewPreset = (
+  filterTag: string | undefined,
+  spec: SupertagBaseViewSpec
+): {
+  readonly groupBy: string;
+  readonly name: string;
+  readonly sort?: SupertagBaseViewSpec['sort'];
+} => {
+  if (filterTag === 'deal') {
+    return {
+      groupBy: 'stage',
+      name: 'Sales Pipeline',
+      sort: { direction: 'desc', field: 'amount' },
+    };
+  }
+  if (filterTag === 'project') {
+    return {
+      groupBy: 'status',
+      name: 'Customer Projects',
+      sort: { direction: 'desc', field: 'budget' },
+    };
+  }
+  if (filterTag === 'meeting') {
+    return {
+      groupBy: 'status',
+      name: 'Customer Syncs',
+      sort: { direction: 'desc', field: 'date' },
+    };
+  }
+  if (filterTag === 'entity') {
+    return {
+      groupBy: 'status',
+      name: 'Workspace Objects',
+      sort: { direction: 'desc', field: 'amount' },
+    };
+  }
+  return {
+    groupBy: spec.groupBy ?? 'status',
+    name: spec.name,
+    sort: spec.sort,
+  };
+};
+
+const resolveGroupOptions = (
+  registry: SupertagSchemaRegistry,
+  groupBy: string
+): readonly string[] => {
+  for (const schema of Object.values(registry.schemas)) {
+    const match = schema.fields.find((field) => field.key === groupBy);
+    if (match?.options && match.options.length > 0) return match.options;
+  }
+  return [];
+};
+
+const sumNumericField = (
+  rows: readonly SupertagDocumentRecord[],
+  key: 'amount' | 'budget'
+) =>
+  rows.reduce((sum, row) => {
+    const value = row.properties[key];
+    return typeof value === 'number' ? sum + value : sum;
+  }, 0);
+
+const buildBoardColumns = (
+  groups: ReadonlyArray<{
+    readonly key: string;
+    readonly rows: readonly SupertagDocumentRecord[];
+  }>,
+  registry: SupertagSchemaRegistry,
+  groupBy: string
+) => {
+  const byKey = new Map(groups.map((group) => [group.key, group.rows]));
+  const orderedKeys = resolveGroupOptions(registry, groupBy);
+  const seen = new Set<string>();
+  const out: Array<{
+    readonly key: string;
+    readonly rows: readonly SupertagDocumentRecord[];
+  }> = [];
+
+  for (const key of orderedKeys) {
+    seen.add(key);
+    out.push({ key, rows: byKey.get(key) ?? [] });
+  }
+  for (const group of groups) {
+    if (!seen.has(group.key)) {
+      out.push({ key: group.key, rows: group.rows });
+    }
+  }
+  return out;
+};
+
+const renderCardMeta = (doc: SupertagDocumentRecord) => {
+  const { amount, budget, date, owner, priority } = doc.properties;
+  const primaryMetric =
+    typeof amount === 'number'
+      ? usdFormat.format(amount)
+      : typeof budget === 'number'
+        ? usdFormat.format(budget)
+        : typeof date === 'string'
+          ? date
+          : null;
+
+  return (
+    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      <span className="truncate">
+        {typeof owner === 'string' ? owner : '—'}
+      </span>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {typeof priority === 'string' && (
+          <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+            {priority}
+          </span>
+        )}
+        {primaryMetric && (
+          <span className="font-medium text-foreground tabular-nums">
+            {primaryMetric}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export function SupertagBaseView({
   activeDocId,
   className,
   docs,
   filterTag: filterTagProp,
-  generatedColumns = NO_GENERATED_COLUMNS,
   onFilterTagChange,
   onOpenDoc,
   onPatchCell,
@@ -686,11 +1006,15 @@ export function SupertagBaseView({
   const viewType = viewOverride ?? spec.viewType;
   const filterTag = filterTagProp ?? localTag ?? spec.filterTag;
   const setFilterTag = onFilterTagChange ?? setLocalTag;
+  const preset = resolveViewPreset(filterTag, spec);
+  const boardGroupBy = preset.groupBy;
 
   const liveSpec: SupertagBaseViewSpec = {
     ...spec,
     filterTag,
-    ...(viewType === 'board' ? { groupBy: spec.groupBy ?? 'status' } : {}),
+    groupBy: viewType === 'board' ? boardGroupBy : undefined,
+    name: preset.name,
+    sort: preset.sort,
     viewType,
   };
   const result = evaluateSupertagBaseView(liveSpec, docs, registry);
@@ -699,11 +1023,26 @@ export function SupertagBaseView({
   const columns = spec.columns.filter((column) =>
     result.rows.some((row) => fieldsFor(row)[column])
   );
+  const visibleSpecColumns =
+    viewType === 'table'
+      ? columns
+      : columns.filter((column) => CARD_VISIBLE_FIELDS.has(column));
+  const displaySpec: SupertagBaseViewSpec = {
+    ...liveSpec,
+    columns:
+      visibleSpecColumns.length > 0
+        ? visibleSpecColumns
+        : columns.length > 0
+          ? columns
+          : spec.columns,
+  };
   const countFor = (tag: string) => {
     const family = new Set(expandSupertagDescendants(registry, tag));
     return docs.filter((doc) => doc.supertags.some((t) => family.has(t)))
       .length;
   };
+
+  const boardColumns = buildBoardColumns(result.groups, registry, boardGroupBy);
 
   const openButton = (doc: SupertagDocumentRecord) => (
     <button
@@ -715,16 +1054,9 @@ export function SupertagBaseView({
     </button>
   );
 
-  const summaryLine = (doc: SupertagDocumentRecord) =>
-    columns
-      .filter((column) => fieldsFor(doc)[column])
-      .slice(0, 3)
-      .map((column) =>
-        formatScalar(
-          doc.properties[column] ?? fieldsFor(doc)[column]?.defaultValue
-        )
-      )
-      .join(' · ');
+  const subtotalField =
+    filterTag === 'deal' ? 'amount' : filterTag === 'project' ? 'budget' : null;
+  const showTagPills = filterTag === 'entity' || !filterTag;
 
   return (
     <section
@@ -735,14 +1067,22 @@ export function SupertagBaseView({
       <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5">
         {tags.map((tag) => (
           <button
-            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-mono text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=on]:bg-accent data-[state=on]:text-foreground"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=on]:bg-accent data-[state=on]:font-medium data-[state=on]:text-foreground"
             data-state={filterTag === tag ? 'on' : 'off'}
+            data-tag={tag}
             key={tag}
             onClick={() => setFilterTag(tag)}
+            title={
+              tag === 'entity' ? 'All workspace documents (#entity)' : undefined
+            }
             type="button"
           >
-            #{tag}
-            <span className="tabular-nums opacity-60">{countFor(tag)}</span>
+            <span className={tag === 'entity' ? undefined : 'font-mono'}>
+              {tag === 'entity' ? 'All' : `#${tag}`}
+            </span>
+            <span className="text-muted-foreground tabular-nums">
+              {countFor(tag)}
+            </span>
           </button>
         ))}
         <div className="ms-auto flex items-center gap-0.5">
@@ -759,23 +1099,24 @@ export function SupertagBaseView({
               {icon}
             </button>
           ))}
-          <BaseSourcePopover
-            generatedColumns={generatedColumns}
-            registry={registry}
-            spec={liveSpec}
-          />
+          <BaseSourcePopover spec={displaySpec} />
         </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto">
         {viewType === 'table' && (
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 bg-background text-muted-foreground">
+            <thead className="sticky top-0 z-10 bg-background text-muted-foreground">
               <tr className="border-b border-border">
-                <th className="px-3 py-1.5 font-medium">Document</th>
+                <th className="px-2.5 py-1.5 font-medium whitespace-nowrap sm:px-3">
+                  Document
+                </th>
                 {columns.map((column) => (
-                  <th className="px-1.5 py-1.5 font-medium" key={column}>
-                    {column}
+                  <th
+                    className="px-1.5 py-1.5 font-medium whitespace-nowrap"
+                    key={column}
+                  >
+                    {resolveColumnLabel(registry, column)}
                   </th>
                 ))}
               </tr>
@@ -789,23 +1130,24 @@ export function SupertagBaseView({
                     data-state={row.docId === activeDocId ? 'active' : 'idle'}
                     key={row.docId}
                   >
-                    <td className="max-w-56 px-3 py-1">
+                    <td className="max-w-44 px-2.5 py-1.5 whitespace-nowrap sm:max-w-56 sm:px-3">
                       <div className="flex min-w-0 items-center gap-2">
                         {openButton(row)}
-                        {row.supertags.map((tag) => (
-                          <SupertagPill
-                            className="shrink-0"
-                            key={tag}
-                            registry={registry}
-                            tag={tag}
-                          />
-                        ))}
+                        {showTagPills &&
+                          row.supertags.map((tag) => (
+                            <SupertagPill
+                              className="shrink-0"
+                              key={tag}
+                              registry={registry}
+                              tag={tag}
+                            />
+                          ))}
                       </div>
                     </td>
                     {columns.map((column) => {
                       const field = fields[column];
                       return (
-                        <td className="py-1" key={column}>
+                        <td className="py-1 whitespace-nowrap" key={column}>
                           {field ? (
                             <SupertagFieldControl
                               doc={row}
@@ -831,27 +1173,61 @@ export function SupertagBaseView({
         )}
 
         {viewType === 'board' && (
-          <div className="flex gap-3 p-3">
-            {result.groups.map((group) => (
-              <div className="w-56 shrink-0 space-y-2" key={group.key}>
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span className="font-medium capitalize">{group.key}</span>
-                  <span className="tabular-nums">{group.rows.length}</span>
-                </div>
-                {group.rows.map((row) => (
-                  <div
-                    className="space-y-1 rounded-lg border border-border bg-background p-2.5 text-xs shadow-xs data-[state=active]:border-ring"
-                    data-state={row.docId === activeDocId ? 'active' : 'idle'}
-                    key={row.docId}
-                  >
-                    {openButton(row)}
-                    <div className="truncate text-muted-foreground">
-                      {summaryLine(row)}
+          <div className="flex min-w-full gap-3 p-3">
+            {boardColumns.map((group) => {
+              const subtotal = subtotalField
+                ? sumNumericField(group.rows, subtotalField)
+                : 0;
+              return (
+                <div
+                  className="flex min-w-52 flex-1 flex-col gap-2"
+                  key={group.key}
+                >
+                  <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-medium text-foreground">
+                        {formatOptionLabel(group.key)}
+                      </span>
+                      <span className="text-muted-foreground tabular-nums">
+                        {group.rows.length}
+                      </span>
                     </div>
+                    {subtotal > 0 && (
+                      <span className="font-mono text-xs tabular-nums">
+                        {usdCompactFormat.format(subtotal)}
+                      </span>
+                    )}
                   </div>
-                ))}
-              </div>
-            ))}
+                  {group.rows.length > 0 ? (
+                    group.rows.map((row) => (
+                      <div
+                        className="space-y-1.5 rounded-lg border border-border bg-background p-2.5 text-xs shadow-xs data-[state=active]:border-ring"
+                        data-state={
+                          row.docId === activeDocId ? 'active' : 'idle'
+                        }
+                        key={row.docId}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          {openButton(row)}
+                          {showTagPills && row.supertags[0] && (
+                            <SupertagPill
+                              className="shrink-0"
+                              registry={registry}
+                              tag={row.supertags[0]}
+                            />
+                          )}
+                        </div>
+                        {renderCardMeta(row)}
+                      </div>
+                    ))
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-border/80 px-2.5 py-4 text-center text-xs text-muted-foreground">
+                      No {formatOptionLabel(group.key).toLowerCase()} items
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -863,21 +1239,23 @@ export function SupertagBaseView({
                 data-state={row.docId === activeDocId ? 'active' : 'idle'}
                 key={row.docId}
               >
-                {openButton(row)}
-                <div className="flex flex-wrap gap-1">
-                  {row.supertags.map((tag) => (
-                    <SupertagPill key={tag} registry={registry} tag={tag} />
-                  ))}
+                <div className="flex items-center justify-between gap-2">
+                  {openButton(row)}
+                  {showTagPills && row.supertags[0] && (
+                    <SupertagPill
+                      className="shrink-0"
+                      registry={registry}
+                      tag={row.supertags[0]}
+                    />
+                  )}
                 </div>
-                <div className="truncate text-muted-foreground">
-                  {summaryLine(row)}
-                </div>
+                {renderCardMeta(row)}
               </div>
             ))}
           </div>
         )}
 
-        {result.rows.length === 0 && (
+        {result.rows.length === 0 && viewType !== 'board' && (
           <p className="p-6 text-center text-xs text-muted-foreground">
             No #{filterTag} documents yet.
           </p>
