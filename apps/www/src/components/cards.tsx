@@ -93,7 +93,7 @@ export function Card({
   );
 
   const cardClassName = cn(
-    '@max-lg:col-span-full block rounded-lg border bg-card p-4 text-card-foreground shadow-md transition-colors',
+    '@max-lg:col-span-full block rounded-lg border bg-card p-4 text-card-foreground transition-colors',
     href && 'hover:bg-accent/80',
     className
   );

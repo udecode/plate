@@ -17,7 +17,7 @@
     "[MCP Server](/docs/agents/mcp)",
     "---Guides---",
     "[Upgrade to v54](/docs/migration-v54)",
-    "[Switch from Another Editor](/docs/migrate)",
+    "[Switch Editors](/docs/migrate)",
     "[Tiptap](/docs/migrate/tiptap)",
     "[ProseMirror](/docs/migrate/prosemirror)",
     "[Lexical](/docs/migrate/lexical)",
@@ -280,7 +280,7 @@
         ]
       },
       "/docs/migrate": {
-        "title": "Switch from Another Editor",
+        "title": "Switch Editors",
         "titleCn": "从其他编辑器迁移",
         "keywords": [
           "migrate",

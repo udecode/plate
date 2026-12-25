@@ -69,16 +69,24 @@ function useActiveItem(itemIds: string[]) {
     const updateActive = () => {
       frame = 0;
       const hashId = window.location.hash.replace(/^#/, '');
+      const isAtPageBottom =
+        document.documentElement.scrollHeight > window.innerHeight + 2 &&
+        window.innerHeight + window.scrollY >=
+          document.documentElement.scrollHeight - 2;
       let nextActive: string | null = null;
 
-      for (const id of itemIds) {
-        const el = document.getElementById(id);
-        if (!el) continue;
+      if (isAtPageBottom) {
+        nextActive = itemIds.at(-1) ?? null;
+      } else {
+        for (const id of itemIds) {
+          const el = document.getElementById(id);
+          if (!el) continue;
 
-        if (el.getBoundingClientRect().top <= HEADING_TOP_OFFSET_PX) {
-          nextActive = id;
-        } else {
-          break;
+          if (el.getBoundingClientRect().top <= HEADING_TOP_OFFSET_PX) {
+            nextActive = id;
+          } else {
+            break;
+          }
         }
       }
 
@@ -191,14 +199,14 @@ export function DocsTableOfContents({
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="start"
-          className="no-scrollbar max-h-[70dvh] max-w-[calc(100vw-2rem)]"
+          className="no-scrollbar max-h-[70dvh] w-56 max-w-[calc(100vw-2rem)] animate-none! rounded-lg p-1 shadow-none sm:w-auto sm:min-w-44"
           collisionPadding={16}
         >
           {visibleToc.map((item) => (
             <DropdownMenuItem
               key={item.url}
               asChild
-              className="leading-snug whitespace-normal data-[depth=3]:pl-6"
+              className="min-h-10 px-3 py-2 text-base leading-snug font-normal whitespace-normal data-[depth=3]:pl-6 sm:min-h-8 sm:px-2 sm:py-1.5 sm:text-sm"
               onClick={() => {
                 setOpen(false);
               }}
