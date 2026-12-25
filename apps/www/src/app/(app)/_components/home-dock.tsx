@@ -1,5 +1,6 @@
 'use client';
 
+import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
@@ -19,8 +20,13 @@ const TABLIST_LABEL = { cn: '首页演示', en: 'Homepage demos' } as const;
 
 const FREE_APPS: readonly HomeApp[] = [HOME_OVERVIEW, ...HOME_STARTERS];
 
-/** Width in px of the 1.5rem edge fade on an overflowing strip. */
-const EDGE_FADE = 24;
+const EDGE_LABEL = {
+  end: { cn: '更多演示', en: 'More demos' },
+  start: { cn: '返回前面的演示', en: 'Previous demos' },
+} as const;
+
+/** Width in px of the `w-8` edge control on an overflowing strip. */
+const EDGE_WIDTH = 32;
 
 function DockButton({
   active,
@@ -41,7 +47,7 @@ function DockButton({
       aria-label={label}
       aria-selected={active}
       className={cn(
-        'group/dock relative flex min-h-11 w-16 shrink-0 cursor-pointer snap-start flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:w-[4.125rem] md:pt-2 md:pb-2.5 lg:w-[4.75rem] lg:px-1.5',
+        'group/dock relative flex min-h-11 w-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:w-[calc(20%-0.5rem)] max-sm:first:snap-start max-sm:last:snap-end md:w-[4.125rem] md:pt-2 md:pb-2.5 lg:w-[4.75rem] lg:px-1.5',
         active
           ? 'bg-muted text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted'
@@ -78,8 +84,39 @@ function DockButton({
   );
 }
 
+/** Covers the tab the strip would cut in half and pages to the hidden ones. */
+function DockEdge({
+  locale,
+  side,
+  onClick,
+}: {
+  locale: HomeLocale;
+  side: 'end' | 'start';
+  onClick: () => void;
+}) {
+  const Icon = side === 'end' ? ChevronRightIcon : ChevronLeftIcon;
+
+  return (
+    <button
+      aria-label={EDGE_LABEL[side][locale]}
+      className={cn(
+        'absolute inset-y-0 z-10 flex w-8 cursor-pointer items-center justify-center from-background from-80% to-transparent text-muted-foreground transition-colors duration-150 hover:text-foreground active:text-foreground motion-reduce:transition-none',
+        side === 'end' ? 'right-0 bg-linear-to-l' : 'left-0 bg-linear-to-r'
+      )}
+      data-slot={`home-dock-${side}`}
+      // Keyboard users reach every tab directly, so this is a pointer shortcut.
+      tabIndex={-1}
+      type="button"
+      onClick={onClick}
+    >
+      <Icon className="size-4" />
+    </button>
+  );
+}
+
 /**
- * A pill of labelled tabs that scrolls sideways when it runs out of width.
+ * A pill of labelled tabs. Phones have no room for all ten, so the strip rests
+ * on one of two pages of five whole tabs beside an edge control.
  * Floats only over the overview; an open app keeps it in flow below the stage
  * frame so it never covers editor chrome, composers, or the Pro bridge.
  */
@@ -93,7 +130,7 @@ export function HomeDock({
   onSelect: (id: HomeAppId) => void;
 }) {
   const listRef = React.useRef<HTMLDivElement>(null);
-  const [fade, setFade] = React.useState({ end: false, start: false });
+  const [hidden, setHidden] = React.useState({ end: false, start: false });
 
   React.useEffect(() => {
     const el = listRef.current;
@@ -102,20 +139,11 @@ export function HomeDock({
 
     const measure = () => {
       const max = el.scrollWidth - el.clientWidth;
-
-      if (max <= 1) {
-        setFade((current) =>
-          current.start || current.end ? { end: false, start: false } : current
-        );
-
-        return;
-      }
-
       const offset = Math.abs(el.scrollLeft);
       const start = offset > 1;
       const end = max - offset > 1;
 
-      setFade((current) =>
+      setHidden((current) =>
         current.start === start && current.end === end
           ? current
           : { end, start }
@@ -136,35 +164,22 @@ export function HomeDock({
 
   React.useEffect(() => {
     const list = listRef.current;
-    const tab = list?.querySelector(`[data-app="${active}"]`);
+    const tab = list?.querySelector<HTMLElement>(`[data-app="${active}"]`);
 
     if (!list || !tab) return;
 
-    const strip = list.getBoundingClientRect();
-    const pill = tab.getBoundingClientRect();
+    const onFirstPage =
+      tab.offsetLeft + tab.offsetWidth <= list.clientWidth - EDGE_WIDTH;
 
-    if (
-      pill.left >= strip.left + EDGE_FADE &&
-      pill.right <= strip.right - EDGE_FADE
-    ) {
-      return;
-    }
-
-    // scrollIntoView would also scroll the page to the dock. Centering keeps
-    // the tab clear of the fade wherever the strip snaps.
-    list.scrollBy({
-      left: pill.left + pill.width / 2 - (strip.left + strip.width / 2),
-    });
+    // scrollIntoView would also scroll the page to the dock.
+    list.scrollTo({ left: onFirstPage ? 0 : list.scrollWidth });
   }, [active]);
 
-  const maskClass =
-    fade.start && fade.end
-      ? '[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]'
-      : fade.start
-        ? '[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]'
-        : fade.end
-          ? '[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]'
-          : undefined;
+  const page = (direction: -1 | 1) => {
+    const list = listRef.current;
+
+    list?.scrollBy({ left: direction * list.clientWidth });
+  };
 
   return (
     <nav
@@ -175,14 +190,11 @@ export function HomeDock({
       )}
       data-slot="home-dock"
     >
-      <div className="pointer-events-auto max-w-full overflow-hidden rounded-[18px] border bg-background shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
+      <div className="pointer-events-auto relative max-w-full overflow-hidden rounded-[18px] border bg-background shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
         <div
           ref={listRef}
           aria-label={TABLIST_LABEL[locale]}
-          className={cn(
-            'no-scrollbar flex snap-x snap-mandatory flex-nowrap items-center gap-0.5 overflow-x-auto scroll-smooth scroll-px-1 p-1 motion-reduce:scroll-auto lg:gap-1 lg:p-1.5',
-            maskClass
-          )}
+          className="relative no-scrollbar flex snap-x snap-mandatory scroll-px-1 flex-nowrap items-center gap-0.5 overflow-x-auto overscroll-x-contain scroll-smooth p-1 motion-reduce:scroll-auto lg:gap-1 lg:p-1.5"
           role="tablist"
         >
           {FREE_APPS.map((app) => (
@@ -196,7 +208,7 @@ export function HomeDock({
           ))}
           <span
             aria-hidden
-            className="mx-0.5 h-5 w-px shrink-0 bg-border md:h-6"
+            className="h-5 w-px shrink-0 bg-border sm:mx-0.5 md:h-6"
           />
           {HOME_PRO_APPS.map((app) => (
             <DockButton
@@ -208,6 +220,12 @@ export function HomeDock({
             />
           ))}
         </div>
+        {hidden.start && (
+          <DockEdge locale={locale} side="start" onClick={() => page(-1)} />
+        )}
+        {hidden.end && (
+          <DockEdge locale={locale} side="end" onClick={() => page(1)} />
+        )}
       </div>
     </nav>
   );

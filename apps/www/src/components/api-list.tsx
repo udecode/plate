@@ -1,12 +1,12 @@
 'use client';
 
-import React, { type ReactNode, createContext, useState } from 'react';
+import * as React from 'react';
 
 import { Separator } from '@/components/ui/separator';
 import { apiItemAnchor, apiListAnchor } from '@/lib/docs-anchors';
 import { cn } from '@/lib/utils';
 
-import { Icons } from './icons';
+import { APIAnchor, APIContext } from './api-list-anchor';
 import {
   Accordion,
   AccordionContent,
@@ -15,22 +15,63 @@ import {
 } from './ui/accordion';
 import { Card, CardContent } from './ui/card';
 
-const APIContext = createContext<{ listType?: string; name?: string }>({});
+export { APISubList, APISubListItem } from './api-sub-list';
 
-const listTypeToBadgeStyles: Record<string, string> = {
-  api: 'bg-pink-50 text-pink-700 dark:bg-pink-950 dark:text-pink-300',
-  attributes: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300',
-  methods: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300',
-  options: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
-  parameters: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300',
-  props: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300',
-  returns: 'bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300',
-  state: 'bg-orange-50 text-orange-700 dark:bg-orange-950 dark:text-orange-300',
-  transforms:
-    'bg-purple-50 text-purple-700 dark:bg-purple-950 dark:text-purple-300',
+type APIListProps = {
+  children: React.ReactNode;
+  collapsed?: boolean;
+  listType?: string;
+  type?: string;
 };
 
-export function API({ children, name }: { children: ReactNode; name: string }) {
+const LIST_TYPES: Record<string, { badge: string; label: string }> = {
+  api: {
+    badge: 'bg-pink-50 text-pink-700 dark:bg-pink-950 dark:text-pink-300',
+    label: 'API',
+  },
+  attributes: {
+    badge: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300',
+    label: 'Attributes',
+  },
+  methods: {
+    badge: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300',
+    label: 'Methods',
+  },
+  options: {
+    badge: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
+    label: 'Options',
+  },
+  parameters: {
+    badge: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300',
+    label: 'Parameters',
+  },
+  props: {
+    badge: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300',
+    label: 'Props',
+  },
+  returns: {
+    badge: 'bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300',
+    label: 'Returns',
+  },
+  state: {
+    badge:
+      'bg-orange-50 text-orange-700 dark:bg-orange-950 dark:text-orange-300',
+    label: 'State',
+  },
+  transforms: {
+    badge:
+      'bg-purple-50 text-purple-700 dark:bg-purple-950 dark:text-purple-300',
+    label: 'Transforms',
+  },
+};
+
+export function API({
+  children,
+  name,
+}: {
+  children: React.ReactNode;
+  name: string;
+}) {
   const contextValue = React.useMemo(() => ({ name }), [name]);
 
   return (
@@ -50,7 +91,7 @@ export function APIItem({
   type,
   value,
 }: {
-  children: ReactNode;
+  children: React.ReactNode;
   name: string;
   type: string;
   default?: boolean | string;
@@ -68,33 +109,19 @@ export function APIItem({
   return (
     <AccordionItem className="border-none select-text" value={value ?? name}>
       <AccordionTrigger className="group p-0 hover:no-underline">
-        <li id={id} className="scroll-mt-20">
-          <h4 className="relative py-2 text-start leading-none font-semibold tracking-tight wrap-anywhere">
-            {id && (
-              <a
-                className={cn(
-                  'opacity-0 hover:opacity-100 [@media(hover:hover)]:[.group:hover_&]:opacity-100'
-                )}
-                onClick={(e) => {
-                  e.stopPropagation();
-                }}
-                href={`#${id}`}
-              >
-                <div className="absolute top-2 -left-5 pr-1 leading-none">
-                  <Icons.pragma className="size-4 text-muted-foreground" />
-                </div>
-              </a>
-            )}
-            <span className="font-mono text-sm leading-none font-semibold [@media(hover:hover)]:[.group:hover_&]:underline">
+        <li className="min-w-0 scroll-mt-20" id={id}>
+          <h4 className="relative py-1.5 text-start leading-snug font-semibold tracking-tight wrap-anywhere">
+            {id && <APIAnchor className="top-2" id={id} />}
+            <span className="font-mono text-sm font-semibold [@media(hover:hover)]:[.group:hover_&]:underline">
               {name}
             </span>
             {required && (
-              <span className="font-mono text-xs leading-none text-orange-500">
+              <span className="font-mono text-xs text-orange-500">
                 {' '}
                 REQUIRED
               </span>
             )}
-            <span className="text-left font-mono text-sm leading-none font-medium text-muted-foreground">
+            <span className="font-mono text-sm font-medium text-muted-foreground">
               {!required && optional && ' optional'} {type}
             </span>
           </h4>
@@ -105,365 +132,109 @@ export function APIItem({
   );
 }
 
-export function APIAttributes({
-  children,
-  ...props
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
-  return (
-    <APIList listType="attributes" {...props}>
-      {children}
-    </APIList>
-  );
-}
-
-export function APIOptions({
-  children,
-  ...props
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
-  return (
-    <APIList listType="options" {...props}>
-      {children}
-    </APIList>
-  );
-}
-
-export function APIProps({
-  children,
-  ...props
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
-  return (
-    <APIList listType="props" {...props}>
-      {children}
-    </APIList>
-  );
-}
-
-export function APIState({
-  children,
-  ...props
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
-  return (
-    <APIList listType="state" {...props}>
-      {children}
-    </APIList>
-  );
-}
-
-export function APIReturns({
-  children,
-  ...props
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
-  return (
-    <APIList listType="returns" {...props}>
-      {children}
-    </APIList>
-  );
-}
-
-export function APIParameters({
-  children,
-  ...props
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
-  return (
-    <APIList listType="parameters" {...props}>
-      {children}
-    </APIList>
-  );
-}
-
-export function APIListAPI({
-  children,
-  ...props
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
-  return (
-    <APIList listType="api" {...props}>
-      {children}
-    </APIList>
-  );
-}
-
-export function APITransforms({
-  children,
-  ...props
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
-  return (
-    <APIList listType="transforms" {...props}>
-      {children}
-    </APIList>
-  );
-}
-
-export function APIMethods({
-  children,
-  ...props
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
-  return (
-    <APIList listType="methods" {...props}>
-      {children}
-    </APIList>
-  );
-}
-
 export function APIList({
   children,
   collapsed = false,
   listType = 'parameters',
   type,
-}: {
-  children: ReactNode;
-  collapsed?: boolean;
-  listType?: string;
-  type?: string;
-}) {
+}: APIListProps) {
   const { name } = React.useContext(APIContext);
   const childCount = React.Children.count(children);
   const contextValue = React.useMemo(
     () => ({ listType, name }),
     [listType, name]
   );
-  const hasItems = childCount > 0;
-  const newValues = Array.from(Array.from({ length: childCount }).keys()).map(
-    (i) => i.toString()
+  const allValues = Array.from({ length: childCount }, (_, i) => i.toString());
+  const [values, setValues] = React.useState<string[]>(
+    collapsed ? [] : allValues
   );
-  const defaultValues = collapsed ? [] : newValues;
-
-  const [values, setValues] = useState<string[]>(defaultValues);
 
   if (listType === 'returns' && !childCount) return null;
 
   const id = name ? apiListAnchor(name, listType) : undefined;
+  const allOpen = values.length === childCount;
 
   return (
     <APIContext.Provider value={contextValue}>
-      <section className="flex w-full flex-col items-center">
-        <div className="w-full">
-          <div className="">
-            <div className="flex items-center justify-between pb-4">
-              <h3
-                id={id}
-                className="group relative scroll-mt-20 text-lg leading-none font-medium tracking-tight wrap-anywhere"
-              >
-                {id && (
-                  <a
-                    className={cn(
-                      'opacity-0 hover:opacity-100 [@media(hover:hover)]:[.group:hover_&]:opacity-100'
-                    )}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                    }}
-                    href={`#${id}`}
-                  >
-                    <div className="absolute top-0 -left-5 pr-1 leading-none">
-                      <Icons.pragma className="size-4 text-muted-foreground" />
-                    </div>
-                  </a>
-                )}
-
-                <span
-                  className={cn(
-                    'inline-flex items-center rounded-md px-2 py-0.5 font-medium text-base',
-                    'ring-1 ring-black/5 ring-inset dark:ring-white/5',
-                    listTypeToBadgeStyles[listType]
-                  )}
-                >
-                  {listType === 'parameters' && 'Parameters'}
-                  {listType === 'attributes' && 'Attributes'}
-                  {listType === 'returns' && 'Returns'}
-                  {listType === 'props' && 'Props'}
-                  {listType === 'state' && 'State'}
-                  {listType === 'options' && 'Options'}
-                  {listType === 'api' && 'API'}
-                  {listType === 'methods' && 'Methods'}
-                  {listType === 'transforms' && 'Transforms'}
-                </span>
-
-                {type && (
-                  <span className="ml-2 font-mono text-sm font-medium text-muted-foreground">
-                    {type}
-                  </span>
-                )}
-              </h3>
-
-              {hasItems && (
-                <button
-                  type="button"
-                  className="cursor-pointer text-sm text-muted-foreground select-none"
-                  onClick={() => {
-                    if (values.length === childCount) {
-                      setValues([]);
-                    } else {
-                      setValues(newValues);
-                    }
-                  }}
-                >
-                  {values.length === childCount ? 'Collapse all' : 'Expand all'}
-                </button>
+      <section className="w-full">
+        <div className="flex items-center justify-between gap-4 pb-4">
+          <h3
+            className="group relative min-w-0 scroll-mt-20 text-lg leading-snug font-medium tracking-tight wrap-anywhere"
+            id={id}
+          >
+            {id && <APIAnchor className="top-1.5" id={id} />}
+            <span
+              className={cn(
+                'inline-flex items-center rounded-md px-2 py-0.5 font-medium text-base',
+                'ring-1 ring-black/5 ring-inset dark:ring-white/5',
+                LIST_TYPES[listType]?.badge
               )}
-            </div>
+            >
+              {LIST_TYPES[listType]?.label}
+            </span>
+            {type && (
+              <span className="ml-2 font-mono text-sm font-medium text-muted-foreground">
+                {type}
+              </span>
+            )}
+          </h3>
 
-            <ul className="m-0 list-none p-0">
-              {/* {listType !== 'returns' && <Separator />} */}
-              <Separator />
-
-              {hasItems ? (
-                <Accordion
-                  className="w-full space-y-2 py-4"
-                  value={values}
-                  onValueChange={setValues}
-                  type="multiple"
-                >
-                  {React.Children.map(children, (child, i) =>
-                    React.isValidElement(child)
-                      ? React.cloneElement(child as any, {
-                          className: 'pt-4',
-                          value: i.toString(),
-                        })
-                      : child
-                  )}
-                </Accordion>
-              ) : childCount > 0 ? (
-                children
-              ) : (
-                <div className="py-4 text-sm text-muted-foreground">
-                  No parameters.
-                </div>
-              )}
-            </ul>
-          </div>
+          {childCount > 0 && (
+            <button
+              className="shrink-0 cursor-pointer text-sm text-muted-foreground select-none"
+              onClick={() => {
+                setValues(allOpen ? [] : allValues);
+              }}
+              type="button"
+            >
+              {allOpen ? 'Collapse all' : 'Expand all'}
+            </button>
+          )}
         </div>
+
+        <ul className="m-0 list-none p-0">
+          <Separator />
+
+          {childCount > 0 ? (
+            <Accordion
+              className="w-full space-y-2 py-4"
+              onValueChange={setValues}
+              type="multiple"
+              value={values}
+            >
+              {React.Children.map(children, (child, i) =>
+                React.isValidElement<{ className?: string; value?: string }>(
+                  child
+                )
+                  ? React.cloneElement(child, {
+                      className: 'pt-4',
+                      value: i.toString(),
+                    })
+                  : child
+              )}
+            </Accordion>
+          ) : (
+            <div className="py-4 text-sm text-muted-foreground">
+              No parameters.
+            </div>
+          )}
+        </ul>
       </section>
     </APIContext.Provider>
   );
 }
 
-export function APISubListItem({
-  children,
-  name,
-  optional,
-  parent,
-  required,
-  type,
-}: {
-  children: ReactNode;
-  name: string;
-  parent: string;
-  type: string;
-  optional?: boolean;
-  required?: boolean;
-}) {
-  const { listType, name: contextName } = React.useContext(APIContext);
+const typedList = (listType: string) =>
+  function TypedAPIList(props: APIListProps) {
+    return <APIList listType={listType} {...props} />;
+  };
 
-  const id = contextName
-    ? apiItemAnchor(contextName, listType, parent, name)
-    : undefined;
-
-  return (
-    <div className="border-t border-t-border p-3">
-      <h4 className="relative py-2 font-mono font-semibold tracking-tight wrap-anywhere">
-        {id && (
-          <a
-            className={cn(
-              'opacity-0 hover:opacity-100 [@media(hover:hover)]:[.group:hover_&]:opacity-100'
-            )}
-            onClick={(e) => {
-              e.stopPropagation();
-            }}
-            href={`#${id}`}
-          >
-            <div className="absolute top-2 -left-5 pr-1 leading-none">
-              <Icons.pragma className="size-4 text-muted-foreground" />
-            </div>
-          </a>
-        )}
-        <span className="leading-none font-semibold text-muted-foreground">
-          {parent}.
-        </span>
-        <span className="leading-none font-semibold">{name}</span>
-        {required && (
-          <span className="ml-1 font-mono text-xs leading-none text-orange-500">
-            {' '}
-            REQUIRED
-          </span>
-        )}
-        <span className="text-left font-mono text-sm leading-none font-medium text-muted-foreground [@media(hover:hover)]:[.group:hover_&]:no-underline">
-          {!required && optional && ' optional'} {type}
-        </span>
-      </h4>
-      <div>{children}</div>
-    </div>
-  );
-}
-
-export function APISubList({
-  children,
-  open,
-}: {
-  children: ReactNode;
-  open?: boolean;
-}) {
-  const [value, setValue] = useState(open ? '1' : '');
-
-  return (
-    <Card className="my-2 p-0">
-      <Accordion
-        className="w-full py-0"
-        defaultValue={open ? '1' : ''}
-        onValueChange={setValue}
-        type="single"
-        collapsible
-      >
-        <AccordionItem className="border-none" value="1">
-          <AccordionTrigger className="group px-3 py-2" iconVariant="plus">
-            {value ? 'Hide' : 'Show'} child attributes
-          </AccordionTrigger>
-          <AccordionContent>{children}</AccordionContent>
-        </AccordionItem>
-      </Accordion>
-    </Card>
-  );
-}
+export const APIAttributes = typedList('attributes');
+export const APIOptions = typedList('options');
+export const APIProps = typedList('props');
+export const APIState = typedList('state');
+export const APIReturns = typedList('returns');
+export const APIParameters = typedList('parameters');
+export const APIListAPI = typedList('api');
+export const APITransforms = typedList('transforms');
+export const APIMethods = typedList('methods');

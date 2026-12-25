@@ -7,6 +7,15 @@ import {
 } from '../app/(app)/account/account-catalog.ts';
 import releaseIndexData from '../generated/release-index.json' with { type: 'json' };
 import {
+  maskFences,
+  maskInlineCode,
+  proseChunks,
+  readTagAttribute,
+  readTagBooleanAttribute,
+  readTagStringArrayAttribute,
+  unmaskTokens,
+} from './docs-markdown-tokens.ts';
+import {
   type EditorComparisonLocale,
   renderEditorComparisonMatrixMarkdown,
   renderEditorMythsComparisonMarkdown,
@@ -23,10 +32,7 @@ import { renderReleaseIndexMarkdown } from './releases.ts';
 import { buildSetupPrompt } from './setup-prompts.ts';
 import { getTemplateSpotlight, TEMPLATE_DEMOS } from './template-demos.ts';
 
-export type MarkdownChunk = {
-  prose: boolean;
-  text: string;
-};
+export { proseChunks, type MarkdownChunk } from './docs-markdown-tokens.ts';
 
 export type ComponentTagKind = 'Installation' | 'Preview' | 'Source';
 
@@ -56,8 +62,6 @@ export type MdxPrimitiveRenderers = {
   toolbarButtonsCatalog?: () => string;
 };
 
-const FENCE_MARKER_REGEX = /^\s*(`{3,}|~{3,})/;
-const INLINE_CODE_REGEX = /(`+)([^\n]+?)\1/g;
 const COMPONENT_TAG_REGEX =
   /<Component(Preview|Source|Installation)\b([\s\S]*?)\/>/g;
 const REFERENCE_TAG_REGEX =
@@ -92,75 +96,12 @@ const EDITOR_COMPARISON_RENDERERS = {
   WorkspaceComparison: renderEditorWorkspaceComparisonMarkdown,
 };
 const RAW_JSX_TAG_REGEX = /<\/?([A-Z][A-Za-z0-9]*)\b[^>]*>/g;
-const STRING_LITERAL_REGEX = /"([^"]+)"|'([^']+)'/g;
 
 const DEFAULT_QUICKSTART_MARKDOWN = `\`\`\`text\n${buildSetupPrompt({
   channel: 'beta',
   framework: 'next',
   setup: 'plate-ui',
 })}\n\`\`\``;
-
-function readTagAttribute(attributes: string, name: string) {
-  const match = new RegExp(`\\b${name}=(?:"([^"]+)"|'([^']+)')`).exec(
-    attributes
-  );
-
-  return match?.[1] ?? match?.[2];
-}
-
-function readTagBooleanAttribute(attributes: string, name: string) {
-  if (new RegExp(`\\b${name}=\\{\\s*false\\s*\\}`).test(attributes)) {
-    return false;
-  }
-
-  return new RegExp(`\\b${name}(?:=\\{\\s*true\\s*\\}|(?=[\\s/]|$))`).test(
-    attributes
-  );
-}
-
-function readTagStringArrayAttribute(attributes: string, name: string) {
-  const match = new RegExp(`\\b${name}=\\{\\s*\\[([\\s\\S]*?)\\]\\s*\\}`).exec(
-    attributes
-  );
-
-  if (!match) return undefined;
-
-  const items: string[] = [];
-
-  for (const literal of match[1].matchAll(STRING_LITERAL_REGEX)) {
-    const value = literal[1] ?? literal[2];
-
-    if (value) items.push(value);
-  }
-
-  return items.length > 0 ? items : undefined;
-}
-
-export function proseChunks(text: string): MarkdownChunk[] {
-  const chunks: MarkdownChunk[] = [];
-  let fence: string | null = null;
-
-  for (const line of text.split('\n')) {
-    const marker = FENCE_MARKER_REGEX.exec(line)?.[1];
-    const prose = !fence && !marker;
-
-    if (!fence) {
-      fence = marker ?? null;
-    } else if (marker?.startsWith(fence[0]) && marker.length >= fence.length) {
-      fence = null;
-    }
-
-    const last = chunks.at(-1);
-
-    if (last?.prose === prose) {
-      last.text += `\n${line}`;
-    } else {
-      chunks.push({ prose, text: line });
-    }
-  }
-
-  return chunks;
-}
 
 export function replaceComponentTags(
   markdown: string,
@@ -212,69 +153,6 @@ export function replaceReferenceTags(
         : text
     )
     .join('\n');
-}
-
-function maskFences(markdown: string) {
-  const fences: string[] = [];
-  const outLines: string[] = [];
-  let activeFence: string | null = null;
-  let currentBlock: string[] = [];
-
-  for (const line of markdown.split('\n')) {
-    const marker = FENCE_MARKER_REGEX.exec(line)?.[1];
-
-    if (!activeFence) {
-      if (marker) {
-        activeFence = marker;
-        currentBlock = [line];
-      } else {
-        outLines.push(line);
-      }
-    } else {
-      currentBlock.push(line);
-      if (
-        marker?.startsWith(activeFence[0]) &&
-        marker.length >= activeFence.length
-      ) {
-        const index = fences.length;
-        fences.push(currentBlock.join('\n'));
-        outLines.push(`\u0000FENCE_${index}\u0000`);
-        activeFence = null;
-        currentBlock = [];
-      }
-    }
-  }
-
-  if (currentBlock.length > 0) {
-    const index = fences.length;
-    fences.push(currentBlock.join('\n'));
-    outLines.push(`\u0000FENCE_${index}\u0000`);
-  }
-
-  return {
-    fences,
-    masked: outLines.join('\n'),
-  };
-}
-
-function maskInlineCode(text: string) {
-  const codes: string[] = [];
-  const masked = text.replace(INLINE_CODE_REGEX, (match) => {
-    const index = codes.length;
-    codes.push(match);
-    return `\u0000CODE_${index}\u0000`;
-  });
-
-  return { codes, masked };
-}
-
-function unmaskTokens(text: string, prefix: string, items: string[]) {
-  if (items.length === 0) return text;
-  const regex = new RegExp(`\\u0000${prefix}_(\\d+)\\u0000`, 'g');
-  return text.replace(regex, (_match, rawIndex: string) => {
-    const index = Number(rawIndex);
-    return items[index] ?? '';
-  });
 }
 
 function renderCardMarkdown(attributes: string, inner?: string) {

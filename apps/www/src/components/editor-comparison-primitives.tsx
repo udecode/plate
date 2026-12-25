@@ -15,11 +15,13 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import {
+  EDITOR_COMPARISON_FILTERS,
   EDITOR_COMPARISON_TONES,
   type EditorComparisonCell,
   type EditorComparisonFilterId,
   type EditorComparisonLocale,
   type EditorComparisonTone,
+  type EditorId,
   localizeDocsHref,
   localizeEditorComparisonLabel,
 } from '@/lib/editor-comparison';
@@ -28,24 +30,25 @@ import { cn } from '@/lib/utils';
 export const COMPARISON_COPY = {
   cn: {
     capability: '能力',
+    compareWith: '选择与 Plate 对比的编辑器',
     editor: '编辑器',
     filter: '筛选对比编辑器',
     outdated: '过时说法',
     read: '阅读',
     scrollHint: '向右滑动对比全部',
+    versus: 'Plate 对比',
   },
   en: {
     capability: 'Capability',
+    compareWith: 'Choose the editor to compare with Plate',
     editor: 'Editor',
     filter: 'Filter compared editors',
     outdated: 'Outdated claim',
     read: 'Read',
     scrollHint: 'Scroll to compare all',
+    versus: 'Plate vs',
   },
 } as const;
-
-export const COMPARISON_STICKY_EDGE =
-  'border-r border-r-border/60 shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] md:border-r-0 md:shadow-none';
 
 const TONE_PILL: Record<Exclude<EditorComparisonTone, 'no'>, string> = {
   paid: 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-400',
@@ -86,7 +89,7 @@ export function StatusPill({
 
   const Icon = TONE_ICON[value.tone];
   const pillClassName = cn(
-    'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 align-middle text-xs leading-4 font-medium whitespace-nowrap sm:px-2',
+    'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 align-middle text-xs leading-4 font-medium whitespace-nowrap max-[375px]:whitespace-normal',
     TONE_PILL[value.tone],
     note &&
       'extend-touch-target cursor-pointer underline decoration-current/40 decoration-dotted underline-offset-2 transition-colors outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:decoration-current'
@@ -123,7 +126,7 @@ export function StatusPill({
 
 export function ToneLegend({ locale }: { locale: EditorComparisonLocale }) {
   return (
-    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+    <ul className="grid w-fit grid-cols-2 items-center gap-x-6 gap-y-1.5 text-xs text-muted-foreground sm:flex sm:flex-wrap sm:gap-x-3">
       {EDITOR_COMPARISON_TONES.map((item) => {
         if (item.tone === 'no') {
           return (
@@ -156,21 +159,14 @@ export function ToneLegend({ locale }: { locale: EditorComparisonLocale }) {
   );
 }
 
-/** Keeps the hint row in flow while hidden, so measuring never moves the table. */
 export function ScrollFade({
   children,
   className,
   hint,
-  resetKey,
-  scrollClassName,
-  ...dataProps
 }: {
   children: React.ReactNode;
   hint: string;
-  scrollClassName: string;
   className?: string;
-  resetKey?: string;
-  'data-editor-comparison'?: string;
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const [showCue, setShowCue] = React.useState(false);
@@ -195,58 +191,41 @@ export function ScrollFade({
     };
   }, [measure]);
 
-  React.useEffect(() => {
-    const el = scrollRef.current;
-
-    if (resetKey === undefined || !el) return;
-
-    el.scrollLeft = 0;
-    measure();
-  }, [measure, resetKey]);
-
   const scrollRight = () => {
     const el = scrollRef.current;
 
-    el?.scrollBy({
-      behavior: 'smooth',
-      left: Math.max(240, Math.round(el.clientWidth * 0.7)),
-    });
+    el?.scrollBy({ left: Math.max(240, Math.round(el.clientWidth * 0.7)) });
   };
 
   return (
-    <div className={cn('min-w-0', className)} {...dataProps}>
+    <div className={cn('relative min-w-0', className)}>
       <div
-        aria-hidden={!showCue || undefined}
-        className="mb-1.5 flex justify-end"
+        ref={scrollRef}
+        className="relative overflow-x-auto rounded-xl border bg-card motion-safe:scroll-smooth"
+        onScroll={measure}
       >
-        <button
-          className={cn(
-            'extend-touch-target inline-flex items-center gap-1 rounded-sm text-right text-xs text-muted-foreground transition-opacity outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-            showCue
-              ? 'cursor-pointer'
-              : 'pointer-events-none invisible opacity-0'
-          )}
-          disabled={!showCue}
-          tabIndex={showCue ? 0 : -1}
-          type="button"
-          onClick={scrollRight}
-        >
-          <span className="min-w-0">{hint}</span>
-          <ArrowRightIcon aria-hidden className="size-3 shrink-0" />
-        </button>
+        {children}
       </div>
-      <div className="relative">
-        <div ref={scrollRef} className={scrollClassName} onScroll={measure}>
-          {children}
+      <div
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute inset-y-px right-px w-14 rounded-r-[11px] bg-linear-to-l from-card via-card/40 to-transparent transition-opacity',
+          showCue ? 'opacity-100' : 'opacity-0'
+        )}
+      />
+      {showCue && (
+        <div className="absolute top-2 right-0 translate-x-1/2">
+          <button
+            aria-label={hint}
+            className="extend-touch-target flex size-6 cursor-pointer items-center justify-center rounded-full border bg-background text-muted-foreground shadow-xs transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            title={hint}
+            type="button"
+            onClick={scrollRight}
+          >
+            <ArrowRightIcon aria-hidden className="size-3.5" />
+          </button>
         </div>
-        <div
-          aria-hidden
-          className={cn(
-            'pointer-events-none absolute inset-y-px right-px w-7 rounded-r-[11px] bg-linear-to-l from-card to-transparent transition-opacity sm:w-12',
-            showCue ? 'opacity-100' : 'opacity-0'
-          )}
-        />
-      </div>
+      )}
     </div>
   );
 }
@@ -257,32 +236,49 @@ export function toDocsLinkHref(href: string, locale: EditorComparisonLocale) {
   return hash ? { hash, pathname } : { pathname };
 }
 
-let sharedFilterId: EditorComparisonFilterId = 'all';
-const filterListeners = new Set<() => void>();
+type ComparisonView = {
+  competitorId: EditorId;
+  filterId: EditorComparisonFilterId;
+};
 
-const subscribeComparisonFilter = (listener: () => void) => {
-  filterListeners.add(listener);
+const DEFAULT_COMPARISON_VIEW: ComparisonView = {
+  competitorId: 'tiptap',
+  filterId: 'all',
+};
+
+let sharedView = DEFAULT_COMPARISON_VIEW;
+const viewListeners = new Set<() => void>();
+
+const subscribeComparisonView = (listener: () => void) => {
+  viewListeners.add(listener);
 
   return () => {
-    filterListeners.delete(listener);
+    viewListeners.delete(listener);
   };
 };
 
-const getComparisonFilter = () => sharedFilterId;
+const getComparisonView = () => sharedView;
 
-const getServerComparisonFilter = (): EditorComparisonFilterId => 'all';
+const getServerComparisonView = () => DEFAULT_COMPARISON_VIEW;
 
-/** Every matrix on the page shows the same editors, so they share one filter. */
-export function useComparisonFilter() {
-  return React.useSyncExternalStore(
-    subscribeComparisonFilter,
-    getComparisonFilter,
-    getServerComparisonFilter
+/** Every matrix on the page shows the same editors, so they share one view. */
+export function useComparisonView() {
+  const view = React.useSyncExternalStore(
+    subscribeComparisonView,
+    getComparisonView,
+    getServerComparisonView
   );
+  const filter =
+    EDITOR_COMPARISON_FILTERS.find((item) => item.id === view.filterId) ??
+    EDITOR_COMPARISON_FILTERS[0];
+  const competitorId = filter.editors.includes(view.competitorId)
+    ? view.competitorId
+    : filter.editors[0];
+
+  return { competitorId, filter };
 }
 
-export function setSharedComparisonFilter(next: EditorComparisonFilterId) {
-  if (sharedFilterId === next) return;
-  sharedFilterId = next;
-  for (const listener of filterListeners) listener();
+export function setComparisonView(patch: Partial<ComparisonView>) {
+  sharedView = { ...sharedView, ...patch };
+  for (const listener of viewListeners) listener();
 }

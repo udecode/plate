@@ -25,6 +25,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
 import { AlignKit } from '@/registry/components/editor/align';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
@@ -73,6 +74,10 @@ const upgradeLegacyBrief = () =>
 const pill =
   'inline-flex h-7 items-center gap-1.5 rounded-full border bg-background px-2.5 text-xs font-medium text-muted-foreground tabular-nums data-[state=reopened]:border-emerald-500/30 data-[state=reopened]:bg-emerald-500/10 data-[state=reopened]:text-emerald-700 data-[state=saved]:border-emerald-500/30 data-[state=saved]:bg-emerald-500/10 data-[state=saved]:text-emerald-700 dark:data-[state=reopened]:text-emerald-400 dark:data-[state=saved]:text-emerald-400 [&>svg]:size-3.5';
 
+// Stored column widths outgrow a phone, so there a table fits the page and wraps.
+const fitTables =
+  '@max-3xl:**:data-table-fit-width:w-full! @max-3xl:[&_[data-table-fit-width]>table]:table-auto! @max-3xl:[&_[data-table-fit-width]>table]:w-full! @max-3xl:**:[col]:w-auto! @max-3xl:**:[col]:max-w-none! @max-3xl:**:[col]:min-w-0!';
+
 const subscribeToNothing = () => () => {};
 const readSearch = () => window.location.search;
 // The page prerenders without a query, so the first client render matches it.
@@ -113,6 +118,18 @@ export default function DocumentMigrationDemo() {
   );
   const steps = run.applied.length;
   const stepLabel = `${steps} ${steps === 1 ? 'step' : 'steps'}`;
+  const activeVersion = `v${MigrationDemoSchema.version}`;
+  const status = {
+    reopened: {
+      icon: <CheckCheckIcon />,
+      label: `Reopened ${activeVersion} · ${stepLabel}`,
+    },
+    saved: { icon: <CheckIcon />, label: `Saved ${activeVersion}` },
+    upgraded: {
+      icon: <GitBranchIcon />,
+      label: `v${run.source} → ${activeVersion} · ${stepLabel}`,
+    },
+  }[stage];
 
   const save = () => {
     setSnapshot(persistedGet(editor, { selection: true }));
@@ -138,24 +155,30 @@ export default function DocumentMigrationDemo() {
       data-slot="document-migration-demo"
     >
       <Tabs
-        className="gap-0 overflow-hidden rounded-xl border bg-background shadow-xs"
+        className={cn(
+          'gap-0 overflow-hidden rounded-xl border bg-background shadow-xs',
+          fitTables
+        )}
         onValueChange={(next) => {
           setPickedMode(next);
           if (next === 'import') setImportOpened(true);
         }}
         value={mode}
       >
-        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2">
-          <TabsList aria-label="Migration source" className="me-1 h-8!">
-            <TabsTrigger className="px-2.5 text-xs" value="upgrade">
+        <div className="flex flex-wrap items-center gap-1 border-b bg-muted/30 px-3 py-2 @max-xl:gap-y-2 @xl:gap-2">
+          <TabsList
+            aria-label="Migration source"
+            className="me-auto h-8! @xl:me-1"
+          >
+            <TabsTrigger className="px-1.5 text-xs @xl:px-2.5" value="upgrade">
               Plate v53 → v54
             </TabsTrigger>
-            <TabsTrigger className="px-2.5 text-xs" value="import">
+            <TabsTrigger className="px-1.5 text-xs @xl:px-2.5" value="import">
               Import editor JSON
             </TabsTrigger>
           </TabsList>
           {mode === 'import' ? (
-            <p className="ms-auto text-xs text-muted-foreground">
+            <p className="ms-auto hidden text-xs text-muted-foreground @xl:block">
               Converts in your browser
             </p>
           ) : (
@@ -166,34 +189,24 @@ export default function DocumentMigrationDemo() {
                 data-slot="migration-status"
                 data-state={stage}
               >
-                {stage === 'upgraded' && (
-                  <>
-                    <GitBranchIcon />v{run.source} → v
-                    {MigrationDemoSchema.version} · {stepLabel}
-                  </>
-                )}
-                {stage === 'saved' && (
-                  <>
-                    <CheckIcon />
-                    Saved v{MigrationDemoSchema.version}
-                  </>
-                )}
-                {stage === 'reopened' && (
-                  <>
-                    <CheckCheckIcon />
-                    Reopened v{MigrationDemoSchema.version} · {stepLabel}
-                  </>
-                )}
+                {status.icon}
+                <span className="@max-xl:sr-only">{status.label}</span>
+                <span
+                  aria-hidden="true"
+                  className="@max-[22.5rem]:hidden @xl:hidden"
+                >
+                  {activeVersion}
+                </span>
               </span>
               <Popover>
                 <PopoverTrigger asChild>
                   <Button
-                    className="h-7 px-2 text-xs text-muted-foreground"
+                    className="extend-touch-target h-7 px-2 text-xs text-muted-foreground @max-xl:w-7 @max-xl:has-[>svg]:px-0"
                     size="sm"
                     variant="ghost"
                   >
                     <SlidersHorizontalIcon />
-                    Schema
+                    <span className="@max-xl:sr-only">Schema</span>
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent align="start" className="w-72 p-3 text-sm">
@@ -218,20 +231,20 @@ export default function DocumentMigrationDemo() {
                 </PopoverContent>
               </Popover>
 
-              <div className="ms-auto flex flex-wrap items-center gap-2">
+              <div className="flex w-full items-center gap-2 @xl:ms-auto @xl:w-auto">
                 {snapshot && (
                   <Button
-                    className="text-muted-foreground"
+                    className="extend-touch-target text-muted-foreground @max-xl:w-8 @max-xl:has-[>svg]:px-0"
                     onClick={replayLegacy}
                     size="sm"
                     variant="ghost"
                   >
                     <RotateCcwIcon />
-                    Legacy v53
+                    <span className="@max-xl:sr-only">Legacy v53</span>
                   </Button>
                 )}
                 <Button
-                  className="rounded-full px-3.5"
+                  className="extend-touch-target rounded-full px-3.5 @max-xl:flex-1 @max-xl:px-1.5 @max-[22.5rem]:text-xs"
                   onClick={save}
                   size="sm"
                   variant={snapshot ? 'outline' : 'default'}
@@ -239,7 +252,7 @@ export default function DocumentMigrationDemo() {
                   Save snapshot
                 </Button>
                 <Button
-                  className="rounded-full px-3.5"
+                  className="extend-touch-target rounded-full px-3.5 @max-xl:flex-1 @max-xl:px-1.5 @max-[22.5rem]:text-xs"
                   disabled={!snapshot}
                   onClick={reopen}
                   size="sm"

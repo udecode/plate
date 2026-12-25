@@ -144,7 +144,8 @@ export function PromptGlimpse() {
           fees. Section 9.4 omits the 72-hour breach notice.
         </div>
       </div>
-      <div className="flex shrink-0 gap-1 overflow-hidden">
+      {/* One row tall, so a chip that does not fit wraps out of view whole. */}
+      <div className="flex h-5 shrink-0 flex-wrap gap-1 overflow-hidden">
         {HOME_PROMPT.suggestions.slice(0, 3).map((item) => (
           <span
             key={item.label}
@@ -163,7 +164,7 @@ export function PromptGlimpse() {
             </span>
             <span className="inline-flex h-[18px] min-w-0 items-center gap-1 rounded-[5px] border bg-muted px-1.5 text-[10px] leading-none text-muted-foreground">
               <QuoteIcon className="size-2.5 shrink-0" />
-              <span className="truncate">{HOME_PROMPT.citeText}</span>
+              <span className="truncate">{HOME_PROMPT.citeLabel}</span>
             </span>
           </div>
           <p className="text-xs leading-[1.4] text-pretty lg:max-xl:text-[11px] lg:max-xl:leading-[1.35]">

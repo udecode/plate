@@ -97,6 +97,7 @@ const isPrelaunchGuardedSurface = (file) =>
     file === 'apps/www/src/lib/pricing.ts' ||
     file === 'apps/www/src/lib/editor-comparison.ts' ||
     file === 'apps/www/src/lib/editor-comparison-data.ts' ||
+    file.startsWith('apps/www/src/lib/editor-comparison/') ||
     file === 'content/docs/(guides)/comparison.mdx' ||
     file === 'skills/plate/references/pricing.md' ||
     file.startsWith('apps/www/src/app/(app)/_components/') ||
@@ -155,6 +156,7 @@ const SCANNED_DIRS = [
   { dir: 'apps/www/src/app/(app)/terms', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/pricing', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/account', ext: /\.(?:ts|tsx)$/u },
+  { dir: 'apps/www/src/lib/editor-comparison', ext: /\.ts$/u },
   { dir: 'apps/www/src/registry/examples', ext: /-demo\.tsx$/u },
   { dir: 'content/docs', ext: /\.mdx?$/u },
 ];

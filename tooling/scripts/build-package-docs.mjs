@@ -390,6 +390,7 @@ const DOCS_RENDERER_FILES = [
   'tooling/scripts/build-package-docs.mjs',
   'tooling/scripts/docs-sources.mjs',
   'apps/www/src/lib/docs-markdown.ts',
+  'apps/www/src/lib/docs-markdown-tokens.ts',
   'apps/www/src/lib/docs-reference-markdown.ts',
   'apps/www/src/previews/manifest.ts',
 ];

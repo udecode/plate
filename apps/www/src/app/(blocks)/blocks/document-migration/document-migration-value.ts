@@ -1,5 +1,8 @@
 import type { PersistedDocument } from 'platejs';
 
+export const DASHBOARD_IMAGE =
+  'https://images.unsplash.com/photo-1551288049-bebda4e38f71?q=80&w=960&auto=format&fit=crop';
+
 const cellTint = 'rgba(245, 158, 11, 0.14)';
 
 const row = (label: string, value: string) =>
@@ -69,10 +72,8 @@ export const paymentsBriefV53 = {
     {
       children: [
         { children: [{ text: 'export const rollout = {' }], type: 'code_line' },
-        {
-          children: [{ text: "  api: 'payments-v2', waves: [0.25, 1]," }],
-          type: 'code_line',
-        },
+        { children: [{ text: "  api: 'payments-v2'," }], type: 'code_line' },
+        { children: [{ text: '  waves: [0.25, 1],' }], type: 'code_line' },
         { children: [{ text: '};' }], type: 'code_line' },
       ],
       lang: 'typescript',
@@ -93,7 +94,7 @@ export const paymentsBriefV53 = {
       isUpload: true,
       placeholderId: 'rollout-dashboard',
       type: 'img',
-      url: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?q=80&w=960&auto=format&fit=crop',
+      url: DASHBOARD_IMAGE,
     },
   ],
 } as const;
