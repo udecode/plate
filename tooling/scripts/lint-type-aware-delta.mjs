@@ -5,6 +5,7 @@ import { canonicalizePackageJson } from './lint-type-aware-cache.mjs';
 import {
   AMBIENT_TYPE_RE,
   hasValidGeneratedDirHashes,
+  loadPackageSubpathReverseMap,
   planGeneratedDirInvalidation,
 } from './lint-type-aware-generated.mjs';
 import {
@@ -65,6 +66,9 @@ const GENERIC_STEMS = new Set([
   'types',
   'utils',
 ]);
+const ROOT_PACKAGE_SPECS = new Set(['platejs', '@platejs/test']);
+const PACKAGE_SUBPATH_INDEX_RE =
+  /^packages\/[^/]+\/src\/.+\/index\.[cm]?[jt]sx?$/u;
 const MAX_DELTA_CHANGED = 80;
 const MAX_DELTA_CLOSURE = 240;
 
@@ -193,6 +197,42 @@ export const planIncrementalDeltaTargets = ({
     queue.push(filePath);
   }
 
+  let subpathReverseMap = null;
+  const getSubpathReverseMap = () => {
+    subpathReverseMap ??= loadPackageSubpathReverseMap(root);
+    return subpathReverseMap;
+  };
+  const enqueueSubtreeImporters = (filePath, stem, fileKeys, options) => {
+    for (const sib of subtreeImportersOf(
+      root,
+      filePath,
+      stem,
+      fileKeys,
+      options
+    )) {
+      if (closure.has(sib.path)) continue;
+      if (!addClosure(sib.path)) return false;
+      if (
+        !TEST_FILE_RE.test(sib.path) &&
+        importerLeaksTargetIntoExports({
+          importerPath: sib.path,
+          importerSource: sib.content,
+          matchesSpec: (spec) =>
+            specMatchesTarget(
+              sib.path,
+              spec,
+              [`./${stem}`, `/${stem}`],
+              fileKeys
+            ),
+          root,
+        })
+      ) {
+        queue.push(sib.path);
+      }
+    }
+    return true;
+  };
+
   while (queue.length > 0) {
     const batch = queue.splice(0);
     const needles = new Set();
@@ -200,9 +240,7 @@ export const planIncrementalDeltaTargets = ({
     for (const filePath of batch) {
       if (TEST_FILE_RE.test(filePath)) continue;
       if (
-        /^packages\/[^/]+\/src\/(?:subpaths\/root\/|.*\/index\.[cm]?[jt]sx?$)/u.test(
-          filePath
-        ) ||
+        /^packages\/[^/]+\/src\/subpaths\/root\//u.test(filePath) ||
         filePath.startsWith('apps/www/src/components/site-registry/')
       ) {
         return null;
@@ -213,6 +251,46 @@ export const planIncrementalDeltaTargets = ({
       const stem = path.basename(filePath, ext);
       const dir = path.posix.dirname(filePath);
       const parentName = path.posix.basename(dir);
+      if (PACKAGE_SUBPATH_INDEX_RE.test(filePath)) {
+        if (!parentName || parentName === '.' || parentName === 'src') {
+          return null;
+        }
+        const mappedSpecs = getSubpathReverseMap().get(filePath);
+        if (mappedSpecs) {
+          for (const spec of mappedSpecs) {
+            if (ROOT_PACKAGE_SPECS.has(spec)) return null;
+            targetKeySet.add(spec);
+            needles.add(spec);
+          }
+        }
+        if (!enqueueSubtreeImporters(filePath, 'index', fileKeys)) return null;
+        if (parentName.length >= 4 && !GENERIC_STEMS.has(parentName)) {
+          needles.add(parentName);
+        } else {
+          const grandDir = path.posix.dirname(dir);
+          const grandName = path.posix.basename(grandDir);
+          if (
+            !grandName ||
+            grandName === '.' ||
+            grandName === 'src' ||
+            grandName.startsWith('(')
+          ) {
+            return null;
+          }
+          if (
+            !enqueueSubtreeImporters(filePath, parentName, fileKeys, {
+              searchDir: grandDir,
+            })
+          ) {
+            return null;
+          }
+          needles.add(`${grandName}/${parentName}`);
+        }
+        continue;
+      }
+      if (/^packages\/[^/]+\/src\/index\.[cm]?[jt]sx?$/u.test(filePath)) {
+        return null;
+      }
       if (NEXT_CONVENTION_STEMS.has(stem)) {
         for (const sib of subtreeImportersOf(root, filePath, stem, fileKeys)) {
           if (!closure.has(sib.path)) {
@@ -234,28 +312,7 @@ export const planIncrementalDeltaTargets = ({
         ) {
           return null;
         }
-        for (const sib of subtreeImportersOf(root, filePath, stem, fileKeys)) {
-          if (!closure.has(sib.path)) {
-            if (!addClosure(sib.path)) return null;
-            if (
-              !TEST_FILE_RE.test(sib.path) &&
-              importerLeaksTargetIntoExports({
-                importerPath: sib.path,
-                importerSource: sib.content,
-                matchesSpec: (spec) =>
-                  specMatchesTarget(
-                    sib.path,
-                    spec,
-                    [`./${stem}`, `/${stem}`],
-                    fileKeys
-                  ),
-                root,
-              })
-            ) {
-              queue.push(sib.path);
-            }
-          }
-        }
+        if (!enqueueSubtreeImporters(filePath, stem, fileKeys)) return null;
         if (stem === 'index') {
           if (
             filePath.startsWith('packages/') ||

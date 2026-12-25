@@ -376,9 +376,14 @@ export const readFileIfImportingTarget = (
   return null;
 };
 
-export const subtreeImportersOf = (root, relPath, stem, targetKeySet) => {
-  const dir = path.posix.dirname(relPath);
-  const absDir = path.join(root, dir);
+export const subtreeImportersOf = (
+  root,
+  relPath,
+  stem,
+  targetKeySet,
+  { searchDir = path.posix.dirname(relPath) } = {}
+) => {
+  const absDir = path.join(root, searchDir);
   if (!existsSync(absDir)) return [];
   const localNeedles = [`./${stem}`, `/${stem}`];
   const out = [];
@@ -411,6 +416,6 @@ export const subtreeImportersOf = (root, relPath, stem, targetKeySet) => {
       }
     }
   };
-  walk(absDir, dir);
+  walk(absDir, searchDir);
   return out;
 };

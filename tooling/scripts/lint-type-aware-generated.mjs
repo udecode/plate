@@ -168,6 +168,127 @@ export const readFileIfImportingGeneratedSource = (absPath, importerRel) => {
   return null;
 };
 
+const TSCONFIG_PATHS_FILES = ['tsconfig.json', 'apps/www/tsconfig.json'];
+const DIST_CONSUMER_DIRS = ['api', 'business'];
+
+const readJsonObject = (absPath) => {
+  if (!existsSync(absPath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(absPath, 'utf-8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const normalizeTsconfigTarget = (tsconfigRel, target) => {
+  if (typeof target !== 'string' || !target) return null;
+  const dir = path.posix.dirname(tsconfigRel);
+  const joined = dir === '.' ? target : path.posix.join(dir, target);
+  return path.posix.normalize(joined).replace(/^\.\//u, '');
+};
+
+export const allPlateExportsMappedToSrc = (root) => {
+  const pkg = readJsonObject(path.join(root, 'packages/platejs/package.json'));
+  const exportsField = pkg?.exports;
+  if (
+    !exportsField ||
+    typeof exportsField !== 'object' ||
+    Array.isArray(exportsField)
+  ) {
+    return false;
+  }
+  const exportSpecs = Object.keys(exportsField)
+    .filter((key) => key !== './package.json')
+    .map((key) => (key === '.' ? 'platejs' : `platejs/${key.slice(2)}`));
+  if (exportSpecs.length === 0) return false;
+
+  const rootTs = readJsonObject(path.join(root, 'tsconfig.json'));
+  if (!rootTs) return false;
+  const tsconfigsToCheck = [
+    ['tsconfig.json', rootTs],
+    ...TSCONFIG_PATHS_FILES.slice(1)
+      .map((rel) => [rel, readJsonObject(path.join(root, rel))])
+      .filter(([, parsed]) => parsed !== null),
+  ];
+
+  for (const [tsconfigRel, parsed] of tsconfigsToCheck) {
+    const paths = parsed?.compilerOptions?.paths;
+    if (!paths || typeof paths !== 'object' || Array.isArray(paths)) {
+      return false;
+    }
+    for (const spec of exportSpecs) {
+      const targets = paths[spec];
+      if (!Array.isArray(targets) || targets.length === 0) return false;
+      const allSrc = targets.every((target) => {
+        const normalized = normalizeTsconfigTarget(tsconfigRel, target);
+        return Boolean(
+          normalized && normalized.startsWith('packages/platejs/src/')
+        );
+      });
+      if (!allSrc) return false;
+    }
+  }
+  return true;
+};
+
+export const loadPackageSubpathReverseMap = (root) => {
+  const reverseMap = new Map();
+  const addMapping = (normalizedTarget, spec) => {
+    if (!normalizedTarget || !spec || spec.includes('*')) return;
+    let specs = reverseMap.get(normalizedTarget);
+    if (!specs) {
+      specs = new Set();
+      reverseMap.set(normalizedTarget, specs);
+    }
+    specs.add(spec);
+  };
+
+  for (const tsconfigRel of TSCONFIG_PATHS_FILES) {
+    const parsed = readJsonObject(path.join(root, tsconfigRel));
+    const paths = parsed?.compilerOptions?.paths;
+    if (!paths || typeof paths !== 'object' || Array.isArray(paths)) continue;
+    for (const [spec, targets] of Object.entries(paths)) {
+      if (spec.includes('*') || !Array.isArray(targets)) continue;
+      for (const target of targets) {
+        const normalized = normalizeTsconfigTarget(tsconfigRel, target);
+        if (normalized) addMapping(normalized, spec);
+      }
+    }
+  }
+
+  const pkg = readJsonObject(path.join(root, 'packages/platejs/package.json'));
+  const importsField = pkg?.imports;
+  if (
+    importsField &&
+    typeof importsField === 'object' &&
+    !Array.isArray(importsField)
+  ) {
+    const visit = (spec, value) => {
+      if (typeof value === 'string') {
+        const normalized = normalizeTsconfigTarget(
+          'packages/platejs/package.json',
+          value
+        );
+        if (normalized?.startsWith('packages/platejs/src/')) {
+          addMapping(normalized, spec);
+        }
+        return;
+      }
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const child of Object.values(value)) visit(spec, child);
+      }
+    };
+    for (const [spec, value] of Object.entries(importsField)) {
+      visit(spec, value);
+    }
+  }
+
+  return reverseMap;
+};
+
 export const planGeneratedDirInvalidation = ({
   changedGenDirs,
   rgSearch,
@@ -176,7 +297,13 @@ export const planGeneratedDirInvalidation = ({
   const dirTargets = new Set();
   const seedFiles = new Set();
   for (const dir of changedGenDirs) {
-    if (dir === 'packages/platejs/dist') return null;
+    if (dir === 'packages/platejs/dist') {
+      if (!allPlateExportsMappedToSrc(root)) return null;
+      for (const consumer of DIST_CONSUMER_DIRS) {
+        if (existsSync(path.join(root, consumer))) dirTargets.add(consumer);
+      }
+      continue;
+    }
     if (dir === 'apps/www/.source') {
       if (hasAmbientDeclInDir(root, 'apps/www/.source')) return null;
       const hits = rgSearch(root, [
