@@ -33,6 +33,7 @@
     "board-reveal-measure",
     "bookmark-split-dedup-and-jump",
     "bookmarks-and-text-capitalization",
+    "browser-handle-set-model-selection",
     "callout-container-and-details-reveal",
     "callout-container-wrap-targets",
     "callout-details-polish",
