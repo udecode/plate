@@ -1559,11 +1559,13 @@ export function PageStack({
   const clampDelta = (raw: number) =>
     Math.min(maxDelta, Math.max(minDelta, raw));
 
+  const visibleLayers = Math.max(1, Math.min(layers, Math.floor(width / 2)));
+
   return (
     <div
       aria-hidden
       className={cn(
-        'absolute top-1 bottom-1 touch-none shadow-[0_6px_14px_rgb(0_0_0/0.14)] print:hidden',
+        'absolute top-1 bottom-1 flex touch-none overflow-hidden bg-(--book-paper) shadow-[0_6px_14px_rgb(0_0_0/0.14)] print:hidden',
         disabled
           ? 'pointer-events-none'
           : 'pointer-events-auto cursor-ns-resize',
@@ -1571,7 +1573,6 @@ export function PageStack({
       )}
       data-book-stack={side}
       style={{
-        background: `repeating-linear-gradient(90deg, var(--book-paper) 0 ${Math.max(1.2, width / layers - 0.6)}px, var(--book-edge) ${Math.max(1.2, width / layers - 0.6)}px ${width / layers}px)`,
         ...(side === 'left' ? { right: '100%' } : { left: '100%' }),
         width,
       }}
@@ -1614,6 +1615,17 @@ export function PageStack({
         target.addEventListener('lostpointercapture', cancel);
       }}
     >
+      {Array.from({ length: visibleLayers }, (_, idx) => (
+        <span
+          className={cn(
+            'h-full flex-1 bg-(--book-paper)',
+            side === 'left'
+              ? 'border-s border-(--book-edge)'
+              : 'border-e border-(--book-edge)'
+          )}
+          key={idx}
+        />
+      ))}
       {delta !== null && delta !== 0 && (
         <span className="absolute top-1/2 left-1/2 -translate-1/2 rounded-full bg-foreground px-2 py-0.5 font-sans text-[11px] whitespace-nowrap text-background tabular-nums">
           {`${delta > 0 ? '+' : ''}${delta} pp.`}

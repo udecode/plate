@@ -22,6 +22,7 @@ import {
   type Point,
   isElementNode,
   nodeText,
+  nodeTexts,
   pointCompare,
   blurEditor,
   focusEditor,
@@ -212,15 +213,19 @@ const BOOK_DIFF_CLASS = [
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-(--book-ins)',
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:shadow-[inset_0_-1.5px_0_var(--book-ins)]',
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:rounded-xs',
-  '[&_h2+p[data-book-first-authored~=delete]]:first-letter:bg-(--book-del-bg)',
+  '[&_h2+p[data-book-first-authored~=delete]]:first-letter:[background-image:linear-gradient(to_top,var(--book-paper)_0_var(--book-cap-ul,4.5px),var(--book-del-solid)_var(--book-cap-ul,4.5px)_100%)]',
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:text-(--book-del)',
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:opacity-45',
   '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:block',
   '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:clear-both',
   '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:h-1.5',
   "[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:content-['']",
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:before:block',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:before:clear-both',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:before:h-1.5',
+  "[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:before:content-['']",
   '[&_h2+p[data-book-first-authored~=insert]]:first-letter:rounded-xs',
-  '[&_h2+p[data-book-first-authored~=insert]]:first-letter:bg-(--book-ins-bg)',
+  '[&_h2+p[data-book-first-authored~=insert]]:first-letter:[background-image:linear-gradient(to_top,var(--book-paper)_0_var(--book-cap-ul,4.5px),var(--book-ins)_var(--book-cap-ul,4.5px)_calc(var(--book-cap-ul,4.5px)+1.5px),var(--book-ins-solid)_calc(var(--book-cap-ul,4.5px)+1.5px)_100%)]',
   '[&_h2+p[data-book-first-authored~=insert]]:first-letter:text-(--book-ins)',
 ].join(' ');
 
@@ -331,6 +336,39 @@ type BookDocumentStructure = {
   liveChapters: readonly BookChapterMeta[];
 };
 
+function extractLiveChapterPreview(
+  nodes: readonly unknown[],
+  headingIndex: number,
+  nextHeadingIndex: number,
+  fallback: string
+): string {
+  for (let i = headingIndex + 1; i < nextHeadingIndex; i += 1) {
+    const node = nodes[i];
+
+    if (!isElementNode(node) || node.type === 'heading') continue;
+    let raw = '';
+
+    for (const [leaf] of nodeTexts(node)) {
+      const { authored } = leaf as {
+        readonly authored?: ReadonlyArray<{ readonly kind?: string }>;
+      };
+
+      if (authored?.some((entry) => entry.kind === 'insert')) continue;
+      raw += leaf.text;
+    }
+
+    const cleaned = raw.replaceAll(/\s+/gu, ' ').trim();
+
+    if (cleaned) {
+      return cleaned.length > 140
+        ? `${cleaned.slice(0, 140).trimEnd()}…`
+        : cleaned;
+    }
+  }
+
+  return fallback;
+}
+
 function sameDocumentStructure(
   a: BookDocumentStructure,
   b: BookDocumentStructure
@@ -348,7 +386,13 @@ function sameDocumentStructure(
     const ca = a.liveChapters[i];
     const cb = b.liveChapters[i];
 
-    if (ca.blockIndex !== cb.blockIndex || ca.title !== cb.title) return false;
+    if (
+      ca.blockIndex !== cb.blockIndex ||
+      ca.title !== cb.title ||
+      ca.preview !== cb.preview
+    ) {
+      return false;
+    }
   }
 
   return true;
@@ -384,7 +428,7 @@ function BookReader({
         }
       }
 
-      const liveChapters: readonly BookChapterMeta[] =
+      const baseChapters: readonly BookChapterMeta[] =
         headingIndices.length === asset.chapters.length
           ? asset.chapters.map((chapter, idx) => ({
               ...chapter,
@@ -402,6 +446,22 @@ function BookReader({
                 blockIndex: byTitle ?? fallback,
               };
             });
+
+      const liveChapters: readonly BookChapterMeta[] = baseChapters.map(
+        (chapter, idx) => {
+          const nextBlockIndex = baseChapters[idx + 1]?.blockIndex ?? liveCount;
+
+          return {
+            ...chapter,
+            preview: extractLiveChapterPreview(
+              liveNodes,
+              chapter.blockIndex,
+              nextBlockIndex,
+              chapter.preview
+            ),
+          };
+        }
+      );
 
       const blockKeys = new Array<string | null>(liveCount);
 
@@ -920,6 +980,7 @@ function BookReader({
 
   React.useLayoutEffect(() => {
     const marked = new Set<HTMLElement>();
+    let rafId = 0;
     const syncAuthoredParagraphAttrs = () => {
       const hasChange = Boolean(authoredChange(editor, BOOK_CHANGE_ID));
 
@@ -964,14 +1025,24 @@ function BookReader({
       marked.clear();
       for (const p of next) marked.add(p);
     };
-    syncAuthoredParagraphAttrs();
+    const scheduleSync = () => {
+      syncAuthoredParagraphAttrs();
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(syncAuthoredParagraphAttrs);
+    };
+    scheduleSync();
 
-    return editor.subscribeCommit(({ changed }) => {
+    const unsub = editor.subscribeCommit(({ changed }) => {
       if (changed.has('document') || marked.size > 0) {
-        syncAuthoredParagraphAttrs();
+        scheduleSync();
       }
     });
-  }, [editor]);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      unsub();
+    };
+  }, [editor, pending, docVersion]);
 
   React.useLayoutEffect(() => {
     const highlight = reflowHighlightRef.current;
@@ -2050,11 +2121,13 @@ function BookReader({
         dark && !printing && 'dark'
       )}
       data-slot="book-studio"
+      lang="en"
       ref={rootRef}
       style={
         {
           '--book-accent': printing ? '#8c3b2b' : theme.accent,
           '--book-band-h': compact ? '38px' : '54px',
+          '--book-cap-ul': compact ? '3px' : '4.5px',
           '--book-desk': printing ? '#ffffff' : theme.deskBg,
           '--book-edge': theme.edgeLine,
           '--book-folio-pb': compact ? '12px' : '20px',
@@ -3034,7 +3107,7 @@ function BookReader({
           </SheetHeader>
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {tocOpen &&
-              asset.chapters.map((chapter, index) => {
+              liveChapters.map((chapter, index) => {
                 const page = chapterPageIndices[index] ?? 0;
 
                 return (
@@ -3047,9 +3120,7 @@ function BookReader({
                     type="button"
                     onClick={() => {
                       setActiveOverlay(null);
-                      jumpToBlock(
-                        liveChapters[index]?.blockIndex ?? chapter.blockIndex
-                      );
+                      jumpToBlock(chapter.blockIndex);
                     }}
                   >
                     <span className="w-11 shrink-0 font-serif text-xs text-muted-foreground group-aria-[current=true]:font-medium group-aria-[current=true]:text-(--book-accent)">

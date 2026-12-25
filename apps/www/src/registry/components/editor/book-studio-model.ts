@@ -32,15 +32,15 @@ export const BOOK_PAGE_GEOMETRY: BookPageGeometry = {
 
 /** Full-bleed mobile reader geometry (1:1 CSS pixels on 390px phones at 16px body serif). */
 export const BOOK_MOBILE_PAGE_GEOMETRY: BookPageGeometry = {
-  height: 640,
+  height: 652,
   margins: {
-    bottom: 40,
-    left: 26,
-    right: 26,
-    top: 40,
+    bottom: 36,
+    left: 22,
+    right: 22,
+    top: 36,
   },
   pageGap: 24,
-  width: 352,
+  width: 356,
 };
 
 export const BOOK_3D_PERSPECTIVE_PX = 1800;
@@ -853,7 +853,7 @@ export const BOOK_SERIF =
 
 // Shared by the live editable and every cloned page so both set type identically.
 const BOOK_TYPE_BASE =
-  'whitespace-pre-wrap break-words text-(--book-ink) [font-family:var(--book-serif)] [font-kerning:normal] [-webkit-line-break:auto] [-webkit-nbsp-mode:normal] [&_strong]:font-bold [&_h2+p]:indent-0';
+  'whitespace-pre-wrap break-words text-(--book-ink) [font-family:var(--book-serif)] [font-kerning:normal] [-webkit-line-break:auto] [-webkit-nbsp-mode:normal] [&_strong]:font-bold [&_p]:m-0 [&_p]:indent-[1.4em] [&_p]:hyphens-auto [&_h2]:m-0 [&_h2]:text-center [&_h2]:text-[12px] [&_h2]:font-normal [&_h2]:tracking-[0.34em] [&_h2]:text-(--book-muted) [&_h2]:uppercase [&_h2]:after:mx-auto [&_h2]:after:block [&_h2]:after:h-px [&_h2]:after:w-8 [&_h2]:after:bg-(--book-accent) [&_blockquote]:m-0 [&_blockquote]:py-0.5 [&_blockquote]:ps-7 [&_blockquote]:pe-4 [&_blockquote]:italic [&_h2+p]:indent-0';
 
 // Inline raised initial: floated ::first-letter teleports ArrowDown from h2 in Chromium.
 const BOOK_DROPCAP_CLASS =
@@ -863,8 +863,8 @@ export const getBookTypeClass = (compact: boolean) =>
   cn(
     BOOK_TYPE_BASE,
     compact
-      ? 'text-[16px] leading-[1.58] [&_h2+p]:first-letter:text-[34px] [&_p]:text-left'
-      : 'text-[16px] leading-[1.54] [&_h2+p]:first-letter:text-[38px]',
+      ? 'text-[16px] leading-[1.48] [&_h2]:pt-3 [&_h2]:pb-4 [&_h2]:after:mt-2.5 [&_h2+p]:first-letter:text-[34px] [&_p]:text-left'
+      : 'text-[16px] leading-[1.54] [&_h2]:pt-5 [&_h2]:pb-5 [&_h2]:after:mt-3 [&_h2+p]:first-letter:text-[38px] [&_p]:text-justify',
     BOOK_DROPCAP_CLASS
   );
 
@@ -872,20 +872,26 @@ export const DIFF_COLORS: Record<BookPaperThemeId, Record<string, string>> = {
   archival: {
     '--book-del': '#a5281b',
     '--book-del-bg': 'rgb(190 40 30 / 0.09)',
+    '--book-del-solid': '#f5e4dd',
     '--book-ins': '#13613d',
     '--book-ins-bg': 'rgb(20 140 80 / 0.12)',
+    '--book-ins-solid': '#deeadd',
   },
   ivory: {
     '--book-del': '#b42318',
     '--book-del-bg': 'rgb(220 38 38 / 0.08)',
+    '--book-del-solid': '#fceeee',
     '--book-ins': '#0f6b45',
     '--book-ins-bg': 'rgb(16 185 129 / 0.12)',
+    '--book-ins-solid': '#e2f7f0',
   },
   night: {
     '--book-del': '#f0a197',
     '--book-del-bg': 'rgb(240 120 100 / 0.14)',
+    '--book-del-solid': '#3a2722',
     '--book-ins': '#8fdbb2',
     '--book-ins-bg': 'rgb(80 200 140 / 0.16)',
+    '--book-ins-solid': '#24362a',
   },
 };
 

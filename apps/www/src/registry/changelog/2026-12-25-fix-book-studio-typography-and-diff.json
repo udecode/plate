@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-fix-book-studio-typography-and-diff",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-fix-book-studio-typography-and-diff.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix Book Studio live chapter previews, inline diff spacing, drop-cap highlight, and mobile page density",
+  "targets": [
+    {
+      "name": "book-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/book-studio-mirror.tsx",
+        "apps/www/src/registry/components/editor/book-studio-model.ts",
+        "apps/www/src/registry/components/editor/book-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "book-demo",
+      "files": ["apps/www/src/registry/examples/book-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-book-studio-fix-live-chapter-previews-247cdf01",
+      "kind": "fix",
+      "summary": "Derive live Contents chapter previews from the document, separate inserted and deleted rewrite runs cleanly, match the raised drop-cap highlight and underline to the insertion run, restore chapter heading and paragraph indentation styles, fix crisp page-stack hairlines, and tighten mobile page density so reflowed pages stay filled.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio", "book-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-fix-book-studio-typography-and-diff",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
