@@ -6,11 +6,19 @@ export const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const EXAMPLES_DIR = 'apps/www/src/registry/examples';
 export const BLOCKS_CATALOG_FILE =
   'apps/www/src/app/(app)/blocks/blocks-catalog.ts';
+const BLOCKS_CATALOG_FILES = [
+  BLOCKS_CATALOG_FILE,
+  'apps/www/src/app/(app)/blocks/blocks-catalog-data.ts',
+  'apps/www/src/app/(app)/blocks/blocks-catalog-demos.ts',
+];
 export const REGISTRY_EXAMPLES_FILE =
   'apps/www/src/registry/registry-examples.ts';
 
-const ACCOUNT_CATALOG_FILE =
-  'apps/www/src/app/(app)/account/account-catalog-pro.ts';
+const ACCOUNT_CATALOG_FILES = [
+  'apps/www/src/app/(app)/account/account-catalog-pro.ts',
+  'apps/www/src/app/(app)/account/account-catalog-pro-core.ts',
+  'apps/www/src/app/(app)/account/account-catalog-pro-platform.ts',
+];
 const CONTENT_DOCS_DIR = 'content/docs';
 const PREVIEWS_MANIFEST_FILE = 'apps/www/src/previews/manifest.ts';
 const REGISTRY_BLOCKS_FILE = 'apps/www/src/registry/registry-blocks.ts';
@@ -257,28 +265,31 @@ const parseAppPreviewManifestNames = (source) => {
   return names;
 };
 
-const parseProSliceDemoSlugs = (source) => {
+const readProSliceDemoSlugs = (root) => {
   const slicesBySlug = new Map();
-  const section = extractBracketedSection(
-    source,
-    /export\s+const\s+PRO_SLICES\b[^=]*=(?=\s*\[)/u,
-    '[',
-    ']'
-  );
-  if (!section) return slicesBySlug;
 
-  for (const chunk of extractTopLevelObjectChunks(
-    section.text.slice(1, -1),
-    section.start + 1
-  )) {
-    const nameMatch = chunk.text.match(/\bname:\s*'([a-z0-9-]+)'/u);
-    const hrefMatch = chunk.text.match(
-      /\bdemoHref:\s*'\/blocks\/([a-z0-9-]+)'/u
+  for (const file of ACCOUNT_CATALOG_FILES) {
+    const section = extractBracketedSection(
+      readOptional(root, file),
+      /export\s+const\s+PRO_SLICES(?:_[A-Z]+)?\b[^=]*=(?=\s*\[)/u,
+      '[',
+      ']'
     );
-    if (!nameMatch || !hrefMatch) continue;
-    const names = slicesBySlug.get(hrefMatch[1]) ?? [];
-    names.push(nameMatch[1]);
-    slicesBySlug.set(hrefMatch[1], names);
+    if (!section) continue;
+
+    for (const chunk of extractTopLevelObjectChunks(
+      section.text.slice(1, -1),
+      section.start + 1
+    )) {
+      const nameMatch = chunk.text.match(/\bname:\s*'([a-z0-9-]+)'/u);
+      const hrefMatch = chunk.text.match(
+        /\bdemoHref:\s*'\/blocks\/([a-z0-9-]+)'/u
+      );
+      if (!nameMatch || !hrefMatch) continue;
+      const names = slicesBySlug.get(hrefMatch[1]) ?? [];
+      names.push(nameMatch[1]);
+      slicesBySlug.set(hrefMatch[1], names);
+    }
   }
 
   return slicesBySlug;
@@ -303,10 +314,19 @@ const readOptional = (root, rel) => {
   return existsSync(full) ? readFileSync(full, 'utf-8') : '';
 };
 
+export const readBlocksCatalogSources = (root = REPO_ROOT) =>
+  BLOCKS_CATALOG_FILES.map((file) => ({
+    file,
+    source: readOptional(root, file),
+  })).filter(({ source }) => source);
+
+const readBlocksCatalogEntries = (root) =>
+  readBlocksCatalogSources(root).flatMap(({ file, source }) =>
+    parseBlocksCatalogEntries(source).map((entry) => ({ ...entry, file }))
+  );
+
 export const scanBlockInstallability = (root = REPO_ROOT) => {
   const findings = [];
-  const catalogSource = readOptional(root, BLOCKS_CATALOG_FILE);
-  if (!catalogSource) return findings;
 
   const registrySource = readOptional(root, REGISTRY_EXAMPLES_FILE);
   const publishedNames = new Set([
@@ -330,8 +350,8 @@ export const scanBlockInstallability = (root = REPO_ROOT) => {
     : new Set();
 
   const seen = new Set();
-  for (const { isConceptDemo, line, slug } of parseBlocksCatalogEntries(
-    catalogSource
+  for (const { file, isConceptDemo, line, slug } of readBlocksCatalogEntries(
+    root
   )) {
     if (seen.has(slug)) continue;
     seen.add(slug);
@@ -340,7 +360,7 @@ export const scanBlockInstallability = (root = REPO_ROOT) => {
       : manifestNames.has(slug) || !publishedNames.has(slug);
     if (invalid) {
       findings.push({
-        file: BLOCKS_CATALOG_FILE,
+        file,
         identity: `block-not-installable:${slug}`,
         line,
         rule: 'demo-blocks-not-installable',
@@ -353,30 +373,27 @@ export const scanBlockInstallability = (root = REPO_ROOT) => {
 
 export const scanSliceDuplicates = (root = REPO_ROOT) => {
   const findings = [];
-  const catalogSource = readOptional(root, BLOCKS_CATALOG_FILE);
-  if (!catalogSource) return findings;
 
-  const lines = catalogSource.split(/\r?\n/u);
-  for (let index = 0; index < lines.length; index += 1) {
-    const trimmed = lines[index].trim();
-    if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
-    if (/\bSLICE_COMPANION_SLUGS\b/u.test(lines[index])) {
-      findings.push({
-        file: BLOCKS_CATALOG_FILE,
-        identity: 'forbidden:SLICE_COMPANION_SLUGS',
-        line: index + 1,
-        rule: 'demo-slice-duplicate',
-      });
+  for (const { file, source } of readBlocksCatalogSources(root)) {
+    const lines = source.split(/\r?\n/u);
+    for (let index = 0; index < lines.length; index += 1) {
+      const trimmed = lines[index].trim();
+      if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+      if (/\bSLICE_COMPANION_SLUGS\b/u.test(lines[index])) {
+        findings.push({
+          file,
+          identity: 'forbidden:SLICE_COMPANION_SLUGS',
+          line: index + 1,
+          rule: 'demo-slice-duplicate',
+        });
+      }
     }
   }
 
-  const accountSource = readOptional(root, ACCOUNT_CATALOG_FILE);
-  const proSlicesBySlug = accountSource
-    ? parseProSliceDemoSlugs(accountSource)
-    : new Map();
+  const proSlicesBySlug = readProSliceDemoSlugs(root);
 
   const entriesBySlice = new Map();
-  for (const entry of parseBlocksCatalogEntries(catalogSource)) {
+  for (const entry of readBlocksCatalogEntries(root)) {
     const sliceNames = entry.sliceName
       ? [entry.sliceName]
       : entry.fromSliceCopy
@@ -393,7 +410,7 @@ export const scanSliceDuplicates = (root = REPO_ROOT) => {
   for (const [sliceName, list] of entriesBySlice.entries()) {
     if (list.length > 1) {
       findings.push({
-        file: BLOCKS_CATALOG_FILE,
+        file: list[1].file,
         identity: `duplicate-slice:${sliceName}`,
         line: list[1].line,
         rule: 'demo-slice-duplicate',
@@ -416,17 +433,13 @@ export const scanOrphanDemos = (root = REPO_ROOT) => {
 
   const referencedNames = new Set();
 
-  const blocksCatalogSource = readOptional(root, BLOCKS_CATALOG_FILE);
-  const accountSource = readOptional(root, ACCOUNT_CATALOG_FILE);
-  const proSlicesBySlug = accountSource
-    ? parseProSliceDemoSlugs(accountSource)
-    : new Map();
+  const proSlicesBySlug = readProSliceDemoSlugs(root);
   const manifestSource = readOptional(root, PREVIEWS_MANIFEST_FILE);
   const manifestNames = manifestSource
     ? parseAppPreviewManifestNames(manifestSource)
     : new Set();
 
-  for (const entry of parseBlocksCatalogEntries(blocksCatalogSource)) {
+  for (const entry of readBlocksCatalogEntries(root)) {
     if (entry.fromSliceCopy) {
       if (manifestNames.has(entry.slug)) continue;
       const sliceNames = proSlicesBySlug.get(entry.slug) ?? [];

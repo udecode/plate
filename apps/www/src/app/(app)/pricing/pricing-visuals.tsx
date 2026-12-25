@@ -168,7 +168,7 @@ export function WireRedactionPreview({ locale }: { locale: VisualLocale }) {
 
   return (
     <div
-      className="flex h-full flex-col overflow-hidden rounded-lg border bg-background"
+      className="flex h-full flex-col overflow-hidden rounded-xl border bg-background"
       data-slot="wire-redaction-preview"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2">
@@ -280,7 +280,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
 
   return (
     <div
-      className="flex h-full flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 font-mono text-xs leading-5 text-zinc-400"
+      className="flex h-full flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 font-mono text-xs leading-5 text-zinc-400"
       data-slot="verify-check-run"
     >
       <div className="flex flex-col items-start gap-2 border-b border-zinc-800 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
@@ -301,7 +301,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
         </button>
       </div>
 
-      <ul className="flex-1 px-3 py-2">
+      <ul className="flex-1 px-3 py-2 [&>li]:py-0.5">
         {VERIFY_CHECK_IDS.map((id) => {
           const leaked = regression && id === 'SYNC-READ-CANARY-LEAK';
 
@@ -309,7 +309,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
             <li
               key={id}
               className={cn(
-                '-mx-1.5 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 rounded-sm px-1.5 py-0.5 sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto]',
+                '-mx-1.5 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 rounded-sm px-1.5 sm:grid-cols-[22ch_minmax(0,1fr)_auto] lg:max-xl:grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto]',
                 leaked && 'bg-rose-500/15'
               )}
             >

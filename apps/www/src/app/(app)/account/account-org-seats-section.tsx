@@ -80,7 +80,12 @@ function SeatRow({
               'order-2 basis-full sm:order-none sm:basis-auto'
           )}
         >
-          <Button asChild size="xs" variant="outline">
+          <Button
+            asChild
+            className="extend-touch-target"
+            size="xs"
+            variant="outline"
+          >
             <a
               href={acceptHref}
               onClick={onAcceptInvite}
@@ -161,7 +166,7 @@ export function AccountOrgSeatsSection({
         action={
           canAddSelf && githubUsername ? (
             <Button
-              className="max-sm:max-w-32"
+              className="extend-touch-target max-sm:max-w-32"
               disabled={isInviting}
               onClick={() => onInviteMember(githubUsername)}
               size="sm"
@@ -177,6 +182,7 @@ export function AccountOrgSeatsSection({
             entitlement.unlimitedOrgDevs &&
             !githubUsername && (
               <Button
+                className="extend-touch-target"
                 data-slot="link-github-button"
                 disabled={isLinkingGitHub}
                 onClick={onLinkGitHub}
@@ -217,14 +223,14 @@ export function AccountOrgSeatsSection({
               </span>
               <Input
                 aria-label={t.inviteLabel}
-                className="pl-7 pointer-coarse:text-base"
+                className="pl-7 pointer-coarse:h-11 pointer-coarse:text-base"
                 onChange={(event) => onInviteUsernameChange(event.target.value)}
                 placeholder={t.inviteLabel}
                 value={inviteUsername}
               />
             </div>
             <Button
-              className="shrink-0 sm:min-w-33"
+              className="shrink-0 sm:min-w-33 pointer-coarse:h-11"
               disabled={isInviting}
               type="submit"
               variant={isPrimaryAction ? 'default' : 'outline'}
@@ -341,7 +347,7 @@ export function AccountOrgSeatsSection({
                 {t.linkGitHubToClaimSeat}
               </p>
               <Button
-                className="shrink-0"
+                className="extend-touch-target shrink-0"
                 data-slot="link-github-button"
                 disabled={isLinkingGitHub}
                 onClick={onLinkGitHub}

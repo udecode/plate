@@ -40,7 +40,7 @@ const HEADER_LINK_CLASS =
   'extend-touch-target inline-flex shrink-0 items-center gap-0.5 rounded-sm text-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
 const PACK_LINK_CLASS =
-  'extend-touch-target rounded-sm whitespace-nowrap text-foreground/80 underline decoration-border underline-offset-4 transition-colors outline-none hover:text-foreground hover:decoration-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50';
+  'extend-touch-target whitespace-nowrap transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
 export function BlockPreviewHeader({
   block,
@@ -91,23 +91,31 @@ export function BlockPreviewHeader({
         {block.description}
       </p>
       {block.proPack && (
-        <p className="col-span-full text-xs text-muted-foreground lg:col-span-1 lg:col-start-2 lg:row-start-1">
-          {copy.packDemo} ·{' '}
-          <span className="max-sm:hidden">{copy.packHosting} </span>
+        <div className="col-span-full mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-muted-foreground lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:mt-0">
+          <p>
+            {copy.packDemo} ·{' '}
+            <span className="max-sm:hidden">{copy.packHosting} </span>
+            <Link
+              className={cn(
+                PACK_LINK_CLASS,
+                'rounded-sm font-medium text-foreground/80 underline-offset-4 hover:underline'
+              )}
+              href={hrefWithLocale('/pricing', locale)}
+            >
+              Plate Pro
+            </Link>{' '}
+            {copy.pack}
+          </p>
           <Link
-            className={PACK_LINK_CLASS}
-            href={hrefWithLocale('/pricing', locale)}
-          >
-            Plate Pro
-          </Link>{' '}
-          {copy.pack}{' '}
-          <Link
-            className={cn(PACK_LINK_CLASS, 'font-mono')}
+            className={cn(
+              PACK_LINK_CLASS,
+              'inline-flex h-5 items-center rounded-md border bg-muted/40 px-1.5 font-mono text-[11px] hover:bg-muted'
+            )}
             href={hrefWithLocale(block.docHref, locale)}
           >
             {`@plate-pro/${block.proPack}`}
           </Link>
-        </p>
+        </div>
       )}
     </div>
   );

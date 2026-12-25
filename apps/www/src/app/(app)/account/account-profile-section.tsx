@@ -18,6 +18,9 @@ import {
 } from './account-page-copy';
 import { StatusDot, Tile } from './account-section-primitives';
 
+const TILE_HINT =
+  'relative w-fit text-xs text-muted-foreground hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5';
+
 export function AccountProfileSection({
   account,
   isLinkingGitHub,
@@ -98,7 +101,7 @@ export function AccountProfileSection({
           </div>
         </div>
         {hasActions && (
-          <div className="order-last flex w-full flex-wrap gap-2 *:max-sm:grow lg:order-none lg:w-auto">
+          <div className="order-last flex w-full flex-wrap gap-2 *:max-sm:h-11 *:max-sm:grow lg:order-none lg:w-auto">
             {showHeaderLinkGitHub && (
               <Button
                 data-slot="link-github-button"
@@ -133,7 +136,7 @@ export function AccountProfileSection({
           </div>
         )}
         <Button
-          className="-mr-2 ml-auto text-muted-foreground"
+          className="extend-touch-target -mr-2 ml-auto text-muted-foreground"
           disabled={isSigningOut}
           onClick={onSignOut}
           size="sm"
@@ -159,7 +162,7 @@ export function AccountProfileSection({
             entitlement.hasProBlueprints &&
             account.apiKeys.length === 0 && (
               <button
-                className="w-fit cursor-pointer text-left text-xs text-muted-foreground hover:text-foreground"
+                className={cn(TILE_HINT, 'cursor-pointer text-left')}
                 onClick={onFocusKeyName}
                 type="button"
               >
@@ -193,7 +196,7 @@ export function AccountProfileSection({
           hint={
             showBusinessTileUpgrade && (
               <Link
-                className="w-fit text-xs text-muted-foreground hover:text-foreground"
+                className={TILE_HINT}
                 href={hrefWithLocale('/pricing#business-deliverables', locale)}
               >
                 {t.addBusiness}

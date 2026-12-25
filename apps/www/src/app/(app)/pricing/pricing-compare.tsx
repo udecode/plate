@@ -109,7 +109,7 @@ export function ComparePlans({
           <thead>
             <tr className="border-b">
               <th
-                className="w-[60%] px-4 py-4 align-bottom text-xs font-medium text-muted-foreground md:w-[28%] md:px-5"
+                className="w-[60%] px-4 py-4 align-bottom text-xs font-medium text-muted-foreground md:w-[28%] md:px-5 md:leading-7"
                 scope="col"
               >
                 {t.capability}
@@ -155,7 +155,7 @@ export function ComparePlans({
             >
               <tr className="border-b">
                 <th
-                  className="px-4 pt-5 pb-2 text-xs font-semibold md:px-5"
+                  className="px-4 pt-6 pb-2 text-sm font-semibold tracking-tight md:px-5"
                   scope="rowgroup"
                 >
                   {group.label[locale]}
@@ -171,10 +171,10 @@ export function ComparePlans({
               {group.rows.map((row) => (
                 <tr
                   key={row.id}
-                  className="border-b border-border/60 last:border-border"
+                  className="border-b border-border/60 transition-colors last:border-border hover:bg-muted/40"
                 >
                   <th
-                    className="px-4 py-2.5 text-[13px] leading-snug font-normal md:px-5"
+                    className="px-4 py-2.5 text-[13px] leading-snug font-normal md:px-5 md:leading-5"
                     scope="row"
                   >
                     {row.label[locale]}
@@ -212,7 +212,7 @@ export function ComparePlans({
             <tr className="md:hidden">
               <td className="p-4" colSpan={2}>
                 <TierCta
-                  className="w-full"
+                  className="h-10 w-full"
                   from={from}
                   locale={locale}
                   size="sm"

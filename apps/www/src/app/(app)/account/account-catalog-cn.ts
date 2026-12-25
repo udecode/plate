@@ -154,8 +154,8 @@ export const PRO_SKILL_COPY_CN: Readonly<
 > = {
   'plate-deploy-cloudflare': {
     description:
-      '提供 18 个与功能包一一对应的部署脚本，一键部署 Cloudflare Workers、Durable Objects、D1、R2、Cron 触发器与 Browser Rendering 并运行在线冒烟验证。',
-    title: 'Cloudflare Workers 一键部署技能',
+      '提供 18 个与功能包一一对应的部署脚本，用于部署 Cloudflare Workers、Durable Objects、D1、R2、Cron 触发器与 Browser Rendering 并运行在线冒烟验证。',
+    title: 'Cloudflare Workers 部署技能',
   },
   'plate-deploy-expo': {
     description:
@@ -207,7 +207,7 @@ export const BUSINESS_SKILL_COPY_CN: Readonly<
   Record<BusinessSkillName, { description: string; title: string }>
 > = {
   'plate-security-hardening': {
-    description: `对照 ${BUSINESS_CANARY_COUNT} 项可选安全检查，审计并加固自托管 Plate 同步服务器、智能体沙箱、ACL 边界与合规 PDF 导出。`,
+    description: `对照 plate verify CI 中的 ${BUSINESS_CANARY_COUNT} 项可用安全检查，审计并加固自托管 Plate 同步服务器、智能体沙箱、ACL 边界与合规 PDF 导出。`,
     title: 'Plate 安全加固技能',
   },
 };

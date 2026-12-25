@@ -1,16 +1,10 @@
 'use client';
 
 import {
-  ArrowRightIcon,
-  ArrowUpRightIcon,
-  CheckIcon,
-  CircleCheckIcon,
   KeyRoundIcon,
-  LoaderCircleIcon,
   PackageIcon,
   RefreshCwIcon,
   UsersIcon,
-  XIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import type * as React from 'react';
@@ -18,16 +12,10 @@ import type * as React from 'react';
 import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import type { AuthProviders } from '@/lib/account-session';
-import { PLATE_SALES_EMAIL } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 import type { AccountLocale } from './account-catalog';
-import {
-  COPY,
-  SETUP_STEPS,
-  type SetupProgress,
-  type SetupStep,
-} from './account-page-copy';
+import { COPY } from './account-page-copy';
 
 function SignInConsentNotice({
   className,
@@ -85,229 +73,7 @@ function SignInConsentNotice({
   );
 }
 
-export function CheckoutBanner({
-  inviteHref,
-  isConfirming = false,
-  isPlanActive,
-  isPrimaryAction = true,
-  isRefreshing = false,
-  isSetupOpen = false,
-  locale,
-  onAction,
-  onDismiss,
-  onRefresh,
-  progress,
-  steps = SETUP_STEPS,
-}: {
-  isPlanActive: boolean;
-  locale: AccountLocale;
-  progress: SetupProgress;
-  inviteHref?: string;
-  isConfirming?: boolean;
-  isPrimaryAction?: boolean;
-  isRefreshing?: boolean;
-  isSetupOpen?: boolean;
-  steps?: readonly SetupStep[];
-  onAction?: (step: SetupStep) => void;
-  onDismiss: () => void;
-  onRefresh?: () => void;
-}) {
-  const t = COPY[locale];
-
-  if (!isPlanActive) {
-    return (
-      <div
-        className="flex items-start gap-3 rounded-xl border bg-muted/40 p-4"
-        data-slot="account-checkout-banner"
-        role="status"
-      >
-        {isConfirming || isRefreshing ? (
-          <LoaderCircleIcon className="mt-0.5 size-5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
-        ) : (
-          <RefreshCwIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-        )}
-        <div className="flex min-w-0 flex-1 flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">
-              {isConfirming
-                ? t.checkoutConfirmingTitle
-                : t.checkoutPendingTitle}
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {isConfirming ? (
-                t.checkoutConfirmingDetail
-              ) : (
-                <>
-                  {t.checkoutPendingDetail} {t.activatingSupport}{' '}
-                  <a
-                    className="underline underline-offset-4 hover:text-foreground"
-                    href={`mailto:${PLATE_SALES_EMAIL}`}
-                  >
-                    {PLATE_SALES_EMAIL}
-                  </a>
-                  .
-                </>
-              )}
-            </p>
-          </div>
-          {!isConfirming && onRefresh && (
-            <Button
-              disabled={isRefreshing}
-              onClick={onRefresh}
-              size="sm"
-              type="button"
-              variant={isPrimaryAction ? 'default' : 'outline'}
-            >
-              {isRefreshing ? t.checkoutRefreshing : t.checkoutRefresh}
-            </Button>
-          )}
-        </div>
-        <Button
-          aria-label={t.dismiss}
-          className="sm:self-center"
-          onClick={onDismiss}
-          size="icon-sm"
-          type="button"
-          variant="ghost"
-        >
-          <XIcon />
-        </Button>
-      </div>
-    );
-  }
-
-  const activeStep = steps.find((step) => !progress[step]);
-
-  return (
-    <div
-      className="flex items-start gap-3 rounded-xl border bg-muted/40 p-4"
-      data-slot="account-checkout-banner"
-      role="status"
-    >
-      <CircleCheckIcon className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <p className="text-sm font-medium">
-            {activeStep ? t.checkoutTitle : t.checkoutDoneTitle}
-          </p>
-          <ol className="mt-2 flex flex-col gap-1.5 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-            {steps.map((step, index) => {
-              const isActive = step === activeStep;
-              return (
-                <li
-                  key={step}
-                  aria-current={isActive ? 'step' : undefined}
-                  className={cn(
-                    'inline-flex items-center gap-1.5',
-                    isActive && 'font-medium',
-                    !isActive && !progress[step] && 'text-muted-foreground'
-                  )}
-                  data-state={
-                    progress[step] ? 'done' : isActive ? 'active' : 'todo'
-                  }
-                >
-                  <span
-                    className={cn(
-                      'flex size-5 items-center justify-center rounded-full border bg-background text-xs tabular-nums',
-                      isActive && 'border-foreground'
-                    )}
-                  >
-                    {progress[step] ? (
-                      <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      index + 1
-                    )}
-                  </span>
-                  {t.steps[step]}
-                  {index < steps.length - 1 && (
-                    <ArrowRightIcon
-                      aria-hidden
-                      className="hidden size-3 text-muted-foreground sm:inline"
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-        {activeStep &&
-          activeStep !== 'key' &&
-          onAction &&
-          !(activeStep === 'setup' && isSetupOpen) &&
-          (activeStep === 'invite' && inviteHref ? (
-            <Button
-              asChild
-              size="sm"
-              variant={isPrimaryAction ? 'default' : 'outline'}
-            >
-              <a
-                href={inviteHref}
-                onClick={() => onAction('invite')}
-                rel="noreferrer"
-                target="_blank"
-              >
-                {t.stepActions.invite}
-                <ArrowUpRightIcon aria-hidden className="size-3.5" />
-              </a>
-            </Button>
-          ) : (
-            <Button
-              onClick={() => onAction(activeStep)}
-              size="sm"
-              type="button"
-              variant={isPrimaryAction ? 'default' : 'outline'}
-            >
-              {t.stepActions[activeStep]}
-            </Button>
-          ))}
-      </div>
-      <Button
-        aria-label={t.dismiss}
-        className="sm:self-center"
-        onClick={onDismiss}
-        size="icon-sm"
-        type="button"
-        variant="ghost"
-      >
-        <XIcon />
-      </Button>
-    </div>
-  );
-}
-
-export function AccountActivatingCard({ locale }: { locale: AccountLocale }) {
-  const t = COPY[locale];
-
-  return (
-    <section
-      className="rounded-xl border bg-card p-6"
-      data-slot="account-activating-card"
-      role="status"
-    >
-      <div className="flex items-start gap-3">
-        <LoaderCircleIcon className="mt-0.5 size-5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
-        <div className="min-w-0 space-y-1.5">
-          <h2 className="text-base font-semibold tracking-tight">
-            {t.activatingHeading}
-          </h2>
-          <p className="text-sm text-pretty text-muted-foreground">
-            {t.activatingDetail}
-          </p>
-          <p className="pt-1 text-xs text-muted-foreground">
-            {t.activatingSupport}{' '}
-            <a
-              className="underline underline-offset-4 hover:text-foreground"
-              href={`mailto:${PLATE_SALES_EMAIL}`}
-            >
-              {PLATE_SALES_EMAIL}
-            </a>
-            .
-          </p>
-        </div>
-      </div>
-    </section>
-  );
-}
+const AUTH_BUTTON = 'h-11 w-full md:pointer-fine:h-10';
 
 const SIGN_IN_CUES = [
   { icon: KeyRoundIcon, id: 'keys' },
@@ -331,7 +97,7 @@ function AuthCard({
 } & Pick<React.ComponentProps<'div'>, 'role'> & { 'data-slot': string }) {
   return (
     <div
-      className="grid overflow-hidden rounded-xl border bg-card md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]"
+      className="grid overflow-hidden rounded-xl border bg-card md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)]"
       {...props}
     >
       <div className="flex flex-col gap-2.5 p-5 md:p-6 lg:p-8">
@@ -342,11 +108,11 @@ function AuthCard({
           </p>
         </div>
         {children}
-        <SignInConsentNotice className="mt-1.5" locale={locale} />
+        <SignInConsentNotice className="mt-auto pt-1.5" locale={locale} />
       </div>
       <div className="flex flex-col border-t md:border-t-0 md:border-l">
         <SignInCues locale={locale} />
-        <div className="space-y-1.5 border-t bg-muted/30 px-5 py-4 text-xs leading-relaxed text-pretty text-muted-foreground md:px-3 lg:px-8">
+        <div className="space-y-1 border-t bg-muted/30 px-5 py-3.5 text-xs leading-relaxed text-pretty text-muted-foreground md:px-6 lg:px-8">
           {notes.map((note) => (
             <p key={note}>{note}</p>
           ))}
@@ -360,20 +126,21 @@ function SignInCues({ locale }: { locale: AccountLocale }) {
   const t = COPY[locale];
 
   return (
-    <ul className="grid flex-1 grid-cols-3 divide-x text-xs lg:text-sm">
+    <ul className="flex flex-1 flex-col divide-y text-sm">
       {SIGN_IN_CUES.map(({ icon: Icon, id }) => {
         const [title, detail] = t.signInCues[id];
         return (
           <li
             key={id}
-            className="flex flex-col justify-center px-1 py-3.5 max-md:items-center max-md:text-center md:px-3 lg:px-8"
+            className="flex flex-1 items-center gap-4 px-5 py-3.5 md:px-6 lg:px-8"
           >
-            <Icon
-              aria-hidden
-              className="mb-1.5 size-4 text-muted-foreground lg:mb-3 lg:size-5"
-            />
-            <div className="font-medium tabular-nums">{title}</div>
-            <div className="text-muted-foreground tabular-nums">{detail}</div>
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/30">
+              <Icon aria-hidden className="size-4 text-muted-foreground" />
+            </span>
+            <div className="min-w-0 tabular-nums">
+              <div className="font-medium">{title}</div>
+              <div className="text-pretty text-muted-foreground">{detail}</div>
+            </div>
           </li>
         );
       })}
@@ -391,7 +158,7 @@ function GitHubButton({
   variant?: 'outline';
 }) {
   return (
-    <Button asChild className="w-full" variant={variant}>
+    <Button asChild className={AUTH_BUTTON} variant={variant}>
       <a href={href}>
         <Icons.gitHub />
         {COPY[locale].continueGitHub}
@@ -413,7 +180,7 @@ function GoogleButton({
 
   if (enabled) {
     return (
-      <Button asChild className="w-full" variant="outline">
+      <Button asChild className={AUTH_BUTTON} variant="outline">
         <a href={href}>
           <Icons.google />
           {t.continueGoogle}
@@ -424,7 +191,7 @@ function GoogleButton({
 
   return (
     <Button
-      className="w-full"
+      className={AUTH_BUTTON}
       disabled
       title={t.googleUnavailable}
       type="button"
@@ -502,7 +269,7 @@ export function AccountErrorCard({
       notes={[t.signInFounding]}
       role="alert"
     >
-      <Button className="w-full" onClick={onRetry} type="button">
+      <Button className={AUTH_BUTTON} onClick={onRetry} type="button">
         <RefreshCwIcon />
         {t.retry}
       </Button>

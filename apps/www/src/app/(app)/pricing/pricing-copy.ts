@@ -138,11 +138,11 @@ export const COPY = {
       },
       {
         answer:
-          '现有 €299 Personal 买家将保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191）。现有 €799 Teams 买家将保留终身 Pro 权限并自动升级为不限组织开发者。两者均保留原有客户项目使用权，并享 Business 8 折（20% 折扣）。',
+          '现有 €299 Personal 买家将保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191）。现有 €799 Teams 买家将保留终身 Pro 权限并自动升级为不限组织开发者。两者均保留原有客户项目使用权，并享 Business 8 折（20% 折扣）。在 platejs.org/account 管理终身访问权限。',
         question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
       },
       {
-        answer: `Pro 当前交付三款 Web 应用模板（Plate Space、Paper 与 Plate Agent，均内置基础模板安全防护）、${PRO_SLICE_COUNT} 个 @plate-pro/* 模块和 ${PRO_SKILL_COUNT} 个部署与升级技能。Space 单仓同时包含处于早期预览阶段的桌面端（Electron 45.7）与移动端（Expo SDK 58）伴随应用，签名、EAS 凭据与发布源由买家自管。已有 Expo 应用可单独接入 @plate-pro/mobile-sync SDK。Business 另含面向自有应用的 ${BUSINESS_MODULE_COUNT} 个独立 @plate-business/* 安全包（security-kernel、agent-security、compliance-pdf、records-security）、安全加固技能、$4,990/年预付年度发票与 PO 通道，以及提供 ${BUSINESS_CANARY_COUNT} 项可选安全检查的 plate verify CI（每次运行输出精确的执行/跳过计数）。Pro 与 Business 当前基于 platejs@54 beta 构建（54.0.0 GA 前可能存在小幅破坏性变更，可通过 plate-upgrade 升级）。如调整续费价格或条款，我们将至少提前 30 天通知，你可在续费前无违约金取消。`,
+        answer: `Pro 当前交付三款 Web 应用模板（Plate Space、Paper 与 Plate Agent，均内置基础模板安全防护）、${PRO_SLICE_COUNT} 个 @plate-pro/* 模块和 ${PRO_SKILL_COUNT} 个部署与升级技能。Space 单仓同时包含处于早期预览阶段的桌面端（Electron 45.7）与移动端（Expo SDK 58）伴随应用，签名、EAS 凭据与发布源由买家自管。已有 Expo 应用可单独接入 @plate-pro/mobile-sync SDK。Business 另含面向自有应用的 ${BUSINESS_MODULE_COUNT} 个独立 @plate-business/* 安全包（security-kernel、agent-security、compliance-pdf、records-security）、安全加固技能、$4,990/年预付年度发票与 PO 通道，以及提供 ${BUSINESS_CANARY_COUNT} 项可用安全检查的 plate verify CI（每次运行输出精确的执行/跳过计数）。这些工具用于支持你的内部安全控制与测试，不构成合规认证，也不构成 HIPAA BAA。Pro 与 Business 当前基于 platejs@54 beta 构建（54.0.0 GA 前可能存在小幅破坏性变更，可通过 plate-upgrade 升级）。如调整续费价格或条款，我们将至少提前 30 天通知，你可在续费前无违约金取消。`,
         question: '目前交付哪些内容？价格或目录变更如何处理？',
       },
     ],

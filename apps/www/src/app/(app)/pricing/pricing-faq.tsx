@@ -44,12 +44,12 @@ export function PricingFaqSection({ locale }: { locale: PricingLocale }) {
         </p>
         <nav
           aria-label="Trust and legal documentation"
-          className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-xs sm:gap-y-2"
+          className="mt-4 grid grid-cols-[auto_auto] justify-start gap-x-6 text-xs"
         >
           {t.trustLinks.map((link) => (
             <Link
               key={link.href}
-              className="inline-flex min-h-8 items-center gap-1 font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline sm:min-h-0"
+              className="inline-flex min-h-9 items-center gap-1 rounded-sm font-medium text-muted-foreground underline-offset-4 transition-colors outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-7"
               href={hrefWithLocale(link.href, locale)}
             >
               {link.label}
@@ -125,6 +125,7 @@ export function PricingClosingCta({
       </div>
       <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap lg:flex-nowrap">
         <TierCta
+          className="max-sm:h-10"
           from={from}
           locale={locale}
           suffix={` ${formatAnnualPrice('pro', locale)}`}
@@ -132,13 +133,14 @@ export function PricingClosingCta({
           variant="default"
         />
         <TierCta
+          className="max-sm:h-10"
           from={from}
           locale={locale}
           suffix={` ${formatAnnualPrice('business', locale)}`}
           tierId="business"
         />
         <TierCta
-          className="text-muted-foreground"
+          className="text-muted-foreground max-sm:h-10"
           from={from}
           locale={locale}
           tierId="enterprise"

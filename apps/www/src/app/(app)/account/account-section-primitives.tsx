@@ -132,7 +132,7 @@ export function InlineRevokeConfirm({
       ) : (
         <Button
           ref={revokeRef}
-          className="text-muted-foreground hover:text-destructive"
+          className="extend-touch-target text-muted-foreground hover:text-destructive"
           disabled={disabled}
           onClick={onArm}
           size="sm"

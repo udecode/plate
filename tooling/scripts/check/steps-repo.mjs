@@ -285,7 +285,7 @@ export const steps = [
       'private-apps/space/apps/web/package.json',
       'private-apps/space/package.json',
       'apps/www/src/app/(app)/account/account-catalog.ts',
-      'apps/www/src/app/(app)/account/account-catalog-pro.ts',
+      'apps/www/src/app/(app)/account/account-catalog-pro',
       'apps/www/src/app/(app)/account/account-catalog-business.ts',
       'apps/www/src/app/(app)/account/account-catalog-cn.ts',
       'apps/www/src/app/(app)/pricing/business-invoice-po-section.tsx',

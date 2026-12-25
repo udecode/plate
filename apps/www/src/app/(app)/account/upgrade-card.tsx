@@ -98,7 +98,7 @@ export function UpgradeCard({
             </ul>
             <Button
               asChild
-              className="mt-5"
+              className="mt-5 max-md:h-11 pointer-coarse:h-11"
               variant={plan.primary && isPrimaryAction ? 'default' : 'outline'}
             >
               <a href={plan.href}>

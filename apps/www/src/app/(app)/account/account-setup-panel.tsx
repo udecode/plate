@@ -72,7 +72,7 @@ export function SetupPanel({
               {t.copyOnce}
             </span>
             <Button
-              className="ml-auto sm:ml-0"
+              className="extend-touch-target ml-auto sm:ml-0"
               onClick={onDone}
               size="sm"
               type="button"
@@ -111,7 +111,7 @@ export function SetupPanel({
         <SetupItem title="components.json">
           <div className="flex flex-col gap-2 sm:flex-row sm:gap-0">
             <CopyButton
-              className="w-full sm:w-auto sm:rounded-r-none"
+              className="w-full sm:w-auto sm:rounded-r-none pointer-coarse:after:inset-x-0"
               copiedLabel={t.copied}
               label={t.copyComponents}
               onCopied={onCopied}

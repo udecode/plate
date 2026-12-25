@@ -9,8 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  BLOCKS_CATALOG_FILE,
   EXAMPLES_DIR,
+  readBlocksCatalogSources,
   REGISTRY_EXAMPLES_FILE,
   REPO_ROOT,
   scanBlockInstallability,
@@ -281,17 +281,23 @@ export const scanBlockFrameContracts = (root = REPO_ROOT) => {
   const findings = [];
   const resolvedHeights = new Map();
 
-  const catalogPath = path.join(root, BLOCKS_CATALOG_FILE);
   const framePath = path.join(root, BLOCK_PREVIEW_FRAME_FILE);
   const registryPath = path.join(root, REGISTRY_EXAMPLES_FILE);
 
-  if (!existsSync(catalogPath)) {
+  const catalogSources = readBlocksCatalogSources(root);
+  if (catalogSources.length === 0) {
     return { findings, resolvedHeights };
   }
 
   const tierPx = parseTierDesktopHeights(root);
-  const catalogSource = readFileSync(catalogPath, 'utf-8');
-  const catalogTiers = parseCatalogBlockTiers(catalogSource);
+  const catalogTiers = catalogSources.flatMap(({ file, source }) =>
+    [...parseCatalogBlockTiers(source)].map(([slug, explicitTier]) => ({
+      explicitTier,
+      file,
+      slug,
+      source,
+    }))
+  );
   const registryHeights = existsSync(registryPath)
     ? parseRegistryIframeHeights(readFileSync(registryPath, 'utf-8'))
     : new Map();
@@ -308,7 +314,7 @@ export const scanBlockFrameContracts = (root = REPO_ROOT) => {
     }
   }
 
-  for (const [slug, explicitTier] of catalogTiers.entries()) {
+  for (const { explicitTier, file, slug, source } of catalogTiers) {
     const registryHeight = registryHeights.get(slug);
     const registryTier = tierForIframeHeight(registryHeight);
     const resolvedTier = explicitTier ?? registryTier;
@@ -322,11 +328,10 @@ export const scanBlockFrameContracts = (root = REPO_ROOT) => {
       tierPx[explicitTier] < tierPx[registryTier]
     ) {
       const slugLine =
-        catalogSource
-          .split(/\r?\n/u)
-          .findIndex((line) => line.includes(`'${slug}'`)) + 1;
+        source.split(/\r?\n/u).findIndex((line) => line.includes(`'${slug}'`)) +
+        1;
       findings.push({
-        file: BLOCKS_CATALOG_FILE,
+        file,
         identity: `ignored-iframe-height:${slug}`,
         line: Math.max(1, slugLine),
         rule: 'demo-ignored-iframe-height',

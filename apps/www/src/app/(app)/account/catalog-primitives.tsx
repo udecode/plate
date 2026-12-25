@@ -35,7 +35,11 @@ export function CopyButton({
 
   return (
     <Button
-      className={cn('shrink-0', className)}
+      className={cn(
+        'extend-touch-target shrink-0',
+        size === 'xs' && 'pointer-coarse:after:-inset-2.5',
+        className
+      )}
       onClick={(event) => {
         event.stopPropagation();
         copyToClipboard(text);

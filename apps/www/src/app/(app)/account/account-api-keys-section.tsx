@@ -83,6 +83,7 @@ export function AccountApiKeysSection({
           !visibleCreatedToken && (
             <Button
               aria-expanded={isSetupOpen}
+              className="extend-touch-target"
               onClick={onToggleSetup}
               size="sm"
               type="button"
@@ -101,7 +102,7 @@ export function AccountApiKeysSection({
       >
         <Input
           aria-label={t.keyName}
-          className="pointer-coarse:text-base"
+          className="pointer-coarse:h-11 pointer-coarse:text-base"
           id="key-name"
           maxLength={64}
           onChange={(event) => onKeyNameChange(event.target.value)}
@@ -117,7 +118,7 @@ export function AccountApiKeysSection({
           >
             <SelectTrigger
               aria-label={t.keyScopeLabel}
-              className="w-full min-w-0 shrink-0 sm:w-52"
+              className="w-full min-w-0 shrink-0 sm:w-52 pointer-coarse:data-[size=default]:h-11"
             >
               <SelectValue>
                 {keyScopePreset === 'skills:read,verify:run'
@@ -137,7 +138,7 @@ export function AccountApiKeysSection({
           </Select>
         )}
         <Button
-          className="shrink-0 sm:min-w-33"
+          className="shrink-0 sm:min-w-33 pointer-coarse:h-11"
           disabled={isCreatingKey}
           type="submit"
           variant={primaryAction === 'create-api-key' ? 'default' : 'outline'}

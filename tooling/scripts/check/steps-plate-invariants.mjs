@@ -505,7 +505,7 @@ export const steps = [
       'apps/www/src/app/cn/account/',
       'apps/www/src/app/cn/pricing/',
       'apps/www/src/lib/pricing.ts',
-      'apps/www/src/lib/account-session.ts',
+      'apps/www/src/lib/account-session',
       'api/src/domain/billing.ts',
       'api/src/domain/invoice-request.ts',
       'api/wrangler.jsonc'

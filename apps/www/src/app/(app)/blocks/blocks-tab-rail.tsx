@@ -93,11 +93,11 @@ export function BlocksTabRail({
   return (
     <div
       ref={railRef}
-      className="-mx-4 no-scrollbar min-w-0 snap-x snap-proximity scroll-px-10 overflow-x-auto data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] motion-safe:scroll-smooth sm:-mx-6 sm:scroll-px-10 md:mx-0 md:flex-1 md:scroll-px-0"
+      className="-mx-4 no-scrollbar min-w-0 snap-x snap-proximity scroll-px-16 overflow-x-auto overscroll-x-contain data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_3rem,black_calc(100%-3rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_3rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)] motion-safe:scroll-smooth sm:-mx-6 md:mx-0 md:flex-1"
       data-overflow={overflow}
     >
       <div
-        className="flex w-max items-center gap-5 px-4 sm:px-6 md:px-0"
+        className="flex w-max items-center gap-4 px-4 sm:gap-5 sm:px-6 md:px-0"
         role="tablist"
       >
         {BLOCK_TABS.map((value) => {

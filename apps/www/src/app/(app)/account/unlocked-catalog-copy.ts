@@ -108,7 +108,7 @@ export const COPY = {
     proDocs: 'Pro docs',
     quickInstall: 'Quick install',
     quickInstallLead:
-      'Clone templates with your plate-plus GitHub seat. Module commands read PLATE_API_KEY from .env.local.',
+      'Clone templates with your plate-plus GitHub seat. Module and skill commands read PLATE_API_KEY from .env.local.',
     registryCommandsHeading: 'Registry modules, skills & CI',
     requires: 'Requires',
     seatReady: 'Seat ready',
@@ -133,7 +133,7 @@ export const COPY = {
       `${PRO_SLICES.length} @plate-pro/* modules + ${PRO_SKILLS.length} deploy & upgrade skills`,
       'Org API keys, unlimited developers',
     ],
-    verifyDescription: `Run property-based editor fuzzing, adversarial breach probes, and up to ${BUSINESS_CANARY_COUNT} available security checks in your own CI with zero customer PII leaving your infrastructure.`,
+    verifyDescription: `Run property-based editor fuzzing, adversarial breach probes, and ${BUSINESS_CANARY_COUNT} available security checks in your own CI with zero customer PII leaving your infrastructure.`,
     verifyTitle: 'plate verify CI runner',
     yearUnit: '/yr',
   },

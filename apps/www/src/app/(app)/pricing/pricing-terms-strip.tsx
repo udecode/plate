@@ -38,7 +38,7 @@ import type { PricingLocale } from './pricing-cta';
 import { QUIET_LINK } from './pricing-primitives';
 
 const STRIP_ACTION =
-  'inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-sm font-medium whitespace-nowrap text-foreground/80 underline-offset-4 transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:text-foreground';
+  'inline-flex min-h-10 cursor-pointer items-center md:min-h-8 gap-1 rounded-sm font-medium whitespace-nowrap text-foreground/80 underline-offset-4 transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:text-foreground';
 
 const SHARE_ROW =
   'inline-grid h-9 w-full justify-start gap-2 px-2 text-[13px] font-medium shadow-none has-[>svg]:px-2';
@@ -104,7 +104,7 @@ export function PricingTermsStrip({
 
   return (
     <div
-      className="mt-3 flex flex-col items-center gap-x-6 gap-y-1 text-xs md:flex-row md:justify-between"
+      className="mt-3 flex flex-col items-center gap-x-6 text-xs md:flex-row md:justify-between"
       data-slot="pricing-terms-strip"
     >
       <p
@@ -123,7 +123,7 @@ export function PricingTermsStrip({
       </p>
 
       <div
-        className="flex flex-wrap items-center justify-center gap-x-4 md:gap-x-5"
+        className="flex flex-wrap items-center justify-center gap-x-6 md:gap-x-5"
         data-agent-prompt-cta
       >
         <StripPopover

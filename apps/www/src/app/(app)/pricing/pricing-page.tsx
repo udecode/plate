@@ -7,6 +7,7 @@ import {
   type PricingAttributionSource,
   type PricingTierId,
 } from '@/lib/pricing';
+import { cn } from '@/lib/utils';
 
 import { BusinessDeliverables } from './business-deliverables';
 import {
@@ -51,17 +52,24 @@ export function PricingPageClient({
           <h1 className="text-3xl leading-[1.08] font-semibold tracking-tight text-balance sm:text-4xl lg:text-[44px]">
             {t.hero.title}
           </h1>
-          <p className="mx-auto mt-2.5 max-w-xl text-sm text-muted-foreground sm:text-base">
+          <p className="mx-auto mt-2.5 max-w-xl text-sm text-balance text-muted-foreground sm:text-base">
             {t.hero.subtitle.split('\n').map((line) => (
-              <span key={line} className="block text-balance">
-                {line}
-              </span>
+              <React.Fragment key={line}>
+                <span
+                  className={cn(
+                    'text-balance',
+                    locale === 'cn' ? 'block' : 'sm:block'
+                  )}
+                >
+                  {line}
+                </span>{' '}
+              </React.Fragment>
             ))}
           </p>
         </section>
 
         <TierSwitcher
-          className="mt-5"
+          className="mt-4"
           label={t.switcher}
           value={tierId}
           onChange={setTierId}

@@ -25,7 +25,7 @@ import { COPY, getTierCopy } from './pricing-copy';
 import { type PricingLocale, TierCta } from './pricing-cta';
 
 const FOOTER_LINK =
-  'inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground underline-offset-4 transition-colors outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
+  'inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground max-md:-my-3 max-md:min-h-10 underline-offset-4 transition-colors outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
 function TierCardFooter({
   locale,
@@ -145,7 +145,7 @@ export function TierCard({
       <p className="mt-2 text-sm leading-5 text-pretty text-muted-foreground">
         {copy.cardDescription}
       </p>
-      <div className="mt-5 tabular-nums">
+      <div className="mt-4 tabular-nums md:mt-5">
         <p className="flex items-baseline gap-1">
           <span className="text-3xl font-semibold tracking-tight">
             {price.primary}
@@ -154,16 +154,16 @@ export function TierCard({
         </p>
         <p className="mt-1 text-xs text-muted-foreground">{price.note}</p>
       </div>
-      <div className="mt-5">
+      <div className="mt-4 md:mt-5">
         <TierCta
-          className="w-full"
+          className="w-full max-md:h-10"
           from={from}
           locale={locale}
           tierId={tier.id}
           variant={isPro ? 'default' : 'outline'}
         />
       </div>
-      <div className="mt-6 border-t pt-4">
+      <div className="mt-5 border-t pt-4 md:mt-6">
         <p className="text-xs font-medium text-muted-foreground">
           {copy.cardHighlightsIntro}
         </p>
@@ -187,7 +187,7 @@ export function TierCard({
           ))}
         </ul>
       </div>
-      <div className="mt-5 flex items-center justify-between gap-3 border-t pt-3.5">
+      <div className="mt-4 flex items-center justify-between gap-3 border-t pt-3.5 max-md:-mb-1 md:mt-5">
         <TierCardFooter
           locale={locale}
           tier={tier}

@@ -72,7 +72,8 @@ const BUYER_SINGLE_FILES = [
   'packages/cli/README.md',
   'apps/www/src/lib/pricing.ts',
   'apps/www/src/app/(app)/account/account-catalog.ts',
-  'apps/www/src/app/(app)/account/account-catalog-pro.ts',
+  'apps/www/src/app/(app)/account/account-catalog-pro-core.ts',
+  'apps/www/src/app/(app)/account/account-catalog-pro-platform.ts',
   'apps/www/src/app/(app)/account/account-catalog-business.ts',
 ];
 

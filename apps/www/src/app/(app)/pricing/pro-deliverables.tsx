@@ -101,11 +101,11 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
       </ul>
 
       <div className="mt-4 overflow-hidden rounded-xl border bg-card">
-        <ul className="grid md:grid-cols-3">
+        <ul className="grid border-b md:grid-cols-3 md:gap-x-4">
           {PRO_OUTCOME_BUCKETS.map((bucket) => (
             <li
               key={bucket.id}
-              className="min-w-0 border-b p-4 md:border-r md:p-5 md:last:border-r-0"
+              className="min-w-0 border-b p-4 last:border-b-0 md:border-b-0 md:border-l md:py-5 md:pr-1 md:pl-5 md:first:border-l-0 md:last:pr-5"
               data-pro-outcome={bucket.id}
             >
               <div className="flex items-baseline justify-between gap-3">

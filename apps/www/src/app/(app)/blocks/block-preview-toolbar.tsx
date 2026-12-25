@@ -206,7 +206,7 @@ function InstallCommandButton({
   return (
     <>
       <Button
-        className="extend-touch-target min-w-0 shrink rounded-lg bg-muted/40 text-xs shadow-none hover:bg-muted/70 pointer-coarse:h-10"
+        className="extend-touch-target min-w-0 shrink rounded-lg text-xs shadow-none pointer-coarse:h-10"
         data-state={isCopied ? 'copied' : 'idle'}
         size="sm"
         title={command}
@@ -223,13 +223,12 @@ function InstallCommandButton({
           <Copy className="order-last size-3.5 text-muted-foreground max-md:hidden" />
         )}
         <Terminal
-          className={
-            isCopied
-              ? 'text-muted-foreground max-md:hidden'
-              : 'text-muted-foreground'
-          }
+          className={cn(
+            'size-3.5 text-muted-foreground',
+            isCopied && 'max-md:hidden'
+          )}
         />
-        <span className="min-w-0 truncate font-mono max-md:hidden">
+        <span className="min-w-0 truncate font-mono font-normal max-md:hidden">
           {command}
         </span>
         <span className="md:hidden">

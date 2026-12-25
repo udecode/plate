@@ -163,7 +163,7 @@ export function TierSwitcher({
           key={tier.id}
           aria-pressed={value === tier.id}
           className={cn(
-            'h-8 cursor-pointer rounded-md text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            'h-10 cursor-pointer rounded-md text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
             value === tier.id
               ? 'bg-background text-foreground shadow-xs dark:bg-input/60'
               : 'text-muted-foreground hover:text-foreground'
