@@ -650,7 +650,9 @@ export const CodeBlockPlugin =
         const lineEnd = nextBreak === -1 ? code.length : nextBreak;
         const indentDepth = code.slice(lineStart, lineEnd).search(/\S|$/);
         const suffixIndent =
-          code.slice(endOffset).match(/^[ \t]*/)?.[0].length ?? 0;
+          endOffset < lineStart + indentDepth
+            ? (code.slice(endOffset).match(/^[ \t]*/)?.[0].length ?? 0)
+            : 0;
         const indent = code.slice(
           lineStart,
           lineStart + Math.max(0, indentDepth - suffixIndent)

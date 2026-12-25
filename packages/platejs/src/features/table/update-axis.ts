@@ -206,58 +206,69 @@ export function deleteColumnTx(
     }
   }
   if (!canMutateSurgically) {
-    return applySlotRemoveColumnsInTx(tx, table, tablePath, c0, c1, root, () =>
-      removeTx(u, tablePath)
+    const removed = applySlotRemoveColumnsInTx(
+      tx,
+      table,
+      tablePath,
+      c0,
+      c1,
+      root,
+      () => removeTx(u, tablePath)
     );
-  }
-  for (const [rowIdx, rowCells] of cellsByRow) {
-    const sortedDesc = [...rowCells].sort((a, b) => b.cellIdx - a.cellIdx);
-    const rowPath = [...tablePath, rowIdx];
-    for (const cell of sortedDesc) {
-      const overlap = Math.max(
-        0,
-        Math.min(cell.c + cell.cs, c1) - Math.max(cell.c, c0)
-      );
-      if (overlap <= 0) continue;
-      if (overlap === cell.cs) {
-        removeTableCellInTx(tx, rowPath, cell.cellIdx, root);
-      } else {
-        const nextColSpan = cell.cs - overlap;
-        nodesSet(
-          tx,
-          { colSpan: nextColSpan > 1 ? nextColSpan : undefined },
-          { at: [...rowPath, cell.cellIdx], root }
+    if (!removed) return false;
+  } else {
+    for (const [rowIdx, rowCells] of cellsByRow) {
+      const sortedDesc = [...rowCells].sort((a, b) => b.cellIdx - a.cellIdx);
+      const rowPath = [...tablePath, rowIdx];
+      for (const cell of sortedDesc) {
+        const overlap = Math.max(
+          0,
+          Math.min(cell.c + cell.cs, c1) - Math.max(cell.c, c0)
         );
+        if (overlap <= 0) continue;
+        if (overlap === cell.cs) {
+          removeTableCellInTx(tx, rowPath, cell.cellIdx, root);
+        } else {
+          const nextColSpan = cell.cs - overlap;
+          nodesSet(
+            tx,
+            { colSpan: nextColSpan > 1 ? nextColSpan : undefined },
+            { at: [...rowPath, cell.cellIdx], root }
+          );
+        }
       }
     }
+    const rec = table as Readonly<Record<string, unknown>>;
+    const rawWidths = Array.isArray(rec.columnWidths)
+      ? rec.columnWidths
+      : Array.isArray(rec.colSizes)
+        ? rec.colSizes
+        : null;
+    if (
+      rawWidths &&
+      rawWidths.length === grid.w &&
+      rawWidths.every(
+        (item) => typeof item === 'number' && Number.isFinite(item) && item > 0
+      )
+    ) {
+      const nextWidths = (rawWidths as number[]).filter(
+        (_, c) => c < c0 || c >= c1
+      );
+      nodesSet(
+        tx,
+        { colSizes: nextWidths, columnWidths: nextWidths },
+        { at: tablePath, root }
+      );
+    }
   }
-  const rec = table as Readonly<Record<string, unknown>>;
-  const rawWidths = Array.isArray(rec.columnWidths)
-    ? rec.columnWidths
-    : Array.isArray(rec.colSizes)
-      ? rec.colSizes
-      : null;
-  if (
-    rawWidths &&
-    rawWidths.length === grid.w &&
-    rawWidths.every(
-      (item) => typeof item === 'number' && Number.isFinite(item) && item > 0
-    )
-  ) {
-    const nextWidths = (rawWidths as number[]).filter(
-      (_, c) => c < c0 || c >= c1
-    );
-    nodesSet(
-      tx,
-      { colSizes: nextWidths, columnWidths: nextWidths },
-      { at: tablePath, root }
-    );
-  }
-  if (
-    isMultiCell &&
+  const hadTextSelection =
     !ctxInfo.opts?.at &&
     explicitIndex === undefined &&
-    selection?.kind === 'text'
+    selection?.kind === 'text';
+  if (
+    c1 - c0 < grid.w &&
+    hadTextSelection &&
+    (isMultiCell || !tx.selection())
   ) {
     const updated = getNodeAtDoc(tx.getValue(), tablePath, root);
     const remaining = isElementNode(updated) && buildTableSlotGrid(updated);
@@ -275,7 +286,7 @@ export function deleteColumnTx(
           : pointsStart(tx, target, root);
       };
       const anchor = endpoint(selection.anchor.path);
-      const focus = endpoint(selection.focus.path);
+      const focus = isMultiCell ? endpoint(selection.focus.path) : anchor;
       if (anchor && focus) selectionSet(tx, { anchor, focus });
     }
   }
@@ -343,11 +354,11 @@ export function deleteRowTx(
     r0 = 0;
     r1 = 1;
   }
-  const collapse =
-    isMultiCell &&
+  const hadTextSelection =
     !ctxInfo.opts?.at &&
     explicitIndex === undefined &&
     tx.selection()?.kind === 'text';
+  const collapse = isMultiCell && hadTextSelection;
   const removed = applySlotRemoveRowsInTx(
     tx,
     table,
@@ -358,7 +369,11 @@ export function deleteRowTx(
     () => removeTx(u, tablePath),
     ed.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting'
   );
-  if (removed && collapse && r1 - r0 < grid.h) {
+  if (
+    removed &&
+    (collapse || (hadTextSelection && !tx.selection())) &&
+    r1 - r0 < grid.h
+  ) {
     const point =
       r1 === grid.h
         ? pointsEnd(tx, [...tablePath, r0 - 1], root)

@@ -474,8 +474,17 @@
       ]
     },
     "clipboard": {
-      "count": 39,
+      "count": 45,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "CLP-04",
+              "text": "The toolbar sets, reports and clears alignment, and undo restores it"
+            }
+          ],
+          "title": "Align UI"
+        },
         {
           "items": [
             {
@@ -493,6 +502,24 @@
             }
           ],
           "title": "Basic block input rules"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-04",
+              "text": "Toggles bold, italic, and underline marks and undoes cleanly"
+            }
+          ],
+          "title": "Clear formatting"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-04",
+              "text": "Clear formatting: Mod+Backslash clears part of a bold word, then a whole centered paragraph, and one undo restores it"
+            }
+          ],
+          "title": "Clear-formatting"
         },
         {
           "items": [
@@ -569,6 +596,14 @@
             {
               "id": "CLP-03",
               "text": "Autolinks a pasted URL"
+            },
+            {
+              "id": "CLP-06",
+              "text": "Keeps pasted disallowed URL schemes as plain text at caret and over selected text"
+            },
+            {
+              "id": "CLP-03",
+              "text": "Keeps selected text by default and can replace it with the URL"
             }
           ],
           "title": "LinkRules"
@@ -590,6 +625,15 @@
             }
           ],
           "title": "MediaEmbedRules.autoEmbed"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CLIPBOARD-MIDDLE-BLOCKS-401",
+              "text": "Preserves target unchecked state when pasting checked task items into the middle of an unchecked task"
+            }
+          ],
+          "title": "Multi-level schemes and compound outline labels"
         },
         {
           "items": [
@@ -2075,7 +2119,7 @@
       ]
     },
     "list": {
-      "count": 54,
+      "count": 56,
       "groups": [
         {
           "items": [
@@ -2136,8 +2180,16 @@
         {
           "items": [
             {
+              "id": "LST-02",
+              "text": "Indents block 0 and sibling items on Tab, outdents nested items on Shift+Tab, and leaves root items untouched with zero undo step"
+            },
+            {
               "id": "EDIT-LIST-ENTER-EMPTY-001",
               "text": "Outdents an empty nested list item on Enter then unwraps at root, and lifts nested children on root Backspace"
+            },
+            {
+              "id": "LST-05",
+              "text": "Preserves target unchecked state when pasting checked task items into the middle of an unchecked task"
             }
           ],
           "title": "Multi-level schemes and compound outline labels"
@@ -2925,8 +2977,25 @@
       ]
     },
     "table": {
-      "count": 24,
+      "count": 36,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "TBL-03",
+              "text": "Blocks Delete at the end of the current cell"
+            },
+            {
+              "id": "TBL-03",
+              "text": "Deletes an empty paragraph right after a table on Backspace and lands at the end of the last cell"
+            },
+            {
+              "id": "TBL-03",
+              "text": "Moves the caret into the last cell when Backspace runs after an empty table"
+            }
+          ],
+          "title": "Cell boundaries"
+        },
         {
           "items": [
             {
@@ -2986,6 +3055,33 @@
         {
           "items": [
             {
+              "id": "TBL-08",
+              "text": "Deletes a fully selected column and keeps the remaining column selected"
+            }
+          ],
+          "title": "RemoveColumn with expanded selections"
+        },
+        {
+          "items": [
+            {
+              "id": "TBL-08",
+              "text": "Deletes a fully selected row and collapses the selection to the next row"
+            }
+          ],
+          "title": "RemoveRow with expanded selections"
+        },
+        {
+          "items": [
+            {
+              "id": "TBL-08",
+              "text": "Inserts and deletes rows across a merged cell keeping grid invariants valid and caret inside the table"
+            }
+          ],
+          "title": "RemoveRow with spans"
+        },
+        {
+          "items": [
+            {
               "id": "TBL-11",
               "text": "Scoped cell coordinates follow spanning cells, column insertion and undo/redo"
             }
@@ -3023,6 +3119,10 @@
             {
               "id": "TBL-06",
               "text": "Merges a rectangular 2x2 cell range and unmerges it back into individual cells"
+            },
+            {
+              "id": "TBL-01",
+              "text": "Table:type-over-cross-cell-dom-selection-in-editing (plate-private#331)"
             }
           ],
           "title": "Table-selection"
@@ -3072,11 +3172,41 @@
         {
           "items": [
             {
+              "id": "TBL-08",
+              "text": "Inserts body rows before the first body row below a header row, matching insertRow after row 0"
+            },
+            {
+              "id": "TBL-08",
+              "text": "Inserts body rows below header row 0 while preserving header columns"
+            },
+            {
+              "id": "TBL-10",
+              "text": "Inserts tab-separated text as text at a caret in one cell"
+            },
+            {
+              "id": "TBL-10",
+              "text": "Types after the pasted text when the paste fills one cell"
+            }
+          ],
+          "title": "Verified behavior"
+        },
+        {
+          "items": [
+            {
               "id": "EDIT-TABLE-ROW-INSERT-001",
               "text": "Inserts a tr with empty cells"
             }
           ],
           "title": "When inserting a table row"
+        },
+        {
+          "items": [
+            {
+              "id": "TBL-08",
+              "text": "Inserts a tr with empty cells before the current row"
+            }
+          ],
+          "title": "When inserting a table row before"
         }
       ]
     }

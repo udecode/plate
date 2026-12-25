@@ -142,9 +142,137 @@ function deleteSelectedTableRange(
   const getCurNode = (path: Path) => getNodeAtDoc(tx.getValue(), path, root);
   const fromCellPath = findEnclosingGridPath(getCurNode, from.path, isCell);
   const toCellPath = findEnclosingGridPath(getCurNode, to.path, isCell);
-  if (!fromCellPath || !toCellPath || pathEquals(fromCellPath, toCellPath)) {
+  if (!fromCellPath && !toCellPath) return null;
+  if (fromCellPath && toCellPath && pathEquals(fromCellPath, toCellPath)) {
     return null;
   }
+
+  const findPrevSiblingPoint = (path: Path): Point | null => {
+    let cur = path;
+    while (cur.length > 0) {
+      const idx = cur.at(-1) ?? 0;
+      if (idx > 0) {
+        const prevPath = [...cur.slice(0, -1), idx - 1];
+        const prevNode = getCurNode(prevPath);
+        if (prevNode) return findLastLeafPoint(prevNode, prevPath);
+      }
+      cur = cur.slice(0, -1);
+    }
+    return null;
+  };
+  const findNextSiblingPoint = (path: Path): Point | null => {
+    let cur = path;
+    while (cur.length > 0) {
+      const parentPath = cur.slice(0, -1);
+      const siblings =
+        parentPath.length === 0
+          ? tx.children(root)
+          : (() => {
+              const parent = getCurNode(parentPath);
+              return parent && isElementNode(parent) ? parent.children : [];
+            })();
+      const idx = cur.at(-1) ?? 0;
+      if (idx + 1 < siblings.length) {
+        const nextPath = [...parentPath, idx + 1];
+        const nextNode = siblings[idx + 1];
+        if (nextNode && isElementNode(nextNode)) {
+          return {
+            offset: 0,
+            path: findFirstLeafPath(nextNode.children, nextPath),
+          };
+        }
+        return { offset: 0, path: nextPath };
+      }
+      cur = parentPath;
+    }
+    return null;
+  };
+
+  if (!fromCellPath && toCellPath) {
+    const toTablePath = findEnclosingGridPath(getCurNode, toCellPath, isGrid);
+    const tableNode = toTablePath ? getCurNode(toTablePath) : null;
+    if (!toTablePath || !tableNode || !isElementNode(tableNode)) return null;
+    const allCells: Path[] = [];
+    collectTableCellPaths(tableNode, toTablePath, isCell, allCells);
+    const endIdx = allCells.findIndex((p) => pathEquals(p, toCellPath));
+    if (endIdx === -1) return null;
+    for (let i = endIdx; i >= 0; i -= 1) {
+      const cellPath = allCells[i];
+      if (!cellPath) continue;
+      const cellNode = getCurNode(cellPath);
+      if (!cellNode || !isElementNode(cellNode)) continue;
+      const cellEnd = findLastLeafPoint(cellNode, cellPath);
+      if (i < endIdx || comparePoints(to, cellEnd) >= 0) {
+        clearCellContents(
+          tx,
+          cellPath,
+          root,
+          isInlineTypeName,
+          isInlinePred,
+          defaultParagraphType
+        );
+      } else {
+        const cellStart: Point = {
+          offset: 0,
+          path: findFirstLeafPath(cellNode.children, cellPath),
+        };
+        if (comparePoints(cellStart, to) < 0) {
+          erase(tx, { anchor: cellStart, focus: to, kind: 'text' }, mode);
+        }
+      }
+    }
+    const prevEnd = findPrevSiblingPoint(toTablePath);
+    if (prevEnd && comparePoints(from, prevEnd) < 0) {
+      return erase(tx, { anchor: from, focus: prevEnd, kind: 'text' }, mode);
+    }
+    return from;
+  }
+
+  if (fromCellPath && !toCellPath) {
+    const fromTablePath = findEnclosingGridPath(
+      getCurNode,
+      fromCellPath,
+      isGrid
+    );
+    const tableNode = fromTablePath ? getCurNode(fromTablePath) : null;
+    if (!fromTablePath || !tableNode || !isElementNode(tableNode)) return null;
+    const allCells: Path[] = [];
+    collectTableCellPaths(tableNode, fromTablePath, isCell, allCells);
+    const startIdx = allCells.findIndex((p) => pathEquals(p, fromCellPath));
+    if (startIdx === -1) return null;
+    const nextStart = findNextSiblingPoint(fromTablePath);
+    if (nextStart && comparePoints(nextStart, to) < 0) {
+      erase(tx, { anchor: nextStart, focus: to, kind: 'text' }, mode);
+    }
+    for (let i = allCells.length - 1; i >= startIdx; i -= 1) {
+      const cellPath = allCells[i];
+      if (!cellPath) continue;
+      const cellNode = getCurNode(cellPath);
+      if (!cellNode || !isElementNode(cellNode)) continue;
+      const cellStart: Point = {
+        offset: 0,
+        path: findFirstLeafPath(cellNode.children, cellPath),
+      };
+      if (i > startIdx || comparePoints(from, cellStart) <= 0) {
+        clearCellContents(
+          tx,
+          cellPath,
+          root,
+          isInlineTypeName,
+          isInlinePred,
+          defaultParagraphType
+        );
+      } else {
+        const cellEnd = findLastLeafPoint(cellNode, cellPath);
+        if (comparePoints(from, cellEnd) < 0) {
+          erase(tx, { anchor: from, focus: cellEnd, kind: 'text' }, mode);
+        }
+      }
+    }
+    return from;
+  }
+
+  if (!fromCellPath || !toCellPath) return null;
   const fromTablePath = findEnclosingGridPath(getCurNode, fromCellPath, isGrid);
   const toTablePath = findEnclosingGridPath(getCurNode, toCellPath, isGrid);
   if (
