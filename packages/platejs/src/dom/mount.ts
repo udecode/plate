@@ -40,6 +40,7 @@ import {
   setLastFocusedMountedView,
 } from './drag-registry';
 import type { DrawCursorHandle } from './drawcursor';
+import { isEditableFocusedElement } from './editing-host';
 import {
   collectShadowRoots,
   createForeignSurfaceRegistry,
@@ -716,7 +717,7 @@ export function mountEditor(
         syncSelectionToDOM(
           undefined,
           Boolean(
-            selfFocused() &&
+            isEditableFocusedElement(editable) &&
             s?.kind === 'text' &&
             comparePoints(s.anchor, s.focus) !== 0
           )

@@ -1,5 +1,6 @@
 import type { NodeKey } from '../core';
 import { ATTR_CE, getAttr, hasAttr, syncAttr } from './dom-tree';
+import { getActiveElement } from './platform';
 import {
   isInsideNonEditableDescendant,
   isOwnEditableActive,
@@ -22,23 +23,28 @@ export function isNativeTextControlElement(
   );
 }
 
+/** Returns true when `active` is `editable` or an editable descendant owned by it rather than a form control, foreign surface, nested editor, or non-editable subtree. */
+export function isEditableActiveTarget(
+  editable: HTMLElement,
+  active: Element | null | undefined
+): boolean {
+  if (!active) return false;
+  if (active === editable) return true;
+  return (
+    isOwnEditableActive(editable, active) &&
+    !isInsideNonEditableDescendant(editable, active) &&
+    !active.closest('[data-foreign-surface]') &&
+    !isNativeTextControlElement(active)
+  );
+}
+
 /** Returns true when `editable` or an editable descendant inside it currently owns document focus. */
 export function isEditableFocusedElement(
   editable: HTMLElement | null
 ): boolean {
-  if (!editable) return false;
-  const activeEl = editable.ownerDocument.activeElement;
-  if (activeEl === editable) return true;
-  if (
-    !isOwnEditableActive(editable, activeEl) ||
-    !activeEl ||
-    isInsideNonEditableDescendant(editable, activeEl) ||
-    activeEl.closest('[data-foreign-surface]')
-  ) {
-    return false;
-  }
-  return !(
-    activeEl instanceof HTMLElement && isNativeTextControlElement(activeEl)
+  return Boolean(
+    editable &&
+    isEditableActiveTarget(editable, getActiveElement(editable.ownerDocument))
   );
 }
 

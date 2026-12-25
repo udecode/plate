@@ -1,6 +1,6 @@
 import { getOrInit } from '../core/plugin-utils';
 import { elOf, getAttr, hasAttr, isIdleEl } from './dom-tree';
-import { FORM_CONTROL_TAGS } from './editing-host';
+import { FORM_CONTROL_TAGS, isEditableActiveTarget } from './editing-host';
 import { readShadowAwareSelectionPoints } from './foreign-surface';
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
@@ -276,7 +276,7 @@ function canWriteSelection(
     return (
       active === editable ||
       (!blocked(active) &&
-        (editable.contains(active) ||
+        (isEditableActiveTarget(editable, active) ||
           (!shadow && !editable.isConnected) ||
           (shadow ? allowsRo(active) : idleOrRo(active))))
     );
