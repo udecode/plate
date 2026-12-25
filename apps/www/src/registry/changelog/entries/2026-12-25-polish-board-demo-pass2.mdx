@@ -1,0 +1,18 @@
+---
+id: 2026-12-25-polish-board-demo-pass2
+date: 2026-12-25
+status: draft
+kind: fix
+summary: 'Keep one editor and history across Document and Full Page modes in board-demo'
+change: { 'type': 'source', 'date': '2026-12-25', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-25-board-keep-one-editor-history-8e318925","kind":"fix","migrationNotes":[]} -->
+
+- **`board-demo`**: Share one editor, camera, and undo history across Document and Full Page modes, remove the stacked rich-text toolbar, add Undo/Redo and labeled Find to the top bar, and align the highlighter and mobile callout ring.
+
+<!-- entry: {"id":"2026-12-25-find-toolbar-button-children","kind":"behavior","migrationNotes":[]} -->
+
+- **`find`**: Render optional `children` inside `FindToolbarButton` (defaulting to the search icon) so callers can include a visible label.

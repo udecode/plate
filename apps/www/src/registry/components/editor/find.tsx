@@ -1497,9 +1497,10 @@ export function FindToolbarButton(
   return <MountedFindToolbarButton {...props} />;
 }
 
-function MountedFindToolbarButton(
-  props: React.ComponentProps<typeof ToolbarButton>
-) {
+function MountedFindToolbarButton({
+  children,
+  ...props
+}: React.ComponentProps<typeof ToolbarButton>) {
   const { editor: barEditor } = useFindPresentation();
   const open = useViewStore(
     barEditor,
@@ -1535,7 +1536,7 @@ function MountedFindToolbarButton(
         else openFind(barEditor);
       }}
     >
-      <Search />
+      {children ?? <Search />}
     </ToolbarButton>
   );
 }

@@ -1,31 +1,27 @@
 'use client';
 
-import { PencilLineIcon, RotateCcwIcon } from 'lucide-react';
+import { PencilLineIcon, SearchIcon, XIcon } from 'lucide-react';
+import { rootGet } from 'platejs';
 import { boardRemove, boardStrokeInsert } from 'platejs/board';
 import {
   BoardPlugin,
   useBoardActions,
   useBoardView,
 } from 'platejs/board/react';
-import { ImagePlugin } from 'platejs/media';
 import {
   type EditorElementProps,
   EditorRoot,
   useCreateEditor,
   useEditor,
+  useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { AutoformatKit } from '@/registry/components/editor/autoformat';
-import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
   BoardElement,
   BoardImageKit,
   BoardKit,
-  BoardPageElement,
-  BoardPageKit,
 } from '@/registry/components/editor/board';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
@@ -34,9 +30,11 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { FindKit, FindToolbarButton } from '@/registry/components/editor/find';
-import { FontKit } from '@/registry/components/editor/font';
-import { LinkKit } from '@/registry/components/editor/link';
-import { ListKit } from '@/registry/components/editor/list';
+import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-buttons';
+import {
+  RedoToolbarButton,
+  UndoToolbarButton,
+} from '@/registry/components/editor/history-toolbar-button';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { createBrowserUploadKit } from '@/registry/components/editor/upload/browser';
@@ -57,8 +55,14 @@ const BOARD_DEMO_USERS = {
   [aiUser.id]: aiUser,
 };
 
+const BOARD_EDITOR_KIT = EditorKit.filter(
+  (plugin) => plugin !== FixedToolbarPlugin
+);
+
 // The opening camera applies once per editor, so a remount keeps the visitor's view.
 const openedEditors = new WeakSet<object>();
+
+const BoardDemoModeContext = React.createContext<BoardMode>('board');
 
 function BoardDemoChrome({
   element,
@@ -71,6 +75,16 @@ function BoardDemoChrome({
   const triggerRef = React.useRef<HTMLDivElement>(null);
   const [sketch, setSketch] = React.useState<string[]>([]);
   const [touched, setTouched] = React.useState(false);
+
+  const hasSketch = useEditorSelector(
+    (current) => {
+      if (sketch.length === 0) return false;
+      const shapes = rootGet(current, 'board:demo');
+      if (!shapes) return false;
+      return sketch.some((id) => shapes.some((node) => node.shapeId === id));
+    },
+    [sketch]
+  );
 
   React.useEffect(() => {
     const host = triggerRef.current?.closest('[data-board]');
@@ -108,8 +122,7 @@ function BoardDemoChrome({
   }, [editor, fit]);
 
   const clearSketch = () => {
-    if (sketch.length > 0) boardRemove(editor, sketch);
-    setSketch([]);
+    if (hasSketch) boardRemove(editor, sketch);
   };
 
   const drawSketch = () => {
@@ -147,16 +160,17 @@ function BoardDemoChrome({
           <PencilLineIcon />
           Sketch callout
         </Button>
-        {sketch.length > 0 && (
+        {hasSketch && (
           <Button
-            aria-label="Reset sketch"
-            className="size-7 rounded-full bg-background/95 shadow-sm"
-            size="icon-sm"
-            title="Reset sketch"
+            aria-label="Clear sketch"
+            className="h-7 gap-1 rounded-full bg-background/95 px-2.5 text-xs shadow-sm"
+            size="sm"
+            title="Clear sketch"
             variant="outline"
             onClick={clearSketch}
           >
-            <RotateCcwIcon />
+            <XIcon className="size-3.5" />
+            Clear
           </Button>
         )}
       </div>
@@ -174,107 +188,105 @@ function BoardDemoChrome({
   );
 }
 
-const BoardDemoElement = (props: EditorElementProps<typeof BoardPlugin>) => (
-  <BoardElement
-    {...props}
-    className="mt-3 mb-0 in-data-[block-preview]:h-[calc(var(--block-preview-height,100dvh)-196px)]! in-data-[block-preview]:min-h-[360px] in-data-[block-preview]:sm:h-[calc(var(--block-preview-height,100dvh)-178px)]!"
-    extraToolbar={<BoardDemoChrome element={props.element} />}
-  />
-);
+function BoardDemoElement(props: EditorElementProps<typeof BoardPlugin>) {
+  const isPage = React.useContext(BoardDemoModeContext) === 'page';
 
-const BOARD_PAGE_PLUGINS = [
-  ...BasicBlocksKit,
-  ...BasicMarksKit,
-  ...FontKit,
-  ...ListKit,
-  ...LinkKit,
-  ...AutoformatKit,
-  ...BoardPageKit,
-  BoardPlugin.configure({
-    component: (props: EditorElementProps<typeof BoardPlugin>) => (
-      <BoardPageElement {...props}>
-        {props.children}
-        <BoardDemoChrome element={props.element} />
-      </BoardPageElement>
-    ),
-  }),
-  ImagePlugin,
-  ...BoardImageKit,
-  ...FindKit,
-];
+  return (
+    <BoardElement
+      {...props}
+      className={
+        isPage
+          ? 'my-0 rounded-none border-0 ring-inset'
+          : 'mt-3 mb-0 in-data-[block-preview]:h-[calc(var(--block-preview-height,100dvh)-156px)]! in-data-[block-preview]:min-h-[360px] in-data-[block-preview]:sm:h-[calc(var(--block-preview-height,100dvh)-138px)]!'
+      }
+      extraToolbar={<BoardDemoChrome element={props.element} />}
+      height={isPage ? '100%' : undefined}
+    />
+  );
+}
 
 function BoardEditorView({
-  mode,
+  defaultMode,
   narrow,
-  onModeChange,
 }: {
-  mode: BoardMode;
+  defaultMode: BoardMode;
   narrow: boolean;
-  onModeChange: (mode: BoardMode) => void;
 }) {
+  const [mode, setMode] = React.useState<BoardMode>(defaultMode);
   const isPage = mode === 'page';
   const [browserUploads] = React.useState(createBrowserUploadKit);
   const editor = useCreateEditor({
-    initialValue: getBoardValue(mode, narrow),
-    plugins: isPage
-      ? [...BOARD_PAGE_PLUGINS, ...browserUploads.plugins]
-      : [
-          ...EditorKit,
-          ...browserUploads.plugins,
-          ...BoardKit,
-          BoardPlugin.configure({ component: BoardDemoElement }),
-          ...BoardImageKit,
-          ...DiscussionKit,
-          ...FindKit,
-        ],
+    initialValue: getBoardValue('board', narrow),
+    plugins: [
+      ...BOARD_EDITOR_KIT,
+      ...browserUploads.plugins,
+      ...BoardKit,
+      BoardPlugin.configure({ component: BoardDemoElement }),
+      ...BoardImageKit,
+      ...DiscussionKit,
+      ...FindKit,
+    ],
     userId: 'local',
   });
 
   React.useEffect(() => browserUploads.dispose, [browserUploads]);
 
   return (
-    <UserDirectoryProvider initialUsers={BOARD_DEMO_USERS}>
-      <EditorRoot editor={editor}>
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3">
-          <div
-            aria-label="Board display mode"
-            className="flex items-center gap-0.5 rounded-full border bg-muted p-0.5"
-            role="tablist"
-          >
-            {BOARD_MODES.map((item) => (
-              <Button
-                key={item.id}
-                aria-selected={mode === item.id}
-                className="h-6 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground aria-selected:bg-background aria-selected:font-medium aria-selected:text-foreground aria-selected:shadow-xs aria-selected:hover:bg-background"
-                role="tab"
-                size="xs"
-                type="button"
-                variant="ghost"
-                onClick={() => onModeChange(item.id)}
-              >
-                {item.label}
-              </Button>
-            ))}
+    <BoardDemoModeContext.Provider value={mode}>
+      <UserDirectoryProvider initialUsers={BOARD_DEMO_USERS}>
+        <EditorRoot editor={editor}>
+          <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3">
+            <div
+              aria-label="Board display mode"
+              className="flex items-center gap-0.5 rounded-full border bg-muted p-0.5"
+              role="tablist"
+            >
+              {BOARD_MODES.map((item) => (
+                <Button
+                  key={item.id}
+                  aria-selected={mode === item.id}
+                  className="h-6 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground aria-selected:bg-background aria-selected:font-medium aria-selected:text-foreground aria-selected:shadow-xs aria-selected:hover:bg-background"
+                  role="tab"
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setMode(item.id)}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+            <Toolbar className="gap-0.5">
+              <UndoToolbarButton />
+              <RedoToolbarButton />
+              <FindToolbarButton className="gap-1.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground">
+                <SearchIcon className="size-3.5" />
+                <span>Find</span>
+              </FindToolbarButton>
+            </Toolbar>
           </div>
-          <Toolbar className="gap-1">
-            <FindToolbarButton />
-          </Toolbar>
-        </div>
-        <EditorFrame className="min-h-[600px] flex-1 in-data-[block-preview]:min-h-0">
-          <EditorContainer>
-            <Editor
-              aria-label={isPage ? undefined : 'Checkout v3 launch flow'}
+          <EditorFrame className="min-h-[600px] flex-1 in-data-[block-preview]:min-h-0">
+            <EditorContainer
               className={
                 isPage
-                  ? 'h-full [&>[data-editor-widget="element"]]:h-full [&>[data-editor-widget="element"]>[data-widget-portal="true"]]:h-full'
-                  : 'mx-auto w-full max-w-6xl px-3 pt-3 pb-3 text-base sm:px-6 [&_h2:not([data-board-shape]_h2)]:mt-0 [&_h2:not([data-board-shape]_h2)]:mb-0.5 [&_h2:not([data-board-shape]_h2)]:text-xl [&_h2:not([data-board-shape]_h2)]:leading-tight [&_h2:not([data-board-shape]_h2)]:font-semibold [&_h2:not([data-board-shape]_h2)]:tracking-tight sm:[&_h2:not([data-board-shape]_h2)]:text-2xl [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground'
+                  ? 'overflow-hidden [&_[data-dnd-gutter-for]]:hidden [&_[data-slot="context-menu-trigger"]]:h-full [&_[data-slot="context-menu-trigger"]>div]:h-full'
+                  : undefined
               }
-              variant="none"
-            />
-          </EditorContainer>
-        </EditorFrame>
-      </EditorRoot>
-    </UserDirectoryProvider>
+            >
+              <Editor
+                aria-label={isPage ? undefined : 'Checkout v3 launch flow'}
+                className={
+                  isPage
+                    ? 'h-full [&_[data-slot="discussion-block"]]:h-full [&_[data-slot="discussion-block"]>div]:h-full [&>*:not([data-node-type="board"])]:hidden [&>[data-node-type="board"]]:h-full [&>[data-node-type="board"]>[data-widget-portal="true"]]:h-full'
+                    : 'mx-auto w-full max-w-6xl px-3 pt-3 pb-3 text-base sm:px-6 [&_h2:not([data-board-shape]_h2)]:mt-0 [&_h2:not([data-board-shape]_h2)]:mb-0.5 [&_h2:not([data-board-shape]_h2)]:text-xl [&_h2:not([data-board-shape]_h2)]:leading-tight [&_h2:not([data-board-shape]_h2)]:font-semibold [&_h2:not([data-board-shape]_h2)]:tracking-tight sm:[&_h2:not([data-board-shape]_h2)]:text-2xl [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground'
+                }
+                variant="none"
+              />
+            </EditorContainer>
+          </EditorFrame>
+        </EditorRoot>
+      </UserDirectoryProvider>
+    </BoardDemoModeContext.Provider>
   );
 }
 
@@ -283,7 +295,6 @@ export default function BoardDemo({
 }: {
   defaultMode?: BoardMode;
 } = {}) {
-  const [mode, setMode] = React.useState<BoardMode>(defaultMode);
   const narrow = React.useSyncExternalStore(
     subscribeNarrowBoard,
     isNarrowBoard,
@@ -296,10 +307,9 @@ export default function BoardDemo({
       data-slot="board-demo"
     >
       <BoardEditorView
-        key={`${mode}-${narrow ? 'narrow' : 'wide'}`}
-        mode={mode}
+        key={narrow ? 'narrow' : 'wide'}
+        defaultMode={defaultMode}
         narrow={narrow}
-        onModeChange={setMode}
       />
     </div>
   );

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-polish-board-demo-pass2",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-polish-board-demo-pass2.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep one editor and history across Document and Full Page modes in board-demo",
+  "targets": [
+    {
+      "name": "board-demo",
+      "files": [
+        "apps/www/src/registry/examples/board-demo.tsx",
+        "apps/www/src/registry/examples/values/board-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "find",
+      "files": ["apps/www/src/registry/components/editor/find.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-board-keep-one-editor-history-8e318925",
+      "kind": "fix",
+      "summary": "Share one editor, camera, and undo history across Document and Full Page modes, remove the stacked rich-text toolbar, add Undo/Redo and labeled Find to the top bar, and align the highlighter and mobile callout ring.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["board-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-polish-board-demo-pass2",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-25-find-toolbar-button-children",
+      "kind": "behavior",
+      "summary": "Render optional `children` inside `FindToolbarButton` (defaulting to the search icon) so callers can include a visible label.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["find"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-polish-board-demo-pass2",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
