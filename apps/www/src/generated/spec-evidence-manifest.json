@@ -410,7 +410,7 @@
       ]
     },
     "clipboard": {
-      "count": 36,
+      "count": 39,
       "groups": [
         {
           "items": [
@@ -463,6 +463,10 @@
               "text": "Edit link fills Text to display with the link text"
             },
             {
+              "id": "CLP-06",
+              "text": "Mod+click follows a link in a new tab and a plain click places the caret"
+            },
+            {
               "id": "CLP-03",
               "text": "The link toolbar shows the destination, copies it and removes the link"
             }
@@ -477,6 +481,24 @@
             }
           ],
           "title": "Heading reset at a required position"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-06",
+              "text": "Every key typed after a link inserted at a collapsed caret lands after it"
+            }
+          ],
+          "title": "Link-insert-exit"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-06",
+              "text": "Types the space after a URL the app does not allow"
+            }
+          ],
+          "title": "Link-url-policy"
         },
         {
           "items": [
@@ -624,7 +646,7 @@
       ]
     },
     "code-block": {
-      "count": 13,
+      "count": 16,
       "groups": [
         {
           "items": [
@@ -657,6 +679,10 @@
             {
               "id": "CODE-03",
               "text": "Native syntax follows its block after insertion at width"
+            },
+            {
+              "id": "CODE-02",
+              "text": "Tab, Enter, Shift+Tab (including unindented), Mod+Enter exit, and language selector focus work end-to-end"
             }
           ],
           "title": "Code-block-native-interactions"
@@ -708,6 +734,15 @@
         {
           "items": [
             {
+              "id": "CODE-07",
+              "text": "Consumes Shift+Tab on an unindented code line without creating an undo step and leaves paragraphs unconsumed"
+            }
+          ],
+          "title": "Tab"
+        },
+        {
+          "items": [
+            {
               "id": "CODE-01",
               "text": "Captures fence languages on Space and Enter, normalizes aliases, reverts on Backspace/undo, and guards edge cases"
             },
@@ -717,6 +752,15 @@
             }
           ],
           "title": "Verified behavior"
+        },
+        {
+          "items": [
+            {
+              "id": "CODE-07",
+              "text": "Preserves exact tab indentation when pressing Enter on a tab-indented code line"
+            }
+          ],
+          "title": "When cursor is inside code line"
         }
       ]
     },
@@ -1846,7 +1890,7 @@
       ]
     },
     "list": {
-      "count": 53,
+      "count": 54,
       "groups": [
         {
           "items": [
@@ -1903,6 +1947,15 @@
             }
           ],
           "title": "MarkdownSerialize list membership"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-ENTER-EMPTY-001",
+              "text": "Outdents an empty nested list item on Enter then unwraps at root, and lifts nested children on root Backspace"
+            }
+          ],
+          "title": "Multi-level schemes and compound outline labels"
         },
         {
           "items": [
@@ -2683,7 +2736,7 @@
       ]
     },
     "table": {
-      "count": 23,
+      "count": 24,
       "groups": [
         {
           "items": [
@@ -2788,12 +2841,21 @@
         {
           "items": [
             {
+              "id": "TBL-07",
+              "text": "Table floating toolbar dismisses on Escape and outside side clicks, stays closed, and reopens on cell or handle click"
+            }
+          ],
+          "title": "Table-toolbar-dismiss"
+        },
+        {
+          "items": [
+            {
               "id": "EDIT-TABLE-BS-START-001",
               "text": "Keeps Backspace at the start of a cell inside the current cell"
             },
             {
               "id": "EDIT-TABLE-ENTER-001",
-              "text": "Keeps Enter inside the current cell by splitting the current paragraph"
+              "text": "Keeps Enter inside the current cell and Shift+Tab on cell (0,0) inside the table"
             },
             {
               "id": "EDIT-TABLE-ARROWDOWN-MULTIBLOCK-001",

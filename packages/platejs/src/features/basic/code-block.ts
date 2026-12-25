@@ -477,7 +477,19 @@ export const CodeBlockPlugin =
           keys: undefined,
         },
         untab: {
-          handler: ({ editor }) => codeBlockUntab(editor),
+          handler: ({ editor }) => {
+            if (editor.state.readOnly) return false;
+            const sel = selectionGet(editor);
+            if (
+              !sel ||
+              sel.kind !== 'text' ||
+              !findEnclosingCodeBlockForTextSelection(editor, sel)
+            ) {
+              return false;
+            }
+            codeBlockUntab(editor);
+            return true;
+          },
           keys: 'shift+tab',
         },
       }),
@@ -639,7 +651,10 @@ export const CodeBlockPlugin =
         const indentDepth = code.slice(lineStart, lineEnd).search(/\S|$/);
         const suffixIndent =
           code.slice(endOffset).match(/^[ \t]*/)?.[0].length ?? 0;
-        const indent = ' '.repeat(Math.max(0, indentDepth - suffixIndent));
+        const indent = code.slice(
+          lineStart,
+          lineStart + Math.max(0, indentDepth - suffixIndent)
+        );
         textInsert(
           tx,
           `\n${indent}`,
