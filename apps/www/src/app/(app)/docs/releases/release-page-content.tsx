@@ -32,7 +32,6 @@ export function ReleasePageContent({
       data-slot="docs"
     >
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="h-(--top-spacing) shrink-0" />
         <Tabs
           className="mx-auto w-full min-w-0 max-w-5xl flex-1 gap-0 px-4 py-6 text-foreground sm:px-6 lg:py-8"
           defaultValue="packages"

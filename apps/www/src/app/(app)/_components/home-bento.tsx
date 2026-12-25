@@ -66,7 +66,7 @@ function TileHeader({
   return (
     <div
       className={cn(
-        'flex h-9 shrink-0 items-center gap-2 border-b px-3',
+        '@container flex h-9 shrink-0 items-center gap-2 border-b px-3',
         pro && 'gap-1.5 bg-muted/25 px-2.5'
       )}
     >
@@ -80,9 +80,8 @@ function TileHeader({
       {pro && <HomeProBadge />}
       <p
         className={cn(
-          'min-w-0 flex-1 truncate text-xs text-muted-foreground',
+          'min-w-0 flex-1 truncate text-xs text-muted-foreground @max-[12.5rem]:hidden',
           children && 'max-sm:hidden',
-          pro && 'sm:max-lg:hidden',
           app.id === 'space' &&
             '2xl:flex-none 2xl:shrink-0 2xl:overflow-visible'
         )}

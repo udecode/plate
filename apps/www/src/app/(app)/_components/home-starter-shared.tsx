@@ -55,7 +55,10 @@ export function ClauseExcerpt({
   redline?: Redline;
 }) {
   const highlighted =
-    highlight && 'rounded-sm bg-amber-300/40 dark:bg-amber-400/20';
+    highlight &&
+    (redline === 'accepted'
+      ? 'rounded-sm bg-emerald-300/40 dark:bg-emerald-400/20'
+      : 'rounded-sm bg-amber-300/40 dark:bg-amber-400/20');
 
   return (
     <p className={cn('text-[13px] leading-6 text-pretty', LEGAL_SERIF)}>

@@ -16,7 +16,7 @@ export default function CNDocsLayout({
   return (
     <div className="container-wrapper flex flex-1 flex-col px-0">
       <SidebarProvider
-        className="min-h-min flex-1 items-start px-0 [--top-spacing:0] lg:grid lg:grid-cols-[var(--sidebar-width)_minmax(0,1fr)] lg:[--top-spacing:calc(var(--spacing)*4)]"
+        className="min-h-min flex-1 items-start px-0 lg:grid lg:grid-cols-[var(--sidebar-width)_minmax(0,1fr)]"
         style={
           {
             '--sidebar-width': 'calc(var(--spacing) * 60)',

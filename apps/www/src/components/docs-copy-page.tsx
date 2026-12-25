@@ -193,7 +193,7 @@ function DocsCopyPageTrigger({
       size="sm"
       variant="secondary"
       className={cn(
-        'extend-touch-target size-8 shadow-none focus-visible:relative focus-visible:z-10 md:size-7 pointer-coarse:after:-left-1',
+        'extend-touch-target size-8 shadow-none hover:bg-background/20 focus-visible:relative focus-visible:z-10 md:size-7 pointer-coarse:after:-left-1',
         className
       )}
     >
@@ -245,11 +245,11 @@ export function DocsCopyPage({
   return (
     <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
       <PopoverAnchor asChild>
-        <div className="group/buttons relative flex rounded-lg bg-secondary *:[[data-slot=button]]:focus-visible:relative *:[[data-slot=button]]:focus-visible:z-10">
+        <div className="group/buttons relative flex rounded-md bg-secondary *:[[data-slot=button]]:focus-visible:relative *:[[data-slot=button]]:focus-visible:z-10">
           <Button
             size="sm"
             variant="secondary"
-            className="extend-touch-target h-8 shadow-none md:h-7 md:text-[0.8rem]"
+            className="extend-touch-target h-8 shadow-none hover:bg-background/20 md:h-7 md:text-[0.8rem]"
             onClick={handleCopyPage}
           >
             {isCopied || isUrlCopied ? <Check /> : <Copy />}

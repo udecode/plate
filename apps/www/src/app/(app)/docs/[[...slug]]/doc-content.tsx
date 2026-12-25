@@ -5,7 +5,6 @@ import React from 'react';
 import type { TocItem } from '@/lib/toc';
 import type { RegistryItem } from 'shadcn/schema';
 
-import { IconArrowLeft, IconArrowRight } from '@tabler/icons-react';
 import { ExternalLinkIcon } from 'lucide-react';
 import Link from 'next/link';
 
@@ -15,12 +14,13 @@ import { DocsTableOfContents } from '@/components/docs-toc';
 import { ExperimentalBadge } from '@/components/experimental-badge';
 import { OpenInPlus } from '@/components/open-in-plus';
 import { badgeVariants } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { useLocale } from '@/hooks/useLocale';
 import { setActiveDocMarkdown } from '@/lib/docs-active-markdown';
 import { getDocTitle, getRegistryTitle } from '@/lib/registry-utils';
 import { cn } from '@/lib/utils';
 import { toLinkHref } from '@/lib/withLocale';
+
+import { NeighbourButton, NeighbourLink } from './doc-neighbours';
 
 export type DocContentDoc = {
   copyPage?: { markdown: string; product: string; url?: string };
@@ -51,86 +51,6 @@ const getItemVariant = (item: DocLink) => {
 
   return 'outline';
 };
-
-const NEIGHBOUR_DIRECTIONS = {
-  next: { Icon: IconArrowRight, label: 'Next', labelCn: '下一页' },
-  previous: { Icon: IconArrowLeft, label: 'Previous', labelCn: '上一页' },
-} as const;
-
-type NeighbourLinkProps = {
-  direction: keyof typeof NEIGHBOUR_DIRECTIONS;
-  href: string;
-  locale: 'cn' | 'en';
-  title?: string;
-};
-
-function NeighbourButton({
-  direction,
-  href,
-  locale,
-  title,
-}: NeighbourLinkProps) {
-  const { Icon, label, labelCn } = NEIGHBOUR_DIRECTIONS[direction];
-  const localizedLabel = locale === 'cn' ? labelCn : label;
-  const description = title
-    ? `${localizedLabel}: ${title}`
-    : locale === 'cn'
-      ? localizedLabel
-      : `${label} page`;
-
-  return (
-    <Button
-      asChild
-      className="extend-touch-target size-8 shadow-none md:size-7"
-      size="icon"
-      title={description}
-      variant="secondary"
-    >
-      <Link href={toLinkHref(href)}>
-        <Icon className="size-4" />
-        <span className="sr-only">{description}</span>
-      </Link>
-    </Button>
-  );
-}
-
-function NeighbourLink({ direction, href, locale, title }: NeighbourLinkProps) {
-  const { Icon, label, labelCn } = NEIGHBOUR_DIRECTIONS[direction];
-  const localizedLabel = locale === 'cn' ? labelCn : label;
-  const isNext = direction === 'next';
-
-  return (
-    <Link
-      className={cn(
-        'group -mx-2 flex min-h-11 max-w-[calc(100%+1rem)] min-w-0 flex-col justify-center gap-1.5 rounded-md px-2 py-1.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-        isNext
-          ? 'col-start-2 items-end justify-self-end text-right'
-          : 'items-start justify-self-start'
-      )}
-      href={toLinkHref(href)}
-    >
-      <span
-        className={cn(
-          'inline-flex items-center gap-1 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase',
-          isNext && 'flex-row-reverse'
-        )}
-      >
-        <Icon
-          className={cn(
-            'size-3.5 transition-transform motion-reduce:transition-none',
-            isNext
-              ? 'group-hover:translate-x-0.5'
-              : 'group-hover:-translate-x-0.5'
-          )}
-        />
-        {localizedLabel}
-      </span>
-      <span className="line-clamp-2 max-w-full text-sm leading-snug font-medium text-foreground/85 transition-colors [overflow-wrap:anywhere] group-hover:text-foreground sm:line-clamp-1">
-        {title}
-      </span>
-    </Link>
-  );
-}
 
 export function DocContent({
   category,
@@ -191,7 +111,6 @@ export function DocContent({
       data-slot="docs"
     >
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="h-(--top-spacing) shrink-0" />
         <article
           className={cn(
             'mx-auto flex w-full min-w-0 max-w-6xl flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:py-8 dark:text-foreground',
@@ -207,7 +126,7 @@ export function DocContent({
                   </h1>
                   {doc?.experimental && <ExperimentalBadge />}
                 </div>
-                <div className="docs-nav hidden shrink-0 items-center gap-1.5 pt-1 sm:flex">
+                <div className="docs-nav hidden shrink-0 items-center gap-1.5 pt-0.5 sm:flex md:pt-1">
                   {copyPage}
                   {previous?.href ? (
                     <NeighbourButton
@@ -342,7 +261,7 @@ export function DocContent({
       {showRightRail && (
         <aside
           className={cn(
-            'sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar',
+            'sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-10.5 pb-8 no-scrollbar',
             railClassName
           )}
         >

@@ -3,10 +3,7 @@
 import {
   ArrowUpRightIcon,
   CheckIcon,
-  GlobeIcon,
-  MonitorIcon,
   PlayIcon,
-  SmartphoneIcon,
   ZoomInIcon,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -26,157 +23,17 @@ import { cn } from '@/lib/utils';
 import { toLinkHref } from '@/lib/withLocale';
 
 import { HomeAppMark } from './home-apps';
+import { COPY, type TemplateActions } from './home-templates-copy';
 import { TemplateScreenshot } from './template-screenshot';
-
-const COPY = {
-  cn: {
-    agent: {
-      actions: [
-        { href: '/cn/docs/pro/templates', label: '模板文档' },
-        { href: '/cn/pricing?from=agent#pro-deliverables', label: 'Pro 定价' },
-      ],
-      features: [
-        'PromptEditor 富文本输入',
-        '实时文档、白板、手写与表格',
-        'Live Blocks 实时区块',
-        '沙箱化 MCP Apps',
-      ],
-      subtitle:
-        '基于 Next.js 16 和 AI SDK 的 Web 工作区。与智能体对话，直接编辑它生成的内容。',
-    },
-    earlyPreview: '早期预览',
-    inspectPhone: '查看 iPhone',
-    paper: {
-      actions: [
-        { href: '/cn/docs/pro/templates', label: '模板文档' },
-        { href: '/cn/pricing?from=paper#pro-deliverables', label: 'Pro 定价' },
-      ],
-      features: [
-        '原生 DOM 分页',
-        '标尺与页边距',
-        '多作者修订与评论',
-        'DOCX 往返与 PDF 导出',
-      ],
-      subtitle:
-        '在浏览器中起草、审阅和导出文档。编辑时就能看到每一页的打印效果。',
-    },
-    space: {
-      actions: [
-        { href: '/cn/docs/pro/templates', label: '模板文档' },
-        { href: '/cn/pricing?from=space#pro-deliverables', label: 'Pro 定价' },
-      ],
-      platforms: [
-        {
-          detail:
-            'TanStack Start 运行在 Cloudflare Workers 上，使用 D1 存储，借助 Durable Objects 实时同步。',
-          earlyPreview: false,
-          icon: GlobeIcon,
-          name: '网页端',
-        },
-        {
-          detail:
-            '基于 Electron 45.7 的轻量桌面包装器，封装已部署的 Space 网页端，支持原生菜单、@electron/fuses 与 space:// 深度链接。',
-          earlyPreview: true,
-          icon: MonitorIcon,
-          name: '桌面端',
-        },
-        {
-          detail:
-            '基于 Expo SDK 58 的 iOS 与 Android 伴随应用，内置离线 SQLite、Better Auth、Face ID 锁定、Durable Object 同步与离线 Plate WebView 编辑器。',
-          earlyPreview: true,
-          icon: SmartphoneIcon,
-          name: '移动端',
-        },
-      ],
-      phoneTitle: 'Plate Space · iPhone（早期预览）',
-      preview: '放大查看 Plate Space 的 iPhone 早期预览编辑器',
-      subtitle:
-        '网页端 AI 协作工作区，支持嵌套页面、数据库与实时同步；仓库同时包含早期预览版桌面端与移动端伴随应用。',
-    },
-    tryLive: '在线体验',
-    tryWeb: '体验网页版',
-  },
-  en: {
-    agent: {
-      actions: [
-        { href: '/docs/pro/templates', label: 'Template docs' },
-        { href: '/pricing?from=agent#pro-deliverables', label: 'Pro pricing' },
-      ],
-      features: [
-        'Rich PromptEditor input',
-        'Live docs, boards, ink & tables',
-        'Live Blocks',
-        'Sandboxed MCP Apps',
-      ],
-      subtitle:
-        'Chat with an agent and edit its work side by side in a web app built with Next.js 16 and AI SDK.',
-    },
-    earlyPreview: 'Early preview',
-    inspectPhone: 'Inspect',
-    paper: {
-      actions: [
-        { href: '/docs/pro/templates', label: 'Template docs' },
-        { href: '/pricing?from=paper#pro-deliverables', label: 'Pro pricing' },
-      ],
-      features: [
-        'Native DOM pagination',
-        'Ruler & page margins',
-        'Suggestions & comments',
-        'DOCX round-trip & PDF export',
-      ],
-      subtitle:
-        'Draft, review, and export documents in the browser. See how each page will print as you write.',
-    },
-    space: {
-      actions: [
-        { href: '/docs/pro/templates', label: 'Template docs' },
-        { href: '/pricing?from=space#pro-deliverables', label: 'Pro pricing' },
-      ],
-      platforms: [
-        {
-          detail:
-            'TanStack Start on Cloudflare Workers, with D1 storage and real-time sync via Durable Objects.',
-          earlyPreview: false,
-          icon: GlobeIcon,
-          name: 'Web',
-        },
-        {
-          detail:
-            'Thin Electron 45.7 wrapper around your deployed Space web app, with native menus, @electron/fuses, and space:// deep links.',
-          earlyPreview: true,
-          icon: MonitorIcon,
-          name: 'Desktop',
-        },
-        {
-          detail:
-            'Expo SDK 58 companion for iOS and Android with offline SQLite, Better Auth, Face ID lock, Durable Object sync, and a bundled Plate WebView editor.',
-          earlyPreview: true,
-          icon: SmartphoneIcon,
-          name: 'Mobile',
-        },
-      ],
-      phoneTitle: 'Plate Space · iPhone (Early preview)',
-      preview: 'Enlarge the Plate Space iPhone early preview editor',
-      subtitle:
-        'A web AI workspace for nested pages, databases, and real-time sync, with desktop and mobile companions in Early preview.',
-    },
-    tryLive: 'Try live',
-    tryWeb: 'Try web app',
-  },
-} as const;
 
 const ABSOLUTE_HREF_REGEX = /^https?:\/\//;
 const ALL_TEMPLATES: readonly TemplateAppId[] = ['space', 'paper', 'agent'];
 
-type TemplateActions = ReadonlyArray<{ href: string; label: string }>;
-
 function PhonePreview({
-  badgeLabel,
   dialogTitle,
   hintLabel,
   label,
 }: {
-  badgeLabel: string;
   dialogTitle: string;
   hintLabel: string;
   label: string;
@@ -191,12 +48,6 @@ function PhonePreview({
           title={label}
           type="button"
         >
-          <span
-            className="pointer-events-none absolute -top-3 right-1 z-10 hidden items-center rounded-full border border-border bg-background/95 px-2 py-0.5 text-xs leading-none font-medium whitespace-nowrap text-foreground shadow-xs sm:inline-flex"
-            data-slot="space-phone-early-preview-badge"
-          >
-            {badgeLabel}
-          </span>
           <span className="relative block overflow-hidden rounded-[18.2%/8.4%] bg-background">
             <TemplateScreenshot
               app="iphone"
@@ -322,7 +173,6 @@ export function HomeTemplatesPreview({
                   </button>
                   {space && (
                     <PhonePreview
-                      badgeLabel={copy.earlyPreview}
                       dialogTitle={copy.space.phoneTitle}
                       hintLabel={copy.inspectPhone}
                       label={copy.space.preview}
@@ -387,43 +237,45 @@ export function HomeTemplatesPreview({
                 </ul>
               )}
 
-              <div className="mt-auto flex min-w-0 flex-wrap gap-2 px-5 pt-5 pb-5 sm:px-6 sm:pb-6">
-                <Button
-                  className="rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4"
-                  onClick={() => launchLive(app)}
-                  size="sm"
-                  type="button"
-                >
-                  <PlayIcon className="size-3 fill-current" />
-                  {demoLabel}
-                </Button>
-                {appActions.map((action) => {
-                  const external = ABSOLUTE_HREF_REGEX.test(action.href);
+              <div className="@container mt-auto min-w-0 px-5 pt-5 pb-5 sm:px-6 sm:pb-6">
+                <div className="grid grid-cols-2 gap-2 @sm:flex">
+                  <Button
+                    className="col-span-2 rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4"
+                    onClick={() => launchLive(app)}
+                    size="sm"
+                    type="button"
+                  >
+                    <PlayIcon className="size-3 fill-current" />
+                    {demoLabel}
+                  </Button>
+                  {appActions.map((action) => {
+                    const external = ABSOLUTE_HREF_REGEX.test(action.href);
 
-                  return (
-                    <Button
-                      key={action.href}
-                      asChild
-                      className={cn(
-                        'rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4',
-                        external && 'max-[540px]:hidden'
-                      )}
-                      size="sm"
-                      variant="outline"
-                    >
-                      <Link
-                        href={toLinkHref(action.href)}
-                        rel={external ? 'noreferrer' : undefined}
-                        target={external ? '_blank' : undefined}
+                    return (
+                      <Button
+                        key={action.href}
+                        asChild
+                        className={cn(
+                          'rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4',
+                          external && 'max-[540px]:hidden'
+                        )}
+                        size="sm"
+                        variant="outline"
                       >
-                        {action.label}
-                        {external ? (
-                          <ArrowUpRightIcon className="size-3.5" />
-                        ) : null}
-                      </Link>
-                    </Button>
-                  );
-                })}
+                        <Link
+                          href={toLinkHref(action.href)}
+                          rel={external ? 'noreferrer' : undefined}
+                          target={external ? '_blank' : undefined}
+                        >
+                          {action.label}
+                          {external ? (
+                            <ArrowUpRightIcon className="size-3.5" />
+                          ) : null}
+                        </Link>
+                      </Button>
+                    );
+                  })}
+                </div>
               </div>
             </article>
           );

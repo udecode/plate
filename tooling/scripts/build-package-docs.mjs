@@ -389,9 +389,11 @@ const PACKAGE_DOCS_CACHE_VERSION = 'v1';
 const DOCS_RENDERER_FILES = [
   'tooling/scripts/build-package-docs.mjs',
   'tooling/scripts/docs-sources.mjs',
+  'apps/www/src/lib/docs-index-annotations.ts',
   'apps/www/src/lib/docs-markdown.ts',
   'apps/www/src/lib/docs-markdown-tokens.ts',
   'apps/www/src/lib/docs-reference-markdown.ts',
+  'apps/www/src/lib/docs-reference-types.ts',
   'apps/www/src/previews/manifest.ts',
 ];
 const DOCS_MANIFEST_FILES = [
