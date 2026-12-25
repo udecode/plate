@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.166
+
+### Patch Changes
+
+- [`ce9584c`](https://github.com/udecode/plate/commit/ce9584c36cf92f84188fe0e8c9588a3894046c82) by [@zbeyens](https://github.com/zbeyens) – Preserve the board viewport center when the board container resizes
+
 ## 54.0.0-beta.165
 
 ### Patch Changes

@@ -30,6 +30,7 @@
     "basic-styles-node-selection-marks",
     "blocks-voids-notion-parity",
     "board-api-export-fixes",
+    "board-camera-resize-center",
     "board-export-png-webkit-font-wait",
     "board-reveal-measure",
     "bookmark-split-dedup-and-jump",
