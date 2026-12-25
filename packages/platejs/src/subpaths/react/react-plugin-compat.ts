@@ -232,7 +232,8 @@ function buildReactFacets(
   opts: ReactPluginConfigOptions<any>,
   base: PluginHandle<any>,
   runtime?: ContentRuntime,
-  patch?: ReactPluginConfigOptions<any>
+  patch?: ReactPluginConfigOptions<any>,
+  defaults?: ReactPluginConfigOptions<any>
 ): Plugin[] {
   if (opts.enabled === false) {
     return [base.configure({ enabled: false } as any)];
@@ -280,7 +281,12 @@ function buildReactFacets(
         add(
           slotFacet,
           { component, name, pluginKey: key },
-          Boolean(isObj(patch?.slots) && name in patch.slots)
+          Boolean(
+            isObj(defaults?.slots) &&
+            name in defaults.slots &&
+            isObj(patch?.slots) &&
+            name in patch.slots
+          )
         );
       }
     }
@@ -415,7 +421,8 @@ function makeReactHandle<O extends object, S = Rec, V = Rec>(
     merged,
     base as PluginHandle<any>,
     resolvedRuntime,
-    patch
+    patch,
+    defaults
   ) as unknown as ReactPluginHandle<O, S, V>;
   const derive = (nextPatch: Cfg<O, S, V>) =>
     makeReactHandle(
