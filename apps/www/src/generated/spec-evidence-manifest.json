@@ -807,7 +807,7 @@
       ]
     },
     "collaboration": {
-      "count": 6,
+      "count": 9,
       "groups": [
         {
           "items": [
@@ -829,6 +829,10 @@
               "text": "Converges identical text and block structure when two connected peers type at different positions in the same paragraph"
             },
             {
+              "id": "COL-03",
+              "text": "Rebases concurrent offline edits from both peers cleanly onto server head on reconnect"
+            },
+            {
               "id": "COL-04",
               "text": "Undoes only peer A edits after peer B edits another paragraph"
             }
@@ -837,6 +841,14 @@
         },
         {
           "items": [
+            {
+              "id": "COL-09",
+              "text": "Enforces live SyncGrant downgrade to read-only and resumes syncing after upgrade back to edit"
+            },
+            {
+              "id": "COL-08",
+              "text": "Flushes a rapid burst of edits to room storage so a reloaded editor hydrates with zero lost trailing characters"
+            },
             {
               "id": "COL-06",
               "text": "Rebases local expanded selection and applies remote edits during Accepted and Proposed suggestion previews"
@@ -856,13 +868,17 @@
       ]
     },
     "comment": {
-      "count": 11,
+      "count": 14,
       "groups": [
         {
           "items": [
             {
               "id": "CMT-10",
               "text": "AI editor keeps Floating Discussion usable on narrow screens"
+            },
+            {
+              "id": "CMT-01",
+              "text": "Comment Enter submits once while Shift+Enter keeps a line break (px)"
             },
             {
               "id": "CMT-09",
@@ -875,6 +891,10 @@
             {
               "id": "CMT-04",
               "text": "Local comment creation shares document undo order and keeps composer history local"
+            },
+            {
+              "id": "CMT-08",
+              "text": "Resolved comments remain reachable through failed reopen, retry, and snapshot reload"
             }
           ],
           "title": "Comment"
@@ -896,6 +916,15 @@
             }
           ],
           "title": "Comment-focus-retention"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-11",
+              "text": "Read-only comment demo starts threads from its Comment button and guards dirty drafts on outside click"
+            }
+          ],
+          "title": "Comment-form-actions"
         },
         {
           "items": [
@@ -1302,7 +1331,7 @@
       ]
     },
     "dnd": {
-      "count": 13,
+      "count": 15,
       "groups": [
         {
           "items": [
@@ -1337,6 +1366,14 @@
         },
         {
           "items": [
+            {
+              "id": "DND-13",
+              "text": "Moves a block up through its handle actions"
+            },
+            {
+              "id": "DND-13",
+              "text": "Moves the block around the caret with the shortcut, undoes in one step, and keeps the caret"
+            },
             {
               "id": "DND-09",
               "text": "Multi-block selection duplicates and deletes all selected blocks together as one undoable unit"
@@ -1636,13 +1673,17 @@
       ]
     },
     "find": {
-      "count": 5,
+      "count": 13,
       "groups": [
         {
           "items": [
             {
               "id": "FND-01",
               "text": "Cmd+Shift+H opens Find and Replace on macOS without colliding with HighlightPlugin, while Ctrl+Shift+H toggles Highlight"
+            },
+            {
+              "id": "FND-01",
+              "text": "Desktop Find bar floats with zero layout shift, hides empty No results, toggles options, steps with Enter/Shift+Enter, replaces with single undo, activates on click, and selects match on Escape"
             }
           ],
           "title": "Find-replace-ux"
@@ -1651,10 +1692,27 @@
           "items": [
             {
               "id": "FND-04",
+              "text": "Lint:applies a fix as one undo step after earlier typing"
+            },
+            {
+              "id": "FND-04",
+              "text": "Lint:fixes from the caret popover, moves to the next finding and keeps typing"
+            },
+            {
+              "id": "FND-04",
               "text": "Lint:selects the next and previous finding with F8 and Shift+F8, wrapping"
             }
           ],
           "title": "Lint"
+        },
+        {
+          "items": [
+            {
+              "id": "FND-03",
+              "text": "TOC jump scrolls outer docs page below sticky header when scrolled past editor top"
+            }
+          ],
+          "title": "Navigation feedback px"
         },
         {
           "items": [
@@ -1672,8 +1730,29 @@
         {
           "items": [
             {
+              "id": "FND-01",
+              "text": "Auto-unfolds a folded heading section when FindKit searches for text inside it on /view/find-demo"
+            },
+            {
+              "id": "FND-06",
+              "text": "Folds and unfolds heading sections from TOC, placeholder pill, and nested TOC jump on /docs/toc"
+            },
+            {
+              "id": "FND-06",
+              "text": "Hoists a heading section with live breadcrumbs, persists edits, and unhoists cleanly on /docs/toc"
+            }
+          ],
+          "title": "TOC #42 outline folding, hoisting, and search auto-unfold"
+        },
+        {
+          "items": [
+            {
               "id": "FND-03",
               "text": "Clicking a non-main Document Tabs outline heading scrolls, flashes, and marks it active"
+            },
+            {
+              "id": "FND-03",
+              "text": "Typing immediately after inserting /toc lands text in the next paragraph"
             }
           ],
           "title": "Toc-navigation-and-insert"

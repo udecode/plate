@@ -1645,7 +1645,7 @@ export function createSyncCapability(
           };
         },
         getRevision: () => state.revision,
-        isReadOnly: () => state.readOnly,
+        isReadOnly: () => state.readOnly || syncStatus.access === 'read',
         kept: (): readonly SyncKeptItem[] => cachedKept,
         mergeOfflineBranch: async (remoteDag, mergeOptions) => {
           const currentDoc = host.getValue();
@@ -2835,8 +2835,15 @@ export function createSyncCapability(
             draft.meta.origin === 'sync:remote' && activeRemoteApply !== null;
           const isTrustedInit =
             draft.meta.origin === 'editor:init' && isTrustedEditorInit(host);
-          if (state.readOnly && !isTrustedRemote && !isTrustedInit) {
-            return { allow: false, reason: 'sync-read-only' };
+          const isReadOnlyGrant =
+            state.readOnly || syncStatus.access === 'read';
+          if (isReadOnlyGrant && !isTrustedRemote && !isTrustedInit) {
+            const hasDocMutation = draft.steps.some(
+              (step) => step.kind !== 'setSelection'
+            );
+            if (hasDocMutation || state.readOnly) {
+              return { allow: false, reason: 'sync-read-only' };
+            }
           }
           return { allow: true };
         },
