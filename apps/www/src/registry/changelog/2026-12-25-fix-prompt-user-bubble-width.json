@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-fix-prompt-user-bubble-width",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-25-fix-prompt-user-bubble-width.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-25",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Resolve prompt user chat bubble max-width against full row width",
+  "targets": [
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-context.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-defaults.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-messages.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-editor-prompt-resolve-user-chat-bubble-210932fc",
+      "kind": "fix",
+      "summary": "Resolve prompt user chat bubble max-width against full row width",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-prompt"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-25",
+          "entry": "2026-12-25-fix-prompt-user-bubble-width",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

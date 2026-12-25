@@ -98,9 +98,9 @@ export function PromptMessageList({
           ) : (
             <li
               key={message.id}
-              className="flex flex-col items-end gap-1.5 self-end"
+              className="flex w-full min-w-0 flex-col items-end gap-1.5"
             >
-              <div className="max-w-[85%] rounded-xl rounded-ee-sm bg-muted px-3.5 py-2 leading-6 whitespace-pre-wrap text-foreground">
+              <div className="max-w-[85%] min-w-0 rounded-xl rounded-ee-sm bg-muted px-3.5 py-2 leading-6 wrap-break-word whitespace-pre-wrap text-foreground">
                 <PromptMessageContent
                   inline
                   mentionClassName="mx-0 me-0.5 rounded-md border border-border/70 bg-background/90 px-1.5 py-0.5 text-xs shadow-none"
