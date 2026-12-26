@@ -23,7 +23,7 @@ export type MountScrollIntoViewOptions =
     };
 
 const hasOverflow = (el: HTMLElement | null | undefined): el is HTMLElement =>
-  Boolean(el && el.scrollHeight > el.clientHeight + 1);
+  !!el && el.scrollHeight > el.clientHeight + 1;
 
 export const SCROLL_Y = /^(auto|scroll|overlay)$/;
 
@@ -69,11 +69,11 @@ export function scrollTargetIntoView(
 ) {
   const {
     behavior = 'auto',
-    block = options === true ? 'start' : 'nearest',
+    block = 'nearest',
     inline,
     scrollMargin,
     scrollMode,
-  } = options === true ? {} : options;
+  } = options === true ? { block: 'start' as const } : options;
   const el =
     'startContainer' in target ? target.startContainer.parentElement : target;
   if (!el) return;
@@ -93,8 +93,8 @@ export function scrollTargetIntoView(
   let mode = block;
 
   const step = (cur: HTMLElement, low: number, high: number) => {
-    const start = top - low;
-    const end = bottom - high;
+    const start = Math.floor(top - low);
+    const end = Math.ceil(bottom - high);
     if (scrollMode !== 'if-needed' || start < 0 || end > 0) {
       const delta =
         mode === 'start'
@@ -156,9 +156,10 @@ export const scrollCaretIntoVisualViewportHelper = (
 ): void => {
   const win = editable.ownerDocument.defaultView;
   const rect = win && getCaretViewportRect(editable);
-  const vv = win?.visualViewport;
-  const height = vv?.height ?? win?.innerHeight ?? 0;
-  if (!rect || height <= 0) return;
+  if (!rect) return;
+  const vv = win.visualViewport;
+  const height = vv?.height ?? win.innerHeight;
+  if (height <= 0) return;
   let rem = caretDelta(rect, vv?.offsetTop ?? 0, height, marginPx);
   const apply = (el: HTMLElement) => {
     const prev = el.scrollTop;
