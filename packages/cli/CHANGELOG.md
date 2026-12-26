@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.177
+
+### Patch Changes
+
+- [`6488f3e`](https://github.com/udecode/plate/commit/6488f3ec1f51cfba0f30cd5c9d08d74f11784692) by [@zbeyens](https://github.com/zbeyens) – Fix `v53-to-v54` codemod rewrites and diagnostics surfaced by real v53 apps: rename re-exported local identifiers (`export { FindReplacePlugin }`), map `platejs/static#serializeHtml` to `renderStaticHtml` and `createStaticEditor` to `createEditor`, map `deserializeMd` to `markdownDeserialize`, stop rewriting `toPlatePlugin` to `nodeView` or non-Plate `.withComponent()` calls, strip `useEditor<T>()` type arguments, and flag `useEditorSelector(fn, [])`, `editor.getType()`, and missing removed v53 exports.
+
 ## 54.0.0-beta.176
 
 ## 54.0.0-beta.175
