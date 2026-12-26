@@ -12,13 +12,18 @@ import type {
 
 export type PromptChatMessage = Readonly<{
   attachments?: readonly string[];
+  caption?: string;
   id: string;
   role: 'assistant' | 'user';
   text: string;
 }>;
 
 /** A one-click starter prompt shown above the composer. */
-export type PromptSuggestion = Readonly<{ label: string; prompt: string }>;
+export type PromptSuggestion = Readonly<{
+  label: string;
+  prompt: string;
+  sampleReply?: string;
+}>;
 
 /** A card in the context rail (desktop) and context sheet (mobile). */
 export type PromptContextItem = Readonly<{
@@ -176,18 +181,27 @@ export const DEFAULT_INITIAL_VALUE = [
   ' and list any other status codes we leak.',
 ].join('');
 
+export const DEFAULT_INITIAL_SAMPLE_REPLY =
+  'Added regression tests in src/lib/auth.test.ts covering expired tokens (401 + Set-Cookie: sid=; Max-Age=0) and tampered cookies (401 before db.find).\n\nOther leaked status codes: refresh() returns 500 when the signing secret is missing from env (should fail at startup).';
+
 export const DEFAULT_SUGGESTIONS: readonly PromptSuggestion[] = [
   {
     label: 'Write tests',
     prompt: 'Write regression tests for the expired-session path.',
+    sampleReply:
+      'Drafted 2 regression cases for src/lib/auth.ts: expired sid cookie returns 401 with Max-Age=0, and missing refreshToken returns 401 without hitting db.find.',
   },
   {
     label: 'Trace refresh',
     prompt: 'Trace the token refresh flow step by step.',
+    sampleReply:
+      '1. readCookie(req, "sid") extracts the token.\n2. verifySig(token) validates the HMAC before any DB read.\n3. db.find(token) loads the session row; missing refreshToken clears sid and returns 401.',
   },
   {
     label: 'Audit cookies',
     prompt: 'List every Set-Cookie header the refresh route sends.',
+    sampleReply:
+      'Refresh route writes sid on 200 (HttpOnly; Secure; SameSite=Lax; Max-Age=604800) and should clear sid on 401 (Max-Age=0) instead of sending an empty value.',
   },
 ];
 

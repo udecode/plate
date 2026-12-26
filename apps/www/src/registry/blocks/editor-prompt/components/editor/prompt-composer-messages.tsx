@@ -20,6 +20,9 @@ import type {
   PromptSuggestion,
 } from './prompt-composer-defaults';
 
+export const SAMPLE_REPLY_CAPTION =
+  'Sample reply · Wire onSubmitPrompt to connect your model endpoint.';
+
 /** Builds the default demo reply summarizing mentions, cites, and attachments. */
 export function buildSimulatedPromptReply(
   message: string,
@@ -50,6 +53,40 @@ export function buildSimulatedPromptReply(
     summaryParts.length > 0 ? ` (${summaryParts.join(' · ')})` : '';
 
   return `Prompt received${details}. Wire onSubmitPrompt to connect your model endpoint.`;
+}
+
+/** Matches preloaded draft or suggestion chips to sample replies; falls back to the stub for free-form prompts. */
+export function resolveSimulatedPromptReply({
+  files,
+  initialSampleReply,
+  initialValue,
+  message,
+  suggestions,
+}: {
+  files: readonly File[];
+  initialSampleReply?: string;
+  initialValue: string;
+  message: string;
+  suggestions: readonly PromptSuggestion[];
+}): { caption?: string; text: string } {
+  const normalized = message.trim();
+
+  if (initialSampleReply && normalized === initialValue.trim()) {
+    return { caption: SAMPLE_REPLY_CAPTION, text: initialSampleReply };
+  }
+
+  const matchedSuggestion = suggestions.find(
+    (suggestion) =>
+      suggestion.sampleReply && suggestion.prompt.trim() === normalized
+  );
+  if (matchedSuggestion?.sampleReply) {
+    return {
+      caption: SAMPLE_REPLY_CAPTION,
+      text: matchedSuggestion.sampleReply,
+    };
+  }
+
+  return { text: buildSimulatedPromptReply(message, files) };
 }
 
 /** Transcript message list rendered above `PromptComposer`'s input form. */
@@ -92,7 +129,12 @@ export function PromptMessageList({
                 />
               </div>
               <div className="min-w-0 flex-1 rounded-xl border bg-card px-3.5 py-2.5 leading-6 text-card-foreground shadow-2xs">
-                {message.text}
+                <p className="whitespace-pre-wrap">{message.text}</p>
+                {message.caption ? (
+                  <p className="mt-2 border-t pt-1.5 text-xs leading-4 text-muted-foreground">
+                    {message.caption}
+                  </p>
+                ) : null}
               </div>
             </li>
           ) : (

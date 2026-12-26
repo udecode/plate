@@ -186,6 +186,7 @@ export function HomePromptView() {
         contextItems={PROMPT_CONTRACT_CONTEXT}
         initialFiles={files}
         initialMessages={messages}
+        initialSampleReply={HOME_PROMPT.initialSampleReply}
         initialValue={HOME_PROMPT_DRAFT}
         items={PROMPT_CONTRACT_ITEMS}
         skills={PROMPT_CONTRACT_SKILLS}

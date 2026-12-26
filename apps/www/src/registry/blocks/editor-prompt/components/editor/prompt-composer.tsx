@@ -9,7 +9,7 @@ import {
   PlusIcon,
   ZapIcon,
 } from 'lucide-react';
-import { parsePromptMessage, type PromptEditorItem } from 'platejs/ai/prompt';
+import type { PromptEditorItem } from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import {
@@ -45,13 +45,14 @@ import { useBottomPin } from '@/registry/hooks/use-bottom-pin';
 
 import {
   PromptContextPanels,
-  resolveActiveContextItems,
+  resolveDisplayedPromptContext,
 } from './prompt-composer-context';
 import {
   DEFAULT_COMMANDS,
   DEFAULT_CONTEXT_FOOTER,
   DEFAULT_CONTEXT_ITEMS,
   DEFAULT_INITIAL_FILES,
+  DEFAULT_INITIAL_SAMPLE_REPLY,
   DEFAULT_INITIAL_VALUE,
   DEFAULT_ITEMS,
   DEFAULT_MESSAGES,
@@ -62,10 +63,10 @@ import {
   type PromptSuggestion,
 } from './prompt-composer-defaults';
 import {
-  buildSimulatedPromptReply,
   PromptComposerKbd,
   PromptMessageList,
   PromptSuggestionsStrip,
+  resolveSimulatedPromptReply,
 } from './prompt-composer-messages';
 
 export type { PromptChatMessage, PromptContextItem, PromptSuggestion };
@@ -95,6 +96,7 @@ export function PromptComposer({
   defaultContextOpen = true,
   initialFiles = DEFAULT_INITIAL_FILES,
   initialMessages = DEFAULT_MESSAGES,
+  initialSampleReply = DEFAULT_INITIAL_SAMPLE_REPLY,
   initialValue = DEFAULT_INITIAL_VALUE,
   items,
   mobilePlaceholder = 'Ask anything, @ for context',
@@ -116,6 +118,8 @@ export function PromptComposer({
   /** Files attached to the first draft. */
   initialFiles?: readonly File[];
   initialMessages?: readonly PromptChatMessage[];
+  /** Sample reply shown when sending `initialValue` without `onSubmitPrompt`. */
+  initialSampleReply?: string;
   /** First draft, in the `<mention>` and `<cite>` message format. */
   initialValue?: string;
   /** Flat grouped `@` context items (used by default when `sources` is omitted). */
@@ -144,6 +148,10 @@ export function PromptComposer({
   const [status, setStatus] = React.useState<'ready' | 'streaming'>('ready');
   const [contextOpen, setContextOpen] = React.useState(defaultContextOpen);
   const [contextSheetOpen, setContextSheetOpen] = React.useState(false);
+  const [lastSent, setLastSent] = React.useState<{
+    files: readonly File[];
+    text: string;
+  } | null>(null);
   const timerRef = React.useRef<number | null>(null);
   const editorRef = React.useRef<PromptEditorHandle>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -182,6 +190,7 @@ export function PromptComposer({
 
       const itemFiles = promptAttachmentFiles(item.attachments);
 
+      setLastSent({ files: itemFiles, text: item.message });
       pinToBottom();
       setMessages((current) => [
         ...current,
@@ -214,12 +223,20 @@ export function PromptComposer({
 
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
+        const simulated = resolveSimulatedPromptReply({
+          files: itemFiles,
+          initialSampleReply,
+          initialValue,
+          message: item.message,
+          suggestions,
+        });
         setMessages((current) => [
           ...current,
           {
+            caption: simulated.caption,
             id: createMessageId('a'),
             role: 'assistant',
-            text: buildSimulatedPromptReply(item.message, itemFiles),
+            text: simulated.text,
           },
         ]);
         setStatus('ready');
@@ -228,16 +245,15 @@ export function PromptComposer({
   });
 
   const hasContext = contextItems.length > 0;
-  const hasActiveSkill = parsePromptMessage(composer.draft).some(
-    (part) => part.type === 'mention' && part.kind === 'skill'
-  );
-  const activeContextItems = resolveActiveContextItems({
+  const displayedContext = resolveDisplayedPromptContext({
     contextItems,
+    contextTitle,
     draftFiles: composer.files,
     draftText: composer.draft,
     initialFiles,
     initialValue,
     items: resolvedItems,
+    lastSent,
     sources,
   });
 
@@ -398,8 +414,10 @@ export function PromptComposer({
                   {hasContext ? (
                     <button
                       aria-label={
-                        activeContextItems.length > 0
-                          ? `Show context (${activeContextItems.length})`
+                        displayedContext.items.length > 0
+                          ? displayedContext.showingLastSent
+                            ? `Show context used in last prompt (${displayedContext.items.length})`
+                            : `Show context (${displayedContext.items.length})`
                           : 'Show context'
                       }
                       className={cn(
@@ -418,9 +436,9 @@ export function PromptComposer({
                     >
                       <FileTextIcon className="size-3.5 text-muted-foreground" />
                       Context
-                      {activeContextItems.length > 0 ? (
+                      {displayedContext.items.length > 0 ? (
                         <span className="text-muted-foreground tabular-nums">
-                          {activeContextItems.length}
+                          {displayedContext.items.length}
                         </span>
                       ) : null}
                     </button>
@@ -457,12 +475,13 @@ export function PromptComposer({
 
       {hasContext ? (
         <PromptContextPanels
+          contextDescription={displayedContext.description}
           contextFooter={contextFooter}
           contextOpen={contextOpen}
           contextSheetOpen={contextSheetOpen}
-          contextTitle={contextTitle}
-          hasActiveSkill={hasActiveSkill}
-          items={activeContextItems}
+          contextTitle={displayedContext.title}
+          hasActiveSkill={displayedContext.hasActiveSkill}
+          items={displayedContext.items}
           onCloseDesktop={() => setContextOpen(false)}
           onSheetOpenChange={setContextSheetOpen}
         />

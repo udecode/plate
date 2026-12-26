@@ -182,6 +182,69 @@ export function resolveActiveContextItems({
   return [...keptItems, ...dynamicItems];
 }
 
+/** Shows draft context while composing, falling back to the last sent prompt's context so the rail stays consistent with the chat. */
+export function resolveDisplayedPromptContext({
+  contextItems,
+  contextTitle,
+  draftFiles,
+  draftText,
+  initialFiles,
+  initialValue,
+  items,
+  lastSent,
+  sources,
+}: {
+  contextItems: readonly PromptContextItem[];
+  contextTitle: string;
+  draftFiles: readonly File[];
+  draftText: string;
+  initialFiles: readonly File[];
+  initialValue: string;
+  items?: readonly PromptEditorItem[];
+  lastSent: { files: readonly File[]; text: string } | null;
+  sources?: readonly PromptContextSource[];
+}) {
+  const draftContextItems = resolveActiveContextItems({
+    contextItems,
+    draftFiles,
+    draftText,
+    initialFiles,
+    initialValue,
+    items,
+    sources,
+  });
+  const lastSentContextItems = lastSent
+    ? resolveActiveContextItems({
+        contextItems,
+        draftFiles: lastSent.files,
+        draftText: lastSent.text,
+        initialFiles,
+        initialValue,
+        items,
+        sources,
+      })
+    : [];
+  const showingLastSent =
+    draftContextItems.length === 0 && lastSentContextItems.length > 0;
+  const activeContextItems = showingLastSent
+    ? lastSentContextItems
+    : draftContextItems;
+  const sourceText = showingLastSent ? (lastSent?.text ?? '') : draftText;
+  const hasActiveSkill = parsePromptMessage(sourceText).some(
+    (part) => part.type === 'mention' && part.kind === 'skill'
+  );
+
+  return {
+    description: showingLastSent
+      ? 'Files, citations, and attachments used in the last prompt.'
+      : 'Files, citations, and attachments the prompt will send.',
+    hasActiveSkill,
+    items: activeContextItems,
+    showingLastSent,
+    title: showingLastSent ? 'Used in last prompt' : contextTitle,
+  };
+}
+
 export function ContextCard({ item }: { item: PromptContextItem }) {
   return (
     <section
@@ -216,6 +279,7 @@ export function ContextCard({ item }: { item: PromptContextItem }) {
 
 /** Desktop context rail and mobile context sheet paired with `PromptComposer`. */
 export function PromptContextPanels({
+  contextDescription = 'Files, citations, and attachments the prompt will send.',
   contextFooter,
   contextOpen,
   contextSheetOpen,
@@ -225,6 +289,7 @@ export function PromptContextPanels({
   onCloseDesktop,
   onSheetOpenChange,
 }: {
+  contextDescription?: string;
   contextFooter?: React.ReactNode;
   contextOpen: boolean;
   contextSheetOpen: boolean;
@@ -300,7 +365,7 @@ export function PromptContextPanels({
           <SheetHeader className="flex-row items-center justify-between border-b px-3.5 py-2.5">
             <SheetTitle className="text-sm">{contextTitle}</SheetTitle>
             <SheetDescription className="sr-only">
-              Files, citations, and attachments the prompt will send.
+              {contextDescription}
             </SheetDescription>
             <SheetClose
               aria-label="Close context"

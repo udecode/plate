@@ -38,23 +38,33 @@ export const HOME_PROMPT = {
   citeLabel: '72-hour notice',
   citeText: 'omits the 72-hour breach notice',
   file: { label: 'msa-v4.docx', ref: 'file:contracts/msa-v4.docx' },
+  initialSampleReply:
+    'Section 9.4 (Breach Notice). Provider will notify Customer within 72 hours of confirming a Security Incident affecting Customer Data, including scope and remediation steps.\n\nControl: SOC 2 CC7.4 / IR-4 (72-hour breach notice).',
   skill: 'compliance',
   suggestions: [
     {
       label: 'Summarize deviations',
-      prompt: 'Summarize every deviation from the playbook in one table.',
+      prompt: 'Summarize every deviation from the playbook.',
+      sampleReply:
+        '3 deviations from playbooks/liability.md:\n• §8.2 Liability cap: $250,000 fixed (standard: 12 months of fees; fallback: 24 months)\n• §9.4 Breach notice: omitted (standard: 72 hours; fallback: 48 hours)\n• §12.1 Auto-renewal: 24 months (standard: 12 months)',
     },
     {
       label: 'Draft redline',
       prompt: 'Draft the redline for Section 8.2 as a tracked suggestion.',
+      sampleReply:
+        'Staged tracked suggestion on §8.2 in msa-v4.docx: replace "$250,000" with "the Fees paid or payable in the twelve (12) months preceding the claim" per playbooks/liability.md.',
     },
     {
       label: 'Cite SOC 2',
       prompt: 'Cite the SOC 2 control behind each change.',
+      sampleReply:
+        '• §8.2 Liability cap: commercial playbook (no SOC 2 control)\n• §9.4 Breach notice (72h): SOC 2 CC7.4 & IR-4 incident notification\n• §8.3 Data breach super-cap: SOC 2 CC6.1 / DPA Exhibit C',
     },
     {
       label: 'Export DOCX',
       prompt: 'Export the accepted redline to Word with tracked changes.',
+      sampleReply:
+        'Ready to export msa-v4.docx with 2 tracked suggestions (§8.2 cap, §9.4 breach notice) preserved as Word revisions.',
     },
   ],
   tail: ' and cite the control.',
