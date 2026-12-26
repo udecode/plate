@@ -1,5 +1,20 @@
 # platejs
 
+## 54.0.0-beta.171
+
+### Patch Changes
+
+- [`da00095`](https://github.com/udecode/plate/commit/da000953a19008f450eae37df7b82b42fe6c5c6d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix focus detection in closed Shadow DOM hosts, nested controls, and custom caret overlays
+  - Fix owned block-void widget content classification inside foreign widget surfaces
+  - Preserve pagination page gaps and virtualized block positioning across DOM redraws and selection highlight changes
+  - Fix cross-realm pointer drag checks and multi-root decorator refresh targeting
+
+- [`273e6c7`](https://github.com/udecode/plate/commit/273e6c76e3eb340d02048fcf2d6bf909c8b763d8) by [@zbeyens](https://github.com/zbeyens) –
+  - Enforce `access: 'none'` grants in `syncDecide` and prevent `suggest` actions from overwriting document prose via `previewDocuments` when step replay is unavailable.
+  - Refresh stampless external-store snapshots on subscribe attachment, subscribe `usePageBox({ pageIndex: 'active' })` to selection changes, ignore unrelated sibling scroll events in `usePageBox`, preserve existing `EditorRoot` presentation bindings across sibling roots, and guard `useWorkspaceQuery` against stale async responses and circular or `BigInt` query specs.
+
 ## 54.0.0-beta.170
 
 ## 54.0.0-beta.169
