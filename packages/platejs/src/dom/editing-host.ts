@@ -1,16 +1,6 @@
 import type { NodeKey } from '../core';
 import { FORM_CONTROL_TAGS } from './composing-key';
-import {
-  ATTR_CE,
-  ATTR_FOREIGN,
-  ATTR_WIDGET_CONTENT,
-  ATTR_WIDGET_KEY,
-  ATTR_WIDGET_PORTAL,
-  elOf,
-  getAttr,
-  hasAttr,
-  syncAttr,
-} from './dom-tree';
+import * as DT from './dom-tree';
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry, WidgetHoleInfo } from './types';
 
@@ -41,9 +31,11 @@ export const isInsideNonEditableDescendant = (
   editable: HTMLElement,
   active: Element
 ): boolean => {
-  const ce = active.closest(`[${ATTR_CE}]`);
+  const ce = active.closest(`[${DT.ATTR_CE}]`);
   return Boolean(
-    ce && ce !== editable && getAttr(ce, ATTR_CE)?.toLowerCase() === 'false'
+    ce &&
+    ce !== editable &&
+    DT.getAttr(ce, DT.ATTR_CE)?.toLowerCase() === 'false'
   );
 };
 
@@ -52,8 +44,10 @@ export function isOwnedBlockVoidContentNode(
   node: Node,
   foreignSurfaces?: ForeignSurfaceRegistry
 ): boolean {
-  const el = editable.contains(node) ? elOf(node) : null;
-  const content = el?.closest<HTMLElement>(`[${ATTR_WIDGET_CONTENT}="true"]`);
+  const el = editable.contains(node) ? DT.elOf(node) : null;
+  const content = el?.closest<HTMLElement>(
+    `[${DT.ATTR_WIDGET_CONTENT}="true"]`
+  );
   const voidHost = content?.closest<HTMLElement>('[data-editor-void="true"]');
   if (!content || !voidHost || !editable.contains(voidHost)) return false;
   for (
@@ -62,10 +56,10 @@ export function isOwnedBlockVoidContentNode(
     cur = cur.parentElement
   ) {
     if (
-      hasAttr(cur, 'data-editor-root') ||
-      getAttr(cur, ATTR_EDITOR) === 'true' ||
+      DT.hasAttr(cur, 'data-editor-root') ||
+      DT.getAttr(cur, ATTR_EDITOR) === 'true' ||
       FORM_CONTROL_TAGS.has(cur.tagName) ||
-      (!reached && hasAttr(cur, ATTR_FOREIGN))
+      (!reached && DT.hasAttr(cur, DT.ATTR_FOREIGN))
     ) {
       return false;
     }
@@ -86,7 +80,7 @@ export function classifyEditableTarget(
   foreignSurfaces?: ForeignSurfaceRegistry
 ): EditableTargetKind {
   if (target === editable) return 'editable';
-  const el = elOf(target);
+  const el = DT.elOf(target);
   if (!el || !editable.contains(el)) return 'outside';
   let ctrl = false;
   let ceState: -1 | 0 | 1 = 0;
@@ -96,17 +90,17 @@ export function classifyEditableTarget(
     cur && cur !== editable;
     cur = cur.parentElement
   ) {
-    if (getAttr(cur, ATTR_EDITOR) === 'true') return 'nested-editor';
-    if (hasAttr(cur, ATTR_FOREIGN)) sawForeign = true;
+    if (DT.getAttr(cur, ATTR_EDITOR) === 'true') return 'nested-editor';
+    if (DT.hasAttr(cur, DT.ATTR_FOREIGN)) sawForeign = true;
     if (
       FORM_CONTROL_TAGS.has(cur.tagName) ||
       cur.tagName === 'BUTTON' ||
-      getAttr(cur, 'role') === 'button'
+      DT.getAttr(cur, 'role') === 'button'
     ) {
       ctrl = true;
     }
     if (!ceState) {
-      const ce = getAttr(cur, ATTR_CE)?.toLowerCase();
+      const ce = DT.getAttr(cur, DT.ATTR_CE)?.toLowerCase();
       if (ce === 'false') ceState = -1;
       else if (ce === 'true' || ce === '') ceState = 1;
     }
@@ -153,15 +147,17 @@ function invertNonEditableAncestor(
   ancestor: HTMLElement,
   contentEl: HTMLElement
 ): void {
-  if (getAttr(ancestor, 'data-editor-void') === 'true') return;
-  ancestor.removeAttribute(ATTR_CE);
+  if (DT.getAttr(ancestor, 'data-editor-void') === 'true') return;
+  ancestor.removeAttribute(DT.ATTR_CE);
   for (const sibling of [...ancestor.childNodes]) {
     if (sibling === contentEl || sibling.contains(contentEl)) continue;
     if (sibling instanceof HTMLElement) {
-      if (!hasAttr(sibling, ATTR_CE)) sibling.setAttribute(ATTR_CE, 'false');
+      if (!DT.hasAttr(sibling, DT.ATTR_CE)) {
+        sibling.setAttribute(DT.ATTR_CE, 'false');
+      }
     } else if (sibling.nodeType === 3 && sibling.textContent?.trim()) {
       const wrap = ancestor.ownerDocument.createElement('span');
-      wrap.setAttribute(ATTR_CE, 'false');
+      wrap.setAttribute(DT.ATTR_CE, 'false');
       wrap.setAttribute('data-editor-chrome-wrap', 'true');
       sibling.before(wrap);
       wrap.append(sibling);
@@ -178,13 +174,13 @@ const invertFalseAncestors = (
   for (let cur = start; cur && cur !== stop; cur = cur.parentElement) {
     if (
       stopAtRoot &&
-      (hasAttr(cur, 'data-editor-root') ||
-        hasAttr(cur, 'data-editor-content-root-key') ||
-        getAttr(cur, 'data-editor-void') === 'true')
+      (DT.hasAttr(cur, 'data-editor-root') ||
+        DT.hasAttr(cur, 'data-editor-content-root-key') ||
+        DT.getAttr(cur, 'data-editor-void') === 'true')
     ) {
       break;
     }
-    if (getAttr(cur, ATTR_CE) === 'false') {
+    if (DT.getAttr(cur, DT.ATTR_CE) === 'false') {
       invertNonEditableAncestor(cur, contentEl);
     }
   }
@@ -213,8 +209,8 @@ export function invertWidgetChromeEditable(
     contentDOM,
     true
   );
-  if (getAttr(contentDOM, ATTR_CE) === 'true') {
-    contentDOM.removeAttribute(ATTR_CE);
+  if (DT.getAttr(contentDOM, DT.ATTR_CE) === 'true') {
+    contentDOM.removeAttribute(DT.ATTR_CE);
   }
 }
 
@@ -225,8 +221,8 @@ export function syncContentDOMEditable(
   readOnly: boolean
 ): void {
   if (readOnly) {
-    if (getAttr(contentDOM, ATTR_CE) === 'true') {
-      contentDOM.removeAttribute(ATTR_CE);
+    if (DT.getAttr(contentDOM, DT.ATTR_CE) === 'true') {
+      contentDOM.removeAttribute(DT.ATTR_CE);
     }
     return;
   }
@@ -253,10 +249,10 @@ export function syncWidgetContentReadOnly(
     return;
   }
   for (const el of editable.querySelectorAll<HTMLElement>(
-    `[${ATTR_WIDGET_CONTENT}="true"]`
+    `[${DT.ATTR_WIDGET_CONTENT}="true"]`
   )) {
     const parent = el.parentElement;
-    const blocker = parent?.closest(`[${ATTR_FOREIGN}],[data-editor-root]`);
+    const blocker = parent?.closest(`[${DT.ATTR_FOREIGN}],[data-editor-root]`);
     if (
       !parent ||
       (blocker && blocker !== editable && editable.contains(blocker))
@@ -265,18 +261,18 @@ export function syncWidgetContentReadOnly(
     }
     if (onStaticPortal) {
       const staticPortal = el
-        .closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`)
+        .closest<HTMLElement>(`[${DT.ATTR_WIDGET_KEY}]`)
         ?.querySelector<HTMLElement>(
-          `:scope > [${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`
+          `:scope > [${DT.ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`
         );
       if (staticPortal && onStaticPortal(staticPortal, el, readOnly)) continue;
     }
     const inlineVoid =
-      getAttr(parent, 'data-editor-void') === 'true' &&
-      (hasAttr(parent, 'data-editor-inline') || el.tagName === 'SPAN');
+      DT.getAttr(parent, 'data-editor-void') === 'true' &&
+      (DT.hasAttr(parent, 'data-editor-inline') || el.tagName === 'SPAN');
     if (!inlineVoid && !readOnly) {
       invertFalseAncestors(parent, editable, el, false);
     }
-    syncAttr(el, ATTR_CE, inlineVoid || readOnly ? 'false' : null);
+    DT.syncAttr(el, DT.ATTR_CE, inlineVoid || readOnly ? 'false' : null);
   }
 }

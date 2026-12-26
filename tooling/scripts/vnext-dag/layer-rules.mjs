@@ -14,7 +14,10 @@ export const CORE_LEAVES = new Set([
   'html/html-scan',
   'html/html-dom.internal',
   'html/core-html',
+  'html/core-html.attrs.internal',
+  'html/core-html.leaf.internal',
   'html/html-parse',
+  'html/html-parse.rules.internal',
   'html/static-html',
 ]);
 

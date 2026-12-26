@@ -1,25 +1,6 @@
-import {
-  definePlugin,
-  type Editor,
-  getPluginStore,
-  hasPlugin,
-  mapSelection,
-  type Path,
-  pathEquals,
-  pluginStoreFacet,
-  type Point,
-  provide,
-  scrollEditorIntoView,
-  type Selection,
-  type Step,
-  type Transaction,
-} from '../core';
+import * as C from '../core';
 import { getOrInit } from '../core/plugin-utils';
-import {
-  getFlatTreeParentElement,
-  intersectClipBoxes,
-  walkClipChain,
-} from './clip-rect';
+import * as CR from './clip-rect';
 import type { MountScrollIntoViewOptions } from './mount-scroll';
 
 interface AutoScrollOptions {
@@ -36,10 +17,10 @@ const initialState = {
 };
 
 const scrollTarget = (
-  step: Step,
-  before: Selection | null,
+  step: C.Step,
+  before: C.Selection | null,
   changes: typeof initialState.scrollChanges
-): Path | Point | undefined => {
+): C.Path | C.Point | undefined => {
   if (step.kind === 'spliceChildren' && changes.structure) {
     const path = [...step.path, step.index];
     return step.root ? { path, offset: 0, root: step.root } : path;
@@ -48,7 +29,7 @@ const scrollTarget = (
   if (
     before?.kind === 'text' &&
     before.root === step.root &&
-    pathEquals(before.focus.path, step.path) &&
+    C.pathEquals(before.focus.path, step.path) &&
     before.focus.offset === step.offset
   ) {
     return { ...before.focus, offset: step.offset + step.insert.length };
@@ -59,43 +40,45 @@ const scrollTarget = (
 };
 
 function scrollChanges(
-  editor: Editor,
-  steps: readonly Step[],
-  initialSelection: Selection | null,
+  editor: C.Editor,
+  steps: readonly C.Step[],
+  initialSelection: C.Selection | null,
   options: typeof initialState
 ) {
   let selection = initialSelection;
-  let first: Path | Point | undefined;
+  let first: C.Path | C.Point | undefined;
   for (const step of steps) {
     const target = scrollTarget(step, selection, options.scrollChanges);
     if (target) {
       first ??= target;
       const resolvedTarget = options.scrollMode === 'first' ? first : target;
-      scrollEditorIntoView(editor, resolvedTarget, options.scrollOptions);
+      C.scrollEditorIntoView(editor, resolvedTarget, options.scrollOptions);
     }
     selection =
-      step.kind === 'setSelection' ? step.next : mapSelection(selection, step);
+      step.kind === 'setSelection'
+        ? step.next
+        : C.mapSelection(selection, step);
   }
 }
 
 /** Returns whether `editor` is currently inside a `domAutoScroll` scope. */
-export function domIsAutoScrolling(editor: Editor): boolean {
-  return hasPlugin(editor, DOMPlugin)
+export function domIsAutoScrolling(editor: C.Editor): boolean {
+  return C.hasPlugin(editor, DOMPlugin)
     ? Boolean(
-        getPluginStore<typeof initialState>(editor, DOMPlugin).get().active
+        C.getPluginStore<typeof initialState>(editor, DOMPlugin).get().active
       )
     : false;
 }
 
 /** Runs `fn(tx)` while automatically scrolling edited DOM targets into view. */
 export function domAutoScroll(
-  editor: Editor,
-  tx: Transaction,
-  fn: (tx: Transaction) => void,
+  editor: C.Editor,
+  tx: C.Transaction,
+  fn: (tx: C.Transaction) => void,
   options: AutoScrollOptions = {}
 ): void {
-  const store = hasPlugin(editor, DOMPlugin)
-    ? getPluginStore<typeof initialState>(editor, DOMPlugin)
+  const store = C.hasPlugin(editor, DOMPlugin)
+    ? C.getPluginStore<typeof initialState>(editor, DOMPlugin)
     : undefined;
   const previous = store ? store.get() : initialState;
   const start = tx.steps.length;
@@ -126,9 +109,9 @@ export function domAutoScroll(
 /** Scopes automatic scrolling to the edits made inside a transaction callback. */
 export const DOMPlugin =
   /*#__PURE__*/
-  definePlugin({
+  C.definePlugin({
     build: () => [
-      provide(pluginStoreFacet, {
+      C.provide(C.pluginStoreFacet, {
         initialState,
         key: 'autoScroll',
       }),
@@ -150,10 +133,10 @@ export function getElementVisibleClipRect(
   const view = doc?.defaultView;
   const rect = view && element.getBoundingClientRect?.();
   if (!view || !rect || rect.height <= 0) return null;
-  const boxes = walkClipChain(element, false, false, false);
+  const boxes = CR.walkClipChain(element, false, false, false);
   if (!boxes) return null;
   const { clientHeight, clientWidth } = doc.documentElement;
-  return intersectClipBoxes(
+  return CR.intersectClipBoxes(
     verticalOnly ? boxes.map(([el, , y]) => [el, false, y] as const) : boxes,
     verticalOnly ? 0 : Math.max(rect.left, 0),
     Math.max(rect.top, 0),
@@ -251,7 +234,7 @@ export function stepElementEdgeAutoScroll(
   for (
     let p: Element | null = rootElement;
     p;
-    p = getFlatTreeParentElement(p)
+    p = CR.getFlatTreeParentElement(p)
   ) {
     const ov = win.getComputedStyle(p).overflowY ?? '';
     if (!/(auto|scroll|overlay)/.test(ov) || p.scrollHeight <= p.clientHeight) {

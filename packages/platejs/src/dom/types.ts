@@ -1,20 +1,4 @@
-import type {
-  ChunkDiffSpan,
-  ChunkedList,
-  CompiledPlugins,
-  CompiledSchema,
-  Descendant,
-  DOMElementSpecHint,
-  DOMHostPortApi,
-  DOMLeafSpecHint,
-  Editor,
-  ElementNode,
-  NodeKey,
-  Path,
-  Point,
-  Selection,
-  TextNode,
-} from '../core';
+import type * as C from '../core';
 import type { HtmlRenderSpec, LeafDecorationSpan } from '../html/core-html';
 import type { DragRuntimeHandle, MountedViewEntry } from './drag-registry';
 import type { attachDrawCursorLayer, DrawCursorOptions } from './drawcursor';
@@ -35,14 +19,14 @@ export type SlotPinReason = 'composition' | 'selection' | 'widget';
 export interface DOMSpec {
   readonly decorateTextLeaf?: HtmlRenderSpec['decorateTextLeaf'];
   readonly element?: (
-    element: ElementNode,
-    path: Path
-  ) => DOMElementSpecHint | null | undefined;
+    element: C.ElementNode,
+    path: C.Path
+  ) => C.DOMElementSpecHint | null | undefined;
   readonly leaf?: (
     marks: Readonly<Record<string, unknown>>,
-    text: TextNode,
-    path: Path
-  ) => DOMLeafSpecHint;
+    text: C.TextNode,
+    path: C.Path
+  ) => C.DOMLeafSpecHint;
   readonly renderDecoratedLeaf?: (
     doc: Document,
     text: string,
@@ -56,13 +40,13 @@ export interface DOMSpec {
 export interface WidgetHoleInfo {
   readonly container: HTMLElement;
   readonly contentDOM: HTMLElement | null;
-  readonly key: NodeKey;
-  readonly node: ElementNode;
+  readonly key: C.NodeKey;
+  readonly node: C.ElementNode;
 }
 
 /** Lifecycle callbacks connecting the DOM reconciler to custom framework widget portals. */
 export interface WidgetHoleTracker {
-  readonly activeHoles: Map<NodeKey, WidgetHoleInfo>;
+  readonly activeHoles: Map<C.NodeKey, WidgetHoleInfo>;
   readonly clearHoles: () => boolean;
   readonly emitHolesSynced: (force?: boolean) => void;
   readonly removeHolesInSubtree: (
@@ -71,8 +55,8 @@ export interface WidgetHoleTracker {
   ) => boolean;
   readonly syncHolesInSubtree: (
     rootEl: HTMLElement,
-    modelNode: Descendant,
-    resolveKey: (n: Descendant) => NodeKey
+    modelNode: C.Descendant,
+    resolveKey: (n: C.Descendant) => C.NodeKey
   ) => boolean;
 }
 
@@ -80,47 +64,47 @@ export interface WidgetHoleTracker {
 export interface WidgetHoleHooks {
   readonly adoptElement?: (ctx: {
     readonly el: EditorDomElement;
-    readonly node: ElementNode;
-    readonly path: Path;
-    readonly resolveKey?: (node: Descendant) => NodeKey;
+    readonly node: C.ElementNode;
+    readonly path: C.Path;
+    readonly resolveKey?: (node: C.Descendant) => C.NodeKey;
     readonly widget: boolean;
   }) => void;
   readonly applyStaticFallback?: (
     portal: HTMLElement,
     host: HTMLElement,
     contentDOM: HTMLElement | null,
-    node: ElementNode,
+    node: C.ElementNode,
     isVoid: boolean,
     readOnly: boolean,
     renderStatic: (
-      node: ElementNode,
+      node: C.ElementNode,
       childrenHtml: string
     ) => string | undefined
   ) => void;
   readonly canCrossStaticWidget?: (
     editable: HTMLElement,
     getBlockEl: (index: number) => HTMLElement | null,
-    toDOM: (point: Point) => readonly [Node, number] | null,
-    cur: Point,
-    next: Point
+    toDOM: (point: C.Point) => readonly [Node, number] | null,
+    cur: C.Point,
+    next: C.Point
   ) => boolean;
   readonly isStaticNodeHidden?: (node: Node, editable: HTMLElement) => boolean;
   readonly resolveStaticTextPoint?: (
     ownerDomEl: HTMLElement,
-    ownerModel: ElementNode,
-    ownerPath: Path,
+    ownerModel: C.ElementNode,
+    ownerPath: C.Path,
     node: Text,
     offset: number
-  ) => Point | null;
+  ) => C.Point | null;
   readonly resolveVisibleStaticPoint?: (
     editable: HTMLElement,
     ownerDomEl: HTMLElement,
-    ownerModel: ElementNode,
-    ownerPath: Path,
+    ownerModel: C.ElementNode,
+    ownerPath: C.Path,
     fromEnd?: boolean
-  ) => Point | null | undefined;
+  ) => C.Point | null | undefined;
   readonly createHoleTracker?: (ctx: {
-    readonly getSchema: () => CompiledSchema | undefined;
+    readonly getSchema: () => C.CompiledSchema | undefined;
     readonly hooks: WidgetHoleHooks;
     readonly isReadOnly: () => boolean;
   }) => WidgetHoleTracker;
@@ -130,18 +114,20 @@ export interface WidgetHoleHooks {
     widgetEl: HTMLElement,
     portalEl: HTMLElement,
     existing: HTMLElement | null,
-    modelNode: ElementNode,
-    resolveKey: (node: Descendant) => NodeKey
+    modelNode: C.ElementNode,
+    resolveKey: (node: C.Descendant) => C.NodeKey
   ) => HTMLElement | null;
   readonly externalTextLabels?: Readonly<Record<string, string>>;
-  readonly hasWidgetComponent?: (element: ElementNode) => boolean;
+  readonly hasWidgetComponent?: (element: C.ElementNode) => boolean;
   readonly hasWidgets?: () => boolean;
   readonly isFrameworkNode?: (node: Node) => boolean;
-  readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
+  readonly isWidgetElement?: (element: C.ElementNode, path: C.Path) => boolean;
   readonly onHoleAdded?: (hole: WidgetHoleInfo) => void;
-  readonly onHoleRemoved?: (key: NodeKey) => void;
+  readonly onHoleRemoved?: (key: C.NodeKey) => void;
   readonly onHoleUpdated?: (hole: WidgetHoleInfo) => void;
-  readonly onSyncHoles?: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => void;
+  readonly onSyncHoles?: (
+    holes: ReadonlyMap<C.NodeKey, WidgetHoleInfo>
+  ) => void;
   readonly openSliceCursor?: (
     target: HTMLElement,
     detach: (child: ChildNode) => void
@@ -149,11 +135,11 @@ export interface WidgetHoleHooks {
     | {
         readonly finish: () => void;
         readonly place: (child: Node) => void;
-        readonly take: (key: NodeKey) => EditorDomElement | undefined;
+        readonly take: (key: C.NodeKey) => EditorDomElement | undefined;
       }
     | undefined;
   readonly renderWidgetStatic?: (
-    element: ElementNode,
+    element: C.ElementNode,
     childrenHtml: string
   ) => string | undefined;
   readonly stripHostChildren?: (
@@ -167,7 +153,7 @@ export interface WidgetHoleHooks {
   readonly syncContentReadOnly?: (
     editable: HTMLElement,
     ro: boolean,
-    activeHoles?: ReadonlyMap<NodeKey, WidgetHoleInfo>,
+    activeHoles?: ReadonlyMap<C.NodeKey, WidgetHoleInfo>,
     initialMount?: boolean
   ) => void;
   readonly syncStaticWidgetNav?: (
@@ -186,10 +172,10 @@ type ForeignSurfaceKind = 'external-text' | 'foreign-widget' | 'nested-editor';
 export interface ForeignSurfaceEntry {
   readonly element: HTMLElement;
   readonly kind: ForeignSurfaceKind;
-  readonly nodeKey?: NodeKey;
+  readonly nodeKey?: C.NodeKey;
   readonly onFocusRequest?: () => void;
   readonly onReveal?: (target: unknown) => unknown;
-  readonly path?: Path;
+  readonly path?: C.Path;
   readonly reveal?: (target: unknown) => unknown;
   readonly scrollIntoView?: (target: unknown) => void;
 }
@@ -203,8 +189,8 @@ export interface ForeignSurfaceRegistry {
 
 /** Named document range rendered as a CSS Custom Highlight decoration. */
 export interface HighlightRange {
-  readonly anchor: Point;
-  readonly focus: Point;
+  readonly anchor: C.Point;
+  readonly focus: C.Point;
   readonly name: string;
   readonly priority?: number;
   readonly type?: 'grammar-error' | 'highlight' | 'spelling-error';
@@ -226,14 +212,14 @@ export interface DecorationDriver {
   readonly sync: (
     editable: HTMLElement,
     ranges: readonly HighlightRange[],
-    toDOMPoint: (point: Point) => readonly [Node, number] | null
+    toDOMPoint: (point: C.Point) => readonly [Node, number] | null
   ) => void;
 }
 
 /** Wordgard/CM6 sync track recording whether the active caret DOM node was mutated. */
 export interface DOMSyncTrack {
   node: Node | null;
-  spans?: readonly ChunkDiffSpan[];
+  spans?: readonly C.ChunkDiffSpan[];
   structural?: boolean;
   written: boolean;
 }
@@ -242,8 +228,8 @@ export interface DOMSyncTrack {
 export interface EditorDomElement extends HTMLElement {
   __edBlockIdx?: number;
   __edDr?: () => unknown;
-  __edKey?: NodeKey;
-  __edNode?: Descendant;
+  __edKey?: C.NodeKey;
+  __edNode?: C.Descendant;
   __edTextNode?: globalThis.Text;
   __edWidgetContent?: HTMLElement | null;
 }
@@ -251,9 +237,9 @@ export interface EditorDomElement extends HTMLElement {
 /** Abstraction over mounted top-level block elements, pinning, and widget holes. */
 export interface MountedBlockSlotView {
   readonly adoptAll?: (
-    children: readonly Descendant[],
-    resolveKey?: (node: Descendant) => NodeKey,
-    chunks?: ChunkedList<Descendant> | null
+    children: readonly C.Descendant[],
+    resolveKey?: (node: C.Descendant) => C.NodeKey,
+    chunks?: C.ChunkedList<C.Descendant> | null
   ) => void;
   readonly attach?: (
     editable: HTMLElement,
@@ -263,46 +249,46 @@ export interface MountedBlockSlotView {
   readonly destroy?: () => void;
   readonly fastUpdateHole?: (
     widgetEl: HTMLElement,
-    node: ElementNode,
-    resolveKey: (node: Descendant) => NodeKey
+    node: C.ElementNode,
+    resolveKey: (node: C.Descendant) => C.NodeKey
   ) => boolean;
   readonly firstPin?: (reason: SlotPinReason) => number;
-  readonly getActiveHoles?: () => ReadonlyMap<NodeKey, WidgetHoleInfo>;
+  readonly getActiveHoles?: () => ReadonlyMap<C.NodeKey, WidgetHoleInfo>;
   readonly getBlockElement: (index: number) => EditorDomElement | null;
   readonly getMountedBlockIndices?: () => Iterable<number>;
   readonly getMountedCount: () => number;
-  readonly getPrevChildren?: () => readonly Descendant[];
-  readonly getPrevChunks?: () => ChunkedList<Descendant> | null;
+  readonly getPrevChildren?: () => readonly C.Descendant[];
+  readonly getPrevChunks?: () => C.ChunkedList<C.Descendant> | null;
   readonly getTotalCount: () => number;
   readonly isPinned?: (index: number, reason: SlotPinReason) => boolean;
   readonly isVirtualized: boolean;
   readonly mountAll: (
-    children: readonly Descendant[],
-    resolveKey?: (node: Descendant) => NodeKey,
-    chunks?: ChunkedList<Descendant> | null
+    children: readonly C.Descendant[],
+    resolveKey?: (node: C.Descendant) => C.NodeKey,
+    chunks?: C.ChunkedList<C.Descendant> | null
   ) => void;
   readonly onViewportChange?: (listener: () => void) => () => void;
   readonly patchBlock: (
     index: number,
-    node: Descendant,
+    node: C.Descendant,
     dirtyFlags?: number,
-    resolveKey?: (node: Descendant) => NodeKey
+    resolveKey?: (node: C.Descendant) => C.NodeKey
   ) => void;
   readonly pinBlock?: (index: number, reason: SlotPinReason) => void;
   readonly reconcileRange?: (
     start: number,
     prevEnd: number,
     nextEnd: number,
-    nextChildren: readonly Descendant[] | null,
-    nextChunks: ChunkedList<Descendant> | null,
-    resolveKey: (node: Descendant) => NodeKey,
+    nextChildren: readonly C.Descendant[] | null,
+    nextChunks: C.ChunkedList<C.Descendant> | null,
+    resolveKey: (node: C.Descendant) => C.NodeKey,
     track?: DOMSyncTrack
   ) => boolean;
   readonly reconcileSpans?: (
-    spans: readonly ChunkDiffSpan[],
-    nextChildren: readonly Descendant[] | null,
-    nextChunks: ChunkedList<Descendant> | null,
-    resolveKey: (node: Descendant) => NodeKey,
+    spans: readonly C.ChunkDiffSpan[],
+    nextChildren: readonly C.Descendant[] | null,
+    nextChunks: C.ChunkedList<C.Descendant> | null,
+    resolveKey: (node: C.Descendant) => C.NodeKey,
     track?: DOMSyncTrack,
     deferComposingBlock?: (blockIndex: number) => void
   ) => boolean;
@@ -315,35 +301,35 @@ export interface MountedBlockSlotView {
     viewportHeight: number;
   };
   readonly navigateVertical?: (
-    editor: Editor,
+    editor: C.Editor,
     el: HTMLElement,
-    p: Point,
+    p: C.Point,
     forward: boolean,
     root: string | undefined,
-    hitPoint: (x: number, y: number) => Point | null
-  ) => Point | null;
+    hitPoint: (x: number, y: number) => C.Point | null
+  ) => C.Point | null;
   readonly revealBlock?: (index: number) => boolean;
   readonly scrollTo?: (scrollTop: number) => void;
   readonly setBlockAccess?: (
-    getBlock: (index: number) => Descendant | null,
+    getBlock: (index: number) => C.Descendant | null,
     getCount: () => number
   ) => void;
   readonly setChildrenProvider?: (
-    getChildren: () => readonly Descendant[]
+    getChildren: () => readonly C.Descendant[]
   ) => void;
   readonly setPrevSnapshot?: (
-    children: readonly Descendant[] | null,
-    chunks: ChunkedList<Descendant> | null
+    children: readonly C.Descendant[] | null,
+    chunks: C.ChunkedList<C.Descendant> | null
   ) => void;
   readonly spliceBlocks?: (
     index: number,
     deleteCount: number,
-    inserted: readonly Descendant[],
-    resolveKey?: (node: Descendant) => NodeKey
+    inserted: readonly C.Descendant[],
+    resolveKey?: (node: C.Descendant) => C.NodeKey
   ) => void;
   readonly unpinBlock?: (index: number, reason: SlotPinReason) => void;
   readonly runUpdate?: <T>(fn: () => T) => T;
-  readonly updateBlockHeight?: (index: number, node: Descendant) => void;
+  readonly updateBlockHeight?: (index: number, node: C.Descendant) => void;
   readonly updateViewportOptions?: (patch: {
     readonly estimatedBlockSize?: number;
     readonly overscan?: number;
@@ -356,7 +342,7 @@ export interface MountInspection {
   readonly clearNonTextFocusGuard: () => void;
   readonly domSpec?: DOMSpec;
   readonly editable: HTMLElement;
-  readonly editor: Editor;
+  readonly editor: C.Editor;
   readonly flush: () => void;
   readonly foreignSurfaces: ForeignSurfaceRegistry;
   readonly hasPendingDOMSelectionImport: () => boolean;
@@ -371,12 +357,12 @@ type SlotViewFactory = (
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   options?: {
-    readonly editor?: Editor;
+    readonly editor?: C.Editor;
     readonly estimatedBlockSize?: number;
     readonly isReadOnly?: () => boolean;
     readonly overscan?: number;
-    readonly plugins?: () => CompiledPlugins;
-    readonly schema?: CompiledSchema;
+    readonly plugins?: () => C.CompiledPlugins;
+    readonly schema?: C.CompiledSchema;
     readonly viewportHeightPx?: number;
   }
 ) => MountedBlockSlotView;
@@ -384,14 +370,14 @@ type SlotViewFactory = (
 /** Configuration options for mounting an editor instance into a DOM container. */
 export interface MountOptions {
   readonly nestedRoots?: (opts: {
-    readonly editor: Editor;
+    readonly editor: C.Editor;
     readonly hadOwnFocus?: () => boolean;
     readonly handle: MountedEditorHandle;
     readonly isReadOnly: () => boolean;
     readonly isTargetWithinThisEditable: (t: EventTarget | null) => boolean;
     readonly nested?: boolean;
     readonly pointerDownInEditableRef?: { current: boolean };
-    readonly port: DOMHostPortApi;
+    readonly port: C.DOMHostPortApi;
     readonly root?: string;
     readonly setSuppressProjectedSelChange?: (next: boolean) => void;
   }) => () => void;
@@ -404,7 +390,7 @@ export interface MountOptions {
   readonly peerViews?: ReturnType<typeof peerViews>['peerViews'];
   readonly dragRuntime?: (
     editable: HTMLElement,
-    editor: Editor,
+    editor: C.Editor,
     options: {
       readonly getBlockElement?: (index: number) => HTMLElement | null;
       readonly isReadOnly: () => boolean;
@@ -423,7 +409,7 @@ export interface MountOptions {
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
   readonly className?: string;
-  readonly decorations?: (editor: Editor) => readonly HighlightRange[];
+  readonly decorations?: (editor: C.Editor) => readonly HighlightRange[];
   readonly domSpec?: DOMSpec;
   /** Optional library-drawn cursor layer factory (`drawCursor()` from `platejs/dom`). */
   readonly drawCursor?: typeof attachDrawCursorLayer;
@@ -475,10 +461,10 @@ export interface MountedEditorHandle {
   }) => void;
   readonly focus: (options?: { readonly preventScroll?: boolean }) => void;
   readonly foreignSurfaces: ForeignSurfaceRegistry;
-  readonly getActiveHoles?: () => ReadonlyMap<NodeKey, WidgetHoleInfo>;
+  readonly getActiveHoles?: () => ReadonlyMap<C.NodeKey, WidgetHoleInfo>;
   readonly getBlockElement: (index: number) => HTMLElement | null;
   readonly getMountedCount: () => number;
-  readonly getSelection: () => Selection | null;
+  readonly getSelection: () => C.Selection | null;
   readonly highlightsAtPoint?: (
     x: number,
     y: number
@@ -488,7 +474,7 @@ export interface MountedEditorHandle {
   readonly syncSelectionToDOM?: (
     track?: DOMSyncTrack,
     forceResetRanges?: boolean,
-    overrideSelection?: Selection | null
+    overrideSelection?: C.Selection | null
   ) => void;
   readonly syncWidgets: () => void;
   readonly unpinBlock?: (index: number, reason: SlotPinReason) => void;

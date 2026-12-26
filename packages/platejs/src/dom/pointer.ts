@@ -1,13 +1,4 @@
-import {
-  blockAt,
-  type Descendant,
-  type Editor,
-  isElementNode,
-  isTextNode,
-  nodeGet,
-  type Point,
-  type TextSelection,
-} from '../core';
+import * as C from '../core';
 import { optRoot } from '../core/tx-utils';
 import { collectShadowRoots } from './foreign-surface';
 import { findFirstLeafPath, findLastLeafPoint } from './input-helpers';
@@ -64,12 +55,12 @@ export function caretPointFromCoords(
 /** Maps viewport coordinates inside an editable host to a model Point. */
 export function posAtCoords(
   editable: HTMLElement,
-  getBlock: (index: number) => Descendant | null,
+  getBlock: (index: number) => C.Descendant | null,
   x: number,
   y: number,
   fromDOMPointFn: typeof fromDOMPoint = fromDOMPoint,
   hintIdx?: number
-): Point | null {
+): C.Point | null {
   const hit = caretPointFromCoords(editable.ownerDocument, x, y, editable);
   return hit && editable.contains(hit.node)
     ? fromDOMPointFn(editable, getBlock, hit.node, hit.offset, hintIdx)
@@ -77,12 +68,12 @@ export function posAtCoords(
 }
 
 export function rangeForClick(
-  editor: Editor,
-  point: Point,
+  editor: C.Editor,
+  point: C.Point,
   detail: number,
   root?: string
-): TextSelection {
-  const make = (anchor: Point, focus = anchor): TextSelection => ({
+): C.TextSelection {
+  const make = (anchor: C.Point, focus = anchor): C.TextSelection => ({
     anchor,
     focus,
     kind: 'text',
@@ -90,8 +81,8 @@ export function rangeForClick(
   });
   if (detail >= 3) {
     const i = point.path[0] ?? 0;
-    const block = blockAt(editor, i, root);
-    if (isElementNode(block)) {
+    const block = C.blockAt(editor, i, root);
+    if (C.isElementNode(block)) {
       return make(
         { offset: 0, path: findFirstLeafPath(block.children, [i]) },
         findLastLeafPoint(block, [i])
@@ -99,8 +90,8 @@ export function rangeForClick(
     }
   }
   if (detail === 2) {
-    const leaf = nodeGet(editor, point.path, root);
-    if (isTextNode(leaf) && leaf.text.length) {
+    const leaf = C.nodeGet(editor, point.path, root);
+    if (C.isTextNode(leaf) && leaf.text.length) {
       const { text } = leaf;
       let s = Math.min(point.offset, text.length);
       let e = s;

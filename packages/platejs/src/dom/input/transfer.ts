@@ -1,40 +1,24 @@
-import type {
-  Commit,
-  Descendant,
-  Editor,
-  Path,
-  Point,
-  TextSelection,
-  Transaction,
-} from '../../core';
+import type * as C from '../../core';
 import type { isCollapsedSelection } from '../input-helpers';
 import type { ViewSelectionClaims } from '../roots/peers';
 import type { Listener } from '../stages';
-import type {
-  DOMSyncTrack,
-  ForeignSurfaceRegistry,
-  MountedBlockSlotView,
-  MountOptions,
-} from '../types';
-import type {
-  InputClipboardContext,
-  InputClipboardController,
-} from './clipboard-types';
+import type * as T from '../types';
+import type * as CT from './clipboard-types';
 
 /** The editor owns the selection and transaction even when a plugin owns the transfer. */
 export interface TransferMount {
-  readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
+  readonly commitCollapsedSelection: (tx: C.Transaction, pt: C.Point) => void;
   readonly compLease: { readonly active: boolean };
   readonly deleteSelectionInTx: (
-    tx: Transaction,
-    sel: TextSelection,
+    tx: C.Transaction,
+    sel: C.TextSelection,
     mode?: 'delete' | 'replace'
-  ) => Point;
-  edit: (sel: TextSelection, text: string, origin: string) => boolean;
+  ) => C.Point;
+  edit: (sel: C.TextSelection, text: string, origin: string) => boolean;
   readonly editable: HTMLElement;
-  readonly editor: Editor;
-  readonly foreignSurfaces: ForeignSurfaceRegistry;
-  readonly getActiveSelection: () => TextSelection | null;
+  readonly editor: C.Editor;
+  readonly foreignSurfaces: T.ForeignSurfaceRegistry;
+  readonly getActiveSelection: () => C.TextSelection | null;
   readonly getSelectionClaims: () => ViewSelectionClaims | null;
   readonly inEditable: (node: Node) => boolean;
   readonly isCollapsedSelection: typeof isCollapsedSelection;
@@ -43,17 +27,17 @@ export interface TransferMount {
   readonly isReadOnly: () => boolean;
   readonly isSchemaInline: (type: string) => boolean;
   readonly onSelectionChange: (rawEvent?: Event) => void;
-  readonly options: MountOptions & {
+  readonly options: T.MountOptions & {
     readonly dragSession?: {
       readonly handleDragStart: (event: DragEvent) => void;
       readonly resetDrag: () => void;
     };
   };
-  range: (a: Point, b?: Point) => TextSelection;
-  readonly readNode: (path: Path) => Descendant | null;
+  range: (a: C.Point, b?: C.Point) => C.TextSelection;
+  readonly readNode: (path: C.Path) => C.Descendant | null;
   readonly root: string | undefined;
   readonly runInputRules: (
-    caretAfter: Point,
+    caretAfter: C.Point,
     trigger?: 'beforeInsert' | 'break' | 'insert' | 'paste',
     overrideText?: string
   ) => boolean;
@@ -63,11 +47,11 @@ export interface TransferMount {
     fNode: Node | null,
     fOff: number
   ) => void;
-  readonly slotView: MountedBlockSlotView;
+  readonly slotView: T.MountedBlockSlotView;
   readonly syncSelectionToDOM: (
-    track?: DOMSyncTrack,
+    track?: T.DOMSyncTrack,
     forceResetRanges?: boolean,
-    overrideSel?: TextSelection | null
+    overrideSel?: C.TextSelection | null
   ) => void;
   readonly takePlainPasteShortcut: () => boolean;
 }
@@ -82,11 +66,11 @@ export interface Transfer {
 
 export type MountTransfer = (mount: TransferMount) => Transfer;
 export interface PointerMount
-  extends InputClipboardContext, InputClipboardController {
+  extends CT.InputClipboardContext, CT.InputClipboardController {
   readonly runTx: (
-    fn: (tx: Transaction) => void,
+    fn: (tx: C.Transaction) => void,
     origin: string,
     merge?: boolean
-  ) => Commit | null;
+  ) => C.Commit | null;
   readonly setLastInteractedEditable: (el: HTMLElement | null) => void;
 }

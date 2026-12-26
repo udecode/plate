@@ -1,42 +1,8 @@
-import {
-  type CompiledPlugins,
-  type CompiledSchema,
-  type Descendant,
-  domElementSpecFacet,
-  type Editor,
-  type ElementNode,
-  isElementNode,
-  isTextNode,
-  type NodeKey,
-  nodeKey,
-  type Path,
-  type TextNode,
-} from '../core';
+import * as C from '../core';
 import { isObj } from '../core/plugin-utils';
 import { sanitizeTag, VALID_ALIGNS, VOID_TAGS } from '../core/render-spec';
-import {
-  applyAttrs,
-  canRenderPlainText,
-  createLeafDomNode,
-  isPlainTextLeaf,
-  nativeMarks,
-  resolveSchemaFrom,
-} from './create-leaf';
-import {
-  ATTR_CE,
-  ATTR_FOREIGN,
-  ATTR_NODE,
-  ATTR_NODE_KEY,
-  ATTR_TYPE,
-  ATTR_WIDGET,
-  ATTR_WIDGET_CONTENT,
-  ATTR_WIDGET_KEY,
-  ATTR_WIDGET_PORTAL,
-  ATTR_WRAPPERS,
-  getAttr,
-  getSingleTextChild,
-  hasAttr,
-} from './dom-tree';
+import * as CL from './create-leaf';
+import * as DT from './dom-tree';
 import { isIOSBrowser, keepsIOSWidgetContents } from './platform';
 import {
   patchAttrs,
@@ -56,18 +22,18 @@ export const docsWithForeignAttr =
 
 export function hydrateNewBlockElement(
   el: EditorDomElement,
-  node: Descendant,
+  node: C.Descendant,
   blockIndex: number | undefined,
-  resolveKey?: (node: Descendant) => NodeKey
+  resolveKey?: (node: C.Descendant) => C.NodeKey
 ): EditorDomElement {
   el.__edBlockIdx = blockIndex;
   if (resolveKey) el.__edKey = resolveKey(node);
-  el.__edNode = node as ElementNode;
+  el.__edNode = node as C.ElementNode;
   el.__edTextNode =
-    isElementNode(node) &&
+    C.isElementNode(node) &&
     node.children.length === 1 &&
-    isTextNode(node.children[0])
-      ? getSingleTextChild(el)
+    C.isTextNode(node.children[0])
+      ? DT.getSingleTextChild(el)
       : undefined;
   return el;
 }
@@ -88,7 +54,7 @@ function slot(
 export interface ChildPatch {
   finish: () => void;
   place: (child: Node, stationary?: boolean) => void;
-  take: (key: NodeKey) => EditorDomElement | undefined;
+  take: (key: C.NodeKey) => EditorDomElement | undefined;
 }
 
 export interface BlockPatch {
@@ -97,28 +63,28 @@ export interface BlockPatch {
     current: EditorDomElement,
     shell: HTMLElement,
     content: HTMLElement,
-    node: ElementNode
+    node: C.ElementNode
   ) => ChildPatch | undefined;
   refresh: boolean;
 }
 
 export function createBlockElement(
   doc: Document,
-  root: Descendant,
+  root: C.Descendant,
   blockIndex: number | undefined,
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
-  getKey?: (node: Descendant) => NodeKey,
-  compiledSchema?: CompiledSchema,
-  plugins?: CompiledPlugins,
-  rootPath: Path = blockIndex === undefined ? [] : [blockIndex],
+  getKey?: (node: C.Descendant) => C.NodeKey,
+  compiledSchema?: C.CompiledSchema,
+  plugins?: C.CompiledPlugins,
+  rootPath: C.Path = blockIndex === undefined ? [] : [blockIndex],
   readOnly = false,
   rootInline = false,
   editor?: unknown,
   patch?: BlockPatch,
   mode = 0
 ): EditorDomElement {
-  const schema = resolveSchemaFrom(compiledSchema, editor);
+  const schema = CL.resolveSchemaFrom(compiledSchema, editor);
   const insideRtl = Boolean(mode & 1);
   const deferKeys = Boolean(mode & 2);
   const patchOpen = patch?.open;
@@ -126,17 +92,17 @@ export function createBlockElement(
   const resolveKey =
     getKey ??
     (isObj(editor) && '~state' in editor
-      ? (node: Descendant) =>
-          nodeKey(editor as unknown as Editor, node) as NodeKey
+      ? (node: C.Descendant) =>
+          C.nodeKey(editor as unknown as C.Editor, node) as C.NodeKey
       : undefined);
   const leaf = (
-    node: TextNode,
-    path: Path,
+    node: C.TextNode,
+    path: C.Path,
     sole: boolean,
     trailing: boolean,
     inline: boolean
   ) =>
-    createLeafDomNode(
+    CL.createLeafDomNode(
       doc,
       node,
       path,
@@ -150,7 +116,7 @@ export function createBlockElement(
       readOnly,
       schema
     );
-  if (isTextNode(root)) {
+  if (C.isTextNode(root)) {
     return hydrateNewBlockElement(
       leaf(root, rootPath, true, false, rootInline),
       root,
@@ -159,18 +125,18 @@ export function createBlockElement(
     );
   }
   const mk = (t: string) => doc.createElement(t);
-  const plainDom = canRenderPlainText(
+  const plainDom = CL.canRenderPlainText(
     domSpec,
     plugins,
     schema,
     editor,
     readOnly
   );
-  const domElementSpecs = plugins?.getFacet(domElementSpecFacet);
+  const domElementSpecs = plugins?.getFacet(C.domElementSpecFacet);
   const ios = isIOSBrowser(doc);
   const build = (
-    node: ElementNode,
-    path: Path,
+    node: C.ElementNode,
+    path: C.Path,
     insideInline: boolean,
     inlineElement: boolean,
     current?: EditorDomElement
@@ -196,7 +162,7 @@ export function createBlockElement(
     const figure =
       hostTag === 'img' &&
       !isVoid &&
-      kids.some((k) => !isTextNode(k) || k.text);
+      kids.some((k) => !C.isTextNode(k) || k.text);
     const key =
       deferKeys &&
       node === root &&
@@ -232,16 +198,16 @@ export function createBlockElement(
     if (spec.foreignSurface) docsWithForeignAttr.add(doc);
     const writeMeta = (set: (k: string, v: string) => void, fresh: boolean) => {
       if (fresh) {
-        set(component ? ATTR_WIDGET : ATTR_NODE, 'element');
+        set(component ? DT.ATTR_WIDGET : DT.ATTR_NODE, 'element');
         if (isVoid) set('data-editor-void', 'true');
       }
-      set(ATTR_TYPE, node.type);
+      set(DT.ATTR_TYPE, node.type);
       if (key != null && (fresh || !deferKeys)) {
-        set(ATTR_NODE_KEY, String(key));
-        if (fresh && widget) set(ATTR_WIDGET_KEY, String(key));
+        set(DT.ATTR_NODE_KEY, String(key));
+        if (fresh && widget) set(DT.ATTR_WIDGET_KEY, String(key));
       }
-      if (spec.foreignSurface) set(ATTR_FOREIGN, spec.foreignSurface);
-      if (ceFalse) set(ATTR_CE, 'false');
+      if (spec.foreignSurface) set(DT.ATTR_FOREIGN, spec.foreignSurface);
+      if (ceFalse) set(DT.ATTR_CE, 'false');
       if (alignVal) set('data-align', alignVal);
       if (dir) set('dir', dir);
     };
@@ -259,9 +225,9 @@ export function createBlockElement(
       !spec.wrappers?.length &&
       current.localName === hostTag &&
       current.__edKey === key &&
-      !hasAttr(current, ATTR_WIDGET_KEY) &&
-      !hasAttr(current, ATTR_WRAPPERS) &&
-      hasAttr(current, 'data-editor-void') === Boolean(isVoid) &&
+      !DT.hasAttr(current, DT.ATTR_WIDGET_KEY) &&
+      !DT.hasAttr(current, DT.ATTR_WRAPPERS) &&
+      DT.hasAttr(current, 'data-editor-void') === Boolean(isVoid) &&
       (cursor = patchOpen(current, current, current, node))
     ) {
       el = current;
@@ -269,7 +235,7 @@ export function createBlockElement(
       patchAttrs(current, spec, (put) => writeMeta(put, false));
     } else {
       el = mk(figure ? 'figure' : hostTag);
-      if (!component && !figure) applyAttrs(el, spec);
+      if (!component && !figure) CL.applyAttrs(el, spec);
       if (component && tablePart) el.style.display = 'contents';
       writeMeta((k, v) => el.setAttribute(k, v), true);
       syncExtraAttrs(el, spec.attrs);
@@ -279,47 +245,47 @@ export function createBlockElement(
         portal = slot(
           el,
           slotTag,
-          ATTR_WIDGET_PORTAL,
+          DT.ATTR_WIDGET_PORTAL,
           !bv &&
             (!ios || tablePart || keepsIOSWidgetContents(node.type, 'portal'))
         );
-        if (isVoid) portal.setAttribute(ATTR_CE, 'false');
+        if (isVoid) portal.setAttribute(DT.ATTR_CE, 'false');
         container = bv
-          ? slot(el, 'div', ATTR_WIDGET_CONTENT, false)
+          ? slot(el, 'div', DT.ATTR_WIDGET_CONTENT, false)
           : isVoid || !kids.length
             ? mk('div')
             : (spec.tag === 'table' || node.type === 'table') &&
-                isElementNode(kids[0]) &&
+                C.isElementNode(kids[0]) &&
                 /^(?:t(?:r|able-?[Rr]ow|body|head|foot)|colgroup|caption)$/.test(
                   kids[0].type
                 )
-              ? slot(slot(el, 'table'), 'tbody', ATTR_WIDGET_CONTENT)
+              ? slot(slot(el, 'table'), 'tbody', DT.ATTR_WIDGET_CONTENT)
               : slot(
                   el,
                   slotTag,
-                  ATTR_WIDGET_CONTENT,
+                  DT.ATTR_WIDGET_CONTENT,
                   !ios || keepsIOSWidgetContents(node.type, 'content')
                 );
         if (bv) container.setAttribute('data-editor-spacer', 'true');
-        if (readOnly && hasAttr(container, ATTR_WIDGET_CONTENT)) {
-          container.setAttribute(ATTR_CE, 'false');
+        if (readOnly && DT.hasAttr(container, DT.ATTR_WIDGET_CONTENT)) {
+          container.setAttribute(DT.ATTR_CE, 'false');
         }
       } else if (figure) {
         const image = mk('img');
-        applyAttrs(image, spec);
+        CL.applyAttrs(image, spec);
         el.append(image, (container = mk('figcaption')));
       } else if (!VOID_TAGS.has(hostTag) && spec.wrappers) {
         for (const w of spec.wrappers) {
           const tag = sanitizeTag(w.tag);
           if (VOID_TAGS.has(tag)) continue;
           const child = mk(tag);
-          applyAttrs(child, w);
+          CL.applyAttrs(child, w);
           syncExtraAttrs(child, w.attrs);
           container.append(child);
           container = child;
         }
         if (container !== el) {
-          el.setAttribute(ATTR_WRAPPERS, 'true');
+          el.setAttribute(DT.ATTR_WRAPPERS, 'true');
           container.setAttribute('data-dom-content', 'true');
         }
       }
@@ -333,7 +299,9 @@ export function createBlockElement(
         plainDom &&
         !isVoid &&
         (widget
-          ? kids.length === 1 && isTextNode(kids[0]) && isPlainTextLeaf(kids[0])
+          ? kids.length === 1 &&
+            C.isTextNode(kids[0]) &&
+            CL.isPlainTextLeaf(kids[0])
           : !node.indent &&
             !insideInline &&
             !(flags & 1) &&
@@ -348,22 +316,24 @@ export function createBlockElement(
               domElementSpecs?.has(node.type)) &&
             PLAIN_TAG_RE.test(hostTag) &&
             kids.every(
-              (k) => isTextNode(k) && k.text && isPlainTextLeaf(k, true)
+              (k) => C.isTextNode(k) && k.text && CL.isPlainTextLeaf(k, true)
             ));
       let last = kids.length - 1;
-      while (last >= 0 && isTextNode(kids[last]) && !kids[last].text) last -= 1;
+      while (last >= 0 && C.isTextNode(kids[last]) && !kids[last].text) {
+        last -= 1;
+      }
       let bare = false;
       for (let i = 0; i < kids.length; i++) {
         const child = kids[i];
         let part: Node;
         if (
           compact &&
-          isTextNode(child) &&
+          C.isTextNode(child) &&
           child.text &&
           !(i === last && child.text.endsWith('\n'))
         ) {
           part = doc.createTextNode(child.text);
-          for (const [mark, tag] of nativeMarks) {
+          for (const [mark, tag] of CL.nativeMarks) {
             if (child[mark]) {
               const wrap = mk(tag);
               wrap.append(part);
@@ -378,7 +348,7 @@ export function createBlockElement(
           }
         } else {
           const childPath = [...path, i];
-          part = isTextNode(child)
+          part = C.isTextNode(child)
             ? leaf(child, childPath, kids.length === 1, i === last, inline)
             : build(
                 child,
@@ -408,7 +378,8 @@ export function createBlockElement(
         widgetHooks.applyStaticFallback(
           portal,
           el,
-          container !== el && getAttr(container, ATTR_WIDGET_CONTENT) === 'true'
+          container !== el &&
+            DT.getAttr(container, DT.ATTR_WIDGET_CONTENT) === 'true'
             ? container
             : null,
           node,

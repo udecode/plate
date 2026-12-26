@@ -1,22 +1,6 @@
-import {
-  type Editor,
-  isTextNode,
-  pathCompare,
-  pathEquals,
-  type Point,
-  type Selection,
-  blockAt,
-  nodeGet,
-  nodeKey,
-  nodesPath,
-} from '../../core';
+import * as C from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import {
-  elementReferencesChildRoot as elRefChild,
-  findChildRootOwner,
-  getBlockBoundaryPointInEditor as blkEdge,
-  getRootBoundaryPointInEditor as rootEdge,
-} from '../../core/verbs/roots';
+import * as VR from '../../core/verbs/roots';
 import { getMountedViewsForEditor as getViews } from '../drag-registry';
 import { isOwnEditableActive } from '../editing-host';
 import { comparePoints as cmpPt } from '../input-helpers';
@@ -24,20 +8,16 @@ import { fromDOMPoint as fromDom } from '../input/controller';
 import { getActiveElement } from '../platform';
 import { caretPointFromCoords as caretAt } from '../pointer';
 import { toDOMPoint as toDom } from '../reconciler';
-import {
-  isVirtualHideSuppressed,
-  writeDOMSelectionPoints as writeDomPts,
-  writeEditableDOMSelection as writeEdSel,
-} from '../selection-writes';
+import * as SW from '../selection-writes';
 import type { MountedBlockSlotView, MountedEditorHandle } from '../types';
 import * as S from './state';
 
 type CopyRec = S.FocusedContentRootCopyRecord;
-type Ed = Editor;
+type Ed = C.Editor;
 type El = HTMLElement;
 type Ep = S.ProjectedViewSelectionEndpoint;
 type Owner = S.ProjectedViewSelectionOwner;
-type Sel = Selection;
+type Sel = C.Selection;
 type Vs = S.ProjectedViewSelection;
 type YRect = { bottom: number; height: number; top: number; width: number };
 
@@ -53,15 +33,15 @@ export const edFor = (e: Ed, r: string | undefined) =>
   scRoot(e) !== undefined && scRoot(e) !== nk(r) ? mOf(e) : e;
 export const multiEd = (e: Ed) => (scRoot(e) !== undefined ? mOf(e) : e);
 export const getRootBoundaryPoint = (e: Ed, k: string, edge: 'end' | 'start') =>
-  rootEdge(edFor(e, nk(k)), k, edge);
+  VR.getRootBoundaryPointInEditor(edFor(e, nk(k)), k, edge);
 export const getRootFirstPoint = (e: Ed, r?: string) =>
   getRootBoundaryPoint(e, r ?? 'main', 'start');
 export const getRootLastPoint = (e: Ed, r?: string) =>
   getRootBoundaryPoint(e, r ?? 'main', 'end');
 export const getBlockFirstPoint = (e: Ed, i: number, r?: string) =>
-  blkEdge(edFor(e, r), i, r, 'start');
+  VR.getBlockBoundaryPointInEditor(edFor(e, r), i, r, 'start');
 export const getBlockLastPoint = (e: Ed, i: number, r?: string) =>
-  blkEdge(edFor(e, r), i, r, 'end');
+  VR.getBlockBoundaryPointInEditor(edFor(e, r), i, r, 'end');
 
 export const mountedBlocks = (el: El) => {
   const out: Array<{ el: El; idx: number }> = [];
@@ -98,9 +78,9 @@ export function clampSelectionToRoot(e: Ed, k: string, sel: Sel | null) {
   if (sel?.kind !== 'text') return null;
   const r = nk(k);
   const ed = edFor(e, r);
-  const cl = (p: Point): Point | null => {
-    const lf = nodeGet(ed, p.path, r);
-    if (!lf || !isTextNode(lf)) return null;
+  const cl = (p: C.Point): C.Point | null => {
+    const lf = C.nodeGet(ed, p.path, r);
+    if (!lf || !C.isTextNode(lf)) return null;
     return {
       offset: Math.max(0, Math.min(p.offset, lf.text.length)),
       path: p.path,
@@ -126,7 +106,9 @@ export const cmpEp = (a: Ep, b: Ep) => {
   if (ai !== bi) return ai < bi ? -1 : 1;
   if (Boolean(a.owner) !== Boolean(b.owner)) return a.owner ? 1 : -1;
   const oc =
-    a.owner && b.owner ? pathCompare(a.owner.ownerPath, b.owner.ownerPath) : 0;
+    a.owner && b.owner
+      ? C.pathCompare(a.owner.ownerPath, b.owner.ownerPath)
+      : 0;
   return oc || cmpPt(a.point, b.point);
 };
 
@@ -222,9 +204,11 @@ export function readOwner(
   if (key) {
     const oR = nk(oRoot);
     const oEd = edFor(e, oR);
-    const same = path.length && String(nodeKey(oEd, path, oR)) === key;
-    const live = same ? path : nodesPath(oEd, key, oR);
-    const m = live ? elRefChild(nodeGet(oEd, live, oR), ck) : null;
+    const same = path.length && String(C.nodeKey(oEd, path, oR)) === key;
+    const live = same ? path : C.nodesPath(oEd, key, oR);
+    const m = live
+      ? VR.elementReferencesChildRoot(C.nodeGet(oEd, live, oR), ck)
+      : null;
     if (live && m !== null) {
       path = live;
       slot ??= m;
@@ -240,7 +224,7 @@ export function readOwner(
 }
 
 export const findChildRootOwnerInEditor = (e: Ed, ck: string, el?: El | null) =>
-  (el && readOwner(e, el, ck)) || findChildRootOwner(multiEd(e), ck);
+  (el && readOwner(e, el, ck)) || VR.findChildRootOwner(multiEd(e), ck);
 
 export function recordFocusedRootEditable(e: Ed, k: string, el: El) {
   const m = mOf(e);
@@ -260,7 +244,7 @@ export const matchesOwner = (e: Ed, el: El, k: string, o?: CopyRec | null) => {
   const id = readOwner(e, el, k);
   if (!id || id.ownerRoot !== (o.ownerRoot ?? 'main')) return false;
   return (
-    pathEquals(id.ownerPath, o.ownerPath) &&
+    C.pathEquals(id.ownerPath, o.ownerPath) &&
     (!o.slot || !id.slot || id.slot === o.slot)
   );
 };
@@ -351,7 +335,7 @@ export function resolveLineEdgePointInEditable(
   el: El,
   x: number,
   y: number
-): Point | null {
+): C.Point | null {
   const norm = nk(rk);
   const doc = el.ownerDocument;
   const ed = edFor(e, norm);
@@ -411,7 +395,7 @@ export function resolveLineEdgePointInEditable(
       dOff = hit.offset;
     }
   }
-  const blk = (i: number) => blockAt(ed, i, norm);
+  const blk = (i: number) => C.blockAt(ed, i, norm);
   const pt = dn && el.contains(dn) ? fromDom(el, blk, dn, dOff) : null;
   return (
     pt ?? getRootBoundaryPoint(e, rk, x <= left.rect.left ? 'start' : 'end')
@@ -453,7 +437,7 @@ export function writeSelectionToMountedEditable(
   const h = S.MOUNTED_HANDLE_BY_EDITABLE.get(el);
   const eq = sameRootSel(ed.state.selection, sel, k);
   const proj = S.readProjectedViewSelection(ed);
-  const sup = isVirtualHideSuppressed(el);
+  const sup = SW.isVirtualHideSuppressed(el);
   const bypass = Boolean(sup || (proj && !cmpEp(proj.anchor, proj.focus)));
   if (!bypass) {
     if (typeof h?.syncSelectionToDOM === 'function') {
@@ -470,7 +454,7 @@ export function writeSelectionToMountedEditable(
     }
   }
   const sv = blockSlotView(el, h);
-  const blk = (i: number) => blockAt(ed, i, norm);
+  const blk = (i: number) => C.blockAt(ed, i, norm);
   const a = toDom(sv, sel.anchor, null, blk);
   const f = toDom(sv, sel.focus, null, blk);
   if (!a?.[0].isConnected || !f?.[0].isConnected) return false;
@@ -482,8 +466,8 @@ export function writeSelectionToMountedEditable(
       foreignSurfaces: h?.foreignSurfaces,
       resetRanges: true,
     };
-    if (!writeEdSel(el, a[0], a[1], f[0], f[1], opts)) {
-      writeDomPts(dom, a[0], a[1], f[0], f[1], {
+    if (!SW.writeEditableDOMSelection(el, a[0], a[1], f[0], f[1], opts)) {
+      SW.writeDOMSelectionPoints(dom, a[0], a[1], f[0], f[1], {
         backward,
         doc: el.ownerDocument,
       });

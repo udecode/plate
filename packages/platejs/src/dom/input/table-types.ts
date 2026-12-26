@@ -1,33 +1,20 @@
-import type {
-  Descendant,
-  Editor,
-  ElementNode,
-  Path,
-  Point,
-  Selection,
-  TextSelection,
-  Transaction,
-} from '../../core';
-import type {
-  ClipboardSlice,
-  InputClipboardContext,
-  InputClipboardController,
-} from './clipboard-types';
+import type * as C from '../../core';
+import type * as CT from './clipboard-types';
 import type { InputPointerDragContext } from './pointer-types';
 
-export type TableClipboardCtx = InputClipboardContext &
-  Pick<InputClipboardController, 'collectReferencedRoots'>;
+export type TableClipboardCtx = CT.InputClipboardContext &
+  Pick<CT.InputClipboardController, 'collectReferencedRoots'>;
 
 export interface TableKeydownCtx {
-  readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
-  readonly editor: Editor;
-  readonly findEnclosingTableCellPath?: (path: Path) => Path | null;
-  readonly findEnclosingTablePath?: (path: Path) => Path | null;
-  readonly getActiveSelection: () => TextSelection | null;
-  readonly isCollapsedSelection: (sel: TextSelection) => boolean;
+  readonly commitCollapsedSelection: (tx: C.Transaction, pt: C.Point) => void;
+  readonly editor: C.Editor;
+  readonly findEnclosingTableCellPath?: (path: C.Path) => C.Path | null;
+  readonly findEnclosingTablePath?: (path: C.Path) => C.Path | null;
+  readonly getActiveSelection: () => C.TextSelection | null;
+  readonly isCollapsedSelection: (sel: C.TextSelection) => boolean;
   readonly isReadOnly: () => boolean;
-  readonly isTableCellNode?: (node: Descendant | null) => boolean;
-  readonly readNode: (path: Path) => Descendant | null;
+  readonly isTableCellNode?: (node: C.Descendant | null) => boolean;
+  readonly readNode: (path: C.Path) => C.Descendant | null;
   readonly root: string | undefined;
   readonly syncSelectionToDOM: () => void;
 }
@@ -40,18 +27,18 @@ interface TableBlockElLike {
 }
 
 export interface TableDeleteContext {
-  readonly comparePoints: (a: Point, b: Point) => number;
-  readonly editor: Editor;
+  readonly comparePoints: (a: C.Point, b: C.Point) => number;
+  readonly editor: C.Editor;
   readonly erase: (
-    tx: Transaction,
-    sel: TextSelection,
+    tx: C.Transaction,
+    sel: C.TextSelection,
     mode?: 'delete' | 'replace'
-  ) => Point;
+  ) => C.Point;
   readonly findFirstLeafPath: (
-    nodes: readonly Descendant[],
-    prefix: Path
-  ) => Path;
-  readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
+    nodes: readonly C.Descendant[],
+    prefix: C.Path
+  ) => C.Path;
+  readonly findLastLeafPoint: (node: C.Descendant, prefix: C.Path) => C.Point;
   readonly getBlockElement?: (index: number) => TableBlockElLike | null;
   readonly isInlineTypeName: (
     t: string,
@@ -62,17 +49,17 @@ export interface TableDeleteContext {
 
 export interface TableHandlers {
   readonly deleteSelectedTableRange: (
-    tx: Transaction,
-    from: Point,
-    to: Point,
+    tx: C.Transaction,
+    from: C.Point,
+    to: C.Point,
     mode: 'delete' | 'replace',
     ctx: TableDeleteContext
-  ) => Point | null;
+  ) => C.Point | null;
   readonly extractTableCopySlice: (
     ctx: TableClipboardCtx,
-    rawSel: Selection | null,
+    rawSel: C.Selection | null,
     targetRoot: string | undefined
-  ) => ClipboardSlice | null;
+  ) => CT.ClipboardSlice | null;
   readonly handleTableKeyDown: (
     ctx: TableKeydownCtx,
     event: KeyboardEvent
@@ -83,17 +70,20 @@ export interface TableHandlers {
     mouseEv: MouseEvent
   ) => boolean;
   readonly serializeTableClipboardHtml: (
-    el: ElementNode,
-    path: Path,
-    renderChildren: (children: readonly Descendant[], basePath: Path) => string
+    el: C.ElementNode,
+    path: C.Path,
+    renderChildren: (
+      children: readonly C.Descendant[],
+      basePath: C.Path
+    ) => string
   ) => string | null;
   readonly tryPasteTableRectangle: (
     ctx: TableClipboardCtx,
-    slice: ClipboardSlice
+    slice: CT.ClipboardSlice
   ) => boolean;
   readonly tryToggleTableMultiCellMark: (
     ctx: TableClipboardCtx,
     markKey: string,
-    rawSel: Selection | null
+    rawSel: C.Selection | null
   ) => boolean;
 }

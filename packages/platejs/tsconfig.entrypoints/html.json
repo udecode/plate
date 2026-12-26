@@ -13,9 +13,12 @@
   },
   "exclude": [
     "../src/html/core-html.*",
+    "../src/html/core-html.attrs.internal.*",
+    "../src/html/core-html.leaf.internal.*",
     "../src/html/html-dom.internal.*",
     "../src/html/html-inline-style.*",
     "../src/html/html-parse.*",
+    "../src/html/html-parse.rules.internal.*",
     "../src/html/html-scan.*",
     "../src/html/static-html.*",
     "../src/html/server/**/*",

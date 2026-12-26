@@ -1,28 +1,8 @@
-import {
-  type Descendant,
-  type ElementNode,
-  isElementNode,
-  isTextNode,
-  type NodeKey,
-} from '../core';
-import {
-  ATTR_FOREIGN,
-  ATTR_NODE,
-  ATTR_NODE_KEY,
-  ATTR_WIDGET_CONTENT,
-  ATTR_WIDGET_KEY,
-  ATTR_WIDGET_PORTAL,
-  getAttr,
-  hasAttr,
-} from './dom-tree';
-import type {
-  EditorDomElement,
-  WidgetHoleHooks,
-  WidgetHoleInfo,
-  WidgetHoleTracker,
-} from './types';
+import * as C from '../core';
+import * as DT from './dom-tree';
+import type * as T from './types';
 
-const isTrue = (el: Element, attr: string) => getAttr(el, attr) === 'true';
+const isTrue = (el: Element, attr: string) => DT.getAttr(el, attr) === 'true';
 
 export const findWidgetChild = (
   el: HTMLElement,
@@ -38,33 +18,37 @@ const logicalParentOf = (node: HTMLElement) =>
   (node as { readonly __edLogicalParent?: HTMLElement | null })
     .__edLogicalParent;
 
-export const extractWidgetParts = (el: EditorDomElement) => {
+export const extractWidgetParts = (el: T.EditorDomElement) => {
   let portalEl: HTMLElement | null = null;
   let contentDOM: HTMLElement | null = null;
   for (const c of el.children as Iterable<HTMLElement>) {
-    if (!portalEl && isTrue(c, ATTR_WIDGET_PORTAL)) portalEl = c;
-    contentDOM ??= isTrue(c, ATTR_WIDGET_CONTENT)
+    if (!portalEl && isTrue(c, DT.ATTR_WIDGET_PORTAL)) portalEl = c;
+    contentDOM ??= isTrue(c, DT.ATTR_WIDGET_CONTENT)
       ? c
       : c.tagName === 'TABLE'
-        ? findWidgetChild(c, ATTR_WIDGET_CONTENT)
+        ? findWidgetChild(c, DT.ATTR_WIDGET_CONTENT)
         : null;
   }
   if (!contentDOM && portalEl) {
     const linked = el.__edWidgetContent;
     if (linked && el.contains(linked)) contentDOM = linked;
     else if (!linked || logicalParentOf(linked) !== el) {
-      const ok = getAttr(el, ATTR_WIDGET_KEY);
+      const ok = DT.getAttr(el, DT.ATTR_WIDGET_KEY);
       for (const c of portalEl.querySelectorAll<HTMLElement>(
-        `[${ATTR_WIDGET_CONTENT}="true"]`
+        `[${DT.ATTR_WIDGET_CONTENT}="true"]`
       )) {
         const lp = logicalParentOf(c);
-        const ek = getAttr(
-          c.closest(`[${ATTR_NODE}="element"]`) ?? c,
-          ATTR_NODE_KEY
+        const ek = DT.getAttr(
+          c.closest(`[${DT.ATTR_NODE}="element"]`) ?? c,
+          DT.ATTR_NODE_KEY
         );
         if (
-          c.closest(`[${ATTR_WIDGET_KEY}]`) === el &&
-          !(lp && lp !== el && (!ok || getAttr(lp, ATTR_WIDGET_KEY) !== ok)) &&
+          c.closest(`[${DT.ATTR_WIDGET_KEY}]`) === el &&
+          !(
+            lp &&
+            lp !== el &&
+            (!ok || DT.getAttr(lp, DT.ATTR_WIDGET_KEY) !== ok)
+          ) &&
           !(ek && ok && ek !== ok)
         ) {
           contentDOM = c;
@@ -77,17 +61,17 @@ export const extractWidgetParts = (el: EditorDomElement) => {
 };
 
 export interface HoleTrackerAdapter {
-  readonly extract: (el: EditorDomElement) => {
+  readonly extract: (el: T.EditorDomElement) => {
     readonly contentDOM: HTMLElement | null;
     readonly portalEl: HTMLElement;
   };
   readonly resolve: (
-    el: EditorDomElement,
-    matched: ElementNode,
-    key: NodeKey,
-    prevHole: WidgetHoleInfo | undefined,
-    portalCache: Map<NodeKey, HTMLElement>,
-    resolveKey: (n: Descendant) => NodeKey
+    el: T.EditorDomElement,
+    matched: C.ElementNode,
+    key: C.NodeKey,
+    prevHole: T.WidgetHoleInfo | undefined,
+    portalCache: Map<C.NodeKey, HTMLElement>,
+    resolveKey: (n: C.Descendant) => C.NodeKey
   ) => {
     readonly container: HTMLElement;
     readonly contentDOM: HTMLElement | null;
@@ -96,12 +80,12 @@ export interface HoleTrackerAdapter {
 }
 
 type HoleResolver = (
-  el: EditorDomElement,
-  matched: ElementNode,
-  key: NodeKey,
-  prev: WidgetHoleInfo | undefined,
-  cache: Map<NodeKey, HTMLElement>,
-  resolveKey: (n: Descendant) => NodeKey
+  el: T.EditorDomElement,
+  matched: C.ElementNode,
+  key: C.NodeKey,
+  prev: T.WidgetHoleInfo | undefined,
+  cache: Map<C.NodeKey, HTMLElement>,
+  resolveKey: (n: C.Descendant) => C.NodeKey
 ) => readonly [HTMLElement, HTMLElement | null, HTMLElement | null];
 
 const defaultResolveHole: HoleResolver = (el, matched) => {
@@ -109,36 +93,40 @@ const defaultResolveHole: HoleResolver = (el, matched) => {
   return [
     portalEl,
     contentDOM,
-    contentDOM && matched.children.some(isElementNode) ? contentDOM : null,
+    contentDOM && matched.children.some(C.isElementNode) ? contentDOM : null,
   ];
 };
 
 export function createBaseHoleTracker(
-  hooks: WidgetHoleHooks | undefined,
+  hooks: T.WidgetHoleHooks | undefined,
   collectChildren: (el: HTMLElement) => Iterable<Element>,
   resolveHole: HoleResolver = defaultResolveHole,
-  extract: (el: EditorDomElement) => {
+  extract: (el: T.EditorDomElement) => {
     readonly contentDOM: HTMLElement | null;
     readonly portalEl: HTMLElement;
   } = extractWidgetParts
-): WidgetHoleTracker {
-  const activeHoles = new Map<NodeKey, WidgetHoleInfo>();
-  const cache = new Map<NodeKey, HTMLElement>();
+): T.WidgetHoleTracker {
+  const activeHoles = new Map<C.NodeKey, T.WidgetHoleInfo>();
+  const cache = new Map<C.NodeKey, HTMLElement>();
   let dirty = false;
   const walk = (
-    el: EditorDomElement,
-    fn: (h: EditorDomElement, k: NodeKey) => HTMLElement | null
+    el: T.EditorDomElement,
+    fn: (h: T.EditorDomElement, k: C.NodeKey) => HTMLElement | null
   ) => {
-    const key = getAttr(el, ATTR_WIDGET_KEY);
+    const key = DT.getAttr(el, DT.ATTR_WIDGET_KEY);
     const next = key ? fn(el, key) : el;
-    if (!next || hasAttr(el, ATTR_FOREIGN) || hasAttr(el, ATTR_WIDGET_PORTAL)) {
+    if (
+      !next ||
+      DT.hasAttr(el, DT.ATTR_FOREIGN) ||
+      DT.hasAttr(el, DT.ATTR_WIDGET_PORTAL)
+    ) {
       return;
     }
-    for (const c of collectChildren(next)) walk(c as EditorDomElement, fn);
+    for (const c of collectChildren(next)) walk(c as T.EditorDomElement, fn);
   };
-  const drop = (k: NodeKey) =>
+  const drop = (k: C.NodeKey) =>
     activeHoles.delete(k) ? (hooks?.onHoleRemoved?.(k), (dirty = true)) : false;
-  const dropAll = (m: Map<NodeKey, unknown>) => {
+  const dropAll = (m: Map<C.NodeKey, unknown>) => {
     for (const k of m.keys()) drop(k);
   };
   return {
@@ -177,16 +165,16 @@ export function createBaseHoleTracker(
       if (
         !hooks ||
         hooks.widgetTypes?.()?.size === 0 ||
-        (isElementNode(modelNode) &&
-          !hasAttr(rootEl, ATTR_WIDGET_KEY) &&
-          modelNode.children.every(isTextNode))
+        (C.isElementNode(modelNode) &&
+          !DT.hasAttr(rootEl, DT.ATTR_WIDGET_KEY) &&
+          modelNode.children.every(C.isTextNode))
       ) {
         return false;
       }
       let changed = false;
       walk(rootEl, (el, key) => {
         const matched = el.__edNode;
-        if (!matched || !isElementNode(matched)) return el;
+        if (!matched || !C.isElementNode(matched)) return el;
         const prev = activeHoles.get(key);
         const [container, contentDOM, recurse] = resolveHole(
           el,
@@ -203,7 +191,7 @@ export function createBaseHoleTracker(
           prev.contentDOM !== contentDOM ||
           prev.node !== matched
         ) {
-          const hole: WidgetHoleInfo = {
+          const hole: T.WidgetHoleInfo = {
             container,
             contentDOM,
             key,
@@ -222,10 +210,10 @@ export function createBaseHoleTracker(
 }
 
 export function createMinimalHoleTracker(
-  hooks: WidgetHoleHooks | undefined,
+  hooks: T.WidgetHoleHooks | undefined,
   collectChildren: (el: HTMLElement) => Iterable<Element>,
   adapter?: HoleTrackerAdapter
-): WidgetHoleTracker {
+): T.WidgetHoleTracker {
   return createBaseHoleTracker(
     hooks,
     collectChildren,

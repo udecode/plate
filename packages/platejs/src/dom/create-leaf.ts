@@ -1,22 +1,6 @@
-import {
-  type CompiledPlugins,
-  type CompiledSchema,
-  type Descendant,
-  domLeafSpecFacet,
-  type DOMLeafSpecHint,
-  type Editor,
-  injectFacet,
-  type NodeKey,
-  type Path,
-  type TextNode,
-} from '../core';
+import * as C from '../core';
 import { isFunction, isObj, isString as isStr } from '../core/plugin-utils';
-import {
-  injectProps,
-  resolveSanitizedAttrs,
-  sanitizeTag,
-  VOID_TAGS,
-} from '../core/render-spec';
+import * as RS from '../core/render-spec';
 import { isPlainTextLeaf, LEAF_MARK_TAGS } from '../html/html-scan';
 import { ATTR_NODE, ATTR_NODE_KEY, hasAttr } from './dom-tree';
 import type { DOMSpec } from './types';
@@ -29,18 +13,18 @@ export const KIT_INJECT_UNKEYED_NODE = 16;
 
 const KIT_FLAGS =
   /*#__PURE__*/
-  new WeakMap<CompiledPlugins, number>();
+  new WeakMap<C.CompiledPlugins, number>();
 
 const EDITOR_PLAIN_PROBE =
   /*#__PURE__*/
-  new WeakMap<object, { flags: number; plugins: CompiledPlugins }>();
+  new WeakMap<object, { flags: number; plugins: C.CompiledPlugins }>();
 
-export function kitInjectFlags(plugins: CompiledPlugins | undefined): number {
+export function kitInjectFlags(plugins: C.CompiledPlugins | undefined): number {
   if (!plugins) return 0;
   let f = KIT_FLAGS.get(plugins);
   if (f !== undefined) return f;
   f = 0;
-  for (const { inject } of plugins.getFacet(injectFacet)) {
+  for (const { inject } of plugins.getFacet(C.injectFacet)) {
     const cfg = isObj(inject.nodeProps)
       ? (inject.nodeProps as {
           readonly dependsOnPath?: boolean;
@@ -64,18 +48,18 @@ export function kitInjectFlags(plugins: CompiledPlugins | undefined): number {
 }
 
 export const resolveSchemaFrom = (
-  schema: CompiledSchema | undefined,
+  schema: C.CompiledSchema | undefined,
   editor: unknown
-): CompiledSchema | undefined =>
+): C.CompiledSchema | undefined =>
   schema ??
   (isObj(editor) && 'state' in editor
-    ? (editor as unknown as Editor).state.schema
+    ? (editor as unknown as C.Editor).state.schema
     : undefined);
 
 export function canRenderPlainText(
   spec?: DOMSpec,
-  plugins?: CompiledPlugins,
-  schema?: CompiledSchema,
+  plugins?: C.CompiledPlugins,
+  schema?: C.CompiledSchema,
   editor?: unknown,
   readOnly = false
 ): boolean {
@@ -85,7 +69,7 @@ export function canRenderPlainText(
       (
         spec.decorateTextLeaf as { readonly isActive?: () => boolean }
       ).isActive?.() !== false) ||
-    plugins?.getFacet(domLeafSpecFacet).length
+    plugins?.getFacet(C.domLeafSpecFacet).length
   ) {
     return false;
   }
@@ -101,7 +85,7 @@ export function canRenderPlainText(
   if (cached && cached.plugins === plugins && cached.flags & probeBit) {
     return !(cached.flags & modBit);
   }
-  const mod = injectProps(
+  const mod = RS.injectProps(
     {},
     { text: 'a' },
     [0, 0],
@@ -125,12 +109,12 @@ type Attrs = Record<string, string | undefined>;
 
 export function applyAttrs(
   el: HTMLElement,
-  spec: DOMLeafSpecHint,
+  spec: C.DOMLeafSpecHint,
   protectedAttrs?: Attrs,
   set: (k: string, v: string) => void = (k, v) => el.setAttribute(k, v)
 ) {
   if (!spec.attrs && !spec.style && !spec.className && !protectedAttrs) return;
-  const { attrs, className, style } = resolveSanitizedAttrs(
+  const { attrs, className, style } = RS.resolveSanitizedAttrs(
     spec.attrs,
     spec.className,
     spec.style,
@@ -141,7 +125,7 @@ export function applyAttrs(
   for (const { name, value } of attrs.values()) set(name, value);
 }
 
-const textHostEl = (el: HTMLElement, key?: NodeKey) => {
+const textHostEl = (el: HTMLElement, key?: C.NodeKey) => {
   el.setAttribute(ATTR_NODE, 'text');
   if (key != null) el.setAttribute(ATTR_NODE_KEY, String(key));
   return el;
@@ -167,17 +151,17 @@ const hasDef = (...os: Array<Record<string, unknown> | undefined>) => {
 
 export function createLeafDomNode(
   doc: Document,
-  leaf: TextNode,
-  path: Path,
+  leaf: C.TextNode,
+  path: C.Path,
   domSpec: DOMSpec | undefined,
   soleChild: boolean,
-  plugins?: CompiledPlugins,
+  plugins?: C.CompiledPlugins,
   trailing = false,
   inline = false,
-  resolveKey?: (node: Descendant) => NodeKey,
+  resolveKey?: (node: C.Descendant) => C.NodeKey,
   editor?: unknown,
   readOnly = false,
-  schema?: CompiledSchema
+  schema?: C.CompiledSchema
 ): HTMLElement {
   const mk = (t: string) => doc.createElement(t);
   const nodeKey = resolveKey?.(leaf);
@@ -210,8 +194,8 @@ export function createLeafDomNode(
       : createEmptyZeroWidthSpan(doc, soleChild && !inline);
   }
   const override = domSpec?.leaf;
-  const specs = plugins?.getFacet(domLeafSpecFacet) ?? [];
-  const hasInjects = Boolean(plugins?.getFacet(injectFacet).length);
+  const specs = plugins?.getFacet(C.domLeafSpecFacet) ?? [];
+  const hasInjects = Boolean(plugins?.getFacet(C.injectFacet).length);
   const custom = Boolean(override || specs.length);
   if (!custom && !hasInjects && isPlainTextLeaf(leaf)) {
     if (isString) setStr(host);
@@ -226,15 +210,15 @@ export function createLeafDomNode(
   if (isStr(leaf.color)) style.color = leaf.color;
   if (isStr(leaf.backgroundColor)) style.backgroundColor = leaf.backgroundColor;
   const tags: HTMLElement[] = [];
-  let textHost: DOMLeafSpecHint | undefined;
+  let textHost: C.DOMLeafSpecHint | undefined;
   let placement: string | undefined;
   for (const fn of override
     ? [override, ...specs.filter((f) => f !== override)]
     : specs) {
     const spec = (
-      fn as (...a: unknown[]) => DOMLeafSpecHint & {
+      fn as (...a: unknown[]) => C.DOMLeafSpecHint & {
         placement?: string;
-        textHost?: DOMLeafSpecHint;
+        textHost?: C.DOMLeafSpecHint;
         textKey?: string;
       }
     )(leaf, leaf, path, readOnly);
@@ -247,8 +231,8 @@ export function createLeafDomNode(
     }
     const prev = tags.length;
     for (const t of spec.tags ?? []) {
-      const tag = sanitizeTag(isStr(t) ? t : t.tag, 'span');
-      if (VOID_TAGS.has(tag)) continue;
+      const tag = RS.sanitizeTag(isStr(t) ? t : t.tag, 'span');
+      if (RS.VOID_TAGS.has(tag)) continue;
       const existing = tags.find((v, i) => i < prev && v.localName === tag);
       const el = existing ?? mk(tag);
       if (!isStr(t) && !el.attributes.length) applyAttrs(el, t);
@@ -265,7 +249,7 @@ export function createLeafDomNode(
   let mergedClass = classes.join(' ');
   const resolvedSchema = resolveSchemaFrom(schema, editor);
   if (hasInjects && plugins && resolvedSchema) {
-    const injected = injectProps(
+    const injected = RS.injectProps(
       { attrs, className: mergedClass, style },
       leaf,
       path,

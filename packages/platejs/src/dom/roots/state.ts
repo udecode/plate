@@ -1,11 +1,4 @@
-import {
-  type Editor,
-  type NodeKey,
-  type Path,
-  pathCompare,
-  type Point,
-  type Selection,
-} from '../../core';
+import * as C from '../../core';
 import {
   EDITOR_INTERNALS,
   unwrapParentEditor,
@@ -27,13 +20,13 @@ export { comparePoints } from '../input-helpers';
 
 export interface ProjectedViewSelectionOwner {
   readonly childRoot: string;
-  readonly ownerPath: Path;
+  readonly ownerPath: C.Path;
   readonly ownerRoot: string;
   readonly slot?: string;
 }
 export interface ProjectedViewSelectionEndpoint {
   readonly owner?: ProjectedViewSelectionOwner;
-  readonly point: Point;
+  readonly point: C.Point;
 }
 export interface ProjectedViewSelection {
   readonly anchor: ProjectedViewSelectionEndpoint;
@@ -43,7 +36,7 @@ export interface ProjectedViewSelection {
   readonly viewportBacked?: boolean;
 }
 export interface ContentRootViewport {
-  readonly mountedKeys?: ReadonlySet<NodeKey>;
+  readonly mountedKeys?: ReadonlySet<C.NodeKey>;
   readonly reveal?: (
     path: readonly number[],
     align?: 'auto' | 'center' | 'end' | 'start'
@@ -60,10 +53,10 @@ export interface ViewSelectionBusEntry {
   value: unknown;
 }
 
-type Ed = Editor;
+type Ed = C.Editor;
 type El = HTMLElement;
 type Fn = () => void;
-type Sel = Selection;
+type Sel = C.Selection;
 type VpGet = () => ContentRootViewport | undefined;
 const BUS =
   /*#__PURE__*/
@@ -142,7 +135,7 @@ export function readProjectedViewSelection(
   const f = r?.focus && 'point' in r.focus ? r.focus : null;
   if (!a || !f) return null;
   if (r?.segments) return r as ProjectedViewSelection;
-  const c = pathCompare(a.point.path, f.point.path);
+  const c = C.pathCompare(a.point.path, f.point.path);
   return {
     ...r,
     segments: { backward: (c || a.point.offset - f.point.offset) > 0 },

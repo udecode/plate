@@ -1,15 +1,4 @@
-import {
-  type CompiledPlugins,
-  type Descendant,
-  type Editor,
-  type ElementNode,
-  type Path,
-  type Point,
-  type Selection,
-  slotFacet,
-  type TextSelection,
-  type Transaction,
-} from '../../core';
+import * as C from '../../core';
 import { getOrInit } from '../../core/plugin-utils';
 import { type Binding, compileIntents } from '../intents';
 import type { toDOMPoint } from '../reconciler';
@@ -28,9 +17,9 @@ type FindBlockFn = (
 
 export type CodeLineContext = {
   readonly blockIdx: number;
-  readonly blockNode: ElementNode;
+  readonly blockNode: C.ElementNode;
   readonly doc: Document;
-  readonly getBlock: (index: number) => Descendant | null;
+  readonly getBlock: (index: number) => C.Descendant | null;
   readonly isCodeBlockType: (t: string) => boolean;
   readonly slotView: MountedBlockSlotView;
   readonly toDOMPoint: typeof toDOMPoint;
@@ -72,7 +61,7 @@ export type FileDropContext = Pick<
 > & {
   readonly findEnclosingBlockEl?: FindBlockFn;
   readonly getUploadSubmitFn?: (
-    editor: Editor
+    editor: C.Editor
   ) =>
     | ((
         files: FileList | readonly File[],
@@ -84,8 +73,8 @@ export type FileDropContext = Pick<
 
 export interface ObjectArrowContext {
   readonly editable: HTMLElement;
-  readonly editor: Editor;
-  readonly readNode: (path: Path) => Descendant | null | undefined;
+  readonly editor: C.Editor;
+  readonly readNode: (path: C.Path) => C.Descendant | null | undefined;
   readonly root?: string;
   readonly slotView: MountedBlockSlotView;
   readonly syncSelectionToDOM: (
@@ -102,19 +91,19 @@ type Handlers = Pick<
   | 'tryPasteSingleUrl'
 > & {
   readonly applyModelEdit: (
-    editor: Editor,
-    tx: Transaction,
-    sel: Selection | null,
+    editor: C.Editor,
+    tx: C.Transaction,
+    sel: C.Selection | null,
     text: string,
     origin: string,
     root?: string
   ) => boolean;
   readonly compositionPoint: (
-    editor: Editor,
-    point: Point,
+    editor: C.Editor,
+    point: C.Point,
     text: string,
     root?: string
-  ) => Point;
+  ) => C.Point;
   readonly extractSingleUrlMatchingHtml: (
     doc: Document,
     html: string,
@@ -137,16 +126,16 @@ type Handlers = Pick<
   readonly objectArrow: (
     ctx: ObjectArrowContext,
     event: KeyboardEvent,
-    current: Selection | null,
-    sel: TextSelection | null,
-    blockPath: (path: Path) => Path
+    current: C.Selection | null,
+    sel: C.TextSelection | null,
+    blockPath: (path: C.Path) => C.Path
   ) => boolean;
-  readonly requireModelInput: (editor: Editor) => boolean;
+  readonly requireModelInput: (editor: C.Editor) => boolean;
   readonly resolveCodeBlockLineClickPoint: (
     params: CodeLineContext
-  ) => Point | null;
+  ) => C.Point | null;
   readonly writeClipboardSelection: (
-    editor: Editor,
+    editor: C.Editor,
     data: DataTransfer
   ) => void;
 };
@@ -164,14 +153,14 @@ export type Features = Partial<Handlers> & {
 
 const compiled =
   /*#__PURE__*/
-  new WeakMap<CompiledPlugins, Features>();
+  new WeakMap<C.CompiledPlugins, Features>();
 
-export function inputFeatures(editor: Editor): Features {
+export function inputFeatures(editor: C.Editor): Features {
   const { plugins } = editor.state;
   return getOrInit(compiled, plugins, () => {
     const entries: Array<FeatureStage | InputStage> =
       plugins
-        .getFacet(slotFacet)
+        .getFacet(C.slotFacet)
         .get('inputStages')
         ?.flatMap(({ component }) =>
           Array.isArray(component) ? component : []

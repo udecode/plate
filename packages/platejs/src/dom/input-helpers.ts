@@ -1,14 +1,4 @@
-import {
-  type Descendant,
-  type Editor,
-  isElementNode,
-  isTextNode,
-  type Path,
-  type Point,
-  type Selection,
-  type TextSelection,
-  type Transaction,
-} from '../core';
+import * as C from '../core';
 import { comparePoints, hasSameLeafMarks } from '../core/clone';
 import { nextSiblingPath } from '../core/commit-pipeline';
 import { isFunction, isObj, isString } from '../core/plugin-utils';
@@ -26,14 +16,14 @@ export {
   hasSameLeafMarks as sameTextLeafMarks,
   nextSiblingPath,
 };
-export const selectionRoot = (selection: Selection | null) =>
+export const selectionRoot = (selection: C.Selection | null) =>
   normalizeRoot(explicitRootOf(selection));
 export const orderedSelectionPoints = ({
   anchor,
   focus,
-}: TextSelection): [Point, Point] =>
-  orderRangePoints(anchor, focus) as [Point, Point];
-export const isCollapsedSelection = (sel: TextSelection): boolean =>
+}: C.TextSelection): [C.Point, C.Point] =>
+  orderRangePoints(anchor, focus) as [C.Point, C.Point];
+export const isCollapsedSelection = (sel: C.TextSelection): boolean =>
   !isRangeExpanded(sel.anchor, sel.focus);
 
 export function nodeFocusTarget(editable: HTMLElement, target: unknown) {
@@ -49,14 +39,14 @@ export function nodeFocusTarget(editable: HTMLElement, target: unknown) {
   return view && node instanceof view.HTMLElement ? node : null;
 }
 
-export function stripReviewMarks(node: Descendant): Descendant {
+export function stripReviewMarks(node: C.Descendant): C.Descendant {
   const out = { ...node };
   for (const k in out) {
     if (out[k] === undefined || /^authored$|^suggestion(_|$)/.test(k)) {
       delete out[k];
     }
   }
-  if (!isTextNode(out)) {
+  if (!C.isTextNode(out)) {
     out.children = out.children.map(stripReviewMarks);
     if (out.id && /^(el_|fill\.)\d+$/.test(out.id)) delete out.id;
   }
@@ -65,10 +55,10 @@ export function stripReviewMarks(node: Descendant): Descendant {
 
 export const moveCaret = (
   ctx: {
-    readonly editor: Editor;
-    readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
+    readonly editor: C.Editor;
+    readonly commitCollapsedSelection: (tx: C.Transaction, pt: C.Point) => void;
   },
-  point: Point,
+  point: C.Point,
   origin = 'dom:selection'
 ) =>
   ctx.editor.tx((tx) => ctx.commitCollapsedSelection(tx, point), {
@@ -77,13 +67,13 @@ export const moveCaret = (
   });
 
 export function findFirstLeafPath(
-  children: readonly Descendant[],
-  prefix: Path = []
-): Path {
+  children: readonly C.Descendant[],
+  prefix: C.Path = []
+): C.Path {
   for (let i = 0; i < children.length; i += 1) {
     const n = children[i];
-    if (isTextNode(n)) return [...prefix, i];
-    if (isElementNode(n) && n.children.length > 0) {
+    if (C.isTextNode(n)) return [...prefix, i];
+    if (C.isElementNode(n) && n.children.length > 0) {
       return findFirstLeafPath(n.children, [...prefix, i]);
     }
   }
@@ -91,9 +81,9 @@ export function findFirstLeafPath(
 }
 
 export const firstLeafPoint = (
-  children: readonly Descendant[],
-  prefix: Path = []
-): Point => ({ offset: 0, path: findFirstLeafPath(children, prefix) });
+  children: readonly C.Descendant[],
+  prefix: C.Path = []
+): C.Point => ({ offset: 0, path: findFirstLeafPath(children, prefix) });
 
 export const lineBounds = (
   text: string,
@@ -106,8 +96,8 @@ export const lineBounds = (
   ];
 };
 
-export function findLastLeafPoint(node: Descendant, prefix: Path): Point {
-  if (isTextNode(node)) return { offset: node.text.length, path: prefix };
+export function findLastLeafPoint(node: C.Descendant, prefix: C.Path): C.Point {
+  if (C.isTextNode(node)) return { offset: node.text.length, path: prefix };
   if (!node.children.length) return { offset: 0, path: [...prefix, 0] };
   const last = node.children.length - 1;
   return findLastLeafPoint(node.children[last], [...prefix, last]);

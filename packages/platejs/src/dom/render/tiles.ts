@@ -1,53 +1,12 @@
-import {
-  type BlockProps,
-  type BlockTileSpecEntry,
-  type CompiledPlugins,
-  type CompiledSchema,
-  contributionFacet,
-  domElementSpecFacet,
-  type DOMElementSpecHint,
-  editOnlyFacet,
-  type ElementNode,
-  type Path,
-  slotFacet,
-  type TileSpec,
-} from '../../core';
+import * as C from '../../core';
 import { editOnly } from '../../core/edit-only';
 import { injectedAnchors } from '../../core/injected-anchor';
 import { isString } from '../../core/plugin-utils';
-import {
-  applyInjectsToSpec,
-  defaultElementSpec,
-  INLINE_CONTENT_TAGS,
-  isExtraEditorAttr,
-  isProtectedEditorAttr,
-  sanitizeTag,
-  VALID_ALIGNS,
-  VOID_TAGS,
-} from '../../core/render-spec';
+import * as RS from '../../core/render-spec';
 import { getTextBlockDirection } from '../../core/text-direction';
 import type { CompiledTileTable, Tile } from '../contracts';
-import {
-  applyAttrs,
-  KIT_INJECT_PATH,
-  KIT_INJECT_SIBLINGS,
-  KIT_INJECT_UNKEYED_NODE,
-  kitInjectFlags,
-} from '../create-leaf';
-import {
-  ATTR_NODE,
-  ATTR_NODE_KEY,
-  ATTR_TYPE,
-  ATTR_WIDGET_PORTAL,
-  getAttr,
-  hasAttr,
-  isEditorElementHost,
-  isTextHost,
-  preserveRuntimeStyles,
-  syncAttr,
-  syncRuntimeStyle,
-  withClass,
-} from '../dom-tree';
+import * as CL from '../create-leaf';
+import * as DT from '../dom-tree';
 import type { DOMSpec, WidgetHoleHooks } from '../types';
 
 export const TileFlag = {
@@ -66,11 +25,11 @@ const extraAttrs =
   new WeakMap<HTMLElement, Set<string>>();
 
 export function resolveTile(
-  node: ElementNode,
-  path: Path,
+  node: C.ElementNode,
+  path: C.Path,
   domSpec: DOMSpec | undefined,
-  plugins: CompiledPlugins | undefined,
-  schema: CompiledSchema | undefined,
+  plugins: C.CompiledPlugins | undefined,
+  schema: C.CompiledSchema | undefined,
   widgets: WidgetHoleHooks | undefined,
   insideInline: boolean,
   readOnly: boolean,
@@ -81,15 +40,15 @@ export function resolveTile(
   const fallback = inline || insideInline ? 'span' : 'div';
   const base =
     domSpec?.element?.(node, path) ??
-    (readOnly && editOnly(plugins?.getFacet(editOnlyFacet), type, 'render')
+    (readOnly && editOnly(plugins?.getFacet(C.editOnlyFacet), type, 'render')
       ? undefined
-      : plugins?.getFacet(domElementSpecFacet).get(type)?.(node, path)) ??
-    defaultElementSpec(node, {
+      : plugins?.getFacet(C.domElementSpecFacet).get(type)?.(node, path)) ??
+    RS.defaultElementSpec(node, {
       includeEditorAttrs: true,
       insideInline,
       schema,
     });
-  let spec = applyInjectsToSpec(
+  let spec = RS.applyInjectsToSpec(
     base,
     node,
     path,
@@ -99,10 +58,10 @@ export function resolveTile(
     readOnly
   );
   if (type === 'paragraph' || type === 'p') {
-    const className = withClass('editor-paragraph', spec.className);
+    const className = DT.withClass('editor-paragraph', spec.className);
     if (className !== spec.className) spec = { ...spec, className };
   }
-  const tag = sanitizeTag(spec.tag, fallback);
+  const tag = RS.sanitizeTag(spec.tag, fallback);
   const widget =
     spec.widget ||
     (widgets?.widgetTypes?.()?.has(type) ??
@@ -110,21 +69,23 @@ export function resolveTile(
   const component = widget && (widgets?.hasWidgetComponent?.(node) ?? true);
   const tablePart = /^t(?:body|d|foot|h|head|r)$/.test(tag);
   return [
-    (inline || INLINE_CONTENT_TAGS.has(tag) ? 1 : 0) |
+    (inline || RS.INLINE_CONTENT_TAGS.has(tag) ? 1 : 0) |
       (insideInline || /^(?:p|h[1-6])$/.test(tag) ? 2 : 0) |
       (widget ? 4 : 0) |
       (component ? 8 : 0) |
       (spec.void || schema?.isVoid(type) ? 16 : 0),
-    widget && !tablePart && (component || VOID_TAGS.has(tag)) ? fallback : tag,
+    widget && !tablePart && (component || RS.VOID_TAGS.has(tag))
+      ? fallback
+      : tag,
     spec,
     tablePart,
   ] as const;
 }
 
 export const resolveBlockDirAttr = (
-  node: ElementNode,
+  node: C.ElementNode,
   insideRtl: boolean,
-  schema?: CompiledSchema
+  schema?: C.CompiledSchema
 ): 'ltr' | 'rtl' | null => {
   const dir = getTextBlockDirection(node, schema);
   return dir === 'rtl' || (insideRtl && dir) ? dir : null;
@@ -132,7 +93,7 @@ export const resolveBlockDirAttr = (
 
 export function syncExtraAttrs(
   el: HTMLElement,
-  attrs: DOMElementSpecHint['attrs'],
+  attrs: C.DOMElementSpecHint['attrs'],
   put?: (name: string, value: string) => void
 ): Set<string> | undefined {
   let set: Set<string> | undefined;
@@ -146,7 +107,7 @@ export function syncExtraAttrs(
     if (anchor) add('id', anchor);
     for (const [k, v] of Object.entries(attrs)) {
       const l = k.toLowerCase();
-      if (v !== undefined && isExtraEditorAttr(l)) add(l, v);
+      if (v !== undefined && RS.isExtraEditorAttr(l)) add(l, v);
     }
   }
   if (!put) {
@@ -158,10 +119,10 @@ export function syncExtraAttrs(
 
 export function patchAttrs(
   el: HTMLElement,
-  next: HTMLElement | DOMElementSpecHint,
+  next: HTMLElement | C.DOMElementSpecHint,
   writeExtra?: (put: (k: string, v: string) => void) => void
 ): void {
-  const virtual = hasAttr(el, 'data-virtual-slot');
+  const virtual = DT.hasAttr(el, 'data-virtual-slot');
   let set: Set<string> | undefined;
   let nextExtra: Set<string> | undefined;
   let nextIsText = false;
@@ -177,31 +138,31 @@ export function patchAttrs(
         pendingStyle = v;
         return;
       }
-      syncAttr(el, k, v);
+      DT.syncAttr(el, k, v);
     };
-    const spec = next as DOMElementSpecHint;
-    applyAttrs(el, spec, undefined, put);
+    const spec = next as C.DOMElementSpecHint;
+    CL.applyAttrs(el, spec, undefined, put);
     nextExtra = syncExtraAttrs(el, spec.attrs, put);
     writeExtra(put);
-    if (syncRuntimeStyle(el, virtual, pendingStyle)) written.add('style');
+    if (DT.syncRuntimeStyle(el, virtual, pendingStyle)) written.add('style');
   } else {
     const nEl = next as HTMLElement;
-    preserveRuntimeStyles(el, nEl, virtual);
+    DT.preserveRuntimeStyles(el, nEl, virtual);
     nextExtra = extraAttrs.get(nEl);
-    nextIsText = isTextHost(nEl);
-    keepCompact = isTextHost(el) && !nEl.attributes.length;
+    nextIsText = DT.isTextHost(nEl);
+    keepCompact = DT.isTextHost(el) && !nEl.attributes.length;
   }
-  const elHost = isEditorElementHost(el);
+  const elHost = DT.isEditorElementHost(el);
   const elExtra = elHost ? extraAttrs.get(el) : undefined;
   for (const n of el.getAttributeNames()) {
     if (
-      !(set ? set.has(n) : hasAttr(next as HTMLElement, n)) &&
+      !(set ? set.has(n) : DT.hasAttr(next as HTMLElement, n)) &&
       !(virtual && (n === 'data-index' || n === 'data-virtual-slot')) &&
       !(nextIsText && n.startsWith('data-editor-text-flow')) &&
-      !(keepCompact && (n === ATTR_NODE || n === ATTR_NODE_KEY)) &&
+      !(keepCompact && (n === DT.ATTR_NODE || n === DT.ATTR_NODE_KEY)) &&
       !(
         elHost &&
-        isProtectedEditorAttr(n) &&
+        RS.isProtectedEditorAttr(n) &&
         !elExtra?.has(n) &&
         !n.startsWith('data-editor-authored-')
       )
@@ -213,29 +174,30 @@ export function patchAttrs(
   else extraAttrs.delete(el);
   if (!writeExtra) {
     const nEl = next as HTMLElement;
-    const key = !hasAttr(el, ATTR_NODE_KEY) && getAttr(nEl, ATTR_NODE_KEY);
-    const sel = key ? `[${ATTR_NODE_KEY}="${key}"]` : '';
+    const key =
+      !DT.hasAttr(el, DT.ATTR_NODE_KEY) && DT.getAttr(nEl, DT.ATTR_NODE_KEY);
+    const sel = key ? `[${DT.ATTR_NODE_KEY}="${key}"]` : '';
     const innerOwner =
       sel &&
       (el.querySelector(
-        `[${ATTR_WIDGET_PORTAL}] ${sel}:not([${ATTR_NODE}="text"])`
+        `[${DT.ATTR_WIDGET_PORTAL}] ${sel}:not([${DT.ATTR_NODE}="text"])`
       ) ||
         el.parentElement?.closest(sel));
     for (const { name, value } of nEl.attributes) {
-      if (!innerOwner || (name !== ATTR_NODE_KEY && name !== ATTR_NODE)) {
-        syncAttr(el, name, value);
+      if (!innerOwner || (name !== DT.ATTR_NODE_KEY && name !== DT.ATTR_NODE)) {
+        DT.syncAttr(el, name, value);
       }
     }
   }
 }
 
-const tileCacheKey = (props: BlockProps): string =>
+const tileCacheKey = (props: C.BlockProps): string =>
   props.type === 'heading'
     ? `heading:${typeof props.level === 'number' || typeof props.level === 'string' ? props.level : 1}`
     : props.type;
 
 export function isPlainBlockProps(
-  node: ElementNode,
+  node: C.ElementNode,
   allowed?: readonly string[]
 ): boolean {
   for (const p in node) {
@@ -254,14 +216,14 @@ export function isPlainBlockProps(
 }
 
 interface CompiledTileTableExtended extends CompiledTileTable {
-  readonly resolvePlain: (node: ElementNode) => Tile | null;
+  readonly resolvePlain: (node: C.ElementNode) => Tile | null;
 }
 
 export function createCompiledTileTable(
   doc: Document,
   domSpec?: DOMSpec,
-  plugins?: CompiledPlugins,
-  schema?: CompiledSchema,
+  plugins?: C.CompiledPlugins,
+  schema?: C.CompiledSchema,
   widgetHooks?: WidgetHoleHooks,
   readOnly = false,
   editor?: unknown
@@ -270,22 +232,22 @@ export function createCompiledTileTable(
   const blocked =
     Boolean(domSpec?.element) ||
     Boolean(
-      kitInjectFlags(plugins) &
-      (KIT_INJECT_PATH | KIT_INJECT_SIBLINGS | KIT_INJECT_UNKEYED_NODE)
+      CL.kitInjectFlags(plugins) &
+      (CL.KIT_INJECT_PATH | CL.KIT_INJECT_SIBLINGS | CL.KIT_INJECT_UNKEYED_NODE)
     ) ||
-    Boolean(plugins?.getFacet(slotFacet).get('wrapNodeChildren')?.length);
-  const resolve = (props: BlockProps): Tile => {
+    Boolean(plugins?.getFacet(C.slotFacet).get('wrapNodeChildren')?.length);
+  const resolve = (props: C.BlockProps): Tile => {
     const k = tileCacheKey(props);
     const hit = cache.get(k);
     if (hit) return hit;
     const { type } = props;
     const entry = plugins
-      ?.getFacet(contributionFacet)
+      ?.getFacet(C.contributionFacet)
       .find(
         (e) =>
           e.id === 'view.block-spec' &&
-          (e.value as BlockTileSpecEntry | undefined)?.type === type
-      )?.value as BlockTileSpecEntry | undefined;
+          (e.value as C.BlockTileSpecEntry | undefined)?.type === type
+      )?.value as C.BlockTileSpecEntry | undefined;
     const [rFlags, rHostTag, rSpec] = resolveTile(
       { children: [{ text: 'a' }], ...props },
       [0],
@@ -297,8 +259,8 @@ export function createCompiledTileTable(
       readOnly,
       editor
     );
-    const spec: TileSpec = entry ? entry.block(props) : rSpec;
-    const tag = entry ? sanitizeTag(spec.tag, rHostTag) : rHostTag;
+    const spec: C.TileSpec = entry ? entry.block(props) : rSpec;
+    const tag = entry ? RS.sanitizeTag(spec.tag, rHostTag) : rHostTag;
     const plainTextEligible =
       !blocked &&
       !(rFlags & 21) &&
@@ -306,10 +268,10 @@ export function createCompiledTileTable(
       PLAIN_TAG_RE.test(tag) &&
       spec.plainTextEligible !== false &&
       (Boolean(entry) ||
-        !plugins?.getFacet(domElementSpecFacet).has(type) ||
+        !plugins?.getFacet(C.domElementSpecFacet).has(type) ||
         PLAIN_TYPE_RE.test(type));
     const proto = doc.createElement(tag);
-    applyAttrs(
+    CL.applyAttrs(
       proto,
       entry ? { className: spec.className, style: spec.style } : rSpec
     );
@@ -320,8 +282,8 @@ export function createCompiledTileTable(
         }
       }
     }
-    proto.setAttribute(ATTR_NODE, 'element');
-    proto.setAttribute(ATTR_TYPE, type);
+    proto.setAttribute(DT.ATTR_NODE, 'element');
+    proto.setAttribute(DT.ATTR_TYPE, type);
     const tile: Tile = {
       clone: (d) =>
         (proto.ownerDocument === d
@@ -332,10 +294,10 @@ export function createCompiledTileTable(
         prev.type === next.type &&
         (next.type !== 'heading' || prev.level === next.level) &&
         (prev.align === next.align ||
-          (syncAttr(
+          (DT.syncAttr(
             el,
             'data-align',
-            isString(next.align) && VALID_ALIGNS.has(next.align)
+            isString(next.align) && RS.VALID_ALIGNS.has(next.align)
               ? next.align
               : null
           ),

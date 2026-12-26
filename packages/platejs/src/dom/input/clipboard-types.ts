@@ -1,90 +1,76 @@
-import type {
-  Descendant,
-  ElementNode,
-  Path,
-  Point,
-  Selection,
-  TextSelection,
-  Transaction,
-} from '../../core';
-import type {
-  findEnclosingBlockEl,
-  isInsideNestedEditorRoot,
-} from '../input-helpers';
+import type * as C from '../../core';
+import type * as IH from '../input-helpers';
 import type { toDOMPoint } from '../reconciler';
-import type {
-  getSelectionForEditable,
-  readDOMSelectionRange,
-} from '../selection-writes';
+import type * as SW from '../selection-writes';
 import type { MountOptions } from '../types';
 import type { fromDOMPoint } from './points';
 import type { TransferMount } from './transfer';
 
 export interface ClipboardSlice {
-  readonly content: readonly Descendant[];
+  readonly content: readonly C.Descendant[];
   readonly openEnd: number;
   readonly openStart: number;
   readonly records?: Readonly<Record<string, unknown>>;
-  readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
+  readonly roots?: Readonly<Record<string, readonly C.Descendant[]>>;
 }
 
 export interface InputClipboardContext extends TransferMount {
   readonly ORIGIN_PASTE: string;
-  readonly blockPath: (path: Path) => Path;
+  readonly blockPath: (path: C.Path) => C.Path;
   readonly commitInsertText: (
     text: string,
     origin: string,
     merge: boolean,
-    activeSel: TextSelection | null,
-    basePt: Point | null
-  ) => Point | null;
+    activeSel: C.TextSelection | null,
+    basePt: C.Point | null
+  ) => C.Point | null;
   readonly doc: Document;
-  readonly findEnclosingBlockEl: typeof findEnclosingBlockEl;
-  readonly findEnclosingTableCellPath: (path: Path) => Path | null;
-  readonly findEnclosingTablePath: (path: Path) => Path | null;
-  readonly findEnclosingVoidPath: (path: Path) => Path | null;
+  readonly findEnclosingBlockEl: typeof IH.findEnclosingBlockEl;
+  readonly findEnclosingTableCellPath: (path: C.Path) => C.Path | null;
+  readonly findEnclosingTablePath: (path: C.Path) => C.Path | null;
+  readonly findEnclosingVoidPath: (path: C.Path) => C.Path | null;
   readonly findFirstLeafPath: (
-    nodes: readonly Descendant[],
-    prefix: Path
-  ) => Path;
-  readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
+    nodes: readonly C.Descendant[],
+    prefix: C.Path
+  ) => C.Path;
+  readonly findLastLeafPoint: (node: C.Descendant, prefix: C.Path) => C.Point;
   readonly fromDOMPoint: typeof fromDOMPoint;
-  readonly getActiveTextPoint: () => Point | null;
-  readonly getBlock: (index: number) => Descendant | null;
+  readonly getActiveTextPoint: () => C.Point | null;
+  readonly getBlock: (index: number) => C.Descendant | null;
   readonly getDefaultParagraphType: () => string;
   readonly getDomSel: () => globalThis.Selection | null;
   readonly getEditableActiveElement: () => Element | null;
   readonly getLastInteractedEditable: () => HTMLElement | null;
   readonly getNodeSelectionFocus: () => unknown;
   readonly getOnPasteResult: () => MountOptions['onPasteResult'];
-  readonly getSelectionForEditable: typeof getSelectionForEditable;
+  readonly getSelectionForEditable: typeof SW.getSelectionForEditable;
   readonly getSelectionHintIdx: () => number | undefined;
   readonly handledClipboardEvents: WeakSet<Event>;
   readonly hasCmdMw: (name: string) => boolean;
   readonly insertTextWithStoredMarks: (
-    tx: Transaction,
-    pt: Point,
+    tx: C.Transaction,
+    pt: C.Point,
     text: string,
     marks: Record<string, unknown>
-  ) => Point;
-  readonly isInsideNestedEditorRoot: typeof isInsideNestedEditorRoot;
-  readonly isInsidePlainTextBlock: (path: Path) => boolean;
+  ) => C.Point;
+  readonly isInsideNestedEditorRoot: typeof IH.isInsideNestedEditorRoot;
+  readonly isInsidePlainTextBlock: (path: C.Path) => boolean;
   readonly isPointOrSelectionReadOnly: (
-    sel: TextSelection | null,
-    pt?: Point | null
+    sel: C.TextSelection | null,
+    pt?: C.Point | null
   ) => boolean;
   readonly isSessionBound: (session: object | null, epoch: number) => boolean;
   readonly isSetRoot: () => boolean;
-  readonly isTableCellNode: (node: Descendant | null) => boolean;
-  readonly isTableGridNode: (node: Descendant | null) => boolean;
-  readonly isTableRowNode: (node: Descendant | null) => boolean;
-  readonly isTextOnlyCellNode: (node: ElementNode) => boolean;
-  readonly isVoidBlock: (el: ElementNode) => boolean;
+  readonly isTableCellNode: (node: C.Descendant | null) => boolean;
+  readonly isTableGridNode: (node: C.Descendant | null) => boolean;
+  readonly isTableRowNode: (node: C.Descendant | null) => boolean;
+  readonly isTextOnlyCellNode: (node: C.ElementNode) => boolean;
+  readonly isVoidBlock: (el: C.ElementNode) => boolean;
   readonly isVoidType: (type: string) => boolean;
   readonly maybeScrollForSoftKeyboard: () => void;
   readonly pluginRuntime: any;
-  readonly readDOMSelectionRange: typeof readDOMSelectionRange;
-  readonly resolveBlockPathForPoint: (pt: Point) => Path;
+  readonly readDOMSelectionRange: typeof SW.readDOMSelectionRange;
+  readonly resolveBlockPathForPoint: (pt: C.Point) => C.Path;
   readonly resolveNodeSelectionFocusTarget: (
     target: unknown
   ) => HTMLElement | null;
@@ -94,20 +80,20 @@ export interface InputClipboardContext extends TransferMount {
     baseFn: (resolvedInput: unknown) => unknown
   ) => unknown;
   readonly runTx: (
-    fn: (tx: Transaction) => void,
+    fn: (tx: C.Transaction) => void,
     origin: string,
     merge?: boolean
   ) => unknown;
-  readonly stripReviewMarks: (node: Descendant) => Descendant;
+  readonly stripReviewMarks: (node: C.Descendant) => C.Descendant;
   readonly toDOMPoint: typeof toDOMPoint;
-  readonly withRoot: (pt: Point) => Point;
+  readonly withRoot: (pt: C.Point) => C.Point;
 }
 
 export interface InputClipboardController {
   readonly collectReferencedRoots: (
-    nodes: readonly Descendant[],
-    docRoots: Readonly<Record<string, readonly Descendant[]>> | undefined
-  ) => Record<string, readonly Descendant[]> | undefined;
+    nodes: readonly C.Descendant[],
+    docRoots: Readonly<Record<string, readonly C.Descendant[]>> | undefined
+  ) => Record<string, readonly C.Descendant[]> | undefined;
   readonly decodeBuiltInClipboardSlice: (
     clipboardData: DataTransfer | null | undefined,
     html?: string
@@ -133,7 +119,7 @@ export interface InputClipboardController {
   readonly registerDomClipboardViews: () => (() => void) | null;
   readonly tryToggleTableMultiCellMark: (
     markKey: string,
-    rawSel: Selection | null
+    rawSel: C.Selection | null
   ) => boolean;
   readonly writeCopyPayloadToClipboard: (
     clipboardData: DataTransfer | null

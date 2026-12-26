@@ -1,12 +1,5 @@
 import { getOrInit, isFunction } from '../core/plugin-utils';
-import {
-  ATTR_CE,
-  ATTR_WIDGET_CONTENT,
-  ATTR_WIDGET_PORTAL,
-  elOf,
-  getAttr,
-  isIdleEl,
-} from './dom-tree';
+import * as DT from './dom-tree';
 import {
   FORM_CONTROL_TAGS,
   isEditableActiveTarget,
@@ -196,7 +189,7 @@ export function restoreUnlockedInlineVoids(
       collapsed ||
       (!el.contains(anchorNode) && !el.contains(focusNode))
     ) {
-      if (el.isConnected) el.setAttribute(ATTR_CE, 'false');
+      if (el.isConnected) el.setAttribute(DT.ATTR_CE, 'false');
       unlocked.delete(el);
     }
   }
@@ -246,7 +239,7 @@ export function writeEditableDOMSelection(
   } = options ?? {};
   const collapsed = aNode === fNode && aOff === fOff;
   const doc = editable.ownerDocument;
-  const ro = getAttr(editable, 'aria-readonly') === 'true';
+  const ro = DT.getAttr(editable, 'aria-readonly') === 'true';
   const blocked = (n: Node) =>
     Boolean(
       foreignSurfaces?.contains(n) &&
@@ -269,7 +262,7 @@ export function writeEditableDOMSelection(
     if (
       live?.isConnected &&
       !editable.contains(live) &&
-      elOf(live)?.closest('[data-editor="true"]')
+      DT.elOf(live)?.closest('[data-editor="true"]')
     ) {
       return false;
     }
@@ -282,7 +275,7 @@ export function writeEditableDOMSelection(
     );
   };
   const idleOrRo = (el: Element | null) =>
-    !el || isIdleEl(el, doc) || allowsRo(el);
+    !el || DT.isIdleEl(el, doc) || allowsRo(el);
   if (active) {
     if (
       !isEditableActiveTarget(editable, active, foreignSurfaces) &&
@@ -378,8 +371,8 @@ export function writeEditableDOMSelection(
   ) {
     let unlocked = false;
     for (const n of [aNode, fNode]) {
-      const content = elOf(n)?.closest<HTMLElement>(
-        `[${ATTR_WIDGET_CONTENT}="true"]`
+      const content = DT.elOf(n)?.closest<HTMLElement>(
+        `[${DT.ATTR_WIDGET_CONTENT}="true"]`
       );
       const host = content?.closest<HTMLElement>(
         '[data-editor-void="true"][data-editor-inline="true"]'
@@ -389,13 +382,13 @@ export function writeEditableDOMSelection(
         host &&
         editable.contains(host) &&
         host.querySelector(
-          `:scope > [${ATTR_WIDGET_PORTAL}="true"][${ATTR_CE}="false"]`
+          `:scope > [${DT.ATTR_WIDGET_PORTAL}="true"][${DT.ATTR_CE}="false"]`
         )
       ) {
         const set = getOrInit(UNLOCKED_INLINE_VOIDS, editable, () => new Set());
         for (const el of [host, content]) {
-          if (getAttr(el, ATTR_CE) === 'false') {
-            el.removeAttribute(ATTR_CE);
+          if (DT.getAttr(el, DT.ATTR_CE) === 'false') {
+            el.removeAttribute(DT.ATTR_CE);
             set.add(el);
             unlocked = true;
           }
@@ -437,7 +430,7 @@ export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
     Boolean(n && editable.contains(n));
   const doc = editable.ownerDocument;
   const at = (n: Node, o?: number) => {
-    const t = elOf(n);
+    const t = DT.elOf(n);
     return (
       (o !== undefined && collapsedRangeRect(doc, n, o)) ||
       (t && t !== editable ? (t.getBoundingClientRect?.() ?? null) : null)

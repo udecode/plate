@@ -1,379 +1,51 @@
-import {
-  blockAt as plateBlockAt,
-  childrenGet,
-  type ChunkDiffSpan,
-  decorationFacet,
-  type Descendant,
-  type Editor,
-  type ElementNode,
-  facet,
-  getPluginStore,
-  getPluginViewStore,
-  hasPlugin,
-  isElementNode,
-  nodeGet,
-  type NodeKey,
-  nodesPath,
-  type Path,
-  pathCompare,
-  pathEquals,
-  pluginOptions,
-  type Point,
-} from '../core';
-import {
-  asObject,
-  getOrInit,
-  isObj,
-  nonEmptyString,
-} from '../core/plugin-utils';
+import * as C from '../core';
+import * as PU from '../core/plugin-utils';
 import { resolveSanitizedAttrs, serializeStyle } from '../core/render-spec';
+import { orderRangePoints as orderPts } from '../core/tx-delete';
 import type { LeafDecorationSpan } from '../html/core-html';
-import {
-  docsWithInlinePortals,
-  orderPts,
-  renderDecoratedLeaf,
-} from './decorator-inline';
+import { renderDecoratedLeaf } from './decorator-inline';
+import * as DR from './decorator-runtime-cache';
 import { clampOffset, syncAttr } from './dom-tree';
 import { comparePoints } from './input-helpers';
-import type { DOMSpec, EditorDomElement, MountedBlockSlotView } from './types';
+import type { DOMSpec, MountedBlockSlotView } from './types';
 
-export function buildRuntimeDecoratorPluginCtx(
-  editor: Editor,
-  pluginKey: string | undefined
-): Record<string, unknown> {
-  if (!pluginKey || !hasPlugin(editor, pluginKey)) return {};
-  try {
-    return {
-      options: pluginOptions(editor, pluginKey),
-      store: getPluginStore(editor, pluginKey),
-      viewStore: getPluginViewStore(editor, pluginKey),
-    };
-  } catch {
-    return {};
-  }
-}
-
-type RuntimeRead = {
-  hasObserve: boolean;
-  values: WeakMap<
-    Descendant,
-    WeakMap<Descendant, Map<string, readonly unknown[]>>
-  >;
-  version: number;
-};
-const runtimeReads = new WeakMap<Editor, WeakMap<object, RuntimeRead>>();
-const observedDecorators = new WeakMap<Editor, Map<object, number>>();
-const activatedDecoratorVersions = new WeakMap<
-  Editor,
-  WeakMap<object, number>
->();
-const runtimeDecoListeners = new WeakMap<
-  Editor,
-  Set<(decorate: object, opts?: unknown) => void>
->();
-
-const readFindStore = (editor: Editor) =>
-  hasPlugin(editor, 'find')
-    ? (getPluginStore(editor, 'find').get() as
-        | {
-            readonly count?: number;
-            readonly query?: string;
-            readonly version?: number;
-          }
-        | undefined)
-    : undefined;
-
-const isIdleFindDecorator = (
-  editor: Editor,
-  entry: { readonly decorate?: unknown; readonly pluginKey?: string }
-): boolean => {
-  if (entry.pluginKey !== 'find' || !entry.decorate) return false;
-  const st = readFindStore(editor);
-  if (!st) return true;
-  const versions = activatedDecoratorVersions.get(editor);
-  const activatedAt = versions?.get(entry.decorate);
-  if (activatedAt !== undefined) {
-    if (st.version !== activatedAt && !st.count && !st.query) {
-      versions?.delete(entry.decorate);
-      return true;
-    }
-    return false;
-  }
-  return !st.count && !st.query;
-};
-
-const hasObserverHooks = (decorate: unknown): boolean => {
-  const obj = asObject(decorate);
-  return (
-    typeof obj?.observe === 'function' || typeof obj?.subscribe === 'function'
-  );
-};
-
-export function resolveDecoratorRefreshBlocks(
-  editor: Editor,
-  root: string | undefined,
-  opts: unknown
-): readonly number[] | null {
-  if (!isObj(opts)) return null;
-  const rec = opts as {
-    readonly blockIndices?: readonly number[];
-    readonly clear?: boolean;
-    readonly keys?: ReadonlyArray<string | number>;
-    readonly nodeKeys?: 'all' | ReadonlyArray<string | number>;
-  };
-  if (rec.clear || rec.nodeKeys === 'all') return null;
-  const rawKeys = Array.isArray(rec.nodeKeys)
-    ? rec.nodeKeys
-    : Array.isArray(rec.keys)
-      ? rec.keys
-      : null;
-  const rawBlocks = Array.isArray(rec.blockIndices) ? rec.blockIndices : null;
-  if (!rawKeys && !rawBlocks) return null;
-  const out = new Set<number>();
-  if (rawBlocks) {
-    for (const i of rawBlocks) if (typeof i === 'number' && i >= 0) out.add(i);
-    return [...out];
-  }
-  const targetRoot = root ?? editor.state.root ?? 'main';
-  for (const key of rawKeys ?? []) {
-    const p = nodesPath(editor, key as NodeKey, targetRoot);
-    if (p && typeof p[0] === 'number') out.add(p[0]);
-  }
-  return [...out];
-}
-
-export const invalidateRuntimeItems = (
-  editor: Editor,
-  decorate: object,
-  opts?: unknown,
-  root?: string
-) => {
-  const byDeco = runtimeReads.get(editor);
-  const source = byDeco?.get(decorate);
-  if (!byDeco || !source) return;
-  const dirtyBlocks = resolveDecoratorRefreshBlocks(editor, root, opts);
-  if (dirtyBlocks === null) {
-    byDeco.delete(decorate);
-    return;
-  }
-  if (!dirtyBlocks.length) {
-    const rec = asObject(opts);
-    if (
-      (Array.isArray(rec?.nodeKeys) && rec.nodeKeys.length) ||
-      (Array.isArray(rec?.keys) && rec.keys.length)
-    ) {
-      byDeco.delete(decorate);
-    }
-    return;
-  }
-  for (const i of dirtyBlocks) {
-    const b = plateBlockAt(editor, i, root);
-    if (b) source.values.delete(b);
-  }
-};
-
-export const isRuntimeDecoratorObserved = (
-  editor: Editor,
-  decorate: object
-): boolean => (observedDecorators.get(editor)?.get(decorate) ?? 0) > 0;
-
-export function subscribeRuntimeDecoratorRefresh(
-  editor: Editor,
-  listener: (decorate: object, opts?: unknown) => void
-): () => void {
-  const set = getOrInit(runtimeDecoListeners, editor, () => new Set());
-  set.add(listener);
-  return () => set.delete(listener);
-}
-
-const safeCall = (fn: () => void) => {
-  try {
-    fn();
-  } catch {
-    // isolate observer / subscriber failures
-  }
-};
-
-function observeRuntimeDecorators(
-  editor: Editor,
-  runtimeDecorators: ReadonlyArray<{
-    readonly decorate?: unknown;
-    readonly pluginKey?: string;
-  }>,
-  refreshInPlace: (opts?: {
-    readonly blockIndices?: readonly number[];
-  }) => void,
-  root?: string
-): () => void {
-  const cleanups: Array<() => void> = [];
-  const observed = getOrInit(observedDecorators, editor, () => new Map());
-  for (const entry of runtimeDecorators) {
-    const dec = entry.decorate as
-      | {
-          readonly observe?: (
-            ctx: Record<string, unknown>
-          ) => (() => void) | void;
-          readonly subscribe?: (
-            refresh: (opts?: unknown) => void
-          ) => (() => void) | void;
-        }
-      | undefined;
-    if (!hasObserverHooks(dec) || !dec) continue;
-    const decObj = dec as object;
-    const notify = (opts?: unknown) => {
-      if (entry.pluginKey === 'find') {
-        const ver = readFindStore(editor)?.version ?? 0;
-        getOrInit(activatedDecoratorVersions, editor, () => new WeakMap()).set(
-          decObj,
-          ver
-        );
-      }
-      invalidateRuntimeItems(editor, decObj, opts, root);
-      const dirty = resolveDecoratorRefreshBlocks(editor, root, opts);
-      if (dirty === null) refreshInPlace();
-      else if (dirty.length) refreshInPlace({ blockIndices: dirty });
-      for (const fn of runtimeDecoListeners.get(editor) ?? []) fn(decObj, opts);
-    };
-    observed.set(decObj, (observed.get(decObj) ?? 0) + 1);
-    cleanups.push(() => {
-      const next = (observed.get(decObj) ?? 1) - 1;
-      if (next <= 0) observed.delete(decObj);
-      else observed.set(decObj, next);
-    });
-    const addCleanup = (fn: () => (() => void) | void) =>
-      safeCall(() => {
-        const u = fn();
-        if (typeof u === 'function') cleanups.push(u);
-      });
-    const { observe, subscribe } = dec;
-    if (typeof observe === 'function') {
-      addCleanup(() =>
-        observe({
-          ...buildRuntimeDecoratorPluginCtx(editor, entry.pluginKey),
-          editor,
-          refresh: notify,
-        })
-      );
-    }
-    if (typeof subscribe === 'function') addCleanup(() => subscribe(notify));
-  }
-  return () => {
-    for (const c of cleanups.splice(0)) safeCall(c);
-  };
-}
-
-export function readRuntimeItems(
-  editor: Editor,
-  pluginKey: string | undefined,
-  decorate: unknown,
-  node: Descendant,
-  path: Path,
-  cache = true,
-  root?: string
-): readonly unknown[] {
-  if (
-    !decorate ||
-    (typeof decorate !== 'object' && typeof decorate !== 'function')
-  ) {
-    return [];
-  }
-  const { version } = editor.state;
-  const sources = cache
-    ? getOrInit(runtimeReads, editor, () => new WeakMap())
-    : runtimeReads.get(editor);
-  let source = sources?.get(decorate);
-  if (
-    sources &&
-    (!source || (!source.hasObserve && source.version !== version))
-  ) {
-    source = {
-      hasObserve: source ? false : hasObserverHooks(decorate),
-      values: new WeakMap(),
-      version,
-    };
-    sources.set(decorate, source);
-  }
-  const blockKey =
-    path.length === 1
-      ? node
-      : (plateBlockAt(editor, path[0], root ?? editor.state.root) ?? node);
-  const paths = source
-    ? getOrInit(
-        getOrInit(source.values, blockKey, () => new WeakMap()),
-        node,
-        () => new Map()
-      )
-    : undefined;
-  const key = `${pluginKey}:${path.join(',')}`;
-  const cached = paths?.get(key);
-  if (cached) return cached;
-  const ctx = { ...buildRuntimeDecoratorPluginCtx(editor, pluginKey), editor };
-  const items =
-    typeof decorate === 'function'
-      ? decorate(node, path, ctx)
-      : (decorate as { read?: (ctx: unknown) => unknown }).read?.({
-          ...ctx,
-          entry: [node, path],
-        });
-  const result = Array.isArray(items) ? items : [];
-  paths?.set(key, result);
-  return result;
-}
-
-export const hasDecoratorKind = (decorate: unknown, kind: string): boolean => {
-  const kinds = asObject(decorate)?.kinds;
-  return !Array.isArray(kinds) || kinds.includes(kind);
-};
-
-type RuntimeDecorator = {
-  readonly decorate: unknown;
-  readonly pluginKey?: string;
-};
-
-const readDOMItems = (
-  editor: Editor,
-  { decorate, pluginKey }: RuntimeDecorator,
-  node: Descendant,
-  path: Path,
-  root?: string
-) => {
-  try {
-    return readRuntimeItems(
-      editor,
-      pluginKey,
-      decorate,
-      node,
-      path,
-      true,
-      root
-    );
-  } catch {
-    return [];
-  }
-};
-
-export { serializeStyle as serializeStyleAttr };
+export { renderDecoratedLeaf };
+export { serializeStyle as serializeStyleAttr } from '../core/render-spec';
+export {
+  buildRuntimeDecoratorPluginCtx,
+  getInlineDecorationHostStore,
+  hasDecoratorKind,
+  invalidateRuntimeItems,
+  isRuntimeDecoratorObserved,
+  readRuntimeItems,
+  resolveDecoratorRefreshBlocks,
+  subscribeRuntimeDecoratorRefresh,
+  syncInlineDecorationPortals,
+} from './decorator-runtime-cache';
 
 const attrValue = (key: string, value: unknown) =>
-  key === 'style' && isObj(value)
+  key === 'style' && PU.isObj(value)
     ? serializeStyle(value) || undefined
-    : isObj(value) || typeof value === 'function'
+    : PU.isObj(value) || typeof value === 'function'
       ? JSON.stringify(value)
       : String(value);
 
 function sliceRangeToLeaf(
-  path: Path,
+  path: C.Path,
   textLen: number,
-  start: Point,
-  end: Point
+  start: C.Point,
+  end: C.Point
 ): readonly [number, number] | null {
-  if (pathCompare(path, start.path) < 0 || pathCompare(path, end.path) > 0) {
+  if (
+    C.pathCompare(path, start.path) < 0 ||
+    C.pathCompare(path, end.path) > 0
+  ) {
     return null;
   }
-  const a = pathEquals(path, start.path)
+  const a = C.pathEquals(path, start.path)
     ? clampOffset(start.offset, textLen)
     : 0;
-  const b = pathEquals(path, end.path)
+  const b = C.pathEquals(path, end.path)
     ? clampOffset(end.offset, textLen)
     : textLen;
   return b > a ? [a, b] : null;
@@ -387,13 +59,13 @@ function mergeAttrRecords(
   if (!override) return { ...base };
   const merged: Record<string, unknown> = { ...base, ...override };
   const cn = [
-    nonEmptyString(base.className),
-    nonEmptyString(override.className),
+    PU.nonEmptyString(base.className),
+    PU.nonEmptyString(override.className),
   ]
     .filter(Boolean)
     .join(' ');
   if (cn) merged.className = cn;
-  if (isObj(base.style) && isObj(override.style)) {
+  if (PU.isObj(base.style) && PU.isObj(override.style)) {
     merged.style = { ...base.style, ...override.style };
   }
   return merged;
@@ -404,7 +76,7 @@ function flattenDecorationAttrs(
   props: Record<string, unknown> | undefined,
   extraClass: unknown
 ) {
-  const ec = nonEmptyString(extraClass);
+  const ec = PU.nonEmptyString(extraClass);
   const merged = mergeAttrRecords(
     defaults,
     ec ? { ...props, className: ec } : props
@@ -415,212 +87,35 @@ function flattenDecorationAttrs(
     const str = attrValue(k, v);
     if (str !== undefined) (attrs ??= {})[k] = str;
   }
-  return { attrs, className: nonEmptyString(merged?.className) };
+  return { attrs, className: PU.nonEmptyString(merged?.className) };
 }
 
 function resolveDefaultAttributes(
   specs: readonly unknown[],
   item: Record<string, unknown>,
-  range?: { readonly anchor: Point; readonly focus: Point }
+  range?: { readonly anchor: C.Point; readonly focus: C.Point }
 ): Record<string, unknown> | undefined {
   let merged: Record<string, unknown> | undefined;
   for (const spec of specs) {
     let next: Record<string, unknown> | undefined;
     if (typeof spec === 'function') {
       try {
-        next = asObject(
+        next = PU.asObject(
           spec({ decoration: range ? { ...item, range } : item })
         );
       } catch {
         next = undefined;
       }
-    } else next = asObject(spec);
+    } else next = PU.asObject(spec);
     if (next) merged = mergeAttrRecords(merged, next);
   }
   return merged;
 }
 
-interface InlineDecorationHostEntry {
-  readonly element: HTMLElement;
-  readonly key: string;
-  readonly render: () => unknown;
-}
-
-interface InlineDecorationHostStore {
-  readonly getSnapshot: () => readonly InlineDecorationHostEntry[];
-  readonly subscribe: (listener: () => void) => () => void;
-}
-
-const EMPTY_INLINE_HOSTS: readonly InlineDecorationHostEntry[] =
-  /*#__PURE__*/
-  Object.freeze([]);
-
-type InternalInlineHostStore = InlineDecorationHostStore & {
-  readonly active: Map<string, InlineDecorationHostEntry>;
-  readonly byBlock: Map<number, Set<string>>;
-  readonly clear: () => void;
-  readonly publish: () => void;
-};
-
-const inlineHostStores = new WeakMap<HTMLElement, InternalInlineHostStore>();
-
-function getOrCreateInlineHostStore(
-  editable: HTMLElement
-): InternalInlineHostStore {
-  return getOrInit(inlineHostStores, editable, () => {
-    const active = new Map<string, InlineDecorationHostEntry>();
-    const byBlock = new Map<number, Set<string>>();
-    const listeners = new Set<() => void>();
-    let snap: readonly InlineDecorationHostEntry[] = EMPTY_INLINE_HOSTS;
-    const notify = () => {
-      for (const fn of [...listeners]) safeCall(fn);
-    };
-    return {
-      active,
-      byBlock,
-      clear() {
-        if (!active.size && snap === EMPTY_INLINE_HOSTS) return;
-        active.clear();
-        byBlock.clear();
-        snap = EMPTY_INLINE_HOSTS;
-        notify();
-      },
-      getSnapshot: () => snap,
-      publish() {
-        const next = active.size
-          ? Array.from(active.values())
-          : EMPTY_INLINE_HOSTS;
-        if (
-          next.length === snap.length &&
-          next.every(
-            (e, i) =>
-              e.element === snap[i]?.element &&
-              e.key === snap[i]?.key &&
-              e.render === snap[i]?.render
-          )
-        ) {
-          return;
-        }
-        snap = next;
-        notify();
-      },
-      subscribe(listener) {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-    };
-  });
-}
-
-export function getInlineDecorationHostStore(
-  editable: HTMLElement
-): InlineDecorationHostStore {
-  return getOrCreateInlineHostStore(editable);
-}
-
-function scanPortalHosts(
-  scope: HTMLElement,
-  editable: HTMLElement,
-  active: Map<string, InlineDecorationHostEntry>,
-  found?: Set<string>,
-  byBlock?: Map<number, Set<string>>,
-  topBlockIndex?: Map<Element, number>
-): boolean {
-  let touched = false;
-  for (const el of scope.querySelectorAll<EditorDomElement>(
-    '[data-editor-decoration-portal="true"]'
-  )) {
-    if (el.closest('[data-editor]') !== editable) continue;
-    const k = el.getAttribute('data-editor-decoration-key');
-    const render = el.__edDr;
-    if (!k || typeof render !== 'function') continue;
-    found?.add(k);
-    const existing = active.get(k);
-    if (!existing || existing.element !== el || existing.render !== render) {
-      active.set(k, { element: el, key: k, render });
-      touched = true;
-    }
-    if (byBlock && topBlockIndex) {
-      let topBlock: Element | null = null;
-      for (
-        let cur: Element | null = el.parentElement;
-        cur && cur !== editable;
-        cur = cur.parentElement
-      ) {
-        if (cur.getAttribute('data-editor-node') === 'element') topBlock = cur;
-      }
-      const idx = topBlock ? topBlockIndex.get(topBlock) : undefined;
-      if (idx !== undefined) {
-        getOrInit(byBlock, idx, () => new Set()).add(k);
-      }
-    }
-  }
-  return touched;
-}
-
-export function syncInlineDecorationPortals(
-  editable: HTMLElement,
-  getBlockElement?: (index: number) => HTMLElement | null,
-  dirtyIndices?: Iterable<number> | null
-): void {
-  const inlineStore = getOrCreateInlineHostStore(editable);
-  if (
-    !inlineStore.active.size &&
-    !docsWithInlinePortals.has(editable.ownerDocument)
-  ) {
-    return;
-  }
-  const { active, byBlock } = inlineStore;
-  if (dirtyIndices && getBlockElement) {
-    let touched = false;
-    for (const i of dirtyIndices) {
-      const prev = byBlock.get(i);
-      const blockEl = getBlockElement(i);
-      const found = new Set<string>();
-      if (blockEl && scanPortalHosts(blockEl, editable, active, found)) {
-        touched = true;
-      }
-      if (prev) {
-        for (const k of prev) {
-          if (!found.has(k)) {
-            active.delete(k);
-            touched = true;
-          }
-        }
-      }
-      if (found.size) byBlock.set(i, found);
-      else byBlock.delete(i);
-    }
-    if (!touched) return;
-  } else {
-    active.clear();
-    byBlock.clear();
-    const topBlockIndex = new Map<Element, number>();
-    let blockOrd = 0;
-    for (const ch of editable.children) {
-      if (ch.getAttribute('data-editor-node') === 'element') {
-        topBlockIndex.set(ch, blockOrd);
-        blockOrd += 1;
-      }
-    }
-    scanPortalHosts(
-      editable,
-      editable,
-      active,
-      undefined,
-      byBlock,
-      topBlockIndex
-    );
-  }
-  inlineStore.publish();
-}
-
 const readRangeEndpoints = (item: Record<string, unknown>) => {
-  const range = asObject(item.range ?? item);
-  const anchor = asObject(range?.anchor) as Point | undefined;
-  const focus = asObject(range?.focus) as Point | undefined;
+  const range = PU.asObject(item.range ?? item);
+  const anchor = PU.asObject(range?.anchor) as C.Point | undefined;
+  const focus = PU.asObject(range?.focus) as C.Point | undefined;
   return typeof anchor?.offset === 'number' && typeof focus?.offset === 'number'
     ? { anchor, focus }
     : null;
@@ -628,37 +123,37 @@ const readRangeEndpoints = (item: Record<string, unknown>) => {
 
 /** Builds a `decorateTextLeaf` callback from an editor's installed runtime decorators. */
 export function createRuntimeDecorateTextLeaf(
-  editor: Editor,
+  editor: C.Editor,
   root?: string
 ): DOMSpec['decorateTextLeaf'] {
-  const decorators = facet(editor, decorationFacet);
+  const decorators = C.facet(editor, C.decorationFacet);
   if (!decorators.length) return undefined;
   const decorateFn: NonNullable<DOMSpec['decorateTextLeaf']> & {
     isActive?: () => boolean;
   } = (leaf, path) => {
     const spans: LeafDecorationSpan[] = [];
     const acceptedWholeReplaces: Array<{
-      readonly end: Point;
-      readonly start: Point;
+      readonly end: C.Point;
+      readonly start: C.Point;
     }> = [];
-    let ancestors: Array<readonly [ElementNode, Path]> | null = null;
+    let ancestors: Array<readonly [C.ElementNode, C.Path]> | null = null;
     const getAncestors = () => {
       if (!ancestors) {
         ancestors = [];
         for (let len = 1; len < path.length; len += 1) {
           const p = path.slice(0, len);
-          const n = nodeGet(editor, p, root);
-          if (n && isElementNode(n)) ancestors.push([n, p]);
+          const n = C.nodeGet(editor, p, root);
+          if (n && C.isElementNode(n)) ancestors.push([n, p]);
         }
       }
       return ancestors;
     };
     let autoIdx = 0;
     for (const entry of decorators) {
-      if (!entry || isIdleFindDecorator(editor, entry)) continue;
+      if (!entry || DR.isIdleFindDecorator(editor, entry)) continue;
       const batches: Array<readonly unknown[]> = [];
-      const collect = (node: Descendant, at: Path) => {
-        const items = readDOMItems(editor, entry, node, at, root);
+      const collect = (node: C.Descendant, at: C.Path) => {
+        const items = DR.readDOMItems(editor, entry, node, at, root);
         if (items.length) batches.push(items);
       };
       collect(leaf, path);
@@ -670,7 +165,7 @@ export function createRuntimeDecorateTextLeaf(
       const pushAttrSpec = (raw: unknown) => {
         if (
           raw !== undefined &&
-          (typeof raw === 'function' || isObj(raw)) &&
+          (typeof raw === 'function' || PU.isObj(raw)) &&
           !attrSpecs.includes(raw)
         ) {
           attrSpecs.push(raw);
@@ -679,15 +174,16 @@ export function createRuntimeDecorateTextLeaf(
       if (entry.pluginKey) {
         for (const d of decorators) {
           if (d?.pluginKey === entry.pluginKey) {
-            pushAttrSpec(asObject(d.decorate)?.attributes);
+            pushAttrSpec(PU.asObject(d.decorate)?.attributes);
           }
         }
         pushAttrSpec(
-          asObject(asObject(pluginOptions(editor, entry.pluginKey))?.decorate)
-            ?.attributes
+          PU.asObject(
+            PU.asObject(C.pluginOptions(editor, entry.pluginKey))?.decorate
+          )?.attributes
         );
       }
-      pushAttrSpec(asObject(entry.decorate)?.attributes);
+      pushAttrSpec(PU.asObject(entry.decorate)?.attributes);
       const seen = batches.length > 1 ? new Set<string>() : null;
       const isDup = (dk: string) => {
         if (!seen) return false;
@@ -701,11 +197,11 @@ export function createRuntimeDecorateTextLeaf(
         focusOffset: number,
         kind: 'mark' | 'replace' | 'widget',
         extra: Partial<LeafDecorationSpan>,
-        range?: { readonly anchor: Point; readonly focus: Point }
+        range?: { readonly anchor: C.Point; readonly focus: C.Point }
       ) => {
         const { attrs, className } = flattenDecorationAttrs(
           resolveDefaultAttributes(attrSpecs, item, range),
-          asObject(item.attributes ?? item.attrs),
+          PU.asObject(item.attributes ?? item.attrs),
           item.className
         );
         spans.push({
@@ -719,7 +215,7 @@ export function createRuntimeDecorateTextLeaf(
       };
       for (const batch of batches) {
         for (const item of batch) {
-          if (!isObj(item) || item.block === true || item.kind === 'node') {
+          if (!PU.isObj(item) || item.block === true || item.kind === 'node') {
             continue;
           }
           const { kind } = item;
@@ -729,14 +225,14 @@ export function createRuntimeDecorateTextLeaf(
               : undefined;
           if (kind === 'widget') {
             const rawAt =
-              isObj(item.at) && 'path' in item.at
-                ? (item.at as unknown as Point)
-                : (asObject(item.range)?.anchor as Point | undefined);
+              PU.isObj(item.at) && 'path' in item.at
+                ? (item.at as unknown as C.Point)
+                : (PU.asObject(item.range)?.anchor as C.Point | undefined);
             if (
               !rawAt ||
               !Array.isArray(rawAt.path) ||
               typeof rawAt.offset !== 'number' ||
-              !pathEquals(rawAt.path, path)
+              !C.pathEquals(rawAt.path, path)
             ) {
               continue;
             }
@@ -798,7 +294,7 @@ export function createRuntimeDecorateTextLeaf(
           let aOff = pts.anchor.offset;
           let fOff = pts.focus.offset;
           let orderedRange:
-            | { readonly anchor: Point; readonly focus: Point }
+            | { readonly anchor: C.Point; readonly focus: C.Point }
             | undefined;
           if (Array.isArray(pts.anchor.path) && Array.isArray(pts.focus.path)) {
             const [start, end] = orderPts(pts.anchor, pts.focus);
@@ -809,7 +305,7 @@ export function createRuntimeDecorateTextLeaf(
           }
           const { attrs, className } = flattenDecorationAttrs(
             resolveDefaultAttributes(attrSpecs, item, orderedRange),
-            asObject(item.attributes ?? item.attrs),
+            PU.asObject(item.attributes ?? item.attrs),
             item.className
           );
           const dk =
@@ -831,19 +327,19 @@ export function createRuntimeDecorateTextLeaf(
     return spans;
   };
   decorateFn.isActive = () =>
-    decorators.some((entry) => entry && !isIdleFindDecorator(editor, entry));
+    decorators.some((entry) => entry && !DR.isIdleFindDecorator(editor, entry));
   return decorateFn;
 }
 
 function resolveDirtyBlockIndices(
-  dirty?: Iterable<number> | readonly ChunkDiffSpan[] | null
+  dirty?: Iterable<number> | readonly C.ChunkDiffSpan[] | null
 ): Iterable<number> | null {
   if (!dirty) return null;
   if (!Array.isArray(dirty)) return dirty as Iterable<number>;
   if (!dirty.length || typeof dirty[0] !== 'object') {
     return dirty as readonly number[];
   }
-  const spans = dirty as readonly ChunkDiffSpan[];
+  const spans = dirty as readonly C.ChunkDiffSpan[];
   let total = 0;
   for (const s of spans) {
     if (s.prevEnd - s.prevStart !== s.nextEnd - s.nextStart) return null;
@@ -865,25 +361,29 @@ function createRuntimeNodeDecoratorSync({
   slotView,
 }: {
   readonly editable?: HTMLElement;
-  readonly editor: Editor;
+  readonly editor: C.Editor;
   readonly root: string | undefined;
-  readonly runtimeDecorators: readonly RuntimeDecorator[];
+  readonly runtimeDecorators: readonly DR.RuntimeDecorator[];
   readonly slotView: MountedBlockSlotView;
 }) {
   const nodeDecorators = runtimeDecorators.filter(
     ({ decorate, pluginKey }) =>
-      pluginKey !== 'find' && hasDecoratorKind(decorate, 'node')
+      pluginKey !== 'find' && DR.hasDecoratorKind(decorate, 'node')
   );
-  const inlineStore = editable ? getOrCreateInlineHostStore(editable) : null;
+  const inlineStore = editable ? DR.getOrCreateInlineHostStore(editable) : null;
   const applied = new Map<HTMLElement, Map<string, string>>();
   const collectBlock = (
     i: number,
-    block: Descendant,
+    block: C.Descendant,
     desired: Map<HTMLElement, Map<string, string>>
   ) => {
     for (const entry of nodeDecorators) {
-      for (const item of readDOMItems(editor, entry, block, [i], root)) {
-        if (!isObj(item) || item.kind !== 'node' || !isObj(item.attributes)) {
+      for (const item of DR.readDOMItems(editor, entry, block, [i], root)) {
+        if (
+          !PU.isObj(item) ||
+          item.kind !== 'node' ||
+          !PU.isObj(item.attributes)
+        ) {
           continue;
         }
         const { at } = item;
@@ -912,7 +412,7 @@ function createRuntimeNodeDecoratorSync({
         }
         const sanitized = resolveSanitizedAttrs(rawAttrs);
         if (sanitized.attrs.size || sanitized.style) {
-          const target = getOrInit(desired, el, () => new Map());
+          const target = PU.getOrInit(desired, el, () => new Map());
           for (const { name, value } of sanitized.attrs.values()) {
             target.set(name, value);
           }
@@ -932,10 +432,10 @@ function createRuntimeNodeDecoratorSync({
       applied.clear();
       inlineStore?.clear();
     },
-    sync(dirty?: Iterable<number> | readonly ChunkDiffSpan[] | null) {
+    sync(dirty?: Iterable<number> | readonly C.ChunkDiffSpan[] | null) {
       const dirtyIndices = resolveDirtyBlockIndices(dirty);
       if (editable) {
-        syncInlineDecorationPortals(
+        DR.syncInlineDecorationPortals(
           editable,
           slotView.getBlockElement,
           dirtyIndices
@@ -946,7 +446,7 @@ function createRuntimeNodeDecoratorSync({
       const touched = new Set<HTMLElement>(
         dirtyIndices ? undefined : applied.keys()
       );
-      const children = dirtyIndices ? null : childrenGet(editor, root);
+      const children = dirtyIndices ? null : C.childrenGet(editor, root);
       const indices =
         dirtyIndices ??
         (slotView.isVirtualized && slotView.getMountedBlockIndices
@@ -957,7 +457,7 @@ function createRuntimeNodeDecoratorSync({
           const el = slotView.getBlockElement(i);
           if (el) touched.add(el);
         }
-        const block = children ? children[i] : plateBlockAt(editor, i, root);
+        const block = children ? children[i] : C.blockAt(editor, i, root);
         if (block) collectBlock(i, block, desired);
       }
       for (const el of desired.keys()) touched.add(el);
@@ -976,11 +476,9 @@ function createRuntimeNodeDecoratorSync({
   };
 }
 
-export { renderDecoratedLeaf };
-
 export const runtimeDecoratorOps = {
   createNodeSync: createRuntimeNodeDecoratorSync,
   createTextLeaf: createRuntimeDecorateTextLeaf,
-  observe: observeRuntimeDecorators,
+  observe: DR.observeRuntimeDecorators,
   renderLeaf: renderDecoratedLeaf,
 };

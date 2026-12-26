@@ -1,34 +1,14 @@
-import {
-  type CompiledPlugins,
-  type CompiledSchema,
-  type Descendant,
-  type Editor,
-  injectFacet,
-  isElementNode,
-  isTextNode,
-  type NodeKey,
-  type Path,
-} from '../core';
+import * as C from '../core';
 import { hydrateNewBlockElement, resolveTile, TileFlag } from './create-dom';
-import {
-  ATTR_NODE,
-  ATTR_NODE_KEY,
-  ATTR_TYPE,
-  ATTR_WIDGET_KEY,
-  getAttr,
-  hasAttr,
-  isEditorElementHost,
-  isOutsideContent,
-  syncAttr,
-} from './dom-tree';
+import * as DT from './dom-tree';
 import { collectDirectChildElements, getContentContainer } from './reconciler';
 import type { DOMSpec, EditorDomElement, WidgetHoleHooks } from './types';
 
 export interface AdoptLinearDomOptions {
   readonly domSpec?: DOMSpec;
-  readonly editor?: Editor;
-  readonly getPlugins?: () => CompiledPlugins | undefined;
-  readonly getSchema?: () => CompiledSchema | undefined;
+  readonly editor?: C.Editor;
+  readonly getPlugins?: () => C.CompiledPlugins | undefined;
+  readonly getSchema?: () => C.CompiledSchema | undefined;
   readonly hasActiveWidgets: () => boolean;
   readonly isReadOnly?: () => boolean;
   readonly widgetHooks?: WidgetHoleHooks;
@@ -37,8 +17,8 @@ export interface AdoptLinearDomOptions {
 /** Hydrates pre-rendered DOM children in place when their tags and types match the model. */
 export function adoptLinearDom(
   editable: HTMLElement,
-  children: readonly Descendant[],
-  resolveKey: ((node: Descendant) => NodeKey) | undefined,
+  children: readonly C.Descendant[],
+  resolveKey: ((node: C.Descendant) => C.NodeKey) | undefined,
   opts: AdoptLinearDomOptions
 ): boolean {
   const kids = editable.children;
@@ -49,17 +29,20 @@ export function adoptLinearDom(
   const curSchema = opts.getSchema?.();
   const curRo = opts.isReadOnly?.() ?? false;
   const needsTile = Boolean(
-    curKit?.getFacet(injectFacet).length || domSpec?.element || widgets
+    curKit?.getFacet(C.injectFacet).length || domSpec?.element || widgets
   );
   const adopt = (
     el: EditorDomElement | undefined,
-    node: Descendant,
-    path: Path,
+    node: C.Descendant,
+    path: C.Path,
     insideInline = false
   ): boolean => {
     if (!el) return false;
-    if (!isElementNode(node)) return true;
-    if (!isEditorElementHost(el) || getAttr(el, ATTR_TYPE) !== node.type) {
+    if (!C.isElementNode(node)) return true;
+    if (
+      !DT.isEditorElementHost(el) ||
+      DT.getAttr(el, DT.ATTR_TYPE) !== node.type
+    ) {
       return false;
     }
     const tileFlags = needsTile
@@ -76,7 +59,7 @@ export function adoptLinearDom(
         )[0]
       : 0;
     const widget = Boolean(tileFlags & TileFlag.Widget);
-    if (widgets && widget !== hasAttr(el, ATTR_WIDGET_KEY)) return false;
+    if (widgets && widget !== DT.hasAttr(el, DT.ATTR_WIDGET_KEY)) return false;
     hydrateNewBlockElement(
       el,
       node,
@@ -85,41 +68,43 @@ export function adoptLinearDom(
     );
     if (el.__edKey != null) {
       const k = String(el.__edKey);
-      if (widget) syncAttr(el, ATTR_WIDGET_KEY, k);
-      syncAttr(el, ATTR_NODE_KEY, k);
+      if (widget) DT.syncAttr(el, DT.ATTR_WIDGET_KEY, k);
+      DT.syncAttr(el, DT.ATTR_NODE_KEY, k);
     }
     widgetHooks?.adoptElement?.({ el, node, path, resolveKey, widget });
     const container = getContentContainer(el);
-    if (resolveKey && node.children.some(isTextNode)) {
+    if (resolveKey && node.children.some(C.isTextNode)) {
       const textHosts: EditorDomElement[] = [];
       const scanText = (parent: HTMLElement): void => {
         for (const ch of parent.children) {
           const ce = ch as EditorDomElement;
-          if (isOutsideContent(ce) || isEditorElementHost(ce)) continue;
-          if (getAttr(ce, ATTR_NODE) === 'text') textHosts.push(ce);
+          if (DT.isOutsideContent(ce) || DT.isEditorElementHost(ce)) continue;
+          if (DT.getAttr(ce, DT.ATTR_NODE) === 'text') textHosts.push(ce);
           else scanText(ce);
         }
       };
       scanText(container);
       let ti = 0;
       for (const ch of node.children) {
-        if (!isTextNode(ch)) continue;
+        if (!C.isTextNode(ch)) continue;
         const th = textHosts[ti];
         if (!th) break;
         ti += 1;
         const tk = resolveKey(ch);
         th.__edKey = tk;
         th.__edNode = ch;
-        if (hasAttr(th, ATTR_NODE_KEY)) syncAttr(th, ATTR_NODE_KEY, String(tk));
+        if (DT.hasAttr(th, DT.ATTR_NODE_KEY)) {
+          DT.syncAttr(th, DT.ATTR_NODE_KEY, String(tk));
+        }
       }
     }
-    if (!node.children.some(isElementNode)) return true;
+    if (!node.children.some(C.isElementNode)) return true;
     const elements = collectDirectChildElements(container, el);
     let idx = 0;
     const inline = Boolean(tileFlags & (TileFlag.Inline | TileFlag.Phrasing));
     for (let i = 0; i < node.children.length; i += 1) {
       const k = node.children[i];
-      if (isElementNode(k)) {
+      if (C.isElementNode(k)) {
         if (!adopt(elements[idx], k, [...path, i], inline)) return false;
         idx += 1;
       }

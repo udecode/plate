@@ -1,57 +1,22 @@
-import {
-  type Descendant,
-  type ElementNode,
-  isElementNode,
-  isTextNode,
-  type Path,
-  type Point,
-} from '../../core';
+import * as C from '../../core';
 import { getOrInit } from '../../core/plugin-utils';
 import { normalizeRoot } from '../../core/step-validate';
-import {
-  ATTR_WIDGET_CONTENT,
-  ATTR_WIDGET_KEY,
-  ATTR_WIDGET_PORTAL,
-  childIndex,
-  clampOffset,
-  collectTextNodesInSubtree,
-  elOf,
-  getAttr,
-  hasAttr,
-  isDecorationChrome,
-  isElDom,
-  isTextDOM,
-  isTextHost,
-  isWidgetHost,
-  isZeroWidth,
-  resolveContainerPoint,
-  resolveTextHostPoint,
-} from '../dom-tree';
+import * as DT from '../dom-tree';
 import { findWidgetChild } from '../hole-tracker.internal';
-import {
-  findEnclosingBlockEl,
-  findLastLeafPoint,
-  firstLeafPoint,
-} from '../input-helpers';
-import {
-  collectDirectChildElements,
-  collectOwnLeafTextNodes,
-  descendDomPath,
-  getContentContainer,
-  isSelfHostWrapper,
-} from '../reconciler';
+import * as IH from '../input-helpers';
+import * as Q from '../render/dom-queries';
 import type { WidgetHoleHooks } from '../types';
 
 export interface InlineDecoOps {
   readonly del: (
     getBlockEl: (i: number) => HTMLElement | null,
-    getBlock: (i: number) => Descendant | null,
-    sel: { readonly anchor: Point; readonly focus: Point },
+    getBlock: (i: number) => C.Descendant | null,
+    sel: { readonly anchor: C.Point; readonly focus: C.Point },
     forward: boolean,
     word: boolean
   ) => {
-    readonly anchor: Point;
-    readonly focus: Point;
+    readonly anchor: C.Point;
+    readonly focus: C.Point;
     readonly kind: 'text';
   } | null;
   readonly fromDOM: (
@@ -60,21 +25,21 @@ export interface InlineDecoOps {
     offset: number,
     resolveChain: (
       startEl: HTMLElement | null
-    ) => { domEl: HTMLElement; model: ElementNode; path: number[] } | null
-  ) => Point | null;
+    ) => { domEl: HTMLElement; model: C.ElementNode; path: number[] } | null
+  ) => C.Point | null;
   readonly slice: (
     node: Node | null | undefined
   ) => readonly [number, number | undefined] | null;
   readonly step: (
     blockEl: HTMLElement | null,
-    blockModel: Descendant | null,
-    p: Point,
+    blockModel: C.Descendant | null,
+    p: C.Point,
     forward: boolean,
     word: boolean
-  ) => Point | null;
+  ) => C.Point | null;
   readonly toDOM: (
     container: HTMLElement,
-    model: ElementNode,
+    model: C.ElementNode,
     index: number,
     offset: number,
     preferAfter: boolean
@@ -118,11 +83,13 @@ const isEl = (n: Node | null | undefined): n is HTMLElement =>
   n?.nodeType === 1;
 
 export const isElOrWidgetDom = (el: Element): boolean =>
-  isElDom(el) || isWidgetHost(el) || getAttr(el, HIDDEN_SLOT_ATTR) === 'true';
+  DT.isElDom(el) ||
+  DT.isWidgetHost(el) ||
+  DT.getAttr(el, HIDDEN_SLOT_ATTR) === 'true';
 
-const elemIdx = (children: readonly Descendant[], ord: number) => {
+const elemIdx = (children: readonly C.Descendant[], ord: number) => {
   for (let i = 0, rem = ord; i < children.length; i += 1) {
-    if (isElementNode(children[i])) {
+    if (C.isElementNode(children[i])) {
       if (rem === 0) return i;
       rem -= 1;
     }
@@ -131,10 +98,10 @@ const elemIdx = (children: readonly Descendant[], ord: number) => {
 };
 
 const gapText = (
-  c: { model: ElementNode; path: number[] } | null,
+  c: { model: C.ElementNode; path: number[] } | null,
   parent: Node,
   limit: number
-): Point | null => {
+): C.Point | null => {
   if (!c) return null;
   let count = 0;
   for (let i = 0; i < limit; i += 1) {
@@ -142,7 +109,7 @@ const gapText = (
     if (isEl(ch) && isElOrWidgetDom(ch)) count += 1;
   }
   const i = count ? elemIdx(c.model.children, count - 1) + 1 : 0;
-  return i && isTextNode(c.model.children[i])
+  return i && C.isTextNode(c.model.children[i])
     ? { offset: 0, path: [...c.path, i] }
     : null;
 };
@@ -150,11 +117,11 @@ const gapText = (
 /** Converts a DOM node and offset inside an editable host to a model Point. */
 export function fromDOMPoint(
   editable: HTMLElement,
-  getBlock: (index: number) => Descendant | null,
+  getBlock: (index: number) => C.Descendant | null,
   node: Node | null,
   offset: number,
   hintIdx?: number
-): Point | null {
+): C.Point | null {
   if (!node || !editable.contains(node)) return null;
   if (node === editable) {
     const kids = editable.childNodes;
@@ -166,14 +133,14 @@ export function fromDOMPoint(
     }
     for (let i = Math.min(offset, kids.length) - 1; i >= 0; i -= 1) {
       const idx = isEl(kids[i])
-        ? findEnclosingBlockEl(editable, kids[i], hintIdx)?.__edBlockIdx
+        ? IH.findEnclosingBlockEl(editable, kids[i], hintIdx)?.__edBlockIdx
         : undefined;
       const b = idx != null ? getBlock(idx) : null;
-      if (b && idx != null) return findLastLeafPoint(b, [idx]);
+      if (b && idx != null) return IH.findLastLeafPoint(b, [idx]);
     }
     return null;
   }
-  const blockEl = findEnclosingBlockEl(editable, node, hintIdx);
+  const blockEl = IH.findEnclosingBlockEl(editable, node, hintIdx);
   const blockIdx = blockEl?.__edBlockIdx;
   const blockNode = blockIdx != null ? getBlock(blockIdx) : null;
   if (!blockEl || blockIdx == null || !blockNode) return null;
@@ -182,11 +149,13 @@ export function fromDOMPoint(
   ).__edWidgetHooks;
   if (hooks?.isStaticNodeHidden?.(node, editable)) return null;
   if (node === blockEl.__edTextNode) {
-    const first = isElementNode(blockNode) ? blockNode.children[0] : null;
+    const first = C.isElementNode(blockNode) ? blockNode.children[0] : null;
     return {
-      offset: clampOffset(
+      offset: DT.clampOffset(
         offset,
-        isTextNode(first) ? first.text.length : blockEl.__edTextNode.data.length
+        C.isTextNode(first)
+          ? first.text.length
+          : blockEl.__edTextNode.data.length
       ),
       path: [blockIdx, 0],
     };
@@ -194,11 +163,11 @@ export function fromDOMPoint(
   const visEdge = (
     r: {
       readonly domEl: HTMLElement;
-      readonly model: ElementNode;
-      readonly path: Path;
+      readonly model: C.ElementNode;
+      readonly path: C.Path;
     },
     fromEnd = false
-  ): Point | null =>
+  ): C.Point | null =>
     hooks?.resolveVisibleStaticPoint?.(
       editable,
       r.domEl,
@@ -207,14 +176,14 @@ export function fromDOMPoint(
       fromEnd
     ) ??
     (fromEnd
-      ? findLastLeafPoint(r.model, r.path)
-      : firstLeafPoint(r.model.children, r.path));
+      ? IH.findLastLeafPoint(r.model, r.path)
+      : IH.firstLeafPoint(r.model.children, r.path));
   const chain = (startEl: HTMLElement | null) => {
-    if (!startEl || !isElementNode(blockNode)) return null;
+    if (!startEl || !C.isElementNode(blockNode)) return null;
     const stack: HTMLElement[] = [];
-    const bc = getContentContainer(blockEl);
+    const bc = Q.getContentContainer(blockEl);
     const stop =
-      bc !== blockEl && !hasAttr(bc, ATTR_WIDGET_CONTENT) ? bc : null;
+      bc !== blockEl && !DT.hasAttr(bc, DT.ATTR_WIDGET_CONTENT) ? bc : null;
     for (
       let cur: HTMLElement | null = startEl;
       cur && cur !== blockEl && cur !== stop;
@@ -227,20 +196,20 @@ export function fromDOMPoint(
         continue;
       }
       if (
-        getAttr(cur, ATTR_WIDGET_CONTENT) !== 'true' &&
-        !hasAttr(cur, 'data-editor-content-slice') &&
-        getAttr(cur, ATTR_WIDGET_PORTAL) !== 'true' &&
+        DT.getAttr(cur, DT.ATTR_WIDGET_CONTENT) !== 'true' &&
+        !DT.hasAttr(cur, 'data-editor-content-slice') &&
+        DT.getAttr(cur, DT.ATTR_WIDGET_PORTAL) !== 'true' &&
         isElOrWidgetDom(cur) &&
-        !isSelfHostWrapper(cur, blockEl)
+        !Q.isSelfHostWrapper(cur, blockEl)
       ) {
         const enc: HTMLElement | null | undefined =
-          cur.parentElement?.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`);
+          cur.parentElement?.closest<HTMLElement>(`[${DT.ATTR_WIDGET_KEY}]`);
         if (
           !(
             enc &&
             enc !== cur &&
             blockEl.contains(enc) &&
-            isSelfHostWrapper(cur, enc)
+            Q.isSelfHostWrapper(cur, enc)
           )
         ) {
           stack.push(cur);
@@ -248,30 +217,31 @@ export function fromDOMPoint(
       }
       cur = cur.parentElement;
     }
-    let m: ElementNode = blockNode;
+    let m: C.ElementNode = blockNode;
     let d: HTMLElement = blockEl;
     const path = [blockIdx];
     for (let i = stack.length - 1; i >= 0; i -= 1) {
       const t = stack[i];
-      let ord = collectDirectChildElements(getContentContainer(d), d).indexOf(
-        t
-      );
+      let ord = Q.collectDirectChildElements(
+        Q.getContentContainer(d),
+        d
+      ).indexOf(t);
       if (ord < 0) {
-        const portal = findWidgetChild(d, ATTR_WIDGET_PORTAL);
-        if (portal) ord = collectDirectChildElements(portal, d).indexOf(t);
+        const portal = findWidgetChild(d, DT.ATTR_WIDGET_PORTAL);
+        if (portal) ord = Q.collectDirectChildElements(portal, d).indexOf(t);
       }
       const ci = elemIdx(m.children, ord);
       if (ci < 0) return null;
       path.push(ci);
-      m = m.children[ci] as ElementNode;
+      m = m.children[ci] as C.ElementNode;
       d = t;
     }
     return { domEl: d, model: m, path };
   };
 
-  const boundary = elOf(node)?.closest<HTMLElement>(`[${COV_ATTR}]`);
+  const boundary = DT.elOf(node)?.closest<HTMLElement>(`[${COV_ATTR}]`);
   if (boundary && editable.contains(boundary)) {
-    const edge = getAttr(boundary, 'data-editor-dom-coverage-edge');
+    const edge = DT.getAttr(boundary, 'data-editor-dom-coverage-edge');
     const owner = chain(
       edge === 'owner'
         ? boundary
@@ -279,12 +249,12 @@ export function fromDOMPoint(
           ? boundary.querySelector<HTMLElement>(`[${HIDDEN_SLOT_ATTR}="true"]`)
           : null
     );
-    if (owner) return firstLeafPoint(owner.model.children, owner.path);
+    if (owner) return IH.firstLeafPoint(owner.model.children, owner.path);
   }
   const sliceHit = decoOps?.fromDOM(blockEl, node, offset, chain);
   if (sliceHit) return sliceHit;
 
-  if (isTextDOM(node)) {
+  if (DT.isTextDOM(node)) {
     const owner = chain(node.parentElement);
     if (owner) {
       for (const g of textGroups(owner.domEl, owner.model)) {
@@ -299,7 +269,7 @@ export function fromDOMPoint(
           offset > 0 || !idx
         );
         return {
-          offset: clampOffset(local, g.lengths[i]),
+          offset: DT.clampOffset(local, g.lengths[i]),
           path: [...owner.path, g.indices[i]],
         };
       }
@@ -317,24 +287,26 @@ export function fromDOMPoint(
     const kids = node.childNodes;
     const rec = (n: Node, off: number) =>
       fromDOMPoint(editable, getBlock, n, off, blockIdx);
-    if (isZeroWidth(node) && isTextDOM(node.firstChild)) {
+    if (DT.isZeroWidth(node) && DT.isTextDOM(node.firstChild)) {
       return rec(node.firstChild, offset > 0 ? node.firstChild.length : 0);
     }
     if (offset > 0 && kids.length) {
       if (offset >= kids.length) {
         const last = node.lastChild;
-        if (isTextDOM(last)) return rec(last, last.length);
+        if (DT.isTextDOM(last)) return rec(last, last.length);
         if (isEl(last) && last.tagName !== 'BR') {
           if (
-            (isZeroWidth(last) && isTextDOM(last.firstChild)) ||
-            (isTextHost(last) && last.lastChild)
+            (DT.isZeroWidth(last) && DT.isTextDOM(last.firstChild)) ||
+            (DT.isTextHost(last) && last.lastChild)
           ) {
             return rec(last, last.childNodes.length);
           }
           const fc = last.firstElementChild;
-          const cov = hasAttr(last, COV_ATTR)
+          const cov = DT.hasAttr(last, COV_ATTR)
             ? last
-            : hasAttr(last, ATTR_WIDGET_PORTAL) && fc && hasAttr(fc, COV_ATTR)
+            : DT.hasAttr(last, DT.ATTR_WIDGET_PORTAL) &&
+                fc &&
+                DT.hasAttr(fc, COV_ATTR)
               ? fc
               : null;
           if (cov) return rec(cov, 0);
@@ -344,16 +316,16 @@ export function fromDOMPoint(
           if (pt) return pt;
           const rl =
             chain(last) ??
-            (isElementNode(blockNode)
+            (C.isElementNode(blockNode)
               ? { domEl: blockEl, model: blockNode, path: [blockIdx] }
               : null);
           if (rl) return visEdge(rl, true);
         }
       } else {
         const at = kids[offset];
-        if (isTextDOM(at)) return rec(at, 0);
+        if (DT.isTextDOM(at)) return rec(at, 0);
         const prev = kids[offset - 1];
-        if (isTextDOM(prev)) return rec(prev, prev.length);
+        if (DT.isTextDOM(prev)) return rec(prev, prev.length);
         if (
           isEl(prev) &&
           isElOrWidgetDom(prev) &&
@@ -363,7 +335,7 @@ export function fromDOMPoint(
           const between = gapText(chain(node), node, offset);
           if (between) return between;
         }
-        if (isEl(at) && at.tagName !== 'BR' && !isDecorationChrome(at)) {
+        if (isEl(at) && at.tagName !== 'BR' && !DT.isDecorationChrome(at)) {
           return rec(at, 0);
         }
       }
@@ -371,26 +343,26 @@ export function fromDOMPoint(
     if (node !== blockEl) {
       const res = chain(node);
       if (res) {
-        const root = getContentContainer(res.domEl);
+        const root = Q.getContentContainer(res.domEl);
         let dir: Node | null = node;
         while (dir && dir.parentNode !== root) dir = dir.parentNode;
         return (
-          (dir ? gapText(res, root, childIndex(root, dir)) : null) ??
+          (dir ? gapText(res, root, DT.childIndex(root, dir)) : null) ??
           visEdge(res)
         );
       }
     }
   }
-  return isElementNode(blockNode)
+  return C.isElementNode(blockNode)
     ? visEdge({ domEl: blockEl, model: blockNode, path: [blockIdx] })
-    : firstLeafPoint([blockNode], [blockIdx]);
+    : IH.firstLeafPoint([blockNode], [blockIdx]);
 }
 
 export const domTextLength = (n: Text | number) => {
   if (typeof n === 'number') return n;
   const p = n.parentElement;
-  if (p && isZeroWidth(p)) return 0;
-  const d = p && getAttr(p, 'data-editor-length');
+  if (p && DT.isZeroWidth(p)) return 0;
+  const d = p && DT.getAttr(p, 'data-editor-length');
   return d != null && +d >= 0 ? +d : n.length;
 };
 
@@ -414,9 +386,9 @@ function mapOffset(
   return [target, local];
 }
 
-function textGroups(host: HTMLElement, model: ElementNode) {
+function textGroups(host: HTMLElement, model: C.ElementNode) {
   const segs: globalThis.Text[][] = [[]];
-  collectTextNodesInSubtree(getContentContainer(host), segs[0], segs);
+  DT.collectTextNodesInSubtree(Q.getContentContainer(host), segs[0], segs);
   const groups = segs.map((nodes) => ({
     indices: [] as number[],
     lengths: [] as number[],
@@ -425,7 +397,7 @@ function textGroups(host: HTMLElement, model: ElementNode) {
   let g = 0;
   for (let i = 0; i < model.children.length; i += 1) {
     const ch = model.children[i];
-    if (isElementNode(ch)) g += 1;
+    if (C.isElementNode(ch)) g += 1;
     else {
       groups[g]?.indices.push(i);
       groups[g]?.lengths.push(ch.text.length);
@@ -436,15 +408,15 @@ function textGroups(host: HTMLElement, model: ElementNode) {
 
 export function toDOMPointRich(
   blockEl: HTMLElement,
-  blockModel: Descendant | undefined,
-  relPath: Path,
+  blockModel: C.Descendant | undefined,
+  relPath: C.Path,
   offset: number,
   preferAfter: boolean
 ): readonly [Node, number] | null {
-  const desc = descendDomPath(blockEl, blockModel, relPath, false);
-  const box = getContentContainer(desc?.dom ?? blockEl);
+  const desc = Q.descendDomPath(blockEl, blockModel, relPath, false);
+  const box = Q.getContentContainer(desc?.dom ?? blockEl);
   const idx = relPath.at(-1) ?? 0;
-  if (desc && isElementNode(desc.model)) {
+  if (desc && C.isElementNode(desc.model)) {
     const slicePt = decoOps?.toDOM(box, desc.model, idx, offset, preferAfter);
     if (slicePt) return slicePt;
     const g = textGroups(desc.dom, desc.model).find((x) =>
@@ -456,7 +428,7 @@ export function toDOMPointRich(
         g.lengths,
         g.nodes,
         i,
-        clampOffset(offset, g.lengths[i]),
+        DT.clampOffset(offset, g.lengths[i]),
         !preferAfter && (offset > 0 || !i)
       );
       const text = g.nodes[t];
@@ -467,29 +439,29 @@ export function toDOMPointRich(
     }
     const ch = desc.model.children;
     const leaf = ch[idx];
-    if (leaf && isTextNode(leaf) && !leaf.text && ch.some(isElementNode)) {
+    if (leaf && C.isTextNode(leaf) && !leaf.text && ch.some(C.isElementNode)) {
       let before = 0;
-      for (let i = 0; i < idx; i += 1) if (isElementNode(ch[i])) before += 1;
-      const ref = collectDirectChildElements(box, desc.dom)[
+      for (let i = 0; i < idx; i += 1) if (C.isElementNode(ch[i])) before += 1;
+      const ref = Q.collectDirectChildElements(box, desc.dom)[
         Math.max(0, before - 1)
       ];
       if (ref?.parentNode) {
         return (
-          resolveTextHostPoint(
+          DT.resolveTextHostPoint(
             before ? ref.nextSibling : ref.previousSibling,
             offset
           ) ?? [
             ref.parentNode,
-            childIndex(ref.parentNode, ref) + (before ? 1 : 0),
+            DT.childIndex(ref.parentNode, ref) + (before ? 1 : 0),
           ]
         );
       }
     }
   }
   if (!desc?.model) {
-    const own = collectOwnLeafTextNodes(box);
+    const own = Q.collectOwnLeafTextNodes(box);
     const text = own[idx] ?? own[0];
     if (text) return [text, Math.min(offset, text.length)];
   }
-  return resolveContainerPoint(box, offset);
+  return DT.resolveContainerPoint(box, offset);
 }
