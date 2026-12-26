@@ -62,6 +62,8 @@ import {
   STEER_PEN,
 } from './ink-steer-chat-strokes';
 
+const DEFAULT_STEER_NOTE =
+  'Single-region for launch; make this card self-serve, annual.';
 const ICON_BTN =
   'extend-touch-target grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40';
 const MODES = [
@@ -87,7 +89,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
   const [commenting, setCommenting] = React.useState(false);
   const [turns, setTurns] = React.useState<InkSteerTurn[]>([]);
   const [comments, setComments] = React.useState<InkSteerSectionKey[]>([]);
-  const [note, setNote] = React.useState('');
+  const [note, setNote] = React.useState(DEFAULT_STEER_NOTE);
   const [busy, setBusy] = React.useState(false);
 
   const inkTargets = useEditorSelector(classifyInkSteerMarks, {
@@ -151,15 +153,24 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
     inkRemove(editor, markIds);
     setComments((current) => current.filter((it) => !sections.has(it)));
+    if (cleared.length === targets.length && note === DEFAULT_STEER_NOTE) {
+      setNote('');
+    }
   };
 
   // Scrolls to a changed block, or to the newest turn without one.
-  const reveal = (blockId?: string) =>
+  const reveal = (blockId?: string, focus: 'edit' | 'result' = 'edit') =>
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const [scroller, response] = [scrollRef.current, responseRef.current];
         if (!scroller || !response) return;
-        const fits = response.offsetHeight <= scroller.clientHeight - 24;
+        const tail = scroller.firstElementChild?.lastElementChild ?? response;
+        const span =
+          focus === 'result'
+            ? tail.getBoundingClientRect().bottom -
+              response.getBoundingClientRect().top
+            : response.offsetHeight;
+        const fits = span <= scroller.clientHeight - 24;
         const element =
           blockId && (fits ? response : blockElement(editor, blockId));
         const edge = scroller.getBoundingClientRect().top + 12;
@@ -218,7 +229,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
           : turn
       )
     );
-    reveal();
+    reveal(lastOutcome?.editedBlockIds[0], 'result');
   };
 
   return (
