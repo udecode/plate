@@ -5,6 +5,7 @@ import {
   type InsertTextInput,
   isPoint,
   isRange,
+  isTextNode,
   marksGet,
   type NodeKey,
   nodesBlock,
@@ -16,8 +17,10 @@ import {
   selectionGet,
   type SpeculativeLane,
   type SpeculativeLaneSnapshot,
+  type Step,
   type Transaction,
 } from '../../core';
+import { getTxDraft } from '../../core/tx-internal';
 import { isEditorViewComposing } from '../../core/view-composition';
 import {
   coalesceInlineNodes,
@@ -35,6 +38,16 @@ export type CopilotDraftLaneEntry = {
   nodes: readonly Descendant[];
 };
 
+export const getTxRecordedSteps = (tx: Transaction): readonly Step[] =>
+  getTxDraft(tx)?.recordedSteps ?? tx.steps;
+
+export const isDirectTextInsertStep = (step: Step | undefined): boolean =>
+  (step?.kind === 'spliceText' && step.removed === '') ||
+  (step?.kind === 'spliceChildren' &&
+    step.removed.length === 0 &&
+    step.insert.length > 0 &&
+    step.insert.every(isTextNode));
+
 export function applyPendingCopilotTypeAheadInTx(
   rt: CopilotEditorRuntime,
   tx: Transaction,
@@ -46,7 +59,9 @@ export function applyPendingCopilotTypeAheadInTx(
   if (pendingTA) {
     rt.pendingTypeAhead = null;
   } else if (!hasDraft) {
-    const docSteps = tx.steps.filter((s) => s.kind !== 'setSelection');
+    const docSteps = getTxRecordedSteps(tx).filter(
+      (s) => s.kind !== 'setSelection'
+    );
     const snap = current.lane.snapshot();
     const snapAnchor = snap.anchor?.kind === 'point' ? snap.anchor : null;
     if (

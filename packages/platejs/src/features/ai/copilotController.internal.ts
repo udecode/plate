@@ -35,6 +35,8 @@ import {
   applyPendingCopilotTypeAheadInTx,
   captureCopilotTypeAheadOnInsertText,
   type CopilotDraftLaneEntry,
+  getTxRecordedSteps,
+  isDirectTextInsertStep,
   tryApplyCopilotTypeAheadCommit,
 } from './copilotTypeAhead.internal';
 import {
@@ -676,17 +678,15 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
         : null;
     captureCopilotTypeAheadOnInsertText(owner, rt, active, input, tx);
     const pendingTA = rt.pendingTypeAhead;
-    const stepCountBefore = tx.steps.length;
+    const stepCountBefore = getTxRecordedSteps(tx).length;
     const result = next();
     if (pendingTA && active && rt.pendingTypeAhead === pendingTA) {
-      const addedSteps = tx.steps
+      const addedSteps = getTxRecordedSteps(tx)
         .slice(stepCountBefore)
         .filter((s) => s.kind !== 'setSelection');
       const postSel = selectionGet(tx);
       const inserted =
-        addedSteps.length === 1 &&
-        (addedSteps[0]?.kind === 'spliceText' ||
-          addedSteps[0]?.kind === 'spliceChildren');
+        addedSteps.length === 1 && isDirectTextInsertStep(addedSteps[0]);
       if (
         inserted &&
         postSel &&

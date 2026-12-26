@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "specs": {
     "ai": {
-      "count": 14,
+      "count": 15,
       "groups": [
         {
           "items": [
@@ -75,6 +75,15 @@
             }
           ],
           "title": "Copilot streaming inline rewrite"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-06",
+              "text": "Preserves type-ahead across projected AuthoredPlugin transactions"
+            }
+          ],
+          "title": "CopilotPlugin streaming inline rewrite"
         },
         {
           "items": [
