@@ -18,6 +18,11 @@ import {
   createOoxmlBuildContext,
   type BuildOoxmlOptions,
 } from './ooxmlContext.internal';
+import {
+  FOOTER_FILE_NAME,
+  NS,
+  REVIEW_ITEM_ID,
+} from './ooxmlPageContext.internal';
 import { buildDocumentAndSections } from './ooxmlSections.internal';
 import {
   buildCoreXml,
@@ -27,23 +32,58 @@ import {
   buildSettingsXml,
   buildThemeXml,
   buildWebSettingsXml,
-  FOOTER_FILE_NAME,
-  NS,
-  REVIEW_ITEM_ID,
   xmlTextEncoder,
 } from './ooxmlStaticParts';
 import { DEFAULT_LANG } from './wordStyles';
 
-export type {
-  BuildOoxmlIdSeeds,
-  BuildOoxmlOptions,
-} from './ooxmlContext.internal';
-export { toWordLevelRules, toWordLvlText } from './ooxmlNumbering';
-export {
-  FOOTER_FILE_NAME,
-  type Margins,
-  type PageSize,
-} from './ooxmlStaticParts';
+const CONTENT_TYPE_DEFAULTS: ReadonlyArray<readonly [string, string]> = [
+  ['rels', 'application/vnd.openxmlformats-package.relationships+xml'],
+  ['bmp', 'image/bmp'],
+  ['gif', 'image/gif'],
+  ['jpeg', 'image/jpeg'],
+  ['png', 'image/png'],
+  ['xml', 'application/xml'],
+];
+
+const CONTENT_TYPE_OVERRIDES: ReadonlyArray<readonly [string, string]> = [
+  ['/_rels/.rels', 'application/vnd.openxmlformats-package.relationships+xml'],
+  [
+    '/word/_rels/document.xml.rels',
+    'application/vnd.openxmlformats-package.relationships+xml',
+  ],
+  [
+    '/word/document.xml',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml',
+  ],
+  [
+    '/word/styles.xml',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml',
+  ],
+  [
+    '/word/numbering.xml',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml',
+  ],
+  [
+    '/word/theme/theme1.xml',
+    'application/vnd.openxmlformats-officedocument.theme+xml',
+  ],
+  [
+    '/word/fontTable.xml',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml',
+  ],
+  [
+    '/docProps/core.xml',
+    'application/vnd.openxmlformats-package.core-properties+xml',
+  ],
+  [
+    '/word/settings.xml',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml',
+  ],
+  [
+    '/word/webSettings.xml',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml',
+  ],
+];
 
 export type BuiltOoxmlPackage = Readonly<{
   bodyChildMainBlockIndices: ReadonlyArray<number | null>;
@@ -157,62 +197,12 @@ export const buildOoxmlPackage = (
 
   const contentTypesXml = xmlDocument(
     el('Types', { xmlns: NS.contentTypes }, [
-      el('Default', {
-        ContentType: 'application/vnd.openxmlformats-package.relationships+xml',
-        Extension: 'rels',
-      }),
-      el('Default', { ContentType: 'image/bmp', Extension: 'bmp' }),
-      el('Default', { ContentType: 'image/gif', Extension: 'gif' }),
-      el('Default', { ContentType: 'image/jpeg', Extension: 'jpeg' }),
-      el('Default', { ContentType: 'image/png', Extension: 'png' }),
-      el('Default', { ContentType: 'application/xml', Extension: 'xml' }),
-      el('Override', {
-        ContentType: 'application/vnd.openxmlformats-package.relationships+xml',
-        PartName: '/_rels/.rels',
-      }),
-      el('Override', {
-        ContentType: 'application/vnd.openxmlformats-package.relationships+xml',
-        PartName: '/word/_rels/document.xml.rels',
-      }),
-      el('Override', {
-        ContentType:
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml',
-        PartName: '/word/document.xml',
-      }),
-      el('Override', {
-        ContentType:
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml',
-        PartName: '/word/styles.xml',
-      }),
-      el('Override', {
-        ContentType:
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml',
-        PartName: '/word/numbering.xml',
-      }),
-      el('Override', {
-        ContentType: 'application/vnd.openxmlformats-officedocument.theme+xml',
-        PartName: '/word/theme/theme1.xml',
-      }),
-      el('Override', {
-        ContentType:
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml',
-        PartName: '/word/fontTable.xml',
-      }),
-      el('Override', {
-        ContentType:
-          'application/vnd.openxmlformats-package.core-properties+xml',
-        PartName: '/docProps/core.xml',
-      }),
-      el('Override', {
-        ContentType:
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml',
-        PartName: '/word/settings.xml',
-      }),
-      el('Override', {
-        ContentType:
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml',
-        PartName: '/word/webSettings.xml',
-      }),
+      ...CONTENT_TYPE_DEFAULTS.map(([Extension, ContentType]) =>
+        el('Default', { ContentType, Extension })
+      ),
+      ...CONTENT_TYPE_OVERRIDES.map(([PartName, ContentType]) =>
+        el('Override', { ContentType, PartName })
+      ),
       ...ctx.extraOverrides.map(({ contentType, partName }) =>
         el('Override', { PartName: partName, ContentType: contentType })
       ),

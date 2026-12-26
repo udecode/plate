@@ -1,316 +1,38 @@
-import { decodeXml } from '../../internal/packageParts';
 import {
-  resolveRunHiddenFlags,
-  type DocxHiddenFlags,
-  type DocxHiddenStyleInfo,
-} from '../../internal/sourceEnvelope';
+  decodeXml,
+  encodeXml,
+  readRelationships,
+} from '../../internal/packageParts';
 import {
-  isRelationshipNamespace,
-  isToggleDisabled,
   isWordElement,
   parseXmlTree,
+  RELATIONSHIPS_NAMESPACE,
   serializeXmlTree,
   WORD_MAIN_NAMESPACE,
   wordAttr,
   wordChild,
+  wordElements,
   xmlAppendChild,
   xmlAttr,
   xmlChildElements,
   xmlCloneElement,
   xmlCreateElement,
-  xmlElements,
   xmlGetAttribute,
   xmlInsertBefore,
   xmlRemoveNode,
-  xmlSetAttribute,
   type XmlElement,
+  type XmlNode,
 } from '../../internal/xmlTree';
-import {
-  encodeXml,
-  OFFICE_RELATIONSHIPS_NAMESPACE,
-  unionRootNamespaces,
-} from './opcPackageAssembly';
+import { relTypeLocal, unionRootNamespaces } from './opcRelationships.internal';
 
-const REVIEW_BOOKMARK_PREFIX = '_ReviewBlock';
-
-export const STORY_XML_CONTENT_TYPE_PATTERN =
-  /wordprocessingml\.(?:header|footer|endnotes|footnotes|comments)\+xml$/i;
-
-const EMPTY_HIDDEN_STYLE_INFO: DocxHiddenStyleInfo = Object.freeze({
-  charOverridesById: new Map(),
-  defaultCharacterOverrides: Object.freeze({}),
-  defaultParagraphHidden: Object.freeze({ vanish: false, webHidden: false }),
-  docDefaultHidden: Object.freeze({ vanish: false, webHidden: false }),
-  styleHiddenById: new Map(),
-});
-
-export const stripReviewBookmarksFromElement = (root: XmlElement): void => {
-  const reviewIds = new Set<string>();
-
-  for (const el of xmlElements(root)) {
-    if (isWordElement(el, 'bookmarkStart')) {
-      const name = wordAttr(el, 'name') ?? '';
-      const id = wordAttr(el, 'id');
-
-      if (id && name.startsWith(REVIEW_BOOKMARK_PREFIX)) {
-        reviewIds.add(id);
-      }
-    }
-  }
-  if (reviewIds.size === 0) return;
-
-  const toRemove: XmlElement[] = [];
-
-  for (const el of xmlElements(root)) {
-    if (
-      (isWordElement(el, 'bookmarkStart') ||
-        isWordElement(el, 'bookmarkEnd')) &&
-      reviewIds.has(wordAttr(el, 'id') ?? '')
-    ) {
-      toRemove.push(el);
-    }
-  }
-  for (const el of toRemove) {
-    xmlRemoveNode(el);
-  }
-};
-
-export const remapCommentIdsInElement = (
-  root: XmlElement,
-  idMap: ReadonlyMap<string, number>
-): boolean => {
-  for (const el of xmlElements(root)) {
-    if (
-      isWordElement(el, 'commentRangeStart') ||
-      isWordElement(el, 'commentRangeEnd') ||
-      isWordElement(el, 'commentReference')
-    ) {
-      const rawId = wordAttr(el, 'id');
-
-      if (!rawId) return false;
-      const mapped = idMap.get(rawId);
-
-      if (mapped === undefined) return false;
-      const prefix = el.prefix || 'w';
-
-      xmlSetAttribute(
-        el,
-        xmlAttr(`${prefix}:id`, String(mapped), el.uri || WORD_MAIN_NAMESPACE)
-      );
-    }
-  }
-
-  return true;
-};
-
-const unwrapElementIntoParent = (el: XmlElement): void => {
-  const { parent } = el;
-
-  if (!parent) return;
-  for (const child of [...el.children]) {
-    xmlInsertBefore(parent, child, el);
-  }
-  xmlRemoveNode(el);
-};
-
-const renameWordElement = (el: XmlElement, newLocal: string): void => {
-  el.local = newLocal;
-  el.name = el.prefix ? `${el.prefix}:${newLocal}` : newLocal;
-};
-
-/**
- * Strip stale comment range markers and comment references from a raw-copied
- * source story XML part (`header*`, `footer*`, `endnotes`) when `comments.xml`
- * is regenerated or omitted.
- */
-export const stripCommentAnchorsFromStory = (root: XmlElement): boolean => {
-  let changed = false;
-
-  const walk = (node: XmlElement): void => {
-    for (const child of [...xmlChildElements(node)]) {
-      if (
-        isWordElement(child, 'commentRangeStart') ||
-        isWordElement(child, 'commentRangeEnd') ||
-        isWordElement(child, 'commentReference')
-      ) {
-        xmlRemoveNode(child);
-        changed = true;
-        continue;
-      }
-      if (isWordElement(child, 'r')) {
-        const nonPrChildren = xmlChildElements(child).filter(
-          (grandChild) => !isWordElement(grandChild, 'rPr')
-        );
-
-        if (
-          nonPrChildren.length > 0 &&
-          nonPrChildren.every((grandChild) =>
-            isWordElement(grandChild, 'commentReference')
-          )
-        ) {
-          xmlRemoveNode(child);
-          changed = true;
-          continue;
-        }
-      }
-      walk(child);
-    }
-  };
-
-  walk(root);
-
-  return changed;
-};
-
-/**
- * Strip tracked revisions and hidden text (direct or style-inherited) from a
- * preserved story XML tree (`header*`, `footer*`, `endnotes`, or `<w:sectPr>`)
- * for `accepted` / `proposed` non-review exports.
- */
-export const sanitizeNonReviewElement = (
-  root: XmlElement,
-  projection: 'accepted' | 'proposed',
-  hiddenStyles: DocxHiddenStyleInfo = EMPTY_HIDDEN_STYLE_INFO
-): void => {
-  const walk = (node: XmlElement, inheritedFlags: DocxHiddenFlags): void => {
-    for (const child of [...xmlChildElements(node)]) {
-      if (isWordElement(child, child.local)) {
-        if (child.local.endsWith('Change')) {
-          xmlRemoveNode(child);
-          continue;
-        }
-        if (
-          child.local === 'moveFromRangeStart' ||
-          child.local === 'moveFromRangeEnd' ||
-          child.local === 'moveToRangeStart' ||
-          child.local === 'moveToRangeEnd'
-        ) {
-          xmlRemoveNode(child);
-          continue;
-        }
-        if (child.local === 'p') {
-          // ECMA-376 §17.3.1.29: w:pPr/w:rPr formats only the paragraph mark, not runs.
-          const pPr = wordChild(child, 'pPr');
-          const pStyleId = wordAttr(wordChild(pPr, 'pStyle'), 'val');
-          const paraFlags = pStyleId
-            ? (hiddenStyles.styleHiddenById.get(pStyleId) ??
-              hiddenStyles.defaultParagraphHidden)
-            : hiddenStyles.defaultParagraphHidden;
-
-          walk(child, paraFlags);
-          continue;
-        }
-        if (child.local === 'r') {
-          const rPr = wordChild(child, 'rPr');
-          const effective = resolveRunHiddenFlags(
-            inheritedFlags,
-            rPr,
-            hiddenStyles
-          );
-
-          if (effective.vanish || effective.webHidden) {
-            xmlRemoveNode(child);
-            continue;
-          }
-          walk(child, inheritedFlags);
-          continue;
-        }
-        if (
-          (child.local === 'vanish' || child.local === 'webHidden') &&
-          !isToggleDisabled(wordAttr(child, 'val'))
-        ) {
-          xmlRemoveNode(child);
-          continue;
-        }
-        if (child.local === 'del' || child.local === 'moveFrom') {
-          if (projection === 'proposed') {
-            xmlRemoveNode(child);
-          } else {
-            walk(child, inheritedFlags);
-            for (const desc of xmlElements(child)) {
-              if (isWordElement(desc, 'delText')) {
-                renameWordElement(desc, 't');
-              } else if (isWordElement(desc, 'delInstrText')) {
-                renameWordElement(desc, 'instrText');
-              }
-            }
-            unwrapElementIntoParent(child);
-          }
-          continue;
-        }
-        if (child.local === 'ins' || child.local === 'moveTo') {
-          if (projection === 'accepted') {
-            xmlRemoveNode(child);
-          } else {
-            walk(child, inheritedFlags);
-            unwrapElementIntoParent(child);
-          }
-          continue;
-        }
-        if (child.local === 'delText' || child.local === 'delInstrText') {
-          if (projection === 'proposed') {
-            xmlRemoveNode(child);
-          } else {
-            renameWordElement(
-              child,
-              child.local === 'delText' ? 't' : 'instrText'
-            );
-          }
-          continue;
-        }
-      }
-      walk(child, inheritedFlags);
-    }
-  };
-
-  walk(root, hiddenStyles.defaultParagraphHidden);
-};
-
-export const collectRelIdsFromElement = (root: XmlElement): Set<string> => {
-  const ids = new Set<string>();
-
-  for (const el of xmlElements(root)) {
-    for (const attr of el.attributes) {
-      if (isRelationshipNamespace(attr.uri) && attr.value) {
-        ids.add(attr.value);
-      }
-    }
-  }
-
-  return ids;
-};
-
-export const collectBookmarkNamesFromElement = (
-  root: XmlElement
-): Set<string> => {
-  const names = new Set<string>();
-
-  for (const el of xmlElements(root)) {
-    if (isWordElement(el, 'bookmarkStart')) {
-      const name = wordAttr(el, 'name');
-
-      if (name && !name.startsWith(REVIEW_BOOKMARK_PREFIX)) {
-        names.add(name);
-      }
-    }
-  }
-
-  return names;
-};
-
-export const collectEndnoteIdsFromElement = (root: XmlElement): Set<string> => {
-  const ids = new Set<string>();
-
-  for (const el of xmlElements(root)) {
-    if (isWordElement(el, 'endnoteReference')) {
-      const id = wordAttr(el, 'id');
-
-      if (id) ids.add(id);
-    }
-  }
-
-  return ids;
-};
+const TITLE_PG_FOLLOWING = new Set([
+  'bidi',
+  'docGrid',
+  'printerSettings',
+  'rtlGutter',
+  'textDirection',
+]);
+const EVEN_ODD_ANCHORS = new Set(['compat', 'decimalSymbol', 'listSeparator']);
 
 const stripHiddenStyleProps = (el: XmlElement): boolean => {
   let stripped = false;
@@ -330,35 +52,63 @@ const stripHiddenStyleProps = (el: XmlElement): boolean => {
   return stripped;
 };
 
-export const mergeStylesXml = (
+type XmlMergeRule = Readonly<{
+  attr: string;
+  caseInsensitive?: boolean;
+  insertBeforeLocal?: string;
+  local: string;
+}>;
+
+const mergeXmlPartEntries = (
   sourceBytes: Uint8Array,
   generatedBytes: Uint8Array,
-  stripHidden: boolean
+  rules: readonly XmlMergeRule[],
+  preMutate?: (root: XmlElement) => boolean
 ): Uint8Array | null => {
   const sourceDoc = parseXmlTree(decodeXml(sourceBytes));
   const generatedDoc = parseXmlTree(decodeXml(generatedBytes));
-  const existingIds = new Set<string>();
+  const normalize = (value: string, ci?: boolean) =>
+    ci ? value.toLowerCase() : value;
 
-  for (const child of xmlChildElements(sourceDoc.root)) {
-    if (isWordElement(child, 'style')) {
-      const styleId = wordAttr(child, 'styleId');
+  const existingByRule = rules.map((rule) => {
+    const seen = new Set<string>();
 
-      if (styleId) existingIds.add(styleId);
+    for (const child of xmlChildElements(sourceDoc.root)) {
+      if (!isWordElement(child, rule.local)) continue;
+      const key = wordAttr(child, rule.attr);
+
+      if (key) seen.add(normalize(key, rule.caseInsensitive));
     }
-  }
-  let changed = stripHidden && stripHiddenStyleProps(sourceDoc.root);
+
+    return seen;
+  });
+
+  let changed = preMutate ? preMutate(sourceDoc.root) : false;
   let appended = false;
 
-  for (const child of xmlChildElements(generatedDoc.root)) {
-    if (!isWordElement(child, 'style')) continue;
-    const styleId = wordAttr(child, 'styleId');
+  rules.forEach((rule, index) => {
+    const seen = existingByRule[index];
+    const anchor = rule.insertBeforeLocal
+      ? (xmlChildElements(sourceDoc.root).find((child) =>
+          isWordElement(child, rule.insertBeforeLocal as string)
+        ) ?? null)
+      : null;
 
-    if (!styleId || existingIds.has(styleId)) continue;
-    existingIds.add(styleId);
-    xmlAppendChild(sourceDoc.root, xmlCloneElement(child));
-    appended = true;
-    changed = true;
-  }
+    for (const child of xmlChildElements(generatedDoc.root)) {
+      if (!isWordElement(child, rule.local)) continue;
+      const rawKey = wordAttr(child, rule.attr);
+
+      if (!rawKey) continue;
+      const key = normalize(rawKey, rule.caseInsensitive);
+
+      if (seen.has(key)) continue;
+      seen.add(key);
+      xmlInsertBefore(sourceDoc.root, xmlCloneElement(child), anchor);
+      appended = true;
+      changed = true;
+    }
+  });
+
   if (appended && !unionRootNamespaces(sourceDoc.root, generatedDoc.root)) {
     return null;
   }
@@ -366,98 +116,34 @@ export const mergeStylesXml = (
   return changed ? encodeXml(serializeXmlTree(sourceDoc, true)) : sourceBytes;
 };
 
+export const mergeStylesXml = (
+  sourceBytes: Uint8Array,
+  generatedBytes: Uint8Array,
+  stripHidden: boolean
+): Uint8Array | null =>
+  mergeXmlPartEntries(
+    sourceBytes,
+    generatedBytes,
+    [{ attr: 'styleId', local: 'style' }],
+    stripHidden ? stripHiddenStyleProps : undefined
+  );
+
 export const mergeNumberingXml = (
   sourceBytes: Uint8Array,
   generatedBytes: Uint8Array
-): Uint8Array | null => {
-  const sourceDoc = parseXmlTree(decodeXml(sourceBytes));
-  const generatedDoc = parseXmlTree(decodeXml(generatedBytes));
-  const existingAbstract = new Set<string>();
-  const existingNum = new Set<string>();
-
-  for (const child of xmlChildElements(sourceDoc.root)) {
-    if (isWordElement(child, 'abstractNum')) {
-      const id = wordAttr(child, 'abstractNumId');
-
-      if (id) existingAbstract.add(id);
-    } else if (isWordElement(child, 'num')) {
-      const id = wordAttr(child, 'numId');
-
-      if (id) existingNum.add(id);
-    }
-  }
-
-  const firstNum = xmlChildElements(sourceDoc.root).find((child) =>
-    isWordElement(child, 'num')
-  );
-  let added = false;
-
-  for (const child of xmlChildElements(generatedDoc.root)) {
-    if (isWordElement(child, 'abstractNum')) {
-      const id = wordAttr(child, 'abstractNumId');
-
-      if (!id || existingAbstract.has(id)) continue;
-      existingAbstract.add(id);
-      const clone = xmlCloneElement(child);
-
-      if (firstNum) {
-        xmlInsertBefore(sourceDoc.root, clone, firstNum);
-      } else {
-        xmlAppendChild(sourceDoc.root, clone);
-      }
-      added = true;
-    }
-  }
-
-  for (const child of xmlChildElements(generatedDoc.root)) {
-    if (isWordElement(child, 'num')) {
-      const id = wordAttr(child, 'numId');
-
-      if (!id || existingNum.has(id)) continue;
-      existingNum.add(id);
-      xmlAppendChild(sourceDoc.root, xmlCloneElement(child));
-      added = true;
-    }
-  }
-  if (added && !unionRootNamespaces(sourceDoc.root, generatedDoc.root)) {
-    return null;
-  }
-
-  return added ? encodeXml(serializeXmlTree(sourceDoc, true)) : sourceBytes;
-};
+): Uint8Array | null =>
+  mergeXmlPartEntries(sourceBytes, generatedBytes, [
+    { attr: 'abstractNumId', insertBeforeLocal: 'num', local: 'abstractNum' },
+    { attr: 'numId', local: 'num' },
+  ]);
 
 export const mergeFontTableXml = (
   sourceBytes: Uint8Array,
   generatedBytes: Uint8Array
-): Uint8Array | null => {
-  const sourceDoc = parseXmlTree(decodeXml(sourceBytes));
-  const generatedDoc = parseXmlTree(decodeXml(generatedBytes));
-  const existingFonts = new Set<string>();
-
-  for (const child of xmlChildElements(sourceDoc.root)) {
-    if (isWordElement(child, 'font')) {
-      const name = wordAttr(child, 'name');
-
-      if (name) existingFonts.add(name.toLowerCase());
-    }
-  }
-  let added = false;
-
-  for (const child of xmlChildElements(generatedDoc.root)) {
-    if (!isWordElement(child, 'font')) continue;
-    const name = wordAttr(child, 'name');
-
-    if (!name || existingFonts.has(name.toLowerCase())) continue;
-    existingFonts.add(name.toLowerCase());
-    xmlAppendChild(sourceDoc.root, xmlCloneElement(child));
-    added = true;
-  }
-  if (added && !unionRootNamespaces(sourceDoc.root, generatedDoc.root)) {
-    return null;
-  }
-
-  return added ? encodeXml(serializeXmlTree(sourceDoc, true)) : sourceBytes;
-};
+): Uint8Array | null =>
+  mergeXmlPartEntries(sourceBytes, generatedBytes, [
+    { attr: 'name', caseInsensitive: true, local: 'font' },
+  ]);
 
 export const attachSectPrToElements = (
   elements: XmlElement[],
@@ -479,69 +165,148 @@ export const attachSectPrToElements = (
 
     return;
   }
-  const carrier = xmlCreateElement(
-    'w:p',
-    WORD_MAIN_NAMESPACE,
-    [],
-    [
-      xmlCreateElement(
-        'w:pPr',
-        WORD_MAIN_NAMESPACE,
-        [],
-        [xmlCloneElement(sectPr)]
-      ),
-    ]
+  elements.push(
+    xmlCreateElement(
+      'w:p',
+      WORD_MAIN_NAMESPACE,
+      [],
+      [
+        xmlCreateElement(
+          'w:pPr',
+          WORD_MAIN_NAMESPACE,
+          [],
+          [xmlCloneElement(sectPr)]
+        ),
+      ]
+    )
   );
+};
 
-  elements.push(carrier);
+const replaceOrInsertSectionChild = (
+  sectPr: XmlElement,
+  generatedSectPr: XmlElement,
+  local: string,
+  fallbackBefore: () => XmlNode | null
+): void => {
+  const generated = wordChild(generatedSectPr, local);
+
+  if (!generated) return;
+  const existing = wordChild(sectPr, local);
+  const clone = xmlCloneElement(generated);
+
+  if (existing) {
+    xmlInsertBefore(sectPr, clone, existing);
+    xmlRemoveNode(existing);
+  } else {
+    xmlInsertBefore(sectPr, clone, fallbackBefore());
+  }
 };
 
 export const patchSectionLayoutOverrides = (
   sectPr: XmlElement,
   generatedSectPr: XmlElement,
-  overrides: Readonly<{
-    margins: boolean;
-    pageSizeOrOrientation: boolean;
-  }>
+  overrides: Readonly<{ margins: boolean; pageSizeOrOrientation: boolean }>
 ): void => {
   if (overrides.pageSizeOrOrientation) {
-    const genPgSz = wordChild(generatedSectPr, 'pgSz');
-
-    if (genPgSz) {
-      const existing = wordChild(sectPr, 'pgSz');
-      const clone = xmlCloneElement(genPgSz);
-
-      if (existing) {
-        xmlInsertBefore(sectPr, clone, existing);
-        xmlRemoveNode(existing);
-      } else {
-        const pgMar = wordChild(sectPr, 'pgMar');
-
-        if (pgMar) xmlInsertBefore(sectPr, clone, pgMar);
-        else xmlAppendChild(sectPr, clone);
-      }
-    }
+    replaceOrInsertSectionChild(
+      sectPr,
+      generatedSectPr,
+      'pgSz',
+      () => wordChild(sectPr, 'pgMar') ?? null
+    );
   }
   if (overrides.margins) {
-    const genPgMar = wordChild(generatedSectPr, 'pgMar');
+    replaceOrInsertSectionChild(sectPr, generatedSectPr, 'pgMar', () => {
+      const pgSz = wordChild(sectPr, 'pgSz');
 
-    if (genPgMar) {
-      const existing = wordChild(sectPr, 'pgMar');
-      const clone = xmlCloneElement(genPgMar);
-
-      if (existing) {
-        xmlInsertBefore(sectPr, clone, existing);
-        xmlRemoveNode(existing);
-      } else {
-        const pgSz = wordChild(sectPr, 'pgSz');
-        const nextSibling = pgSz
-          ? (sectPr.children[sectPr.children.indexOf(pgSz) + 1] ?? null)
-          : null;
-
-        xmlInsertBefore(sectPr, clone, nextSibling);
-      }
-    }
+      return pgSz
+        ? (sectPr.children[sectPr.children.indexOf(pgSz) + 1] ?? null)
+        : null;
+    });
   }
+};
+
+export const sourceHasEvenAndOddHeaders = (
+  sourceEntries: ReadonlyMap<string, Uint8Array>,
+  sourceMainPart: string,
+  fallbackPart?: string
+): boolean => {
+  const settingsRel = readRelationships(sourceEntries, sourceMainPart).find(
+    (rel) => !rel.external && relTypeLocal(rel.type) === 'settings'
+  );
+  const settingsPart = settingsRel?.targetPart ?? fallbackPart;
+  const settingsBytes = settingsPart
+    ? sourceEntries.get(settingsPart)
+    : undefined;
+
+  return Boolean(
+    settingsBytes &&
+    wordElements(parseXmlTree(decodeXml(settingsBytes)), 'evenAndOddHeaders')
+      .length > 0
+  );
+};
+
+export const copyTitlePageFlag = (
+  sourceSection: XmlElement,
+  generatedSection: XmlElement
+): void => {
+  const sourceFlag = xmlChildElements(sourceSection).find(
+    (el) => el.local === 'titlePg'
+  );
+
+  if (
+    !sourceFlag ||
+    xmlChildElements(generatedSection).some((el) => el.local === 'titlePg')
+  ) {
+    return;
+  }
+  const following =
+    xmlChildElements(generatedSection).find((el) =>
+      TITLE_PG_FOLLOWING.has(el.local)
+    ) ?? null;
+
+  xmlInsertBefore(generatedSection, xmlCloneElement(sourceFlag), following);
+};
+
+export const copyEvenOddFlag = (
+  sourceEntries: ReadonlyMap<string, Uint8Array>,
+  sourceMainPart: string,
+  generatedEntries: ReadonlyMap<string, Uint8Array>,
+  replacements: Map<string, Uint8Array>
+): boolean => {
+  if (
+    !sourceHasEvenAndOddHeaders(
+      sourceEntries,
+      sourceMainPart,
+      'word/settings.xml'
+    )
+  ) {
+    return false;
+  }
+  const generated = generatedEntries.get('word/settings.xml');
+
+  if (!generated) return false;
+  const generatedDocument = parseXmlTree(decodeXml(generated));
+
+  if (wordElements(generatedDocument, 'evenAndOddHeaders').length > 0) {
+    return true;
+  }
+  const anchor =
+    xmlChildElements(generatedDocument.root).find((el) =>
+      EVEN_ODD_ANCHORS.has(el.local)
+    ) ?? null;
+
+  xmlInsertBefore(
+    generatedDocument.root,
+    xmlCreateElement('w:evenAndOddHeaders', WORD_MAIN_NAMESPACE),
+    anchor
+  );
+  replacements.set(
+    'word/settings.xml',
+    encodeXml(serializeXmlTree(generatedDocument))
+  );
+
+  return true;
 };
 
 export const applyGeneratedFooterToSection = (
@@ -556,7 +321,7 @@ export const applyGeneratedFooterToSection = (
   for (const existing of xmlChildElements(section).filter(isFooterRef)) {
     if (typeOf(existing) === 'default') {
       const displacedId =
-        xmlGetAttribute(existing, 'id', OFFICE_RELATIONSHIPS_NAMESPACE) ??
+        xmlGetAttribute(existing, 'id', RELATIONSHIPS_NAMESPACE) ??
         xmlGetAttribute(existing, 'id');
 
       if (displacedId) displacedRelIds.push(displacedId);
@@ -576,12 +341,14 @@ export const applyGeneratedFooterToSection = (
   ];
 
   for (const type of neededTypes.reverse()) {
-    const ref = xmlCreateElement('w:footerReference', WORD_MAIN_NAMESPACE, [
-      xmlAttr('w:type', type, WORD_MAIN_NAMESPACE),
-      xmlAttr('r:id', footerRelId, OFFICE_RELATIONSHIPS_NAMESPACE),
-    ]);
-
-    xmlInsertBefore(section, ref, section.children[0] ?? null);
+    xmlInsertBefore(
+      section,
+      xmlCreateElement('w:footerReference', WORD_MAIN_NAMESPACE, [
+        xmlAttr('w:type', type, WORD_MAIN_NAMESPACE),
+        xmlAttr('r:id', footerRelId, RELATIONSHIPS_NAMESPACE),
+      ]),
+      section.children[0] ?? null
+    );
   }
 
   return displacedRelIds;

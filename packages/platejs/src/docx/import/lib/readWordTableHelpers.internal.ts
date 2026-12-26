@@ -1,13 +1,10 @@
-import type { DocxBorder } from '../../internal/docxMappingTypes.internal';
 import {
   isWordElement,
-  wordAttr,
   wordChild,
   xmlChildElements,
   type XmlElement,
 } from '../../internal/xmlTree';
 import {
-  dropProperty,
   handleBookmarkElement,
   handleMoveRangeElement,
   type ReadWordStoryContext,
@@ -16,7 +13,6 @@ import {
   isUniformDefaultCellBorders,
   MC_NS,
   toDocxCellBorders,
-  type ParsedBorderEdge,
   type ParsedCellBorders,
   type ParsedTableBorders,
 } from './readWordHelpers';
@@ -28,7 +24,6 @@ import type {
   WordTableCell,
   WordTableRow,
 } from './readWordTypes';
-import { readWordColor } from './wordStyles';
 
 export const TBL_PR_MODELED_LOCALS = new Set([
   'tblBorders',
@@ -84,153 +79,6 @@ export type MutableTableRow = {
   revision?: ActiveWordRevision;
 };
 
-const readWordBorderEdge = (
-  ctx: ReadWordStoryContext,
-  element: XmlElement | undefined
-): ParsedBorderEdge | undefined => {
-  if (!element) return undefined;
-  const rawVal = wordAttr(element, 'val')?.trim().toLowerCase();
-
-  if (!rawVal) return undefined;
-  if (rawVal === 'none' || rawVal === 'nil') {
-    return {
-      border: { sizePt: 0, style: 'none' },
-      isNativeSingle: false,
-    };
-  }
-  let style: DocxBorder['style'];
-  const isNativeSingle = rawVal === 'single';
-
-  switch (rawVal) {
-    case 'dashed':
-    case 'dotted':
-    case 'double':
-    case 'single': {
-      style = rawVal;
-      break;
-    }
-    default: {
-      dropProperty(ctx, 'border-style');
-      style = 'single';
-    }
-  }
-
-  const szRaw = Number(wordAttr(element, 'sz'));
-  const sizePt = Number.isFinite(szRaw) && szRaw > 0 ? szRaw / 8 : undefined;
-  const colorRead = readWordColor(element, 'color');
-  const color = colorRead.kind === 'value' ? `#${colorRead.hex}` : undefined;
-
-  return {
-    border: {
-      ...(color ? { color } : {}),
-      ...(sizePt === undefined ? {} : { sizePt }),
-      style,
-    },
-    isNativeSingle,
-  };
-};
-
-export const readTableBorders = (
-  ctx: ReadWordStoryContext,
-  bordersEl: XmlElement | undefined,
-  isRtl: boolean
-): ParsedTableBorders | undefined => {
-  if (!bordersEl) return undefined;
-  const top = readWordBorderEdge(ctx, wordChild(bordersEl, 'top'));
-  const bottom = readWordBorderEdge(ctx, wordChild(bordersEl, 'bottom'));
-  const left = readWordBorderEdge(
-    ctx,
-    wordChild(bordersEl, 'left') ??
-      wordChild(bordersEl, isRtl ? 'end' : 'start')
-  );
-  const right = readWordBorderEdge(
-    ctx,
-    wordChild(bordersEl, 'right') ??
-      wordChild(bordersEl, isRtl ? 'start' : 'end')
-  );
-  const insideH = readWordBorderEdge(ctx, wordChild(bordersEl, 'insideH'));
-  const insideV = readWordBorderEdge(ctx, wordChild(bordersEl, 'insideV'));
-
-  if (!(top || bottom || left || right || insideH || insideV)) {
-    return undefined;
-  }
-
-  return {
-    ...(bottom ? { bottom } : {}),
-    ...(insideH ? { insideH } : {}),
-    ...(insideV ? { insideV } : {}),
-    ...(left ? { left } : {}),
-    ...(right ? { right } : {}),
-    ...(top ? { top } : {}),
-  };
-};
-
-export const readCellBorders = (
-  ctx: ReadWordStoryContext,
-  bordersEl: XmlElement | undefined,
-  isRtl: boolean
-): ParsedCellBorders | undefined => {
-  if (!bordersEl) return undefined;
-  const top = readWordBorderEdge(ctx, wordChild(bordersEl, 'top'));
-  const bottom = readWordBorderEdge(ctx, wordChild(bordersEl, 'bottom'));
-  const left = readWordBorderEdge(
-    ctx,
-    wordChild(bordersEl, 'left') ??
-      wordChild(bordersEl, isRtl ? 'end' : 'start')
-  );
-  const right = readWordBorderEdge(
-    ctx,
-    wordChild(bordersEl, 'right') ??
-      wordChild(bordersEl, isRtl ? 'start' : 'end')
-  );
-
-  if (!(top || bottom || left || right)) return undefined;
-
-  return {
-    ...(bottom ? { bottom } : {}),
-    ...(left ? { left } : {}),
-    ...(right ? { right } : {}),
-    ...(top ? { top } : {}),
-  };
-};
-
-export const readWordVAlign = (
-  vAlignEl: XmlElement | undefined
-): 'bottom' | 'center' | 'top' | undefined => {
-  const val = wordAttr(vAlignEl, 'val')?.trim().toLowerCase();
-
-  if (val === 'top' || val === 'center' || val === 'bottom') {
-    return val;
-  }
-
-  return undefined;
-};
-
-const serializeXmlElementCanonical = (element: XmlElement): string => {
-  const attrs = element.attributes
-    .filter((attr) => attr.prefix !== 'xmlns' && attr.name !== 'xmlns')
-    .map((attr) => `${attr.uri}:${attr.local}=${attr.value}`)
-    .sort()
-    .join(',');
-  const children = xmlChildElements(element)
-    .map(serializeXmlElementCanonical)
-    .join('');
-
-  return `<${element.uri}:${element.local}[${attrs}]>${children}</>`;
-};
-
-export const xmlSubsetSignature = (
-  parent: XmlElement | undefined,
-  excludedLocals: ReadonlySet<string>
-): string => {
-  if (!parent) return '';
-
-  return xmlChildElements(parent)
-    .filter((child) => !excludedLocals.has(child.local))
-    .map(serializeXmlElementCanonical)
-    .join('');
-};
-
 export const walkTableChildren = (
   ctx: ReadWordStoryContext,
   parent: XmlElement,
@@ -238,6 +86,18 @@ export const walkTableChildren = (
   onItem: (item: XmlElement) => void,
   recordTableStructuralRevision: () => void
 ) => {
+  const recurse = (next: XmlElement | undefined) => {
+    if (next) {
+      walkTableChildren(
+        ctx,
+        next,
+        targetLocal,
+        onItem,
+        recordTableStructuralRevision
+      );
+    }
+  };
+
   for (const child of xmlChildElements(parent)) {
     if (
       isWordElement(child, 'bookmarkStart') ||
@@ -246,47 +106,22 @@ export const walkTableChildren = (
       handleBookmarkElement(ctx, child);
       continue;
     }
-    if (handleMoveRangeElement(ctx, child)) {
-      continue;
-    }
+    if (handleMoveRangeElement(ctx, child)) continue;
     if (isWordElement(child, targetLocal)) {
       onItem(child);
       continue;
     }
     if (isWordElement(child, 'sdt')) {
-      const sdtContent = wordChild(child, 'sdtContent');
-
-      if (sdtContent) {
-        walkTableChildren(
-          ctx,
-          sdtContent,
-          targetLocal,
-          onItem,
-          recordTableStructuralRevision
-        );
-      }
+      recurse(wordChild(child, 'sdtContent'));
       continue;
     }
     if (isWordElement(child, 'customXml') || isWordElement(child, 'smartTag')) {
-      walkTableChildren(
-        ctx,
-        child,
-        targetLocal,
-        onItem,
-        recordTableStructuralRevision
-      );
+      recurse(child);
       continue;
     }
-
     if (isWordElement(child, 'ins') || isWordElement(child, 'moveTo')) {
       recordTableStructuralRevision();
-      walkTableChildren(
-        ctx,
-        child,
-        targetLocal,
-        onItem,
-        recordTableStructuralRevision
-      );
+      recurse(child);
       continue;
     }
     if (isWordElement(child, 'del') || isWordElement(child, 'moveFrom')) {
@@ -294,23 +129,12 @@ export const walkTableChildren = (
       continue;
     }
     if (child.uri === MC_NS && child.local === 'AlternateContent') {
-      const branch =
-        xmlChildElements(child).find(
-          (n) => n.uri === MC_NS && n.local === 'Fallback'
-        ) ??
-        xmlChildElements(child).find(
-          (n) => n.uri === MC_NS && n.local === 'Choice'
-        );
+      const children = xmlChildElements(child);
 
-      if (branch) {
-        walkTableChildren(
-          ctx,
-          branch,
-          targetLocal,
-          onItem,
-          recordTableStructuralRevision
-        );
-      }
+      recurse(
+        children.find((n) => n.uri === MC_NS && n.local === 'Fallback') ??
+          children.find((n) => n.uri === MC_NS && n.local === 'Choice')
+      );
     }
   }
 };
@@ -319,9 +143,7 @@ export const validateTableRowAndCellRevisions = (
   rowData: readonly MutableTableRow[],
   recordTableStructuralRevision: () => void
 ): boolean => {
-  const hasAnyRowRevision = rowData.some((row) => row.revision !== undefined);
-
-  if (hasAnyRowRevision) {
+  if (rowData.some((row) => row.revision !== undefined)) {
     const allRowsDeleted =
       rowData.length > 0 &&
       rowData.every((row) => row.revision?.mode === 'delete');
@@ -378,22 +200,16 @@ export const validateTableRowAndCellRevisions = (
       });
     });
 
-    let validWholeColumns = !tableHasMerge && rowData.length > 0;
     const firstRowLen = rowData[0]?.cells.length ?? 0;
-
-    if (
-      validWholeColumns &&
-      rowData.some((row) => row.cells.length !== firstRowLen)
-    ) {
-      validWholeColumns = false;
-    }
-    if (validWholeColumns) {
-      const allColsDeleted =
+    let validWholeColumns =
+      !tableHasMerge &&
+      rowData.length > 0 &&
+      rowData.every((row) => row.cells.length === firstRowLen) &&
+      !(
         firstRowLen > 0 &&
-        rowData[0].cells.every((cell) => cell.revision?.mode === 'delete');
+        rowData[0].cells.every((cell) => cell.revision?.mode === 'delete')
+      );
 
-      if (allColsDeleted) validWholeColumns = false;
-    }
     if (validWholeColumns) {
       for (const byRow of byRevisionKey.values()) {
         if (byRow.size !== rowData.length) {
@@ -428,14 +244,28 @@ export const validateTableRowAndCellRevisions = (
     if (!validWholeColumns) {
       recordTableStructuralRevision();
       for (const row of rowData) {
-        for (const cell of row.cells) {
-          cell.revision = undefined;
-        }
+        for (const cell of row.cells) cell.revision = undefined;
       }
     }
   }
 
   return hasAnyCellRevision;
+};
+
+const buildCellPropRev = (
+  id: string,
+  prevBg: string | undefined,
+  prevBorders: ParsedCellBorders | undefined,
+  prevVAlign: 'bottom' | 'center' | 'top' | undefined
+): WordCellPropertyRevision => {
+  const prevDocxBorders = toDocxCellBorders(prevBorders);
+
+  return {
+    id,
+    ...(prevBg ? { previousBackgroundColor: prevBg } : {}),
+    ...(prevDocxBorders ? { previousBorders: prevDocxBorders } : {}),
+    ...(prevVAlign ? { previousVerticalAlign: prevVAlign } : {}),
+  };
 };
 
 export const resolveTableRows = (
@@ -470,49 +300,48 @@ export const resolveTableRows = (
         ? tableBorders.right
         : tableBorders.insideV);
 
-    if (!(top || bottom || left || right)) return explicit;
-
-    return {
-      ...(bottom ? { bottom } : {}),
-      ...(left ? { left } : {}),
-      ...(right ? { right } : {}),
-      ...(top ? { top } : {}),
-    };
+    return top || bottom || left || right
+      ? {
+          ...(bottom ? { bottom } : {}),
+          ...(left ? { left } : {}),
+          ...(right ? { right } : {}),
+          ...(top ? { top } : {}),
+        }
+      : explicit;
   };
 
-  const resolvedRows = rowData.map((row) => ({
-    cells: row.cells.map((cell) => {
-      const borders = resolveCellBordersWithTable(
+  const cellBordersMatrix = rowData.map((row) =>
+    row.cells.map((cell) =>
+      resolveCellBordersWithTable(
         cell.explicitBorders,
         cell,
         inheritedTblBorders
-      );
+      )
+    )
+  );
+  // Suppress identical uniform thin default borders stamped on every cell (Google Docs / LibreOffice).
+  const suppressUniformCellBorders =
+    !parsedTblBorders &&
+    isUniformDefaultCellBorders(
+      cellBordersMatrix.flatMap((row) => row.map((borders) => ({ borders })))
+    );
+
+  return rowData.map((row, rIdx) => ({
+    cells: row.cells.map((cell, cIdx): WordTableCell => {
+      const borders = cellBordersMatrix[rIdx][cIdx];
       let resolvedPropRev: WordCellPropertyRevision | undefined;
 
       if (cell.propertyRevision) {
-        const prevBorders = resolveCellBordersWithTable(
-          cell.propertyRevision.previousExplicitBorders,
-          cell,
-          tblBordersRevisionId ? prevInheritedTblBorders : inheritedTblBorders
+        resolvedPropRev = buildCellPropRev(
+          cell.propertyRevision.id,
+          cell.propertyRevision.previousBackgroundColor,
+          resolveCellBordersWithTable(
+            cell.propertyRevision.previousExplicitBorders,
+            cell,
+            tblBordersRevisionId ? prevInheritedTblBorders : inheritedTblBorders
+          ),
+          cell.propertyRevision.previousVerticalAlign
         );
-        const prevDocxBorders = toDocxCellBorders(prevBorders);
-
-        resolvedPropRev = {
-          id: cell.propertyRevision.id,
-          ...(cell.propertyRevision.previousBackgroundColor
-            ? {
-                previousBackgroundColor:
-                  cell.propertyRevision.previousBackgroundColor,
-              }
-            : {}),
-          ...(prevDocxBorders ? { previousBorders: prevDocxBorders } : {}),
-          ...(cell.propertyRevision.previousVerticalAlign
-            ? {
-                previousVerticalAlign:
-                  cell.propertyRevision.previousVerticalAlign,
-              }
-            : {}),
-        };
       } else if (tblBordersRevisionId) {
         const prevBorders = resolveCellBordersWithTable(
           cell.explicitBorders,
@@ -521,26 +350,24 @@ export const resolveTableRows = (
         );
 
         if (JSON.stringify(prevBorders) !== JSON.stringify(borders)) {
-          const prevDocxBorders = toDocxCellBorders(prevBorders);
-
-          resolvedPropRev = {
-            id: tblBordersRevisionId,
-            ...(cell.backgroundColor
-              ? { previousBackgroundColor: cell.backgroundColor }
-              : {}),
-            ...(prevDocxBorders ? { previousBorders: prevDocxBorders } : {}),
-            ...(cell.verticalAlign
-              ? { previousVerticalAlign: cell.verticalAlign }
-              : {}),
-          };
+          resolvedPropRev = buildCellPropRev(
+            tblBordersRevisionId,
+            cell.backgroundColor,
+            prevBorders,
+            cell.verticalAlign
+          );
         }
       }
+
+      const docxBorders = suppressUniformCellBorders
+        ? undefined
+        : toDocxCellBorders(borders);
 
       return {
         ...(cell.backgroundColor
           ? { backgroundColor: cell.backgroundColor }
           : {}),
-        ...(borders ? { borders } : {}),
+        ...(docxBorders ? { borders: docxBorders } : {}),
         children: cell.children,
         ...(cell.colSpan > 1 ? { colSpan: cell.colSpan } : {}),
         ...(cell.header ? { header: true } : {}),
@@ -549,28 +376,6 @@ export const resolveTableRows = (
         ...(cell.rowSpan > 1 ? { rowSpan: cell.rowSpan } : {}),
         ...(cell.verticalAlign ? { verticalAlign: cell.verticalAlign } : {}),
       };
-    }),
-    ...(row.cantSplit ? { cantSplit: true } : {}),
-    ...(row.header ? { header: true } : {}),
-    ...(row.minHeightPx === undefined ? {} : { minHeightPx: row.minHeightPx }),
-    ...(row.propertyRevision ? { propertyRevision: row.propertyRevision } : {}),
-    ...(row.revision ? { revision: row.revision } : {}),
-  }));
-
-  // Suppress identical uniform thin default borders stamped on every cell (Google Docs / LibreOffice).
-  const allResolvedCells = resolvedRows.flatMap((row) => row.cells);
-  const suppressUniformCellBorders =
-    !parsedTblBorders && isUniformDefaultCellBorders(allResolvedCells);
-
-  return resolvedRows.map((row) => ({
-    cells: row.cells.map((cell): WordTableCell => {
-      const { borders, ...rest } = cell;
-
-      if (suppressUniformCellBorders) return rest;
-
-      const docxBorders = toDocxCellBorders(borders);
-
-      return docxBorders ? { ...rest, borders: docxBorders } : rest;
     }),
     ...(row.cantSplit ? { cantSplit: true } : {}),
     ...(row.header ? { header: true } : {}),

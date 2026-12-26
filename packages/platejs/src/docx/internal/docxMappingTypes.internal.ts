@@ -8,10 +8,7 @@ import type {
 
 declare const docxEncodedFragment: unique symbol;
 
-export type PluginReference = Readonly<{
-  key?: string;
-  name?: string;
-}>;
+export type PluginReference = Readonly<{ key?: string; name?: string }>;
 
 export type PluginFormatRegistry = Readonly<{
   has: (plugin: PluginReference | string) => boolean;
@@ -35,7 +32,7 @@ export type PluginFormatSchemaView = Readonly<{
     readonly void?: boolean;
   };
   getProperty?: (key: string) => unknown;
-  getVocabulary?: (...args: any[]) => any;
+  getVocabulary?: (...args: unknown[]) => unknown;
   property?: (key: string) => unknown;
 }>;
 
@@ -120,18 +117,9 @@ export type DocxInline =
       placeholder?: 'equation' | 'toc' | true;
       text: string;
     }>
-  | Readonly<{
-      children: readonly DocxInline[];
-      kind: 'link';
-      url: string;
-    }>
-  | Readonly<{
-      kind: 'inlineEquation';
-      latex: string;
-    }>
-  | Readonly<{
-      kind: 'lineBreak';
-    }>
+  | Readonly<{ children: readonly DocxInline[]; kind: 'link'; url: string }>
+  | Readonly<{ kind: 'inlineEquation'; latex: string }>
+  | Readonly<{ kind: 'lineBreak' }>
   | Readonly<{
       alt?: string;
       heightPx?: number;
@@ -144,30 +132,21 @@ export type DocxInline =
       kind: 'inlineGroup';
       marks?: DocxRunMarks;
     }>
-  | Readonly<{
-      kind: 'footnoteReference';
-      ref: string;
-    }>
-  | Readonly<{
-      instruction: string;
-      kind: 'wordField';
-      text?: string;
-    }>
-  | Readonly<{
-      kind: 'mention';
-      label?: string;
-      ref: string;
-    }>;
+  | Readonly<{ kind: 'footnoteReference'; ref: string }>
+  | Readonly<{ instruction: string; kind: 'wordField'; text?: string }>
+  | Readonly<{ kind: 'mention'; label?: string; ref: string }>;
+
+type DocxCellBorders = Readonly<{
+  bottom?: DocxBorder;
+  left?: DocxBorder;
+  right?: DocxBorder;
+  top?: DocxBorder;
+}>;
 
 /** Table cell in the DOCX export intermediate representation. */
 export type DocxTableCell = Readonly<{
   backgroundColor?: string;
-  borders?: Readonly<{
-    bottom?: DocxBorder;
-    left?: DocxBorder;
-    right?: DocxBorder;
-    top?: DocxBorder;
-  }>;
+  borders?: DocxCellBorders;
   children: readonly DocxBlock[];
   colSpan?: number;
   header?: boolean;
@@ -188,37 +167,24 @@ export type DocxTableRow = Readonly<{
 /** Block node in the DOCX export intermediate representation. */
 export type DocxBlock =
   | DocxEncodedFragment
-  | Readonly<{
-      align?: DocxBlockProps['align'];
-      bookmark?: string;
-      bookmarkAliases?: readonly string[];
-      children: readonly DocxInline[];
-      codeLanguage?: string;
-      firstLineIndentPx?: number;
-      indentEndPx?: number;
-      indentPx?: number;
-      isCodeBlock?: boolean;
-      keepLines?: boolean;
-      keepNext?: boolean;
-      kind: 'paragraph';
-      lineHeight?: number;
-      namedBookmark?: string;
-      pageBreakAfter?: boolean;
-      pageBreakBefore?: boolean;
-      spaceAfterPx?: number;
-      spaceBeforePx?: number;
-      style?:
-        | 'Heading1'
-        | 'Heading2'
-        | 'Heading3'
-        | 'Heading4'
-        | 'Heading5'
-        | 'Heading6'
-        | 'Normal'
-        | 'Quote';
-      tabStops?: readonly DocxTabStop[];
-      widowControl?: boolean;
-    }>
+  | (DocxBlockProps &
+      Readonly<{
+        bookmarkAliases?: readonly string[];
+        children: readonly DocxInline[];
+        codeLanguage?: string;
+        isCodeBlock?: boolean;
+        kind: 'paragraph';
+        namedBookmark?: string;
+        style?:
+          | 'Heading1'
+          | 'Heading2'
+          | 'Heading3'
+          | 'Heading4'
+          | 'Heading5'
+          | 'Heading6'
+          | 'Normal'
+          | 'Quote';
+      }>)
   | Readonly<{
       backgroundColor?: string;
       children: readonly DocxBlock[];
@@ -241,24 +207,11 @@ export type DocxBlock =
       url: string;
       widthPx?: number;
     }>
-  | Readonly<{
-      kind: 'blockEquation';
-      latex: string;
-    }>
-  | Readonly<{
-      kind: 'horizontalRule';
-    }>
-  | Readonly<{
-      kind: 'pageBreak';
-    }>
-  | Readonly<{
-      children: readonly DocxBlock[];
-      kind: 'blockquote';
-    }>
-  | Readonly<{
-      children: readonly DocxBlock[];
-      kind: 'group';
-    }>
+  | Readonly<{ kind: 'blockEquation'; latex: string }>
+  | Readonly<{ kind: 'horizontalRule' }>
+  | Readonly<{ kind: 'pageBreak' }>
+  | Readonly<{ children: readonly DocxBlock[]; kind: 'blockquote' }>
+  | Readonly<{ children: readonly DocxBlock[]; kind: 'group' }>
   | Readonly<{
       children: readonly DocxBlock[];
       kind: 'footnoteDefinition';
@@ -286,27 +239,12 @@ export type DocxImportListInfo = Readonly<{
   listType: 'bulleted' | 'numbered' | 'task';
 }>;
 
-export type DocxImportBlockProps = Readonly<{
-  align?: DocxBlockProps['align'];
-  bookmark?: string;
-  firstLineIndentPx?: number;
-  indentEndPx?: number;
-  indentPx?: number;
-  keepLines?: boolean;
-  keepNext?: boolean;
-  lineHeight?: number;
-  list?: DocxImportListInfo;
-  pageBreakAfter?: boolean;
-  pageBreakBefore?: boolean;
-  spaceAfterPx?: number;
-  spaceBeforePx?: number;
-  tabStops?: readonly DocxTabStop[];
-  widowControl?: boolean;
-}>;
+export type DocxImportBlockProps = DocxBlockProps &
+  Readonly<{ list?: DocxImportListInfo }>;
 
 type DocxImportTableCell = Readonly<{
   backgroundColor?: string;
-  borders?: DocxTableCell['borders'];
+  borders?: DocxCellBorders;
   children: readonly DocxImportBlock[];
   colSpan?: number;
   header?: boolean;
@@ -322,38 +260,17 @@ type DocxImportTableRow = Readonly<{
 }>;
 
 export type DocxImportInline =
-  | Readonly<{
-      kind: 'text';
-      marks: DocxRunMarks;
-      text: string;
-    }>
+  | Readonly<{ kind: 'text'; marks: DocxRunMarks; text: string }>
   | Readonly<{
       children: readonly DocxImportInline[];
       kind: 'link';
       url: string;
     }>
-  | Readonly<{
-      kind: 'inlineEquation';
-      latex: string;
-    }>
-  | Readonly<{
-      kind: 'footnoteReference';
-      ref: string;
-    }>
-  | Readonly<{
-      checked: boolean;
-      kind: 'checkbox';
-    }>
-  | Readonly<{
-      instruction: string;
-      kind: 'wordField';
-      text: string;
-    }>
-  | Readonly<{
-      kind: 'mention';
-      label?: string;
-      ref: string;
-    }>;
+  | Readonly<{ kind: 'inlineEquation'; latex: string }>
+  | Readonly<{ kind: 'footnoteReference'; ref: string }>
+  | Readonly<{ checked: boolean; kind: 'checkbox' }>
+  | Readonly<{ instruction: string; kind: 'wordField'; text: string }>
+  | Readonly<{ kind: 'mention'; label?: string; ref: string }>;
 
 export type DocxImportBlock =
   | Readonly<{
@@ -372,19 +289,14 @@ export type DocxImportBlock =
       kind: 'blockquote';
       props?: DocxImportBlockProps;
     }>
-  | Readonly<{
-      kind: 'horizontalRule';
-    }>
+  | Readonly<{ kind: 'horizontalRule' }>
   | Readonly<{
       columnWidthsPx?: readonly number[];
       kind: 'table';
       marginLeftPx?: number;
       rows: readonly DocxImportTableRow[];
     }>
-  | Readonly<{
-      kind: 'blockEquation';
-      latex: string;
-    }>
+  | Readonly<{ kind: 'blockEquation'; latex: string }>
   | Readonly<{
       children: readonly DocxImportBlock[];
       kind: 'footnoteDefinition';

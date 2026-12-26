@@ -28,6 +28,12 @@ export type CommentMetadata = Omit<DocxComment, 'body' | 'target'>;
 const VML_NAMESPACE = 'urn:schemas-microsoft-com:vml';
 const WORD_WATERMARK_SHAPE_PREFIX = 'PowerPlusWaterMarkObject';
 
+const parseIsoDate = (raw: string | undefined): string | undefined => {
+  const parsed = raw ? Date.parse(raw) : Number.NaN;
+
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined;
+};
+
 const readVmlOpacity = (raw: string | undefined): number | undefined => {
   if (!raw) return undefined;
   const trimmed = raw.trim();
@@ -100,6 +106,16 @@ export const parseOptionalXml = (
   }
 };
 
+const optionalElementsByLocal = (
+  entries: ReadonlyMap<string, Uint8Array>,
+  part: string | undefined,
+  local: string
+): XmlElement[] => {
+  const doc = parseOptionalXml(entries, part);
+
+  return doc ? xmlElements(doc).filter((el) => el.local === local) : [];
+};
+
 export const readCommentRecords = (
   entries: ReadonlyMap<string, Uint8Array>,
   commentsPart: string | undefined,
@@ -139,20 +155,17 @@ export const readCommentRecords = (
 
   for (const record of records) {
     const id = wordAttr(record, 'id');
-    const paragraphs = xmlElements(record).filter((el) =>
-      isWordElement(el, 'p')
-    );
     const paraIds: string[] = [];
 
-    for (const paragraph of paragraphs) {
-      const paraId = xmlGetAttribute(paragraph, 'paraId');
+    for (const el of xmlElements(record)) {
+      if (!isWordElement(el, 'p')) continue;
+      const paraId = xmlGetAttribute(el, 'paraId');
 
       if (paraId) {
         paraIds.push(paraId);
         if (id) idByParagraph.set(paraId, id);
       }
     }
-
     if (id) {
       elementsById.set(id, record);
       paraIdsByCommentId.set(id, paraIds);
@@ -163,34 +176,34 @@ export const readCommentRecords = (
     string,
     Readonly<{ done: boolean | null; parent: string | null }>
   >();
-  const extendedDoc = parseOptionalXml(entries, commentsExtendedPart);
 
-  if (extendedDoc) {
-    for (const item of xmlElements(extendedDoc)) {
-      if (item.local !== 'commentEx') continue;
-      const paraId = xmlGetAttribute(item, 'paraId');
+  for (const item of optionalElementsByLocal(
+    entries,
+    commentsExtendedPart,
+    'commentEx'
+  )) {
+    const paraId = xmlGetAttribute(item, 'paraId');
 
-      if (!paraId) continue;
-      const done = xmlGetAttribute(item, 'done');
+    if (!paraId) continue;
+    const done = xmlGetAttribute(item, 'done');
 
-      extendedByParagraph.set(paraId, {
-        done: done === undefined ? null : done === '1' || done === 'true',
-        parent: xmlGetAttribute(item, 'paraIdParent') ?? null,
-      });
-    }
+    extendedByParagraph.set(paraId, {
+      done: done === undefined ? null : done === '1' || done === 'true',
+      parent: xmlGetAttribute(item, 'paraIdParent') ?? null,
+    });
   }
 
   const durableByParagraph = new Map<string, string>();
-  const idsDoc = parseOptionalXml(entries, commentsIdsPart);
 
-  if (idsDoc) {
-    for (const item of xmlElements(idsDoc)) {
-      if (item.local !== 'commentId') continue;
-      const paraId = xmlGetAttribute(item, 'paraId');
-      const durableId = xmlGetAttribute(item, 'durableId');
+  for (const item of optionalElementsByLocal(
+    entries,
+    commentsIdsPart,
+    'commentId'
+  )) {
+    const paraId = xmlGetAttribute(item, 'paraId');
+    const durableId = xmlGetAttribute(item, 'durableId');
 
-      if (paraId && durableId) durableByParagraph.set(paraId, durableId);
-    }
+    if (paraId && durableId) durableByParagraph.set(paraId, durableId);
   }
 
   const dateUtcByDurableId = new Map<string, string>();
@@ -198,77 +211,69 @@ export const readCommentRecords = (
     string,
     readonly DocxCommentReaction[]
   >();
-  const extensibleDoc = parseOptionalXml(entries, commentsExtensiblePart);
 
-  if (extensibleDoc) {
-    for (const item of xmlElements(extensibleDoc)) {
-      if (item.local !== 'commentExtensible') continue;
-      const durableId = xmlGetAttribute(item, 'durableId');
-      const dateUtc = xmlGetAttribute(item, 'dateUtc');
+  for (const item of optionalElementsByLocal(
+    entries,
+    commentsExtensiblePart,
+    'commentExtensible'
+  )) {
+    const durableId = xmlGetAttribute(item, 'durableId');
 
-      if (!durableId) continue;
-      const normalizedDurableId = durableId.toUpperCase();
+    if (!durableId) continue;
+    const normalizedDurableId = durableId.toUpperCase();
+    const dateUtc = xmlGetAttribute(item, 'dateUtc');
 
-      if (dateUtc) {
-        dateUtcByDurableId.set(normalizedDurableId, dateUtc);
-      }
-      const parsedReactions: DocxCommentReaction[] = [];
+    if (dateUtc) dateUtcByDurableId.set(normalizedDurableId, dateUtc);
 
-      for (const descendant of xmlElements(item)) {
-        if (descendant.local !== 'reaction') continue;
-        const emoji = xmlGetAttribute(descendant, 'emoji')?.trim();
+    const parsedReactions: DocxCommentReaction[] = [];
 
-        if (!emoji) continue;
-        const authorName = xmlGetAttribute(descendant, 'author')?.trim();
-        const authorInitials = xmlGetAttribute(descendant, 'initials')?.trim();
-        const reactionDateRaw = xmlGetAttribute(descendant, 'dateUtc')?.trim();
-        const parsedReactionDate = reactionDateRaw
-          ? Date.parse(reactionDateRaw)
-          : Number.NaN;
-        const reactionUserId = xmlGetAttribute(descendant, 'userId')?.trim();
+    for (const descendant of xmlElements(item)) {
+      if (descendant.local !== 'reaction') continue;
+      const emoji = xmlGetAttribute(descendant, 'emoji')?.trim();
 
-        parsedReactions.push(
-          Object.freeze({
-            ...(authorName
-              ? {
-                  author: Object.freeze({
-                    ...(authorInitials ? { initials: authorInitials } : {}),
-                    name: authorName,
-                  }),
-                }
-              : {}),
-            ...(Number.isFinite(parsedReactionDate)
-              ? { createdAt: new Date(parsedReactionDate).toISOString() }
-              : {}),
-            emoji,
-            ...(reactionUserId ? { userId: reactionUserId } : {}),
-          })
-        );
-      }
-      if (parsedReactions.length > 0) {
-        reactionsByDurableId.set(
-          normalizedDurableId,
-          Object.freeze(parsedReactions)
-        );
-      }
+      if (!emoji) continue;
+      const authorName = xmlGetAttribute(descendant, 'author')?.trim();
+      const authorInitials = xmlGetAttribute(descendant, 'initials')?.trim();
+      const createdAt = parseIsoDate(
+        xmlGetAttribute(descendant, 'dateUtc')?.trim()
+      );
+      const reactionUserId = xmlGetAttribute(descendant, 'userId')?.trim();
+
+      parsedReactions.push(
+        Object.freeze({
+          ...(authorName
+            ? {
+                author: Object.freeze({
+                  ...(authorInitials ? { initials: authorInitials } : {}),
+                  name: authorName,
+                }),
+              }
+            : {}),
+          ...(createdAt ? { createdAt } : {}),
+          emoji,
+          ...(reactionUserId ? { userId: reactionUserId } : {}),
+        })
+      );
+    }
+    if (parsedReactions.length > 0) {
+      reactionsByDurableId.set(
+        normalizedDurableId,
+        Object.freeze(parsedReactions)
+      );
     }
   }
 
   const peopleByUserId = new Map<string, string>();
-  const peopleDoc = parseOptionalXml(entries, peoplePart);
 
-  if (peopleDoc) {
-    for (const person of xmlElements(peopleDoc)) {
-      if (person.local !== 'person') continue;
-      const authorName = xmlGetAttribute(person, 'author');
+  for (const person of optionalElementsByLocal(entries, peoplePart, 'person')) {
+    const authorName = xmlGetAttribute(person, 'author');
 
-      if (!authorName) continue;
-      for (const child of xmlChildElements(person)) {
-        if (child.local !== 'presenceInfo') continue;
-        const userId = xmlGetAttribute(child, 'userId');
+    if (!authorName) continue;
+    for (const child of xmlChildElements(person)) {
+      if (child.local !== 'presenceInfo') continue;
+      const userId = xmlGetAttribute(child, 'userId');
 
-        if (userId) peopleByUserId.set(userId, authorName);
-      }
+      if (userId) peopleByUserId.set(userId, authorName);
     }
   }
 
@@ -276,8 +281,7 @@ export const readCommentRecords = (
     const id = wordAttr(record, 'id');
 
     if (!id) continue;
-    const paraIds = paraIdsByCommentId.get(id) ?? [];
-    const reversedParaIds = [...paraIds].reverse();
+    const reversedParaIds = [...(paraIdsByCommentId.get(id) ?? [])].reverse();
     const extension = reversedParaIds
       .map((pid) => extendedByParagraph.get(pid))
       .find((item) => item !== undefined);
@@ -290,22 +294,15 @@ export const readCommentRecords = (
       ? (peopleByUserId.get(rawAuthor) ?? rawAuthor)
       : undefined;
     const initials = wordAttr(record, 'initials');
-    const extensibleDateUtc = durableId
-      ? dateUtcByDurableId.get(durableId.toUpperCase())
-      : undefined;
-    const parsedUtcDate = extensibleDateUtc
-      ? Date.parse(extensibleDateUtc)
-      : Number.NaN;
-    const date = wordAttr(record, 'date');
-    const parsedFallbackDate = date ? Date.parse(date) : Number.NaN;
-    const createdAt = Number.isFinite(parsedUtcDate)
-      ? new Date(parsedUtcDate).toISOString()
-      : Number.isFinite(parsedFallbackDate)
-        ? new Date(parsedFallbackDate).toISOString()
-        : null;
-
-    const extensibleReactions = durableId
-      ? reactionsByDurableId.get(durableId.toUpperCase())
+    const durableKey = durableId?.toUpperCase();
+    const createdAt =
+      parseIsoDate(
+        durableKey ? dateUtcByDurableId.get(durableKey) : undefined
+      ) ??
+      parseIsoDate(wordAttr(record, 'date')) ??
+      null;
+    const extensibleReactions = durableKey
+      ? reactionsByDurableId.get(durableKey)
       : undefined;
 
     metadataById.set(id, {

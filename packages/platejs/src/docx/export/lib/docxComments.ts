@@ -25,7 +25,7 @@ import type {
   DocxCommentAuthor,
   DocxCommentReaction,
 } from '../../internal/types';
-import type { DocxExportOptions } from './exportDocx';
+import type { DocxExportOptions } from './exportTypes';
 
 export type { DocxCommentAuthor, DocxCommentReaction };
 

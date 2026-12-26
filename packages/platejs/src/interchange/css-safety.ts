@@ -289,7 +289,7 @@ const findLastTopLevelCssBang = (
 };
 
 /** Strip a trailing `!important` priority suffix and return the value and priority flag. */
-export const parseCssDeclarationPriority = (
+const parseCssDeclarationPriority = (
   property: string,
   rawValue: string,
   work?: CssLexerWork

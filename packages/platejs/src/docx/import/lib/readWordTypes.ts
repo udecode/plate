@@ -9,7 +9,8 @@ import type { DocxRawBodySpan } from '../../internal/sourceEnvelope';
 import type { DocxDiagnostic, DocxImportLimits } from '../../internal/types';
 import type { XmlElement } from '../../internal/xmlTree';
 import type { PartImageRelationship } from './opcRelationships';
-import type { WordDroppedFeature, WordStyleIndex } from './wordStyles';
+import type { WordDroppedFeature } from './wordStyleClassify.internal';
+import type { WordStyleIndex } from './wordStyles';
 
 export type DocxImportBlobOffload = {
   inlineThresholdBytes: number;

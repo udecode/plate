@@ -11,7 +11,6 @@ import {
 import type { DocxDiagnostic } from '../../internal/types';
 import { extractMainStoryFootnotes } from './compileAstResolve';
 import type {
-  CollectedDocxFormats,
   MainBlockRenderRecord,
   PendingBlock,
   PendingFootnote,
@@ -19,6 +18,7 @@ import type {
   StoryCompileResult,
   TextSpanRecord,
 } from './compileAstTypes';
+import type { CollectedDocxFormats } from './compileFormatRegistry';
 import { createStoryBlockCompiler } from './compileStoryBlocks';
 import { createStoryLowerer } from './compileStoryLowering';
 import {

@@ -4,7 +4,7 @@ import {
 } from '../../internal/listAndTableHelpers.internal';
 import { el, xmlDocument, type XmlRaw } from '../../internal/xmlWriter';
 import type { DocxListItem } from './compileAst';
-import { NS } from './ooxmlStaticParts';
+import { NS } from './ooxmlPageContext.internal';
 
 export type LevelRules = Readonly<{
   label?: string;
@@ -31,75 +31,47 @@ export const toWordLevelRules = (
 
 export const listTextIndent = (level: number) => level * 360 + 360;
 
-const getBulletChar = (level: number): string => {
-  const bullets = ['\uF0B7', 'o', '\uF0A7'];
-
-  return bullets[level % bullets.length];
+const BULLETS = ['\uF0B7', 'o', '\uF0A7'] as const;
+const BULLET_CHARS: Readonly<Record<string, string>> = {
+  circle: 'o',
+  disc: '\uF0B7',
+  square: '\uF0A7',
 };
+const WORD_NUM_FMTS: Readonly<Record<string, string>> = {
+  'decimal-leading-zero': 'decimalZero',
+  'lower-alpha': 'lowerLetter',
+  'lower-alpha-bracket-end': 'lowerLetter',
+  'lower-roman': 'lowerRoman',
+  'upper-alpha': 'upperLetter',
+  'upper-alpha-bracket-end': 'upperLetter',
+  'upper-roman': 'upperRoman',
+};
+
+const getBulletChar = (level: number): string =>
+  BULLETS[level % BULLETS.length];
 
 const toWordBullet = (
   style: string | undefined,
   label: string | undefined,
   level: number
-): Readonly<{ font: string; text: string }> => {
-  if (typeof label === 'string' && label.length > 0) {
-    return { font: 'Segoe UI Symbol', text: label };
-  }
-  switch (style) {
-    case 'disc': {
-      return { font: 'Symbol', text: '\uF0B7' };
-    }
-    case 'circle': {
-      return { font: 'Symbol', text: 'o' };
-    }
-    case 'square': {
-      return { font: 'Symbol', text: '\uF0A7' };
-    }
-    default: {
-      return { font: 'Symbol', text: getBulletChar(level) };
-    }
-  }
-};
+): Readonly<{ font: string; text: string }> =>
+  typeof label === 'string' && label.length > 0
+    ? { font: 'Segoe UI Symbol', text: label }
+    : {
+        font: 'Symbol',
+        text: (style ? BULLET_CHARS[style] : undefined) ?? getBulletChar(level),
+      };
 
-const toWordNumFmt = (style: string | undefined): string => {
-  switch (style) {
-    case 'upper-roman': {
-      return 'upperRoman';
-    }
-    case 'lower-roman': {
-      return 'lowerRoman';
-    }
-    case 'upper-alpha':
-    case 'upper-alpha-bracket-end': {
-      return 'upperLetter';
-    }
-    case 'lower-alpha':
-    case 'lower-alpha-bracket-end': {
-      return 'lowerLetter';
-    }
-    case 'decimal-leading-zero': {
-      return 'decimalZero';
-    }
-    default: {
-      return 'decimal';
-    }
-  }
-};
+const toWordNumFmt = (style: string | undefined): string =>
+  (style ? WORD_NUM_FMTS[style] : undefined) ?? 'decimal';
 
 export const toWordLvlText = (
   style: string | undefined,
   level: number
-): string => {
-  switch (style) {
-    case 'upper-alpha-bracket-end':
-    case 'lower-alpha-bracket-end': {
-      return `%${level + 1})`;
-    }
-    default: {
-      return `%${level + 1}.`;
-    }
-  }
-};
+): string =>
+  style === 'upper-alpha-bracket-end' || style === 'lower-alpha-bracket-end'
+    ? `%${level + 1})`
+    : `%${level + 1}.`;
 
 type PlateListDefinition = Readonly<{
   explicitStyles: Map<number, string>;
@@ -108,10 +80,7 @@ type PlateListDefinition = Readonly<{
   styles: Map<number, string | undefined>;
 }>;
 
-type OpenCounter = {
-  next: number;
-  readonly numberingId: number;
-};
+type OpenCounter = { next: number; readonly numberingId: number };
 
 type PlateListNumbering = {
   counters: Array<OpenCounter | undefined>;
@@ -148,16 +117,6 @@ export class DocxNumberingRegistry {
     this.lastId = initialId;
   }
 
-  private createSimple(
-    type: 'ol' | 'ul',
-    marker?: NumberingObject['marker']
-  ): number {
-    this.lastId += 1;
-    this.objects.push({ marker, numberingId: this.lastId, type });
-
-    return this.lastId;
-  }
-
   private createPlateList(
     type: 'ol' | 'ul',
     levels: unknown
@@ -179,18 +138,26 @@ export class DocxNumberingRegistry {
     return { counters: [], definition, definitionId: this.lastId };
   }
 
+  private pushOverride(abstractId: number, level: number, start: number) {
+    this.lastId += 1;
+    this.overrides.push({ abstractId, level, numberingId: this.lastId, start });
+
+    return this.lastId;
+  }
+
   private taskNumberingId(checked: boolean): number {
     const existing = this.taskIds.get(checked);
 
     if (existing !== undefined) return existing;
-    const id = this.createSimple('ul', {
-      font: 'Segoe UI Symbol',
-      text: checked ? '☑' : '☐',
+    this.lastId += 1;
+    this.objects.push({
+      marker: { font: 'Segoe UI Symbol', text: checked ? '☑' : '☐' },
+      numberingId: this.lastId,
+      type: 'ul',
     });
+    this.taskIds.set(checked, this.lastId);
 
-    this.taskIds.set(checked, id);
-
-    return id;
+    return this.lastId;
   }
 
   allocate(
@@ -210,6 +177,7 @@ export class DocxNumberingRegistry {
       this.plateLists.set(listId, listState);
     }
     const primaryState = listState;
+
     if ((listState.definition.firstKindByLevel.get(level) ?? type) !== type) {
       const otherKey = `${type}:${listId}`;
       let other = this.plateListsOfOtherKind.get(otherKey);
@@ -234,8 +202,12 @@ export class DocxNumberingRegistry {
         explicitStyles.set(level, marker.explicitStyle);
       }
     }
-    const resetDeeperCounters = (state: PlateListNumbering | undefined) => {
-      if (!state) return;
+    for (const state of [
+      primaryState,
+      this.plateListsOfOtherKind.get(`ol:${listId}`),
+      this.plateListsOfOtherKind.get(`ul:${listId}`),
+    ]) {
+      if (!state) continue;
       for (
         let deeper = level + 1;
         deeper < state.counters.length;
@@ -248,10 +220,7 @@ export class DocxNumberingRegistry {
           state.counters[deeper] = undefined;
         }
       }
-    };
-    resetDeeperCounters(primaryState);
-    resetDeeperCounters(this.plateListsOfOtherKind.get(`ol:${listId}`));
-    resetDeeperCounters(this.plateListsOfOtherKind.get(`ul:${listId}`));
+    }
 
     const start = marker.kind === 'numbered' ? marker.number : 1;
     const restart = marker.kind === 'numbered' && marker.restart;
@@ -261,19 +230,9 @@ export class DocxNumberingRegistry {
       listState.counters[level]?.numberingId ?? listState.definitionId;
 
     if (type === 'ol' && (start !== next || restart)) {
-      this.lastId += 1;
-      numberingId = this.lastId;
-      this.overrides.push({
-        abstractId: listState.definitionId,
-        level,
-        numberingId,
-        start,
-      });
+      numberingId = this.pushOverride(listState.definitionId, level, start);
     }
-
-    const counter: OpenCounter = { next: start + 1, numberingId };
-
-    listState.counters[level] = counter;
+    listState.counters[level] = { next: start + 1, numberingId };
 
     return { level, numberingId };
   }
@@ -294,18 +253,10 @@ export class DocxNumberingRegistry {
     if (marker.explicitStyle !== undefined) {
       listState.definition.explicitStyles.set(level, marker.explicitStyle);
     }
-    let numberingId = listState.definitionId;
-
-    if (type === 'ol' && marker.kind === 'numbered' && marker.number !== 1) {
-      this.lastId += 1;
-      numberingId = this.lastId;
-      this.overrides.push({
-        abstractId: listState.definitionId,
-        level,
-        numberingId,
-        start: marker.number,
-      });
-    }
+    const numberingId =
+      type === 'ol' && marker.kind === 'numbered' && marker.number !== 1
+        ? this.pushOverride(listState.definitionId, level, marker.number)
+        : listState.definitionId;
 
     return { level, numberingId };
   }
@@ -322,7 +273,6 @@ export class DocxNumberingRegistry {
         const listKind = levelType === 'ol' ? 'numbered' : 'bulleted';
         const rules = plateList?.rules.get(level);
         const explicitStyle = plateList?.explicitStyles.get(level);
-        const observedStyle = plateList?.styles.get(level);
         const compatibleRuleStyle = isCompatibleLevelStyle(
           listKind,
           rules?.style
@@ -335,7 +285,8 @@ export class DocxNumberingRegistry {
         )
           ? rules?.label
           : undefined;
-        const style = explicitStyle ?? compatibleRuleStyle ?? observedStyle;
+        const style =
+          explicitStyle ?? compatibleRuleStyle ?? plateList?.styles.get(level);
         const bulletMarker =
           levelType === 'ul'
             ? (marker ??

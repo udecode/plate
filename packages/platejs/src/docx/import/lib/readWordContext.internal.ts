@@ -1,69 +1,57 @@
 import { docxLossyContent } from '../../internal/diagnostics';
-import {
-  contentTypeFor,
-  type DocxContentTypeIndex,
-} from '../../internal/packageParts';
 import type { DocxListItem } from '../../internal/readDocxNumbering';
-import { detectRasterType } from '../../internal/sourceEligibility';
 import type { DocxRawBodySpan } from '../../internal/sourceEnvelope';
-import type { DocxDiagnostic, DocxImportLimits } from '../../internal/types';
-import { bytesToBase64, emuToPx } from '../../internal/units';
+import type { DocxDiagnostic } from '../../internal/types';
 import {
   isWordElement,
   wordAttr,
   xmlChildElements,
-  xmlElements,
   xmlGetAttribute,
   type XmlElement,
 } from '../../internal/xmlTree';
-import type { PartImageRelationship } from './opcRelationships';
-import {
-  DRAWING_NS_SET,
-  OFFICE_VML_NS,
-  parseRevisionDate,
-  PIC_NS_SET,
-  REL_NS,
-  relIdAttr,
-  REVISION_LIMIT_ERROR,
-  STRICT_REL_NS,
-  VML_NS,
-  WP_NS_SET,
-} from './readWordHelpers';
+import { parseRevisionDate, REVISION_LIMIT_ERROR } from './readWordHelpers';
+import type { ReadWordImageContext } from './readWordImages.internal';
 import {
   createDocxImportImageBudget,
   type ActiveWordRevision,
   type CollectedWordRevision,
-  type DocxImportImageBudget,
   type ReadWordStoryOptions,
   type WordInlineNode,
 } from './readWordTypes';
 import {
   readWordColor,
   type WordDroppedFeature,
-  type WordStyleIndex,
-} from './wordStyles';
+} from './wordStyleClassify.internal';
+import type { WordStyleIndex } from './wordStyles';
 
-export interface ReadWordStoryContext {
+export type RevisionWrapperKind = 'del' | 'ins' | 'moveFrom' | 'moveTo';
+
+const REVISION_WRAPPER_KINDS = new Set<string>([
+  'del',
+  'ins',
+  'moveFrom',
+  'moveTo',
+]);
+
+export const readRevisionWrapperKind = (
+  el: XmlElement
+): RevisionWrapperKind | undefined =>
+  isWordElement(el) && REVISION_WRAPPER_KINDS.has(el.local)
+    ? (el.local as RevisionWrapperKind)
+    : undefined;
+
+export interface ReadWordStoryContext extends ReadWordImageContext {
   activeBookmarks: Map<string, string>;
   activeMoveFromRanges: Map<string, string>;
   activeMoveToRanges: Map<string, string>;
-  activeRevisions: ActiveWordRevision[];
-  readonly allowImages: boolean;
   readonly bindingBookmarks: ReadonlyMap<string, string> | undefined;
   blockBindingsStack: Array<Set<string>>;
   consumedInventoryStarts: Set<number>;
-  readonly container: XmlElement;
-  readonly contentTypes: DocxContentTypeIndex | undefined;
   currentCellBackgroundHex: string | undefined;
   diagnostics: DocxDiagnostic[];
   droppedProperties: Map<WordDroppedFeature, number>;
-  readonly entries: ReadonlyMap<string, Uint8Array> | undefined;
   readonly footnoteIds: ReadonlySet<string> | undefined;
   readonly hyperlinks: ReadonlyMap<string, string>;
-  readonly imageBudget: DocxImportImageBudget;
-  readonly images: ReadonlyMap<string, PartImageRelationship> | undefined;
-  inFormatChangeDeletePass: number;
-  readonly limits: DocxImportLimits;
   readonly numbering: ReadonlyMap<XmlElement, DocxListItem>;
   readonly part: string;
   readonly preserveMentions: boolean;
@@ -76,17 +64,13 @@ export interface ReadWordStoryContext {
     | ((properties: XmlElement | undefined) => DocxListItem | undefined)
     | undefined;
   readonly revisionBudget: { count: number; limitHit: boolean };
-  revisionsById: Map<string, CollectedWordRevision>;
   rootBodySpans: readonly DocxRawBodySpan[];
   sawDroppedSymbol: boolean;
   sawEquationSimplified: boolean;
   sawHiddenText: boolean;
-  sawImage: boolean;
-  sawLinkedImage: boolean;
   sawNameValPrefix: boolean;
   sawUnresolvedEndnote: boolean;
   sawUnresolvedFootnote: boolean;
-  sawUnsupportedDrawing: boolean;
   readonly styles: WordStyleIndex;
   readonly suppressMissingEndnoteRefDiagnostic: boolean;
   readonly suppressMissingFootnoteRefDiagnostic: boolean;
@@ -98,19 +82,19 @@ export const createReadWordStoryContext = (
   options: ReadWordStoryOptions
 ): ReadWordStoryContext => {
   const ctx: ReadWordStoryContext = {
-    activeBookmarks: new Map<string, string>(),
-    activeMoveFromRanges: new Map<string, string>(),
-    activeMoveToRanges: new Map<string, string>(),
+    activeBookmarks: new Map(),
+    activeMoveFromRanges: new Map(),
+    activeMoveToRanges: new Map(),
     activeRevisions: [],
     allowImages: options.allowImages ?? false,
     bindingBookmarks: options.bindingBookmarks,
     blockBindingsStack: [],
-    consumedInventoryStarts: new Set<number>(),
+    consumedInventoryStarts: new Set(),
     container,
     contentTypes: options.contentTypes,
     currentCellBackgroundHex: undefined,
     diagnostics: [],
-    droppedProperties: new Map<WordDroppedFeature, number>(),
+    droppedProperties: new Map(),
     entries: options.entries,
     footnoteIds: options.footnoteIds,
     hyperlinks: options.hyperlinks,
@@ -124,14 +108,11 @@ export const createReadWordStoryContext = (
     preserveTableStyles: options.preserveTableStyles ?? false,
     preserveToc: options.preserveToc ?? false,
     preserveWordFields: options.preserveWordFields ?? false,
-    referencedComments: new Set<string>(),
-    referencedFootnotes: new Set<string>(),
+    referencedComments: new Set(),
+    referencedFootnotes: new Set(),
     resolveListItem: options.resolveListItem,
-    revisionBudget: options.revisionBudget ?? {
-      count: 0,
-      limitHit: false,
-    },
-    revisionsById: new Map<string, CollectedWordRevision>(),
+    revisionBudget: options.revisionBudget ?? { count: 0, limitHit: false },
+    revisionsById: new Map(),
     rootBodySpans: Object.freeze([]),
     sawDroppedSymbol: false,
     sawEquationSimplified: false,
@@ -150,7 +131,6 @@ export const createReadWordStoryContext = (
     suppressTocCachedPropertyDrops: 0,
   };
 
-  // Page-level background fill (`w:document/w:background`) counts as dropped background-color.
   if (options.rootDocument && isWordElement(options.rootDocument, 'document')) {
     for (const child of xmlChildElements(options.rootDocument)) {
       if (
@@ -197,9 +177,8 @@ export const registerRevision = (
   el: XmlElement,
   kind: CollectedWordRevision['kind']
 ): string | null => {
-  const rawId = wordAttr(el, 'id');
-  const id =
-    rawId && rawId.trim() ? rawId.trim() : `auto-${ctx.revisionsById.size + 1}`;
+  const rawId = wordAttr(el, 'id')?.trim();
+  const id = rawId || `auto-${ctx.revisionsById.size + 1}`;
 
   if (ctx.revisionsById.has(id)) return id;
   if (ctx.revisionBudget.count >= ctx.limits.maxRevisions) {
@@ -261,42 +240,45 @@ export const registerRevision = (
   return id;
 };
 
+export const registerRevisionWrapper = (
+  ctx: ReadWordStoryContext,
+  el: XmlElement,
+  kind: RevisionWrapperKind
+): ActiveWordRevision | null => {
+  const revId = registerRevision(ctx, el, kind);
+
+  return revId
+    ? {
+        id: revId,
+        mode: kind === 'ins' || kind === 'moveTo' ? 'insert' : 'delete',
+      }
+    : null;
+};
+
 export const handleMoveRangeElement = (
   ctx: ReadWordStoryContext,
   el: XmlElement
 ): boolean => {
-  if (isWordElement(el, 'moveFromRangeStart')) {
-    const id = wordAttr(el, 'id');
-    const name = wordAttr(el, 'name');
+  if (!isWordElement(el)) return false;
+  const isFrom =
+    el.local === 'moveFromRangeStart' || el.local === 'moveFromRangeEnd';
+  const isTo = el.local === 'moveToRangeStart' || el.local === 'moveToRangeEnd';
 
-    if (id && name) ctx.activeMoveFromRanges.set(id, name);
+  if (!isFrom && !isTo) return false;
+  const ranges = isFrom ? ctx.activeMoveFromRanges : ctx.activeMoveToRanges;
+  const id = wordAttr(el, 'id');
 
-    return true;
-  }
-  if (isWordElement(el, 'moveFromRangeEnd')) {
-    const id = wordAttr(el, 'id');
+  if (id) {
+    if (el.local.endsWith('Start')) {
+      const name = wordAttr(el, 'name');
 
-    if (id) ctx.activeMoveFromRanges.delete(id);
-
-    return true;
-  }
-  if (isWordElement(el, 'moveToRangeStart')) {
-    const id = wordAttr(el, 'id');
-    const name = wordAttr(el, 'name');
-
-    if (id && name) ctx.activeMoveToRanges.set(id, name);
-
-    return true;
-  }
-  if (isWordElement(el, 'moveToRangeEnd')) {
-    const id = wordAttr(el, 'id');
-
-    if (id) ctx.activeMoveToRanges.delete(id);
-
-    return true;
+      if (name) ranges.set(id, name);
+    } else {
+      ranges.delete(id);
+    }
   }
 
-  return false;
+  return true;
 };
 
 export const handleBookmarkElement = (
@@ -304,19 +286,19 @@ export const handleBookmarkElement = (
   el: XmlElement
 ) => {
   if (!ctx.bindingBookmarks || ctx.bindingBookmarks.size === 0) return;
+  const id = wordAttr(el, 'id');
+
+  if (!id) return;
   if (isWordElement(el, 'bookmarkStart')) {
-    const id = wordAttr(el, 'id');
     const name = wordAttr(el, 'name');
     const bindingId = name ? ctx.bindingBookmarks.get(name) : undefined;
 
-    if (id && bindingId) {
+    if (bindingId) {
       ctx.activeBookmarks.set(id, bindingId);
       for (const target of ctx.blockBindingsStack) target.add(bindingId);
     }
   } else if (isWordElement(el, 'bookmarkEnd')) {
-    const id = wordAttr(el, 'id');
-
-    if (id) ctx.activeBookmarks.delete(id);
+    ctx.activeBookmarks.delete(id);
   }
 };
 
@@ -359,252 +341,4 @@ export const pushHyperlinkInlines = (
     }
   }
   flushLink();
-};
-
-const resolveEmbeddedImage = (
-  ctx: ReadWordStoryContext,
-  relId: string | undefined,
-  alt: string | undefined,
-  widthPx: number | undefined,
-  heightPx: number | undefined,
-  inHyperlink: boolean
-): Extract<WordInlineNode, { kind: 'inlineImageBlock' }> | null => {
-  if (ctx.inFormatChangeDeletePass > 0) return null;
-
-  const noteImageLoss = () => {
-    ctx.sawImage = true;
-  };
-
-  if (!ctx.allowImages || !ctx.images || !ctx.entries || !relId) {
-    noteImageLoss();
-
-    return null;
-  }
-  const rel = ctx.images.get(relId);
-
-  if (!rel || rel.external || !rel.targetPart) {
-    noteImageLoss();
-
-    return null;
-  }
-  const bytes = ctx.entries.get(rel.targetPart);
-
-  if (!bytes || bytes.byteLength === 0) {
-    noteImageLoss();
-
-    return null;
-  }
-  const detectedMime = detectRasterType(bytes);
-  const declaredMime = ctx.contentTypes
-    ? contentTypeFor(ctx.contentTypes, rel.targetPart)
-    : undefined;
-
-  if (
-    !detectedMime ||
-    (declaredMime &&
-      declaredMime !== detectedMime &&
-      !(declaredMime === 'image/jpg' && detectedMime === 'image/jpeg'))
-  ) {
-    noteImageLoss();
-
-    return null;
-  }
-  if (bytes.byteLength > ctx.limits.maxImageBytes) {
-    noteImageLoss();
-
-    return null;
-  }
-  let dataUrl = ctx.imageBudget.dataUrls.get(rel.targetPart);
-
-  if (!dataUrl) {
-    if (
-      !ctx.imageBudget.chargedParts.has(rel.targetPart) &&
-      ctx.imageBudget.totalBytes + bytes.byteLength >
-        ctx.limits.maxTotalImageBytes
-    ) {
-      noteImageLoss();
-
-      return null;
-    }
-    if (!ctx.imageBudget.chargedParts.has(rel.targetPart)) {
-      ctx.imageBudget.chargedParts.add(rel.targetPart);
-      ctx.imageBudget.totalBytes += bytes.byteLength;
-    }
-    const offload = ctx.imageBudget.blobOffload;
-
-    if (
-      offload &&
-      (bytes.byteLength > offload.inlineThresholdBytes ||
-        offload.inlineTotalBytes + bytes.byteLength >
-          offload.maxInlineTotalBytes)
-    ) {
-      const placeholder = `https://docx-blob.invalid/${offload.nonce}/${offload.offloadedParts.size}/${encodeURIComponent(rel.targetPart)}`;
-
-      offload.offloadedParts.set(
-        rel.targetPart,
-        Object.freeze({
-          bytes: bytes.slice(),
-          mimeType: detectedMime,
-          placeholder,
-        })
-      );
-      dataUrl = placeholder;
-    } else {
-      if (offload) {
-        offload.inlineTotalBytes += bytes.byteLength;
-      }
-      dataUrl = `data:${detectedMime};base64,${bytesToBase64(bytes)}`;
-    }
-    ctx.imageBudget.dataUrls.set(rel.targetPart, dataUrl);
-  }
-  if (inHyperlink && ctx.inFormatChangeDeletePass === 0) {
-    ctx.sawLinkedImage = true;
-  }
-  const trimmedAlt = alt?.trim() || undefined;
-  const imageRevisions = ctx.activeRevisions.filter((rev) => {
-    const kind = ctx.revisionsById.get(rev.id)?.kind;
-
-    return kind !== 'rPrChange' && kind !== 'pPrChange';
-  });
-
-  return {
-    ...(trimmedAlt ? { alt: trimmedAlt } : {}),
-    ...(heightPx === undefined ? {} : { heightPx }),
-    kind: 'inlineImageBlock',
-    revisions: imageRevisions,
-    url: dataUrl,
-    ...(widthPx === undefined ? {} : { widthPx }),
-  };
-};
-
-export const readDrawingImage = (
-  ctx: ReadWordStoryContext,
-  drawingEl: XmlElement,
-  inHyperlink: boolean,
-  reportUnsupported = true
-): Extract<WordInlineNode, { kind: 'inlineImageBlock' }> | null => {
-  const descendants = xmlElements(drawingEl);
-  const picEl = descendants.find(
-    (el) => PIC_NS_SET.has(el.uri) && el.local === 'pic'
-  );
-
-  if (!picEl) {
-    if (
-      descendants.some(
-        (el) => DRAWING_NS_SET.has(el.uri) && el.local === 'blip'
-      )
-    ) {
-      ctx.sawImage = true;
-    } else if (reportUnsupported) {
-      ctx.sawUnsupportedDrawing = true;
-    }
-
-    return null;
-  }
-  const picDescendants = xmlElements(picEl);
-  const blip = picDescendants.find(
-    (el) => DRAWING_NS_SET.has(el.uri) && el.local === 'blip'
-  );
-
-  if (!blip) {
-    if (reportUnsupported) ctx.sawUnsupportedDrawing = true;
-
-    return null;
-  }
-  const embedId =
-    xmlGetAttribute(blip, 'embed', REL_NS) ??
-    xmlGetAttribute(blip, 'embed', STRICT_REL_NS);
-
-  if (!embedId) {
-    ctx.sawImage = true;
-
-    return null;
-  }
-  const extent = descendants.find(
-    (el) => WP_NS_SET.has(el.uri) && el.local === 'extent'
-  );
-  const widthPx = emuToPx(xmlGetAttribute(extent, 'cx'));
-  const heightPx = emuToPx(xmlGetAttribute(extent, 'cy'));
-  const docPr = descendants.find(
-    (el) => WP_NS_SET.has(el.uri) && el.local === 'docPr'
-  );
-  const cNvPr = picDescendants.find(
-    (el) => PIC_NS_SET.has(el.uri) && el.local === 'cNvPr'
-  );
-  const alt =
-    xmlGetAttribute(docPr, 'descr')?.trim() ||
-    xmlGetAttribute(docPr, 'title')?.trim() ||
-    xmlGetAttribute(cNvPr, 'descr')?.trim() ||
-    xmlGetAttribute(cNvPr, 'title')?.trim() ||
-    undefined;
-
-  return resolveEmbeddedImage(
-    ctx,
-    embedId,
-    alt,
-    widthPx,
-    heightPx,
-    inHyperlink
-  );
-};
-
-export const readVmlImage = (
-  ctx: ReadWordStoryContext,
-  pictEl: XmlElement,
-  inHyperlink: boolean,
-  reportUnsupported = true
-): Extract<WordInlineNode, { kind: 'inlineImageBlock' }> | null => {
-  const descendants = xmlElements(pictEl);
-  const imageData = descendants.find(
-    (el) => el.uri === VML_NS && el.local === 'imagedata'
-  );
-
-  if (!imageData) {
-    // Header text watermarks (`PowerPlusWaterMarkObject*`) are decoded into `pageChrome.watermark`.
-    const vmlShapes =
-      ctx.container.local === 'hdr'
-        ? descendants.filter((el) => el.uri === VML_NS && el.local === 'shape')
-        : [];
-    const isDecodedWatermarkOnly =
-      vmlShapes.length > 0 &&
-      vmlShapes.every(
-        (shape) =>
-          (xmlGetAttribute(shape, 'id') ?? '').startsWith(
-            'PowerPlusWaterMarkObject'
-          ) &&
-          xmlChildElements(shape).some(
-            (child) =>
-              child.uri === VML_NS &&
-              child.local === 'textpath' &&
-              Boolean(xmlGetAttribute(child, 'string')?.trim())
-          )
-      );
-
-    if (reportUnsupported && !isDecodedWatermarkOnly) {
-      ctx.sawUnsupportedDrawing = true;
-    }
-
-    return null;
-  }
-  const relId =
-    relIdAttr(imageData) ??
-    xmlGetAttribute(imageData, 'relid', OFFICE_VML_NS) ??
-    xmlGetAttribute(imageData, 'relid');
-  const shape = descendants.find(
-    (el) => el.uri === VML_NS && el.local === 'shape'
-  );
-  const alt =
-    xmlGetAttribute(shape, 'alt')?.trim() ||
-    xmlGetAttribute(imageData, 'title', OFFICE_VML_NS)?.trim() ||
-    xmlGetAttribute(imageData, 'title')?.trim() ||
-    undefined;
-
-  return resolveEmbeddedImage(
-    ctx,
-    relId,
-    alt,
-    undefined,
-    undefined,
-    inHyperlink
-  );
 };

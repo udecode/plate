@@ -6,12 +6,12 @@ import type {
 } from './compileAst';
 import { buildBlocksXml } from './ooxmlBlocks.internal';
 import type { OoxmlBuildContext, ScopeContext } from './ooxmlContext.internal';
+import { NS } from './ooxmlPageContext.internal';
 import { buildParagraphXml } from './ooxmlParagraphs.internal';
 import {
   collectReviewAuthorsFromBlocks,
-  NS,
   stampCommentLastParagraphId,
-} from './ooxmlStaticParts';
+} from './ooxmlReviewWalkers.internal';
 
 export type BuiltCommentsAndPeopleParts = Readonly<{
   commentsExtendedXml?: string;
@@ -20,6 +20,23 @@ export type BuiltCommentsAndPeopleParts = Readonly<{
   commentsXml?: string;
   peopleXml?: string;
 }>;
+
+const registerDocPart = (
+  ctx: OoxmlBuildContext,
+  id: string,
+  fileName: string,
+  relType: string,
+  contentType: string
+): void => {
+  ctx.documentRels.push({ id, target: fileName, type: relType });
+  ctx.extraOverrides.push({ contentType, partName: `/word/${fileName}` });
+};
+
+const toIsoUtc = (rawDate: string | null | undefined): string | undefined => {
+  const ms = rawDate ? Date.parse(rawDate) : Number.NaN;
+
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+};
 
 export const buildCommentsAndPeopleParts = (
   ctx: OoxmlBuildContext,
@@ -34,10 +51,8 @@ export const buildCommentsAndPeopleParts = (
   const peopleAuthors = new Set<string>();
 
   collectReviewAuthorsFromBlocks(compiled.blocks, peopleAuthors);
-  if (compiled.storyBlocks) {
-    for (const blocks of compiled.storyBlocks.values()) {
-      collectReviewAuthorsFromBlocks(blocks, peopleAuthors);
-    }
+  for (const blocks of compiled.storyBlocks?.values() ?? []) {
+    collectReviewAuthorsFromBlocks(blocks, peopleAuthors);
   }
   for (const footnote of compiled.footnotes) {
     collectReviewAuthorsFromBlocks(footnote.blocks, peopleAuthors);
@@ -74,7 +89,6 @@ export const buildCommentsAndPeopleParts = (
               ...buildBlocksXml(ctx, rest, commentScope),
             ]
           : buildBlocksXml(ctx, item.blocks, commentScope);
-      const blocks = stampCommentLastParagraphId(rawBlocks, item.paragraphId);
 
       return el(
         'w:comment',
@@ -92,7 +106,7 @@ export const buildCommentsAndPeopleParts = (
             : {}),
           'w:id': item.id,
         },
-        blocks
+        stampCommentLastParagraphId(rawBlocks, item.paragraphId)
       );
     });
 
@@ -111,16 +125,13 @@ export const buildCommentsAndPeopleParts = (
         commentNodes
       )
     );
-    ctx.documentRels.push({
-      id: 'rIdComments',
-      target: 'comments.xml',
-      type: `${NS.r}/comments`,
-    });
-    ctx.extraOverrides.push({
-      contentType:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml',
-      partName: '/word/comments.xml',
-    });
+    registerDocPart(
+      ctx,
+      'rIdComments',
+      'comments.xml',
+      `${NS.r}/comments`,
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml'
+    );
 
     const paraByCommentId = new Map(
       compiled.comments.map((item) => [item.comment.id, item.paragraphId])
@@ -145,37 +156,31 @@ export const buildCommentsAndPeopleParts = (
         })
       )
     );
-    ctx.documentRels.push({
-      id: 'rIdCommentsExtended',
-      target: 'commentsExtended.xml',
-      type: 'http://schemas.microsoft.com/office/2011/relationships/commentsExtended',
-    });
-    ctx.extraOverrides.push({
-      contentType:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml',
-      partName: '/word/commentsExtended.xml',
-    });
+    registerDocPart(
+      ctx,
+      'rIdCommentsExtended',
+      'commentsExtended.xml',
+      'http://schemas.microsoft.com/office/2011/relationships/commentsExtended',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml'
+    );
 
-    const usedDurableIds = new Set<string>();
-
-    for (const { comment } of compiled.comments) {
-      if (comment.durableId) {
-        usedDurableIds.add(comment.durableId.toUpperCase());
-      }
-    }
+    const usedDurableIds = new Set(
+      compiled.comments
+        .map(({ comment }) => comment.durableId?.toUpperCase())
+        .filter((id): id is string => Boolean(id))
+    );
     let nextDurableSeq = 0x10_00_00_01;
+    const formatHexId = (n: number) =>
+      n.toString(16).toUpperCase().padStart(8, '0');
     const resolvedCommentsWithDurable = compiled.comments.map((item) => {
       if (item.comment.durableId) {
         return { ...item, resolvedDurableId: item.comment.durableId };
       }
-      let candidate = nextDurableSeq
-        .toString(16)
-        .toUpperCase()
-        .padStart(8, '0');
+      let candidate = formatHexId(nextDurableSeq);
 
       while (usedDurableIds.has(candidate)) {
         nextDurableSeq += 1;
-        candidate = nextDurableSeq.toString(16).toUpperCase().padStart(8, '0');
+        candidate = formatHexId(nextDurableSeq);
       }
       usedDurableIds.add(candidate);
       nextDurableSeq += 1;
@@ -195,97 +200,79 @@ export const buildCommentsAndPeopleParts = (
         )
       )
     );
-    ctx.documentRels.push({
-      id: 'rIdCommentsIds',
-      target: 'commentsIds.xml',
-      type: 'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds',
-    });
-    ctx.extraOverrides.push({
-      contentType:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml',
-      partName: '/word/commentsIds.xml',
-    });
-
-    const extensibleNodes = resolvedCommentsWithDurable.map(
-      ({ comment, resolvedDurableId }) => {
-        const parsedDate = comment.createdAt
-          ? Date.parse(comment.createdAt)
-          : Number.NaN;
-        const reactionNodes =
-          comment.reactions && comment.reactions.length > 0
-            ? [
-                el('w16cex:extLst', undefined, [
-                  el(
-                    'w16cex:ext',
-                    {
-                      uri: 'http://schemas.microsoft.com/office/word/2020/wordml/cex/reactions',
-                    },
-                    [
-                      el(
-                        'w16cex:reactions',
-                        undefined,
-                        comment.reactions.map((reaction) => {
-                          const parsedReactionDate = reaction.createdAt
-                            ? Date.parse(reaction.createdAt)
-                            : Number.NaN;
-
-                          return el('w16cex:reaction', {
-                            ...(reaction.author?.name
-                              ? { 'w16cex:author': reaction.author.name }
-                              : {}),
-                            ...(Number.isFinite(parsedReactionDate)
-                              ? {
-                                  'w16cex:dateUtc': new Date(
-                                    parsedReactionDate
-                                  ).toISOString(),
-                                }
-                              : {}),
-                            'w16cex:emoji': reaction.emoji,
-                            ...(reaction.author?.initials
-                              ? { 'w16cex:initials': reaction.author.initials }
-                              : {}),
-                            ...(reaction.userId
-                              ? { 'w16cex:userId': reaction.userId }
-                              : {}),
-                          });
-                        })
-                      ),
-                    ]
-                  ),
-                ]),
-              ]
-            : undefined;
-
-        return el(
-          'w16cex:commentExtensible',
-          {
-            ...(Number.isFinite(parsedDate)
-              ? { 'w16cex:dateUtc': new Date(parsedDate).toISOString() }
-              : {}),
-            'w16cex:durableId': resolvedDurableId,
-          },
-          reactionNodes
-        );
-      }
+    registerDocPart(
+      ctx,
+      'rIdCommentsIds',
+      'commentsIds.xml',
+      'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml'
     );
 
     commentsExtensibleXml = xmlDocument(
       el(
         'w16cex:commentsExtensible',
         { 'xmlns:w16cex': NS.w16cex },
-        extensibleNodes
+        resolvedCommentsWithDurable.map(({ comment, resolvedDurableId }) => {
+          const dateUtc = toIsoUtc(comment.createdAt);
+          const reactionNodes =
+            comment.reactions && comment.reactions.length > 0
+              ? [
+                  el('w16cex:extLst', undefined, [
+                    el(
+                      'w16cex:ext',
+                      {
+                        uri: 'http://schemas.microsoft.com/office/word/2020/wordml/cex/reactions',
+                      },
+                      [
+                        el(
+                          'w16cex:reactions',
+                          undefined,
+                          comment.reactions.map((reaction) => {
+                            const reactionDate = toIsoUtc(reaction.createdAt);
+
+                            return el('w16cex:reaction', {
+                              ...(reaction.author?.name
+                                ? { 'w16cex:author': reaction.author.name }
+                                : {}),
+                              ...(reactionDate
+                                ? { 'w16cex:dateUtc': reactionDate }
+                                : {}),
+                              'w16cex:emoji': reaction.emoji,
+                              ...(reaction.author?.initials
+                                ? {
+                                    'w16cex:initials': reaction.author.initials,
+                                  }
+                                : {}),
+                              ...(reaction.userId
+                                ? { 'w16cex:userId': reaction.userId }
+                                : {}),
+                            });
+                          })
+                        ),
+                      ]
+                    ),
+                  ]),
+                ]
+              : undefined;
+
+          return el(
+            'w16cex:commentExtensible',
+            {
+              ...(dateUtc ? { 'w16cex:dateUtc': dateUtc } : {}),
+              'w16cex:durableId': resolvedDurableId,
+            },
+            reactionNodes
+          );
+        })
       )
     );
-    ctx.documentRels.push({
-      id: 'rIdCommentsExtensible',
-      target: 'commentsExtensible.xml',
-      type: 'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible',
-    });
-    ctx.extraOverrides.push({
-      contentType:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml',
-      partName: '/word/commentsExtensible.xml',
-    });
+    registerDocPart(
+      ctx,
+      'rIdCommentsExtensible',
+      'commentsExtensible.xml',
+      'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml'
+    );
   }
 
   if (peopleAuthors.size > 0) {
@@ -303,16 +290,13 @@ export const buildCommentsAndPeopleParts = (
         )
       )
     );
-    ctx.documentRels.push({
-      id: 'rIdPeople',
-      target: 'people.xml',
-      type: 'http://schemas.microsoft.com/office/2011/relationships/people',
-    });
-    ctx.extraOverrides.push({
-      contentType:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml',
-      partName: '/word/people.xml',
-    });
+    registerDocPart(
+      ctx,
+      'rIdPeople',
+      'people.xml',
+      'http://schemas.microsoft.com/office/2011/relationships/people',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml'
+    );
   }
 
   return {
@@ -323,6 +307,23 @@ export const buildCommentsAndPeopleParts = (
     peopleXml,
   };
 };
+
+const buildSeparatorFootnote = (
+  id: string,
+  type: 'continuationSeparator' | 'separator'
+): XmlRaw =>
+  el('w:footnote', { 'w:id': id, 'w:type': type }, [
+    el('w:p', undefined, [
+      el('w:pPr', undefined, [
+        el('w:spacing', {
+          'w:after': '0',
+          'w:line': '240',
+          'w:lineRule': 'auto',
+        }),
+      ]),
+      el('w:r', undefined, [el(`w:${type}`)]),
+    ]),
+  ]);
 
 export const buildFootnotesPart = (
   ctx: OoxmlBuildContext,
@@ -341,68 +342,40 @@ export const buildFootnotesPart = (
     el('w:footnoteRef'),
   ]);
   const footnoteNodes: XmlRaw[] = [
-    el('w:footnote', { 'w:id': '-1', 'w:type': 'separator' }, [
-      el('w:p', undefined, [
-        el('w:pPr', undefined, [
-          el('w:spacing', {
-            'w:after': '0',
-            'w:line': '240',
-            'w:lineRule': 'auto',
-          }),
-        ]),
-        el('w:r', undefined, [el('w:separator')]),
-      ]),
-    ]),
-    el('w:footnote', { 'w:id': '0', 'w:type': 'continuationSeparator' }, [
-      el('w:p', undefined, [
-        el('w:pPr', undefined, [
-          el('w:spacing', {
-            'w:after': '0',
-            'w:line': '240',
-            'w:lineRule': 'auto',
-          }),
-        ]),
-        el('w:r', undefined, [el('w:continuationSeparator')]),
-      ]),
-    ]),
+    buildSeparatorFootnote('-1', 'separator'),
+    buildSeparatorFootnote('0', 'continuationSeparator'),
     ...compiled.footnotes.map((item: CompiledFootnote) => {
       const [first, ...rest] = item.blocks;
-      let blocks: XmlRaw[];
-
-      if (first?.kind === 'paragraph' && !first.listItem) {
-        const leading =
-          first.children.length > 0
-            ? [
-                footnoteRefRun,
-                el('w:r', undefined, [
-                  el('w:t', { 'xml:space': 'preserve' }, ' '),
+      const blocks: XmlRaw[] =
+        first?.kind === 'paragraph' && !first.listItem
+          ? [
+              buildParagraphXml(
+                ctx,
+                first,
+                footnoteScope,
+                undefined,
+                undefined,
+                undefined,
+                first.children.length > 0
+                  ? [
+                      footnoteRefRun,
+                      el('w:r', undefined, [
+                        el('w:t', { 'xml:space': 'preserve' }, ' '),
+                      ]),
+                    ]
+                  : [footnoteRefRun]
+              ),
+              ...buildBlocksXml(ctx, rest, footnoteScope),
+            ]
+          : [
+              el('w:p', undefined, [
+                el('w:pPr', undefined, [
+                  el('w:pStyle', { 'w:val': 'FootnoteText' }),
                 ]),
-              ]
-            : [footnoteRefRun];
-
-        blocks = [
-          buildParagraphXml(
-            ctx,
-            first,
-            footnoteScope,
-            undefined,
-            undefined,
-            undefined,
-            leading
-          ),
-          ...buildBlocksXml(ctx, rest, footnoteScope),
-        ];
-      } else {
-        blocks = [
-          el('w:p', undefined, [
-            el('w:pPr', undefined, [
-              el('w:pStyle', { 'w:val': 'FootnoteText' }),
-            ]),
-            footnoteRefRun,
-          ]),
-          ...buildBlocksXml(ctx, item.blocks, footnoteScope),
-        ];
-      }
+                footnoteRefRun,
+              ]),
+              ...buildBlocksXml(ctx, item.blocks, footnoteScope),
+            ];
 
       return el(
         'w:footnote',
@@ -412,7 +385,15 @@ export const buildFootnotesPart = (
     }),
   ];
 
-  const footnotesXml = xmlDocument(
+  registerDocPart(
+    ctx,
+    'rIdFootnotes',
+    'footnotes.xml',
+    NS.footnotes,
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml'
+  );
+
+  return xmlDocument(
     el(
       'w:footnotes',
       {
@@ -426,17 +407,4 @@ export const buildFootnotesPart = (
       footnoteNodes
     )
   );
-
-  ctx.documentRels.push({
-    id: 'rIdFootnotes',
-    target: 'footnotes.xml',
-    type: NS.footnotes,
-  });
-  ctx.extraOverrides.push({
-    contentType:
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml',
-    partName: '/word/footnotes.xml',
-  });
-
-  return footnotesXml;
 };

@@ -10,8 +10,95 @@ import {
   hasUncapturableTocMarkup,
   isTocNestedFieldInstruction,
   parseRepresentableTocInstruction,
-} from './readWordHelpers';
+} from './readWordTocHelpers.internal';
 import type { WordBlockNode } from './readWordTypes';
+
+type TocFieldFrame = { inResult: boolean; instr: string };
+
+const stepTocFieldNode = (
+  node: XmlElement,
+  stack: TocFieldFrame[],
+  consumedStarts: number[],
+  outer?: {
+    onEnd: () => void;
+    onParsedOuter: (captionCategory: string | undefined) => void;
+  }
+): boolean => {
+  if (isWordElement(node, 'fldSimple')) {
+    if (!isTocNestedFieldInstruction(wordAttr(node, 'instr') ?? '')) {
+      return false;
+    }
+    if (node.startCodeUnit !== undefined) {
+      consumedStarts.push(node.startCodeUnit);
+    }
+
+    return xmlChildElements(node).every((c) =>
+      stepTocFieldNode(c, stack, consumedStarts, outer)
+    );
+  }
+  if (isWordElement(node, 'fldChar')) {
+    const fldType = wordAttr(node, 'fldCharType');
+
+    if (fldType === 'begin') {
+      stack.push({ inResult: false, instr: '' });
+    } else if (fldType === 'separate') {
+      const top = stack.at(-1);
+
+      if (!top) return false;
+      if (outer && stack.length === 1) {
+        const parsed = parseRepresentableTocInstruction(top.instr);
+
+        if (!parsed) return false;
+        outer.onParsedOuter(parsed.captionCategory);
+      } else if (!isTocNestedFieldInstruction(top.instr)) {
+        return false;
+      }
+      top.inResult = true;
+    } else if (fldType === 'end') {
+      outer?.onEnd();
+      const top = stack.pop();
+
+      if (!top) return false;
+      if (outer && stack.length === 0) {
+        const parsed = parseRepresentableTocInstruction(top.instr);
+
+        if (!parsed) return false;
+        outer.onParsedOuter(parsed.captionCategory);
+
+        return true;
+      }
+      if (!isTocNestedFieldInstruction(top.instr)) return false;
+    }
+
+    return true;
+  }
+  if (isWordElement(node, 'instrText')) {
+    const top = stack.at(-1);
+
+    if (!top || top.inResult) return false;
+    top.instr += xmlTextContent(node);
+    if (node.startCodeUnit !== undefined) {
+      consumedStarts.push(node.startCodeUnit);
+    }
+    if (outer && stack.length === 1) {
+      const trimmed = top.instr.trimStart();
+
+      if (
+        trimmed.length > 0 &&
+        !'TOC'.startsWith(trimmed.toUpperCase()) &&
+        !/^TOC(?:\s|$)/i.test(trimmed)
+      ) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  return xmlChildElements(node).every((c) =>
+    stepTocFieldNode(c, stack, consumedStarts, outer)
+  );
+};
 
 /**
  * Collects `startCodeUnit`s for a `w:fldSimple` TOC and any TOC-internal
@@ -22,60 +109,15 @@ export const collectVerifiedSimpleTocStarts = (
   tocEl: XmlElement
 ): readonly number[] | null => {
   if (hasUncapturableTocMarkup(tocEl, true)) return null;
-
   const starts: number[] = [];
 
   if (tocEl.startCodeUnit !== undefined) starts.push(tocEl.startCodeUnit);
+  const stack: TocFieldFrame[] = [];
+  const ok = xmlChildElements(tocEl).every((c) =>
+    stepTocFieldNode(c, stack, starts)
+  );
 
-  const nestedFieldStack: Array<{ inResult: boolean; instr: string }> = [];
-  const walk = (node: XmlElement): boolean => {
-    for (const child of xmlChildElements(node)) {
-      if (isWordElement(child, 'fldSimple')) {
-        const instr = wordAttr(child, 'instr') ?? '';
-
-        if (!isTocNestedFieldInstruction(instr)) return false;
-        if (child.startCodeUnit !== undefined) {
-          starts.push(child.startCodeUnit);
-        }
-        if (!walk(child)) return false;
-        continue;
-      }
-      if (isWordElement(child, 'fldChar')) {
-        const fldType = wordAttr(child, 'fldCharType');
-
-        if (fldType === 'begin') {
-          nestedFieldStack.push({ inResult: false, instr: '' });
-        } else if (fldType === 'separate') {
-          const top = nestedFieldStack.at(-1);
-
-          if (!top || !isTocNestedFieldInstruction(top.instr)) return false;
-          top.inResult = true;
-        } else if (fldType === 'end') {
-          const top = nestedFieldStack.pop();
-
-          if (!top || !isTocNestedFieldInstruction(top.instr)) return false;
-        }
-        continue;
-      }
-      if (isWordElement(child, 'instrText')) {
-        const top = nestedFieldStack.at(-1);
-
-        if (!top || top.inResult) return false;
-        top.instr += xmlTextContent(child);
-        if (child.startCodeUnit !== undefined) {
-          starts.push(child.startCodeUnit);
-        }
-        continue;
-      }
-      if (!walk(child)) return false;
-    }
-
-    return true;
-  };
-
-  if (!walk(tocEl) || nestedFieldStack.length > 0) return null;
-
-  return starts;
+  return ok && stack.length === 0 ? starts : null;
 };
 
 export const sliceParagraphElement = (
@@ -92,14 +134,13 @@ export const sliceParagraphElement = (
 
 export const isNonEmptyBlock = (
   block: WordBlockNode | null
-): block is WordBlockNode => {
-  if (!block) return false;
-  if (block.kind === 'paragraph' || block.kind === 'heading') {
-    return block.children.length > 0;
-  }
-
-  return true;
-};
+): block is WordBlockNode =>
+  Boolean(
+    block &&
+    (block.kind !== 'paragraph' && block.kind !== 'heading'
+      ? true
+      : block.children.length > 0)
+  );
 
 export type ComplexTocScanResult =
   | Readonly<{ kind: 'eof-unclosed' }>
@@ -131,31 +172,32 @@ export const scanParagraphComplexToc = (
   const startChildren = xmlChildElements(startP).filter(
     (el) => !isWordElement(el, 'pPr')
   );
+  const beginChildIdx = startChildren.findIndex(
+    (el) =>
+      isWordElement(el, 'r') &&
+      xmlChildElements(el).some(
+        (c) =>
+          isWordElement(c, 'fldChar') && wordAttr(c, 'fldCharType') === 'begin'
+      )
+  );
 
-  const hasRunBegin = (el: XmlElement): boolean =>
-    isWordElement(el, 'r') &&
-    xmlChildElements(el).some(
-      (c) =>
-        isWordElement(c, 'fldChar') && wordAttr(c, 'fldCharType') === 'begin'
-    );
-
-  let beginChildIdx = -1;
-
-  for (let i = 0; i < startChildren.length; i += 1) {
-    if (hasRunBegin(startChildren[i])) {
-      beginChildIdx = i;
-      break;
-    }
-  }
   if (beginChildIdx === -1) return { kind: 'none' };
 
-  const fieldStack: Array<{ inResult: boolean; instr: string }> = [];
+  const fieldStack: TocFieldFrame[] = [];
   const consumedStarts: number[] = [];
   const beforeRuns = startChildren.slice(0, beginChildIdx);
   const tocParagraphs: XmlElement[] = [];
   const skippedBookmarks: XmlElement[] = [];
   let sawAnyEnd = false;
   let parsedCaptionCategory: string | undefined;
+  const outerCallbacks = {
+    onEnd: () => {
+      sawAnyEnd = true;
+    },
+    onParsedOuter: (category: string | undefined) => {
+      parsedCaptionCategory = category;
+    },
+  };
 
   for (let pIdx = startIdx; pIdx < siblings.length; pIdx += 1) {
     const sibling = siblings[pIdx];
@@ -167,10 +209,10 @@ export const scanParagraphComplexToc = (
       skippedBookmarks.push(sibling);
       continue;
     }
-    if (!isWordElement(sibling, 'p')) {
-      return { kind: 'none' };
-    }
-    if (wordChild(wordChild(sibling, 'pPr'), 'pPrChange')) {
+    if (
+      !isWordElement(sibling, 'p') ||
+      wordChild(wordChild(sibling, 'pPr'), 'pPrChange')
+    ) {
       return { kind: 'none' };
     }
 
@@ -180,103 +222,24 @@ export const scanParagraphComplexToc = (
     const startRun = pIdx === startIdx ? beginChildIdx : 0;
     const resultRuns: XmlElement[] = [];
 
-    const visitNestedElement = (node: XmlElement): boolean => {
-      if (isWordElement(node, 'fldSimple')) {
-        const instr = wordAttr(node, 'instr') ?? '';
-
-        if (!isTocNestedFieldInstruction(instr)) return false;
-        if (node.startCodeUnit !== undefined) {
-          consumedStarts.push(node.startCodeUnit);
-        }
-        for (const c of xmlChildElements(node)) {
-          if (!visitNestedElement(c)) return false;
-        }
-
-        return true;
-      }
-      if (isWordElement(node, 'fldChar')) {
-        const fldType = wordAttr(node, 'fldCharType');
-
-        if (fldType === 'begin') {
-          fieldStack.push({ inResult: false, instr: '' });
-        } else if (fldType === 'separate') {
-          const top = fieldStack.at(-1);
-
-          if (!top) return false;
-          if (fieldStack.length === 1) {
-            const parsed = parseRepresentableTocInstruction(top.instr);
-
-            if (!parsed) return false;
-            parsedCaptionCategory = parsed.captionCategory;
-          } else if (!isTocNestedFieldInstruction(top.instr)) {
-            return false;
-          }
-          top.inResult = true;
-        } else if (fldType === 'end') {
-          sawAnyEnd = true;
-          const top = fieldStack.pop();
-
-          if (!top) return false;
-          if (fieldStack.length === 0) {
-            const parsed = parseRepresentableTocInstruction(top.instr);
-
-            if (!parsed) return false;
-            parsedCaptionCategory = parsed.captionCategory;
-
-            return true;
-          }
-          if (!isTocNestedFieldInstruction(top.instr)) return false;
-        }
-
-        return true;
-      }
-      if (isWordElement(node, 'instrText')) {
-        const top = fieldStack.at(-1);
-
-        if (!top || top.inResult) return false;
-        top.instr += xmlTextContent(node);
-        if (node.startCodeUnit !== undefined) {
-          consumedStarts.push(node.startCodeUnit);
-        }
-        if (fieldStack.length === 1) {
-          const trimmed = top.instr.trimStart();
-
-          if (
-            trimmed.length > 0 &&
-            !'TOC'.startsWith(trimmed.toUpperCase()) &&
-            !/^TOC(?:\s|$)/i.test(trimmed)
-          ) {
-            return false;
-          }
-        }
-
-        return true;
-      }
-      for (const c of xmlChildElements(node)) {
-        if (!visitNestedElement(c)) return false;
-      }
-
-      return true;
-    };
-
     for (let rIdx = startRun; rIdx < pChildren.length; rIdx += 1) {
       const el = pChildren[rIdx];
 
       if (hasUncapturableTocMarkup(el, true)) return { kind: 'none' };
 
       const wasInOuterResult = fieldStack.length > 0 && fieldStack[0].inResult;
-      const ok = visitNestedElement(el);
 
-      if (!ok) return { kind: 'none' };
+      if (!stepTocFieldNode(el, fieldStack, consumedStarts, outerCallbacks)) {
+        return { kind: 'none' };
+      }
 
       if (fieldStack.length === 0) {
         if (resultRuns.length > 0) {
           tocParagraphs.push(sliceParagraphElement(sibling, resultRuns));
         }
-        const afterRuns = pChildren.slice(rIdx + 1);
 
         return {
-          afterRuns,
+          afterRuns: pChildren.slice(rIdx + 1),
           beforeRuns,
           ...(parsedCaptionCategory !== undefined
             ? { captionCategory: parsedCaptionCategory }

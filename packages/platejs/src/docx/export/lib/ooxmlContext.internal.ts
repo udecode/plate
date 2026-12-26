@@ -1,33 +1,26 @@
 import type { PageSettings } from '../../../pagination';
 import { throwIfDocxAborted } from '../../internal/abort';
-import {
-  type PageLineNumbersConfig,
-  type PageWatermarkConfig,
-  resolveDocxSectionsFromPageSettings,
-  type ResolvedDocxSection,
-} from '../../internal/pageLayout';
-import { isValidUserBookmarkSlug } from '../../internal/wordFields';
 import type {
-  CompiledBlock,
-  CompiledDocxDocument,
-  CompiledParagraph,
-} from './compileAst';
+  PageLineNumbersConfig,
+  PageWatermarkConfig,
+  ResolvedDocxSection,
+} from '../../internal/pageLayout';
+import { pointToHalfPt } from '../../internal/units';
+import type { CompiledDocxDocument, CompiledParagraph } from './compileAst';
 import { DocxNumberingRegistry } from './ooxmlNumbering';
 import {
-  DEFAULT_MARGINS,
+  createBookmarkRegistry,
   FOOTER_FILE_NAME,
-  LANDSCAPE_HEIGHT,
-  LANDSCAPE_WIDTH,
-  maxRevisionIdFromBlocks,
-  MIN_NARROWED_WIDTH,
   NS,
-  parseTwipUnit,
+  resolvePageLayoutContext,
   type FontEntry,
   type Margins,
+  type OoxmlBookmarkEntry,
   type PageSize,
   type RelationshipEntry,
   type ResolvedMargins,
-} from './ooxmlStaticParts';
+} from './ooxmlPageContext.internal';
+import { maxRevisionIdFromBlocks } from './ooxmlReviewWalkers.internal';
 import type { ResolvedDocxImage } from './outputSafety';
 import type { DocxRevision } from './reviewProjection';
 import type {
@@ -39,7 +32,6 @@ import {
   DEFAULT_BODY_FONT,
   DEFAULT_BODY_FONT_SIZE_HALF_PT,
   parseFontFamily,
-  pointToHalfPt,
   WordStyles,
 } from './wordStyles';
 
@@ -69,11 +61,6 @@ export type ListPlacement = Readonly<{
 type ContentTypeOverride = Readonly<{
   contentType: string;
   partName: string;
-}>;
-
-type OoxmlBookmarkEntry = Readonly<{
-  id: number;
-  name: string;
 }>;
 
 type RevisionAttrs = Readonly<{
@@ -199,89 +186,8 @@ export const createOoxmlBuildContext = (
 
   throwIfDocxAborted(signal);
 
-  const explicitMargins: ResolvedMargins | undefined = options.margins
-    ? {
-        bottom: parseTwipUnit(
-          options.margins.bottom,
-          DEFAULT_MARGINS.bottom,
-          true
-        ),
-        footer: parseTwipUnit(
-          options.margins.footer,
-          DEFAULT_MARGINS.footer,
-          true
-        ),
-        gutter: parseTwipUnit(
-          options.margins.gutter,
-          DEFAULT_MARGINS.gutter,
-          true
-        ),
-        header: parseTwipUnit(
-          options.margins.header,
-          DEFAULT_MARGINS.header,
-          true
-        ),
-        left: parseTwipUnit(options.margins.left, DEFAULT_MARGINS.left, true),
-        right: parseTwipUnit(
-          options.margins.right,
-          DEFAULT_MARGINS.right,
-          true
-        ),
-        top: parseTwipUnit(options.margins.top, DEFAULT_MARGINS.top, true),
-      }
-    : undefined;
-  const resolvedSections: readonly ResolvedDocxSection[] | undefined =
-    options.pageSettings
-      ? resolveDocxSectionsFromPageSettings(
-          options.pageSettings,
-          {
-            ...(explicitMargins ? { margins: explicitMargins } : {}),
-            ...(options.orientation
-              ? { orientation: options.orientation }
-              : {}),
-            ...(options.pageSize
-              ? (() => {
-                  const effOrient =
-                    options.orientation ??
-                    options.pageSettings.orientation ??
-                    'portrait';
-                  const rawW = parseTwipUnit(
-                    options.pageSize.width,
-                    LANDSCAPE_HEIGHT
-                  );
-                  const rawH = parseTwipUnit(
-                    options.pageSize.height,
-                    LANDSCAPE_WIDTH
-                  );
+  const pageLayout = resolvePageLayoutContext(options);
 
-                  return {
-                    pageHeight: effOrient === 'portrait' ? rawH : rawW,
-                    pageWidth: effOrient === 'portrait' ? rawW : rawH,
-                  };
-                })()
-              : {}),
-          },
-          DEFAULT_MARGINS
-        )
-      : undefined;
-  const firstSection = resolvedSections?.[0];
-  const orientation =
-    firstSection?.orientation ?? options.orientation ?? 'portrait';
-  const isPortrait = orientation === 'portrait';
-  const rawWidth = parseTwipUnit(options.pageSize?.width, LANDSCAPE_HEIGHT);
-  const rawHeight = parseTwipUnit(options.pageSize?.height, LANDSCAPE_WIDTH);
-  const pageWidth =
-    firstSection?.pageWidth ?? (isPortrait ? rawWidth : rawHeight);
-  const pageHeight =
-    firstSection?.pageHeight ?? (isPortrait ? rawHeight : rawWidth);
-  const margins: ResolvedMargins = firstSection?.margins ??
-    explicitMargins ?? { ...DEFAULT_MARGINS };
-  const availableDocumentSpace = Math.max(
-    MIN_NARROWED_WIDTH,
-    pageWidth - margins.left - margins.right
-  );
-
-  // Body font precedence: styles.body.run.fontFamily > options.fontFamily > 'Times New Roman'
   const rawBodyFont =
     styles?.body?.run?.fontFamily ?? options.fontFamily ?? DEFAULT_BODY_FONT;
   const customFonts: FontEntry[] = [];
@@ -305,155 +211,14 @@ export const createOoxmlBuildContext = (
     Math.max(0, idSeeds?.abstractNumId ?? 0, idSeeds?.numId ?? 0)
   );
 
-  // Pre-register heading/summary and user-named bookmarks so forward links & REF fields resolve.
   const footnoteIdOffset = idSeeds?.footnoteId ?? 0;
-  let nextBookmarkId = Math.max(
+  const initialBookmarkId = Math.max(
     idSeeds?.bookmarkId !== undefined ? idSeeds.bookmarkId + 1 : 0,
     idSeeds?.revisionId !== undefined ? idSeeds.revisionId + 1 : 0,
     maxCompiledRevisionId > 0 ? maxRevisionIdUsed + 1 : 0
   );
-  const allocateBookmarkId = (): number => {
-    const id = nextBookmarkId;
+  const bookmarks = createBookmarkRegistry(compiled, initialBookmarkId);
 
-    nextBookmarkId += 1;
-
-    return id;
-  };
-  const namedBookmarksByLower = new Map<string, OoxmlBookmarkEntry>();
-  const opaqueBookmarks = new Map<string, OoxmlBookmarkEntry>();
-  const registerBookmarks = (blocks: readonly CompiledBlock[]) => {
-    for (const block of blocks) {
-      if (block.kind === 'paragraph') {
-        let sameAsNamed = false;
-
-        if (
-          block.namedBookmark &&
-          isValidUserBookmarkSlug(block.namedBookmark)
-        ) {
-          const lower = block.namedBookmark.toLowerCase();
-
-          if (!namedBookmarksByLower.has(lower)) {
-            const id = allocateBookmarkId();
-
-            namedBookmarksByLower.set(lower, {
-              id,
-              name: block.namedBookmark,
-            });
-          }
-          sameAsNamed = block.bookmark === block.namedBookmark;
-        }
-        const opaqueKeys: string[] = [];
-
-        if (block.bookmark && !sameAsNamed) {
-          opaqueKeys.push(block.bookmark);
-        }
-        if (block.bookmarkAliases) {
-          for (const alias of block.bookmarkAliases) {
-            if (alias && alias !== block.namedBookmark) {
-              opaqueKeys.push(alias);
-            }
-          }
-        }
-        if (opaqueKeys.length > 0) {
-          const existing =
-            block.bookmark && !sameAsNamed
-              ? opaqueBookmarks.get(block.bookmark)
-              : undefined;
-          const targetEntry =
-            existing ??
-            (() => {
-              const id = allocateBookmarkId();
-
-              return { id, name: `bookmark_${id}` };
-            })();
-
-          for (const key of opaqueKeys) {
-            if (!opaqueBookmarks.has(key)) {
-              opaqueBookmarks.set(key, targetEntry);
-            }
-          }
-        }
-      } else if (block.kind === 'blockquote' || block.kind === 'toc') {
-        registerBookmarks(block.children);
-      } else if (block.kind === 'table') {
-        for (const row of block.rows) {
-          for (const cell of row.cells) {
-            registerBookmarks(cell.children);
-          }
-        }
-      }
-    }
-  };
-
-  registerBookmarks(compiled.blocks);
-  for (const fn of compiled.footnotes) {
-    registerBookmarks(fn.blocks);
-  }
-  if (compiled.storyBlocks) {
-    for (const storyBlocks of compiled.storyBlocks.values()) {
-      registerBookmarks(storyBlocks);
-    }
-  }
-  const emittedBookmarkIds = new Set<number>();
-  const decodeBookmarkTarget = (target: string) => {
-    try {
-      return decodeURIComponent(target);
-    } catch {
-      try {
-        return decodeURI(target);
-      } catch {
-        return target;
-      }
-    }
-  };
-  const resolveBookmarkTarget = (target: string) => {
-    const direct =
-      namedBookmarksByLower.get(target.toLowerCase()) ??
-      opaqueBookmarks.get(target);
-
-    if (direct) return direct;
-
-    const decoded = decodeBookmarkTarget(target);
-
-    if (decoded === target) return undefined;
-
-    return (
-      namedBookmarksByLower.get(decoded.toLowerCase()) ??
-      opaqueBookmarks.get(decoded)
-    );
-  };
-
-  const resolveWordFieldInstruction = (instruction: string): string => {
-    const match =
-      /^(\s*(?:PAGE)?REF\s+)(?:"([^"]+)"|([^\s\\]+))([\s\S]*)$/i.exec(
-        instruction
-      );
-
-    if (!match) return instruction;
-    const [, prefix, quotedTarget, bareTarget, suffix] = match;
-    const target = quotedTarget ?? bareTarget;
-
-    if (!target) return instruction;
-    const resolved = resolveBookmarkTarget(target);
-
-    if (!resolved) return instruction;
-
-    return `${prefix}${resolved.name}${suffix}`;
-  };
-
-  const reviewBookmarkIds = new Map<string, number>();
-  const getReviewBookmarkId = (name: string): number => {
-    let id = reviewBookmarkIds.get(name);
-
-    if (id === undefined) {
-      id = allocateBookmarkId();
-      reviewBookmarkIds.set(name, id);
-    }
-
-    return id;
-  };
-
-  // Document and comment relationships
   const documentRels: RelationshipEntry[] = [
     { id: 'rId1', target: 'numbering.xml', type: NS.numbering },
     { id: 'rId2', target: 'styles.xml', type: NS.styles },
@@ -536,7 +301,6 @@ export const createOoxmlBuildContext = (
     return footerRelId;
   };
 
-  // Embedded media files
   const mediaFiles = new Map<string, Uint8Array>();
   let nextMediaId = idSeeds?.docPrId ?? 0;
   let nextMediaFileSeq = 0;
@@ -566,39 +330,27 @@ export const createOoxmlBuildContext = (
 
   return {
     addRel,
-    allocateBookmarkId,
-    availableDocumentSpace,
     bodyFont,
     bodyFontSizeHalfPt,
     commentRels,
     customFonts,
     documentRels,
     embedImage,
-    emittedBookmarkIds,
     ensureGeneratedFooterRelId,
     extraOverrides,
     footnoteIdOffset,
     footnoteRels,
     getFooterRelId: () => footerRelId,
-    getNextBookmarkId: () => nextBookmarkId,
-    getReviewBookmarkId,
     hasEvenHeaderOrFooter,
-    margins,
     mediaFiles,
-    namedBookmarksByLower,
     numbering,
-    opaqueBookmarks,
-    orientation,
-    pageHeight,
-    pageWidth,
     partRels,
     registerFont,
-    resolvedSections,
-    resolveBookmarkTarget,
-    resolveWordFieldInstruction,
     revisionAttrs,
     revisionIdOffset,
     styles,
     wordStyles,
+    ...pageLayout,
+    ...bookmarks,
   };
 };

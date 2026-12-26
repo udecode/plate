@@ -36,7 +36,7 @@ import type {
   DocxImportLimits,
   DocxWarningDiagnostic,
 } from '../../internal/types';
-import type { CollectedWordRevision, WordBlockNode } from './readWordDocument';
+import type { CollectedWordRevision, WordBlockNode } from './readWordTypes';
 import type { DecodedStoryResult } from './reviewRestore';
 import type { ElementDecoderEntry } from './verifyRestoredReview';
 

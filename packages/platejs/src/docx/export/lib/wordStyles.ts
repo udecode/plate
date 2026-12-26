@@ -1,233 +1,44 @@
 import { parseCssColorToHex } from '../../internal/colors';
-import { el, xmlDocument, type XmlChild } from '../../internal/xmlWriter';
-import type {
-  DocxExportStyles,
-  DocxParagraphStyle,
-  DocxRunStyle,
-} from './styles';
+import { pointToTwip } from '../../internal/units';
+import {
+  RELATIONSHIPS_NAMESPACE,
+  WORD_MAIN_NAMESPACE,
+} from '../../internal/xmlTree';
+import { el, xmlDocument } from '../../internal/xmlWriter';
+import type { DocxExportStyles, DocxParagraphStyle } from './styles';
+import {
+  buildBuiltinAuxiliaryStyles,
+  buildDocDefaultsXml,
+  buildHeadingStyleXml,
+  characterStyleXml,
+  DEFAULT_BODY_FONT,
+  DEFAULT_BODY_FONT_SIZE_HALF_PT,
+  DEFAULT_LANG,
+  HEADING_SPECS,
+  LOOK_FAMILY,
+  parseFontFamily,
+  runStyleToStyleRun,
+  sameValue,
+  SEMANTIC_STYLES,
+  STYLE_RUN_KEYS,
+  styleRunPropertiesXml,
+  TABLE_LOOK_FAMILY,
+  VALUE_KEYS,
+  type DerivedStyle,
+  type RunSemantic,
+  type StyleRun,
+  type StyleRunKey,
+} from './wordStyleProps.internal';
 
-const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const REL_NS =
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-
-export const DEFAULT_BODY_FONT = 'Times New Roman';
-export const DEFAULT_BODY_FONT_SIZE_HALF_PT = 22;
-export const DEFAULT_LANG = 'en-US';
-
-export type StyleRun = Readonly<{
-  backgroundColor?: string;
-  color?: string;
-  font?: string;
-  fontSize?: number;
-  italic?: boolean;
-  strong?: boolean;
-  underline?: boolean;
-}>;
-
-type StyleRunKey = keyof StyleRun;
-
-const STYLE_RUN_KEYS: readonly StyleRunKey[] = [
-  'backgroundColor',
-  'color',
-  'font',
-  'fontSize',
-  'italic',
-  'strong',
-  'underline',
-];
-
-type ValueKey = Exclude<StyleRunKey, 'italic' | 'strong' | 'underline'>;
-
-const VALUE_KEYS: readonly ValueKey[] = [
-  'backgroundColor',
-  'color',
-  'font',
-  'fontSize',
-];
-
-export type RunSemantic = 'code' | 'codeKeyboard' | 'keyboard';
-
-const SEMANTIC_STYLES: Readonly<
-  Record<RunSemantic, Readonly<{ id: string; name: string }>>
-> = {
-  code: { id: 'HTMLCode', name: 'HTML Code' },
-  codeKeyboard: { id: 'HTMLCodeKeyboard', name: 'HTML Code Keyboard' },
-  keyboard: { id: 'HTMLKeyboard', name: 'HTML Keyboard' },
+export {
+  DEFAULT_BODY_FONT,
+  DEFAULT_BODY_FONT_SIZE_HALF_PT,
+  DEFAULT_LANG,
+  parseFontFamily,
+  runStyleToStyleRun,
 };
 
-const LOOK_FAMILY = 'Plate Look';
-const TABLE_LOOK_FAMILY = `${LOOK_FAMILY} Table`;
-
-type HeadingSpec = Readonly<{
-  afterTwips?: number;
-  beforeTwips: number;
-  defaultSizeHalfPt?: number;
-  outlineLevel: number;
-  semiHidden: boolean;
-  unhideWhenUsed: boolean;
-}>;
-
-const HEADING_SPECS: Readonly<Record<1 | 2 | 3 | 4 | 5 | 6, HeadingSpec>> = {
-  1: {
-    beforeTwips: 480,
-    defaultSizeHalfPt: 48,
-    outlineLevel: 0,
-    semiHidden: false,
-    unhideWhenUsed: false,
-  },
-  2: {
-    afterTwips: 80,
-    beforeTwips: 360,
-    defaultSizeHalfPt: 36,
-    outlineLevel: 1,
-    semiHidden: false,
-    unhideWhenUsed: true,
-  },
-  3: {
-    afterTwips: 80,
-    beforeTwips: 280,
-    defaultSizeHalfPt: 28,
-    outlineLevel: 2,
-    semiHidden: true,
-    unhideWhenUsed: true,
-  },
-  4: {
-    afterTwips: 40,
-    beforeTwips: 240,
-    defaultSizeHalfPt: 24,
-    outlineLevel: 3,
-    semiHidden: true,
-    unhideWhenUsed: true,
-  },
-  5: {
-    afterTwips: 40,
-    beforeTwips: 220,
-    outlineLevel: 4,
-    semiHidden: true,
-    unhideWhenUsed: true,
-  },
-  6: {
-    afterTwips: 40,
-    beforeTwips: 200,
-    defaultSizeHalfPt: 20,
-    outlineLevel: 5,
-    semiHidden: true,
-    unhideWhenUsed: true,
-  },
-};
-
-export const pointToTwip = (pt: number): number => Math.round(pt * 20);
-export const pointToHalfPt = (pt: number): number => Math.round(pt * 2);
-
-const QUOTED_FONT_PATTERN = /(["'])((?:(?!\1)[^\\]|\\.)*)\1/;
-
-export const parseFontFamily = (
-  fontFamily: string
-): Readonly<{ fontName: string; genericFontName: string }> => {
-  const fonts = fontFamily
-    .split(',')
-    .map((font) => {
-      const trimmed = font.trim();
-      const quoted = trimmed.match(QUOTED_FONT_PATTERN)?.[2];
-
-      return quoted === undefined ? trimmed : quoted.replaceAll(/\\(.)/g, '$1');
-    })
-    .filter((font) => font.length > 0);
-  const first = fonts[0] ?? DEFAULT_BODY_FONT;
-
-  return {
-    fontName: first,
-    genericFontName: fonts.at(-1) ?? first,
-  };
-};
-
-export const runStyleToStyleRun = (
-  style: DocxRunStyle | undefined,
-  registerFont?: (family: string) => string
-): StyleRun => {
-  if (!style) return {};
-  const backgroundColor = parseCssColorToHex(style.backgroundColor);
-  const color = parseCssColorToHex(style.color);
-  const font = style.fontFamily
-    ? registerFont
-      ? registerFont(style.fontFamily)
-      : parseFontFamily(style.fontFamily).fontName
-    : undefined;
-  const fontSize =
-    typeof style.fontSizePt === 'number' &&
-    Number.isFinite(style.fontSizePt) &&
-    style.fontSizePt > 0
-      ? pointToHalfPt(style.fontSizePt)
-      : undefined;
-
-  return {
-    ...(backgroundColor ? { backgroundColor } : {}),
-    ...(color ? { color } : {}),
-    ...(font ? { font } : {}),
-    ...(fontSize !== undefined ? { fontSize } : {}),
-    ...(style.italic !== undefined ? { italic: style.italic } : {}),
-    ...(style.bold !== undefined ? { strong: style.bold } : {}),
-    ...(style.underline !== undefined ? { underline: style.underline } : {}),
-  };
-};
-
-const sameValue = (left: unknown, right: unknown) =>
-  typeof left === 'string' && typeof right === 'string'
-    ? left.toUpperCase() === right.toUpperCase()
-    : left === right;
-
-const styleRunPropertiesXml = (
-  {
-    backgroundColor,
-    color,
-    font,
-    fontSize,
-    italic,
-    strong,
-    underline,
-  }: StyleRun,
-  grayHighlight = false
-): XmlChild[] => [
-  font ? el('w:rFonts', { 'w:ascii': font, 'w:hAnsi': font }) : null,
-  strong ? el('w:b') : null,
-  italic ? el('w:i') : null,
-  color ? el('w:color', { 'w:val': color }) : null,
-  fontSize ? el('w:sz', { 'w:val': fontSize }) : null,
-  grayHighlight && !backgroundColor
-    ? el('w:highlight', { 'w:val': 'lightGray' })
-    : null,
-  underline ? el('w:u', { 'w:val': 'single' }) : null,
-  backgroundColor
-    ? el('w:shd', { 'w:fill': backgroundColor, 'w:val': 'clear' })
-    : null,
-];
-
-type DerivedStyle = Readonly<{
-  basedOn?: string;
-  grayHighlight: boolean;
-  id: string;
-  name: string;
-  run: StyleRun;
-}>;
-
-const characterStyleXml = ({
-  basedOn,
-  grayHighlight,
-  id,
-  name,
-  run,
-}: DerivedStyle) =>
-  el(
-    'w:style',
-    { 'w:type': 'character', 'w:customStyle': '1', 'w:styleId': id },
-    [
-      el('w:name', { 'w:val': name }),
-      basedOn ? el('w:basedOn', { 'w:val': basedOn }) : null,
-      el('w:rPr', undefined, styleRunPropertiesXml(run, grayHighlight)),
-    ]
-  );
-
-export type RunStyleRequest = Readonly<{
+type RunStyleRequest = Readonly<{
   hyperlink: boolean;
   look: StyleRun;
   paragraphStyle: string | undefined;
@@ -286,17 +97,9 @@ export class WordStyles {
     const customLink = runStyleToStyleRun(styles?.link, registerFont);
 
     this.hyperlinkRun = {
+      ...customLink,
       color: customLink.color ?? '0000FF',
       underline: customLink.underline ?? true,
-      ...(customLink.backgroundColor
-        ? { backgroundColor: customLink.backgroundColor }
-        : {}),
-      ...(customLink.font ? { font: customLink.font } : {}),
-      ...(customLink.fontSize !== undefined
-        ? { fontSize: customLink.fontSize }
-        : {}),
-      ...(customLink.italic !== undefined ? { italic: customLink.italic } : {}),
-      ...(customLink.strong !== undefined ? { strong: customLink.strong } : {}),
     };
     this.headingStyles = styles?.headings ?? {};
 
@@ -366,19 +169,14 @@ export class WordStyles {
     if (look.strong === true && !paragraphStrong && !baseStrong) {
       remainder.strong = true;
     }
-    if (
-      look.italic === true &&
-      paragraph.italic !== true &&
-      base.italic !== true
-    ) {
-      remainder.italic = true;
-    }
-    if (
-      look.underline === true &&
-      paragraph.underline !== true &&
-      base.underline !== true
-    ) {
-      remainder.underline = true;
+    for (const flag of ['italic', 'underline'] as const) {
+      if (
+        look[flag] === true &&
+        paragraph[flag] !== true &&
+        base[flag] !== true
+      ) {
+        remainder[flag] = true;
+      }
     }
     if (
       !cancelled &&
@@ -467,60 +265,13 @@ export class WordStyles {
     includeFootnoteStyles?: boolean;
     lang?: string;
   }>): string {
-    const headingNodes = ([1, 2, 3, 4, 5, 6] as const).map((level) => {
-      const spec = HEADING_SPECS[level];
-      const override = this.headingStyles[level];
-      const run = this.headingRuns.get(level) ?? { strong: true };
-      const before =
-        override?.marginTopPt !== undefined && override.marginTopPt >= 0
-          ? pointToTwip(override.marginTopPt)
-          : spec.beforeTwips;
-      const after =
-        override?.marginBottomPt !== undefined && override.marginBottomPt >= 0
-          ? pointToTwip(override.marginBottomPt)
-          : spec.afterTwips;
-
-      return el(
-        'w:style',
-        { 'w:styleId': `Heading${level}`, 'w:type': 'paragraph' },
-        [
-          el('w:name', { 'w:val': `heading ${level}` }),
-          el('w:basedOn', { 'w:val': 'Normal' }),
-          el('w:next', { 'w:val': 'Normal' }),
-          el('w:uiPriority', { 'w:val': '9' }),
-          spec.semiHidden ? el('w:semiHidden') : null,
-          spec.unhideWhenUsed ? el('w:unhideWhenUsed') : null,
-          el('w:qFormat'),
-          el('w:pPr', undefined, [
-            el('w:keepNext'),
-            el('w:keepLines'),
-            el('w:spacing', {
-              'w:before': before,
-              ...(after !== undefined ? { 'w:after': after } : {}),
-            }),
-            el('w:outlineLvl', { 'w:val': spec.outlineLevel }),
-          ]),
-          el('w:rPr', undefined, [
-            run.font
-              ? el('w:rFonts', { 'w:ascii': run.font, 'w:hAnsi': run.font })
-              : null,
-            run.strong ? el('w:b') : null,
-            run.italic ? el('w:i') : null,
-            run.color ? el('w:color', { 'w:val': run.color }) : null,
-            run.fontSize !== undefined
-              ? el('w:sz', { 'w:val': run.fontSize })
-              : null,
-            run.fontSize !== undefined
-              ? el('w:szCs', { 'w:val': run.fontSize })
-              : null,
-            run.underline ? el('w:u', { 'w:val': 'single' }) : null,
-            run.backgroundColor
-              ? el('w:shd', { 'w:fill': run.backgroundColor, 'w:val': 'clear' })
-              : null,
-          ]),
-        ]
-      );
-    });
+    const headingNodes = ([1, 2, 3, 4, 5, 6] as const).map((level) =>
+      buildHeadingStyleXml(
+        level,
+        this.headingStyles[level],
+        this.headingRuns.get(level) ?? { strong: true }
+      )
+    );
 
     const quoteSpacingNode =
       this.quoteSpacing.before !== undefined ||
@@ -592,55 +343,6 @@ export class WordStyles {
         })
     );
 
-    const commentStyles: XmlChild[] = includeCommentStyles
-      ? [
-          el(
-            'w:style',
-            { 'w:styleId': 'CommentReference', 'w:type': 'character' },
-            [
-              el('w:name', { 'w:val': 'annotation reference' }),
-              el('w:basedOn', { 'w:val': 'DefaultParagraphFont' }),
-              el('w:rPr', undefined, [
-                el('w:sz', { 'w:val': '16' }),
-                el('w:szCs', { 'w:val': '16' }),
-              ]),
-            ]
-          ),
-          el('w:style', { 'w:styleId': 'CommentText', 'w:type': 'paragraph' }, [
-            el('w:name', { 'w:val': 'annotation text' }),
-            el('w:basedOn', { 'w:val': 'Normal' }),
-          ]),
-        ]
-      : [];
-
-    const footnoteStyles: XmlChild[] = includeFootnoteStyles
-      ? [
-          el(
-            'w:style',
-            { 'w:styleId': 'FootnoteReference', 'w:type': 'character' },
-            [
-              el('w:name', { 'w:val': 'footnote reference' }),
-              el('w:basedOn', { 'w:val': 'DefaultParagraphFont' }),
-              el('w:rPr', undefined, [
-                el('w:vertAlign', { 'w:val': 'superscript' }),
-              ]),
-            ]
-          ),
-          el(
-            'w:style',
-            { 'w:styleId': 'FootnoteText', 'w:type': 'paragraph' },
-            [
-              el('w:name', { 'w:val': 'footnote text' }),
-              el('w:basedOn', { 'w:val': 'Normal' }),
-              el('w:rPr', undefined, [
-                el('w:sz', { 'w:val': '20' }),
-                el('w:szCs', { 'w:val': '20' }),
-              ]),
-            ]
-          ),
-        ]
-      : [];
-
     const derivedNodes = [...this.derived.values()].map(characterStyleXml);
     const tableLookNodes = [...this.tableLooks.values()].map(
       ({ headerBackgroundColor, id, name }) =>
@@ -663,64 +365,31 @@ export class WordStyles {
     );
 
     return xmlDocument(
-      el('w:styles', { 'xmlns:r': REL_NS, 'xmlns:w': WORD_NS }, [
-        el('w:docDefaults', undefined, [
-          el('w:rPrDefault', undefined, [
-            el('w:rPr', undefined, [
-              el('w:rFonts', {
-                'w:ascii': bodyFont,
-                'w:cstheme': 'minorBidi',
-                'w:eastAsiaTheme': 'minorHAnsi',
-                'w:hAnsiTheme': 'minorHAnsi',
-              }),
-              el('w:sz', { 'w:val': bodyFontSizeHalfPt }),
-              el('w:szCs', { 'w:val': bodyFontSizeHalfPt }),
-              el('w:lang', {
-                'w:bidi': 'ar-SA',
-                'w:eastAsia': lang,
-                'w:val': lang,
-              }),
-            ]),
-          ]),
-          el('w:pPrDefault', undefined, [
-            el('w:pPr', undefined, [
-              el('w:spacing', {
-                ...(typeof bodyMarginTopPt === 'number' &&
-                Number.isFinite(bodyMarginTopPt) &&
-                bodyMarginTopPt >= 0
-                  ? { 'w:before': String(pointToTwip(bodyMarginTopPt)) }
-                  : {}),
-                'w:after':
-                  typeof bodyMarginBottomPt === 'number' &&
-                  Number.isFinite(bodyMarginBottomPt) &&
-                  bodyMarginBottomPt >= 0
-                    ? String(pointToTwip(bodyMarginBottomPt))
-                    : '120',
-                ...(typeof bodyLineHeight === 'number' &&
-                Number.isFinite(bodyLineHeight) &&
-                bodyLineHeight > 0
-                  ? {
-                      'w:line': String(Math.round(bodyLineHeight * 240)),
-                      'w:lineRule': 'auto',
-                    }
-                  : {
-                      'w:line': '240',
-                      'w:lineRule': 'atLeast',
-                    }),
-              }),
-            ]),
-          ]),
-        ]),
-        hyperlinkStyle,
-        ...commentStyles,
-        ...footnoteStyles,
-        ...headingNodes,
-        quoteStyle,
-        preformattedStyle,
-        ...semanticNodes,
-        ...derivedNodes,
-        ...tableLookNodes,
-      ])
+      el(
+        'w:styles',
+        { 'xmlns:r': RELATIONSHIPS_NAMESPACE, 'xmlns:w': WORD_MAIN_NAMESPACE },
+        [
+          buildDocDefaultsXml({
+            bodyFont,
+            bodyFontSizeHalfPt,
+            bodyLineHeight,
+            bodyMarginBottomPt,
+            bodyMarginTopPt,
+            lang,
+          }),
+          hyperlinkStyle,
+          ...buildBuiltinAuxiliaryStyles(
+            includeCommentStyles,
+            includeFootnoteStyles
+          ),
+          ...headingNodes,
+          quoteStyle,
+          preformattedStyle,
+          ...semanticNodes,
+          ...derivedNodes,
+          ...tableLookNodes,
+        ]
+      )
     );
   }
 }

@@ -74,13 +74,11 @@ const firstInternalTarget = (
   const match = relationships.find(
     (rel) => !rel.external && rel.targetPart && types.has(rel.type)
   );
+  const found = match?.targetPart
+    ? findEntryKey(entries, match.targetPart)
+    : undefined;
 
-  if (match?.targetPart) {
-    const found = findEntryKey(entries, match.targetPart);
-    if (found) return found;
-  }
-
-  return fallback ? findEntryKey(entries, fallback) : undefined;
+  return found ?? (fallback ? findEntryKey(entries, fallback) : undefined);
 };
 
 const allInternalTargets = (
@@ -92,13 +90,10 @@ const allInternalTargets = (
   const seen = new Set<string>();
 
   for (const rel of relationships) {
-    if (rel.external || !rel.targetPart || !types.has(rel.type)) {
-      continue;
-    }
+    if (rel.external || !rel.targetPart || !types.has(rel.type)) continue;
     const found = findEntryKey(entries, rel.targetPart);
-    if (!found || seen.has(found)) {
-      continue;
-    }
+
+    if (!found || seen.has(found)) continue;
     seen.add(found);
     result.push(found);
   }
@@ -129,6 +124,8 @@ export const resolveDocxPackageParts = (
     ) ??
     'word/document.xml';
   const mainRels = safeReadRelationships(entries, mainDocumentPart);
+  const mainPart = (types: ReadonlySet<string>, fallback: string) =>
+    firstInternalTarget(mainRels, types, entries, fallback);
 
   const headerParts = new Set<string>(
     allInternalTargets(mainRels, HEADER_TYPES, entries)
@@ -141,72 +138,32 @@ export const resolveDocxPackageParts = (
   // packages with orphaned header/footer parts are still inspected honestly.
   for (const name of entries.keys()) {
     const lower = name.toLowerCase();
-    if (lower.startsWith('word/header') && !lower.includes('/_rels/')) {
-      headerParts.add(name);
-    } else if (lower.startsWith('word/footer') && !lower.includes('/_rels/')) {
-      footerParts.add(name);
-    }
+
+    if (lower.includes('/_rels/')) continue;
+    if (lower.startsWith('word/header')) headerParts.add(name);
+    else if (lower.startsWith('word/footer')) footerParts.add(name);
   }
 
   return Object.freeze({
-    commentsExtendedPart: firstInternalTarget(
-      mainRels,
+    commentsExtendedPart: mainPart(
       COMMENTS_EXTENDED_TYPES,
-      entries,
       'word/commentsExtended.xml'
     ),
-    commentsExtensiblePart: firstInternalTarget(
-      mainRels,
+    commentsExtensiblePart: mainPart(
       COMMENTS_EXTENSIBLE_TYPES,
-      entries,
       'word/commentsExtensible.xml'
     ),
-    commentsIdsPart: firstInternalTarget(
-      mainRels,
-      COMMENTS_IDS_TYPES,
-      entries,
-      'word/commentsIds.xml'
-    ),
-    commentsPart: firstInternalTarget(
-      mainRels,
-      COMMENTS_TYPES,
-      entries,
-      'word/comments.xml'
-    ),
+    commentsIdsPart: mainPart(COMMENTS_IDS_TYPES, 'word/commentsIds.xml'),
+    commentsPart: mainPart(COMMENTS_TYPES, 'word/comments.xml'),
     customXmlParts: allInternalTargets(mainRels, CUSTOM_XML_TYPES, entries),
-    endnotesPart: firstInternalTarget(
-      mainRels,
-      ENDNOTES_TYPES,
-      entries,
-      'word/endnotes.xml'
-    ),
+    endnotesPart: mainPart(ENDNOTES_TYPES, 'word/endnotes.xml'),
     footerParts: Object.freeze([...footerParts]),
-    footnotesPart: firstInternalTarget(
-      mainRels,
-      FOOTNOTES_TYPES,
-      entries,
-      'word/footnotes.xml'
-    ),
+    footnotesPart: mainPart(FOOTNOTES_TYPES, 'word/footnotes.xml'),
     headerParts: Object.freeze([...headerParts]),
     mainDocumentPart,
-    numberingPart: firstInternalTarget(
-      mainRels,
-      NUMBERING_TYPES,
-      entries,
-      'word/numbering.xml'
-    ),
-    peoplePart: firstInternalTarget(
-      mainRels,
-      PEOPLE_TYPES,
-      entries,
-      'word/people.xml'
-    ),
-    stylesPart: firstInternalTarget(
-      mainRels,
-      STYLES_TYPES,
-      entries,
-      'word/styles.xml'
-    ),
+    numberingPart: mainPart(NUMBERING_TYPES, 'word/numbering.xml'),
+    peoplePart: mainPart(PEOPLE_TYPES, 'word/people.xml'),
+    stylesPart: mainPart(STYLES_TYPES, 'word/styles.xml'),
   });
 };
 

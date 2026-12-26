@@ -455,7 +455,7 @@
       "dependsOn": [
         "source-hash:partition:authored",
         "source-hash:partition:edge-zip",
-        "source-hash:partition:html",
+        "source-hash:partition:interchange",
         "source-hash:partition:page-chrome",
         "source-hash:tsconfig"
       ],
@@ -508,7 +508,11 @@
     },
     "source-hash:partition:docx-paste": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:docx-core", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:docx-core",
+        "source-hash:partition:html",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/docx/paste/**",
         "!src/**/*.spec.*",

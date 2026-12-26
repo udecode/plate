@@ -4,10 +4,8 @@ export {
   findTopLevelCssColon,
   isResourceBearingCss,
   isSafeStyleValue,
-  parseCssDeclarationPriority,
   splitCssDeclarations,
 } from './css-safety';
-export { utf8ByteLength } from '../core/utf8';
 export {
   decideInterchangeUrl,
   isBareAutolinkLiteral,

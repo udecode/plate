@@ -16,8 +16,10 @@ import {
   handleBookmarkElement,
   handleMoveRangeElement,
   pushHyperlinkInlines,
+  readRevisionWrapperKind,
   recordConsumedElement,
   registerRevision,
+  registerRevisionWrapper,
   type ReadWordStoryContext,
 } from './readWordContext.internal';
 import {
@@ -29,11 +31,13 @@ import {
   type FieldState,
 } from './readWordHelpers';
 import {
-  activeFieldTarget,
   extractRunContent,
   handleAlternateContentInRun,
-  inActiveHyperlinkField,
 } from './readWordRun.internal';
+import {
+  activeFieldTarget,
+  inActiveHyperlinkField,
+} from './readWordRunFields.internal';
 import type { WordInlineNode } from './readWordTypes';
 import type { ResolvedParagraphStyle } from './wordStyles';
 
@@ -46,30 +50,19 @@ const readMathElement = (
 
   for (const node of xmlElements(mathEl)) {
     if (!isWordElement(node)) continue;
+    const id = wordAttr(node, 'id');
+
+    if (!id) continue;
     if (node.local === 'commentRangeStart') {
-      const id = wordAttr(node, 'id');
-
-      if (id) {
-        out.push({
-          id,
-          kind: 'commentStart',
-          revisions: currentRevisions(ctx),
-        });
-      }
+      out.push({ id, kind: 'commentStart', revisions: currentRevisions(ctx) });
     } else if (node.local === 'commentRangeEnd') {
-      const id = wordAttr(node, 'id');
-
-      if (id) {
-        trailingComments.push({
-          id,
-          kind: 'commentEnd',
-          revisions: currentRevisions(ctx),
-        });
-      }
+      trailingComments.push({
+        id,
+        kind: 'commentEnd',
+        revisions: currentRevisions(ctx),
+      });
     } else if (node.local === 'commentReference') {
-      const id = wordAttr(node, 'id');
-
-      if (id) ctx.referencedComments.add(id);
+      ctx.referencedComments.add(id);
     }
   }
 
@@ -124,26 +117,17 @@ export const readInlineContainer = (
       continue;
     }
 
-    if (isWordElement(child, 'commentRangeStart')) {
+    if (
+      isWordElement(child, 'commentRangeStart') ||
+      isWordElement(child, 'commentRangeEnd')
+    ) {
       const id = wordAttr(child, 'id');
 
       if (id) {
         activeFieldTarget(out, fieldState).push({
           id,
-          kind: 'commentStart',
-          revisions: currentRevisions(ctx),
-        });
-      }
-      continue;
-    }
-
-    if (isWordElement(child, 'commentRangeEnd')) {
-      const id = wordAttr(child, 'id');
-
-      if (id) {
-        activeFieldTarget(out, fieldState).push({
-          id,
-          kind: 'commentEnd',
+          kind:
+            child.local === 'commentRangeStart' ? 'commentStart' : 'commentEnd',
           revisions: currentRevisions(ctx),
         });
       }
@@ -290,11 +274,12 @@ export const readInlineContainer = (
       continue;
     }
 
-    if (isWordElement(child, 'ins') || isWordElement(child, 'moveTo')) {
-      const kind = child.local === 'ins' ? 'ins' : 'moveTo';
-      const revId = registerRevision(ctx, child, kind);
+    const revKind = readRevisionWrapperKind(child);
 
-      if (revId) ctx.activeRevisions.push({ id: revId, mode: 'insert' });
+    if (revKind) {
+      const rev = registerRevisionWrapper(ctx, child, revKind);
+
+      if (rev) ctx.activeRevisions.push(rev);
       readInlineContainer(
         ctx,
         child,
@@ -303,24 +288,7 @@ export const readInlineContainer = (
         inHyperlink,
         fieldState
       );
-      if (revId) ctx.activeRevisions.pop();
-      continue;
-    }
-
-    if (isWordElement(child, 'del') || isWordElement(child, 'moveFrom')) {
-      const kind = child.local === 'del' ? 'del' : 'moveFrom';
-      const revId = registerRevision(ctx, child, kind);
-
-      if (revId) ctx.activeRevisions.push({ id: revId, mode: 'delete' });
-      readInlineContainer(
-        ctx,
-        child,
-        out,
-        paragraphStyle,
-        inHyperlink,
-        fieldState
-      );
-      if (revId) ctx.activeRevisions.pop();
+      if (rev) ctx.activeRevisions.pop();
       continue;
     }
 

@@ -1,17 +1,13 @@
 import { docxLossyContent } from '../../internal/diagnostics';
-import { parsePositiveTwipsPx } from '../../internal/units';
 import {
   isToggleDisabled,
-  isWordElement,
   wordAttr,
   wordChild,
-  xmlChildElements,
   type XmlElement,
 } from '../../internal/xmlTree';
 import {
   currentRevisions,
   dropProperty,
-  registerRevision,
   type ReadWordStoryContext,
 } from './readWordContext.internal';
 import { isUniformDefaultTableBorders } from './readWordHelpers';
@@ -19,24 +15,26 @@ import {
   readCellBorders,
   readTableBorders,
   readWordVAlign,
+} from './readWordTableBorders.internal';
+import {
   resolveTableRows,
-  TBL_PR_MODELED_LOCALS,
-  TC_PR_MODELED_LOCALS,
-  TR_PR_MODELED_LOCALS,
   validateTableRowAndCellRevisions,
   walkTableChildren,
-  xmlSubsetSignature,
-  type MutableCellPropRev,
   type MutableTableCell,
   type MutableTableRow,
 } from './readWordTableHelpers.internal';
-import type {
-  ActiveWordRevision,
-  WordBlockNode,
-  WordRowPropertyRevision,
-  WordTablePropertyRevision,
-} from './readWordTypes';
-import { readWordShading } from './wordStyles';
+import {
+  readCellPropertyRevision,
+  readDelInsRevision,
+  readGridWidthsPx,
+  readInheritedTblBorders,
+  readRowPropertyRevision,
+  readTblIndPx,
+  readTrMinHeightPx,
+  resolveTablePropertyRevision,
+} from './readWordTablePr.internal';
+import type { WordBlockNode } from './readWordTypes';
+import { readWordShading } from './wordStyleClassify.internal';
 
 export type BlockContainerReader = (
   ctx: ReadWordStoryContext,
@@ -75,37 +73,6 @@ export const readTable = (
     if (ctx.styles.hasTableStyleShading(tblStyleId)) {
       dropProperty(ctx, 'background-color');
     }
-
-    const readTblIndPx = (propsEl: XmlElement | undefined) => {
-      const ind = wordChild(propsEl, 'tblInd');
-      const indType = wordAttr(ind, 'type')?.toLowerCase();
-
-      return ind && (!indType || indType === 'dxa')
-        ? parsePositiveTwipsPx(wordAttr(ind, 'w'))
-        : undefined;
-    };
-    const readInheritedTblBorders = (propsEl: XmlElement | undefined) => {
-      const parsed = readTableBorders(
-        ctx,
-        wordChild(propsEl, 'tblBorders'),
-        isRtlTable
-      );
-
-      return parsed && !isUniformDefaultTableBorders(parsed)
-        ? parsed
-        : undefined;
-    };
-    const readGridWidthsPx = (gridEl: XmlElement | undefined) => {
-      if (!gridEl) return undefined;
-      const widths = xmlChildElements(gridEl)
-        .filter((el) => isWordElement(el, 'gridCol'))
-        .map((col) => parsePositiveTwipsPx(wordAttr(col, 'w')));
-
-      return widths.length > 0 &&
-        widths.every((w): w is number => w !== undefined)
-        ? widths
-        : undefined;
-    };
 
     const marginLeftPx = readTblIndPx(tblPr);
     const parsedTblBorders = readTableBorders(
@@ -148,58 +115,11 @@ export const readTable = (
     const tblPrChangeEl = wordChild(tblPr, 'tblPrChange');
     const prevTblPr = wordChild(tblPrChangeEl, 'tblPr');
     const prevMarginLeftPx = readTblIndPx(prevTblPr);
-    const prevInheritedTblBorders = readInheritedTblBorders(prevTblPr);
-
-    const readDelInsRevision = (
-      propsEl: XmlElement | undefined,
-      delLocal: string,
-      insLocal: string
-    ): Readonly<{
-      revision?: ActiveWordRevision;
-      skipRow?: boolean;
-    }> => {
-      const delEl = wordChild(propsEl, delLocal);
-      const insEl = wordChild(propsEl, insLocal);
-
-      if (delEl && insEl) {
-        recordTableStructuralRevision();
-
-        return {};
-      }
-      if (delEl) {
-        const revId = registerRevision(ctx, delEl, 'del');
-
-        if (revId) return { revision: { id: revId, mode: 'delete' } };
-        recordTableStructuralRevision();
-
-        return { skipRow: true };
-      }
-      if (insEl) {
-        const revId = registerRevision(ctx, insEl, 'ins');
-
-        if (revId) return { revision: { id: revId, mode: 'insert' } };
-        recordTableStructuralRevision();
-      }
-
-      return {};
-    };
-
-    const readTrMinHeightPx = (
-      propsEl: XmlElement | undefined,
-      reportExactDrop: boolean
-    ): number | undefined => {
-      const el = wordChild(propsEl, 'trHeight');
-      const hRule = wordAttr(el, 'hRule')?.toLowerCase();
-
-      if (!el || hRule === 'auto') return undefined;
-      const heightPx = parsePositiveTwipsPx(wordAttr(el, 'val'));
-
-      if (reportExactDrop && heightPx !== undefined && hRule === 'exact') {
-        dropProperty(ctx, 'row-height');
-      }
-
-      return heightPx;
-    };
+    const prevInheritedTblBorders = readInheritedTblBorders(
+      ctx,
+      prevTblPr,
+      isRtlTable
+    );
 
     let reportedTblShdUnsupported = false;
 
@@ -212,19 +132,21 @@ export const readTable = (
         const rowShd = readWordShading(wordChild(tblPrEx, 'shd'));
         const trPr = wordChild(child, 'trPr');
 
-        const trPrChangeEl = wordChild(trPr, 'trPrChange');
-        const rowRevResult = readDelInsRevision(trPr, 'del', 'ins');
+        const rowRevResult = readDelInsRevision(
+          ctx,
+          trPr,
+          'del',
+          'ins',
+          recordTableStructuralRevision
+        );
 
         if (rowRevResult.skipRow) return;
         const rowRevision = rowRevResult.revision;
         const rowHeader = wordChild(trPr, 'tblHeader') !== undefined;
         const cantSplitEl = wordChild(trPr, 'cantSplit');
-        const cantSplitVal = wordAttr(cantSplitEl, 'val')?.trim().toLowerCase();
         const rowCantSplit =
           cantSplitEl !== undefined &&
-          cantSplitVal !== '0' &&
-          cantSplitVal !== 'false' &&
-          cantSplitVal !== 'off';
+          !isToggleDisabled(wordAttr(cantSplitEl, 'val'));
         const gridBefore = Number(
           wordAttr(wordChild(trPr, 'gridBefore'), 'val')
         );
@@ -237,38 +159,14 @@ export const readTable = (
           hasGridOffset = true;
         }
 
-        const minHeightPx = readTrMinHeightPx(trPr, true);
-
-        let rowPropertyRevision: WordRowPropertyRevision | undefined;
-
-        if (trPrChangeEl) {
-          const prevTrPr = wordChild(trPrChangeEl, 'trPr');
-          const prevMinHeightPx = readTrMinHeightPx(prevTrPr, false);
-          const unmodeledRowDiff =
-            xmlSubsetSignature(trPr, TR_PR_MODELED_LOCALS) !==
-            xmlSubsetSignature(prevTrPr, TR_PR_MODELED_LOCALS);
-
-          if (
-            !prevTrPr ||
-            unmodeledRowDiff ||
-            prevMinHeightPx === minHeightPx
-          ) {
-            recordTableStructuralRevision();
-          } else {
-            const revId = registerRevision(ctx, trPrChangeEl, 'trPrChange');
-
-            if (revId) {
-              rowPropertyRevision = {
-                id: revId,
-                ...(prevMinHeightPx === undefined
-                  ? {}
-                  : { previousMinHeightPx: prevMinHeightPx }),
-              };
-            } else {
-              recordTableStructuralRevision();
-            }
-          }
-        }
+        const minHeightPx = readTrMinHeightPx(ctx, trPr, true);
+        const rowPropertyRevision = readRowPropertyRevision(
+          ctx,
+          trPr,
+          wordChild(trPr, 'trPrChange'),
+          minHeightPx,
+          recordTableStructuralRevision
+        );
 
         const rowIndex = rowData.length;
         const cells: MutableTableCell[] = [];
@@ -281,9 +179,11 @@ export const readTable = (
           (cellEl) => {
             const tcPr = wordChild(cellEl, 'tcPr');
             const { revision: cellRevision } = readDelInsRevision(
+              ctx,
               tcPr,
               'cellDel',
-              'cellIns'
+              'cellIns',
+              recordTableStructuralRevision
             );
 
             if (wordChild(tcPr, 'cellMerge')) {
@@ -319,62 +219,16 @@ export const readTable = (
               isRtlTable
             );
             const verticalAlign = readWordVAlign(wordChild(tcPr, 'vAlign'));
-            const tcPrChangeEl = wordChild(tcPr, 'tcPrChange');
-            let cellPropertyRevision: MutableCellPropRev | undefined;
-
-            if (tcPrChangeEl) {
-              const prevTcPr = wordChild(tcPrChangeEl, 'tcPr');
-              const prevCellShd = readWordShading(wordChild(prevTcPr, 'shd'));
-              const prevEffectiveShd =
-                prevCellShd.kind !== 'unset'
-                  ? prevCellShd
-                  : rowShd.kind !== 'unset'
-                    ? rowShd
-                    : tblShd;
-              const prevBackgroundColor =
-                prevEffectiveShd.kind === 'value'
-                  ? `#${prevEffectiveShd.hex}`
-                  : undefined;
-              const prevExplicitBorders = readCellBorders(
-                ctx,
-                wordChild(prevTcPr, 'tcBorders'),
-                isRtlTable
-              );
-              const prevVerticalAlign = readWordVAlign(
-                wordChild(prevTcPr, 'vAlign')
-              );
-              const unmodeledCellDiff =
-                xmlSubsetSignature(tcPr, TC_PR_MODELED_LOCALS) !==
-                xmlSubsetSignature(prevTcPr, TC_PR_MODELED_LOCALS);
-              const modeledCellDiff =
-                prevBackgroundColor !== backgroundColor ||
-                JSON.stringify(prevExplicitBorders) !==
-                  JSON.stringify(explicitBorders) ||
-                prevVerticalAlign !== verticalAlign;
-
-              if (!prevTcPr || unmodeledCellDiff || !modeledCellDiff) {
-                recordTableStructuralRevision();
-              } else {
-                const revId = registerRevision(ctx, tcPrChangeEl, 'tcPrChange');
-
-                if (revId) {
-                  cellPropertyRevision = {
-                    id: revId,
-                    ...(prevBackgroundColor
-                      ? { previousBackgroundColor: prevBackgroundColor }
-                      : {}),
-                    ...(prevExplicitBorders
-                      ? { previousExplicitBorders: prevExplicitBorders }
-                      : {}),
-                    ...(prevVerticalAlign
-                      ? { previousVerticalAlign: prevVerticalAlign }
-                      : {}),
-                  };
-                } else {
-                  recordTableStructuralRevision();
-                }
-              }
-            }
+            const cellPropertyRevision = readCellPropertyRevision(
+              ctx,
+              tcPr,
+              wordChild(tcPr, 'tcPrChange'),
+              rowShd,
+              tblShd,
+              isRtlTable,
+              { backgroundColor, explicitBorders, verticalAlign },
+              recordTableStructuralRevision
+            );
             const spanRaw = Number(
               wordAttr(wordChild(tcPr, 'gridSpan'), 'val')
             );
@@ -382,24 +236,20 @@ export const readTable = (
               Number.isInteger(spanRaw) && spanRaw > 1 ? spanRaw : 1;
             const vMerge = wordChild(tcPr, 'vMerge');
 
-            if (vMerge !== undefined) {
-              const vVal = wordAttr(vMerge, 'val');
+            if (vMerge !== undefined && wordAttr(vMerge, 'val') !== 'restart') {
+              const anchor = activeVMerge.get(colIndex);
 
-              if (vVal !== 'restart') {
-                const anchor = activeVMerge.get(colIndex);
-
-                if (anchor) {
-                  anchor.rowSpan += 1;
-                  if (explicitBorders?.bottom) {
-                    anchor.explicitBorders = {
-                      ...anchor.explicitBorders,
-                      bottom: explicitBorders.bottom,
-                    };
-                  }
-                  colIndex += colSpan;
-
-                  return;
+              if (anchor) {
+                anchor.rowSpan += 1;
+                if (explicitBorders?.bottom) {
+                  anchor.explicitBorders = {
+                    ...anchor.explicitBorders,
+                    bottom: explicitBorders.bottom,
+                  };
                 }
+                colIndex += colSpan;
+
+                return;
               }
             }
 
@@ -490,69 +340,20 @@ export const readTable = (
       recordTableStructuralRevision();
     }
 
-    let tablePropertyRevision: WordTablePropertyRevision | undefined;
-    let tblBordersRevisionId: string | undefined;
-
-    if (tblPrChangeEl) {
-      const unmodeledTblDiff =
-        xmlSubsetSignature(tblPr, TBL_PR_MODELED_LOCALS) !==
-        xmlSubsetSignature(prevTblPr, TBL_PR_MODELED_LOCALS);
-      const marginLeftChanged = prevMarginLeftPx !== marginLeftPx;
-      const tblBordersChanged =
-        JSON.stringify(prevInheritedTblBorders) !==
-        JSON.stringify(inheritedTblBorders);
-      const modeledTblDiff =
-        marginLeftChanged || tblBordersChanged || standaloneGridResize;
-
-      if (!prevTblPr || unmodeledTblDiff || !modeledTblDiff) {
-        recordTableStructuralRevision();
-      } else {
-        const revId = registerRevision(ctx, tblPrChangeEl, 'tblPrChange');
-
-        if (revId) {
-          if (marginLeftChanged || standaloneGridResize) {
-            tablePropertyRevision = {
-              ...(standaloneGridResize
-                ? {
-                    hasColumnWidthsChange: true,
-                    previousColumnWidthsPx: prevColumnWidthsPx,
-                  }
-                : {}),
-              ...(marginLeftChanged
-                ? {
-                    hasMarginLeftChange: true,
-                    ...(prevMarginLeftPx === undefined
-                      ? {}
-                      : { previousMarginLeftPx: prevMarginLeftPx }),
-                  }
-                : {}),
-              id: revId,
-            };
-          }
-          if (tblBordersChanged) {
-            tblBordersRevisionId = revId;
-          }
-        } else {
-          recordTableStructuralRevision();
-        }
-      }
-    } else if (standaloneGridResize && tblGridChangeEl) {
-      if (wordAttr(tblGridChangeEl, 'author')?.trim()) {
-        const revId = registerRevision(ctx, tblGridChangeEl, 'tblGridChange');
-
-        if (revId) {
-          tablePropertyRevision = {
-            hasColumnWidthsChange: true,
-            id: revId,
-            previousColumnWidthsPx: prevColumnWidthsPx,
-          };
-        } else {
-          recordTableStructuralRevision();
-        }
-      } else {
-        recordTableStructuralRevision();
-      }
-    }
+    const { tablePropertyRevision, tblBordersRevisionId } =
+      resolveTablePropertyRevision(ctx, {
+        inheritedTblBorders,
+        marginLeftPx,
+        prevColumnWidthsPx,
+        prevInheritedTblBorders,
+        prevMarginLeftPx,
+        prevTblPr,
+        recordTableStructuralRevision,
+        standaloneGridResize,
+        tblGridChangeEl,
+        tblPr,
+        tblPrChangeEl,
+      });
 
     const rows = resolveTableRows(
       rowData,

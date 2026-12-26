@@ -19,8 +19,12 @@ export type DocxContentTypeIndex = Readonly<{
   overrides: ReadonlyMap<string, string>;
 }>;
 
-export const decodeXml = (source: Uint8Array) =>
-  new TextDecoder().decode(source);
+const xmlTextDecoder = new TextDecoder();
+const xmlTextEncoder = new TextEncoder();
+
+export const decodeXml = (source: Uint8Array) => xmlTextDecoder.decode(source);
+
+export const encodeXml = (source: string) => xmlTextEncoder.encode(source);
 
 export const relationshipPartFor = (part: string) => {
   if (part === '') return '_rels/.rels';

@@ -2,7 +2,13 @@ import {
   PX_TO_TWIPS,
   type ResolvedDocxSection,
 } from '../../internal/pageLayout';
-import { el, raw, xmlDocument, type XmlRaw } from '../../internal/xmlWriter';
+import {
+  el,
+  raw,
+  xmlDocument,
+  type XmlChild,
+  type XmlRaw,
+} from '../../internal/xmlWriter';
 import type { CompiledBlock, CompiledDocxDocument } from './compileAst';
 import { buildBlocksXml } from './ooxmlBlocks.internal';
 import type {
@@ -10,12 +16,15 @@ import type {
   OoxmlBuildContext,
 } from './ooxmlContext.internal';
 import {
+  MIN_NARROWED_WIDTH,
+  NS,
+  type ResolvedMargins,
+} from './ooxmlPageContext.internal';
+import {
   buildLineNumbersXml,
   buildWatermarkParagraphXml,
   isActiveWatermark,
-  MIN_NARROWED_WIDTH,
-  NS,
-} from './ooxmlStaticParts';
+} from './ooxmlReviewWalkers.internal';
 
 export type BuiltDocumentSections = Readonly<{
   bodyChildMainBlockIndices: Array<number | null>;
@@ -55,9 +64,7 @@ const injectSectPrIntoParagraph = (
         if (ch === '>' || ch === ' ') {
           const selfEnd = xmlStr.indexOf('>', nextOpen);
 
-          if (selfEnd !== -1 && xmlStr[selfEnd - 1] !== '/') {
-            depth += 1;
-          }
+          if (selfEnd !== -1 && xmlStr[selfEnd - 1] !== '/') depth += 1;
         }
         cursor = nextOpen + 6;
       } else {
@@ -89,6 +96,30 @@ const injectSectPrIntoParagraph = (
   );
 };
 
+const buildPageSizeAndMarginsXml = (
+  pageWidth: number,
+  pageHeight: number,
+  orientation: 'landscape' | 'portrait',
+  margins: ResolvedMargins,
+  lineNumbers: BuildOoxmlOptions['lineNumbers']
+): XmlChild[] => [
+  el('w:pgSz', {
+    'w:h': pageHeight,
+    'w:orient': orientation,
+    'w:w': pageWidth,
+  }),
+  el('w:pgMar', {
+    'w:bottom': margins.bottom,
+    'w:footer': margins.footer,
+    'w:gutter': margins.gutter,
+    'w:header': margins.header,
+    'w:left': margins.left,
+    'w:right': margins.right,
+    'w:top': margins.top,
+  }),
+  buildLineNumbersXml(lineNumbers),
+];
+
 export const buildDocumentAndSections = (
   ctx: OoxmlBuildContext,
   compiled: CompiledDocxDocument,
@@ -110,21 +141,20 @@ export const buildDocumentAndSections = (
     }
   );
   const bodyContent = bodyBlocksXml.length > 0 ? bodyBlocksXml : [el('w:p')];
-  if (bodyBlocksXml.length === 0) {
-    bodyChildMainBlockIndices.push(null);
-  }
+
+  if (bodyBlocksXml.length === 0) bodyChildMainBlockIndices.push(null);
 
   const headerFooterParts = new Map<string, string>();
   const storyPartRelByKey = new Map<string, string>();
   let nextHeaderIndex = 1;
   let nextFooterIndex = options.pageNumber ? 2 : 1;
-
   const activeWatermark = isActiveWatermark(options.watermark)
     ? options.watermark
     : undefined;
   let watermarkShapeCount = 0;
-  const buildHeaderFooterXml = (
-    rootTag: 'w:ftr' | 'w:hdr',
+
+  const registerHeaderFooterPart = (
+    kind: 'footer' | 'header',
     partFileName: string,
     blocks: readonly CompiledBlock[],
     sectionWidthTwips: number
@@ -136,31 +166,47 @@ export const buildDocumentAndSections = (
     });
 
     // Word draws a watermark from every header part, so each one carries it.
-    if (rootTag === 'w:hdr' && activeWatermark) {
+    if (kind === 'header' && activeWatermark) {
       watermarkShapeCount += 1;
       storyBlocksXml.unshift(
         buildWatermarkParagraphXml(activeWatermark, watermarkShapeCount)
       );
     }
 
-    return xmlDocument(
-      el(
-        rootTag,
-        {
-          'xmlns:a': NS.a,
-          'xmlns:m': NS.m,
-          'xmlns:o': NS.o,
-          'xmlns:pic': NS.pic,
-          'xmlns:r': NS.r,
-          'xmlns:v': NS.v,
-          'xmlns:ve': NS.ve,
-          'xmlns:w': NS.w,
-          'xmlns:w10': NS.w10,
-          'xmlns:wp': NS.wp,
-        },
-        storyBlocksXml.length > 0 ? storyBlocksXml : [el('w:p')]
+    headerFooterParts.set(
+      `word/${partFileName}`,
+      xmlDocument(
+        el(
+          kind === 'header' ? 'w:hdr' : 'w:ftr',
+          {
+            'xmlns:a': NS.a,
+            'xmlns:m': NS.m,
+            'xmlns:o': NS.o,
+            'xmlns:pic': NS.pic,
+            'xmlns:r': NS.r,
+            'xmlns:v': NS.v,
+            'xmlns:ve': NS.ve,
+            'xmlns:w': NS.w,
+            'xmlns:w10': NS.w10,
+            'xmlns:wp': NS.wp,
+          },
+          storyBlocksXml.length > 0 ? storyBlocksXml : [el('w:p')]
+        )
       )
     );
+    const relId = ctx.addRel(
+      'document',
+      kind === 'header' ? NS.headers : NS.footers,
+      partFileName,
+      'Internal'
+    );
+
+    ctx.extraOverrides.push({
+      contentType: `application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}+xml`,
+      partName: `/word/${partFileName}`,
+    });
+
+    return relId;
   };
 
   const ensureStoryHeaderFooterRel = (
@@ -184,28 +230,13 @@ export const buildDocumentAndSections = (
       partFileName = `footer${nextFooterIndex}.xml`;
       nextFooterIndex += 1;
     }
-    const xml = buildHeaderFooterXml(
-      kind === 'header' ? 'w:hdr' : 'w:ftr',
+    const relId = registerHeaderFooterPart(
+      kind,
       partFileName,
       blocks,
       sectionWidthTwips
     );
 
-    headerFooterParts.set(`word/${partFileName}`, xml);
-    const relId = ctx.addRel(
-      'document',
-      kind === 'header' ? NS.headers : NS.footers,
-      partFileName,
-      'Internal'
-    );
-
-    ctx.extraOverrides.push({
-      contentType:
-        kind === 'header'
-          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml'
-          : 'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml',
-      partName: `/word/${partFileName}`,
-    });
     storyPartRelByKey.set(cacheKey, relId);
 
     return relId;
@@ -216,24 +247,12 @@ export const buildDocumentAndSections = (
     sectionWidthTwips: number
   ): string | undefined => {
     if (!activeWatermark) return undefined;
-    if (watermarkHeaderRelId) return watermarkHeaderRelId;
-    const partFileName = 'headerWatermark.xml';
-
-    headerFooterParts.set(
-      `word/${partFileName}`,
-      buildHeaderFooterXml('w:hdr', partFileName, [], sectionWidthTwips)
+    watermarkHeaderRelId ??= registerHeaderFooterPart(
+      'header',
+      'headerWatermark.xml',
+      [],
+      sectionWidthTwips
     );
-    watermarkHeaderRelId = ctx.addRel(
-      'document',
-      NS.headers,
-      partFileName,
-      'Internal'
-    );
-    ctx.extraOverrides.push({
-      contentType:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml',
-      partName: `/word/${partFileName}`,
-    });
 
     return watermarkHeaderRelId;
   };
@@ -243,80 +262,58 @@ export const buildDocumentAndSections = (
       MIN_NARROWED_WIDTH,
       section.pageWidth - section.margins.left - section.margins.right
     );
-    const headerRefs: Array<XmlRaw | null> = [];
-    const footerRefs: Array<XmlRaw | null> = [];
+    const headerRefs: XmlChild[] = [];
+    const footerRefs: XmlChild[] = [];
 
     for (const slot of ['default', 'first', 'even'] as const) {
       const hRoot = section.headerRoots?.[slot];
-
       const slotShown =
         slot === 'default' ||
         (slot === 'first' && section.differentFirstPage) ||
         (slot === 'even' && ctx.hasEvenHeaderOrFooter);
-      const relId = hRoot
+      const hRelId = hRoot
         ? ensureStoryHeaderFooterRel('header', hRoot, sectionContentWidth)
         : slotShown
           ? ensureWatermarkHeaderRelId(sectionContentWidth)
           : undefined;
 
-      if (relId) {
+      if (hRelId) {
         headerRefs.push(
-          el('w:headerReference', { 'r:id': relId, 'w:type': slot })
+          el('w:headerReference', { 'r:id': hRelId, 'w:type': slot })
         );
       }
       const fRoot = section.footerRoots?.[slot];
+      const fRelId = fRoot
+        ? ensureStoryHeaderFooterRel('footer', fRoot, sectionContentWidth)
+        : undefined;
 
-      if (fRoot) {
-        const storyFooterRelId = ensureStoryHeaderFooterRel(
-          'footer',
-          fRoot,
-          sectionContentWidth
-        );
-
-        if (storyFooterRelId) {
-          footerRefs.push(
-            el('w:footerReference', {
-              'r:id': storyFooterRelId,
-              'w:type': slot,
-            })
-          );
-        }
-      }
-    }
-    if (!section.footerRoots?.default) {
-      const genFooterRelId = ctx.ensureGeneratedFooterRelId();
-
-      if (genFooterRelId) {
+      if (fRelId) {
         footerRefs.push(
-          el('w:footerReference', {
-            'r:id': genFooterRelId,
-            'w:type': 'default',
-          })
+          el('w:footerReference', { 'r:id': fRelId, 'w:type': slot })
         );
       }
     }
+    const genFooterRelId = !section.footerRoots?.default
+      ? ctx.ensureGeneratedFooterRelId()
+      : undefined;
 
-    const hasTitlePg = Boolean(section.differentFirstPage);
+    if (genFooterRelId) {
+      footerRefs.push(
+        el('w:footerReference', { 'r:id': genFooterRelId, 'w:type': 'default' })
+      );
+    }
 
     return el('w:sectPr', undefined, [
       ...headerRefs,
       ...footerRefs,
       section.breakType ? el('w:type', { 'w:val': section.breakType }) : null,
-      el('w:pgSz', {
-        'w:h': section.pageHeight,
-        'w:orient': section.orientation,
-        'w:w': section.pageWidth,
-      }),
-      el('w:pgMar', {
-        'w:bottom': section.margins.bottom,
-        'w:footer': section.margins.footer,
-        'w:gutter': section.margins.gutter,
-        'w:header': section.margins.header,
-        'w:left': section.margins.left,
-        'w:right': section.margins.right,
-        'w:top': section.margins.top,
-      }),
-      buildLineNumbersXml(options.lineNumbers),
+      ...buildPageSizeAndMarginsXml(
+        section.pageWidth,
+        section.pageHeight,
+        section.orientation,
+        section.margins,
+        options.lineNumbers
+      ),
       section.pageNumbering?.startAt !== undefined
         ? el('w:pgNumType', { 'w:start': section.pageNumbering.startAt })
         : null,
@@ -329,13 +326,12 @@ export const buildDocumentAndSections = (
               : {}),
           })
         : null,
-      hasTitlePg ? el('w:titlePg') : null,
+      section.differentFirstPage ? el('w:titlePg') : null,
     ]);
   };
 
   let finalBodyContent: XmlRaw[] = bodyContent;
   let sectPr: XmlRaw;
-
   const { resolvedSections } = ctx;
   const lastResolvedSection = resolvedSections?.at(-1);
 
@@ -343,7 +339,6 @@ export const buildDocumentAndSections = (
     const nonFinalSections = resolvedSections.slice(0, -1);
 
     sectPr = buildSectionPrXml(lastResolvedSection);
-
     if (nonFinalSections.length > 0) {
       finalBodyContent = [...bodyContent];
       const nextMainBlockIndices = [...bodyChildMainBlockIndices];
@@ -356,45 +351,36 @@ export const buildDocumentAndSections = (
         for (let i = 0; i < nextMainBlockIndices.length; i += 1) {
           const blockIdx = nextMainBlockIndices[i];
 
-          if (blockIdx !== null && blockIdx <= targetBlockIdx) {
-            lastChildIdx = i;
-          }
+          if (blockIdx !== null && blockIdx <= targetBlockIdx) lastChildIdx = i;
         }
         const sectionPrXml = buildSectionPrXml(section);
-        const targetBodyChild =
-          lastChildIdx >= 0 ? finalBodyContent[lastChildIdx] : undefined;
+        const patched =
+          lastChildIdx >= 0
+            ? injectSectPrIntoParagraph(
+                finalBodyContent[lastChildIdx],
+                sectionPrXml
+              )
+            : null;
 
-        if (targetBodyChild) {
-          const patched = injectSectPrIntoParagraph(
-            targetBodyChild,
-            sectionPrXml
-          );
+        if (patched) {
+          finalBodyContent[lastChildIdx] = patched;
+        } else {
+          let insertPos = lastChildIdx >= 0 ? lastChildIdx + 1 : insertedOffset;
 
-          if (patched) {
-            finalBodyContent[lastChildIdx] = patched;
-          } else {
-            const hostP = el('w:p', undefined, [
-              el('w:pPr', undefined, [sectionPrXml]),
-            ]);
-            let insertPos = lastChildIdx + 1;
-
+          if (lastChildIdx >= 0) {
             while (
               insertPos < nextMainBlockIndices.length &&
               nextMainBlockIndices[insertPos] === null
             ) {
               insertPos += 1;
             }
-            finalBodyContent.splice(insertPos, 0, hostP);
-            nextMainBlockIndices.splice(insertPos, 0, null);
-            insertedOffset += 1;
           }
-        } else {
-          const hostP = el('w:p', undefined, [
-            el('w:pPr', undefined, [sectionPrXml]),
-          ]);
-
-          finalBodyContent.splice(insertedOffset, 0, hostP);
-          nextMainBlockIndices.splice(insertedOffset, 0, null);
+          finalBodyContent.splice(
+            insertPos,
+            0,
+            el('w:p', undefined, [el('w:pPr', undefined, [sectionPrXml])])
+          );
+          nextMainBlockIndices.splice(insertPos, 0, null);
           insertedOffset += 1;
         }
       }
@@ -405,6 +391,7 @@ export const buildDocumentAndSections = (
     const watermarkRelId = ensureWatermarkHeaderRelId(
       ctx.pageWidth - ctx.margins.left - ctx.margins.right
     );
+    const genFooterRelId = ctx.ensureGeneratedFooterRelId();
 
     sectPr = el('w:sectPr', undefined, [
       watermarkRelId
@@ -413,55 +400,45 @@ export const buildDocumentAndSections = (
             'w:type': 'default',
           })
         : null,
-      ctx.ensureGeneratedFooterRelId()
+      genFooterRelId
         ? el('w:footerReference', {
-            'r:id': ctx.ensureGeneratedFooterRelId(),
+            'r:id': genFooterRelId,
             'w:type': 'default',
           })
         : null,
-      el('w:pgSz', {
-        'w:h': ctx.pageHeight,
-        'w:orient': ctx.orientation,
-        'w:w': ctx.pageWidth,
-      }),
-      el('w:pgMar', {
-        'w:bottom': ctx.margins.bottom,
-        'w:footer': ctx.margins.footer,
-        'w:gutter': ctx.margins.gutter,
-        'w:header': ctx.margins.header,
-        'w:left': ctx.margins.left,
-        'w:right': ctx.margins.right,
-        'w:top': ctx.margins.top,
-      }),
-      buildLineNumbersXml(options.lineNumbers),
+      ...buildPageSizeAndMarginsXml(
+        ctx.pageWidth,
+        ctx.pageHeight,
+        ctx.orientation,
+        ctx.margins,
+        options.lineNumbers
+      ),
     ]);
   }
 
-  const documentXml = xmlDocument(
-    el(
-      'w:document',
-      {
-        'xmlns:a': NS.a,
-        'xmlns:cdr': NS.cdr,
-        'xmlns:m': NS.m,
-        'xmlns:o': NS.o,
-        'xmlns:pic': NS.pic,
-        'xmlns:r': NS.r,
-        'xmlns:v': NS.v,
-        'xmlns:ve': NS.ve,
-        'xmlns:vt': NS.vt,
-        'xmlns:w': NS.w,
-        'xmlns:w10': NS.w10,
-        'xmlns:wne': NS.wne,
-        'xmlns:wp': NS.wp,
-      },
-      [el('w:body', undefined, [...finalBodyContent, sectPr])]
-    )
-  );
-
   return {
     bodyChildMainBlockIndices,
-    documentXml,
+    documentXml: xmlDocument(
+      el(
+        'w:document',
+        {
+          'xmlns:a': NS.a,
+          'xmlns:cdr': NS.cdr,
+          'xmlns:m': NS.m,
+          'xmlns:o': NS.o,
+          'xmlns:pic': NS.pic,
+          'xmlns:r': NS.r,
+          'xmlns:v': NS.v,
+          'xmlns:ve': NS.ve,
+          'xmlns:vt': NS.vt,
+          'xmlns:w': NS.w,
+          'xmlns:w10': NS.w10,
+          'xmlns:wne': NS.wne,
+          'xmlns:wp': NS.wp,
+        },
+        [el('w:body', undefined, [...finalBodyContent, sectPr])]
+      )
+    ),
     headerFooterParts,
   };
 };

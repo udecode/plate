@@ -10,258 +10,36 @@ import {
   type Path,
   rangeEdges,
 } from '../../../core';
-import type {
-  DocxBlockProps,
-  DocxRunMarks,
-  PluginReference,
-} from '../../internal/docxMappingTypes.internal';
+import type { PluginReference } from '../../internal/docxMappingTypes.internal';
 import {
-  type ListElement,
   type ListStyleScheme,
   getDocumentListOrdinal,
-  resolveElementListStyle,
 } from '../../internal/listAndTableHelpers.internal';
 import {
-  type EditorDocumentValue,
-  type EditorStateSchemaApi,
   type CompiledEditorSchema,
   createDetachedEditorSchema,
+  createPluginFormatOperationContext,
+  type EditorDocumentValue,
+  type EditorStateSchemaApi,
   getCompiledEditorSchema,
+  getCompiledPlateModel,
+  getEditorRuntimeOwner,
+  getPlateDecorationSources,
+  getPlateRuntime,
   getReaderRange,
   MAIN_ROOT_KEY,
   projectEditorView,
-  getCompiledPlateModel,
-  getPlateRuntime,
-  getPlateDecorationSources,
-  getEditorRuntimeOwner,
-  createPluginFormatOperationContext,
 } from '../../internal/plateAdapter.internal';
 import type { DocxDiagnostic } from '../../internal/types';
 import type {
   ChildrenLocation,
-  CollectedDocxFormats,
-  DocxListItem,
   MainBlockRenderRecord,
   NodeLocation,
-  PendingInline,
 } from './compileAstTypes';
+import type { CollectedDocxFormats } from './compileFormatRegistry';
+import { indexStoryTree } from './compileStoryHelpers';
 import type { ReviewProjection, ReviewRun } from './reviewProjection';
-import type { DocxExportStyles, DocxRunStyle } from './styles';
-
-export const resolveSyntaxStyle = (
-  className: string,
-  syntax: Readonly<Record<string, DocxRunStyle>> | undefined
-): DocxRunStyle | undefined => {
-  if (!syntax) return undefined;
-  const rawTokens = className
-    .split(/\s+/u)
-    .map((token) => token.trim())
-    .filter((token) => token.length > 0);
-
-  if (rawTokens.length === 0) return undefined;
-  const stripped = rawTokens.map((token) =>
-    token.startsWith('hljs-') ? token.slice(5) : token
-  );
-
-  // Highest specificity: full dot-joined compound tokens first, then single tokens.
-  const candidates: string[] = [];
-
-  if (stripped.length > 1) {
-    candidates.push(stripped.join('.'));
-    candidates.push(rawTokens.join('.'));
-    for (let i = 0; i < stripped.length - 1; i += 1) {
-      candidates.push(`${stripped[i]}.${stripped[i + 1]}`);
-    }
-  }
-  for (let i = stripped.length - 1; i >= 0; i -= 1) {
-    candidates.push(stripped[i]);
-    if (rawTokens[i] !== stripped[i]) candidates.push(rawTokens[i]);
-  }
-
-  for (const key of candidates) {
-    const style = syntax[key];
-
-    if (style) return style;
-  }
-
-  return undefined;
-};
-
-export const listItemOf = (
-  listInstalled: boolean,
-  ordinal: () => number,
-  element: ElementNode,
-  list: DocxListItem['list'],
-  defaultLevelStyles?: ListStyleScheme
-): DocxListItem | undefined => {
-  if (!listInstalled) return undefined;
-  const listElement = element as ListElement;
-  const base = {
-    level: Math.max(0, (listElement.indent ?? 1) - 1),
-    levels: listElement.listLevels,
-    list,
-  };
-  const explicitStyle =
-    typeof listElement.listStyle === 'string' &&
-    listElement.listStyle.length > 0
-      ? listElement.listStyle
-      : undefined;
-
-  switch (listElement.listType) {
-    case 'bulleted': {
-      return {
-        ...base,
-        marker: {
-          ...(explicitStyle !== undefined ? { explicitStyle } : {}),
-          kind: 'bulleted',
-          style:
-            resolveElementListStyle(listElement, defaultLevelStyles) ?? 'disc',
-        },
-      };
-    }
-    case 'numbered': {
-      return {
-        ...base,
-        marker: {
-          ...(explicitStyle !== undefined ? { explicitStyle } : {}),
-          kind: 'numbered',
-          number: ordinal(),
-          restart: listElement.listRestart !== undefined,
-          style:
-            resolveElementListStyle(listElement, defaultLevelStyles) ??
-            'decimal',
-        },
-      };
-    }
-    case 'task': {
-      return {
-        ...base,
-        marker: {
-          checked: listElement.checked === true,
-          kind: 'task',
-          strikethrough: listElement.listStyle !== 'no-strikethrough',
-        },
-      };
-    }
-    default: {
-      return undefined;
-    }
-  }
-};
-
-export const mergeMarks = (
-  base: DocxRunMarks | undefined,
-  extra: DocxRunMarks | undefined
-): DocxRunMarks | undefined => {
-  if (!base) return extra;
-  if (!extra) return base;
-
-  return { ...base, ...extra };
-};
-
-export const mergeBlockProps = (
-  target: DocxBlockProps,
-  extra: DocxBlockProps | null
-): DocxBlockProps => {
-  if (!extra) return target;
-
-  return {
-    ...target,
-    ...(extra.align !== undefined ? { align: extra.align } : {}),
-    ...(extra.bookmark !== undefined ? { bookmark: extra.bookmark } : {}),
-    ...(extra.firstLineIndentPx !== undefined
-      ? { firstLineIndentPx: extra.firstLineIndentPx }
-      : {}),
-    ...(extra.indentEndPx !== undefined
-      ? { indentEndPx: extra.indentEndPx }
-      : {}),
-    ...(extra.indentPx !== undefined ? { indentPx: extra.indentPx } : {}),
-    ...(extra.keepLines !== undefined ? { keepLines: extra.keepLines } : {}),
-    ...(extra.keepNext !== undefined ? { keepNext: extra.keepNext } : {}),
-    ...(extra.lineHeight !== undefined ? { lineHeight: extra.lineHeight } : {}),
-    ...(extra.pageBreakAfter !== undefined
-      ? { pageBreakAfter: extra.pageBreakAfter }
-      : {}),
-    ...(extra.pageBreakBefore !== undefined
-      ? { pageBreakBefore: extra.pageBreakBefore }
-      : {}),
-    ...(extra.spaceAfterPx !== undefined
-      ? { spaceAfterPx: extra.spaceAfterPx }
-      : {}),
-    ...(extra.spaceBeforePx !== undefined
-      ? { spaceBeforePx: extra.spaceBeforePx }
-      : {}),
-    ...(extra.tabStops !== undefined ? { tabStops: extra.tabStops } : {}),
-    ...(extra.widowControl !== undefined
-      ? { widowControl: extra.widowControl }
-      : {}),
-  };
-};
-
-export const mergeInlineMarks = (
-  inlines: PendingInline[],
-  marks: DocxRunMarks
-): PendingInline[] =>
-  inlines.map((inline) => {
-    if (inline.kind === 'text') {
-      return { ...inline, marks: mergeMarks(marks, inline.marks) };
-    }
-    if (inline.kind === 'link') {
-      return { ...inline, children: mergeInlineMarks(inline.children, marks) };
-    }
-
-    return inline;
-  });
-
-export const attachReviewRunToInlines = (
-  inlines: PendingInline[],
-  reviewRun: ReviewRun
-): PendingInline[] =>
-  inlines.map((inline) => {
-    if (
-      inline.kind === 'text' ||
-      inline.kind === 'inlineEquation' ||
-      inline.kind === 'lineBreak' ||
-      inline.kind === 'inlineImage' ||
-      inline.kind === 'footnoteReference' ||
-      inline.kind === 'wordField' ||
-      inline.kind === 'mention'
-    ) {
-      return inline.reviewRun ? inline : { ...inline, reviewRun };
-    }
-    if (inline.kind === 'link') {
-      return {
-        ...inline,
-        children: attachReviewRunToInlines(inline.children, reviewRun),
-      };
-    }
-
-    return inline;
-  });
-
-export const indexStoryTree = (
-  nodes: readonly Descendant[],
-  root: string,
-  parentPath: Path,
-  nodeLocations: WeakMap<object, NodeLocation>,
-  childrenLocations: WeakMap<readonly Descendant[], ChildrenLocation>
-) => {
-  childrenLocations.set(nodes, { parentPath, root });
-  nodes.forEach((node, index) => {
-    const path = [...parentPath, index];
-
-    nodeLocations.set(node, { path, root });
-    if (isElementNode(node)) {
-      indexStoryTree(
-        node.children,
-        root,
-        path,
-        nodeLocations,
-        childrenLocations
-      );
-    }
-  });
-};
+import type { DocxExportStyles } from './styles';
 
 export type DecorationSlice = Readonly<{
   className: string;

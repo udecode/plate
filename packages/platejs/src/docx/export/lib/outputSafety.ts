@@ -180,6 +180,15 @@ export type DocxBlobSource = Readonly<{
   ): Promise<Uint8Array | null>;
 }>;
 
+const imageFail = (
+  reason: string,
+  unsafeScript = false
+): DocxImageResolution => ({
+  ok: false,
+  reason,
+  unsafeScript,
+});
+
 /**
  * Resolve an image URL or data URL into embedded Word raster bytes, enforcing
  * URL safety and `allowRemoteImages`.
@@ -200,14 +209,12 @@ export const resolveDocxImage = async (
   const decision = decideUrl('image', source);
 
   if (!decision.ok) {
-    return {
-      ok: false,
-      reason:
-        decision.reason === 'empty'
-          ? 'it has no source'
-          : 'its source is unsafe or malformed',
-      unsafeScript: isScriptUrl(source),
-    };
+    return imageFail(
+      decision.reason === 'empty'
+        ? 'it has no source'
+        : 'its source is unsafe or malformed',
+      isScriptUrl(source)
+    );
   }
 
   let bytes: Uint8Array | null = null;
@@ -220,74 +227,43 @@ export const resolveDocxImage = async (
     }
   } else if (/^https?:/iu.test(decision.url)) {
     if (!allowRemoteImages) {
-      return {
-        ok: false,
-        reason: 'remote images are fetched only with allowRemoteImages',
-        unsafeScript: false,
-      };
+      return imageFail('remote images are fetched only with allowRemoteImages');
     }
     bytes = await fetchSafeRemoteDocxImage(decision.url, signal);
     throwIfDocxAborted(signal);
-    if (!bytes) {
-      return {
-        ok: false,
-        reason: 'its remote source could not be fetched',
-        unsafeScript: false,
-      };
-    }
+    if (!bytes) return imageFail('its remote source could not be fetched');
   } else if (isCanonicalBlobUri(decision.url) && blobs) {
     try {
       bytes = await blobs.read(decision.url, { signal });
       throwIfDocxAborted(signal);
       if (!bytes) {
-        return {
-          ok: false,
-          reason: 'its blob source could not be found in the blob store',
-          unsafeScript: false,
-        };
+        return imageFail(
+          'its blob source could not be found in the blob store'
+        );
       }
     } catch {
       if (signal?.aborted) throwIfDocxAborted(signal);
 
-      return {
-        ok: false,
-        reason: 'its blob source could not be read from the blob store',
-        unsafeScript: false,
-      };
+      return imageFail('its blob source could not be read from the blob store');
     }
   } else {
-    return {
-      ok: false,
-      reason: 'a relative or blob source has no file to embed',
-      unsafeScript: false,
-    };
+    return imageFail('a relative or blob source has no file to embed');
   }
 
   if (!bytes || bytes.length === 0) {
-    return {
-      ok: false,
-      reason: 'Word cannot display its format',
-      unsafeScript: false,
-    };
+    return imageFail('Word cannot display its format');
   }
 
   const mimeType = detectRasterType(bytes);
   const extension = mimeType ? WORD_RASTER_EXTENSIONS.get(mimeType) : undefined;
 
   if (!mimeType || !extension) {
-    return {
-      ok: false,
-      reason: 'Word cannot display its format',
-      unsafeScript: false,
-    };
+    return imageFail('Word cannot display its format');
   }
 
   const { height, width } = getImageDimensions(bytes);
 
-  return {
-    image: { bytes, extension, height, mimeType, width },
-    ok: true,
-  };
+  return { image: { bytes, extension, height, mimeType, width }, ok: true };
 };
 
 export type DocxLinkResolution =
@@ -362,13 +338,13 @@ const findNonReviewDisclosureLeak = (
     const isDeclaredStory =
       part === pkg.mainDocumentPart ||
       (ct !== undefined && STORY_CONTENT_TYPE_PATTERN.test(ct));
+    const lower = part.toLowerCase();
 
-    if (!isDeclaredStory && !part.toLowerCase().endsWith('.xml')) {
-      continue;
-    }
     if (
       !isDeclaredStory &&
-      (part === '[Content_Types].xml' || part.toLowerCase().endsWith('.rels'))
+      (!lower.endsWith('.xml') ||
+        part === '[Content_Types].xml' ||
+        lower.endsWith('.rels'))
     ) {
       continue;
     }
@@ -384,12 +360,15 @@ const findNonReviewDisclosureLeak = (
       continue;
     }
 
-    const isStoryRoot =
-      isDeclaredStory ||
-      (isWordElement(doc.root, doc.root.local) &&
-        STORY_ROOT_LOCALS.has(doc.root.local));
-
-    if (!isStoryRoot) continue;
+    if (
+      !isDeclaredStory &&
+      !(
+        isWordElement(doc.root, doc.root.local) &&
+        STORY_ROOT_LOCALS.has(doc.root.local)
+      )
+    ) {
+      continue;
+    }
 
     for (const el of xmlElements(doc)) {
       if (!isWordElement(el, el.local)) continue;
@@ -424,6 +403,17 @@ const findNonReviewDisclosureLeak = (
   return null;
 };
 
+const withheldPackageDiagnostic = (
+  detail: string,
+  part?: string
+): DocxErrorDiagnostic =>
+  Object.freeze({
+    code: 'invalid-package' as const,
+    message: `The generated DOCX was withheld because ${detail}.`,
+    part,
+    severity: 'error' as const,
+  });
+
 /**
  * Check written output against the same passive vocabulary that admits a
  * retained source, and enforce non-review disclosure safety so no active,
@@ -442,20 +432,15 @@ export const checkDocxOutput = async (
     violations = findDocxSourceViolations(pkg);
   } catch (error) {
     if (error instanceof DocxPackageError) return error.diagnostic;
-
     throw error;
   }
   const [violation] = violations;
 
   if (violation) {
-    return Object.freeze({
-      code: 'invalid-package' as const,
-      message: `The generated DOCX was withheld because ${describeDocxSourceViolation(
-        violation
-      )}.`,
-      part: violation.part,
-      severity: 'error' as const,
-    });
+    return withheldPackageDiagnostic(
+      describeDocxSourceViolation(violation),
+      violation.part
+    );
   }
 
   if (
@@ -464,14 +449,7 @@ export const checkDocxOutput = async (
   ) {
     const leak = findNonReviewDisclosureLeak(pkg);
 
-    if (leak) {
-      return Object.freeze({
-        code: 'invalid-package' as const,
-        message: `The generated DOCX was withheld because ${leak.detail}.`,
-        part: leak.part,
-        severity: 'error' as const,
-      });
-    }
+    if (leak) return withheldPackageDiagnostic(leak.detail, leak.part);
   }
 
   return null;
