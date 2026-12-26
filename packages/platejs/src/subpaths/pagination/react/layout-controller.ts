@@ -921,7 +921,6 @@ export function attachPaginationController(
       ? null
       : extractDirtyTopLevelIndicesFromCommit(commit, activeRoot);
     const touchesAsyncWidget =
-      hasTableRef.current ||
       lengthChanged ||
       !dirty ||
       dirty.length === 0 ||
