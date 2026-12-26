@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/3b3799d1db55c0e6dd3350b9d3c7cf929917f220/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Fix focus detection in closed Shadow DOM hosts, nested controls, and custom caret overlays ([`da00095`](https://github.com/udecode/plate/commit/da000953a19008f450eae37df7b82b42fe6c5c6d))\n- Fix owned block-void widget content classification inside foreign widget surfaces\n- Preserve pagination page gaps and virtualized block positioning across DOM redraws and selection highlight changes\n- Fix cross-realm pointer drag checks and multi-root decorator refresh targeting\n\n- Enforce `access: 'none'` grants in `syncDecide` and prevent `suggest` actions from overwriting document prose via `previewDocuments` when step replay is unavailable. ([`273e6c7`](https://github.com/udecode/plate/commit/273e6c76e3eb340d02048fcf2d6bf909c8b763d8))\n- Refresh stampless external-store snapshots on subscribe attachment, subscribe `usePageBox({ pageIndex: 'active' })` to selection changes, ignore unrelated sibling scroll events in `usePageBox`, preserve existing `EditorRoot` presentation bindings across sibling roots, and guard `useWorkspaceQuery` against stale async responses and circular or `BigInt` query specs.\n\n[`v54.0.0-beta.170...v54.0.0-beta.171`](https://github.com/udecode/plate/compare/v54.0.0-beta.170...v54.0.0-beta.171) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-26",
+    "packageTag": "platejs@54.0.0-beta.171",
+    "tag": "v54.0.0-beta.171",
+    "title": "v54.0.0-beta.171",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5590",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.171"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/f4c4ae43006f73a321f3a5bbe9df91357b30c074/packages/platejs/CHANGELOG.md",
     "content": "`@platejs/cli`\n\n### Bug Fixes\n\n- Refine `v53-to-v54` `<Plate>` child classification for control containers, HTML/conditional controls, and custom `*Editor` surfaces; add deterministic rewrites for `exportToDocx`, `serializeMd`, `deserializeMd`, `TRange` (preserving DOM global `Range` via `Range as TRange`), `jsx` from `@platejs/test-utils`, `isDefined`, and `CreatePlateEditorOptions`; emit `v53-plugin-builder-shape`, `platejs-version-unbumped` (persisting across reruns and auto-bumping once residual legacy imports are gone), `.overrideEditor`, and editor property/history diagnostics (`editor-children-removed`, `editor-selection-removed`, `editor-history-removed`, scoped to Plate files and `*editor` receivers); and emit manual diagnostics for removed v53 exports (`KEYS`, `NodeApi`/`ElementApi`/`TextApi`/`PathApi`/`RangeApi`, `withHOC`, `TPlateEditor`, `H1Plugin`-`H6Plugin`, `CodeLinePlugin`, and `TableCellHeaderPlugin`). ([`9179ca6`](https://github.com/udecode/plate/commit/9179ca6a654e162342c409486fff9e8f830638e2))\n\n[`v54.0.0-beta.169...v54.0.0-beta.170`](https://github.com/udecode/plate/compare/v54.0.0-beta.169...v54.0.0-beta.170) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
