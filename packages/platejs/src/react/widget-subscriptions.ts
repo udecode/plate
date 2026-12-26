@@ -30,13 +30,7 @@ import {
 const DEFAULT_NODE_PATH: Path = [0];
 const NON_STRUCTURAL_STEPS =
   /*#__PURE__*/
-  new Set([
-    'spliceText',
-    'setLeafMarks',
-    'setSelection',
-    'setMeta',
-    'recordOp',
-  ]);
+  new Set('spliceText setLeafMarks setSelection setMeta recordOp'.split(' '));
 
 export const getPluginInstance = (editor: Editor, key: string): unknown =>
   hasPlugin(editor, key)

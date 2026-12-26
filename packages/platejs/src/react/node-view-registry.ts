@@ -29,7 +29,7 @@ import {
   detachHiddenTableWrapper,
   nativeWidgetHostHooks,
 } from './content-hole';
-import { hasMatchingNodeWrapper } from './node-slots';
+import { hasMatchingNodeWrapper } from './legacy-configured';
 import {
   clearStaticFallbackNodes,
   syncNodeViewHost,
@@ -58,8 +58,9 @@ import { adaptUnknownWidget } from './unknown-widget';
 import { createPortalViewDispatcher } from './widget-subscriptions';
 import type { BoundWidgetConfig } from './widgets';
 
-function buildElementSpecFn(editor: Editor): NonNullable<DOMSpec['element']> {
-  return (elNode, path) => {
+const buildElementSpecFn =
+  (editor: Editor): NonNullable<DOMSpec['element']> =>
+  (elNode, path) => {
     const nv = findNodeViewEntry(editor.state.plugins, elNode.type, editor);
     const nvSpec =
       nv?.component && !nv.spec
@@ -101,7 +102,6 @@ function buildElementSpecFn(editor: Editor): NonNullable<DOMSpec['element']> {
       wrappers: spec.wrappers,
     };
   };
-}
 
 function isNodeViewWidgetElement(
   editor: Editor,
@@ -110,30 +110,27 @@ function isNodeViewWidgetElement(
 ): boolean {
   const regComp = facet(editor, componentFacet).get(nodeEl.type);
   const domSpec = componentDomSpec(regComp);
-  const needsFallback = (spec: ReturnType<typeof componentDomSpec>) => {
+  const needsFb = (spec: ReturnType<typeof componentDomSpec>) => {
     try {
       return spec?.({ editor, element: nodeEl, path: resolvedPath }) === null;
     } catch {
       return true;
     }
   };
-  if (needsFallback(domSpec)) return true;
-  const nvEntry = findNodeViewEntry(editor.state.plugins, nodeEl.type, editor);
-  if (nvEntry?.component && !nvEntry.spec) {
-    const nvSpec = componentDomSpec(nvEntry.component);
-    if (!nvSpec || needsFallback(nvSpec)) return true;
+  if (needsFb(domSpec)) return true;
+  const nv = findNodeViewEntry(editor.state.plugins, nodeEl.type, editor);
+  if (nv?.component && !nv.spec) {
+    const nvSpec = componentDomSpec(nv.component);
+    if (!nvSpec || needsFb(nvSpec)) return true;
   }
-  const renderAttrs = getPluginRender(editor.state.plugins, nodeEl.type)?.render
+  const ra = getPluginRender(editor.state.plugins, nodeEl.type)?.render
     ?.attributes;
   if (
     nodeEl.childRoots ||
     nodeEl.contentRoots ||
     (isValidReactComponent(regComp) && !domSpec) ||
     editOnly(facet(editor, editOnlyFacet), nodeEl.type, 'render') ||
-    Boolean(
-      renderAttrs &&
-      (typeof regComp !== 'string' || typeof renderAttrs === 'function')
-    ) ||
+    Boolean(ra && (typeof regComp !== 'string' || typeof ra === 'function')) ||
     facet(editor, editingRuleFacet).some(
       (r) => r.type === nodeEl.type && Boolean(r.selection)
     ) ||
@@ -155,31 +152,25 @@ function isNodeViewWidgetElement(
   );
 }
 
-const hasDynamicDomSpecComponent = (plugins: CompiledPlugins): boolean =>
-  [...plugins.getFacet(componentFacet).values()].some(componentDomSpec) ||
-  [...(getNodeViewFacetMap(plugins)?.values() ?? [])].some(
-    (e) => e.component && !e.spec && componentDomSpec(e.component)
-  );
-
 function mergeComponentsIntoWidgetMap(
   plugins: CompiledPlugins,
   schema: CompiledSchema,
   merged: Map<string, BoundWidgetConfig<any>>,
   components: Readonly<Record<string, ComponentType<any>>> | undefined
 ): void {
-  const staticRenders = plugins.getFacet(renderStaticFacet);
-  for (const [type, rawComp] of plugins.getFacet(componentFacet)) {
-    if (!isValidReactComponent(rawComp)) continue;
-    if (componentDomSpec(rawComp)) {
+  const statics = plugins.getFacet(renderStaticFacet);
+  for (const [type, raw] of plugins.getFacet(componentFacet)) {
+    if (!isValidReactComponent(raw)) continue;
+    if (componentDomSpec(raw)) {
       merged.delete(type);
       continue;
     }
-    const stat = staticRenders.get(type);
-    const renderStatic = stat?.render
-      ? (node: any, html: string) => stat.render(node, html, stat.options)
+    const st = statics.get(type);
+    const renderStatic = st?.render
+      ? (node: any, html: string) => st.render(node, html, st.options)
       : merged.get(type)?.renderStatic;
     merged.set(type, {
-      component: mountNodeViewComponent(rawComp),
+      component: mountNodeViewComponent(raw),
       eager: true,
       ...(renderStatic && { renderStatic }),
     });
@@ -194,7 +185,7 @@ function mergeComponentsIntoWidgetMap(
   }
 }
 
-function WrapDispatcher({
+const WrapDispatcher = ({
   children,
   editor,
   root,
@@ -202,8 +193,8 @@ function WrapDispatcher({
   readonly children?: ReactNode;
   readonly editor: Editor;
   readonly root?: string;
-}) {
-  return createElement(
+}) =>
+  createElement(
     PortalViewDispatcherContext.Provider,
     {
       value: useMemo(
@@ -213,9 +204,7 @@ function WrapDispatcher({
     },
     children
   );
-}
 
-/** Unified native React nodeView host adapter passed to `PlateView`. */
 export const nativeNodeViewHost = {
   DefaultPromotedWidget,
   WrapDispatcher,
@@ -226,7 +215,11 @@ export const nativeNodeViewHost = {
   clearStatic: clearStaticFallbackNodes,
   createPortalViewDispatcher,
   detachHiddenTableWrapper,
-  hasDynamicDomSpecRegistryComponent: hasDynamicDomSpecComponent,
+  hasDynamicDomSpecRegistryComponent: (plugins: CompiledPlugins): boolean =>
+    [...plugins.getFacet(componentFacet).values()].some(componentDomSpec) ||
+    [...(getNodeViewFacetMap(plugins)?.values() ?? [])].some(
+      (e) => e.component && !e.spec && componentDomSpec(e.component)
+    ),
   hasRegistryComponent: (
     editor: Editor,
     el: ElementNode,
@@ -246,39 +239,28 @@ export const nativeNodeViewHost = {
     hasUnknown: boolean,
     hasWrapNode: boolean,
     tableView?: TableViewHostLike
-  ): boolean | 'skip' => {
-    if (
-      tableView?.shouldSkipTableChildWidgetHole(
-        editor,
-        el,
-        path,
-        root,
-        hasTable
-      )
-    ) {
-      return 'skip';
-    }
-    return Boolean(
-      (hasUnknown && isUnknownPreservedElement(editor, el)) ||
-      (hasWrapNode && hasMatchingNodeWrapper(editor, el, path)) ||
-      isNodeViewWidgetElement(editor, el, path)
-    );
-  },
+  ): boolean | 'skip' =>
+    tableView?.shouldSkipTableChildWidgetHole(editor, el, path, root, hasTable)
+      ? 'skip'
+      : Boolean(
+          (hasUnknown && isUnknownPreservedElement(editor, el)) ||
+          (hasWrapNode && hasMatchingNodeWrapper(editor, el, path)) ||
+          isNodeViewWidgetElement(editor, el, path)
+        ),
   isRegistryWidgetElement: isNodeViewWidgetElement,
   mergeComponentsIntoWidgetMap,
-  ownsPlaceholder: (component: object) =>
-    ADAPTED_REGISTRY_WIDGETS.has(component),
+  ownsPlaceholder: (c: object) => ADAPTED_REGISTRY_WIDGETS.has(c),
   resolveFallbackWidget: (
-    activePlugins: CompiledPlugins,
+    plugins: CompiledPlugins,
     type: string,
     needsRegistry: boolean,
     hasRenderPlaceholder: boolean,
     editor?: Editor
   ) => {
-    const raw = activePlugins.getFacet(componentFacet).get(type);
+    const raw = plugins.getFacet(componentFacet).get(type);
     const comp = isValidReactComponent(raw)
       ? raw
-      : findNodeViewComp(activePlugins, type, editor);
+      : findNodeViewComp(plugins, type, editor);
     return comp
       ? mountNodeViewComponent(comp)
       : needsRegistry || hasRenderPlaceholder
@@ -289,20 +271,22 @@ export const nativeNodeViewHost = {
     el: HTMLElement,
     editor: Editor,
     root: string | undefined,
-    pointerDownInEditable: boolean,
-    syncSelectionToDOM: (() => void) | undefined
+    pointerDown: boolean,
+    syncSel: (() => void) | undefined
   ) => {
-    if (pointerDownInEditable || !isEditableFocusedElement(el)) return;
-    const sel = selectionGet(editor);
+    const sel =
+      !pointerDown && isEditableFocusedElement(el)
+        ? selectionGet(editor)
+        : null;
     if (
-      sel?.kind !== 'text' ||
-      normalizeRoot(sel.root) !== normalizeRoot(root) ||
-      (sel.anchor.offset === sel.focus.offset &&
-        pathEquals(sel.anchor.path, sel.focus.path))
+      sel?.kind === 'text' &&
+      normalizeRoot(sel.root) === normalizeRoot(root) &&
+      (sel.anchor.offset !== sel.focus.offset ||
+        !pathEquals(sel.anchor.path, sel.focus.path)) &&
+      !hasDOMSelectionInEl(el, true)
     ) {
-      return;
+      syncSel?.();
     }
-    if (!hasDOMSelectionInEl(el, true)) syncSelectionToDOM?.();
   },
   syncRegistryHost: syncNodeViewHost,
   widgetHost: nativeWidgetHostHooks,

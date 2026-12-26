@@ -33,6 +33,7 @@ import {
 import { highlights } from '../../../dom/options';
 import type { WidgetHoleInfo } from '../../../dom/types';
 import { editableChromeAdapter } from '../../../react/editable-chrome';
+import { ensureConfiguredBridge } from '../../../react/legacy-configured';
 import {
   type PageGapSnapshot,
   type PaginationViewportBridge,
@@ -42,12 +43,13 @@ import type { ViewSession } from '../../../react/plate-view';
 import {
   comparePoints,
   createHiddenBoundaryRegistry,
-  createInactiveSelectionStore,
-  EMPTY_STRUCTURAL_DECORATIONS,
+  type InactiveSelectionStore,
   normalizeRoot,
+  notifySetSafe,
   resolveNodePath,
   resolveNodeSelectionFocusElement,
   type StructuralDecorationSource,
+  subscribeSet,
   viewRangeDecorations,
 } from '../../../react/plate-view-shared';
 import { fullNodeViewHost } from '../../../react/table-view-feature';
@@ -62,6 +64,7 @@ import {
   createExternalRuntimeDecorationReader,
   createPlateRuntimeDecorateTextLeaf,
   DecoratedBlockPortal,
+  EMPTY_STRUCTURAL_DECORATIONS,
   observeDecorationSources,
   renderDecoratedLeaf,
   resolveDecorationSources,
@@ -147,6 +150,24 @@ function resolveCommitDirtyBlocks(
   if (blocks.size > 64) return null;
   return Array.from(blocks);
 }
+
+const createInactiveSelectionStore = (
+  hasSelection: () => boolean
+): InactiveSelectionStore => {
+  const ls = new Set<() => void>();
+  let visible = false;
+  return {
+    getSnapshot: () => visible,
+    hasSelection,
+    setVisible(next) {
+      if (visible !== next) {
+        visible = next;
+        notifySetSafe(ls);
+      }
+    },
+    subscribe: (l) => subscribeSet(ls, l),
+  };
+};
 
 function useDecorationOverlayState(session: ViewSession) {
   const compiledDecorationsRef = useRef<
@@ -816,6 +837,7 @@ const decorationsOverlayHost = {
 
 /** Opt-in `ViewFeature` enabling structural/runtime decorations, inactive selection overlays, external drop, and view-local UI. */
 export function decorations(): ViewFeature {
+  ensureConfiguredBridge();
   return {
     createHiddenBoundaryRegistry,
     mount: (view) => mountOverlays([externalDropOverlay], view),

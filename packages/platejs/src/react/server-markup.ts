@@ -52,20 +52,22 @@ export function renderInitialEditableHtml(
     () => predOpts
   );
   const tokens = new Map<Descendant, string>();
+  const hooks =
+    widgetMap.size || dynamic
+      ? {
+          ...preds,
+          externalTextLabels: props.externalTextLabels,
+          hasWidgets: () => true,
+          isWidgetElement: dynamic ? preds.isWidgetElement : undefined,
+          widgetTypes: () => types,
+        }
+      : undefined;
   return {
     __html: renderNodesBatchHtml(
       childrenGet(editor, root),
       0,
       rtDeco ? { ...domSpec, decorateTextLeaf: rtDeco } : domSpec,
-      widgetMap.size || dynamic
-        ? {
-            ...preds,
-            externalTextLabels: props.externalTextLabels,
-            hasWidgets: () => true,
-            isWidgetElement: dynamic ? preds.isWidgetElement : undefined,
-            widgetTypes: () => types,
-          }
-        : undefined,
+      hooks,
       (n) =>
         getOrInit(tokens, n, () => {
           const t = `ssr-${tokens.size}`;

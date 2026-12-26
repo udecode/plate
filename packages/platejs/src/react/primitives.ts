@@ -1,4 +1,14 @@
 export { type NavigationFlashTargetOptions } from './attributes';
+export { defineBlockView, defineMarkView } from './block-slots';
+export type {
+  BlockControlSlotProps,
+  BlockControlSlotSpec,
+  BlockSlotPosition,
+  BlockViewActivation,
+  BlockViewSpec,
+  DefineBlockViewFn,
+  DefineMarkViewFn,
+} from './contracts';
 export * from './container';
 export type { ContentHistoryReplayEvent } from './plate-view-shared';
 export {

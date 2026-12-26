@@ -10,7 +10,6 @@ import {
   type CompiledSchema,
   type Descendant,
   DOMHostPort,
-  type Editor,
   type ElementNode,
   isElementNode,
   isTextNode,
@@ -65,13 +64,11 @@ import type {
 import { useEditor } from './context';
 import {
   clearAttrs,
-  clearWidgetContentDOMLogicalParent,
   ContentBoundaryOwnerContext,
   ElementContext,
   EXPLICIT_CONTENT_BOUNDARY_DOMS,
   getDocumentSelection,
   HIDDEN_BOUNDARY_DETACH_COUNTS,
-  HIDDEN_BOUNDARY_RESTORE_INFO,
   type HiddenBoundaryEntry,
   HiddenBoundaryRegistryContext,
   linkWidgetContentDOM,
@@ -79,7 +76,6 @@ import {
   PortalReadOnlyContext,
   restoreDOMSelectionIfDisturbed,
   revealStaticHiddenContentDOM,
-  setElementDisplay,
   snapshotDOMSelectionInSubtree,
   syncAttr,
   syncAttrs,
@@ -106,60 +102,56 @@ export {
 };
 
 type LogicalEl = HTMLElement & { __edLogicalParent?: HTMLElement | null };
-
-const MEDIA_CAPTION_HOST_TYPES =
+const MEDIA_CAPTION_HOSTS =
   /*#__PURE__*/
   new Set(['image', 'video', 'audio', 'file', 'mediaEmbed']);
+const EMPTY_OWNER_PATH: Path = [];
+const HIDDEN_BOUNDARY_RESTORE_INFO =
+  /*#__PURE__*/
+  new WeakMap<
+    HTMLElement,
+    {
+      readonly nextSibling: ChildNode | null;
+      readonly parent: ParentNode;
+      readonly target?: HTMLElement;
+    }
+  >();
 
-function reinsertBeforeSibling(
-  parent: ParentNode,
-  target: Node,
-  nextSibling: ChildNode | null
-): void {
-  if (nextSibling?.parentNode === parent && 'before' in nextSibling) {
-    nextSibling.before(target);
-  } else {
-    parent.appendChild(target);
-  }
-}
+const reinsertBefore = (p: ParentNode, t: Node, n: ChildNode | null) =>
+  n?.parentNode === p && 'before' in n ? n.before(t) : p.appendChild(t);
 
-function getHiddenTableWrapper(contentDOM: HTMLElement): HTMLElement | null {
-  const rawParent = contentDOM.parentNode;
-  return rawParent instanceof HTMLElement &&
-    rawParent.tagName === 'TABLE' &&
-    rawParent.parentElement?.hasAttribute('data-widget-key')
-    ? rawParent
-    : null;
-}
+const setDisp = (el: HTMLElement, v: string) => {
+  el.style.display = v;
+};
+const isHiddenDetach = (el: HTMLElement) =>
+  el.tagName === 'TABLE' && el.parentElement?.hasAttribute(ATTR_WIDGET_KEY);
 
-function recordHiddenRestore(
-  contentDOM: HTMLElement,
-  widgetHost: HTMLElement,
+const recordHiddenRestore = (
+  c: HTMLElement,
+  host: HTMLElement,
   target: HTMLElement
-): void {
-  if (!HIDDEN_BOUNDARY_RESTORE_INFO.has(contentDOM)) {
-    HIDDEN_BOUNDARY_RESTORE_INFO.set(contentDOM, {
+) => {
+  if (!HIDDEN_BOUNDARY_RESTORE_INFO.has(c)) {
+    HIDDEN_BOUNDARY_RESTORE_INFO.set(c, {
       nextSibling: target.nextSibling,
-      parent: widgetHost,
+      parent: host,
       target,
     });
   }
-  linkWidgetContentDOM(contentDOM, widgetHost);
-}
+  linkWidgetContentDOM(c, host);
+};
 
-/** Detaches a widget host's temporary table wrapper while recording restore metadata. */
+/** Detaches a widget-owned table wrapper while recording restore info. */
 export function detachHiddenTableWrapper(contentDOM: HTMLElement): void {
-  const tableWrapper = getHiddenTableWrapper(contentDOM);
-  if (!tableWrapper?.parentElement) return;
-  recordHiddenRestore(contentDOM, tableWrapper.parentElement, tableWrapper);
-  tableWrapper.remove();
+  const p = contentDOM.parentNode;
+  if (!(p instanceof HTMLElement && isHiddenDetach(p) && p.parentElement)) {
+    return;
+  }
+  recordHiddenRestore(contentDOM, p.parentElement, p);
+  p.remove();
 }
 
-/**
- * Ref-counted hidden-boundary detach for `contentDOM` (or its table wrapper).
- * Returns a cleanup callback that restores `contentDOM` at its original sibling position
- * once the last hidden boundary releases it.
- */
+/** Detaches a contentDOM for hidden boundaries and restores on release. */
 export function retainHiddenContentDOMDetach(
   contentDOM: HTMLElement
 ): () => void {
@@ -169,25 +161,24 @@ export function retainHiddenContentDOMDetach(
   );
   EXPLICIT_CONTENT_BOUNDARY_DOMS.add(contentDOM);
   const rawParent = contentDOM.parentNode;
-  const existingRestore = HIDDEN_BOUNDARY_RESTORE_INFO.get(contentDOM);
+  const prev = HIDDEN_BOUNDARY_RESTORE_INFO.get(contentDOM);
   if (
     rawParent &&
-    !(
-      existingRestore?.target !== undefined &&
-      existingRestore.target === rawParent &&
-      !existingRestore.target.parentNode
-    )
+    !(prev?.target && prev.target === rawParent && !prev.target.parentNode)
   ) {
-    const tableWrapper = getHiddenTableWrapper(contentDOM);
-    const detachTarget = tableWrapper ?? contentDOM;
-    const widgetHost = tableWrapper
-      ? tableWrapper.parentElement
-      : rawParent instanceof HTMLElement &&
-          rawParent.hasAttribute('data-widget-key')
+    const tbl =
+      rawParent instanceof HTMLElement && isHiddenDetach(rawParent)
         ? rawParent
         : null;
-    if (widgetHost) recordHiddenRestore(contentDOM, widgetHost, detachTarget);
-    detachTarget.remove();
+    const target = tbl ?? contentDOM;
+    const host = tbl
+      ? tbl.parentElement
+      : rawParent instanceof HTMLElement &&
+          rawParent.hasAttribute(ATTR_WIDGET_KEY)
+        ? rawParent
+        : null;
+    if (host) recordHiddenRestore(contentDOM, host, target);
+    target.remove();
   }
   return () => {
     const next = (HIDDEN_BOUNDARY_DETACH_COUNTS.get(contentDOM) ?? 1) - 1;
@@ -199,170 +190,19 @@ export function retainHiddenContentDOMDetach(
     EXPLICIT_CONTENT_BOUNDARY_DOMS.delete(contentDOM);
     const info = HIDDEN_BOUNDARY_RESTORE_INFO.get(contentDOM);
     HIDDEN_BOUNDARY_RESTORE_INFO.delete(contentDOM);
-    const sliceState = (
-      contentDOM as {
-        readonly __edSliceState?: { readonly slices: ReadonlySet<unknown> };
-      }
-    ).__edSliceState;
-    const restoreTarget = info?.target ?? contentDOM;
+    const restore = info?.target ?? contentDOM;
     if (
-      !restoreTarget.parentNode &&
-      !(sliceState && sliceState.slices.size > 0) &&
-      info &&
-      info.parent instanceof HTMLElement &&
+      !restore.parentNode &&
+      !(contentDOM as SlicedContentDOM).__edSliceState?.slices.size &&
+      info?.parent instanceof HTMLElement &&
       info.parent.isConnected
     ) {
-      reinsertBeforeSibling(info.parent, restoreTarget, info.nextSibling);
+      reinsertBefore(info.parent, restore, info.nextSibling);
     }
   };
 }
 
-function mountContentDOMHost(
-  host: HTMLElement | null,
-  contentDOM: HTMLElement | null,
-  editor: Editor,
-  isCodeHost: boolean,
-  stateRef: React.RefObject<{
-    readonly path?: Path;
-    readonly readOnly: boolean;
-    readonly root?: string;
-  }>
-): (() => void) | undefined {
-  if (!host || !contentDOM) return undefined;
-  const prevParent = contentDOM.parentNode;
-  const prevNextSibling = contentDOM.nextSibling;
-  const isWidgetContent =
-    contentDOM.getAttribute('data-widget-content') === 'true';
-  const widgetHost = isWidgetContent
-    ? ((contentDOM as LogicalEl).__edLogicalParent ??
-      contentDOM.closest?.<HTMLElement>('[data-widget-key]') ??
-      host.closest?.<HTMLElement>('[data-widget-key]'))
-    : null;
-  const inStaticPortal =
-    isWidgetContent &&
-    prevParent instanceof HTMLElement &&
-    Boolean(prevParent.closest('[data-widget-static="true"]'));
-  const restoreParent =
-    inStaticPortal && widgetHost
-      ? widgetHost
-      : prevParent && prevParent !== host
-        ? prevParent
-        : widgetHost;
-  const restoreNextSibling = inStaticPortal ? null : prevNextSibling;
-  const editable = host.isConnected
-    ? host.closest<HTMLElement>('[data-editor="true"]')
-    : null;
-  const wasEditableFocused = isEditableFocusedElement(editable);
-  const savedSel =
-    host.isConnected && prevParent !== host
-      ? snapshotDOMSelectionInSubtree(contentDOM)
-      : null;
-  if (
-    restoreParent instanceof HTMLElement &&
-    restoreParent.hasAttribute('data-widget-key')
-  ) {
-    linkWidgetContentDOM(contentDOM, restoreParent);
-  }
-  if (prevParent !== host) host.appendChild(contentDOM);
-  revealStaticHiddenContentDOM(contentDOM, true);
-  const prevDisplay = contentDOM.style.display;
-  const changedDisplay =
-    (isCodeHost || host.parentElement?.tagName === 'CODE') &&
-    prevDisplay === 'contents';
-  if (changedDisplay) setElementDisplay(contentDOM, 'inline');
-  const portalContainer =
-    host.closest<HTMLElement>('[data-widget-portal="true"]') ?? host;
-  syncContentDOMEditable(
-    portalContainer,
-    contentDOM,
-    stateRef.current.readOnly
-  );
-  const restored = host.isConnected
-    ? restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, savedSel)
-    : false;
-  if (
-    host.isConnected &&
-    (wasEditableFocused || isEditableFocusedElement(editable)) &&
-    !stateRef.current.readOnly &&
-    editable
-  ) {
-    const sel = selectionGet(editor);
-    const { path: widgetPath, root: curRoot } = stateRef.current;
-    if (
-      sel?.kind === 'text' &&
-      isSelectionInTargetRoot(sel, curRoot) &&
-      widgetPath
-    ) {
-      const aIn = pathStartsWith(sel.anchor.path, widgetPath);
-      const fIn = pathStartsWith(sel.focus.path, widgetPath);
-      if (aIn || fIn) {
-        const domSel = getDocumentSelection(contentDOM.ownerDocument);
-        const domMatches = Boolean(
-          domSel?.rangeCount &&
-          domSel.anchorNode &&
-          domSel.focusNode &&
-          (!aIn || contentDOM.contains(domSel.anchorNode)) &&
-          (!fIn || contentDOM.contains(domSel.focusNode))
-        );
-        const preservedLiveDomSel = Boolean(
-          savedSel &&
-          domMatches &&
-          domSel?.anchorNode === savedSel.anchorNode &&
-          domSel.anchorOffset === savedSel.anchorOffset &&
-          domSel.focusNode === savedSel.focusNode &&
-          domSel.focusOffset === savedSel.focusOffset
-        );
-        if (
-          !preservedLiveDomSel &&
-          (prevParent !== host || restored || changedDisplay || !domMatches)
-        ) {
-          const domHost = editor.getPort(DOMHostPort);
-          if (domHost?.editable() === editable) {
-            domHost.focus({ preventScroll: true });
-          }
-          if (editable.isConnected) {
-            const handle = MOUNTED_HANDLE_BY_EDITABLE.get(editable);
-            const suppressed = isVirtualHideSuppressed(editable);
-            const syncFn = !suppressed
-              ? (handle?.syncSelectionToDOM ??
-                getMountedViewsForEditor(editor).find(
-                  (entry) => entry.editable === editable
-                )?.syncSelectionToDOM)
-              : undefined;
-            if (typeof syncFn === 'function') {
-              (
-                syncFn as (
-                  track?: undefined,
-                  forceResetRanges?: boolean
-                ) => void
-              )(undefined, true);
-            }
-          }
-        }
-      }
-    }
-  }
-  return () => {
-    if (changedDisplay) setElementDisplay(contentDOM, prevDisplay);
-    if (
-      contentDOM.parentNode === host &&
-      restoreParent &&
-      restoreParent !== host
-    ) {
-      const cleanupSavedSel = snapshotDOMSelectionInSubtree(contentDOM);
-      clearWidgetContentDOMLogicalParent(contentDOM, restoreParent);
-      reinsertBeforeSibling(restoreParent, contentDOM, restoreNextSibling);
-      if (restoreParent.isConnected) {
-        restoreDOMSelectionIfDisturbed(
-          contentDOM.ownerDocument,
-          cleanupSavedSel
-        );
-      }
-    }
-  };
-}
-
-/** Props for `ContentHole` / `NodeContent`, mounting a reconciler-owned content DOM subtree inside React chrome. */
+/** Props for mounting a native editable contentDOM inside a React widget. */
 export interface ContentHoleProps {
   readonly contentDOM: HTMLElement | null;
   readonly nodeType?: string;
@@ -371,99 +211,203 @@ export interface ContentHoleProps {
   readonly root?: string;
 }
 
-/**
- * Mounts reconciler-owned `contentDOM` inside a React node view portal while preserving
- * live DOM selection across moves, code-block display modes, and SAT-06 chrome inversion.
- */
+/** Reparents a native editable contentDOM into a React widget slot. */
 export function ContentHole({
   contentDOM,
   nodeType,
   path,
-  readOnly: readOnlyProp,
+  readOnly: roProp,
   root: rootProp,
 }: ContentHoleProps): React.ReactElement | null {
   const hostRef = useRef<HTMLElement | null>(null);
-  const ctxReadOnly = useContext(PortalReadOnlyContext);
-  const readOnly = readOnlyProp ?? ctxReadOnly;
+  const portalRo = useContext(PortalReadOnlyContext);
+  const readOnly = roProp ?? portalRo;
   const editor = useEditor();
-  const elementCtx = useContext(ElementContext);
-  const effectivePath = path ?? elementCtx?.path;
-  const root = rootProp ?? elementCtx?.root;
-  const stateRef = useRef({ path: effectivePath, readOnly, root });
-  const isCodeHost = nodeType === 'codeBlock' || nodeType === 'code_block';
+  const elCtx = useContext(ElementContext);
+  const stRef = useRef({
+    path: path ?? elCtx?.path,
+    readOnly,
+    root: rootProp ?? elCtx?.root,
+  });
+  const isCode = nodeType === 'codeBlock' || nodeType === 'code_block';
 
   useLayoutEffect(() => {
-    stateRef.current = { path: effectivePath, readOnly, root };
+    stRef.current = {
+      path: path ?? elCtx?.path,
+      readOnly,
+      root: rootProp ?? elCtx?.root,
+    };
     if (contentDOM) {
-      const portalEl =
+      syncContentDOMEditable(
         hostRef.current?.closest<HTMLElement>('[data-widget-portal="true"]') ??
-        hostRef.current;
-      syncContentDOMEditable(portalEl, contentDOM, readOnly);
+          hostRef.current,
+        contentDOM,
+        readOnly
+      );
     }
   });
-  useLayoutEffect(
-    () =>
-      mountContentDOMHost(
-        hostRef.current,
-        contentDOM,
-        editor,
-        isCodeHost,
-        stateRef
-      ),
-    [contentDOM, editor, isCodeHost]
-  );
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host || !contentDOM) return undefined;
+    const prevParent = contentDOM.parentNode;
+    const prevNext = contentDOM.nextSibling;
+    const wHost =
+      getAttr(contentDOM, ATTR_WIDGET_CONTENT) === 'true'
+        ? ((contentDOM as LogicalEl).__edLogicalParent ??
+          contentDOM.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`) ??
+          host.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`))
+        : null;
+    const inStatic = Boolean(
+      wHost &&
+      prevParent instanceof HTMLElement &&
+      prevParent.closest('[data-widget-static="true"]')
+    );
+    const restoreParent = inStatic
+      ? wHost
+      : prevParent && prevParent !== host
+        ? prevParent
+        : wHost;
+    const restoreNext = inStatic ? null : prevNext;
+    const editable = host.isConnected
+      ? host.closest<HTMLElement>('[data-editor="true"]')
+      : null;
+    const wasFocused = isEditableFocusedElement(editable);
+    const saved =
+      host.isConnected && prevParent !== host
+        ? snapshotDOMSelectionInSubtree(contentDOM)
+        : null;
+    if (
+      restoreParent instanceof HTMLElement &&
+      restoreParent.hasAttribute(ATTR_WIDGET_KEY)
+    ) {
+      linkWidgetContentDOM(contentDOM, restoreParent);
+    }
+    if (prevParent !== host) host.appendChild(contentDOM);
+    revealStaticHiddenContentDOM(contentDOM, true);
+    const prevDisp = contentDOM.style.display;
+    const changedDisp =
+      (isCode || host.parentElement?.tagName === 'CODE') &&
+      prevDisp === 'contents';
+    if (changedDisp) setDisp(contentDOM, 'inline');
+    syncContentDOMEditable(
+      host.closest<HTMLElement>('[data-widget-portal="true"]') ?? host,
+      contentDOM,
+      stRef.current.readOnly
+    );
+    const restored =
+      host.isConnected &&
+      restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, saved);
+    if (
+      host.isConnected &&
+      editable &&
+      !stRef.current.readOnly &&
+      (wasFocused || isEditableFocusedElement(editable))
+    ) {
+      const sel = selectionGet(editor);
+      const { path: wp, root: curRoot } = stRef.current;
+      if (
+        sel?.kind === 'text' &&
+        wp &&
+        isSelectionInTargetRoot(sel, curRoot) &&
+        (pathStartsWith(sel.anchor.path, wp) ||
+          pathStartsWith(sel.focus.path, wp))
+      ) {
+        const ds = getDocumentSelection(contentDOM.ownerDocument);
+        const ok = Boolean(
+          ds?.rangeCount &&
+          ds.anchorNode &&
+          ds.focusNode &&
+          (!pathStartsWith(sel.anchor.path, wp) ||
+            contentDOM.contains(ds.anchorNode)) &&
+          (!pathStartsWith(sel.focus.path, wp) ||
+            contentDOM.contains(ds.focusNode))
+        );
+        const same = Boolean(
+          saved &&
+          ok &&
+          ds?.anchorNode === saved.anchorNode &&
+          ds.anchorOffset === saved.anchorOffset &&
+          ds.focusNode === saved.focusNode &&
+          ds.focusOffset === saved.focusOffset
+        );
+        if (!same && (prevParent !== host || restored || changedDisp || !ok)) {
+          const dh = editor.getPort(DOMHostPort);
+          if (dh?.editable() === editable) dh.focus({ preventScroll: true });
+          if (editable.isConnected && !isVirtualHideSuppressed(editable)) {
+            (
+              MOUNTED_HANDLE_BY_EDITABLE.get(editable)?.syncSelectionToDOM ??
+              getMountedViewsForEditor(editor).find(
+                (v) => v.editable === editable
+              )?.syncSelectionToDOM
+            )?.(undefined, true);
+          }
+        }
+      }
+    }
+    return () => {
+      if (changedDisp) setDisp(contentDOM, prevDisp);
+      if (
+        contentDOM.parentNode === host &&
+        restoreParent &&
+        restoreParent !== host
+      ) {
+        const snap = snapshotDOMSelectionInSubtree(contentDOM);
+        const rec = contentDOM as LogicalEl;
+        if (rec.__edLogicalParent === restoreParent) {
+          rec.__edLogicalParent = null;
+        }
+        reinsertBefore(restoreParent, contentDOM, restoreNext);
+        if (restoreParent.isConnected) {
+          restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, snap);
+        }
+      }
+    };
+  }, [contentDOM, editor, isCode]);
 
   if (!contentDOM) return null;
+  const isTbody = contentDOM.tagName === 'TBODY';
   const isInline =
     nodeType !== undefined && editor.state.schema.isInline(nodeType);
-  const isTableBody = contentDOM.tagName === 'TBODY';
-  const useBlockHost =
-    !isTableBody &&
+  const useBlock =
+    !isTbody &&
     !isInline &&
     !keepsIOSWidgetContents(nodeType, 'content') &&
     isIOSBrowser(contentDOM.ownerDocument);
-  return React.createElement(
-    isTableBody
-      ? 'table'
-      : nodeType === 'ul' || nodeType === 'ol'
-        ? 'li'
-        : 'span',
-    {
-      contentEditable: readOnly ? 'false' : undefined,
-      'data-editor-content-host': 'true',
-      ref: hostRef,
-      style: isTableBody
-        ? { display: 'contents' }
-        : isCodeHost ||
-            (nodeType !== undefined && MEDIA_CAPTION_HOST_TYPES.has(nodeType))
-          ? undefined
-          : useBlockHost
-            ? { display: 'block' }
-            : { display: 'contents' },
-      suppressContentEditableWarning: true,
-    }
+  const style = isTbody
+    ? { display: 'contents' }
+    : isCode || (nodeType !== undefined && MEDIA_CAPTION_HOSTS.has(nodeType))
+      ? undefined
+      : { display: useBlock ? 'block' : 'contents' };
+  const Tag = isTbody
+    ? 'table'
+    : nodeType === 'ul' || nodeType === 'ol'
+      ? 'li'
+      : 'span';
+  return (
+    <Tag
+      ref={hostRef as React.Ref<never>}
+      style={style}
+      contentEditable={readOnly ? 'false' : undefined}
+      data-editor-content-host="true"
+      suppressContentEditableWarning
+    />
   );
 }
 
-/** Resolves the table content container (`tbody[data-widget-content]` or widget host) for a table element. */
-export function getTableChildContainer(
+/** Resolves the tbody or content container inside a table host element. */
+export const getTableChildContainer = (
   el: HTMLElement | null
-): HTMLElement | null {
-  if (!el) return null;
-  const tracked = (el as { readonly __edWidgetContent?: HTMLElement | null })
-    .__edWidgetContent;
-  if (tracked) return tracked;
-  for (const ch of el.children as unknown as Iterable<HTMLElement>) {
-    if (ch.getAttribute('data-widget-content') === 'true') return ch;
-  }
-  const tableBody = el.querySelector<HTMLElement>(
-    ':scope > table > tbody[data-widget-content="true"]'
-  );
-  if (tableBody) return tableBody;
-  return el;
-}
+): HTMLElement | null =>
+  !el
+    ? null
+    : ((el as EditorDomElement).__edWidgetContent ??
+      findWidgetChild(el, ATTR_WIDGET_CONTENT) ??
+      el.querySelector<HTMLElement>(
+        `:scope > table > tbody[${ATTR_WIDGET_CONTENT}="true"]`
+      ) ??
+      el);
 
-/** Props for `ContentBoundaryHost`, hiding and restoring reconciler-owned contentDOM slices. */
+/** Props for declaring an explicit mount or hidden coverage boundary. */
 export interface ContentBoundaryProps {
   readonly boundaryId?: string;
   readonly children?: React.ReactNode;
@@ -479,36 +423,28 @@ export interface ContentBoundaryProps {
   readonly selectionPolicy?: 'materialize' | 'model' | 'skip' | (string & {});
 }
 
-const EMPTY_OWNER_PATH: Path = [];
-
-/** React boundary component that detaches and restores hidden contentDOM subtrees cleanly. */
+/** Renders a mountable or hidden content coverage boundary for a node. */
 export function ContentBoundaryHost(
   props: ContentBoundaryProps
 ): React.ReactElement | null {
   'use no memo';
-
   const registry = useContext(HiddenBoundaryRegistryContext);
   const ownerCtx = useContext(ContentBoundaryOwnerContext);
-  const onMaterializeRef = useRef(props.onMaterialize);
+  const onMatRef = useRef(props.onMaterialize);
   useLayoutEffect(() => {
-    onMaterializeRef.current = props.onMaterialize;
+    onMatRef.current = props.onMaterialize;
   });
   const hidden = props.mounted === false;
-  const hiddenContentDOM = hidden ? (ownerCtx?.contentDOM ?? null) : null;
+  const hiddenDom = hidden ? (ownerCtx?.contentDOM ?? null) : null;
   useLayoutEffect(
-    () =>
-      hiddenContentDOM
-        ? retainHiddenContentDOMDetach(hiddenContentDOM)
-        : undefined,
-    [hiddenContentDOM]
+    () => (hiddenDom ? retainHiddenContentDOMDetach(hiddenDom) : undefined),
+    [hiddenDom]
   );
   const ownerPath = ownerCtx?.ownerPath ?? EMPTY_OWNER_PATH;
-  const isChildScope = (props.scope?.type ?? 'self') === 'children';
+  const isChild = (props.scope?.type ?? 'self') === 'children';
   const maxIdx = Math.max(0, (ownerCtx?.childCount ?? 0) - 1);
-  const fromIdx = isChildScope
-    ? Math.max(0, props.scope?.from ?? 0)
-    : undefined;
-  const toIdx = isChildScope
+  const fromIdx = isChild ? Math.max(0, props.scope?.from ?? 0) : undefined;
+  const toIdx = isChild
     ? Math.max(
         fromIdx ?? 0,
         Math.min(maxIdx, props.scope?.to ?? props.scope?.from ?? maxIdx)
@@ -516,45 +452,49 @@ export function ContentBoundaryHost(
     : undefined;
   const id =
     props.boundaryId ??
-    `boundary:${ownerPath.join('.')}:${isChildScope ? `${fromIdx}-${toIdx}` : 'self'}`;
+    `boundary:${ownerPath.join('.')}:${isChild ? `${fromIdx}-${toIdx}` : 'self'}`;
   const copyPolicy = props.copyPolicy === 'exclude' ? 'exclude' : 'model';
-  const selectionPolicy =
+  const selectionPolicy: 'materialize' | 'model' | 'skip' =
     props.selectionPolicy === 'materialize'
       ? 'materialize'
       : props.selectionPolicy === 'model'
         ? 'model'
         : 'skip';
-  useLayoutEffect(() => {
-    if (!hidden || !registry) return undefined;
-    return registry.register(
-      `${id}:${ownerPath.join(',')}:${fromIdx ?? ''}:${toIdx ?? ''}`,
-      {
-        boundaryId: id,
-        copyPolicy,
-        fromPath: fromIdx === undefined ? ownerPath : [...ownerPath, fromIdx],
-        onMaterialize: (payload) => onMaterializeRef.current?.(payload),
-        ownerPath,
-        selectionPolicy,
-        toPath: toIdx === undefined ? ownerPath : [...ownerPath, toIdx],
-      }
-    );
-  }, [
-    copyPolicy,
-    fromIdx,
-    hidden,
-    id,
-    ownerPath,
-    registry,
-    selectionPolicy,
-    toIdx,
-  ]);
+  useLayoutEffect(
+    () =>
+      hidden && registry
+        ? registry.register(
+            `${id}:${ownerPath.join(',')}:${fromIdx ?? ''}:${toIdx ?? ''}`,
+            {
+              boundaryId: id,
+              copyPolicy,
+              fromPath:
+                fromIdx === undefined ? ownerPath : [...ownerPath, fromIdx],
+              onMaterialize: (p) => onMatRef.current?.(p),
+              ownerPath,
+              selectionPolicy,
+              toPath: toIdx === undefined ? ownerPath : [...ownerPath, toIdx],
+            }
+          )
+        : undefined,
+    [
+      copyPolicy,
+      fromIdx,
+      hidden,
+      id,
+      ownerPath,
+      registry,
+      selectionPolicy,
+      toIdx,
+    ]
+  );
 
   if (hidden) {
-    const slotCount =
-      isChildScope && fromIdx !== undefined && toIdx !== undefined
+    const slots =
+      isChild && fromIdx !== undefined && toIdx !== undefined
         ? Math.max(0, toIdx - fromIdx + 1)
         : 0;
-    const explicitCp =
+    const cp =
       props.copyPolicy === 'exclude' || props.copyPolicy === 'model'
         ? props.copyPolicy
         : undefined;
@@ -563,13 +503,11 @@ export function ContentBoundaryHost(
       {
         contentEditable: false,
         'data-editor-dom-coverage-boundary': id,
-        ...(explicitCp
-          ? { 'data-editor-dom-coverage-copy-policy': explicitCp }
-          : {}),
-        'data-editor-dom-coverage-edge': isChildScope ? 'anchor' : 'owner',
+        ...(cp && { 'data-editor-dom-coverage-copy-policy': cp }),
+        'data-editor-dom-coverage-edge': isChild ? 'anchor' : 'owner',
         suppressContentEditableWarning: true,
       },
-      ...Array.from({ length: slotCount }, (_, i) =>
+      ...Array.from({ length: slots }, (_, i) =>
         createElement('span', {
           'data-editor-hidden-slot': 'true',
           key: `hs-${(fromIdx ?? 0) + i}`,
@@ -584,7 +522,7 @@ export function ContentBoundaryHost(
   if (props.children !== undefined) {
     return createElement(Fragment, null, props.children);
   }
-  return isChildScope
+  return isChild
     ? createElement(
         Fragment,
         null,
@@ -596,7 +534,7 @@ export function ContentBoundaryHost(
     : (ownerCtx?.wrappedContentSlot ?? null);
 }
 
-interface SlicedContentEntry {
+interface SlicedEntry {
   childKey?: string;
   from: number;
   readonly host: HTMLElement;
@@ -604,173 +542,134 @@ interface SlicedContentEntry {
   stripNodeKey?: boolean;
   to: number;
 }
-
-const isSlicePlaceholder = (ch: Element): boolean =>
-  ch.getAttribute('data-foreign-surface') === 'sliced-slot';
-
-const isSliceableElement = (ch: Element, includeWidgetAttr: boolean): boolean =>
-  !isSlicePlaceholder(ch) &&
-  (ch.getAttribute('data-editor-node') === 'element' ||
-    (includeWidgetAttr &&
-      ch.getAttribute('data-editor-widget') === 'element') ||
-    ch.hasAttribute('data-widget-key'));
-
-function syncChildrenOrder(
-  parent: HTMLElement,
-  expected: readonly HTMLElement[]
-): void {
-  if (
-    parent.children.length === expected.length &&
-    expected.every((el, i) => parent.children[i] === el)
-  ) {
-    return;
-  }
-  for (const ch of Array.from(parent.children)) {
-    if (
-      isSlicePlaceholder(ch) &&
-      !expected.includes(ch as HTMLElement) &&
-      ch.parentNode === parent
-    ) {
-      ch.remove();
-    }
-  }
-  for (const child of expected) {
-    if (child !== parent && !child.contains(parent)) {
-      parent.appendChild(child);
-    }
-  }
-}
-
-interface SlicedContentState {
+interface SlicedState {
   ordered: HTMLElement[];
   readonly reslice: () => void;
   readonly restore: () => void;
-  readonly slices: Set<SlicedContentEntry>;
+  readonly slices: Set<SlicedEntry>;
 }
 
-function ensureSlicedContentState(contentDOM: HTMLElement): SlicedContentState {
-  const host = contentDOM as HTMLElement & {
-    __edSliceState?: SlicedContentState;
-  };
+const isSlicePh = (ch: Element) =>
+  getAttr(ch, 'data-foreign-surface') === 'sliced-slot';
+const isSliceable = (ch: Element, withW: boolean) =>
+  !isSlicePh(ch) &&
+  (getAttr(ch, ATTR_NODE) === 'element' ||
+    (withW && getAttr(ch, 'data-editor-widget') === 'element') ||
+    hasAttr(ch, ATTR_WIDGET_KEY));
+
+function syncOrder(p: HTMLElement, expected: readonly HTMLElement[]) {
+  if (
+    p.children.length === expected.length &&
+    expected.every((el, i) => p.children[i] === el)
+  ) {
+    return;
+  }
+  for (const ch of [...p.children]) {
+    if (isSlicePh(ch) && !expected.includes(ch as HTMLElement)) ch.remove();
+  }
+  for (const ch of expected) {
+    if (ch !== p && !ch.contains(p)) p.appendChild(ch);
+  }
+}
+
+function ensureSlicedState(contentDOM: HTMLElement): SlicedState {
+  const host = contentDOM as HTMLElement & { __edSliceState?: SlicedState };
   if (host.__edSliceState) return host.__edSliceState;
-  const slices = new Set<SlicedContentEntry>();
-  const initialDisplay = contentDOM.style.display;
-  const placeholdersByChild = new WeakMap<HTMLElement, HTMLSpanElement>();
-  const getPlaceholder = (child: HTMLElement): HTMLSpanElement =>
-    getOrInit(placeholdersByChild, child, () => {
-      const ph = contentDOM.ownerDocument.createElement('span');
-      syncAttrs(ph, [
-        ['data-editor-node', 'element'],
+  const slices = new Set<SlicedEntry>();
+  const initDisp = contentDOM.style.display;
+  const phs = new WeakMap<HTMLElement, HTMLSpanElement>();
+  const getPh = (ch: HTMLElement) =>
+    getOrInit(phs, ch, () => {
+      const s = contentDOM.ownerDocument.createElement('span');
+      syncAttrs(s, [
+        [ATTR_NODE, 'element'],
         ['data-foreign-surface', 'sliced-slot'],
       ]);
-      ph.style.display = 'none';
-      return ph;
+      s.style.display = 'none';
+      return s;
     });
-  const withPreservedSelection = (fn: () => void) => {
-    const saved = snapshotDOMSelectionInSubtree(contentDOM, state.ordered);
+  const keepSel = (fn: () => void) => {
+    const sv = snapshotDOMSelectionInSubtree(contentDOM, state.ordered);
     fn();
-    restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, saved);
+    restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, sv);
   };
-  const state: SlicedContentState = {
-    ordered: Array.from(contentDOM.children).filter(
+  const state: SlicedState = {
+    ordered: [...contentDOM.children].filter(
       (ch): ch is HTMLElement =>
-        ch instanceof HTMLElement && isSliceableElement(ch, false)
+        ch instanceof HTMLElement && isSliceable(ch, false)
     ),
     reslice: () =>
-      withPreservedSelection(() => {
-        if (slices.size > 0) {
-          const parent = contentDOM.parentNode;
-          const isWidgetParent =
-            parent instanceof HTMLElement &&
-            parent.hasAttribute('data-widget-key');
-          if (
-            parent &&
-            (isWidgetParent || contentDOM.hasAttribute('data-widget-content'))
-          ) {
-            if (isWidgetParent) {
-              recordHiddenRestore(contentDOM, parent, contentDOM);
-            } else if (!HIDDEN_BOUNDARY_RESTORE_INFO.has(contentDOM)) {
+      keepSel(() => {
+        if (slices.size) {
+          const p = contentDOM.parentNode;
+          const isW =
+            p instanceof HTMLElement && p.hasAttribute(ATTR_WIDGET_KEY);
+          if (p && (isW || hasAttr(contentDOM, ATTR_WIDGET_CONTENT))) {
+            if (isW) recordHiddenRestore(contentDOM, p, contentDOM);
+            else if (!HIDDEN_BOUNDARY_RESTORE_INFO.has(contentDOM)) {
               HIDDEN_BOUNDARY_RESTORE_INFO.set(contentDOM, {
                 nextSibling: contentDOM.nextSibling,
-                parent,
+                parent: p,
               });
             }
             contentDOM.remove();
           }
           contentDOM.style.display = 'none';
-        } else {
-          contentDOM.style.display = initialDisplay;
-        }
+        } else contentDOM.style.display = initDisp;
         const claimed = new Set<HTMLElement>();
-        for (const slice of slices) {
-          const start = Math.max(0, slice.from);
-          const end = Math.min(state.ordered.length - 1, slice.to);
-          const matched =
-            slice.childKey !== undefined && start === end
+        for (const s of slices) {
+          const a = Math.max(0, s.from);
+          const b = Math.min(state.ordered.length - 1, s.to);
+          const match =
+            s.childKey !== undefined && a === b
               ? state.ordered.find(
-                  (ch) =>
-                    ch.getAttribute('data-widget-key') === slice.childKey ||
-                    ch.getAttribute('data-editor-node-key') ===
-                      slice.childKey ||
-                    String((ch as { readonly __edKey?: unknown }).__edKey) ===
-                      slice.childKey
+                  (c) =>
+                    getAttr(c, ATTR_WIDGET_KEY) === s.childKey ||
+                    getAttr(c, ATTR_NODE_KEY) === s.childKey ||
+                    String((c as EditorDomElement).__edKey) === s.childKey
                 )
               : undefined;
-          const desired = matched
-            ? [matched]
-            : state.ordered.slice(start, end + 1).filter(Boolean);
-          for (const child of desired) {
-            claimed.add(child);
-            if (slice.logicalParent) {
-              (child as LogicalEl).__edLogicalParent = slice.logicalParent;
+          const desired = match ? [match] : state.ordered.slice(a, b + 1);
+          for (const c of desired) {
+            claimed.add(c);
+            if (s.logicalParent) {
+              (c as LogicalEl).__edLogicalParent = s.logicalParent;
             }
-            if (slice.stripNodeKey) {
-              clearAttrs(child, ['data-editor-node-key', 'data-node-key']);
-            }
+            if (s.stripNodeKey) clearAttrs(c, [ATTR_NODE_KEY, 'data-node-key']);
           }
-          let idx = 0;
+          let i = 0;
           let ok = true;
-          for (const ch of slice.host
-            .children as unknown as Iterable<HTMLElement>) {
-            if (desired[idx] === ch) idx += 1;
+          for (const ch of s.host.children as Iterable<HTMLElement>) {
+            if (desired[i] === ch) i += 1;
             else if (claimed.has(ch)) {
               ok = false;
               break;
             }
           }
-          if (!ok || idx !== desired.length) {
-            for (const child of desired) {
-              if (child !== slice.host && !child.contains(slice.host)) {
-                slice.host.appendChild(child);
-              }
+          if (!ok || i !== desired.length) {
+            for (const c of desired) {
+              if (c !== s.host && !c.contains(s.host)) s.host.appendChild(c);
             }
           }
         }
-        syncChildrenOrder(
+        syncOrder(
           contentDOM,
-          state.ordered.flatMap((child) =>
-            claimed.has(child)
-              ? slices.size > 0
-                ? [getPlaceholder(child)]
-                : []
-              : [child]
+          state.ordered.flatMap((c) =>
+            claimed.has(c) ? (slices.size ? [getPh(c)] : []) : [c]
           )
         );
       }),
     restore: () =>
-      withPreservedSelection(() => {
-        state.ordered = state.ordered.filter((ch) =>
-          isSliceableElement(ch, true)
-        );
-        syncChildrenOrder(contentDOM, state.ordered);
+      keepSel(() => {
+        state.ordered = state.ordered.filter((c) => isSliceable(c, true));
+        syncOrder(contentDOM, state.ordered);
       }),
     slices,
   };
-  host.__edSliceState = state;
-  return state;
+  return (host.__edSliceState = state);
 }
 
-/** Projects a child index slice of a reconciler `contentDOM` into a React layout container. */
+/** Projects a slice of native block children into a React container. */
 export function ContentDOMSliceHost(props: {
   readonly childCount: number;
   readonly childKey?: string;
@@ -793,9 +692,9 @@ export function ContentDOMSliceHost(props: {
   } = props;
   const hostRef = useRef<HTMLSpanElement | null>(null);
   const entryRef = useRef<{
-    readonly contentDOM: HTMLElement;
-    readonly entry: SlicedContentEntry;
-    readonly state: SlicedContentState;
+    contentDOM: HTMLElement;
+    entry: SlicedEntry;
+    state: SlicedState;
   } | null>(null);
 
   useLayoutEffect(() => {
@@ -803,13 +702,13 @@ export function ContentDOMSliceHost(props: {
       ? (hostRef.current?.parentElement ?? null)
       : hostRef.current;
     if (!host || !contentDOM) return undefined;
-    const state = ensureSlicedContentState(contentDOM);
-    const entry: SlicedContentEntry = {
-      ...(childKey !== undefined ? { childKey } : {}),
+    const state = ensureSlicedState(contentDOM);
+    const entry: SlicedEntry = {
+      childKey,
       from,
       host,
-      ...(logicalParent !== undefined ? { logicalParent } : {}),
-      ...(stripNodeKey ? { stripNodeKey: true } : {}),
+      logicalParent,
+      stripNodeKey,
       to,
     };
     state.slices.add(entry);
@@ -819,7 +718,7 @@ export function ContentDOMSliceHost(props: {
       state.slices.delete(entry);
       state.reslice();
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Register slice entry once per contentDOM; the next effect syncs range updates in place.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Register once per contentDOM; range updates sync below.
   }, [contentDOM]);
 
   useLayoutEffect(() => {
@@ -828,203 +727,136 @@ export function ContentDOMSliceHost(props: {
     const { entry, state } = active;
     if (state.ordered.length !== childCount) {
       const seen = new Set(state.ordered);
-      for (const ch of contentDOM.children as unknown as Iterable<HTMLElement>) {
-        if (isSliceableElement(ch, true) && !seen.has(ch)) {
+      for (const ch of contentDOM.children as Iterable<HTMLElement>) {
+        if (isSliceable(ch, true) && !seen.has(ch)) {
           state.ordered.push(ch);
           seen.add(ch);
         }
       }
     }
     const expanded = from < entry.from || to > entry.to;
-    entry.from = from;
-    entry.to = to;
-    entry.childKey = childKey;
-    entry.logicalParent = logicalParent;
-    entry.stripNodeKey = stripNodeKey;
+    Object.assign(entry, { childKey, from, logicalParent, stripNodeKey, to });
     state.reslice();
     if (expanded) {
-      const editable = entry.host.closest<HTMLElement>('[data-editor="true"]');
-      if (editable && isEditableFocusedElement(editable)) {
-        MOUNTED_HANDLE_BY_EDITABLE.get(editable)?.syncSelectionToDOM?.();
+      const ed = entry.host.closest<HTMLElement>('[data-editor="true"]');
+      if (ed && isEditableFocusedElement(ed)) {
+        MOUNTED_HANDLE_BY_EDITABLE.get(ed)?.syncSelectionToDOM?.();
       }
     }
   }, [childCount, childKey, contentDOM, from, logicalParent, stripNodeKey, to]);
 
-  if (!contentDOM) return null;
-  return createElement('span', {
-    'data-editor-content-slice': 'true',
-    ref: hostRef,
-    style: direct ? { display: 'none' } : { display: 'contents' },
-  });
+  return contentDOM
+    ? createElement('span', {
+        'data-editor-content-slice': 'true',
+        ref: hostRef,
+        style: { display: direct ? 'none' : 'contents' },
+      })
+    : null;
 }
 
-function findReparentedContent(
-  parent: HTMLElement,
-  owner?: HTMLElement
-): HTMLElement | null {
-  const ownerKey = owner && getAttr(owner, ATTR_WIDGET_KEY);
+const findReparented = (parent: HTMLElement, owner?: HTMLElement) => {
+  const ok = owner && getAttr(owner, ATTR_WIDGET_KEY);
   return findDescendantEl(
     parent,
-    (sub) =>
-      isWidgetHost(sub) ||
-      hasAttr(sub, 'data-editor-root') ||
-      getAttr(sub, 'data-editor') === 'true',
-    (sub) => {
-      if (getAttr(sub, ATTR_WIDGET_CONTENT) !== 'true') return false;
-      const lp = (sub as LogicalEl).__edLogicalParent;
+    (s) =>
+      isWidgetHost(s) ||
+      hasAttr(s, 'data-editor-root') ||
+      getAttr(s, 'data-editor') === 'true',
+    (s) => {
+      if (getAttr(s, ATTR_WIDGET_CONTENT) !== 'true') return false;
+      const lp = (s as LogicalEl).__edLogicalParent;
       return (
         !owner ||
         !lp ||
         lp === owner ||
-        (Boolean(ownerKey) && getAttr(lp, ATTR_WIDGET_KEY) === ownerKey)
+        (Boolean(ok) && getAttr(lp, ATTR_WIDGET_KEY) === ok)
       );
     }
   );
-}
+};
 
 const isLogicallyConnected = (el: HTMLElement) => {
-  for (
-    let cur: HTMLElement | null | undefined = el, d = 0;
-    cur && d < 64;
-    d += 1
-  ) {
-    if (cur.isConnected) return true;
-    cur = cur.parentElement ?? (cur as LogicalEl).__edLogicalParent;
+  for (let c: HTMLElement | null | undefined = el, d = 0; c && d < 64; d += 1) {
+    if (c.isConnected) return true;
+    c = c.parentElement ?? (c as LogicalEl).__edLogicalParent;
   }
   return false;
 };
 
-function extractNativeWidgetContainers(widgetEl: EditorDomElement) {
-  const { contentDOM: raw, portalEl } = extractWidgetParts(widgetEl);
-  let contentDOM = raw;
+function extractContainers(w: EditorDomElement) {
+  const parts = extractWidgetParts(w);
+  let { contentDOM } = parts;
+  const { portalEl } = parts;
   if (!contentDOM) {
-    const t = widgetEl.__edWidgetContent;
+    const t = w.__edWidgetContent;
     if (
       t &&
-      (widgetEl.contains(t) ||
-        ((t as LogicalEl).__edLogicalParent === widgetEl &&
+      (w.contains(t) ||
+        ((t as LogicalEl).__edLogicalParent === w &&
           (t.isConnected ||
-            (isLogicallyConnected(widgetEl) &&
+            (isLogicallyConnected(w) &&
               (Boolean((t as SlicedContentDOM).__edSliceState) ||
                 (hasAttr(t, ATTR_WIDGET_CONTENT) &&
-                  !hasAttr(widgetEl, 'data-editor-void')))))))
+                  !hasAttr(w, 'data-editor-void')))))))
     ) {
       contentDOM = t;
-    } else if (portalEl !== widgetEl) {
-      contentDOM = findReparentedContent(portalEl, widgetEl);
-    }
+    } else if (portalEl !== w) contentDOM = findReparented(portalEl, w);
   }
   if (contentDOM) {
-    widgetEl.__edWidgetContent = contentDOM;
-    (contentDOM as LogicalEl).__edLogicalParent = widgetEl;
+    w.__edWidgetContent = contentDOM;
+    (contentDOM as LogicalEl).__edLogicalParent = w;
   }
   return { contentDOM, portalEl };
-}
-
-function stripStrayHostChildren(
-  widgetEl: HTMLElement,
-  portalEl: HTMLElement
-): void {
-  if (portalEl === widgetEl) return;
-  for (const child of [...widgetEl.childNodes]) {
-    const el = child.nodeType === 1 ? (child as HTMLElement) : null;
-    if (
-      el &&
-      (el === portalEl ||
-        getAttr(el, ATTR_WIDGET_CONTENT) === 'true' ||
-        isEditorChrome(el) ||
-        (el.tagName === 'TABLE' &&
-          Boolean(findWidgetChild(el, ATTR_WIDGET_CONTENT))))
-    ) {
-      continue;
-    }
-    safeRemoveNode(child);
-  }
-}
-
-function stripStrayPortalText(
-  portalEl: HTMLElement,
-  contentDOM: HTMLElement | null
-): void {
-  if (
-    !contentDOM ||
-    !portalEl.contains(contentDOM) ||
-    hasAttr(portalEl, 'data-widget-static')
-  ) {
-    return;
-  }
-  for (
-    let p = contentDOM === portalEl ? portalEl : contentDOM.parentElement;
-    p;
-    p = p.parentElement
-  ) {
-    const host =
-      p !== portalEl && getAttr(p, 'data-editor-content-host') === 'true';
-    for (const ch of [...p.childNodes]) {
-      if (
-        ch !== contentDOM &&
-        (host || isTextDOM(ch)) &&
-        !isReactOwnedDomNode(ch) &&
-        !(ch.nodeType === 1 && isEditorChrome(ch as Element))
-      ) {
-        safeRemoveNode(ch);
-      }
-    }
-    if (p === portalEl) break;
-  }
 }
 
 function ensureNativeVoidSpacer(
   isInline: boolean,
   readOnly: boolean,
-  widgetEl: HTMLElement,
-  portalEl: HTMLElement,
+  w: HTMLElement,
+  portal: HTMLElement,
   existing: HTMLElement | null,
-  modelNode: ElementNode,
-  resolveKey: (node: Descendant) => NodeKey
+  node: ElementNode,
+  resolveKey: (n: Descendant) => NodeKey
 ): HTMLElement | null {
-  const doc = widgetEl.ownerDocument;
-  if (isInline) syncAttr(widgetEl, ATTR_CE, 'false');
-  if (portalEl !== widgetEl) {
-    syncAttr(portalEl, ATTR_CE, 'false');
+  const doc = w.ownerDocument;
+  if (isInline) syncAttr(w, ATTR_CE, 'false');
+  if (portal !== w) {
+    syncAttr(portal, ATTR_CE, 'false');
     if (!isInline) {
-      if (portalEl.style.display === 'contents') portalEl.style.display = '';
-      if (!readOnly && getAttr(widgetEl, ATTR_CE) === 'false') {
-        widgetEl.removeAttribute(ATTR_CE);
+      if (portal.style.display === 'contents') portal.style.display = '';
+      if (!readOnly && getAttr(w, ATTR_CE) === 'false') {
+        w.removeAttribute(ATTR_CE);
       }
     }
   }
-  const contentEl = existing ?? doc.createElement(isInline ? 'span' : 'div');
+  const el = existing ?? doc.createElement(isInline ? 'span' : 'div');
   if (!existing) {
-    contentEl.setAttribute(ATTR_WIDGET_CONTENT, 'true');
-    widgetEl.appendChild(contentEl);
+    el.setAttribute(ATTR_WIDGET_CONTENT, 'true');
+    w.appendChild(el);
   }
-  contentEl.style.cssText = `${isInline ? 'display:inline' : 'display:block;height:0px;overflow:hidden;line-height:0;font-size:0;caret-color:transparent'};color:transparent;outline:none;pointer-events:none`;
-  syncAttrs(contentEl, [
+  el.style.cssText = `${isInline ? 'display:inline' : 'display:block;height:0px;overflow:hidden;line-height:0;font-size:0;caret-color:transparent'};color:transparent;outline:none;pointer-events:none`;
+  syncAttrs(el, [
     [ATTR_CE, isInline || readOnly ? 'false' : null],
     ['data-editor-spacer', isInline ? null : 'true'],
     ['aria-hidden', null],
   ]);
-  let host = contentEl.querySelector<HTMLElement>(
+  let host = el.querySelector<HTMLElement>(
     ':scope > [data-editor-node="text"]'
   );
   if (host && (host.textContent !== '\uFEFF' || host.childNodes.length !== 1)) {
     host.remove();
     host = null;
   }
-  for (const ch of [...contentEl.childNodes]) {
+  for (const ch of [...el.childNodes]) {
     if (
       ch !== host &&
-      !(ch.nodeType === 1 && (ch as Element).hasAttribute('data-editor-slot'))
+      !(ch.nodeType === 1 && hasAttr(ch as Element, 'data-editor-slot'))
     ) {
       safeRemoveNode(ch);
     }
   }
-  if (!host) contentEl.prepend((host = createEmptyTextSpan(doc, { text: '' })));
-  if (
-    !isInline &&
-    !contentEl.lastElementChild?.hasAttribute('data-editor-slot')
-  ) {
+  if (!host) el.prepend((host = createEmptyTextSpan(doc, { text: '' })));
+  if (!isInline && !el.lastElementChild?.hasAttribute('data-editor-slot')) {
     const end = doc.createElement('span');
     syncAttrs(end, [
       ['data-editor-slot', 'end'],
@@ -1033,10 +865,10 @@ function ensureNativeVoidSpacer(
     ]);
     end.style.cssText =
       'display:inline-block;position:absolute;width:0;height:0;pointer-events:none';
-    contentEl.append(end);
+    el.append(end);
   }
-  const leaf = modelNode.children[0];
-  if (modelNode.children.length === 1 && isTextNode(leaf)) {
+  const leaf = node.children[0];
+  if (node.children.length === 1 && isTextNode(leaf)) {
     syncAttr(host, ATTR_NODE_KEY, String(resolveKey(leaf)));
   }
   const zw = host.querySelector<HTMLElement>('[data-editor-zero-width]');
@@ -1047,153 +879,177 @@ function ensureNativeVoidSpacer(
       zw.style.setProperty('-webkit-user-select', 'text');
     }
   }
-  return isInline ? null : contentEl;
+  return isInline ? null : el;
 }
 
-const nativeHoleChildren = (el: HTMLElement): Iterable<Element> =>
-  (el as SlicedContentDOM).__edSliceState
-    ? collectContentDOMChildren(el)
-    : el.children;
-
-function createNativeHoleTracker(ctx: {
-  readonly getSchema: () => CompiledSchema | undefined;
-  readonly hooks: WidgetHoleHooks;
-  readonly isReadOnly: () => boolean;
-}): WidgetHoleTracker {
-  const { getSchema, hooks, isReadOnly } = ctx;
-  return createMinimalHoleTracker(hooks, nativeHoleChildren, {
-    extract: extractNativeWidgetContainers,
-    resolve: (el, matched, key, prev, cache, resolveKey) => {
-      const { contentDOM: rawContent, portalEl } =
-        extractNativeWidgetContainers(el);
-      stripStrayHostChildren(el, portalEl);
-      const cachedPortal =
-        cache.get(key) ??
-        (prev && prev.container !== portalEl && !el.contains(prev.container)
-          ? prev.container
-          : undefined);
-      const swapPortal = cachedPortal && cachedPortal !== portalEl;
-      const reparented = swapPortal
-        ? findReparentedContent(cachedPortal, el)
-        : null;
-      let contentDOM = rawContent ?? reparented;
-      const ro = isReadOnly();
-      if (hasAttr(el, 'data-editor-void')) {
-        contentDOM =
-          hooks.ensureVoidSpacer?.(
-            getSchema()?.isInline(matched.type) ?? false,
-            ro,
-            el,
-            portalEl,
-            contentDOM,
-            matched,
-            resolveKey
-          ) ?? contentDOM;
-      } else if (contentDOM) {
-        if (ro) syncAttr(contentDOM, ATTR_CE, 'false');
-        else if (
-          getAttr(contentDOM, ATTR_CE) === 'false' ||
-          hasAttr(contentDOM, 'data-editor-spacer')
-        ) {
-          contentDOM.removeAttribute(ATTR_CE);
-        }
-        if (contentDOM === reparented) {
-          (contentDOM as LogicalEl).__edLogicalParent = el;
-          el.__edWidgetContent = contentDOM;
-        }
-      }
-      let container = portalEl;
-      if (swapPortal && !hasAttr(cachedPortal, 'data-widget-static')) {
-        if (contentDOM && reparented && reparented !== contentDOM) {
-          reparented.replaceWith(contentDOM);
-        }
-        portalEl.replaceWith(cachedPortal);
-        container = cachedPortal;
-      }
-      if (container !== el) {
-        hooks.stripPortalText?.(container, contentDOM);
-        (container as LogicalEl).__edLogicalParent = el;
-      }
-      return {
-        container,
-        contentDOM,
-        recurse:
-          contentDOM && matched.children.some(isElementNode)
-            ? contentDOM
-            : null,
-      };
-    },
-  });
-}
-
-function openNativeSliceCursor(
-  target: HTMLElement,
-  detach: (child: ChildNode) => void
-) {
-  const slices = (target as SlicedContentDOM).__edSliceState;
-  if (!slices) return undefined;
-  const order: HTMLElement[] = [];
-  const previous = new Map(
-    slices.ordered.map((item: EditorDomElement) => [item.__edKey, item])
-  );
-  return {
-    finish() {
-      for (const old of previous.values()) detach(old);
-      slices.ordered = order;
-      slices.reslice();
-    },
-    place(child: Node) {
-      order.push(child as HTMLElement);
-      previous.delete((child as EditorDomElement).__edKey);
-    },
-    take: (key: NodeKey) => previous.get(key),
-  };
-}
-
-function adoptNativeElement({
-  el,
-  node,
-  resolveKey,
-  widget,
-}: Parameters<NonNullable<WidgetHoleHooks['adoptElement']>>[0]): void {
-  if (widget && el.__edKey != null) {
-    const key = String(el.__edKey);
+const stripHostChildren = (w: HTMLElement, p: HTMLElement) => {
+  if (p === w) return;
+  for (const ch of [...w.childNodes]) {
+    const el = ch.nodeType === 1 ? (ch as HTMLElement) : null;
     if (
-      extractNativeWidgetContainers(el).portalEl.querySelector(
-        `[${ATTR_NODE_KEY}="${key}"]:not([data-editor-node="text"])`
-      )
+      el &&
+      (el === p ||
+        getAttr(el, ATTR_WIDGET_CONTENT) === 'true' ||
+        isEditorChrome(el) ||
+        (el.tagName === 'TABLE' &&
+          Boolean(findWidgetChild(el, ATTR_WIDGET_CONTENT))))
     ) {
-      for (const a of [ATTR_NODE_KEY, ATTR_NODE, 'data-node-key']) {
-        el.removeAttribute(a);
+      continue;
+    }
+    safeRemoveNode(ch);
+  }
+};
+
+const stripPortalText = (p: HTMLElement, c: HTMLElement | null) => {
+  if (!c || !p.contains(c) || hasAttr(p, 'data-widget-static')) return;
+  for (let cur = c === p ? p : c.parentElement; cur; cur = cur.parentElement) {
+    const host =
+      cur !== p && getAttr(cur, 'data-editor-content-host') === 'true';
+    for (const ch of [...cur.childNodes]) {
+      if (
+        ch !== c &&
+        (host || isTextDOM(ch)) &&
+        !isReactOwnedDomNode(ch) &&
+        !(ch.nodeType === 1 && isEditorChrome(ch as Element))
+      ) {
+        safeRemoveNode(ch);
       }
     }
+    if (cur === p) break;
   }
-  const kids = node.children;
-  const last = kids.findLast((k) => !isTextNode(k) || k.text);
-  if (last && isTextNode(last) && last.text.endsWith('\n')) {
-    const tn = collectOwnLeafTextNodes(el).at(-1);
-    if (tn) {
-      if (tn.data === last.text) tn.appendData('\n');
-      wrapTrailingSoftBreak(tn, last.text);
-    }
-  }
-  if (kids.some(isElementNode) && kids.some((k) => isTextNode(k) && !k.text)) {
-    ensureMixedEmptyTextSpacers(el, node, resolveKey, isReactOwnedDomNode);
-  }
-}
+};
 
-/** Native Layer-2 widget host hooks wired into the DOM reconciler when `nodeView` facets are active. */
+/** Native widget hole hooks shared by React node views and table views. */
 export const nativeWidgetHostHooks: Partial<WidgetHoleHooks> = {
-  adoptElement: adoptNativeElement,
+  adoptElement({ el, node, resolveKey, widget }) {
+    if (widget && el.__edKey != null) {
+      const key = String(el.__edKey);
+      if (
+        extractContainers(el).portalEl.querySelector(
+          `[${ATTR_NODE_KEY}="${key}"]:not([data-editor-node="text"])`
+        )
+      ) {
+        clearAttrs(el, [ATTR_NODE_KEY, ATTR_NODE, 'data-node-key']);
+      }
+    }
+    const last = node.children.findLast((k) => !isTextNode(k) || k.text);
+    if (last && isTextNode(last) && last.text.endsWith('\n')) {
+      const tn = collectOwnLeafTextNodes(el).at(-1);
+      if (tn) {
+        if (tn.data === last.text) tn.appendData('\n');
+        wrapTrailingSoftBreak(tn, last.text);
+      }
+    }
+    if (
+      node.children.some(isElementNode) &&
+      node.children.some((k) => isTextNode(k) && !k.text)
+    ) {
+      ensureMixedEmptyTextSpacers(el, node, resolveKey, isReactOwnedDomNode);
+    }
+  },
   canCrossStaticWidget,
-  createHoleTracker: createNativeHoleTracker,
+  createHoleTracker: ({
+    getSchema,
+    hooks,
+    isReadOnly,
+  }: {
+    getSchema: () => CompiledSchema | undefined;
+    hooks: WidgetHoleHooks;
+    isReadOnly: () => boolean;
+  }): WidgetHoleTracker =>
+    createMinimalHoleTracker(
+      hooks,
+      (el) =>
+        (el as SlicedContentDOM).__edSliceState
+          ? collectContentDOMChildren(el)
+          : el.children,
+      {
+        extract: extractContainers,
+        resolve: (el, matched, key, prev, cache, resolveKey) => {
+          const { contentDOM: raw, portalEl } = extractContainers(el);
+          stripHostChildren(el, portalEl);
+          const cached =
+            cache.get(key) ??
+            (prev && prev.container !== portalEl && !el.contains(prev.container)
+              ? prev.container
+              : undefined);
+          const swap = cached && cached !== portalEl;
+          const rep = swap ? findReparented(cached, el) : null;
+          let contentDOM = raw ?? rep;
+          const ro = isReadOnly();
+          if (hasAttr(el, 'data-editor-void')) {
+            contentDOM =
+              hooks.ensureVoidSpacer?.(
+                getSchema()?.isInline(matched.type) ?? false,
+                ro,
+                el,
+                portalEl,
+                contentDOM,
+                matched,
+                resolveKey
+              ) ?? contentDOM;
+          } else if (contentDOM) {
+            if (ro) syncAttr(contentDOM, ATTR_CE, 'false');
+            else if (
+              getAttr(contentDOM, ATTR_CE) === 'false' ||
+              hasAttr(contentDOM, 'data-editor-spacer')
+            ) {
+              contentDOM.removeAttribute(ATTR_CE);
+            }
+            if (contentDOM === rep) {
+              (contentDOM as LogicalEl).__edLogicalParent = el;
+              el.__edWidgetContent = contentDOM;
+            }
+          }
+          let container = portalEl;
+          if (swap && !hasAttr(cached, 'data-widget-static')) {
+            if (contentDOM && rep && rep !== contentDOM) {
+              rep.replaceWith(contentDOM);
+            }
+            portalEl.replaceWith(cached);
+            container = cached;
+          }
+          if (container !== el) {
+            hooks.stripPortalText?.(container, contentDOM);
+            (container as LogicalEl).__edLogicalParent = el;
+          }
+          return {
+            container,
+            contentDOM,
+            recurse:
+              contentDOM && matched.children.some(isElementNode)
+                ? contentDOM
+                : null,
+          };
+        },
+      }
+    ),
   ensureVoidSpacer: ensureNativeVoidSpacer,
   isStaticNodeHidden: isStaticWidgetNodeHidden,
-  openSliceCursor: openNativeSliceCursor,
+  openSliceCursor(target, detach) {
+    const slices = (target as SlicedContentDOM).__edSliceState;
+    if (!slices) return undefined;
+    const order: HTMLElement[] = [];
+    const prev = new Map(
+      slices.ordered.map((it: EditorDomElement) => [it.__edKey, it])
+    );
+    return {
+      finish() {
+        for (const old of prev.values()) detach(old);
+        slices.ordered = order;
+        slices.reslice();
+      },
+      place(child: Node) {
+        order.push(child as HTMLElement);
+        prev.delete((child as EditorDomElement).__edKey);
+      },
+      take: (key: NodeKey) => prev.get(key),
+    };
+  },
   resolveStaticTextPoint: resolveStaticWidgetTextPoint,
   resolveVisibleStaticPoint,
-  stripHostChildren: stripStrayHostChildren,
-  stripPortalText: stripStrayPortalText,
+  stripHostChildren,
+  stripPortalText,
   syncContentReadOnly: syncReactWidgetContentReadOnly,
   syncStaticWidgetNav,
 };

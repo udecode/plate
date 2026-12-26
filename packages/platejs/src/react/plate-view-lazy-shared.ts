@@ -27,24 +27,17 @@ export function isContentDOMMounted(contentDOM: HTMLElement): boolean {
   return Boolean(s?.slices.size);
 }
 
-export function isPathInHiddenBoundary(
+export const isPathInHiddenBoundary = (
   path: Path,
   entry: HiddenBoundaryEntry
-): boolean {
-  if (path.length < entry.fromPath.length) return false;
-  const prefix = path.slice(0, entry.fromPath.length);
-  return (
-    pathCompare(prefix, entry.fromPath) >= 0 &&
-    pathCompare(prefix, entry.toPath) <= 0
-  );
-}
+): boolean =>
+  path.length >= entry.fromPath.length &&
+  pathCompare(path.slice(0, entry.fromPath.length), entry.fromPath) >= 0 &&
+  pathCompare(path.slice(0, entry.fromPath.length), entry.toPath) <= 0;
 
-export function findHiddenBoundaryInRegistry(
+export const findHiddenBoundaryInRegistry = (
   registry: HiddenBoundaryRegistry,
   path: Path
-): HiddenBoundaryEntry | null {
-  for (const entry of registry.entries.values()) {
-    if (isPathInHiddenBoundary(path, entry)) return entry;
-  }
-  return null;
-}
+): HiddenBoundaryEntry | null =>
+  [...registry.entries.values()].find((e) => isPathInHiddenBoundary(path, e)) ??
+  null;

@@ -12,17 +12,14 @@ import { createPortal } from 'react-dom';
 import type { CompiledPlugins, Editor, NodeKey } from '../core';
 import { getOrInit } from '../core/plugin-utils';
 import type { WidgetHoleInfo } from '../dom/types';
-import {
-  type BlockDecorationBundle,
-  type EditableChromeAdapter,
-  MissingElementError,
-  type PlaceholderSlotConfig,
-  PortalContainerContext,
-  PortalPlaceholderContext,
-  type SyncRegistryHostFn,
+import type {
+  BlockDecorationBundle,
+  EditableChromeAdapter,
+  PlaceholderSlotConfig,
+  SyncRegistryHostFn,
 } from './plate-view-shared';
 import { syncWidgetHostElementAttr } from './widget-host';
-import { shallowEqualObj } from './widget-map';
+import { getConfiguredBridge, shallowEqualObj } from './widget-map';
 import type { WidgetComponentProps } from './widgets';
 
 export const sameHole = (
@@ -31,6 +28,7 @@ export const sameHole = (
 ): boolean =>
   Boolean(
     a &&
+    a.key === b.key &&
     a.container === b.container &&
     a.contentDOM === b.contentDOM &&
     a.node === b.node
@@ -38,17 +36,15 @@ export const sameHole = (
 
 export class WidgetErrorBoundary extends Component<
   { readonly children?: React.ReactNode },
-  { readonly failed: boolean }
+  { readonly f: boolean }
 > {
-  static getDerivedStateFromError(error: unknown) {
-    if (error instanceof MissingElementError) throw error;
-    return { failed: true };
+  static getDerivedStateFromError(e: unknown) {
+    if (e instanceof Error && e.name === 'MissingElementError') throw e;
+    return { f: true };
   }
-
-  state = { failed: false };
-
-  render(): React.ReactNode {
-    return this.state.failed ? null : this.props.children;
+  state = { f: false };
+  render() {
+    return this.state.f ? null : this.props.children;
   }
 }
 
@@ -56,14 +52,12 @@ const WEAK_IDS =
   /*#__PURE__*/
   new WeakMap<object, number>();
 let nextWeakId = 1;
-
 export const getPortalContainerId = (obj: object): number =>
-  getOrInit(WEAK_IDS, obj, () => {
-    nextWeakId += 1;
-    return nextWeakId;
-  });
+  getOrInit(WEAK_IDS, obj, () => (nextWeakId += 1));
 
-const REACT_LAZY_TYPE = Symbol.for('react.lazy');
+const REACT_LAZY_TYPE =
+  /*#__PURE__*/
+  Symbol.for('react.lazy');
 
 export type PortalHoleStore = readonly [
   (key: NodeKey, fallback: WidgetHoleInfo) => WidgetHoleInfo,
@@ -95,41 +89,26 @@ interface PortalSlotProps {
 }
 
 export function wrapProviders(
-  providers: ReadonlyArray<
+  ps: ReadonlyArray<
     readonly [React.Provider<any>, unknown] | false | null | undefined
   >,
-  inner: React.ReactNode
+  initial: React.ReactNode
 ): React.ReactElement {
-  let out: React.ReactNode = inner;
-  for (let i = providers.length - 1; i >= 0; i -= 1) {
-    const entry = providers[i];
-    if (entry) out = createElement(entry[0], { value: entry[1] }, out);
+  let out = initial;
+  for (let i = ps.length - 1; i >= 0; i -= 1) {
+    const e = ps[i];
+    if (e) out = createElement(e[0], { value: e[1] }, out);
   }
   return out as React.ReactElement;
 }
 
-function PortalSlotInner({
-  comp: WidgetComponent,
-  deco,
-  editor,
-  env: [holeStore, onMount, DecoPortal, syncReg, chrome],
-  gen,
-  hole: initHole,
-  idx,
-  ownsPh,
-  ph,
-  reg,
-  ro,
-}: PortalSlotProps) {
-  // PortalSlot already compares props. The hole store owns updates within a slot.
+function PortalSlotInner(p: PortalSlotProps) {
   'use no memo';
-
-  const { key } = initHole;
-  const snap = () => holeStore[0](key, initHole);
-  const sub = useCallback(
-    (fn: () => void) => holeStore[2](key, fn),
-    [key, holeStore]
-  );
+  const { comp: C, editor, env, hole: init, reg } = p;
+  const [hs, onMount, , syncReg] = env;
+  const { key } = init;
+  const sub = useCallback((fn: () => void) => hs[2](key, fn), [key, hs]);
+  const snap = () => hs[0](key, init);
   const hole = useSyncExternalStore(sub, snap, snap);
   const { container } = hole;
   useLayoutEffect(() => {
@@ -139,51 +118,24 @@ function PortalSlotInner({
   useLayoutEffect(() => {
     if (reg) syncWidgetHostElementAttr(hole, editor, syncReg);
   });
-
-  const content =
-    deco && DecoPortal
-      ? createElement(DecoPortal, {
-          WidgetComponent,
-          blockDeco: deco,
-          blockIndex: idx ?? 0,
-          editor,
-          hole,
-          readOnly: ro,
-          redrawGen: gen,
-        })
-      : createElement(WidgetComponent, {
-          contentDOM: hole.contentDOM,
-          editor,
-          node: hole.node,
-          nodeKey: hole.key,
-        });
-  let node: React.ReactNode =
-    ph && !ownsPh && chrome?.[8]
-      ? createElement(
-          chrome[8],
-          { ...ph, renderPlaceholder: ph.renderPlaceholder ?? chrome[2] },
-          content
-        )
-      : content;
-  if (
-    reg ||
-    ph !== undefined ||
-    (WidgetComponent as { $$typeof?: symbol } | null)?.$$typeof ===
-      REACT_LAZY_TYPE
-  ) {
-    node = createElement(Suspense, { fallback: null }, node);
+  const b = getConfiguredBridge();
+  let node: React.ReactNode;
+  if (b) {
+    node = b.portal(hole, p);
+  } else {
+    node = createElement(C, {
+      contentDOM: hole.contentDOM,
+      editor,
+      node: hole.node,
+      nodeKey: hole.key,
+    });
+    if ((C as { $$typeof?: symbol } | null)?.$$typeof === REACT_LAZY_TYPE) {
+      node = createElement(Suspense, { fallback: null }, node);
+    }
+    node = createElement(WidgetErrorBoundary, null, node);
   }
   return createPortal(
-    wrapProviders(
-      [
-        (reg || deco !== undefined) && [
-          PortalContainerContext.Provider,
-          container,
-        ],
-        ownsPh && ph !== undefined && [PortalPlaceholderContext.Provider, ph],
-      ],
-      createElement(WidgetErrorBoundary, null, node)
-    ),
+    node,
     container,
     `${key}:${getPortalContainerId(container)}`
   );
@@ -194,7 +146,6 @@ export const PortalSlot =
   memo(
     PortalSlotInner,
     (a, b) =>
-      a.hole.key === b.hole.key &&
       sameHole(a.hole, b.hole) &&
       shallowEqualObj(a.ph as any, b.ph as any) &&
       shallowEqualObj(a as any, b as any, 'hole', 'ph')

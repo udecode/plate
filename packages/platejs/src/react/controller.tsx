@@ -112,16 +112,11 @@ export const initialAreaOwner =
   new WeakMap<Editor, string | null>();
 
 export interface EditorControllerRootMeta {
-  readonly ContentHost?: React.ComponentType<{
-    readonly props: PlateViewProps;
-    readonly renderContent: (ctx: any) => React.ReactElement;
-  }>;
   readonly createView: (editor: Editor, options?: any) => Editor;
   initialReadOnly?: boolean;
   readonly initialView: Editor;
   readonly isPrimary: boolean;
   readonly nested: boolean;
-  readonly pointer?: typeof import('./content-pointer').bindContentPointer;
   readonly readOnly: boolean;
   readonly source: Editor;
 }
@@ -147,10 +142,9 @@ export function EditorControllerHost({
 }: {
   readonly children?: ReactNode;
 }): ReactElement {
-  const [controller] = useState(createEditorControllerStore);
   return createElement(
     EditorControllerContext.Provider,
-    { value: controller },
+    { value: useState(createEditorControllerStore)[0] },
     children
   );
 }
@@ -227,8 +221,6 @@ export function useEditor(...args: unknown[]): Editor {
 /** Returns the active Plate editor from context, or null when none is present. */
 export function useOptionalEditor(): Editor | null;
 export function useOptionalEditor(...args: unknown[]): Editor | null {
-  if (args.length) {
-    failType('useOptionalEditor() takes no arguments.');
-  }
+  if (args.length) failType('useOptionalEditor() takes no arguments.');
   return useCaretView();
 }

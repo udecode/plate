@@ -26,7 +26,7 @@ export interface WidgetComponentProps<TNode extends ElementNode = ElementNode> {
   readonly nodeKey: NodeKey;
 }
 
-/** Declarative native rendering contract for an editor element: pure-DOM `spec` plus optional keyed `chrome` portal. */
+/** Legacy declarative native rendering contract; prefer `defineBlockView`. */
 export interface NodeViewSpec<TNode extends ElementNode = ElementNode> {
   readonly chrome?: ComponentType<WidgetComponentProps<TNode>>;
   readonly eager?: boolean;
@@ -72,7 +72,7 @@ const WIDGET_REGISTRY =
   /*#__PURE__*/
   new WeakMap<object, BoundWidgetConfig<any>>();
 
-/** Binds a React widget component onto a fresh derived plugin (Layer 4 `/react`). */
+/** Binds a React widget component onto a fresh derived plugin (compat wrapper over boundWidgetFacet). */
 export function bindWidget<THandle extends PluginHandle<any> & PluginNode>(
   handle: THandle,
   component: ComponentType<WidgetComponentProps<any>>,
@@ -100,14 +100,10 @@ export function bindWidget<THandle extends PluginHandle<any> & PluginNode>(
         ? [
             provide(renderStaticFacet, {
               options: {},
-              render: (node, html, opts) =>
+              render: (n, h, o) =>
                 (
-                  renderStatic as (
-                    node: ElementNode,
-                    html: string,
-                    opts?: any
-                  ) => string
-                )(node as ElementNode, html, opts),
+                  renderStatic as (n: ElementNode, h: string, o?: any) => string
+                )(n as ElementNode, h, o),
               type,
             }),
           ]
@@ -121,11 +117,9 @@ export function bindWidget<THandle extends PluginHandle<any> & PluginNode>(
 }
 
 /** Returns the bound React widget configuration for a plugin handle. */
-export function getBoundWidget(
+export const getBoundWidget = (
   handle: PluginHandle<any> | object
-): BoundWidgetConfig<any> | undefined {
-  return WIDGET_REGISTRY.get(handle);
-}
+): BoundWidgetConfig<any> | undefined => WIDGET_REGISTRY.get(handle);
 
 const EMPTY_WIDGET_MAP: ReadonlyMap<string, BoundWidgetConfig<any>> =
   /*#__PURE__*/
@@ -138,17 +132,12 @@ export function getBoundWidgetMap(
   const raw = plugins.getFacet(boundWidgetFacet);
   if (!raw.size) return EMPTY_WIDGET_MAP;
   const out = new Map<string, BoundWidgetConfig<any>>();
-  for (const [type, { config, key }] of raw) {
-    const fn = config.renderStatic as
-      | ((node: ElementNode, html: string, options?: unknown) => string)
+  for (const [t, { config: c, key }] of raw) {
+    const fn = c.renderStatic as
+      | ((n: ElementNode, h: string, o?: unknown) => string)
       | undefined;
-    const opts = fn && plugins.pluginOptions.get(key);
-    out.set(
-      type,
-      fn && opts
-        ? { ...config, renderStatic: (n, h) => fn(n, h, opts) }
-        : config
-    );
+    const o = fn && plugins.pluginOptions.get(key);
+    out.set(t, o ? { ...c, renderStatic: (n, h) => fn(n, h, o) } : c);
   }
   return out;
 }

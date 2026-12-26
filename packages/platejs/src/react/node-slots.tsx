@@ -7,41 +7,33 @@ import {
   type NodeKey,
   nodeKey as plateNodeKey,
   type Path,
-  pathCompare,
-  pathEquals,
-  type Range,
   type Selection,
   subscribeEditorViewState,
 } from '../core';
 import { isObj, isString } from '../core/plugin-utils';
-import { forEachInjectProp, isUnsafeReactAttr } from '../core/render-spec';
 import { ContentBoundaryHost, type ContentBoundaryProps } from './content-hole';
 import {
+  matchesWrapperDesc,
+  StableNodeWrapperProxy,
+} from './legacy-configured';
+import {
+  applyInjectNodeProps,
   type ContentRootSlotOptions,
   ElementProvider,
+  getPathSelectionKind,
   isNativeTextControlElement,
-  isSetContentRootSlot,
   LazyExternalTextBridgeContext,
+  mergeNodeAttrs,
   type NodeWrapperDescriptor,
   type PlateViewRenderersContextValue,
   type PortalViewDispatcher,
-  resolveNodePath,
   PortalViewDispatcherContext,
+  resolveNodePath,
   subscribeRootFocus,
 } from './plate-view-shared';
-import {
-  hasMatchingNodeWrapper,
-  matchesWrapperDesc,
-  mergeAttr,
-  mergeNodeAttrs,
-  StableNodeWrapperProxy,
-} from './widget-map';
-import {
-  isSelectionInTargetRoot,
-  useLiveNodePath,
-} from './widget-subscriptions';
+import { useLiveNodePath } from './widget-subscriptions';
 
-export { hasMatchingNodeWrapper, mergeNodeAttrs };
+export { applyInjectNodeProps, mergeNodeAttrs };
 
 export const stableContentBoundarySlot = (
   props: ContentBoundaryProps
@@ -85,12 +77,15 @@ export function createContentRootSlot(
         ? nodeRec.childRoot
         : undefined) ??
       slotName;
+    const slot = editor.state.schema.getElementContentRoots(node.type)[
+      slotName
+    ];
     const attrs: Record<string, string | undefined> = {
       'data-editor-owner-root': ownerRoot ?? 'main',
       'data-editor-owner-slot': slotName,
       ...(rootOpts?.ariaLabel ? { 'aria-label': rootOpts.ariaLabel } : {}),
       ...(rootOpts?.id ? { id: rootOpts.id } : {}),
-      ...(isSetContentRootSlot(editor, node.type, slotName)
+      ...(isObj(slot) && isObj(slot.structure) && slot.structure.kind === 'set'
         ? { 'data-editor-root-structure': 'set' }
         : {}),
       ...(ownerPath ? { 'data-editor-owner-path': ownerPath.join(',') } : {}),
@@ -115,26 +110,12 @@ export function createContentRootSlot(
   };
 }
 
-export function isPathCoveredBySelectionInRoot(
+export const isPathCoveredBySelectionInRoot = (
   path: Path,
   root: string | undefined,
   sel: Selection | null
-): boolean {
-  if (!isSelectionInTargetRoot(sel, root)) return false;
-  if (sel.kind === 'node') return sel.paths.some((p) => pathEquals(p, path));
-  const covers = ({ anchor, focus }: Range) => {
-    const cmp = pathCompare(anchor.path, focus.path);
-    const startPath = cmp <= 0 ? anchor.path : focus.path;
-    const endPath = cmp <= 0 ? focus.path : anchor.path;
-    return (
-      pathCompare(startPath.slice(0, path.length), path) <= 0 &&
-      pathCompare(path, endPath.slice(0, path.length)) <= 0
-    );
-  };
-  return sel.kind === 'text'
-    ? covers(sel)
-    : sel.kind === 'multi-range' && sel.ranges.some(covers);
-}
+): boolean =>
+  sel?.kind !== 'grid' && Boolean(getPathSelectionKind(sel, path, root));
 
 export function voidWidgetBody(
   Component: React.ComponentType<any>,
@@ -273,28 +254,6 @@ export function NodeWrapperApplier(props: {
     out = jsx(descriptor.component, wrapperProps);
   }
   return wrapElementContext(node, nodeKey, livePath, root, out);
-}
-
-export function applyInjectNodeProps(
-  editor: Editor,
-  node: ElementNode,
-  path: readonly number[],
-  attrs: Record<string, unknown>,
-  readOnly?: boolean
-): void {
-  forEachInjectProp(
-    editor.state.plugins,
-    editor.state.schema,
-    node,
-    path,
-    true,
-    Boolean(readOnly || editor?.state.readOnly),
-    editor,
-    () => attrs,
-    (k, v) => {
-      if (!isUnsafeReactAttr(k)) mergeAttr(attrs, k, v);
-    }
-  );
 }
 
 export function subscribeEmptyBlockInjects(

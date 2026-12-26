@@ -313,57 +313,57 @@ export function collectPluginSlotComponents(
   return out;
 }
 
-type CommitGroup = {
-  listeners: Set<(commit: Commit) => void>;
-  matches: (commit: Commit) => boolean;
-};
+type CommitGroup = readonly [
+  Set<(commit: Commit) => void>,
+  (commit: Commit) => boolean,
+];
 const channels =
   /*#__PURE__*/
-  new WeakMap<Editor, { groups: Map<string, CommitGroup>; stop: () => void }>();
+  new WeakMap<Editor, { g: Map<string, CommitGroup>; stop: () => void }>();
 
-// Check each dependency group once before visiting its mounted consumers.
 export function subscribeReactCommits(
   editor: Editor,
   key: string,
-  matches: CommitGroup['matches'],
+  matches: (commit: Commit) => boolean,
   notify: (commit: Commit) => void
 ) {
   const ch = getOrInit(channels, editor, () => {
-    const groups = new Map<string, CommitGroup>();
+    const g = new Map<string, CommitGroup>();
     return {
-      groups,
+      g,
       stop: editor.subscribe((c) => {
-        for (const g of [...groups.values()]) {
-          if (g.matches(c)) for (const fn of [...g.listeners]) fn(c);
-        }
+        g.forEach(([ls, m]) => {
+          if (m(c)) ls.forEach((fn) => fn(c));
+        });
       }),
     };
   });
-  const ls = getOrInit(ch.groups, key, () => ({
-    listeners: new Set<(commit: Commit) => void>(),
-    matches,
-  })).listeners;
+  const ls = getOrInit(ch.g, key, (): CommitGroup => [new Set(), matches])[0];
   ls.add(notify);
   return () => {
     ls.delete(notify);
-    if (!ls.size) ch.groups.delete(key);
-    if (!ch.groups.size) {
-      channels.delete(editor);
-      ch.stop();
+    if (!ls.size) {
+      ch.g.delete(key);
+      if (!ch.g.size) {
+        channels.delete(editor);
+        ch.stop();
+      }
     }
   };
 }
 
 export function useEditorKit(editor: Editor | null | undefined) {
-  const subscribe = useCallback(
+  const sub = useCallback(
     (fn: () => void) =>
       editor
-        ? subscribeReactCommits(editor, 'kit', (c) => Boolean(c.kitChanged), fn)
+        ? editor.subscribe((c) => {
+            if (c.kitChanged) fn();
+          })
         : NOOP,
     [editor]
   );
   const snap = () => editor?.state.plugins ?? null;
-  return useSyncExternalStore(subscribe, snap, snap);
+  return useSyncExternalStore(sub, snap, snap);
 }
 
 export function useEditor(): Editor {

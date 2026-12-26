@@ -5,7 +5,6 @@ import {
   ElementProvider,
   PortalContainerContext,
   resolveNodePath,
-  syncAttr,
   syncAttrs,
 } from './plate-view-shared';
 import type { WidgetComponentProps } from './widgets';
@@ -27,40 +26,44 @@ export function adaptUnknownWidget(
         portal?.parentElement ??
         (contentDOM?.closest?.('[data-widget-key]') as HTMLElement | null) ??
         null;
-      const prevContent = contentDOM?.style.display;
-      const prevContentCe = contentDOM?.getAttribute('contenteditable') ?? null;
-      const prevHost = host?.style.display;
-      const prevPortal = portal?.style.display;
+      const saved: Array<() => void> = [];
+      const setDisp = (el: HTMLElement | null, disp: string) => {
+        if (!el) return;
+        const prev = el.style.display;
+        el.style.display = disp;
+        saved.push(() => {
+          el.style.display = prev;
+        });
+      };
       if (contentDOM) {
-        contentDOM.style.display = 'none';
+        const prevCe = contentDOM.getAttribute('contenteditable');
+        setDisp(contentDOM, 'none');
         syncAttrs(contentDOM, [
           ['contenteditable', 'false'],
           ['aria-hidden', 'true'],
         ]);
+        saved.push(() =>
+          syncAttrs(contentDOM, [
+            ['aria-hidden', null],
+            ['contenteditable', prevCe],
+          ])
+        );
       }
       if (host) {
         syncAttrs(host, [
           ['contenteditable', 'false'],
           ['data-editor-void', 'true'],
         ]);
-        if (inline) host.style.display = 'inline';
+        if (inline) setDisp(host, 'inline');
+        saved.push(() =>
+          syncAttrs(host, [
+            ['contenteditable', null],
+            ['data-editor-void', null],
+          ])
+        );
       }
-      if (inline && portal) portal.style.display = 'inline';
-      return () => {
-        if (contentDOM) {
-          syncAttrs(contentDOM, [
-            ['aria-hidden', null],
-            ['contenteditable', prevContentCe],
-          ]);
-          contentDOM.style.display = prevContent ?? '';
-        }
-        if (host) {
-          syncAttr(host, 'contenteditable', null);
-          syncAttr(host, 'data-editor-void', null);
-          if (inline) host.style.display = prevHost ?? '';
-        }
-        if (inline && portal) portal.style.display = prevPortal ?? '';
-      };
+      if (inline) setDisp(portal, 'inline');
+      return () => saved.forEach((fn) => fn());
     }, [contentDOM, inline, portal]);
     const keyStr = String(nodeKey);
     return createElement(

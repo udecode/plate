@@ -21,8 +21,6 @@ import {
   nodeKey as plateNodeKey,
   nodesPath,
   type Path,
-  pathCompare,
-  pathEquals,
   pluginOptions,
   selectionGet,
   type TextNode,
@@ -30,6 +28,7 @@ import {
 import {
   ElementContext,
   ElementProvider,
+  getPathSelectionKind,
   PortalViewDispatcherContext,
 } from './plate-view-shared';
 import { useComposedRef } from './refs';
@@ -113,9 +112,6 @@ export interface EditorElementProps<TElement = ElementNode, TPlugin = unknown> {
 export const NOOP_ELEMENT_SUBSCRIBE = () => () => {};
 const RET_UNDEF = () => undefined;
 
-const isPrefixOf = (prefix: Path, target: Path) =>
-  prefix.length <= target.length && prefix.every((v, i) => target[i] === v);
-
 function isPathSelectedInEditor(
   editor: Editor | undefined,
   element: unknown,
@@ -126,34 +122,15 @@ function isPathSelectedInEditor(
   const sel = editor && element ? selectionGet(editor) : null;
   if (!sel) return undefined;
   const normRoot = root === 'main' ? undefined : root;
-  const rawSelRoot = (sel as { readonly root?: string }).root;
-  if ((rawSelRoot === 'main' ? undefined : rawSelRoot) !== normRoot) {
-    return undefined;
-  }
   const livePath =
     nodeKey != null &&
     editor &&
     plateNodeKey(editor, fallbackPath, normRoot) !== nodeKey
       ? nodesPath(editor, nodeKey, normRoot)
       : fallbackPath;
-  if (!livePath?.length) return undefined;
-  if (sel.kind === 'node') {
-    return sel.paths.some((p) => pathEquals(p, livePath)) ? 'node' : undefined;
-  }
-  if (sel.kind === 'text') {
-    const [start, end] =
-      pathCompare(sel.anchor.path, sel.focus.path) <= 0
-        ? [sel.anchor.path, sel.focus.path]
-        : [sel.focus.path, sel.anchor.path];
-    if (
-      isPrefixOf(livePath, start) ||
-      isPrefixOf(livePath, end) ||
-      (pathCompare(start, livePath) <= 0 && pathCompare(livePath, end) <= 0)
-    ) {
-      return 'text';
-    }
-  }
-  return undefined;
+  return livePath?.length
+    ? getPathSelectionKind(sel, livePath, root, false)
+    : undefined;
 }
 
 /** Base wrapper component rendering a Plate document element with required DOM attributes. */

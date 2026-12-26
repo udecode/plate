@@ -5,6 +5,7 @@ import {
   type PluginHandle,
   REACT_RENDER_FACET_NAME,
 } from '../core';
+import { ensureConfiguredBridge } from './legacy-configured';
 
 /** Render metadata contributed by a React plugin (attributes, mark hooks, content attributes). */
 export interface ReactRenderEntry {
@@ -60,6 +61,7 @@ export function withReactExtensions<TBase extends PluginHandle<any, any, any>>(
   base: TBase,
   build: () => readonly Plugin[]
 ): TBase {
+  ensureConfiguredBridge();
   const ext = build().filter(Boolean);
   const attach = (disabled: boolean, overrides: readonly Plugin[]): TBase => {
     const wrapped = (disabled

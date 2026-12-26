@@ -4665,6 +4665,7 @@
       "dependsOn": [
         "source-hash:partition:ai",
         "source-hash:partition:board",
+        "source-hash:partition:callout",
         "source-hash:partition:column",
         "source-hash:partition:comments-react",
         "source-hash:partition:details",

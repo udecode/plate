@@ -12,9 +12,10 @@ import type { MountedEditorHandle, MountOptions } from '../dom';
 import {
   type HiddenBoundaryRegistry,
   type NativeViewFacetCtx,
+  NOOP,
   type ResolvedViewProps,
   syncAttrs,
-  VIEW_FACET_KIND,
+  withViewFacetKind,
 } from './plate-view-shared';
 
 /** Live view descriptor passed to `ViewFeature.mount` and `overlay` renderers. */
@@ -73,36 +74,27 @@ export interface ViewFeature {
 /** Shared opt-in `ViewFeature` list inherited by every `<PlateView>` / `<EditorContent>` in a React subtree. */
 export { EditorViewFeatures } from './plate-view-shared';
 
-const NOOP_UNMOUNT = () => {};
-
-const baseViewFeature =
-  /*#__PURE__*/
-  defineFacet<ViewFeature>('platejs/react:viewFeature');
-
 /** Facet collecting opt-in `ViewFeature` values contributed by plugins. */
 export const viewFeature: Facet<ViewFeature> =
   /*#__PURE__*/
-  Object.freeze({
-    ...baseViewFeature,
-    [VIEW_FACET_KIND]: (
-      list: readonly ViewFeature[],
-      ctx: NativeViewFacetCtx
-    ) => {
+  withViewFacetKind(
+    /*#__PURE__*/
+    defineFacet<ViewFeature>('platejs/react:viewFeature'),
+    (list: readonly ViewFeature[], ctx) => {
       for (const f of list) {
         ctx.features.push(f);
         if (f.createHiddenBoundaryRegistry) {
           ctx.createHiddenBoundaryRegistry = f.createHiddenBoundaryRegistry;
         }
       }
-    },
-  });
+    }
+  );
 
 /** Owns one overlay host element inside an editable and coalesces geometry reads until the next animation frame. */
 export class ManagedSlotHost {
   private _element: HTMLSpanElement | null = null;
   private readonly editable: HTMLElement;
   private readonly insideEditable: boolean;
-
   constructor(editable: HTMLElement, insideEditable = false) {
     this.editable = editable;
     this.insideEditable = insideEditable;
@@ -149,11 +141,10 @@ export class ManagedSlotHost {
         measure();
       });
     };
-    const parent =
-      !this.insideEditable && editable.parentElement
-        ? editable.parentElement
-        : editable;
-    parent.appendChild(element);
+    (!this.insideEditable && editable.parentElement
+      ? editable.parentElement
+      : editable
+    ).appendChild(element);
     measure();
     const unsub = subscribe(refresh);
     const ro = win?.ResizeObserver ? new win.ResizeObserver(refresh) : null;
@@ -181,10 +172,6 @@ export type OverlayRenderer = (
   view: MountedView
 ) => () => void;
 
-const baseOverlay =
-  /*#__PURE__*/
-  defineFacet<OverlayRenderer>('platejs/react:overlay');
-
 const mountSingleOverlay = (
   render: OverlayRenderer,
   view: MountedView
@@ -200,45 +187,38 @@ const mountSingleOverlay = (
 /** Facet collecting feature-owned overlay renderers mounted with a `ManagedSlotHost`. */
 export const overlay: Facet<OverlayRenderer> =
   /*#__PURE__*/
-  Object.freeze({
-    ...baseOverlay,
-    [VIEW_FACET_KIND]: (
-      renderers: readonly OverlayRenderer[],
-      ctx: NativeViewFacetCtx
-    ) => {
-      for (const renderer of renderers) {
+  withViewFacetKind(
+    /*#__PURE__*/
+    defineFacet<OverlayRenderer>('platejs/react:overlay'),
+    (renderers: readonly OverlayRenderer[], ctx) =>
+      renderers.forEach((r) =>
         ctx.features.push({
-          mount: (view) => mountSingleOverlay(renderer, view),
-          overlayKey: renderer,
-        });
-      }
-    },
-  });
+          mount: (v) => mountSingleOverlay(r, v),
+          overlayKey: r,
+        })
+      )
+  );
 
 /** Creates a plugin contributing a `ViewFeature` to `viewFeature`. */
-export function provideViewFeature(
+export const provideViewFeature = (
   feature: ViewFeature,
   options?: { readonly precedence?: Precedence }
-): Plugin {
-  return provide(viewFeature, feature, options);
-}
+): Plugin => provide(viewFeature, feature, options);
 
 /** Creates a plugin contributing an `OverlayRenderer` to `overlay`. */
-export function provideOverlay(
+export const provideOverlay = (
   renderer: OverlayRenderer,
   options?: { readonly precedence?: Precedence }
-): Plugin {
-  return provide(overlay, renderer, options);
-}
+): Plugin => provide(overlay, renderer, options);
 
 /** Mounts a list of `OverlayRenderer`s using `ManagedSlotHost` instances and returns one cleanup function. */
-export function mountOverlays(
+export const mountOverlays = (
   renderers: readonly OverlayRenderer[],
   view: MountedView
-): () => void {
-  if (!renderers.length) return NOOP_UNMOUNT;
-  const cleanups = renderers.map((render) => mountSingleOverlay(render, view));
+): (() => void) => {
+  if (!renderers.length) return NOOP;
+  const cleanups = renderers.map((r) => mountSingleOverlay(r, view));
   return () => {
     for (let i = cleanups.length - 1; i >= 0; i -= 1) cleanups[i]();
   };
-}
+};

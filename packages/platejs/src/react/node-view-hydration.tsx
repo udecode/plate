@@ -64,8 +64,7 @@ function collectSelectionPins(
     add(a);
     add(f);
     if (a[0] === undefined || f[0] === undefined) return;
-    const lo = Math.min(a[0], f[0]);
-    const hi = Math.max(a[0], f[0]);
+    const [lo, hi] = a[0] <= f[0] ? [a[0], f[0]] : [f[0], a[0]];
     topBlockRanges.push([lo, hi]);
     if (lo === hi) return;
     const children = childrenGet(editor, root);
@@ -85,7 +84,7 @@ function collectSelectionPins(
   return { keys, topBlockRanges };
 }
 
-export interface HydrationControllerCtx {
+interface HydrationControllerCtx {
   readonly editable: HTMLElement;
   readonly editor: Editor;
   readonly entries: ReadonlyMap<string, CompiledNodeViewEntry<any>>;
@@ -99,16 +98,7 @@ const isProgEntry = (
 ): entry is CompiledNodeViewEntry<any> =>
   Boolean(entry && (entry.tier === 'viewport' || entry.tier === 'interact'));
 
-/** Creates a progressive viewport/interaction hydration controller when any entry is non-eager. */
-export const createHydrationController = (
-  ctx: HydrationControllerCtx
-): ProgressiveHydrationController | null =>
-  [...ctx.entries.values()].some(isProgEntry)
-    ? createProgressiveHydrationController(ctx)
-    : null;
-
 function createNativeHydrationStore() {
-  let bridge: HydrationBridgeLike | null = null;
   let ctrl: NativeHydrationControllerLike | null = null;
   let onSync: (() => void) | null = null;
   let unsub: (() => void) | null = null;
@@ -126,11 +116,7 @@ function createNativeHydrationStore() {
       onSync = null;
       teardown();
     },
-    getBridge: () => bridge,
     getCtrl: () => ctrl,
-    setBridge: (next: HydrationBridgeLike) => (bridge = next),
-    setHoles: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) =>
-      ctrl?.syncHoles(holes),
     setSync: (fn: (() => void) | null) => {
       onSync = fn;
     },
@@ -148,12 +134,13 @@ function createNativeHydrationStore() {
       ];
       if (ctrl && owner?.some((v, i) => v !== nextOwner[i])) teardown();
       if (ctrl) ctrl.updateEntries(ctx.entries);
-      else {
-        ctrl = createHydrationController(ctx);
-        if (!ctrl) return;
+      else if (
+        [...ctx.entries.values()].some(isProgEntry) &&
+        (ctrl = createProgressiveHydrationController(ctx))
+      ) {
         owner = nextOwner;
         unsub = ctrl.subscribe(() => notifySetSafe(ls));
-      }
+      } else return;
       if (ctx.holes?.size) ctrl.syncHoles(ctx.holes);
     },
     syncNow: () => onSync?.(),
@@ -178,23 +165,25 @@ export function NativeHydrationSync({
     resolvedScrollRef,
     stRef,
   } = session;
-  hydBox.set(
-    store.setBridge({
-      isHydrated: (hole: WidgetHoleInfo) =>
+  const bridge = useMemo<HydrationBridgeLike>(
+    () => ({
+      isHydrated: (hole) =>
         !hyd || hyd.isHoleHydrated(store.getCtrl(), hyd.entries, hole),
-      onHoles: store.setHoles,
-      onMount: (c: HTMLElement, mounted: boolean) => {
+      onHoles: (holes) => store.getCtrl()?.syncHoles(holes),
+      onMount: (c, mounted) => {
         if (mounted) store.getCtrl()?.onPortalMount(c);
         else if (c.isConnected) store.getCtrl()?.onPortalUnmount(c);
       },
       sync: store.syncNow,
-    })
+    }),
+    [hyd, store]
   );
+  hydBox.set(bridge);
   useLayoutEffect(() => store.subscribe(onBump), [onBump, store]);
   useLayoutEffect(() => {
-    hydBox.set(store.getBridge());
+    hydBox.set(bridge);
     return () => hydBox.set(null);
-  }, [hydBox, store]);
+  }, [bridge, hydBox]);
   useLayoutEffect(() => {
     const run = () => {
       if (!hyd) {
@@ -298,8 +287,7 @@ function createProgressiveHydrationController(
     const prev = savedMinHeights.get(host);
     if (prev === undefined) return false;
     host.style.minHeight = prev;
-    savedMinHeights.delete(host);
-    return true;
+    return savedMinHeights.delete(host);
   };
   const tryParkKey = (
     key: NodeKey,
@@ -433,19 +421,17 @@ function createProgressiveHydrationController(
     host: HTMLElement,
     hole: WidgetHoleInfo,
     entry: CompiledNodeViewEntry<any>
-  ) => {
-    if (entry.renderStatic) {
-      applyStaticFallback(
-        container,
-        host,
-        hole.contentDOM,
-        hole.node,
-        editor.state.schema.isVoid(hole.node.type),
-        Boolean(editor.state.readOnly),
-        entry.renderStatic
-      );
-    }
-  };
+  ) =>
+    entry.renderStatic &&
+    applyStaticFallback(
+      container,
+      host,
+      hole.contentDOM,
+      hole.node,
+      editor.state.schema.isVoid(hole.node.type),
+      Boolean(editor.state.readOnly),
+      entry.renderStatic
+    );
   const setPrinting = (next: boolean) => {
     isPrinting = next;
     let changed = false;
@@ -482,15 +468,14 @@ function createProgressiveHydrationController(
     ['pointerover', 'pointerenter', 'pointerdown', 'focusin', 'focus'],
     (event) => {
       const t = event.target;
-      if (!t || typeof t !== 'object' || !('nodeType' in t)) return;
+      let cur: HTMLElement | null =
+        t && typeof t === 'object' && 'nodeType' in t
+          ? (t as Node).nodeType === 1
+            ? (t as HTMLElement)
+            : (t as Node).parentElement
+          : null;
       let changed = false;
-      const node = t as Node;
-      for (
-        let cur: HTMLElement | null =
-          node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
-        cur && cur !== editable;
-        cur = cur.parentElement
-      ) {
+      for (; cur && cur !== editable; cur = cur.parentElement) {
         const hit = keyByHost.get(cur);
         if (hit !== undefined && hydrateKey(hit)) changed = true;
       }
@@ -500,17 +485,19 @@ function createProgressiveHydrationController(
   on(editable, ['focusout'], () => tryParkIdle() && notify());
   on(editable, ['dragstart'], () => (draggingActive = true));
   on(win ?? editable.ownerDocument, ['dragend', 'drop'], () => {
-    if (draggingActive && ((draggingActive = false), tryParkIdle())) notify();
+    if (draggingActive) {
+      draggingActive = false;
+      if (tryParkIdle()) notify();
+    }
   });
   on(
     scrollContainer ?? editable.ownerDocument,
     ['scroll'],
-    () => {
-      for (const m of keyMeta.values()) {
+    () =>
+      keyMeta.forEach((m) => {
         m.locked = false;
         m.oscCount = 0;
-      }
-    },
+      }),
     true
   );
 
@@ -539,10 +526,14 @@ function createProgressiveHydrationController(
       hostByKey.delete(key);
       holesByKey.delete(key);
       if (!nextHole || !stillProg) {
-        hydratedKeys.delete(key);
-        parkableKeys.delete(key);
-        intersectingKeys.delete(key);
-        keyMeta.delete(key);
+        for (const s of [
+          hydratedKeys,
+          parkableKeys,
+          intersectingKeys,
+          keyMeta,
+        ]) {
+          s.delete(key);
+        }
       }
     }
     const selPins = collectSelectionPins(editor, root);
@@ -610,20 +601,25 @@ function createProgressiveHydrationController(
       unsubCommit();
       observersByMargin.forEach((o) => o.disconnect());
       savedMinHeights.forEach((prev, host) => (host.style.minHeight = prev));
-      [
+      for (const c of [
         savedMinHeights,
         observersByMargin,
         observedHostMargin,
-        keyByHost,
-        keyByContainer,
-        hostByKey,
-        holesByKey,
+      ]) {
+        c.clear();
+      }
+      for (const c of [keyByHost, keyByContainer, hostByKey, holesByKey]) {
+        c.clear();
+      }
+      for (const c of [
         listeners,
         hydratedKeys,
         parkableKeys,
         intersectingKeys,
         keyMeta,
-      ].forEach((s) => s.clear());
+      ]) {
+        c.clear();
+      }
     },
     getSnapshot: () => version,
     hydrateKey(key) {

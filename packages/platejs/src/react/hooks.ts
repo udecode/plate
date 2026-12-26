@@ -111,19 +111,17 @@ export interface DecorationManagerHandle {
   readonly getMetrics: () => DecorationManagerMetrics;
 }
 
-const ZERO_METRICS: DecorationManagerMetrics = {
-  changedBucketCount: 0,
-  failureCount: 0,
-  invalidRangeDropCount: 0,
-  sourceObserverCount: 1,
-  sourceReadCount: 0,
-  wakeCount: 0,
-};
-
 /** Returns a handle for inspecting decoration manager performance metrics. */
 export function useDecorationManager(): DecorationManagerHandle {
   const [handle] = useState<DecorationManagerHandle>(() => ({
-    getMetrics: () => ({ ...ZERO_METRICS }),
+    getMetrics: () => ({
+      changedBucketCount: 0,
+      failureCount: 0,
+      invalidRangeDropCount: 0,
+      sourceObserverCount: 1,
+      sourceReadCount: 0,
+      wakeCount: 0,
+    }),
   }));
   return handle;
 }

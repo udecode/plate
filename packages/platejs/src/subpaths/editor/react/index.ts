@@ -3,15 +3,11 @@ import { useInsertionEffect, useMemo } from 'react';
 import type { CreateEditorOptions as CoreCreateEditorOptions } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { wrapViewAttributes } from '../../../react/attributes';
-import {
-  editorProviders,
-  viewAttributeWrappers,
-} from '../../../react/dom-state';
+import { viewAttributeWrappers } from '../../../react/dom-state';
+import { ensureConfiguredBridge } from '../../../react/legacy-configured';
 import type { Editor } from '../../../react/types';
 import { installAnchorCommitTracking } from '../../anchors/react/tracking';
-import { NavigationFeedbackPlugin } from '../../navigation/react/feedback';
 import { createEditor as createRootEditor } from '../../root/base';
-import { ScopedEditorRoot } from './scoped-root';
 
 /** Configuration options accepted by createEditor and useCreateEditor. */
 export interface CreateEditorOptions<_TValue = any, _TPlugins = any> {
@@ -26,14 +22,6 @@ export interface CreateEditorOptions<_TValue = any, _TPlugins = any> {
   readonly value?: CoreCreateEditorOptions['value'];
   readonly [key: string]: unknown;
 }
-
-const hasPluginKey = (list: readonly unknown[], target: string): boolean =>
-  list.some((item) =>
-    Array.isArray(item)
-      ? hasPluginKey(item, target)
-      : (item as { handle?: { key?: string }; key?: string } | null)?.handle
-          ?.key === target || (item as { key?: string } | null)?.key === target
-  );
 
 const flattenOptions = (
   options: Record<string, unknown>,
@@ -62,31 +50,14 @@ function validateEditorOptions(options: CreateEditorOptions) {
 
 /** Creates a React-ready Plate editor instance configured with unified AX `plugins`. */
 export function createEditor(options: CreateEditorOptions = {}): Editor {
-  const opts = options as CreateEditorOptions & {
-    readonly navigationFeedback?: boolean;
-    readonly override?: {
-      readonly enabled?: Readonly<Record<string, boolean | undefined>>;
-    };
-    readonly overrides?: {
-      readonly enabled?: Readonly<Record<string, boolean | undefined>>;
-    };
-  };
-  validateEditorOptions(opts);
-  const basePlugins = opts.plugins ?? [];
-  const navDisabled =
-    opts.navigationFeedback === false ||
-    opts.override?.enabled?.navigation_feedback === false ||
-    opts.overrides?.enabled?.navigation_feedback === false;
-  let resolved: CoreCreateEditorOptions = opts as CoreCreateEditorOptions;
-  if (!navDisabled && !hasPluginKey(basePlugins, 'navigation_feedback')) {
-    resolved = flattenOptions(opts, {
-      plugins: [...basePlugins, NavigationFeedbackPlugin],
-    });
-  } else if (Object.getPrototypeOf(opts) !== Object.prototype) {
-    resolved = flattenOptions(opts, {});
-  }
+  validateEditorOptions(options);
+  const resolved = (
+    Object.getPrototypeOf(options) !== Object.prototype
+      ? flattenOptions(options, {})
+      : options
+  ) as CoreCreateEditorOptions;
+  ensureConfiguredBridge();
   const ed = createRootEditor(resolved);
-  editorProviders.set(ed, ScopedEditorRoot);
   viewAttributeWrappers.set(ed, wrapViewAttributes);
   return installAnchorCommitTracking(ed, ed);
 }
@@ -105,7 +76,7 @@ export function useCreateEditor<_V = any>(
     [id, userKey, ...deps]
   );
 
-  // Stop new work immediately, but retain reads through child layout and passive cleanup.
+  // Stop new work immediately, retaining reads through child layout and passive cleanup.
   useInsertionEffect(
     () => () => {
       const controls = EDITOR_INTERNALS.get(editor);

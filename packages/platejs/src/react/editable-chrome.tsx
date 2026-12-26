@@ -37,9 +37,7 @@ import { observePrintMedia } from '../dom/observer';
 import {
   isEventOwnedByEditable,
   notifyRootFocusListeners,
-  notifySetSafe,
   registerMountedRootEditable,
-  subscribeSet,
 } from '../dom/roots/state';
 import {
   collectPluginSlotComponents,
@@ -55,69 +53,9 @@ import {
   renderPlaceholderEl,
   usePlaceholderMeasureRef,
 } from './plate-view-overlay-primitives';
-import {
-  type EditableChromeAdapter,
-  isStruckAuthoredNode,
-  isTargetInEl,
-} from './plate-view-shared';
+import { type EditableChromeAdapter, isTargetInEl } from './plate-view-shared';
 import { isReactOwnedDomNode } from './widget-host';
 import { getPortalContainerId, WidgetErrorBoundary } from './widget-portals';
-
-function mountBlockPlaceholderHost(
-  editable: HTMLElement,
-  host: HTMLElement,
-  blockRef: React.RefObject<HTMLElement | null>,
-  attach: (el: HTMLElement) => void,
-  detach: () => void
-): (() => void) | undefined {
-  const first =
-    editable.querySelector<HTMLElement>(
-      ':scope > [data-editor-node="element"],:scope > [data-editor-widget="element"]'
-    ) ??
-    (editable.firstElementChild instanceof HTMLElement
-      ? editable.firstElementChild
-      : null);
-  if (!first?.isConnected) {
-    blockRef.current = null;
-    host.remove();
-    return undefined;
-  }
-  blockRef.current = first;
-  const cs = first.ownerDocument.defaultView?.getComputedStyle?.(first);
-  const rel = cs?.position === 'static';
-  if (rel) setRuntimeStyle(first, 'chrome', { position: 'relative' });
-  Object.assign(host.style, {
-    left: cs?.paddingLeft || '0px',
-    right: cs?.paddingRight || '0px',
-    top: cs?.paddingTop || '0px',
-  });
-  first.appendChild(host);
-  const found =
-    findPlaceholderEl(host) ??
-    (host.firstElementChild instanceof HTMLElement
-      ? host.firstElementChild
-      : null);
-  if (found) attach(found);
-  return () => {
-    detach();
-    host.remove();
-    if (rel) setRuntimeStyle(first, 'chrome', { position: null });
-    blockRef.current = null;
-  };
-}
-
-function createPlaceholderHostStore() {
-  let cur: HTMLSpanElement | null = null;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => cur,
-    set: (next: HTMLSpanElement | null) => {
-      cur = next;
-      notifySetSafe(listeners);
-    },
-    sub: (fn: () => void) => subscribeSet(listeners, fn),
-  };
-}
 
 function NativeBlockPlaceholderPortal({
   attachKey,
@@ -132,47 +70,69 @@ function NativeBlockPlaceholderPortal({
   readonly placeholder: string;
   readonly renderPlaceholder: (props: any) => React.ReactNode;
 }) {
-  const hostStore = useMemo(() => createPlaceholderHostStore(), []);
-  const host = useSyncExternalStore(hostStore.sub, hostStore.get, () => null);
-  const blockRef = useRef<HTMLElement | null>(null);
-  const [attach, detach] = usePlaceholderMeasureRef(
-    blockRef,
-    disableDefaultStyles
-  );
-  useLayoutEffect(() => {
+  const host = useMemo(() => {
     const el = editable.ownerDocument.createElement('span');
     el.contentEditable = 'false';
     el.setAttribute('data-editor-placeholder-anchor', 'true');
     el.setAttribute('data-foreign-surface', 'placeholder');
     el.style.cssText =
       'display:block;pointer-events:none;position:absolute;user-select:none';
-    hostStore.set(el);
-    return () => {
-      el.remove();
-      hostStore.set(null);
-    };
-  }, [editable, hostStore]);
-  useLayoutEffect(
-    () =>
-      host
-        ? mountBlockPlaceholderHost(editable, host, blockRef, attach, detach)
-        : undefined,
-    [
-      attach,
-      attachKey,
-      detach,
-      disableDefaultStyles,
-      editable,
-      host,
-      placeholder,
-    ]
+    return el;
+  }, [editable]);
+  const blockRef = useRef<HTMLElement | null>(null);
+  const [attach, detach] = usePlaceholderMeasureRef(
+    blockRef,
+    disableDefaultStyles
   );
-  return host
-    ? createPortal(
-        renderPlaceholderEl(renderPlaceholder, attach, placeholder),
-        host
-      )
-    : null;
+  useLayoutEffect(() => () => host.remove(), [host]);
+  useLayoutEffect(() => {
+    const first =
+      editable.querySelector<HTMLElement>(
+        ':scope > [data-editor-node="element"],:scope > [data-editor-widget="element"]'
+      ) ??
+      (editable.firstElementChild instanceof HTMLElement
+        ? editable.firstElementChild
+        : null);
+    if (!first?.isConnected) {
+      blockRef.current = null;
+      host.remove();
+      return undefined;
+    }
+    blockRef.current = first;
+    const cs = first.ownerDocument.defaultView?.getComputedStyle?.(first);
+    const rel = cs?.position === 'static';
+    if (rel) setRuntimeStyle(first, 'chrome', { position: 'relative' });
+    Object.assign(host.style, {
+      left: cs?.paddingLeft || '0px',
+      right: cs?.paddingRight || '0px',
+      top: cs?.paddingTop || '0px',
+    });
+    first.appendChild(host);
+    const found =
+      findPlaceholderEl(host) ??
+      (host.firstElementChild instanceof HTMLElement
+        ? host.firstElementChild
+        : null);
+    if (found) attach(found);
+    return () => {
+      detach();
+      host.remove();
+      if (rel) setRuntimeStyle(first, 'chrome', { position: null });
+      blockRef.current = null;
+    };
+  }, [
+    attach,
+    attachKey,
+    detach,
+    disableDefaultStyles,
+    editable,
+    host,
+    placeholder,
+  ]);
+  return createPortal(
+    renderPlaceholderEl(renderPlaceholder, attach, placeholder),
+    host
+  );
 }
 
 const normSlot = (out: React.ReactNode): React.ReactNode =>
@@ -253,10 +213,7 @@ const renderPluginSlots = (
   ] as const;
 };
 
-function isSingleEmptyDefaultBlock(
-  editor: Editor,
-  root: string | undefined
-): boolean {
+function isSingleEmptyDefaultBlock(editor: Editor, root?: string): boolean {
   const kids = childrenGet(editor, root);
   if (kids.length !== 1) return false;
   for (
@@ -282,7 +239,7 @@ function isSingleEmptyDefaultBlock(
   return false;
 }
 
-function stripStaticFallback(container: HTMLElement): void {
+const stripStaticFallback = (container: HTMLElement) => {
   for (const ch of [...container.childNodes]) {
     if (
       ch instanceof HTMLElement &&
@@ -297,21 +254,24 @@ function stripStaticFallback(container: HTMLElement): void {
       ch.remove();
     }
   }
-}
+};
 
-function resolveScrollContainer(
+const resolveScrollContainer = (
   el: HTMLElement,
   explicit: HTMLElement | null | undefined,
   virtualize: boolean
-) {
+) => {
   if (explicit !== undefined) return explicit;
   if (!virtualize) return SCROLL_Y.test(el.style.overflowY) ? el : undefined;
   const found = findScrollContainer(el);
-  if (found && found !== el && !isIdleEl(found, el.ownerDocument)) {
-    return scrollable(el) ? el : found;
-  }
-  return scrollable(el) || hasScrollY(el) ? el : undefined;
-}
+  return found && found !== el && !isIdleEl(found, el.ownerDocument)
+    ? scrollable(el)
+      ? el
+      : found
+    : scrollable(el) || hasScrollY(el)
+      ? el
+      : undefined;
+};
 
 const attachEmptyDocInsert = (
   el: HTMLElement,
@@ -319,12 +279,11 @@ const attachEmptyDocInsert = (
   root: string | undefined,
   normRoot: string | undefined,
   isBlocked: () => boolean,
-  compRef: React.RefObject<boolean>,
+  compRef: { readonly current: boolean },
   addListener: (
-    target: EventTarget,
+    target: HTMLElement,
     type: string,
-    fn: EventListener,
-    capture?: boolean
+    listener: (ev: Event) => void
   ) => void
 ) => {
   const handle = (ev: Event, text: string, origin: string, imm: boolean) => {
@@ -337,12 +296,14 @@ const attachEmptyDocInsert = (
       !childrenGet(editor, root).every(
         (b) =>
           (isElementNode(b) && editor.state.schema.isVoid(b.type)) ||
-          isStruckAuthoredNode(b)
+          (isObj(b) &&
+            Array.isArray(b.authored) &&
+            b.authored.some((m) => isObj(m) && m.kind === 'delete'))
       )
     ) {
       return;
     }
-    // native-override: route insertion into empty or void-only document through model transaction
+    // native-override: void-only or deleted root intercepts text insert to create an editable paragraph
     ev.preventDefault();
     if (imm) ev.stopImmediatePropagation();
     editor.tx(
@@ -425,7 +386,6 @@ const cleanupActivity: EditableChromeAdapter[1] = (
     resetPortals(true);
     return;
   }
-  // React 19 runs ref cleanup before detaching; distinguish true unmounts from <Activity mode="hidden">.
   queueMicrotask(() => {
     if (el.isConnected) return;
     el.replaceChildren();
@@ -449,10 +409,7 @@ const EMPTY_SLOTS = [[], [], [], []] as const;
 function ChromeSync({
   onBump,
   session,
-}: Readonly<{
-  onBump: () => void;
-  session: any;
-}>): null {
+}: Readonly<{ onBump: () => void; session: any }>): null {
   const {
     chromeBox,
     editor,

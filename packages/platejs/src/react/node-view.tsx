@@ -17,34 +17,38 @@ import {
   provide,
   renderStaticFacet,
 } from '../core';
-import type { WidgetHoleHooks, WidgetHoleInfo } from '../dom/types';
+import type { BlockProps } from '../core/contracts';
+import type { WidgetHoleInfo } from '../dom/types';
+import { blockViewPlugin, isBlockViewSpec } from './block-slots';
 import { nativeWidgetHostHooks } from './content-hole';
+import type { BlockViewSpec } from './contracts';
 import { editableChromeAdapter } from './editable-chrome';
 import type { EditorElementProps } from './element';
+import { ensureConfiguredBridge } from './legacy-configured';
 import {
   applyStaticFallback,
   clearStaticFallbackNodes,
 } from './node-view-host-sync';
-import {
-  createHydrationController,
-  NativeHydrationSync,
-} from './node-view-hydration';
+import { NativeHydrationSync } from './node-view-hydration';
 import { nativeNodeViewHost } from './node-view-registry';
 import { mountNodeViewComponent } from './node-view-render';
 import {
   componentDomSpec,
   type NativeHydrationControllerLike,
-  type NativeViewFacetCtx,
-  VIEW_FACET_KIND,
+  withViewFacetKind,
 } from './plate-view-shared';
 import type { WidgetComponentProps } from './widgets';
 
 export { nativeNodeViewHost };
 
-/** HTML attributes spread onto the root element of a React `nodeView` component. */
+/** Readonly DOM attributes map passed to React node view components. */
 export type ElementAttributes = Readonly<Record<string, unknown>>;
+/** Hydration timing mode for a React node view component. */
+export type NodeViewHydrateMode = 'eager' | 'interact' | 'viewport';
+/** Resolved rendering tier for a compiled node view entry. */
+export type ResolvedNodeViewTier = 'dom' | 'eager' | 'interact' | 'viewport';
 
-/** Props received by a React component registered via `nodeView(...)`, aligned with `EditorElementProps`. */
+/** Props passed to a custom React node view component. */
 export interface NodeViewProps<T extends ElementNode = ElementNode> {
   readonly attributes: ElementAttributes;
   readonly children: ReactNode;
@@ -58,14 +62,9 @@ export interface NodeViewProps<T extends ElementNode = ElementNode> {
   readonly slots: EditorElementProps['slots'];
 }
 
-/** Progressive hydration strategy for a React `nodeView` component. */
-export type NodeViewHydrateMode = 'eager' | 'interact' | 'viewport';
-
-/** Viewport hydration and off-screen parking options for `hydrate: 'viewport'`. */
+/** Viewport hydration and offscreen parking options for a node view. */
 export interface NodeViewViewportOptions {
-  /** Park (unmount) off-screen idle portals when not focused, selected, composing, or dirty. */
   readonly parkOffscreen?: boolean;
-  /** `IntersectionObserver` rootMargin (defaults to `'200px 0px'`). */
   readonly rootMargin?: string;
 }
 
@@ -75,17 +74,11 @@ type NodeViewComponent<T extends ElementNode = ElementNode> =
       Omit<NodeViewProps<T>, 'children'> & { readonly children?: ReactNode }
     >;
 
-/** Declarative 3-tier node view contract (`spec`-only, progressive `hydrate: 'viewport' | 'interact'`, or `hydrate: 'eager'`). */
+/** Configuration for a DOM, static, or progressive React node view. */
 export interface NodeViewSpec<T extends ElementNode = ElementNode> {
   readonly component?: NodeViewComponent<T>;
-  /** Thin shorthand for `hydrate: 'eager'`. Prefer `hydrate: 'eager'` for new code. */
   readonly eager?: boolean;
-  /**
-   * Canonical hydration tier when `component` is provided (`'viewport' | 'interact' | 'eager'`).
-   * Defaults to `'viewport'` when omitted and `eager` is not `true`.
-   */
   readonly hydrate?: NodeViewHydrateMode;
-  /** Optional predicate preventing off-screen parking while the node holds unsaved local state. */
   readonly isDirty?: (node: T, nodeKey: NodeKey) => boolean;
   readonly renderStatic?: (node: T, childrenHtml: string) => string;
   readonly spec?: (
@@ -96,10 +89,7 @@ export interface NodeViewSpec<T extends ElementNode = ElementNode> {
   readonly viewport?: NodeViewViewportOptions;
 }
 
-/** Resolved hydration tier for a compiled node view entry. */
-export type ResolvedNodeViewTier = 'dom' | 'eager' | 'interact' | 'viewport';
-
-/** Runtime controller coordinating progressive viewport/interaction hydration for `nodeView` portals. */
+/** Controller managing viewport and interaction hydration for node views. */
 export interface ProgressiveHydrationController extends NativeHydrationControllerLike {
   readonly hydrateKey: (key: NodeKey) => void;
   readonly isHydratedEntry: (
@@ -108,33 +98,7 @@ export interface ProgressiveHydrationController extends NativeHydrationControlle
   ) => boolean;
 }
 
-interface NodeViewRuntime {
-  readonly applyStaticFallback: NonNullable<
-    WidgetHoleHooks['applyStaticFallback']
-  >;
-  readonly compileFacetEntries: (
-    entries: ReadonlyMap<string, CompiledNodeViewEntry<any>>,
-    dom: Record<string, (n: any, p: Path) => any>,
-    widgetConfigs: Map<
-      string,
-      {
-        readonly component: ComponentType<any>;
-        readonly eager?: boolean;
-        readonly renderStatic?: (node: any, html: string) => string;
-      }
-    >,
-    editor?: Editor
-  ) => void;
-  readonly createHydrationController: typeof createHydrationController;
-  readonly hostHooks: Partial<WidgetHoleHooks>;
-  readonly isHoleHydrated: (
-    ctrl: NativeHydrationControllerLike | null,
-    entries: ReadonlyMap<string, CompiledNodeViewEntry<any>>,
-    hole: WidgetHoleInfo
-  ) => boolean;
-}
-
-/** Compiled node view entry stored inside `nodeViewFacet`. */
+/** Compiled node view entry stored in nodeViewFacet. */
 export interface CompiledNodeViewEntry<T extends ElementNode = ElementNode> {
   readonly component?: NodeViewComponent<T>;
   readonly eager: boolean;
@@ -143,7 +107,6 @@ export interface CompiledNodeViewEntry<T extends ElementNode = ElementNode> {
   readonly parkOffscreen: boolean;
   readonly renderStatic?: (node: T, childrenHtml: string) => string;
   readonly rootMargin: string;
-  readonly runtime: NodeViewRuntime;
   readonly spec?: (
     node: T,
     path: Path
@@ -153,32 +116,34 @@ export interface CompiledNodeViewEntry<T extends ElementNode = ElementNode> {
   readonly widgetComponent?: ComponentType<WidgetComponentProps<T>>;
 }
 
-const baseNodeViewFacet =
-  /*#__PURE__*/
-  defineFacet<
-    CompiledNodeViewEntry<any>,
-    ReadonlyMap<string, CompiledNodeViewEntry<any>>
-  >(
-    NODE_VIEW_FACET_NAME,
-    (entries) => new Map(entries.map((e) => [e.type, e]))
-  );
+const isHoleHydrated = (
+  ctrl: NativeHydrationControllerLike | null,
+  entries: ReadonlyMap<string, CompiledNodeViewEntry<any>>,
+  hole: WidgetHoleInfo
+) => {
+  const entry = entries.get(hole.node.type);
+  if (!entry || entry.tier === 'eager' || entry.tier === 'dom') return true;
+  return ctrl ? ctrl.isHydrated(hole) : false;
+};
 
-/** AX-W3 facet collecting `nodeView(...)` declarations keyed by element type. */
+/** Facet collecting compiled node view entries contributed by plugins. */
 export const nodeViewFacet: Facet<
   CompiledNodeViewEntry<any>,
   ReadonlyMap<string, CompiledNodeViewEntry<any>>
 > =
   /*#__PURE__*/
-  Object.freeze({
-    ...baseNodeViewFacet,
-    [VIEW_FACET_KIND]: (
-      entries: ReadonlyMap<string, CompiledNodeViewEntry<any>>,
-      ctx: NativeViewFacetCtx,
-      editor?: Editor
-    ) => {
-      const rt = entries.values().next().value?.runtime;
-      if (!rt) return;
-      let resolvedEntries = entries;
+  withViewFacetKind(
+    /*#__PURE__*/
+    defineFacet<
+      CompiledNodeViewEntry<any>,
+      ReadonlyMap<string, CompiledNodeViewEntry<any>>
+    >(
+      NODE_VIEW_FACET_NAME,
+      (entries) => new Map(entries.map((e) => [e.type, e]))
+    ),
+    (entries: ReadonlyMap<string, CompiledNodeViewEntry<any>>, ctx, editor) => {
+      if (!entries.size) return;
+      let resolved = entries;
       if (editor) {
         const next = new Map(entries);
         let changed = false;
@@ -189,10 +154,48 @@ export const nodeViewFacet: Facet<
             changed = true;
           }
         }
-        if (changed) resolvedEntries = next;
+        if (changed) resolved = next;
       }
-      rt.compileFacetEntries(resolvedEntries, ctx.dom, ctx.widgets, editor);
-      ctx.applyStatic = rt.applyStaticFallback;
+      const compMap = new Map<string, ComponentType<any>>();
+      for (const [t, e] of resolved) {
+        if (e.component) compMap.set(t, e.component);
+      }
+      const hasTableParts = ['tr', 'td', 'th', 'table-row', 'table-cell'].some(
+        (k) => compMap.has(k)
+      );
+      for (const [t, e] of resolved) {
+        const cfg = editor?.state.plugins.getFacet(componentFacet).get(t);
+        const cfgSpec = cfg ? componentDomSpec(cfg) : null;
+        if (cfgSpec && editor) {
+          ctx.dom[t] = (n, p) => cfgSpec({ editor, element: n, path: p });
+          continue;
+        }
+        if (e.spec) ctx.dom[t] = e.spec;
+        else if (e.component && editor) {
+          const dyn = componentDomSpec(e.component);
+          if (dyn) {
+            ctx.dom[t] = (n, p) => dyn({ editor, element: n, path: p });
+            continue;
+          }
+        }
+        if (e.component) {
+          ctx.widgets.set(t, {
+            component:
+              t === 'table'
+                ? mountNodeViewComponent(
+                    e.component,
+                    false,
+                    false,
+                    compMap,
+                    Boolean(e.spec && !hasTableParts)
+                  )
+                : (e.widgetComponent ?? mountNodeViewComponent(e.component)),
+            eager: e.tier === 'eager' || !e.spec,
+            ...(e.renderStatic && { renderStatic: e.renderStatic }),
+          });
+        }
+      }
+      ctx.applyStatic = applyStaticFallback;
       ctx.clearStatic = clearStaticFallbackNodes;
       ctx.features.push({
         mount: () => () => {},
@@ -203,72 +206,15 @@ export const nodeViewFacet: Facet<
         name: 'nodeViewHost',
         optionsKey: 'default',
       });
-      ctx.hooks = rt.hostHooks;
+      ctx.hooks = nativeWidgetHostHooks;
       ctx.registry = nativeNodeViewHost;
       ctx.hydration = {
         Sync: NativeHydrationSync,
-        entries: resolvedEntries,
-        isHoleHydrated: rt.isHoleHydrated,
+        entries: resolved,
+        isHoleHydrated,
       };
-    },
-  });
-
-const NATIVE_NODE_VIEW_RUNTIME: NodeViewRuntime = {
-  applyStaticFallback,
-  compileFacetEntries: (entries, dom, widgetConfigs, editor) => {
-    const compMap = new Map<string, ComponentType<any>>();
-    for (const [t, entry] of entries) {
-      if (entry.component) compMap.set(t, entry.component);
     }
-    const hasTablePartComps = [
-      'tr',
-      'td',
-      'th',
-      'table-row',
-      'table-cell',
-    ].some((k) => compMap.has(k));
-    for (const [t, entry] of entries) {
-      const cfgComp = editor?.state.plugins.getFacet(componentFacet).get(t);
-      const cfgDomSpec = cfgComp ? componentDomSpec(cfgComp) : null;
-      if (cfgDomSpec && editor) {
-        dom[t] = (n, p) => cfgDomSpec({ editor, element: n, path: p });
-        continue;
-      }
-      if (entry.spec) dom[t] = entry.spec;
-      else if (entry.component) {
-        const dynSpec = componentDomSpec(entry.component);
-        if (dynSpec && editor) {
-          dom[t] = (n, p) => dynSpec({ editor, element: n, path: p });
-          continue;
-        }
-      }
-      if (entry.component) {
-        widgetConfigs.set(t, {
-          component:
-            t === 'table'
-              ? mountNodeViewComponent(
-                  entry.component,
-                  false,
-                  false,
-                  compMap,
-                  Boolean(entry.spec && !hasTablePartComps)
-                )
-              : (entry.widgetComponent ??
-                mountNodeViewComponent(entry.component)),
-          eager: entry.tier === 'eager' || !entry.spec,
-          ...(entry.renderStatic ? { renderStatic: entry.renderStatic } : {}),
-        });
-      }
-    }
-  },
-  createHydrationController,
-  hostHooks: nativeWidgetHostHooks,
-  isHoleHydrated: (ctrl, entries, hole) => {
-    const entry = entries.get(hole.node.type);
-    if (!entry || entry.tier === 'eager' || entry.tier === 'dom') return true;
-    return ctrl ? ctrl.isHydrated(hole) : false;
-  },
-};
+  );
 
 const isDevEnv = () => {
   try {
@@ -280,11 +226,21 @@ const isDevEnv = () => {
   }
 };
 
-/** Declares a 3-tier native node view extension via `nodeViewFacet`. */
+/** Declares a unified Shell + DOMSlot Island (`BlockViewSpec`) or 3-tier native `NodeViewSpec` plugin. */
+export function nodeView<TProps extends BlockProps = BlockProps>(
+  view: BlockViewSpec<TProps>,
+  options?: { readonly precedence?: Precedence }
+): Plugin;
 export function nodeView<T extends ElementNode = ElementNode>(
   view: NodeViewSpec<T>,
   options?: { readonly precedence?: Precedence }
+): Plugin;
+export function nodeView(
+  view: BlockViewSpec<any> | NodeViewSpec<any>,
+  options?: { readonly precedence?: Precedence }
 ): Plugin {
+  if (isBlockViewSpec(view)) return blockViewPlugin(view, options);
+  ensureConfiguredBridge();
   const {
     component,
     eager,
@@ -331,7 +287,7 @@ export function nodeView<T extends ElementNode = ElementNode>(
       Object.freeze({
         ...(component && {
           component,
-          widgetComponent: mountNodeViewComponent<T>(component),
+          widgetComponent: mountNodeViewComponent<any>(component),
         }),
         eager: tier === 'eager',
         ...(hydrate !== undefined && { hydrate }),
@@ -339,7 +295,6 @@ export function nodeView<T extends ElementNode = ElementNode>(
         parkOffscreen: viewport?.parkOffscreen === true,
         ...(renderStatic && { renderStatic }),
         rootMargin: viewport?.rootMargin ?? '200px 0px',
-        runtime: NATIVE_NODE_VIEW_RUNTIME,
         ...(spec && { spec }),
         tier,
         type,

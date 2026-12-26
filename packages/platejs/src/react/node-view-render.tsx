@@ -40,6 +40,7 @@ import {
   invertWidgetChromeEditable,
 } from './content-hole';
 import { EditorElement } from './element';
+import { readRenderAttrs } from './marks';
 import {
   applyInjectNodeProps,
   createContentRootSlot,
@@ -64,6 +65,7 @@ import {
   ContentBoundaryOwnerContext,
   isBlockElementNode,
   isValidReactComponent,
+  NOOP,
   type NodeWrapperDescriptor,
   type PlaceholderSlotConfig,
   PlateViewRenderersContext,
@@ -76,7 +78,6 @@ import {
   ViewAttributesContext,
 } from './plate-view-shared';
 import { type ReactRenderEntry, reactRenderFacet } from './react-facets';
-import { readRenderAttrs } from './widget-map';
 import { getPluginInstance, useLiveNodePath } from './widget-subscriptions';
 import type { WidgetComponentProps } from './widgets';
 
@@ -88,14 +89,13 @@ export const getPluginRender = (
     .getFacet(reactRenderFacet)
     .find((r) => r.type === typeOrKey || r.pluginKey === typeOrKey);
 
-export function getNodeViewFacetMap(
-  plugins: CompiledPlugins
-): ReadonlyMap<string, CompiledNodeViewEntry<any>> | undefined {
+const getNodeViewFacetMap = (plugins: CompiledPlugins) => {
   for (const tok of plugins.facetValues.keys()) {
     if (tok.name === NODE_VIEW_FACET_NAME) return plugins.getFacet(tok);
   }
   return undefined;
-}
+};
+export { getNodeViewFacetMap };
 
 export function findNodeViewEntry(
   plugins: CompiledPlugins,
@@ -104,13 +104,14 @@ export function findNodeViewEntry(
 ): CompiledNodeViewEntry<any> | undefined {
   const map = getNodeViewFacetMap(plugins);
   if (!map) return undefined;
-  const direct = map.get(type);
-  if (direct || !editor) return direct;
-  let found: CompiledNodeViewEntry<any> | undefined;
-  for (const entry of map.values()) {
-    if (pluginElementType(editor, entry.type) === type) found = entry;
-  }
-  return found;
+  return (
+    map.get(type) ??
+    (editor
+      ? [...map.values()].findLast(
+          (e) => pluginElementType(editor, e.type) === type
+        )
+      : undefined)
+  );
 }
 
 export const findNodeViewComp = (
@@ -310,27 +311,28 @@ function renderNodeViewBody(
     prefix: string,
     slotsObj: Readonly<Record<string, unknown>>,
     inner: T
-  ): T => {
-    let out: React.ReactElement | null = inner;
-    for (let i = wrappers.length - 1; i >= 0 && out; i -= 1) {
-      out = createElement(
-        NodeWrapperApplier,
-        {
-          attributes: baseAttrs,
-          descriptor: wrappers[i],
-          editor,
-          key: `${prefix}-${wrappers[i].pluginKey}-${i}`,
-          node,
-          nodeKey,
-          path,
-          root,
-          slots: slotsObj,
-        },
+  ): T =>
+    wrappers.reduceRight<React.ReactElement | null>(
+      (out, descriptor, i) =>
         out
-      );
-    }
-    return out as T;
-  };
+          ? createElement(
+              NodeWrapperApplier,
+              {
+                attributes: baseAttrs,
+                descriptor,
+                editor,
+                key: `${prefix}-${descriptor.pluginKey}-${i}`,
+                node,
+                nodeKey,
+                path,
+                root,
+                slots: slotsObj,
+              },
+              out
+            )
+          : out,
+      inner
+    ) as T;
   const makeContentRoot = (fallback: ReactNode) =>
     createContentRootSlot(
       editor,
@@ -477,7 +479,7 @@ function renderNodeViewBody(
   );
 }
 
-const NOOP_UNSUB = () => () => {};
+const NOOP_UNSUB = () => NOOP;
 const RET_FALSE = () => false;
 const NODE_VIEW_CACHES = [
   /*#__PURE__*/
@@ -515,13 +517,13 @@ export function mountNodeViewComponent<T extends ElementNode = ElementNode>(
     const dispatcher = useContext(PortalViewDispatcherContext);
     const { root } = inheritedRenderers;
     const [access] = useState(() => {
-      let observed = false;
-      return {
-        isObserved: () => observed,
-        observe: () => {
-          observed = true;
+      let obs = false;
+      return [
+        () => obs,
+        () => {
+          obs = true;
         },
-      };
+      ] as const;
     });
     const trackPath =
       !voidOnly &&
@@ -535,7 +537,7 @@ export function mountNodeViewComponent<T extends ElementNode = ElementNode>(
       nodeKey,
       root,
       undefined,
-      trackPath ? access.isObserved : undefined
+      trackPath ? access[0] : undefined
     );
     const focused = useSyncExternalStore(
       voidOnly
@@ -627,13 +629,11 @@ export function mountNodeViewComponent<T extends ElementNode = ElementNode>(
       );
     }
     const readPath = () => {
-      // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- Lazy path-read subscription marker owned by PortalViewDispatcher.
-      access.observe();
+      access[1]();
       return plateNodeKey(editor, path, root) === nodeKey
         ? path
         : (resolveNodePath(editor, node, nodeKey, root) ?? path);
     };
-    // Pass injectVersion so React Compiler invalidates on focus/composition ticks.
     return renderNodeViewBody(
       TargetComponent,
       sliceBlockChildren,

@@ -13,16 +13,16 @@ import {
   linkWidgetContentDOM,
   restoreDOMSelectionIfDisturbed,
   revealStaticHiddenContentDOM,
-  setElementDisplay,
   snapshotDOMSelectionInSubtree,
   syncAttr,
   syncAttrs,
 } from './plate-view-shared';
 import { isReactOwnedDomNode, syncHostNodeKey } from './widget-host';
 
-const AUTHORED_HOST_ATTRS = 'change kind groups author color'
-  .split(' ')
-  .map((s) => `data-editor-authored-${s}`);
+const AUTHORED_HOST_ATTRS =
+  'data-editor-authored-change data-editor-authored-kind data-editor-authored-groups data-editor-authored-author data-editor-authored-color'.split(
+    ' '
+  );
 const PORTAL_BOUNDARY_ATTRS =
   'data-widget-key data-widget-content data-editor data-editor-content-host data-editor-content-slice data-editor-dom-coverage-boundary data-editor-root data-foreign-surface'.split(
     ' '
@@ -36,7 +36,6 @@ const PRIMARY_PORTAL_ELS =
   new WeakMap<HTMLElement, { readonly el: Element; readonly key: string }>();
 const STATIC_SLOT_MARKER = '<span data-static-content-slot="true"></span>';
 
-/** Removes non-React static fallback nodes from a portal container and reveals hidden contentDOM. */
 export function clearStaticFallbackNodes(c: HTMLElement): void {
   const host = c.parentElement;
   if (c.getAttribute('data-widget-static') === 'true') {
@@ -46,7 +45,7 @@ export function clearStaticFallbackNodes(c: HTMLElement): void {
         const emb = (ch as HTMLElement).querySelector<HTMLElement>(
           '[data-widget-content="true"]'
         );
-        if (emb && emb.closest('[data-widget-key]') === host) {
+        if (emb?.closest('[data-widget-key]') === host) {
           const sel = snapshotDOMSelectionInSubtree(emb);
           const p = emb.parentElement;
           host.appendChild(
@@ -61,10 +60,12 @@ export function clearStaticFallbackNodes(c: HTMLElement): void {
       }
       ch.remove();
     }
-    c.removeAttribute('data-widget-static');
-    if (c.getAttribute('data-widget-static-ce') === 'true') {
-      clearAttrs(c, ['contenteditable', 'data-widget-static-ce']);
-    }
+    clearAttrs(
+      c,
+      c.getAttribute('data-widget-static-ce') === 'true'
+        ? ['data-widget-static', 'contenteditable', 'data-widget-static-ce']
+        : ['data-widget-static']
+    );
   }
   if (!host) return;
   for (const el of host.querySelectorAll<HTMLElement>(
@@ -76,7 +77,6 @@ export function clearStaticFallbackNodes(c: HTMLElement): void {
   }
 }
 
-/** Synchronizes node-key, selection, and authored attributes between a widget host and its portal root. */
 export function syncNodeViewHost(
   hole: WidgetHoleInfo,
   hostEl: HTMLElement,
@@ -88,7 +88,7 @@ export function syncNodeViewHost(
   let fallback: Element | null = null;
   let dataNodeKeyEl: Element | null = null;
   const visited: Element[] = [];
-  const stack = Array.from(hole.container.children).reverse();
+  const stack = [...hole.container.children].reverse();
   while (stack.length) {
     const cur = stack.pop();
     if (!cur || PORTAL_BOUNDARY_ATTRS.some((a) => cur.hasAttribute(a))) {
@@ -113,7 +113,7 @@ export function syncNodeViewHost(
     PRIMARY_PORTAL_ELS.set(hole.container, { el: portalInner, key: keyStr });
   } else {
     const cached = PRIMARY_PORTAL_ELS.get(hole.container);
-    if (cached && cached.key === keyStr && hole.container.contains(cached.el)) {
+    if (cached?.key === keyStr && hole.container.contains(cached.el)) {
       portalInner = cached.el;
     }
   }
@@ -160,7 +160,6 @@ export function syncNodeViewHost(
   }
 }
 
-/** Syncs void/draggable host attributes and temporarily suspends drag when interacting with nested inputs. */
 export function syncWidgetVoidHostEffect(
   portalContainer: HTMLElement | null,
   contentDOM: HTMLElement | null,
@@ -173,8 +172,8 @@ export function syncWidgetVoidHostEffect(
     portalContainer?.parentElement ??
     (contentDOM?.closest?.('[data-widget-key]') as HTMLElement | null) ??
     null;
-  const prevHostDisplay = hostEl?.style.display ?? '';
-  const prevPortalDisplay = portalContainer?.style.display ?? '';
+  const prevHostDisp = hostEl?.style.display ?? '';
+  const prevPortalDisp = portalContainer?.style.display ?? '';
   let detachDrag: (() => void) | null = null;
   if (hostEl) {
     syncAttr(
@@ -184,28 +183,26 @@ export function syncWidgetVoidHostEffect(
     );
     if (mode !== 'nodeView') {
       syncAttr(hostEl, 'contenteditable', inline || readOnly ? 'false' : null);
-      if (inline) setElementDisplay(hostEl, 'inline');
+      if (inline) hostEl.style.display = 'inline';
     }
     const draggable = (mode === 'void' || isVoid) && !inline && !readOnly;
     syncAttr(hostEl, 'draggable', draggable ? 'true' : null);
     if (draggable) {
       const suspended: HTMLElement[] = [];
       const restore = () => {
-        for (const el of suspended) {
+        for (const el of suspended.splice(0)) {
           if (el.isConnected && el.getAttribute('draggable') === 'false') {
             el.setAttribute('draggable', 'true');
           }
         }
-        suspended.length = 0;
       };
       const onDown = (ev: PointerEvent) => {
         restore();
-        const raw = ev.target;
         const t =
-          raw instanceof HTMLElement
-            ? raw
-            : raw instanceof Node
-              ? raw.parentElement
+          ev.target instanceof HTMLElement
+            ? ev.target
+            : ev.target instanceof Node
+              ? ev.target.parentElement
               : null;
         const near = t?.closest<HTMLElement>('[data-editor="true"]') ?? null;
         const inEd = Boolean(
@@ -230,8 +227,8 @@ export function syncWidgetVoidHostEffect(
           }
         }
         if (suspended.length) {
-          for (const type of ['pointerup', 'pointercancel'] as const) {
-            hostEl.ownerDocument.addEventListener(type, restore, {
+          for (const ty of ['pointerup', 'pointercancel'] as const) {
+            hostEl.ownerDocument.addEventListener(ty, restore, {
               capture: true,
               once: true,
             });
@@ -247,42 +244,38 @@ export function syncWidgetVoidHostEffect(
     }
   }
   if (mode !== 'nodeView' && portalContainer && inline) {
-    setElementDisplay(portalContainer, 'inline');
+    portalContainer.style.display = 'inline';
   }
   if (mode === 'nodeView' && isVoid && !inline && contentDOM) {
-    const hasEditable = Boolean(
+    const hasEd = Boolean(
       portalContainer?.querySelector(
         '[data-editor="true"],[contenteditable="true"],input,textarea'
       )
     );
-    syncAttr(
-      contentDOM,
-      'contenteditable',
-      readOnly || hasEditable ? 'false' : null
-    );
+    syncAttr(contentDOM, 'contenteditable', readOnly || hasEd ? 'false' : null);
   }
   return () => {
     detachDrag?.();
     if (mode !== 'nodeView' && inline) {
-      if (hostEl) hostEl.style.display = prevHostDisplay;
-      if (portalContainer) portalContainer.style.display = prevPortalDisplay;
+      if (hostEl) hostEl.style.display = prevHostDisp;
+      if (portalContainer) portalContainer.style.display = prevPortalDisp;
     }
   };
 }
 
 function sanitizeStaticFragment(root: ParentNode): void {
-  for (const child of [...root.childNodes]) {
-    if (child.nodeType === 8) child.remove();
-    else if (child.nodeType === 1) {
-      const el = child as HTMLElement;
+  for (const ch of [...root.childNodes]) {
+    if (ch.nodeType === 8) ch.remove();
+    else if (ch.nodeType === 1) {
+      const el = ch as HTMLElement;
       if (!SAFE_HTML_TAGS.has(el.tagName.toLowerCase())) {
         el.remove();
         continue;
       }
       const attrs: Record<string, string> = {};
-      for (const attr of [...el.attributes]) {
-        attrs[attr.name] = attr.value;
-        el.removeAttribute(attr.name);
+      for (const a of [...el.attributes]) {
+        attrs[a.name] = a.value;
+        el.removeAttribute(a.name);
       }
       applyAttrs(el, { attrs });
       sanitizeStaticFragment(el);
@@ -300,7 +293,6 @@ function replaceStaticPortalHtml(portal: HTMLElement, html: string): void {
   portal.append(tpl.content);
 }
 
-/** Applies sanitized static HTML fallback markup into an unhydrated widget portal. */
 export function applyStaticFallback(
   portal: HTMLElement,
   host: HTMLElement,
@@ -326,9 +318,11 @@ export function applyStaticFallback(
   replaceStaticPortalHtml(portal, raw);
 
   if (canEmbed && contentDOM) {
-    const slotEls = Array.from(
-      portal.querySelectorAll<HTMLElement>('[data-static-content-slot="true"]')
-    );
+    const slotEls = [
+      ...portal.querySelectorAll<HTMLElement>(
+        '[data-static-content-slot="true"]'
+      ),
+    ];
     if (slotEls.length) {
       revealStaticHiddenContentDOM(contentDOM);
       const moveTarget =
@@ -351,8 +345,8 @@ export function applyStaticFallback(
       restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, savedSel);
       return;
     }
-    const fallbackRaw = renderStatic(node, contentDOM.innerHTML);
-    if (fallbackRaw) replaceStaticPortalHtml(portal, fallbackRaw);
+    const fb = renderStatic(node, contentDOM.innerHTML);
+    if (fb) replaceStaticPortalHtml(portal, fb);
   }
   if (contentDOM) {
     if (contentDOM.getAttribute('data-widget-static-hidden') !== 'true') {

@@ -55,16 +55,36 @@ import {
   type CompiledInlineWidget,
   type CompiledMarkSpan,
   type CompiledStructuralDecorations,
-  EMPTY_STRUCTURAL_DECORATIONS,
   getDocumentSelection,
   normalizeRoot,
-  setElementDisplay,
   type StructuralDecorationItem,
   type StructuralDecorationSource,
 } from '../../../react/plate-view-lazy-shared';
 import type { ExternalTextDecorationLike as ExternalTextDecoration } from '../../../react/plate-view-shared';
 import type { WidgetComponentProps } from '../../../react/widgets';
 import { resolvePointDOM, sliceLeafRange } from './inactive-selection';
+
+const setDisp = (el: HTMLElement, v: string) => {
+  el.style.display = v;
+};
+
+const EMPTY_MAP =
+  /*#__PURE__*/
+  new Map();
+const EMPTY_SET =
+  /*#__PURE__*/
+  new Set();
+export const EMPTY_STRUCTURAL_DECORATIONS: CompiledStructuralDecorations = {
+  atomicIntervals: [],
+  blockBundles: EMPTY_MAP,
+  decoratedBlockIndices: EMPTY_SET as ReadonlySet<number>,
+  externalDecorationsByLeafPath: EMPTY_MAP,
+  foldByBlockIndex: EMPTY_MAP,
+  hasAny: false,
+  markSignature: '',
+  markSpansByLeafPath: EMPTY_MAP,
+  version: 0,
+};
 
 export {
   renderDecoratedLeaf,
@@ -892,7 +912,7 @@ export function DecoratedBlockPortal({
       }
       if (isFoldCont) {
         prevDisplay = hostEl.style.display;
-        setElementDisplay(hostEl, 'none');
+        setDisp(hostEl, 'none');
       }
     }
     return () => {
@@ -902,7 +922,7 @@ export function DecoratedBlockPortal({
         if (fold.copyPolicy === 'exclude') {
           hostEl.removeAttribute('data-editor-dom-coverage-copy-policy');
         }
-        if (isFoldCont) setElementDisplay(hostEl, prevDisplay);
+        if (isFoldCont) setDisp(hostEl, prevDisplay);
       }
       if (contentDOM && prevParent && !contentDOM.parentNode) {
         if (prevNext?.parentNode === prevParent) prevNext.before(contentDOM);

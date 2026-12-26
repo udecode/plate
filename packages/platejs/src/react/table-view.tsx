@@ -36,10 +36,17 @@ import {
   isValidReactComponent,
   type PlateViewRenderersContextValue,
   resolveNodePath,
-  TABLE_INLINE_CHILD_TYPES,
   TABLE_ROW_TYPES,
 } from './plate-view-shared';
 import { getPluginInstance } from './widget-subscriptions';
+
+const TABLE_INLINE_CHILD_TYPES =
+  /*#__PURE__*/
+  new Set(
+    'table-cell table-row tableCell tableHeader tableHeaderCell tableRow td th tr'.split(
+      ' '
+    )
+  );
 
 function getDirectTableDomChildren(parent: HTMLElement | null): HTMLElement[] {
   if (!parent) return [];
@@ -308,18 +315,18 @@ function hasLogicalTableAncestor(el: HTMLElement | null): boolean {
   return false;
 }
 
-function hasModelTableAncestorPath(
+const hasModelTableAncestorPath = (
   editor: Editor,
   path: Path | null | undefined,
   root: string | undefined
-): boolean {
+): boolean => {
   if (!path) return false;
   for (let len = path.length - 1; len >= 1; len -= 1) {
     const anc = nodeGet(editor, path.slice(0, len), root);
     if (isElementNode(anc) && anc.type === 'table') return true;
   }
   return false;
-}
+};
 
 export const shouldSkipTableInlineChildHole = (
   editor: Editor,

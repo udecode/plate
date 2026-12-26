@@ -18,6 +18,7 @@ import type { EditorRootProps } from './editor-root';
 import {
   assignRef,
   isNativeTextControlElement,
+  NOOP,
   notifySetSafe,
   setLastFocusedModelEditor,
   subscribeSet,
@@ -39,17 +40,10 @@ interface EditorDomRuntimeState {
   scrollElement: HTMLElement | null;
 }
 
-export { assignRef, isObj, unwrapParentEditor as unwrapModelEditor };
+export { assignRef, isObj, NOOP, unwrapParentEditor as unwrapModelEditor };
 
-export const NOOP = () => {};
 const RET_FALSE = () => false;
 
-export const editorProviders =
-  /*#__PURE__*/
-  new WeakMap<
-    object,
-    import('react').ComponentType<import('./editor-root').EditorRootProps>
-  >();
 export const viewAttributeWrappers =
   /*#__PURE__*/
   new WeakMap<object, typeof import('./attributes').wrapViewAttributes>();

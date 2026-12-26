@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 
 import { editableChromeAdapter } from './editable-chrome';
+import { ensureConfiguredBridge } from './legacy-configured';
 import {
   buildNativeLeafSpecFn,
   hasReactMarks,
@@ -21,6 +22,7 @@ const NOOP_MOUNT = () => () => {};
  * and `injectFacet` node props onto the unified native `nodeView` host.
  */
 export function nodeViews(options?: RegistryWidgetAdapterOptions): ViewFeature {
+  ensureConfiguredBridge();
   return {
     configure(ctx, editor) {
       if (ctx.portals.length || !hasReactMarks(editor.state.plugins)) return;
