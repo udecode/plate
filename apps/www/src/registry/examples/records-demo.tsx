@@ -3,6 +3,8 @@
 import { FileTextIcon, RotateCcwIcon, XIcon } from 'lucide-react';
 import { getPluginStore } from 'platejs';
 import {
+  formatFormulaScalar,
+  isDecimalValue,
   parseFrontmatterRecord,
   type WorkspaceRecord,
 } from 'platejs/database/records';
@@ -19,12 +21,21 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { LedgerTableKit } from '@/registry/components/editor/records';
+import {
+  getRecordsStatusTone,
+  RECORDS_STATUS_COLUMN_RE,
+} from '@/registry/components/editor/records-dataviz';
 import { createRecordsQueryNode } from '@/registry/components/editor/records-plugin';
 import {
   RecordsQueryKit,
   RecordsQueryPlugin,
   RelationalWorkspaceView,
 } from '@/registry/components/editor/records-query';
+import {
+  formatLedgerDisplayValue,
+  formatShortIsoDate,
+  isCurrencyLedgerColumn,
+} from '@/registry/components/editor/records-workbook';
 
 import { SectorPresetPicker, useSectorPreset } from './sector-preset-picker';
 import {
@@ -63,9 +74,68 @@ function RecordsWorkbench({
   );
 
   const activeNote = notes[selectedNoteIdx] ?? notes[0] ?? preset.notes[0];
+  const activeRecord = records[selectedNoteIdx] ?? records[0];
   const activeNoteId = activeNote.path
     .replace(/^.*\//, '')
     .replace(/\.md$/, '');
+  const activeRecordPreview = React.useMemo(() => {
+    const props = activeRecord?.properties ?? {};
+    const formatProp = (
+      key: string,
+      val: WorkspaceRecord['properties'][string] | undefined
+    ): string => {
+      if (val === null || val === undefined) return '';
+      if (Array.isArray(val)) return val.map(String).filter(Boolean).join(', ');
+      if (isDecimalValue(val)) {
+        return formatLedgerDisplayValue(
+          formatFormulaScalar(val),
+          isCurrencyLedgerColumn(key)
+        );
+      }
+      const raw = formatFormulaScalar(val);
+      return formatShortIsoDate(raw) ?? raw;
+    };
+
+    const title = formatProp('title', props.title) || activeNote.label;
+    let statusKey: string | null = null;
+    let status: string | null = null;
+    for (const [key, val] of Object.entries(props)) {
+      if (RECORDS_STATUS_COLUMN_RE.test(key)) {
+        const formatted = formatProp(key, val);
+        if (formatted) {
+          statusKey = key;
+          status = formatted;
+          break;
+        }
+      }
+    }
+
+    const startText = formatProp('start', props.start);
+    const endText = formatProp('end', props.end);
+    const details: string[] = [];
+    let addedDateRange = false;
+
+    for (const [key, val] of Object.entries(props)) {
+      if (key === 'title' || key === statusKey || key === 'depends_on') {
+        continue;
+      }
+      if (key === 'start' || key === 'end') {
+        if (!addedDateRange && (startText || endText)) {
+          details.push(
+            startText && endText
+              ? `${startText}–${endText}`
+              : startText || endText
+          );
+          addedDateRange = true;
+        }
+        continue;
+      }
+      const formatted = formatProp(key, val);
+      if (formatted) details.push(formatted);
+    }
+
+    return { details, status, title };
+  }, [activeNote.label, activeRecord]);
   const linkedHeading = React.useMemo(() => {
     for (let i = preset.document.length - 1; i >= 0; i -= 1) {
       const block = preset.document[i] as {
@@ -127,6 +197,17 @@ function RecordsWorkbench({
     });
     return () => cancelAnimationFrame(frame);
   }, [showSourceNotes]);
+
+  const scrollToLinkedTable = React.useCallback(() => {
+    const reducedMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches;
+    const behavior: ScrollBehavior = reducedMotion ? 'auto' : 'smooth';
+    const queryEl = workbenchRef.current?.querySelector<HTMLElement>(
+      '[data-records-query-view]'
+    );
+    queryEl?.scrollIntoView({ behavior, block: 'center' });
+  }, []);
 
   const updateActiveNote = (nextMarkdown: string) => {
     setNotes((prev) =>
@@ -215,7 +296,7 @@ function RecordsWorkbench({
             className="order-first w-full shrink-0 border-b border-border bg-muted/20 p-3 @5xl:order-none @5xl:border-b-0 @5xl:border-l"
             data-slot="records-source-notes"
           >
-            <div className="flex flex-col gap-3 @5xl:sticky @5xl:top-16">
+            <div className="flex flex-col gap-3 @5xl:sticky @5xl:top-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-foreground">
@@ -264,9 +345,44 @@ function RecordsWorkbench({
                 ))}
               </div>
 
+              <div
+                className="flex flex-col gap-1 rounded-md border border-border bg-background px-2.5 py-2 @5xl:hidden"
+                data-slot="records-source-note-preview"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span className="truncate font-medium">
+                    Live in {linkedHeading}
+                  </span>
+                  <button
+                    className="shrink-0 font-medium text-foreground underline-offset-2 hover:underline"
+                    type="button"
+                    onClick={scrollToLinkedTable}
+                  >
+                    Jump to table
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-medium text-foreground">
+                    {activeRecordPreview.title}
+                  </span>
+                  {activeRecordPreview.status && (
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${getRecordsStatusTone(activeRecordPreview.status)}`}
+                    >
+                      {activeRecordPreview.status}
+                    </span>
+                  )}
+                </div>
+                {activeRecordPreview.details.length > 0 && (
+                  <div className="text-[11px] text-muted-foreground tabular-nums">
+                    {activeRecordPreview.details.join(' · ')}
+                  </div>
+                )}
+              </div>
+
               <Textarea
                 aria-label="Workspace note frontmatter"
-                className="min-h-64 bg-background font-mono text-xs"
+                className="min-h-48 bg-background font-mono text-xs @5xl:min-h-64"
                 value={activeNote.markdown}
                 onChange={(e) => updateActiveNote(e.target.value)}
               />

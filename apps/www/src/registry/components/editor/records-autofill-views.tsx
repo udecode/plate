@@ -470,7 +470,7 @@ export function LinkedViewElement(
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-foreground">{spec.title}</span>
-            {spec.tabs.length > 1 ? (
+            {spec.tabs.length > 1 && (
               <div
                 aria-label="Linked view tabs"
                 className="flex flex-wrap items-center gap-1"
@@ -502,13 +502,6 @@ export function LinkedViewElement(
                   );
                 })}
               </div>
-            ) : (
-              spec.tabs[0] && (
-                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                  <ViewIcon type={spec.tabs[0].viewType} />
-                  {spec.tabs[0].name}
-                </span>
-              )
             )}
           </div>
 

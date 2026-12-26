@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-records-source-notes-preview-and-single-view-header",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-26-records-source-notes-preview-and-single-view-header.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-26",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add mobile live row preview to Records source notes and omit single-view tab label in AI Views",
+  "targets": [
+    {
+      "name": "records-autofill-views",
+      "files": [
+        "apps/www/src/registry/components/editor/records-autofill-views-plugin.ts",
+        "apps/www/src/registry/components/editor/records-autofill-views-shell.tsx",
+        "apps/www/src/registry/components/editor/records-autofill-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-demo",
+      "files": [
+        "apps/www/src/registry/examples/records-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/records-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-26-records-autofill-views-mobile-live-row-preview-74f0370c",
+      "kind": "fix",
+      "summary": "Add mobile live row preview to Records source notes and omit single-view tab label in AI Views",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records-autofill-views", "records-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-26",
+          "entry": "2026-12-26-records-source-notes-preview-and-single-view-header",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
