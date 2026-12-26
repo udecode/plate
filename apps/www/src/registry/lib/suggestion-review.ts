@@ -40,6 +40,64 @@ import { isSyncRefusal } from 'platejs/sync';
 
 export const EMPTY_CONFLICT_AUTHORS: readonly string[] = Object.freeze([]);
 
+type SuggestionFocusListener = (groupId: string) => void;
+
+type SuggestionFocusBus = {
+  listeners: Set<SuggestionFocusListener>;
+  pendingGroupId: string | null;
+};
+
+const SUGGESTION_FOCUS_BUSES = new Map<string, SuggestionFocusBus>();
+
+const focusBusKey = (editor: Editor): string => editor.id;
+
+const getSuggestionFocusBus = (editor: Editor): SuggestionFocusBus => {
+  const key = focusBusKey(editor);
+  let bus = SUGGESTION_FOCUS_BUSES.get(key);
+  if (!bus) {
+    bus = { listeners: new Set(), pendingGroupId: null };
+    SUGGESTION_FOCUS_BUSES.set(key, bus);
+  }
+  return bus;
+};
+
+/** Select and scroll to `groupId` in any mounted `SuggestionReviewBar` for `editor`. */
+export function requestSuggestionGroupFocus(
+  editor: Editor,
+  groupId: string
+): void {
+  const bus = getSuggestionFocusBus(editor);
+  if (bus.listeners.size === 0) {
+    bus.pendingGroupId = groupId;
+    return;
+  }
+  bus.pendingGroupId = null;
+  for (const listener of [...bus.listeners]) {
+    listener(groupId);
+  }
+}
+
+/** Subscribe a `SuggestionReviewBar` to programmatic focus requests for `editor`. */
+export function subscribeSuggestionGroupFocus(
+  editor: Editor,
+  listener: SuggestionFocusListener
+): () => void {
+  const key = focusBusKey(editor);
+  const bus = getSuggestionFocusBus(editor);
+  bus.listeners.add(listener);
+  if (bus.pendingGroupId) {
+    const pending = bus.pendingGroupId;
+    bus.pendingGroupId = null;
+    listener(pending);
+  }
+  return () => {
+    bus.listeners.delete(listener);
+    if (bus.listeners.size === 0 && !bus.pendingGroupId) {
+      SUGGESTION_FOCUS_BUSES.delete(key);
+    }
+  };
+}
+
 /** Escape a string for safe interpolation inside a quoted CSS attribute selector. */
 export const escapeSuggestionCssString = (value: string) =>
   Array.from(value)

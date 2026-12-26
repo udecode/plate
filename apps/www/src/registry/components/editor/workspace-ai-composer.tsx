@@ -492,12 +492,12 @@ export function WorkspaceAiComposer({
           </div>
         </div>
         {demoBadge && (
-          <p
+          <div
             className="text-center text-xs text-muted-foreground"
             data-workspace-ai-demo-badge=""
           >
             {demoBadge}
-          </p>
+          </div>
         )}
       </form>
       {hero && (

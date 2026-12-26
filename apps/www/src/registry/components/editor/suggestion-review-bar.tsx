@@ -82,6 +82,7 @@ import {
   rewindSuggestionDecision,
   sameStringArray,
   snapshotConflictAuthorById,
+  subscribeSuggestionGroupFocus,
   type SuggestionDecisionAction,
   type SuggestionDecisionOutcome,
 } from '@/registry/lib/suggestion-review';
@@ -358,9 +359,9 @@ const REVIEW_VIEWS = [
 type ReviewView = (typeof REVIEW_VIEWS)[number]['value'];
 
 const REVIEW_BAR_ICON_BUTTON =
-  'extend-touch-target h-10 min-h-10 min-w-10 px-0 md:h-6 md:min-h-0 md:min-w-0 md:px-1 md:@[34rem]/bar:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-0 pointer-coarse:after:-inset-1';
+  'extend-touch-target h-10 min-h-10 min-w-8 px-1 md:h-6 md:min-h-0 md:min-w-0 md:px-1 md:@[34rem]/bar:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-8 pointer-coarse:px-1 pointer-coarse:after:-inset-1';
 const REVIEW_BAR_ACTION_BUTTON =
-  'extend-touch-target h-10 min-h-10 min-w-10 px-0 @[26rem]/bar:px-1.5 md:h-6 md:min-h-0 md:min-w-0 md:px-1.5 md:@[34rem]/bar:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-0 pointer-coarse:@[26rem]/bar:px-2 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
+  'extend-touch-target h-10 min-h-10 min-w-0 gap-1 px-2 md:h-6 md:min-h-0 md:px-1.5 md:@[34rem]/bar:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-2 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
 const REVIEW_BAR_SECONDARY_BUTTON =
   'extend-touch-target h-10 min-h-10 min-w-10 px-2.5 md:h-6 md:min-h-0 md:min-w-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2.5 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
 
@@ -996,6 +997,32 @@ function SuggestionReviewBarContent({
       scrollMargin,
     });
   };
+
+  const handleRequestedGroupFocus = React.useEffectEvent((groupId: string) => {
+    const liveGroups = authoredGroups(editor);
+    const liveIndex = liveGroups.findIndex((group) => group.id === groupId);
+
+    if (liveIndex === -1) return;
+    if (authorFilter && liveGroups[liveIndex]?.authorId !== authorFilter) {
+      setSelectedAuthor(null);
+    }
+    setOutcomeState(null);
+    setLastIndex(liveIndex);
+    setActiveId(groupId);
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => scrollToGroup(groupId));
+    } else {
+      scrollToGroup(groupId);
+    }
+  });
+
+  React.useEffect(
+    () =>
+      subscribeSuggestionGroupFocus(editor, (groupId) =>
+        handleRequestedGroupFocus(groupId)
+      ),
+    [editor]
+  );
 
   const step = (direction: -1 | 1) => {
     // Preview hides review marks, so there is nothing on screen to step to.
@@ -1633,14 +1660,8 @@ function SuggestionReviewBarContent({
               type="button"
               variant="default"
             >
-              <CheckIcon className="size-3.5" />
-              <span
-                className={
-                  compact ? undefined : 'sr-only @[26rem]/bar:not-sr-only'
-                }
-              >
-                Accept
-              </span>
+              <CheckIcon className="size-3.5 shrink-0" />
+              <span>Accept</span>
             </Button>
             <Button
               aria-label="Reject suggestion (Mod+Shift+U)"
@@ -1655,14 +1676,8 @@ function SuggestionReviewBarContent({
               type="button"
               variant="ghost"
             >
-              <XIcon className="size-3.5" />
-              <span
-                className={
-                  compact ? undefined : 'sr-only @[26rem]/bar:not-sr-only'
-                }
-              >
-                Reject
-              </span>
+              <XIcon className="size-3.5 shrink-0" />
+              <span>Reject</span>
             </Button>
           </div>
         )}

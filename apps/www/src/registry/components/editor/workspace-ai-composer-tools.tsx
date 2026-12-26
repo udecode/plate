@@ -249,74 +249,86 @@ export function WorkspaceAiComposerToolsPopover({
                 size="sm"
               />
             </div>
-            <div className="-mx-1 my-1 h-px bg-border" />
-            <span className="px-2 pt-1 text-xs font-medium text-muted-foreground">
-              Modes
-            </span>
-            {actionModes
-              .filter((mode) => mode.value !== 'connections')
-              .map((mode) => (
-                <button
-                  aria-pressed={mode.value === activeMode}
-                  className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
-                  data-workspace-ai-mode-option={mode.value}
-                  key={mode.value}
-                  onClick={() => {
-                    activateMode(mode.value, true);
-                    setToolsOpen(false);
-                  }}
-                  type="button"
-                >
-                  {mode.icon}
-                  <span className="min-w-0 flex-1 truncate">{mode.label}</span>
-                  {mode.value === activeMode && (
-                    <CheckIcon className="size-3.5 shrink-0" />
-                  )}
-                </button>
-              ))}
-            <div className="-mx-1 my-1 h-px bg-border" />
-            <div className="flex items-center gap-2 px-2 pt-1">
-              <span className="flex-1 text-xs font-medium text-muted-foreground">
-                Connections
-              </span>
-              <Button
-                className="h-6 px-1.5 text-muted-foreground"
-                data-workspace-ai-open-connections=""
-                onClick={() => openView('connections')}
-                size="xs"
-                variant="ghost"
-              >
-                Manage
-              </Button>
-            </div>
-            {connectors.length === 0 && (
-              <p className="px-2 py-1 text-xs text-muted-foreground">
-                No connectors yet.
-              </p>
-            )}
-            {connectors.map((connector) => (
-              <div
-                className="flex min-w-0 items-center gap-2 rounded-sm px-2 py-1 hover:bg-muted"
-                key={connector.connectorId}
-              >
-                <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate">
-                  {connector.label}
+            {actionModes.some((mode) => mode.value !== 'connections') && (
+              <>
+                <div className="-mx-1 my-1 h-px bg-border" />
+                <span className="px-2 pt-1 text-xs font-medium text-muted-foreground">
+                  Modes
                 </span>
-                <Switch
-                  aria-label={`Use ${connector.label} in this chat`}
-                  checked={activeConnectorIds.includes(connector.connectorId)}
-                  data-workspace-ai-connector-menu-toggle={
-                    connector.connectorId
-                  }
-                  disabled={connector.status !== 'connected'}
-                  onCheckedChange={(next) =>
-                    toggleConnector(connector.connectorId, next)
-                  }
-                  size="sm"
-                />
-              </div>
-            ))}
+                {actionModes
+                  .filter((mode) => mode.value !== 'connections')
+                  .map((mode) => (
+                    <button
+                      aria-pressed={mode.value === activeMode}
+                      className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+                      data-workspace-ai-mode-option={mode.value}
+                      key={mode.value}
+                      onClick={() => {
+                        activateMode(mode.value, true);
+                        setToolsOpen(false);
+                      }}
+                      type="button"
+                    >
+                      {mode.icon}
+                      <span className="min-w-0 flex-1 truncate">
+                        {mode.label}
+                      </span>
+                      {mode.value === activeMode && (
+                        <CheckIcon className="size-3.5 shrink-0" />
+                      )}
+                    </button>
+                  ))}
+              </>
+            )}
+            {actionModes.some((mode) => mode.value === 'connections') && (
+              <>
+                <div className="-mx-1 my-1 h-px bg-border" />
+                <div className="flex items-center gap-2 px-2 pt-1">
+                  <span className="flex-1 text-xs font-medium text-muted-foreground">
+                    Connections
+                  </span>
+                  <Button
+                    className="h-6 px-1.5 text-muted-foreground"
+                    data-workspace-ai-open-connections=""
+                    onClick={() => openView('connections')}
+                    size="xs"
+                    variant="ghost"
+                  >
+                    Manage
+                  </Button>
+                </div>
+                {connectors.length === 0 && (
+                  <p className="px-2 py-1 text-xs text-muted-foreground">
+                    No connectors yet.
+                  </p>
+                )}
+                {connectors.map((connector) => (
+                  <div
+                    className="flex min-w-0 items-center gap-2 rounded-sm px-2 py-1 hover:bg-muted"
+                    key={connector.connectorId}
+                  >
+                    <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {connector.label}
+                    </span>
+                    <Switch
+                      aria-label={`Use ${connector.label} in this chat`}
+                      checked={activeConnectorIds.includes(
+                        connector.connectorId
+                      )}
+                      data-workspace-ai-connector-menu-toggle={
+                        connector.connectorId
+                      }
+                      disabled={connector.status !== 'connected'}
+                      onCheckedChange={(next) =>
+                        toggleConnector(connector.connectorId, next)
+                      }
+                      size="sm"
+                    />
+                  </div>
+                ))}
+              </>
+            )}
             <div className="-mx-1 my-1 h-px bg-border" />
             <div className="flex items-center gap-2 px-2 pt-1">
               <span className="flex-1 text-xs font-medium text-muted-foreground">

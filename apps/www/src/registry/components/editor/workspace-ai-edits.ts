@@ -3,6 +3,7 @@ import {
   createBranch,
   createView,
   type EditorBranch,
+  hasPlugin,
   isElementList,
 } from 'platejs';
 import {
@@ -15,6 +16,7 @@ import {
   computeMemoryPayloadSha256,
 } from 'platejs/ai/memory';
 import type { WorkspaceAiApprovalMode } from 'platejs/ai/workspace';
+import { AuthoredPlugin, authoredGroups } from 'platejs/authored';
 import { markdownParseSlice } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
@@ -37,6 +39,7 @@ import {
   editsDeniedMessage,
 } from '@/registry/components/editor/workspace-ai-formatting';
 import { formatWorkspaceAiBlockedReason } from '@/registry/components/editor/workspace-ai-reply';
+import { requestSuggestionGroupFocus } from '@/registry/lib/suggestion-review';
 
 export type StagedBranchEntry = Readonly<{
   branch: EditorBranch;
@@ -119,6 +122,36 @@ export function useWorkspaceAiAttachmentUrls(onAbortRun: () => void): Readonly<{
   return { revokeAttachment, toAttachment };
 }
 
+const snapshotAuthoredGroupIds = (
+  editor: Editor,
+  delivery: 'direct' | 'suggest'
+): ReadonlySet<string> | null =>
+  delivery === 'suggest' && hasPlugin(editor, AuthoredPlugin)
+    ? new Set(authoredGroups(editor).map((group) => group.id))
+    : null;
+
+const focusNewestSuggestedGroup = (
+  editor: Editor,
+  beforeGroupIds: ReadonlySet<string> | null,
+  authorId: string
+): void => {
+  if (!beforeGroupIds) return;
+  const afterGroups = authoredGroups(editor);
+  let createdGroup = afterGroups.find((group) => !beforeGroupIds.has(group.id));
+  if (!createdGroup) {
+    for (let i = afterGroups.length - 1; i >= 0; i -= 1) {
+      if (afterGroups[i]?.authorId === authorId) {
+        createdGroup = afterGroups[i];
+        break;
+      }
+    }
+  }
+
+  if (createdGroup) {
+    requestSuggestionGroupFocus(editor, createdGroup.id);
+  }
+};
+
 /**
  * Writes structured AI edit patches into the editor through `platejs/ai`.
  * `suggest` records one tracked `AuthoredPlugin` proposal; `edit` changes the
@@ -137,17 +170,24 @@ export function applyWorkspaceAiEdits(
 ): number {
   if (edits.length === 0) return 0;
 
+  const delivery = options.mode === 'edit' ? 'direct' : 'suggest';
+  const beforeGroupIds = snapshotAuthoredGroupIds(editor, delivery);
+
   const agent = createEditorAgent(editor, {
     access: options.access ?? options.mode,
     authorId: options.authorId,
     lens: options.lens ?? 'allow-all',
   });
   const receipt = agent.executeSync('editor_edit', {
-    delivery: options.mode === 'edit' ? 'direct' : 'suggest',
+    delivery,
     edits: edits.map((edit) => ({ ...edit })),
     ...(options.reason ? { reason: options.reason } : {}),
   });
   agent.dispose();
+
+  if (receipt.ok && receipt.kind === 'write') {
+    focusNewestSuggestedGroup(editor, beforeGroupIds, options.authorId);
+  }
 
   return receipt.ok && receipt.kind === 'write'
     ? receipt.affectedBlockIds.length
@@ -251,24 +291,29 @@ export const applyPendingDrawerEdits = ({
       reason: `Open the ${entityLabel} to apply these edits.`,
     };
   }
+  const beforeGroupIds = snapshotAuthoredGroupIds(editor, delivery);
   const applyAgent = createEditorAgent(editor, {
     access: effectiveMode,
     authorId,
     lens: editLens,
   });
   try {
-    if (stagedEntry && stagedEntry.editor === editor) {
-      return applyAgent.commitBranch(stagedEntry.branch, {
-        delivery,
-        expectedRevisions: stagedEntry.expectedRevisions,
-        ...(reason ? { reason } : {}),
-      });
+    const receipt =
+      stagedEntry && stagedEntry.editor === editor
+        ? applyAgent.commitBranch(stagedEntry.branch, {
+            delivery,
+            expectedRevisions: stagedEntry.expectedRevisions,
+            ...(reason ? { reason } : {}),
+          })
+        : applyAgent.executeSync('editor_edit', {
+            delivery,
+            edits: edits.map((edit) => ({ ...edit })),
+            ...(reason ? { reason } : {}),
+          });
+    if (receipt.ok && receipt.kind === 'write') {
+      focusNewestSuggestedGroup(editor, beforeGroupIds, authorId);
     }
-    return applyAgent.executeSync('editor_edit', {
-      delivery,
-      edits: edits.map((edit) => ({ ...edit })),
-      ...(reason ? { reason } : {}),
-    });
+    return receipt;
   } finally {
     applyAgent.dispose();
   }
@@ -416,13 +461,15 @@ export const applyOrBlockDrawerEdits = ({
     };
   }
 
+  const delivery = effectiveMode === 'edit' ? 'direct' : 'suggest';
+  const beforeGroupIds = snapshotAuthoredGroupIds(target, delivery);
   const editAgent = createEditorAgent(target, {
     access: effectiveMode,
     authorId: access.agentId,
     lens: editLens,
   });
   const receipt = editAgent.executeSync('editor_edit', {
-    delivery: effectiveMode === 'edit' ? 'direct' : 'suggest',
+    delivery,
     edits: edits.map((edit) => ({ ...edit })),
     ...(replyMeta?.reason ? { reason: replyMeta.reason } : {}),
   });
@@ -437,6 +484,8 @@ export const applyOrBlockDrawerEdits = ({
       ),
     };
   }
+
+  focusNewestSuggestedGroup(target, beforeGroupIds, access.agentId);
 
   return {
     count: receipt.affectedBlockIds.length,

@@ -109,6 +109,7 @@ export function buildWorkspacePromptCatalog({
   documentPages,
   editor,
   entityLabel,
+  hideActionModes = false,
   hideActivePageChip,
   instructionPages,
   modeDescriptions,
@@ -127,6 +128,7 @@ export function buildWorkspacePromptCatalog({
   documentPages: readonly WorkspaceContextPage[];
   editor: Editor | null;
   entityLabel: WorkspaceEntityLabel;
+  hideActionModes?: boolean;
   hideActivePageChip: boolean;
   instructionPages: readonly WorkspaceContextPage[];
   modeDescriptions?: Readonly<Partial<Record<WorkspaceAiActionMode, string>>>;
@@ -180,7 +182,7 @@ export function buildWorkspacePromptCatalog({
         ]
       : []),
   ];
-  const baseActionModes = getActionModes(entityLabel);
+  const baseActionModes = hideActionModes ? [] : getActionModes(entityLabel);
   const actionModes = modeDescriptions
     ? baseActionModes.map((mode) => {
         const description = modeDescriptions[mode.value];

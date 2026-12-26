@@ -22,6 +22,7 @@ import * as React from 'react';
 
 import {
   DEFAULT_WORKSPACE_AI_MODELS,
+  type StarterPrompt,
   type WorkspaceAiActionMode,
   type WorkspaceAiAutomations,
   type WorkspaceAiConnectorTestResult,
@@ -187,13 +188,17 @@ export type WorkspaceAiDrawerProps = Readonly<{
   /** Legacy scheduled-task previews listed above the Tasks panel. */
   defaultTasks?: readonly ScheduledAiTask[];
   /** Small note under the composer, such as "Demo preview". */
-  demoBadge?: string;
+  demoBadge?: React.ReactNode;
   /** Fills its container and drops the floating launcher. */
   embedded?: boolean;
+  /** Optional subtitle in the empty chat state when no mode is active. */
+  emptyDescription?: React.ReactNode;
   /** Entity noun used in copy (`'page'` for wikis, `'document'` for paginated docs). Defaults to `'page'`. */
   entityLabel?: WorkspaceEntityLabel;
   /** Optional leading control in the drawer header, such as a sidebar toggle on full-page chat. */
   headerLeading?: React.ReactNode;
+  /** Hides capability mode chips and slash mode entries (e.g. local guest preview). */
+  hideActionModes?: boolean;
   /** Hides the active page chip, such as when `activePageId` is not a real page. */
   hideActivePageChip?: boolean;
   /** How the host shows the drawer; `fullscreen` centers the chat column. */
@@ -247,6 +252,8 @@ export type WorkspaceAiDrawerProps = Readonly<{
   searchShortcut?: string;
   session: WorkspaceAiDrawerSession;
   slots?: WorkspaceAiDrawerSlots;
+  /** Optional starter prompt override when no mode is active. */
+  starterPrompts?: readonly StarterPrompt[];
 }>;
 
 export type UseLocalWorkspaceAiSessionOptions = Readonly<{
