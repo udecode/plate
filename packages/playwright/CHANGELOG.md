@@ -1,5 +1,7 @@
 # @platejs/playwright
 
+## 54.0.0-beta.181
+
 ## 54.0.0-beta.180
 
 ### Patch Changes
