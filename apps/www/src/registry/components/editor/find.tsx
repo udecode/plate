@@ -1782,7 +1782,7 @@ function FindBar({
       className={cn(
         isPortaled
           ? 'pointer-events-none pt-2'
-          : 'sticky top-0 z-[60] sm:top-2 sm:h-0 sm:overflow-visible',
+          : 'sticky top-0 z-[60] shrink-0 sm:top-2 sm:h-0 sm:overflow-visible',
         'print:hidden'
       )}
       data-slot="find-bar-anchor"
@@ -1796,7 +1796,7 @@ function FindBar({
           'pointer-events-auto ms-auto me-2 grid w-[min(30rem,calc(100%-1rem))] items-center gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-lg',
           readOnly
             ? 'grid-cols-[minmax(0,1fr)_auto]'
-            : 'grid-cols-[auto_minmax(0,1fr)_minmax(9.5rem,auto)] sm:grid-cols-[auto_minmax(0,1fr)_minmax(11.5rem,auto)]',
+            : 'grid-cols-[auto_minmax(0,1fr)_auto]',
           !isPortaled && 'mt-2 sm:mt-0'
         )}
         data-slot="find-bar"
@@ -1942,7 +1942,10 @@ function FindBar({
             <div className="flex shrink-0 items-center justify-end gap-0.5 sm:gap-1">
               <span
                 aria-live="polite"
-                className="min-w-10 shrink-0 text-center text-xs whitespace-nowrap text-muted-foreground tabular-nums data-[error=true]:max-w-20 data-[error=true]:truncate data-[error=true]:text-destructive sm:min-w-14 sm:data-[error=true]:max-w-28"
+                className={cn(
+                  'shrink-0 text-center text-xs whitespace-nowrap text-muted-foreground tabular-nums data-[error=true]:max-w-20 data-[error=true]:truncate data-[error=true]:text-destructive sm:data-[error=true]:max-w-28',
+                  countLabel ? 'min-w-10 px-1 sm:min-w-14' : 'sr-only'
+                )}
                 data-error={Boolean(error)}
                 data-slot="find-count"
               >

@@ -279,7 +279,7 @@ function BoardEditorView({
             <EditorContainer
               className={
                 isPage
-                  ? 'overflow-hidden has-[[data-slot=find-bar-anchor]]:[&_[data-board-dock="right"]]:top-16 [&_[data-dnd-gutter-for]]:hidden [&_[data-slot="context-menu-trigger"]]:h-full [&_[data-slot="context-menu-trigger"]>div]:h-full'
+                  ? 'flex flex-col overflow-hidden sm:has-[[data-slot=find-bar-anchor]]:[&_[data-board-dock="right"]]:top-16 [&_[data-dnd-gutter-for]]:hidden [&_[data-slot="context-menu-trigger"]]:min-h-0 [&_[data-slot="context-menu-trigger"]]:flex-1 [&_[data-slot="context-menu-trigger"]>div]:h-full'
                   : undefined
               }
             >
