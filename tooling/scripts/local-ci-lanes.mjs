@@ -45,6 +45,7 @@ const NON_GATING_STEPS = new Set([
 ]);
 
 const PRO_STEPS = new Set([
+  'paper-shell-invariants',
   'private-agent',
   'private-api',
   'private-api-manifests',

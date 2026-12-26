@@ -267,6 +267,23 @@ export const plateUiInvariantSteps = [
     ),
   },
   {
+    name: 'paper-shell-invariants',
+    cores: 1,
+    holds: ['private-apps/paper'],
+    land: false,
+    light: true,
+    run: 'pnpm check:paper-shell-invariants',
+    invariant:
+      'Paper app shell keeps paper.schema.json / PAPER_SCHEMA / PAPER_SCHEMA_FINGERPRINT / paper-migrations.ts synchronized, keeps the 7 deleted components/ui primitives absent, enforces combined (pointer: coarse), (max-width: 767.98px) 40px/44px touch tokens and unlayered iOS 16px anti-zoom, bans bespoke pointer-coarse sizing, semantic text alpha dilution, focus-ring kills, wireframe ring-input borders, <kbd> font-mono badges, raw <select> controls, and out-of-boundary guest-store imports, requires per-route titles on user routes, keeps Home grids on @container queries, portals fixed drawers/overlays to document.body while isolating workspace stacking contexts above Find (z-30), and enforces defaultPrevented + isComposingKeyEvent guards on drawer Escape and inline-input Enter/Escape handlers.',
+    fix: "Fix the reported Paper shell invariant in private-apps/paper/src/ and rerun pnpm check paper-shell-invariants (or debug with pnpm check:paper-shell-invariants --case='<id>')",
+    affected: runsScript(
+      'apps/www/scripts/paper-shell-invariants.ts',
+      'private-apps/paper/oxlint.config.ts',
+      'private-apps/paper/tooling/oxlint-ui-guardrails.mjs',
+      'private-apps/paper/src/'
+    ),
+  },
+  {
     name: 'pricing-launch-invariants',
     cores: 1,
     land: true,
