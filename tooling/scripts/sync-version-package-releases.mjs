@@ -17,6 +17,11 @@ import {
 const execFile = promisify(execFileCallback);
 const defaultOutputPath = 'apps/www/src/generated/release-index.json';
 const semverTagPattern = /^v/;
+const excludedPrereleaseTagPattern = /^v?54\.0\.0-beta\./;
+
+export function isExcludedReleaseTag(tag) {
+  return typeof tag === 'string' && excludedPrereleaseTagPattern.test(tag);
+}
 const generatedFooterPattern =
   /\n*(?:For detailed changes, see \[`CHANGELOG`\]\([^)]+\)(?:\n\nThanks to [\s\S]*?)?(?:\n\nFull changelog: \[`[^`]+`\]\([^)]+\))?|\[`CHANGELOG`\]\([^)]+\)(?:\s+·\s+\[`[^`]+`\]\([^)]+\))?(?:\s+·\s+(?:Thanks to|By) [^\n]+)?|\[`v[^`]+`\]\([^)]+\)(?:\s+·\s+(?:Thanks to|By) [^\n]+)?)\s*$/;
 
@@ -99,12 +104,15 @@ function getReleaseContentWithFooter({
   );
 }
 
-function mergeReleases(
+export function mergeReleases(
   existingReleases,
   nextReleases,
   { releaseUrlsByTag = new Map() } = {}
 ) {
-  const releases = mergeReleaseLists(existingReleases, nextReleases);
+  const releases = mergeReleaseLists(
+    existingReleases.filter((release) => !isExcludedReleaseTag(release.tag)),
+    nextReleases.filter((release) => !isExcludedReleaseTag(release.tag))
+  );
 
   return releases.map((release, index) => {
     const previousRelease = releases[index + 1];
@@ -266,16 +274,21 @@ async function main(args) {
     options.pullRequestNumber !== undefined
       ? [await readPullRequest(options.pullRequestNumber)]
       : await readLatestPullRequests(options.limit);
-  const parsedReleases = pullRequests.flatMap((pullRequest) =>
-    parseVersionPackagesPullRequest(pullRequest)
+  const parsedReleases = pullRequests
+    .flatMap((pullRequest) => parseVersionPackagesPullRequest(pullRequest))
+    .filter((release) => !isExcludedReleaseTag(release.tag));
+  const filteredExistingReleases = existingReleases.filter(
+    (release) => !isExcludedReleaseTag(release.tag)
   );
   const releaseUrlsByTag = await readGitHubReleaseUrls(
-    mergeReleaseLists(existingReleases, parsedReleases).map(
+    mergeReleaseLists(filteredExistingReleases, parsedReleases).map(
       (release) => release.tag
     )
   );
   const releases = filterReleasesFromVersion(
-    mergeReleases(existingReleases, parsedReleases, { releaseUrlsByTag }),
+    mergeReleases(filteredExistingReleases, parsedReleases, {
+      releaseUrlsByTag,
+    }),
     options.fromVersion
   );
 

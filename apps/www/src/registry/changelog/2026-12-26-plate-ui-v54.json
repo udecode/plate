@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-plate-ui-v54",
+  "status": "ready",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-26-plate-ui-v54.mdx"
+  },
+  "change": {
+    "type": "commit",
+    "date": "2026-12-26",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Plate UI v54: flat components/editor kits, unified platejs imports, multi-style shadcn registry, and CLI sync",
+  "targets": [
+    {
+      "name": "plate-ui",
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for plate-ui."
+        }
+      ]
+    },
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-static",
+      "files": ["apps/www/src/registry/components/editor/editor-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-markdown",
+      "files": [
+        "apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx",
+        "apps/www/src/registry/blocks/editor-markdown/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-basic",
+      "files": [
+        "apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-basic/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-ai",
+      "files": [
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-ai/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-context.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-defaults.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer-messages.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-comment",
+      "files": [
+        "apps/www/src/registry/blocks/editor-comment/components/editor/comment-editor.tsx",
+        "apps/www/src/registry/blocks/editor-comment/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-paged",
+      "files": [
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx",
+        "apps/www/src/registry/blocks/editor-paged/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "fixed-toolbar",
+      "files": ["apps/www/src/registry/components/editor/fixed-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media",
+      "files": ["apps/www/src/registry/components/editor/media.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link",
+      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-26-plate-ui-v54-flat-kits",
+      "kind": "new",
+      "summary": "Consolidate copied Plate UI onto flat `components/editor/*` kits built on unified `platejs` imports, canonical `@/hooks/*` and `@/lib/*` registry aliases, eight shadcn visual styles across UI SDK, Base UI, and Radix, and incremental updates via `npx @platejs/cli sync @plate/<name>`.",
+      "details": [],
+      "migrationNotes": [
+        "Upgrade existing v53 apps with `npx @platejs/cli@beta codemod v53-to-v54` and reinstall kits via `npx shadcn@latest add @plate/<name> --overwrite`."
+      ],
+      "targets": [
+        "plate-ui",
+        "editor",
+        "editor-static",
+        "editor-markdown",
+        "editor-basic",
+        "editor-ai",
+        "editor-prompt",
+        "editor-comment",
+        "editor-paged"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-26",
+          "entry": "2026-12-26-plate-ui-v54",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-26-plate-ui-v54-controls",
+      "kind": "behavior",
+      "summary": "Ship unified v54 toolbars, block menus, tables, media dialogs, comments/suggestions review bars, and AI menus on the new React hooks and DOM overlay runtime.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "floating-toolbar",
+        "fixed-toolbar",
+        "block-menu",
+        "table",
+        "media",
+        "link",
+        "discussion",
+        "ai-menu"
+      ],
+      "source": {
+        "line": 16,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-26",
+          "entry": "2026-12-26-plate-ui-v54",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

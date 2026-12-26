@@ -1,0 +1,16 @@
+---
+id: 2026-12-26-plate-ui-v54
+date: 2026-12-26
+status: ready
+kind: new
+summary: 'Plate UI v54: flat components/editor kits, unified platejs imports, multi-style shadcn registry, and CLI sync'
+change: { 'type': 'commit', 'date': '2026-12-26', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-26-plate-ui-v54-flat-kits","kind":"new","migrationNotes":["Upgrade existing v53 apps with `npx @platejs/cli@beta codemod v53-to-v54` and reinstall kits via `npx shadcn@latest add @plate/<name> --overwrite`."]} -->
+
+- **`plate-ui`**, **`editor`**, **`editor-static`**, **`editor-markdown`**, **`editor-basic`**, **`editor-ai`**, **`editor-prompt`**, **`editor-comment`**, **`editor-paged`**: Consolidate copied Plate UI onto flat `components/editor/*` kits built on unified `platejs` imports, canonical `@/hooks/*` and `@/lib/*` registry aliases, eight shadcn visual styles across UI SDK, Base UI, and Radix, and incremental updates via `npx @platejs/cli sync @plate/<name>`.
+<!-- entry: {"id":"2026-12-26-plate-ui-v54-controls","kind":"behavior","migrationNotes":[]} -->
+- **`floating-toolbar`**, **`fixed-toolbar`**, **`block-menu`**, **`table`**, **`media`**, **`link`**, **`discussion`**, **`ai-menu`**: Ship unified v54 toolbars, block menus, tables, media dialogs, comments/suggestions review bars, and AI menus on the new React hooks and DOM overlay runtime.
