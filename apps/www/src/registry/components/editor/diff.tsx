@@ -6106,7 +6106,7 @@ export function DocumentDiff({
         {committedEditor && visibleChangeCount > 0 && (
           <div
             className={cn(
-              'flex flex-wrap items-center gap-2',
+              'flex flex-wrap items-center gap-1.5',
               compactHeader && isNarrow && !headerActions
                 ? 'ml-auto'
                 : 'order-last w-full sm:order-none sm:w-auto'
@@ -6115,7 +6115,7 @@ export function DocumentDiff({
             {!(compactHeader && isNarrow) && (
               <div
                 aria-label="Diff view mode"
-                className="inline-flex h-7 items-center gap-0.5 rounded-md bg-muted p-0.5"
+                className="inline-flex h-6 items-center gap-0.5 rounded-md bg-muted p-0.5"
                 data-slot="document-diff-view-toggle"
                 role="group"
               >
@@ -6123,7 +6123,7 @@ export function DocumentDiff({
                   <button
                     key={mode}
                     aria-pressed={effectiveView === mode}
-                    className="inline-flex h-6 shrink-0 items-center rounded-sm px-2 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
+                    className="inline-flex h-5 shrink-0 items-center rounded-sm px-1.5 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
                     data-state={effectiveView === mode ? 'on' : 'off'}
                     disabled={mode === 'split' && isNarrow}
                     onClick={() => changeView(mode)}
@@ -6145,7 +6145,7 @@ export function DocumentDiff({
                 <Button
                   aria-pressed={collapsed}
                   className={cn(
-                    'h-7 px-2 text-xs',
+                    'h-6 px-2 text-xs',
                     collapsed && 'border border-transparent'
                   )}
                   data-slot="document-diff-collapse-toggle"
@@ -6159,10 +6159,10 @@ export function DocumentDiff({
                 </Button>
               )}
             {hunks && !(hideSingleHunkNav && hunks.count === 1) && (
-              <div className="inline-flex h-7 items-center rounded-md border bg-background">
+              <div className="inline-flex h-6 items-center rounded-md border bg-background">
                 <Button
                   aria-label="Previous inline change"
-                  className="size-7 rounded-none rounded-s-md border-0 p-0"
+                  className="size-6 rounded-none rounded-s-md border-0 p-0"
                   onClick={() => navigateHunk(-1)}
                   size="icon-xs"
                   title="Previous change (Shift+F7)"
@@ -6171,12 +6171,15 @@ export function DocumentDiff({
                 >
                   <ChevronLeftIcon className="size-3.5" />
                 </Button>
-                <span className="min-w-10 border-x px-1.5 text-center text-xs text-muted-foreground tabular-nums">
-                  {hunks.active + 1} / {hunks.count}
+                <span className="inline-flex min-w-10 items-center justify-center gap-1 border-x px-1.5 text-center text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                  <span>
+                    {hunks.active + 1} / {hunks.count}
+                  </span>
+                  <span>{hunks.count === 1 ? 'hunk' : 'hunks'}</span>
                 </span>
                 <Button
                   aria-label="Next inline change"
-                  className="size-7 rounded-none rounded-e-md border-0 p-0"
+                  className="size-6 rounded-none rounded-e-md border-0 p-0"
                   onClick={() => navigateHunk(1)}
                   size="icon-xs"
                   title="Next change (F7)"

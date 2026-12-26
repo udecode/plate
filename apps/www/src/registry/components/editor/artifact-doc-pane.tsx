@@ -269,12 +269,12 @@ function TurnDiff({
           aria-label={
             pendingCount > 1 ? 'Accept all suggestions' : 'Accept suggestion'
           }
-          className="h-8 gap-1 px-2 text-xs hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 md:h-6 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+          className="h-8 gap-1 px-2 text-xs md:h-6"
           disabled={!canDecide}
           onClick={() => decidePending('accept')}
           size="xs"
           type="button"
-          variant="outline"
+          variant="default"
         >
           <CheckIcon className="size-3.5" />
           <span>{pendingCount > 1 ? 'Accept all' : 'Accept'}</span>
@@ -283,12 +283,12 @@ function TurnDiff({
           aria-label={
             pendingCount > 1 ? 'Reject all suggestions' : 'Reject suggestion'
           }
-          className="h-8 gap-1 px-2 text-xs hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive md:h-6 dark:hover:border-destructive/35 dark:hover:bg-destructive/15"
+          className="h-8 gap-1 px-2 text-xs text-foreground/75 hover:bg-destructive/10 hover:text-destructive md:h-6 dark:hover:bg-destructive/15"
           disabled={!canDecide}
           onClick={() => decidePending('reject')}
           size="xs"
           type="button"
-          variant="outline"
+          variant="ghost"
         >
           <XIcon className="size-3.5" />
           <span>{pendingCount > 1 ? 'Reject all' : 'Reject'}</span>

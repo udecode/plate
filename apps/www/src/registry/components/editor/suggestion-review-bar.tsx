@@ -3,8 +3,8 @@
 import { cn } from 'cn';
 import {
   CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   MoreHorizontalIcon,
   Undo2Icon,
   XIcon,
@@ -1411,51 +1411,79 @@ function SuggestionReviewBarContent({
       {activeGroup && !isPreview && (
         <ReviewTargetStyles editor={editor} group={activeGroup} />
       )}
-      {showStepper && (
-        <div className="flex shrink-0 items-center gap-0.5 @[34rem]/bar:gap-1">
+      {showStepper &&
+        (groups.length > 1 ? (
+          <div className="me-1.5 inline-flex shrink-0 items-center rounded-md border border-border/80 bg-background">
+            <Button
+              aria-label="Previous suggestion (Shift+F7)"
+              className={cn(
+                iconButtonClass,
+                'rounded-none rounded-s-md border-0'
+              )}
+              disabled={stepDisabled}
+              onClick={() => step(-1)}
+              size="xs"
+              title={
+                isPreview
+                  ? 'Switch to Markup to step through suggestions'
+                  : 'Previous suggestion (Shift+F7 / Mod+Alt+[)'
+              }
+              type="button"
+              variant="ghost"
+            >
+              <ChevronLeftIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
+            </Button>
+            <span
+              aria-live="polite"
+              className="min-w-10 border-x border-border/80 px-1.5 text-center font-medium text-muted-foreground tabular-nums"
+              data-slot="suggestion-review-counter"
+            >
+              {effectiveIndex >= 0
+                ? `${effectiveIndex + 1} / ${groups.length}`
+                : `0 / ${groups.length}`}
+            </span>
+            <Button
+              aria-label="Next suggestion (F7)"
+              className={cn(
+                iconButtonClass,
+                'rounded-none rounded-e-md border-0'
+              )}
+              disabled={stepDisabled}
+              onClick={() => step(1)}
+              size="xs"
+              title={
+                isPreview
+                  ? 'Switch to Markup to step through suggestions'
+                  : 'Next suggestion (F7 / Mod+Alt+])'
+              }
+              type="button"
+              variant="ghost"
+            >
+              <ChevronRightIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
+            </Button>
+          </div>
+        ) : (
           <Button
-            aria-label="Previous suggestion (Shift+F7)"
-            className={iconButtonClass}
-            disabled={stepDisabled}
-            onClick={() => step(-1)}
-            size="xs"
-            title={
-              isPreview
-                ? 'Switch to Markup to step through suggestions'
-                : 'Previous suggestion (Shift+F7 / Mod+Alt+[)'
-            }
-            type="button"
-            variant="outline"
-          >
-            <ChevronUpIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
-          </Button>
-          <span
-            aria-live="polite"
-            className="min-w-6 px-0.5 text-center font-medium text-muted-foreground tabular-nums md:min-w-7 md:px-0 @[34rem]/bar:min-w-12"
+            aria-label="Jump to suggestion (F7)"
+            className={cn(
+              REVIEW_BAR_SECONDARY_BUTTON,
+              'me-1.5 shrink-0 bg-muted/50 font-medium text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground'
+            )}
             data-slot="suggestion-review-counter"
-          >
-            {effectiveIndex >= 0
-              ? `${effectiveIndex + 1} / ${groups.length}`
-              : `0 / ${groups.length}`}
-          </span>
-          <Button
-            aria-label="Next suggestion (F7)"
-            className={iconButtonClass}
             disabled={stepDisabled}
             onClick={() => step(1)}
             size="xs"
             title={
               isPreview
-                ? 'Switch to Markup to step through suggestions'
-                : 'Next suggestion (F7 / Mod+Alt+])'
+                ? 'Switch to Markup to jump to suggestion'
+                : 'Jump to suggestion (F7)'
             }
             type="button"
-            variant="outline"
+            variant="ghost"
           >
-            <ChevronDownIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
+            1 change
           </Button>
-        </div>
-      )}
+        ))}
 
       {activeGroup && (
         <ActiveSuggestionMeta
@@ -1597,16 +1625,13 @@ function SuggestionReviewBarContent({
           <div className="flex shrink-0 items-center gap-1">
             <Button
               aria-label="Accept suggestion (Mod+Shift+Y)"
-              className={cn(
-                actionButtonClass,
-                'hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300'
-              )}
+              className={actionButtonClass}
               disabled={!canAccept}
               onClick={() => decideGroup('accept')}
               size="xs"
               title="Accept suggestion and move to next (Mod+Shift+Y)"
               type="button"
-              variant="outline"
+              variant="default"
             >
               <CheckIcon className="size-3.5" />
               <span
@@ -1621,14 +1646,14 @@ function SuggestionReviewBarContent({
               aria-label="Reject suggestion (Mod+Shift+U)"
               className={cn(
                 actionButtonClass,
-                'hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/35 dark:hover:bg-destructive/15'
+                'text-foreground/75 hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15'
               )}
               disabled={!canReject}
               onClick={() => decideGroup('reject')}
               size="xs"
               title="Reject suggestion and move to next (Mod+Shift+U)"
               type="button"
-              variant="outline"
+              variant="ghost"
             >
               <XIcon className="size-3.5" />
               <span
