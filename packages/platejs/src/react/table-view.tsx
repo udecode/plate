@@ -59,7 +59,7 @@ function getDirectChildren(parent: HTMLElement | null): HTMLElement[] {
   const ordered = (
     parent as { readonly __edSliceState?: { readonly ordered: HTMLElement[] } }
   ).__edSliceState?.ordered;
-  const out = ordered?.length ? ordered : [];
+  const out = ordered?.length ? [...ordered] : [];
   const seen = out.length ? new Set(out) : null;
   for (const ch of parent.children as unknown as Iterable<HTMLElement>) {
     if (

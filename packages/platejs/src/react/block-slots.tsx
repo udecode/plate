@@ -741,56 +741,63 @@ export function detachHiddenTableWrapper(contentDOM: HTMLElement): void {
 export function retainHiddenContentDOMDetach(
   contentDOM: HTMLElement
 ): () => void {
-  const next = (HIDDEN_BOUNDARY_DETACH_COUNTS.get(contentDOM) ?? 0) + 1;
-  HIDDEN_BOUNDARY_DETACH_COUNTS.set(contentDOM, next);
-  if (next === 1) {
-    const p = contentDOM.parentElement;
-    const isTbl = contentDOM.tagName === 'TBODY' && p && isHiddenTbl(p);
-    const target = isTbl ? p : contentDOM;
-    const host = target.parentNode;
-    if (
-      host &&
-      ((host instanceof HTMLElement && hasAttr(host, ATTR_WIDGET_KEY)) ||
-        hasAttr(contentDOM, ATTR_WIDGET_CONTENT))
-    ) {
-      recordRestore(contentDOM, host, target);
-      target.remove();
-    }
+  HIDDEN_BOUNDARY_DETACH_COUNTS.set(
+    contentDOM,
+    (HIDDEN_BOUNDARY_DETACH_COUNTS.get(contentDOM) ?? 0) + 1
+  );
+  EXPLICIT_CONTENT_BOUNDARY_DOMS.add(contentDOM);
+  const rawParent = contentDOM.parentNode;
+  const prev = HIDDEN_RESTORE.get(contentDOM);
+  if (
+    rawParent &&
+    !(prev?.target && prev.target === rawParent && !prev.target.parentNode)
+  ) {
+    const tbl =
+      rawParent instanceof HTMLElement && isHiddenTbl(rawParent)
+        ? rawParent
+        : null;
+    const target = tbl ?? contentDOM;
+    const host = tbl
+      ? tbl.parentElement
+      : rawParent instanceof HTMLElement && hasAttr(rawParent, ATTR_WIDGET_KEY)
+        ? rawParent
+        : null;
+    if (host) recordRestore(contentDOM, host, target);
+    target.remove();
   }
   return () => {
-    const rem = (HIDDEN_BOUNDARY_DETACH_COUNTS.get(contentDOM) ?? 0) - 1;
+    const rem = (HIDDEN_BOUNDARY_DETACH_COUNTS.get(contentDOM) ?? 1) - 1;
     if (rem > 0) {
       HIDDEN_BOUNDARY_DETACH_COUNTS.set(contentDOM, rem);
       return;
     }
     HIDDEN_BOUNDARY_DETACH_COUNTS.delete(contentDOM);
+    EXPLICIT_CONTENT_BOUNDARY_DOMS.delete(contentDOM);
     const info = HIDDEN_RESTORE.get(contentDOM);
     HIDDEN_RESTORE.delete(contentDOM);
-    const target = info?.target ?? contentDOM;
+    const restore = info?.target ?? contentDOM;
     if (
-      info &&
-      !target.parentNode &&
-      !contentDOM.isConnected &&
-      info.parent.isConnected &&
-      !EXPLICIT_CONTENT_BOUNDARY_DOMS.has(contentDOM)
+      !restore.parentNode &&
+      !(contentDOM as SlicedContentDOM).__edSliceState?.slices.size &&
+      info?.parent instanceof HTMLElement &&
+      info.parent.isConnected
     ) {
-      reinsert(info.parent, target, info.nextSibling);
+      reinsert(info.parent, restore, info.nextSibling);
     }
   };
 }
 
 export const getTableChildContainer = (
-  contentDOM: HTMLElement | null,
-  tag?: 'TD' | 'TH' | 'TR'
-): HTMLElement | null => {
-  if (!contentDOM) return null;
-  if (tag !== 'TR' || contentDOM.tagName !== 'TABLE') return contentDOM;
-  return (
-    [...contentDOM.children].find(
-      (c): c is HTMLElement => c instanceof HTMLElement && c.tagName === 'TBODY'
-    ) ?? contentDOM
-  );
-};
+  el: HTMLElement | null
+): HTMLElement | null =>
+  !el
+    ? null
+    : ((el as EditorDomElement).__edWidgetContent ??
+      findWidgetChild(el, ATTR_WIDGET_CONTENT) ??
+      el.querySelector<HTMLElement>(
+        `:scope > table > tbody[${ATTR_WIDGET_CONTENT}="true"]`
+      ) ??
+      el);
 
 export interface SlotContentProps {
   readonly contentDOM: HTMLElement | null;

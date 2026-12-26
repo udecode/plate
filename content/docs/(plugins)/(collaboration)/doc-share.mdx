@@ -139,7 +139,7 @@ export function SharedReviewEditor() {
 Use `<DocumentShareSummaryStatic>` in Server Components for a zero-JS summary of collaborators, active guest links, export policy, open comment tasks, and named versions:
 
 ```tsx title="app/docs/[id]/share-summary.tsx"
-import { DocumentShareSummaryStatic } from '@/components/editor/doc-share-static';
+import { DocumentShareSummaryStatic } from '@/components/editor/doc-share-shell';
 
 export function ShareSummary(props: React.ComponentProps<typeof DocumentShareSummaryStatic>) {
   return <DocumentShareSummaryStatic {...props} />;

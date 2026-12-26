@@ -1667,13 +1667,12 @@ export const nodeViewFacet: Facet<
         mount: NOOP_MOUNT,
         mountOptions: {
           editableChrome: editableChromeAdapter,
-          registry: nativeNodeViewHost,
         },
         name: 'nodeViewHost',
         optionsKey: 'default',
       });
       ctx.hooks = nativeWidgetHostHooks;
-      ctx.registry = nativeNodeViewHost;
+      ctx.registry ??= nativeNodeViewHost;
       ctx.hydration = {
         Sync: NativeHydrationSync,
         entries: resolved,
@@ -1788,6 +1787,7 @@ export function nodeView(
 export function nodeViews(options?: RegistryWidgetAdapterOptions): ViewFeature {
   return {
     configure(ctx, editor) {
+      ctx.registry ??= nativeNodeViewHost;
       if (ctx.portals.length || !hasReactMarks(editor.state.plugins)) return;
       const prev = ctx.leaf;
       ctx.leaf = buildNativeLeafSpecFn(editor, () => prev);
@@ -1812,7 +1812,6 @@ export function nodeViews(options?: RegistryWidgetAdapterOptions): ViewFeature {
       }),
       editableChrome: editableChromeAdapter,
       interactions: attachViewInteractions,
-      registry: nativeNodeViewHost,
     },
     name: 'nodeViews',
     optionsKey: 'default',

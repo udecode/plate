@@ -48,8 +48,15 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 
-import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { cn } from '@/lib/utils';
+import {
+  TOOLBAR_DISABLED_CLASS,
+  useToolbarOverlayButtonProps,
+} from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
+
+const TABLE_LOCK_BUTTON_CLASS =
+  "inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md bg-transparent px-1.5 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] outline-none hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 size-10 min-h-10 min-w-10 touch-manipulation px-0 md:size-auto md:h-7 md:min-h-0 md:min-w-7 md:px-2.5 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-0";
 
 const LOCK_REFUSAL_PULSE_MS = 420;
 const LOCK_REFUSAL_TOAST_COOLDOWN_MS = 800;
@@ -552,6 +559,7 @@ function TableCellLockToolbarButton({
 
   const disabled = !snapshot || snapshot.inherited || !canToggle;
   const lockShortcut = useFormatShortcut()(disabled ? undefined : lockKeys);
+  const overlayButtonProps = useToolbarOverlayButtonProps({ disabled });
 
   if (!snapshot) return null;
 
@@ -570,13 +578,15 @@ function TableCellLockToolbarButton({
     : baseLabel;
 
   return (
-    <ToolbarButton
+    <button
       aria-keyshortcuts={lockShortcut?.ariaKeyShortcuts}
       aria-label={baseLabel}
-      className="size-8 sm:size-7 max-lg:pointer-coarse:size-9"
+      aria-pressed={snapshot.allOwnLocked}
+      className={cn(TABLE_LOCK_BUTTON_CLASS, TOOLBAR_DISABLED_CLASS)}
+      data-state={snapshot.allOwnLocked ? 'on' : 'off'}
       disabled={disabled}
-      pressed={snapshot.allOwnLocked}
-      tooltip={tooltip}
+      title={tooltip}
+      type="button"
       onClick={() => {
         if (disabled || snapshot.eligibleKeys.length === 0) return;
 
@@ -588,9 +598,10 @@ function TableCellLockToolbarButton({
         });
         focusEditor(editor);
       }}
+      {...overlayButtonProps}
     >
       {snapshot.allOwnLocked ? <LockOpenIcon /> : <LockIcon />}
-    </ToolbarButton>
+    </button>
   );
 }
 

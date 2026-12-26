@@ -18,7 +18,7 @@ docs:
 - **Collaborative vs Personal CRDT state:** Persists interactive control state in typed document records (`liveBlockDocStateSet`, shared across peers and undoable in one step) or session records (`liveBlockSessionStateSet`, local to the viewer), with automatic session fallback on locked blocks and inert display on pending suggestions.
 - **Unified AI editor tool integration:** Connects directly to `editor_edit` and `editor_read` in `platejs/ai` through `liveBlockToolSchema` and `liveBlockAgentAdapter`, preserving `blockId` and CRDT bindings across suggested edits and accepts.
 - **Progressive SpecStream streaming:** Applies RFC 6902 JSONL patches line by line with `applyLiveBlockSpecStreamLine` and `applySafeLiveBlockSpecPatches`, blocking prototype keys, sparse array indexes, and cyclic graphs.
-- **Zero-JS RSC static export:** Ships `live-block-static.tsx` (`BaseLiveBlockKit`, `LiveBlockStatic`) using only `@json-render/core` and `platejs/static`, plus deterministic Markdown and plain-text encoders.
+- **Zero-JS RSC static export:** Ships `live-block-shell.tsx` (`BaseLiveBlockKit`, `LiveBlockStatic`) using only `@json-render/core` and `platejs/static`, plus deterministic Markdown and plain-text encoders.
 - **Data-bound interactive explainers:** Connects `Slider`, `Chart`, `Diagram`, and `Formula` components directly to exact-decimal `Records` tables (`bindings`), local What-If evaluation for read-only viewers, sanitized `<img src="data:image/svg+xml;base64,...">` Mermaid/SVG walkthroughs, and two-way `Plate Board` sync.
 
 </PackageInfo>
@@ -43,7 +43,7 @@ The registry item installs `@json-render/core` and `@json-render/react` into you
 
 - `components/editor/live-block-schema.ts`: Catalog schema (`liveBlockSchema`, `liveBlockCatalog` including `Slider`, `Chart`, `Diagram`, `Formula`), `BaseLiveBlockPlugin`, CRDT record sets (`liveBlockDocStateSet`, `liveBlockSessionStateSet`), `insertLiveBlock`, catalog sanitizer/exporter glue over `platejs/explainer`, and `liveBlockAgentAdapter`.
 - `components/editor/live-block.tsx`: Client `LiveBlockElement`, `LiveBlockPlugin`, `LiveBlockKit`, and `applyLiveBlockSpecStreamLine` bound to your copied shadcn/ui components.
-- `components/editor/live-block-static.tsx`: Server-only `LiveBlockStatic` and `BaseLiveBlockKit` with zero client bundle imports for React Server Components and `renderStaticHtml`.
+- `components/editor/live-block-shell.tsx`: Server-only `LiveBlockStatic` and `BaseLiveBlockKit` with zero client bundle imports for React Server Components and `renderStaticHtml`.
 
 ## Usage
 
@@ -219,13 +219,13 @@ export function applyPatchLine(
 
 ## Zero-JS React Server Components and static export
 
-Import `BaseLiveBlockKit` from `@/components/editor/live-block-static` in React Server Components, static pages, or route handlers. It depends only on `@json-render/core` and `platejs/static` and never imports `@json-render/react`:
+Import `BaseLiveBlockKit` from `@/components/editor/live-block-shell` in React Server Components, static pages, or route handlers. It depends only on `@json-render/core` and `platejs/static` and never imports `@json-render/react`:
 
 ```tsx
 import { ParagraphPlugin, createEditor } from 'platejs';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 
-import { BaseLiveBlockKit } from '@/components/editor/live-block-static';
+import { BaseLiveBlockKit } from '@/components/editor/live-block-shell';
 
 const editor = createEditor({
   initialValue,

@@ -50,7 +50,7 @@ Use `BaseBasicBlocksKit` in static or server-safe rendering paths.
 ```tsx
 import { createEditor } from 'platejs';
 
-import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-static';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 
 const value = [
   {
@@ -192,7 +192,7 @@ npx shadcn@latest add @plate/blockquote @plate/heading @plate/horizontal-rule
 | API | Use |
 |-----|-----|
 | `BasicBlocksKit` from `@/components/editor/basic-blocks` | App-owned React preset for paragraph, blockquote, H1-H6, and horizontal rule behavior. |
-| `BaseBasicBlocksKit` from `@/components/editor/basic-blocks-static` | App-owned static/base preset for the same block family. |
+| `BaseBasicBlocksKit` from `@/components/editor/basic-blocks-spec` | App-owned static/base preset for the same block family. |
 | `HeadingRules.markdown()` | Creates one block-start rule for `# ` through `###### ` that sets the matching heading level. |
 | `BlockquoteRules.markdown()` | Creates the `> ` block-start rule. |
 | `HorizontalRuleRules.markdown({ variants })` | Creates one thematic-break rule for `---`, `___ `, and `*** ` (filtered by `variants`). |

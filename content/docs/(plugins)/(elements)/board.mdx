@@ -280,14 +280,14 @@ The copied toolbar's Export menu saves the board as `board.png` or `board.svg`. 
 - On an empty board, the menu says there is nothing to export or copy.
 - When the browser refuses a copy, the menu says the board could not be copied. Export as PNG and Export as SVG still save it.
 
-When you export, the menu loads `BoardPictureKit` from the copied `board-static.tsx` and passes it to `exportPicture` from `useBoardActions`. A control of your own inside the surface's `toolbar` can do the same:
+When you export, the menu loads `BoardPictureKit` from the copied `board-shell.tsx` and passes it to `exportPicture` from `useBoardActions`. A control of your own inside the surface's `toolbar` can do the same:
 
 ```tsx
 const { exportPicture } = useBoardActions();
 
 const picture = await exportPicture({
   format: 'svg',
-  kit: import('@/components/editor/board-static').then(
+  kit: import('@/components/editor/board-shell').then(
     ({ BoardPictureKit }) => BoardPictureKit
   ),
 });
@@ -301,7 +301,7 @@ To copy the picture, start the clipboard write before you await it. Safari and F
 const empty = new Error('There is nothing to copy.');
 const picture = exportPicture({
   format: 'png',
-  kit: import('@/components/editor/board-static').then(
+  kit: import('@/components/editor/board-shell').then(
     ({ BoardPictureKit }) => BoardPictureKit
   ),
 }).then((drawn) => drawn ?? Promise.reject(empty));

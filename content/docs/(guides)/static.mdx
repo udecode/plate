@@ -77,7 +77,7 @@ Initialize a Plate editor instance using `createEditor` with component-bound plu
 
 ```tsx title="lib/editor.ts"
 import { createEditor } from 'platejs';
-import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-static';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 // Import any other desired base plugins, such as MarkdownPlugin.
 // Ensure you are NOT importing from /react subpaths for server environments.
 
@@ -356,7 +356,7 @@ In a Next.js App Router (or similar RSC environment), `<EditorStatic>` can be us
 ```tsx title="app/preview/page.tsx (RSC)"
 import { createEditor } from 'platejs';
 import { EditorStatic } from 'platejs/static';
-import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-static';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 
 export default async function Page() {
   // Fetch or define content server-side
@@ -401,7 +401,7 @@ rendering finishes, keeping renders isolated across requests:
 ```ts title="lib/html-serializer.ts"
 import type { EditorDocumentValue } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
-import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-static';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 
 async function getDocumentAsHtml(document: EditorDocumentValue) {
   const result = await renderStaticHtml(document, {

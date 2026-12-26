@@ -12,10 +12,7 @@ export type OptionalSyncStatus = Readonly<{
 
 type SyncApiLike = Readonly<{
   status: () => OptionalSyncStatus;
-  subscribe: (
-    channel: 'kept' | 'presence' | 'status',
-    listener: () => void
-  ) => () => void;
+  subscribeStatus: (listener: () => void) => () => void;
 }>;
 
 const DEFAULT_SYNC_STATUS: OptionalSyncStatus = Object.freeze({
@@ -23,12 +20,11 @@ const DEFAULT_SYNC_STATUS: OptionalSyncStatus = Object.freeze({
   unsent: 0,
 });
 
-const SYNC_STOPPED_REASONS = new Set([
-  'auth-expired',
-  'protocol-mismatch',
-  'revoked',
-  'room-deleted',
-]);
+const SYNC_STOPPED_REASONS = new Set(
+  'access-revoked ahead auth closed epoch error invalid manual open-failed protocol protocol-mismatch room room-deleted size unservable'.split(
+    ' '
+  )
+);
 
 const noopSubscribe = () => () => {};
 const getDefaultStatus = () => DEFAULT_SYNC_STATUS;
@@ -45,8 +41,8 @@ export function getOptionalSyncApi(editor?: Editor | null): SyncApiLike | null {
     typeof resolved === 'object' &&
     'status' in resolved &&
     typeof (resolved as SyncApiLike).status === 'function' &&
-    'subscribe' in resolved &&
-    typeof (resolved as SyncApiLike).subscribe === 'function'
+    'subscribeStatus' in resolved &&
+    typeof (resolved as SyncApiLike).subscribeStatus === 'function'
     ? (resolved as SyncApiLike)
     : null;
 }
@@ -58,7 +54,7 @@ export function useOptionalSyncStatus(
   const api = getOptionalSyncApi(editor);
   const subscribe = React.useCallback(
     (listener: () => void) =>
-      api ? api.subscribe('status', listener) : noopSubscribe(),
+      api ? api.subscribeStatus(listener) : noopSubscribe(),
     [api]
   );
   const getSnapshot = React.useCallback(

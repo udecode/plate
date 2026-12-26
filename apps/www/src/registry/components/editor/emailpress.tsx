@@ -184,39 +184,45 @@ function BentoCardBadge({
   );
 }
 
+function BentoCardChildren({
+  children,
+  element,
+}: {
+  readonly children?: React.ReactNode;
+  readonly element: ElementNode;
+}) {
+  const raw = (element as Record<string, unknown>).bentoCard;
+  if (!isBentoCardStyle(raw)) return children;
+  const surface = raw.surface ?? 'default';
+  const accent = sanitizeCssColor(raw.accentColor);
+  return (
+    <div
+      className={cn(
+        'h-full [&_h1]:mt-2! [&_h2]:mt-2! [&_h3]:mt-2! [&_h4]:mt-2!',
+        SURFACE_EDITOR_CLASSES[surface]
+      )}
+      data-slot="bento-card"
+      style={accent ? { borderColor: accent } : undefined}
+    >
+      {raw.badge ? (
+        <BentoCardBadge
+          accent={accent}
+          badge={raw.badge}
+          element={element}
+          surface={surface}
+        />
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
 export const BentoCardPlugin = withReactExtensions(BaseBentoCardPlugin, () => [
   provide(slotFacet, {
-    component: ({ element }: { readonly element: ElementNode }) => {
-      const raw = (element as Record<string, unknown>).bentoCard;
-      if (!isBentoCardStyle(raw)) return undefined;
-      const surface = raw.surface ?? 'default';
-      const accent = sanitizeCssColor(raw.accentColor);
-      return function BentoCardChildren({
-        children,
-      }: {
-        readonly children?: React.ReactNode;
-      }) {
-        return (
-          <div
-            className={cn(
-              'h-full [&_h1]:mt-2! [&_h2]:mt-2! [&_h3]:mt-2! [&_h4]:mt-2!',
-              SURFACE_EDITOR_CLASSES[surface]
-            )}
-            data-slot="bento-card"
-            style={accent ? { borderColor: accent } : undefined}
-          >
-            {raw.badge ? (
-              <BentoCardBadge
-                accent={accent}
-                badge={raw.badge}
-                element={element}
-                surface={surface}
-              />
-            ) : null}
-            {children}
-          </div>
-        );
-      };
+    component: {
+      component: BentoCardChildren,
+      match: ({ element }: { readonly element: ElementNode }) =>
+        isBentoCardStyle((element as Record<string, unknown>).bentoCard),
     },
     name: 'wrapNodeChildren',
     pluginKey: BaseBentoCardPlugin.key,
