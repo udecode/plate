@@ -1,0 +1,10 @@
+{
+  "dnd/browser-platform": "features/dnd/dnd-pointer.ts",
+  "dnd/platform": "features/dnd/platform.ts",
+  "html/browser-platform": "html/browser-platform.ts",
+  "html/htmlAstBackend.internal": "html/htmlAstBackend.internal.ts",
+  "html/htmlBrowserBackend.internal": "html/htmlBrowserBackend.internal.ts",
+  "html/platform": "html/platform.ts",
+  "react/browser-markup": "react/browser-markup.ts",
+  "react/server-markup": "react/server-markup.ts"
+}

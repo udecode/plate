@@ -196,10 +196,12 @@ export const steps = [
     affected: touches(
       'packages/platejs/package.json',
       'packages/platejs/scripts/build-vnext.mjs',
+      'packages/platejs/scripts/platform-source-map.json',
       'packages/platejs/scripts/subpath-source-map.json',
       'packages/platejs/src/',
       'packages/platejs/tsconfig.json',
       'tooling/config/knip.config.mjs',
+      'tooling/config/knip-platejs.config.mjs',
       'tooling/scripts/check-knip.mjs',
       'tooling/scripts/knip-baseline.json'
     ),

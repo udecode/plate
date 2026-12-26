@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   isMainThread,
@@ -16,6 +16,14 @@ import {
   parseSourceAst,
   resolveAstParserStrict,
 } from '../vnext-esbuild.mjs';
+import {
+  collectVnextFileShas,
+  getVnextDagAnalyzerVersion,
+  isVnextDagCacheDisabled,
+  readVersionedCache,
+  resolveVnextDagCacheDir,
+  writeVersionedCacheAtomic,
+} from './cache.mjs';
 import {
   getDomain,
   isBrowserClientFile,
@@ -147,12 +155,7 @@ if (!isMainThread && workerData?.kind === 'vnext-dag-source-scan') {
 
 const WORKER_SCRIPT = fileURLToPath(import.meta.url);
 
-export async function scanVnextSources({
-  astParser,
-  files,
-  resolveRoot,
-  vnextRoot,
-}) {
+async function scanUncachedFiles({ astParser, files, resolveRoot, vnextRoot }) {
   if (!astParser || files.length < WORKER_MIN_FILES) {
     return analyzeFileBatch({ astParser, files, vnextRoot });
   }
@@ -196,6 +199,70 @@ export async function scanVnextSources({
   for (const batch of batches) {
     for (const item of batch) byFile.set(item.file, item);
   }
+  const ordered = [];
+  for (const file of files) {
+    const item = byFile.get(file);
+    if (item) ordered.push(item);
+  }
+  return ordered;
+}
+
+export async function scanVnextSources({
+  astParser,
+  files,
+  noCache = false,
+  resolveRoot,
+  rootDir = resolveRoot,
+  vnextRoot,
+}) {
+  const cacheDir =
+    astParser && !isVnextDagCacheDisabled({ noCache })
+      ? resolveVnextDagCacheDir(rootDir)
+      : null;
+  const fileShas = cacheDir
+    ? await collectVnextFileShas(rootDir, vnextRoot)
+    : null;
+  if (!cacheDir || !fileShas) {
+    return scanUncachedFiles({ astParser, files, resolveRoot, vnextRoot });
+  }
+
+  const version = getVnextDagAnalyzerVersion();
+  const cacheFile = join(cacheDir, 'source-scan.json');
+  const cachedEntries = readVersionedCache(cacheFile, version) ?? {};
+  const byFile = new Map();
+  const missedFiles = [];
+
+  for (const file of files) {
+    const relKey = relative(vnextRoot, file).replaceAll('\\', '/');
+    const sha = fileShas.get(file);
+    const hit = sha ? cachedEntries[relKey] : null;
+    if (hit && hit.sha === sha && hit.item) {
+      byFile.set(file, { ...hit.item, cached: true, file, parsed: false });
+    } else {
+      missedFiles.push(file);
+    }
+  }
+
+  if (missedFiles.length > 0) {
+    const fresh = await scanUncachedFiles({
+      astParser,
+      files: missedFiles,
+      resolveRoot,
+      vnextRoot,
+    });
+    const nextEntries = { ...cachedEntries };
+    for (const item of fresh) {
+      byFile.set(item.file, item);
+      const sha = fileShas.get(item.file);
+      if (sha) {
+        const relKey = relative(vnextRoot, item.file).replaceAll('\\', '/');
+        const { file: _file, parsed: _parsed, ...serializable } = item;
+        nextEntries[relKey] = { item: serializable, sha };
+      }
+    }
+    writeVersionedCacheAtomic(cacheFile, version, nextEntries);
+  }
+
   const ordered = [];
   for (const file of files) {
     const item = byFile.get(file);

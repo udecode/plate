@@ -111,11 +111,18 @@ export const planIncrementalDeltaTargets = ({
   const changed = [];
   const deleted = [];
 
+  const isIgnoredChangelog = (filePath) =>
+    filePath.startsWith('apps/www/src/registry/changelog/') &&
+    filePath.endsWith('.json');
   for (const [filePath, hash] of Object.entries(curFiles)) {
-    if (prevFiles[filePath] !== hash) changed.push(filePath);
+    if (prevFiles[filePath] !== hash && !isIgnoredChangelog(filePath)) {
+      changed.push(filePath);
+    }
   }
   for (const filePath of Object.keys(prevFiles)) {
-    if (!(filePath in curFiles)) deleted.push(filePath);
+    if (!(filePath in curFiles) && !isIgnoredChangelog(filePath)) {
+      deleted.push(filePath);
+    }
   }
   if (
     changed.length === 0 &&

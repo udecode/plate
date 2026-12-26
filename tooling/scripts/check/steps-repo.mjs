@@ -209,9 +209,11 @@ export const steps = [
   },
   {
     name: 'private-pro-workbench',
+    cores: 4,
     reads: ['packages/platejs/dist'],
+    after: ['public-types'],
     private: true,
-    run: 'node tooling/scripts/ensure-platejs-dist.mjs && pnpm --dir private-apps/pro-workbench run check',
+    run: 'node tooling/scripts/ensure-platejs-dist.mjs && node private-apps/pro-workbench/scripts/run-check.mjs',
     fix: 'Fix private-apps/pro-workbench worker, SQLite/D1, Playwright E2E, or plate-verify errors and rerun pnpm check private-pro-workbench',
     invariant:
       'All 12 non-template @plate-pro/* domain packs pass typecheck, SQLite/D1 Worker integration tests, live Chromium E2E, and plate-verify against the composed 3-pack @plate-business/* security kernel in private-apps/pro-workbench.',
@@ -242,6 +244,8 @@ export const steps = [
       'tooling/scripts/local-ci-store.mjs',
       ...PRIVATE_FILES_INPUTS,
       'tooling/scripts/publish-templates.materialize.mjs',
+      'tooling/scripts/template-deploy.do-guard.mjs',
+      'tooling/scripts/template-deploy.do-lexer.mjs',
       'tooling/scripts/template-deploy.guards.mjs'
     ),
     key: [],

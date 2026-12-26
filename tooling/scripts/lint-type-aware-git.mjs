@@ -16,7 +16,9 @@ export const HASHABLE_FILE_RE = /\.(?:[cm]?[jt]sx?|json|ya?ml|toml)$/u;
 export const DIST_TYPES_ONLY_FILE_RE =
   /(?:^|\/)(?:package\.json|[^/]+\.d\.[cm]?ts)$/u;
 export const CANONICAL_PACKAGE_JSON_RE =
-  /^(?:package\.json|(?:apps|packages)\/[^/]+\/package\.json)$/u;
+  /^(?:package\.json|(?:apps|packages)\/[^/]+\/(?:dist\/)?package\.json)$/u;
+
+const IGNORED_SNAPSHOT_PREFIXES = ['apps/www/src/registry/changelog/'];
 
 const IGNORED_SNAPSHOT_TOP_DIRS = new Set([
   '.agents',
@@ -57,6 +59,7 @@ const WORKSPACE_PACKAGE_RE = /^(?:platejs|@platejs\/)/u;
 const PUBLIC_OTHERS_PATHSPECS = [
   '--',
   '.',
+  ':!apps/www/src/registry/changelog',
   ':!private-apps',
   ':!.agents',
   ':!.changeset',
@@ -132,6 +135,9 @@ export const resolveBunVersion = (root = REPO_ROOT) => {
 };
 
 const hasSkippedDirSegment = (relPath) => {
+  if (IGNORED_SNAPSHOT_PREFIXES.some((prefix) => relPath.startsWith(prefix))) {
+    return true;
+  }
   const parts = relPath.split('/');
   if (parts.length > 1 && IGNORED_SNAPSHOT_TOP_DIRS.has(parts[0])) return true;
   for (let i = 0; i < parts.length - 1; i += 1) {

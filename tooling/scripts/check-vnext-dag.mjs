@@ -42,6 +42,7 @@ export async function runVnextDagCheck({
   cwd = process.cwd(),
   includeWaveA = true,
   log = console.log,
+  noCache = false,
   requiredNames = DEFAULT_REQUIRED_CLOSURE_NAMES,
   resolveRoot = cwd,
 } = {}) {
@@ -57,6 +58,7 @@ export async function runVnextDagCheck({
     closureEsbuildCalls: 0,
     closureTargetCount: 0,
     sourceAstParses: 0,
+    sourceCacheHits: 0,
     uncheckedInputAstScans: 0,
   };
 
@@ -124,7 +126,9 @@ export async function runVnextDagCheck({
   const scannedFiles = await scanVnextSources({
     astParser,
     files: vnextFiles,
+    noCache,
     resolveRoot,
+    rootDir,
     vnextRoot,
   });
 
@@ -149,6 +153,7 @@ export async function runVnextDagCheck({
     const subDomain = getSubDomain(vnextRoot, file, domain);
     const relFile = relative(rootDir, file);
     if (item.parsed) stats.sourceAstParses += 1;
+    else if (item.cached) stats.sourceCacheHits += 1;
     substrateLoc += item.substrateLoc;
     fullSubstrateLoc += item.fullSubstrateLoc;
     if (Object.hasOwn(dynamicImports, domain)) {
@@ -274,6 +279,7 @@ export async function runVnextDagCheck({
     closureBuildJobs,
     fail,
     inputDomScanCache,
+    noCache,
     rootDir,
     stats,
   });
@@ -294,7 +300,10 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  const { errors, fileCount, isFinalLayout } = await runVnextDagCheck();
+  const noCache = process.argv.includes('--no-cache');
+  const { errors, fileCount, isFinalLayout } = await runVnextDagCheck({
+    noCache,
+  });
   if (errors.length > 0) {
     console.error('=== vNext DAG & No-Edge Check FAILED ===');
     for (const err of errors) console.error(`- ${err}`);

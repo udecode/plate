@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   writeFileSync,
@@ -205,19 +206,49 @@ const countSnapshotDiffs = (snapshotFiles, currentFiles) => {
   return diffs;
 };
 
-const pickClosestSnapshot = (candidates, currentFiles, generatedHash) => {
+const countGeneratedDirDiffs = (snapshotDirs, currentDirs) => {
+  if (!currentDirs || !hasValidGeneratedDirHashes(snapshotDirs)) {
+    return GENERATED_SNAPSHOT_DIRS.length;
+  }
+  let diffs = 0;
+  for (const dir of GENERATED_SNAPSHOT_DIRS) {
+    if (snapshotDirs[dir] !== currentDirs[dir]) diffs += 1;
+  }
+  return diffs;
+};
+
+const pickClosestSnapshot = (
+  candidates,
+  currentFiles,
+  generatedHash,
+  currentGeneratedDirHashes = null
+) => {
   const valid = candidates.filter(Boolean);
   if (valid.length <= 1 || !currentFiles) return valid[0] ?? null;
   let [best] = valid;
   let bestExact =
     generatedHash !== null && best.generatedHash === generatedHash;
+  let bestGenDiffs = countGeneratedDirDiffs(
+    best.generatedDirHashes,
+    currentGeneratedDirHashes
+  );
   let bestDiffs = countSnapshotDiffs(best.files, currentFiles);
   for (const c of valid.slice(1)) {
     const exact = generatedHash !== null && c.generatedHash === generatedHash;
+    const genDiffs = countGeneratedDirDiffs(
+      c.generatedDirHashes,
+      currentGeneratedDirHashes
+    );
     const diffs = countSnapshotDiffs(c.files, currentFiles);
-    if ((exact && !bestExact) || (exact === bestExact && diffs < bestDiffs)) {
+    if (
+      (exact && !bestExact) ||
+      (exact === bestExact &&
+        (genDiffs < bestGenDiffs ||
+          (genDiffs === bestGenDiffs && diffs < bestDiffs)))
+    ) {
       best = c;
       bestExact = exact;
+      bestGenDiffs = genDiffs;
       bestDiffs = diffs;
     }
   }
@@ -228,7 +259,7 @@ export const readCleanSnapshot = (
   cacheDir,
   globalHash,
   generatedHash = null,
-  { currentFiles = null } = {}
+  { currentFiles = null, currentGeneratedDirHashes = null } = {}
 ) => {
   const readPair = (gen, allowDirDiffFallback = false) =>
     [false, true].map((clean) =>
@@ -242,8 +273,36 @@ export const readCleanSnapshot = (
   const candidates = generatedHash ? readPair(generatedHash) : [];
   if (candidates.every((c) => c === null)) {
     candidates.push(...readPair(null, true));
+    if (existsSync(cacheDir)) {
+      const prefix = `snapshot-${globalHash.slice(0, 16)}-`;
+      const cleanPrefix = `snapshot-clean-${globalHash.slice(0, 16)}-`;
+      try {
+        for (const name of readdirSync(cacheDir)) {
+          if (
+            !name.endsWith('.json') ||
+            (!name.startsWith(prefix) && !name.startsWith(cleanPrefix))
+          ) {
+            continue;
+          }
+          const parsed = parseSnapshotFile(
+            path.join(cacheDir, name),
+            globalHash,
+            generatedHash,
+            { allowDirDiffFallback: true }
+          );
+          if (parsed) candidates.push(parsed);
+        }
+      } catch {
+        // Ignore unreadable cache dir.
+      }
+    }
   }
-  return pickClosestSnapshot(candidates, currentFiles, generatedHash);
+  return pickClosestSnapshot(
+    candidates,
+    currentFiles,
+    generatedHash,
+    currentGeneratedDirHashes
+  );
 };
 
 const buildDirtyExportSigs = (root, files, dirtyFiles) => {

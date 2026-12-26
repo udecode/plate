@@ -47,16 +47,9 @@ export function subpathEntryName(exportKey) {
   return target.slice('./dist/'.length, -'.js'.length);
 }
 
-export const PLATFORM_SOURCE_MAP = {
-  'dnd/browser-platform': 'features/dnd/dnd-pointer.ts',
-  'dnd/platform': 'features/dnd/platform.ts',
-  'html/browser-platform': 'html/browser-platform.ts',
-  'html/htmlAstBackend.internal': 'html/htmlAstBackend.internal.ts',
-  'html/htmlBrowserBackend.internal': 'html/htmlBrowserBackend.internal.ts',
-  'html/platform': 'html/platform.ts',
-  'react/browser-markup': 'react/browser-markup.ts',
-  'react/server-markup': 'react/server-markup.ts',
-};
+export const PLATFORM_SOURCE_MAP = JSON.parse(
+  readFileSync(resolve(__dirname, 'platform-source-map.json'), 'utf-8')
+);
 
 export function distSwapPaths(pkgDir = PLATE_PKG_DIR, pid = process.pid) {
   // Stage and retire dist under git-ignored .turbo on the same filesystem so

@@ -1,10 +1,17 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 
 import {
   findBrowserDomGlobalsInCode,
   mayReferenceBrowserDomGlobals,
 } from '../vnext-esbuild.mjs';
+import {
+  getVnextDagAnalyzerVersion,
+  isVnextDagCacheDisabled,
+  readVersionedCache,
+  resolveVnextDagCacheDir,
+  writeVersionedCacheAtomic,
+} from './cache.mjs';
 import {
   getDomain,
   isBrowserClientFile,
@@ -180,10 +187,23 @@ export async function verifyClosureBuilds({
   closureBuildJobs,
   fail,
   inputDomScanCache,
+  noCache = false,
   rootDir,
   stats,
 }) {
   if (closureBuildJobs.length === 0) return;
+
+  const cacheDir = !isVnextDagCacheDisabled({ noCache })
+    ? resolveVnextDagCacheDir(rootDir)
+    : null;
+  const cacheVersion = cacheDir ? getVnextDagAnalyzerVersion() : null;
+  const externalCacheFile = cacheDir
+    ? join(cacheDir, 'external-dom-scan.json')
+    : null;
+  const externalDiskCache = externalCacheFile
+    ? (readVersionedCache(externalCacheFile, cacheVersion) ?? {})
+    : null;
+  let externalCacheDirty = false;
 
   const scanInputFileOnce = (inputPath) => {
     const abs = resolve(rootDir, inputPath);
@@ -199,17 +219,53 @@ export async function verifyClosureBuilds({
       inputDomScanCache.set(abs, unknown);
       return unknown;
     }
+    let st = null;
+    if (externalDiskCache) {
+      try {
+        st = statSync(abs);
+        const diskEntry = externalDiskCache[abs];
+        if (
+          diskEntry &&
+          diskEntry.size === st.size &&
+          diskEntry.mtimeMs === st.mtimeMs
+        ) {
+          const entry = { hits: diskEntry.hits, unknown: diskEntry.unknown };
+          inputDomScanCache.set(abs, entry);
+          return entry;
+        }
+      } catch {
+        st = null;
+      }
+    }
     try {
       const code = readFileSync(abs, 'utf-8');
       if (!mayReferenceBrowserDomGlobals(code)) {
         const clean = { hits: [], unknown: false };
         inputDomScanCache.set(abs, clean);
+        if (externalDiskCache && st) {
+          externalDiskCache[abs] = {
+            hits: [],
+            mtimeMs: st.mtimeMs,
+            size: st.size,
+            unknown: false,
+          };
+          externalCacheDirty = true;
+        }
         return clean;
       }
       stats.uncheckedInputAstScans += 1;
       const hits = findBrowserDomGlobalsInCode(astParser, code, abs);
       const entry = { hits, unknown: false };
       inputDomScanCache.set(abs, entry);
+      if (externalDiskCache && st) {
+        externalDiskCache[abs] = {
+          hits,
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          unknown: false,
+        };
+        externalCacheDirty = true;
+      }
       return entry;
     } catch {
       const unknown = { hits: [], unknown: true };
@@ -338,5 +394,13 @@ export async function verifyClosureBuilds({
         outputFile.text
       );
     }
+  }
+
+  if (externalCacheDirty && externalCacheFile && externalDiskCache) {
+    writeVersionedCacheAtomic(
+      externalCacheFile,
+      cacheVersion,
+      externalDiskCache
+    );
   }
 }

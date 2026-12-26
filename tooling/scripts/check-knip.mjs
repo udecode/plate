@@ -26,7 +26,7 @@ import { enforceBaseline, groupFindings } from './finding-baseline.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const KNIP_BASELINE_FILE = 'tooling/scripts/knip-baseline.json';
-const KNIP_CACHE_VERSION = 'v1';
+const KNIP_CACHE_VERSION = 'v2';
 const KNIP_RULES = [
   'knip/unused-dep',
   'knip/unused-export',
@@ -35,8 +35,10 @@ const KNIP_RULES = [
 ];
 const KNIP_CONFIG_FILES = [
   'tooling/config/knip.config.mjs',
+  'tooling/config/knip-platejs.config.mjs',
   'tooling/scripts/check-knip.mjs',
   'packages/platejs/scripts/build-vnext.mjs',
+  'packages/platejs/scripts/platform-source-map.json',
   'packages/platejs/scripts/subpath-source-map.json',
   'packages/platejs/package.json',
   'packages/platejs/tsconfig.json',
@@ -50,13 +52,14 @@ export function isKnipCacheDisabled({
   env = process.env,
   noCache = false,
 } = {}) {
-  return (
+  return Boolean(
     noCache ||
     env.PLATE_KNIP_NO_CACHE === '1' ||
     env.PLATE_KNIP_NO_CACHE === 'true' ||
     env.TURBO_FORCE === '1' ||
     env.TURBO_FORCE === 'true' ||
-    env.FAST_CHECK_SEED === 'random'
+    env.FAST_CHECK_SEED === 'random' ||
+    env.STEP_READS_LOG
   );
 }
 
@@ -331,28 +334,47 @@ export function collectKnipFindings(
         )
       : null;
 
-  const args = [
-    '--config',
-    path.join(root, 'tooling/config/knip.config.mjs'),
-    '--production',
-    '--workspace',
-    'packages/platejs',
-    '--include',
-    'files,exports,types,dependencies',
-    '--no-config-hints',
-    '--no-tag-hints',
-    '--no-progress',
-    '--reporter',
-    'json',
-    '--no-exit-code',
-  ];
+  const directConfigPath = path.join(
+    root,
+    'tooling/config/knip-platejs.config.mjs'
+  );
+  const useDirectPackageMode = existsSync(directConfigPath);
+  const args = useDirectPackageMode
+    ? [
+        '--config',
+        directConfigPath,
+        '--production',
+        '--include',
+        'files,exports,types,dependencies',
+        '--no-config-hints',
+        '--no-tag-hints',
+        '--no-progress',
+        '--reporter',
+        'json',
+        '--no-exit-code',
+      ]
+    : [
+        '--config',
+        path.join(root, 'tooling/config/knip.config.mjs'),
+        '--production',
+        '--workspace',
+        'packages/platejs',
+        '--include',
+        'files,exports,types,dependencies',
+        '--no-config-hints',
+        '--no-tag-hints',
+        '--no-progress',
+        '--reporter',
+        'json',
+        '--no-exit-code',
+      ];
   if (wtCache) {
     mkdirSync(wtCache.cacheLocation, { recursive: true });
     args.push('--cache', '--cache-location', wtCache.cacheLocation);
   }
 
   const run = spawnSync(bin, args, {
-    cwd: root,
+    cwd: useDirectPackageMode ? path.join(root, 'packages/platejs') : root,
     encoding: 'utf-8',
     maxBuffer: 32 * 1024 * 1024,
     timeout: 120_000,
@@ -366,7 +388,13 @@ export function collectKnipFindings(
   const parsed = JSON.parse(run.stdout || '{}');
   const findings = [];
   for (const issue of parsed.issues ?? []) {
-    const file = String(issue.file ?? '').replaceAll(path.sep, '/');
+    const rawFile = String(issue.file ?? '').replaceAll(path.sep, '/');
+    const file =
+      useDirectPackageMode &&
+      rawFile &&
+      !rawFile.startsWith('packages/platejs/')
+        ? `packages/platejs/${rawFile}`
+        : rawFile;
     for (const item of issue.files ?? []) {
       findings.push({
         file,

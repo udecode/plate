@@ -241,7 +241,10 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
       cacheDir,
       globalHash,
       generatedState.generatedHash,
-      { currentFiles: currentState.files }
+      {
+        currentFiles: currentState.files,
+        currentGeneratedDirHashes: currentState.generatedDirHashes,
+      }
     );
     if (previousSnapshot && currentState) {
       const deltaTargets = planIncrementalDeltaTargets({

@@ -65,7 +65,9 @@ const hashPathRecursive = (
     if (typesOnly && !DIST_TYPES_ONLY_FILE_RE.test(relPrefix)) return;
     if (allowSpecialDir) {
       const raw = readFileSync(absPath, 'utf-8');
-      const canonical = canonicalizeFumadocsSource(raw, relPrefix);
+      const canonical =
+        canonicalizeFumadocsSource(raw, relPrefix) ??
+        canonicalizePackageJson(raw, relPrefix);
       if (canonical !== null) {
         hasher.update(`canon:${relPrefix}:${canonical}\0`);
         return;
@@ -104,10 +106,10 @@ const hashPathRecursive = (
     if (typesOnly && !DIST_TYPES_ONLY_FILE_RE.test(childRel)) continue;
     const childAbs = path.join(absPath, entry.name);
     if (allowSpecialDir) {
-      const canonical = canonicalizeFumadocsSource(
-        readFileSync(childAbs, 'utf-8'),
-        childRel
-      );
+      const raw = readFileSync(childAbs, 'utf-8');
+      const canonical =
+        canonicalizeFumadocsSource(raw, childRel) ??
+        canonicalizePackageJson(raw, childRel);
       if (canonical !== null) {
         hasher.update(`canon:${childRel}:${canonical}\0`);
         continue;
