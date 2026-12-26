@@ -350,6 +350,7 @@ export const steps = [
         'tooling/scripts/check/steps',
         'tooling/scripts/check-agent-contracts',
         'tooling/scripts/check-land-speed.mjs',
+        'tooling/scripts/check-land-speed.parser.mjs',
         'tooling/scripts/check-prose-budget.mjs',
         'tooling/scripts/land-speed-baseline.json',
         'tooling/scripts/prose-budget-baseline.json',
