@@ -7,13 +7,13 @@ import {
   provide,
   recordsGet,
   type StateStore,
-} from '../../../core';
+} from '../core';
+import type { PaginationState } from './flow-types';
 import {
   DEFAULT_PAGE_GAP,
   DEFAULT_PAGE_SETTINGS,
   type PageSettings,
-} from '../../../pagination';
-import type { PaginationState } from './types';
+} from './page-settings';
 
 const readInitialPaginationState = (editor: Editor): PaginationState => {
   const opts = pluginOptions<{

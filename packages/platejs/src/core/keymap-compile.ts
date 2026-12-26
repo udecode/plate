@@ -15,6 +15,7 @@ export interface KeymapEntry {
   readonly shortcuts: Readonly<Record<string, PluginShortcutBinding>>;
 }
 
+const { entries: objEntries, freeze, hasOwn, keys: objKeys } = Object;
 const VALID_SPEC = /^(?:handler|keys|priority|readOnly)$/;
 const MOD_ORDER = ['Mod', 'Meta', 'Ctrl', 'Alt', 'Shift'];
 export const SHORT_MODS =
@@ -34,7 +35,7 @@ export function normalizeShortcutCombo(
   pluginKey = '<unknown>'
 ): string {
   const fail = (msg: string) => failType(`Plugin "${pluginKey}" ${msg}`);
-  if (!isString(combo) || !combo.length) fail('empty shortcut');
+  if (!isString(combo) || !combo) fail('empty shortcut');
   const parts =
     combo === '+'
       ? ['+']
@@ -70,7 +71,7 @@ export function compileKeymap(
       pluginKey,
       (): Record<string, PluginShortcutBinding> => ({})
     );
-    for (const [rawKey, raw] of Object.entries(shortcuts)) {
+    for (const [rawKey, raw] of objEntries(shortcuts)) {
       if (raw === undefined) continue;
       if (raw === null) {
         try {
@@ -85,7 +86,7 @@ export function compileKeymap(
       const b = isFn ? { handler: raw } : raw;
       const label = `"${pluginKey}.${rawKey}"`;
       if (!isPlainRecord(b)) failType(`Invalid shortcut ${label}`);
-      for (const k of Object.keys(b)) {
+      for (const k of objKeys(b)) {
         if (!VALID_SPEC.test(k)) {
           failType(`Unknown shortcut key "${k}" on ${label}`);
         }
@@ -93,7 +94,7 @@ export function compileKeymap(
       if ('readOnly' in b && typeof b.readOnly !== 'boolean') {
         failType(`Invalid readOnly on ${label}`);
       }
-      const prev = Object.hasOwn(dst, rawKey) ? dst[rawKey] : undefined;
+      const prev = hasOwn(dst, rawKey) ? dst[rawKey] : undefined;
       const named =
         !isFn && isPlainRecord(prev) && 'keys' in prev ? prev : undefined;
       if (!isFn && ('keys' in b || named)) {
@@ -123,7 +124,7 @@ export function compileKeymap(
   }
   const out = new Map<string, CompiledShortcutEntry[]>();
   for (const [pluginKey, map] of byPlugin) {
-    for (const [rawKey, b] of Object.entries(map)) {
+    for (const [rawKey, b] of objEntries(map)) {
       if (
         !b ||
         isFunction(b) ||
@@ -132,13 +133,12 @@ export function compileKeymap(
       ) {
         continue;
       }
-      const list = Array.isArray(b.keys)
+      for (const k of Array.isArray(b.keys)
         ? b.keys
-        : [asString(b.keys) ?? rawKey];
-      for (const k of list) {
+        : [asString(b.keys) ?? rawKey]) {
         if (!isString(k)) continue;
         getOrInit(out, normalizeShortcutCombo(k, pluginKey), () => []).push(
-          Object.freeze({
+          freeze({
             handler: b.handler,
             pluginKey,
             ...(Number.isFinite(b.priority) &&
@@ -153,7 +153,7 @@ export function compileKeymap(
     if (list.length > 1) {
       list.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
     }
-    Object.freeze(list);
+    freeze(list);
   }
   const ro: Record<PropertyKey, unknown> = { size: out.size };
   for (const m of [
@@ -164,7 +164,7 @@ export function compileKeymap(
       m
     ].bind(out);
   }
-  return Object.freeze(ro) as unknown as ReadonlyMap<
+  return freeze(ro) as unknown as ReadonlyMap<
     string,
     readonly CompiledShortcutEntry[]
   >;

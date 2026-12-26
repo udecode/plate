@@ -13,6 +13,9 @@ import {
   ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
   clampOffset,
+  elOf,
+  getAttr,
+  hasAttr,
   isOutsideContent,
   isTextDOM,
 } from '../dom/dom-tree';
@@ -26,22 +29,8 @@ import type { WidgetHoleInfo } from '../dom/types';
 
 const stripWs = (s: string) => s.replace(/\s+/g, '');
 const STATIC_PORTAL_SEL = `[${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`;
-const DIRECT_STATIC_PORTAL_SEL = `:scope > ${STATIC_PORTAL_SEL}`;
 const directStaticPortal = (host: HTMLElement | null | undefined) =>
-  host?.querySelector<HTMLElement>(DIRECT_STATIC_PORTAL_SEL) ?? null;
-const nodeToEl = (n: Node | null | undefined): HTMLElement | null =>
-  n ? (n.nodeType === 1 ? (n as HTMLElement) : n.parentElement) : null;
-const isVisibleMirroredPortal = (
-  portal: HTMLElement | null,
-  content: HTMLElement | null,
-  editable: HTMLElement
-) =>
-  Boolean(
-    portal &&
-    content &&
-    !isHiddenContentNode(portal, editable, true) &&
-    staticPortalMirrorsContent(portal, content)
-  );
+  host?.querySelector<HTMLElement>(`:scope > ${STATIC_PORTAL_SEL}`) ?? null;
 const edgeLeafPoint = (
   model: ElementNode,
   path: Path,
@@ -56,13 +45,9 @@ function collectAllTextNodes(root: Node, out: Text[]): void {
     if (isTextDOM(child)) out.push(child);
     else if (child.nodeType === 1) {
       const el = child as HTMLElement;
-      if (
-        isOutsideContent(el) ||
-        el.getAttribute('data-editor-void') === 'true'
-      ) {
-        continue;
+      if (!isOutsideContent(el) && getAttr(el, 'data-editor-void') !== 'true') {
+        collectAllTextNodes(el, out);
       }
-      collectAllTextNodes(el, out);
     }
   }
 }
@@ -79,12 +64,6 @@ function getWidgetContentEl(host: HTMLElement): HTMLElement | null {
   return null;
 }
 
-/**
- * Checks whether `content` is hidden within `boundary`.
- * When `live` is false (mount-time), inspects static DOM state only (zero style/layout reads).
- * When `live` is true (on-demand navigation/caret checks), evaluates computed CSS and counts
- * `visibility: hidden` only when `boundary` itself is visible, without layout rect reads.
- */
 function isHiddenContentNode(
   content: HTMLElement,
   boundary: HTMLElement,
@@ -92,9 +71,8 @@ function isHiddenContentNode(
 ): boolean {
   const summary = content.closest('summary');
   const win = live ? content.ownerDocument.defaultView : null;
-  const boundaryVisible = win
-    ? win.getComputedStyle(boundary).visibility !== 'hidden'
-    : false;
+  const boundaryVisible =
+    win?.getComputedStyle(boundary).visibility !== 'hidden';
   for (
     let c: HTMLElement | null = content;
     c && c !== boundary;
@@ -103,9 +81,9 @@ function isHiddenContentNode(
     if (
       c.hidden ||
       c.style.display === 'none' ||
-      c.getAttribute('data-widget-static-hidden') === 'true' ||
+      getAttr(c, 'data-widget-static-hidden') === 'true' ||
       (c.tagName === 'DETAILS' &&
-        !c.hasAttribute('open') &&
+        !hasAttr(c, 'open') &&
         !(summary && c.contains(summary)))
     ) {
       return true;
@@ -124,17 +102,13 @@ function isHiddenContentNode(
   return false;
 }
 
-/**
- * Returns true when an unhydrated static portal visibly mirrors every non-empty
- * text leaf of the hidden content slot in order, ignoring formatting whitespace.
- */
 function staticPortalMirrorsContent(
   portal: HTMLElement,
   content: HTMLElement
 ): boolean {
   if (
     portal.contains(content) ||
-    content.getAttribute('data-widget-static-hidden') !== 'true'
+    getAttr(content, 'data-widget-static-hidden') !== 'true'
   ) {
     return false;
   }
@@ -155,6 +129,18 @@ function staticPortalMirrorsContent(
   return matched;
 }
 
+const isVisibleMirroredPortal = (
+  portal: HTMLElement | null,
+  content: HTMLElement | null,
+  editable: HTMLElement
+) =>
+  Boolean(
+    portal &&
+    content &&
+    !isHiddenContentNode(portal, editable, true) &&
+    staticPortalMirrorsContent(portal, content)
+  );
+
 /** Returns true when horizontal block crossing into/out of an unhydrated static widget is safe and visible. */
 export function canCrossStaticWidget(
   editable: HTMLElement,
@@ -168,15 +154,16 @@ export function canCrossStaticWidget(
   if (
     ![a, b].some(
       (e) =>
-        e?.hasAttribute('data-widget-key') &&
+        e &&
+        hasAttr(e, ATTR_WIDGET_KEY) &&
         e.firstElementChild?.hasAttribute('data-widget-static')
     )
   ) {
     return false;
   }
   const win = editable.ownerDocument.defaultView;
-  const curEl = nodeToEl(toDOM(cur)?.[0]);
-  const nextEl = nodeToEl(toDOM(next)?.[0]);
+  const curEl = elOf(toDOM(cur)?.[0]);
+  const nextEl = elOf(toDOM(next)?.[0]);
   if (
     !nextEl?.isConnected ||
     !editable.contains(nextEl) ||
@@ -191,7 +178,7 @@ export function canCrossStaticWidget(
   const portal = directStaticPortal(host);
   return Boolean(
     portal &&
-    portal.getAttribute(ATTR_CE) !== 'false' &&
+    getAttr(portal, ATTR_CE) !== 'false' &&
     isVisibleMirroredPortal(
       portal,
       host ? getWidgetContentEl(host) : null,
@@ -205,7 +192,7 @@ export function isStaticWidgetNodeHidden(
   node: Node,
   editable: HTMLElement
 ): boolean {
-  const host = nodeToEl(node)?.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`);
+  const host = elOf(node)?.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`);
   const portal = directStaticPortal(host);
   if (!host || !portal || !editable.contains(host)) return false;
   const content = getWidgetContentEl(host);
@@ -231,7 +218,7 @@ export function resolveStaticWidgetTextPoint(
     !content ||
     sp.contains(content) ||
     !staticPortalMirrorsContent(sp, content) ||
-    sp.getAttribute(ATTR_CE) === 'false'
+    getAttr(sp, ATTR_CE) === 'false'
   ) {
     return null;
   }
@@ -242,11 +229,10 @@ export function resolveStaticWidgetTextPoint(
 
   const leaves: Array<{ readonly path: Path; readonly text: string }> = [];
   const walkModel = (el: ElementNode, path: Path) => {
-    for (let i = 0; i < el.children.length; i += 1) {
-      const ch = el.children[i];
+    el.children.forEach((ch, i) => {
       if (isTextNode(ch)) leaves.push({ path: [...path, i], text: ch.text });
       else if (isElementNode(ch)) walkModel(ch, [...path, i]);
-    }
+    });
   };
   walkModel(ownerModel, ownerPath);
   if (!leaves.length) return null;
@@ -260,7 +246,7 @@ export function resolveStaticWidgetTextPoint(
   const prefixNonWs = stripWs(node.data.slice(0, offset)).length;
   const caretPos = nodeStart + prefixNonWs;
   let trailingWs = 0;
-  if (stripWs(node.data).length > 0) {
+  if (stripWs(node.data)) {
     while (
       offset - trailingWs > 0 &&
       /\s/.test(node.data[offset - trailingWs - 1])
@@ -282,12 +268,13 @@ export function resolveStaticWidgetTextPoint(
     lastLeaf = leaf;
     if (caretPos < start) return { offset: 0, path: leaf.path };
     if (caretPos < end || (caretPos === end && prefixNonWs > 0)) {
-      let seen = 0;
       let i = 0;
-      const target = caretPos - start;
-      while (i < leaf.text.length && seen < target) {
+      for (
+        let seen = 0;
+        i < leaf.text.length && seen < caretPos - start;
+        i += 1
+      ) {
         if (!/\s/.test(leaf.text[i])) seen += 1;
-        i += 1;
       }
       if (trailingWs > 0) {
         let rem = trailingWs;
@@ -306,7 +293,7 @@ export function resolveStaticWidgetTextPoint(
               k += 1;
               rem -= 1;
             }
-            if (k === 0) break;
+            if (!k) break;
             curPath = next.path;
             curOff = k;
             if (k < next.text.length) break;
@@ -322,11 +309,7 @@ export function resolveStaticWidgetTextPoint(
     : null;
 }
 
-/**
- * Marks an unhydrated static portal non-editable when its live content slot is hidden
- * and unmirrored. Mount calls omit `liveBoundary` (zero style/layout reads); on-demand
- * arrow navigation passes `editable` to evaluate stylesheet rules and clear stale marks.
- */
+/** Marks an unhydrated static portal non-editable when its live content slot is hidden and unmirrored. */
 export function syncStaticPortalEditable(
   portal: HTMLElement,
   contentDOM: HTMLElement | null,
@@ -336,34 +319,31 @@ export function syncStaticPortalEditable(
   if (
     readOnly ||
     !contentDOM ||
-    portal.getAttribute('data-widget-static') !== 'true' ||
-    portal.parentElement?.getAttribute('data-editor-void') === 'true'
+    getAttr(portal, 'data-widget-static') !== 'true' ||
+    (portal.parentElement &&
+      getAttr(portal.parentElement, 'data-editor-void') === 'true')
   ) {
     return false;
   }
   const boundary = liveBoundary ?? portal.parentElement ?? portal;
   const live = Boolean(liveBoundary);
-  const hidden =
+  if (
     isHiddenContentNode(contentDOM, boundary, live) &&
     (!staticPortalMirrorsContent(portal, contentDOM) ||
-      (live && isHiddenContentNode(portal, boundary, true)));
-  if (hidden) {
+      (live && isHiddenContentNode(portal, boundary, true)))
+  ) {
     portal.setAttribute(ATTR_CE, 'false');
     portal.setAttribute('data-widget-static-ce', 'true');
     return true;
   }
-  if (portal.getAttribute('data-widget-static-ce') === 'true') {
+  if (getAttr(portal, 'data-widget-static-ce') === 'true') {
     portal.removeAttribute(ATTR_CE);
     portal.removeAttribute('data-widget-static-ce');
   }
   return false;
 }
 
-/**
- * Finds the first (or last) visible model leaf inside a widget host or a block containing
- * nested widgets, skipping hidden descendant widgets/elements so chrome/title fallbacks
- * never place the caret inside collapsed content.
- */
+/** Finds the first or last visible model leaf inside a widget host, skipping hidden descendant widgets. */
 export function resolveVisibleStaticPoint(
   editable: HTMLElement,
   domEl: HTMLElement,
@@ -372,7 +352,7 @@ export function resolveVisibleStaticPoint(
   fromEnd = false
 ): Point | null | undefined {
   if (
-    !domEl.hasAttribute(ATTR_WIDGET_KEY) &&
+    !hasAttr(domEl, ATTR_WIDGET_KEY) &&
     !domEl.querySelector(`[${ATTR_WIDGET_KEY}]`)
   ) {
     return undefined;
@@ -382,12 +362,12 @@ export function resolveVisibleStaticPoint(
     curModel: ElementNode,
     curPath: Path
   ): Point | null => {
-    if (curDom.getAttribute('data-editor-void') === 'true') {
+    if (getAttr(curDom, 'data-editor-void') === 'true') {
       return isHiddenContentNode(curDom, editable, true)
         ? null
         : edgeLeafPoint(curModel, curPath, fromEnd);
     }
-    if (curDom.hasAttribute(ATTR_WIDGET_KEY)) {
+    if (hasAttr(curDom, ATTR_WIDGET_KEY)) {
       const content = getWidgetContentEl(curDom);
       if (
         !content &&
@@ -408,30 +388,22 @@ export function resolveVisibleStaticPoint(
       return null;
     }
 
-    const contentRoot = getContentContainer(curDom);
-    let childEls = collectDirectChildElements(contentRoot, curDom);
-    if (!childEls.length && curDom.hasAttribute(ATTR_WIDGET_KEY)) {
+    let childEls = collectDirectChildElements(
+      getContentContainer(curDom),
+      curDom
+    );
+    if (!childEls.length && hasAttr(curDom, ATTR_WIDGET_KEY)) {
       const portal = curDom.querySelector<HTMLElement>(
         `:scope > [${ATTR_WIDGET_PORTAL}]`
       );
       if (portal) childEls = collectDirectChildElements(portal, curDom);
     }
-
     let elemOrd = 0;
-    const items: Array<{
-      readonly child: Descendant;
-      readonly dom?: HTMLElement;
-      readonly index: number;
-    }> = [];
-    for (let i = 0; i < curModel.children.length; i += 1) {
-      const child = curModel.children[i];
-      if (isElementNode(child)) {
-        items.push({ child, dom: childEls[elemOrd], index: i });
-        elemOrd += 1;
-      } else {
-        items.push({ child, index: i });
-      }
-    }
+    const items = curModel.children.map((child: Descendant, index) => {
+      const dom = isElementNode(child) ? childEls[elemOrd] : undefined;
+      if (isElementNode(child)) elemOrd += 1;
+      return { child, dom, index };
+    });
     if (fromEnd) items.reverse();
     for (const { child, dom, index } of items) {
       if (isTextNode(child)) {
@@ -450,39 +422,32 @@ export function resolveVisibleStaticPoint(
   return walk(domEl, model, path);
 }
 
-/**
- * Lazily syncs `contenteditable="false"` on adjacent unhydrated static portals approached
- * by arrow navigation so stylesheet-hidden bodies are skipped on the first press and
- * revealed blocks become editable again without mount-time style reads.
- */
+/** Lazily syncs `contenteditable="false"` on adjacent unhydrated static portals approached by arrow navigation. */
 export function syncStaticWidgetNav(
   editable: HTMLElement,
   getBlockEl: (index: number) => HTMLElement | null,
   blockIndex: number,
   step: -1 | 1
 ): void {
-  if (editable.getAttribute(ATTR_CE) === 'false') return;
-  const syncNested = (
-    block: HTMLElement,
-    skipPortal?: HTMLElement | null
-  ): boolean => {
-    if (!block.firstElementChild) return false;
+  if (getAttr(editable, ATTR_CE) === 'false') return;
+  const syncNested = (block: HTMLElement, skip?: HTMLElement | null) => {
     let marked = false;
-    for (const portal of block.querySelectorAll<HTMLElement>(
-      STATIC_PORTAL_SEL
-    )) {
-      if (portal === skipPortal) continue;
-      const host = portal.parentElement;
-      if (
-        host &&
-        syncStaticPortalEditable(
-          portal,
-          getWidgetContentEl(host),
-          false,
-          editable
-        )
-      ) {
-        marked = true;
+    if (block.firstElementChild) {
+      for (const portal of block.querySelectorAll<HTMLElement>(
+        STATIC_PORTAL_SEL
+      )) {
+        const host = portal !== skip ? portal.parentElement : null;
+        if (
+          host &&
+          syncStaticPortalEditable(
+            portal,
+            getWidgetContentEl(host),
+            false,
+            editable
+          )
+        ) {
+          marked = true;
+        }
       }
     }
     return marked;
@@ -492,21 +457,21 @@ export function syncStaticWidgetNav(
   for (let idx = blockIndex + step; idx >= 0; idx += step) {
     const block = getBlockEl(idx);
     if (!block) break;
-    const portal = block.hasAttribute(ATTR_WIDGET_KEY)
+    const portal = hasAttr(block, ATTR_WIDGET_KEY)
       ? directStaticPortal(block)
       : null;
     if (
-      portal &&
-      syncStaticPortalEditable(
-        portal,
-        getWidgetContentEl(block),
-        false,
-        editable
-      )
+      (portal &&
+        syncStaticPortalEditable(
+          portal,
+          getWidgetContentEl(block),
+          false,
+          editable
+        )) ||
+      syncNested(block, portal)
     ) {
       continue;
     }
-    if (syncNested(block, portal)) continue;
     break;
   }
 }

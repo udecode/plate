@@ -19,6 +19,12 @@ import {
   type PageSettingsSource,
   type ResolvedPageMetrics,
 } from '../../../pagination';
+import { isPageSettingsStateField } from '../../../pagination/flow-source';
+import { totalPagesHeight } from '../../../pagination/page-geometry';
+import {
+  readPaginationPluginState,
+  subscribePaginationPluginStore,
+} from '../../../pagination/plugin-state';
 import type {
   PagedViewportPlan,
   PaginationViewportBridge,
@@ -29,19 +35,13 @@ import {
   clearEditablePaginationAttrs,
   findEditableInside,
   sameVirtualizedChildConfig,
-  totalPagesHeight,
 } from './dom-helpers';
-import { isPageSettingsStateField } from './flow-source';
 import {
   restorePageGaps,
   snapshotPageGaps,
   subscribePagedRetainedIndexes,
   syncPagedViewportPins,
 } from './page-gaps';
-import {
-  readPaginationPluginState,
-  subscribePaginationPluginStore,
-} from './plugin-state';
 import { observePaginationElementResize } from './resize-pool';
 import {
   notifyPrimaryEditableRefListeners,

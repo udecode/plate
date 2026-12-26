@@ -1,15 +1,27 @@
+import { runCorrections } from './corrections';
+import {
+  combineDomElementSpecs,
+  combineDomLeafSpecs,
+} from './dom-spec-combine';
 import type { Editor } from './editor-types';
 import {
   defineFacet,
+  defineRunnerFacet,
   type Facet,
   type PluginNode,
   type Precedence,
   provide,
 } from './facet';
 import type { inputContext } from './input-rules';
-import { getOrInit, isFunction, isObj } from './plugin-utils';
+import { getPluginAliases } from './plugin-core';
+import { getOrInit, isFunction, isObj, isString } from './plugin-utils';
 import type { CapabilitySlot, CodecEntry } from './ports';
-import type { NodeSchema } from './schema';
+import { repairInlineBoundaries } from './repair';
+import {
+  INLINE_REPAIR_HOOKS,
+  type NodeSchema,
+  normalizeElementChildren,
+} from './schema';
 import type { Transaction, TxDraft } from './tx-types';
 import type {
   Commit,
@@ -201,6 +213,12 @@ export const schemaFacet: Facet<SchemaContribution> =
 /** Contributes an element node schema definition to `schemaFacet`. */
 export function nodeSchema(node: NodeSchema, pluginKey?: string): PluginNode {
   return provide(schemaFacet, {
+    ...(node.inline === true && {
+      [INLINE_REPAIR_HOOKS]: {
+        normalize: normalizeElementChildren,
+        repair: repairInlineBoundaries,
+      },
+    }),
     kind: 'node',
     node,
     ...(pluginKey !== undefined ? { pluginKey } : {}),
@@ -254,16 +272,11 @@ export const capabilityFacet: Facet<
     CapabilitySlot<any, any>,
     ReadonlyArray<CapabilitySlot<any, any>>
   >('platejs:capability', (values) => {
-    const seen = new Set<symbol>();
-    const out: Array<CapabilitySlot<any, any>> = [];
-    for (const slot of values) {
-      if (slot && !seen.has(slot.id)) {
-        seen.add(slot.id);
-        out.push(slot);
-      }
-    }
-    out.sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
-    return Object.freeze(out);
+    const byId = new Map<symbol, CapabilitySlot<any, any>>();
+    for (const s of values) if (s && !byId.has(s.id)) byId.set(s.id, s);
+    return Object.freeze(
+      [...byId.values()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
+    );
   });
 
 /** Document correction rule executed at transaction commit time. */
@@ -282,7 +295,7 @@ export interface CorrectionEntry {
 /** Facet collecting commit-time document correction hooks. */
 export const correctionFacet: Facet<CorrectionEntry> =
   /*#__PURE__*/
-  defineFacet<CorrectionEntry>('platejs:correction');
+  defineRunnerFacet<CorrectionEntry>('platejs:correction', runCorrections);
 
 /** Commit invariant predicate checked during admission before commit publish. */
 export interface InvariantEntry {
@@ -629,19 +642,12 @@ export const domElementSpecFacet: Facet<
   ReadonlyMap<string, NonNullable<PluginDOMConfig['element']>>
 > =
   /*#__PURE__*/
-  defineFacet('platejs:domElementSpec', (values) => {
-    const map = new Map<string, NonNullable<PluginDOMConfig['element']>>();
-    for (const v of values) {
-      if (v.renderer === null) map.delete(v.type);
-      else map.set(v.type, v.renderer);
-    }
-    return map;
-  });
+  defineFacet('platejs:domElementSpec', combineDomElementSpecs);
 
 /** Facet collecting leaf mark DOM spec renderers. */
 export const domLeafSpecFacet: Facet<NonNullable<PluginDOMConfig['leaf']>> =
   /*#__PURE__*/
-  defineFacet('platejs:domLeafSpec');
+  defineFacet('platejs:domLeafSpec', combineDomLeafSpecs);
 
 /** Static HTML renderer entry collected by `renderStaticFacet`. */
 export interface RenderStaticEntry {
@@ -763,11 +769,29 @@ export const componentFacet: Facet<
   ReadonlyMap<string, unknown>
 > =
   /*#__PURE__*/
-  defineFacet('platejs:component', (values) => {
+  defineFacet('platejs:component', (values, compiled) => {
     const map = new Map<string, unknown>();
+    if (!values.length) return map;
+    const aliases = new Map<string, string>();
+    for (const s of (compiled?.facetValues.get(schemaFacet) ??
+      []) as ReadonlyArray<Record<string, any>>) {
+      const nt = s.kind === 'node' ? s.node?.type : undefined;
+      if (isString(s.pluginKey) && isString(nt) && s.pluginKey !== nt) {
+        aliases.set(s.pluginKey, nt);
+      }
+    }
     for (const v of values) {
+      const t =
+        v.type === v.pluginKey ? (aliases.get(v.pluginKey) ?? v.type) : v.type;
+      map.set(t, v.component);
+      map.set(v.pluginKey, v.component);
       map.set(v.type, v.component);
-      if (v.pluginKey !== v.type) map.set(v.pluginKey, v.component);
+    }
+    const schemaAliases = compiled ? getPluginAliases(compiled) : undefined;
+    if (schemaAliases) {
+      for (const [k, t] of schemaAliases) {
+        if (!map.has(t) && map.has(k)) map.set(t, map.get(k));
+      }
     }
     return map;
   });

@@ -32,6 +32,7 @@ import {
 import {
   hasMatchingNodeWrapper,
   matchesWrapperDesc,
+  mergeAttr,
   mergeNodeAttrs,
   StableNodeWrapperProxy,
 } from './widget-map';
@@ -42,26 +43,23 @@ import {
 
 export { hasMatchingNodeWrapper, mergeNodeAttrs };
 
-export function stableContentBoundarySlot(
+export const stableContentBoundarySlot = (
   props: ContentBoundaryProps
-): React.ReactElement | null {
-  return createElement(ContentBoundaryHost, props);
-}
+): React.ReactElement | null => createElement(ContentBoundaryHost, props);
 
-export function wrapElementContext(
+export const wrapElementContext = (
   element: ElementNode,
   nodeKey: NodeKey,
   path: Path,
   root: string | undefined,
   children: React.ReactNode,
   key?: string
-): React.ReactElement {
-  return createElement(
+): React.ReactElement =>
+  createElement(
     ElementProvider,
-    { ...(key ? { key } : {}), value: { element, nodeKey, path, root } },
+    { ...(key && { key }), value: { element, nodeKey, path, root } },
     children
   );
-}
 
 export function createContentRootSlot(
   editor: Editor,
@@ -100,21 +98,18 @@ export function createContentRootSlot(
     const { PlateViewComponent } = inheritedRenderers;
     const RootSlot =
       rootOpts?.rootComponent ?? inheritedRenderers.rootComponent;
-    const props = {
-      attrs,
-      editor,
-      inheritedRenderers,
-      key: `slot-${slotName}`,
-      ownerPath,
-      ownerRoot,
-      rootKey,
-      rootOpts,
-      slotName,
-    };
     return PlateViewComponent && RootSlot
       ? createElement(RootSlot, {
-          ...props,
           PlateViewComponent,
+          attrs,
+          editor,
+          inheritedRenderers,
+          key: `slot-${slotName}`,
+          ownerPath,
+          ownerRoot,
+          rootKey,
+          rootOpts,
+          slotName,
         })
       : null;
   };
@@ -297,9 +292,7 @@ export function applyInjectNodeProps(
     editor,
     () => attrs,
     (k, v) => {
-      if (!isUnsafeReactAttr(k)) {
-        mergeNodeAttrs(attrs, { [k]: v });
-      }
+      if (!isUnsafeReactAttr(k)) mergeAttr(attrs, k, v);
     }
   );
 }
@@ -310,20 +303,18 @@ export function subscribeEmptyBlockInjects(
   nodeKey: NodeKey,
   bump: () => void
 ): () => void {
-  const stopNode = dispatcher
-    ? dispatcher.subscribeKey(nodeKey, bump)
-    : editor.subscribe((commit) => {
-        if (commit.selectionChanged || commit.docChanged) bump();
-      });
-  const stopFocus = dispatcher
-    ? dispatcher.subscribeFocus(bump)
-    : subscribeEditorViewState(editor, bump);
-  const stopRoot = subscribeRootFocus(editor, bump);
-  return () => {
-    stopNode();
-    stopFocus();
-    stopRoot();
-  };
+  const unsubs = [
+    dispatcher
+      ? dispatcher.subscribeKey(nodeKey, bump)
+      : editor.subscribe((c) => {
+          if (c.selectionChanged || c.docChanged) bump();
+        }),
+    dispatcher
+      ? dispatcher.subscribeFocus(bump)
+      : subscribeEditorViewState(editor, bump),
+    subscribeRootFocus(editor, bump),
+  ];
+  return () => unsubs.forEach((u) => u());
 }
 
 type ExternalTextBodyProps<TConfig> = {

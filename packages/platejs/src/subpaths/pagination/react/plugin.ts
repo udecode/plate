@@ -1,7 +1,7 @@
 import { type PluginHandle, provide, slotFacet } from '../../../core';
+import { ReactPaginationBase } from '../../../pagination/plugin-base';
 import { withReactExtensions } from '../../../react/react-facets';
 import { PaginationContent } from './content';
-import { ReactPaginationBase } from './plugin-base';
 import type { PaginationState } from './types';
 
 /** Configuration options for the React pagination plugin. */

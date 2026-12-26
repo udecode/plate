@@ -197,6 +197,7 @@ export interface TxDraft {
   readonly txHandle: Transaction;
   txLookupCount?: number;
   txNodeIndex?: import('./node-index').TxNodeIndexMap;
+  patchTxNodeIndex?: typeof import('./node-index').patchTxNodeIndex;
   txTags?: Set<string>;
   valueReplaced?: boolean;
   verbInterceptorDepth?: Map<(...args: any[]) => unknown, number>;

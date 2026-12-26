@@ -155,6 +155,7 @@ let globalSessionCounter = 0;
 let globalNodeCounter = 0;
 let elementIdSeq = 0;
 
+const { entries: objEntries, freeze, keys: objKeys } = Object;
 const allocateNodeKey = (): NodeKey => String((globalNodeCounter += 1));
 const SESSION_BRAND = Symbol('platejs.vnext.documentSession');
 
@@ -173,9 +174,12 @@ export interface StagedNodeTracker extends NodeLiveTracker {
   readonly getNodeKey: (node: object) => NodeKey;
 }
 
+const EMPTY_CHILDREN: readonly Descendant[] =
+  /*#__PURE__*/
+  Object.freeze([]);
 export const DESTROYED_DOC_VALUE: DocumentValue =
   /*#__PURE__*/
-  Object.freeze({ children: Object.freeze([]) });
+  Object.freeze({ children: EMPTY_CHILDREN });
 
 export const bestEffort = (fn: () => void) => {
   try {
@@ -270,7 +274,7 @@ function cloneDocNodesFast(
     let cloned: Descendant;
     if (isString(n.text)) {
       cloned =
-        Object.keys(n).length === 1
+        objKeys(n).length === 1
           ? { text: n.text }
           : (cloneValue(n) as unknown as Descendant);
     } else if (Array.isArray(n.children)) {
@@ -278,7 +282,7 @@ function cloneDocNodesFast(
         n.children as readonly Descendant[],
         liveNodes
       );
-      const keys = Object.keys(n);
+      const keys = objKeys(n);
       if (keys.length === 2 && isString(n.type)) {
         cloned = { children: kids, type: n.type };
       } else {
@@ -292,7 +296,7 @@ function cloneDocNodesFast(
       }
     } else cloned = cloneValue(n) as unknown as Descendant;
     liveNodes?.add(cloned);
-    out[i] = Object.freeze(cloned);
+    out[i] = freeze(cloned);
   }
   return out;
 }
@@ -326,7 +330,7 @@ export function normalizeInitialValue(
   let clonedRoots: Record<string, readonly Descendant[]> | undefined;
   if (isObj(v.roots)) {
     clonedRoots = {};
-    for (const [rk, rv] of Object.entries(v.roots)) {
+    for (const [rk, rv] of objEntries(v.roots)) {
       if (!isSafeObjectKey(rk) || rk === 'main' || !Array.isArray(rv)) continue;
       const children = cloneDocNodesFast(rv, liveNodes);
       getRootChunks(children);
@@ -383,18 +387,14 @@ export function createDocumentSession(
     const resolveKey = (n: object) => stagedKeys.get(n) ?? nodeToKey.get(n);
     const ownerOf = (k: NodeKey) =>
       stagedKeyOwners.has(k) ? stagedKeyOwners.get(k) : liveKeyOwners.get(k);
-    const stageMark = (node: object) => {
-      stagedLiveness.set(node, true);
+    const stageLive = (node: object, live: boolean) => {
+      stagedLiveness.set(node, live);
       const key = resolveKey(node);
-      if (key !== undefined) stagedKeyOwners.set(key, node);
-    };
-    const stageUnmark = (node: object) => {
-      stagedLiveness.set(node, false);
-      const key = resolveKey(node);
-      if (key !== undefined && ownerOf(key) === node) {
-        stagedKeyOwners.set(key, null);
+      if (key !== undefined && (live || ownerOf(key) === node)) {
+        stagedKeyOwners.set(key, live ? node : null);
       }
     };
+    const stageUnmark = (node: object) => stageLive(node, false);
     return {
       commit: () => {
         for (const [n, k] of stagedKeys) nodeToKey.set(n, k);
@@ -418,7 +418,7 @@ export function createDocumentSession(
         const key = resolveKey(node);
         return key !== undefined && Boolean(ownerOf(key));
       },
-      markLiveTree: trackTree(stageMark),
+      markLiveTree: trackTree((n) => stageLive(n, true)),
       preserveNodeKey: (prevNode, nextNode) => {
         if (prevNode === nextNode) return;
         const key = stagedKeys.get(prevNode) ?? getNodeKey(prevNode);

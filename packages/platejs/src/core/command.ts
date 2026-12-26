@@ -1,5 +1,5 @@
 import type { PluginNode, Precedence } from './facet';
-import { PLUGIN_NODE } from './plugin-core';
+import { BUILTIN_CMD_RUNNER, PLUGIN_NODE } from './plugin-core';
 import { failErr, failType, getOrInit, isObj, isString } from './plugin-utils';
 import { getTxDraft } from './tx-internal';
 import type { Transaction } from './tx-types';
@@ -41,13 +41,25 @@ export type CommandOverrideMap = ReadonlyMap<
   ReadonlyArray<CommandOverrideHandler<any, any>>
 >;
 
+const runDefinedCommand = <In, Out>(
+  tx: Transaction,
+  _draft: unknown,
+  command: Command<In, Out>,
+  raw: In,
+  ov: CommandOverrideMap | undefined
+): Out => runCommand(tx, command, raw, ov);
+
 /** Defines an overridable command token executed via `tx.run(command, ...input)`. */
 export function defineCommand<In = void, Out = boolean>(
   name: string,
   run: (tx: Transaction, input: In) => Out
 ): Command<In, Out> {
   if (!name) failErr('Command name cannot be empty.');
-  return Object.freeze({ name, run });
+  return Object.freeze({
+    [BUILTIN_CMD_RUNNER]: runDefinedCommand,
+    name,
+    run,
+  });
 }
 
 /** Registers an override handler for `command` at the given precedence (`default` when omitted). */

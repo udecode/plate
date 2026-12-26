@@ -1,12 +1,12 @@
-import { type Editor, hasPlugin } from '../../../core';
-import { DEFAULT_PAGE_GAP, DEFAULT_PAGE_SETTINGS } from '../../../pagination';
+import { type Editor, hasPlugin } from '../core';
+import { NOOP, type PaginationState } from './flow-types';
+import { DEFAULT_PAGE_GAP, DEFAULT_PAGE_SETTINGS } from './page-settings';
 import {
   getPaginationStore,
   paginationGetEnabled,
   paginationGetPage,
   paginationGetPageGap,
 } from './plugin-base';
-import { NOOP, type PaginationState } from './types';
 
 export function readPaginationPluginState(
   editor: Editor | null

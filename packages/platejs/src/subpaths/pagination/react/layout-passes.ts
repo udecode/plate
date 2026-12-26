@@ -1,15 +1,22 @@
 import { setRuntimeStyle } from '../../../dom/dom-tree';
 import type { ResolvedPageMetrics } from '../../../pagination';
 import {
+  buildSnapshotFromSliceState,
+  computeNativePageBreaks,
+  solveMeasuredTableBreaks,
+} from '../../../pagination/page-breaks';
+import {
   blockFlowFlags,
+  flowHintsFromFlags,
+  totalPagesHeight,
+} from '../../../pagination/page-geometry';
+import {
   collectDirectBlocks,
   findOwnedTable,
-  flowHintsFromFlags,
   getDirectBlockKey,
   isVirtualSpacerElement,
   readBlockFlowHints,
   readBreakMarginSignature,
-  totalPagesHeight,
 } from './dom-helpers';
 import {
   measureFootnoteDefinitionHeights,
@@ -19,11 +26,6 @@ import {
   type LayoutPassContext,
   publishEmptyLayoutState,
 } from './layout-passes-virtualized';
-import {
-  buildSnapshotFromSliceState,
-  computeNativePageBreaks,
-  solveMeasuredTableBreaks,
-} from './page-breaks';
 import { measureTableMeta } from './table-breaks';
 import type {
   DesiredTableMirrors,

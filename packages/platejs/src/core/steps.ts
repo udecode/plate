@@ -62,8 +62,9 @@ export interface NodeLiveTracker {
 /** Observer accepted by step application to preserve NodeKeys and track live nodes. */
 export type StepNodeObserver = NodeReplaceObserver | NodeLiveTracker;
 
+const { hasOwn, keys: objKeys } = Object;
 const nonEmpty = <T extends Record<string, unknown>>(obj: T): T | undefined =>
-  Object.keys(obj).length > 0 ? obj : undefined;
+  objKeys(obj).length ? obj : undefined;
 
 const isTracker = (
   observer: StepNodeObserver | undefined
@@ -336,17 +337,15 @@ function applyRecordPatch<T extends Record<string, unknown>>(
   const skip = (key: string) =>
     !isSafeObjectKey(key) ||
     (nodeMode !== undefined && (key === 'children' || key === 'text'));
-  for (const key of Object.keys(prev)) {
+  for (const key of objKeys(prev)) {
     if (skip(key) || (nodeMode !== undefined && key === 'type')) continue;
-    if (!Object.hasOwn(next, key) || next[key] === undefined) delete out[key];
+    if (!hasOwn(next, key) || next[key] === undefined) delete out[key];
   }
-  for (const key of Object.keys(next)) {
+  for (const key of objKeys(next)) {
     if (skip(key)) continue;
     const val = next[key];
     if (nodeMode !== undefined && key === 'type') {
-      if (nodeMode === 'element' && isString(val) && val.length > 0) {
-        out.type = val;
-      }
+      if (nodeMode === 'element' && isString(val) && val) out.type = val;
       continue;
     }
     if (val === undefined) delete out[key];
@@ -573,10 +572,7 @@ export function applyStep(
       let right: Descendant;
       if (isTextNode(node)) {
         assertValidIndex(step.position, 0, node.text.length, 'splitNode');
-        if (
-          Object.hasOwn(rightProps, 'type') ||
-          Object.hasOwn(rightProps, 'children')
-        ) {
+        if (hasOwn(rightProps, 'type') || hasOwn(rightProps, 'children')) {
           fail('Invalid splitNode TextNode props');
         }
         left = { ...node, text: node.text.slice(0, step.position) };
@@ -663,7 +659,7 @@ export function applyStep(
       const existingCol = getOwn(value.records, step.collection);
       if (
         step.next === undefined &&
-        (!existingCol || !Object.hasOwn(existingCol, step.id))
+        (!existingCol || !hasOwn(existingCol, step.id))
       ) {
         return value;
       }

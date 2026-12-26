@@ -45,7 +45,7 @@ import type {
 } from './types';
 import { isElementNode } from './types';
 
-const { freeze } = Object;
+const { entries: objEntries, freeze, hasOwn, keys: objKeys } = Object;
 export const EMPTY_CHILDREN: readonly Descendant[] =
   /*#__PURE__*/
   freeze([]);
@@ -236,7 +236,7 @@ const defineMetadataProp = (
   });
 
 const hasKeys = (obj: object | undefined) =>
-  Boolean(obj && Object.keys(obj).length);
+  Boolean(obj && objKeys(obj).length);
 
 export const scopedPathKey = (root: string | undefined, path: Path): string =>
   `${root ?? ''}:${path.join(',')}`;
@@ -258,7 +258,7 @@ export const getDocRootNodes = (
 
 export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
   const { meta } = doc;
-  if (!meta || !hasKeys(meta) || Object.hasOwn(doc, 'metadata')) return doc;
+  if (!meta || !hasKeys(meta) || hasOwn(doc, 'metadata')) return doc;
   const wrapped: Record<string, unknown> = { meta };
   Object.defineProperty(wrapped, 'children', {
     configurable: true,
@@ -294,7 +294,7 @@ export function mapInitialTrees(
   let nextRoots: Record<string, readonly Descendant[]> | undefined;
   if (isObj(doc.roots)) {
     const roots = doc.roots as Record<string, readonly Descendant[]>;
-    for (const [k, list] of Object.entries(roots)) {
+    for (const [k, list] of objEntries(roots)) {
       if (skipInvalidRoots && !Array.isArray(list)) continue;
       const next = transform(list);
       if (next !== list) (nextRoots ??= { ...roots })[k] = next;
@@ -326,7 +326,7 @@ export function visitRootRefs(
       ? [node.childRoots, node.contentRoots]
       : [node.childRoots]) {
       if (!isObj(refs)) continue;
-      for (const [slot, ref] of Object.entries(refs)) {
+      for (const [slot, ref] of objEntries(refs)) {
         if (typeof ref === 'string' && visit(ref, node, slot, owner, path)) {
           return true;
         }
@@ -350,7 +350,7 @@ export function visitAllRootRefs(
 ): boolean {
   if (visitRootRefs(nodes, visit, undefined, includeContentRoots)) return true;
   if (roots) {
-    for (const [name, list] of Object.entries(roots)) {
+    for (const [name, list] of objEntries(roots)) {
       if (
         Array.isArray(list) &&
         visitRootRefs(list, visit, name, includeContentRoots)
@@ -437,11 +437,9 @@ export function isMeaningfulDocStep(step: Step): boolean {
     step.kind === 'setMeta'
   ) {
     return (
-      Object.keys(step.next).some(
-        (k) => !sameValue(step.prev[k], step.next[k])
-      ) ||
-      Object.keys(step.prev).some(
-        (k) => !Object.hasOwn(step.next, k) && step.prev[k] !== undefined
+      objKeys(step.next).some((k) => !sameValue(step.prev[k], step.next[k])) ||
+      objKeys(step.prev).some(
+        (k) => !hasOwn(step.next, k) && step.prev[k] !== undefined
       )
     );
   }
@@ -547,7 +545,7 @@ export function preserveDocProjectedNodeKeys(
 ): void {
   preserveProjectedNodeKeys(rawValue.children, view.children, copyNodeKey);
   if (rawValue.roots && view.roots) {
-    for (const [rKey, children] of Object.entries(view.roots)) {
+    for (const [rKey, children] of objEntries(view.roots)) {
       if (Object.hasOwn(rawValue.roots, rKey)) {
         preserveProjectedNodeKeys(rawValue.roots[rKey], children, copyNodeKey);
       }

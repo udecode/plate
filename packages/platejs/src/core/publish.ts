@@ -104,23 +104,16 @@ export function buildCommitSummary(
   );
   const kinds = new Set<string>();
   const hasState = Boolean(dirtyStateKeys.length || flags?.hasFieldUpdates);
-  for (const [ok, kind] of [
-    [docChanged, 'document'],
-    [selectionChanged, 'selection'],
-    [flags?.storedMarksChanged, 'marks'],
-    [hasState, 'state'],
-    [kitChanged, 'configuration'],
-    [sessionSwapped || flags?.replaced, 'replace'],
-    [
-      docChanged ||
-        selectionChanged ||
-        flags?.storedMarksChanged ||
-        hasState ||
-        flags?.replaced,
-      'snapshot',
-    ],
-  ] as const) {
-    if (ok) kinds.add(kind);
+  const stored = flags?.storedMarksChanged;
+  const rep = flags?.replaced;
+  if (docChanged) kinds.add('document');
+  if (selectionChanged) kinds.add('selection');
+  if (stored) kinds.add('marks');
+  if (hasState) kinds.add('state');
+  if (kitChanged) kinds.add('configuration');
+  if (sessionSwapped || rep) kinds.add('replace');
+  if (docChanged || selectionChanged || stored || hasState || rep) {
+    kinds.add('snapshot');
   }
   const createRoots = new Set<string>();
   const deleteRoots = new Set<string>();

@@ -1,11 +1,17 @@
 import { chunkedGet, snapshotDocument } from '../chunk-list';
 import { getNodeAt, getOwn, isSafeObjectKey } from '../clone';
 import { getDocRootNodes } from '../commit-pipeline';
-import { findInRootList, searchNodeEntries } from '../node-index';
+import {
+  findInRootList,
+  findInTxDraft,
+  searchNodeEntries,
+} from '../node-index';
 import { findEdgeTextPointIn } from '../node-query';
 import { isString } from '../plugin-utils';
 import { countWork } from '../ports';
 import { type Reader, type ReadState, readStateOf } from '../reader';
+import { TX_DRAFT } from '../tx-internal';
+import type { TxDraft } from '../tx-types';
 import { optRoot, visitAllRootRefs } from '../tx-utils';
 import type {
   Descendant,
@@ -162,12 +168,23 @@ export function findNodeEntryWithRoot(
   const state = liveState(reader);
   if (!state) return undefined;
   const normR = root ?? undefined;
-  if (state.findNodeEntry) {
-    return state.findNodeEntry(
+  const resolvedRoot =
+    normR ?? (state.root === 'main' ? undefined : state.root);
+  if (
+    !state.isProjected &&
+    reader &&
+    typeof reader === 'object' &&
+    TX_DRAFT in reader
+  ) {
+    return findInTxDraft(
+      (reader as unknown as Record<symbol, TxDraft>)[TX_DRAFT],
       at,
-      normR ?? (state.root === 'main' ? undefined : state.root),
+      resolvedRoot,
       idOnly
     );
+  }
+  if (state.findNodeEntry) {
+    return state.findNodeEntry(at, resolvedRoot, idOnly);
   }
   return searchNodeEntries(
     at,

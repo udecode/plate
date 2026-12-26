@@ -105,13 +105,10 @@ const baseMarkViewFacet =
   defineFacet<
     CompiledMarkViewEntry<any>,
     ReadonlyMap<string, CompiledMarkViewEntry<any>>
-  >(MARK_VIEW_FACET_NAME, (entries) => {
-    const map = new Map<string, CompiledMarkViewEntry<any>>();
-    for (const entry of entries) {
-      map.set(entry.mark, entry);
-    }
-    return map;
-  });
+  >(
+    MARK_VIEW_FACET_NAME,
+    (entries) => new Map(entries.map((e) => [e.mark, e]))
+  );
 
 /** AX-W3 facet collecting `markView(...)` declarations keyed by mark name. */
 export const markViewFacet: Facet<
@@ -128,30 +125,20 @@ export const markViewFacet: Facet<
     ) => {
       const rt = entries.values().next().value?.runtime;
       if (!rt) return;
-      let hasComp = false;
-      for (const entry of entries.values()) {
-        if (entry.component) {
-          hasComp = true;
-          break;
-        }
-      }
-      const needsLeaf = hasComp || hasReactMarks(editor.state.plugins);
+      const needsLeaf =
+        [...entries.values()].some((e) => Boolean(e.component)) ||
+        hasReactMarks(editor.state.plugins);
       if (needsLeaf) {
         const prev = ctx.leaf;
         ctx.leaf = rt.buildLeafSpecFn(editor, entries, () => prev);
       }
       if (needsLeaf || hasPlugin(editor, 'code')) {
-        ctx.portals.push(
-          ({ editable, editor: ed, markHostStore, readOnly, root }) =>
-            createElement(rt.ReactMarkPortals, {
-              editable,
-              editor: ed,
-              key: 'native-marks',
-              markHostStore,
-              markViews: entries,
-              readOnly,
-              root,
-            })
+        ctx.portals.push((p) =>
+          createElement(rt.ReactMarkPortals, {
+            ...p,
+            key: 'native-marks',
+            markViews: entries,
+          })
         );
       }
     },
@@ -185,24 +172,20 @@ function collectRenderMarks(
     const seen = new Set<string>();
     const renders = plugins.getFacet(reactRenderFacet);
     const comps = plugins.getFacet(componentFacet);
-    const markKeys = new Set<string>();
-    for (const s of plugins.getFacet(schemaFacet)) {
-      if (s.kind === 'mark') markKeys.add(s.key);
-      else if (s.kind === 'raw' && isObj(s.schema) && isObj(s.schema.mark)) {
-        const mk =
-          (s.schema as { mark: { key?: string } }).mark.key ?? s.pluginKey;
-        if (mk) markKeys.add(mk);
-      }
-    }
     for (const r of renders) {
       if (isObj(r.render) && 'mark' in r.render) {
         seen.add(r.pluginKey);
         out.push({ key: r.pluginKey, render: r.render });
       }
     }
-    for (const key of markKeys) {
-      if (seen.has(key)) continue;
-      if (isValidReactComponent(comps.get(key))) {
+    for (const s of plugins.getFacet(schemaFacet)) {
+      const key =
+        s.kind === 'mark'
+          ? s.key
+          : s.kind === 'raw' && isObj(s.schema) && isObj(s.schema.mark)
+            ? ((s.schema as { mark: { key?: string } }).mark.key ?? s.pluginKey)
+            : undefined;
+      if (key && !seen.has(key) && isValidReactComponent(comps.get(key))) {
         seen.add(key);
         out.push({
           key,
@@ -222,7 +205,6 @@ export const hasReactMarks = (plugins: CompiledPlugins): boolean =>
   collectRenderMarks(plugins).length > 0 ||
   plugins.getFacet(injectFacet).some(({ inject }) => inject.isLeaf === true);
 
-/** Checks whether a collapsed caret sits at the boundary of an inline code leaf. */
 function isCodeBoundary(editor: Editor, leaf: TextNode): boolean {
   const sel = selectionGet(editor);
   return Boolean(
@@ -262,7 +244,6 @@ function evaluateMarkLeaf(
             .map((a) => [a.name, a.value])
         )
       : {});
-
   const isActive = (k: string) =>
     leaf[k] != null &&
     leaf[k] !== false &&
@@ -271,7 +252,8 @@ function evaluateMarkLeaf(
     'domSpec' in c &&
     typeof c.domSpec === 'function' &&
     c.domSpec({ leaf, marks: leaf, path, text: leaf }) != null;
-  const handledMarkKeys = new Set<string>();
+  const handled = new Set<string>();
+  const baseProps = { editor, leaf, path, text: leaf };
 
   for (const [markKey, markEntry] of entries) {
     if (!isActive(markKey)) continue;
@@ -281,38 +263,27 @@ function evaluateMarkLeaf(
         ? overrideRaw
         : markEntry.component;
     if (!activeComp) continue;
-    handledMarkKeys.add(markKey);
+    handled.add(markKey);
     placement ??= markEntry.placement;
     matchedComponent = true;
     if (!contentDOM) continue;
     const renderAttrs: Record<string, unknown> = {};
-    readRenderAttrs(
-      plugins,
-      markKey,
-      { editor, leaf, path, text: leaf },
-      renderAttrs,
-      readOnly
-    );
+    readRenderAttrs(plugins, markKey, baseProps, renderAttrs, readOnly);
     child = createElement(
       activeComp as ComponentType<Omit<MarkViewProps<any>, 'children'>>,
       {
+        ...baseProps,
         attributes: { ...readAuthored(), ...renderAttrs },
-        editor,
         key: markKey,
-        leaf,
-        path,
-        text: leaf,
         value: leaf[markKey],
       },
       child
     );
   }
 
-  for (const entry of collectRenderMarks(plugins)) {
-    if (!isActive(entry.key)) continue;
-    const { render } = entry;
+  for (const { key, render } of collectRenderMarks(plugins)) {
+    if (!isActive(key)) continue;
     const mark = render?.mark;
-    const props = { editor, leaf, path, text: leaf };
     for (const [target, raw] of [
       [text, mark?.textAttributes],
       [attrs, mark?.leafAttributes],
@@ -320,32 +291,34 @@ function evaluateMarkLeaf(
       if (!raw) continue;
       mergeNodeAttrs(
         target,
-        typeof raw === 'function' ? raw({ ...props, attributes: target }) : raw
+        typeof raw === 'function'
+          ? raw({ ...baseProps, attributes: target })
+          : raw
       );
       if (Object.values(target).some((v) => typeof v === 'function')) {
         placement = target === text ? 'custom-text' : 'custom-leaf';
         matchedComponent = true;
       }
     }
-    if (handledMarkKeys.has(entry.key)) continue;
-    const comp = comps.get(entry.key);
+    if (handled.has(key)) continue;
+    const comp = comps.get(key);
     if (!isValidReactComponent(comp) || hasCompDomSpec(comp)) continue;
     placement = mark?.placement === 'text' ? 'custom-text' : 'custom-leaf';
     matchedComponent = true;
     if (!contentDOM) continue;
     const attributes =
       typeof render?.attributes === 'function'
-        ? render.attributes({ ...props, attributes: {} })
+        ? render.attributes({ ...baseProps, attributes: {} })
         : render?.attributes;
     child = createElement(
       comp,
       {
-        ...props,
+        ...baseProps,
         attributes: {
           ...(isObj(attributes) ? attributes : {}),
           ...readAuthored(),
         },
-        key: entry.key,
+        key,
       },
       child
     );
@@ -386,18 +359,16 @@ export function buildNativeLeafSpecFn(
     typeof entriesOrGetBase === 'function' ? undefined : entriesOrGetBase;
   return (marks, leaf, path) => {
     const base = getBaseLeaf?.()?.(marks, leaf, path);
-    let hasMarkKey = false;
-    for (const k in leaf) {
-      if (k !== 'text' && leaf[k] != null && leaf[k] !== false) {
-        hasMarkKey = true;
-        break;
-      }
+    if (
+      !Object.keys(leaf).some(
+        (k) => k !== 'text' && leaf[k] != null && leaf[k] !== false
+      )
+    ) {
+      return base ?? {};
     }
-    if (!hasMarkKey) return base ?? {};
-    const entries = explicitEntries ?? facet(editor, markViewFacet);
     const evaluated = evaluateMarkLeaf(
       editor,
-      entries,
+      explicitEntries ?? facet(editor, markViewFacet),
       leaf,
       path,
       editor.state.readOnly
@@ -425,11 +396,11 @@ export function buildNativeLeafSpecFn(
     }
     return {
       ...base,
-      ...(attrs ? { attrs } : {}),
-      ...(style ? { style } : {}),
-      ...(className ? { className } : {}),
-      ...(placement ? { placement } : {}),
-      ...(hasTextHost ? { textHost } : {}),
+      ...(attrs && { attrs }),
+      ...(style && { style }),
+      ...(className && { className }),
+      ...(placement && { placement }),
+      ...(hasTextHost && { textHost }),
       textKey: nodeKey(editor, leaf),
     };
   };
@@ -449,6 +420,34 @@ function createFallbackMarkSnapshot(editor: Editor, editable: HTMLElement) {
   };
 }
 
+const sync = (
+  editor: Editor,
+  editable: HTMLElement,
+  root: string | undefined,
+  boundaries: HTMLElement[]
+) => {
+  boundaries.splice(0).forEach((b) => b.remove());
+  const sel = selectionGet(editor);
+  if (sel?.kind !== 'text' || normalizeRoot(sel.root) !== normalizeRoot(root)) {
+    return;
+  }
+  const leaf = nodeGet(editor, sel.anchor.path, root);
+  if (!leaf || !isTextNode(leaf) || !isCodeBoundary(editor, leaf)) return;
+  const host = resolveDOMNode(editor, sel.anchor.path);
+  const code =
+    host?.closest<HTMLElement>('code') ??
+    host?.querySelector<HTMLElement>('code');
+  if (!code || !editable.contains(code)) return;
+  for (const pos of ['before', 'after'] as const) {
+    const b = editable.ownerDocument.createElement('span');
+    b.setAttribute('contenteditable', 'false');
+    b.setAttribute('data-editor-spacer', 'true');
+    b.textContent = '\uFEFF';
+    code[pos](b);
+    boundaries.push(b);
+  }
+};
+
 /** Sole React portal host rendering `markView(...)` and legacy mark wrappers around live leaf DOM. */
 export function ReactMarkPortals({
   editable,
@@ -459,39 +458,8 @@ export function ReactMarkPortals({
   root,
 }: ReactMarkPortalsProps): React.ReactElement | null {
   useEffect(() => {
-    let boundaries: HTMLElement[] = [];
-    const clearBoundaries = () => {
-      for (const boundary of boundaries) boundary.remove();
-      boundaries = [];
-    };
-    const syncCodeBoundaries = () => {
-      clearBoundaries();
-      const sel = selectionGet(editor);
-      if (
-        sel?.kind !== 'text' ||
-        normalizeRoot(sel.root) !== normalizeRoot(root)
-      ) {
-        return;
-      }
-      const leaf = nodeGet(editor, sel.anchor.path, root);
-      if (!leaf || !isTextNode(leaf) || !isCodeBoundary(editor, leaf)) {
-        return;
-      }
-      const host = resolveDOMNode(editor, sel.anchor.path);
-      const code =
-        host?.closest<HTMLElement>('code') ??
-        host?.querySelector<HTMLElement>('code');
-      if (!code || !editable.contains(code)) return;
-      for (const pos of ['before', 'after'] as const) {
-        const b = editable.ownerDocument.createElement('span');
-        b.setAttribute('contenteditable', 'false');
-        b.setAttribute('data-editor-spacer', 'true');
-        b.textContent = '\uFEFF';
-        code[pos](b);
-        boundaries.push(b);
-      }
-    };
-    if (hasPlugin(editor, 'code')) syncCodeBoundaries();
+    const boundaries: HTMLElement[] = [];
+    if (hasPlugin(editor, 'code')) sync(editor, editable, root, boundaries);
     const unsub = editor.subscribeCommit((c) => {
       if (
         (c.selectionChanged ||
@@ -500,12 +468,12 @@ export function ReactMarkPortals({
           c.kitChanged) &&
         (boundaries.length || hasPlugin(editor, 'code'))
       ) {
-        syncCodeBoundaries();
+        sync(editor, editable, root, boundaries);
       }
     });
     return () => {
       unsub();
-      clearBoundaries();
+      boundaries.splice(0).forEach((b) => b.remove());
     };
   }, [editable, editor, root]);
 
@@ -516,7 +484,6 @@ export function ReactMarkPortals({
       hasReactMarks(editor.state.plugins),
     [editor.state.plugins, entries]
   );
-
   const fallbackSnapshot = useMemo(
     () => (markHostStore ? null : createFallbackMarkSnapshot(editor, editable)),
     [editable, editor, markHostStore]
@@ -582,11 +549,7 @@ const NATIVE_MARK_VIEW_RUNTIME: MarkViewRuntime = {
   buildLeafSpecFn: buildNativeLeafSpecFn,
 };
 
-/**
- * Declares a native mark view extension via `markViewFacet`.
- * Pure-DOM `spec` marks render directly via the DOM reconciler with 0 React fibers;
- * `component` marks render keyed portals via `ReactMarkPortals`.
- */
+/** Declares a native mark view extension via `markViewFacet`. */
 export function markView<TValue = unknown>(
   spec: MarkViewSpec<TValue>,
   options?: { readonly precedence?: Precedence }
@@ -606,14 +569,17 @@ export function markView<TValue = unknown>(
       ? (rawDomSpec as NonNullable<MarkViewSpec<TValue>['spec']>)
       : undefined;
   const effectiveSpec = spec.spec ?? compSpec;
-  const compiled: CompiledMarkViewEntry<TValue> = Object.freeze({
-    ...(spec.component && !compSpec && { component: spec.component }),
-    mark: spec.mark,
-    placement: spec.placement === 'text' ? 'custom-text' : 'custom-leaf',
-    runtime: NATIVE_MARK_VIEW_RUNTIME,
-    ...(effectiveSpec && { spec: effectiveSpec }),
-  });
-  const markNode = provide(markViewFacet, compiled, options);
+  const markNode = provide(
+    markViewFacet,
+    Object.freeze({
+      ...(spec.component && !compSpec && { component: spec.component }),
+      mark: spec.mark,
+      placement: spec.placement === 'text' ? 'custom-text' : 'custom-leaf',
+      runtime: NATIVE_MARK_VIEW_RUNTIME,
+      ...(effectiveSpec && { spec: effectiveSpec }),
+    }),
+    options
+  );
   return effectiveSpec
     ? [
         markNode,

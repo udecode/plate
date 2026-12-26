@@ -2,9 +2,7 @@ import { isEditableFocusedElement } from './editing-host';
 import { getCaretViewportRect } from './selection-writes';
 
 export interface DrawCursorOptions {
-  /** Optional custom CSS class for the drawn caret element. */
   readonly className?: string;
-  /** Caret width in CSS pixels (default 1.5). */
   readonly widthPx?: number;
 }
 
@@ -16,10 +14,6 @@ export interface DrawCursorHandle {
 
 const STYLE_TAG_ID = 'platejs-drawcursor-style';
 
-/**
- * Ensures the focus-scoped `caret-color: transparent` rule (Wordgard Forgejo #204)
- * is injected once per document so unfocused hosts or nested inputs keep native carets.
- */
 function ensureDrawCursorStyle(doc: Document): void {
   if (doc.getElementById(STYLE_TAG_ID)) return;
   const style = doc.createElement('style');
@@ -31,10 +25,6 @@ function ensureDrawCursorStyle(doc: Document): void {
   (doc.head ?? doc.documentElement)?.appendChild(style);
 }
 
-/**
- * Computes effective CSS zoom/scale factor on `el` so caret coordinates divide out
- * CSS `transform: scale(...)` and `zoom` (Wordgard Forgejo #141).
- */
 function readScale(el: HTMLElement): readonly [number, number] {
   const r = el.getBoundingClientRect?.();
   const norm = (v: number) => (Number.isFinite(v) && v > 0.01 ? v : 1);
@@ -44,10 +34,6 @@ function readScale(el: HTMLElement): readonly [number, number] {
   ];
 }
 
-/**
- * Inserts zero-size `<img>` separators (`blockImg`, Wordgard Forgejo #108) between
- * adjacent `contenteditable="false"` blocks so browsers allow caret placement between them.
- */
 function ensureBlockImgSeparators(editable: HTMLElement): void {
   const doc = editable.ownerDocument;
   const kids = Array.from(editable.children).filter(
@@ -72,12 +58,7 @@ function ensureBlockImgSeparators(editable: HTMLElement): void {
   }
 }
 
-/**
- * Optional library-drawn cursor layer (`drawcursor`) implementing all 3 Wordgard guards:
- * 1. Focus-scoped `caret-color: transparent` (#204)
- * 2. CSS zoom/scale coordinate division (#141)
- * 3. `blockImg` separators between adjacent `contenteditable="false"` blocks (#108)
- */
+/** Optional library-drawn cursor layer (`drawcursor`) with focus-scoped caret hide, zoom scaling, and blockImg separators. */
 export function attachDrawCursorLayer(
   editable: HTMLElement,
   options?: DrawCursorOptions
@@ -121,7 +102,6 @@ export function attachDrawCursorLayer(
     caret.style.height = `${Math.max(12, caretRect.height / sy)}px`;
     caret.style.transform = `translate3d(${(caretRect.left - hostRect.left) / sx + host.scrollLeft}px,${(caretRect.top - hostRect.top) / sy + host.scrollTop}px,0)`;
   };
-
   const ensureBlockSeparators = () => ensureBlockImgSeparators(editable);
   ensureBlockSeparators();
 
@@ -129,11 +109,9 @@ export function attachDrawCursorLayer(
     destroy: () => {
       editable.removeAttribute('data-editor-drawcursor');
       layer.remove();
-      for (const sep of Array.from(
-        editable.querySelectorAll('img[data-editor-block-separator="true"]')
-      )) {
-        sep.remove();
-      }
+      editable
+        .querySelectorAll('img[data-editor-block-separator="true"]')
+        .forEach((sep) => sep.remove());
     },
     ensureBlockSeparators,
     update,

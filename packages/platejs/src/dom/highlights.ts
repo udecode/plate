@@ -1,14 +1,10 @@
+import { getOrInit } from '../core/plugin-utils';
 import { collectShadowRoots } from './foreign-surface';
 import type { DecorationDriver, HighlightHitResult } from './types';
 
 type CSSHighlightType = 'grammar-error' | 'highlight' | 'spelling-error';
-
-interface CSSHighlightLike {
-  priority?: number;
-  type?: CSSHighlightType;
-}
-
-interface CSSHighlightRegistryLike {
+type CSSHighlightLike = { priority?: number; type?: CSSHighlightType };
+type CSSHighlightRegistryLike = {
   delete: (name: string) => void;
   highlightsFromPoint?: (
     x: number,
@@ -19,37 +15,32 @@ interface CSSHighlightRegistryLike {
     readonly ranges: readonly AbstractRange[];
   }>;
   set: (name: string, highlight: unknown) => void;
-}
-
-interface HighlightOwnerEntry {
+};
+type HighlightOwnerEntry = {
   readonly priority: number;
   readonly ranges: readonly StaticRange[];
   readonly type?: CSSHighlightType;
-}
-
-interface HighlightGlobals {
+};
+type HighlightGlobals = {
   readonly byObj: WeakMap<object, string>;
   readonly docs: WeakSet<Document>;
   readonly owners: Map<string, Map<symbol, HighlightOwnerEntry>>;
-}
-
-const getHighlightGlobals = (): HighlightGlobals => {
-  const key = Symbol.for('platejs.vnext.highlightGlobals');
-  const g = globalThis as Record<symbol, HighlightGlobals | undefined>;
-  return (g[key] ??= {
-    byObj: new WeakMap(),
-    docs: new WeakSet(),
-    owners: new Map(),
-  });
 };
 
-const getHighlightRegistry = (): CSSHighlightRegistryLike | null =>
+const GLOBALS_KEY =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.highlightGlobals');
+const getGlobals = (): HighlightGlobals =>
+  ((globalThis as Record<symbol, HighlightGlobals | undefined>)[GLOBALS_KEY] ??=
+    {
+      byObj: new WeakMap(),
+      docs: new WeakSet(),
+      owners: new Map(),
+    });
+const getReg = () =>
   (globalThis as { CSS?: { highlights?: CSSHighlightRegistryLike } }).CSS
     ?.highlights ?? null;
-
-const getHighlightCtor = ():
-  | (new (...ranges: StaticRange[]) => CSSHighlightLike)
-  | null =>
+const getCtor = () =>
   (
     globalThis as {
       Highlight?: new (...ranges: StaticRange[]) => CSSHighlightLike;
@@ -57,33 +48,19 @@ const getHighlightCtor = ():
   ).Highlight ?? null;
 
 function registerHighlightProperties(doc: Document): void {
-  const { docs } = getHighlightGlobals();
+  const { docs } = getGlobals();
   if (docs.has(doc)) return;
   docs.add(doc);
-  const css = (
-    doc.defaultView as {
-      CSS?: {
-        registerProperty?: (def: {
-          inherits: boolean;
-          initialValue: string;
-          name: string;
-          syntax: string;
-        }) => void;
-      };
-    } | null
-  )?.CSS;
-  if (typeof css?.registerProperty !== 'function') return;
-  for (const name of [
-    '--editor-highlight-search-bg',
-    '--editor-highlight-current-bg',
-    '--editor-highlight-selection-bg',
-    '--editor-highlight-comment-bg',
-  ]) {
+  const regProp = (
+    doc.defaultView as { CSS?: { registerProperty?: (d: any) => void } } | null
+  )?.CSS?.registerProperty;
+  if (typeof regProp !== 'function') return;
+  for (const k of ['search', 'current', 'selection', 'comment']) {
     try {
-      css.registerProperty({
+      regProp.call((doc.defaultView as any).CSS, {
         inherits: true,
         initialValue: 'transparent',
-        name,
+        name: `--editor-highlight-${k}-bg`,
         syntax: '<color>',
       });
     } catch {
@@ -93,43 +70,41 @@ function registerHighlightProperties(doc: Document): void {
 }
 
 function flushGlobalHighlightName(name: string): void {
-  const reg = getHighlightRegistry();
+  const reg = getReg();
+  const HighlightCtor = getCtor();
   if (!reg) return;
-  const { byObj, owners: globalOwners } = getHighlightGlobals();
+  const { byObj, owners: globalOwners } = getGlobals();
   const owners = globalOwners.get(name);
-  if (!owners || owners.size === 0) {
+  const clear = () => {
     globalOwners.delete(name);
     reg.delete(name);
+  };
+  if (!owners?.size) {
+    clear();
     return;
   }
-  const HighlightCtor = getHighlightCtor();
   if (!HighlightCtor) return;
   const merged: StaticRange[] = [];
   let maxPriority = 0;
   let resolvedType: CSSHighlightType | undefined;
-  for (const [id, entry] of [...owners.entries()]) {
-    let any = false;
-    for (const r of entry.ranges) {
-      if (
+  for (const [id, entry] of [...owners]) {
+    const live = entry.ranges.filter(
+      (r) =>
         (r.startContainer as { isConnected?: boolean } | null)?.isConnected !==
           false &&
         (r.endContainer as { isConnected?: boolean } | null)?.isConnected !==
           false
-      ) {
-        any = true;
-        merged.push(r);
-      }
-    }
-    if (!any) {
+    );
+    if (!live.length) {
       owners.delete(id);
       continue;
     }
+    merged.push(...live);
     if (entry.priority > maxPriority) maxPriority = entry.priority;
     resolvedType ??= entry.type;
   }
   if (!merged.length) {
-    globalOwners.delete(name);
-    reg.delete(name);
+    clear();
     return;
   }
   let hl: CSSHighlightLike;
@@ -147,17 +122,14 @@ function flushGlobalHighlightName(name: string): void {
   reg.set(name, hl);
 }
 
-/**
- * Lane 1: Paint-only decorations via CSS.highlights (StaticRange) with CSS.registerProperty,
- * Highlight.priority, native highlightsFromPoint hit-testing, and multi-editor isolation.
- */
+/** Paint-only decorations via CSS.highlights (StaticRange) with multi-editor isolation. */
 export function createHighlightDecorationDriver(): DecorationDriver {
   const ownerId = Symbol('platejs.vnext.highlight-owner');
   const activeNames = new Set<string>();
   const localRangesByName = new Map<string, readonly StaticRange[]>();
   let lastEditable: HTMLElement | null = null;
   const dropOwner = (name: string) => {
-    getHighlightGlobals().owners.get(name)?.delete(ownerId);
+    getGlobals().owners.get(name)?.delete(ownerId);
     flushGlobalHighlightName(name);
     activeNames.delete(name);
     localRangesByName.delete(name);
@@ -167,17 +139,14 @@ export function createHighlightDecorationDriver(): DecorationDriver {
       for (const name of [...activeNames]) dropOwner(name);
       lastEditable = null;
     },
-    highlightsAtPoint: (
-      x: number,
-      y: number
-    ): readonly HighlightHitResult[] => {
-      const reg = getHighlightRegistry();
+    highlightsAtPoint: (x, y): readonly HighlightHitResult[] => {
+      const reg = getReg();
       const out: HighlightHitResult[] = [];
       if (typeof reg?.highlightsFromPoint === 'function') {
         const shadowRoots = lastEditable
           ? collectShadowRoots(lastEditable)
           : [];
-        const { byObj } = getHighlightGlobals();
+        const { byObj } = getGlobals();
         for (const hit of reg.highlightsFromPoint(
           x,
           y,
@@ -207,8 +176,8 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         for (const sr of ranges) {
           const doc = sr.startContainer.ownerDocument;
           if (!doc) continue;
-          const live = doc.createRange();
           try {
+            const live = doc.createRange();
             live.setStart(sr.startContainer, sr.startOffset);
             live.setEnd(sr.endContainer, sr.endOffset);
             for (const rc of live.getClientRects?.() ?? []) {
@@ -232,12 +201,11 @@ export function createHighlightDecorationDriver(): DecorationDriver {
     sync: (editable, ranges, toDOMPoint) => {
       lastEditable = editable;
       registerHighlightProperties(editable.ownerDocument);
-      const reg = getHighlightRegistry();
-      const HighlightCtor = getHighlightCtor();
+      const reg = getReg();
+      const HighlightCtor = getCtor();
       const StaticRangeCtor = (
         globalThis as {
           StaticRange?: new (init: {
-            collapsed?: boolean;
             endContainer: Node;
             endOffset: number;
             startContainer: Node;
@@ -246,11 +214,9 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         }
       ).StaticRange;
       if (!reg || !HighlightCtor || !StaticRangeCtor) {
-        if (ranges.length > 0) {
+        if (ranges.length) {
           editable.setAttribute('data-highlight-count', String(ranges.length));
-        } else {
-          editable.removeAttribute('data-highlight-count');
-        }
+        } else editable.removeAttribute('data-highlight-count');
         return;
       }
       const byName = new Map<
@@ -258,38 +224,37 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         { priority: number; ranges: StaticRange[]; type?: CSSHighlightType }
       >();
       for (const r of ranges) {
-        const aDom = toDOMPoint(r.anchor);
-        const bDom = toDOMPoint(r.focus);
-        if (!aDom || !bDom) continue;
+        const a = toDOMPoint(r.anchor);
+        const b = toDOMPoint(r.focus);
+        if (!a || !b) continue;
         const swap =
-          aDom[0] === bDom[0]
-            ? aDom[1] > bDom[1]
-            : typeof aDom[0].compareDocumentPosition === 'function' &&
-              (aDom[0].compareDocumentPosition(bDom[0]) & 2) !== 0;
-        const [start, end] = swap ? [bDom, aDom] : [aDom, bDom];
-        const sr = new StaticRangeCtor({
-          endContainer: end[0],
-          endOffset: end[1],
-          startContainer: start[0],
-          startOffset: start[1],
-        });
-        let group = byName.get(r.name);
-        if (!group) {
-          group = { priority: r.priority ?? 0, ranges: [], type: r.type };
-          byName.set(r.name, group);
-        } else {
-          group.priority = Math.max(group.priority, r.priority ?? 0);
-          group.type ??= r.type;
-        }
-        group.ranges.push(sr);
+          a[0] === b[0]
+            ? a[1] > b[1]
+            : typeof a[0].compareDocumentPosition === 'function' &&
+              Boolean(a[0].compareDocumentPosition(b[0]) & 2);
+        const [start, end] = swap ? [b, a] : [a, b];
+        const group = getOrInit(byName, r.name, () => ({
+          priority: r.priority ?? 0,
+          ranges: [],
+          type: r.type,
+        }));
+        group.priority = Math.max(group.priority, r.priority ?? 0);
+        group.type ??= r.type;
+        group.ranges.push(
+          new StaticRangeCtor({
+            endContainer: end[0],
+            endOffset: end[1],
+            startContainer: start[0],
+            startOffset: start[1],
+          })
+        );
       }
-      const globalOwners = getHighlightGlobals().owners;
+      const globalOwners = getGlobals().owners;
       for (const prevName of [...activeNames]) {
         if (!byName.has(prevName)) dropOwner(prevName);
       }
       for (const [name, group] of byName) {
-        let owners = globalOwners.get(name);
-        if (!owners) globalOwners.set(name, (owners = new Map()));
+        const owners = getOrInit(globalOwners, name, () => new Map());
         const prevEntry = owners.get(ownerId);
         owners.set(ownerId, group);
         try {

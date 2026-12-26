@@ -3,6 +3,8 @@
 // package-internal producers (Sync remote apply, History replay, createEditor
 // init) can mark synchronous transactions or commits as trusted.
 
+import { getOrInit } from './plugin-utils';
+
 const hostToSession =
   /*#__PURE__*/
   new WeakMap<object, object>();
@@ -24,17 +26,15 @@ export function runWithTrustedInternalOrigin<T>(
   fn: () => T
 ): T {
   const key = keyOf(host);
-  let counts = activeOriginDepth.get(key);
-  if (!counts) activeOriginDepth.set(key, (counts = new Map()));
+  const counts = getOrInit(activeOriginDepth, key, () => new Map());
   counts.set(origin, (counts.get(origin) ?? 0) + 1);
   try {
     return fn();
   } finally {
-    const current = activeOriginDepth.get(key);
-    const prev = current?.get(origin) ?? 0;
-    if (prev <= 1) current?.delete(origin);
-    else current?.set(origin, prev - 1);
-    if (current && !current.size) activeOriginDepth.delete(key);
+    const prev = counts.get(origin) ?? 0;
+    if (prev <= 1) counts.delete(origin);
+    else counts.set(origin, prev - 1);
+    if (!counts.size) activeOriginDepth.delete(key);
   }
 }
 

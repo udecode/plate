@@ -11,6 +11,12 @@ import type {
   PageSettings,
   ResolvedPageMetrics,
 } from '../../../pagination';
+import {
+  extractDirtyTopLevelIndicesFromCommit,
+  hasInlineFlowInsertions,
+  resolveFlowSource,
+} from '../../../pagination/flow-source';
+import { totalPagesHeight } from '../../../pagination/page-geometry';
 import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import {
   findOwnedTable,
@@ -21,13 +27,7 @@ import {
   readPaginationScrollMetrics,
   resolveZoom,
   resolveZoomFromRect,
-  totalPagesHeight,
 } from './dom-helpers';
-import {
-  extractDirtyTopLevelIndicesFromCommit,
-  hasInlineFlowInsertions,
-  resolveFlowSource,
-} from './flow-source';
 import {
   resolveDirectBlockGap,
   runFullMountedLayoutPass,

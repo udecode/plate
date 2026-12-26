@@ -121,6 +121,7 @@ export interface CompiledRootConstraint {
     readonly type: string;
   }>;
   readonly remainderMin: number;
+  readonly repair?: (draft: import('./tx-types').TxDraft) => void;
 }
 
 /** Compiled lookup table for inline and void node classifications. */
@@ -139,6 +140,7 @@ export interface CompiledSchema {
     type: string | { readonly key: string },
     props?: Readonly<Record<string, unknown>>
   ) => ElementNode;
+  readonly inlineRepair?: InlineRepairHooks;
   readonly isElementTypeInGroup: (type: string, group: string) => boolean;
   readonly canInsert: (
     parentType: string,
@@ -264,6 +266,23 @@ export type StorageContractBuilder = (
 export const STORAGE_CONTRACT_BUILDER =
   /*#__PURE__*/
   Symbol('platejs.storageContract');
+
+export const ROOT_PREFIX_REPAIR =
+  /*#__PURE__*/
+  Symbol('platejs.rootPrefixRepair');
+
+export interface InlineRepairHooks {
+  readonly normalize: typeof normalizeElementChildren;
+  readonly repair: (draft: import('./tx-types').TxDraft) => void;
+}
+
+export const INLINE_REPAIR_HOOKS =
+  /*#__PURE__*/
+  Symbol('platejs.inlineRepairHooks');
+
+export const EXCLUDED_CONTENT_TYPES =
+  /*#__PURE__*/
+  Symbol('platejs.excludedContentTypes');
 
 /** Extracted document fragment with open start and end depths for clipboard ops. */
 export interface Slice {

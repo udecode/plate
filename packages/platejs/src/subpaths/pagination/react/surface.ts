@@ -15,16 +15,16 @@ import {
   type PageLayoutSnapshot,
   resolveSectionPageMetrics,
 } from '../../../pagination';
+import { resolveFlowSource } from '../../../pagination/flow-source';
+import {
+  buildInitialPageLayoutSnapshot,
+  findVisiblePageRange,
+  totalPagesHeight,
+} from '../../../pagination/page-geometry';
 import { PaginationViewportBridgeContext } from '../../../react/pagination-bridge';
 import { PaginationLayoutContext } from '../../../react/pagination-layout.internal';
 import { useOptionalEditor } from '../../../react/primitives';
-import {
-  buildInitialPageLayoutSnapshot,
-  clearEditablePaginationAttrs,
-  findVisiblePageRange,
-  totalPagesHeight,
-} from './dom-helpers';
-import { resolveFlowSource } from './flow-source';
+import { clearEditablePaginationAttrs } from './dom-helpers';
 import { attachPaginationController } from './layout-controller';
 import {
   createRowBreakStore,

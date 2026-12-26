@@ -418,17 +418,12 @@ export const isExtraEditorAttr = (lower: string): boolean =>
 const DEFAULT_TAG_MAP =
   /*#__PURE__*/
   tagMap('blockquote hr li ol table tr ul', {
-    'bulleted-list': 'ul',
-    'code-block': 'pre',
-    'code-line': 'code',
+    bulletedList: 'ul',
     codeBlock: 'pre',
     codeLine: 'code',
-    code_block: 'pre',
-    code_line: 'code',
     horizontalRule: 'hr',
-    'list-item': 'li',
-    'numbered-list': 'ol',
-    'table-row': 'tr',
+    listItem: 'li',
+    numberedList: 'ol',
     tableRow: 'tr',
   });
 
@@ -445,7 +440,9 @@ export function defaultElementSpec(
   }
 ): DOMElementSpecHint {
   const { type } = el;
-  const mapped = DEFAULT_TAG_MAP[type];
+  const mapped =
+    DEFAULT_TAG_MAP[type] ??
+    DEFAULT_TAG_MAP[type.replace(/[-_]([a-z])/g, (_, c) => c.toUpperCase())];
   if (mapped) {
     return { tag: mapped, ...(VOID_TAGS.has(mapped) && { void: true }) };
   }
@@ -645,19 +642,17 @@ export function injectProps(
           attrs ??= { ...spec.attrs };
           attrs.style = attrs.style ? `${attrs.style};${v}` : v;
           modified = true;
-        } else if (typeof v === 'object' && !Array.isArray(v)) {
-          style ??= { ...spec.style };
-          for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
+        } else if (isObj(v) && !Array.isArray(v)) {
+          for (const [sk, sv] of Object.entries(v)) {
             if (isSafeObjectKey(sk) && (isString(sv) || isNumber(sv))) {
-              style[sk] = sv;
+              (style ??= { ...spec.style })[sk] = sv;
               modified = true;
             }
           }
         }
       } else if (v === true || isString(v) || isNumber(v)) {
         if (leafAttr?.(k, v)) return;
-        attrs ??= { ...spec.attrs };
-        attrs[k] = String(v);
+        (attrs ??= { ...spec.attrs })[k] = String(v);
         if (!leafAttr && k === 'id') {
           if (isString(v) && /^[a-zA-Z]\w{0,31}-[\w-]{1,80}$/.test(v)) {
             injectedAnchors.set(attrs, v);
@@ -682,43 +677,39 @@ export function applyInjectsToSpec(
 ): DOMElementSpecHint {
   if (!plugins || !schema) return spec;
   const wrapSlots = plugins.getFacet(slotFacet).get('wrapNodeChildren');
-  const {
-    attrs,
-    className,
-    style,
-    modified: initMod,
-  } = injectProps(spec, el, path, plugins, schema, editor, readOnly);
-  let modified = initMod;
+  const injected = injectProps(
+    spec,
+    el,
+    path,
+    plugins,
+    schema,
+    editor,
+    readOnly
+  );
+  let { modified } = injected;
   let wrappers:
     | Array<NonNullable<DOMElementSpecHint['wrappers']>[number]>
     | undefined;
   if (wrapSlots?.length && editor !== undefined) {
     const editOnlyMap = plugins.getFacet(editOnlyFacet);
     for (let i = wrapSlots.length - 1; i >= 0; i -= 1) {
-      const slot = wrapSlots[i];
-      if (
-        readOnly &&
-        slot.pluginKey &&
-        editOnly(editOnlyMap, slot.pluginKey, 'slots')
-      ) {
+      const { component, pluginKey } = wrapSlots[i];
+      if (readOnly && pluginKey && editOnly(editOnlyMap, pluginKey, 'slots')) {
         continue;
       }
       const domSpecFn = (
-        slot.component as { readonly domSpec?: unknown } | undefined
+        component as { readonly domSpec?: unknown } | undefined
       )?.domSpec;
       const res = isFunction(domSpecFn)
         ? runSafe(() => domSpecFn({ editor, element: el, path }))
         : null;
-      if (Array.isArray(res)) {
-        for (const w of res) {
-          if (isObj(w) && isString(w.tag)) {
-            (wrappers ??= spec.wrappers ? [...spec.wrappers] : []).push(
-              w as unknown as NonNullable<
-                DOMElementSpecHint['wrappers']
-              >[number]
-            );
-            modified = true;
-          }
+      if (!Array.isArray(res)) continue;
+      for (const w of res) {
+        if (isObj(w) && isString(w.tag)) {
+          (wrappers ??= spec.wrappers ? [...spec.wrappers] : []).push(
+            w as unknown as NonNullable<DOMElementSpecHint['wrappers']>[number]
+          );
+          modified = true;
         }
       }
     }
@@ -726,9 +717,11 @@ export function applyInjectsToSpec(
   return modified
     ? {
         ...spec,
-        ...(attrs !== undefined && { attrs }),
-        ...(className !== undefined && { className }),
-        ...(style !== undefined && { style }),
+        ...(injected.attrs !== undefined && { attrs: injected.attrs }),
+        ...(injected.className !== undefined && {
+          className: injected.className,
+        }),
+        ...(injected.style !== undefined && { style: injected.style }),
         ...(wrappers !== undefined && { wrappers }),
       }
     : spec;

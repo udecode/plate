@@ -8,20 +8,22 @@ import type {
   PageSettings,
   ResolvedPageMetrics,
 } from '../../../pagination';
-import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
+import {
+  buildSnapshotFromSliceState,
+  computeNativePageBreaks,
+} from '../../../pagination/page-breaks';
 import {
   buildInitialPageLayoutSnapshot,
+  totalPagesHeight,
+} from '../../../pagination/page-geometry';
+import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
+import {
   collectDirectBlocks,
   findPaginationScrollContainer,
   readBlockFlowHints,
   readPaginationScrollMetrics,
   syncPagedViewportSpacers,
-  totalPagesHeight,
 } from './dom-helpers';
-import {
-  buildSnapshotFromSliceState,
-  computeNativePageBreaks,
-} from './page-breaks';
 import type { InstanceGapSheet } from './stylesheets';
 import type { TableHeaderMirrorManager, TableRowGapManager } from './table-dom';
 import type {

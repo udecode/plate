@@ -1,3 +1,5 @@
+import { getOrInit } from '../core/plugin-utils';
+
 /** Frozen viewport rectangle shared across DOM and React geometry owners. */
 export interface ViewportRect {
   readonly bottom: number;
@@ -19,13 +21,13 @@ const POSITIONED_PATTERN = /^(absolute|fixed|relative|sticky)$/;
 const CONTAINING_CONTAIN_PATTERN = /\b(content|layout|paint|strict)\b/;
 const CONTAINING_WILL_CHANGE_PATTERN = /\b(filter|perspective|transform)\b/;
 
-export function createViewportRect(
+export const createViewportRect = (
   left: number,
   top: number,
   right: number,
   bottom: number
-): ViewportRect {
-  return Object.freeze({
+): ViewportRect =>
+  Object.freeze({
     bottom,
     height: Math.max(0, bottom - top),
     left,
@@ -35,26 +37,26 @@ export function createViewportRect(
     x: left,
     y: top,
   });
-}
 
-export function toViewportRect(rect: ViewportBoxLike): ViewportRect {
-  return createViewportRect(rect.left, rect.top, rect.right, rect.bottom);
-}
+export const toViewportRect = (r: ViewportBoxLike): ViewportRect =>
+  createViewportRect(r.left, r.top, r.right, r.bottom);
 
 export function cutViewportRect(
   rect: ViewportBoxLike,
   clip: ViewportRect
 ): ViewportRect | null {
-  if (clip.bottom <= clip.top || clip.right <= clip.left) return null;
-  const outsideY =
-    rect.top === rect.bottom
+  if (
+    clip.bottom <= clip.top ||
+    clip.right <= clip.left ||
+    (rect.top === rect.bottom
       ? rect.top < clip.top || rect.top > clip.bottom
-      : rect.bottom <= clip.top || rect.top >= clip.bottom;
-  const outsideX =
-    rect.left === rect.right
+      : rect.bottom <= clip.top || rect.top >= clip.bottom) ||
+    (rect.left === rect.right
       ? rect.left < clip.left || rect.left > clip.right
-      : rect.right <= clip.left || rect.left >= clip.right;
-  if (outsideY || outsideX) return null;
+      : rect.right <= clip.left || rect.left >= clip.right)
+  ) {
+    return null;
+  }
   return createViewportRect(
     Math.max(rect.left, clip.left),
     Math.max(rect.top, clip.top),
@@ -63,31 +65,26 @@ export function cutViewportRect(
   );
 }
 
-export function getFlatTreeParentElement(element: Element): Element | null {
-  return (
-    element.assignedSlot ??
-    element.parentElement ??
-    (element.getRootNode() as ShadowRoot).host ??
-    null
-  );
-}
+export const getFlatTreeParentElement = (element: Element): Element | null =>
+  element.assignedSlot ??
+  element.parentElement ??
+  (element.getRootNode() as ShadowRoot).host ??
+  null;
 
-const isCssValueSet = (value: string | undefined): boolean =>
-  Boolean(value && value !== 'none');
+const isCssSet = (v: string | undefined) => Boolean(v && v !== 'none');
 
-export function isCssContainingBlock(
+export const isCssContainingBlock = (
   style: CSSStyleDeclaration | null | undefined
-): boolean {
-  if (!style) return false;
-  return (
-    isCssValueSet(style.transform) ||
-    isCssValueSet(style.perspective) ||
-    isCssValueSet(style.filter) ||
-    isCssValueSet(style.getPropertyValue?.('backdrop-filter')) ||
-    CONTAINING_CONTAIN_PATTERN.test(style.contain ?? '') ||
-    CONTAINING_WILL_CHANGE_PATTERN.test(style.willChange ?? '')
+): boolean =>
+  Boolean(
+    style &&
+    (isCssSet(style.transform) ||
+      isCssSet(style.perspective) ||
+      isCssSet(style.filter) ||
+      isCssSet(style.getPropertyValue?.('backdrop-filter')) ||
+      CONTAINING_CONTAIN_PATTERN.test(style.contain ?? '') ||
+      CONTAINING_WILL_CHANGE_PATTERN.test(style.willChange ?? ''))
   );
-}
 
 export function clipsCssAxes(
   style: CSSStyleDeclaration | null | undefined,
@@ -108,37 +105,29 @@ export function walkClipChain(
   element: Element,
   includeSelf: boolean,
   checkHidden: boolean,
-  checkVisibilityHidden: boolean
+  checkVis: boolean
 ): Array<readonly [Element, boolean, boolean]> | null {
   const doc = element.ownerDocument;
   const win = doc?.defaultView;
   if (!win || typeof win.getComputedStyle !== 'function') return null;
-
+  const isHid = (s: CSSStyleDeclaration) =>
+    checkHidden &&
+    (s.display === 'none' || (checkVis && s.visibility === 'hidden'));
   const boxes: Array<readonly [Element, boolean, boolean]> = [];
   const ownStyle = win.getComputedStyle(element);
-  if (
-    checkHidden &&
-    (ownStyle.display === 'none' ||
-      (checkVisibilityHidden && ownStyle.visibility === 'hidden'))
-  ) {
-    return null;
-  }
+  if (isHid(ownStyle)) return null;
   let { position } = ownStyle;
   if (includeSelf) {
     const own = clipsCssAxes(ownStyle, element);
     if (own.x || own.y) boxes.push([element, own.x, own.y]);
   }
-
-  let parent = getFlatTreeParentElement(element);
-  while (parent && parent !== doc.body && parent !== doc.documentElement) {
+  for (
+    let parent = getFlatTreeParentElement(element);
+    parent && parent !== doc.body && parent !== doc.documentElement;
+    parent = getFlatTreeParentElement(parent)
+  ) {
     const style = win.getComputedStyle(parent);
-    if (
-      checkHidden &&
-      (style.display === 'none' ||
-        (checkVisibilityHidden && style.visibility === 'hidden'))
-    ) {
-      return null;
-    }
+    if (isHid(style)) return null;
     const escapes =
       (position === 'fixed' ||
         (position === 'absolute' &&
@@ -149,7 +138,6 @@ export function walkClipChain(
       if (axes.x || axes.y) boxes.push([parent, axes.x, axes.y]);
       ({ position } = style);
     }
-    parent = getFlatTreeParentElement(parent);
   }
   return boxes;
 }
@@ -162,10 +150,7 @@ export function intersectClipBoxes(
   bottom: number,
   readRect?: (el: Element) => DOMRectReadOnly
 ): ViewportRect | null {
-  let l = left;
-  let t = top;
-  let r = right;
-  let b = bottom;
+  let [l, t, r, b] = [left, top, right, bottom];
   for (const [el, clipX, clipY] of boxes) {
     const clip = readRect ? readRect(el) : el.getBoundingClientRect();
     const { offsetHeight, offsetWidth } = el as Partial<HTMLElement>;
@@ -200,9 +185,8 @@ export function readOverlayClipRect(
 ): ViewportRect | null {
   const doc = editable.ownerDocument;
   const win = doc?.defaultView;
-  if (!win) return null;
-  const boxes = walkClipChain(editable, true, true, false);
-  if (!boxes) return null;
+  const boxes = win ? walkClipChain(editable, true, true, false) : null;
+  if (!win || !boxes) return null;
   const docEl = doc.documentElement;
   return intersectClipBoxes(
     boxes,
@@ -233,25 +217,21 @@ export function observeElementResize(
       ? globalThis.ResizeObserver
       : null);
   if (typeof ctor !== 'function') return () => {};
-  let pool = sharedResizePools.get(ctor);
-  if (!pool) {
+  const pool = getOrInit(sharedResizePools, ctor, () => {
     const listeners = new Map<Element, Set<ResizeListener>>();
-    pool = {
+    return {
       listeners,
       observer: new ctor((entries) => {
         const grouped = new Map<ResizeListener, ResizeObserverEntry[]>();
         for (const entry of entries) {
           for (const cb of listeners.get(entry.target) ?? []) {
-            const list = grouped.get(cb);
-            if (list) list.push(entry);
-            else grouped.set(cb, [entry]);
+            getOrInit(grouped, cb, () => []).push(entry);
           }
         }
         for (const [cb, list] of grouped) cb(list);
       }),
     };
-    sharedResizePools.set(ctor, pool);
-  }
+  });
   let set = pool.listeners.get(element);
   if (!set) {
     set = new Set();
@@ -264,7 +244,7 @@ export function observeElementResize(
     if (!cur?.delete(listener) || cur.size > 0) return;
     pool.listeners.delete(element);
     pool.observer.unobserve(element);
-    if (pool.listeners.size === 0 && sharedResizePools.get(ctor) === pool) {
+    if (!pool.listeners.size && sharedResizePools.get(ctor) === pool) {
       pool.observer.disconnect();
       sharedResizePools.delete(ctor);
     }
@@ -275,11 +255,8 @@ export function observeElementResizeSet(
   targets: Iterable<Element | null | undefined>,
   listener: () => void
 ): () => void {
-  const cleanups: Array<() => void> = [];
-  for (const el of targets) {
-    if (el) cleanups.push(observeElementResize(el, listener));
-  }
-  return () => {
-    for (const cleanup of cleanups) cleanup();
-  };
+  const cleanups = [...targets]
+    .filter((el): el is Element => Boolean(el))
+    .map((el) => observeElementResize(el, listener));
+  return () => cleanups.forEach((fn) => fn());
 }

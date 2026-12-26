@@ -26,7 +26,7 @@ export {
   paginationSetPage,
   paginationSetPageGap,
   paginationToggle,
-} from './plugin-base';
+} from '../../../pagination/plugin-base';
 export { PaginationSurface } from './surface';
 export type {
   PageBox,

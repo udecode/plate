@@ -37,7 +37,9 @@ import { observePrintMedia } from '../dom/observer';
 import {
   isEventOwnedByEditable,
   notifyRootFocusListeners,
+  notifySetSafe,
   registerMountedRootEditable,
+  subscribeSet,
 } from '../dom/roots/state';
 import {
   collectPluginSlotComponents,
@@ -111,14 +113,9 @@ function createPlaceholderHostStore() {
     get: () => cur,
     set: (next: HTMLSpanElement | null) => {
       cur = next;
-      for (const fn of listeners) fn();
+      notifySetSafe(listeners);
     },
-    sub: (fn: () => void) => {
-      listeners.add(fn);
-      return () => {
-        listeners.delete(fn);
-      };
-    },
+    sub: (fn: () => void) => subscribeSet(listeners, fn),
   };
 }
 
@@ -569,14 +566,7 @@ export const contentChromeAdapter = [
 ] as const satisfies EditableChromeAdapter;
 
 export const editableChromeAdapter: EditableChromeAdapter = [
-  attachEmptyDocInsert,
-  cleanupActivity,
-  defaultRenderPlaceholder,
-  isSingleEmptyDefaultBlock,
-  registerMountedRootEditable,
-  resolveScrollContainer,
-  reviveEditorView,
-  ChromeSync,
+  ...contentChromeAdapter,
   PlaceholderPortalWrapper,
   notifyRootFocusListeners,
   observePrintMedia,

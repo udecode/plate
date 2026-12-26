@@ -1,1 +1,81 @@
-export { renderNodesBatchHtml as renderViewMarkup } from '../dom/html-render';
+import {
+  childrenGet,
+  type Descendant,
+  type Editor,
+  type NodeKey,
+  nodeKey,
+} from '../core';
+import { getOrInit } from '../core/plugin-utils';
+import type { DOMSpec } from '../dom';
+import { renderNodesBatchHtml } from '../dom/html-render';
+import {
+  hasAnyNodeWrappers,
+  type ResolvedViewProps,
+} from './plate-view-shared';
+import {
+  buildSharedWidgetHookPreds,
+  hasDynamicWidgetPreds,
+  type WidgetPredOpts,
+} from './widget-map';
+import type { BoundWidgetConfig } from './widgets';
+
+/** Renders initial SSR editable HTML for `<PlateView>` hydration. */
+export function renderInitialEditableHtml(
+  editor: Editor,
+  root: string | undefined,
+  domSpec: DOMSpec | undefined,
+  widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
+  hydrationKeys: Map<string, NodeKey>,
+  props: ResolvedViewProps,
+  readOnly: boolean,
+  decos: ReadonlySet<number> | undefined,
+  hasPh: boolean
+): { readonly __html: string } {
+  const predOpts: WidgetPredOpts = {
+    decos,
+    hasPh,
+    hasWrap: hasAnyNodeWrappers(editor),
+    props,
+  };
+  const rtDeco = domSpec?.decorateTextLeaf
+    ? undefined
+    : props.overlayHost?.createPlateRuntimeDecorateTextLeaf(editor, root);
+  const dynamic =
+    hasDynamicWidgetPreds(editor, predOpts) ||
+    Boolean(props.registry && widgetMap.has('table'));
+  const types =
+    !dynamic && widgetMap.size ? new Set(widgetMap.keys()) : undefined;
+  const preds = buildSharedWidgetHookPreds(
+    editor,
+    root,
+    () => widgetMap,
+    () => predOpts
+  );
+  const tokens = new Map<Descendant, string>();
+  return {
+    __html: renderNodesBatchHtml(
+      childrenGet(editor, root),
+      0,
+      rtDeco ? { ...domSpec, decorateTextLeaf: rtDeco } : domSpec,
+      widgetMap.size || dynamic
+        ? {
+            ...preds,
+            externalTextLabels: props.externalTextLabels,
+            hasWidgets: () => true,
+            isWidgetElement: dynamic ? preds.isWidgetElement : undefined,
+            widgetTypes: () => types,
+          }
+        : undefined,
+      (n) =>
+        getOrInit(tokens, n, () => {
+          const t = `ssr-${tokens.size}`;
+          hydrationKeys.set(t, nodeKey(editor, n, root) ?? '0');
+          return t;
+        }),
+      editor.state.schema,
+      editor.state.plugins,
+      readOnly,
+      editor
+    ),
+  };
+}

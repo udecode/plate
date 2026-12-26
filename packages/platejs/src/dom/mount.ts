@@ -157,11 +157,12 @@ export function mountEditor(
     if ('placeholder' in p && (!init || p.placeholder)) {
       setEdAttr('data-placeholder', p.placeholder || null);
     }
-    const sc = p.spellCheck;
-    if ('spellCheck' in p && (!init || sc !== undefined)) {
+    if ('spellCheck' in p && (!init || p.spellCheck !== undefined)) {
       setEdAttr(
         'spellcheck',
-        sc === undefined ? null : String((editable.spellcheck = sc))
+        p.spellCheck === undefined
+          ? null
+          : String((editable.spellcheck = p.spellCheck))
       );
     }
     if (!init && !('attributes' in p)) return;
@@ -180,14 +181,14 @@ export function mountEditor(
     }
     for (const [k, v] of Object.entries(attrs ?? {})) {
       if (!SAFE_ATTR_NAME_RE.test(k) || isUnsafeReactAttr(k)) continue;
-      const nextVal =
+      const val =
         v == null
           ? null
           : k.toLowerCase() === 'style'
             ? sanitizeStyleString(v) || null
             : sanitizeUrlAttrValue(k, v);
-      setEdAttr(k, nextVal);
-      if (nextVal === null) appliedAttrs?.delete(k);
+      setEdAttr(k, val);
+      if (val === null) appliedAttrs?.delete(k);
       else (appliedAttrs ??= new Set()).add(k);
     }
   };
@@ -204,10 +205,14 @@ export function mountEditor(
     setEdAttr('aria-readonly', ro ? 'true' : null);
   };
   syncReadOnlyAttrs(isReadOnlyState);
-  setEdAttr('role', 'textbox');
-  setEdAttr('data-editor', 'true');
-  setEdAttr('data-editor-root', root ?? 'main');
-  setEdAttr('aria-multiline', 'true');
+  for (const [k, v] of [
+    ['role', 'textbox'],
+    ['data-editor', 'true'],
+    ['data-editor-root', root ?? 'main'],
+    ['aria-multiline', 'true'],
+  ] as const) {
+    setEdAttr(k, v);
+  }
   applyVisualPatch(options, true);
 
   const slotComp = (k: string) =>
@@ -292,9 +297,8 @@ export function mountEditor(
   const hasElSpec = () =>
     Boolean(domSpec?.element) || facet(editor, domElementSpecFacet).size > 0;
   const syncWidgets = () => {
-    const onSync = widgetHooks?.onSyncHoles;
-    const holes = onSync && activeHoles();
-    if (holes) onSync(holes);
+    const holes = widgetHooks?.onSyncHoles && activeHoles();
+    if (holes) widgetHooks.onSyncHoles(holes);
   };
   const syncDecorations = () => {
     if (activeDecorations) decorationDriver ??= options.highlights?.() ?? null;
@@ -347,7 +351,6 @@ export function mountEditor(
   };
 
   const initialChunks = chunksGet(editor, root);
-  const initialChildren = isVirt && initialChunks ? [] : getKids();
   if (!adopt) host.appendChild(editable);
   for (const sr of collectShadowRoots(editable)) {
     if (sr.host) registerClosedShadowRoot(sr.host, sr);
@@ -359,7 +362,11 @@ export function mountEditor(
   if (isVirt) attachSlot();
   (adopt && !isVirt && slotView.adoptAll
     ? slotView.adoptAll
-    : slotView.mountAll)(initialChildren, resolveKey, initialChunks);
+    : slotView.mountAll)(
+    isVirt && initialChunks ? [] : getKids(),
+    resolveKey,
+    initialChunks
+  );
   if (!isVirt) attachSlot();
   let syncedDocVersion = editor.state.docVersion;
   let pendingRefresh: number[] | true | null = null;
@@ -376,11 +383,11 @@ export function mountEditor(
         handleDragStart: (e: DragEvent) => dragHandle?.handleDragStart(e),
         resetDrag: () => dragHandle?.resetDrag(),
       },
+      readOnly: isReadOnlyState,
       repairBlock: (i: number, block: Descendant) => {
         slotView.patchBlock(i, block, undefined, resolveKey);
         runtimeNodeDecorators?.sync([i]);
       },
-      readOnly: isReadOnlyState,
       root,
     }
   );
@@ -511,23 +518,20 @@ export function mountEditor(
     const p = findPathForDOMNode(domNode);
     return p ? nodeGet(editor, p, root) : null;
   };
-  const toModelPt = (n: Node | null, o: number) =>
-    fromDOMPoint(editable, blockAt, n, o);
+  const toModelPt = (n: unknown, o: number) =>
+    fromDOMPoint(editable, blockAt, n as Node | null, o);
   const resolvePoint = (domNode: unknown, offset: number) => {
-    const exact = toModelPt(domNode as Node | null, offset);
+    const exact = toModelPt(domNode, offset);
     if (exact) return exact;
     const p = findPathForDOMNode(domNode);
     return p ? { offset, path: [...p, 0] } : null;
   };
-  const makeTextRange = (anchor: Point, focus = anchor) =>
-    isMainRoot
-      ? { anchor, focus, kind: 'text' as const }
-      : {
-          anchor: { ...anchor, root },
-          focus: { ...focus, root },
-          kind: 'text' as const,
-          root,
-        };
+  const makeTextRange = (anchor: Point, focus = anchor) => ({
+    anchor: isMainRoot ? anchor : { ...anchor, root },
+    focus: isMainRoot ? focus : { ...focus, root },
+    kind: 'text' as const,
+    ...(isMainRoot ? {} : { root }),
+  });
   const findEventRange: DOMHostPortApi['findEventRange'] = (event) => {
     const ev = event as {
       readonly clientX?: number;
@@ -654,8 +658,7 @@ export function mountEditor(
       inputController.syncView(selfFocused());
       return;
     }
-    const pred = opts?.filter;
-    const rawIdx = opts?.blockIndices;
+    const { blockIndices: rawIdx, filter: pred } = opts ?? {};
     if (rawIdx && !rawIdx.length) return;
     if (!pred && syncedDocVersion !== editor.state.docVersion) {
       pendingRefresh =
@@ -667,12 +670,13 @@ export function mountEditor(
     const idxSet = rawIdx ? new Set(rawIdx) : null;
     let patched = false;
     const children = idxSet ? null : getKids();
-    const mounted =
-      !idxSet && isVirt ? slotView.getMountedBlockIndices?.() : undefined;
     const mismatch =
       !isVirt && slotView.getMountedCount() !== blockCount(editor, root);
     if (!mismatch) {
-      for (const i of idxSet ?? mounted ?? children?.keys() ?? []) {
+      for (const i of idxSet ??
+        (isVirt ? slotView.getMountedBlockIndices?.() : undefined) ??
+        children?.keys() ??
+        []) {
         const b = idxSet ? blockAt(i) : children?.[i];
         if (
           b &&
@@ -786,25 +790,25 @@ export function mountEditor(
 
   let stopForwarding: (() => void) | undefined;
   const bindPort = (s: unknown, attach: boolean): boolean => {
-    if (isSubView) {
-      if (attach) {
-        setViewLocalPort(editor, DOMHostPort, hostPort);
-        if (parentEditor && isMainRoot) {
-          stopForwarding = forwardParentPort(parentEditor, hostPort, getRo);
-        }
-      } else {
-        stopForwarding?.();
-        clearViewLocalPort(editor, DOMHostPort, hostPort);
-      }
-      return attach;
+    if (!isSubView) {
+      return bindSessionHostPort(
+        s,
+        hostPort,
+        attach,
+        isMainRoot,
+        isReadOnlyState
+      );
     }
-    return bindSessionHostPort(
-      s,
-      hostPort,
-      attach,
-      isMainRoot,
-      isReadOnlyState
-    );
+    if (attach) {
+      setViewLocalPort(editor, DOMHostPort, hostPort);
+      if (parentEditor && isMainRoot) {
+        stopForwarding = forwardParentPort(parentEditor, hostPort, getRo);
+      }
+    } else {
+      stopForwarding?.();
+      clearViewLocalPort(editor, DOMHostPort, hostPort);
+    }
+    return attach;
   };
   let boundSession = editor.getSession();
 

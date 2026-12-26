@@ -14,12 +14,12 @@ import {
   setPagedFootnoteHostActive,
   setPagedFootnoteOrdinals,
 } from '../../../features/footnote';
-import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
-import { usePageLayout } from './hooks';
 import {
   readPaginationPluginState,
   subscribePaginationPluginStore,
-} from './plugin-state';
+} from '../../../pagination/plugin-state';
+import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
+import { usePageLayout } from './hooks';
 import { PaginationContentNestingContext } from './stores';
 import { PaginationSurface } from './surface';
 import {

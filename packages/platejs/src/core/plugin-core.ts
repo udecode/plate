@@ -39,7 +39,10 @@ export interface CompiledPlugins {
   readonly disabledPluginKeys?: readonly string[];
   readonly facetValues: ReadonlyMap<Facet<any, any>, readonly unknown[]>;
   readonly getFacet: <Out>(token: {
-    readonly combine: (values: readonly any[]) => Out;
+    readonly combine: (
+      values: readonly any[],
+      compiled?: CompiledPlugins
+    ) => Out;
   }) => Out;
   readonly pluginDefs?: ReadonlyMap<string, unknown>;
   readonly pluginKeys: ReadonlySet<string>;
@@ -68,8 +71,11 @@ export const EMPTY_COMPILED_PLUGINS: CompiledPlugins =
     commandOverrides: EMPTY_MAP,
     facetValues: EMPTY_MAP,
     getFacet: <Out>(token: {
-      readonly combine: (values: readonly any[]) => Out;
-    }) => token.combine([]),
+      readonly combine: (
+        values: readonly any[],
+        compiled?: CompiledPlugins
+      ) => Out;
+    }) => token.combine([], EMPTY_COMPILED_PLUGINS),
     pluginKeys: EMPTY_SET,
     pluginOptions: EMPTY_MAP,
     pluginOrder: EMPTY_ARR,
@@ -82,3 +88,20 @@ export const isPluginNode = (value: unknown): value is PluginNode =>
 /** Returns true when `value` is a `Plugin` node or (possibly empty) nested array of plugins. */
 export const isPlugin = (value: unknown): value is Plugin =>
   isPluginNode(value) || (Array.isArray(value) && value.every(isPlugin));
+
+export const own = <T extends object>(v: T, value: string): T =>
+  Object.defineProperty(v, '__ownerKey', { value });
+
+const PLUGIN_ALIASES =
+  /*#__PURE__*/
+  new WeakMap<CompiledPlugins, ReadonlyMap<string, string>>();
+
+export const setPluginAliases = (
+  compiled: CompiledPlugins,
+  aliases: ReadonlyMap<string, string>
+) => {
+  PLUGIN_ALIASES.set(compiled, aliases);
+};
+
+export const getPluginAliases = (compiled: CompiledPlugins) =>
+  PLUGIN_ALIASES.get(compiled);

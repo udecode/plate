@@ -12,22 +12,30 @@ import {
   isFunction,
   isNumber,
   isObj,
+  isPlainObj,
   isString,
+  nonEmptyString,
 } from './plugin-utils';
 import type {
   EditorSchemaHandle,
   PropertyJsonDescriptor,
   PropertySetDescriptor,
 } from './public-types';
+import { repairInlineBoundaries, repairRootPrefix } from './repair';
 import {
   compileSchema as _compileCoreSchema,
+  type CompiledRootConstraint,
   type CompiledSchema,
   contentExpression,
   contentLimit,
   contentPrefix,
   contentToken,
   EditorSchemaValidationError,
+  EXCLUDED_CONTENT_TYPES,
+  INLINE_REPAIR_HOOKS,
   type NodeSchema,
+  normalizeElementChildren,
+  ROOT_PREFIX_REPAIR,
   type SchemaIdentityConfig,
   STORAGE_CONTRACT_BUILDER,
 } from './schema';
@@ -39,7 +47,7 @@ import {
 } from './schema-targets';
 import { setRootStorageContract } from './set-root-storage';
 import type { EditorJsonValue } from './tree';
-import { normalizePropertiesList } from './validate';
+import { normalizeMarkProperty, normalizePropertiesList } from './validate';
 
 const { freeze } = Object;
 type OptRec = Readonly<Record<string, unknown>>;
@@ -106,64 +114,51 @@ function extractContentRuleMeta(raw: unknown): Partial<NodeSchema> {
 
 function extractNodeSchemaFromRaw(
   pluginKey: string,
-  rawSchema: Record<string, unknown> | null,
-  baseNode?: Partial<NodeSchema>
+  rawSchema: Record<string, unknown> | null
 ): NodeSchema | null {
   const el = asObject(rawSchema?.element);
-  if (!baseNode && !el) return null;
-  const result: Record<string, unknown> = { ...baseNode };
-  for (const [k, v] of Object.entries(extractContentRuleMeta(el?.content))) {
-    if (v !== undefined && result[k] == null) result[k] = v;
-  }
-  for (const [k, v] of Object.entries(result)) {
-    if (v === undefined) delete result[k];
+  if (!el) return null;
+  const result: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(extractContentRuleMeta(el.content))) {
+    if (v !== undefined) result[k] = v;
   }
   const roots = rawSchema?.contentRoots;
-  const groups =
-    baseNode?.groups ??
-    (Array.isArray(el?.groups) ? el.groups.filter(isString) : undefined);
-  const ev = el?.void;
+  const groups = Array.isArray(el.groups)
+    ? el.groups.filter(isString)
+    : undefined;
+  const ev = el.void;
   const extra: Record<string, unknown> = {
     blockContent:
-      typeof el?.blockContent === 'boolean'
-        ? el.blockContent
-        : baseNode?.blockContent,
+      typeof el.blockContent === 'boolean' ? el.blockContent : undefined,
     contentRoots: Array.isArray(roots)
       ? Object.fromEntries(
           roots.filter((r) => isString(r?.slot)).map((r) => [r.slot, r])
         )
-      : (asObject(el?.contentRoots) ?? baseNode?.contentRoots),
-    group: baseNode?.group ?? asString(el?.group),
+      : asObject(el.contentRoots),
+    group: asString(el.group),
     groups: groups?.length ? groups : undefined,
     inline:
-      baseNode?.inline === true ||
-      el?.inline === true ||
+      el.inline === true ||
       ev === 'inline' ||
       ev === 'markable-inline' ||
-      el?.kind === 'inline' ||
+      el.kind === 'inline' ||
       undefined,
-    isolating: el?.isolating === true || undefined,
+    isolating: el.isolating === true || undefined,
     markableVoid: ev === 'markable-inline' || undefined,
-    object: baseNode?.object === true || el?.object === true || undefined,
-    readOnly: el?.readOnly === true || undefined,
-    selectable: typeof el?.selectable === 'boolean' ? el.selectable : undefined,
-    slice: asObject(el?.slice) ?? baseNode?.slice,
-    structure: asObject(el?.structure) ?? baseNode?.structure,
-    void:
-      baseNode?.void === true ||
-      ev === true ||
-      isString(ev) ||
-      el?.kind === 'void' ||
-      undefined,
+    object: el.object === true || undefined,
+    readOnly: el.readOnly === true || undefined,
+    selectable: typeof el.selectable === 'boolean' ? el.selectable : undefined,
+    slice: asObject(el.slice),
+    structure: asObject(el.structure),
+    void: ev === true || isString(ev) || el.kind === 'void' || undefined,
   };
   for (const [k, v] of Object.entries(extra)) {
     if (v !== undefined) result[k] = v;
   }
-  const elProps = asObject(el?.properties);
+  const elProps = asObject(el.properties);
   const scProps = asObject(rawSchema?.properties);
   if (elProps || scProps) {
     result.properties = {
-      ...baseNode?.properties,
       ...(scProps &&
         Object.fromEntries(
           Object.entries(scProps).filter(([, v]) => !isObj(v) || !v.placement)
@@ -171,7 +166,7 @@ function extractNodeSchemaFromRaw(
       ...elProps,
     };
   }
-  result.type = asString(el?.type) ?? baseNode?.type ?? pluginKey;
+  result.type = asString(el.type) ?? pluginKey;
   return result as unknown as NodeSchema;
 }
 
@@ -194,34 +189,23 @@ function applyRawSchemaContribution(
     readonly registerNode: (node: NodeSchema, pluginKey: string) => void;
   }
 ): void {
-  const {
-    aliases,
-    claimOwner,
-    markMerged,
-    mergedDraft,
-    nodeTypeOwners,
-    overrides,
-    pluginKeys,
-    pluginOptions,
-    recordSetNames,
-    recordSets,
-    registerNode,
-  } = ctx;
+  const { aliases, mergedDraft, overrides, pluginKeys, pluginOptions } = ctx;
   const pKey = item.pluginKey ?? '<schema>';
   let raw: Record<string, unknown> | null = null;
   if (isFunction(item.schema)) {
     try {
       const opts = pluginOptions?.get(pKey) ?? {};
-      const keyOfRef = (ref: unknown): string | undefined =>
-        isString(ref)
-          ? ref
-          : isObj(ref)
-            ? (asString(ref.key) ?? asString(ref.name))
+      const keyOf = (r: unknown) =>
+        isString(r)
+          ? r
+          : isObj(r)
+            ? (asString(r.key) ?? asString(r.name))
             : undefined;
-      const resolveRefType = (ref: unknown): string | undefined => {
-        const k = keyOfRef(ref);
-        if (!k || (pluginKeys && !pluginKeys.has(k))) return undefined;
-        return overrides.get(k) ?? aliases.get(k) ?? k;
+      const resolveRef = (r: unknown) => {
+        const k = keyOf(r);
+        return k && (!pluginKeys || pluginKeys.has(k))
+          ? (overrides.get(k) ?? aliases.get(k) ?? k)
+          : undefined;
       };
       raw =
         asObject(
@@ -231,22 +215,20 @@ function applyRawSchemaContribution(
             options: opts,
             plugins: {
               blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
-              elementType: resolveRefType,
-              has: (ref: unknown) => {
-                const k = keyOfRef(ref);
+              elementType: resolveRef,
+              has: (r: unknown) => {
+                const k = keyOf(r);
                 return Boolean(k && pluginKeys?.has(k));
               },
               inlineContent: () => ({ allowed: { kind: 'inline' } }),
-              options: (ref: unknown) => {
-                const k = keyOfRef(ref);
+              options: (r: unknown) => {
+                const k = keyOf(r);
                 return k ? pluginOptions?.get(k) : undefined;
               },
-              targetType: resolveRefType,
-              type: resolveRefType,
+              targetType: resolveRef,
+              type: resolveRef,
               types: (refs?: readonly unknown[]) =>
-                (refs ?? [])
-                  .map(resolveRefType)
-                  .filter((t): t is string => t !== undefined),
+                (refs ?? []).map(resolveRef).filter(isString),
             },
             targetElementTypes: asArr(opts.targetPlugins).map((p: any) =>
               isString(p)
@@ -257,38 +239,35 @@ function applyRawSchemaContribution(
         ) ?? null;
     } catch (error) {
       if (error instanceof EditorSchemaValidationError) throw error;
-      raw = null;
     }
-  } else {
-    raw = asObject(item.schema) ?? null;
-  }
+  } else raw = asObject(item.schema) ?? null;
   if (!raw) return;
   const schemaNode = extractNodeSchemaFromRaw(pKey, raw);
-  if (schemaNode) registerNode(schemaNode, pKey);
+  if (schemaNode) ctx.registerNode(schemaNode, pKey);
   if (isObj(raw.records)) {
     for (const [name, set] of Object.entries(raw.records)) {
-      if (Object.hasOwn(recordSets, name)) {
+      if (Object.hasOwn(ctx.recordSets, name)) {
         failErr(`Duplicate record set "${name}".`);
       }
-      recordSets[name] = set;
-      recordSetNames.add(name);
+      ctx.recordSets[name] = set;
+      ctx.recordSetNames.add(name);
     }
   }
   if (isObj(raw.roots)) {
     for (const name of Object.keys(raw.roots)) {
       if (!name || name === 'main') failErr('Invalid named root.');
-      claimOwner(`root:${name}`, pKey, `named root "${name}"`);
+      ctx.claimOwner(`root:${name}`, pKey, `named root "${name}"`);
     }
     mergedDraft.roots = { ...asObject(mergedDraft.roots), ...raw.roots };
-    markMerged();
+    ctx.markMerged();
   }
   if (isObj(raw.elements)) {
     for (const [elType, rawEl] of Object.entries(raw.elements)) {
-      if (!isObj(rawEl) || nodeTypeOwners.has(elType)) continue;
+      if (!isObj(rawEl) || ctx.nodeTypeOwners.has(elType)) continue;
       const def = extractNodeSchemaFromRaw(elType, {
         element: { ...rawEl, type: elType },
       });
-      if (def) registerNode(def, elType);
+      if (def) ctx.registerNode(def, elType);
     }
   }
   for (const patch of asArr(raw.overrides)) {
@@ -298,21 +277,11 @@ function applyRawSchemaContribution(
     }
   }
   if (!schemaNode && isObj(raw.mark)) {
-    const m = raw.mark;
     mergedDraft.properties = [
       ...asArr(mergedDraft.properties),
-      {
-        key: asString(m.key) || pKey,
-        lifecycle: {
-          inclusive: m.inclusive !== false,
-          split: asString(m.split) ?? 'preserve',
-          typeChange: asString(m.typeChange) ?? 'preserve-if-allowed',
-        },
-        placement: 'text',
-        value: asObject(m.property) ?? (m.kind ? m : { kind: 'boolean' }),
-      },
+      normalizeMarkProperty(raw.mark, pKey),
     ];
-    markMerged();
+    ctx.markMerged();
   }
   const nextProps = normalizePropertiesList(
     raw.properties,
@@ -321,7 +290,7 @@ function applyRawSchemaContribution(
   if (nextProps) {
     for (const prop of nextProps) {
       if (isObj(prop) && prop.placement === 'element' && isString(prop.key)) {
-        claimOwner(
+        ctx.claimOwner(
           `prop:${prop.key}:${JSON.stringify(prop.target)}`,
           pKey,
           'element property'
@@ -329,7 +298,7 @@ function applyRawSchemaContribution(
       }
     }
     mergedDraft.properties = [...nextProps, ...asArr(mergedDraft.properties)];
-    markMerged();
+    ctx.markMerged();
   }
   for (const field of ['id', 'version', 'unknown', 'root'] as const) {
     const val = raw[field];
@@ -340,7 +309,7 @@ function applyRawSchemaContribution(
       (field !== 'version' || typeof val === 'number')
     ) {
       mergedDraft[field] = val;
-      markMerged();
+      ctx.markMerged();
     }
   }
 }
@@ -351,6 +320,10 @@ export function schemaContribution<const TSchema = unknown>(
   pluginKey?: string
 ): PluginNode & { readonly __schemaContribution?: TSchema } {
   return provide(schemaFacet, {
+    [INLINE_REPAIR_HOOKS]: {
+      normalize: normalizeElementChildren,
+      repair: repairInlineBoundaries,
+    },
     applyRaw: applyRawSchemaContribution,
     kind: 'raw',
     ...(pluginKey !== undefined ? { pluginKey } : {}),
@@ -472,8 +445,57 @@ export const property =
 const unwrapContentRule = (input: unknown): unknown =>
   isObj(input) && 'allowed' in input ? input.allowed : input;
 
-const makeContentSpec = (allowed: OptRec, options?: OptRec) =>
-  freeze({ ...options, allowed: freeze(allowed) });
+const compileRootConstraint = (
+  rawRoot: Record<string, unknown>
+): CompiledRootConstraint | undefined => {
+  const rawPrefix = asArr(rawRoot.prefix);
+  const prefixSlots = rawPrefix.length ? contentPrefix(rawPrefix, true) : [];
+  if (!prefixSlots.length) return undefined;
+  const rem = !Array.isArray(rawRoot.remainder)
+    ? asObject(rawRoot.remainder)
+    : undefined;
+  const rawDef = rem?.default;
+  const allowed = asObject(rem?.allowed);
+  const defObj =
+    isPlainObj(rawDef) && isString(rawDef.type)
+      ? (rawDef as Record<string, unknown> & { readonly type: string })
+      : null;
+  const defType =
+    defObj?.type ??
+    nonEmptyString(rawDef) ??
+    (allowed?.kind === 'type'
+      ? asString(allowed.type)
+      : allowed?.kind === 'types' || allowed?.kind === 'elements'
+        ? asString(asArr(allowed.types)[0])
+        : undefined);
+  const { type: _t, ...defProps } = defObj ?? {};
+  return freeze({
+    prefix: freeze(prefixSlots),
+    ...(defType !== undefined && {
+      remainderDefault: freeze(
+        Object.keys(defProps).length
+          ? { properties: freeze(defProps), type: defType }
+          : { type: defType }
+      ),
+    }),
+    remainderMin: contentLimit(rem?.min) || 0,
+    repair: repairRootPrefix,
+  });
+};
+
+const makeContentSpec = (allowed: OptRec, options?: OptRec) => {
+  const excluded =
+    allowed.kind === 'not' || allowed.kind === 'all'
+      ? extractExcludedContentTypes(allowed)
+      : undefined;
+  const tag = excluded?.size ? { [EXCLUDED_CONTENT_TYPES]: excluded } : null;
+  if (tag) Object.assign(allowed, tag);
+  return freeze({
+    ...options,
+    ...tag,
+    allowed: freeze(allowed),
+  });
+};
 function createContentNamespace() {
   const argsSpec =
     (kind: string) =>
@@ -545,6 +567,7 @@ function createContentNamespace() {
     ) =>
       freeze({
         ...options,
+        [ROOT_PREFIX_REPAIR]: compileRootConstraint,
         allowed:
           isObj(remainder) && 'allowed' in remainder
             ? remainder.allowed
@@ -652,47 +675,36 @@ const createSchemaNamespace = () =>
         return freeze({ id: type, kind: 'schema-element' as const, type });
       },
       property: (input: any, explicitKey?: string) => {
-        if (
+        const isEl =
           isObj(input) &&
           input.kind === 'schema-element' &&
-          isString(explicitKey)
-        ) {
-          const target: SchemaTarget = {
-            kind: 'type',
-            type: isString(input.type)
-              ? input.type
-              : isString(input.id)
-                ? input.id
-                : '',
-          };
-          return freeze({
-            id: computeSchemaPropertyId({
-              key: explicitKey,
-              placement: 'element',
-              target,
-            }),
-            key: explicitKey,
-            kind: 'schema-property' as const,
-            placement: 'element' as const,
-          });
-        }
+          isString(explicitKey);
         const placement: 'element' | 'text' =
-          input?.placement === 'text' ? 'text' : 'element';
-        const key: SchemaPropertyKey = isString(input?.key)
-          ? input.key
-          : isObj(input?.key) && isString(input.key.prefix)
-            ? freeze({ kind: 'prefix' as const, prefix: input.key.prefix })
-            : isString(input?.id)
-              ? input.id
-              : 'property';
+          !isEl && input?.placement === 'text' ? 'text' : 'element';
+        const key: SchemaPropertyKey = isEl
+          ? explicitKey
+          : isString(input?.key)
+            ? input.key
+            : isObj(input?.key) && isString(input.key.prefix)
+              ? freeze({ kind: 'prefix' as const, prefix: input.key.prefix })
+              : isString(input?.id)
+                ? input.id
+                : 'property';
+        const target = isEl
+          ? ({
+              kind: 'type',
+              type: isString(input.type)
+                ? input.type
+                : isString(input.id)
+                  ? input.id
+                  : '',
+            } satisfies SchemaTarget)
+          : (input?.target ?? null);
         return freeze({
-          id: isString(input?.id)
-            ? input.id
-            : computeSchemaPropertyId({
-                key,
-                placement,
-                target: input?.target ?? null,
-              }),
+          id:
+            !isEl && isString(input?.id)
+              ? input.id
+              : computeSchemaPropertyId({ key, placement, target }),
           key,
           kind: 'schema-property' as const,
           placement,

@@ -7,16 +7,8 @@ import {
   useLayoutEffect,
 } from 'react';
 
-import type { NodeKey } from '../../../core';
+import type { PagedFlowIndex } from '../../../features/footnote';
 import type {
-  PagedFlowBlockHint,
-  PagedFlowIndex,
-} from '../../../features/footnote';
-import type {
-  LayoutIntrospector,
-  PageBlockLocation,
-  PageFlowMarker,
-  PageFlowSnapshot,
   PageFlowSource,
   PageInsertionBudget,
   PageLayoutPage,
@@ -28,29 +20,36 @@ import type {
   PageSettingsSource,
   ResolvedPageMetrics,
 } from '../../../pagination';
+import type {
+  DesiredTableMirrors as HeadlessDesiredTableMirrors,
+  InternalLayoutIntrospector,
+  MeasuredTableMeta as HeadlessMeasuredTableMeta,
+  ReactLayoutIntrospector,
+} from '../../../pagination/flow-types';
 import type { ViewportRect } from '../../../react/primitives';
 
-/** Layout introspector accepting string or NodeKey block lookups in React. */
-export type ReactLayoutIntrospector = Omit<
-  LayoutIntrospector,
-  'getPageOfBlock'
-> &
-  Readonly<{
-    getPageOfBlock: (key: NodeKey | string) => PageBlockLocation | null;
-  }>;
-
-/** Configurable defaults for `PaginationPlugin` via `.configure({ initialState })`. */
-export type PaginationState = Readonly<{
-  enabled: boolean;
-  page: PageSettings;
-  pageGap: number;
-}>;
-
-/** Per-view presentation overrides for `PaginationPlugin`. */
-export type PaginationViewState = {
-  enabled: boolean | null;
-  pageGap: number | null;
-};
+export {
+  type BlockFlowHints,
+  type BlockMargins,
+  type FlowBlockItem,
+  GET_NULL,
+  GET_ZERO,
+  type InternalLayoutIntrospector,
+  MAX_CONVERGENCE_PASSES,
+  MAX_INCREMENTAL_DIRTY_INDICES,
+  NOOP,
+  NOOP_SUBSCRIBE,
+  type NormalizedFlowSnapshot,
+  OBSERVED_VIEWPORT_BLOCK_OVERSCAN,
+  PAGE_OVERLAY_OVERSCAN,
+  type PageBreakEntry,
+  type PageSliceState,
+  type PaginationState,
+  type PaginationViewState,
+  type PendingPagedScrollTo,
+  type ReactLayoutIntrospector,
+  type ScrollWindowMetrics,
+} from '../../../pagination/flow-types';
 
 /** Rendered margin thickness on each side of a page in viewport CSS pixels. */
 export type PageBoxMargins = Readonly<{
@@ -205,12 +204,6 @@ export type UseVisiblePageNumberOptions = Readonly<{
   enabled?: boolean;
 }>;
 
-export type InternalLayoutIntrospector = ReactLayoutIntrospector &
-  Readonly<{
-    _blockToPage: ReadonlyMap<string, PageBlockLocation>;
-    _markersByPageAndKind: ReadonlyMap<string, readonly string[]>;
-  }>;
-
 export type RowBreakStore = {
   clearAll: () => boolean;
   get: (key: string) => number;
@@ -220,105 +213,15 @@ export type RowBreakStore = {
   subscribe: (key: string, listener: () => void) => () => void;
 };
 
-export type DesiredBreakRowMirrors = Readonly<{
-  breakRowEl: HTMLTableRowElement;
-  repeatHeaderCount: number;
-}>;
+export type DesiredTableMirrors = HeadlessDesiredTableMirrors<
+  HTMLTableElement,
+  HTMLTableRowElement
+>;
 
-export type DesiredTableMirrors = Readonly<{
-  breakRows: readonly DesiredBreakRowMirrors[];
-  sourceHeaderRows: readonly HTMLTableRowElement[];
-  table: HTMLTableElement;
-}>;
-
-export type BlockFlowHints = Readonly<{
-  keepLinesTogether?: boolean;
-  keepWithNext?: boolean;
-  pageBreakBefore?: boolean;
-}>;
-
-export type BlockMargins = Readonly<{
-  marginBottom: number;
-  marginTop: number;
-}>;
-
-export type PendingPagedScrollTo = {
-  align: 'auto' | 'center' | 'end' | 'start';
-  attemptsRemaining: number;
-  index: number;
-  key: string;
-  scrollMarginTop: number;
-};
-
-export type ScrollWindowMetrics = Readonly<{
-  scrollTop: number;
-  viewportHeight: number;
-}>;
-
-export type MeasuredTableMeta = Readonly<{
-  firstGroupHeight: number;
-  firstRowOffset: number;
-  groupStartRow: readonly number[];
-  naturalHeight: number;
-  pinnedHeaderRowCount: number;
-  pinnedOpeningHeight: number;
-  rowElements: readonly HTMLTableRowElement[];
-  rowHeights: readonly number[];
-  rowIndexByKey: ReadonlyMap<string, number>;
-  rowKeys: ReadonlyArray<string | null>;
-  table: HTMLTableElement;
-  trailingPadding: number;
-}>;
-
-export type FlowBlockFootnote = Readonly<{
-  height: number;
-  id: string;
-}>;
-
-export type FlowBlockItem = BlockFlowHints & {
-  collapsedMarginTop: number;
-  footnotes?: readonly FlowBlockFootnote[];
-  height: number;
-  key: string;
-  splittable?: boolean;
-  trailingPadding?: number;
-};
-
-export type PageBreakEntry = Readonly<{
-  appliedMarginTop: number;
-  extraPush: number;
-  index: number;
-  key: string;
-  pageIndex: number;
-}>;
-
-export type PageSliceState = {
-  blockEndPages: number[];
-  blockPages: number[];
-  blockTops: number[];
-  breaksByKey: Map<string, PageBreakEntry>;
-  collapsedMargins: number[];
-  flowFlags: number[];
-  heights: number[];
-  keys: string[];
-  pages: PageLayoutPage[];
-  placedInsertionPages: Map<string, number>;
-  trailingPaddings: number[];
-};
-
-export type NormalizedFlowCitation = Readonly<{
-  definitionKey: string;
-  height?: number;
-  id: string;
-}>;
-
-export type NormalizedFlowSnapshot = Readonly<{
-  blockFootnotes: ReadonlyMap<string, readonly NormalizedFlowCitation[]>;
-  blockHints: ReadonlyMap<string, PagedFlowBlockHint>;
-  footnoteDefinitionKeys: ReadonlySet<string>;
-  legacyFootnotes?: PageFlowSnapshot['footnotes'];
-  markers: readonly PageFlowMarker[];
-}>;
+export type MeasuredTableMeta = HeadlessMeasuredTableMeta<
+  HTMLTableElement,
+  HTMLTableRowElement
+>;
 
 export interface ComputedPaginationModel {
   readonly enabled: boolean;
@@ -330,18 +233,6 @@ export interface ComputedPaginationModel {
   readonly surfaceRef: RefObject<HTMLDivElement | null>;
   readonly visiblePageNumber: number;
 }
-
-export const EPSILON = 0.5;
-export const MAX_CONVERGENCE_PASSES = 3;
-export const MAX_INCREMENTAL_DIRTY_INDICES = 256;
-export const OBSERVED_VIEWPORT_BLOCK_OVERSCAN = 48;
-export const PAGE_OVERLAY_OVERSCAN = 2;
-export const PAGE_OVERLAY_WINDOW_THRESHOLD = 24;
-
-export const NOOP = () => {};
-export const NOOP_SUBSCRIBE = () => NOOP;
-export const GET_ZERO = () => 0;
-export const GET_NULL = () => null;
 
 export const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;

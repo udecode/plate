@@ -1,6 +1,8 @@
 // Keep nominal references out of serialized schema contracts and fingerprints.
 type LowerTarget = (resolve: (source: unknown) => string | undefined) => object;
-export const targetResolvers = new WeakMap<object, LowerTarget>();
+export const targetResolvers =
+  /*#__PURE__*/
+  new WeakMap<object, LowerTarget>();
 export const TARGET_LOWER_SYMBOL =
   /*#__PURE__*/
   Symbol.for('platejs.targetLower');

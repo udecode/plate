@@ -1,3 +1,4 @@
+import { getOrInit } from '../core/plugin-utils';
 import {
   createViewportRect,
   cutViewportRect,
@@ -54,27 +55,22 @@ export interface BindGeometryDOMObserversOptions {
 }
 
 const NOOP = () => {};
-
 let activeFrameReadCache: GeometryFrameReadCache | null = null;
 
-function createGeometryFrameReadCache(): GeometryFrameReadCache {
-  return {
-    boundingRects: new Map(),
-    clipResults: new Map(),
-    containerFrames: new Map(),
-  };
-}
-
-export function getActiveGeometryFrameReadCache(): GeometryFrameReadCache | null {
-  return activeFrameReadCache;
-}
+export const getActiveGeometryFrameReadCache =
+  (): GeometryFrameReadCache | null => activeFrameReadCache;
 
 export function withGeometryFrameReadCache<T>(
   fn: (cache: GeometryFrameReadCache) => T,
   existing?: GeometryFrameReadCache | null
 ): T {
   const prev = activeFrameReadCache;
-  const cache = existing ?? prev ?? createGeometryFrameReadCache();
+  const cache = existing ??
+    prev ?? {
+      boundingRects: new Map(),
+      clipResults: new Map(),
+      containerFrames: new Map(),
+    };
   activeFrameReadCache = cache;
   try {
     return fn(cache);
@@ -83,19 +79,17 @@ export function withGeometryFrameReadCache<T>(
   }
 }
 
-export function readElementBoundingRect(
+export const readElementBoundingRect = (
   element: Element,
   cache?: GeometryFrameReadCache | null
-): DOMRectReadOnly {
+): DOMRectReadOnly => {
   const resolved = cache ?? activeFrameReadCache;
-  if (!resolved) return element.getBoundingClientRect();
-  let rect = resolved.boundingRects.get(element);
-  if (!rect) {
-    rect = element.getBoundingClientRect();
-    resolved.boundingRects.set(element, rect);
-  }
-  return rect;
-}
+  return resolved
+    ? getOrInit(resolved.boundingRects, element, () =>
+        element.getBoundingClientRect()
+      )
+    : element.getBoundingClientRect();
+};
 
 export function cutViewportRects(
   rects: Iterable<ViewportBoxLike>,
@@ -113,24 +107,20 @@ export function unionViewportRects(
   rects: readonly ViewportRect[]
 ): ViewportRect | null {
   if (!rects.length) return null;
-  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const r of rects) {
-    left = Math.min(left, r.left);
-    top = Math.min(top, r.top);
-    right = Math.max(right, r.right);
-    bottom = Math.max(bottom, r.bottom);
+  let [l, t, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const x of rects) {
+    l = Math.min(l, x.left);
+    t = Math.min(t, x.top);
+    r = Math.max(r, x.right);
+    b = Math.max(b, x.bottom);
   }
-  return createViewportRect(left, top, right, bottom);
+  return createViewportRect(l, t, r, b);
 }
 
 /** Projects a viewport rectangle into coordinates relative to a container element. */
 export function projectViewportRectToContainer(
-  rect: {
-    readonly bottom: number;
+  rect: ViewportBoxLike & {
     readonly height: number;
-    readonly left: number;
-    readonly right: number;
-    readonly top: number;
     readonly width: number;
     readonly x?: number;
     readonly y?: number;
@@ -144,12 +134,11 @@ export function projectViewportRectToContainer(
     readonly top: number;
   }
 ): ViewportRect {
-  const originLeft = container.paddingOriginLeft ?? container.left;
-  const originTop = container.paddingOriginTop ?? container.top;
   const sx = container.scaleX && container.scaleX > 0 ? container.scaleX : 1;
   const sy = container.scaleY && container.scaleY > 0 ? container.scaleY : 1;
-  const left = (rect.left - originLeft) / sx;
-  const top = (rect.top - originTop) / sy;
+  const left =
+    (rect.left - (container.paddingOriginLeft ?? container.left)) / sx;
+  const top = (rect.top - (container.paddingOriginTop ?? container.top)) / sy;
   return createViewportRect(
     left,
     top,
@@ -158,22 +147,19 @@ export function projectViewportRectToContainer(
   );
 }
 
-export function viewportRectEqual(
+export const viewportRectEqual = (
   a: ViewportRect | null,
   b: ViewportRect | null
-): boolean {
-  return (
-    a === b ||
-    (a !== null &&
-      b !== null &&
-      a.left === b.left &&
-      a.top === b.top &&
-      a.right === b.right &&
-      a.bottom === b.bottom &&
-      a.width === b.width &&
-      a.height === b.height)
-  );
-}
+): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.left === b.left &&
+    a.top === b.top &&
+    a.right === b.right &&
+    a.bottom === b.bottom &&
+    a.width === b.width &&
+    a.height === b.height);
 
 export const viewportRectListEqual = (
   a: readonly ViewportRect[],
@@ -186,45 +172,43 @@ export const viewportRectListEqual = (
 export function getOwnerWindow(
   node?: Node | null
 ): (Window & typeof globalThis) | null {
-  if (node) {
-    const doc = node.nodeType === 9 ? (node as Document) : node.ownerDocument;
-    if (doc?.defaultView) return doc.defaultView;
-  }
-  return typeof window === 'undefined' ? null : window;
+  const doc = node
+    ? node.nodeType === 9
+      ? (node as Document)
+      : node.ownerDocument
+    : null;
+  return doc?.defaultView ?? (typeof window === 'undefined' ? null : window);
 }
 
 export function isHTMLElementNode(
   node: unknown,
   view?: (Window & typeof globalThis) | null
 ): node is HTMLElement {
-  if (!node || typeof node !== 'object') return false;
-  const candidate = node as Node;
-  if (candidate.nodeType !== 1) return false;
-  const HtmlElementCtor = (view ?? candidate.ownerDocument?.defaultView ?? null)
-    ?.HTMLElement;
-  if (typeof HtmlElementCtor === 'function') {
-    return candidate instanceof HtmlElementCtor;
+  if (!node || typeof node !== 'object' || (node as Node).nodeType !== 1) {
+    return false;
   }
-  return typeof HTMLElement === 'undefined'
-    ? true
-    : candidate instanceof HTMLElement;
+  const Ctor = (view ?? (node as Node).ownerDocument?.defaultView ?? null)
+    ?.HTMLElement;
+  return typeof Ctor === 'function'
+    ? node instanceof Ctor
+    : typeof HTMLElement === 'undefined' || node instanceof HTMLElement;
 }
 
 function collectFlatTreeShadowRoots(
   elements: Iterable<Element | null | undefined>
 ): Set<ShadowRoot> {
-  const shadowRoots = new Set<ShadowRoot>();
+  const out = new Set<ShadowRoot>();
   for (const start of elements) {
-    let cur: Element | null = start ?? null;
-    while (cur) {
-      const rootNode = cur.getRootNode();
-      if (rootNode && rootNode.nodeType === 11 && 'host' in rootNode) {
-        shadowRoots.add(rootNode as ShadowRoot);
-      }
-      cur = getFlatTreeParentElement(cur);
+    for (
+      let cur: Element | null = start ?? null;
+      cur;
+      cur = getFlatTreeParentElement(cur)
+    ) {
+      const rn = cur.getRootNode();
+      if (rn?.nodeType === 11 && 'host' in rn) out.add(rn as ShadowRoot);
     }
   }
-  return shadowRoots;
+  return out;
 }
 
 export function readElementClipResult(
@@ -238,18 +222,16 @@ export function readElementClipResult(
   const checkVis = checkHidden && options?.checkVisibilityHidden !== false;
   const fallbackEl = Boolean(options?.fallbackToElementRectOnZeroViewport);
   const flags =
-    (includeSelf ? 1 : 0) |
-    (checkHidden ? 2 : 0) |
-    (checkVis ? 4 : 0) |
-    (fallbackEl ? 8 : 0);
-
+    Number(includeSelf) |
+    (Number(checkHidden) << 1) |
+    (Number(checkVis) << 2) |
+    (Number(fallbackEl) << 3);
   const cached = cache?.clipResults.get(element);
-  if (cached && cached.flags === flags) return cached.result;
+  if (cached?.flags === flags) return cached.result;
 
   const doc = element.ownerDocument;
   const win = doc?.defaultView;
   let result: ElementClipResult;
-
   if (!win || typeof win.getComputedStyle !== 'function') {
     result = fallbackEl
       ? {
@@ -266,15 +248,14 @@ export function readElementClipResult(
       const rawW = docEl?.clientWidth ?? 0;
       const rawH = docEl?.clientHeight ?? 0;
       const unmockedZero =
-        rawW === 0 &&
-        rawH === 0 &&
+        !rawW &&
+        !rawH &&
         (!docEl ||
           (!Object.hasOwn(docEl, 'clientWidth') &&
             !Object.hasOwn(docEl, 'clientHeight')));
       const vw = unmockedZero ? win.innerWidth : rawW;
       const vh = unmockedZero ? win.innerHeight : rawH;
-
-      if (!fallbackEl && unmockedZero && boxes.length === 0 && !vw && !vh) {
+      if (!fallbackEl && unmockedZero && !boxes.length && !vw && !vh) {
         result = { kind: 'unbounded' };
       } else {
         const elRect =
@@ -295,24 +276,22 @@ export function readElementClipResult(
       }
     }
   }
-
   cache?.clipResults.set(element, { flags, result });
   return result;
 }
 
-export function readElementClipRect(
+export const readElementClipRect = (
   element: HTMLElement | null | undefined,
   options?: ReadElementClipOptions
-): ViewportRect | null {
+): ViewportRect | null => {
   const result = readElementClipResult(element, options);
   return result.kind === 'bounded' ? result.clipRect : null;
-}
+};
 
 type SharedWindowRafQueue = {
   readonly callbacks: Set<() => void>;
   rafId: number | null;
 };
-
 const sharedWindowRafQueues =
   /*#__PURE__*/
   new WeakMap<Window, SharedWindowRafQueue>();
@@ -325,21 +304,17 @@ export function scheduleOwnerWindowRaf(
     withGeometryFrameReadCache(() => cb());
     return NOOP;
   }
-  let queue = sharedWindowRafQueues.get(win);
-  if (!queue) {
-    queue = { callbacks: new Set(), rafId: null };
-    sharedWindowRafQueues.set(win, queue);
-  }
+  const queue = getOrInit(sharedWindowRafQueues, win, () => ({
+    callbacks: new Set<() => void>(),
+    rafId: null,
+  }));
   queue.callbacks.add(cb);
   if (queue.rafId === null) {
-    const activeQueue = queue;
-    activeQueue.rafId = win.requestAnimationFrame(() => {
-      activeQueue.rafId = null;
-      const batch = [...activeQueue.callbacks];
-      activeQueue.callbacks.clear();
-      withGeometryFrameReadCache(() => {
-        for (const fn of batch) fn();
-      });
+    queue.rafId = win.requestAnimationFrame(() => {
+      queue.rafId = null;
+      const batch = [...queue.callbacks];
+      queue.callbacks.clear();
+      withGeometryFrameReadCache(() => batch.forEach((fn) => fn()));
     });
   }
   return () => cancelOwnerWindowRaf(win, cb);
@@ -349,11 +324,10 @@ export function cancelOwnerWindowRaf(
   win: Window | null | undefined,
   cb: () => void
 ): void {
-  if (!win) return;
-  const queue = sharedWindowRafQueues.get(win);
+  const queue = win && sharedWindowRafQueues.get(win);
   if (!queue) return;
   queue.callbacks.delete(cb);
-  if (queue.callbacks.size === 0 && queue.rafId !== null) {
+  if (!queue.callbacks.size && queue.rafId !== null) {
     win.cancelAnimationFrame?.(queue.rafId);
     queue.rafId = null;
   }
@@ -400,7 +374,7 @@ export function bindGeometryDOMObservers({
   const notify = () => {
     if (!disposed) onChange();
   };
-  const notifySelection = () => {
+  const notifySel = () => {
     if (!disposed) (onSelectionChange ?? onChange)();
   };
   const disposeAll = () => {
@@ -411,7 +385,7 @@ export function bindGeometryDOMObservers({
   };
   if (!seed) {
     if (!includeSelection || !fallbackDocument) return NOOP;
-    listen(fallbackDocument, 'selectionchange', notifySelection);
+    listen(fallbackDocument, 'selectionchange', notifySel);
     return disposeAll;
   }
   const doc = seed.ownerDocument;
@@ -432,7 +406,6 @@ export function bindGeometryDOMObservers({
   if (resizeTargets.size) {
     cleanups.push(observeElementResizeSet(resizeTargets, notify));
   }
-
   if (includeMutations && win?.MutationObserver) {
     const mo = new win.MutationObserver(notify);
     if (editable) {
@@ -443,14 +416,14 @@ export function bindGeometryDOMObservers({
         subtree: true,
       });
     }
-    const ancestorSeen = new Set<Element>();
+    const seen = new Set<Element>();
     for (
       let anc: Element | null = container ?? editable, depth = 0;
       anc && anc !== doc.body && anc !== doc.documentElement && depth < 16;
       anc = getFlatTreeParentElement(anc), depth += 1
     ) {
-      if (anc !== editable && !ancestorSeen.has(anc)) {
-        ancestorSeen.add(anc);
+      if (anc !== editable && !seen.has(anc)) {
+        seen.add(anc);
         mo.observe(anc, {
           attributeFilter: ['class', 'style'],
           attributes: true,
@@ -462,7 +435,7 @@ export function bindGeometryDOMObservers({
 
   listen(doc, 'scroll', notify, { capture: true, passive: true });
   listen(doc, 'load', notify, true);
-  if (includeSelection) listen(doc, 'selectionchange', notifySelection);
+  if (includeSelection) listen(doc, 'selectionchange', notifySel);
   listen(win, 'resize', notify, { passive: true });
   listen(win?.visualViewport, 'resize', notify, { passive: true });
   listen(win?.visualViewport, 'scroll', notify, { passive: true });

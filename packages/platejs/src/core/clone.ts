@@ -9,6 +9,15 @@ import type {
 } from './types';
 import { isElementNode, isTextNode } from './types';
 
+const {
+  entries: objEntries,
+  freeze,
+  fromEntries,
+  getPrototypeOf,
+  hasOwn,
+  keys: objKeys,
+} = Object;
+
 /** Property names blocked during cloning to prevent prototype pollution. */
 export const UNSAFE_OBJECT_KEYS: ReadonlySet<string> =
   /*#__PURE__*/
@@ -36,33 +45,16 @@ export function createNullProtoRecord<T>(): Record<string, T> {
 export const getOwn = <T>(
   rec: Readonly<Record<string, T>> | undefined,
   key: string
-): T | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
-
-const TYPED_ARRAY_PROTO =
-  /*#__PURE__*/
-  Object.getPrototypeOf(Uint8Array.prototype) as object;
+): T | undefined => (rec && hasOwn(rec, key) ? rec[key] : undefined);
 
 const objectTag = (value: object) => Object.prototype.toString.call(value);
 
-const VIEW_CTORS: Readonly<
-  Record<string, new (b: ArrayBufferLike) => ArrayBufferView>
-> = {
-  BigInt64Array,
-  BigUint64Array,
-  DataView,
-  Float32Array,
-  Float64Array,
-  Int16Array,
-  Int32Array,
-  Int8Array,
-  Uint16Array,
-  Uint32Array,
-  Uint8ClampedArray,
-};
-
 function cloneArrayBufferView(view: ArrayBufferView): ArrayBufferView {
   const name = objectTag(view).slice(8, -1);
-  const proto = name === 'DataView' ? DataView.prototype : TYPED_ARRAY_PROTO;
+  const proto =
+    name === 'DataView'
+      ? DataView.prototype
+      : (getPrototypeOf(Uint8Array.prototype) as object);
   const read = <K extends keyof ArrayBufferView>(key: K): ArrayBufferView[K] =>
     Object.getOwnPropertyDescriptor(proto, key)?.get?.call(view) ?? view[key];
   const byteOffset = read('byteOffset');
@@ -79,7 +71,14 @@ function cloneArrayBufferView(view: ArrayBufferView): ArrayBufferView {
     }
   ).Buffer;
   if (NodeBuffer?.isBuffer(view)) return NodeBuffer.from(sliced);
-  return new (getOwn(VIEW_CTORS, name) ?? Uint8Array)(sliced);
+  if (name === 'DataView') return new DataView(sliced);
+  const ctor = (getPrototypeOf(view) as { constructor?: unknown } | null)
+    ?.constructor;
+  return new (
+    typeof ctor === 'function' && ctor.name === name
+      ? (ctor as new (b: ArrayBufferLike) => ArrayBufferView)
+      : Uint8Array
+  )(sliced);
 }
 
 function cloneInternal<T>(
@@ -121,34 +120,32 @@ function cloneInternal<T>(
     for (let i = 0; i < value.length; i += 1) {
       out[i] = cloneInternal(value[i], seen, state);
     }
-    if (state === 'snapshot') Object.freeze(out);
-    return out as unknown as T;
+    return (state === 'snapshot' ? freeze(out) : out) as unknown as T;
   }
   const src = value as Record<string, unknown>;
-  const proto = Object.getPrototypeOf(src);
+  const proto = getPrototypeOf(src);
   const isNullProto = proto === null;
-  if (state && !isNullProto && proto !== Object.prototype) {
-    return value;
-  }
+  if (state && !isNullProto && proto !== Object.prototype) return value;
   const dst: Record<string, unknown> = isNullProto
-    ? (Object.create(null) as Record<string, unknown>)
+    ? createNullProtoRecord()
     : {};
   seen.set(obj, dst);
-  for (const key of Object.keys(src)) {
+  for (const key of objKeys(src)) {
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       continue;
     }
     if (!state && !isNullProto && !isSafeObjectKey(key)) continue;
     dst[key] = cloneInternal(src[key], seen, state);
   }
-  return (state === 'snapshot' ? Object.freeze(dst) : dst) as T;
+  return (state === 'snapshot' ? freeze(dst) : dst) as T;
 }
 
 // Hermes-safe deep value clone preserving Date, RegExp, Set, Map, ArrayBuffer, typed arrays, null-proto, and cycles.
 /** Deeply clones document values and built-in collections without mutating inputs. */
 export function cloneValue<T>(value: T): T {
-  if (value === null || typeof value !== 'object') return value;
-  return cloneInternal(value, new WeakMap<object, unknown>());
+  return value === null || typeof value !== 'object'
+    ? value
+    : cloneInternal(value, new WeakMap<object, unknown>());
 }
 
 // Record IDs are opaque data, including names inherited from Object.prototype.
@@ -157,17 +154,14 @@ type Records = NonNullable<DocumentValue['records']>;
 export function cloneRecordSet(rows: Records[string]): Records[string] {
   return (
     rows &&
-    Object.fromEntries(
-      Object.entries(rows).map(([id, row]) => [id, cloneValue(row)])
-    )
+    fromEntries(objEntries(rows).map(([id, row]) => [id, cloneValue(row)]))
   );
 }
 
 export function cloneRecords(records: Records) {
   const copy = createNullProtoRecord<(typeof records)[string]>();
-  for (const [name, rows] of Object.entries(records)) {
-    if (!isSafeObjectKey(name)) continue;
-    copy[name] = cloneRecordSet(rows);
+  for (const [name, rows] of objEntries(records)) {
+    if (isSafeObjectKey(name)) copy[name] = cloneRecordSet(rows);
   }
   return copy;
 }
@@ -254,12 +248,10 @@ function sameInternal(
   }
   const aRec = a as Record<string, unknown>;
   const bRec = b as Record<string, unknown>;
-  const aKeys = Object.keys(aRec);
+  const aKeys = objKeys(aRec);
   return (
-    aKeys.length === Object.keys(bRec).length &&
-    aKeys.every(
-      (k) => Object.hasOwn(bRec, k) && sameInternal(aRec[k], bRec[k], seen)
-    )
+    aKeys.length === objKeys(bRec).length &&
+    aKeys.every((k) => hasOwn(bRec, k) && sameInternal(aRec[k], bRec[k], seen))
   );
 }
 
@@ -359,11 +351,11 @@ export function assertSafeValueGraph(
       for (const item of cur) walk(item, depth + 1);
       return;
     }
-    const proto = Object.getPrototypeOf(cur) as unknown;
+    const proto = getPrototypeOf(cur) as unknown;
     if (proto !== Object.prototype && proto !== null) {
       failErr(`Invalid ${label}: non-plain object value is forbidden`);
     }
-    for (const key of Object.keys(cur)) {
+    for (const key of objKeys(cur)) {
       if (!isSafeObjectKey(key)) {
         failErr(`Forbidden unsafe key "${key}" in ${label}`);
       }
@@ -527,12 +519,12 @@ export function getPlainText(nodes: readonly Descendant[]): string {
 export function hasSameLeafMarks(a: Descendant, b: Descendant): boolean {
   if (!isTextNode(a) || !isTextNode(b)) return false;
   let aCount = 0;
-  for (const k of Object.keys(a)) {
+  for (const k of objKeys(a)) {
     if (k === 'text' || a[k] === undefined) continue;
     aCount += 1;
-    if (!Object.hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
+    if (!hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
   }
-  for (const k of Object.keys(b)) {
+  for (const k of objKeys(b)) {
     if (k !== 'text' && b[k] !== undefined) aCount -= 1;
   }
   return aCount === 0;

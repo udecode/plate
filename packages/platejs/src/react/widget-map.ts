@@ -11,22 +11,16 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { jsx } from 'react/jsx-runtime';
-
-import { renderViewMarkup } from '#react-markup-source';
 
 import {
-  childrenGet,
   type CompiledPlugins,
   type CompiledSchema,
   componentFacet,
-  type Descendant,
   type Editor,
   editOnlyFacet,
   type ElementNode,
   isElementNode,
   isTextNode,
-  type NodeKey,
   nodeGet,
   nodeKey,
   nodesPath,
@@ -45,7 +39,6 @@ import {
   sanitizeReactStyle,
   sanitizeUrlAttrValue,
 } from '../core/render-spec';
-import type { DOMSpec } from '../dom';
 import {
   ATTR_CE,
   ATTR_NODE,
@@ -63,7 +56,6 @@ import {
   clearWidgetContentDOMLogicalParent,
   collectNodeWrapperDescriptors,
   ElementProvider,
-  hasAnyNodeWrappers,
   isUnknownPreservedElement,
   isValidReactComponent,
   linkWidgetContentDOM,
@@ -129,20 +121,16 @@ const moveWithSel = (p: Node, el: HTMLElement, before?: ChildNode | null) => {
   if (sv && s && sv[0].isConnected && sv[2].isConnected) {
     const a = doc.activeElement;
     if (isIdleEl(a, doc) || a?.contains(sv[0]) || (a && el.contains(a))) {
-      writeDOMSelectionPoints(s, sv[0], sv[1], sv[2], sv[3], {
-        collapseWhenEqual: true,
-        doc,
-      });
+      writeDOMSelectionPoints(s, ...sv, { collapseWhenEqual: true, doc });
     }
   }
 };
 
 function mountHole(
   h: HTMLSpanElement,
-  dom: HTMLElement | null,
+  t: LogicalHost | null,
   readOnly?: boolean
 ): (() => void) | undefined {
-  const t: LogicalHost | null = dom;
   if (!t || t.contains(h)) return undefined;
   const prevParent = t.parentNode;
   const prevNext = t.nextSibling;
@@ -165,24 +153,19 @@ function mountHole(
       const lim = portal ?? h;
       for (
         let c = t.parentElement;
-        c && c !== lim.parentElement;
-        c = c.parentElement
+        c &&
+        c !== lim.parentElement &&
+        !hasAttr(c, 'data-editor-root') &&
+        getAttr(c, 'data-editor-void') !== 'true';
+        c = c === lim ? null : c.parentElement
       ) {
-        if (
-          hasAttr(c, 'data-editor-root') ||
-          getAttr(c, 'data-editor-void') === 'true'
-        ) {
-          break;
-        }
-        if (getAttr(c, ATTR_CE) === 'false') {
-          c.removeAttribute(ATTR_CE);
-          for (const ch of c.children) {
-            if (ch !== t && !ch.contains(t) && !hasAttr(ch, ATTR_CE)) {
-              ch.setAttribute(ATTR_CE, 'false');
-            }
+        if (getAttr(c, ATTR_CE) !== 'false') continue;
+        c.removeAttribute(ATTR_CE);
+        for (const ch of c.children) {
+          if (ch !== t && !ch.contains(t) && !hasAttr(ch, ATTR_CE)) {
+            ch.setAttribute(ATTR_CE, 'false');
           }
         }
-        if (c === lim) break;
       }
     }
   }
@@ -200,53 +183,16 @@ function ConfiguredContentHole({
   readonly dom: HTMLElement | null;
   readonly readOnly?: boolean;
 }): ReactElement {
-  const ref = useCallback(
-    (h: HTMLSpanElement | null) =>
-      h ? mountHole(h, dom, readOnly) : undefined,
-    [dom, readOnly]
-  );
   return createElement('span', {
     'data-editor-content-host': 'true',
-    ref,
+    ref: useCallback(
+      (h: HTMLSpanElement | null) =>
+        h ? mountHole(h, dom, readOnly) : undefined,
+      [dom, readOnly]
+    ),
     style: { display: 'contents' },
   });
 }
-
-const createPathTracker = (init: Path) => {
-  let cur = init;
-  let obs = 0;
-  return {
-    r: (
-      ed: Editor,
-      n: ElementNode,
-      nk: NodeKey,
-      r: string | undefined,
-      fb: Path
-    ) => {
-      obs = 1;
-      return nodeKey(ed, cur, r) === nk
-        ? cur
-        : (cur = resolveNodePath(ed, n, nk, r) ?? fb);
-    },
-    s: (
-      ed: Editor,
-      n: ElementNode,
-      nk: NodeKey,
-      r: string | undefined,
-      np: Path,
-      cb: () => void
-    ) => {
-      cur = np;
-      return ed.subscribe(() => {
-        const nx = obs ? resolveNodePath(ed, n, nk, r) : null;
-        if (nx && !pathEquals(cur, nx)) {
-          cur = nx;
-          cb();
-        }
-      });
-    },
-  };
-};
 
 type AnyRef = ((node: unknown) => (() => void) | void) | { current: unknown };
 const REF_CACHE =
@@ -261,21 +207,23 @@ const composeRefs = (a: AnyRef, b: AnyRef) =>
     () => (n: unknown) => {
       const ra = assignRef(a, n);
       const rb = assignRef(b, n);
-      return isFunction(ra) || isFunction(rb)
-        ? () => {
-            for (const [r, c] of [
-              [b, rb],
-              [a, ra],
-            ] as const) {
-              if (isFunction(c)) c();
-              else assignRef(r, null);
-            }
-          }
-        : undefined;
+      if (isFunction(ra) || isFunction(rb)) {
+        return () => {
+          if (isFunction(rb)) rb();
+          else assignRef(b, null);
+          if (isFunction(ra)) ra();
+          else assignRef(a, null);
+        };
+      }
+      return undefined;
     }
   );
 
-const mergeAttr = (t: Record<string, unknown>, k: string, v: unknown): void => {
+export const mergeAttr = (
+  t: Record<string, unknown>,
+  k: string,
+  v: unknown
+): void => {
   if (v === undefined) return;
   const lower = k.toLowerCase();
   if (
@@ -309,6 +257,9 @@ export const mergeNodeAttrs = (
     for (const [k, v] of Object.entries(extra)) mergeAttr(t, k, v);
   }
 };
+
+const eoOf = (plugins: CompiledPlugins, ro: boolean) =>
+  ro ? plugins.getFacet(editOnlyFacet) : undefined;
 
 const pluginInfo = (editor: Editor, key: string) => {
   const { plugins } = editor.state;
@@ -358,7 +309,7 @@ export const hasMatchingNodeWrapper = (
     })
   );
 
-export function StableNodeWrapperProxy({
+export const StableNodeWrapperProxy = ({
   impl,
   wrapperProps,
   ...extra
@@ -366,8 +317,8 @@ export function StableNodeWrapperProxy({
   readonly impl: (p: any) => ReactNode;
   readonly wrapperProps: Record<string, unknown>;
   readonly [key: string]: unknown;
-}): ReactNode {
-  return impl(
+}): ReactNode =>
+  impl(
     Object.defineProperties(
       {},
       {
@@ -376,7 +327,6 @@ export function StableNodeWrapperProxy({
       }
     )
   );
-}
 
 export const readRenderAttrs = (
   plugins: CompiledPlugins,
@@ -404,6 +354,42 @@ const makeSlots = (fn: () => ReactNode) => ({
   externalText: fn,
 });
 
+const createPathTracker = (init: Path) => {
+  let cur = init;
+  let obs = 0;
+  return {
+    r: (
+      ed: Editor,
+      n: ElementNode,
+      nk: any,
+      r: string | undefined,
+      fb: Path
+    ) => {
+      obs = 1;
+      return nodeKey(ed, cur, r) === nk
+        ? cur
+        : (cur = resolveNodePath(ed, n, nk, r) ?? fb);
+    },
+    s: (
+      ed: Editor,
+      n: ElementNode,
+      nk: any,
+      r: string | undefined,
+      np: Path,
+      cb: () => void
+    ) => {
+      cur = np;
+      return ed.subscribe(() => {
+        const nx = obs ? resolveNodePath(ed, n, nk, r) : null;
+        if (nx && !pathEquals(cur, nx)) {
+          cur = nx;
+          cb();
+        }
+      });
+    },
+  };
+};
+
 function ConfiguredElementHost({
   Target,
   props: { contentDOM, editor, node, nodeKey: nk },
@@ -420,7 +406,6 @@ function ConfiguredElementHost({
     () => pt.s(editor, node, nk, root, path, () => bump((v) => v + 1)),
     [editor, node, nk, path, pt, root]
   );
-  const readPath = () => pt.r(editor, node, nk, root, path);
   const { plugins, schema } = editor.state;
   const isVoid = schema.isVoid(node.type);
   const isInline = schema.isInline(node.type);
@@ -441,13 +426,11 @@ function ConfiguredElementHost({
     nodeKey: nk,
     nodeProps: attrs,
   };
-  const liveProps = <T extends Record<string, unknown>>(
-    extra: T
-  ): typeof base & { path: Path } & T =>
+  const liveProps = <T extends Record<string, unknown>>(extra: T) =>
     Object.defineProperty({ ...base, ...extra }, 'path', {
       configurable: true,
       enumerable: true,
-      get: readPath,
+      get: () => pt.r(editor, node, nk, root, path),
     }) as typeof base & { path: Path } & T;
   const wrapWith = (
     slotName: 'wrapNode' | 'wrapNodeChildren',
@@ -459,30 +442,25 @@ function ConfiguredElementHost({
     for (let i = descs.length - 1; i >= 0; i -= 1) {
       const d = descs[i];
       if (!matchesWrapperDesc(d, editor, node, path)) continue;
-      const Comp = d.component;
-      const k = `${slotName}-${d.pluginKey}-${i}`;
+      const key = `${slotName}-${d.pluginKey}-${i}`;
       const wp = liveProps({
         children: out,
         plugin: pluginInfo(editor, d.pluginKey),
         renderPath: path,
         slots,
       });
-      if (d.isFactory && isFunction(Comp)) {
-        const res = (Comp as (p: any) => unknown)(wp);
+      if (d.isFactory && isFunction(d.component)) {
+        const res = (d.component as (p: any) => unknown)(wp);
         out = isFunction(res)
-          ? jsx(
+          ? createElement(
               StableNodeWrapperProxy,
-              {
-                children: out,
-                impl: res as (p: any) => ReactNode,
-                wrapperProps: wp,
-              },
-              k
+              { impl: res as (p: any) => ReactNode, key, wrapperProps: wp },
+              out
             )
           : isValidElement(res)
             ? res
             : out;
-      } else out = jsx(Comp, wp, k);
+      } else out = createElement(d.component, { ...wp, key });
     }
     return out;
   };
@@ -513,7 +491,7 @@ function ConfiguredElementHost({
       );
   const slots = makeSlots(() => content);
   const body = Target
-    ? jsx(
+    ? createElement(
         Target,
         liveProps({
           children: content,
@@ -540,20 +518,17 @@ function ConfiguredElementHost({
   );
 }
 
-export function ConfiguredWrapWidget(
+export const ConfiguredWrapWidget = (
   props: WidgetComponentProps<any>
-): ReactElement {
-  return createElement(ConfiguredElementHost, { Target: null, props });
-}
+): ReactElement =>
+  createElement(ConfiguredElementHost, { Target: null, props });
 
 const adaptConfigured = (Target: ComponentType<any>) =>
   getOrInit(
     WIDGET_CACHE,
     Target as object,
-    () =>
-      function ConfiguredElementWidget(props: WidgetComponentProps<any>) {
-        return createElement(ConfiguredElementHost, { Target, props });
-      }
+    () => (props: WidgetComponentProps<any>) =>
+      createElement(ConfiguredElementHost, { Target, props })
   );
 
 export function subscribeConfiguredWrappers(
@@ -579,15 +554,29 @@ export function subscribeConfiguredWrappers(
     )) {
       if (seen.has(k)) continue;
       seen.add(k);
-      for (const get of [getPluginStore, getPluginViewStore]) {
-        onCleanup(get(editor, k).subscribe(run));
-      }
+      onCleanup(getPluginStore(editor, k).subscribe(run));
+      onCleanup(getPluginViewStore(editor, k).subscribe(run));
     }
   }
 }
 
-const eoOf = (plugins: CompiledPlugins, ro: boolean) =>
-  ro ? plugins.getFacet(editOnlyFacet) : undefined;
+const activeMark = (
+  leaf: Record<string, unknown>,
+  eo: ReadonlyMap<string, any> | undefined,
+  k: string
+) => leaf[k] != null && leaf[k] !== false && !(eo && editOnly(eo, k, 'render'));
+
+export const findLeafDom = (host: HTMLElement): HTMLElement | null => {
+  for (const list of [
+    host.querySelectorAll('[data-editor-leaf],[data-editor-zero-width]'),
+    host.children,
+  ]) {
+    for (const el of list) {
+      if (el instanceof HTMLElement && !isReactOwnedDomNode(el)) return el;
+    }
+  }
+  return null;
+};
 
 export function attachConfiguredMarks(
   kit: CompiledPlugins,
@@ -619,24 +608,6 @@ export function attachConfiguredMarks(
   );
 }
 
-const activeMark = (
-  leaf: Record<string, unknown>,
-  eo: ReadonlyMap<string, any> | undefined,
-  k: string
-) => leaf[k] != null && leaf[k] !== false && !(eo && editOnly(eo, k, 'render'));
-
-export const findLeafDom = (host: HTMLElement): HTMLElement | null => {
-  for (const list of [
-    host.querySelectorAll('[data-editor-leaf],[data-editor-zero-width]'),
-    host.children,
-  ]) {
-    for (const el of list) {
-      if (el instanceof HTMLElement && !isReactOwnedDomNode(el)) return el;
-    }
-  }
-  return null;
-};
-
 function ConfiguredMarkPortals({
   editor,
   markHostStore,
@@ -664,9 +635,9 @@ function ConfiguredMarkPortals({
     const key = host.dataset.editorNodeKey;
     const path = key ? nodesPath(editor, key, root) : null;
     const cur = path?.length ? nodeGet(editor, path, root) : null;
-    if (!cur || !isTextNode(cur) || !path || !key) return null;
-    const dom = findLeafDom(host);
-    if (!dom) return null;
+    const dom =
+      cur && isTextNode(cur) && path && key ? findLeafDom(host) : null;
+    if (!dom || !cur || !isTextNode(cur) || !path || !key) return null;
     let child: ReactNode = createElement(ConfiguredContentHole, {
       dom,
       readOnly,
@@ -802,8 +773,6 @@ export const buildSharedWidgetHookPreds = (
         p.registry?.hasRegistryComponent(editor, el, Boolean(p.unknownWidget))
       );
     },
-    renderWidgetStatic: (el: ElementNode, html: string) =>
-      getMap().get(el.type)?.renderStatic?.(el, html),
     isWidgetElement: (el: ElementNode, path: Path = [0]) => {
       const m = getMap();
       const { decos, hasPh, hasWrap, props: p } = getOpts();
@@ -837,66 +806,7 @@ export const buildSharedWidgetHookPreds = (
           !el.children.some(isElementNode))
       );
     },
+    renderWidgetStatic: (el: ElementNode, html: string) =>
+      getMap().get(el.type)?.renderStatic?.(el, html),
   };
 };
-
-export function renderInitialEditableHtml(
-  editor: Editor,
-  root: string | undefined,
-  domSpec: DOMSpec | undefined,
-  widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  hydrationKeys: Map<string, NodeKey>,
-  props: ResolvedViewProps,
-  readOnly: boolean,
-  decos: ReadonlySet<number> | undefined,
-  hasPh: boolean
-): { readonly __html: string } {
-  const predOpts: WidgetPredOpts = {
-    decos,
-    hasPh,
-    hasWrap: hasAnyNodeWrappers(editor),
-    props,
-  };
-  const rtDeco = domSpec?.decorateTextLeaf
-    ? undefined
-    : props.overlayHost?.createPlateRuntimeDecorateTextLeaf(editor, root);
-  const dynamic =
-    hasDynamicWidgetPreds(editor, predOpts) ||
-    Boolean(props.registry && widgetMap.has('table'));
-  const types =
-    !dynamic && widgetMap.size ? new Set(widgetMap.keys()) : undefined;
-  const preds = buildSharedWidgetHookPreds(
-    editor,
-    root,
-    () => widgetMap,
-    () => predOpts
-  );
-  const children = childrenGet(editor, root);
-  const tokens = new Map<Descendant, string>();
-  return {
-    __html: renderViewMarkup(
-      children,
-      0,
-      rtDeco ? { ...domSpec, decorateTextLeaf: rtDeco } : domSpec,
-      widgetMap.size || dynamic
-        ? {
-            ...preds,
-            externalTextLabels: props.externalTextLabels,
-            hasWidgets: () => true,
-            isWidgetElement: dynamic ? preds.isWidgetElement : undefined,
-            widgetTypes: () => types,
-          }
-        : undefined,
-      (n) =>
-        getOrInit(tokens, n, () => {
-          const t = `ssr-${tokens.size}`;
-          hydrationKeys.set(t, nodeKey(editor, n, root) ?? '0');
-          return t;
-        }),
-      editor.state.schema,
-      editor.state.plugins,
-      readOnly,
-      editor
-    ),
-  };
-}

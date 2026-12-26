@@ -4,7 +4,6 @@ import type {
   CommandOverrideHandler,
   CommandPluginNode,
 } from './command';
-import { editOnly } from './edit-only';
 import type { Editor } from './editor-types';
 import type {
   Facet,
@@ -15,13 +14,9 @@ import type {
 } from './facet';
 import {
   componentFacet,
-  domElementSpecFacet,
-  domLeafSpecFacet,
-  editOnlyFacet,
   keymapFacet,
   pluginStoreFacet,
   renderStaticFacet,
-  schemaFacet,
 } from './facets';
 import { compileKeymap, type KeymapEntry } from './keymap-compile';
 import {
@@ -31,6 +26,7 @@ import {
   EMPTY_COMPILED_PLUGINS,
   isPlugin,
   isPluginNode,
+  own,
   PLUGIN_NODE,
   PRECEDENCE_RANK,
   SET_PLUGINS_SYMBOL,
@@ -46,9 +42,6 @@ import {
 import { isPlainRecord } from './step-validate';
 
 export { type CompiledPlugins, isPlugin };
-
-const own = <T extends object>(v: T, value: string): T =>
-  Object.defineProperty(v, '__ownerKey', { value });
 
 type StatePatch<S> = Partial<S> | ((options?: any) => Partial<S>);
 type DefState<O> = [0] extends [1 & O] ? any : Record<string, unknown>;
@@ -386,7 +379,6 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
   let passOpts!: Map<string, Record<PropertyKey, unknown>>;
   let passCollision = '';
   let passOrder!: string[];
-  let leafOwners!: Map<unknown, string>;
   let structStableStreak = 0;
   for (let pass = 0; ; pass += 1) {
     facets.clear();
@@ -398,7 +390,6 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     const built = new Set<string>();
     passOrder = [];
     passCollision = '';
-    leafOwners = new Map();
     const noteCollision = (key: string) => {
       passCollision ||= key;
     };
@@ -407,15 +398,19 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       const kind = node[PLUGIN_NODE];
       if (kind === 'facet') {
         const f = node as FacetPluginNode;
-        if (f.facet === domLeafSpecFacet && currentKey) {
-          leafOwners.set(f.value, currentKey);
-        }
         const val =
           f.facet.name === 'platejs:dataTransferFormat' &&
           currentKey &&
           isObj(f.value)
             ? own({ ...f.value }, currentKey)
-            : f.value;
+            : f.facet.name === 'platejs:domLeafSpec' &&
+                currentKey &&
+                isFn(f.value)
+              ? own(
+                  (...a: any[]) => (f.value as (...x: any[]) => any)(...a),
+                  currentKey
+                )
+              : f.value;
         push(facets, f.facet, val, f.precedence);
       } else if (kind === 'command') {
         const c = node as CommandPluginNode;
@@ -546,140 +541,6 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     }
   }
 
-  const editOnlyMap = editOnlyFacet.combine(
-    sortBucket(facets.get(editOnlyFacet)) as readonly any[]
-  );
-  const rawLeafSpecs = facets.get(domLeafSpecFacet);
-  if (rawLeafSpecs) {
-    for (let i = 0; i < rawLeafSpecs.length; i += 1) {
-      const [rank, idx, rawFn] = rawLeafSpecs[i];
-      const ownerKey = leafOwners.get(rawFn);
-      if (!ownerKey || !isFn(rawFn)) continue;
-      rawLeafSpecs[i] = [
-        rank,
-        idx,
-        own((m: Record<string, unknown>, t: any, p: any, ro?: boolean) => {
-          if (ro && editOnly(editOnlyMap, ownerKey, 'render')) return {};
-          const r = (rawFn as (...a: any[]) => any)(m, t, p, ro);
-          return r?.tags?.length === 0 && (m[ownerKey] ?? false) !== false
-            ? {
-                ...r,
-                className: `editor-${ownerKey} ${r.className ?? ''}`.trim(),
-              }
-            : r;
-        }, ownerKey),
-      ];
-    }
-  }
-  const compEntries = sortBucket(facets.get(componentFacet)) as ReadonlyArray<{
-    readonly component: unknown;
-    readonly pluginKey: string;
-    readonly type: string;
-  }>;
-  if (compEntries.length) {
-    const elementTypes = new Set<string>(['paragraph', 'p']);
-    const keyToElType = new Map<string, string>();
-    const addType = (pk: unknown, nt: unknown) => {
-      if (isString(pk)) elementTypes.add(pk);
-      if (isString(nt)) {
-        elementTypes.add(nt);
-        if (isString(pk) && pk !== nt) keyToElType.set(pk, nt);
-      }
-    };
-    const empty = () => ({});
-    for (const s of sortBucket(facets.get(schemaFacet)) as ReadonlyArray<
-      Record<string, any>
-    >) {
-      if (s.kind === 'node') {
-        addType(s.pluginKey, s.node?.type);
-      } else if (s.kind === 'raw') {
-        let raw: Record<string, unknown> | undefined;
-        try {
-          raw = isFn(s.schema)
-            ? s.schema({
-                plugins: { blockContent: empty, inlineContent: empty },
-                targetElementTypes: [],
-              })
-            : s.schema;
-        } catch {
-          // Schema builders can require runtime plugin options not available during static inspection.
-        }
-        if (isObj(raw?.element)) addType(s.pluginKey, raw.element.type);
-        if (isObj(raw?.nodes)) {
-          for (const k of Object.keys(raw.nodes)) elementTypes.add(k);
-        }
-      }
-    }
-    const existingElSpecs = domElementSpecFacet.combine(
-      sortBucket(facets.get(domElementSpecFacet)) as readonly any[]
-    );
-    for (const k of existingElSpecs.keys()) elementTypes.add(k);
-
-    const lastByType = new Map<string, (typeof compEntries)[number]>();
-    for (const c of compEntries) {
-      const type =
-        c.type === c.pluginKey
-          ? (keyToElType.get(c.pluginKey) ?? c.type)
-          : c.type;
-      const entry = type === c.type ? c : { ...c, type };
-      if (entry !== c) push(facets, componentFacet, entry);
-      lastByType.set(type, entry);
-    }
-    for (const { component, pluginKey, type } of lastByType.values()) {
-      const tag = isString(component) ? component : undefined;
-      let compDom: ((ctx: any) => any) | null = null;
-      for (
-        let cur: any = component, i = 0;
-        i < 4 && (isFn(cur) || isObj(cur));
-        i += 1
-      ) {
-        if ('domSpec' in cur) {
-          compDom = isFn(cur.domSpec) ? cur.domSpec : null;
-          break;
-        }
-        cur = (cur as Rec).type ?? (cur as Rec).render;
-      }
-      if (!tag && !compDom) continue;
-      if (!elementTypes.has(type) && !elementTypes.has(pluginKey)) {
-        push(
-          facets,
-          domLeafSpecFacet,
-          own(
-            (
-              m: Record<string, unknown>,
-              leaf: any,
-              path: any,
-              ro?: boolean
-            ) => {
-              if (
-                (m[pluginKey] ?? false) === false ||
-                (ro && editOnly(editOnlyMap, pluginKey, 'render'))
-              ) {
-                return {};
-              }
-              const r = compDom?.({ leaf, marks: m, path, text: leaf });
-              return isObj(r) ? r : tag ? { tags: [tag] } : {};
-            },
-            pluginKey
-          )
-        );
-      } else {
-        const fb = existingElSpecs.get(type);
-        push(facets, domElementSpecFacet, {
-          renderer: compDom
-            ? (el: any, path: any) => {
-                const r = compDom({ element: el, path });
-                return isObj(r) && isString(r.tag)
-                  ? r
-                  : (fb?.(el, path) ?? { tag: tag ?? 'div' });
-              }
-            : () => ({ tag: tag ?? 'div' }),
-          type,
-        });
-      }
-    }
-  }
-
   const facetValues = rankTable(facets);
   const cache = new Map<object, unknown>();
   const compiled: CompiledPlugins = freeze({
@@ -690,13 +551,16 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     }),
     facetValues,
     getFacet: <Out>(token: {
-      readonly combine: (values: readonly any[]) => Out;
+      readonly combine: (
+        values: readonly any[],
+        compiled?: CompiledPlugins
+      ) => Out;
     }) =>
       getOrInit(cache, token, () => {
         const vals = facetValues.get(token as Facet<any, any>) ?? [];
         return (token as unknown) === keymapFacet
           ? compileKeymap(vals as readonly KeymapEntry[])
-          : token.combine(vals);
+          : token.combine(vals, compiled);
       }) as Out,
     pluginDefs: passDefs,
     pluginKeys: activeKeySet,

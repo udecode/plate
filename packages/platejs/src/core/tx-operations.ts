@@ -9,7 +9,6 @@ import {
 } from './clone';
 import { getDocRootNodes } from './commit-pipeline';
 import type { Editor } from './editor-types';
-import { patchTxNodeIndex } from './node-index';
 import { findEdgeTextPointIn } from './node-query';
 import {
   asObject,
@@ -59,6 +58,7 @@ import {
 } from './types';
 import { recordViewPlacement } from './view-carets';
 
+const { hasOwn, keys: objKeys } = Object;
 const rootSlot = (
   schema: TxDraft['activeSchema'],
   elType: string,
@@ -80,7 +80,7 @@ export const isSetRootInDoc = (
     !rootName ||
     rootName === 'main' ||
     !doc.roots ||
-    !Object.hasOwn(doc.roots, rootName)
+    !hasOwn(doc.roots, rootName)
   ) {
     return false;
   }
@@ -137,20 +137,16 @@ export const gcOrphanedChildRoots = (draft: TxDraft): void => {
     );
     const toDelete: string[] = [];
     for (const candidate of candidates) {
-      if (!Object.hasOwn(draft.curValue.roots, candidate)) {
+      if (!hasOwn(draft.curValue.roots, candidate)) {
         candidates.delete(candidate);
-        continue;
-      }
-      if (!referenced.has(candidate)) {
+      } else if (!referenced.has(candidate)) {
         toDelete.push(candidate);
       }
     }
-    if (toDelete.length === 0) break;
+    if (!toDelete.length) break;
     for (const rootName of toDelete) {
       const prevNodes = readRootSafe(draft.curValue.roots, rootName);
-      if (prevNodes) {
-        collectExclusiveChildRoots(draft, prevNodes, candidates);
-      }
+      if (prevNodes) collectExclusiveChildRoots(draft, prevNodes, candidates);
       candidates.delete(rootName);
       deleteRoot(draft, rootName);
     }
@@ -327,7 +323,7 @@ export const pushStep = (draft: TxDraft, step: RawStep) => {
     );
     draft.curSel = mapSelection(draft.curSel, effectiveStep);
     if (draft.txNodeIndex?.size) {
-      patchTxNodeIndex(
+      draft.patchTxNodeIndex?.(
         draft.txNodeIndex,
         prevValue,
         draft.curValue,
@@ -509,12 +505,8 @@ export const setNodeProps = (
       if (defaulted !== candidate) {
         const mergedProps: Record<string, unknown> = { ...props };
         const defRec: Readonly<Record<string, unknown>> = defaulted;
-        for (const k of Object.keys(defRec)) {
-          if (
-            k !== 'children' &&
-            k !== 'type' &&
-            !Object.hasOwn(candidate, k)
-          ) {
+        for (const k of objKeys(defRec)) {
+          if (k !== 'children' && k !== 'type' && !hasOwn(candidate, k)) {
             mergedProps[k] = defRec[k];
           }
         }
@@ -539,12 +531,12 @@ export const setNodeProps = (
   if (
     draft.activeSchema.hasPropertyValidators &&
     isElementNode(node) &&
-    Object.keys(diff.next).some(lostProperty)
+    objKeys(diff.next).some(lostProperty)
   ) {
     draft.activeSchema.validateNodeProps?.(
       { ...node, ...effectiveProps },
       (key) => {
-        if (Object.hasOwn(diff.next, key) && lostProperty(key)) {
+        if (hasOwn(diff.next, key) && lostProperty(key)) {
           schemaError(
             `Editor element property "${key}" fails custom property validation.`
           );

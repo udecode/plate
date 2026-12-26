@@ -66,24 +66,22 @@ export const extractExcludedContentTypes = (spec: unknown): Set<string> => {
       walk(r.allowed, negated);
       return;
     }
+    const { kind, rules, types } = r;
     if (!negated) {
-      if (r.kind === 'not' && r.rule !== undefined) walk(r.rule, true);
-      else if (r.kind === 'all' && Array.isArray(r.rules)) {
-        for (const sub of r.rules) walk(sub, false);
+      if (kind === 'not') walk(r.rule, true);
+      else if (kind === 'all' && Array.isArray(rules)) {
+        for (const sub of rules) walk(sub, false);
       }
       return;
     }
-    if (r.kind === 'type' && typeof r.type === 'string') excluded.add(r.type);
+    if (kind === 'type' && typeof r.type === 'string') excluded.add(r.type);
     else if (
-      (r.kind === 'types' || r.kind === 'elements') &&
-      Array.isArray(r.types)
+      (kind === 'types' || kind === 'elements') &&
+      Array.isArray(types)
     ) {
-      for (const t of r.types) if (typeof t === 'string') excluded.add(t);
-    } else if (
-      (r.kind === 'any' || r.kind === 'all') &&
-      Array.isArray(r.rules)
-    ) {
-      for (const sub of r.rules) walk(sub, true);
+      for (const t of types) if (typeof t === 'string') excluded.add(t);
+    } else if ((kind === 'any' || kind === 'all') && Array.isArray(rules)) {
+      for (const sub of rules) walk(sub, true);
     }
   };
   walk(spec, false);

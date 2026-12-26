@@ -1,28 +1,4 @@
-import type { NodeKey } from '../../../core';
-import type {
-  PageBlockLocation,
-  PageInsertionBudget,
-  PageLayoutPage,
-  PageLayoutSnapshot,
-  PagePlacedFootnote,
-  PageRect,
-  PageRunningMarkerPolicy,
-  PageSettings,
-  ResolvedPageMetrics,
-} from '../../../pagination';
-import { blockFlowFlags, createPageLayoutPage } from './dom-helpers';
-import {
-  addPlacedFootnote,
-  createEmptyPageInsertions,
-  expandTransitiveFootnotes,
-  finalizePageInsertions,
-  incrementalFootnoteCost,
-  type MutablePageInsertions,
-  normalizeFootnoteBudget,
-  type PendingFootnoteDeferral,
-  remainingFootnoteBudget,
-} from './footnotes';
-import { computeTableRowBreaks } from './table-breaks';
+import type { NodeKey } from '../core';
 import {
   type DesiredBreakRowMirrors,
   type DesiredTableMirrors,
@@ -34,7 +10,31 @@ import {
   type NormalizedFlowSnapshot,
   type PageBreakEntry,
   type PageSliceState,
-} from './types';
+} from './flow-types';
+import {
+  addPlacedFootnote,
+  createEmptyPageInsertions,
+  expandTransitiveFootnotes,
+  finalizePageInsertions,
+  incrementalFootnoteCost,
+  type MutablePageInsertions,
+  normalizeFootnoteBudget,
+  type PendingFootnoteDeferral,
+  remainingFootnoteBudget,
+} from './footnote-plan';
+import { blockFlowFlags, createPageLayoutPage } from './page-geometry';
+import type {
+  PageBlockLocation,
+  PageInsertionBudget,
+  PageLayoutPage,
+  PageLayoutSnapshot,
+  PagePlacedFootnote,
+  PageRect,
+  PageRunningMarkerPolicy,
+  PageSettings,
+  ResolvedPageMetrics,
+} from './page-settings';
+import { computeTableRowBreaks } from './table-breaks-plan';
 
 export function computeNativePageBreaks(
   items: readonly FlowBlockItem[],
@@ -387,13 +387,13 @@ export function computeNativePageBreaks(
   };
 }
 
-export function solveMeasuredTableBreaks(
+export function solveMeasuredTableBreaks<TTable = unknown, TRow = unknown>(
   items: FlowBlockItem[],
-  tableMetaByIndex: ReadonlyMap<number, MeasuredTableMeta>,
+  tableMetaByIndex: ReadonlyMap<number, MeasuredTableMeta<TTable, TRow>>,
   metrics: ResolvedPageMetrics,
   nextTableBreaks: Map<string, number>,
   budget?: PageInsertionBudget,
-  desiredTableMirrors?: Map<HTMLTableElement, DesiredTableMirrors>
+  desiredTableMirrors?: Map<TTable, DesiredTableMirrors<TTable, TRow>>
 ): void {
   if (tableMetaByIndex.size === 0) return;
 
@@ -466,9 +466,8 @@ export function solveMeasuredTableBreaks(
         metrics
       );
 
-    const breakRows: DesiredBreakRowMirrors[] | null = desiredTableMirrors
-      ? []
-      : null;
+    const breakRows: Array<DesiredBreakRowMirrors<TRow>> | null =
+      desiredTableMirrors ? [] : null;
 
     for (const [rowKey, entry] of breaks) {
       nextTableBreaks.set(rowKey, entry.gapHeight);

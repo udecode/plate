@@ -323,40 +323,8 @@ export interface ContentHistoryReplayEvent {
 }
 
 type PlateViewDivEvent<E> = (event: E, context?: any) => any;
-type PlateViewOmittedDivAttrs =
-  | 'autoFocus'
-  | 'className'
-  | 'onBlur'
-  | 'onClick'
-  | 'onCopy'
-  | 'onCut'
-  | 'onDragEnd'
-  | 'onDragLeave'
-  | 'onDragOver'
-  | 'onDragStart'
-  | 'onDrop'
-  | 'onFocus'
-  | 'onInput'
-  | 'onKeyDown'
-  | 'onPaste'
-  | 'placeholder'
-  | 'spellCheck'
-  | 'style'
-  | 'tabIndex';
 
-/** Props configuring the mounted `PlateView` editable surface component. */
-export interface PlateViewProps
-  extends
-    Pick<
-      MountOptions,
-      | 'dragRuntime'
-      | 'highlights'
-      | 'localReadOnly'
-      | 'peerViews'
-      | 'slotView'
-      | 'toroidal'
-    >,
-    Omit<React.HTMLAttributes<HTMLDivElement>, PlateViewOmittedDivAttrs> {
+interface PlateViewOwnProps {
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoComplete?: string;
   readonly autoFocus?: boolean;
@@ -382,6 +350,7 @@ export interface PlateViewProps
     | null;
   readonly nodeViews?: ReadonlyArray<NodeViewSpec<any>>;
   readonly onBlur?: PlateViewDivEvent<any>;
+  readonly onClick?: PlateViewDivEvent<any>;
   readonly onCopy?: PlateViewDivEvent<React.ClipboardEvent<HTMLDivElement>>;
   readonly onCut?: PlateViewDivEvent<React.ClipboardEvent<HTMLDivElement>>;
   readonly onDOMBeforeInput?: PlateViewDivEvent<InputEvent>;
@@ -426,6 +395,21 @@ export interface PlateViewProps
       }>;
   readonly widgets?: Readonly<Record<string, WidgetComp>>;
 }
+
+/** Props configuring the mounted `PlateView` editable surface component. */
+export interface PlateViewProps
+  extends
+    Pick<
+      MountOptions,
+      | 'dragRuntime'
+      | 'highlights'
+      | 'localReadOnly'
+      | 'peerViews'
+      | 'slotView'
+      | 'toroidal'
+    >,
+    PlateViewOwnProps,
+    Omit<React.HTMLAttributes<HTMLDivElement>, keyof PlateViewOwnProps> {}
 
 export const HIDDEN_BOUNDARY_DETACH_COUNTS =
   /*#__PURE__*/
@@ -493,20 +477,19 @@ export const isBlockElementNode = (
 
 export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
   const entries = new Map<string, HiddenBoundaryEntry>();
-  const listeners = new Set<Unsub>();
+  const ls = new Set<Unsub>();
   return {
     entries,
     register: (key, entry) => {
       entries.set(key, entry);
-      notifySetSafe(listeners);
+      notifySetSafe(ls);
       return () => {
-        if (entries.get(key) === entry) {
-          entries.delete(key);
-          notifySetSafe(listeners);
+        if (entries.get(key) === entry && entries.delete(key)) {
+          notifySetSafe(ls);
         }
       };
     },
-    subscribe: (listener) => subscribeSet(listeners, listener),
+    subscribe: (l) => subscribeSet(ls, l),
   };
 }
 
@@ -720,25 +703,22 @@ export const PortalContainerContext =
   /*#__PURE__*/
   createContext<HTMLElement | null>(null);
 
+const EMPTY_MAP =
+  /*#__PURE__*/
+  new Map();
+const EMPTY_SET =
+  /*#__PURE__*/
+  new Set();
+
 export const EMPTY_STRUCTURAL_DECORATIONS: CompiledStructuralDecorations = {
   atomicIntervals: [],
-  blockBundles:
-    /*#__PURE__*/
-    new Map(),
-  decoratedBlockIndices:
-    /*#__PURE__*/
-    new Set(),
-  externalDecorationsByLeafPath:
-    /*#__PURE__*/
-    new Map(),
-  foldByBlockIndex:
-    /*#__PURE__*/
-    new Map(),
+  blockBundles: EMPTY_MAP,
+  decoratedBlockIndices: EMPTY_SET as ReadonlySet<number>,
+  externalDecorationsByLeafPath: EMPTY_MAP,
+  foldByBlockIndex: EMPTY_MAP,
   hasAny: false,
   markSignature: '',
-  markSpansByLeafPath:
-    /*#__PURE__*/
-    new Map(),
+  markSpansByLeafPath: EMPTY_MAP,
   version: 0,
 };
 
@@ -763,10 +743,13 @@ export interface InactiveSelectionCoordinator {
 export function keepsSelectionVisibleTarget(
   target: EventTarget | null | undefined
 ): boolean {
-  if (!(target instanceof Node)) return false;
   for (
     let el: Element | null =
-      target.nodeType === 1 ? (target as Element) : target.parentElement;
+      target instanceof Node
+        ? target.nodeType === 1
+          ? (target as Element)
+          : target.parentElement
+        : null;
     el;
     el = getFlatTreeParentElement(el)
   ) {
@@ -778,17 +761,18 @@ export function keepsSelectionVisibleTarget(
 export function createInactiveSelectionStore(
   hasSelection: () => boolean = () => false
 ): InactiveSelectionStore {
-  const listeners = new Set<Unsub>();
+  const ls = new Set<Unsub>();
   let visible = false;
   return {
     getSnapshot: () => visible,
     hasSelection,
     setVisible(next) {
-      if (visible === next) return;
-      visible = next;
-      notifySetSafe(listeners);
+      if (visible !== next) {
+        visible = next;
+        notifySetSafe(ls);
+      }
     },
-    subscribe: (listener) => subscribeSet(listeners, listener),
+    subscribe: (l) => subscribeSet(ls, l),
   };
 }
 
@@ -854,17 +838,11 @@ export const TABLE_ROW_TYPES =
   new Set(['table-row', 'tableRow', 'tr']);
 export const TABLE_INLINE_CHILD_TYPES =
   /*#__PURE__*/
-  new Set([
-    'table-cell',
-    'table-row',
-    'tableCell',
-    'tableHeader',
-    'tableHeaderCell',
-    'tableRow',
-    'td',
-    'th',
-    'tr',
-  ]);
+  new Set(
+    'table-cell table-row tableCell tableHeader tableHeaderCell tableRow td th tr'.split(
+      ' '
+    )
+  );
 
 export { extractComponentDomSpec as componentDomSpec };
 export const isValidReactComponent = isReactComponentLike as (
@@ -945,46 +923,48 @@ export const isUnknownPreservedElement = (
   editor.state.schema.unknown === 'preserve' &&
   !editor.state.schema.nodes.has(el.type);
 
-export function isNativeTextControlElement(el: HTMLElement): boolean {
-  if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
-  if (el.tagName !== 'INPUT') return false;
-  const t = (el as HTMLInputElement).type;
-  return /^(email|number|password|search|tel|text|url)$/.test(
-    isString(t) && t ? t.toLowerCase() : 'text'
-  );
-}
+export const isNativeTextControlElement = (el: HTMLElement): boolean =>
+  el.tagName === 'TEXTAREA' ||
+  el.tagName === 'SELECT' ||
+  (el.tagName === 'INPUT' &&
+    /^(email|number|password|search|tel|text|url)$/.test(
+      (isString((el as HTMLInputElement).type) && (el as HTMLInputElement).type
+        ? (el as HTMLInputElement).type
+        : 'text'
+      ).toLowerCase()
+    ));
 
-export function isSetContentRootSlot(
+export const isSetContentRootSlot = (
   editor: Editor,
   ownerType: string,
   slotName: string
-): boolean {
+): boolean => {
   const slot = editor.state.schema.getElementContentRoots(ownerType)[slotName];
   return isObj(slot) && isObj(slot.structure) && slot.structure.kind === 'set';
-}
+};
 
 export const setElementDisplay = (el: HTMLElement, value: string): void => {
   el.style.display = value;
 };
 
-export function linkWidgetContentDOM(
+export const linkWidgetContentDOM = (
   contentDOM: HTMLElement,
   restoreParent: HTMLElement
-): void {
+): void => {
   (contentDOM as { __edLogicalParent?: HTMLElement | null }).__edLogicalParent =
     restoreParent;
   (
     restoreParent as { __edWidgetContent?: HTMLElement | null }
   ).__edWidgetContent = contentDOM;
-}
+};
 
-export function clearWidgetContentDOMLogicalParent(
+export const clearWidgetContentDOMLogicalParent = (
   contentDOM: HTMLElement,
   restoreParent: HTMLElement | ParentNode
-): void {
+): void => {
   const rec = contentDOM as { __edLogicalParent?: HTMLElement | null };
   if (rec.__edLogicalParent === restoreParent) rec.__edLogicalParent = null;
-}
+};
 
 export function revealStaticHiddenContentDOM(
   el: HTMLElement,
@@ -1046,14 +1026,12 @@ export function restoreDOMSelectionIfDisturbed(
     return false;
   }
   const active = doc.activeElement;
-  const anchorEl =
+  const host = (
     saved.anchorNode.nodeType === 1
       ? (saved.anchorNode as HTMLElement)
-      : saved.anchorNode.parentElement;
-  const host = anchorEl?.closest?.('[data-editor="true"]');
-  if (!isIdleEl(active, doc) && host && !host.contains(active)) {
-    return false;
-  }
+      : saved.anchorNode.parentElement
+  )?.closest?.('[data-editor="true"]');
+  if (!isIdleEl(active, doc) && host && !host.contains(active)) return false;
   try {
     writeDOMSelectionPoints(
       s,
@@ -1071,20 +1049,11 @@ export function restoreDOMSelectionIfDisturbed(
 
 const SKIP_LEAF_ATTRS =
   /*#__PURE__*/
-  new Set([
-    'children',
-    'contentEditable',
-    'dangerouslySetInnerHTML',
-    'data-editor-dom-sync',
-    'data-editor-dom-sync-reason',
-    'data-editor-leaf',
-    'data-editor-node',
-    'data-editor-node-key',
-    'key',
-    'ref',
-    'style',
-    'suppressContentEditableWarning',
-  ]);
+  new Set(
+    'children contentEditable dangerouslySetInnerHTML data-editor-dom-sync data-editor-dom-sync-reason data-editor-leaf data-editor-node data-editor-node-key key ref style suppressContentEditableWarning'.split(
+      ' '
+    )
+  );
 
 export function toLeafSpecHint(
   props: Record<string, unknown>

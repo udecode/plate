@@ -384,7 +384,10 @@ export function findInTxDraft(
           mode,
           sess,
           () => draft.txNodeIndex?.get(rootKey),
-          (pos) => (draft.txNodeIndex ??= new Map()).set(rootKey, pos),
+          (pos) => {
+            draft.patchTxNodeIndex ??= patchTxNodeIndex;
+            (draft.txNodeIndex ??= new Map()).set(rootKey, pos);
+          },
           useDirect
         ),
         r

@@ -89,11 +89,8 @@ export function useCachedExternalStore<T>(
       });
       seenInitRef.current = true;
       const last = committed.current;
-      if (!last?.[0]) {
-        verRef.current += 1;
-      } else if (!Object.is(last[2], last[0]())) {
-        bump();
-      }
+      if (!last?.[0]) verRef.current += 1;
+      else if (!Object.is(last[2], last[0]())) bump();
       return () => {
         notifyRef.current = null;
         unsub();
@@ -164,16 +161,10 @@ const DEFAULT_DEPS: ParsedDeps = [[], true, [], false, true, true, true];
 function parseDependsOn(dependsOn: unknown): ParsedDeps {
   if (dependsOn === undefined) return DEFAULT_DEPS;
   const items = Array.isArray(dependsOn) ? dependsOn : [dependsOn];
-  if (!items.length) {
-    failType('Expected at least one selector dependency.');
-  }
+  if (!items.length) failType('Expected at least one selector dependency.');
   const kinds: string[] = [];
   const keys: unknown[] = [];
-  let all = false;
-  let authored = false;
-  let dom = false;
-  let view = false;
-  let commits = false;
+  let [all, authored, dom, view, commits] = [false, false, false, false, false];
   for (const item of items) {
     if (typeof item === 'string') {
       if (item === 'authored') {
@@ -283,18 +274,17 @@ function subscribeChannels(
   if (dom) unsubs.push(subscribeDomRuntime(editor, onStoreChange));
   if (all) {
     type SubPort = { readonly subscribe?: (fn: () => void) => () => void };
-    const replayStop = (
-      editor.getPort(HistoryReplayPort) as SubPort | undefined
-    )?.subscribe?.(onStoreChange);
-    const coordStop = (
-      getEditorHistoryCoordinator(editor) as SubPort | null
-    )?.subscribe?.(onStoreChange);
-    if (replayStop) unsubs.push(replayStop);
-    if (coordStop) unsubs.push(coordStop);
+    for (const p of [
+      editor.getPort(HistoryReplayPort),
+      getEditorHistoryCoordinator(editor),
+    ]) {
+      const stop = (p as SubPort | null | undefined)?.subscribe?.(
+        onStoreChange
+      );
+      if (stop) unsubs.push(stop);
+    }
   }
-  return () => {
-    for (const fn of unsubs) fn();
-  };
+  return () => unsubs.forEach((fn) => fn());
 }
 
 /** Subscribes to a derived slice of editor state with optional change-kind filtering. */

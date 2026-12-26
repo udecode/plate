@@ -335,9 +335,7 @@ export function bindContentEvents(
       }
       if (!ev.bubbles || portal) {
         dispatchDrag(kind, ev, toSynth(ev, byEd ? 2 : 0), byEd);
-      } else if (byEd) {
-        setEvFlag(ev, 4);
-      }
+      } else if (byEd) setEvFlag(ev, 4);
     };
 
   const unregKd = registerEditableKeyDownHandler(el, (ev, composing) => {

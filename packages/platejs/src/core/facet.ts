@@ -1,5 +1,9 @@
-import { PLUGIN_NODE } from './plugin-core';
+import { type CompiledPlugins, PLUGIN_NODE } from './plugin-core';
 import { type Reader, readStateOf } from './reader';
+
+export const FACET_RUNNER =
+  /*#__PURE__*/
+  Symbol('platejs.facetRunner');
 
 /** Ordering tier for facet values and command overrides (`highest > high > default > low > lowest`). */
 export type Precedence = 'default' | 'high' | 'highest' | 'low' | 'lowest';
@@ -15,7 +19,7 @@ export type Plugin = PluginNode | readonly Plugin[];
 
 /** Typed facet token combining zero or more plugin contributions into one value. */
 export interface Facet<In, Out = readonly In[]> {
-  readonly combine: (values: readonly In[]) => Out;
+  readonly combine: (values: readonly In[], compiled?: CompiledPlugins) => Out;
   readonly name: string;
   readonly validate?: (values: readonly In[], compiled: unknown) => void;
 }
@@ -36,11 +40,23 @@ const defaultCombine = <In, Out>(values: readonly In[]): Out =>
 /** Defines a typed facet token. When `combine` is omitted, values collect into a frozen array. */
 export function defineFacet<In, Out = readonly In[]>(
   name: string,
-  combine?: (values: readonly In[]) => Out,
+  combine?: (values: readonly In[], compiled?: CompiledPlugins) => Out,
   validate?: (values: readonly In[], compiled: unknown) => void
 ): Facet<In, Out> {
   if (!name) throw new Error('Empty facet name.');
   return Object.freeze({ combine: combine ?? defaultCombine, name, validate });
+}
+
+export function defineRunnerFacet<In, Out = readonly In[]>(
+  name: string,
+  runner: (...args: any[]) => unknown,
+  combine?: (values: readonly In[], compiled?: CompiledPlugins) => Out
+): Facet<In, Out> {
+  return Object.freeze({
+    [FACET_RUNNER]: runner,
+    combine: combine ?? defaultCombine,
+    name,
+  });
 }
 
 type StoreVal<T> = T extends (...args: any[]) => infer R ? R : T;

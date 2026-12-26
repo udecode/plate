@@ -1,21 +1,19 @@
-import type { Commit, Editor } from '../../../core';
-import { indexGet } from '../../../core';
-import type {
-  PagedFlowBlockHint,
-  PagedFlowIndex,
-} from '../../../features/footnote';
+import type { Commit, Editor } from '../core';
+import { indexGet } from '../core';
+import {
+  MAX_INCREMENTAL_DIRTY_INDICES,
+  type NormalizedFlowCitation,
+  type NormalizedFlowSnapshot,
+  type PaginationFlowBlockHint,
+  type PaginationFlowIndex,
+} from './flow-types';
 import type {
   PageFlowMarker,
   PageFlowSnapshot,
   PageFlowSource,
   PageSettings,
   PageSettingsSource,
-} from '../../../pagination';
-import {
-  MAX_INCREMENTAL_DIRTY_INDICES,
-  type NormalizedFlowCitation,
-  type NormalizedFlowSnapshot,
-} from './types';
+} from './page-settings';
 
 export function isPageSettingsStateField(
   source: PageSettingsSource | undefined
@@ -29,7 +27,7 @@ export function isPageSettingsStateField(
   );
 }
 
-function isEditorFlowIndex(source: unknown): source is PagedFlowIndex {
+function isEditorFlowIndex(source: unknown): source is PaginationFlowIndex {
   return (
     typeof source === 'object' &&
     source !== null &&
@@ -41,13 +39,13 @@ function normalizeFlowSnapshot(raw: unknown): NormalizedFlowSnapshot | null {
   if (!raw || typeof raw !== 'object') return null;
 
   const blockFootnotes = new Map<string, NormalizedFlowCitation[]>();
-  const blockHints = new Map<string, PagedFlowBlockHint>();
+  const blockHints = new Map<string, PaginationFlowBlockHint>();
   const footnoteDefinitionKeys = new Set<string>();
   const markers: PageFlowMarker[] = [];
 
   const rec = raw as {
     readonly blocks?:
-      | ReadonlyMap<string, PagedFlowBlockHint>
+      | ReadonlyMap<string, PaginationFlowBlockHint>
       | PageFlowSnapshot['blocks'];
     readonly footnoteDefinitionKeys?: ReadonlySet<string>;
     readonly footnotes?: PageFlowSnapshot['footnotes'];
@@ -61,7 +59,10 @@ function normalizeFlowSnapshot(raw: unknown): NormalizedFlowSnapshot | null {
   }
 
   if (rec.blocks instanceof Map) {
-    const blocksMap = rec.blocks as ReadonlyMap<string, PagedFlowBlockHint>;
+    const blocksMap = rec.blocks as ReadonlyMap<
+      string,
+      PaginationFlowBlockHint
+    >;
     for (const [rawBlockKey, hint] of blocksMap) {
       const blockKey = String(rawBlockKey);
       blockHints.set(blockKey, hint);
@@ -120,7 +121,7 @@ function normalizeFlowSnapshot(raw: unknown): NormalizedFlowSnapshot | null {
 }
 
 export function resolveFlowSource(
-  source: PageFlowSource | PagedFlowIndex | undefined,
+  source: PageFlowSource | PaginationFlowIndex | undefined,
   editor: Editor | null
 ): NormalizedFlowSnapshot | null {
   if (!source) return null;

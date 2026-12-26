@@ -1,7 +1,12 @@
 import { cloneValue, getOwn, isSafeObjectKey } from './clone';
-import { findRootOwner, visitAllRootRefs } from './commit-pipeline';
 import {
-  extractExcludedContentTypes,
+  findRootOwner,
+  getDocRootNodes,
+  mapDirtyTargetsAcrossStep,
+  nextSiblingPath,
+  visitAllRootRefs,
+} from './commit-pipeline';
+import {
   parseContentExpression,
   type ParsedContentRule,
 } from './content-expression';
@@ -28,13 +33,16 @@ import {
   computeSchemaFingerprint,
   contentExpression,
   contentLimit,
-  contentPrefix,
   EditorSchemaValidationError,
+  EXCLUDED_CONTENT_TYPES,
   findElement,
   fnv1a64SchemaHex,
+  INLINE_REPAIR_HOOKS,
+  type InlineRepairHooks,
   isNamedSchemaConfig,
   type NodeSchema,
   resolveTypeName,
+  ROOT_PREFIX_REPAIR,
   type SchemaIdentity,
   type SchemaIdentityConfig,
   schemaError,
@@ -44,9 +52,24 @@ import {
   validateRecordSets,
 } from './schema';
 import { TARGET_LOWER_SYMBOL, targetResolvers } from './schema-targets';
+import { getNodeAtDoc } from './steps';
 import type { TxDraft } from './tx-types';
-import type { Descendant, DocumentValue, ElementNode, Step } from './types';
+import type {
+  Descendant,
+  DocumentValue,
+  ElementNode,
+  Path,
+  Step,
+} from './types';
 import { isElementNode, isTextNode } from './types';
+
+const {
+  entries: objEntries,
+  freeze,
+  fromEntries,
+  hasOwn,
+  keys: objKeys,
+} = Object;
 
 const STRUCTURAL_BLOCKS =
   /*#__PURE__*/
@@ -77,20 +100,24 @@ function validatePropertyValue(descriptor: unknown, value: unknown): boolean {
   ) {
     return false;
   }
-  const fn = [desc.opts, opts.validate, desc.validate].find(isFunction) as
-    | ((v: unknown) => unknown)
-    | undefined;
+  const fn = isFunction(desc.opts)
+    ? desc.opts
+    : isFunction(opts.validate)
+      ? opts.validate
+      : isFunction(desc.validate)
+        ? desc.validate
+        : undefined;
   return !fn || Boolean(fn(value));
 }
 
 function extractPropertyDefault(raw: unknown) {
   if (!isObj(raw)) return undefined;
   const desc = propDesc(raw);
-  for (const src of [desc, asObject(desc.opts), raw]) {
-    const v = getOwn(src, 'default');
-    if (v !== undefined) return v;
-  }
-  return undefined;
+  return (
+    getOwn(desc, 'default') ??
+    getOwn(asObject(desc.opts), 'default') ??
+    getOwn(raw, 'default')
+  );
 }
 
 export function normalizePropertiesList(
@@ -100,22 +127,37 @@ export function normalizePropertiesList(
   if (!explicitPlacement && Array.isArray(rawProps)) return rawProps;
   if (!isObj(rawProps)) return undefined;
   const list: unknown[] = [];
-  for (const [propKey, desc] of Object.entries(rawProps)) {
+  for (const [key, desc] of objEntries(rawProps)) {
     if (!isObj(desc) || (explicitPlacement && !desc.placement)) continue;
     list.push(
       desc.placement === 'element' || desc.placement === 'text'
-        ? isString(desc.key) && desc.key.length
+        ? nonEmptyString(desc.key)
           ? desc
-          : { ...desc, key: propKey }
-        : { key: propKey, placement: 'element', value: desc }
+          : { ...desc, key }
+        : { key, placement: 'element', value: desc }
     );
   }
   return list.length ? list : undefined;
 }
 
+export const normalizeMarkProperty = (
+  m: Readonly<Record<string, unknown>>,
+  fallbackKey: string
+) => ({
+  key: asString(m.key) || fallbackKey,
+  lifecycle: {
+    inclusive: m.inclusive !== false,
+    split: asString(m.split) ?? 'preserve',
+    typeChange: asString(m.typeChange) ?? 'preserve-if-allowed',
+  },
+  placement: 'text' as const,
+  value: asObject(m.property) ?? (m.kind ? m : { kind: 'boolean' }),
+});
+
 export interface CompiledSchemaInputs {
   readonly aliases: ReadonlyMap<string, string>;
   readonly defs: readonly NodeSchema[];
+  readonly inlineRepair?: InlineRepairHooks;
   readonly recordSetNames: ReadonlySet<string>;
   readonly recordSetPrefixes: readonly string[];
   readonly schemaConfig?: SchemaIdentityConfig;
@@ -133,6 +175,7 @@ export function collectSchemaContributions(
   const nodeTypeOwners = new Map<string, string>();
   const recordSetNames = new Set<string>(['shared-state', 'record-meta']);
   const recordSetPrefixes: string[] = [];
+  let inlineRepair: InlineRepairHooks | undefined;
   const mergedDraft: Record<string, unknown> = { ...explicitSchema };
   let hasMergedConfig = explicitSchema !== undefined;
   const recordSets: Record<string, unknown> = Object.create(null);
@@ -152,11 +195,7 @@ export function collectSchemaContributions(
     const inner = asObject(source.base) ?? asObject(source.handle);
     return inner ? unwrapPluginDef(inner) : source;
   };
-
-  const checkPluginSource = (
-    source: unknown,
-    label: string
-  ): string | undefined => {
+  const checkPluginSource = (source: unknown, label: string) => {
     const sk = isObj(source) ? asString(source.key) : undefined;
     if (sk && pluginKeys && !pluginKeys.has(sk) && sk !== 'paragraph') {
       failErr(`Schema ${label} missing plugin "${sk}".`);
@@ -175,10 +214,9 @@ export function collectSchemaContributions(
   for (const ov of asArr(mergedDraft.overrides)) {
     const args = asObject(ov)?.args;
     if (!Array.isArray(args)) continue;
-    const [source, patch] = args;
-    const sourceKey = checkPluginSource(source, 'override');
-    const elType = asObject(asObject(patch)?.element)?.type;
-    if (sourceKey && isString(elType)) overrides.set(sourceKey, elType);
+    const sk = checkPluginSource(args[0], 'override');
+    const elType = asObject(asObject(args[1])?.element)?.type;
+    if (sk && isString(elType)) overrides.set(sk, elType);
   }
 
   const resolveAlias = (k: string) => overrides.get(k) ?? aliases.get(k);
@@ -194,8 +232,8 @@ export function collectSchemaContributions(
         >
       )[TARGET_LOWER_SYMBOL];
     if (isFunction(fn)) {
-      return fn((source) => {
-        const sk = checkPluginSource(source, 'relationship');
+      return fn((s) => {
+        const sk = checkPluginSource(s, 'relationship');
         return sk ? resolveAlias(sk) : undefined;
       });
     }
@@ -209,7 +247,7 @@ export function collectSchemaContributions(
       const lowered = lowerTarget(target.target);
       return {
         ...target,
-        ...(isObj(target.inner) ? { inner: lowered } : {}),
+        ...(isObj(target.inner) && { inner: lowered }),
         target: lowered,
       };
     }
@@ -241,20 +279,13 @@ export function collectSchemaContributions(
   };
 
   for (const item of items) {
+    inlineRepair ??= (
+      item as unknown as Record<PropertyKey, InlineRepairHooks | undefined>
+    )[INLINE_REPAIR_HOOKS];
     if (item.kind === 'node') {
       registerNode(item.node, item.pluginKey ?? item.node.type);
     } else if (item.kind === 'mark') {
-      const m = item.schema ?? {};
-      pushProp({
-        key: asString(m.key) || item.key,
-        lifecycle: {
-          inclusive: m.inclusive !== false,
-          split: asString(m.split) ?? 'preserve',
-          typeChange: asString(m.typeChange) ?? 'preserve-if-allowed',
-        },
-        placement: 'text',
-        value: asObject(m.property) ?? (m.kind ? m : { kind: 'boolean' }),
-      });
+      pushProp(normalizeMarkProperty(item.schema ?? {}, item.key));
     } else if (item.kind === 'property') {
       pushProp(
         {
@@ -317,21 +348,21 @@ export function collectSchemaContributions(
       prop?.target ? { ...prop, target: lowerTarget(prop.target) } : prop
     );
   }
-  if (Object.keys(recordSets).length) {
+  if (objKeys(recordSets).length) {
     mergedDraft.records = {
       ...recordSets,
       ...asObject(mergedDraft.records),
     };
     hasMergedConfig = true;
   }
-  const explicitRecs = asObject(mergedDraft.records);
-  if (explicitRecs) {
-    for (const k of Object.keys(explicitRecs)) recordSetNames.add(k);
+  for (const k of objKeys(asObject(mergedDraft.records) ?? {})) {
+    recordSetNames.add(k);
   }
 
   return {
     aliases,
     defs,
+    ...(inlineRepair && { inlineRepair }),
     recordSetNames,
     recordSetPrefixes,
     ...(hasMergedConfig ? { schemaConfig: mergedDraft } : {}),
@@ -343,13 +374,14 @@ export function compileSchema(
   defs: readonly NodeSchema[],
   schemaConfig?: SchemaIdentityConfig,
   aliases?: ReadonlyMap<string, string>,
-  buildStorageContract?: StorageContractBuilder
+  buildStorageContract?: StorageContractBuilder,
+  inlineRepair?: InlineRepairHooks
 ): CompiledSchema {
-  const { freeze } = Object;
   const map = new Map<string, NodeSchema>();
   const groupMembers = new Map<string, Set<string>>();
   const groupsByType = new Map<string, string[]>();
   const structuralTypes = new Set<string>();
+  let hasInline = false;
   const addGroup = (g: string, t: string) => {
     const set = getOrInit(groupMembers, g, () => new Set());
     if (!set.has(t)) {
@@ -364,8 +396,10 @@ export function compileSchema(
       def.blockContent === false ||
       (def.blockContent !== true && STRUCTURAL_BLOCKS.has(def.type));
     if (isStructural) structuralTypes.add(def.type);
-    if (def.inline === true) addGroup('inline', def.type);
-    else {
+    if (def.inline === true) {
+      hasInline = true;
+      addGroup('inline', def.type);
+    } else {
       addGroup('block', def.type);
       if (!isStructural) addGroup('core:block-content', def.type);
       if (def.void !== true && !def.content) addGroup('textBlock', def.type);
@@ -393,33 +427,24 @@ export function compileSchema(
   const isVoid = hasFlag('void');
   const isBlock = (input: ElementNode | string) => !isInline(input);
 
-  function getElementContentRoots(
-    input: ElementNode
-  ): Readonly<Record<string, string>>;
-  function getElementContentRoots(
-    input: string
-  ): Readonly<Record<string, unknown>>;
-  function getElementContentRoots(
+  const getElementContentRoots = ((
     input: ElementNode | string
-  ): Readonly<Record<string, unknown>>;
-  function getElementContentRoots(
-    input: ElementNode | string
-  ): Readonly<Record<string, unknown>> {
+  ): Readonly<Record<string, unknown>> => {
     const cr = map.get(typeOf(input))?.contentRoots;
     const out: Record<string, unknown> = Array.isArray(cr)
-      ? Object.fromEntries(cr.map((s) => [s, s]))
+      ? fromEntries(cr.map((s) => [s, s]))
       : isObj(cr)
         ? { ...cr }
         : {};
     if (isObj(input) && isObj(input.childRoots)) {
-      for (const [slot, rootName] of Object.entries(input.childRoots)) {
+      for (const [slot, rootName] of objEntries(input.childRoots)) {
         if (rootName !== undefined) out[slot] = rootName;
       }
     }
     return out;
-  }
+  }) as CompiledSchema['getElementContentRoots'];
 
-  const getElementBehavior = (input: ElementNode | string) => {
+  const getElementBehavior: CompiledSchema['getElementBehavior'] = (input) => {
     const d = map.get(typeOf(input));
     const v = d?.void === true;
     const inline = d?.inline === true;
@@ -433,10 +458,10 @@ export function compileSchema(
       void: v,
       voidKind: v
         ? markableVoid
-          ? ('markable-inline' as const)
+          ? 'markable-inline'
           : inline
-            ? ('inline' as const)
-            : ('block' as const)
+            ? 'inline'
+            : 'block'
         : undefined,
     };
   };
@@ -471,24 +496,20 @@ export function compileSchema(
   const textPropsByKey = new Map<string, Array<Record<string, unknown>>>();
   const elPropsByKey = new Map<string, Array<Record<string, unknown>>>();
 
-  const resolveRuleTokens = (rule: ParsedContentRule): ParsedContentRule => {
-    if (!rule.explicitTokens.size) return rule;
-    let changed = false;
-    const nextTokens = new Set<string>();
-    for (const token of rule.explicitTokens) {
-      const resolved = groupMembers.has(token)
-        ? token
-        : (resolveElementLookupKey(token) ?? token);
-      if (resolved !== token) changed = true;
-      nextTokens.add(resolved);
-    }
-    return changed ? { ...rule, explicitTokens: nextTokens } : rule;
-  };
-
   for (const def of map.values()) {
-    const parsedRule = isString(def.content)
-      ? resolveRuleTokens(parseContentExpression(def.content))
+    let parsedRule = isString(def.content)
+      ? parseContentExpression(def.content)
       : undefined;
+    if (parsedRule?.explicitTokens.size) {
+      parsedRule = {
+        ...parsedRule,
+        explicitTokens: new Set(
+          [...parsedRule.explicitTokens].map((t) =>
+            groupMembers.has(t) ? t : (resolveElementLookupKey(t) ?? t)
+          )
+        ),
+      };
+    }
     if (
       parsedRule ||
       def.contentMin !== undefined ||
@@ -501,7 +522,7 @@ export function compileSchema(
         min: def.contentMin ?? rule.min,
       });
     }
-    if (def.properties && Object.keys(def.properties).length) {
+    if (def.properties && objKeys(def.properties).length) {
       propertyMaps.set(def.type, def.properties);
     }
     if (
@@ -520,7 +541,7 @@ export function compileSchema(
       map.has('paragraph') ? [...map.keys()] : ['paragraph', ...map.keys()]
     ),
     groups: freeze(
-      Object.fromEntries([...groupMembers].map(([k, v]) => [k, freeze([...v])]))
+      fromEntries([...groupMembers].map(([k, v]) => [k, freeze([...v])]))
     ),
     nodes: map,
   });
@@ -534,9 +555,7 @@ export function compileSchema(
   };
   const rootContentRule = extractRuleExpr(rawRoot);
   const namedRootContentRules = new Map<string, ParsedContentRule>();
-  for (const [key, spec] of Object.entries(
-    asObject(schemaConfig?.roots) ?? {}
-  )) {
+  for (const [key, spec] of objEntries(asObject(schemaConfig?.roots) ?? {})) {
     const content = asObject(spec)?.content;
     const rule = extractRuleExpr(content === undefined ? spec : content);
     if (rule) namedRootContentRules.set(key, rule);
@@ -584,43 +603,32 @@ export function compileSchema(
     parentType?: string
   ): boolean => {
     if (!isObj(t)) return true;
+    const { kind } = t;
     const inner = () => t.inner ?? t.target ?? t.rule;
-    switch (t.kind) {
-      case 'type': {
-        return t.type === elType;
-      }
-      case 'types':
-      case 'elements': {
-        return Array.isArray(t.types) && t.types.includes(elType);
-      }
-      case 'group': {
-        return (
-          isString(t.group) && Boolean(groupMembers.get(t.group)?.has(elType))
-        );
-      }
-      case 'not': {
-        return !matchesTargetExpr(inner(), elType, parentType);
-      }
-      case 'and':
-      case 'or':
-      case 'any': {
-        const list = Array.isArray(t.targets) ? t.targets : asArr(t.rules);
-        return list[t.kind === 'and' ? 'every' : 'some']((sub) =>
-          matchesTargetExpr(sub, elType, parentType)
-        );
-      }
-      case 'parent': {
-        const sub = inner();
-        return parentType !== undefined
-          ? parentType !== 'root' && matchesTargetExpr(sub, parentType)
-          : [...map.keys()].some(
-              (p) => allowsElementType(p, elType) && matchesTargetExpr(sub, p)
-            );
-      }
-      default: {
-        return true;
-      }
+    if (kind === 'type') return t.type === elType;
+    if (kind === 'types' || kind === 'elements') {
+      return Array.isArray(t.types) && t.types.includes(elType);
     }
+    if (kind === 'group') {
+      return (
+        isString(t.group) && Boolean(groupMembers.get(t.group)?.has(elType))
+      );
+    }
+    if (kind === 'not') return !matchesTargetExpr(inner(), elType, parentType);
+    if (kind === 'and' || kind === 'or' || kind === 'any') {
+      return (Array.isArray(t.targets) ? t.targets : asArr(t.rules))[
+        kind === 'and' ? 'every' : 'some'
+      ]((sub) => matchesTargetExpr(sub, elType, parentType));
+    }
+    if (kind === 'parent') {
+      const sub = inner();
+      return parentType !== undefined
+        ? parentType !== 'root' && matchesTargetExpr(sub, parentType)
+        : [...map.keys()].some(
+            (p) => allowsElementType(p, elType) && matchesTargetExpr(sub, p)
+          );
+    }
+    return true;
   };
 
   const schemaLevelProps = asArr(schemaConfig?.properties);
@@ -642,7 +650,7 @@ export function compileSchema(
     }
     for (const { properties, type } of defs) {
       if (!properties) continue;
-      for (const [key, desc] of Object.entries(properties)) {
+      for (const [key, desc] of objEntries(properties)) {
         elPropsByKey
           .get(key)
           ?.push({ ...asObject(desc), target: { kind: 'type', type } });
@@ -744,25 +752,32 @@ export function compileSchema(
         }>,
     propName?: string
   ): unknown => {
-    if (isString(nodeTypeOrName) && propName !== undefined) {
-      return getOwn(propertyMaps.get(nodeTypeOrName), propName);
+    if (isString(nodeTypeOrName)) {
+      if (propName !== undefined) {
+        return getOwn(propertyMaps.get(nodeTypeOrName), propName);
+      }
+      if (textPropsByKey.has(nodeTypeOrName)) {
+        return textPropsByKey.get(nodeTypeOrName)?.at(-1);
+      }
     }
-    const query = isString(nodeTypeOrName) ? undefined : nodeTypeOrName;
+    const q = isString(nodeTypeOrName) ? undefined : nodeTypeOrName;
     const key = isString(nodeTypeOrName)
       ? nodeTypeOrName
-      : nonEmptyString(query?.key);
+      : nonEmptyString(q?.key);
     if (key === undefined) return undefined;
-    if (query?.placement !== 'element') {
-      if (query?.placement === 'text' || textPropsByKey.has(key)) {
-        return textPropsByKey.get(key)?.at(-1);
-      }
-    } else if (isString(query.type)) {
-      const targetType = query.type;
+    if (
+      q?.placement === 'text' ||
+      (q?.placement !== 'element' && textPropsByKey.has(key))
+    ) {
+      return textPropsByKey.get(key)?.at(-1);
+    }
+    const qType = q?.type;
+    if (q?.placement === 'element' && isString(qType)) {
       return (
-        getOwn(propertyMaps.get(targetType), key) ??
+        getOwn(propertyMaps.get(qType), key) ??
         elPropsByKey
           .get(key)
-          ?.find((prop) => matchesTargetExpr(prop.target, targetType)) ??
+          ?.find((p) => matchesTargetExpr(p.target, qType)) ??
         null
       );
     }
@@ -778,7 +793,7 @@ export function compileSchema(
     ReadonlyArray<readonly [string, unknown]>
   >();
   for (const [elType, props] of propertyMaps) {
-    const entries = Object.entries(props).flatMap(([k, desc]) => {
+    const entries = objEntries(props).flatMap(([k, desc]) => {
       const v =
         k === 'type' || k === 'children'
           ? undefined
@@ -841,7 +856,7 @@ export function compileSchema(
       ? propertyMaps.get(node.type)
       : undefined;
     if (!props) return null;
-    for (const [k, desc] of Object.entries(props)) {
+    for (const [k, desc] of objEntries(props)) {
       const val = getOwn(node, k);
       const decls = elPropsByKey.get(k);
       if (
@@ -868,31 +883,20 @@ export function compileSchema(
   };
 
   const validateRecord = (collection: string, value: unknown) => {
-    const sets = schemaConfig?.records;
-    if (
-      !isObj(sets) ||
-      !Object.hasOwn(sets, collection) ||
-      value === undefined
-    ) {
-      return;
-    }
-    const set = (
-      sets as Record<
-        string,
-        { spec?: { fields?: Record<string, unknown>; unknownFields?: string } }
-      >
-    )[collection]?.spec;
-    const fields = set?.fields;
+    const sets = asObject(schemaConfig?.records);
+    if (!sets || !hasOwn(sets, collection) || value === undefined) return;
+    const set = asObject(asObject(sets[collection])?.spec);
+    const fields = asObject(set?.fields);
     if (!fields) return;
     if (!isPlainObj(value)) schemaError('Expected record object.');
-    for (const [key, field] of Object.entries(fields)) {
+    for (const [key, field] of objEntries(fields)) {
       if (!validatePropertyValue(field, value[key])) {
         schemaError(`Invalid record field "${collection}.${key}".`);
       }
     }
     if (
-      set.unknownFields === 'reject' &&
-      Object.keys(value).some((key) => !Object.hasOwn(fields, key))
+      set?.unknownFields === 'reject' &&
+      objKeys(value).some((key) => !hasOwn(fields, key))
     ) {
       schemaError('Unknown record field.');
     }
@@ -921,17 +925,21 @@ export function compileSchema(
         policy(options?.unknown) === 'preserve' ||
         options?.unknownElements === 'preserve' ||
         !map.size);
+    const strictParagraph = options?.strictParagraph === true;
     const validDoc = candidate as unknown as DocumentValue;
     const ownedRootRules = new Map<string, ParsedContentRule>();
+    const pathStack: number[] = [];
     const checkNodes = (
       nodes: readonly Descendant[],
       parentType: string,
-      rootRule?: ParsedContentRule
+      rootRule?: ParsedContentRule,
+      rootKey: string | null = null
     ): void => {
-      for (const n of nodes) {
+      for (let idx = 0; idx < nodes.length; idx += 1) {
+        const n = nodes[idx];
         if (!isElementNode(n)) {
           for (const [key, decls] of textPropsByKey) {
-            if (!Object.hasOwn(n, key)) continue;
+            if (!hasOwn(n, key)) continue;
             const bad = matchesTargetedDecls(decls, n[key], parentType);
             if (bad) {
               schemaError(
@@ -945,15 +953,38 @@ export function compileSchema(
         const def = map.get(type);
         if (n.childRoots) {
           const rootsSpec = getElementContentRoots(type);
-          for (const [slot, root] of Object.entries(n.childRoots)) {
+          for (const [slot, root] of objEntries(n.childRoots)) {
             const c = root
               ? extractRuleExpr(asObject(getOwn(rootsSpec, slot))?.content)
               : null;
             if (root && c) ownedRootRules.set(root, c);
           }
         }
-        if (!allowUnknown && type !== 'paragraph' && !def) {
-          schemaError(`Unknown element type "${type}"`);
+        if (
+          !allowUnknown &&
+          (strictParagraph || type !== 'paragraph') &&
+          !def
+        ) {
+          const path = [...pathStack, idx];
+          const hint =
+            type === 'p'
+              ? ' Use "paragraph" instead of "p" (renamed in v54; migrate legacy values with migrateV54).'
+              : type === 'paragraph'
+                ? ' Ensure ParagraphPlugin (or a "paragraph" element) is registered in the editor schema.'
+                : '';
+          const message = `Unknown editor element type "${type}" at [${path.join(',')}].${hint}`;
+          throw new EditorSchemaValidationError(
+            `Persisted document does not match current schema: ${message}`,
+            [
+              {
+                code: 'unknown-element',
+                message,
+                nodeType: type,
+                path,
+                root: rootKey,
+              },
+            ]
+          );
         }
         if (
           parentType === 'root' &&
@@ -1017,18 +1048,23 @@ export function compileSchema(
             }
           }
         }
-        if (children.length) checkNodes(children, type);
+        if (children.length) {
+          pathStack.push(idx);
+          checkNodes(children, type, undefined, rootKey);
+          pathStack.pop();
+        }
       }
     };
     checkNodes(validDoc.children, fragment ? 'fragment' : 'root');
     if (isObj(validDoc.roots)) {
-      for (const [rKey, rNodes] of Object.entries(validDoc.roots)) {
+      for (const [rKey, rNodes] of objEntries(validDoc.roots)) {
         assertValidRootKey(rKey);
         if (Array.isArray(rNodes)) {
           checkNodes(
             rNodes,
             'root',
-            ownedRootRules.get(rKey) ?? namedRootContentRules.get(rKey)
+            ownedRootRules.get(rKey) ?? namedRootContentRules.get(rKey),
+            rKey
           );
         }
       }
@@ -1054,47 +1090,26 @@ export function compileSchema(
         }
       }
     }
-    const excluded = extractExcludedContentTypes(content);
-    return excluded.size
+    const excluded = isObj(content)
+      ? ((content as Record<PropertyKey, unknown>)[EXCLUDED_CONTENT_TYPES] as
+          | ReadonlySet<string>
+          | undefined)
+      : undefined;
+    return excluded?.size
       ? findElement(nodes, (node) =>
           excluded.has(node.type) ? node.type : null
         )
       : null;
   };
 
-  const rawPrefix = asArr(rawRoot?.prefix);
-  const prefixSlots = rawPrefix.length ? contentPrefix(rawPrefix, true) : [];
-  const rem =
-    prefixSlots.length && !Array.isArray(rawRoot?.remainder)
-      ? asObject(rawRoot?.remainder)
-      : undefined;
-  const rawDef = rem?.default;
-  const allowed = asObject(rem?.allowed);
-  const defObj =
-    isPlainObj(rawDef) && isString(rawDef.type)
-      ? (rawDef as Record<string, unknown> & { readonly type: string })
-      : null;
-  const defType =
-    defObj?.type ??
-    nonEmptyString(rawDef) ??
-    (allowed?.kind === 'type'
-      ? asString(allowed.type)
-      : allowed?.kind === 'types' || allowed?.kind === 'elements'
-        ? asString(asArr(allowed.types)[0])
-        : undefined);
-  const { type: _t, ...defProps } = defObj ?? {};
-  const rootConstraint: CompiledRootConstraint | undefined = prefixSlots.length
-    ? freeze({
-        prefix: freeze(prefixSlots),
-        ...(defType !== undefined && {
-          remainderDefault: freeze(
-            Object.keys(defProps).length
-              ? { properties: freeze(defProps), type: defType }
-              : { type: defType }
-          ),
-        }),
-        remainderMin: contentLimit(rem?.min) || 0,
-      })
+  const rootConstraint = rawRoot
+    ? (
+        (rawRoot as Record<PropertyKey, unknown>)[ROOT_PREFIX_REPAIR] as
+          | ((
+              raw: Record<string, unknown>
+            ) => CompiledRootConstraint | undefined)
+          | undefined
+      )?.(rawRoot)
     : undefined;
 
   const rootMax = contentLimit(rawRoot?.max);
@@ -1145,12 +1160,12 @@ export function compileSchema(
       schemaError(`Recursive default child "${type}".`);
     }
     const def = map.get(type);
-    const rule = contentRules.get(type);
     const next = [...ancestors, type];
     const children: Descendant[] = (def?.contentPrefix ?? []).map((slot) =>
       createElement(slot.type, slot.properties, next)
     );
-    for (let i = 0; i < (rule?.min ?? (children.length ? 0 : 1)); i++) {
+    const min = contentRules.get(type)?.min ?? (children.length ? 0 : 1);
+    for (let i = 0; i < min; i++) {
       const childType = resolveDefaultChildType(type);
       children.push(
         childType ? createElement(childType, {}, next) : { text: '' }
@@ -1175,7 +1190,7 @@ export function compileSchema(
       try {
         return createElement(childType, {}, [parent]);
       } catch {
-        // fallback to plain element below
+        // Fall back to a plain leaf element if default child creation recurses.
       }
     }
     return { children: [{ text: '' }], type: childType };
@@ -1190,10 +1205,7 @@ export function compileSchema(
   const resolvedBuilder =
     buildStorageContract ??
     readBuilder(schemaConfig) ??
-    asArr(schemaConfig?.properties).reduce<StorageContractBuilder | undefined>(
-      (acc, p) => acc ?? readBuilder(p),
-      undefined
-    );
+    asArr(schemaConfig?.properties).map(readBuilder).find(Boolean);
 
   const hasNamedSchema = isNamedSchemaConfig(schemaConfig);
   const contract =
@@ -1201,7 +1213,7 @@ export function compileSchema(
       ? resolvedBuilder(
           map,
           schemaConfig,
-          defs.every((d) => Object.keys(d).every((k) => k === 'type'))
+          defs.every((d) => objKeys(d).every((k) => k === 'type'))
         )
       : undefined;
   let computedFingerprint =
@@ -1266,6 +1278,7 @@ export function compileSchema(
     hasPropertyDefaults,
     hasPropertyValidators,
     identity,
+    ...(hasInline && inlineRepair && { inlineRepair }),
     isBlock,
     isBlockContent,
     isElementTypeInGroup: (type: string, group: string) =>
@@ -1289,22 +1302,18 @@ export function compileSchema(
 const EXTRA_SCHEMA_ALIASES =
   /*#__PURE__*/
   parsePairs(
-    'a:link|code_line:codeBlock|codeLine:codeBlock|footnoteReference:footnote|hr:horizontalRule|image:img|img:image|p:paragraph|tableCell:td th|tableHeaderCell:th td|tableRow:tr|td:tableCell|th:tableHeaderCell tableCell td|tr:tableRow',
+    'a:link|codeLine:codeBlock|footnoteReference:footnote|hr:horizontalRule|image:img|img:image|p:paragraph|tableCell:td th|tableHeaderCell:th td|tableRow:tr|td:tableCell|th:tableHeaderCell tableCell td|tr:tableRow',
     '|'
   );
 
 function hasNamedSchemaAlias(schema: CompiledSchema, type: string): boolean {
   if (/^h[1-6]$/.test(type)) return Boolean(schema.element('heading'));
-  if (
-    getOwn(EXTRA_SCHEMA_ALIASES, type)
-      ?.split(' ')
-      .some((a) => schema.element(a))
-  ) {
-    return true;
-  }
   const alt = type.includes('_')
     ? type.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
     : type.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  const extra =
+    getOwn(EXTRA_SCHEMA_ALIASES, type) ?? getOwn(EXTRA_SCHEMA_ALIASES, alt);
+  if (extra?.split(' ').some((a) => schema.element(a))) return true;
   return alt !== type && Boolean(schema.element(alt));
 }
 
@@ -1315,7 +1324,7 @@ export function normalizeInitialRecords(
   unknownRecords?: 'omit' | 'reject'
 ): DocumentValue {
   const { records } = doc;
-  const keys = isObj(records) ? Object.keys(records) : [];
+  const keys = isObj(records) ? objKeys(records) : [];
   if (!keys.length) return doc;
   if (!unknownRecords && exact.size <= 2 && !prefixes.length) return doc;
   const invalid = keys.filter(
@@ -1364,35 +1373,34 @@ export function validateCommitSchemaSteps(
       roots &&
       step.kind === 'rootOp' &&
       step.op === 'create' &&
-      !Object.hasOwn(roots, step.root) &&
+      !hasOwn(roots, step.root) &&
       !findRootOwner(afterValue, step.root)
     ) {
       return new Error(`Unowned content root ${step.root}`);
     }
-    if (step.kind === 'spliceChildren' && step.insert.length) {
-      if (checkNamed) {
-        const undeclared = findElement(step.insert, undeclaredType);
-        if (undeclared !== null) {
-          return new Error(
-            `Undeclared element type "${undeclared}" is not permitted in named schema "${schemaIdentity.id}".`
-          );
-        }
+    if (step.kind !== 'spliceChildren' || !step.insert.length) continue;
+    if (checkNamed) {
+      const undeclared = findElement(step.insert, undeclaredType);
+      if (undeclared !== null) {
+        return new Error(
+          `Undeclared element type "${undeclared}" is not permitted in named schema "${schemaIdentity.id}".`
+        );
       }
-      if (findForbidden && isString(step.root)) {
-        const owner = findRootOwner(afterValue, step.root);
-        const badType =
-          owner &&
-          findForbidden(
-            owner.ownerType,
-            owner.slot,
-            step.insert,
-            step.path.length
-          );
-        if (badType) {
-          return new EditorSchemaValidationError(
-            `Content root "${owner.slot}" of "${owner.ownerType}" cannot contain "${badType}"`
-          );
-        }
+    }
+    if (findForbidden && isString(step.root)) {
+      const owner = findRootOwner(afterValue, step.root);
+      const badType =
+        owner &&
+        findForbidden(
+          owner.ownerType,
+          owner.slot,
+          step.insert,
+          step.path.length
+        );
+      if (badType) {
+        return new EditorSchemaValidationError(
+          `Content root "${owner.slot}" of "${owner.ownerType}" cannot contain "${badType}"`
+        );
       }
     }
   }
@@ -1422,12 +1430,9 @@ export function applyCopyPropertyPolicies(
         | { properties?: Record<string, unknown> }
         | undefined
     )?.properties;
-    for (const k of new Set([
-      ...Object.keys(props ?? {}),
-      ...Object.keys(node),
-    ])) {
+    for (const k of new Set([...objKeys(props ?? {}), ...objKeys(node)])) {
       if (k === 'type' || k === 'children') continue;
-      if (props && Object.hasOwn(props, k)) {
+      if (props && hasOwn(props, k)) {
         const rec = asObject(props[k]);
         if (!rec || !isSafeObjectKey(k) || pickPolicy(rec, 'copy') !== 'drop') {
           continue;
@@ -1467,15 +1472,62 @@ export function fillMissingContentRoots(
   visitAllRootRefs(baseDoc.children, existingRoots, (key, node, slot) => {
     if (
       isSafeObjectKey(key) &&
-      Object.hasOwn(schema.getElementContentRoots(node.type), slot) &&
-      !Object.hasOwn(existingRoots, key) &&
-      !Object.hasOwn(missingRoots, key)
+      hasOwn(schema.getElementContentRoots(node.type), slot) &&
+      !hasOwn(existingRoots, key) &&
+      !hasOwn(missingRoots, key)
     ) {
       missingRoots[key] = emptyPara();
     }
     return false;
   });
-  return Object.keys(missingRoots).length
+  return objKeys(missingRoots).length
     ? { ...baseDoc, roots: { ...existingRoots, ...missingRoots } }
     : doc;
+}
+
+export function validateStepsSchemaProps(
+  steps: readonly Step[],
+  afterValue: DocumentValue,
+  schema: CompiledSchema,
+  report?: (property: string) => void
+): boolean {
+  const validator = schema.hasPropertyValidators
+    ? schema.validateNodeProps
+    : undefined;
+  if (!validator) return true;
+  const dirty: Array<[Path, string | undefined, boolean]> = [];
+  for (const s of steps) {
+    const movedSub = mapDirtyTargetsAcrossStep(dirty, s);
+    if (s.kind === 'setProps') dirty.push([s.path, s.root, false]);
+    else if (s.kind === 'spliceChildren') {
+      for (let j = 0; j < s.insert.length; j += 1) {
+        dirty.push([[...s.path, s.index + j], s.root, true]);
+      }
+    } else if (s.kind === 'splitNode') {
+      dirty.push([nextSiblingPath(s.path), s.root, false]);
+    } else if (s.kind === 'moveNode' && (s.fromRoot !== s.toRoot || movedSub)) {
+      dirty.push([s.to, s.toRoot, true]);
+    } else if (s.kind === 'rootOp' && s.op === 'create') {
+      dirty.push([[], s.root, true]);
+    }
+  }
+  const seen = new Set<ElementNode>();
+  const invalid = (node: ElementNode) =>
+    seen.has(node)
+      ? null
+      : (seen.add(node), validator(node, report) ? null : node);
+  for (const [path, root, subtree] of dirty) {
+    if (!path.length) {
+      if (findElement(getDocRootNodes(afterValue, root), invalid)) return false;
+    } else {
+      const node = getNodeAtDoc(afterValue, path, root);
+      if (
+        isElementNode(node) &&
+        (invalid(node) || (subtree && findElement(node.children, invalid)))
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
 }

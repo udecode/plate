@@ -24,31 +24,25 @@ export function readPersistedStateField<T>(
   },
   source: 'read' | 'transaction'
 ): T {
-  const decode = (stored: unknown, versioned: boolean) => {
-    let raw = stored;
-    if (isObj(raw) && 'value' in raw && (!versioned || !Array.isArray(raw))) {
-      const size = Object.keys(raw).length;
-      if (size === 1 || (versioned && size === 2 && 'version' in raw)) {
-        raw = raw.value;
-      }
+  const decode = (raw: unknown, ver: boolean) => {
+    let val = raw;
+    if (isObj(val) && 'value' in val && (!ver || !Array.isArray(val))) {
+      const n = Object.keys(val).length;
+      if (n === 1 || (ver && n === 2 && 'version' in val)) val = val.value;
     }
     return isFunction(field.persist?.decode)
-      ? field.persist.decode(raw)
-      : (raw as T);
+      ? field.persist.decode(val)
+      : (val as T);
   };
-  const { records } = doc;
+  const { meta, records } = doc;
   if (isObj(records)) {
     for (const name of ['shared-state', 'v4.registers']) {
-      const entries = getOwn(records, name);
-      if (!isObj(entries)) continue;
-      const entry = getOwn(entries, key);
+      const entry = getOwn(getOwn(records, name), key);
       if (isObj(entry) && 'value' in entry) {
-        // Transactions keep versioned register payloads intact for the field decoder.
         return decode(entry.value, source === 'read');
       }
     }
   }
-  const { meta } = doc;
   return isObj(meta) && Object.hasOwn(meta, key)
     ? decode(meta[key], true)
     : field.initial();
@@ -89,12 +83,12 @@ export function isStoredSchemaIdentity(
   return (
     isPlainRecord(value) &&
     isString(value.fingerprint) &&
-    value.fingerprint.length > 0 &&
+    Boolean(value.fingerprint) &&
     (value.kind === 'derived' ||
       value.kind === 'anonymous' ||
       (value.kind === 'named' &&
         isString(value.id) &&
-        value.id.length > 0 &&
+        Boolean(value.id) &&
         Number.isSafeInteger(value.version) &&
         (value.version as number) >= 1))
   );

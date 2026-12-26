@@ -349,12 +349,11 @@ export function readChunkedRoot(
   list: ChunkedList<Descendant>
 ): readonly Descendant[] {
   if (list.chunks.length <= 1) return chunkedToArray(list);
+  const len = list.length;
   const target: Descendant[] = [];
-  target.length = list.length;
+  target.length = len;
   const idx = (k: PropertyKey) =>
-    isString(k) && +k >= 0 && +k < list.length && String(+k | 0) === k
-      ? +k
-      : -1;
+    isString(k) && +k >= 0 && +k < len && String(+k | 0) === k ? +k : -1;
   const nodes = new Proxy(target, {
     deleteProperty: () => false,
     get: (a, k, r) => {
@@ -369,8 +368,8 @@ export function readChunkedRoot(
     },
     has: (a, k) => idx(k) >= 0 || Reflect.has(a, k),
     ownKeys: () =>
-      Array.from({ length: list.length + 1 }, (_, i) =>
-        i < list.length ? String(i) : 'length'
+      Array.from({ length: len + 1 }, (_, i) =>
+        i < len ? String(i) : 'length'
       ),
     set: () => false,
   });

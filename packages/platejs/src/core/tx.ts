@@ -1,7 +1,6 @@
 import { hasSameLeafMarks } from './clone';
-import { type Command, runCommand } from './command';
+import type { Command } from './command';
 import type { Editor } from './editor-types';
-import { findInTxDraft } from './node-index';
 import { persistedFieldKey, readPersistedStateField } from './persistence';
 import { BUILTIN_CMD_RUNNER } from './plugin-core';
 import { failErr, isFunction, isNumber } from './plugin-utils';
@@ -76,7 +75,7 @@ export const bindTxRun =
     )[BUILTIN_CMD_RUNNER];
     return runner
       ? runner(targetTx, d, command, raw, ov)
-      : runCommand(targetTx, command, raw, ov);
+      : command.run(targetTx, raw);
   };
 
 export function createTransactionHandle(params: TxOptions): TxDraft {
@@ -342,10 +341,6 @@ export function buildTxReadState(
     doc: scope ? scope.getViewDoc() : draft.curValue,
     docVersion: ver?.docVersion ?? 0,
     ...(editor ? { editor } : {}),
-    findNodeEntry: !scope?.isProjected
-      ? (at, root, idOnly) =>
-          findInTxDraft(draft, at, root ?? scope?.defaultRoot, idOnly)
-      : undefined,
     getFacet: params.plugins.getFacet,
     getField: tx.getField,
     getNodeKey: params.getNodeKey,

@@ -23,7 +23,6 @@ import {
   type TxProjectorContext,
   viewToDocumentValue,
 } from './commit-pipeline';
-import { runCorrections, validateStepsSchemaProps } from './corrections';
 import type {
   CreateEditorOptions,
   Editor,
@@ -35,19 +34,12 @@ import type {
   ElementIdDraft,
   elementIdServices,
 } from './element-ids';
-import type { Plugin } from './facet';
+import { FACET_RUNNER, type Plugin } from './facet';
 import {
   capabilityFacet,
   commitListener,
-  componentFacet,
-  correctionFacet,
-  domElementSpecFacet,
-  domLeafSpecFacet,
-  injectFacet,
-  inputRuleFacet,
   invariantFacet,
   lifecycleFacet,
-  renderStaticFacet,
   schemaFacet,
 } from './facets';
 import {
@@ -63,7 +55,7 @@ import {
   validateSharedStateRecords,
 } from './persistence';
 import { compilePlugins } from './plugin';
-import type { CompiledPlugins } from './plugin-core';
+import { type CompiledPlugins, setPluginAliases } from './plugin-core';
 import { getPluginStore, resetPluginStores } from './plugin-stores';
 import {
   asString,
@@ -101,19 +93,13 @@ import {
   resolveCommitTags,
 } from './publish';
 import { attachSurfaceReaderProps, readStateOf } from './reader';
-import {
-  repairEmptyElements,
-  repairInlineBoundaries,
-  repairRootPrefix,
-} from './repair';
+import { repairEmptyElements } from './repair';
 import {
   applyTreePropertyDefaults,
   assertValidRootKey,
   type CompiledSchema,
   compileSchema as compileCoreSchema,
-  EditorSchemaValidationError,
   mapElements,
-  normalizeElementChildren,
   schemaError,
   type SchemaIdentityConfig,
 } from './schema';
@@ -163,6 +149,7 @@ import {
   fillMissingContentRoots,
   normalizeInitialRecords,
   validateCommitSchemaSteps,
+  validateStepsSchemaProps,
 } from './validate';
 import { onViewCaretCommit } from './view-carets';
 
@@ -170,7 +157,7 @@ export { bindHistoryCoordinator, type HistoryCoordinatorBinding };
 export { decodePluginTransferFormats } from './transfer-formats';
 export type * from './editor-types';
 
-const { freeze } = Object;
+const { entries: objEntries, freeze, hasOwn, keys: objKeys } = Object;
 const EMPTY_EFFECTS: readonly CommitEffect[] =
   /*#__PURE__*/
   freeze([]);
@@ -189,6 +176,14 @@ const normTags = (tags: unknown): readonly string[] =>
 
 interface CompiledRuntime {
   readonly capabilities: ReadonlyArray<CapabilitySlot<any, any>>;
+  readonly correctionEntries: readonly unknown[];
+  readonly correctionRunner?: (
+    runner: TxDraft,
+    editor: Editor,
+    entries: readonly any[],
+    forceFullRepair?: boolean
+  ) => void;
+  readonly hasInputRules: boolean;
   readonly hookMask: number;
   readonly interceptors: ReadonlyArray<CapabilitySlot<any, any>>;
   readonly plugins: CompiledPlugins;
@@ -211,21 +206,39 @@ function buildRuntime(
   explicitSchema?: SchemaIdentityConfig
 ): CompiledRuntime {
   const schemaItems = plugins.getFacet(schemaFacet);
-  const { aliases, defs, recordSetNames, recordSetPrefixes, schemaConfig } =
-    collectSchemaContributions(
-      schemaItems,
-      explicitSchema,
-      plugins.pluginKeys,
-      plugins.pluginOptions,
-      plugins.pluginDefs
-    );
-  const schema = compileCoreSchema(defs, schemaConfig, aliases);
-  if (aliases.size) {
-    for (const f of [componentFacet, domElementSpecFacet] as const) {
-      const m = plugins.getFacet(f) as Map<string, unknown>;
-      for (const [k, t] of aliases) {
-        if (!m.has(t) && m.has(k)) m.set(t, m.get(k));
-      }
+  const {
+    aliases,
+    defs,
+    inlineRepair,
+    recordSetNames,
+    recordSetPrefixes,
+    schemaConfig,
+  } = collectSchemaContributions(
+    schemaItems,
+    explicitSchema,
+    plugins.pluginKeys,
+    plugins.pluginOptions,
+    plugins.pluginDefs
+  );
+  const schema = compileCoreSchema(
+    defs,
+    schemaConfig,
+    aliases,
+    undefined,
+    inlineRepair
+  );
+  if (aliases.size) setPluginAliases(plugins, aliases);
+  let correctionEntries: readonly unknown[] = EMPTY_EFFECTS;
+  let correctionRunner: CompiledRuntime['correctionRunner'];
+  let hasInputRules = false;
+  for (const [token, values] of plugins.facetValues) {
+    if (token.name === 'platejs:correction') {
+      correctionEntries = plugins.getFacet(token) as readonly unknown[];
+      correctionRunner = (
+        token as unknown as Record<symbol, CompiledRuntime['correctionRunner']>
+      )[FACET_RUNNER];
+    } else if (token.name === 'platejs:inputRule' && values.length) {
+      hasInputRules = true;
     }
   }
   const capabilities = plugins.getFacet(capabilityFacet);
@@ -235,6 +248,9 @@ function buildRuntime(
     capabilities.filter((s) => (s.hookMask & mask) !== 0);
   return freeze({
     capabilities,
+    correctionEntries,
+    ...(correctionRunner && { correctionRunner }),
+    hasInputRules,
     hookMask,
     interceptors: by(HOOK_INTERCEPT_TX),
     plugins,
@@ -270,12 +286,12 @@ function defaultInitialChildren(rt: CompiledRuntime) {
         (Array.isArray(allowed.types) ? allowed.types[0] : undefined))
       : undefined);
   const type = isString(target) ? target : 'paragraph';
-  const prefix = rt.schema.rootConstraint?.prefix ?? [];
+  const prefix = rt.schema.rootConstraint?.prefix;
   const seedProps = isPlainRecord(seed.properties) ? seed.properties : {};
   return Array.from({ length: rt.schema.rootMin ?? 1 }, (_, i) =>
     rt.schema.create(
-      prefix[i]?.type ?? type,
-      prefix[i]?.properties ?? seedProps
+      prefix?.[i]?.type ?? type,
+      prefix?.[i]?.properties ?? seedProps
     )
   );
 }
@@ -284,7 +300,7 @@ function checkInitialFields(input: unknown) {
   if (!isPlainRecord(input)) return;
   if ('children' in input) {
     const descs = Object.getOwnPropertyDescriptors(input);
-    for (const [key, d] of Object.entries(descs)) {
+    for (const [key, d] of objEntries(descs)) {
       if (
         (key === 'children' && d.enumerable && isSnapshotReader(d.get)) ||
         (key === 'metadata' &&
@@ -321,9 +337,9 @@ const isSafeJson = (v: unknown, d = 0): boolean =>
       ? Number.isFinite(v)
       : isObj(v) &&
         (Array.isArray(v)
-          ? v.every((x, i) => Object.hasOwn(v, i) && isSafeJson(x, d + 1))
+          ? v.every((x, i) => hasOwn(v, i) && isSafeJson(x, d + 1))
           : isPlainRecord(v) &&
-            Object.keys(v).every(
+            objKeys(v).every(
               (k) => isSafeObjectKey(k) && isSafeJson(v[k], d + 1)
             ))));
 
@@ -357,7 +373,7 @@ function fitSelection(editor: Editor, input: unknown) {
   }
   const root = resolveSelectionRoot(input);
   const { doc } = readStateOf(editor);
-  if (root && root !== 'main' && !Object.hasOwn(doc.roots ?? {}, root)) {
+  if (root && root !== 'main' && !hasOwn(doc.roots ?? {}, root)) {
     failType(
       root in Object.prototype
         ? 'Invalid text editor selection.'
@@ -375,65 +391,6 @@ function fitSelection(editor: Editor, input: unknown) {
   return anchor && focus ? { ...input, anchor, focus } : null;
 }
 
-const assertClosedSchemaElementsMatch = (
-  doc: DocumentValue | readonly Descendant[],
-  rt: CompiledRuntime,
-  targetSchema: SchemaIdentityConfig | undefined
-): void => {
-  const closed = targetSchema?.unknown === 'reject';
-  if (
-    !closed &&
-    (targetSchema?.unknown || !rt.plugins.pluginKeys.has('override'))
-  ) {
-    return;
-  }
-  const check = (
-    nodes: readonly Descendant[],
-    parent: readonly number[] = [],
-    root: string | null = null
-  ) => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-      if (!isElementNode(node)) continue;
-      const path = [...parent, i];
-      if (
-        (closed || node.type !== 'paragraph') &&
-        !rt.schema.element(node.type)
-      ) {
-        const hint =
-          node.type === 'p'
-            ? ' Use "paragraph" instead of "p" (renamed in v54; migrate legacy values with migrateV54).'
-            : node.type === 'paragraph'
-              ? ' Ensure ParagraphPlugin (or a "paragraph" element) is registered in the editor schema.'
-              : '';
-        const message = `Unknown editor element type "${node.type}" at [${path.join(',')}].${hint}`;
-        throw new EditorSchemaValidationError(
-          `Persisted document does not match current schema: ${message}`,
-          [
-            {
-              code: 'unknown-element',
-              message,
-              nodeType: node.type,
-              path,
-              root,
-            },
-          ]
-        );
-      }
-      if (node.children.length) check(node.children, path, root);
-    }
-  };
-  if (Array.isArray(doc)) check(doc);
-  else {
-    check((doc as DocumentValue).children);
-    for (const [r, nodes] of Object.entries(
-      (doc as DocumentValue).roots ?? {}
-    )) {
-      if (Array.isArray(nodes)) check(nodes, [], r);
-    }
-  }
-};
-
 function normalizeInitialInput(
   input: DocumentValue | readonly Descendant[],
   rt: CompiledRuntime,
@@ -442,7 +399,7 @@ function normalizeInitialInput(
   let doc = input;
   if (isPlainObj(doc)) {
     if (isObj(doc.roots)) {
-      for (const k of Object.keys(doc.roots)) assertValidRootKey(k);
+      for (const k of objKeys(doc.roots)) assertValidRootKey(k);
     }
     if ('children' in doc) {
       doc = normalizeInitialRecords(
@@ -454,40 +411,32 @@ function normalizeInitialInput(
     }
   }
   const { schema } = rt;
-  let hasContentRoots = false;
-  let hasInline = false;
   for (const d of schema.nodes.values()) {
-    hasContentRoots ||= Boolean(d.contentRoots);
-    hasInline ||= d.inline === true;
+    if (d.contentRoots) {
+      doc = fillMissingContentRoots(doc, schema);
+      break;
+    }
   }
-  if (hasContentRoots) doc = fillMissingContentRoots(doc, schema);
   const applyDefaults =
     schema.hasPropertyDefaults && schema.applyNodePropertyDefaults;
-  if (applyDefaults || hasInline) {
-    doc = mapInitialTrees(
-      doc,
-      (nodes) => {
-        const next = applyDefaults
-          ? applyTreePropertyDefaults(nodes, schema)
-          : nodes;
-        return hasInline
-          ? mapElements(next, (node) => {
-              if (schema.isVoid(node.type) || !node.children.length) {
-                return node;
-              }
-              const children = normalizeElementChildren(
-                node.children,
-                schema,
-                true
-              );
-              return children === node.children ? node : { ...node, children };
-            })
-          : next;
-      },
-      true
-    );
-  }
-  return doc;
+  const normalizeInline = schema.inlineRepair?.normalize;
+  if (!applyDefaults && !normalizeInline) return doc;
+  return mapInitialTrees(
+    doc,
+    (nodes) => {
+      const next = applyDefaults
+        ? applyTreePropertyDefaults(nodes, schema)
+        : nodes;
+      return normalizeInline
+        ? mapElements(next, (node) => {
+            if (schema.isVoid(node.type) || !node.children.length) return node;
+            const children = normalizeInline(node.children, schema, true);
+            return children === node.children ? node : { ...node, children };
+          })
+        : next;
+    },
+    true
+  );
 }
 
 const UNKNOWN_OPT_KEYS =
@@ -630,7 +579,6 @@ export function createEditor(
         rawInitialDoc = [{ children: rawInitialDoc, type: 'paragraph' }];
       }
     }
-    assertClosedSchemaElementsMatch(rawInitialDoc, runtime, options.schema);
     const fitted = normalizeInitialInput(
       rawInitialDoc,
       runtime,
@@ -641,7 +589,14 @@ export function createEditor(
         ? idService.fillElementIds({ children: fitted }).children
         : idService.fillElementIds(fitted as DocumentValue)
       : fitted;
-    runtime.schema.assertDocument(normalizedInitial, { unknown: 'preserve' });
+    runtime.schema.assertDocument(
+      normalizedInitial,
+      options.schema?.unknown === 'reject'
+        ? { strictParagraph: true, unknown: 'reject' }
+        : !options.schema?.unknown && runtime.plugins.pluginKeys.has('override')
+          ? { unknown: 'reject' }
+          : { unknown: 'preserve' }
+    );
     session = createDocumentSession(normalizedInitial) as InternalSession;
     if (persistedSelection && session.selection === null) {
       session.selection = persistedSelection;
@@ -957,18 +912,6 @@ export function createEditor(
               if (fn) callbacks.push((c) => fn({ commit: c, editor }));
             }
           };
-          const pushChange = (
-            cond: boolean,
-            key: 'onNodeChange' | 'onTextChange',
-            subs: ReadonlySet<(c: Commit) => void>
-          ) => {
-            if (!cond) return;
-            pushLc(key);
-            if (subs.size) {
-              countWork('subscriber.visit', subs.size);
-              callbacks.push(...subs);
-            }
-          };
           if (!d.skipCapabilities) {
             forEachCapHook(d.targetSession, runtime.stages.observe, (inst) => {
               if (inst.onCommit) callbacks.push(inst.onCommit);
@@ -978,16 +921,25 @@ export function createEditor(
               callbacks.push((c) => fn({ commit: c, editor }));
             }
           }
-          pushChange(
-            d.commit.changed.hasAny('structure', 'properties'),
-            'onNodeChange',
-            changeListeners.nodeChange
-          );
-          pushChange(
-            d.commit.changed.has('text'),
-            'onTextChange',
-            changeListeners.textChange
-          );
+          for (const [cond, key, subs] of [
+            [
+              d.commit.changed.hasAny('structure', 'properties'),
+              'onNodeChange',
+              changeListeners.nodeChange,
+            ],
+            [
+              d.commit.changed.has('text'),
+              'onTextChange',
+              changeListeners.textChange,
+            ],
+          ] as const) {
+            if (!cond) continue;
+            pushLc(key);
+            if (subs.size) {
+              countWork('subscriber.visit', subs.size);
+              callbacks.push(...subs);
+            }
+          }
           countWork('subscriber.visit', listeners.size);
           callbacks.push(...listeners);
           runCollectingFirstError(callbacks, (cb) => {
@@ -1186,9 +1138,6 @@ export function createEditor(
         veto();
         throw err;
       }
-    }
-
-    if (docChanged) {
       const throwOnFail = !(
         isTrustedRemote ||
         (meta.origin === 'sync:selective-undo' &&
@@ -1416,10 +1365,9 @@ export function createEditor(
             return mapped;
           }
           for (const idx of [step.index - 1, step.index]) {
-            if (idx < 0) continue;
-            const path = [...step.path, idx];
-            const node = getNodeAtDoc(curValue, path, root);
-            if (isTextNode(node)) {
+            const path = idx >= 0 ? [...step.path, idx] : null;
+            const node = path && getNodeAtDoc(curValue, path, root);
+            if (path && isTextNode(node)) {
               return {
                 offset: idx === step.index ? 0 : node.text.length,
                 path,
@@ -1472,26 +1420,23 @@ export function createEditor(
             }
           }
         }
-        const repairDecisions =
+        const repairFn =
           ids && isRemote
-            ? ((
-                getPort(AuthoredPolicyPort) as
-                  | { readonly decisionRepairs?: typeof decisionRepairsFn }
-                  | undefined
-              )?.decisionRepairs ??
-              (
-                getPort(SyncPolicyPort) as
-                  | { readonly decisionRepairs?: typeof decisionRepairsFn }
-                  | undefined
-              )?.decisionRepairs)
+            ? ([AuthoredPolicyPort, SyncPolicyPort] as const)
+                .map(
+                  (p) =>
+                    (
+                      getPort(p as PortToken<unknown>) as
+                        | {
+                            readonly decisionRepairs?: typeof decisionRepairsFn;
+                          }
+                        | undefined
+                    )?.decisionRepairs
+                )
+                .find(Boolean)
             : undefined;
-        if (repairDecisions && ids) {
-          for (const repair of repairDecisions(
-            curValue,
-            steps,
-            runtime.schema,
-            ids
-          )) {
+        if (ids && repairFn) {
+          for (const repair of repairFn(curValue, steps, runtime.schema, ids)) {
             curValue = applyStep(curValue, repair, stagedTracker);
             curSel = mapSelection(curSel, repair);
             prepared.push(repair);
@@ -1601,16 +1546,15 @@ export function createEditor(
     extraTags?: Set<string>,
     applyHistoryStack = false
   ): Record<string, unknown> => {
-    let save: boolean | undefined;
-    let merge: boolean | undefined;
+    const patch: Record<string, unknown> = {};
     if (applyHistoryStack) {
       const h = (baseMeta as { readonly history?: unknown }).history;
-      save =
+      let save =
         runner.saveFlag ??
         (h === 'skip' || extraTags?.has('history-skip')
           ? false
           : baseMeta.save);
-      merge =
+      let merge =
         runner.mergeFlag ??
         (h === 'new-batch' || h === 'isolate'
           ? false
@@ -1622,8 +1566,14 @@ export function createEditor(
         if (s.merge === false) merge = false;
         else if (s.merge === true && merge === undefined) merge = true;
       }
+      if (save !== undefined && save !== baseMeta.save) patch.save = save;
+      if (
+        merge !== undefined &&
+        merge !== (baseMeta as Record<string, unknown>).merge
+      ) {
+        patch.merge = merge;
+      }
     }
-    const patch: Record<string, unknown> = {};
     if (runner.emittedEffects?.length) {
       patch.effects = [
         ...(Array.isArray(baseMeta.effects) ? baseMeta.effects : []),
@@ -1634,14 +1584,7 @@ export function createEditor(
     if (runner.curStoredMarks !== targetSession.storedMarks) {
       patch.__hasStoredMarksChange = true;
     }
-    if (save !== undefined && save !== baseMeta.save) patch.save = save;
-    if (
-      merge !== undefined &&
-      merge !== (baseMeta as Record<string, unknown>).merge
-    ) {
-      patch.merge = merge;
-    }
-    return Object.keys(patch).length ? { ...baseMeta, ...patch } : baseMeta;
+    return objKeys(patch).length ? { ...baseMeta, ...patch } : baseMeta;
   };
 
   const runTransactionBody = (
@@ -1674,15 +1617,17 @@ export function createEditor(
       const pureReplacement =
         !dryRun && runner.recordedSteps.length === runner.replacementEnd;
       if (!bypassCorrections) {
-        runCorrections(
-          runner,
-          editor,
-          runtime.plugins.getFacet(correctionFacet),
-          !dryRun && runner.repairRequested
-        );
+        if (runtime.correctionEntries.length) {
+          runtime.correctionRunner?.(
+            runner,
+            editor,
+            runtime.correctionEntries,
+            !dryRun && runner.repairRequested
+          );
+        }
         repairEmptyElements(runner);
-        repairInlineBoundaries(runner);
-        repairRootPrefix(runner);
+        runtime.schema.inlineRepair?.repair(runner);
+        runtime.schema.rootConstraint?.repair?.(runner);
       }
       gcOrphanedChildRoots(runner);
       return pureReplacement;
@@ -1715,7 +1660,7 @@ export function createEditor(
         if (meta.tags?.length) runner.txTags = new Set(normTags(meta.tags));
         runnerRef = runner;
         activeTxRunner = runner;
-        if (runtime.plugins.getFacet(inputRuleFacet).length) {
+        if (runtime.hasInputRules) {
           inputSteps.set(targetSession, () => runner.recordedSteps);
         }
         const bypassCorrections =
@@ -1825,7 +1770,7 @@ export function createEditor(
     isViewing: () => Boolean(viewFlags.viewing),
     isWriteBlocked,
     rootName: () => viewFlags.root,
-    setFocused: (focused: boolean) => setEditorViewState(editor, { focused }),
+    setFocused: (focused: boolean) => controls.setViewFlags({ focused }),
     tx,
   };
 
@@ -1966,17 +1911,39 @@ export function createEditor(
     const affected = new Set<string>();
     const prevP = prev.plugins;
     const nextP = next.plugins;
-    const diffFacet = <T>(
-      f: { readonly combine: (v: readonly any[]) => ReadonlyMap<string, T> },
-      pick: (v: T | undefined) => unknown
-    ) => {
-      const prevM = prevP.getFacet(f);
-      for (const [t, v] of nextP.getFacet(f)) {
-        if (pick(prevM.get(t)) !== pick(v)) affected.add(t);
+    let hasNewLeafSpecs = false;
+    for (const token of new Set([
+      ...prevP.facetValues.keys(),
+      ...nextP.facetValues.keys(),
+    ])) {
+      const { name } = token;
+      if (
+        name === 'platejs:domElementSpec' ||
+        name === 'platejs:renderStatic' ||
+        name === 'platejs:component'
+      ) {
+        const isStatic = name === 'platejs:renderStatic';
+        const isComp = name === 'platejs:component';
+        const prevM = prevP.getFacet(token) as ReadonlyMap<string, any>;
+        for (const [t, v] of nextP.getFacet(token) as ReadonlyMap<
+          string,
+          any
+        >) {
+          if (
+            (isStatic ? prevM.get(t)?.render : prevM.get(t)) !==
+            (isStatic ? v?.render : v)
+          ) {
+            affected.add(t);
+            if (isComp && !next.schema.element(t)) hasNewLeafSpecs = true;
+          }
+        }
+      } else if (name === 'platejs:domLeafSpec' || name === 'platejs:inject') {
+        hasNewLeafSpecs ||= arrChanged(
+          nextP.getFacet(token) as readonly unknown[],
+          prevP.getFacet(token) as readonly unknown[]
+        );
       }
-    };
-    diffFacet(domElementSpecFacet, (v) => v);
-    diffFacet(renderStaticFacet, (v) => v?.render);
+    }
     for (const k of new Set([...prevP.pluginKeys, ...nextP.pluginKeys])) {
       if (
         prevP.pluginKeys.has(k) !== nextP.pluginKeys.has(k) ||
@@ -1985,11 +1952,6 @@ export function createEditor(
         affected.add(k);
       }
     }
-    const hasNewLeafSpecs =
-      arrChanged(
-        nextP.getFacet(domLeafSpecFacet),
-        prevP.getFacet(domLeafSpecFacet)
-      ) || arrChanged(nextP.getFacet(injectFacet), prevP.getFacet(injectFacet));
     const commit = makeCommit(origin, {
       kitChanged: {
         affectedNodeTypes: [...affected],
@@ -2037,9 +1999,8 @@ export function createEditor(
               root
             )
           : 'path' in target
-            ? session.anchors.createPoint(target as any, root)
+            ? session.anchors.createPoint(target as unknown as Point, root)
             : null;
-      const withRoot = <P extends object>(p: P) => ({ ...p, root });
       return {
         release: () => {
           released = true;
@@ -2051,11 +2012,11 @@ export function createEditor(
           return isObj(raw.anchor) && isObj(raw.focus)
             ? ({
                 ...raw,
-                anchor: withRoot(raw.anchor),
-                focus: withRoot(raw.focus),
+                anchor: { ...raw.anchor, root },
+                focus: { ...raw.focus, root },
               } as T)
             : 'path' in raw
-              ? (withRoot(raw) as T)
+              ? ({ ...raw, root } as T)
               : (raw as T);
         },
       };
@@ -2261,7 +2222,7 @@ export function createEditor(
     runWithTxProjector: withScope(txProjectorStack),
     setViewFlags: (patch) => {
       let changed = false;
-      for (const [k, raw] of Object.entries(patch)) {
+      for (const [k, raw] of objEntries(patch)) {
         if (!(k in viewFlags) || (k === 'focused' && raw === undefined)) {
           continue;
         }
@@ -2308,20 +2269,17 @@ export function createEditor(
           ? rawFnDoc
           : (rawFnDoc as DocumentValue).children;
         const curLen = t.children().length;
-        if (curLen > 0) t.removeNodes([], 0, curLen);
-        if (nextNodes.length > 0) t.insertNodes([], 0, nextNodes);
-        if (!isArr && isObj(rawFnDoc)) {
-          const { meta, records, roots } = rawFnDoc as DocumentValue;
-          if (meta) t.setMeta(meta);
-          for (const [k, v] of Object.entries(roots ?? {})) {
-            if (Array.isArray(v)) t.createRoot(k, v);
-          }
-          for (const [col, rec] of Object.entries(records ?? {})) {
-            if (!isObj(rec)) continue;
-            for (const [id, val] of Object.entries(rec)) {
-              t.setRecord(col, id, val);
-            }
-          }
+        if (curLen) t.removeNodes([], 0, curLen);
+        if (nextNodes.length) t.insertNodes([], 0, nextNodes);
+        if (isArr || !isObj(rawFnDoc)) return;
+        const { meta, records, roots } = rawFnDoc as DocumentValue;
+        if (meta) t.setMeta(meta);
+        for (const [k, v] of objEntries(roots ?? {})) {
+          if (Array.isArray(v)) t.createRoot(k, v);
+        }
+        for (const [col, rec] of objEntries(records ?? {})) {
+          if (!isObj(rec)) continue;
+          for (const [id, val] of objEntries(rec)) t.setRecord(col, id, val);
         }
       });
     }
@@ -2349,7 +2307,7 @@ export function createEditor(
     );
   }
   if (options.readOnly !== undefined) {
-    setEditorReadOnly(editor, options.readOnly);
+    controls.setViewFlags({ readOnly: options.readOnly });
   }
   return editor;
 }

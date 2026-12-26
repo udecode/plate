@@ -1,8 +1,11 @@
 import type {
   ChunkDiffSpan,
   ChunkedList,
+  CompiledPlugins,
+  CompiledSchema,
   Descendant,
   DOMElementSpecHint,
+  DOMHostPortApi,
   DOMLeafSpecHint,
   Editor,
   ElementNode,
@@ -12,31 +15,25 @@ import type {
   Selection,
   TextNode,
 } from '../core';
+import type { HtmlRenderSpec, LeafDecorationSpan } from '../html/core-html';
+import type { DragRuntimeHandle, MountedViewEntry } from './drag-registry';
+import type { attachDrawCursorLayer, DrawCursorOptions } from './drawcursor';
+import type { createHighlightDecorationDriver } from './highlights';
+import type { runtimeDecoratorOps } from './mount-decorators';
+import type { peerViews } from './options';
+import type { InputStage } from './stages';
 
-/** Bitmask flag indicating a block slot's text content changed. */
-const SLOT_DIRTY_TEXT = 1 << 0;
 /** Bitmask flag indicating a block slot's inline marks changed. */
 export const SLOT_DIRTY_MARKS = 1 << 1;
-/** Bitmask flag indicating a block slot's element attributes changed. */
-const SLOT_DIRTY_ATTRS = 1 << 2;
-/** Bitmask flag indicating a block slot's layout or height changed. */
-const SLOT_DIRTY_LAYOUT = 1 << 3;
-/** Bitmask flag indicating a block slot's widget holes changed. */
-const SLOT_DIRTY_WIDGET = 1 << 4;
 /** Bitmask combining all dirty flags for a full block slot re-render. */
-export const SLOT_DIRTY_ALL =
-  SLOT_DIRTY_TEXT |
-  SLOT_DIRTY_MARKS |
-  SLOT_DIRTY_ATTRS |
-  SLOT_DIRTY_LAYOUT |
-  SLOT_DIRTY_WIDGET;
+export const SLOT_DIRTY_ALL = 31;
 
 /** Reason keeping a virtualized block slot pinned in the DOM. */
 export type SlotPinReason = 'composition' | 'selection' | 'widget';
 
 /** Spec callbacks mapping document elements and text leaves to DOM rendering hints. */
 export interface DOMSpec {
-  readonly decorateTextLeaf?: import('../html/core-html').HtmlRenderSpec['decorateTextLeaf'];
+  readonly decorateTextLeaf?: HtmlRenderSpec['decorateTextLeaf'];
   readonly element?: (
     element: ElementNode,
     path: Path
@@ -49,7 +46,7 @@ export interface DOMSpec {
   readonly renderDecoratedLeaf?: (
     doc: Document,
     text: string,
-    spans: ReadonlyArray<import('../html/core-html').LeafDecorationSpan>,
+    spans: readonly LeafDecorationSpan[],
     ids: Set<string>,
     emptyBlock?: boolean
   ) => DocumentFragment;
@@ -123,7 +120,7 @@ export interface WidgetHoleHooks {
     fromEnd?: boolean
   ) => Point | null | undefined;
   readonly createHoleTracker?: (ctx: {
-    readonly getSchema: () => import('../core').CompiledSchema | undefined;
+    readonly getSchema: () => CompiledSchema | undefined;
     readonly hooks: WidgetHoleHooks;
     readonly isReadOnly: () => boolean;
   }) => WidgetHoleTracker;
@@ -378,8 +375,8 @@ type SlotViewFactory = (
     readonly estimatedBlockSize?: number;
     readonly isReadOnly?: () => boolean;
     readonly overscan?: number;
-    readonly plugins?: () => import('../core').CompiledPlugins;
-    readonly schema?: import('../core').CompiledSchema;
+    readonly plugins?: () => CompiledPlugins;
+    readonly schema?: CompiledSchema;
     readonly viewportHeightPx?: number;
   }
 ) => MountedBlockSlotView;
@@ -394,19 +391,17 @@ export interface MountOptions {
     readonly isTargetWithinThisEditable: (t: EventTarget | null) => boolean;
     readonly nested?: boolean;
     readonly pointerDownInEditableRef?: { current: boolean };
-    readonly port: import('../core').DOMHostPortApi;
+    readonly port: DOMHostPortApi;
     readonly root?: string;
     readonly setSuppressProjectedSelChange?: (next: boolean) => void;
   }) => () => void;
-  readonly stages?: ReadonlyArray<import('./stages').InputStage>;
+  readonly stages?: readonly InputStage[];
   /** Custom block slot-view factory (for example, viewport virtualization). */
   readonly slotView?: SlotViewFactory;
   /** Legacy alias for `slotView`. */
   readonly toroidal?: SlotViewFactory;
-  readonly highlights?: typeof import('./highlights').createHighlightDecorationDriver;
-  readonly peerViews?: ReturnType<
-    typeof import('./options').peerViews
-  >['peerViews'];
+  readonly highlights?: typeof createHighlightDecorationDriver;
+  readonly peerViews?: ReturnType<typeof peerViews>['peerViews'];
   readonly dragRuntime?: (
     editable: HTMLElement,
     editor: Editor,
@@ -419,20 +414,21 @@ export interface MountOptions {
         track?: DOMSyncTrack,
         forceResetRanges?: boolean
       ) => void;
-      readonly view?: import('./drag-registry').MountedViewEntry;
+      readonly view?: MountedViewEntry;
     }
-  ) => import('./drag-registry').DragRuntimeHandle;
+  ) => DragRuntimeHandle;
   readonly adopt?: boolean;
-  readonly runtimeDecoratorOps?: typeof import('./mount-decorators').runtimeDecoratorOps;
+  readonly adoptDom?: typeof import('./adopt').adoptLinearDom;
+  readonly runtimeDecoratorOps?: typeof runtimeDecoratorOps;
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
   readonly className?: string;
   readonly decorations?: (editor: Editor) => readonly HighlightRange[];
   readonly domSpec?: DOMSpec;
   /** Optional library-drawn cursor layer factory (`drawCursor()` from `platejs/dom`). */
-  readonly drawCursor?: typeof import('./drawcursor').attachDrawCursorLayer;
+  readonly drawCursor?: typeof attachDrawCursorLayer;
   /** Options forwarded to the optional library-drawn cursor layer. */
-  readonly drawCursorOptions?: import('./drawcursor').DrawCursorOptions;
+  readonly drawCursorOptions?: DrawCursorOptions;
   readonly foreignSurfaces?: ForeignSurfaceRegistry;
   /** Attaches an inspector and releases it on destroy. */
   readonly inspect?: (view: MountInspection) => () => void;

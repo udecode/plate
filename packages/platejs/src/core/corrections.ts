@@ -8,14 +8,12 @@ import {
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import type { CorrectionEntry } from './facets';
-import { type CompiledSchema, findElement } from './schema';
 import { advanceTarget } from './step-mapping';
 import { getNodeAtDoc } from './steps';
 import type { TxDraft } from './tx-types';
 import {
   type Descendant,
   type DocumentValue,
-  type ElementNode,
   isElementNode,
   type Path,
   type Step,
@@ -27,8 +25,7 @@ type DirtyTarget = [path: Path, root: string | undefined, subtree: boolean];
 function collectDirtyTargetsFromSteps(
   steps: readonly Step[],
   startIndex: number,
-  endIndex: number,
-  forCorrections: boolean
+  endIndex: number
 ): DirtyTarget[] {
   const dirty: DirtyTarget[] = [];
   const add = (path: Path, root: string | undefined, subtree = false) =>
@@ -43,8 +40,8 @@ function collectDirtyTargetsFromSteps(
   };
   for (let i = startIndex; i < endIndex; i++) {
     const s = steps[i];
-    if (forCorrections && !isMeaningfulDocStep(s)) continue;
-    if (forCorrections && s.kind === 'moveNode') {
+    if (!isMeaningfulDocStep(s)) continue;
+    if (s.kind === 'moveNode') {
       if (s.from.length > 1) add(s.from.slice(0, -1), s.fromRoot);
       else if (s.from.length === 1) {
         addNeighbors(s.from[0], s.from[0] + 1, s.fromRoot);
@@ -54,23 +51,17 @@ function collectDirtyTargetsFromSteps(
     switch (s.kind) {
       case 'spliceText':
       case 'setLeafMarks': {
-        if (forCorrections) add(s.path, s.root);
+        add(s.path, s.root);
         break;
       }
       case 'setProps': {
-        add(
-          s.path,
-          s.root,
-          forCorrections && !sameValue(s.prev.type, s.next.type)
-        );
+        add(s.path, s.root, !sameValue(s.prev.type, s.next.type));
         break;
       }
       case 'spliceChildren': {
-        if (forCorrections) {
-          if (s.path.length) add(s.path, s.root);
-          else if (s.removed.length || s.insert.length) {
-            addNeighbors(s.index, s.index + s.insert.length, s.root);
-          }
+        if (s.path.length) add(s.path, s.root);
+        else if (s.removed.length || s.insert.length) {
+          addNeighbors(s.index, s.index + s.insert.length, s.root);
         }
         for (let j = 0; j < s.insert.length; j++) {
           add([...s.path, s.index + j], s.root, true);
@@ -78,34 +69,29 @@ function collectDirtyTargetsFromSteps(
         break;
       }
       case 'splitNode': {
-        if (forCorrections) add(s.path, s.root);
+        add(s.path, s.root);
         add(
           nextSiblingPath(s.path),
           s.root,
-          forCorrections && Boolean(s.props && 'type' in s.props)
+          Boolean(s.props && 'type' in s.props)
         );
         break;
       }
       case 'joinNodes': {
-        if (forCorrections) {
-          add(
-            [...s.path.slice(0, -1), Math.max(0, (s.path.at(-1) ?? 1) - 1)],
-            s.root,
-            true
-          );
-        }
+        add(
+          [...s.path.slice(0, -1), Math.max(0, (s.path.at(-1) ?? 1) - 1)],
+          s.root,
+          true
+        );
         break;
       }
       case 'moveNode': {
         const movedParent =
-          forCorrections &&
-          (s.fromRoot !== s.toRoot ||
-            !pathEquals(s.from.slice(0, -1), s.to.slice(0, -1)));
-        if (forCorrections || s.fromRoot !== s.toRoot || movedSub) {
-          add(s.to, s.toRoot, forCorrections ? movedSub || movedParent : true);
-          if (forCorrections && s.to.length === 1) {
-            addNeighbors(s.to[0], s.to[0] + 1, s.toRoot);
-          }
+          s.fromRoot !== s.toRoot ||
+          !pathEquals(s.from.slice(0, -1), s.to.slice(0, -1));
+        add(s.to, s.toRoot, movedSub || movedParent);
+        if (s.to.length === 1) {
+          addNeighbors(s.to[0], s.to[0] + 1, s.toRoot);
         }
         break;
       }
@@ -119,40 +105,6 @@ function collectDirtyTargetsFromSteps(
     }
   }
   return dirty;
-}
-
-export function validateStepsSchemaProps(
-  steps: readonly Step[],
-  afterValue: DocumentValue,
-  schema: CompiledSchema,
-  report?: (property: string) => void
-): boolean {
-  if (!schema.hasPropertyValidators || !schema.validateNodeProps) return true;
-  const validator = schema.validateNodeProps;
-  const seen = new Set<ElementNode>();
-  const invalid = (node: ElementNode) =>
-    seen.has(node)
-      ? null
-      : (seen.add(node), validator(node, report) ? null : node);
-  for (const [path, root, subtree] of collectDirtyTargetsFromSteps(
-    steps,
-    0,
-    steps.length,
-    false
-  )) {
-    if (!path.length) {
-      if (findElement(getDocRootNodes(afterValue, root), invalid)) return false;
-    } else {
-      const node = getNodeAtDoc(afterValue, path, root);
-      if (
-        isElementNode(node) &&
-        (invalid(node) || (subtree && findElement(node.children, invalid)))
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
 }
 
 function buildCorrectionQueue(
@@ -231,8 +183,7 @@ export function runCorrections(
         : collectDirtyTargetsFromSteps(
             allSteps,
             dirtyStepStart,
-            stepsBeforePass,
-            true
+            stepsBeforePass
           );
     dirtyStepStart = stepsBeforePass;
     for (const entry of corrections) {

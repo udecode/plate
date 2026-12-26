@@ -113,10 +113,9 @@ const settleSetRootSelection = (
       anchor: clampPt(r.anchor),
       focus: clampPt(r.focus),
     });
-    if (next.kind === 'multi-range') {
-      const ranges = next.ranges.map(clampR);
-      if (ranges.length) return { ...next, ranges };
-    } else return { ...next, ...clampR(next) };
+    return next.kind === 'multi-range'
+      ? { ...next, ranges: next.ranges.map(clampR) }
+      : { ...next, ...clampR(next) };
   }
   return {
     anchorPath: [keep],

@@ -41,25 +41,20 @@ import {
 } from './plate-view-shared';
 import { getPluginInstance } from './widget-subscriptions';
 
-function isSliceableElement(el: Element, allowText: boolean): boolean {
-  if (el.hasAttribute('data-widget-portal')) return false;
-  if (el.getAttribute('data-editor-chrome-wrap') === 'true') return false;
-  if (el.getAttribute('data-editor-node') === 'text') return allowText;
-  return true;
-}
-
 function getDirectTableDomChildren(parent: HTMLElement | null): HTMLElement[] {
   if (!parent) return [];
-  const sliceState = (
-    parent as {
-      readonly __edSliceState?: { readonly ordered: HTMLElement[] };
-    }
-  ).__edSliceState;
-  const out =
-    sliceState && sliceState.ordered.length > 0 ? sliceState.ordered : [];
-  const seen = out.length > 0 ? new Set(out) : null;
+  const ordered = (
+    parent as { readonly __edSliceState?: { readonly ordered: HTMLElement[] } }
+  ).__edSliceState?.ordered;
+  const out = ordered?.length ? ordered : [];
+  const seen = out.length ? new Set(out) : null;
   for (const ch of parent.children as unknown as Iterable<HTMLElement>) {
-    if (isSliceableElement(ch, false) && (!seen || !seen.has(ch))) {
+    if (
+      !ch.hasAttribute('data-widget-portal') &&
+      ch.getAttribute('data-editor-chrome-wrap') !== 'true' &&
+      ch.getAttribute('data-editor-node') !== 'text' &&
+      !seen?.has(ch)
+    ) {
       out.push(ch);
       seen?.add(ch);
     }
@@ -89,9 +84,7 @@ function renderTablePart(
   };
   applyInjectNodeProps(editor, node, path, attrs, readOnly);
   const key = `${keyPrefix}-${String(nodeKey)}`;
-  if (!Comp) {
-    return createElement(fallbackTag, { ...attrs, key }, childrenOut);
-  }
+  if (!Comp) return createElement(fallbackTag, { ...attrs, key }, childrenOut);
   const slot = () => childrenOut;
   return wrapElementContext(
     node,
@@ -140,23 +133,18 @@ function resolveTableComp(
   ) => React.ComponentType<any> | undefined
 ): React.ComponentType<any> | undefined {
   const comps = facet(editor, componentFacet);
-  const pick = (k: string) => {
-    for (const c of [
-      nodeViewComps?.get(k),
-      comps.get(k),
-      lookupNodeViewComp?.(editor, k),
-    ]) {
-      if (isValidReactComponent(c)) return c;
-    }
-    return undefined;
-  };
-  const direct = pick(type);
-  if (direct) return direct;
-  if (TABLE_ROW_TYPES.has(type)) return pick('tr') ?? pick('tableRow');
-  if (TABLE_INLINE_CHILD_TYPES.has(type)) {
-    return pick('td') ?? pick('tableCell');
-  }
-  return undefined;
+  const pick = (k: string) =>
+    [nodeViewComps?.get(k), comps.get(k), lookupNodeViewComp?.(editor, k)].find(
+      isValidReactComponent
+    );
+  return (
+    pick(type) ??
+    (TABLE_ROW_TYPES.has(type)
+      ? (pick('tr') ?? pick('tableRow'))
+      : TABLE_INLINE_CHILD_TYPES.has(type)
+        ? (pick('td') ?? pick('tableCell'))
+        : undefined)
+  );
 }
 
 export function renderTableRowsRange(
@@ -178,35 +166,27 @@ export function renderTableRowsRange(
   if (!contentDOM) return null;
   const rowDoms = getDirectTableDomChildren(contentDOM);
   const custom = inheritedRenderers.components;
-  const defaultRowComp =
-    custom?.tr ??
-    resolveTableComp(editor, 'tr', nodeViewComps, lookupNodeViewComp) ??
+  const findComp = (t: string, fb?: React.ComponentType<any>) =>
+    custom?.[t] ??
+    resolveTableComp(editor, t, nodeViewComps, lookupNodeViewComp) ??
+    fb ??
     custom?.['*'];
-  const defaultCellComp =
-    custom?.td ??
-    resolveTableComp(editor, 'td', nodeViewComps, lookupNodeViewComp) ??
-    custom?.['*'];
+  const defaultRowComp = findComp('tr');
+  const defaultCellComp = findComp('td');
   const rowPlugin = getPluginInstance(editor, 'tr');
   const cellPlugin = getPluginInstance(editor, 'td');
   const rowsOut: React.ReactElement[] = [];
-  const start = Math.max(0, from);
-  const end = Math.min(node.children.length - 1, to);
-  for (let r = start; r <= end; r += 1) {
+  for (
+    let r = Math.max(0, from), end = Math.min(node.children.length - 1, to);
+    r <= end;
+    r += 1
+  ) {
     const rowNode = node.children[r];
     if (!isElementNode(rowNode)) continue;
     const rowPath = [...path, r];
     const rowKey = plateNodeKey(editor, rowNode) ?? (r as unknown as NodeKey);
     const rowContainer = getTableChildContainer(rowDoms[r] ?? null);
     const cellDoms = getDirectTableDomChildren(rowContainer);
-    const RowComp =
-      custom?.[rowNode.type] ??
-      resolveTableComp(
-        editor,
-        rowNode.type,
-        nodeViewComps,
-        lookupNodeViewComp
-      ) ??
-      defaultRowComp;
     const cellsOut: React.ReactElement[] = [];
     for (let c = 0; c < rowNode.children.length; c += 1) {
       const cellNode = rowNode.children[c];
@@ -216,50 +196,34 @@ export function renderTableRowsRange(
         plateNodeKey(editor, cellNode) ?? (c as unknown as NodeKey);
       const cellDom = cellDoms[c] ?? null;
       const cellContent = getTableChildContainer(cellDom);
-      const CellComp =
-        custom?.[cellNode.type] ??
-        resolveTableComp(
-          editor,
-          cellNode.type,
-          nodeViewComps,
-          lookupNodeViewComp
-        ) ??
-        defaultCellComp;
-      const cellHasBlockChildren =
-        cellContent !== null &&
+      const cellSlot =
+        cellContent &&
         cellNode.children.length > 0 &&
         cellNode.children.every((ch: Descendant) =>
           isBlockElementNode(editor, ch)
-        );
-      const cellSlot = cellHasBlockChildren
-        ? createElement(ContentDOMSliceHost, {
-            childCount: cellNode.children.length,
-            contentDOM: cellContent,
-            direct: true,
-          })
-        : rowContainer !== null && cellDom !== null && cellContent === cellDom
+        )
           ? createElement(ContentDOMSliceHost, {
-              childCount: rowNode.children.length,
-              childKey: String(cellKey),
-              contentDOM: rowContainer,
-              from: c,
-              logicalParent: contentDOM,
-              stripNodeKey: true,
-              to: c,
-            })
-          : createElement(ContentHole, {
+              childCount: cellNode.children.length,
               contentDOM: cellContent,
-              nodeType: cellNode.type,
-              path: cellPath,
-              readOnly,
-              root,
-            });
-      const cellTag =
-        cellNode.header === true ||
-        cellNode.type === 'th' ||
-        cellNode.type === 'tableHeaderCell'
-          ? 'th'
-          : 'td';
+              direct: true,
+            })
+          : rowContainer && cellDom && cellContent === cellDom
+            ? createElement(ContentDOMSliceHost, {
+                childCount: rowNode.children.length,
+                childKey: String(cellKey),
+                contentDOM: rowContainer,
+                from: c,
+                logicalParent: contentDOM,
+                stripNodeKey: true,
+                to: c,
+              })
+            : createElement(ContentHole, {
+                contentDOM: cellContent,
+                nodeType: cellNode.type,
+                path: cellPath,
+                readOnly,
+                root,
+              });
       cellsOut.push(
         renderTablePart(
           editor,
@@ -268,8 +232,12 @@ export function renderTableRowsRange(
           cellPath,
           root,
           readOnly,
-          CellComp,
-          cellTag,
+          findComp(cellNode.type, defaultCellComp),
+          cellNode.header === true ||
+            cellNode.type === 'th' ||
+            cellNode.type === 'tableHeaderCell'
+            ? 'th'
+            : 'td',
           'tc',
           cellPlugin,
           cellContent,
@@ -285,7 +253,7 @@ export function renderTableRowsRange(
         rowPath,
         root,
         readOnly,
-        RowComp,
+        findComp(rowNode.type, defaultRowComp),
         'tr',
         'tr',
         rowPlugin,
@@ -324,9 +292,7 @@ export function attachTableWidgetDetachEffect(
 }
 
 function hasLogicalTableAncestor(el: HTMLElement | null): boolean {
-  let cur: HTMLElement | null = el;
-  let depth = 0;
-  while (cur && depth < 32) {
+  for (let cur = el, d = 0; cur && d < 32; d += 1) {
     if (
       cur.tagName === 'TABLE' ||
       cur.getAttribute('data-node-type') === 'table'
@@ -338,7 +304,6 @@ function hasLogicalTableAncestor(el: HTMLElement | null): boolean {
       (cur as { readonly __edLogicalParent?: HTMLElement | null })
         .__edLogicalParent ??
       null;
-    depth += 1;
   }
   return false;
 }
@@ -348,58 +313,47 @@ function hasModelTableAncestorPath(
   path: Path | null | undefined,
   root: string | undefined
 ): boolean {
-  if (!path || path.length <= 1) return false;
+  if (!path) return false;
   for (let len = path.length - 1; len >= 1; len -= 1) {
-    const ancestor = nodeGet(editor, path.slice(0, len), root);
-    if (ancestor && isElementNode(ancestor) && ancestor.type === 'table') {
-      return true;
-    }
+    const anc = nodeGet(editor, path.slice(0, len), root);
+    if (isElementNode(anc) && anc.type === 'table') return true;
   }
   return false;
 }
 
-export function shouldSkipTableInlineChildHole(
+export const shouldSkipTableInlineChildHole = (
   editor: Editor,
   hole: WidgetHoleInfo,
   root: string | undefined
-): boolean {
-  return (
-    TABLE_INLINE_CHILD_TYPES.has(hole.node.type) &&
-    (hasLogicalTableAncestor(hole.container) ||
-      hasModelTableAncestorPath(
-        editor,
-        resolveNodePath(editor, hole.node, hole.key, root),
-        root
-      ))
-  );
-}
+): boolean =>
+  TABLE_INLINE_CHILD_TYPES.has(hole.node.type) &&
+  (hasLogicalTableAncestor(hole.container) ||
+    hasModelTableAncestorPath(
+      editor,
+      resolveNodePath(editor, hole.node, hole.key, root),
+      root
+    ));
 
-export function skipTableHole(
+export const skipTableHole = (
   editor: Editor,
   root: string | undefined,
   hole: WidgetHoleInfo,
   liveMap: ReadonlyMap<string, unknown>,
   wild = liveMap.has('*')
-): boolean {
-  return (
-    (liveMap.has('table') || wild) &&
-    shouldSkipTableInlineChildHole(editor, hole, root)
-  );
-}
+): boolean =>
+  (liveMap.has('table') || wild) &&
+  shouldSkipTableInlineChildHole(editor, hole, root);
 
-export function shouldSkipTableChildWidgetHole(
+export const shouldSkipTableChildWidgetHole = (
   editor: Editor,
   el: ElementNode,
   path: Path,
   root: string | undefined,
   hasTable: boolean
-): boolean {
-  return (
-    hasTable &&
-    (TABLE_ROW_TYPES.has(el.type) || TABLE_INLINE_CHILD_TYPES.has(el.type)) &&
-    hasModelTableAncestorPath(editor, path, root)
-  );
-}
+): boolean =>
+  hasTable &&
+  (TABLE_ROW_TYPES.has(el.type) || TABLE_INLINE_CHILD_TYPES.has(el.type)) &&
+  hasModelTableAncestorPath(editor, path, root);
 
 export function detachTableHoleIfMounted(
   hole: WidgetHoleInfo,
