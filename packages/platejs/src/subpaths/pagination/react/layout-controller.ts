@@ -3,7 +3,6 @@ import type { ReactNode, RefObject } from 'react';
 
 import type { Editor } from '../../../core';
 import { blockCount } from '../../../core';
-import type { PagedFlowIndex } from '../../../features/footnote';
 import type {
   PageFlowSource,
   PageInsertionBudget,
@@ -16,6 +15,7 @@ import {
   hasInlineFlowInsertions,
   resolveFlowSource,
 } from '../../../pagination/flow-source';
+import type { PagedFlowIndex } from '../../../pagination/footnote-host';
 import { totalPagesHeight } from '../../../pagination/page-geometry';
 import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import {
