@@ -13,6 +13,7 @@ import {
 import {
   findRegistryStyleMarkers,
   getCommonRegistryStyleMarkers,
+  normalizeServedRegistryImports,
   type RegistryStyleMaps,
   transformAsChildForUiSdk,
   transformRegistryStyleSource,
@@ -71,6 +72,7 @@ function payloadsEqual(left: RegistryPayload, right: RegistryPayload) {
 
 type MaterializerMemo = {
   asChildMemo: Map<string, string>;
+  importMemo: Map<string, string>;
   styleHashes: Map<string, string>;
   styleMemo: Map<string, string>;
   transformCache?: RegistryTransformCache;
@@ -93,10 +95,31 @@ function createMaterializerMemo(
 
   return {
     asChildMemo: new Map(),
+    importMemo: new Map(),
     styleHashes,
     styleMemo: new Map(),
     transformCache,
   };
+}
+
+function runServedImportNormalization({
+  content,
+  filePath,
+  memo,
+}: {
+  content: string;
+  filePath: string;
+  memo?: MaterializerMemo;
+}) {
+  if (!content.includes('@/registry/')) return content;
+  if (!memo) return normalizeServedRegistryImports(content, filePath);
+
+  const memHit = memo.importMemo.get(content);
+  if (memHit !== undefined) return memHit;
+
+  const result = normalizeServedRegistryImports(content, filePath);
+  memo.importMemo.set(content, result);
+  return result;
 }
 
 async function runStyleTransform({
@@ -221,6 +244,12 @@ export async function transformRegistryPayload({
           memo,
         });
       }
+
+      content = runServedImportNormalization({
+        content,
+        filePath: file.path,
+        memo,
+      });
 
       if (content === file.content) {
         mappedFiles.push(file);

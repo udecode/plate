@@ -54,7 +54,10 @@ import {
   deriveRegistryDependencies,
 } from './registry-package-dependencies.mts';
 import { materializeRegistryStyles } from './registry-style-materializer.mts';
-import { loadRegistryStyleMaps } from './registry-style-transform.mts';
+import {
+  findUnnormalizedRegistryImports,
+  loadRegistryStyleMaps,
+} from './registry-style-transform.mts';
 import { openRegistryTransformCache } from './registry-transform-cache.mts';
 import {
   SHADCN_STYLE_SOURCE_COMMIT,
@@ -69,7 +72,7 @@ const sourceRoot = path.join(root, 'src/registry');
 const sha256 = (value: string | Buffer) =>
   createHash('sha256').update(value).digest('hex');
 
-const REGISTRY_INPUT_SCHEMA_VERSION = 1;
+const REGISTRY_INPUT_SCHEMA_VERSION = 2;
 
 async function computeRegistryInputSha256({
   servedRegistries,
@@ -287,12 +290,54 @@ async function validateStagedGeneration(stageDir: string) {
     throw new Error('Registry manifest does not contain every style.');
   }
 
+  for (const fileName of publicFiles) {
+    if (fileName === 'registry.json') continue;
+    const item = JSON.parse(
+      await readFile(path.join(stage.publicDir, fileName), 'utf-8')
+    ) as RegistryPayload;
+    for (const file of item.files ?? []) {
+      if (
+        typeof file.content !== 'string' ||
+        !/\.[cm]?[jt]sx?$/.test(file.path)
+      ) {
+        continue;
+      }
+      const leaks = findUnnormalizedRegistryImports(file.content, file.path);
+      if (leaks.length > 0) {
+        throw new Error(
+          `Served registry payload ${fileName} (${file.path}) still contains unnormalized @/registry/* imports: ${leaks.join(', ')}`
+        );
+      }
+    }
+  }
+
   for (const combination of manifest.combinations) {
     for (const fileName of combination.files) {
       if (!manifest.payloads[`overlays/${combination.style}/${fileName}`]) {
         throw new Error(
           `Registry manifest has no hash for ${combination.style}/${fileName}.`
         );
+      }
+      if (fileName === 'registry.json') continue;
+      const overlayItem = JSON.parse(
+        await readFile(
+          path.join(stage.overlayDir, combination.style, fileName),
+          'utf-8'
+        )
+      ) as RegistryPayload;
+      for (const file of overlayItem.files ?? []) {
+        if (
+          typeof file.content !== 'string' ||
+          !/\.[cm]?[jt]sx?$/.test(file.path)
+        ) {
+          continue;
+        }
+        const leaks = findUnnormalizedRegistryImports(file.content, file.path);
+        if (leaks.length > 0) {
+          throw new Error(
+            `Served registry overlay ${combination.style}/${fileName} (${file.path}) still contains unnormalized @/registry/* imports: ${leaks.join(', ')}`
+          );
+        }
       }
     }
   }

@@ -20,7 +20,7 @@ Use `--no-install` if `postinstall` needs env vars, install `platejs@beta` if re
 npx shadcn@latest add @plate/editor-markdown --overwrite
 ```
 
-3. Diff modified shadcn primitives (`button`, `select`, `switch`, `sheet`) to keep shadcn v4 props (`size="sm"`, `showCloseButton`); wrap the layout in `TooltipProvider` (`@/components/ui/tooltip`) for SSR; check `@/hooks/*` and `@/lib/*` aliases on `new-york` kits; update AI SDK v5 routes if `@plate/ai` bumps `ai` to v7 / `@ai-sdk/react` to v4.
+3. Diff modified shadcn primitives (`button`, `select`, `switch`, `sheet`) to keep shadcn v4 props (`size="sm"`, `showCloseButton`); wrap the layout in `TooltipProvider` (`@/components/ui/tooltip`) for SSR; update AI SDK v5 routes if `@plate/ai` bumps `ai` to v7 / `@ai-sdk/react` to v4.
 4. Re-apply overrides, delete v53 orphans, and use `npx @platejs/cli@beta sync @plate/<name>` afterward.
 
 ## 3. Migrate stored v53 documents

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { createStyleMap, transformStyle } from 'shadcn/utils';
-import { Node, Project, ScriptKind } from 'ts-morph';
+import { Node, Project, ScriptKind, SyntaxKind } from 'ts-morph';
 
 import {
   PLATE_REGISTRY_STYLE_NAMES,
@@ -320,4 +320,128 @@ export async function transformRegistryStyleSource({
       ...new Set(findRegistryStyleMarkers(transformed)),
     ].join(', ')}`
   );
+}
+
+const REGISTRY_IMPORT_REWRITES: ReadonlyArray<
+  readonly [pattern: RegExp, replacement: string]
+> = [
+  [/^@\/registry\/hooks\//, '@/hooks/'],
+  [/^@\/registry\/lib\//, '@/lib/'],
+  [/^@\/registry\/components\//, '@/components/'],
+  [/^@\/registry\/bases\/[^/]+\/ui\//, '@/components/ui/'],
+  [/^@\/registry\/blocks\/[^/]+\/components\//, '@/components/'],
+];
+
+const UNNORMALIZED_REGISTRY_IMPORT_RE =
+  /^@\/registry\/(?:hooks|lib|components|bases|blocks)\//;
+
+function rewriteServedRegistrySpecifier(specifier: string): string {
+  for (const [pattern, replacement] of REGISTRY_IMPORT_REWRITES) {
+    if (pattern.test(specifier)) {
+      return specifier.replace(pattern, replacement);
+    }
+  }
+  return specifier;
+}
+
+function getScriptKindForFilename(filename: string): ScriptKind {
+  return /\.[cm]?[jt]sx$/i.test(filename) ? ScriptKind.TSX : ScriptKind.TS;
+}
+
+function collectModuleSpecifierLiterals(source: string, filename: string) {
+  const sf = getSharedProject().createSourceFile(
+    `served-imports-${path.basename(filename)}`,
+    source,
+    {
+      overwrite: true,
+      scriptKind: getScriptKindForFilename(filename),
+    }
+  );
+  const literals: Array<{
+    end: number;
+    quote: string;
+    start: number;
+    value: string;
+  }> = [];
+  const record = (node: Node | undefined) => {
+    if (!node) return;
+    if (
+      Node.isStringLiteral(node) ||
+      Node.isNoSubstitutionTemplateLiteral(node)
+    ) {
+      const text = node.getText();
+      literals.push({
+        end: node.getEnd(),
+        quote: text[0] ?? "'",
+        start: node.getStart(),
+        value: node.getLiteralText(),
+      });
+    }
+  };
+
+  for (const node of sf.getDescendants()) {
+    if (Node.isImportDeclaration(node) || Node.isExportDeclaration(node)) {
+      record(node.getModuleSpecifier());
+    } else if (
+      Node.isCallExpression(node) &&
+      node.getExpression().getKind() === SyntaxKind.ImportKeyword
+    ) {
+      record(node.getArguments()[0]);
+    } else if (Node.isImportTypeNode(node)) {
+      const arg = node.getArgument();
+      if (Node.isLiteralTypeNode(arg)) {
+        record(arg.getLiteral());
+      }
+    }
+  }
+
+  return literals;
+}
+
+/**
+ * Rewrite Plate's monorepo-internal `@/registry/{hooks,lib,components,bases/.../ui,blocks/.../components}/*`
+ * module specifiers to canonical `@/{hooks,lib,components}/*` consumer aliases before publishing JSON payloads.
+ * Upstream `@shadcn/registry`'s `transformImport` requires 3+ segments (`@/registry/<style>/hooks/...`) to match
+ * its hooks/lib regexes and otherwise rewrites 2-segment `@/registry/hooks/*` and `@/registry/lib/*` to
+ * `@/components/*`, breaking installs whenever `tsconfig.json` has another alias before `@/*`.
+ */
+export function normalizeServedRegistryImports(
+  source: string,
+  filename = 'component.tsx'
+): string {
+  if (!source.includes('@/registry/')) return source;
+
+  const edits: Array<{ end: number; replacement: string; start: number }> = [];
+  for (const literal of collectModuleSpecifierLiterals(source, filename)) {
+    const next = rewriteServedRegistrySpecifier(literal.value);
+    if (next === literal.value) continue;
+    edits.push({
+      end: literal.end,
+      replacement: `${literal.quote}${next}${literal.quote}`,
+      start: literal.start,
+    });
+  }
+
+  if (edits.length === 0) return source;
+
+  let output = source;
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    output = `${output.slice(0, edit.start)}${edit.replacement}${output.slice(edit.end)}`;
+  }
+  return output;
+}
+
+export function findUnnormalizedRegistryImports(
+  source: string,
+  filename = 'component.tsx'
+): string[] {
+  if (!source.includes('@/registry/')) return [];
+
+  const found: string[] = [];
+  for (const literal of collectModuleSpecifierLiterals(source, filename)) {
+    if (UNNORMALIZED_REGISTRY_IMPORT_RE.test(literal.value)) {
+      found.push(literal.value);
+    }
+  }
+  return found;
 }

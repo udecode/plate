@@ -125,12 +125,11 @@ npx shadcn@latest add @plate/editor-markdown --overwrite
 
 Or install individual kits (`@plate/basic-blocks`, `@plate/basic-marks`, `@plate/table`, `@plate/media`, `@plate/ai`, `@plate/comment`, `@plate/suggestion`) with `--overwrite`.
 
-Check these four items right after reinstalling kits:
+Check these three items right after reinstalling kits:
 
 - **Shared shadcn primitives:** `--overwrite` also updates plain shadcn primitives (`button`, `select`, `switch`, `sheet`). Diff modified primitives instead of blindly restoring them from git so you keep new shadcn v4 props (`size="sm"`, `showCloseButton`) while restoring only your styling customizations.
 - **Root `TooltipProvider`:** Wrap your app layout with `TooltipProvider` from `@/components/ui/tooltip` so SSR prerendering succeeds with v54 kits.
 - **AI SDK upgrade:** Installing `@plate/ai` updates `ai` to v7 and `@ai-sdk/react` to v4; update existing AI SDK v5 server routes to match.
-- **Registry path aliases:** When installing `new-york` kits, verify `@/hooks/*` and `@/lib/*` imports resolve under your `components.json` aliases.
 
 ### Re-apply app-specific overrides from your git snapshot
 
