@@ -5,12 +5,12 @@ import {
   type Editor,
   type ElementNode as EditorElement,
   getNodeAt,
+  isElementNode,
+  isTextNode,
   type Path,
   type RootKey,
   sameValue as isEqual,
   type TextNode,
-  isElementNode,
-  isTextNode,
 } from '../core';
 import { escapeHtmlAttr, escapeHtmlText } from '../core/render-values';
 import {
@@ -18,17 +18,18 @@ import {
   isSafeStyleValue,
 } from '../interchange/css-safety';
 import { VOID_HTML_TAGS, words } from './html-scan';
-import { HTML_ATTRIBUTE_RE, normalizeStyleName } from './htmlMatcher.internal';
 import {
   type CompiledHtmlProperty,
   type CompiledHtmlRule,
   type CompiledHtmlSerializerIndex,
+  HTML_ATTRIBUTE_RE,
   HTML_CONTENT_TOKEN,
   type HtmlMappingLoss,
   type HtmlUnsafeOutput,
   type HtmlUnsafeReport,
   isRecord,
   type MutableHtmlNode,
+  normalizeStyleName,
   ruleClaimKeys,
 } from './htmlRules.internal';
 import {
@@ -93,7 +94,6 @@ const compileWrites = (
 ): Pick<MutableHtmlNode, 'attributeWrites' | 'styleWrites'> => {
   const attributeWrites = new Map<string, boolean | number | string | null>();
   const styleWrites = new Map<string, number | string | null>();
-
   if (value.attributes !== undefined) {
     if (!isRecord(value.attributes)) throw new Error(`${label} attributes`);
     for (const [rawName, rawValue] of Object.entries(value.attributes)) {
@@ -105,9 +105,9 @@ const compileWrites = (
       ) {
         throw new Error(`${label} unsafe attr "${rawName}"`);
       }
-      const normalized = normalizeHtmlValue(rawValue, `${label} ${name}`);
-      if (name === 'style' && typeof normalized === 'string') {
-        if (!isSafeStyleAttribute(normalized)) {
+      const norm = normalizeHtmlValue(rawValue, `${label} ${name}`);
+      if (name === 'style' && typeof norm === 'string') {
+        if (!isSafeStyleAttribute(norm)) {
           onUnsafe({
             action: 'removed',
             impact: 'lossy',
@@ -116,12 +116,12 @@ const compileWrites = (
           });
           continue;
         }
-        setWrite(attributeWrites, name, normalized, 'attribute');
+        setWrite(attributeWrites, name, norm, 'attribute');
         continue;
       }
       const decision =
-        typeof normalized === 'string'
-          ? decideHtmlAttribute(tag, name, normalized)
+        typeof norm === 'string'
+          ? decideHtmlAttribute(tag, name, norm)
           : undefined;
       if (decision && 'removal' in decision) {
         onUnsafe(decision.removal);
@@ -130,7 +130,7 @@ const compileWrites = (
       setWrite(
         attributeWrites,
         name,
-        decision && 'value' in decision ? decision.value : normalized,
+        decision && 'value' in decision ? decision.value : norm,
         'attribute'
       );
     }
@@ -144,9 +144,9 @@ const compileWrites = (
       if (!STYLE_NAME_RE.test(name)) {
         throw new Error(`${label} unsafe style "${rawName}"`);
       }
-      const normalized = normalizeHtmlValue(rawValue, `${label} ${name}`);
-      if (normalized === true) throw new Error(`${label} bool style`);
-      if (typeof normalized === 'string' && !isSafeStyleValue(normalized)) {
+      const norm = normalizeHtmlValue(rawValue, `${label} ${name}`);
+      if (norm === true) throw new Error(`${label} bool style`);
+      if (typeof norm === 'string' && !isSafeStyleValue(norm)) {
         onUnsafe({
           action: 'removed',
           impact: 'lossy',
@@ -155,7 +155,7 @@ const compileWrites = (
         });
         continue;
       }
-      setWrite(styleWrites, name, normalized, 'style');
+      setWrite(styleWrites, name, norm, 'style');
     }
   }
   return { attributeWrites, styleWrites };
@@ -609,7 +609,6 @@ export const encodeCompiledHtml = (
             ? placedRoots(c)
             : [];
       });
-
     const runEncode = (
       rule: CompiledHtmlRule,
       target: EditorElement | TextNode,

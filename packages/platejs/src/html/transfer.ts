@@ -27,6 +27,7 @@ import {
   fitsHtmlByteLimit,
 } from './htmlLimits.internal';
 import {
+  collapseWhiteSpace,
   htmlMappingDiagnostics,
   type HtmlMappingLoss,
   htmlTreeLocation,
@@ -38,7 +39,6 @@ import {
   encodeCompiledHtml,
   ReportedHtmlEncodeError,
 } from './htmlSerialize.internal';
-import { collapseWhiteSpace } from './htmlWhitespace.internal';
 import { compileMappings } from './mapping';
 import { prepareNotionClipboardHtml } from './notionClipboard.internal';
 import type {
@@ -68,7 +68,6 @@ const compiled = new WeakMap<
   Editor,
   ReturnType<typeof compileMappings> & { plugins: CompiledPlugins }
 >();
-
 const mappings = (editor: Editor) => {
   const cached = compiled.get(editor);
   if (cached?.plugins === editor.state.plugins) return cached;
@@ -80,13 +79,10 @@ const mappings = (editor: Editor) => {
 const finish = (diagnostics: HtmlDiagnostic[]) => {
   const partitioned = partitionErrorFirstDiagnostics(diagnostics);
   return partitioned
-    ? ({
-        diagnostics: partitioned,
-        ok: false,
-      } as const)
+    ? ({ diagnostics: partitioned, ok: false } as const)
     : ({
         diagnostics: diagnostics.filter(
-          (item): item is HtmlWarningDiagnostic => item.severity === 'warning'
+          (d): d is HtmlWarningDiagnostic => d.severity === 'warning'
         ),
         ok: true,
       } as const);
@@ -150,7 +146,7 @@ export function parseMapped(
     ) &&
     htmlCodecs &&
     [...htmlCodecs.entries()].some(
-      ([key, c]) => key !== 'html' && hasSerializeCodec(c)
+      ([k, c]) => k !== 'html' && hasSerializeCodec(c)
     )
   ) {
     return undefined;
@@ -235,9 +231,7 @@ export function parseMapped(
       if (isElementNode(n) && !state.schema.isInline(n)) {
         flush();
         blocks.push(n);
-      } else {
-        inline.push(n);
-      }
+      } else inline.push(n);
     }
     flush();
     content = blocks;
@@ -282,8 +276,7 @@ export function serializeMapped(
     mappings(editor);
   if (!custom) return null;
   const direct = new Set<string>();
-  const htmlCodecs = facet(editor, formatFacet).get('html');
-  for (const [key, codec] of htmlCodecs ?? []) {
+  for (const [key, codec] of facet(editor, formatFacet).get('html') ?? []) {
     if (key === 'html' || !codec) continue;
     const type = aliases.get(key) ?? key;
     if (!artifact.serializerIndex.elementsByType.get(type)?.length) {
@@ -345,7 +338,6 @@ export function writeMapped(editor: Editor, nodes: readonly Descendant[]) {
 }
 
 const adaptedTransfers = new WeakSet<object>();
-
 function adaptHtmlNodes(
   editor: Editor,
   nodes: readonly Descendant[]
@@ -400,7 +392,7 @@ export function canMap(editor: Editor, source: string) {
     pluginsByKey.has('list') ||
     (htmlCodecs &&
       [...htmlCodecs.entries()].some(
-        ([key, codec]) => key !== 'html' && hasDirectCodec(codec)
+        ([k, c]) => k !== 'html' && hasDirectCodec(c)
       ))
   ) {
     return false;
@@ -422,7 +414,7 @@ export function canMap(editor: Editor, source: string) {
           'mark' in s.schema)
     );
   if (
-    (plugins.pluginOrder.some((key) => COMPILER_OWNED_PLUGINS.has(key)) ||
+    (plugins.pluginOrder.some((k) => COMPILER_OWNED_PLUGINS.has(k)) ||
       hasMarkSchema) &&
     !mappings(editor).custom
   ) {
@@ -439,9 +431,9 @@ export function canMap(editor: Editor, source: string) {
   if (custom) return true;
   const mapped = new Set(artifact.rules.map((r) => r.owner));
   return plugins.pluginOrder.every(
-    (key) =>
-      mapped.has(key) ||
-      (key === 'mediaEmbed' && !/<(?:iframe|figure)\b/i.test(source)) ||
-      !schema.nodes.has(key)
+    (k) =>
+      mapped.has(k) ||
+      (k === 'mediaEmbed' && !/<(?:iframe|figure)\b/i.test(source)) ||
+      !schema.nodes.has(k)
   );
 }

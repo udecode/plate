@@ -196,30 +196,31 @@ function extractPlainText(
   return lines.join('\n');
 }
 
-const resolvePlainTextNodeEncoder = (
+export const resolvePlainTextNodeEncoder = (
   ed: Editor,
   sliceNodes: readonly Descendant[],
-  activeRoot: string
+  activeRoot: string,
+  allRoots?: Readonly<Record<string, readonly Descendant[]>>
 ): PlainTextNodeEncoder | undefined => {
   const map = new Map<string, (ctx: Record<string, unknown>) => unknown>();
-  const plainTextCodecs = facet(ed, formatFacet).get('plainText');
-  if (plainTextCodecs) {
-    for (const [nodeType, codec] of plainTextCodecs) {
-      if (map.has(nodeType)) continue;
-      const enc = (codec as { readonly encode?: unknown } | undefined)?.encode;
-      if (isFunction(enc)) {
-        map.set(nodeType, enc as (ctx: Record<string, unknown>) => unknown);
-      }
+  for (const [nodeType, codec] of facet(ed, formatFacet).get('plainText') ??
+    []) {
+    const enc = (codec as { readonly encode?: unknown } | undefined)?.encode;
+    if (!map.has(nodeType) && isFunction(enc)) {
+      map.set(nodeType, enc as (ctx: Record<string, unknown>) => unknown);
     }
   }
   if (!map.size) return undefined;
-  const copyDoc = { children: sliceNodes };
+  const document = {
+    children: sliceNodes,
+    ...(allRoots && { roots: allRoots }),
+  };
   return (node, parent, path) => {
     const enc = map.get(node.type);
     if (!enc) return undefined;
     try {
       const out = enc({
-        document: copyDoc,
+        document,
         editor: ed,
         node,
         parent,
@@ -231,6 +232,29 @@ const resolvePlainTextNodeEncoder = (
       return undefined;
     }
   };
+};
+
+export const encodePluginTransferFormats = (
+  editor: Editor,
+  dt: Pick<ClipboardDataWriter, 'setData'>,
+  slice: unknown
+) => {
+  if (!dt.setData) return;
+  const written = new Set<string>();
+  for (const { context, format } of getTransferFormats(editor)) {
+    if (!format.encode || !format.mimeType || written.has(format.mimeType)) {
+      continue;
+    }
+    try {
+      const encoded = format.encode({ ...context, slice });
+      if (isString(encoded) && encoded) {
+        dt.setData(format.mimeType, encoded);
+        written.add(format.mimeType);
+      }
+    } catch (error) {
+      reportTransferError(error);
+    }
+  }
 };
 
 function clipboardHtmlKind(html: string, text: string, checkLink: boolean) {
@@ -436,20 +460,7 @@ function buildSurfaceClipboard(rt: EditorSurfaceRuntime): SurfaceClipboardOps {
         `<div ${CLIPBOARD_SLICE_ATTR}="${escapeHtmlAttr(json)}" data-editor-fragment="${encodedFrag}" data-editor-fragment-format="x-editor-fragment">${baseHtml}</div>`
       );
     }
-    const written = new Set<string>();
-    for (const { context, format } of getTransferFormats(editor)) {
-      const { mimeType } = format;
-      if (!format.encode || written.has(mimeType)) continue;
-      try {
-        const encoded = format.encode({ ...context, slice });
-        if (isString(encoded) && encoded) {
-          dt.setData(mimeType, encoded);
-          written.add(mimeType);
-        }
-      } catch (error) {
-        reportTransferError(error);
-      }
-    }
+    encodePluginTransferFormats(editor, dt, slice);
     if (formats) {
       for (const [mime, value] of Object.entries(formats)) {
         if (!RESERVED_MIMES.has(mime)) dt.setData(mime, value);

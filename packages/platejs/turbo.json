@@ -648,6 +648,7 @@
     "source-hash:partition:docx-core": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:edge-zip",
         "source-hash:partition:html",
         "source-hash:partition:page-chrome",
@@ -971,7 +972,6 @@
     "source-hash:partition:html": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
         "source-hash:partition:dom",
         "source-hash:partition:interchange",
         "source-hash:tsconfig"
@@ -1127,6 +1127,7 @@
     "source-hash:partition:markdown-core": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:edge-crypto",
         "source-hash:partition:html",
         "source-hash:partition:markdown-live",
