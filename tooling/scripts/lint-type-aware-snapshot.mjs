@@ -5,6 +5,8 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -255,6 +257,70 @@ const pickClosestSnapshot = (
   return best;
 };
 
+const MAX_SNAPSHOT_FILES = 8;
+const MAX_STAT_HASH_FILES = 16;
+
+export const pruneSnapshotCache = (
+  cacheDir,
+  {
+    keepNames = new Set(),
+    maxSnapshots = MAX_SNAPSHOT_FILES,
+    maxStatHashes = MAX_STAT_HASH_FILES,
+  } = {}
+) => {
+  if (!cacheDir || !existsSync(cacheDir)) return { removed: 0 };
+  let names;
+  try {
+    names = readdirSync(cacheDir);
+  } catch {
+    return { removed: 0 };
+  }
+  const snapshots = [];
+  const statHashes = [];
+  for (const name of names) {
+    if (keepNames.has(name)) continue;
+    const isSnap =
+      name.endsWith('.json') &&
+      (name.startsWith('snapshot-') || name.startsWith('snapshot-clean-'));
+    const isStat = name.startsWith('stat-') && name.endsWith('.hash');
+    if (!isSnap && !isStat) continue;
+    const full = path.join(cacheDir, name);
+    try {
+      const stat = statSync(full);
+      const entry = { full, mtimeMs: stat.mtimeMs, name };
+      if (isSnap) snapshots.push(entry);
+      else statHashes.push(entry);
+    } catch {
+      // Ignore vanished entries.
+    }
+  }
+  const byNewest = (a, b) =>
+    b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name);
+  snapshots.sort(byNewest);
+  statHashes.sort(byNewest);
+  const keepSnapCount = Math.max(
+    0,
+    maxSnapshots - [...keepNames].filter((n) => n.endsWith('.json')).length
+  );
+  const keepStatCount = Math.max(
+    0,
+    maxStatHashes - [...keepNames].filter((n) => n.endsWith('.hash')).length
+  );
+  let removed = 0;
+  for (const entry of [
+    ...snapshots.slice(keepSnapCount),
+    ...statHashes.slice(keepStatCount),
+  ]) {
+    try {
+      rmSync(entry.full, { force: true });
+      removed += 1;
+    } catch {
+      // Best-effort cache pruning.
+    }
+  }
+  return { removed };
+};
+
 export const readCleanSnapshot = (
   cacheDir,
   globalHash,
@@ -277,6 +343,7 @@ export const readCleanSnapshot = (
       const prefix = `snapshot-${globalHash.slice(0, 16)}-`;
       const cleanPrefix = `snapshot-clean-${globalHash.slice(0, 16)}-`;
       try {
+        const matched = [];
         for (const name of readdirSync(cacheDir)) {
           if (
             !name.endsWith('.json') ||
@@ -284,8 +351,19 @@ export const readCleanSnapshot = (
           ) {
             continue;
           }
+          const full = path.join(cacheDir, name);
+          try {
+            matched.push({ full, mtimeMs: statSync(full).mtimeMs, name });
+          } catch {
+            // Ignore vanished file.
+          }
+        }
+        matched.sort(
+          (a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name)
+        );
+        for (const entry of matched.slice(0, MAX_SNAPSHOT_FILES)) {
           const parsed = parseSnapshotFile(
-            path.join(cacheDir, name),
+            entry.full,
             globalHash,
             generatedHash,
             { allowDirDiffFallback: true }
@@ -358,18 +436,19 @@ export const writeCleanSnapshot = (
       Array.isArray(dirtyFiles) && dirtyFiles.length === 0
         ? [false, true]
         : [false];
+    const keptNames = new Set();
     for (const clean of modes) {
-      writeAtomicSnapshotFile(
-        snapshotPathFor(cacheDir, globalHash, generatedHash, { clean }),
-        payload
-      );
+      const target = snapshotPathFor(cacheDir, globalHash, generatedHash, {
+        clean,
+      });
+      writeAtomicSnapshotFile(target, payload);
+      keptNames.add(path.basename(target));
     }
     if (hasValidGeneratedDirHashes(generatedDirHashes)) {
       for (const clean of modes) {
-        writeAtomicSnapshotFile(
-          snapshotPathFor(cacheDir, globalHash, null, { clean }),
-          payload
-        );
+        const target = snapshotPathFor(cacheDir, globalHash, null, { clean });
+        writeAtomicSnapshotFile(target, payload);
+        keptNames.add(path.basename(target));
       }
       writeStatHash(
         cacheDir,
@@ -378,7 +457,11 @@ export const writeCleanSnapshot = (
         generatedHash,
         generatedDirHashes
       );
+      keptNames.add(
+        path.basename(statHashPathFor(cacheDir, globalHash, generatedStatSig))
+      );
     }
+    pruneSnapshotCache(cacheDir, { keepNames: keptNames });
   } catch {
     // Best-effort snapshot persistence.
   }

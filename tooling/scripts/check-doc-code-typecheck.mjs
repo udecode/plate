@@ -23,12 +23,15 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
-  computeDocCodePassHash,
+  collectDocCodeGitState,
   readDocCodePassCache,
   readFenceMetaCache,
+  resolveDocCodeSharedCacheRoot,
   saveDocCodeBuildCache,
   seedDocCodeBuildCache,
+  tryDocCodeProgramDeltaHit,
   writeDocCodePassCache,
+  writeDocCodeProgramSnapshot,
   writeFenceMetaCache,
 } from './doc-code-typecheck-cache.mjs';
 import {
@@ -478,12 +481,22 @@ export function runDocCodeTypecheck({
   const resolvedRoot = canUsePassCache
     ? realpathSync(path.resolve(root))
     : null;
-  const passHash = canUsePassCache
-    ? computeDocCodePassHash(resolvedRoot, { tscBinary })
+  const gitState = canUsePassCache
+    ? collectDocCodeGitState(resolvedRoot, { tscBinary })
     : null;
+  const passHash = gitState?.passHash ?? null;
+  const cacheRoot =
+    canUsePassCache && resolvedRoot
+      ? resolveDocCodeSharedCacheRoot(resolvedRoot)
+      : null;
   if (passHash) {
-    const cached = readDocCodePassCache(resolvedRoot, passHash);
+    const cached =
+      readDocCodePassCache(resolvedRoot, passHash) ??
+      tryDocCodeProgramDeltaHit(cacheRoot, gitState, resolvedRoot);
     if (cached) {
+      if (!readDocCodePassCache(resolvedRoot, passHash)) {
+        writeDocCodePassCache(resolvedRoot, passHash, cached);
+      }
       return {
         exitCode: 0,
         result: {
@@ -536,13 +549,23 @@ export function runDocCodeTypecheck({
   });
 
   if (exitCode === 0 && passHash) {
-    writeDocCodePassCache(resolvedRoot, passHash, {
+    const summary = {
       fileCount: result.fileCount,
       legacyCount: result.legacyCount,
       parseableFences: result.parseableFences,
       privateSkippedCount: result.privateSkippedCount,
       pseudoCount: result.pseudoCount,
       totalFences: result.totalFences,
+    };
+    writeDocCodePassCache(resolvedRoot, passHash, summary);
+    writeDocCodeProgramSnapshot(cacheRoot, {
+      buildInfoPath: path.join(
+        resolvedRoot,
+        '.tmp/doc-code-typecheck/doc-code-typecheck.tsbuildinfo'
+      ),
+      gitState,
+      resolvedRoot,
+      summary,
     });
   }
 

@@ -42,8 +42,10 @@ const TRACKED_REPO_FILES = [
 const SKIPPED_SRC_DIRS = new Set([
   '__registry__/create-preview',
   '__registry__/overlays',
-  'registry/changelog/entries',
+  'registry/changelog',
 ]);
+
+const SKIPPED_SRC_FILES = new Set(['generated/spec-evidence-manifest.json']);
 
 const SPEC_OR_TEST_PATTERN = /\.(?:spec|test)\.[^/]+$/u;
 const PLATEJS_DIST_EXTS = new Set(['.css', '.js', '.json', '.mjs']);
@@ -104,7 +106,8 @@ const collectTrackedBrowserProdInputs = (appRoot) => {
   const srcFiles = walkSortedFiles(
     path.join(appRoot, 'src'),
     (rel) => !SKIPPED_SRC_DIRS.has(rel),
-    (_rel, name) => !SPEC_OR_TEST_PATTERN.test(name)
+    (rel, name) =>
+      !SKIPPED_SRC_FILES.has(rel) && !SPEC_OR_TEST_PATTERN.test(name)
   );
   const distFiles = walkSortedFiles(
     path.join(repoRoot, 'packages/platejs/dist'),

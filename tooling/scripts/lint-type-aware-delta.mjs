@@ -158,16 +158,54 @@ export const planIncrementalDeltaTargets = ({
     }
     if (!TEST_FILE_RE.test(filePath)) queue.push(filePath);
   }
+  // Fast-fail cheap non-lintable, declaration, and missing-file bailouts before
+  // reading git blobs or parsing any TypeScript ASTs.
+  const configJsonChanged = [];
+  for (const filePath of changed) {
+    const absPath = path.join(root, filePath);
+    if (!existsSync(absPath)) return null;
+    if (filePath.endsWith('.json')) {
+      if (filePath.startsWith('apps/www/src/registry/changelog/')) continue;
+      if (CONFIG_JSON_BASENAME_RE.test(path.basename(filePath))) {
+        configJsonChanged.push(filePath);
+      }
+      continue;
+    }
+    if (
+      !LINTABLE_FILE_RE.test(filePath) ||
+      DECLARATION_FILE_RE.test(filePath)
+    ) {
+      return null;
+    }
+  }
+  if (configJsonChanged.length > 0) {
+    const cfgBlobs = readGitBlobsBatch(
+      root,
+      configJsonChanged
+        .map((filePath) => prevFiles[filePath])
+        .filter((sha) => typeof sha === 'string')
+    );
+    for (const filePath of configJsonChanged) {
+      const prevRaw = cfgBlobs.get(prevFiles[filePath]) ?? null;
+      const prevCanon = canonicalizePackageJson(prevRaw, filePath);
+      const curCanon =
+        prevCanon === null
+          ? null
+          : canonicalizePackageJson(
+              readFileSync(path.join(root, filePath), 'utf-8'),
+              filePath
+            );
+      if (prevCanon === null || prevCanon !== curCanon) {
+        return null;
+      }
+    }
+  }
+
   const prevBlobShas = [];
   for (const filePath of changed) {
     const prevHash = prevFiles[filePath];
     if (typeof prevHash !== 'string') continue;
-    if (filePath.endsWith('.json')) {
-      if (CONFIG_JSON_BASENAME_RE.test(path.basename(filePath))) {
-        prevBlobShas.push(prevHash);
-      }
-      continue;
-    }
+    if (filePath.endsWith('.json')) continue;
     if (TEST_FILE_RE.test(filePath)) continue;
     const prevExportSigEntry = previousSnapshot.dirtyExportSigs?.[filePath];
     if (prevExportSigEntry?.hash === prevHash && prevExportSigEntry.sig) {
@@ -179,34 +217,17 @@ export const planIncrementalDeltaTargets = ({
 
   for (const filePath of changed) {
     const absPath = path.join(root, filePath);
-    if (!existsSync(absPath)) return null;
     if (filePath.endsWith('.json')) {
-      if (filePath.startsWith('apps/www/src/registry/changelog/')) {
+      if (
+        filePath.startsWith('apps/www/src/registry/changelog/') ||
+        CONFIG_JSON_BASENAME_RE.test(path.basename(filePath))
+      ) {
         continue;
-      }
-      const base = path.basename(filePath);
-      if (CONFIG_JSON_BASENAME_RE.test(base)) {
-        const prevRaw = prevBlobCache.get(prevFiles[filePath]) ?? null;
-        const prevCanon = canonicalizePackageJson(prevRaw, filePath);
-        const curCanon =
-          prevCanon === null
-            ? null
-            : canonicalizePackageJson(readFileSync(absPath, 'utf-8'), filePath);
-        if (prevCanon !== null && prevCanon === curCanon) {
-          continue;
-        }
-        return null;
       }
       // Non-config JSON data files (e.g. spec-evidence-manifest.json) are not
       // linted directly, but their TS/JS importers must be re-linted.
       queue.push(filePath);
       continue;
-    }
-    if (
-      !LINTABLE_FILE_RE.test(filePath) ||
-      DECLARATION_FILE_RE.test(filePath)
-    ) {
-      return null;
     }
     const curSource = readFileSync(absPath, 'utf-8');
     if (hasRealAmbientDeclaration(curSource, filePath, root)) return null;
@@ -230,6 +251,15 @@ export const planIncrementalDeltaTargets = ({
     ) {
       // Exported TS surface is provably unchanged; only this file needs re-linting.
       continue;
+    }
+    if (
+      !TEST_FILE_RE.test(filePath) &&
+      (/^packages\/[^/]+\/src\/(?:index\.[cm]?[jt]sx?|subpaths\/root\/)/u.test(
+        filePath
+      ) ||
+        filePath.startsWith('apps/www/src/components/site-registry/'))
+    ) {
+      return null;
     }
     queue.push(filePath);
   }
@@ -380,6 +410,9 @@ export const planIncrementalDeltaTargets = ({
     };
     const hits = rgMentioningStems(root, needleList);
     if (hits === null) return null;
+    // Pass 1: verify imports and enforce MAX_DELTA_CLOSURE before running AST
+    // leak analysis so wide diffs bail out without parsing hundreds of files.
+    const matchedHits = [];
     for (const hit of hits) {
       if (closure.has(hit)) continue;
       const hitAbs = path.join(root, hit);
@@ -393,8 +426,12 @@ export const planIncrementalDeltaTargets = ({
       );
       if (hitContent === null) continue;
       if (!addClosure(hit)) return null;
+      if (!TEST_FILE_RE.test(hit)) {
+        matchedHits.push({ hit, hitContent });
+      }
+    }
+    for (const { hit, hitContent } of matchedHits) {
       if (
-        !TEST_FILE_RE.test(hit) &&
         importerLeaksTargetIntoExports({
           importerPath: hit,
           importerSource: hitContent,

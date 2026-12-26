@@ -63,7 +63,7 @@ const MANIFEST_INPUT_GIT_PATHS = [
   'apps/www/src/lib/docs-nav-metadata.ts',
 ];
 
-const computeGeneratedManifestsHash = (appRoot) => {
+export const computeGeneratedManifestsHash = (appRoot) => {
   const repoRoot = path.resolve(appRoot, '../..');
   if (!existsSync(path.join(repoRoot, '.git'))) return null;
   const gitOpts = {
@@ -128,7 +128,7 @@ const computeGeneratedManifestsHash = (appRoot) => {
   return hash.digest('hex');
 };
 
-const restoreGeneratedManifestsCache = (appRoot, hash, env) => {
+export const restoreGeneratedManifestsCache = (appRoot, hash, env) => {
   if (!hash) return false;
   const cacheRoot = resolveWwwTypecheckCacheRoot(appRoot, env);
   if (!cacheRoot) return false;
@@ -154,7 +154,7 @@ const restoreGeneratedManifestsCache = (appRoot, hash, env) => {
   }
 };
 
-const saveGeneratedManifestsCache = (appRoot, hash, env) => {
+export const saveGeneratedManifestsCache = (appRoot, hash, env) => {
   if (!hash) return false;
   const cacheRoot = resolveWwwTypecheckCacheRoot(appRoot, env);
   if (!cacheRoot) return false;

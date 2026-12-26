@@ -17,10 +17,17 @@ import {
 import path from 'node:path';
 
 import {
+  isWatchedSourcePath,
+  tryDocCodeProgramDeltaHit,
+  writeDocCodeProgramSnapshot,
+} from './doc-code-typecheck-delta.mjs';
+import {
   AMBIENT_DECLS_PATH,
   BASELINE_PATH,
   resolveTscBinary,
 } from './doc-code-typecheck-paths.mjs';
+
+export { tryDocCodeProgramDeltaHit, writeDocCodeProgramSnapshot };
 
 const CACHE_VERSION = 'v1';
 const MAX_PASS_ENTRIES = 64;
@@ -43,6 +50,7 @@ const PASS_GIT_PATHS = [
   'tooling/scripts/check-doc-code-typecheck.mjs',
   'tooling/scripts/doc-code-typecheck-cache.mjs',
   'tooling/scripts/doc-code-typecheck-compile.mjs',
+  'tooling/scripts/doc-code-typecheck-delta.mjs',
   'tooling/scripts/doc-code-typecheck-paths.mjs',
   'tooling/scripts/doc-code-typecheck-prelude.mjs',
   'tooling/scripts/doc-fence-meta.mjs',
@@ -50,7 +58,7 @@ const PASS_GIT_PATHS = [
 ];
 
 const IGNORED_PASS_RE =
-  /(?:^|\/)(?:\.tmp|node_modules)\/|apps\/www\/src\/registry\/changelog\//u;
+  /(?:^|\/)(?:\.tmp|node_modules|__tests__)\/|apps\/www\/src\/registry\/changelog\/|^content\/docs\/(?:changelog|releases)\/|\.cn\.mdx$|\.(?:spec|test)\.[cm]?[jt]sx?$/u;
 
 export function isDocCodeCacheDisabled(env = process.env) {
   return (
@@ -227,7 +235,7 @@ export function writeFenceMetaCache(cachePath, files) {
   }
 }
 
-export function computeDocCodePassHash(
+export function collectDocCodeGitState(
   resolvedRoot,
   { env = process.env, tscBinary } = {}
 ) {
@@ -297,7 +305,6 @@ export function computeDocCodePassHash(
     if (privateTracked.status !== 0 || privateDirty.status !== 0) return null;
   }
 
-  const hash = createHash('sha256');
   const tscFp = readTscFingerprint(resolvedRoot, tscBinary);
   const hasBusiness = existsSync(
     path.join(resolvedRoot, 'business/src/registry')
@@ -306,9 +313,19 @@ export function computeDocCodePassHash(
   const hasNodeTypes = existsSync(
     path.join(resolvedRoot, 'node_modules/@types/node')
   );
-  hash.update(
-    `doc-code-pass:${CACHE_VERSION}\0tsc:${tscFp}\0biz:${hasBusiness}\0pro:${hasPro}\0nt:${hasNodeTypes}\0`
+  const header = `doc-code-pass:${CACHE_VERSION}\0tsc:${tscFp}\0biz:${hasBusiness}\0pro:${hasPro}\0nt:${hasNodeTypes}\0`;
+
+  const dirtySet = new Set(
+    [
+      ...dirty.stdout.split('\0').filter(Boolean),
+      ...others.stdout.split('\0').filter(Boolean),
+      ...(privateDirty ? privateDirty.stdout.split('\0').filter(Boolean) : []),
+    ].filter((rel) => !IGNORED_PASS_RE.test(rel))
   );
+
+  const criticalHash = createHash('sha256');
+  criticalHash.update(header);
+  const sourceFiles = {};
 
   for (const stdout of [
     tracked.stdout,
@@ -320,37 +337,64 @@ export function computeDocCodePassHash(
       if (tab === -1) continue;
       const rel = entry.slice(tab + 1);
       if (IGNORED_PASS_RE.test(rel)) continue;
-      hash.update(`${entry}\0`);
+      if (isWatchedSourcePath(rel)) {
+        const meta = entry.slice(0, tab).split(' ');
+        const blobSha = meta[2] === '0' ? meta[1] : null;
+        sourceFiles[rel] = {
+          blobSha,
+          hash: blobSha ? `b:${blobSha}` : `e:${entry}`,
+        };
+      } else {
+        criticalHash.update(`${entry}\0`);
+      }
     }
   }
 
-  const dirtyPaths = [
-    ...new Set([
-      ...dirty.stdout.split('\0').filter(Boolean),
-      ...others.stdout.split('\0').filter(Boolean),
-      ...(privateDirty ? privateDirty.stdout.split('\0').filter(Boolean) : []),
-    ]),
-  ]
-    .filter((rel) => !IGNORED_PASS_RE.test(rel))
-    .sort((a, b) => a.localeCompare(b));
-
-  for (const rel of dirtyPaths) {
+  const sortedDirty = [...dirtySet].sort((a, b) => a.localeCompare(b));
+  for (const rel of sortedDirty) {
     const full = path.join(resolvedRoot, rel);
+    let dirtyDigest = null;
     try {
       const stat = statSync(full);
       if (!stat.isFile()) {
-        hash.update(`nonfile:${rel}\0`);
-        continue;
+        dirtyDigest = `nonfile:${rel}`;
+      } else {
+        const buf = readFileSync(full);
+        dirtyDigest = `d:${stat.size}:${createHash('sha1').update(buf).digest('hex')}`;
       }
-      hash.update(`dirty:${rel}:${stat.size}\0`);
-      hash.update(readFileSync(full));
-      hash.update('\0');
     } catch {
-      hash.update(`deleted:${rel}\0`);
+      dirtyDigest = `deleted:${rel}`;
+    }
+
+    if (isWatchedSourcePath(rel)) {
+      if (dirtyDigest.startsWith('deleted:')) {
+        delete sourceFiles[rel];
+      } else {
+        sourceFiles[rel] = { blobSha: null, hash: dirtyDigest };
+      }
+    } else {
+      criticalHash.update(`dirty:${rel}:${dirtyDigest}\0`);
     }
   }
 
-  return hash.digest('hex');
+  const criticalDigest = criticalHash.digest('hex');
+  const passHash = createHash('sha256');
+  passHash.update(`critical:${criticalDigest}\0`);
+  for (const rel of Object.keys(sourceFiles).sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0
+  )) {
+    passHash.update(`${rel}:${sourceFiles[rel].hash}\0`);
+  }
+
+  return {
+    criticalHash: criticalDigest,
+    passHash: passHash.digest('hex'),
+    sourceFiles,
+  };
+}
+
+export function computeDocCodePassHash(resolvedRoot, options = {}) {
+  return collectDocCodeGitState(resolvedRoot, options)?.passHash ?? null;
 }
 
 function prunePassEntries(passDir, keepName) {

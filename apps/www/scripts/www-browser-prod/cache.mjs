@@ -21,7 +21,7 @@ import { BROWSER_PROD_MANIFEST_VERSION } from './routes.mjs';
 
 const CACHE_META_FILENAME = '.www-browser-prod-cache-meta.json';
 const CACHE_READY_FILENAME = '.ready';
-const DEFAULT_MAX_ENTRIES = 3;
+export const DEFAULT_MAX_ENTRIES = 10;
 const PATH_REWRITE_FILES = [
   'required-server-files.json',
   'required-server-files.js',
@@ -48,18 +48,22 @@ const cloneDirEntries = (
   { skipTopLevel = new Set() } = {}
 ) => {
   mkdirSync(destDir, { recursive: true });
-  const entries = readdirSync(srcDir);
-  const useDarwinClone = process.platform === 'darwin';
-  for (const name of entries) {
-    if (skipTopLevel.has(name)) continue;
-    const from = path.join(srcDir, name);
-    const to = path.join(destDir, name);
-    if (useDarwinClone) {
-      const cloned = spawnSync('cp', ['-cR', from, to], { stdio: 'ignore' });
-      if (cloned.status === 0) continue;
-      rmSync(to, { force: true, recursive: true });
+  const entries = readdirSync(srcDir).filter((name) => !skipTopLevel.has(name));
+  if (entries.length === 0) return;
+  if (process.platform === 'darwin') {
+    const sources = entries.map((name) => path.join(srcDir, name));
+    const cloned = spawnSync('cp', ['-cR', ...sources, destDir], {
+      stdio: 'ignore',
+    });
+    if (cloned.status === 0) return;
+    for (const name of entries) {
+      rmSync(path.join(destDir, name), { force: true, recursive: true });
     }
-    cpSync(from, to, { recursive: true });
+  }
+  for (const name of entries) {
+    cpSync(path.join(srcDir, name), path.join(destDir, name), {
+      recursive: true,
+    });
   }
 };
 

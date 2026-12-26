@@ -4,6 +4,12 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import {
+  collectImportsTreeState,
+  isPrivateImportsCacheDisabled,
+  planCrossingImportsScan,
+  writeCrossingImportsSnapshot,
+} from './git-private-imports-cache.mjs';
+import {
   BRANCH,
   entries,
   isSecretFile,
@@ -204,20 +210,51 @@ export const crossingImports = async (root, only) => {
         '--path-format=absolute',
         '--git-common-dir',
       ]).trim());
-  // Overlap async public+private git ls-files with loading import-graph and its
-  // stored resolution cache on the main thread.
-  const [files, graphOps] = await Promise.all([
-    repoFilesAsync(root, { untracked: true }),
-    import('./import-graph.mjs').then((graph) =>
-      only
+
+  let files;
+  let scanTargets = null;
+  let cacheState = null;
+  let snapshotPath = null;
+  const useCache =
+    !only && Boolean(commonDir) && !isPrivateImportsCacheDisabled();
+
+  if (useCache) {
+    cacheState = await collectImportsTreeState(root, real);
+    if (cacheState) {
+      ({ files } = cacheState);
+      const plan = planCrossingImportsScan(commonDir, cacheState);
+      ({ snapshotPath } = plan);
+      if (plan.mode === 'incremental') {
+        if (plan.scanFiles.length === 0) return [];
+        scanTargets = plan.scanFiles;
+      }
+    }
+  }
+
+  let graphOps;
+  if (files) {
+    const graph = await import('./import-graph.mjs');
+    graphOps =
+      scanTargets !== null
         ? { ...graph, save: () => {} }
-        : graph.storedGraph(path.join(commonDir, 'plate-imports'), real)
-    ),
-  ]);
+        : graph.storedGraph(path.join(commonDir, 'plate-imports'), real);
+  } else {
+    // Overlap async public+private git ls-files with loading import-graph and its
+    // stored resolution cache on the main thread.
+    [files, graphOps] = await Promise.all([
+      repoFilesAsync(root, { untracked: true }),
+      import('./import-graph.mjs').then((graph) =>
+        only
+          ? { ...graph, save: () => {} }
+          : graph.storedGraph(path.join(commonDir, 'plate-imports'), real)
+      ),
+    ]);
+  }
   const hidden = new Set(files.private);
   const { moduleSpecifiers, resolveImport, save } = graphOps;
   const crossings = [];
-  for (const file of files.public) {
+  const candidateFiles = scanTargets ?? files.public;
+  for (const file of candidateFiles) {
     if (only && !only.has(file)) continue;
     if (!CODE.test(file)) continue;
     const absolute = path.join(real, file);
@@ -248,6 +285,9 @@ export const crossingImports = async (root, only) => {
     }
   }
   save();
+  if (crossings.length === 0 && cacheState && snapshotPath) {
+    writeCrossingImportsSnapshot(snapshotPath, cacheState);
+  }
   return crossings;
 };
 

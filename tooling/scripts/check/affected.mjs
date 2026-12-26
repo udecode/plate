@@ -72,6 +72,7 @@ export const canRetargetImports = (files, retargeted) =>
   touches(
     '.gitprivate',
     'packages/platejs/scripts/subpath-source-map.json',
+    'tooling/scripts/git-private-imports-cache.mjs',
     'tooling/scripts/import-graph-store.mjs',
     'tooling/scripts/import-graph.mjs',
     'tooling/scripts/import-graph/',
