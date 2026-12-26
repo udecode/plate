@@ -12,7 +12,7 @@ export const GREEN_LANE_REFS = {
   www: 'refs/pstack/local-ci-green-www',
 };
 
-const SHARED_STEPS = new Set(['prod-guard', 'typecheck']);
+const SHARED_STEPS = new Set(['no-public-plite', 'prod-guard', 'typecheck']);
 
 const NON_GATING_STEPS = new Set([
   'agent-contracts',
@@ -24,6 +24,7 @@ const NON_GATING_STEPS = new Set([
   'create-options',
   'cross-editor-perf-gate',
   'ga-preflight',
+  'lanes',
   'lint',
   'lint-baseline',
   'lint-type-aware',

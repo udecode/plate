@@ -214,6 +214,42 @@ export const steps = [
     key: [],
   },
   {
+    name: 'no-public-plite',
+    land: true,
+    quick: true,
+    run: 'node tooling/scripts/check-no-public-plite.mjs',
+    fix: 'Remove user-facing plite/Plite/plitejs identifiers, routes, and strings from the flagged public files and rerun pnpm check no-public-plite',
+    invariant:
+      'Public GitHub issue templates, published package sources, www app sources, and public Plate skill docs contain no word-boundary plite/Plite/plitejs leaks.',
+    affected: touches(
+      '.github/ISSUE_TEMPLATE/',
+      'apps/www/src/',
+      'packages/cli/src/',
+      'packages/platejs/src/',
+      'skills/plate/',
+      'tooling/scripts/check-no-public-plite.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'lanes',
+    land: true,
+    quick: true,
+    private: true,
+    run: 'node tooling/scripts/check-lanes.mjs --verify-map',
+    fix: 'Resolve overlapping lane globs in tooling/scripts/check-lanes.mjs and rerun pnpm check lanes',
+    invariant:
+      'All 9 parallel Wave 1 lane write-sets in tooling/scripts/check-lanes.mjs are pairwise disjoint across tracked repository files.',
+    affected: touches(
+      'apps/plite/',
+      'apps/www/src/registry/',
+      'content/docs/guides/',
+      'packages/platejs/',
+      'tooling/scripts/check-lanes.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'registry-changelog',
     land: true,
     run: 'node tooling/scripts/generate-ui-changelog-entries.mjs --check',

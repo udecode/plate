@@ -58,7 +58,7 @@ export const isExcludedPublicPliteFile = (rawFile) => {
   const file = normalizeRelPath(rawFile);
   if (
     file === 'apps/www/docs-redirects.json' ||
-    file === 'apps/www/src/generated/release-index.json' ||
+    file.startsWith('apps/www/src/generated/') ||
     file === 'CHANGELOG.md' ||
     file.endsWith('/CHANGELOG.md') ||
     file.startsWith('apps/www/src/registry/changelog/') ||
@@ -115,6 +115,7 @@ export const scanPublicPliteText = (rawFile, source) => {
 };
 
 const walkFiles = (root, relDir, out) => {
+  if (relDir === 'apps/www/src/generated') return;
   const absDir = path.join(root, relDir);
   if (!existsSync(absDir)) return;
 
