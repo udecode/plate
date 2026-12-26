@@ -1,5 +1,11 @@
 # @platejs/playwright
 
+## 54.0.0-beta.179
+
+### Patch Changes
+
+- [`e9145db`](https://github.com/udecode/plate/commit/e9145db165c4b7e6c0cc8fd3f20ccd883db0236b) by [@zbeyens](https://github.com/zbeyens) – Detach Chromium CDP sessions after `composeText` completes or throws.
+
 ## 54.0.0-beta.178
 
 ### Patch Changes
