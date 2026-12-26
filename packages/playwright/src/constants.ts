@@ -14,4 +14,5 @@ export const FAST_POLL_OPTIONS: { readonly intervals: number[] } = {
   },
 };
 
-export { BROWSER_HANDLE_KEY } from 'platejs/test';
+// Defined locally so @platejs/playwright stays free of runtime platejs imports.
+export const BROWSER_HANDLE_KEY = '__EDITOR_BROWSER_HANDLE__';

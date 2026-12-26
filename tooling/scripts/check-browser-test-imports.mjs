@@ -1,18 +1,23 @@
 #!/usr/bin/env node
 // TypeScript 7 exposes its parser only under `typescript/unstable/*`, so this
 // check uses the stable TypeScript 6 API.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { PLITE_BROWSER_SHARDS } from './plite-browser-shards.mjs';
 import { trackedFiles } from './private-files.mjs';
 
 const require = createRequire(import.meta.url);
 const ts = require('@typescript/typescript6');
 
 const FOLDERS = ['apps/plite/tests/plite-browser', 'apps/www/tests/browser'];
+const HARNESS_FOLDERS = ['packages/playwright/src', 'tooling/e2e/playwright'];
 const PLAYWRIGHT = new Set(['@playwright/test', 'playwright/test']);
+const PLATE_RUNTIME_PACKAGES = /^(?:platejs|plitejs)(?:\/|$)/u;
+const SPEC_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/u;
 const PACKAGE = '#plate-e2e';
 const MOVED = new Set(['expect', 'test']);
 const LOADABLE = [
@@ -431,6 +436,356 @@ const moveImports = (file, problems) => {
     );
 };
 
+const isPlateRuntimePackage = (node) =>
+  !!node &&
+  ts.isStringLiteralLike(node) &&
+  PLATE_RUNTIME_PACKAGES.test(node.text);
+
+const plateRuntimeProblem = (specifier) =>
+  `a runtime import of ${specifier}; use import type / export type or define wire constants locally so Playwright's Babel loader never compiles raw platejs source`;
+
+const findRuntimePlateImports = (fileName, text) => {
+  const file = ts.createSourceFile(
+    fileName,
+    text,
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const found = [];
+  const at = (node, specifier) => {
+    const { character, line } = file.getLineAndCharacterOfPosition(
+      node.getStart()
+    );
+    found.push({
+      column: character + 1,
+      line: line + 1,
+      position: node.getStart(),
+      problem: plateRuntimeProblem(specifier),
+    });
+  };
+
+  const visit = (node) => {
+    if (
+      ts.isImportDeclaration(node) &&
+      isPlateRuntimePackage(node.moduleSpecifier)
+    ) {
+      const clause = node.importClause;
+      const specifier = node.moduleSpecifier.text;
+
+      if (!clause) {
+        at(node, specifier);
+      } else if (!isTypeImport(clause)) {
+        const hasRuntimeBinding =
+          Boolean(clause.name) ||
+          (clause.namedBindings &&
+            (ts.isNamespaceImport(clause.namedBindings) ||
+              clause.namedBindings.elements.some(
+                (element) => !element.isTypeOnly
+              )));
+
+        if (hasRuntimeBinding) at(node, specifier);
+      }
+    } else if (
+      ts.isExportDeclaration(node) &&
+      !node.isTypeOnly &&
+      isPlateRuntimePackage(node.moduleSpecifier)
+    ) {
+      const specifier = node.moduleSpecifier.text;
+      const hasRuntimeExport =
+        !node.exportClause ||
+        ts.isNamespaceExport(node.exportClause) ||
+        node.exportClause.elements.some((element) => !element.isTypeOnly);
+
+      if (hasRuntimeExport) at(node, specifier);
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      !node.isTypeOnly &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      isPlateRuntimePackage(node.moduleReference.expression)
+    ) {
+      at(node, node.moduleReference.expression.text);
+    } else if (
+      ts.isCallExpression(node) &&
+      isPlateRuntimePackage(node.arguments[0]) &&
+      (isImportCall(node) ||
+        (ts.isIdentifier(node.expression) &&
+          node.expression.text === 'require'))
+    ) {
+      at(node, node.arguments[0].text);
+    }
+
+    ts.forEachChild(node, visit);
+  };
+
+  visit(file);
+
+  return found.sort((a, b) => a.position - b.position);
+};
+
+const containsProcessEnv = (node, envBindings) => {
+  let matched = false;
+  const walk = (current) => {
+    if (matched || !current) return;
+    if (
+      ts.isPropertyAccessExpression(current) &&
+      ts.isIdentifier(current.expression) &&
+      current.expression.text === 'process' &&
+      current.name.text === 'env'
+    ) {
+      matched = true;
+      return;
+    }
+    if (ts.isIdentifier(current) && envBindings.has(current.text)) {
+      matched = true;
+      return;
+    }
+    ts.forEachChild(current, walk);
+  };
+  walk(node);
+  return matched;
+};
+
+const findShardEnvSkips = (fileName, text, shardName) => {
+  const file = ts.createSourceFile(
+    fileName,
+    text,
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const envBindings = new Set();
+  for (const statement of file.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (
+        ts.isIdentifier(declaration.name) &&
+        declaration.initializer &&
+        containsProcessEnv(declaration.initializer, envBindings)
+      ) {
+        envBindings.add(declaration.name.text);
+      }
+    }
+  }
+
+  const found = [];
+  const visit = (node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ts.isIdentifier(node.expression.expression) &&
+      node.expression.expression.text === 'test' &&
+      node.expression.name.text === 'skip' &&
+      node.arguments.length > 0 &&
+      containsProcessEnv(node.arguments[0], envBindings)
+    ) {
+      const { character, line } = file.getLineAndCharacterOfPosition(
+        node.getStart()
+      );
+      found.push({
+        column: character + 1,
+        line: line + 1,
+        position: node.getStart(),
+        problem: `an env-gated test.skip() in default Plite browser shard ${shardName}; move it to PLITE_BROWSER_OPT_IN_SPECS in tooling/scripts/plite-browser-shards.mjs so default shards never execute 0 tests`,
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(file);
+
+  return found.sort((a, b) => a.position - b.position);
+};
+
+export const checkRuntimePlateImports = ({ files, root }) => {
+  const problems = [];
+
+  for (const relative of files) {
+    const absolute = path.join(root, relative);
+    const hits = findRuntimePlateImports(
+      absolute,
+      readFileSync(absolute, 'utf-8')
+    );
+
+    for (const { column, line, problem } of hits) {
+      problems.push(`${relative}:${line}:${column}: ${problem}`);
+    }
+  }
+
+  return { problems };
+};
+
+export const checkShardEnvSkips = ({ root, shards = PLITE_BROWSER_SHARDS }) => {
+  const problems = [];
+
+  for (const shard of shards) {
+    for (const spec of shard.specs) {
+      const relative = path.posix.join('apps/plite', spec);
+      const absolute = path.join(root, relative);
+      if (!existsSync(absolute)) continue;
+      const hits = findShardEnvSkips(
+        absolute,
+        readFileSync(absolute, 'utf-8'),
+        shard.name
+      );
+      for (const { column, line, problem } of hits) {
+        problems.push(`${relative}:${line}:${column}: ${problem}`);
+      }
+    }
+  }
+
+  return { problems };
+};
+
+const countSuiteTests = (suite) =>
+  (suite.specs ?? []).reduce(
+    (sum, spec) => sum + (spec.tests?.length ?? 0),
+    0
+  ) +
+  (suite.suites ?? []).reduce((sum, child) => sum + countSuiteTests(child), 0);
+
+const formatPlaywrightError = (error) => {
+  const location = error?.location?.file
+    ? `${error.location.file}:${error.location.line ?? 1}:${error.location.column ?? 1}: `
+    : '';
+  const message = String(error?.message ?? error ?? 'Unknown Playwright error')
+    .split('\n')
+    .slice(0, 6)
+    .join('\n');
+
+  return `${location}${message}`.trim();
+};
+
+export const collectPlaywrightApp = ({
+  appDir,
+  project = 'chromium',
+  root,
+  selectors = [],
+}) =>
+  new Promise((resolve) => {
+    const cwd = path.join(root, appDir);
+    const cli = require.resolve('@playwright/test/cli', {
+      paths: [cwd, root],
+    });
+    const env = {
+      ...process.env,
+      PLAYWRIGHT_BASE_URL: 'http://127.0.0.1:1',
+      PLITE_BROWSER_SKIP_GLOBAL_SETUP: '1',
+    };
+    delete env.PLAYWRIGHT_WORKERS;
+
+    execFile(
+      process.execPath,
+      [
+        cli,
+        'test',
+        '--list',
+        `--project=${project}`,
+        '--reporter=json',
+        ...selectors,
+      ],
+      {
+        cwd,
+        encoding: 'utf-8',
+        env,
+        maxBuffer: 64 * 1024 * 1024,
+      },
+      (error, stdout, stderr) => {
+        let parsed = null;
+        try {
+          parsed = stdout.trim() ? JSON.parse(stdout) : null;
+        } catch {
+          parsed = null;
+        }
+
+        const problems = [];
+        const suiteCounts = new Map();
+        for (const suite of parsed?.suites ?? []) {
+          if (suite.file) {
+            suiteCounts.set(
+              suite.file,
+              (suiteCounts.get(suite.file) ?? 0) + countSuiteTests(suite)
+            );
+          }
+        }
+
+        for (const pwError of parsed?.errors ?? []) {
+          problems.push(`${appDir}: ${formatPlaywrightError(pwError)}`);
+        }
+
+        if (error && problems.length === 0) {
+          const detail = (stderr || stdout || error.message || '').trim();
+          problems.push(
+            `${appDir}: playwright --list failed (exit ${error.code ?? 1}): ${detail
+              .split('\n')
+              .slice(0, 8)
+              .join('\n')}`
+          );
+        }
+
+        resolve({
+          problems,
+          suiteCounts,
+          totalTests: [...suiteCounts.values()].reduce((a, b) => a + b, 0),
+        });
+      }
+    );
+  });
+
+export const checkPlaywrightCollection = async ({
+  root,
+  shards = PLITE_BROWSER_SHARDS,
+}) => {
+  const apps = [
+    {
+      appDir: 'apps/plite',
+      expectedFiles: () =>
+        shards.flatMap((shard) =>
+          shard.specs.map((spec) =>
+            spec.replace(/^tests\/plite-browser\//u, '')
+          )
+        ),
+    },
+    {
+      appDir: 'apps/www',
+      expectedFiles: () => {
+        const dir = path.join(root, 'apps/www/tests/browser');
+        if (!existsSync(dir)) return [];
+        return readdirSync(dir).filter((name) => SPEC_FILE.test(name));
+      },
+    },
+  ].filter(({ appDir }) =>
+    existsSync(path.join(root, appDir, 'playwright.config.ts'))
+  );
+
+  const results = await Promise.all(
+    apps.map(async ({ appDir, expectedFiles }) => {
+      const result = await collectPlaywrightApp({ appDir, root });
+      const problems = [...result.problems];
+
+      if (problems.length === 0) {
+        for (const expected of expectedFiles()) {
+          if ((result.suiteCounts.get(expected) ?? 0) === 0) {
+            problems.push(
+              `${appDir}: Playwright listed 0 tests for ${expected}; check its imports, testMatch, and shard registration`
+            );
+          }
+        }
+      }
+
+      return {
+        appDir,
+        files: result.suiteCounts.size,
+        problems,
+        totalTests: result.totalTests,
+      };
+    })
+  );
+
+  return {
+    problems: results.flatMap((result) => result.problems),
+    results,
+  };
+};
+
 export const checkBrowserTestImports = ({ files, fix = false, root }) => {
   const problems = [];
   let moved = 0;
@@ -463,19 +818,39 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     pathspecs: FOLDERS,
     untracked: true,
   }).filter((file) => SOURCE_FILE.test(file));
-  const { moved, problems } = checkBrowserTestImports({ files, fix, root });
+  const harnessFiles = trackedFiles(root, {
+    pathspecs: HARNESS_FOLDERS,
+    untracked: true,
+  }).filter((file) => SOURCE_FILE.test(file) && !SPEC_FILE.test(file));
+  const specFiles = files.filter((file) => SPEC_FILE.test(file));
+
+  const { moved, problems: importProblems } = checkBrowserTestImports({
+    files,
+    fix,
+    root,
+  });
+  const { problems: plateRuntimeProblems } = checkRuntimePlateImports({
+    files: [...harnessFiles, ...specFiles],
+    root,
+  });
+  const { problems: shardSkipProblems } = checkShardEnvSkips({ root });
+  const staticProblems = [
+    ...importProblems,
+    ...plateRuntimeProblems,
+    ...shardSkipProblems,
+  ];
 
   if (moved > 0) {
     console.info(
       `check-browser-test-imports: moved the imports in ${moved} file(s).`
     );
   }
-  if (problems.length > 0) {
-    console.error(problems.join('\n'));
+  if (staticProblems.length > 0) {
+    console.error(staticProblems.join('\n'));
     console.error(
       `check-browser-test-imports: ${
-        problems.length
-      } finding(s). Browser specs take test and expect from ${PACKAGE}, whose test saves editor-state.json when a test fails, and use the test's own context, which that file reads. A measurement that needs its own context or browser, request.newContext() included, puts "// browser-test-imports: <reason>" on the line above the statement that opens it.${
+        staticProblems.length
+      } finding(s). Browser specs take test and expect from ${PACKAGE}, whose test saves editor-state.json when a test fails, and use the test's own context, which that file reads. Harness helpers and browser specs must not import platejs at runtime (use import type / export type instead), and default Plite shards must not gate on process.env. A measurement that needs its own context or browser, request.newContext() included, puts "// browser-test-imports: <reason>" on the line above the statement that opens it.${
         fix
           ? ''
           : ' node tooling/scripts/check-browser-test-imports.mjs --fix moves the named imports.'
@@ -484,7 +859,25 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     process.exit(1);
   }
 
+  const { problems: collectionProblems, results } =
+    await checkPlaywrightCollection({ root });
+
+  if (collectionProblems.length > 0) {
+    console.error(collectionProblems.join('\n'));
+    console.error(
+      `check-browser-test-imports: ${collectionProblems.length} Playwright collection error(s). Fix the broken spec/helper import or Babel syntax error so Playwright can collect every browser test before landing.`
+    );
+    process.exit(1);
+  }
+
+  const collectedSummary = results
+    .map(
+      ({ appDir, files: suiteFiles, totalTests }) =>
+        `${appDir} (${totalTests} tests in ${suiteFiles} files)`
+    )
+    .join(', ');
+
   console.info(
-    `check-browser-test-imports: ${files.length} browser test files take test and expect from ${PACKAGE}, and each context or browser they open apart from the test's carries a marker.`
+    `check-browser-test-imports: ${files.length} browser test files and ${harnessFiles.length} harness helpers clean; Playwright collected ${collectedSummary}.`
   );
 }
