@@ -496,10 +496,24 @@ function FloatingPopover({
     liveRef.current = { controlled, isInside, onOpenChange };
   });
 
-  const setOpen = React.useCallback((next: boolean) => {
-    if (!liveRef.current.controlled) setUncontrolledOpen(next);
-    liveRef.current.onOpenChange?.(next);
+  const runFinalFocus = React.useCallback(() => {
+    if (!wasOpenRef.current) return;
+    wasOpenRef.current = false;
+    const onFinalFocus = onFinalFocusRef.current;
+    if (onFinalFocus) {
+      const event = new Event('closeAutoFocus', { cancelable: true });
+      onFinalFocus(event);
+    }
   }, []);
+
+  const setOpen = React.useCallback(
+    (next: boolean) => {
+      if (!next) runFinalFocus();
+      if (!liveRef.current.controlled) setUncontrolledOpen(next);
+      liveRef.current.onOpenChange?.(next);
+    },
+    [runFinalFocus]
+  );
   const setFloatingElement = React.useCallback((el: HTMLDivElement | null) => {
     floatingRef.current = el;
   }, []);
@@ -512,14 +526,7 @@ function FloatingPopover({
 
   React.useEffect(() => {
     if (!open) {
-      if (wasOpenRef.current) {
-        wasOpenRef.current = false;
-        const onFinalFocus = onFinalFocusRef.current;
-        if (onFinalFocus) {
-          const event = new Event('closeAutoFocus', { cancelable: true });
-          onFinalFocus(event);
-        }
-      }
+      runFinalFocus();
       return undefined;
     }
 
@@ -533,7 +540,12 @@ function FloatingPopover({
     const token = Symbol('table-popover');
     openTablePopoverStack.push(token);
 
-    const close = () => {
+    const close = (restoreFocus: boolean) => {
+      if (restoreFocus) {
+        runFinalFocus();
+      } else {
+        wasOpenRef.current = false;
+      }
       if (!liveRef.current.controlled) setUncontrolledOpen(false);
       liveRef.current.onOpenChange?.(false);
     };
@@ -547,14 +559,14 @@ function FloatingPopover({
         target.nodeType === 1 ? (target as Element) : target.parentElement;
       if (targetEl?.closest('[data-table-popover-menu="true"]')) return;
       if (targetEl && liveRef.current.isInside?.(targetEl)) return;
-      close();
+      close(false);
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (openTablePopoverStack.at(-1) !== token) return;
       event.preventDefault();
-      close();
+      close(true);
     };
 
     const win = doc.defaultView ?? doc;
@@ -567,7 +579,7 @@ function FloatingPopover({
       doc.removeEventListener('pointerdown', onPointerDown);
       win.removeEventListener('keydown', onKeyDown as EventListener);
     };
-  }, [anchor, open]);
+  }, [anchor, open, runFinalFocus]);
 
   const value = React.useMemo<FloatingPopoverContextValue>(
     () => ({
@@ -848,11 +860,13 @@ function FloatingPopoverContent({
 
   if (!ctx?.open || !portalRoot) return null;
 
+  const isMenu = props.role === 'menu';
+
   return createPortal(
     <div
       ref={wrapperRef}
-      data-slot="floating-popover"
-      data-table-popover-menu={props.role === 'menu' ? 'true' : undefined}
+      data-slot={isMenu ? undefined : 'floating-popover'}
+      data-table-popover-menu={isMenu ? 'true' : undefined}
       style={{
         left: 0,
         position: 'fixed',
@@ -861,11 +875,22 @@ function FloatingPopoverContent({
       }}
     >
       <div
-        className={className}
         data-align={align}
+        data-open=""
         data-side={placedSide}
+        data-state="open"
+        role={isMenu ? 'menu' : 'dialog'}
+        tabIndex={isMenu ? undefined : -1}
         style={style}
         {...props}
+        className={
+          isMenu
+            ? className
+            : cn(
+                'cn-popover-content z-50 w-72 outline-hidden transition-none',
+                className
+              )
+        }
       >
         {children}
       </div>
@@ -1433,14 +1458,16 @@ function ColorDropdownMenuItems({
         className
       )}
       data-slot="color-picker-swatches"
-      role="group"
+      role="listbox"
     >
       {colors.map(({ name, value }) => (
         <button
           key={`${name}-${value}`}
           aria-label={name}
+          aria-selected={false}
           className="size-6 cursor-pointer rounded-md border border-foreground/15 transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          role="menuitem"
+          data-slot="color-picker-swatch-item"
+          role="option"
           style={{ backgroundColor: value }}
           title={name}
           type="button"
