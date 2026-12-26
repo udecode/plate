@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/c9d7160df11842307777188c062779082320325a/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Match rendered `inkImages` passage previews to the live DOM styles for inline void chips and authored suggestions, and order suggest-mode range replacements as deletion before insertion in `editor_edit`. ([`219a748`](https://github.com/udecode/plate/commit/219a748932eaf0720139d2ed55566d9fb7b07a87))\n\n[`v54.0.0-beta.172...v54.0.0-beta.173`](https://github.com/udecode/plate/compare/v54.0.0-beta.172...v54.0.0-beta.173) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-26",
+    "packageTag": "platejs@54.0.0-beta.173",
+    "tag": "v54.0.0-beta.173",
+    "title": "v54.0.0-beta.173",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5592",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.173"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/a3f37c49d49d23879143e0b023ad14d9da7b28e1/packages/platejs/CHANGELOG.md",
     "content": "`platejs`\n\n### Bug Fixes\n\n- Cut `platejs/docx/import` and `platejs/docx/export` bundle sizes by over 50% by removing barrel leaks and unifying `WordPastePlugin` onto `HtmlPlugin` and a shared ZIP/CRC-32 layer ([`f845b19`](https://github.com/udecode/plate/commit/f845b19c80122ec8c59a8f6e0425950f62c5933d))\n- Harden `WordPastePlugin` against cross-origin and control-character `blob:` URLs, CSS `url()` table injections, unsafe `V:IMAGEDATA` sources, and unbounded RTF/DOM inputs while honoring custom plugin HTML codecs, `<pre>` code blocks, and CSS color/background resets\n- Fix DOCX import/export XML NCName and declaration validation, case-insensitive OPC part lookups, `blob:sha256` URIs, `customXml` review-record verification, header/footer error propagation, comment/footnote table shading, `table.colSizes`, mention/footnote mappings, deterministic media filenames, and ID seeding\n\n[`v54.0.0-beta.171...v54.0.0-beta.172`](https://github.com/udecode/plate/compare/v54.0.0-beta.171...v54.0.0-beta.172) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
