@@ -21,13 +21,13 @@
   "include": ["../src/test/**/*"],
   "references": [
     {
-      "path": "./compiler.json"
-    },
-    {
       "path": "./core.json"
     },
     {
       "path": "./dom.json"
+    },
+    {
+      "path": "./labs-compiler.json"
     },
     {
       "path": "./root.json"

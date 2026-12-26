@@ -4,7 +4,7 @@ import {
   isBentoCardStyle,
   sanitizeCssColor,
   sanitizeEmailUrl,
-} from 'platejs/emailpress';
+} from 'platejs/labs/emailpress';
 import {
   type EditorElementProps,
   EditorElement,

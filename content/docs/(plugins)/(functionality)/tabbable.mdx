@@ -53,8 +53,7 @@ npm install platejs tabbable
 ### Add plugin
 
 ```tsx
-import { TabbablePlugin } from 'platejs/tabbable/react';
-import { createEditor } from 'platejs/react';
+import { createEditor, TabbablePlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
@@ -68,12 +67,12 @@ const editor = createEditor({
 
 ```tsx showLineNumbers
 import { isElementNode, selectionIsExpanded } from 'platejs';
-import { createEditor } from 'platejs/react';
 import {
+  createEditor,
   type TabbableEntry,
   type TabbableEventContext,
   TabbablePlugin,
-} from 'platejs/tabbable/react';
+} from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
@@ -115,7 +114,7 @@ Indent claims `Tab` and `Shift+Tab` on every paragraph, so `TabbableKit` overrid
 Use `initialState.query` to disable Tabbable in a custom context where no shortcut prevents default, such as while text is selected:
 
 ```tsx
-import type { TabbableEventContext } from 'platejs/tabbable/react';
+import type { TabbableEventContext } from 'platejs/react';
 
 TabbablePlugin.configure({
   initialState: {
@@ -128,7 +127,7 @@ If you keep Indent's shortcuts enabled, restrict Tabbable to selections containi
 
 ```tsx
 import { isElementNode, nodesSome } from 'platejs';
-import type { TabbableEventContext } from 'platejs/tabbable/react';
+import type { TabbableEventContext } from 'platejs/react';
 
 TabbablePlugin.configure({
   initialState: {
@@ -149,7 +148,7 @@ By default, `isTabbable` returns `true` only for entries inside void Plate nodes
 
 ```tsx
 import { isElementNode } from 'platejs';
-import type { TabbableEntry, TabbableEventContext } from 'platejs/tabbable/react';
+import type { TabbableEntry, TabbableEventContext } from 'platejs/react';
 
 const CUSTOM_ELEMENT = 'custom';
 
@@ -174,7 +173,7 @@ Set `initialState.globalEventListener` to `true` so Tabbable can return focus fr
 
 ```tsx showLineNumbers
 import { nodesAbove } from 'platejs';
-import type { TabbableEventContext } from 'platejs/tabbable/react';
+import type { TabbableEventContext } from 'platejs/react';
 
 TabbablePlugin.configure({
   initialState: {

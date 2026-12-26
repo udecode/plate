@@ -689,7 +689,7 @@ const highlightAttributes = (
           kind === 'resolved' ? 'resolved' : 'unresolved',
       };
 
-// One instance per preview editor. Plite repaints only changed nodes, so a
+// One instance per preview editor. Plate repaints only changed nodes, so a
 // new highlight set or active conflict refreshes every node's decorations.
 // Decorations rather than element props carry the paint for that reason.
 const createMergeHighlight = () => {

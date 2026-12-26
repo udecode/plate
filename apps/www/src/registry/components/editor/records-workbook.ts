@@ -16,12 +16,6 @@ import {
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
-  type CalcGraph,
-  type CalcSumArithmetic,
-  createCalcGraph,
-  createSumReducer,
-} from 'platejs/calc';
-import {
   decimal,
   type DocumentWorkbookExtraction,
   evaluateFormulaAst,
@@ -44,6 +38,12 @@ import {
   scalarToScaled,
   type WorkbookEvaluation,
 } from 'platejs/database/records';
+import {
+  type CalcGraph,
+  type CalcSumArithmetic,
+  createCalcGraph,
+  createSumReducer,
+} from 'platejs/labs/calc';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import { HistoryPlugin } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';

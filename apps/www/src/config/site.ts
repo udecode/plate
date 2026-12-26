@@ -20,7 +20,7 @@ const siteUrl = resolveSiteUrl();
 
 export const siteConfig = {
   author: 'zbeyens',
-  description: 'The rich-text editor framework for React.',
+  description: 'The document editor SDK with collaboration, AI, and shadcn/ui.',
   links: {
     discord: 'https://discord.gg/mAZRuBzGM3',
     github: 'https://github.com/udecode/plate',

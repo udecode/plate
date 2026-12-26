@@ -22,23 +22,23 @@ import {
   BoldPlugin,
   CodeBlockPlugin,
   CodePlugin,
+  createEditor,
+  DetailsPlugin,
   HeadingPlugin,
   HorizontalRulePlugin,
   ItalicPlugin,
   LinkPlugin,
+  MentionPlugin,
   ParagraphPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
-  createEditor,
 } from 'platejs';
-import { DetailsPlugin } from 'platejs/details';
 import {
   AudioPlugin,
   FilePlugin,
   ImagePlugin,
   VideoPlugin,
 } from 'platejs/media';
-import { MentionPlugin } from 'platejs/mention';
 import { importBlockNote } from 'platejs/migrations';
 import { TablePlugin } from 'platejs/table';
 
@@ -88,9 +88,9 @@ export function openBlockNoteDocument(rawBlocks: unknown) {
 | BlockNote block | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
 | --- | --- | --- | --- |
 | `paragraph` (`props.textAlignment`, `props.textColor`, `props.backgroundColor`) | `{ type: 'paragraph', id, indent?, textAlign? }` | `ParagraphPlugin` (`platejs`), `TextAlignPlugin`, `IndentPlugin` (`platejs/react`) | `props.textColor` (non-`'default'`) propagates to child text leaves; `props.backgroundColor` emits `dropped-property`. |
-| `heading` (`props.level`, `props.isToggleable`, `props.textAlignment`, `props.textColor`) | `isToggleable: true` -> `{ type: 'details', id, children: [summary { level }, ...nested] }`; else `{ type: 'heading', id, level, textAlign? }` + flattened `children` | `HeadingPlugin` (`platejs`), `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs/details`) | Indented headings or toggle `textAlignment` emit `dropped-property`. |
+| `heading` (`props.level`, `props.isToggleable`, `props.textAlignment`, `props.textColor`) | `isToggleable: true` -> `{ type: 'details', id, children: [summary { level }, ...nested] }`; else `{ type: 'heading', id, level, textAlign? }` + flattened `children` | `HeadingPlugin` (`platejs`), `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs`) | Indented headings or toggle `textAlignment` emit `dropped-property`. |
 | `bulletListItem`, `numberedListItem` (`props.start`), `checkListItem` (`props.checked`) | Indented `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent: depth + 1`, `listStart?`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | Nested `children` flatten with `indent + 1`. |
-| `toggleListItem` | `{ type: 'details', id, children: [summary, ...nested] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs/details`) | Non-left `textAlignment` or non-default `backgroundColor` emits `dropped-property`. |
+| `toggleListItem` | `{ type: 'details', id, children: [summary, ...nested] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs`) | Non-left `textAlignment` or non-default `backgroundColor` emits `dropped-property`. |
 | `quote` | `{ type: 'blockquote', id, children: [paragraph, ...nested] }` | `BlockquotePlugin` (`platejs`) | Nested `children` move inside the blockquote. |
 | `codeBlock` (`props.language`) | `{ type: 'codeBlock', id, language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | Marks inside code content emit `dropped-mark`. |
 | `divider` | `{ type: 'horizontalRule', id, children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | Nested `children` flatten after the rule. |
@@ -103,7 +103,7 @@ export function openBlockNoteDocument(rawBlocks: unknown) {
 | --- | --- | --- | --- |
 | `text` (`styles`: `bold`, `italic`, `underline`, `strike`, `code`, `textColor`, `backgroundColor`) | Text leaf with `bold`, `italic`, `underline`, `strikethrough`, `code`, `color`, `backgroundColor` | `BoldPlugin`, `ItalicPlugin`, `UnderlinePlugin`, `StrikethroughPlugin`, `CodePlugin` (`platejs`); `FontColorPlugin`, `FontBackgroundColorPlugin` (`platejs/react`) | `'default'` color values are omitted losslessly; unknown styles emit `dropped-mark`. |
 | `link` (`href`, `content`) | `{ type: 'link', url, children }` | `LinkPlugin` (`platejs`) | Unsafe `href` emits `unsafe-url` and unwraps children. |
-| `mention` (`props.user`, `props.id`, `props.label`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs/mention`) | `ref` resolves `props.user ?? props.id ?? props.label`. |
+| `mention` (`props.user`, `props.id`, `props.label`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs`) | `ref` resolves `props.user ?? props.id ?? props.label`. |
 
 ## Map custom BlockNote blocks
 

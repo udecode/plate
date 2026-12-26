@@ -5,8 +5,8 @@ import {
   type ProjectDeckOptions,
   getDeckSlideKey,
   selectDeckSlideRootIndices,
-} from 'platejs/deck';
-import { type EditorLens, defineLens } from 'platejs/lens';
+} from 'platejs/labs/deck';
+import { type EditorLens, defineLens } from 'platejs/labs/lens';
 import {
   type DocId,
   type DocUrl,
@@ -15,7 +15,7 @@ import {
   type ExcerptInput,
   type MultiBuffer,
   createMultiBuffer,
-} from 'platejs/workspace';
+} from 'platejs/labs/workspace';
 
 export { type DeckSlideLensTarget, getDeckSlideKey };
 
@@ -50,7 +50,7 @@ function isFullDeckSlide(
 }
 
 /**
- * Create a Plite `#4` writable bidirectional `EditorLens` for one projected
+ * Create a Plate `#4` writable bidirectional `EditorLens` for one projected
  * slide. Mounting `<EditorRoot editor={editor} lens={lens}>` projects the live
  * canonical blocks of that slide while physically excluding speaker notes,
  * `[draft]`/`[hidden]` sections, other slides, and off-frame board scratchpads.

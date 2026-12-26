@@ -148,7 +148,7 @@ npm install platejs
 Include `CalloutPlugin` in your Plate plugins array when creating the editor.
 
 ```tsx
-import { CalloutPlugin } from 'platejs/callout';
+import { CalloutPlugin } from 'platejs';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -164,7 +164,7 @@ const editor = createEditor({
 You can configure the `CalloutPlugin` with a custom component to render callout elements.
 
 ```tsx
-import { CalloutPlugin } from 'platejs/callout';
+import { CalloutPlugin } from 'platejs';
 import { createEditor, nodeView } from 'platejs/react';
 import { CalloutElement } from '@/components/editor/callout';
 
@@ -189,7 +189,7 @@ Callout element plugin.
 
 ## Transforms
 
-Import standalone callout helpers from `platejs/callout`.
+Import standalone callout helpers from `platejs`.
 
 ### `calloutInsert`
 
@@ -228,7 +228,7 @@ Unwrap when every selected block is inside a callout; otherwise wrap the selecte
 ### `CalloutElement`
 
 ```typescript
-import type { CalloutAction, CalloutElement } from 'platejs/callout';
+import type { CalloutAction, CalloutElement } from 'platejs';
 ```
 
 `CalloutElement` is derived from `CalloutPlugin`. Its schema holds block children (`min: 1`) and exposes optional `actions`, `backgroundColor`, `icon`, and `variant` properties.

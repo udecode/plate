@@ -2,15 +2,101 @@
 Plate
 </h1>
 
-<p>
+<p align="center">
+  The document editor SDK with collaboration, AI, and shadcn/ui.
+</p>
+
 <div align="center">
-  <a href="https://www.npmjs.com/package/platejs"><img src="https://img.shields.io/npm/dm/platejs.svg" alt="Total Downloads"></a>
-  <a target="_blank" href="https://github.com/udecode/plate/releases/latest"><img src="https://img.shields.io/github/v/release/udecode/plate" /></a>
-  <a target="_blank" href="https://discord.gg/mAZRuBzGM3"><img src="https://img.shields.io/badge/chat-on%20discord-7289da.svg?sanitize=true" /></a>
+  <a href="https://www.npmjs.com/package/platejs"><img src="https://img.shields.io/npm/dm/platejs.svg" alt="Total Downloads" /></a>
+  <a target="_blank" href="https://github.com/udecode/plate/releases/latest"><img src="https://img.shields.io/github/v/release/udecode/plate" alt="Latest Release" /></a>
+  <a target="_blank" href="https://discord.gg/mAZRuBzGM3"><img src="https://img.shields.io/badge/chat-on%20discord-7289da.svg?sanitize=true" alt="Discord" /></a>
   <a target="_blank" href="https://github.com/udecode/plate/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </div>
 
-## Starters & Templates
+<p align="center">
+  <a href="https://beta.platejs.org/docs">Docs</a> ·
+  <a href="https://beta.platejs.org/bench">Benchmarks</a> ·
+  <a href="https://beta.platejs.org/create">Starters</a> ·
+  <a href="https://beta.platejs.org/pricing">Pro &amp; Business</a>
+</p>
+
+## Why Plate
+
+Plate ships as one zero-dependency TypeScript package (`platejs`) with explicit subpaths for browser, React, server, and edge runtimes.
+
+- **Headless core:** Typed plugins, declarative schemas, and direct commands in `platejs` with zero root runtime dependencies.
+- **Vanilla DOM and React:** Mount directly to the DOM with `platejs/dom` or render custom blocks in React 19 with `platejs/react`.
+- **Real pagination:** Multi-page flow layout, headers, footers, footnotes, and print geometry in `platejs/pagination`.
+- **Tracked authored changes:** Suggestion proposals, review decisions, and comments in `platejs/authored` and `platejs/comments`.
+- **Local-first offline sync:** IndexedDB, OPFS, and SQLite oplog sync with real-time multiplayer servers in `platejs/sync`.
+- **AI workflows:** Selection context, draft proposals, streaming edits, and editor agent tools in `platejs/ai`.
+- **Document codecs:** Round-trip Markdown, browser and server HTML, and Word DOCX import and export in `platejs/markdown`, `platejs/html`, and `platejs/docx`.
+- **Copy-owned shadcn/ui:** Add editable toolbars, menus, and kits directly into your app with the shadcn CLI.
+
+See live mount, typing, memory, and bundle measurements on the [benchmarks page](https://beta.platejs.org/bench).
+
+## Quick start
+
+Install `platejs`:
+
+```bash
+npm install platejs
+```
+
+### React
+
+```tsx
+import type { Value } from 'platejs';
+import {
+  BoldPlugin,
+  ItalicPlugin,
+  ParagraphPlugin,
+  Plate,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+const initialValue: Value = [
+  {
+    type: 'paragraph',
+    children: [
+      { text: 'Hello ' },
+      { text: 'Plate', bold: true },
+      { text: '.' },
+    ],
+  },
+];
+
+export function MyEditor() {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [ParagraphPlugin, BoldPlugin, ItalicPlugin],
+  });
+
+  return (
+    <Plate editor={editor}>
+      <PlateView placeholder="Start typing..." />
+    </Plate>
+  );
+}
+```
+
+### Vanilla DOM
+
+```ts
+import { BoldPlugin, createEditor, ParagraphPlugin } from 'platejs';
+import { mountEditor } from 'platejs/dom';
+
+const editor = createEditor({
+  initialValue: [{ type: 'paragraph', children: [{ text: 'Hello Plate.' }] }],
+  plugins: [ParagraphPlugin, BoldPlugin],
+});
+
+const mounted = mountEditor(document.getElementById('editor')!, editor);
+// Call mounted.destroy() when unmounting.
+```
+
+## Starters and templates
 
 Start a new project with the shadcn CLI or customize one at [beta.platejs.org/create](https://beta.platejs.org/create):
 
@@ -26,13 +112,13 @@ npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-markdown.
 
 ## Documentation
 
-You can learn more about Plate by checking out our [documentation](https://beta.platejs.org/docs).
+Read the guides, API references, and migration docs at [beta.platejs.org/docs](https://beta.platejs.org/docs).
 
 ## Versions
 
-New work ships in `platejs@beta`, documented at [beta.platejs.org](https://beta.platejs.org/docs).
+New work ships in `platejs@beta`, documented at [beta.platejs.org/docs](https://beta.platejs.org/docs).
 
-`platejs@latest` is v53, built from the `main` branch. `main` takes only security fixes, dependency updates and pull requests from contributors. When `platejs@beta` replaced the v53 API that a question or report asks about, the team closes it as outdated.
+`platejs@latest` is v53, built from the `main` branch. `main` takes only security fixes, dependency updates, and pull requests from contributors. When `platejs@beta` replaces the v53 API that a question or report asks about, the team closes it as outdated.
 
 ## Contributing
 
@@ -42,11 +128,11 @@ Using a coding agent? Install our public skills (`npx skills add https://beta.pl
 
 ### Contributors
 
-We'd love for you to join us! Whether it's through giving us a 🌟 star, filing an 🐛 issue with a reproduction, or **sharing your plugins**, your help is always appreciated.
+We welcome stars, issue reproductions, and plugin contributions.
 
 [![Star History Chart](https://api.star-history.com/svg?repos=udecode/plate&type=Date)](https://star-history.com/#udecode/plate&Date)
 
-Need more help? Join us on [Discord](https://discord.gg/mAZRuBzGM3). We're always here to guide you.
+Need help? Join us on [Discord](https://discord.gg/mAZRuBzGM3).
 
 ## 中文文档
 

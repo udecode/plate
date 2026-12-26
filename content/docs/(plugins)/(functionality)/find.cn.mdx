@@ -58,8 +58,17 @@ const editor = createEditor({
 `platejs/find` 的 `FindPlugin` 管理查询、匹配项、导航、替换与临时装饰数据。
 
 ```ts
-import { createEditor, getPluginStore } from 'platejs';
-import { FindPlugin, findGetMatches, findMove, findReplace, findReplaceAll, findSearch, findSelect } from 'platejs/find';
+import {
+  createEditor,
+  findGetMatches,
+  findMove,
+  FindPlugin,
+  findReplace,
+  findReplaceAll,
+  findSearch,
+  findSelect,
+  getPluginStore,
+} from 'platejs';
 
 const editor = createEditor({ plugins: [FindPlugin] });
 findSearch(editor, 'example', { caseSensitive: true, wholeWord: true });

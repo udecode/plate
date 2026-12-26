@@ -2,11 +2,7 @@
 
 import { cn } from 'cn';
 import { ChevronRightIcon } from 'lucide-react';
-import {
-  DetailsPlugin,
-  DetailsSummaryPlugin,
-  detailsSetOpen,
-} from 'platejs/details';
+import { DetailsPlugin, DetailsSummaryPlugin, detailsSetOpen } from 'platejs';
 import {
   type EditorElementProps,
   EditorElement,

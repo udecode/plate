@@ -22,16 +22,16 @@ import {
   BoldPlugin,
   CodeBlockPlugin,
   CodePlugin,
+  createEditor,
   HeadingPlugin,
   HorizontalRulePlugin,
+  InlineEquationPlugin,
   ItalicPlugin,
   LinkPlugin,
   ParagraphPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
-  createEditor,
 } from 'platejs';
-import { InlineEquationPlugin } from 'platejs/math';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
 import { importQuillDelta } from 'platejs/migrations';
 import { TablePlugin } from 'platejs/table';
@@ -101,7 +101,7 @@ export function openQuillDocument(rawDelta: unknown) {
 
 | Quill embed | Plate element shape | Plate plugin import | Notes and lossy diagnostics |
 | --- | --- | --- | --- |
-| `{ formula: string }` | `{ type: 'inlineEquation', latex }` | `InlineEquationPlugin` (`platejs/math`) | Extra `attributes` on a formula op emit `dropped-mark`. |
+| `{ formula: string }` | `{ type: 'inlineEquation', latex }` | `InlineEquationPlugin` (`platejs`) | Extra `attributes` on a formula op emit `dropped-mark`. |
 | `{ image: url }` (`attributes.alt`, `attributes.width`) | `{ type: 'image', url, alt?, width?, children: [{ text: '' }] }` | `ImagePlugin` (`platejs/media`) | Mid-line images split the line with `fallback-block` (`Split mid-line block embed`). |
 | `{ video: url }` (`attributes.width`) | `{ type: 'mediaEmbed', url, width?, children: [{ text: '' }] }` | `MediaEmbedPlugin` (`platejs/media`) | Mid-line embeds split the line with `fallback-block`. |
 | `{ divider: true }` or `{ hr: true }` | `{ type: 'horizontalRule', children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | Standalone divider at start of line consumes an optional trailing `\n`. |

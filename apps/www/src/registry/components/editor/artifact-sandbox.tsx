@@ -38,7 +38,7 @@ import {
   serializeHostContextCss,
   validateMcpOpenLinkUrl,
   validateSandboxBoundary,
-} from 'platejs/mcp-apps';
+} from 'platejs/labs/mcp-apps';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -77,7 +77,7 @@ import { MiddleTruncate } from './middle-truncate';
 export {
   type ArtifactSandboxTabContract,
   createArtifactSandboxTab,
-} from 'platejs/mcp-apps';
+} from 'platejs/labs/mcp-apps';
 
 /** One entry of the pane's sandbox activity log. */
 export type ArtifactSandboxRpcEvent = Readonly<{

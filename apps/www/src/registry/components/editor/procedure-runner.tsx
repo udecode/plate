@@ -9,19 +9,19 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
+  type CalloutAction,
+  detailsSetOpen,
   type Editor as PlateEditor,
   type EditorDocumentValue,
   type ElementNode,
-  PLUGINS,
-  type Value,
-  nodesById,
-  listMarker,
-  provide,
   injectFacet,
+  listMarker,
+  nodesById,
+  PLUGINS,
+  provide,
   slotFacet,
+  type Value,
 } from 'platejs';
-import type { CalloutAction } from 'platejs/callout';
-import { detailsSetOpen } from 'platejs/details';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   fillsField,

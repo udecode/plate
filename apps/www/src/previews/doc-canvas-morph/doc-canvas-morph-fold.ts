@@ -15,7 +15,7 @@ import {
   authoredDecide,
   authoredPropose,
 } from 'platejs/authored';
-import { boardMove, boardResize } from 'platejs/board';
+import { boardMove, boardResize } from 'platejs/labs/board';
 
 import {
   LIVE_BLOCK_TYPE,

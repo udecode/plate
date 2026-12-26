@@ -7,7 +7,7 @@ import {
   formatCitationCluster,
   indexDocumentCitations,
   isValidCitationKeys,
-} from 'platejs/citations';
+} from 'platejs/labs/citations';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 

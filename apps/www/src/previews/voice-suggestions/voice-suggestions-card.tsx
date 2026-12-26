@@ -16,8 +16,8 @@ import {
   XIcon,
 } from 'lucide-react';
 import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
+import type { DocId } from 'platejs/labs/workspace';
 import { useEditorSelector } from 'platejs/react';
-import type { DocId } from 'platejs/workspace';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';

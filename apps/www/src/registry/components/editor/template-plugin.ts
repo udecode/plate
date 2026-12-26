@@ -8,11 +8,11 @@ import {
   schemaContribution,
 } from 'platejs';
 import { target } from 'platejs/core';
-import { LockPlugin } from 'platejs/lock';
 import {
   type TemplateClauseRule,
   isTemplateClauseRule,
-} from 'platejs/template';
+} from 'platejs/labs/template';
+import { LockPlugin } from 'platejs/lock';
 
 import { BaseFieldKit } from './field-shell';
 

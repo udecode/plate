@@ -13,7 +13,14 @@ import type { EditorDocumentValue } from 'platejs';
 import { scrollEditorIntoView, valueGet } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
-import { BoardPlugin, useBoardActions } from 'platejs/board/react';
+import { BoardPlugin, useBoardActions } from 'platejs/labs/board/react';
+import {
+  type DocId,
+  type WorkspaceBranch,
+  createWorkspace,
+  createWorkspaceBranch,
+  parseDocId,
+} from 'platejs/labs/workspace';
 import {
   type Editor,
   type EditorElementProps,
@@ -23,13 +30,6 @@ import {
   useEditorSelector,
   nodeView,
 } from 'platejs/react';
-import {
-  type DocId,
-  type WorkspaceBranch,
-  createWorkspace,
-  createWorkspaceBranch,
-  parseDocId,
-} from 'platejs/workspace';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

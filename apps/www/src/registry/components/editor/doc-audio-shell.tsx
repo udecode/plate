@@ -1,5 +1,5 @@
 import { PlayIcon, UsersIcon } from 'lucide-react';
-import { sanitizeAudioButtonProps } from 'platejs/doc-audio';
+import { sanitizeAudioButtonProps } from 'platejs/labs/doc-audio';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 
 import { BaseAudioButtonPlugin, BaseDocAudioPlugin } from './doc-audio-plugin';

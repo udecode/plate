@@ -9,14 +9,15 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  ContentSlice,
   type BasePluginInput,
+  ContentSlice,
   type Editor,
   type EditorApplicationSchema,
   type EditorDocumentValue,
   focusEditor,
-  ReplaceSlice,
   hasPlugin,
+  ReplaceSlice,
+  UploadPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -40,7 +41,6 @@ import {
   useEditorSelector,
   useModelEditor,
 } from 'platejs/react';
-import { UploadPlugin } from 'platejs/upload';
 import * as React from 'react';
 import { toast } from 'sonner';
 

@@ -29,7 +29,7 @@ Pick the lightest tier per block instead of mounting eager React portals on ever
 ## Subpaths (full list in `package.json` `exports`)
 
 - **React-free (Node/Edge):** `platejs`, `platejs/dom`, `platejs/static`, `platejs/markdown`, `platejs/html/server`, `platejs/docx`, `platejs/migrations`, `platejs/authored`, `platejs/comments`, `platejs/history`, `platejs/diff`, `platejs/lock`.
-- **UI/features:** `platejs/react`, `platejs/html`, `platejs/table`, `platejs/media`, `platejs/dnd`, `platejs/callout`, `platejs/code-block/codemirror`, `platejs/database/*`, `platejs/board`, `platejs/deck`, `platejs/pagination`, `platejs/ink`.
+- **UI/features:** `platejs/react`, `platejs/html`, `platejs/table`, `platejs/media`, `platejs/dnd`, `platejs`, `platejs/code-block/codemirror`, `platejs/database/*`, `platejs/labs/board`, `platejs/labs/deck`, `platejs/pagination`, `platejs/labs/ink`.
 
 ## Anti-traps
 

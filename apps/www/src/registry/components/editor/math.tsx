@@ -4,19 +4,24 @@ import { cn } from 'cn';
 import katex, { type KatexOptions } from 'katex';
 import { CornerDownLeftIcon, RadicalIcon } from 'lucide-react';
 import {
-  type NodeKey,
+  blocksInsert,
+  EquationPlugin,
+  equationSet,
+  focusEditor,
+  getEditableElement,
+  InlineEquationPlugin,
+  inlineEquationSet,
   isElementNode,
   isGridSelection,
   isNodeSelection,
-  pathNext,
-  blocksInsert,
-  focusEditor,
-  getEditableElement,
   lastCommitGet,
+  MathRules,
+  type NodeKey,
   nodesAbove,
   nodesGet,
   nodesPath,
   nodesRemove,
+  pathNext,
   pointsBefore,
   resolveDOMNode,
   selectionGet,
@@ -25,13 +30,6 @@ import {
   selectionSet,
 } from 'platejs';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
-import {
-  EquationPlugin,
-  equationSet,
-  InlineEquationPlugin,
-  inlineEquationSet,
-  MathRules,
-} from 'platejs/math';
 import {
   type Editor,
   type EditorElementProps,

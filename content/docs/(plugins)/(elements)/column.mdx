@@ -62,7 +62,7 @@ npm install platejs
 Add `ColumnGroupPlugin` to the editor. It installs `ColumnItemPlugin` as the required structural dependency.
 
 ```tsx
-import { ColumnGroupPlugin } from 'platejs/column';
+import { ColumnGroupPlugin } from 'platejs';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -78,7 +78,7 @@ const editor = createEditor({
 Configure the group and add a complete `ColumnItemPlugin` descriptor when you need to replace the dependency's render component.
 
 ```tsx
-import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column';
+import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs';
 import { createEditor, nodeView } from 'platejs/react';
 import { ColumnGroupElement, ColumnElement } from '@/components/editor/column';
 
@@ -101,8 +101,7 @@ Add a structural action that calls `ColumnGroupPlugin` directly. Enable it only 
 
 ```tsx
 import { Columns3Icon } from 'lucide-react';
-import { hasPlugin } from 'platejs';
-import { ColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
+import { ColumnGroupPlugin, columnGroupToggle, hasPlugin } from 'platejs';
 
 const turnIntoItem = {
   icon: <Columns3Icon />,
@@ -149,7 +148,6 @@ Extends `ElementNode`.
 The group plugin owns group operations. The item plugin owns item operations:
 
 ```tsx
-import type { NodeKey, Path } from 'platejs';
 import {
   columnGroupInsert,
   columnGroupInsertColumn,
@@ -160,7 +158,9 @@ import {
   columnGroupUnwrap,
   columnGroupUpsert,
   columnItemSelectAll,
-} from 'platejs/column';
+  type NodeKey,
+  type Path,
+} from 'platejs';
 
 export function manageColumns(
   columnGroupPath: Path,
@@ -183,7 +183,7 @@ export function manageColumns(
 }
 ```
 
-Group commands are exported as `columnGroup*` helpers (`columnGroupInsert`, `columnGroupSetColumns`, `columnGroupResizeColumns`, etc.) from `platejs/column`; item
+Group commands are exported as `columnGroup*` helpers (`columnGroupInsert`, `columnGroupSetColumns`, `columnGroupResizeColumns`, etc.) from `platejs`; item
 commands are exported as `columnItemInsert` and `columnItemSelectAll`.
 
 - `insert` inserts a group of column items after the current block (refusing nested placement inside a column).

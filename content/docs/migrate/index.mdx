@@ -28,7 +28,7 @@ Pick the entrypoint that matches your source format:
 | Editor.js JSON (`{ blocks }`) | `importEditorJs` from `platejs/migrations` | [Editor.js](/docs/migrate/editorjs) |
 | Slate JSON (`Descendant[]` or `{ children }`) | `importSlate` from `platejs/migrations` | [Slate](/docs/migrate/slate) |
 | Plate v53 app and stored JSON | `migrateV54` + `@platejs/cli codemod v53-to-v54` | [Upgrade to v54](/docs/migration-v54) |
-| Multi-document vaults and archives (Notion, Obsidian, Confluence, Evernote ENEX, Logseq) | `migrateWorkspace` from `platejs/workspace/migrator` | [Workspace](/docs/workspace) |
+| Multi-document vaults and archives (Notion, Obsidian, Confluence, Evernote ENEX, Logseq) | `migrateWorkspace` from `platejs/labs/workspace/migrator` | [Workspace](/docs/workspace) |
 | HTML editors (TinyMCE, CKEditor, Notion HTML) | `htmlParseDocument` (`platejs/html`) or `parseHtml` (`platejs/html/server`) | [HTML](/docs/html) |
 | Markdown files and editors | `parseMarkdown` from `platejs/markdown` | [Markdown](/docs/markdown) |
 | Word and Google Docs `.docx` exports | `importDocx` from `platejs/docx` | [DOCX](/docs/docx) |

@@ -22,20 +22,21 @@ import {
   BoldPlugin,
   CodeBlockPlugin,
   CodePlugin,
+  createEditor,
+  DetailsPlugin,
+  EquationPlugin,
   HeadingPlugin,
   HighlightPlugin,
   HorizontalRulePlugin,
+  InlineEquationPlugin,
   ItalicPlugin,
   LinkPlugin,
+  MentionPlugin,
   ParagraphPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
-  createEditor,
 } from 'platejs';
-import { DetailsPlugin } from 'platejs/details';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
-import { MentionPlugin } from 'platejs/mention';
 import { importLexical } from 'platejs/migrations';
 import { TablePlugin } from 'platejs/table';
 
@@ -94,10 +95,10 @@ export function openLexicalDocument(rawLexicalJson: unknown) {
 | `table` (`colWidths`), `tablerow` (`height`), `tablecell` (`colSpan`, `rowSpan`, `backgroundColor`, `headerState`) | `{ type: 'table', columnWidths?, children: [tableRow { height? } -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin` (`platejs/table`) | `headerState > 0` sets `header: true`; non-numeric `headerState` emits `dropped-property`. |
 | `link`, `autolink` (`url`, `target`, `rel`, `isUnlinked`) | `{ type: 'link', url, target?, children }` | `LinkPlugin` (`platejs`) | `isUnlinked: true` and non-standard `rel` emit `dropped-property`. |
 | `image` (`src` or `url`, `altText` or `alt`, `width`, `caption`) | `{ type: 'image', url, alt?, width?, children: [{ text: caption }] }` | `ImagePlugin` (`platejs/media`) | Accepts string `caption` or nested `{ editorState: { root } }`; rich formatting inside nested captions flattens to plain text and emits `dropped-mark`. |
-| `mention` (`mentionName` or `ref`, `text`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs/mention`) | `ref` reads `mentionName ?? ref ?? text`; non-empty `format` or `style` emits `dropped-property`. |
-| `equation` (`equation` or `latex`, `inline?: boolean`) | `inline: true` -> `{ type: 'inlineEquation', latex }`, else `{ type: 'equation', latex }` | `EquationPlugin`, `InlineEquationPlugin` (`platejs/math`) | Missing `inline` defaults to block `equation`. |
+| `mention` (`mentionName` or `ref`, `text`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs`) | `ref` reads `mentionName ?? ref ?? text`; non-empty `format` or `style` emits `dropped-property`. |
+| `equation` (`equation` or `latex`, `inline?: boolean`) | `inline: true` -> `{ type: 'inlineEquation', latex }`, else `{ type: 'equation', latex }` | `EquationPlugin`, `InlineEquationPlugin` (`platejs`) | Missing `inline` defaults to block `equation`. |
 | `youtube` (`videoID` or `url`), `embed` (`url`) | `{ type: 'mediaEmbed', provider: 'youtube'?, url }` | `MediaEmbedPlugin` (`platejs/media`) | `videoID` expands to `https://www.youtube.com/watch?v=<videoID>`. |
-| `collapsible-container` (`open`) + `collapsible-title` + `collapsible-content` | `{ type: 'details', open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs/details`) | Non-title/content children convert into the body. |
+| `collapsible-container` (`open`) + `collapsible-title` + `collapsible-content` | `{ type: 'details', open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs`) | Non-title/content children convert into the body. |
 | `linebreak`, `tab` | `'\n'` or `'\t'` text leaf | Built-in text | Non-empty `format` or `style` on `tab` emits `dropped-property`. |
 
 ### Text format bitmask and inline CSS styles

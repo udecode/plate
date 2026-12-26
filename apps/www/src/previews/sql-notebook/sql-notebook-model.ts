@@ -1,6 +1,6 @@
 import { type ElementNode, nodeText } from 'platejs';
-import { type CalcCustomRef, createCalcGraph } from 'platejs/calc';
 import { decimal, projectChartView } from 'platejs/database/records';
+import { type CalcCustomRef, createCalcGraph } from 'platejs/labs/calc';
 
 import * as data from './sql-notebook-datasets';
 import type { SqlQueryResult, SqlRow } from './sql-notebook-duckdb';

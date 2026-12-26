@@ -1,7 +1,7 @@
 'use client';
 
 import { nodesGet } from 'platejs';
-import type { BoardViewState } from 'platejs/board/react';
+import type { BoardViewState } from 'platejs/labs/board/react';
 import type { useModelEditor } from 'platejs/react';
 
 import type { BoardInstruments } from './board-instruments';

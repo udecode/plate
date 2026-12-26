@@ -113,7 +113,7 @@ Configure both node components. `DetailsPlugin` owns the container behavior; `De
 import {
   DetailsPlugin,
   DetailsSummaryPlugin,
-} from 'platejs/details';
+} from 'platejs';
 import { createEditor, nodeView } from 'platejs/react';
 import {
   DetailsElement,
@@ -136,8 +136,7 @@ const editor = createEditor({
 Server transforms and serialization only need `DetailsPlugin`:
 
 ```ts
-import { createEditor } from 'platejs';
-import { DetailsPlugin } from 'platejs/details';
+import { createEditor, DetailsPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [DetailsPlugin],
@@ -148,7 +147,7 @@ const editor = createEditor({
 
 ## Transforms
 
-Import standalone details helpers from `platejs/details`.
+Import standalone details helpers from `platejs`.
 
 ### `detailsInsert`
 
@@ -159,7 +158,7 @@ every other view. Pass `select: true` to place the selection in the Summary and
 An explicit `at` keeps node-insertion placement; `after` identifies the source block.
 
 ```tsx
-import { detailsInsert } from 'platejs/details';
+import { detailsInsert } from 'platejs';
 
 detailsInsert(editor, {}, { select: true });
 ```
@@ -169,7 +168,7 @@ detailsInsert(editor, {}, { select: true });
 Wrap selected sibling blocks and return `true` when applied, or `false` with no mutation when the schema or a lock refuses the wrap (such as targeting a Summary). The first text block becomes the Summary; structural first blocks get an empty Summary before them. The new Details is open in the view that wraps it.
 
 ```tsx
-import { detailsWrap } from 'platejs/details';
+import { detailsWrap } from 'platejs';
 
 detailsWrap(editor);
 ```
@@ -179,7 +178,7 @@ detailsWrap(editor);
 Unwrap the selected Details nodes and return `true` when applied, or `false` with no mutation when refused. A heading Summary becomes a Heading of the same level when the Heading plugin is installed. Other summaries become Paragraphs before the body blocks.
 
 ```tsx
-import { detailsUnwrap } from 'platejs/details';
+import { detailsUnwrap } from 'platejs';
 
 detailsUnwrap(editor);
 ```
@@ -189,7 +188,7 @@ detailsUnwrap(editor);
 Unwrap when every selected block is inside a Details node; otherwise wrap the selected blocks in a Details node. Returns `true` when applied and `false` otherwise.
 
 ```tsx
-import { detailsToggle } from 'platejs/details';
+import { detailsToggle } from 'platejs';
 
 detailsToggle(editor);
 ```
@@ -203,13 +202,13 @@ Every `EditorRoot` is one view. The `PlateView` areas inside one `EditorRoot` sh
 Read and update the open state through the view editor that `useEditor()` returns:
 
 ```tsx
-import type { Location } from 'platejs';
 import {
   type DetailsElement,
   detailsIsOpen,
   detailsReveal,
   detailsSetOpen,
-} from 'platejs/details';
+  type Location,
+} from 'platejs';
 
 export function openAndRevealDetails(
   detailsElement: DetailsElement,
@@ -233,7 +232,7 @@ export function openAndRevealDetails(
 A component subscribes to its own view's open state with [`useViewStore`](/docs/api/core#useviewstore):
 
 ```tsx title="details-toggle.tsx" showLineNumbers
-import { DetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs/details';
+import { DetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs';
 import { useEditor, useViewStore } from 'platejs/react';
 
 export function DetailsToggle({ element }: { element: DetailsElement }) {
@@ -338,16 +337,16 @@ import type {
   BaseDetailsViewState,
   DetailsElement,
   DetailsSummaryElement,
-} from 'platejs/details';
+} from 'platejs';
 ```
 
 `BaseDetailsViewState` is one view's open state. Its `openKeys` field is the `Set<NodeKey>` of open Details nodes.
 
 ## Exports
 
-<ApiReference entrypoint="platejs/details" runtimeOnly />
+<ApiReference entrypoint="platejs" runtimeOnly />
 
-<ApiReference entrypoint="platejs/details" runtimeOnly />
+<ApiReference entrypoint="platejs" runtimeOnly />
 
 ## Verified behavior
 

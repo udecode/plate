@@ -20,23 +20,23 @@ import {
   decorationFacet,
   definePlugin,
   type Descendant,
+  DetailsPlugin,
   type DocumentValue,
+  editOnlyFacet,
   type EditorDocumentValue,
   type ElementNode,
+  injectFacet,
   isTextNode,
-  type Path,
-  type PluginReference,
   nodesAbove,
   nodesBlock,
   nodesSet,
   nodesUnset,
   nodeText,
+  type Path,
+  type PluginReference,
   provide,
   valueGet,
-  editOnlyFacet,
-  injectFacet,
 } from 'platejs';
-import { DetailsPlugin } from 'platejs/details';
 import {
   applyFieldValues,
   type FieldRefusal,
@@ -46,6 +46,18 @@ import {
   readFields,
   fieldInsert,
 } from 'platejs/field';
+import {
+  compileTemplate,
+  extractTemplateSchema,
+  isSafeTemplatePath,
+  isTemplateClauseRule,
+  runBatchMailMerge,
+  type TemplateClauseRule,
+  type TemplateCondition,
+  type TemplateDocumentInput,
+  type TemplateMergeRow,
+  type TemplateSchemaSummary,
+} from 'platejs/labs/template';
 import {
   LockPlugin,
   lockNodes,
@@ -61,18 +73,6 @@ import {
   withReactExtensions,
 } from 'platejs/react';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
-import {
-  compileTemplate,
-  extractTemplateSchema,
-  isSafeTemplatePath,
-  isTemplateClauseRule,
-  runBatchMailMerge,
-  type TemplateClauseRule,
-  type TemplateCondition,
-  type TemplateDocumentInput,
-  type TemplateMergeRow,
-  type TemplateSchemaSummary,
-} from 'platejs/template';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

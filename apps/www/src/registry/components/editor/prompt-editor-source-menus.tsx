@@ -2,6 +2,7 @@
 
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import {
+  mentionInsert,
   type Range,
   rangeEnd,
   rangeStart,
@@ -9,7 +10,6 @@ import {
   textDelete,
 } from 'platejs';
 import type { PromptEditorItem } from 'platejs/ai/prompt';
-import { mentionInsert } from 'platejs/mention';
 import { type ComboboxCompletion, useEditor } from 'platejs/react';
 import * as React from 'react';
 

@@ -20,7 +20,7 @@ import {
   type MigrationInputEntry,
   type MigrationReport,
   type MigrationSourceFormat,
-} from 'platejs/workspace/migrator';
+} from 'platejs/labs/workspace/migrator';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

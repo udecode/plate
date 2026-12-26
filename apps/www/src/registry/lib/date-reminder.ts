@@ -1,4 +1,4 @@
-import { formatDateValue, parseCanonicalDateValue } from 'platejs/date';
+import { formatDateValue, parseCanonicalDateValue } from 'platejs';
 
 /**
  * Date chips keep their whole state in `BaseDatePlugin`'s `value` string, so

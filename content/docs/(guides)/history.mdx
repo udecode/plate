@@ -280,7 +280,7 @@ Use `onMissingParent: "block"` (default) to inspect `missingParents` when a conc
 For atomic undo, redo, and selective revert across multiple workspace documents, use `createWorkspaceUndoManager`:
 
 ```typescript
-import { createWorkspaceUndoManager } from 'platejs/workspace';
+import { createWorkspaceUndoManager } from 'platejs/labs/workspace';
 
 export async function runWorkspaceUndo(
   workspace: Parameters<typeof createWorkspaceUndoManager>[0]

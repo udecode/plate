@@ -1,7 +1,11 @@
 'use client';
 
 import { HighlighterIcon, PenToolIcon, PlusIcon } from 'lucide-react';
-import { InkPlugin, inkSetFingerDraws, inkSetTool } from 'platejs/ink/react';
+import {
+  InkPlugin,
+  inkSetFingerDraws,
+  inkSetTool,
+} from 'platejs/labs/ink/react';
 import { useEditor, useViewStore } from 'platejs/react';
 import * as React from 'react';
 

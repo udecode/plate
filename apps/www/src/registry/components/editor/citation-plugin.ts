@@ -31,6 +31,7 @@ import {
   textInsert,
   valueGet,
 } from 'platejs';
+import { target } from 'platejs/core';
 import {
   type CitationDocumentLike,
   type CitationForm,
@@ -40,8 +41,7 @@ import {
   isValidCitationKey,
   isValidCitationKeys,
   isValidCitationTextProp,
-} from 'platejs/citations';
-import { target } from 'platejs/core';
+} from 'platejs/labs/citations';
 
 export const CITATION_TARGET_KEY = 'citationTarget' as const;
 export const CITATION_TYPE = 'citation' as const;

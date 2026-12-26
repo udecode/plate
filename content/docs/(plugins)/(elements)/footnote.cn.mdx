@@ -73,9 +73,12 @@ npm install platejs remark-gfm remark-parse remark-stringify unified
 添加行内引用插件和块级定义插件。将脚注插件与 `MarkdownPlugin` 和 `remark-gfm` 配对，使 `[^1]` 能够正确往返转换。
 
 ```tsx
-import { FootnoteDefinitionPlugin, FootnotePlugin } from 'platejs/footnote/react';
+import {
+  createEditor,
+  FootnoteDefinitionPlugin,
+  FootnotePlugin,
+} from 'platejs/react';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { createEditor } from 'platejs/react';
 import remarkGfm from 'remark-gfm';
 
 const editor = createEditor({
@@ -207,8 +210,12 @@ editor.update((tx) =>
 使用 `component` 替换为自定义的 React 组件：
 
 ```tsx
-import { FootnoteDefinitionPlugin, FootnotePlugin } from 'platejs/footnote/react';
-import { createEditor, nodeView } from 'platejs/react';
+import {
+  createEditor,
+  FootnoteDefinitionPlugin,
+  FootnotePlugin,
+  nodeView,
+} from 'platejs/react';
 
 const editor = createEditor({
   plugins: [

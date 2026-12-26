@@ -97,7 +97,7 @@ const editor = createEditor({
 
 ### Row automations, action buttons, and Update Requests
 
-Install `@plate/row-automations` to attach Coda-style row action buttons (`DisableIf` expressions, multi-step cell updates, atomic approve-and-lock on `LockPlugin`), status-change and field-change triggers, UTC Vixie cron rules, and Smartsheet-style scoped Update Request drawers to live Plate tables. Its headless automation logic ships in the edge-safe `platejs/database/automations` subpath (`evaluateRowCondition`, `evaluateRowTriggers`, `executeRowButton`, `evaluateCronRules`, `createRowUpdateRequest`, `submitRowUpdateRequest`, `unlockApprovedRow`, `checkRowApprovalSod`).
+Install `@plate/row-automations` to attach Coda-style row action buttons (`DisableIf` expressions, multi-step cell updates, atomic approve-and-lock on `LockPlugin`), status-change and field-change triggers, UTC Vixie cron rules, and Smartsheet-style scoped Update Request drawers to live Plate tables. Its headless automation logic ships in the edge-safe `platejs/labs/database/automations` subpath (`evaluateRowCondition`, `evaluateRowTriggers`, `executeRowButton`, `evaluateCronRules`, `createRowUpdateRequest`, `submitRowUpdateRequest`, `unlockApprovedRow`, `checkRowApprovalSod`).
 
 ```bash
 pnpm dlx shadcn@latest add @plate/row-automations

@@ -20,6 +20,7 @@ import {
   provide,
   selectionGet,
   slotFacet,
+  tocInsert,
   TrailingBlockPlugin,
 } from 'platejs';
 import { HtmlPlugin } from 'platejs/html';
@@ -50,7 +51,6 @@ import {
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import { tableInsert } from 'platejs/table';
-import { tocInsert } from 'platejs/toc';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

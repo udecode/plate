@@ -9,7 +9,7 @@ import {
 import {
   evaluateReferenceDrift,
   extractDocumentReferences,
-} from 'platejs/reference';
+} from 'platejs/labs/reference';
 
 import type {
   ReferenceWorkspaceDocument,

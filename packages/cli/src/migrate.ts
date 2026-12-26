@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import type { EditorSchemaContractDiff } from 'platejs/compiler';
+import type { EditorSchemaContractDiff } from 'platejs/labs/compiler';
 
 import { replaceArtifacts } from './artifacts/journal';
 import { getNodeEnd, getNodeStart, parseSource, walkAst } from './codemod/ast';
@@ -18,11 +18,11 @@ import { EDITOR_JSON_VALUE_REF_PATTERN } from './shared/type-format';
 import type { NativeTypeScriptSession } from './typescript';
 
 type PlateCompilerModule = Pick<
-  typeof import('platejs/compiler'),
+  typeof import('platejs/labs/compiler'),
   'diffEditorSchemaContracts' | 'readEditorSchemaContract'
 >;
 
-const PLATE_COMPILER_SPECIFIER = 'platejs/compiler';
+const PLATE_COMPILER_SPECIFIER = 'platejs/labs/compiler';
 
 const loadPlateCompiler = async (
   entryPath: string

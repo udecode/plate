@@ -5,22 +5,22 @@ import {
   encodeInkStrokePayload,
   type InkStrokePlaybackPayload,
   inkBindStrokeText,
-} from 'platejs/ink';
+} from 'platejs/labs/ink';
 import {
   InkContent,
   InkPlugin,
   inkRegisterStrokePayload,
   inkSetStrokeBlobStore,
   inkStoreStrokePayload,
-} from 'platejs/ink/react';
-import { type Editor, useViewStore } from 'platejs/react';
-import { memoryStorageAdapter } from 'platejs/sync';
+} from 'platejs/labs/ink/react';
 import {
   type BlobStore,
   createBlobStore,
   createMemoryBlobRemote,
   createSha256Hasher,
-} from 'platejs/workspace';
+} from 'platejs/labs/workspace';
+import { type Editor, useViewStore } from 'platejs/react';
+import { memoryStorageAdapter } from 'platejs/sync';
 import type * as React from 'react';
 
 import { InkDock } from '@/registry/components/editor/ink-dock';

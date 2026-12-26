@@ -14,7 +14,7 @@ docs:
 
 <ComponentInstallation name="prompt-editor" inline />
 
-The registry item adds `prompt-editor.tsx` (with its modular chip, menu, and controller helpers), `use-prompt-composer.ts`, `prompt-queue.tsx`, `prompt-cite.tsx`, `prompt-token-chip.tsx`, and the `mention` and `inline-combobox` items it imports. Server-safe wire codecs (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `parsePromptTurnMetadata`, `formatPromptTitle`), slots, paste folding, and Queue & Steer reduction ship in `platejs/ai/prompt`, and live Markdown reveal ships in `platejs/markdown/live`. Install `@plate/agent-composer` to add `prompt-composer-bar.tsx`, `prompt-composer-menus.tsx`, and `prompt-voice-button.tsx`, or `@plate/chat-viewer` for chat-thread citation popovers and scroll pinning.
+The registry item adds `prompt-editor.tsx` (with its modular chip, menu, and controller helpers), `use-prompt-composer.ts`, `prompt-queue.tsx`, `prompt-cite.tsx`, `prompt-token-chip.tsx`, and the `mention` and `inline-combobox` items it imports. Server-safe wire codecs (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `parsePromptTurnMetadata`, `formatPromptTitle`), slots, paste folding, and Queue & Steer reduction ship in `platejs/ai/prompt`, and live Markdown reveal ships in `platejs/markdown`. Install `@plate/agent-composer` to add `prompt-composer-bar.tsx`, `prompt-composer-menus.tsx`, and `prompt-voice-button.tsx`, or `@plate/chat-viewer` for chat-thread citation popovers and scroll pinning.
 
 ### Vite and TanStack Start
 
@@ -342,16 +342,15 @@ A `value` sets the same shape back: each tag becomes a chip, and each `\n` start
 - A `value` other than the last message the field reported replaces the text and puts the caret at the end. A change the app turns down, such as one past a length limit, puts the app's `value` back, as a controlled text area does.
 - `onKeyDown` runs after the @ and / menus and plain `Enter` send (`Enter` does not reach it; `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` reach it before the form-submit fallback). Call `event.preventDefault()` to handle keys such as `Cmd+Enter`, `Alt+Up`, `ArrowUp`, or `Backspace`, and skip events where `event.nativeEvent.isComposing || event.keyCode === 229`.
 
-Edit `PromptEditorPlugin` configuration in the copied `prompt-editor.tsx` or import `PromptEditorPlugin` directly from `platejs/prompt-editor` for headless or custom composers.
+Edit `PromptEditorPlugin` configuration in the copied `prompt-editor.tsx` or import `PromptEditorPlugin` directly from `platejs/labs/prompt-editor` for headless or custom composers.
 
 ### Headless `PromptEditorPlugin`
 
-Import `PromptEditorPlugin` and `PROMPT_EDITOR_RECEIVE_TAG` from `platejs/prompt-editor` to reuse the prompt-editor core in headless editors or custom React UI without copying the full `<PromptEditor>` component:
+Import `PromptEditorPlugin` and `PROMPT_EDITOR_RECEIVE_TAG` from `platejs/labs/prompt-editor` to reuse the prompt-editor core in headless editors or custom React UI without copying the full `<PromptEditor>` component:
 
 ```ts
-import { createEditor } from 'platejs';
-import { MentionPlugin } from 'platejs/mention';
-import { PromptEditorPlugin, promptEditorSubmit, promptEditorSyncValue } from 'platejs/prompt-editor';
+import { createEditor, MentionPlugin } from 'platejs';
+import { PromptEditorPlugin, promptEditorSubmit, promptEditorSyncValue } from 'platejs/labs/prompt-editor';
 
 const editor = createEditor({
   plugins: [

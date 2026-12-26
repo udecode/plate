@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { AlarmClockIcon } from 'lucide-react';
-import { DatePlugin } from 'platejs/date';
+import { DatePlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import {

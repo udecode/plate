@@ -35,7 +35,7 @@ import {
   formatTimestampMs,
   planBoldAnchoredEnhancement,
   verifyBoldAnchorsPreserved,
-} from 'platejs/meeting-docs';
+} from 'platejs/labs/meeting-docs';
 import {
   type EditorElementProps,
   EditorElement,

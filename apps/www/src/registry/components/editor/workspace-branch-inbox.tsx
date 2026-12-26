@@ -37,15 +37,7 @@ import {
   decorationFacet,
   provide,
 } from 'platejs';
-import { defineLens } from 'platejs/lens';
-import {
-  createEditor as createReactEditor,
-  definePlugin,
-  PlateView,
-  EditorRoot,
-  type Editor as ReactEditor,
-  useGlobalHistoryShortcuts,
-} from 'platejs/react';
+import { defineLens } from 'platejs/labs/lens';
 import {
   createWorkspace,
   type DocId,
@@ -64,7 +56,7 @@ import {
   type MultiBufferEditRefusal,
   type MultiBufferExcerpt,
   WORKSPACE_MULTIBUFFER_ORIGIN,
-} from 'platejs/workspace';
+} from 'platejs/labs/workspace';
 import {
   applyFileDisposition,
   type BranchDocChangeKind,
@@ -85,12 +77,20 @@ import {
   type WorkspaceRefactorPlan,
   type WorkspaceRefactorQuery,
   type WorkspaceRefactorSkipReason,
-} from 'platejs/workspace/branch-inbox';
+} from 'platejs/labs/workspace/branch-inbox';
 import {
   createMultiBufferDecorationSource,
   resolveMultiBufferAnchorTarget,
   useMultiBuffer,
-} from 'platejs/workspace/react';
+} from 'platejs/labs/workspace/react';
+import {
+  createEditor as createReactEditor,
+  definePlugin,
+  PlateView,
+  EditorRoot,
+  type Editor as ReactEditor,
+  useGlobalHistoryShortcuts,
+} from 'platejs/react';
 import * as React from 'react';
 import { flushSync } from 'react-dom';
 

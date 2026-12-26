@@ -60,7 +60,7 @@ import {
   groupDocVersions,
   hashShareLinkTokenSha256,
   minDocShareRole,
-} from 'platejs/doc-share';
+} from 'platejs/labs/doc-share';
 import { definePlugin, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 

@@ -69,7 +69,7 @@ and the editor, so a rule can skip code:
 
 ```ts
 import { CodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
-import type { LintRule } from 'platejs/lint';
+import type { LintRule } from 'platejs/labs/lint';
 
 const isProse = (editor: Editor, block: ElementNode) => {
   return !hasPlugin(editor, CodeBlockPlugin) || block.type !== pluginElementType(editor, CodeBlockPlugin);
@@ -101,7 +101,7 @@ store's `error` holds the failure.
 Set the rules through `initialState`, or pass new rules to `api.run`:
 
 ```ts
-import { lintRun } from 'platejs/lint';
+import { lintRun } from 'platejs/labs/lint';
 
 import { fillerWords } from '@/components/editor/lint';
 
@@ -147,7 +147,7 @@ the store's `version` moves. Subscribe to the store to read it in React:
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { LintPlugin, lintFindings } from 'platejs/lint';
+import { LintPlugin, lintFindings } from 'platejs/labs/lint';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -168,7 +168,7 @@ normalized `fixes` (`readonly LintFix[]`), with no offsets. Pass its `id` to
 `lintSelect`, `lintFix`, `lintDismiss` or `lintRange`:
 
 ```tsx
-import { lintDismiss, lintFix, lintSelect } from 'platejs/lint';
+import { lintDismiss, lintFix, lintSelect } from 'platejs/labs/lint';
 
 function LintList() {
   const editor = useEditor();
@@ -219,7 +219,7 @@ changes and commits, so a server reply that lands under a still caret opens
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { LintPlugin, lintAt } from 'platejs/lint';
+import { LintPlugin, lintAt } from 'platejs/labs/lint';
 
 export function useLintFindingsAt() {
   const editor = useEditor();
@@ -276,7 +276,7 @@ Use the headless plugin without the copied UI:
 
 ```ts
 import { createEditor } from 'platejs';
-import { LintPlugin, lintFindings, lintFix } from 'platejs/lint';
+import { LintPlugin, lintFindings, lintFix } from 'platejs/labs/lint';
 
 const editor = createEditor({
   initialValue: [
@@ -297,7 +297,7 @@ carrying `data-lint-rule` and `data-lint-severity` for the highest-severity
 finding:
 
 ```tsx
-import { LintPlugin as CoreLintPlugin } from 'platejs/lint';
+import { LintPlugin as CoreLintPlugin } from 'platejs/labs/lint';
 import { withReactExtensions } from 'platejs/react';
 import { provide, decorationFacet } from 'platejs';
 
@@ -464,7 +464,7 @@ Replace a finding's text with one of its fixes, as its own undo step.
 
 ## Compliance guardrails
 
-Install the copied `guardrails` item to enforce terminology, banned claims (with optional cross-block disclosures), and checksummed DLP detectors (Luhn credit cards, SSN, IBAN, AWS keys, private keys, and API tokens) over `platejs/diagnostics` (`DiagnosticStore`):
+Install the copied `guardrails` item to enforce terminology, banned claims (with optional cross-block disclosures), and checksummed DLP detectors (Luhn credit cards, SSN, IBAN, AWS keys, private keys, and API tokens) over `platejs/labs/diagnostics` (`DiagnosticStore`):
 
 ```bash
 npx shadcn@latest add @plate/guardrails
@@ -475,7 +475,7 @@ npx shadcn@latest add @plate/guardrails
   caption="Switch guardrail presets, add a custom blocked phrase, or insert the sample AI draft to inspect inline findings and fix them one by one or in one undoable batch."
 />
 
-`platejs/guardrails` normalizes default-ignorable characters, combining marks, `NFKC` compatibility forms, Cyrillic and Greek lookalikes, and bidi override spans back to exact UTF-16 offsets while suppressing fixes that would split multi-character ligatures. In collaborative apps enforcing server-side `onAdmit` policy rules, live `platejs/diagnostics` squiggles flag edits as the user types while refused sync batches surface through the sync client's `keptItems()` review queue.
+`platejs/labs/guardrails` normalizes default-ignorable characters, combining marks, `NFKC` compatibility forms, Cyrillic and Greek lookalikes, and bidi override spans back to exact UTF-16 offsets while suppressing fixes that would split multi-character ligatures. In collaborative apps enforcing server-side `onAdmit` policy rules, live `platejs/labs/diagnostics` squiggles flag edits as the user types while refused sync batches surface through the sync client's `keptItems()` review queue.
 
 
 ## Components

@@ -75,9 +75,12 @@ npm install platejs remark-gfm remark-parse remark-stringify unified
 Add the inline reference and block definition. Pair the footnote plugins with `MarkdownPlugin` and `remark-gfm` so `[^1]` round-trips correctly.
 
 ```tsx
-import { FootnoteDefinitionPlugin, FootnotePlugin } from 'platejs/footnote/react';
+import {
+  createEditor,
+  FootnoteDefinitionPlugin,
+  FootnotePlugin,
+} from 'platejs/react';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { createEditor } from 'platejs/react';
 import remarkGfm from 'remark-gfm';
 
 const editor = createEditor({
@@ -98,8 +101,7 @@ Mount `FootnoteCombobox` in the plugin's `afterEditable` slot to open the picker
 
 ```tsx
 import { provide, slotFacet } from 'platejs';
-import { FootnotePlugin } from 'platejs/footnote/react';
-import { withReactExtensions } from 'platejs/react';
+import { FootnotePlugin, withReactExtensions } from 'platejs/react';
 
 import { FootnoteCombobox } from '@/components/editor/footnote';
 
@@ -117,7 +119,7 @@ withReactExtensions(FootnotePlugin, () => [
 Press `Mod+Alt+F` (`Cmd+Option+F` on macOS, `Ctrl+Alt+F` on Windows/Linux) or call `tx.footnote.insert` at the current selection. It inserts the reference, creates a matching definition at the end of the document, and moves the caret into the definition body so you can start writing. Press `Escape` inside any definition (in Pageless or Paged mode) to jump back to its inline reference:
 
 ```tsx
-import { footnoteInsert } from 'platejs/footnote';
+import { footnoteInsert } from 'platejs';
 
 editor.update((tx) => footnoteInsert(tx));
 ```
@@ -127,7 +129,7 @@ When the selection is expanded, the expanded fragment seeds the definition body 
 Pass `focusDefinition: false` when the reference should stay inline (for example, inside a larger template):
 
 ```tsx
-import { footnoteInsert } from 'platejs/footnote';
+import { footnoteInsert } from 'platejs';
 
 editor.update((tx) => footnoteInsert(tx, { focusDefinition: false }));
 ```
@@ -142,7 +144,7 @@ Configure `numbering` (`'literal' | 'document' | 'page'`) and `numberingFormat` 
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { FootnotePlugin } from 'platejs/footnote/react';
+import { FootnotePlugin } from 'platejs/react';
 
 FootnotePlugin.configure({
   initialState: {
@@ -160,7 +162,7 @@ In `'page'` mode with `PaginationPlugin` active, each paginated page restarts nu
 When you want to rewrite stored `ref` IDs to sequential `'1'`, `'2'`, `'3'` in a single-author session, call `tx.footnote.renumber()`. It refuses by default when `SyncPlugin` is installed (pass `{ allowSynced: true }` to override) or in suggestion (`propose`) views, pins locked or tracked-deletion ref groups so links never split, and keeps `reorderDefinitions` opt-in (`{ reorderDefinitions: true }`):
 
 ```tsx
-import { footnoteRenumber } from 'platejs/footnote';
+import { footnoteRenumber } from 'platejs';
 
 editor.update((tx) => footnoteRenumber(tx, { reorderDefinitions: true }));
 ```
@@ -170,7 +172,7 @@ editor.update((tx) => footnoteRenumber(tx, { reorderDefinitions: true }));
 When a reference points at a ref with no definition (e.g. pasted from elsewhere), use `tx.footnote.createDefinition` to create just the definition, without inserting another reference:
 
 ```tsx
-import { footnoteCreateDefinition } from 'platejs/footnote';
+import { footnoteCreateDefinition } from 'platejs';
 
 editor.update((tx) => footnoteCreateDefinition(tx, { ref: '3' }));
 ```
@@ -178,7 +180,7 @@ editor.update((tx) => footnoteCreateDefinition(tx, { ref: '3' }));
 Pass `focus: false` when you want to leave the caret where it was:
 
 ```tsx
-import { footnoteCreateDefinition } from 'platejs/footnote';
+import { footnoteCreateDefinition } from 'platejs';
 
 editor.update((tx) =>
   footnoteCreateDefinition(tx, { focus: false, ref: '3' })
@@ -187,7 +189,7 @@ editor.update((tx) =>
 
 ### Navigate between reference and definition
 
-`footnoteFocusDefinition(editor, ref)` and `footnoteFocusReference(editor, ref)` from `platejs/footnote/react`
+`footnoteFocusDefinition(editor, ref)` and `footnoteFocusReference(editor, ref)` from `platejs/react`
 scroll the target into view and flash it through
 [Navigation Feedback](/docs/navigation-feedback). In an editable view they also
 move the selection to the target and focus the view. In a read-only view the
@@ -198,7 +200,7 @@ returned by `useEditor()`:
 import {
   footnoteFocusDefinition,
   footnoteFocusReference,
-} from 'platejs/footnote/react';
+} from 'platejs/react';
 
 footnoteFocusDefinition(editor, { ref: '3' });
 footnoteFocusReference(editor, { ref: '3' });
@@ -208,7 +210,7 @@ When several references share a definition, pass `index` to choose a reference
 in document order:
 
 ```tsx
-import { footnoteFocusReference } from 'platejs/footnote/react';
+import { footnoteFocusReference } from 'platejs/react';
 
 footnoteFocusReference(editor, { ref: '3', index: 1 });
 ```
@@ -244,8 +246,7 @@ show the `Duplicate` badge in read-only views without the renumber button.
 When definitions share a ref, the first definition in document order stays canonical; later ones are flagged as duplicates. Renumber a later duplicate with:
 
 ```tsx
-import type { Path } from 'platejs';
-import { footnoteNormalizeDuplicateDefinition } from 'platejs/footnote';
+import { footnoteNormalizeDuplicateDefinition, type Path } from 'platejs';
 
 export function normalizeDuplicateFootnote(duplicatePath: Path) {
   editor.update((tx) =>
@@ -328,15 +329,20 @@ definitions.
 
 ### Paged page-bottom footnotes and inline lenses
 
-When paired with [Pagination](/docs/pagination), `FootnotePlugin` automatically projects each page's cited footnote definitions into an editable `PagedFootnotesBand` above that page's footer while keeping the stored root-level endmatter schema untouched. Use `createPageFootnotesLens` from `platejs/footnote` to mount a writable bidirectional `EditorLens` for one or more footnote refs in custom surfaces such as floating popovers or Tufte margin sidenotes (`TufteSidenoteLayout`).
+When paired with [Pagination](/docs/pagination), `FootnotePlugin` automatically projects each page's cited footnote definitions into an editable `PagedFootnotesBand` above that page's footer while keeping the stored root-level endmatter schema untouched. Use `createPageFootnotesLens` from `platejs` to mount a writable bidirectional `EditorLens` for one or more footnote refs in custom surfaces such as floating popovers or Tufte margin sidenotes (`TufteSidenoteLayout`).
 
 ### Customize rendering
 
 Swap in your own React components with `component`:
 
 ```tsx
-import { FootnoteDefinitionPlugin, FootnotePlugin } from 'platejs/footnote/react';
-import { createEditor, type EditorElementProps, nodeView } from 'platejs/react';
+import {
+  createEditor,
+  type EditorElementProps,
+  FootnoteDefinitionPlugin,
+  FootnotePlugin,
+  nodeView,
+} from 'platejs/react';
 
 function MyFootnoteReference({ attributes, children }: EditorElementProps) {
   return <sup {...attributes}>{children}</sup>;
@@ -384,7 +390,7 @@ Block node for footnote definitions. Lives at the bottom of the document and car
 
 ## Reads
 
-Import standalone footnote read helpers from `platejs/footnote`. Each helper accepts an `editor`, `ReadState`, or `EditorTransaction` as its first argument and evaluates the active snapshot directly.
+Import standalone footnote read helpers from `platejs`. Each helper accepts an `editor`, `ReadState`, or `EditorTransaction` as its first argument and evaluates the active snapshot directly.
 
 ### `footnoteDefinition`
 
@@ -494,7 +500,7 @@ Check whether a given definition path is a later duplicate (not the canonical on
 
 ## Updates
 
-Import standalone footnote update helpers from `platejs/footnote`.
+Import standalone footnote update helpers from `platejs`.
 
 ### `footnoteInsert`
 
@@ -605,7 +611,7 @@ Move the selection beside a matching reference without changing document content
 
 ## API Reference
 
-Import React focus helpers from `platejs/footnote/react`.
+Import React focus helpers from `platejs/react`.
 
 ### `footnoteFocusDefinition`
 
@@ -645,9 +651,9 @@ Scroll the matching reference into view and flash it through Navigation Feedback
 
 ## Exports
 
-<ApiReference entrypoint="platejs/footnote" runtimeOnly />
+<ApiReference entrypoint="platejs" runtimeOnly />
 
-<ApiReference entrypoint="platejs/footnote/react" runtimeOnly />
+<ApiReference entrypoint="platejs/react" runtimeOnly />
 
 ## Verified behavior
 

@@ -9,8 +9,11 @@ import {
   LayersIcon,
 } from 'lucide-react';
 import { CodeBlockPlugin, LinkPlugin, type Value, nodeText } from 'platejs';
-import { projectDeck } from 'platejs/deck';
-import { renderMermaidFlowchartSvg, svgToSafeDataUrl } from 'platejs/explainer';
+import { projectDeck } from 'platejs/labs/deck';
+import {
+  renderMermaidFlowchartSvg,
+  svgToSafeDataUrl,
+} from 'platejs/labs/explainer';
 import { type Editor, createEditor } from 'platejs/react';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';

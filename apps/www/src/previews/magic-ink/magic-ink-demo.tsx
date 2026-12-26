@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import { RotateCcwIcon } from 'lucide-react';
 import { getPluginStore, provide, slotFacet } from 'platejs';
-import { inkMarks, inkRemove, type InkTool } from 'platejs/ink';
+import { inkMarks, inkRemove, type InkTool } from 'platejs/labs/ink';
 import {
   inkAddAnchoredMark,
   InkContent,
@@ -12,7 +12,7 @@ import {
   inkSetDigitizedMode,
   inkSetFingerDraws,
   inkSetTool,
-} from 'platejs/ink/react';
+} from 'platejs/labs/ink/react';
 import {
   EditorRoot,
   useCreateEditor,

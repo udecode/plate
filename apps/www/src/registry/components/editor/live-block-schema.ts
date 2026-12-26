@@ -31,7 +31,7 @@ import {
   normalizeLiveBlockSpec,
   sanitizeExplainerBindings,
   sanitizeLiveBlockSpecCore,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 import { z } from 'zod';
 
 export {

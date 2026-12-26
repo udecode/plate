@@ -6,7 +6,7 @@ import {
   StickyNoteIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { CalloutPlugin } from 'platejs/callout';
+import { CalloutPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import type * as React from 'react';
 

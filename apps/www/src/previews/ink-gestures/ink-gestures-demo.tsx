@@ -27,12 +27,12 @@ import {
   strokeToSvgPath,
   inkCopy,
   inkMarks,
-} from 'platejs/ink';
+} from 'platejs/labs/ink';
 import {
   inkMeasureAnchor,
   inkSetTool,
   inkSetFingerDraws,
-} from 'platejs/ink/react';
+} from 'platejs/labs/ink/react';
 import {
   EditorRoot,
   measureRangeAnchors,

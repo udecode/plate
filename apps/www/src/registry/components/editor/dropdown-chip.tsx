@@ -6,7 +6,7 @@ import { IS_APPLE } from 'platejs';
 import {
   type DropdownPreset,
   BUILTIN_DROPDOWN_PRESETS,
-} from 'platejs/format-blocks';
+} from 'platejs/labs/format-blocks';
 import {
   type EditorElementProps,
   EditorElement,

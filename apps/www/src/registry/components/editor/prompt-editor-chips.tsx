@@ -5,6 +5,7 @@ import {
   type Descendant,
   focusEditor,
   isTextNode,
+  type MentionPlugin,
   nodesGet,
   nodesPath,
   nodesRemove,
@@ -18,13 +19,12 @@ import {
   resolvePromptChipKind,
 } from 'platejs/ai/prompt';
 import { CopilotPlugin } from 'platejs/ai/react';
-import type { MentionPlugin } from 'platejs/mention';
 import {
   PROMPT_CITE_TYPE,
   type PromptCiteElement as PromptCiteNode,
   promptEditorRemoveCite,
   promptEditorUpdateCiteComment,
-} from 'platejs/prompt-editor';
+} from 'platejs/labs/prompt-editor';
 import {
   definePlugin,
   EditorElement,

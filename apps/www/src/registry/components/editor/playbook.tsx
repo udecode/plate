@@ -46,8 +46,6 @@ import {
   commentsCreateThread,
   commentsSetActive,
 } from 'platejs/comments';
-import { LockPlugin, lockNodes, unlockNodes, isOwnLocked } from 'platejs/lock';
-import { useIsOwnLocked } from 'platejs/lock/react';
 import {
   type ClauseEvaluationResult,
   type ClauseMatch,
@@ -63,7 +61,9 @@ import {
   extractPlaybookNodeText,
   matchDocumentClauses,
   planFallbackSwap,
-} from 'platejs/playbook';
+} from 'platejs/labs/playbook';
+import { LockPlugin, lockNodes, unlockNodes, isOwnLocked } from 'platejs/lock';
+import { useIsOwnLocked } from 'platejs/lock/react';
 import {
   type Editor,
   type EditorElementProps,

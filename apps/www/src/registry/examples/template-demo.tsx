@@ -1,8 +1,8 @@
 'use client';
 
 import { valueGet } from 'platejs';
+import type { TemplateDocumentInput } from 'platejs/labs/template';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
-import type { TemplateDocumentInput } from 'platejs/template';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

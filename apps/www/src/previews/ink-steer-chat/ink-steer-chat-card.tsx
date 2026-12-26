@@ -10,7 +10,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import { provide, slotFacet } from 'platejs';
-import { InkContent, InkPlugin } from 'platejs/ink/react';
+import { InkContent, InkPlugin } from 'platejs/labs/ink/react';
 import {
   EditorElement,
   type EditorElementProps,

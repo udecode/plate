@@ -12,7 +12,7 @@ import {
   type MeetingSpeaker,
   type TranscriptSegment,
   formatTimestampMs,
-} from 'platejs/meeting-docs';
+} from 'platejs/labs/meeting-docs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';

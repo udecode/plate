@@ -1,16 +1,21 @@
 {
   "name": "platejs",
   "version": "54.0.0-beta.180",
-  "description": "Plate – a framework for building rich text editors on the web",
+  "description": "The document editor SDK with collaboration, AI, and shadcn/ui.",
   "keywords": [
-    "contentEditable",
+    "ai",
+    "collaboration",
+    "document-editor",
+    "docx",
     "editor",
-    "framework",
-    "html",
+    "markdown",
+    "mcp",
+    "offline",
     "plate",
-    "plugin",
-    "rich text",
-    "wysiwyg"
+    "react",
+    "rich-text-editor",
+    "shadcn",
+    "typescript"
   ],
   "homepage": "https://platejs.org",
   "bugs": {
@@ -129,20 +134,10 @@
       "import": "./dist/ai/blocks/index.js",
       "default": "./dist/ai/blocks/index.js"
     },
-    "./ai/canvas": {
-      "types": "./dist/ai/canvas/index.d.ts",
-      "import": "./dist/ai/canvas/index.js",
-      "default": "./dist/ai/canvas/index.js"
-    },
     "./ai/memory": {
       "types": "./dist/ai/memory/index.d.ts",
       "import": "./dist/ai/memory/index.js",
       "default": "./dist/ai/memory/index.js"
-    },
-    "./ai/policy": {
-      "types": "./dist/ai/policy/index.d.ts",
-      "import": "./dist/ai/policy/index.js",
-      "default": "./dist/ai/policy/index.js"
     },
     "./ai/prompt": {
       "types": "./dist/ai/prompt/index.d.ts",
@@ -169,60 +164,20 @@
       "import": "./dist/ai/workspace/index.js",
       "default": "./dist/ai/workspace/index.js"
     },
-    "./approvals": {
-      "types": "./dist/approvals/index.d.ts",
-      "import": "./dist/approvals/index.js",
-      "default": "./dist/approvals/index.js"
-    },
     "./authored": {
       "types": "./dist/authored/index.d.ts",
       "import": "./dist/authored/index.js",
       "default": "./dist/authored/index.js"
-    },
-    "./authored/collab": {
-      "types": "./dist/authored/collab/index.d.ts",
-      "import": "./dist/authored/collab/index.js",
-      "default": "./dist/authored/collab/index.js"
     },
     "./authored/react": {
       "types": "./dist/authored/react/index.d.ts",
       "import": "./dist/authored/react/index.js",
       "default": "./dist/authored/react/index.js"
     },
-    "./board": {
-      "types": "./dist/board/index.d.ts",
-      "import": "./dist/board/index.js",
-      "default": "./dist/board/index.js"
-    },
-    "./board/react": {
-      "types": "./dist/board/react/index.d.ts",
-      "import": "./dist/board/react/index.js",
-      "default": "./dist/board/react/index.js"
-    },
-    "./calc": {
-      "types": "./dist/calc/index.d.ts",
-      "import": "./dist/calc/index.js",
-      "default": "./dist/calc/index.js"
-    },
-    "./callout": {
-      "types": "./dist/callout/index.d.ts",
-      "import": "./dist/callout/index.js",
-      "default": "./dist/callout/index.js"
-    },
-    "./citations": {
-      "types": "./dist/citations/index.d.ts",
-      "import": "./dist/citations/index.js",
-      "default": "./dist/citations/index.js"
-    },
     "./code-block/codemirror": {
       "types": "./dist/code-block/codemirror/index.d.ts",
       "import": "./dist/code-block/codemirror/index.js",
       "default": "./dist/code-block/codemirror/index.js"
-    },
-    "./column": {
-      "types": "./dist/column/index.d.ts",
-      "import": "./dist/column/index.js",
-      "default": "./dist/column/index.js"
     },
     "./comments": {
       "types": "./dist/comments/index.d.ts",
@@ -234,11 +189,6 @@
       "import": "./dist/comments/react/index.js",
       "default": "./dist/comments/react/index.js"
     },
-    "./compiler": {
-      "types": "./dist/compiler/index.d.ts",
-      "import": "./dist/compiler/index.js",
-      "default": "./dist/compiler/index.js"
-    },
     "./core": {
       "types": "./dist/core/index.d.ts",
       "import": "./dist/core/index.js",
@@ -249,11 +199,6 @@
       "import": "./dist/database/index.js",
       "default": "./dist/database/index.js"
     },
-    "./database/automations": {
-      "types": "./dist/database/automations/index.d.ts",
-      "import": "./dist/database/automations/index.js",
-      "default": "./dist/database/automations/index.js"
-    },
     "./database/react": {
       "types": "./dist/database/react/index.d.ts",
       "import": "./dist/database/react/index.js",
@@ -263,26 +208,6 @@
       "types": "./dist/database/records/index.d.ts",
       "import": "./dist/database/records/index.js",
       "default": "./dist/database/records/index.js"
-    },
-    "./date": {
-      "types": "./dist/date/index.d.ts",
-      "import": "./dist/date/index.js",
-      "default": "./dist/date/index.js"
-    },
-    "./deck": {
-      "types": "./dist/deck/index.d.ts",
-      "import": "./dist/deck/index.js",
-      "default": "./dist/deck/index.js"
-    },
-    "./details": {
-      "types": "./dist/details/index.d.ts",
-      "import": "./dist/details/index.js",
-      "default": "./dist/details/index.js"
-    },
-    "./diagnostics": {
-      "types": "./dist/diagnostics/index.d.ts",
-      "import": "./dist/diagnostics/index.js",
-      "default": "./dist/diagnostics/index.js"
     },
     "./diff": {
       "types": "./dist/diff/index.d.ts",
@@ -299,16 +224,6 @@
       "import": "./dist/dnd/react/index.js",
       "default": "./dist/dnd/react/index.js"
     },
-    "./doc-audio": {
-      "types": "./dist/doc-audio/index.d.ts",
-      "import": "./dist/doc-audio/index.js",
-      "default": "./dist/doc-audio/index.js"
-    },
-    "./doc-share": {
-      "types": "./dist/doc-share/index.d.ts",
-      "import": "./dist/doc-share/index.js",
-      "default": "./dist/doc-share/index.js"
-    },
     "./docx": {
       "types": "./dist/docx/index.d.ts",
       "import": "./dist/docx/index.js",
@@ -324,21 +239,6 @@
       "import": "./dist/dom/index.js",
       "default": "./dist/dom/index.js"
     },
-    "./e2ee-vault": {
-      "types": "./dist/e2ee-vault/index.d.ts",
-      "import": "./dist/e2ee-vault/index.js",
-      "default": "./dist/e2ee-vault/index.js"
-    },
-    "./emailpress": {
-      "types": "./dist/emailpress/index.d.ts",
-      "import": "./dist/emailpress/index.js",
-      "default": "./dist/emailpress/index.js"
-    },
-    "./explainer": {
-      "types": "./dist/explainer/index.d.ts",
-      "import": "./dist/explainer/index.js",
-      "default": "./dist/explainer/index.js"
-    },
     "./field": {
       "types": "./dist/field/index.d.ts",
       "import": "./dist/field/index.js",
@@ -348,31 +248,6 @@
       "types": "./dist/field/react/index.d.ts",
       "import": "./dist/field/react/index.js",
       "default": "./dist/field/react/index.js"
-    },
-    "./find": {
-      "types": "./dist/find/index.d.ts",
-      "import": "./dist/find/index.js",
-      "default": "./dist/find/index.js"
-    },
-    "./footnote": {
-      "types": "./dist/footnote/index.d.ts",
-      "import": "./dist/footnote/index.js",
-      "default": "./dist/footnote/index.js"
-    },
-    "./footnote/react": {
-      "types": "./dist/footnote/react/index.d.ts",
-      "import": "./dist/footnote/react/index.js",
-      "default": "./dist/footnote/react/index.js"
-    },
-    "./format-blocks": {
-      "types": "./dist/format-blocks/index.d.ts",
-      "import": "./dist/format-blocks/index.js",
-      "default": "./dist/format-blocks/index.js"
-    },
-    "./guardrails": {
-      "types": "./dist/guardrails/index.d.ts",
-      "import": "./dist/guardrails/index.js",
-      "default": "./dist/guardrails/index.js"
     },
     "./history": {
       "types": "./dist/history/index.d.ts",
@@ -389,25 +264,195 @@
       "import": "./dist/html/server/index.js",
       "default": "./dist/html/server/index.js"
     },
-    "./ink": {
-      "types": "./dist/ink/index.d.ts",
-      "import": "./dist/ink/index.js",
-      "default": "./dist/ink/index.js"
+    "./labs/ai/canvas": {
+      "types": "./dist/labs/ai/canvas/index.d.ts",
+      "import": "./dist/labs/ai/canvas/index.js",
+      "default": "./dist/labs/ai/canvas/index.js"
     },
-    "./ink/react": {
-      "types": "./dist/ink/react/index.d.ts",
-      "import": "./dist/ink/react/index.js",
-      "default": "./dist/ink/react/index.js"
+    "./labs/ai/policy": {
+      "types": "./dist/labs/ai/policy/index.d.ts",
+      "import": "./dist/labs/ai/policy/index.js",
+      "default": "./dist/labs/ai/policy/index.js"
     },
-    "./lens": {
-      "types": "./dist/lens/index.d.ts",
-      "import": "./dist/lens/index.js",
-      "default": "./dist/lens/index.js"
+    "./labs/approvals": {
+      "types": "./dist/labs/approvals/index.d.ts",
+      "import": "./dist/labs/approvals/index.js",
+      "default": "./dist/labs/approvals/index.js"
     },
-    "./lint": {
-      "types": "./dist/lint/index.d.ts",
-      "import": "./dist/lint/index.js",
-      "default": "./dist/lint/index.js"
+    "./labs/board": {
+      "types": "./dist/labs/board/index.d.ts",
+      "import": "./dist/labs/board/index.js",
+      "default": "./dist/labs/board/index.js"
+    },
+    "./labs/board/react": {
+      "types": "./dist/labs/board/react/index.d.ts",
+      "import": "./dist/labs/board/react/index.js",
+      "default": "./dist/labs/board/react/index.js"
+    },
+    "./labs/calc": {
+      "types": "./dist/labs/calc/index.d.ts",
+      "import": "./dist/labs/calc/index.js",
+      "default": "./dist/labs/calc/index.js"
+    },
+    "./labs/citations": {
+      "types": "./dist/labs/citations/index.d.ts",
+      "import": "./dist/labs/citations/index.js",
+      "default": "./dist/labs/citations/index.js"
+    },
+    "./labs/compiler": {
+      "types": "./dist/labs/compiler/index.d.ts",
+      "import": "./dist/labs/compiler/index.js",
+      "default": "./dist/labs/compiler/index.js"
+    },
+    "./labs/database/automations": {
+      "types": "./dist/labs/database/automations/index.d.ts",
+      "import": "./dist/labs/database/automations/index.js",
+      "default": "./dist/labs/database/automations/index.js"
+    },
+    "./labs/deck": {
+      "types": "./dist/labs/deck/index.d.ts",
+      "import": "./dist/labs/deck/index.js",
+      "default": "./dist/labs/deck/index.js"
+    },
+    "./labs/diagnostics": {
+      "types": "./dist/labs/diagnostics/index.d.ts",
+      "import": "./dist/labs/diagnostics/index.js",
+      "default": "./dist/labs/diagnostics/index.js"
+    },
+    "./labs/doc-audio": {
+      "types": "./dist/labs/doc-audio/index.d.ts",
+      "import": "./dist/labs/doc-audio/index.js",
+      "default": "./dist/labs/doc-audio/index.js"
+    },
+    "./labs/doc-share": {
+      "types": "./dist/labs/doc-share/index.d.ts",
+      "import": "./dist/labs/doc-share/index.js",
+      "default": "./dist/labs/doc-share/index.js"
+    },
+    "./labs/e2ee-vault": {
+      "types": "./dist/labs/e2ee-vault/index.d.ts",
+      "import": "./dist/labs/e2ee-vault/index.js",
+      "default": "./dist/labs/e2ee-vault/index.js"
+    },
+    "./labs/emailpress": {
+      "types": "./dist/labs/emailpress/index.d.ts",
+      "import": "./dist/labs/emailpress/index.js",
+      "default": "./dist/labs/emailpress/index.js"
+    },
+    "./labs/explainer": {
+      "types": "./dist/labs/explainer/index.d.ts",
+      "import": "./dist/labs/explainer/index.js",
+      "default": "./dist/labs/explainer/index.js"
+    },
+    "./labs/format-blocks": {
+      "types": "./dist/labs/format-blocks/index.d.ts",
+      "import": "./dist/labs/format-blocks/index.js",
+      "default": "./dist/labs/format-blocks/index.js"
+    },
+    "./labs/guardrails": {
+      "types": "./dist/labs/guardrails/index.d.ts",
+      "import": "./dist/labs/guardrails/index.js",
+      "default": "./dist/labs/guardrails/index.js"
+    },
+    "./labs/ink": {
+      "types": "./dist/labs/ink/index.d.ts",
+      "import": "./dist/labs/ink/index.js",
+      "default": "./dist/labs/ink/index.js"
+    },
+    "./labs/ink/react": {
+      "types": "./dist/labs/ink/react/index.d.ts",
+      "import": "./dist/labs/ink/react/index.js",
+      "default": "./dist/labs/ink/react/index.js"
+    },
+    "./labs/lens": {
+      "types": "./dist/labs/lens/index.d.ts",
+      "import": "./dist/labs/lens/index.js",
+      "default": "./dist/labs/lens/index.js"
+    },
+    "./labs/lint": {
+      "types": "./dist/labs/lint/index.d.ts",
+      "import": "./dist/labs/lint/index.js",
+      "default": "./dist/labs/lint/index.js"
+    },
+    "./labs/mcp-apps": {
+      "types": "./dist/labs/mcp-apps/index.d.ts",
+      "import": "./dist/labs/mcp-apps/index.js",
+      "default": "./dist/labs/mcp-apps/index.js"
+    },
+    "./labs/meeting-docs": {
+      "types": "./dist/labs/meeting-docs/index.d.ts",
+      "import": "./dist/labs/meeting-docs/index.js",
+      "default": "./dist/labs/meeting-docs/index.js"
+    },
+    "./labs/playbook": {
+      "types": "./dist/labs/playbook/index.d.ts",
+      "import": "./dist/labs/playbook/index.js",
+      "default": "./dist/labs/playbook/index.js"
+    },
+    "./labs/prompt-editor": {
+      "types": "./dist/labs/prompt-editor/index.d.ts",
+      "import": "./dist/labs/prompt-editor/index.js",
+      "default": "./dist/labs/prompt-editor/index.js"
+    },
+    "./labs/reference": {
+      "types": "./dist/labs/reference/index.d.ts",
+      "import": "./dist/labs/reference/index.js",
+      "default": "./dist/labs/reference/index.js"
+    },
+    "./labs/smart-chip": {
+      "types": "./dist/labs/smart-chip/index.d.ts",
+      "import": "./dist/labs/smart-chip/index.js",
+      "default": "./dist/labs/smart-chip/index.js"
+    },
+    "./labs/template": {
+      "types": "./dist/labs/template/index.d.ts",
+      "import": "./dist/labs/template/index.js",
+      "default": "./dist/labs/template/index.js"
+    },
+    "./labs/workspace": {
+      "types": "./dist/labs/workspace/index.d.ts",
+      "import": "./dist/labs/workspace/index.js",
+      "default": "./dist/labs/workspace/index.js"
+    },
+    "./labs/workspace/branch-inbox": {
+      "types": "./dist/labs/workspace/branch-inbox/index.d.ts",
+      "import": "./dist/labs/workspace/branch-inbox/index.js",
+      "default": "./dist/labs/workspace/branch-inbox/index.js"
+    },
+    "./labs/workspace/document-tabs": {
+      "types": "./dist/labs/workspace/document-tabs/index.d.ts",
+      "import": "./dist/labs/workspace/document-tabs/index.js",
+      "default": "./dist/labs/workspace/document-tabs/index.js"
+    },
+    "./labs/workspace/gitsync": {
+      "types": "./dist/labs/workspace/gitsync/index.d.ts",
+      "import": "./dist/labs/workspace/gitsync/index.js",
+      "default": "./dist/labs/workspace/gitsync/index.js"
+    },
+    "./labs/workspace/migrator": {
+      "types": "./dist/labs/workspace/migrator/index.d.ts",
+      "import": "./dist/labs/workspace/migrator/index.js",
+      "default": "./dist/labs/workspace/migrator/index.js"
+    },
+    "./labs/workspace/query": {
+      "types": "./dist/labs/workspace/query/index.d.ts",
+      "import": "./dist/labs/workspace/query/index.js",
+      "default": "./dist/labs/workspace/query/index.js"
+    },
+    "./labs/workspace/react": {
+      "types": "./dist/labs/workspace/react/index.d.ts",
+      "import": "./dist/labs/workspace/react/index.js",
+      "default": "./dist/labs/workspace/react/index.js"
+    },
+    "./labs/workspace/server": {
+      "types": "./dist/labs/workspace/server/index.d.ts",
+      "import": "./dist/labs/workspace/server/index.js",
+      "default": "./dist/labs/workspace/server/index.js"
+    },
+    "./labs/workspace/supertags": {
+      "types": "./dist/labs/workspace/supertags/index.d.ts",
+      "import": "./dist/labs/workspace/supertags/index.js",
+      "default": "./dist/labs/workspace/supertags/index.js"
     },
     "./lock": {
       "types": "./dist/lock/index.d.ts",
@@ -424,55 +469,20 @@
       "import": "./dist/markdown/index.js",
       "default": "./dist/markdown/index.js"
     },
-    "./markdown/live": {
-      "types": "./dist/markdown/live/index.d.ts",
-      "import": "./dist/markdown/live/index.js",
-      "default": "./dist/markdown/live/index.js"
-    },
     "./markdown/react": {
       "types": "./dist/markdown/react/index.d.ts",
       "import": "./dist/markdown/react/index.js",
       "default": "./dist/markdown/react/index.js"
-    },
-    "./math": {
-      "types": "./dist/math/index.d.ts",
-      "import": "./dist/math/index.js",
-      "default": "./dist/math/index.js"
-    },
-    "./mcp-apps": {
-      "types": "./dist/mcp-apps/index.d.ts",
-      "import": "./dist/mcp-apps/index.js",
-      "default": "./dist/mcp-apps/index.js"
     },
     "./media": {
       "types": "./dist/media/index.d.ts",
       "import": "./dist/media/index.js",
       "default": "./dist/media/index.js"
     },
-    "./meeting-docs": {
-      "types": "./dist/meeting-docs/index.d.ts",
-      "import": "./dist/meeting-docs/index.js",
-      "default": "./dist/meeting-docs/index.js"
-    },
-    "./mention": {
-      "types": "./dist/mention/index.d.ts",
-      "import": "./dist/mention/index.js",
-      "default": "./dist/mention/index.js"
-    },
     "./migrations": {
       "types": "./dist/migrations/index.d.ts",
       "import": "./dist/migrations/index.js",
       "default": "./dist/migrations/index.js"
-    },
-    "./non-printing": {
-      "types": "./dist/non-printing/index.d.ts",
-      "import": "./dist/non-printing/index.js",
-      "default": "./dist/non-printing/index.js"
-    },
-    "./non-printing/react": {
-      "types": "./dist/non-printing/react/index.d.ts",
-      "import": "./dist/non-printing/react/index.js",
-      "default": "./dist/non-printing/react/index.js"
     },
     "./pagination": {
       "types": "./dist/pagination/index.d.ts",
@@ -484,30 +494,10 @@
       "import": "./dist/pagination/react/index.js",
       "default": "./dist/pagination/react/index.js"
     },
-    "./playbook": {
-      "types": "./dist/playbook/index.d.ts",
-      "import": "./dist/playbook/index.js",
-      "default": "./dist/playbook/index.js"
-    },
-    "./prompt-editor": {
-      "types": "./dist/prompt-editor/index.d.ts",
-      "import": "./dist/prompt-editor/index.js",
-      "default": "./dist/prompt-editor/index.js"
-    },
     "./react": {
       "types": "./dist/react/index.d.ts",
       "import": "./dist/react/index.js",
       "default": "./dist/react/index.js"
-    },
-    "./reference": {
-      "types": "./dist/reference/index.d.ts",
-      "import": "./dist/reference/index.js",
-      "default": "./dist/reference/index.js"
-    },
-    "./smart-chip": {
-      "types": "./dist/smart-chip/index.d.ts",
-      "import": "./dist/smart-chip/index.js",
-      "default": "./dist/smart-chip/index.js"
     },
     "./static": {
       "types": "./dist/static/index.d.ts",
@@ -534,11 +524,6 @@
       "import": "./dist/sync/server/index.js",
       "default": "./dist/sync/server/index.js"
     },
-    "./tabbable/react": {
-      "types": "./dist/tabbable/react/index.d.ts",
-      "import": "./dist/tabbable/react/index.js",
-      "default": "./dist/tabbable/react/index.js"
-    },
     "./table": {
       "types": "./dist/table/index.d.ts",
       "import": "./dist/table/index.js",
@@ -549,80 +534,10 @@
       "import": "./dist/table/react/index.js",
       "default": "./dist/table/react/index.js"
     },
-    "./template": {
-      "types": "./dist/template/index.d.ts",
-      "import": "./dist/template/index.js",
-      "default": "./dist/template/index.js"
-    },
     "./test": {
       "types": "./dist/test/index.d.ts",
       "import": "./dist/test/index.js",
       "default": "./dist/test/index.js"
-    },
-    "./toc": {
-      "types": "./dist/toc/index.d.ts",
-      "import": "./dist/toc/index.js",
-      "default": "./dist/toc/index.js"
-    },
-    "./toc/react": {
-      "types": "./dist/toc/react/index.d.ts",
-      "import": "./dist/toc/react/index.js",
-      "default": "./dist/toc/react/index.js"
-    },
-    "./upload": {
-      "types": "./dist/upload/index.d.ts",
-      "import": "./dist/upload/index.js",
-      "default": "./dist/upload/index.js"
-    },
-    "./virtualized": {
-      "types": "./dist/virtualized/index.d.ts",
-      "import": "./dist/virtualized/index.js",
-      "default": "./dist/virtualized/index.js"
-    },
-    "./workspace": {
-      "types": "./dist/workspace/index.d.ts",
-      "import": "./dist/workspace/index.js",
-      "default": "./dist/workspace/index.js"
-    },
-    "./workspace/branch-inbox": {
-      "types": "./dist/workspace/branch-inbox/index.d.ts",
-      "import": "./dist/workspace/branch-inbox/index.js",
-      "default": "./dist/workspace/branch-inbox/index.js"
-    },
-    "./workspace/document-tabs": {
-      "types": "./dist/workspace/document-tabs/index.d.ts",
-      "import": "./dist/workspace/document-tabs/index.js",
-      "default": "./dist/workspace/document-tabs/index.js"
-    },
-    "./workspace/gitsync": {
-      "types": "./dist/workspace/gitsync/index.d.ts",
-      "import": "./dist/workspace/gitsync/index.js",
-      "default": "./dist/workspace/gitsync/index.js"
-    },
-    "./workspace/migrator": {
-      "types": "./dist/workspace/migrator/index.d.ts",
-      "import": "./dist/workspace/migrator/index.js",
-      "default": "./dist/workspace/migrator/index.js"
-    },
-    "./workspace/query": {
-      "types": "./dist/workspace/query/index.d.ts",
-      "import": "./dist/workspace/query/index.js",
-      "default": "./dist/workspace/query/index.js"
-    },
-    "./workspace/react": {
-      "types": "./dist/workspace/react/index.d.ts",
-      "import": "./dist/workspace/react/index.js",
-      "default": "./dist/workspace/react/index.js"
-    },
-    "./workspace/server": {
-      "types": "./dist/workspace/server/index.d.ts",
-      "import": "./dist/workspace/server/index.js",
-      "default": "./dist/workspace/server/index.js"
-    },
-    "./workspace/supertags": {
-      "types": "./dist/workspace/supertags/index.d.ts",
-      "import": "./dist/workspace/supertags/index.js",
-      "default": "./dist/workspace/supertags/index.js"
     },
     "./package.json": "./package.json"
   },
@@ -683,70 +598,74 @@
     "test:partition:ai-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-automations",
     "test:partition:ai-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-blocks",
     "test:partition:ai-memory": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-memory",
-    "test:partition:ai-policy": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-policy",
     "test:partition:ai-prompt": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-prompt",
     "test:partition:ai-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-react",
     "test:partition:ai-research": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-research",
     "test:partition:ai-starter": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-starter",
     "test:partition:ai-workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-workspace",
-    "test:partition:approvals": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs approvals",
     "test:partition:authored-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored-react",
-    "test:partition:board": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs board",
-    "test:partition:board-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs board-react",
-    "test:partition:calc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs calc",
     "test:partition:callout": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs callout",
     "test:partition:column": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs column",
     "test:partition:comments": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments",
     "test:partition:comments-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments-react",
     "test:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs core",
     "test:partition:database": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database",
-    "test:partition:database-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-automations",
     "test:partition:database-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-react",
     "test:partition:database-records": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-records",
     "test:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs date",
     "test:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details",
-    "test:partition:diagnostics": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs diagnostics",
     "test:partition:diff": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs diff",
     "test:partition:dnd": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dnd",
     "test:partition:dnd-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dnd-react",
-    "test:partition:doc-share": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs doc-share",
     "test:partition:docx-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-core",
     "test:partition:docx-export": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-export",
     "test:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-import",
     "test:partition:docx-paste": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-paste",
     "test:partition:dom": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dom",
-    "test:partition:e2ee-vault": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs e2ee-vault",
     "test:partition:edge-crypto": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs edge-crypto",
     "test:partition:edge-zip": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs edge-zip",
-    "test:partition:explainer": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs explainer",
     "test:partition:field": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field",
     "test:partition:field-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field-react",
     "test:partition:find": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs find",
     "test:partition:footnote": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote",
-    "test:partition:footnote-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote-react",
-    "test:partition:format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs format-blocks",
     "test:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs history",
-    "test:partition:ink": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink",
-    "test:partition:ink-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink-react",
-    "test:partition:lens": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lens",
-    "test:partition:lint": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lint",
+    "test:partition:labs-ai-policy": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-ai-policy",
+    "test:partition:labs-approvals": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-approvals",
+    "test:partition:labs-board": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-board",
+    "test:partition:labs-board-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-board-react",
+    "test:partition:labs-calc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-calc",
+    "test:partition:labs-database-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-database-automations",
+    "test:partition:labs-diagnostics": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-diagnostics",
+    "test:partition:labs-doc-share": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-doc-share",
+    "test:partition:labs-e2ee-vault": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-e2ee-vault",
+    "test:partition:labs-explainer": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-explainer",
+    "test:partition:labs-format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-format-blocks",
+    "test:partition:labs-ink": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-ink",
+    "test:partition:labs-ink-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-ink-react",
+    "test:partition:labs-lens": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-lens",
+    "test:partition:labs-lint": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-lint",
+    "test:partition:labs-mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-mcp-apps",
+    "test:partition:labs-meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-meeting-docs",
+    "test:partition:labs-prompt-editor": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-prompt-editor",
+    "test:partition:labs-reference": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-reference",
+    "test:partition:labs-workspace-branch-inbox": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-branch-inbox",
+    "test:partition:labs-workspace-document-tabs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-document-tabs",
+    "test:partition:labs-workspace-gitsync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-gitsync",
+    "test:partition:labs-workspace-migrator": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-migrator",
+    "test:partition:labs-workspace-supertags": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-supertags",
     "test:partition:lock": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock",
     "test:partition:lock-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock-react",
     "test:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown",
     "test:partition:markdown-live": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-live",
     "test:partition:markdown-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-react",
     "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
-    "test:partition:mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mcp-apps",
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
-    "test:partition:meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs meeting-docs",
     "test:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mention",
     "test:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs migrations",
     "test:partition:non-printing": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs non-printing",
-    "test:partition:non-printing-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs non-printing-react",
     "test:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs pagination-react",
-    "test:partition:prompt-editor": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs prompt-editor",
+    "test:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react",
     "test:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react-core",
-    "test:partition:reference": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs reference",
     "test:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs root",
     "test:partition:static": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs static",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync",
@@ -756,17 +675,11 @@
     "test:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table-react",
     "test:partition:test": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs test",
     "test:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc",
-    "test:partition:toc-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc-react",
     "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",
     "test:partition:workspace-blobs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-blobs",
-    "test:partition:workspace-branch-inbox": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-branch-inbox",
     "test:partition:workspace-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-core",
-    "test:partition:workspace-document-tabs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-document-tabs",
     "test:partition:workspace-fs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-fs",
-    "test:partition:workspace-gitsync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-gitsync",
     "test:partition:workspace-local": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-local",
-    "test:partition:workspace-migrator": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-migrator",
-    "test:partition:workspace-supertags": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-supertags",
     "test:partition:workspace-synced-block": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-synced-block",
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"

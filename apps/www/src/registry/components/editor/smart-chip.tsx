@@ -43,17 +43,6 @@ import {
   hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
-import { LockPlugin, isLocked } from 'platejs/lock';
-import {
-  type EditableSiblingProps,
-  type EditorElementProps,
-  EditorElement,
-  useEditor,
-  useEditorReadOnly,
-  useEditorSelector,
-  usePath,
-  nodeView,
-} from 'platejs/react';
 import {
   type ParsedSmartChipUrl,
   type SmartChipActionInput,
@@ -67,7 +56,18 @@ import {
   type SmartChipSummaryResult,
   isValidSmartChipAppearance,
   parseSmartChipUrl,
-} from 'platejs/smart-chip';
+} from 'platejs/labs/smart-chip';
+import { LockPlugin, isLocked } from 'platejs/lock';
+import {
+  type EditableSiblingProps,
+  type EditorElementProps,
+  EditorElement,
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
+  usePath,
+  nodeView,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

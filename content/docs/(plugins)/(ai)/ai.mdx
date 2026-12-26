@@ -339,7 +339,7 @@ Pass `access: 'edit'` for trusted first-party agents that edit directly without 
 
 ```ts
 import { createEditorAgent, registerEditorTools } from 'platejs/ai';
-import { defineLens } from 'platejs/lens';
+import { defineLens } from 'platejs/labs/lens';
 
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
@@ -384,7 +384,7 @@ import {
   type SyncServerAgentHost,
   createSyncServerAgent,
 } from 'platejs/ai';
-import { defineLens } from 'platejs/lens';
+import { defineLens } from 'platejs/labs/lens';
 
 export async function readSyncedDocument(syncServer: SyncServerAgentHost) {
   const visibilityLens = defineLens({
@@ -419,7 +419,7 @@ import {
   parseEditorEdits,
   resolveAIContextRecords,
 } from 'platejs/ai';
-import { defineLens } from 'platejs/lens';
+import { defineLens } from 'platejs/labs/lens';
 
 export async function runStagedAgentEdit({
   callModelWithSchema,
@@ -832,7 +832,7 @@ import {
   createSyncServerAgent,
   getEditorTools,
 } from 'platejs/ai';
-import { defineLens } from 'platejs/lens';
+import { defineLens } from 'platejs/labs/lens';
 import { z } from 'zod';
 
 type McpToolExtra = {

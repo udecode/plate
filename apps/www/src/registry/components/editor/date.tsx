@@ -8,18 +8,16 @@ import {
   ChevronRightIcon,
 } from 'lucide-react';
 import {
+  DatePlugin,
   focusEditor,
+  formatDateValue,
+  parseCanonicalDateValue,
   pointsAfter,
   resolveWindow,
   selectionGet,
   selectionSet,
   SetNodes,
 } from 'platejs';
-import {
-  formatDateValue,
-  parseCanonicalDateValue,
-  DatePlugin,
-} from 'platejs/date';
 import {
   type EditorElementProps,
   EditorElement,

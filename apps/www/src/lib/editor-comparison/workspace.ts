@@ -62,8 +62,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '多文档工作区图谱', en: 'Multi-doc workspace graph' },
       [
         cell('yes', 'MIT graph', {
-          cn: 'platejs/workspace：按需句柄与显式回收、反向链接与环检测图谱、增量索引、多文档原子事务与 Shape 部分同步',
-          en: 'platejs/workspace provides lazy handles with explicit eviction, a backlink and cycle graph, incremental indexes, atomic multi-doc transactions, and Shape partial sync',
+          cn: 'platejs/labs/workspace：按需句柄与显式回收、反向链接与环检测图谱、增量索引、多文档原子事务与 Shape 部分同步',
+          en: 'platejs/labs/workspace provides lazy handles with explicit eviction, a backlink and cycle graph, incremental indexes, atomic multi-doc transactions, and Shape partial sync',
         }),
         no,
         no,
@@ -81,8 +81,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '本地 SQLite FTS5 检索', en: 'Local SQLite FTS5 search' },
       [
         cell('yes', 'MIT FTS5', {
-          cn: 'platejs/workspace/query：可重建 SQLite 缓存、BM25 全文检索、JSON1 生成列、游标分页与记录聚合',
-          en: 'platejs/workspace/query maintains a disposable SQLite cache with BM25 full-text search, JSON1 generated columns, cursor pagination, and record rollups',
+          cn: 'platejs/labs/workspace/query：可重建 SQLite 缓存、BM25 全文检索、JSON1 生成列、游标分页与记录聚合',
+          en: 'platejs/labs/workspace/query maintains a disposable SQLite cache with BM25 full-text search, JSON1 generated columns, cursor pagination, and record rollups',
         }),
         no,
         no,
@@ -131,8 +131,8 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       { cn: '内容寻址大对象存储', en: 'Content-addressed blob store' },
       [
         cell('yes', 'MIT blobs', {
-          cn: 'platejs/workspace：以 blob:<sha256> 句柄将二进制内容存放在文档之外，提供 SHA-256 校验、远程回退、URL 缓存与未引用对象回收',
-          en: 'platejs/workspace keeps binaries outside the document behind blob:<sha256> handles with SHA-256 verification, remote fallback, a URL cache, and cleanup of unreferenced blobs',
+          cn: 'platejs/labs/workspace：以 blob:<sha256> 句柄将二进制内容存放在文档之外，提供 SHA-256 校验、远程回退、URL 缓存与未引用对象回收',
+          en: 'platejs/labs/workspace keeps binaries outside the document behind blob:<sha256> handles with SHA-256 verification, remote fallback, a URL cache, and cleanup of unreferenced blobs',
         }),
         cell('partial', 'Upload hook', {
           cn: '通过上传回调插入外部 URL，无内容寻址对象存储或 CRDT 卸载',

@@ -421,7 +421,7 @@ Dependencies load before their dependents. Independent plugins keep the order pr
 
 ```ts
 import { HighlightPlugin, LinkPlugin } from 'platejs/react';
-import { MentionPlugin } from 'platejs/mention';
+import { MentionPlugin } from 'platejs';
 
 const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
 ```
@@ -433,9 +433,12 @@ Use `requires` for a real installation requirement. Competing shortcuts, input r
 Configure `decorate.attributes` in the copied feature file. The existing `read` keeps ownership of ranges and semantic markers, and `observe` keeps ownership of invalidation.
 
 ```tsx
-import { FindPlugin as CoreFindPlugin } from 'platejs/find';
+import {
+  decorationFacet,
+  FindPlugin as CoreFindPlugin,
+  provide,
+} from 'platejs';
 import { withReactExtensions } from 'platejs/react';
-import { provide, decorationFacet } from 'platejs';
 
 const FindPlugin = withReactExtensions(CoreFindPlugin, () => [provide(decorationFacet, { decorate: {
     attributes: { className: 'rounded-sm bg-yellow-200' },

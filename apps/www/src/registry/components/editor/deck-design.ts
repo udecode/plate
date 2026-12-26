@@ -19,7 +19,7 @@ import {
   type DeckThemeTokens,
   isDeckThemeName,
   resolveDeckTheme,
-} from 'platejs/deck';
+} from 'platejs/labs/deck';
 
 export const DECK_DESIGN_RECORD_SET = 'deckDesign';
 export const DECK_DESIGN_RECORD_ID = 'deck';

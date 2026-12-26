@@ -11,7 +11,7 @@ import {
   encodeQrMatrix,
   normalizeRecoveryPhrase,
   validateRecoveryPhrase,
-} from 'platejs/e2ee-vault';
+} from 'platejs/labs/e2ee-vault';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

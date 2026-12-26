@@ -8,7 +8,7 @@ import {
   type BoardPickState,
   BoardShape,
   type BoardShapeDescription,
-} from 'platejs/board/react';
+} from 'platejs/labs/board/react';
 import { type EditorElementProps, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 

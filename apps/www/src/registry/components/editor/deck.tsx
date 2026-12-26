@@ -33,7 +33,7 @@ import {
   type DeckSlide,
   type DeckThemeTokens,
   extractDeckNodeText,
-} from 'platejs/deck';
+} from 'platejs/labs/deck';
 import { markdownParseInline, markdownParseSlice } from 'platejs/markdown';
 
 import {

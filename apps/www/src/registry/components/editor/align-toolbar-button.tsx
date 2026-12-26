@@ -73,7 +73,7 @@ export function AlignToolbarButton() {
   const [open, setOpen] = React.useState(false);
 
   // Unset, `start` and `end` alignment follow the block's drawn direction,
-  // which Plite writes as `dir` on commit, so it is read after the DOM settles.
+  // which Plate writes as `dir` on commit, so it is read after the DOM settles.
   useIsomorphicLayoutEffect(() => {
     const dom = (block && resolveDOMNode(editor, block)) ?? triggerRef.current;
 

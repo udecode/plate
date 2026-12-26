@@ -33,7 +33,7 @@ import {
   type RowUpdateRequestDecision,
   submitRowUpdateRequest,
   unlockApprovedRow,
-} from 'platejs/database/automations';
+} from 'platejs/labs/database/automations';
 import { lockNodes, unlockNodes } from 'platejs/lock';
 import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';

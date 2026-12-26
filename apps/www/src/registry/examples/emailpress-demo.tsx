@@ -1,10 +1,8 @@
 'use client';
 
 import { EyeIcon, PenLineIcon } from 'lucide-react';
-import type { EditorDocumentValue } from 'platejs';
-import { valueGet } from 'platejs';
-import { CalloutPlugin } from 'platejs/callout';
-import { GMAIL_CLIP_LIMIT_BYTES } from 'platejs/emailpress';
+import { CalloutPlugin, type EditorDocumentValue, valueGet } from 'platejs';
+import { GMAIL_CLIP_LIMIT_BYTES } from 'platejs/labs/emailpress';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 

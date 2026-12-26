@@ -634,14 +634,14 @@ applies only to raw document inputs in mixed batches.
 
 ### Compile schema artifacts
 
-Use `platejs/compiler` in build tooling that needs `compileEditor`,
+Use `platejs/labs/compiler` in build tooling that needs `compileEditor`,
 `readEditorSchemaContract`, `diffEditorSchemaContracts`, or the
 `EditorSchemaContract*` types. Ordinary editors use `createEditor` or
 `useCreateEditor` directly.
 
 ```ts title="scripts/compile-editor.ts" showLineNumbers
 import { writeFileSync } from 'node:fs';
-import { compileEditor } from 'platejs/compiler';
+import { compileEditor } from 'platejs/labs/compiler';
 
 const artifact = compileEditor({
   plugins: AppEditorKit,
@@ -663,7 +663,7 @@ not activate plugins or generate an initial document. The result contains
 no editor, stores or callbacks. `schema` is optional, as with editor creation.
 
 `plate generate` also emits exact application types. Its type-only
-`EditorPropertyTypes` import from `platejs/compiler` belongs to advanced tooling
+`EditorPropertyTypes` import from `platejs/labs/compiler` belongs to advanced tooling
 and generated files.
 
 ### Max length

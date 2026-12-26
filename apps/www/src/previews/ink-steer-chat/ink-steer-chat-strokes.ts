@@ -5,8 +5,8 @@ import {
   inkMarks,
   inkShownMarks,
   type InkTool,
-} from 'platejs/ink';
-import { inkAddAnchoredMark, inkMeasureAnchor } from 'platejs/ink/react';
+} from 'platejs/labs/ink';
+import { inkAddAnchoredMark, inkMeasureAnchor } from 'platejs/labs/ink/react';
 
 import {
   INK_STEER_CARD_ID,

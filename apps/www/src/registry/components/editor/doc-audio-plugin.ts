@@ -34,9 +34,9 @@ import {
   isDocAudioVoiceStyle,
   isValidDocAudioTabId,
   sanitizeAudioButtonProps,
-} from 'platejs/doc-audio';
+} from 'platejs/labs/doc-audio';
 
-export { AUDIO_BUTTON_TYPE } from 'platejs/doc-audio';
+export { AUDIO_BUTTON_TYPE } from 'platejs/labs/doc-audio';
 
 export const DOC_AUDIO_SPECULATIVE_LANE_PREFIX = 'doc-audio-dictation:';
 

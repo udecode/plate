@@ -1,30 +1,33 @@
 'use client';
 
 import {
+  CalloutPlugin,
+  DatePlugin,
+  decorationFacet,
   defineInputRule,
-  matchDelimitedInline,
-  textDelete,
-  textInsert,
+  DetailsPlugin,
+  DetailsSummaryPlugin,
   editOnlyFacet,
-  inputRuleFacet,
-  provide,
-  slotFacet,
+  EquationPlugin,
   getPluginStore,
   hasPlugin,
-  decorationFacet,
+  InlineEquationPlugin,
+  inputRuleFacet,
+  matchDelimitedInline,
+  MathRules,
+  provide,
+  slotFacet,
+  textDelete,
+  textInsert,
 } from 'platejs';
 import { useAuthoredGroups } from 'platejs/authored/react';
-import { CalloutPlugin } from 'platejs/callout';
 import {
   CommentsPlugin,
   useActiveCommentIds,
   useOpenCommentThreadIds,
   usePendingComment,
 } from 'platejs/comments/react';
-import { DatePlugin } from 'platejs/date';
-import { DetailsPlugin, DetailsSummaryPlugin } from 'platejs/details';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { MathRules, EquationPlugin, InlineEquationPlugin } from 'platejs/math';
 import {
   ImageRules,
   MediaEmbedRules,

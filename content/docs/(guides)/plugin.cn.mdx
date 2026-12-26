@@ -372,9 +372,12 @@ const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
 `observe` 负责失效通知。
 
 ```tsx
-import { FindPlugin as CoreFindPlugin } from 'platejs/find';
+import {
+  decorationFacet,
+  FindPlugin as CoreFindPlugin,
+  provide,
+} from 'platejs';
 import { withReactExtensions } from 'platejs/react';
-import { provide, decorationFacet } from 'platejs';
 
 const FindPlugin = withReactExtensions(CoreFindPlugin, () => [provide(decorationFacet, { decorate: {
     attributes: { className: 'rounded-sm bg-yellow-200' },

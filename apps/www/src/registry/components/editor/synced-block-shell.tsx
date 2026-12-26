@@ -1,4 +1,3 @@
-import { EditorElement, type EditorElementProps } from 'platejs/static';
 import {
   isStatusTrackerData,
   isVotingTableData,
@@ -7,7 +6,8 @@ import {
   summarizeVotingTable,
   readTransclusionPortal,
   type TransclusionScope,
-} from 'platejs/workspace';
+} from 'platejs/labs/workspace';
+import { EditorElement, type EditorElementProps } from 'platejs/static';
 import * as React from 'react';
 
 import {

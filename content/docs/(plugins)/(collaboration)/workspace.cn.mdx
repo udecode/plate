@@ -48,7 +48,7 @@ import {
   defineWorkspaceIndex,
   formatDocUrl,
   parseDocId,
-} from "platejs/workspace";
+} from "platejs/labs/workspace";
 
 const docsByTag = defineWorkspaceIndex("docsByTag", {
   from: "docs",
@@ -120,7 +120,7 @@ if (specId && indexId) {
 使用 `platejs/workspace` 中的 `createWorkspaceBranch(workspace)` 跨多篇文档暂存改动并原子提交：
 
 ```ts
-import { createWorkspaceBranch } from "platejs/workspace";
+import { createWorkspaceBranch } from "platejs/labs/workspace";
 import { textInsert } from 'platejs';
 
 const branch = createWorkspaceBranch(workspace);
@@ -155,12 +155,12 @@ try {
 
 ```ts title="workspace-server.ts"
 import { createEditor } from "platejs";
-import { createPlateDocProjection, createWorkspace } from "platejs/workspace";
+import { createPlateDocProjection, createWorkspace } from "platejs/labs/workspace";
 import {
   createWorkspaceSyncServer,
   loopbackWorkspaceTransport,
   memoryWorkspaceStorage,
-} from "platejs/workspace/server";
+} from "platejs/labs/workspace/server";
 
 const server = createWorkspaceSyncServer({
   authorize: ({ actor }) => ({
@@ -204,16 +204,14 @@ const shape = workspace.subscribeShape({
 ```ts title="vault-bridge.ts"
 import { HeadingPlugin, createEditor } from "platejs";
 import { createMarkdownBridgeCodec } from "platejs/markdown";
-import { ReferencePlugin } from "platejs/reference";
+import { ReferencePlugin } from "platejs/labs/reference";
 import { memoryStorageAdapter } from "platejs/sync";
 import {
   createPlateDocProjection,
   createWorkspace,
-} from "platejs/workspace";
-import {
   memoryFileSystemAdapter,
   openWorkspaceFilesystemBridge,
-} from "platejs/workspace";
+} from "platejs/labs/workspace";
 
 const plugins = [HeadingPlugin, ReferencePlugin] as const;
 
@@ -262,7 +260,7 @@ if (opened.ok) {
 `openWorkspaceFilesystemBridge` 会自动在 `CANONICAL_AUTHORITY_LOCK_PATH`（`'.workspace/authority.lock'`）获取单权威租约，也可以先调用 `acquireFolderAuthorityLock(fs, options)` 再显式传入：
 
 ```ts
-import { acquireFolderAuthorityLock } from "platejs/workspace";
+import { acquireFolderAuthorityLock } from "platejs/labs/workspace";
 
 const acquired = await acquireFolderAuthorityLock(fs, {
   leaseMs: 30_000,
@@ -288,7 +286,7 @@ import {
   assertCloudSafeReceipt,
   normalizeVaultPath,
   verifyCloudSafeFile,
-} from "platejs/workspace";
+} from "platejs/labs/workspace";
 
 const path = normalizeVaultPath("notes/private.md");
 
@@ -318,11 +316,11 @@ if (path) {
 使用 `platejs/workspace/query` 为工作区全文检索、文档条件查询与类型化记录统计构建可随时丢弃重建的 SQLite 缓存，且不改变 `Workspace` 作为文档唯一真源的架构。
 
 ```ts title="workspace-query.ts"
-import type { Workspace } from "platejs/workspace";
+import type { Workspace } from "platejs/labs/workspace";
 import {
   createWorkspaceQueryStore,
   type SqliteQueryDriver,
-} from "platejs/workspace/query";
+} from "platejs/labs/workspace/query";
 
 export async function openQueryStore(
   workspace: Workspace,
@@ -382,19 +380,19 @@ export async function openQueryStore(
 使用 `platejs/workspace` 将超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节 / 64 KiB）的二进制资源保持在 CRDT 文档之外，并在文档中保存不可变的内容寻址 `blob:<sha256>` URI。
 
 ```ts title="workspace-blobs.ts" showLineNumbers
-import type { Workspace } from "platejs/workspace";
-import type { FileSystemAdapter } from "platejs/workspace";
 import {
+  type BlobRemote,
   collectWorkspaceBlobGarbage,
   createBlobStore,
   createBlobUploadHandler,
   createBlobUrlCache,
+  type FileSystemAdapter,
   fileSystemBlobStorageAdapter,
   isBlobUri,
   scanDocumentBlobRefs,
   syncWorkspaceBlobs,
-  type BlobRemote,
-} from "platejs/workspace";
+  type Workspace,
+} from "platejs/labs/workspace";
 
 export async function setupWorkspaceBlobs(
   workspace: Workspace,
@@ -441,14 +439,14 @@ export async function setupWorkspaceBlobs(
 
 ```tsx title="doc-pane.tsx"
 import { EditorRoot } from "platejs/react";
-import type { DocId } from "platejs/workspace";
+import type { DocId } from "platejs/labs/workspace";
 import {
   useDocHandle,
   useWorkspace,
   useWorkspaceGraph,
   useWorkspaceShape,
   WorkspaceProvider,
-} from "platejs/workspace/react";
+} from "platejs/labs/workspace/react";
 import { Editor, EditorContainer } from "@/components/editor/editor";
 
 function DocPane({ docId }: { docId: DocId }) {
@@ -490,8 +488,7 @@ npx shadcn@latest add @plate/workspace-branch-inbox
 ```
 
 ```tsx title="branch-review-panel.tsx"
-import type { Workspace } from "platejs/workspace";
-import type { WorkspaceBranch } from "platejs/workspace";
+import type { Workspace, WorkspaceBranch } from "platejs/labs/workspace";
 import * as React from "react";
 import {
   executeSelectiveBranchMerge,
@@ -554,8 +551,8 @@ npx shadcn@latest add @plate/workspace-query-bar
 ```
 
 ```tsx title="workspace-search.tsx"
-import type { DocId } from "platejs/workspace";
-import type { WorkspaceQueryStore } from "platejs/workspace/query";
+import type { DocId } from "platejs/labs/workspace";
+import type { WorkspaceQueryStore } from "platejs/labs/workspace/query";
 import {
   type WorkspaceQueryFacet,
   WorkspaceQueryPalette,

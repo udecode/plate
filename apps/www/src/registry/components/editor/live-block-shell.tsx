@@ -23,7 +23,7 @@ import {
   sanitizeExplainerBindings,
   svgToSafeDataUrl,
   validateExplainerDiagramSource,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 import * as React from 'react';
 

@@ -16,7 +16,7 @@ import {
   inkMarks,
   inkCanRemoveMark,
   inkShownMarks,
-} from 'platejs/ink';
+} from 'platejs/labs/ink';
 import {
   InkPlugin,
   inkSetDigitizedMode,
@@ -25,7 +25,7 @@ import {
   inkToggleAuthor,
   inkReplayMarks,
   inkStopReplay,
-} from 'platejs/ink/react';
+} from 'platejs/labs/ink/react';
 import { useEditor, useEditorSelector, useViewStore } from 'platejs/react';
 import * as React from 'react';
 

@@ -561,9 +561,13 @@ export function buildSnapshotFromSliceState(
     }
     return keyToIndex;
   };
+  const locCache = new Map<string, PageBlockLocation>();
   const makeLoc = (s: number, e: number): PageBlockLocation => {
+    const cacheKey = `${s}:${e}`;
+    const cached = locCache.get(cacheKey);
+    if (cached) return cached;
     const pg = state.pages[s];
-    return Object.freeze({
+    const loc = Object.freeze({
       displayPageNumber: displayNum(s),
       endDisplayPageNumber: displayNum(e),
       endPageIndex: e,
@@ -571,6 +575,8 @@ export function buildSnapshotFromSliceState(
       sectionIndex: pg?.sectionIndex ?? 0,
       sectionPageIndex: pg?.sectionPageIndex ?? s,
     });
+    locCache.set(cacheKey, loc);
+    return loc;
   };
   const lookupPageOfBlock = (
     rawKey: NodeKey | string

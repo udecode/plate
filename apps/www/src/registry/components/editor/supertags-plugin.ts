@@ -12,7 +12,7 @@ import { projectAuthoredDocument } from 'platejs/authored';
 import {
   type DocProjectionSpec,
   extractPlateDocProjection,
-} from 'platejs/workspace';
+} from 'platejs/labs/workspace';
 import {
   SUPERTAG_PROPS_RECORD_KEY,
   SUPERTAG_PROPS_RECORD_SET,
@@ -25,7 +25,7 @@ import {
   extractSupertagDocumentState,
   normalizePropertyKey,
   normalizeSupertagId,
-} from 'platejs/workspace/supertags';
+} from 'platejs/labs/workspace/supertags';
 
 export const SUPERTAG_ELEMENT_TYPE = 'supertag' as const;
 export const INLINE_FORMULA_ELEMENT_TYPE = 'inlineFormula' as const;

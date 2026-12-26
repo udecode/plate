@@ -25,7 +25,7 @@ const PACKAGE_SOURCE_PATHS = [
 ];
 const CONSUMER_SUBPATHS = {
   core: './core',
-  outline: './toc',
+  outline: '.',
   react: './react',
   static: './static',
 };

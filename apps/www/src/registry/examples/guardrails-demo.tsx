@@ -6,7 +6,7 @@ import { nodesReplaceChildren } from 'platejs';
 import {
   compileGuardrailRulepack,
   type GuardrailRulepack,
-} from 'platejs/guardrails';
+} from 'platejs/labs/guardrails';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 

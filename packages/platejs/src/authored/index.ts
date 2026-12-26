@@ -23,3 +23,4 @@ export {
   type SuggestionRecord,
 } from './projection';
 export * from './types';
+export { AuthoredCollabPlugin } from './collab';

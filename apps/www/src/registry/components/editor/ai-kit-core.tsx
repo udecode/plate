@@ -469,7 +469,7 @@ export function createInlineAIKit(
         )}
         {lazySlots ? (
           // Keep the non-editable boundary synchronous outside Suspense so
-          // Plite's DOM integrity observer ignores the lazy AIMenuHost insertion.
+          // Plate's DOM integrity observer ignores the lazy AIMenuHost insertion.
           <div contentEditable={false}>
             <React.Suspense fallback={null}>{menuHostNode}</React.Suspense>
           </div>

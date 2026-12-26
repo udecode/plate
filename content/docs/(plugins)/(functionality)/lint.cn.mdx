@@ -66,7 +66,7 @@ UTF-16 偏移量、提示信息和可选的修复。每个行内空节点（例�
 
 ```ts
 import { CodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
-import type { LintRule } from 'platejs/lint';
+import type { LintRule } from 'platejs/labs/lint';
 
 const isProse = (editor: Editor, block: ElementNode) => {
   return !hasPlugin(editor, CodeBlockPlugin) || block.type !== pluginElementType(editor, CodeBlockPlugin);
@@ -126,7 +126,7 @@ const terminology: LintRule = {
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { LintPlugin, lintFindings } from 'platejs/lint';
+import { LintPlugin, lintFindings } from 'platejs/labs/lint';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -146,7 +146,7 @@ export function useLintFindings() {
 `fixes`（`readonly LintFix[]`），不包含偏移量。把它的 `id` 传给 `lintSelect`、`lintFix`、`lintDismiss` 或 `lintRange`：
 
 ```tsx
-import { lintDismiss, lintFix, lintSelect } from 'platejs/lint';
+import { lintDismiss, lintFix, lintSelect } from 'platejs/labs/lint';
 
 function LintList() {
   const editor = useEditor();
@@ -195,7 +195,7 @@ function LintList() {
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { LintPlugin, lintAt } from 'platejs/lint';
+import { LintPlugin, lintAt } from 'platejs/labs/lint';
 
 export function useLintFindingsAt() {
   const editor = useEditor();
@@ -238,7 +238,7 @@ export function useLintFindingsAt() {
 
 ```ts
 import { createEditor } from 'platejs';
-import { LintPlugin, lintFindings, lintFix } from 'platejs/lint';
+import { LintPlugin, lintFindings, lintFix } from 'platejs/labs/lint';
 
 const editor = createEditor({
   initialValue,
@@ -256,7 +256,7 @@ if (first) lintFix(editor, first.id);
 `data-lint-rule` 和 `data-lint-severity`：
 
 ```tsx
-import { LintPlugin as CoreLintPlugin } from 'platejs/lint';
+import { LintPlugin as CoreLintPlugin } from 'platejs/labs/lint';
 import { withReactExtensions } from 'platejs/react';
 import { provide, decorationFacet } from 'platejs';
 

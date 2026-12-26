@@ -1,4 +1,4 @@
-import type { EditorSchemaContract } from 'platejs/compiler';
+import type { EditorSchemaContract } from 'platejs/labs/compiler';
 
 import { resolveHelperImportSpecifier } from './generate-bundle';
 import {
@@ -290,7 +290,7 @@ export const materializePropertyGroups = async (
         'type __PlateTextPrefixesByParent<T extends string> = T extends keyof __PlateProperties["textPrefixesByParent"] ? __PlateProperties["textPrefixesByParent"][T] : Readonly<Record<never, never>>;',
         aliases,
       ].join('\n');
-      const helper = `import type * as EditorModule from ${JSON.stringify(entryImport)};\nimport type { EditorPropertyTypes } from 'platejs/compiler';\n${aliasSource}\n`;
+      const helper = `import type * as EditorModule from ${JSON.stringify(entryImport)};\nimport type { EditorPropertyTypes } from 'platejs/labs/compiler';\n${aliasSource}\n`;
       const nativeAliases = groups.map(({ aliasName, properties }) => ({
         name: aliasName,
         position: helper.indexOf(`type ${aliasName} =`) + 5,

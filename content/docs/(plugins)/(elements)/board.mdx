@@ -75,7 +75,7 @@ The copied `board.tsx` renders the panel in the surface's `toolbar`, next to `Bo
 
 ```tsx
 import { cn } from 'cn';
-import { BoardPlugin, BoardSurface } from 'platejs/board/react';
+import { BoardPlugin, BoardSurface } from 'platejs/labs/board/react';
 import type { EditorElementProps } from 'platejs/react';
 
 import {
@@ -129,7 +129,7 @@ The panel needs two of those classes. Without `@container` it stays folded behin
 To build your own row, render it inside `toolbar`, read its style from `styles` and write it with `setStyle`. A style that no target takes has no entry in `styles`, so the row hides. Prevent the default of a press on the row, so a shape being edited keeps its caret:
 
 ```tsx
-import { useBoardActions, useBoardView } from 'platejs/board/react';
+import { useBoardActions, useBoardView } from 'platejs/labs/board/react';
 
 const SIZES = ['s', 'm', 'l', 'xl'] as const;
 
@@ -200,7 +200,7 @@ To add a picture from code, pass the image element as the shape's one child. The
 
 ```ts
 import type { NodeKey } from 'platejs';
-import { boardImageInsert } from 'platejs/board';
+import { boardImageInsert } from 'platejs/labs/board';
 
 export function addBoardImage(board: NodeKey) {
   editor.update((tx) => {
@@ -339,7 +339,7 @@ import {
   BoardPlugin,
   BoardStrokePlugin,
   BoardTextPlugin,
-} from 'platejs/board/react';
+} from 'platejs/labs/board/react';
 import { createEditor, nodeView } from 'platejs/react';
 
 import {
@@ -457,7 +457,7 @@ import type {
   BoardPickState,
   BoardShapeDescription,
   BoardTool,
-} from 'platejs/board/react';
+} from 'platejs/labs/board/react';
 
 const KINDS: Readonly<Record<BoardShapeDescription['kind'], string>> = {
   arrow: 'Arrow',
@@ -547,7 +547,7 @@ import {
   BoardArrowPlugin,
   BoardGeoPlugin,
   BoardNotePlugin,
-  BoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/board';
+  BoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/labs/board';
 
 editor.update((tx) => {
   const board = boardInsert(tx, { height: 480 }, { at: [1] });
@@ -575,7 +575,7 @@ import {
   boardRemove,
   boardResize,
   boardRestack,
-} from 'platejs/board';
+} from 'platejs/labs/board';
 
 export function arrangeShapes(noteId: string, rectId: string) {
   editor.update((tx) => {
@@ -591,7 +591,7 @@ A style change is a plain property write on the shape's key, with a style its sh
 
 ```ts
 import { nodesSet } from 'platejs';
-import { boardShape } from 'platejs/board';
+import { boardShape } from 'platejs/labs/board';
 
 export function styleShape(rectId: string) {
   editor.update((tx) => {
@@ -617,7 +617,7 @@ import {
   BoardNotePlugin,
   BoardPlugin,
   defineBoardShape,
-} from 'platejs/board';
+} from 'platejs/labs/board';
 
 const BaseCardPlugin = defineBoardShape('card', {
   properties: { status: property.enum(['todo', 'doing', 'done'], { default: 'todo' }) },
@@ -819,17 +819,17 @@ The image shape, `boardImage`: an object block that holds at most one `image` el
 
 ## API Reference
 
-### Headless exports (`platejs/board`)
+### Headless exports (`platejs/labs/board`)
 
-<ApiReference entrypoint="platejs/board" runtimeOnly />
+<ApiReference entrypoint="platejs/labs/board" runtimeOnly />
 
-### React exports (`platejs/board/react`)
+### React exports (`platejs/labs/board/react`)
 
-<ApiReference entrypoint="platejs/board/react" runtimeOnly />
+<ApiReference entrypoint="platejs/labs/board/react" runtimeOnly />
 
 ### Plugin methods and DOM attributes
 
-Call standalone mutators from `platejs/board` inside `editor.update(...)` (or directly on `editor`), and readers (`boardShapes(editor, board)`, `boardShape(editor, id)`, `boardArrowEnds(editor, id)`, `boardStrokePath(editor, id)`, `boardSlice(editor, ids)`):
+Call standalone mutators from `platejs/labs/board` inside `editor.update(...)` (or directly on `editor`), and readers (`boardShapes(editor, board)`, `boardShape(editor, id)`, `boardArrowEnds(editor, id)`, `boardStrokePath(editor, id)`, `boardSlice(editor, ids)`):
 
 | Surface | Use |
 | --- | --- |

@@ -15,7 +15,7 @@ import {
   authoredDecide,
   authoredPropose,
 } from 'platejs/authored';
-import { inkSetDigitized } from 'platejs/ink';
+import { inkSetDigitized } from 'platejs/labs/ink';
 import { z } from 'zod';
 
 import {

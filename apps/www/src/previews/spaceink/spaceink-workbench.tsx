@@ -2,8 +2,8 @@
 
 import { PanelRightOpenIcon, RotateCcwIcon, Undo2Icon } from 'lucide-react';
 import { provide, slotFacet, valueGet } from 'platejs';
-import { inkCopy, inkShownMarks } from 'platejs/ink';
-import { InkContent, InkPlugin, inkSetTool } from 'platejs/ink/react';
+import { inkCopy, inkShownMarks } from 'platejs/labs/ink';
+import { InkContent, InkPlugin, inkSetTool } from 'platejs/labs/ink/react';
 import {
   EditorRoot,
   nodeView,

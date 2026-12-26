@@ -29,7 +29,7 @@ import {
   type SectionVerificationRecord,
   actorMatchesOwners,
   evaluateDocumentGovernance,
-} from 'platejs/approvals';
+} from 'platejs/labs/approvals';
 import { LockPlugin, lockNodes, unlockNodes } from 'platejs/lock';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import * as React from 'react';

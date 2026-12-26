@@ -5,7 +5,7 @@ import {
   createView as createRootView,
   type NodeKey,
 } from 'platejs';
-import { aabbFromRect, createSpatialTree } from 'platejs/board';
+import { aabbFromRect, createSpatialTree } from 'platejs/labs/board';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 

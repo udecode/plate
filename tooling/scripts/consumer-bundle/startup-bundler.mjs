@@ -109,7 +109,10 @@ function buildLazyEditorEntryCode(resolvePlateSource) {
     },
     { pkg: 'platejs/react', syms: ['Plate', 'PlateView'] },
     { pkg: 'platejs/sync', syms: ['SyncPlugin'] },
-    { pkg: 'platejs/workspace', syms: ['createWorkspaceTransclusionHost'] },
+    {
+      pkg: 'platejs/labs/workspace',
+      syms: ['createWorkspaceTransclusionHost'],
+    },
   ];
   for (const { pkg, syms } of entries) {
     const target = resolvePlateSource(pkg);

@@ -40,12 +40,7 @@ import {
   type SavedComments,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import {
-  parseMarkdownWithSpans,
-  serializeMarkdownPreservingSpans,
-} from 'platejs/markdown';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
-import { type BlockIdSpanMap, rebindDocumentIds } from 'platejs/workspace';
+import { type BlockIdSpanMap, rebindDocumentIds } from 'platejs/labs/workspace';
 import {
   computeUnifiedDiff,
   detectSourceRedactionViolations,
@@ -57,7 +52,12 @@ import {
   patchGitSourceDocument,
   scanGitContentSecrets,
   validateRepoLinks,
-} from 'platejs/workspace/gitsync';
+} from 'platejs/labs/workspace/gitsync';
+import {
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from 'platejs/markdown';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';

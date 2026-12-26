@@ -151,7 +151,7 @@ export async function verifyIsolatedPackedConsumerAsync({
           ...(runtimeProofs.includes('plate-plugin')
             ? [
                 "import { createEditor as createPlateProofEditor } from 'platejs';",
-                "import { isNominalPluginDescriptor as isPlateProofPlugin } from 'platejs/compiler';",
+                "import { isNominalPluginDescriptor as isPlateProofPlugin } from 'platejs/labs/compiler';",
               ]
             : []),
           "runtimeEqual(typeof globalThis.document, 'undefined');",

@@ -12,7 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/toc.tsbuildinfo"
   },
   "exclude": [
-    "../src/features/toc/react/**/*",
+    "../src/features/toc/react/TocPlugin.spec.*",
+    "../src/features/toc/react/index.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

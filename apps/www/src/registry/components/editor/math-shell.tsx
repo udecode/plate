@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import katex, { type KatexOptions } from 'katex';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export const BLOCK_KATEX_OPTIONS: KatexOptions = {

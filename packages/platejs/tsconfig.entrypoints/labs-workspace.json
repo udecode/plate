@@ -1,0 +1,58 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/labs-workspace",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/labs-workspace.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/subpaths/workspace/react/**/*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/subpaths/workspace/**/*"],
+  "references": [
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./edge-csv.json"
+    },
+    {
+      "path": "./root.json"
+    },
+    {
+      "path": "./workspace-blobs.json"
+    },
+    {
+      "path": "./workspace-core.json"
+    },
+    {
+      "path": "./workspace-fs.json"
+    },
+    {
+      "path": "./workspace-history.json"
+    },
+    {
+      "path": "./workspace-local.json"
+    },
+    {
+      "path": "./workspace-multibuffer.json"
+    },
+    {
+      "path": "./workspace-synced-block.json"
+    },
+    {
+      "path": "./workspace-transclusion.json"
+    }
+  ]
+}

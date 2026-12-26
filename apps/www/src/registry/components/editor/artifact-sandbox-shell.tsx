@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { FileCodeIcon, LockIcon } from 'lucide-react';
-import { compileMcpUiCsp, type McpUiResourceCsp } from 'platejs/mcp-apps';
+import { compileMcpUiCsp, type McpUiResourceCsp } from 'platejs/labs/mcp-apps';
 
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 

@@ -127,21 +127,45 @@ const AX_W11_BASE_PLUGIN_TARGETS: Readonly<Record<string, readonly string[]>> =
     'platejs/upload': ['BaseUploadOptions', 'BaseUploadPlugin'],
   };
 
+const AX_W11_BASE_PLUGIN_TARGET_MODULES: Readonly<Record<string, string>> = {
+  'platejs/board': 'platejs/labs/board',
+  'platejs/board/react': 'platejs/labs/board/react',
+  'platejs/callout': 'platejs',
+  'platejs/column': 'platejs',
+  'platejs/date': 'platejs',
+  'platejs/details': 'platejs',
+  'platejs/find': 'platejs',
+  'platejs/footnote': 'platejs',
+  'platejs/ink': 'platejs/labs/ink',
+  'platejs/lint': 'platejs/labs/lint',
+  'platejs/markdown/live': 'platejs/markdown',
+  'platejs/math': 'platejs',
+  'platejs/mention': 'platejs',
+  'platejs/reference': 'platejs/labs/reference',
+  'platejs/toc': 'platejs',
+  'platejs/upload': 'platejs',
+};
+
 export const buildAxW11BasePluginRenames = (): Record<
   string,
   V53SymbolRenameRule
 > => {
   const result: Record<string, V53SymbolRenameRule> = {};
   for (const [mod, symbols] of Object.entries(AX_W11_BASE_PLUGIN_TARGETS)) {
+    const targetModule = AX_W11_BASE_PLUGIN_TARGET_MODULES[mod] ?? mod;
     for (const symbol of symbols) {
       const targetName = symbol.slice(4);
       const isTypeOnly =
         targetName.endsWith('Options') || targetName.endsWith('State');
-      result[`${mod}#${symbol}`] = {
+      const rule: V53SymbolRenameRule = {
         ...(isTypeOnly && { isTypeOnly: true }),
-        targetModule: mod,
+        targetModule,
         targetName,
       };
+      result[`${mod}#${symbol}`] = rule;
+      if (targetModule !== mod) {
+        result[`${targetModule}#${symbol}`] = rule;
+      }
     }
   }
   return result;
@@ -172,7 +196,7 @@ export const AX_W11_HTML_RENAMES = mapSubpathRenames(
 );
 
 const AX_W11_LENS_RENAMES = mapSubpathRenames(
-  'platejs/lens',
+  'platejs/labs/lens',
   [
     'DEFAULT_SENSITIVITY_LATTICE',
     'DEFAULT_SENSITIVITY_PROPERTY',
@@ -225,16 +249,16 @@ const AX_W11_NON_PRINTING_RENAMES: Readonly<
   Record<string, V53SymbolRenameRule>
 > = {
   BaseNonPrintingPlugin: {
-    targetModule: 'platejs/non-printing',
+    targetModule: 'platejs',
     targetName: 'NonPrintingPlugin',
   },
   BaseNonPrintingPluginOptions: {
     isTypeOnly: true,
-    targetModule: 'platejs/non-printing',
+    targetModule: 'platejs',
     targetName: 'NonPrintingPluginOptions',
   },
   ...mapSubpathRenames(
-    'platejs/non-printing',
+    'platejs',
     [
       'DEFAULT_NON_PRINTING_SYMBOLS',
       'collectNonPrintingEntryDecorations',
@@ -352,7 +376,7 @@ export const AX_W11_ROOT_RENAMES: Readonly<
     ['EditorEffectHistoryReplayContext', 'EditorEffectHistoryReplayResult']
   ),
   ...mapSubpathRenames(
-    'platejs/compiler',
+    'platejs/labs/compiler',
     [],
     ['SchemaPropertyKey', 'SchemaTarget']
   ),

@@ -64,9 +64,7 @@ npm install platejs
 在创建编辑器时，将 `TocPlugin` 和 `HeadingPlugin` 加入 Plate 插件数组。
 
 ```tsx
-import { TocPlugin } from 'platejs/toc/react';
-import { HeadingPlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import { createEditor, HeadingPlugin, TocPlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
@@ -82,9 +80,12 @@ const editor = createEditor({
 使用自定义组件和滚动选项配置 `TocPlugin`。
 
 ```tsx
-import { TocPlugin } from 'platejs/toc/react';
-import { HeadingPlugin, nodeView } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import {
+  createEditor,
+  HeadingPlugin,
+  nodeView,
+  TocPlugin,
+} from 'platejs/react';
 import { TocElement } from '@/components/editor/toc';
 import { HeadingElement } from '@/components/editor/heading';
 
@@ -143,7 +144,7 @@ function Layout() {
 `readHeadingLevel`）。把共享配置放在只导入 `platejs/toc` 的模块里，这样服务端渲染的静态套件也能导入它。
 
 ```ts title="components/editor/app-toc-plugin.ts"
-import type { TocPluginOptions } from 'platejs/toc';
+import type { TocPluginOptions } from 'platejs';
 
 export const appTocOptions: TocPluginOptions = {
   filterHeadings: (headings) =>
@@ -154,7 +155,7 @@ export const appTocOptions: TocPluginOptions = {
 在客户端 `toc` 文件中配置 `TocPlugin`：
 
 ```tsx title="components/editor/toc.tsx"
-import { TocPlugin } from 'platejs/toc/react';
+import { TocPlugin } from 'platejs/react';
 import { appTocOptions } from '@/components/editor/app-toc-plugin';
 
 export const TocKit = [
@@ -165,7 +166,7 @@ export const TocKit = [
 在 `toc-static` 中配置 `TocPlugin`：
 
 ```tsx title="components/editor/toc-static.tsx"
-import { TocPlugin } from 'platejs/toc';
+import { TocPlugin } from 'platejs';
 import { appTocOptions } from '@/components/editor/app-toc-plugin';
 
 export const BaseTocKit = [
@@ -225,7 +226,7 @@ export const BaseTocKit = [
 `[]`，并跳过没有文本的标题。
 
 ```ts
-import { readTocHeadings } from 'platejs/toc';
+import { readTocHeadings } from 'platejs';
 ```
 
 <API name="readTocHeadings">
@@ -267,7 +268,7 @@ import { readTocHeadings } from 'platejs/toc';
 插入目录元素。
 
 ```ts
-import { tocInsert } from 'platejs/toc';
+import { tocInsert } from 'platejs';
 
 tocInsert(editor);
 ```

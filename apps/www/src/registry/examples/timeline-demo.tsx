@@ -13,7 +13,7 @@ import {
   italicToggle,
   underlineToggle,
 } from 'platejs';
-import { createTimeline, evaluateEasing } from 'platejs/ink';
+import { createTimeline, evaluateEasing } from 'platejs/labs/ink';
 import {
   type AnchorGeometry,
   EditorRoot,

@@ -360,23 +360,23 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetName: 'serializeMarkdown',
   },
   '@platejs/excalidraw#BaseExcalidrawPlugin': {
-    targetModule: 'platejs/board',
+    targetModule: 'platejs/labs/board',
     targetName: 'BoardPlugin',
   },
   '@platejs/excalidraw/react#ExcalidrawPlugin': {
-    targetModule: 'platejs/board/react',
+    targetModule: 'platejs/labs/board/react',
     targetName: 'BoardPlugin',
   },
   '@platejs/find-replace#FindReplacePlugin': {
-    targetModule: 'platejs/find',
+    targetModule: 'platejs',
     targetName: 'FindPlugin',
   },
   '@platejs/layout#BaseColumnPlugin': {
-    targetModule: 'platejs/column',
+    targetModule: 'platejs',
     targetName: 'ColumnGroupPlugin',
   },
   '@platejs/layout/react#ColumnPlugin': {
-    targetModule: 'platejs/column',
+    targetModule: 'platejs',
     targetName: 'ColumnGroupPlugin',
   },
   '@platejs/suggestion#BaseSuggestionPlugin': {
@@ -396,11 +396,11 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetName: 'jsx',
   },
   '@platejs/toggle#BaseTogglePlugin': {
-    targetModule: 'platejs/details',
+    targetModule: 'platejs',
     targetName: 'DetailsPlugin',
   },
   '@platejs/toggle/react#TogglePlugin': {
-    targetModule: 'platejs/details',
+    targetModule: 'platejs',
     targetName: 'DetailsPlugin',
   },
   '@platejs/yjs#BaseYjsPlugin': {

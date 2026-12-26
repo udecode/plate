@@ -15,7 +15,7 @@ import type {
   MigratedRecordColumnKind,
   MigratedRecordTable,
   MigrationInputEntry,
-} from 'platejs/workspace/migrator';
+} from 'platejs/labs/workspace/migrator';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';

@@ -12,12 +12,12 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/sync.tsbuildinfo"
   },
   "exclude": [
-    "../src/sync/local/index.*",
     "../src/sync/e2ee/**/*",
+    "../src/sync/server/**/*",
     "../src/sync/cloudflare/**/*",
+    "../src/sync/local/index.*",
     "../src/sync/postgres/**/*",
     "../src/sync/server/index.*",
-    "../src/sync/server/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

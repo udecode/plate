@@ -8,14 +8,14 @@ import {
   SearchIcon,
 } from 'lucide-react';
 import { recordGet, recordPatch } from 'platejs';
-import { createEditor, EditorRoot } from 'platejs/react';
 import {
   createPlateDocProjection,
   createWorkspace,
   type DocId,
   type WorkspaceDelta,
-} from 'platejs/workspace';
-import { createWorkspaceQueryStore } from 'platejs/workspace/query';
+} from 'platejs/labs/workspace';
+import { createWorkspaceQueryStore } from 'platejs/labs/workspace/query';
+import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

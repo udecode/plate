@@ -59,8 +59,17 @@ const editor = useCreateEditor({
 Use the headless feature for search and replacement without the copied bar:
 
 ```ts
-import { createEditor, getPluginStore } from 'platejs';
-import { FindPlugin, findGetMatches, findMove, findReplace, findReplaceAll, findSearch, findSelect } from 'platejs/find';
+import {
+  createEditor,
+  findGetMatches,
+  findMove,
+  FindPlugin,
+  findReplace,
+  findReplaceAll,
+  findSearch,
+  findSelect,
+  getPluginStore,
+} from 'platejs';
 
 const editor = createEditor({ plugins: [FindPlugin] });
 findSearch(editor, 'example', { caseSensitive: true, wholeWord: true });
@@ -178,22 +187,23 @@ In the copied `FindKit` configuration, add `beforeEditable: FindButton` alongsid
 
 `open(queryOrOptions?)` opens and focuses this view's bar (accepting a query string or `{ query?, replace? }`). `close()` selects the active match when writable, closes this view's bar, clears the shared query, and returns focus to the active match's root view (or the originating editable when no match is active). Typing stays local until the bar applies its deferred query, and Replace flushes any pending draft before mutating the document.
 
-Search controls call standalone helpers from `platejs/find` (`findSearch`, `findMove`, `findReplace`, `findReplaceAll`, `findMatches`). Controls that display results can subscribe with `usePluginStore(FindPlugin, 'count')`, `'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
+Search controls call standalone helpers from `platejs` (`findSearch`, `findMove`, `findReplace`, `findReplaceAll`, `findMatches`). Controls that display results can subscribe with `usePluginStore(FindPlugin, 'count')`, `'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
 
 ## Search cursors, controllers, and decorations
 
-Import `platejs/find` directly for compiled search queries, stateless node matching, stateful match cursors, reactive controllers, and decoration sources without installing `FindKit`:
+Import `platejs` directly for compiled search queries, stateless node matching, stateful match cursors, reactive controllers, and decoration sources without installing `FindKit`:
 
 ```ts
-import { createEditor, valueGet } from 'platejs';
 import {
   compileSearchQuery,
+  createEditor,
   createSearchController,
   createSearchCursor,
   createSearchDecorationSource,
   matchNodes,
   revealSearchMatch,
-} from 'platejs/find';
+  valueGet,
+} from 'platejs';
 
 const editor = createEditor({
   initialValue: [

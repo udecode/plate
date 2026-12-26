@@ -1,5 +1,5 @@
 import type { EditorDocumentValue } from 'platejs';
-import type { TemplateMergeRow } from 'platejs/template';
+import type { TemplateMergeRow } from 'platejs/labs/template';
 
 import type { TemplateSourceExtraction } from '@/registry/components/editor/template';
 

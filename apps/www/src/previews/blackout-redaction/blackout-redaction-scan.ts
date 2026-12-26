@@ -4,7 +4,7 @@ import {
   nodeText,
   nodeTexts,
 } from 'platejs';
-import { scanMigrationDlpMatches } from 'platejs/workspace/migrator';
+import { scanMigrationDlpMatches } from 'platejs/labs/workspace/migrator';
 
 import {
   type BlackoutSpan,

@@ -1,7 +1,7 @@
 'use client';
 
+import type { DocId } from 'platejs/labs/workspace';
 import type { Editor } from 'platejs/react';
-import type { DocId } from 'platejs/workspace';
 import * as React from 'react';
 
 import {

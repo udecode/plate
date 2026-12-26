@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { DetailsPlugin, DetailsSummaryPlugin } from 'platejs/details';
+import { DetailsPlugin, DetailsSummaryPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { headingVariants } from '@/registry/components/editor/basic-blocks-spec';

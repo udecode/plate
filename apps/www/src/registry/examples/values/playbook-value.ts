@@ -1,7 +1,7 @@
 import type { Value } from 'platejs';
 import type { AuthoredMark } from 'platejs/authored';
 import type { SavedComments } from 'platejs/comments';
-import type { ClausePlaybook } from 'platejs/playbook';
+import type { ClausePlaybook } from 'platejs/labs/playbook';
 
 const PLAYBOOK_VERSION = '2.4.0';
 

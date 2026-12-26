@@ -17,28 +17,28 @@ import {
 } from 'lucide-react';
 import {
   BoldRules,
-  CodeRules,
+  childrenGet,
   codeIsActive,
+  CodeRules,
   codeToggle,
   type Descendant,
+  focusEditor,
+  isElementNode,
   ItalicRules,
-  StrikethroughRules,
+  keymap,
+  MentionPlugin,
+  pointsStart,
+  provide,
+  selectionSet,
+  slotFacet,
   strikethroughIsActive,
+  StrikethroughRules,
   strikethroughToggle,
   type Value,
-  isElementNode,
-  childrenGet,
-  focusEditor,
-  pointsStart,
-  selectionSet,
   valueReplace,
-  provide,
-  slotFacet,
-  keymap,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { HtmlPlugin } from 'platejs/html';
-import { MentionPlugin } from 'platejs/mention';
 import {
   BoldPlugin,
   CodePlugin,

@@ -3,7 +3,7 @@ import {
   type BibliographyEntry,
   type GroundingCorpus,
   parseBibTeX,
-} from 'platejs/citations';
+} from 'platejs/labs/citations';
 
 export type CitationSourceDocument = Readonly<{
   blocks: ReadonlyArray<

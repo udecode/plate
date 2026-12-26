@@ -5,6 +5,7 @@ import {
   type Anchor,
   type Editor,
   focusEditor,
+  mentionInsert,
   pointsEnd,
   type Range,
   rangeStart,
@@ -17,12 +18,11 @@ import {
 } from 'platejs';
 import { isCurrencySkillQuery } from 'platejs/ai/prompt';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { isLiveMarkdownCodeContext } from 'platejs/markdown/live';
-import { mentionInsert } from 'platejs/mention';
 import {
   defaultParseValue,
   defaultSerializeValue,
-} from 'platejs/prompt-editor';
+} from 'platejs/labs/prompt-editor';
+import { isLiveMarkdownCodeContext } from 'platejs/markdown';
 import {
   type ComboboxCompletion,
   type EditableSiblingProps,

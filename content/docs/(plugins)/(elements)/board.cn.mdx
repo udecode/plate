@@ -113,7 +113,7 @@ export function BoardElement(props: EditorElementProps<typeof BoardPlugin>) {
 要自己做一行，把它渲染在 `toolbar` 中，从 `styles` 读取样式，用 `setStyle` 写入。没有目标接受的样式在 `styles` 中没有对应项，因此这一行会隐藏。在这一行上阻止按下的默认行为，正在编辑的图形就能保留光标：
 
 ```tsx
-import { useBoardActions, useBoardView } from 'platejs/board/react';
+import { useBoardActions, useBoardView } from 'platejs/labs/board/react';
 
 const SIZES = ['s', 'm', 'l', 'xl'] as const;
 
@@ -183,7 +183,7 @@ const editor = createEditor({
 要用代码添加图片，把图片元素作为图形唯一的子节点传入。除非 `width` 和 `height` 另有指定，图形大小为 320 × 240。
 
 ```ts
-import { BoardImagePlugin, boardImageInsert } from 'platejs/board';
+import { BoardImagePlugin, boardImageInsert } from 'platejs/labs/board';
 
 editor.update((tx) => {
   boardImageInsert(tx, {
@@ -316,7 +316,7 @@ import {
   BoardPlugin,
   BoardStrokePlugin,
   BoardTextPlugin,
-} from 'platejs/board/react';
+} from 'platejs/labs/board/react';
 import { createEditor, nodeView } from 'platejs/react';
 
 import {
@@ -468,7 +468,7 @@ import {
   BoardArrowPlugin,
   BoardGeoPlugin,
   BoardNotePlugin,
-  BoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/board';
+  BoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/labs/board';
 
 editor.update((tx) => {
   const board = boardInsert(tx, { height: 480 }, { at: [1] });
@@ -524,7 +524,7 @@ import {
   BoardNotePlugin,
   BoardPlugin,
   defineBoardShape,
-} from 'platejs/board';
+} from 'platejs/labs/board';
 
 const BaseCardPlugin = defineBoardShape('card', {
   properties: { status: property.enum(['todo', 'doing', 'done'], { default: 'todo' }) },

@@ -4,7 +4,7 @@ import {
   type SmartChipProviderId,
   isValidSmartChipAppearance,
   parseSmartChipUrl,
-} from 'platejs/smart-chip';
+} from 'platejs/labs/smart-chip';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { BaseSmartChipPlugin } from './smart-chip-plugin';

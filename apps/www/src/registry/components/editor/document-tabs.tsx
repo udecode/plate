@@ -19,23 +19,15 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue, Value } from 'platejs';
-import { valueGet, hasPlugin, provide, slotFacet } from 'platejs';
-import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
 import {
-  PaginationContent,
-  PaginationPlugin,
-  usePageLayout,
-} from 'platejs/pagination/react';
-import {
-  PlateView,
-  type WrapContentProps,
-  useEditorSelector,
-  useModelEditor,
-  useRootEditor,
-} from 'platejs/react';
-import type { Heading } from 'platejs/toc';
-import { useTocActiveHeading, useTocHeadings } from 'platejs/toc/react';
+  type EditorDocumentValue,
+  hasPlugin,
+  type Heading,
+  provide,
+  slotFacet,
+  type Value,
+  valueGet,
+} from 'platejs';
 import {
   buildTabBundlePath,
   buildZipArchive,
@@ -56,7 +48,22 @@ import {
   resolveTabAncestry,
   rewriteCrossTabLinksInNodes,
   type TabBundleFile,
-} from 'platejs/workspace/document-tabs';
+} from 'platejs/labs/workspace/document-tabs';
+import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
+import {
+  PaginationContent,
+  PaginationPlugin,
+  usePageLayout,
+} from 'platejs/pagination/react';
+import {
+  PlateView,
+  useEditorSelector,
+  useModelEditor,
+  useRootEditor,
+  useTocActiveHeading,
+  useTocHeadings,
+  type WrapContentProps,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

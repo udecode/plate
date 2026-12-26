@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 
-import type { EditorSchemaContract } from 'platejs/compiler';
+import type { EditorSchemaContract } from 'platejs/labs/compiler';
 
 import {
   acquireArtifactRecoveryGates,

@@ -4,14 +4,21 @@ import { cn } from 'cn';
 import { createFilesClient } from 'files-sdk/client';
 import { AudioLines, FileUp, Film, ImageIcon, LinkIcon } from 'lucide-react';
 import {
-  isElementNode,
   focusEditor,
+  hasPlugin,
   indicateEditorDrag,
+  isElementNode,
   nodesGet,
   nodesSet,
   nodesUnset,
-  hasPlugin,
   pluginElementType,
+  uploadCancel,
+  type UploadFailure,
+  uploadFitsAfter,
+  type UploadKind,
+  UploadPlugin,
+  uploadRetry,
+  uploadSubmit,
 } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
 import {
@@ -33,15 +40,6 @@ import {
   type EditorElementProps,
   nodeView,
 } from 'platejs/react';
-import {
-  type UploadFailure,
-  type UploadKind,
-  UploadPlugin,
-  uploadCancel,
-  uploadFitsAfter,
-  uploadRetry,
-  uploadSubmit,
-} from 'platejs/upload';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { useFilePicker } from 'use-file-picker';
@@ -341,7 +339,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     focusEditor(editor);
   };
 
-  // Native listeners run on the slot before Plite's editor-root drag/drop listeners,
+  // Native listeners run on the slot before Plate's editor-root drag/drop listeners,
   // so dropping files onto an idle or failed draft fills it in place instead of inserting a sibling.
   React.useEffect(() => {
     const slot = slotRef.current;

@@ -14,11 +14,11 @@ import {
   parseDocId,
   type Workspace,
   type WorkspaceBranch,
-} from 'platejs/workspace';
+} from 'platejs/labs/workspace';
 import type {
   BranchReviewComment,
   BranchWriteSetPolicy,
-} from 'platejs/workspace/branch-inbox';
+} from 'platejs/labs/workspace/branch-inbox';
 
 type BlockLines = ReadonlyArray<readonly [string, string]>;
 

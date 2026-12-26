@@ -3,7 +3,7 @@
 import { LockIcon, ShieldCheckIcon } from 'lucide-react';
 import type { Descendant, Value } from 'platejs';
 import { valueReplace } from 'platejs';
-import { createAudioButtonNode } from 'platejs/doc-audio';
+import { createAudioButtonNode } from 'platejs/labs/doc-audio';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 

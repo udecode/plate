@@ -3,8 +3,8 @@
 import { cn } from 'cn';
 import { ScissorsIcon, Table2Icon, Trash2Icon, XIcon } from 'lucide-react';
 import type { Editor } from 'platejs';
-import type { InkBox } from 'platejs/ink';
-import { inkMeasureAnchor } from 'platejs/ink/react';
+import type { InkBox } from 'platejs/labs/ink';
+import { inkMeasureAnchor } from 'platejs/labs/ink/react';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 

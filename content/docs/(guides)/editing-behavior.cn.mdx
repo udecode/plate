@@ -88,9 +88,8 @@ export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provid
 对于需要在退出前插入软换行的容器类块，使用 `lineBreak` 和 `deleteExit`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { CalloutPlugin } from 'platejs/callout';
+import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
 import { withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
 
 export const AppCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { break: {
       default: 'lineBreak',
@@ -171,9 +170,8 @@ export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provid
 对于拥有布局、子节点或包装器的结构化节点，保持 `removeEmpty: false`。表格、行、单元格、列和提示框不应因为合并跨越其边界而消失。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { CalloutPlugin } from 'platejs/callout';
+import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
 import { withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
 
 export const StableCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { merge: {
       removeEmpty: false,

@@ -91,14 +91,13 @@ npm install platejs
 在插件的 `afterEditable` 插槽中挂载弹出框：
 
 ```tsx
-import { MentionPlugin } from 'platejs/mention';
+import { MentionPlugin, provide, slotFacet } from 'platejs';
 import { createEditor, nodeView } from 'platejs/react';
 
 import {
   MentionCombobox,
   MentionElement,
 } from '@/components/editor/mention';
-import { provide, slotFacet } from 'platejs';
 
 export const editor = createEditor({
   plugins: [

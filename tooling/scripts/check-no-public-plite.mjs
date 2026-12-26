@@ -70,11 +70,6 @@ export const isExcludedPublicPliteFile = (rawFile) => {
   return false;
 };
 
-const isCommentLine = (trimmed) =>
-  trimmed.startsWith('//') ||
-  trimmed.startsWith('*') ||
-  trimmed.startsWith('/*');
-
 export const scanPublicPliteText = (rawFile, source) => {
   const file = normalizeRelPath(rawFile);
   if (isExcludedPublicPliteFile(file)) return [];
@@ -89,16 +84,12 @@ export const scanPublicPliteText = (rawFile, source) => {
     });
   }
 
-  // Registry component files owned by parallel tracks still have internal
-  // comments mentioning Plite; block all runtime/JSX/string/import leaks now.
-  const skipCommentLines = file.startsWith('apps/www/src/registry/');
   const allowNeverPlitejsWarning = file === 'skills/plate/SKILL.md';
   const lines = source.split(/\r?\n/u);
 
   for (let index = 0; index < lines.length; index += 1) {
     const lineText = lines[index];
     const trimmed = lineText.trim();
-    if (skipCommentLines && isCommentLine(trimmed)) continue;
     if (allowNeverPlitejsWarning && SKILL_WARNING_RE.test(lineText)) continue;
 
     if (PUBLIC_PLITE_LEAK_RE.test(lineText)) {

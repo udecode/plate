@@ -2,14 +2,13 @@
 
 import { cn } from 'cn';
 import { ArrowDownToLineIcon, Columns2Icon, FileTextIcon } from 'lucide-react';
-import { provide, slotFacet } from 'platejs';
+import { MentionPlugin, provide, slotFacet } from 'platejs';
 import {
   type BuildingBlockDefinition,
   BUILTIN_BUILDING_BLOCKS,
   FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
   type FormatComposerDockMode,
-} from 'platejs/format-blocks';
-import { MentionPlugin } from 'platejs/mention';
+} from 'platejs/labs/format-blocks';
 import {
   type EditableSiblingProps,
   EditorRoot,

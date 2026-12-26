@@ -7,7 +7,7 @@ import type {
   RowAutomationRunStatus,
   RowButtonDefinition,
   RowScalarValue,
-} from 'platejs/database/automations';
+} from 'platejs/labs/database/automations';
 
 export type RowAutomationColumnDef = Readonly<{
   key: string;

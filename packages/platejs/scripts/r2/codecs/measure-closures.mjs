@@ -179,7 +179,7 @@ export { HtmlPlugin } from 'platejs/html';
 `;
 
 const MATH_BROWSER_SRC = `
-export * from 'platejs/math';
+export * from 'platejs';
 `;
 
 const DATABASE_BROWSER_SRC = `

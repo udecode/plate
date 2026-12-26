@@ -24,11 +24,11 @@ import {
   EditorElement,
   type EditorElementProps,
   EditorRoot,
+  nodeView,
+  TabbablePlugin,
   useCreateEditor,
   useEditorSelector,
-  nodeView,
 } from 'platejs/react';
-import { TabbablePlugin } from 'platejs/tabbable/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

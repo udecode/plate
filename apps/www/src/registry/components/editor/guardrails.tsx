@@ -49,7 +49,7 @@ import {
   type DiagnosticAnalyzer,
   type DiagnosticBatchActionOutcome,
   type DiagnosticStore,
-} from 'platejs/diagnostics';
+} from 'platejs/labs/diagnostics';
 import {
   type CompiledGuardrailRule,
   type CompiledGuardrailRulepack,
@@ -62,7 +62,7 @@ import {
   type GuardrailDocumentViolation,
   type GuardrailFix,
   type GuardrailRulepack,
-} from 'platejs/guardrails';
+} from 'platejs/labs/guardrails';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,

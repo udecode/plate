@@ -1,4 +1,4 @@
-import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column';
+import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import type * as React from 'react';
 

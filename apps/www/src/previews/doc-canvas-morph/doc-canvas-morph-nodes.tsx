@@ -13,7 +13,7 @@ import {
   BoardSurface,
   useBoardActions,
   useBoardView,
-} from 'platejs/board/react';
+} from 'platejs/labs/board/react';
 import {
   EditorElement,
   type EditorElementProps,

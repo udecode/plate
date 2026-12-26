@@ -233,7 +233,7 @@ Hello [Jane Smith](mention:user_123).
 - `markdownFormat` 控制 `ReferencePlugin` 的序列化格式：默认值 `'ref'` 输出 `[display](ref:...)`，`'wikilink'` 输出 `[[...]]` 或 `![[...]]`。
 
 ```ts
-import { ReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin } from 'platejs/labs/reference';
 
 const WikilinkReferencePlugin = ReferencePlugin.configure({
   initialState: { markdownFormat: 'wikilink' },
@@ -425,7 +425,7 @@ import {
   parseMarkdownWithSpans,
   serializeMarkdownPreservingSpans,
 } from 'platejs/markdown';
-import { ReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin } from 'platejs/labs/reference';
 
 const plugins = [
   HeadingPlugin,

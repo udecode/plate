@@ -11,7 +11,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import { undo } from 'platejs';
-import type { LiveBlockPatch } from 'platejs/explainer';
+import type { LiveBlockPatch } from 'platejs/labs/explainer';
 import {
   EditorRoot,
   useCreateEditor,

@@ -257,7 +257,7 @@ const BookPaginationContent = (
   />
 );
 
-// Intrinsic HTML tags keep all 2,277 blocks on Plite's native BlockFlow path
+// Intrinsic HTML tags keep all 2,277 blocks on Plate's native BlockFlow path
 // (zero React element fibers per paragraph/heading/blockquote).
 const BOOK_PLUGINS = [
   ParagraphPlugin,

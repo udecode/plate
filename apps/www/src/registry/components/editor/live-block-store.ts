@@ -20,7 +20,7 @@ import {
   type ResolveExplainerBindingsResult,
   resolveExplainerRecordBindings,
   sanitizeStatePath,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 import { HistoryPlugin } from 'platejs/react';
 import * as React from 'react';
 
@@ -131,7 +131,7 @@ const toCellText = (value: unknown, step?: number, precision?: number) =>
 
 /**
  * Create the json-render `StateStore` for one live block. Writes land as
- * flattened JSON Pointer keys on the block's Plite record in one
+ * flattened JSON Pointer keys on the block's Plate record in one
  * `editor.update`, so every gesture is a single undo step. Paths bound to
  * `$record` cells read the document's tables and write back to them.
  */

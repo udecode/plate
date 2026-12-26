@@ -25,13 +25,13 @@ import {
   type InkSample,
   inkAdd,
   inkMarks,
-} from 'platejs/ink';
-import type { InkAnchoredSample } from 'platejs/ink/react';
+} from 'platejs/labs/ink';
 import {
-  inkSetTool,
   inkAddAnchoredMark,
+  type InkAnchoredSample,
   inkMeasureAnchor,
-} from 'platejs/ink/react';
+  inkSetTool,
+} from 'platejs/labs/ink/react';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 

@@ -6,16 +6,20 @@ import {
   FileTextIcon,
   PlusIcon,
 } from 'lucide-react';
-import { createEditor, EditorRoot } from 'platejs/react';
-import { type DocId, createWorkspace, parseDocId } from 'platejs/workspace';
-import { createWorkspaceQueryStore } from 'platejs/workspace/query';
+import {
+  type DocId,
+  createWorkspace,
+  parseDocId,
+} from 'platejs/labs/workspace';
+import { createWorkspaceQueryStore } from 'platejs/labs/workspace/query';
 import {
   type SupertagDocumentRecord,
   type SupertagScalarValue,
   type WorkspaceButtonDefinition,
   parseSupertagBaseYaml,
   planWorkspaceButtonExecution,
-} from 'platejs/workspace/supertags';
+} from 'platejs/labs/workspace/supertags';
+import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
 import {

@@ -16,12 +16,15 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { focusEditor, nodesUnset, selectionGet, SetNodes } from 'platejs';
 import {
   type CalloutAction,
   type CalloutElement as CalloutNode,
   CalloutPlugin,
-} from 'platejs/callout';
+  focusEditor,
+  nodesUnset,
+  selectionGet,
+  SetNodes,
+} from 'platejs';
 import {
   type EditorElementProps,
   EditorElement,

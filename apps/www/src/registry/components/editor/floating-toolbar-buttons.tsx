@@ -35,36 +35,39 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import {
-  type ElementNode,
-  type NodeKey,
-  type NodeSelection,
-  isElementNode,
-  isTextNode,
-  pathNext,
-  rangeIsCollapsed,
-  rangeIsExpanded,
-  selectionNodes,
   blocksDuplicate,
   blocksInsert,
   blurEditor,
   cutClipboard,
+  type ElementNode,
   focusEditor,
+  hasPlugin,
   InsertText,
   isEditorViewing,
+  isElementNode,
+  isTextNode,
+  MentionPlugin,
+  type NodeKey,
+  type NodeSelection,
   nodesGet,
   nodesPath,
+  pathNext,
+  pluginShortcuts,
+  provide,
+  rangeIsCollapsed,
+  rangeIsExpanded,
+  RemoveNodes,
   selectionCollapse,
   selectionGet,
   selectionNodeEntries,
+  selectionNodes,
+  slotFacet,
   textString,
   transferCheck,
   transferMove,
   transferNodes,
-  RemoveNodes,
-  hasPlugin,
-  pluginShortcuts,
-  provide,
-  slotFacet,
+  UploadPlugin,
+  uploadSubmit,
 } from 'platejs';
 import { AIPlugin, aiShow } from 'platejs/ai/react';
 import { authoredSetView, authoredView } from 'platejs/authored';
@@ -86,7 +89,6 @@ import {
   unlockNodes,
 } from 'platejs/lock';
 import { ImagePlugin } from 'platejs/media';
-import { MentionPlugin } from 'platejs/mention';
 import {
   BoldPlugin,
   CodePlugin,
@@ -115,7 +117,6 @@ import {
   textAlignClear,
   textAlignSet,
 } from 'platejs/react';
-import { UploadPlugin, uploadSubmit } from 'platejs/upload';
 import * as React from 'react';
 
 import {

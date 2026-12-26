@@ -57,7 +57,7 @@ import {
   planAudioOverviewScript,
   sanitizeAudioButtonProps,
   summarizeSpeechBlocks,
-} from 'platejs/doc-audio';
+} from 'platejs/labs/doc-audio';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type Editor,
@@ -1446,7 +1446,7 @@ const VOICE_QUICK_PHRASES = [
 ] as const;
 
 /**
- * Continuous Voice Typing control backed by Plite's `openSpeculativeLane` so
+ * Continuous Voice Typing control backed by Plate's `openSpeculativeLane` so
  * interim dictation hypotheses paint inline with zero undo or sync churn, then
  * commit once on finalization with lock and AuthoredPlugin guards. Status and
  * typed commands live in an anchored popover, so the toolbar never changes width.

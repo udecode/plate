@@ -13,12 +13,6 @@ import {
 import type { EditorDocumentValue } from 'platejs';
 import { recordGet } from 'platejs';
 import {
-  type EditorElementProps,
-  EditorElement,
-  useEditorReadOnly,
-  nodeView,
-} from 'platejs/react';
-import {
   type ResolvedSupertagField,
   type SupertagBaseViewSpec,
   type SupertagDocumentRecord,
@@ -39,7 +33,13 @@ import {
   SUPERTAG_PROPS_RECORD_SET,
   SUPERTAG_TAGS_RECORD_KEY,
   SUPERTAG_TAGS_RECORD_SET,
-} from 'platejs/workspace/supertags';
+} from 'platejs/labs/workspace/supertags';
+import {
+  type EditorElementProps,
+  EditorElement,
+  useEditorReadOnly,
+  nodeView,
+} from 'platejs/react';
 import * as React from 'react';
 
 import {

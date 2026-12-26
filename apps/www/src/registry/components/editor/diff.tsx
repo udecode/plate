@@ -3265,7 +3265,7 @@ const createSplitDiffHighlight = () => {
   };
 
   // Unpaired Split blocks and unchanged Unified blocks return `undefined`,
-  // keeping Plite's own code rendering.
+  // keeping Plate's own code rendering.
   const wrapDiffCode: RenderNodeWrapper = ({ editor, element, renderPath }) => {
     if (!comparison || !hasPlugin(editor, AuthoredPlugin)) return undefined;
 
@@ -3306,7 +3306,7 @@ const createSplitDiffHighlight = () => {
 
     if (!renderRows) return undefined;
 
-    // The rows replace Plite's text leaves, so a coverage boundary declares
+    // The rows replace Plate's text leaves, so a coverage boundary declares
     // the code text as intentionally unmounted; copying reads the model.
     return (props) =>
       props.slots.contentBoundary({
@@ -4048,7 +4048,7 @@ const foldRunsOf = (rows: readonly FoldRow[], context: number) => {
   return runs;
 };
 
-// Folded blocks stay in Plite's DOM and only gain an attribute: the first
+// Folded blocks stay in Plate's DOM and only gain an attribute: the first
 // block of a run keeps a short invisible slot under its fold button, and the
 // rest are hidden.
 const applyFolds = (

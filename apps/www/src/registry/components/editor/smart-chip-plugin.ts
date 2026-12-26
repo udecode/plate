@@ -41,13 +41,13 @@ import {
   hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
-import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type SmartChipAppearance,
   isCanonicalSmartChipUrl,
   isValidSmartChipAppearance,
   parseSmartChipUrl,
-} from 'platejs/smart-chip';
+} from 'platejs/labs/smart-chip';
+import { LockPlugin, isLocked } from 'platejs/lock';
 
 export const SMART_CHIP_TYPE = 'smartChip' as const;
 

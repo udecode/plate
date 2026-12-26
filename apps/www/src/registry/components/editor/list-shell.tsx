@@ -1,22 +1,22 @@
 import { cn } from 'cn';
 import {
+  DetailsPlugin,
   type Editor,
   type ElementNode,
-  ListPlugin,
-  type ListType,
-  type Path,
-  PLUGINS,
   hasPlugin,
   injectFacet,
   listMarker,
+  ListPlugin,
+  type ListType,
+  type Path,
   pluginElementType,
+  PLUGINS,
   provide,
   slotFacet,
+  UploadPlugin,
 } from 'platejs';
-import { DetailsPlugin } from 'platejs/details';
 import { ImagePlugin } from 'platejs/media';
 import type { RenderStaticNodeWrapper } from 'platejs/static';
-import { UploadPlugin } from 'platejs/upload';
 import type * as React from 'react';
 
 import { BaseIndentKit } from './indent-config';

@@ -1,7 +1,10 @@
 'use client';
 
 import { hasPlugin, nodeKey } from 'platejs';
-import { BoardPlugin as CoreBoardPlugin, boardShapes } from 'platejs/board';
+import {
+  BoardPlugin as CoreBoardPlugin,
+  boardShapes,
+} from 'platejs/labs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -16,7 +19,7 @@ import {
   BoardSurface,
   BoardTextPlugin,
   useBoardView,
-} from 'platejs/board/react';
+} from 'platejs/labs/board/react';
 import {
   type EditorElementProps,
   useEditor,

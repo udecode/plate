@@ -356,7 +356,7 @@ See [Mention](/docs/mention#markdown).
 
 ### Wikilinks and embeds
 
-When `ReferencePlugin` from `platejs/reference` is installed, Markdown parses both `ref:` links and native Obsidian wikilinks and embeds:
+When `ReferencePlugin` from `platejs/labs/reference` is installed, Markdown parses both `ref:` links and native Obsidian wikilinks and embeds:
 
 ```md
 See [[Architecture]], [[Architecture|Spec]], [[Architecture#Storage]], and [[Architecture#^blk-1]].
@@ -369,7 +369,7 @@ Embed a target with ![[Architecture]] or ![[Architecture#Storage|Summary]].
 - `markdownFormat` controls serialization on `ReferencePlugin`: `'ref'` (default) writes `[display](ref:...)`, and `'wikilink'` writes `[[...]]` or `![[...]]`.
 
 ```ts
-import { ReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin } from 'platejs/labs/reference';
 
 const WikilinkReferencePlugin = ReferencePlugin.configure({
   initialState: { markdownFormat: 'wikilink' },
@@ -638,7 +638,7 @@ import {
   parseMarkdownWithSpans,
   serializeMarkdownPreservingSpans,
 } from 'platejs/markdown';
-import { ReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin } from 'platejs/labs/reference';
 
 const plugins = [
   HeadingPlugin,

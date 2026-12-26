@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import type { DropdownChipTone } from 'platejs/format-blocks';
+import type { DropdownChipTone } from 'platejs/labs/format-blocks';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import {

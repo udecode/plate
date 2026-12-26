@@ -20,6 +20,7 @@ import {
   TrailingBlockPlugin,
 } from 'platejs';
 import { authored } from 'platejs/authored';
+import { target } from 'platejs/core';
 import {
   BoardArrowPlugin,
   BoardFramePlugin,
@@ -27,8 +28,7 @@ import {
   BoardNotePlugin,
   BoardPlugin,
   BoardStrokePlugin,
-} from 'platejs/board';
-import { target } from 'platejs/core';
+} from 'platejs/labs/board';
 
 import { SHAPE_TYPES } from './stub-board-types.ts';
 

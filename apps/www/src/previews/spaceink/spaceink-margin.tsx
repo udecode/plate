@@ -1,7 +1,7 @@
 'use client';
 
 import { BookOpenIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
-import { type InkBox, inkRemove } from 'platejs/ink';
+import { type InkBox, inkRemove } from 'platejs/labs/ink';
 import { type RenderNodeWrapperProps, useEditor } from 'platejs/react';
 import * as React from 'react';
 

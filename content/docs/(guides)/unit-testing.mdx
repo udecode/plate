@@ -305,11 +305,11 @@ The built-in `editor`, `fragment`, `element`, and `text` tags construct nodes; `
 
 ## Schema-derived document generation
 
-Use `createEditorArbitrary` from `platejs/test` with a compiled `EditorSchemaContract` from `platejs/compiler` to generate deterministic, schema-valid documents for property tests without extra dependencies.
+Use `createEditorArbitrary` from `platejs/test` with a compiled `EditorSchemaContract` from `platejs/labs/compiler` to generate deterministic, schema-valid documents for property tests without extra dependencies.
 
 ```ts showLineNumbers
 import { BoldPlugin, ParagraphPlugin, createEditor } from 'platejs';
-import { compileEditor } from 'platejs/compiler';
+import { compileEditor } from 'platejs/labs/compiler';
 import { createEditorArbitrary } from 'platejs/test';
 
 const plugins = [ParagraphPlugin, BoldPlugin] as const;

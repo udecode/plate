@@ -47,8 +47,8 @@ import {
   extractDeckNodeText,
   projectDeck,
   selectDeckSlideRootIndices,
-} from 'platejs/deck';
-import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/ink/react';
+} from 'platejs/labs/deck';
+import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/labs/ink/react';
 import { useEditorSelector, useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 

@@ -61,3 +61,14 @@ export {
   type EditorEffectType,
 } from '../../core/editor-state';
 export { createView } from '../../core/public';
+export * from '../../features/callout';
+export * from '../../features/column';
+export * from '../../features/date';
+export * from '../../features/details';
+export * from '../../features/find';
+export * from '../../features/footnote';
+export * from '../../features/math';
+export * from '../../features/mention';
+export * from '../../features/non-printing';
+export * from '../../features/toc';
+export * from '../../features/upload';

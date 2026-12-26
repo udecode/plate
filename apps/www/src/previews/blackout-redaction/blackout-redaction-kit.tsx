@@ -17,7 +17,7 @@ import {
   type Value,
   valueGet,
 } from 'platejs';
-import { InkContent, InkPlugin } from 'platejs/ink/react';
+import { InkContent, InkPlugin } from 'platejs/labs/ink/react';
 import {
   EditorLeaf,
   type EditorLeafProps,

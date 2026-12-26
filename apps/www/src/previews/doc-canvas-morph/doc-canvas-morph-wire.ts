@@ -4,7 +4,7 @@ import {
   sanitizeSpecPatch,
   sanitizeStatePath,
   setLiveBlockStateByPath,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 import { z } from 'zod';
 
 import {

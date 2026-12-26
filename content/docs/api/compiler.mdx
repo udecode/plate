@@ -3,7 +3,7 @@ title: "Compiler"
 description: "Compile plugin schemas, read and diff serialized schema contracts, and summarize document structure."
 ---
 
-`platejs/compiler` provides zero-React schema compilation, serialized `EditorSchemaContract` reading and diffing, and compact document intermediate representation summaries for build tools, CI checks, and storage migrations.
+`platejs/labs/compiler` provides zero-React schema compilation, serialized `EditorSchemaContract` reading and diffing, and compact document intermediate representation summaries for build tools, CI checks, and storage migrations.
 
 ## Install
 
@@ -17,7 +17,7 @@ Use `compileEditor` to compile a plugin list and optional schema configuration i
 
 ```ts
 import { ParagraphPlugin } from "platejs";
-import { compileEditor } from "platejs/compiler";
+import { compileEditor } from "platejs/labs/compiler";
 
 const compiled = compileEditor({
   plugins: [ParagraphPlugin],
@@ -43,7 +43,7 @@ const editor = compiled.create([
 Use `readEditorSchemaContract` to extract a contract from a plugin array or read a serialized `EditorSchemaContract` JSON payload.
 
 ```ts
-import { readEditorSchemaContract } from "platejs/compiler";
+import { readEditorSchemaContract } from "platejs/labs/compiler";
 
 export function loadContract(storedPayload: unknown) {
   const contract = readEditorSchemaContract(storedPayload);
@@ -66,7 +66,7 @@ Use `diffEditorSchemaContracts` to compare a previous `EditorSchemaContract` aga
 import {
   type EditorSchemaContract,
   diffEditorSchemaContracts,
-} from "platejs/compiler";
+} from "platejs/labs/compiler";
 
 export function checkSchemaDiff(
   previousContract: EditorSchemaContract,
@@ -89,7 +89,7 @@ export function checkSchemaDiff(
 Use `compileDocumentIR` to inspect a document's block count, sorted element types, and total text length without creating an editor instance.
 
 ```ts
-import { compileDocumentIR } from "platejs/compiler";
+import { compileDocumentIR } from "platejs/labs/compiler";
 
 const ir = compileDocumentIR([
   { type: "paragraph", children: [{ text: "Hello from Plate." }] },
@@ -105,7 +105,7 @@ const ir = compileDocumentIR([
 
 ## Exports
 
-<ApiReference entrypoint="platejs/compiler" runtimeOnly />
+<ApiReference entrypoint="platejs/labs/compiler" runtimeOnly />
 
 ### Exported types
 

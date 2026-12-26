@@ -4,7 +4,7 @@ import type {
   RowAutomationRow,
   RowAutomationRule,
   RowButtonDefinition,
-} from 'platejs/database/automations';
+} from 'platejs/labs/database/automations';
 
 import {
   type RowAutomationColumnDef,

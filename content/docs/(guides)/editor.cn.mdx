@@ -491,7 +491,7 @@ cat document.json | pnpm exec plate migrate run --entry src/editor.ts --stdin
 
 ```ts title="scripts/compile-editor.ts" showLineNumbers
 import { writeFileSync } from "node:fs";
-import { compileEditor } from "platejs/compiler";
+import { compileEditor } from "platejs/labs/compiler";
 
 import { EditorKit, EditorSchema } from "../src/editor";
 

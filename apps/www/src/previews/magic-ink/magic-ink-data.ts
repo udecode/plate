@@ -3,6 +3,7 @@ import {
   decorationFacet,
   definePlugin,
   type Descendant,
+  findTextMatches,
   isTextNode,
   type Path,
   pluginStoreFacet,
@@ -10,8 +11,7 @@ import {
   type StateStore,
   type Value,
 } from 'platejs';
-import { findTextMatches } from 'platejs/find';
-import type { InkBrush } from 'platejs/ink';
+import type { InkBrush } from 'platejs/labs/ink';
 
 export const MAGIC_INK_COLOR = '#7c3aed';
 export const PASSIVE_INK_BRUSH: InkBrush = {

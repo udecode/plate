@@ -48,7 +48,7 @@ import {
   FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
   sanitizeBuildingBlockNodes,
   scanTransferOutputForExemplarBleed,
-} from 'platejs/format-blocks';
+} from 'platejs/labs/format-blocks';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 

@@ -16,17 +16,20 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
-  type ElementNode,
-  type NodeKey,
-  isElementNode,
-  nodeText,
   blocksDuplicate,
   blurEditor,
+  CalloutPlugin,
   childrenGet,
   cutClipboard,
+  type ElementNode,
   focusEditor,
+  FootnoteDefinitionPlugin,
   getEditorRootElement,
+  hasPlugin,
   indicateEditorDrag,
+  isElementNode,
+  keymap,
+  type NodeKey,
   nodesAbove,
   nodesBlock,
   nodesById,
@@ -34,24 +37,22 @@ import {
   nodesParent,
   nodesPath,
   nodesSet,
+  nodeText,
+  pluginElementType,
+  pluginShortcuts,
+  provide,
+  RemoveNodes,
   resolveDOMNode,
   resolveEditorDragTarget,
   resolveWindow,
   selectionGet,
   selectionNodeEntries,
   selectionNodeMode,
+  slotFacet,
   transferCheck,
   transferMove,
   transferNodes,
-  RemoveNodes,
-  hasPlugin,
-  pluginElementType,
-  pluginShortcuts,
-  keymap,
-  provide,
-  slotFacet,
 } from 'platejs';
-import { CalloutPlugin } from 'platejs/callout';
 import {
   DndPlugin as CoreDndPlugin,
   BLOCK_LINK_KEYS,
@@ -76,7 +77,6 @@ import {
   useDndDropIndicator,
 } from 'platejs/dnd/react';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { FootnoteDefinitionPlugin } from 'platejs/footnote';
 import {
   LockPlugin as CoreLockPlugin,
   isLocked,

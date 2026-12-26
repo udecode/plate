@@ -2,9 +2,8 @@
 
 import { cn } from 'cn';
 import { BookOpenCheck, Columns2, ShieldCheck } from 'lucide-react';
-import { BoldPlugin, ItalicPlugin, LinkPlugin } from 'platejs';
-import type { GroundingFinding } from 'platejs/citations';
-import { EquationPlugin } from 'platejs/math';
+import { BoldPlugin, EquationPlugin, ItalicPlugin, LinkPlugin } from 'platejs';
+import type { GroundingFinding } from 'platejs/labs/citations';
 import { EditorRoot, useCreateEditor, nodeView } from 'platejs/react';
 import * as React from 'react';
 

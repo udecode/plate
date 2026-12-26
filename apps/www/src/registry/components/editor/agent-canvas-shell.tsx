@@ -1,5 +1,11 @@
 import { cn } from 'cn';
 import {
+  evaluateBasesQuery,
+  evaluateLedgerTable,
+  ledgerEvaluationToRecords,
+  projectChartView,
+} from 'platejs/database/records';
+import {
   type BoardCanvasRect,
   type ChatTableColumnMeta,
   type InkSteerStroke,
@@ -10,13 +16,7 @@ import {
   extractMarkdownReplyBlocks,
   extractStreamedMarkdownTables,
   renderScreenshotSteerSvg,
-} from 'platejs/ai/canvas';
-import {
-  evaluateBasesQuery,
-  evaluateLedgerTable,
-  ledgerEvaluationToRecords,
-  projectChartView,
-} from 'platejs/database/records';
+} from 'platejs/labs/ai/canvas';
 
 import { RecordsChartSvg } from './records-shell';
 

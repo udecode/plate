@@ -2,15 +2,16 @@
 
 import { ListCollapseIcon } from 'lucide-react';
 import {
-  isElementNode,
+  DetailsPlugin,
+  detailsToggle,
   focusEditor,
+  hasPlugin,
+  isElementNode,
   nodesAbove,
   nodesBlocks,
-  selectionNodeEntries,
-  hasPlugin,
   pluginElementType,
+  selectionNodeEntries,
 } from 'platejs';
-import { DetailsPlugin, detailsToggle } from 'platejs/details';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 

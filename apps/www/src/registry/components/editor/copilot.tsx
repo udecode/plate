@@ -2,14 +2,14 @@
 
 import {
   type Descendant,
-  PLUGINS,
+  FootnotePlugin,
+  hasPlugin,
   isElementNode,
   isTextNode,
-  hasPlugin,
   pluginElementType,
+  PLUGINS,
 } from 'platejs';
 import { CopilotPlugin } from 'platejs/ai/react';
-import { FootnotePlugin } from 'platejs/footnote';
 import { useOptionalEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 

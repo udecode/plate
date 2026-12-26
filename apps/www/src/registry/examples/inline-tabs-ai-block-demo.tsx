@@ -1,9 +1,8 @@
 'use client';
 
 import { FileTextIcon, ShieldCheckIcon } from 'lucide-react';
-import { valueGet } from 'platejs';
+import { detailsSetOpen, valueGet } from 'platejs';
 import { useAuthoredGroups } from 'platejs/authored/react';
-import { detailsSetOpen } from 'platejs/details';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 

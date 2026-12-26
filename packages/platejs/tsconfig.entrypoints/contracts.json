@@ -23,13 +23,10 @@
       "path": "./html.json"
     },
     {
-      "path": "./ink-react.json"
+      "path": "./labs-ink-react.json"
     },
     {
       "path": "./markdown.json"
-    },
-    {
-      "path": "./mention.json"
     },
     {
       "path": "./migrations.json"

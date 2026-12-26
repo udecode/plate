@@ -1,17 +1,18 @@
 'use client';
 
 import {
-  type Editor as BaseEditor,
   childrenGet,
+  type Editor as BaseEditor,
   focusEditor,
   getPluginStore,
+  MentionPlugin,
   nodesBlock,
   nodesIsEmpty,
+  provide,
   rangeIsCollapsed,
   selectionGet,
   selectionIsAtBlockEnd,
   selectionIsCollapsed,
-  provide,
   slotFacet,
 } from 'platejs';
 import type { PromptEditorItem } from 'platejs/ai/prompt';
@@ -26,12 +27,6 @@ import {
 } from 'platejs/ai/react';
 import { HtmlPlugin } from 'platejs/html';
 import {
-  LiveMarkdownPlugin,
-  isLiveMarkdownCodeContext,
-  liveMarkdownSetMode,
-} from 'platejs/markdown/live';
-import { MentionPlugin } from 'platejs/mention';
-import {
   defaultParseValue,
   PromptEditorPlugin,
   promptEditorInsertCite,
@@ -42,7 +37,12 @@ import {
   promptEditorSubmit,
   promptEditorSyncValue,
   splitPromptMessageAtPoint,
-} from 'platejs/prompt-editor';
+} from 'platejs/labs/prompt-editor';
+import {
+  LiveMarkdownPlugin,
+  isLiveMarkdownCodeContext,
+  liveMarkdownSetMode,
+} from 'platejs/markdown';
 import {
   type Editor,
   getActiveCombobox,

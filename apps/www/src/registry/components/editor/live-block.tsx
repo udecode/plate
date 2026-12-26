@@ -21,7 +21,7 @@ import {
   LIVE_BLOCK_COMPUTED_FUNCTIONS,
   normalizeLiveBlockSpec,
   sanitizeExplainerBindings,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 import { useIsLocked } from 'platejs/lock/react';
 import {
   EditorElement,

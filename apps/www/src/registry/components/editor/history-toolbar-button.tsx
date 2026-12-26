@@ -11,7 +11,7 @@ import * as React from 'react';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
-// The editable's history keys, as Plite's `Hotkeys.isRedo` / `isUndo` match them.
+// The editable's history keys, as Plate's `Hotkeys.isRedo` / `isUndo` match them.
 const REDO_KEYS = { apple: 'cmd+shift+z', other: ['ctrl+y', 'ctrl+shift+z'] };
 const UNDO_KEYS = 'mod+z';
 

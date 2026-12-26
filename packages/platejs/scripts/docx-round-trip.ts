@@ -9511,7 +9511,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   // Case 70: Complex Word PAGE field imports cleanly under lossPolicy: 'reject',
   // tracked-deleted wordField/mention emits valid <w:delInstrText>/<w:delText>,
-  // and closed Plite schema rejects literal 'header:*' concrete root key.
+  // and closed Plate schema rejects literal 'header:*' concrete root key.
   {
     const base70 = await exportDocx(
       { children: [{ children: [{ text: 'Intro' }], type: 'paragraph' }] },

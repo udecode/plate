@@ -41,7 +41,7 @@ import {
   renderBoardCanvasOverlaySvg,
   renderScreenshotSteerSvg,
   resolveCanvasActorColor,
-} from 'platejs/ai/canvas';
+} from 'platejs/labs/ai/canvas';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

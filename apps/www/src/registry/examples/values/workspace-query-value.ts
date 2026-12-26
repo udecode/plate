@@ -4,14 +4,14 @@ import {
   property,
   schemaContribution,
 } from 'platejs';
-import { type DocId, parseDocId } from 'platejs/workspace';
+import { type DocId, parseDocId } from 'platejs/labs/workspace';
 import type {
   GeneratedColumnSpec,
   RecordAggregateSpec,
   SqliteQueryDriver,
   SqliteRow,
   SqliteValue,
-} from 'platejs/workspace/query';
+} from 'platejs/labs/workspace/query';
 
 import type { WorkspaceQueryFacet } from '@/registry/components/editor/workspace-query-bar';
 

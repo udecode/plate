@@ -19,7 +19,7 @@ import {
   boardArrowEnds,
   boardShape,
   boardStrokePath,
-} from 'platejs/board';
+} from 'platejs/labs/board';
 import { ImagePlugin, type ImageElement } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 

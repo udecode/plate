@@ -304,8 +304,7 @@ export const ListInputRulesPlugin = ListPlugin.configure({
 数学公式有两种形态：行内 `$x$` 和块级 `$$x$$`。它们被刻意拆分，以便应用只启用其中之一。
 
 ```tsx showLineNumbers
-import { MathRules } from 'platejs/math';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
+import { EquationPlugin, InlineEquationPlugin, MathRules } from 'platejs';
 
 export const MathInputRulesKit = [
   InlineEquationPlugin.configure({

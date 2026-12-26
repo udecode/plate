@@ -6,9 +6,9 @@ Docs: `dist/docs/ai.md`, `ai-agents.md`, `copilot.md`, `prompt-editor.md`, `live
 
 - **Core (`ai.md`, `ai-agents.md`):** `platejs/ai` (`createEditorAgent`, `getEditorTools`, `parseEditorEdits`, `resolveAIContextRecords`, `createSyncServerAgent`, `registerEditorTools`).
 - **React & WebMCP (`ai.md`, `copilot.md`):** `platejs/ai/react` (`AIPlugin`, `CopilotPlugin`, `useWebMCP`).
-- **Blocks, canvas, policy:** `platejs/ai/starter`, `platejs/ai/artifacts`, `platejs/ai/blocks` (`@plate/ai-block`, `@plate/page-ai-menu`), `platejs/ai/canvas`, `platejs/ai/policy`, `platejs/ai/research`.
-- **Prompt, memory, workspace:** `platejs/ai/prompt`, `platejs/prompt-editor` (`@plate/prompt-editor`), `platejs/ai/memory` (`@plate/agent-memory`), `platejs/ai/workspace` (`@plate/workspace-ai-drawer`), `platejs/ai/automations` (`@plate/agent-automations`).
-- **MCP Apps & media:** `platejs/mcp-apps`, `platejs/explainer` (`@plate/live-block`), `platejs/format-blocks`, `platejs/doc-audio`, `platejs/meeting-docs`.
+- **Blocks, canvas, policy:** `platejs/ai/starter`, `platejs/ai/artifacts`, `platejs/ai/blocks` (`@plate/ai-block`, `@plate/page-ai-menu`), `platejs/labs/ai/canvas`, `platejs/labs/ai/policy`, `platejs/ai/research`.
+- **Prompt, memory, workspace:** `platejs/ai/prompt`, `platejs/labs/prompt-editor` (`@plate/prompt-editor`), `platejs/ai/memory` (`@plate/agent-memory`), `platejs/ai/workspace` (`@plate/workspace-ai-drawer`), `platejs/ai/automations` (`@plate/agent-automations`).
+- **MCP Apps & media:** `platejs/labs/mcp-apps`, `platejs/labs/explainer` (`@plate/live-block`), `platejs/labs/format-blocks`, `platejs/labs/doc-audio`, `platejs/labs/meeting-docs`.
 
 ## Streaming drafts and WebMCP
 

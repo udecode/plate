@@ -12,7 +12,7 @@ import {
   MAX_LIVE_BLOCK_REPEAT_ITEMS,
   sanitizeStatePath,
   setLiveBlockStateByPath,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';

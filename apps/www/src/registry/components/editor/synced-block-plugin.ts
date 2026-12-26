@@ -46,7 +46,7 @@ import {
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { target } from 'platejs/core';
-import { ReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin } from 'platejs/labs/reference';
 import {
   type DocId,
   formatDocUrl,
@@ -87,7 +87,7 @@ import {
   unwrapTransclusionsInSlice,
   type WorkspaceTransclusionController,
   type WorkspaceTransclusionHost,
-} from 'platejs/workspace';
+} from 'platejs/labs/workspace';
 
 export {
   extractTransclusionIdsFromSlice as extractSyncedBlockIdsFromSlice,
@@ -342,7 +342,7 @@ const transformDetachedSyncedBody = (
 };
 
 /**
- * Attach a synced block portal in one undoable transaction using Plite's
+ * Attach a synced block portal in one undoable transaction using Plate's
  * neutral `attachTransclusionPortal`.
  */
 export function attachSyncedBlockPortal(
@@ -367,7 +367,7 @@ export function attachSyncedBlockPortal(
 
 /**
  * Single-portal `Unsync`: unwraps the `synced_block` host at `path` into
- * independent local copies of its body blocks via Plite's `detachTransclusionPortal`.
+ * independent local copies of its body blocks via Plate's `detachTransclusionPortal`.
  */
 export function unsyncSyncedBlockPortal(
   editor: SyncedBlockEditor,
@@ -572,7 +572,7 @@ export const BaseSyncedComponentStatePlugin = definePlugin<{
 });
 
 /**
- * Server-safe copied synced-block plugin built directly on Plite's
+ * Server-safe copied synced-block plugin built directly on Plate's
  * `ownership: 'shared'` content root substrate.
  *
  * Host elements hold ONLY `childRoots: { body: 'synced:<id>' }` (never
@@ -1193,7 +1193,7 @@ const findTopLevelBlockById = (
 
 /**
  * Insert a live editable two-way synced transclusion in `targetDocId` pointing
- * at `sourceDocId` via Plite's neutral `createWorkspaceTransclusion`.
+ * at `sourceDocId` via Plate's neutral `createWorkspaceTransclusion`.
  */
 export function attachWorkspaceTransclusion(
   workspace: Workspace,
@@ -1256,7 +1256,7 @@ export function syncWorkspaceSyncedRoot(
 
 /**
  * Bind two-way live synced transclusion across all hydrated documents in a
- * `platejs/workspace` instance via Plite's `createWorkspaceTransclusion`.
+ * `platejs/labs/workspace` instance via Plate's `createWorkspaceTransclusion`.
  */
 export function bindWorkspaceSyncedTransclusion(
   workspace: Workspace
@@ -1282,7 +1282,7 @@ export type ScanWorkspaceUnlinkedMentionsOptions = FindUnlinkedMentionsOptions &
   }>;
 
 /**
- * Scan hydrated documents in a `platejs/workspace` for plain-text, alias, and
+ * Scan hydrated documents in a `platejs/labs/workspace` for plain-text, alias, and
  * deterministic semantic unlinked mentions pointing at workspace documents.
  */
 export function scanWorkspaceUnlinkedMentions(

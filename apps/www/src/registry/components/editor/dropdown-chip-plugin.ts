@@ -32,7 +32,7 @@ import {
   isPresetBoundDropdownChip,
   normalizeDropdownOptions,
   parseDropdownChipNodeData,
-} from 'platejs/format-blocks';
+} from 'platejs/labs/format-blocks';
 
 export { DROPDOWN_CHIP_TYPE };
 

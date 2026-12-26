@@ -1,8 +1,7 @@
 'use client';
 
 import { HistoryPlugin } from 'platejs';
-import { useNonPrinting } from 'platejs/non-printing/react';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { EditorRoot, useCreateEditor, useNonPrinting } from 'platejs/react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import {

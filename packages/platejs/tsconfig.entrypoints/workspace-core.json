@@ -12,20 +12,20 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/workspace-core.tsbuildinfo"
   },
   "exclude": [
-    "../src/workspace/blobs/**/*",
     "../src/workspace/branch-inbox/**/*",
     "../src/workspace/document-tabs/**/*",
-    "../src/workspace/fs/**/*",
     "../src/workspace/gitsync/**/*",
+    "../src/workspace/migrator/**/*",
+    "../src/workspace/query/**/*",
+    "../src/workspace/server/**/*",
+    "../src/workspace/supertags/**/*",
+    "../src/workspace/blobs/**/*",
+    "../src/workspace/fs/**/*",
     "../src/workspace/history/**/*",
     "../src/workspace/local/**/*",
-    "../src/workspace/migrator/**/*",
     "../src/workspace/multibuffer/**/*",
-    "../src/workspace/query/**/*",
     "../src/workspace/search/**/*",
-    "../src/workspace/server/**/*",
     "../src/workspace/skeleton/**/*",
-    "../src/workspace/supertags/**/*",
     "../src/workspace/synced-block/**/*",
     "../src/workspace/transclusion/**/*",
     "../src/**/*.spec.*",
@@ -46,7 +46,7 @@
       "path": "./interchange.json"
     },
     {
-      "path": "./lens.json"
+      "path": "./labs-lens.json"
     },
     {
       "path": "./workspace-blobs.json"

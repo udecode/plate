@@ -3,47 +3,47 @@ import {
   BookmarkPlugin,
   CodeBlockPlugin,
   CodePlugin,
-  HeadingPlugin,
-  ItalicPlugin,
-  LinkPlugin,
-  ParagraphPlugin,
   createEditor,
   definePlugin,
   type Descendant,
   type EditorDocumentValue,
   type ElementNode,
   getLinkHref,
-  LinkRules,
-  linkUrlValidation,
-  PLUGINS,
-  schema,
-  type Value,
-  nodeText,
+  HeadingPlugin,
   InsertText,
+  ItalicPlugin,
+  linkParseDraft,
+  LinkPlugin,
+  LinkRules,
+  linkUpsert,
+  linkUrlValidation,
+  MentionPlugin,
   nodesEntries,
   nodesFind,
   nodesGet,
-  valueGet,
-  linkParseDraft,
-  linkUpsert,
+  nodeText,
+  ParagraphPlugin,
+  PLUGINS,
+  schema,
   schemaContribution,
+  type Value,
+  valueGet,
 } from 'platejs';
 import { exportDocx } from 'platejs/docx';
 import { HtmlPlugin } from 'platejs/html';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
-import {
-  MarkdownPlugin,
-  markdownParse,
-  markdownSerialize,
-} from 'platejs/markdown';
-import { MentionPlugin } from 'platejs/mention';
 import {
   ReferencePlugin,
   evaluateReferenceDrift,
   extractDocumentReferences,
   referenceInsert,
   type ReferenceInsertInput,
-} from 'platejs/reference';
+} from 'platejs/labs/reference';
+import {
+  MarkdownPlugin,
+  markdownParse,
+  markdownSerialize,
+} from 'platejs/markdown';
 
 import {
   assertCalibration,
@@ -1112,7 +1112,7 @@ const runReferenceDriftAndExtractionFamily = (
     }
   }
 
-  // Curated bug 3: inline element with Plite reserved `id` MUST NOT hijack
+  // Curated bug 3: inline element with Plate reserved `id` MUST NOT hijack
   // reanchoredBlockId from its enclosing block.
   if (shouldRunCase('reference-drift:inline-id-no-reanchor', caseFilter)) {
     const targetDoc: EditorDocumentValue = {

@@ -9,9 +9,9 @@ export const platejsEntrypointsAF = {
         'authored',
         'core',
         'diff',
-        'explainer',
-        'ink',
-        'lens',
+        'labs/explainer',
+        'labs/ink',
+        'labs/lens',
         'markdown',
       ],
       []
@@ -26,12 +26,8 @@ export const platejsEntrypointsAF = {
     })
   ),
   'ai/blocks': headless(directory('ai/blocks', [], [], { edgeSafe: true })),
-  'ai/canvas': headless(directory('ai/canvas', [], [], { edgeSafe: true })),
   'ai/memory': headless(
     directory('ai/memory', ['edge-crypto'], [], { edgeSafe: true })
-  ),
-  'ai/policy': headless(
-    directory('ai/policy', ['ai/prompt'], [], { edgeSafe: true })
   ),
   'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
   'ai/react': client(
@@ -51,11 +47,7 @@ export const platejsEntrypointsAF = {
   'ai/workspace': headless(
     directory('ai/workspace', ['edge-cron'], [], { edgeSafe: true })
   ),
-  approvals: headless(directory('approvals', [], [], { edgeSafe: true })),
-  authored: headless(directory('authored', ['core', 'lens'], [])),
-  'authored/collab': headless(
-    directory('authored/collab', ['authored', 'core', 'sync'], [])
-  ),
+  authored: headless(directory('authored', ['core', 'labs/lens', 'sync'], [])),
   'authored/react': client(
     directory(
       'subpaths/authored/react',
@@ -67,42 +59,7 @@ export const platejsEntrypointsAF = {
       }
     )
   ),
-  board: headless(
-    directory('features/board', ['core', 'spatial'], [], {
-      peerDependencies: ['fractional-indexing', 'perfect-freehand'],
-      runtimeProof: 'plate-plugin',
-      runtimeProofPeers: ['platejs/media'],
-    })
-  ),
-  'board/react': client(
-    directory(
-      'subpaths/board/react',
-      [
-        'board',
-        'core',
-        'dom',
-        'react',
-        'react-core',
-        'root',
-        'spatial',
-        'static',
-        'upload',
-      ],
-      [],
-      {
-        peerDependencies: ['react', 'react-dom'],
-        runtimeProof: 'plate-plugin-client',
-        runtimeProofPeers: ['platejs/media'],
-      }
-    )
-  ),
-  calc: headless(directory('calc', ['core'], [], { edgeSafe: true })),
-  callout: headless(
-    directory('features/callout', ['core'], [], {
-      runtimeProof: 'plate-plugin',
-    })
-  ),
-  citations: headless(directory('citations', [], [], { edgeSafe: true })),
+  callout: headless(privateDirectory('features/callout', ['core'], [])),
   'code-block/codemirror': client(
     directory(
       'subpaths/code-block-codemirror/react',
@@ -117,23 +74,13 @@ export const platejsEntrypointsAF = {
       }
     )
   ),
-  'external-text-host': client(
-    privateDirectory(
-      'subpaths/code-block-codemirror/react',
-      ['core', 'dom', 'react-core'],
-      [],
-      { peerDependencies: ['react', 'react-dom'] }
-    )
-  ),
   column: headless(
-    directory('features/column', ['core', 'features-basic'], [], {
-      runtimeProof: 'plate-plugin',
-    })
+    privateDirectory('features/column', ['core', 'features-basic'], [])
   ),
   comments: headless(
     directory(
       'features/comments',
-      ['core', 'history', 'interchange', 'lens'],
+      ['core', 'history', 'interchange', 'labs/lens'],
       [],
       {
         runtimeProof: 'plate-plugin',
@@ -151,20 +98,11 @@ export const platejsEntrypointsAF = {
       }
     )
   ),
-  compiler: headless(directory('compiler', ['core'], [])),
   core: headless(directory('core', [], [], { edgeSafe: true })),
   database: headless(
     directory('features/database', ['core', 'history'], [], {
       runtimeProof: 'plate-plugin',
     })
-  ),
-  'database/automations': headless(
-    directory(
-      'features/database/automations',
-      ['edge-cron', 'edge-crypto'],
-      [],
-      { edgeSafe: true }
-    )
   ),
   'database/react': client(
     directory(
@@ -180,21 +118,13 @@ export const platejsEntrypointsAF = {
   'database/records': headless(
     directory(
       'features/database/records',
-      ['calc', 'edge-crypto', 'edge-csv', 'edge-zip'],
+      ['edge-crypto', 'edge-csv', 'edge-zip', 'labs/calc'],
       [],
       { edgeSafe: true }
     )
   ),
-  date: headless(
-    directory('features/date', ['core'], [], { runtimeProof: 'plate-plugin' })
-  ),
-  deck: headless(directory('deck', [], [], { edgeSafe: true })),
-  details: headless(
-    directory('features/details', ['core'], [], {
-      runtimeProof: 'plate-plugin',
-    })
-  ),
-  diagnostics: headless(directory('diagnostics', ['core'], [])),
+  date: headless(privateDirectory('features/date', ['core'], [])),
+  details: headless(privateDirectory('features/details', ['core'], [])),
   diff: headless(directory('diff', ['core'], [])),
   dnd: headless(
     directory('features/dnd', ['core', 'dom', 'html', 'lock', 'table'], [], {
@@ -209,8 +139,6 @@ export const platejsEntrypointsAF = {
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
     )
   ),
-  'doc-audio': headless(directory('doc-audio', [], [], { edgeSafe: true })),
-  'doc-share': headless(directory('doc-share', [], [], { edgeSafe: true })),
   docx: headless(
     directory('subpaths/docx', ['docx-core', 'docx/export', 'docx/import'], [])
   ),
@@ -266,9 +194,6 @@ export const platejsEntrypointsAF = {
     directory('docx/paste', ['core', 'docx-core', 'html'], [])
   ),
   dom: client(directory('dom', ['core'], [])),
-  'e2ee-vault': headless(
-    directory('e2ee-vault', ['sync-e2ee'], [], { edgeSafe: true })
-  ),
   'edge-cron': headless(
     privateDirectory('internal/edge-cron', [], [], { edgeSafe: true })
   ),
@@ -281,9 +206,13 @@ export const platejsEntrypointsAF = {
   'edge-zip': headless(
     privateDirectory('internal/edge-zip', [], [], { edgeSafe: true })
   ),
-  emailpress: headless(directory('emailpress', [], [], { edgeSafe: true })),
-  explainer: headless(
-    directory('explainer', ['database/records'], [], { edgeSafe: true })
+  'external-text-host': client(
+    privateDirectory(
+      'subpaths/code-block-codemirror/react',
+      ['core', 'dom', 'react-core'],
+      [],
+      { peerDependencies: ['react', 'react-dom'] }
+    )
   ),
   'features-basic': headless(
     privateDirectory(
@@ -302,22 +231,80 @@ export const platejsEntrypointsAF = {
       runtimeProof: 'plate-plugin-client',
     })
   ),
-  find: headless(
-    directory('features/find', ['core', 'search'], [], {
-      runtimeProof: 'plate-plugin',
-    })
-  ),
+  find: headless(privateDirectory('features/find', ['core', 'search'], [])),
   footnote: headless(
-    directory('features/footnote', ['core', 'lens', 'pagination-core'], [], {
+    privateDirectory(
+      'features/footnote',
+      ['core', 'labs/lens', 'pagination-core'],
+      []
+    )
+  ),
+  'labs/ai/canvas': headless(
+    directory('ai/canvas', [], [], { edgeSafe: true })
+  ),
+  'labs/ai/policy': headless(
+    directory('ai/policy', ['ai/prompt'], [], { edgeSafe: true })
+  ),
+  'labs/approvals': headless(
+    directory('approvals', [], [], { edgeSafe: true })
+  ),
+  'labs/board': headless(
+    directory('features/board', ['core', 'spatial'], [], {
+      peerDependencies: ['fractional-indexing', 'perfect-freehand'],
       runtimeProof: 'plate-plugin',
+      runtimeProofPeers: ['platejs/media'],
     })
   ),
-  'footnote/react': client(
+  'labs/board/react': client(
     directory(
-      'features/footnote/react',
-      ['core', 'dom', 'footnote', 'pagination-core', 'react', 'react-core'],
+      'subpaths/board/react',
+      [
+        'core',
+        'dom',
+        'labs/board',
+        'react',
+        'react-core',
+        'root',
+        'spatial',
+        'static',
+        'upload',
+      ],
       [],
-      { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
+      {
+        peerDependencies: ['react', 'react-dom'],
+        runtimeProof: 'plate-plugin-client',
+        runtimeProofPeers: ['platejs/media'],
+      }
     )
+  ),
+  'labs/calc': headless(directory('calc', ['core'], [], { edgeSafe: true })),
+  'labs/citations': headless(
+    directory('citations', [], [], { edgeSafe: true })
+  ),
+  'labs/compiler': headless(directory('compiler', ['core'], [])),
+  'labs/database/automations': headless(
+    directory(
+      'features/database/automations',
+      ['edge-cron', 'edge-crypto'],
+      [],
+      { edgeSafe: true }
+    )
+  ),
+  'labs/deck': headless(directory('deck', [], [], { edgeSafe: true })),
+  'labs/diagnostics': headless(directory('diagnostics', ['core'], [])),
+  'labs/doc-audio': headless(
+    directory('doc-audio', [], [], { edgeSafe: true })
+  ),
+  'labs/doc-share': headless(
+    directory('doc-share', [], [], { edgeSafe: true })
+  ),
+  'labs/e2ee-vault': headless(
+    directory('e2ee-vault', ['sync-e2ee'], [], { edgeSafe: true })
+  ),
+  'labs/emailpress': headless(
+    directory('emailpress', [], [], { edgeSafe: true })
+  ),
+  'labs/explainer': headless(
+    directory('explainer', ['database/records'], [], { edgeSafe: true })
   ),
 };

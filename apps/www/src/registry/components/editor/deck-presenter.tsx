@@ -52,6 +52,7 @@ import {
   authoredDecide,
   authoredChanges,
 } from 'platejs/authored';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   DECK_THEMES,
   type DeckJsonNode,
@@ -69,10 +70,9 @@ import {
   reconcileDeckProjection,
   resolveDeckTheme,
   selectDeckSlideRootIndices,
-} from 'platejs/deck';
-import { isComposingKeyEvent } from 'platejs/dom';
-import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/ink/react';
-import type { EditorLens } from 'platejs/lens';
+} from 'platejs/labs/deck';
+import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/labs/ink/react';
+import type { EditorLens } from 'platejs/labs/lens';
 import {
   PlateView,
   EditorRoot,
@@ -1204,7 +1204,7 @@ function hasAuthoredRead(editor: Editor): boolean {
 }
 
 /**
- * Create a live bidirectional Plite `#4` lens view for one projected slide
+ * Create a live bidirectional Plate `#4` lens view for one projected slide
  * directly over `editor`, without cloning slide blocks. When `editor` has
  * pending `AuthoredPlugin` changes and no explicit `authored` option is passed,
  * defaults to an audience-safe `preview` view so unapproved suggestions never
@@ -1243,7 +1243,7 @@ export function createDeckSlideView(
 }
 
 /**
- * Memoize a slide's Plite `#4` `EditorLens` keyed by its stable slide identity
+ * Memoize a slide's Plate `#4` `EditorLens` keyed by its stable slide identity
  * (`getDeckSlideKey`) so typing or inserting blocks inside the slide preserves
  * the mounted `<EditorRoot>` view, focus, and caret.
  */
@@ -1626,7 +1626,7 @@ function isInteractiveTarget(target: EventTarget | null, key: string): boolean {
 }
 
 /**
- * Live bidirectional slide surface backed by a Plite `#4` `EditorLens`. Renders
+ * Live bidirectional slide surface backed by a Plate `#4` `EditorLens`. Renders
  * the host editor's real live Plate plugins (tables, code blocks, ink, math,
  * columns, callouts, boards) directly from canonical document blocks so edits
  * sync both ways in real time without cloning.
@@ -1992,7 +1992,7 @@ function DeckStaticLiveLensThumbnail({
 
 /**
  * One projected slide scaled to fit its viewport. Defaults to `mode="live"`
- * using a bidirectional Plite `#4` `EditorLens` over live Plate plugins; pass
+ * using a bidirectional Plate `#4` `EditorLens` over live Plate plugins; pass
  * `mode="static"` for non-interactive thumbnails (overview grid, next preview).
  * Pass `liveThumbnail` on the active static thumbnail so it updates directly
  * from a persistent read-only lens view without per-keystroke `projectEditorView`
@@ -2832,7 +2832,7 @@ export function DeckSlideCanvas({
 
 /**
  * Full-screen live presentation overlay over headings, `horizontalRule`,
- * columns, `LiveBlock`, and isolated `boardFrame` slides backed by Plite `#4`
+ * columns, `LiveBlock`, and isolated `boardFrame` slides backed by Plate `#4`
  * bidirectional lenses with shared themes, live overflow guard, auto-hiding
  * control pill, digit slide jump, touch swipe, laser pointer, blackout/whiteout,
  * per-slide time budgets, step reveals, WAAPI transitions, inline AI proposal

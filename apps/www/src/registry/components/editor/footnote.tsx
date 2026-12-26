@@ -3,18 +3,9 @@
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import { cn } from 'cn';
 import {
-  type ElementNode,
-  type Path,
-  nodeText,
-  focusEditor,
-  nodesParent,
-  textString,
-  hasPlugin,
-  provide,
-  slotFacet,
-} from 'platejs';
-import {
   createPageFootnotesLens,
+  type ElementNode,
+  focusEditor,
   footnoteCreateDefinition,
   footnoteDefinition,
   footnoteInsert,
@@ -25,33 +16,38 @@ import {
   footnoteReferences,
   footnoteRefs,
   footnoteSelectDefinition,
-} from 'platejs/footnote';
-import {
-  FootnotePlugin,
-  FootnoteDefinitionPlugin,
-  PagedFootnotesBand,
-  type PagedFootnotesBandProps,
-  resolveFootnoteTargetDOMNode,
-  useFootnoteHostEditor,
-  useFootnoteLabel,
-  footnoteFocusDefinition,
-  footnoteFocusReference,
-} from 'platejs/footnote/react';
+  hasPlugin,
+  nodesParent,
+  nodeText,
+  type Path,
+  provide,
+  slotFacet,
+  textString,
+} from 'platejs';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   type Editor,
-  type EditorElementProps,
-  PlateView,
   EditorElement,
+  type EditorElementProps,
   EditorRoot,
+  FootnoteDefinitionPlugin,
+  footnoteFocusDefinition,
+  footnoteFocusReference,
+  FootnotePlugin,
+  nodeView,
+  PagedFootnotesBand,
+  type PagedFootnotesBandProps,
+  PlateView,
+  resolveFootnoteTargetDOMNode,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useFootnoteHostEditor,
+  useFootnoteLabel,
   useModelEditor,
   usePath,
   usePluginStore,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 

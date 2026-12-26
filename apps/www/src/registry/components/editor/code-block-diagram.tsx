@@ -32,7 +32,7 @@ import {
   boardGeoInsert,
   boardRemove,
   boardShapes,
-} from 'platejs/board';
+} from 'platejs/labs/board';
 import {
   type ExplainerBoardShapeLike,
   type ExplainerStatusTone,
@@ -41,7 +41,7 @@ import {
   svgToSafeDataUrl,
   syncBoardGraphToMermaid,
   syncMermaidToBoardGraph,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 import {
   HistoryPlugin,
   useEditor,

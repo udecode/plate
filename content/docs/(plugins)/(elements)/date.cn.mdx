@@ -55,8 +55,7 @@ export const editor = createEditor({
 注册表插入工具栏将 `PLUGINS.date` 映射到插件提供的更新命令。
 
 ```tsx title="components/editor/transforms.ts"
-import { DatePlugin, dateInsert } from 'platejs/date';
-import { PLUGINS } from 'platejs';
+import { dateInsert, DatePlugin, PLUGINS } from 'platejs';
 
 export const insertInlineMap = {
   [PLUGINS.date]: (editor) =>
@@ -94,7 +93,7 @@ npm install platejs
 需要日历弹出框时，请使用 React 插件。
 
 ```tsx
-import { DatePlugin } from 'platejs/date';
+import { DatePlugin } from 'platejs';
 import { createEditor, nodeView } from 'platejs/react';
 
 import { DateElement } from '@/components/editor/date';

@@ -44,13 +44,13 @@ import {
   boardResize,
   boardShape,
   boardShapes,
-} from 'platejs/board';
+} from 'platejs/labs/board';
 import {
   BoardPlugin,
   BoardSurface,
   useBoardActions,
   useBoardView,
-} from 'platejs/board/react';
+} from 'platejs/labs/board/react';
 import {
   type EditorElementProps,
   EditorElement,

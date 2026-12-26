@@ -3,7 +3,7 @@ import {
   md5HexSync,
   type MigrationInput,
   type MigrationSourceFormat,
-} from 'platejs/workspace/migrator';
+} from 'platejs/labs/workspace/migrator';
 
 const ENC = new TextEncoder();
 

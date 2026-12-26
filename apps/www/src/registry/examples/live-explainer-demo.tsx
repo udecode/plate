@@ -5,7 +5,7 @@ import { nodesById, nodesSet, undo, uniqueHolder } from 'platejs';
 import {
   type LiveBlockExplainerBinding,
   syncMermaidToBoardGraph,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 import {
   EditorRoot,
   useCreateEditor,

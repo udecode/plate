@@ -45,7 +45,7 @@ import {
   sanitizeTabTitle,
   type SplitDocumentIntoTabsOptions,
   toDocumentTabRootKey,
-} from 'platejs/workspace/document-tabs';
+} from 'platejs/labs/workspace/document-tabs';
 
 const isLayoutMode = (value: unknown): value is DocumentTabLayoutMode =>
   value === 'paged' || value === 'pageless';

@@ -2,10 +2,14 @@
 
 import { ArrowUpToLine, SlidersHorizontalIcon } from 'lucide-react';
 import {
-  type Value,
-  isElementNode,
   childrenGet,
   getPluginStore,
+  isElementNode,
+  type UploadHandler,
+  UploadPlugin,
+  type UploadPluginState,
+  uploadSubmit,
+  type Value,
 } from 'platejs';
 import {
   AudioPlugin,
@@ -14,12 +18,6 @@ import {
   VideoPlugin,
 } from 'platejs/media';
 import { createEditor, EditorRoot } from 'platejs/react';
-import {
-  type UploadHandler,
-  UploadPlugin,
-  type UploadPluginState,
-  uploadSubmit,
-} from 'platejs/upload';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';

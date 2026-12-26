@@ -1,8 +1,7 @@
 'use client';
 
 import { RadicalIcon } from 'lucide-react';
-import { hasPlugin } from 'platejs';
-import { InlineEquationPlugin, inlineEquationInsert } from 'platejs/math';
+import { hasPlugin, inlineEquationInsert, InlineEquationPlugin } from 'platejs';
 import { useEditor, useEditorReadOnly } from 'platejs/react';
 import * as React from 'react';
 

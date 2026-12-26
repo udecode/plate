@@ -22,18 +22,6 @@ import type { Editor, ElementNode, Value } from 'platejs';
 import { componentFacet, nodesSet, provide, rootGet, valueGet } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
-  EditorElement,
-  type EditorElementProps,
-  type LinkPlugin,
-  useEditor,
-  useEditorReadOnly,
-  useEditorSelector,
-  useForeignSurface,
-  usePath,
-  usePluginStore,
-  nodeView,
-} from 'platejs/react';
-import {
   type DocId,
   parseDocUrl,
   type Workspace,
@@ -60,8 +48,20 @@ import {
   parseTransclusionRootKey,
   readTransclusionPortal,
   toTransclusionRootKey,
-} from 'platejs/workspace';
-import { useWorkspaceTransclusion } from 'platejs/workspace/react';
+} from 'platejs/labs/workspace';
+import { useWorkspaceTransclusion } from 'platejs/labs/workspace/react';
+import {
+  EditorElement,
+  type EditorElementProps,
+  type LinkPlugin,
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
+  useForeignSurface,
+  usePath,
+  usePluginStore,
+  nodeView,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

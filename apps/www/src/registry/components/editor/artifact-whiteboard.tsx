@@ -12,7 +12,7 @@ import type {
   PluginReference,
 } from 'platejs';
 import { valueGet } from 'platejs';
-import { boardNoteInsert, boardShapes } from 'platejs/board';
+import { boardNoteInsert, boardShapes } from 'platejs/labs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -27,8 +27,8 @@ import {
   BoardStrokePlugin,
   BoardSurface,
   BoardTextPlugin,
-} from 'platejs/board/react';
-import { inkSetHidden, inkSetTool } from 'platejs/ink/react';
+} from 'platejs/labs/board/react';
+import { inkSetHidden, inkSetTool } from 'platejs/labs/ink/react';
 import {
   type EditorElementProps,
   EditorRoot,

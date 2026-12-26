@@ -3,7 +3,7 @@ import type {
   BoardArrowEnds,
   BoardPlace,
   BoardSize,
-} from 'platejs/board';
+} from 'platejs/labs/board';
 
 export type { BoardArrowEnd, BoardArrowEnds };
 

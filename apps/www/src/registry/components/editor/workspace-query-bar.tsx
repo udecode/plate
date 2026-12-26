@@ -10,7 +10,7 @@ import {
   SearchIcon,
   XIcon,
 } from 'lucide-react';
-import type { DocId, DocSummary, ShapeFilter } from 'platejs/workspace';
+import type { DocId, DocSummary, ShapeFilter } from 'platejs/labs/workspace';
 import type {
   DocSearchSnippetSegment,
   RecordAggregateGroup,
@@ -18,7 +18,7 @@ import type {
   RecordAggregateSpec,
   WorkspaceQueryStore,
   WorkspaceQueryStoreStatus,
-} from 'platejs/workspace/query';
+} from 'platejs/labs/workspace/query';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

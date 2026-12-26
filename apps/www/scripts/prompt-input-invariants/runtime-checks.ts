@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { createEditor, selectionSet, textInsert, valueReplace } from 'platejs';
+import {
+  createEditor,
+  MentionPlugin,
+  selectionSet,
+  textInsert,
+  valueReplace,
+} from 'platejs';
 import {
   createPromptQueueState,
   formatPromptCite,
@@ -11,13 +17,12 @@ import {
   parsePromptTurnMetadata,
   reducePromptQueue,
 } from 'platejs/ai/prompt';
-import { MentionPlugin } from 'platejs/mention';
 import {
   PromptEditorPlugin,
   promptEditorIsTriggerActive,
   promptEditorMessage,
   promptEditorSyncValue,
-} from 'platejs/prompt-editor';
+} from 'platejs/labs/prompt-editor';
 
 import {
   assertCalibration,

@@ -116,7 +116,7 @@ npm install platejs
 import {
   DetailsPlugin,
   DetailsSummaryPlugin,
-} from 'platejs/details';
+} from 'platejs';
 import { createEditor, nodeView } from 'platejs/react';
 import {
   DetailsElement,
@@ -139,8 +139,7 @@ const editor = createEditor({
 服务端转换和序列化只需要 `DetailsPlugin`：
 
 ```ts
-import { createEditor } from 'platejs';
-import { DetailsPlugin } from 'platejs/details';
+import { createEditor, DetailsPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [DetailsPlugin],
@@ -213,7 +212,7 @@ const revealed = detailsReveal(editor, target);
 组件使用 [`useViewStore`](/docs/api/core#useviewstore) 订阅自己所在视图的展开状态：
 
 ```tsx title="details-toggle.tsx" showLineNumbers
-import { DetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs/details';
+import { DetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs';
 import { useEditor, useViewStore } from 'platejs/react';
 
 export function DetailsToggle({ element }: { element: DetailsElement }) {
@@ -291,7 +290,7 @@ import type {
   BaseDetailsViewState,
   DetailsElement,
   DetailsSummaryElement,
-} from 'platejs/details';
+} from 'platejs';
 ```
 
 `BaseDetailsViewState` 是一个视图的展开状态。它的 `openKeys` 字段是已展开 Details 节点的 `Set<NodeKey>`。

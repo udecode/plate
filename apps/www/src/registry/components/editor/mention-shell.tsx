@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { MentionPlugin } from 'platejs/mention';
+import { MentionPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function MentionElementStatic(

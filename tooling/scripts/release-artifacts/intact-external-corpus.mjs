@@ -213,7 +213,7 @@ import {
   StrikethroughPlugin, TextAlignPlugin, valueGet,
 } from 'platejs';
 import { ImagePlugin } from 'platejs/media';
-import { MentionPlugin } from 'platejs/mention';
+import { MentionPlugin } from 'platejs';
 import {
   detectDocumentFormat, importBlockNote, importEditorJs, importLexical,
   importProseMirror, importQuillDelta, importSlate, importTiptap,

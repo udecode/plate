@@ -21,8 +21,13 @@ import {
   valueGet,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
-import { type InkCopy, type InkMark, inkMark, inkRemove } from 'platejs/ink';
-import { defineLens } from 'platejs/lens';
+import {
+  type InkCopy,
+  type InkMark,
+  inkMark,
+  inkRemove,
+} from 'platejs/labs/ink';
+import { defineLens } from 'platejs/labs/lens';
 
 const REDACTION_MARK = 'redacted';
 const REDACTION_SENTINEL = 'REDACTED';

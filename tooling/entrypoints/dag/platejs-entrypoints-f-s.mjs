@@ -9,10 +9,6 @@ import {
 } from './builders.mjs';
 
 export const platejsEntrypointsFS = {
-  'format-blocks': headless(
-    directory('format-blocks', [], [], { edgeSafe: true })
-  ),
-  guardrails: headless(directory('guardrails', [], [], { edgeSafe: true })),
   history: headless(directory('history', ['core'], [])),
   html: client(
     directory('html', ['authored', 'core', 'dom', 'interchange'], [], {
@@ -25,16 +21,27 @@ export const platejsEntrypointsFS = {
       runtimeProof: 'plate-html-server',
     })
   ),
-  ink: headless(
+  interchange: headless(
+    privateDirectory('interchange', ['core', 'labs/lens'], [], {
+      edgeSafe: true,
+    })
+  ),
+  'labs/format-blocks': headless(
+    directory('format-blocks', [], [], { edgeSafe: true })
+  ),
+  'labs/guardrails': headless(
+    directory('guardrails', [], [], { edgeSafe: true })
+  ),
+  'labs/ink': headless(
     directory('features/ink', ['core', 'timeline'], [], {
       peerDependencies: ['perfect-freehand'],
       runtimeProof: 'plate-plugin',
     })
   ),
-  'ink/react': client(
+  'labs/ink/react': client(
     directory(
       'subpaths/ink/react',
-      ['core', 'dom', 'history', 'ink', 'react', 'react-core'],
+      ['core', 'dom', 'history', 'labs/ink', 'react', 'react-core'],
       [],
       {
         peerDependencies: ['react'],
@@ -42,12 +49,27 @@ export const platejsEntrypointsFS = {
       }
     )
   ),
-  interchange: headless(
-    privateDirectory('interchange', ['core', 'lens'], [], { edgeSafe: true })
-  ),
-  lens: headless(directory('lens', ['core'], [], { edgeSafe: true })),
-  lint: headless(
+  'labs/lens': headless(directory('lens', ['core'], [], { edgeSafe: true })),
+  'labs/lint': headless(
     directory('features/lint', ['core'], [], { runtimeProof: 'plate-plugin' })
+  ),
+  'labs/mcp-apps': headless(directory('mcp-apps', [], [], { edgeSafe: true })),
+  'labs/meeting-docs': headless(
+    directory('meeting-docs', [], [], { edgeSafe: true })
+  ),
+  'labs/playbook': headless(directory('playbook', [], [], { edgeSafe: true })),
+  'labs/prompt-editor': headless(
+    directory('features/prompt-editor', ['ai/prompt', 'core'], [], {
+      runtimeProof: 'plate-plugin',
+    })
+  ),
+  'labs/reference': headless(
+    directory('features/reference', ['core', 'interchange'], [], {
+      runtimeProof: 'plate-plugin',
+    })
+  ),
+  'labs/smart-chip': headless(
+    directory('smart-chip', [], [], { edgeSafe: true })
   ),
   lock: headless(
     directory('features/lock', ['core'], [], { runtimeProof: 'plate-plugin' })
@@ -74,7 +96,7 @@ export const platejsEntrypointsFS = {
       }
     )
   ),
-  'markdown/live': headless(directory('markdown/live', ['core'], [])),
+  'markdown/live': headless(privateDirectory('markdown/live', ['core'], [])),
   'markdown/react': client(
     directory(
       'markdown/react',
@@ -83,36 +105,18 @@ export const platejsEntrypointsFS = {
       { peerDependencies: ['react'] }
     )
   ),
-  math: headless(directory('features/math', ['core'], [])),
-  'mcp-apps': headless(directory('mcp-apps', [], [], { edgeSafe: true })),
+  math: headless(privateDirectory('features/math', ['core'], [])),
   media: headless(
     directory('features/media', ['core', 'interchange'], [], {
       runtimeProof: 'plate-plugin',
     })
   ),
-  'meeting-docs': headless(
-    directory('meeting-docs', [], [], { edgeSafe: true })
-  ),
-  mention: headless(
-    directory('features/mention', ['core'], [], {
-      runtimeProof: 'plate-plugin',
-    })
-  ),
+  mention: headless(privateDirectory('features/mention', ['core'], [])),
   migrations: headless(
     directory('migrations', ['core', 'interchange'], [], { edgeSafe: true })
   ),
   'non-printing': headless(
-    directory('features/non-printing', ['core'], [], {
-      runtimeProof: 'plate-plugin',
-    })
-  ),
-  'non-printing/react': client(
-    directory(
-      'features/non-printing/react',
-      ['core', 'non-printing', 'react', 'react-core'],
-      [],
-      { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
-    )
+    privateDirectory('features/non-printing', ['core'], [])
   ),
   outline: headless(privateDirectory('outline', ['core'], [])),
   'page-chrome': headless(
@@ -131,27 +135,28 @@ export const platejsEntrypointsFS = {
   'pagination/react': client(
     directory(
       'subpaths/pagination/react',
-      ['core', 'dom', 'pagination-core', 'react', 'react-core'],
+      ['core', 'dom', 'pagination-core', 'react-core'],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
     )
-  ),
-  playbook: headless(directory('playbook', [], [], { edgeSafe: true })),
-  'prompt-editor': headless(
-    directory('features/prompt-editor', ['core', 'ai/prompt'], [], {
-      runtimeProof: 'plate-plugin',
-    })
   ),
   react: client(
     file(
       'react/index',
       [
         'core',
+        'details',
         'dom',
         'external-text-host',
+        'footnote',
+        'non-printing',
+        'outline',
+        'pagination-core',
+        'pagination/react',
         'react-core',
         'root',
         'static',
+        'toc',
         'virtualized',
       ],
       [],
@@ -163,45 +168,44 @@ export const platejsEntrypointsFS = {
       peerDependencies: ['react', 'react-dom'],
     })
   ),
-  virtualized: client(
-    directory('subpaths/virtualized/react', ['core', 'dom', 'react-core'], [], {
-      peerDependencies: ['react'],
-    })
-  ),
-  reference: headless(
-    directory('features/reference', ['core', 'interchange'], [], {
-      runtimeProof: 'plate-plugin',
-    })
-  ),
   root: headless(
     root(
       [
         'authored',
-        'compiler',
+        'callout',
+        'column',
         'core',
+        'date',
+        'details',
         'features-basic',
+        'find',
+        'footnote',
         'history',
         'html',
         'interchange',
-        'lens',
+        'labs/compiler',
+        'labs/lens',
+        'math',
+        'mention',
         'non-printing',
         'table',
+        'toc',
+        'upload',
       ],
       []
     )
   ),
   search: headless(privateDirectory('search', ['core'], [])),
-  'smart-chip': headless(directory('smart-chip', [], [], { edgeSafe: true })),
   spatial: headless(privateDirectory('spatial', [], [])),
   static: ssr(
     directory('static', ['core'], [], { runtimeProof: 'plate-static-html' })
   ),
   sync: headless(directory('sync', ['core', 'sync-e2ee'], [])),
-  'sync/local': headless(
-    file('sync/local/index', ['core', 'sync', 'sync-e2ee'], [])
-  ),
   'sync-e2ee': headless(
     privateDirectory('sync/e2ee', [], [], { edgeSafe: true })
+  ),
+  'sync-server-core': headless(
+    privateDirectory('sync/server', ['core', 'sync', 'sync-e2ee'], [])
   ),
   'sync/cloudflare': headless(
     privateDirectory(
@@ -209,6 +213,9 @@ export const platejsEntrypointsFS = {
       ['core', 'sync', 'sync-e2ee', 'sync-server-core'],
       []
     )
+  ),
+  'sync/local': headless(
+    file('sync/local/index', ['core', 'sync', 'sync-e2ee'], [])
   ),
   'sync/postgres': headless(
     privateDirectory('sync/postgres', ['core', 'sync', 'sync-server-core'], [])
@@ -230,7 +237,14 @@ export const platejsEntrypointsFS = {
       []
     )
   ),
-  'sync-server-core': headless(
-    privateDirectory('sync/server', ['core', 'sync', 'sync-e2ee'], [])
+  virtualized: client(
+    privateDirectory(
+      'subpaths/virtualized/react',
+      ['core', 'dom', 'react-core'],
+      [],
+      {
+        peerDependencies: ['react'],
+      }
+    )
   ),
 };

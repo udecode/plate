@@ -5,7 +5,7 @@ import {
   type MigrationReport,
   type QuarantineFinding,
   scanMigrationDlpMatches,
-} from 'platejs/workspace/migrator';
+} from 'platejs/labs/workspace/migrator';
 
 export type WorkspaceMigratorReviewItem = Readonly<{
   description: string;

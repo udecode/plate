@@ -4,7 +4,7 @@ import {
   schemaContribution,
   type Value,
 } from 'platejs';
-import type { InkStroke } from 'platejs/ink';
+import type { InkStroke } from 'platejs/labs/ink';
 
 export type MarginNote = (typeof INITIAL_MARGIN_NOTES)[number];
 export type PocketLayout = keyof typeof POCKETS;

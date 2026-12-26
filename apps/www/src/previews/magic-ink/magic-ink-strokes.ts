@@ -1,4 +1,4 @@
-import type { InkCopy, InkMark } from 'platejs/ink';
+import type { InkCopy, InkMark } from 'platejs/labs/ink';
 
 type ReadCopy = (id: string) => InkCopy | undefined;
 type StrokeShape = 'horizontal' | 'loop' | 'scribble' | 'vertical';

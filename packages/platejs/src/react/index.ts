@@ -73,3 +73,7 @@ export * from '../subpaths/combobox/react';
 export * from '../subpaths/format-painter/react';
 export * from '../subpaths/resizable/react';
 export * from '../subpaths/virtualized/react';
+export * from '../features/footnote/react';
+export * from '../features/non-printing/react';
+export * from '../subpaths/tabbable/react';
+export * from '../features/toc/react';

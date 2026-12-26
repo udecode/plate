@@ -3,7 +3,6 @@
 import { PlugIcon } from 'lucide-react';
 import type { Descendant, EditorDocumentValue } from 'platejs';
 import { provide, slotFacet } from 'platejs';
-import { EditorRoot, useCreateEditor, nodeView } from 'platejs/react';
 import {
   type SmartChipAppearance,
   type SmartChipProviderId,
@@ -13,7 +12,8 @@ import {
   parseSmartChipUrl,
   projectSmartChipFields,
   SMART_CHIP_ALL_FIELDS,
-} from 'platejs/smart-chip';
+} from 'platejs/labs/smart-chip';
+import { EditorRoot, useCreateEditor, nodeView } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

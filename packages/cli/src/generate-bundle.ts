@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import type { EditorSchemaContract } from 'platejs/compiler';
+import type { EditorSchemaContract } from 'platejs/labs/compiler';
 
 import {
   build,
@@ -100,7 +100,7 @@ const bundleEditor = (entryPath: string, configPath?: string | null) => {
     sourcemap: false,
     stdin: {
       contents: `import * as editorModule from 'plate:editor';
-import { compileEditor, isNominalPluginDescriptor } from 'platejs/compiler';
+import { compileEditor, isNominalPluginDescriptor } from 'platejs/labs/compiler';
 import { schema as plateSchema } from 'platejs';
 
 const entryLabel = ${JSON.stringify(`Plate editor entry "${entryPath}"`)};
@@ -339,7 +339,7 @@ const readEditorDirectWithBun = async (
 
   try {
     const entryDir = dirname(entryPath);
-    const compilerResolved = Bun.resolveSync('platejs/compiler', entryDir);
+    const compilerResolved = Bun.resolveSync('platejs/labs/compiler', entryDir);
     const plateResolved = Bun.resolveSync('platejs', entryDir);
     [editorModule, compilerModule, plateModule] = await Promise.all([
       import(pathToFileURL(entryPath).href) as Promise<Record<string, unknown>>,

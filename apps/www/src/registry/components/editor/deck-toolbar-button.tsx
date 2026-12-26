@@ -7,7 +7,7 @@ import type {
   DeckThemeName,
   DeckThemeTokens,
   ProjectDeckOptions,
-} from 'platejs/deck';
+} from 'platejs/labs/deck';
 import { useModelEditor } from 'platejs/react';
 import * as React from 'react';
 

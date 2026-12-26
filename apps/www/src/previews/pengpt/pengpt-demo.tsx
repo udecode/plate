@@ -8,7 +8,7 @@ import {
   SquareIcon,
 } from 'lucide-react';
 import { getPluginViewStore, schemaContribution, type Value } from 'platejs';
-import { inkMarks, inkRemove, inkShownMarks } from 'platejs/ink';
+import { inkMarks, inkRemove, inkShownMarks } from 'platejs/labs/ink';
 import {
   InkPlugin,
   inkSetPicked,
@@ -18,7 +18,7 @@ import {
   inkReplayMarks,
   inkSetHidden,
   inkSetTool,
-} from 'platejs/ink/react';
+} from 'platejs/labs/ink/react';
 import {
   definePlugin,
   EditorElement,

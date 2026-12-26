@@ -34,7 +34,8 @@ import {
   hasPlugin,
   pluginElementType,
 } from 'platejs';
-import { boardShapes } from 'platejs/board';
+import { getActiveElement } from 'platejs/dom';
+import { boardShapes } from 'platejs/labs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -62,8 +63,7 @@ import {
   useBoardActions,
   useBoardView,
   useStrokePath,
-} from 'platejs/board/react';
-import { getActiveElement } from 'platejs/dom';
+} from 'platejs/labs/board/react';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import { type ImageElement, ImagePlugin } from 'platejs/media';
 import {

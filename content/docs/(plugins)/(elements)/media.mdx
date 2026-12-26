@@ -430,7 +430,7 @@ from `platejs/media`.
 ### `UploadPlugin`
 
 Plugin for persisted media draft slots and editor-owned upload tasks. The
-headless `UploadPlugin` from `platejs/upload` owns the same state machine;
+headless `UploadPlugin` from `platejs` owns the same state machine;
 the React plugin also lands dropped files through the block-drag landing rules.
 
 **Options** (`UploadPluginState`)
@@ -527,7 +527,7 @@ retaining `url` for retry. The task snapshot reports `UploadProgress` (`loaded`,
 
 ## Transforms
 
-Import upload helpers from `platejs/upload` and media helpers from `platejs/media`.
+Import upload helpers from `platejs` and media helpers from `platejs/media`.
 
 ### `uploadSubmit`
 
@@ -668,7 +668,7 @@ the caption's direct inline content. Use
 ### `UploadElement`
 
 ```tsx
-import type { UploadElement } from 'platejs/upload';
+import type { UploadElement } from 'platejs';
 ```
 
 `UploadElement` is derived from `UploadPlugin` and requires a

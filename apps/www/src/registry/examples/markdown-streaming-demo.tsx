@@ -1,10 +1,9 @@
 'use client';
 import { cn } from 'cn';
 import { ArrowDownIcon, Code2Icon, PauseIcon, PlayIcon } from 'lucide-react';
-import { FootnotePlugin as CoreFootnotePlugin } from 'platejs/footnote';
-import { FootnotePlugin } from 'platejs/footnote/react';
+import { FootnotePlugin as CoreFootnotePlugin } from 'platejs';
 import { markdownStream } from 'platejs/markdown';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { EditorRoot, FootnotePlugin, useCreateEditor } from 'platejs/react';
 import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';

@@ -5,7 +5,7 @@ import { Columns2Icon, GitCompareArrowsIcon } from 'lucide-react';
 import type { InitialValue } from 'platejs';
 import { valueGet, valueReplace } from 'platejs';
 import { authoredSetView } from 'platejs/authored';
-import type { DocShareStoredRole } from 'platejs/doc-share';
+import type { DocShareStoredRole } from 'platejs/labs/doc-share';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 

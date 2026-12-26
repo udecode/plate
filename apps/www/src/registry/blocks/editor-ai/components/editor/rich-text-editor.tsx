@@ -18,7 +18,7 @@ import {
   commentsSubscribeThreads,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { LintPlugin, type LintRule, lintRun } from 'platejs/lint';
+import { LintPlugin, type LintRule, lintRun } from 'platejs/labs/lint';
 import { EditorRoot, useCreateEditor, type useEditor } from 'platejs/react';
 import * as React from 'react';
 

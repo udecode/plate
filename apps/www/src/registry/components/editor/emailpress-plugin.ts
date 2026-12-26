@@ -24,7 +24,7 @@ import {
   isEmailPressAudience,
   sanitizeCssColor,
   sanitizeEmailUrl,
-} from 'platejs/emailpress';
+} from 'platejs/labs/emailpress';
 
 export const EMAILPRESS_AUDIENCE_KEY = 'emailPressAudience' as const;
 export const BENTO_CARD_KEY = 'bentoCard' as const;

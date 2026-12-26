@@ -2,12 +2,12 @@
 
 import { PencilLineIcon, SearchIcon, XIcon } from 'lucide-react';
 import { rootGet } from 'platejs';
-import { boardRemove, boardStrokeInsert } from 'platejs/board';
+import { boardRemove, boardStrokeInsert } from 'platejs/labs/board';
 import {
   BoardPlugin,
   useBoardActions,
   useBoardView,
-} from 'platejs/board/react';
+} from 'platejs/labs/board/react';
 import {
   type EditorElementProps,
   EditorRoot,

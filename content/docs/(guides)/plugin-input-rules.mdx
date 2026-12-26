@@ -115,7 +115,7 @@ Type `->` and get `→`. Type `(c)` and get `©`. The full pattern list is visib
 <Callout>
 **Feature-owned rules and text substitutions are different lanes.** Markdown
 shortcuts live in the feature packages that own the semantics
-(`platejs`, `platejs/math`, ...). Text
+(`platejs`, `platejs`, ...). Text
 substitutions are glyph-for-glyph replacements that live in your app.
 </Callout>
 
@@ -352,8 +352,7 @@ export const ListInputRulesPlugin = ListPlugin.configure({
 Math has two shapes: inline `$x$` and block `$$x$$`. They're intentionally split so apps can enable one without the other.
 
 ```tsx showLineNumbers
-import { MathRules } from 'platejs/math';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
+import { EquationPlugin, InlineEquationPlugin, MathRules } from 'platejs';
 
 export const MathInputRulesKit = [
   InlineEquationPlugin.configure({
@@ -1048,7 +1047,7 @@ Every family below is a single export from its package. Each `.markdown()` (or `
 | `BulletedListRules` | `platejs` | `-` / `*` bulleted list rule |
 | `OrderedListRules` | `platejs` | `1.` / `1)` ordered list rule, preserves start number |
 | `TaskListRules` | `platejs` | `[]` / `[x]` task list rule |
-| `MathRules` | `platejs/math` | Inline `$x$` and block `$$x$$` rules |
+| `MathRules` | `platejs` | Inline `$x$` and block `$$x$$` rules |
 | `LinkRules` | `platejs` | Markdown `[label](url)` and autolink rules |
 
 Each family's factory takes a narrow options object; see the per-section examples above for the exact shape.

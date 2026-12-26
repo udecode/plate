@@ -11,11 +11,11 @@ import {
   valueGet,
 } from 'platejs';
 import { authoredReviewOf } from 'platejs/authored';
-import { boardShapes } from 'platejs/board';
+import { boardShapes } from 'platejs/labs/board';
 import {
   LIVE_BLOCK_COMPUTED_FUNCTIONS,
   mergeLiveBlockState,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 
 import {
   liveBlockDocStateSet,

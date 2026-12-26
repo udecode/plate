@@ -1,6 +1,8 @@
 import {
+  applyPreserveCase,
   childrenGet,
   type Editor,
+  findTextMatches,
   nodesById,
   nodesInsert,
   nodesRemove,
@@ -13,13 +15,12 @@ import {
   textInsert,
 } from 'platejs';
 import { pointAtOffset } from 'platejs/ai/artifacts';
-import { applyPreserveCase, findTextMatches } from 'platejs/find';
 import {
   inkCopy,
   inkSetDigitized,
   inkShownMarks,
   inkSubmitRound,
-} from 'platejs/ink';
+} from 'platejs/labs/ink';
 
 import {
   MAGIC_INK_COLOR,

@@ -14,8 +14,8 @@ import {
   hasPlugin,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
-import type { InkBrush, InkBrushStyle, InkTool } from 'platejs/ink';
-import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/ink/react';
+import type { InkBrush, InkBrushStyle, InkTool } from 'platejs/labs/ink';
+import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/labs/ink/react';
 import { useEditor, useEditorSelector, useViewStore } from 'platejs/react';
 import * as React from 'react';
 

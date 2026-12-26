@@ -1,9 +1,15 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { isElementNode, isValidBookmarkSlug, nodesGet } from 'platejs';
+import {
+  isElementNode,
+  isValidBookmarkSlug,
+  nodesGet,
+  tocHeadings,
+  tocPageOfHeading,
+  TocPlugin,
+} from 'platejs';
 import type { LayoutIntrospector } from 'platejs/pagination';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import { TocPlugin, tocHeadings, tocPageOfHeading } from 'platejs/toc';
 
 import { buttonVariants } from '@/components/ui/button';
 

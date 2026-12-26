@@ -4,43 +4,39 @@ import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { ChevronRight, Maximize2 } from 'lucide-react';
 import {
-  isElementNode,
-  nodesGet,
-  hasPlugin,
-  provide,
-  slotFacet,
-} from 'platejs';
-import {
-  type EditorElementProps,
-  EditorElement,
-  type WrapRootProps,
-  useEditor,
-  useEditorEditableElement,
-  useEditorScrollElement,
-  useEditorSelector,
-  nodeView,
-} from 'platejs/react';
-import {
   type FoldController,
   type FoldRegionInfo,
-  TocPlugin as CoreTocPlugin,
+  hasPlugin,
   type Heading,
-  tocToggleFold,
+  isElementNode,
+  nodesGet,
+  provide,
+  slotFacet,
   tocFoldRegion,
   tocHeadings,
   tocHoist,
   tocHoistController,
+  TocPlugin as CoreTocPlugin,
+  tocToggleFold,
   tocUnhoist,
-} from 'platejs/toc';
+} from 'platejs';
 import {
+  EditorElement,
+  type EditorElementProps,
   navigateToTocHeading,
+  nodeView,
   TocHoistLensView,
   TocPlugin,
+  useEditor,
+  useEditorEditableElement,
+  useEditorScrollElement,
+  useEditorSelector,
   useTocActiveHeading,
   useTocFoldSnapshot,
   useTocHeadingPage,
   useTocHoistState,
-} from 'platejs/toc/react';
+  type WrapRootProps,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

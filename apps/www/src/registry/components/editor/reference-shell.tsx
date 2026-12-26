@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { ReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin } from 'platejs/labs/reference';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function ReferenceElementStatic(

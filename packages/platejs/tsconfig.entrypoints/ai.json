@@ -33,13 +33,13 @@
       "path": "./diff.json"
     },
     {
-      "path": "./explainer.json"
+      "path": "./labs-explainer.json"
     },
     {
-      "path": "./ink.json"
+      "path": "./labs-ink.json"
     },
     {
-      "path": "./lens.json"
+      "path": "./labs-lens.json"
     },
     {
       "path": "./markdown.json"

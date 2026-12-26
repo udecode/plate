@@ -2,7 +2,7 @@ import type { Value } from 'platejs';
 import {
   APPROVAL_HASH_VERSION,
   type SectionApprovalRecord,
-} from 'platejs/approvals';
+} from 'platejs/labs/approvals';
 
 import type {
   ApprovalActorIdentity,

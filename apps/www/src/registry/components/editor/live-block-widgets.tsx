@@ -13,7 +13,7 @@ import {
 import { useTheme } from 'next-themes';
 import type { Editor } from 'platejs';
 import { hasPlugin, nodesById } from 'platejs';
-import { BoardPlugin } from 'platejs/board';
+import { BoardPlugin } from 'platejs/labs/board';
 import {
   explainerChartPointsToProjection,
   formatStepValue,
@@ -21,7 +21,7 @@ import {
   renderMermaidFlowchartSvg,
   svgToSafeDataUrl,
   validateExplainerDiagramSource,
-} from 'platejs/explainer';
+} from 'platejs/labs/explainer';
 import { useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 

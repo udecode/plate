@@ -55,7 +55,7 @@ import {
   verifyResearchReportCitations,
 } from 'platejs/ai/research';
 import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
-import { formatCitationCluster } from 'platejs/citations';
+import { formatCitationCluster } from 'platejs/labs/citations';
 import {
   type EditorElementProps,
   EditorElement,

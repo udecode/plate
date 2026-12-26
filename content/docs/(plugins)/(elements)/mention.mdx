@@ -66,8 +66,8 @@ export const editor = createEditor({
 
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
-| `platejs/mention` | Package | Exports `MentionPlugin`, `MentionInsertOptions`, `MentionDefinition`, `MentionElement`, and the scoped mention update. |
-| `platejs/mention` | Package | Exports `MentionPlugin`. |
+| `platejs` | Package | Exports `MentionPlugin`, `MentionInsertOptions`, `MentionDefinition`, `MentionElement`, and the scoped mention update. |
+| `platejs` | Package | Exports `MentionPlugin`. |
 | `platejs/react` | Package | Exports `useCombobox`, which opens the popup on a typed trigger. |
 | `mention` | Registry | Adds `MentionPlugin` with the mention node and popup. |
 | `mention-static` | Registry | Adds `MentionPlugin.configure({ component: MentionElementStatic })`. |
@@ -90,14 +90,13 @@ npm install platejs
 Mount the popup in the plugin's `afterEditable` slot:
 
 ```tsx
-import { MentionPlugin } from 'platejs/mention';
+import { MentionPlugin, provide, slotFacet } from 'platejs';
 import { createEditor, nodeView } from 'platejs/react';
 
 import {
   MentionCombobox,
   MentionElement,
 } from '@/components/editor/mention';
-import { provide, slotFacet } from 'platejs';
 
 export const editor = createEditor({
   plugins: [
@@ -113,7 +112,7 @@ export const editor = createEditor({
 Call the mention update from the item's `onSelect`. The popup removes the typed `@` and query in the same transaction. Pass `{ trailingSpace: true }` to insert a trailing space when the mention lands at the end of a block; otherwise `insert()` places the cursor right after the mention.
 
 ```tsx
-import { mentionInsert } from 'platejs/mention';
+import { mentionInsert } from 'platejs';
 
 import { InlineComboboxItem } from '@/components/editor/inline-combobox';
 
@@ -208,11 +207,11 @@ Exports with a fixed `@` prefix (`@${label ?? ref}`). DOCX export carries instal
 
 | API | Package | Use |
 |-----|---------|-----|
-| `MentionPlugin` | `platejs/mention` | Stateless headless inline markable void mention plugin with insertion and format mappings. |
-| `MentionInsertOptions` | `platejs/mention` | Extends `NodeInsertOptions` with `trailingSpace?: boolean`. |
-| `MentionDefinition`, `MentionElement` | `platejs/mention` | Derived definition and element types for `MentionPlugin`. |
-| `MentionPlugin` | `platejs/mention` | React mention plugin. |
-| `mentionInsert(target, { ref, label? }, options?)` | `platejs/mention` | Inserts the mention node at the current selection (or `options.at`), optionally adding a trailing space at block end when `options.trailingSpace` is `true`. |
+| `MentionPlugin` | `platejs` | Stateless headless inline markable void mention plugin with insertion and format mappings. |
+| `MentionInsertOptions` | `platejs` | Extends `NodeInsertOptions` with `trailingSpace?: boolean`. |
+| `MentionDefinition`, `MentionElement` | `platejs` | Derived definition and element types for `MentionPlugin`. |
+| `MentionPlugin` | `platejs` | React mention plugin. |
+| `mentionInsert(target, { ref, label? }, options?)` | `platejs` | Inserts the mention node at the current selection (or `options.at`), optionally adding a trailing space at block end when `options.trailingSpace` is `true`. |
 | `useCombobox` | `platejs/react` | Opens the popup on a typed `@` and completes the query. |
 | `inline-combobox` | Copied registry UI | Handles the listbox and keyboard navigation for the mention popup, and exports the `rankOptions` that orders its items. |
 

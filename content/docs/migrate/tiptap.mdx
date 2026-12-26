@@ -22,23 +22,24 @@ Try your Tiptap JSON in the browser with the [Document Migration converter pre-s
 import {
   BlockquotePlugin,
   BoldPlugin,
+  CalloutPlugin,
   CodeBlockPlugin,
   CodePlugin,
+  createEditor,
+  DetailsPlugin,
+  EquationPlugin,
   HeadingPlugin,
   HighlightPlugin,
   HorizontalRulePlugin,
+  InlineEquationPlugin,
   ItalicPlugin,
   LinkPlugin,
+  MentionPlugin,
   ParagraphPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
-  createEditor,
 } from 'platejs';
-import { CalloutPlugin } from 'platejs/callout';
-import { DetailsPlugin } from 'platejs/details';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
-import { MentionPlugin } from 'platejs/mention';
 import { importTiptap } from 'platejs/migrations';
 import { TablePlugin } from 'platejs/table';
 
@@ -98,11 +99,11 @@ export function openTiptapDocument(rawTiptapJson: unknown) {
 | `table`, `tableRow`, `tableCell`, `tableHeader` (`attrs.colspan`, `attrs.rowspan`, `attrs.colwidth`, `attrs.backgroundColor`) | `{ type: 'table', columnWidths?, children: [tableRow -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin` (`platejs/table`) | `tableHeader` sets `header: true`; `colwidth` entries beyond `colspan` emit `dropped-property`. |
 | `image` (`attrs.src`, `attrs.alt`, `attrs.title`, `attrs.width`) | `{ type: 'image', url, alt?, width?, children: [{ text: title }] }` | `ImagePlugin` (`platejs/media`) | Unsafe `src` emits `unsafe-url` and falls back to title or `alt` text. |
 | `youtube` (`attrs.src`, `attrs.width`) | `{ type: 'mediaEmbed', provider: 'youtube', url, width? }` | `MediaEmbedPlugin` (`platejs/media`) | Non-zero `attrs.start` emits `dropped-property`. |
-| `mention` (`attrs.id`, `attrs.label`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs/mention`) | `ref` reads `attrs.id ?? attrs.label`; non-`@` `attrs.mentionSuggestionChar` emits `dropped-property`. |
-| `inlineMath`, `mathematics` (`attrs.latex`) | `{ type: 'inlineEquation', latex }` | `InlineEquationPlugin` (`platejs/math`) | Non-empty `content` emits `dropped-property`. |
-| `blockMath` (`attrs.latex`) | `{ type: 'equation', latex }` | `EquationPlugin` (`platejs/math`) | Non-empty `content` emits `dropped-property`. |
-| `details` (`attrs.open`) + `detailsSummary` + `detailsContent` | `{ type: 'details', open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs/details`) | Non-`detailsSummary`/`detailsContent` children convert into the body. |
-| `callout` (`attrs.backgroundColor`, `attrs.icon`, `attrs.variant`) | `{ type: 'callout', backgroundColor?, icon?, variant?, children }` | `CalloutPlugin` (`platejs/callout`) | Unsafe `backgroundColor` emits `dropped-property`. |
+| `mention` (`attrs.id`, `attrs.label`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs`) | `ref` reads `attrs.id ?? attrs.label`; non-`@` `attrs.mentionSuggestionChar` emits `dropped-property`. |
+| `inlineMath`, `mathematics` (`attrs.latex`) | `{ type: 'inlineEquation', latex }` | `InlineEquationPlugin` (`platejs`) | Non-empty `content` emits `dropped-property`. |
+| `blockMath` (`attrs.latex`) | `{ type: 'equation', latex }` | `EquationPlugin` (`platejs`) | Non-empty `content` emits `dropped-property`. |
+| `details` (`attrs.open`) + `detailsSummary` + `detailsContent` | `{ type: 'details', open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs`) | Non-`detailsSummary`/`detailsContent` children convert into the body. |
+| `callout` (`attrs.backgroundColor`, `attrs.icon`, `attrs.variant`) | `{ type: 'callout', backgroundColor?, icon?, variant?, children }` | `CalloutPlugin` (`platejs`) | Unsafe `backgroundColor` emits `dropped-property`. |
 | `hardBreak` / `hard_break` | `'\n'` inside text leaf | Built-in text | Preserves attached marks and links. |
 
 ### Marks

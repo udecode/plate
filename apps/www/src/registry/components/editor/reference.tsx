@@ -12,6 +12,13 @@ import {
   slotFacet,
 } from 'platejs';
 import {
+  type ReferenceDriftResult,
+  ReferencePlugin as CoreReferencePlugin,
+  evaluateReferenceDrift,
+  extractDocumentReferences,
+  referenceInsert,
+} from 'platejs/labs/reference';
+import {
   type EditableSiblingProps,
   type EditorElementProps,
   EditorElement,
@@ -21,13 +28,6 @@ import {
   usePath,
   nodeView,
 } from 'platejs/react';
-import {
-  type ReferenceDriftResult,
-  ReferencePlugin as CoreReferencePlugin,
-  evaluateReferenceDrift,
-  extractDocumentReferences,
-  referenceInsert,
-} from 'platejs/reference';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

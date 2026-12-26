@@ -2,10 +2,11 @@
 
 import { PilcrowIcon } from 'lucide-react';
 import { pluginShortcuts, provide } from 'platejs';
-import { NonPrintingPlugin, useNonPrinting } from 'platejs/non-printing/react';
 import {
-  useOptionalEditor,
+  NonPrintingPlugin,
   reactRenderFacet,
+  useNonPrinting,
+  useOptionalEditor,
   withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';

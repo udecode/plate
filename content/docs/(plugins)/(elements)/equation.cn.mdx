@@ -90,8 +90,7 @@ npm install platejs katex@0.16.22 lucide-react react-textarea-autosize
 在创建编辑器时将公式插件包含到Plate插件数组中。
 
 ```tsx
-import { MathRules } from 'platejs/math';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
+import { EquationPlugin, InlineEquationPlugin, MathRules } from 'platejs';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -108,8 +107,7 @@ const editor = createEditor({
 使用自定义组件和 input rules 配置插件来渲染公式元素。
 
 ```tsx
-import { MathRules } from 'platejs/math';
-import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
+import { EquationPlugin, InlineEquationPlugin, MathRules } from 'platejs';
 import { createEditor, nodeView } from 'platejs/react';
 import { EquationElement, InlineEquationElement } from '@/components/editor/math';
 
@@ -254,7 +252,7 @@ HTML 映射由公式插件负责。`htmlSerialize` 和复制会把每个公式�
 ### `EquationElement`
 
 ```typescript
-import type { EquationElement } from 'platejs/math';
+import type { EquationElement } from 'platejs';
 ```
 
 `EquationElement` 是从块级和行内公式插件 schema 派生的联合类型。

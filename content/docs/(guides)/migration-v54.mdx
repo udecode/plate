@@ -57,29 +57,29 @@ npm install platejs@beta
 | `@platejs/core/static` | `platejs/static` | `EditorStatic`, `EditorElement`, `EditorLeaf`, `renderStaticHtml`, `serializeToHtml`; HTML codec `serializeHtml` moved to `platejs/html` |
 | `@platejs/basic-nodes`, `@platejs/basic-styles`, `@platejs/code-block`, `@platejs/indent`, `@platejs/link`, `@platejs/list`, `@platejs/list-classic` | `platejs` / `platejs/react` | Standard plugins (`ParagraphPlugin`, `HeadingPlugin`, `BlockquotePlugin`, `CodeBlockPlugin`, `LinkPlugin`, `ListPlugin`, `IndentPlugin`, `ScriptPlugin`, marks, styles) ship directly on root and `/react`. Classic nested `ul`/`ol`/`li`/`lic` lists flatten onto `ListPlugin` + `IndentPlugin` |
 | `@platejs/ai`, `@platejs/ai/react` | `platejs/ai`, `platejs/ai/react` | `createEditorAgent`, `createAIDraftSession`; React: `AIPlugin`, `CopilotPlugin`, `useEditorAgent`, `useWorkspaceAiSession` |
-| `@platejs/callout`, `@platejs/callout/react` | `platejs/callout` | `CalloutPlugin` |
+| `@platejs/callout`, `@platejs/callout/react` | `platejs` | `CalloutPlugin` |
 | `@platejs/combobox/react` | `platejs/react` | Text-over-editor `useCombobox`, `openComboboxTrigger`, `getActiveCombobox` plus copied `@plate/inline-combobox` UI |
 | `@platejs/comment`, `@platejs/comment/react` | `platejs/comments`, `platejs/comments/react` | `CommentsPlugin`, range-anchored threads, `useCommentThreadIndex` |
-| `@platejs/date`, `@platejs/date/react` | `platejs/date` | `DatePlugin` |
+| `@platejs/date`, `@platejs/date/react` | `platejs` | `DatePlugin` |
 | `@platejs/diff` | `platejs/diff` | `compare`, `prepareDiff`, `applyDiff`, `merge`, `diffDocumentBlocks` |
 | `@platejs/dnd` | `platejs/dnd`, `platejs/dnd/react` | `DndPlugin`, `useDndDropIndicator`, `startNativeBlockDrag` plus copied `@plate/dnd` UI |
 | `@platejs/docx` | `platejs/docx/paste` | `WordPastePlugin` |
 | `@platejs/docx-io` | `platejs/docx` | `importDocx`, `exportDocx` |
-| `@platejs/excalidraw`, `@platejs/excalidraw/react` | `platejs/board`, `platejs/board/react` | `BoardPlugin` (`migrateV54` converts stored `excalidraw` blocks) |
-| `@platejs/find-replace` | `platejs/find` | `FindPlugin` |
-| `@platejs/footnote`, `@platejs/footnote/react` | `platejs/footnote`, `platejs/footnote/react` | `FootnotePlugin`, `FootnoteDefinitionPlugin` |
+| `@platejs/excalidraw`, `@platejs/excalidraw/react` | `platejs/labs/board`, `platejs/labs/board/react` | `BoardPlugin` (`migrateV54` converts stored `excalidraw` blocks) |
+| `@platejs/find-replace` | `platejs` | `FindPlugin` |
+| `@platejs/footnote`, `@platejs/footnote/react` | `platejs`, `platejs/react` | `FootnotePlugin`, `FootnoteDefinitionPlugin` |
 | `@platejs/juice` | Built-in (`platejs/html`, `platejs/docx/paste`) | CSS inlining is built into `platejs/html` and `WordPastePlugin`; delete `@platejs/juice` |
-| `@platejs/layout`, `@platejs/layout/react` | `platejs/column` | `ColumnGroupPlugin`, `ColumnItemPlugin` |
+| `@platejs/layout`, `@platejs/layout/react` | `platejs` | `ColumnGroupPlugin`, `ColumnItemPlugin` |
 | `@platejs/markdown` | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `LiveMarkdownPlugin`, `parseMarkdown`, `serializeMarkdown`, `markdownSerialize`, `markdownDeserialize`, `useMarkdownSpanSession` |
-| `@platejs/math`, `@platejs/math/react` | `platejs/math` | `EquationPlugin`, `InlineEquationPlugin` (property `texExpression` renamed to `latex`) |
-| `@platejs/media`, `@platejs/media/react` | `platejs/media`, `platejs/upload` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`; v53 upload placeholders and `ImagePlugin` `uploadImage` moved to `UploadPlugin` (`uploadSubmit`, `uploadAdmit`, `uploadInsertDraft` from `platejs/upload`) |
-| `@platejs/mention`, `@platejs/mention/react` | `platejs/mention` | `MentionPlugin` (replaces `MentionInputPlugin` with text-over-editor `useCombobox`) |
+| `@platejs/math`, `@platejs/math/react` | `platejs` | `EquationPlugin`, `InlineEquationPlugin` (property `texExpression` renamed to `latex`) |
+| `@platejs/media`, `@platejs/media/react` | `platejs/media`, `platejs` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`; v53 upload placeholders and `ImagePlugin` `uploadImage` moved to `UploadPlugin` (`uploadSubmit`, `uploadAdmit`, `uploadInsertDraft` from `platejs`) |
+| `@platejs/mention`, `@platejs/mention/react` | `platejs` | `MentionPlugin` (replaces `MentionInputPlugin` with text-over-editor `useCombobox`) |
 | `@platejs/resizable` | `platejs/react` | Resizable hooks and copied `@plate/resize-handle` UI |
 | `@platejs/suggestion`, `@platejs/suggestion/react` | `platejs/authored`, `platejs/authored/react` | `AuthoredPlugin`, `AuthoredReactPlugin`, `authoredPropose`, `authoredDecide`, `useAuthoredGroups`, `useActiveAuthored` |
-| `@platejs/tabbable`, `@platejs/tabbable/react` | `platejs/tabbable/react` | `TabbablePlugin` |
+| `@platejs/tabbable`, `@platejs/tabbable/react` | `platejs/react` | `TabbablePlugin` |
 | `@platejs/table`, `@platejs/table/react` | `platejs/table`, `platejs/table/react` | `TablePlugin`, `TableRowPlugin`, `TableCellPlugin` (`header: true` replaces `TableCellHeaderPlugin`), `useTableSurface`, `useTableControls` |
-| `@platejs/toc`, `@platejs/toc/react` | `platejs/toc`, `platejs/toc/react` | `TocPlugin`, `useTocHeadings`, `useTocActiveHeading` |
-| `@platejs/toggle`, `@platejs/toggle/react` | `platejs/details` | `DetailsPlugin`, `DetailsSummaryPlugin` |
+| `@platejs/toc`, `@platejs/toc/react` | `platejs`, `platejs/react` | `TocPlugin`, `useTocHeadings`, `useTocActiveHeading` |
+| `@platejs/toggle`, `@platejs/toggle/react` | `platejs` | `DetailsPlugin`, `DetailsSummaryPlugin` |
 | `@platejs/yjs`, `@platejs/yjs/react`, `@hocuspocus/*` | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | `SyncPlugin`, `SyncReactPlugin`, `useSyncApi`, `useSyncRemoteCursorGeometry`, `createSyncServer` |
 | `@platejs/playwright`, `@platejs/test-utils` | `@platejs/playwright`, `platejs/test` | Playwright browser helpers (`@platejs/playwright`) and headless unit/hyperscript/arbitrary fixtures (`platejs/test`) |
 | `@platejs/autoformat`, `@platejs/caption`, `@platejs/emoji`, `@platejs/floating`, `@platejs/selection`, `@platejs/slash-command`, `@platejs/tag` | Built-in rules or copied `@plate/*` kits | Built-in `NodeSelection` and input rules (`BoldRules`, `HeadingRules`, etc.) plus `npx shadcn@latest add @plate/<kit>` |
@@ -305,7 +305,7 @@ Plate v54 removes the legacy editor read/transform method bags and the `NodeApi`
 | Legacy DOM lookups (`toDOMNode`, `toDOMRange`, `toSlateRange`, `isSlateElement`, `isSlateString`) | `toDOMNode`, `toDOMRange`, `toEditorRange`, `resolveDOMNode`, `resolveDOMRange`, `resolveNode`, or `[data-editor-*]` DOM queries | `platejs` |
 | Legacy transform bag (`focus`, `select`, `collapse`, `setNodes`, `unsetNodes`, `insertNodes`, `removeNodes`, `replaceNodes`, `insertText`, `move`, `toggleBlock`, `insertExitBreak`) | `focusEditor(editor)` + `editor.update((tx) => ...)` with `selectionSet`, `selectionCollapse`, `nodesSet`, `nodesUnset`, `nodesInsert`, `nodesRemove`, `nodesReplace`, `textInsert`, `nodesMove`, `blocksSet`, `blocksReset`, `headingToggle`, `blockquoteToggle`, `codeBlockToggle`, `breakExit` | `platejs` |
 | Legacy `withoutSaving` | `editor.update({ history: 'skip' }, (tx) => ...)` or `historyWithoutSaving` | `platejs` |
-| Legacy toolbar & feature hooks (`useMarkToolbarButton`, `useLinkToolbarButton`, `upsertLink`, `unwrapLink`, `useListToolbarButton`, `useTocSideBar`, `useMediaState`) | `useEditorSelector` + flat verbs (`toggleMark`, `boldToggle`, `linkUpsert`, `linkUnwrap`, `headingToggle`, `listToggle`, `indentIncrease`, `indentDecrease`, `useTocHeadings`, `useTocActiveHeading`) | `platejs` / `platejs/react` / `platejs/toc/react` |
+| Legacy toolbar & feature hooks (`useMarkToolbarButton`, `useLinkToolbarButton`, `upsertLink`, `unwrapLink`, `useListToolbarButton`, `useTocSideBar`, `useMediaState`) | `useEditorSelector` + flat verbs (`toggleMark`, `boldToggle`, `linkUpsert`, `linkUnwrap`, `headingToggle`, `listToggle`, `indentIncrease`, `indentDecrease`, `useTocHeadings`, `useTocActiveHeading`) | `platejs` / `platejs/react` / `platejs/react` |
 | `NodeApi.string` / `get` / `texts` | `nodeText(node)` / `nodeAt(root, path)` / `nodeTexts(node)` | `platejs` |
 | `ElementApi.isElement` / `TextApi.isText` | `isElementNode(node)` / `isTextNode(node)` | `platejs` |
 | `PathApi.equals` / `next` / `isPath` / `isChild` | `pathEquals` / `pathNext` / `pathIsPath` / `pathIsChild` | `platejs` |

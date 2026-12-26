@@ -92,9 +92,8 @@ export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provid
 Use `lineBreak` and `deleteExit` for container-like blocks that need soft lines before they leave the block.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { CalloutPlugin } from 'platejs/callout';
+import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
 import { withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
 
 export const AppCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { break: {
       default: 'lineBreak',
@@ -191,9 +190,8 @@ export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provid
 Keep `removeEmpty: false` for structural nodes that own layout, children, or wrappers. Tables, rows, cells, columns, and callouts should not disappear just because a merge crosses their boundary.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { CalloutPlugin } from 'platejs/callout';
+import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
 import { withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
 
 export const StableCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { merge: {
       removeEmpty: false,

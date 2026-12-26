@@ -8,7 +8,7 @@ import {
   SettingsIcon,
 } from 'lucide-react';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { InkPlugin } from 'platejs/ink/react';
+import { InkPlugin } from 'platejs/labs/ink/react';
 import {
   createEditor,
   EditorRoot,

@@ -22,20 +22,20 @@ import {
   authoredOutcome,
   authoredPropose,
 } from 'platejs/authored';
+import { commentsCreateThread } from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments/react';
 import {
   BoardPlugin,
   boardNoteInsert,
   boardShapes,
   boardShape,
-} from 'platejs/board';
-import { commentsCreateThread } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
-import type { Editor } from 'platejs/react';
+} from 'platejs/labs/board';
 import type {
   DocId,
   WorkspaceBranch,
   WorkspaceBranchMergeResult,
-} from 'platejs/workspace';
+} from 'platejs/labs/workspace';
+import type { Editor } from 'platejs/react';
 
 import {
   type SpanMatch,

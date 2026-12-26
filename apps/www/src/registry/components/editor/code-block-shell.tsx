@@ -1,6 +1,9 @@
 import { cn } from 'cn';
 import { CodeBlockPlugin, CodeHighlightPlugin, nodeText } from 'platejs';
-import { renderMermaidFlowchartSvg, svgToSafeDataUrl } from 'platejs/explainer';
+import {
+  renderMermaidFlowchartSvg,
+  svgToSafeDataUrl,
+} from 'platejs/labs/explainer';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import type * as React from 'react';
 

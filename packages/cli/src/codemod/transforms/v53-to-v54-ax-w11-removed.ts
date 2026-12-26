@@ -323,15 +323,17 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
   'platejs/diff#computeDiff':
     '"computeDiff" was removed in v54; use compare, prepareDiff, applyDiff, merge, or diffDocumentBlocks from platejs/diff.',
   'platejs/media#PlaceholderPlugin':
-    '"PlaceholderPlugin" was removed from platejs/media in v54; use UploadPlugin from platejs/upload and copied @plate/media UI.',
+    '"PlaceholderPlugin" was removed from platejs/media in v54; use UploadPlugin from platejs and copied @plate/media UI.',
   'platejs/media#PlaceholderProvider':
-    '"PlaceholderProvider" was removed in v54; use UploadPlugin from platejs/upload and copied @plate/media UI.',
+    '"PlaceholderProvider" was removed in v54; use UploadPlugin from platejs and copied @plate/media UI.',
   'platejs/media#setMediaNode':
     '"setMediaNode" was removed in v54; update media properties via editor.update((tx) => nodesSet(tx, patch, { at })) from platejs.',
   'platejs/media#useMediaState':
     '"useMediaState" was removed in v54; read media node state with useElement / useElementSelected({ mode: "object" }) from platejs/react.',
+  'platejs#MentionInputPlugin':
+    '"MentionInputPlugin" was removed in v54; use MentionPlugin from platejs with useCombobox from platejs/react and copied @plate/mention UI.',
   'platejs/mention#MentionInputPlugin':
-    '"MentionInputPlugin" was removed in v54; use MentionPlugin from platejs/mention with useCombobox from platejs/react and copied @plate/mention UI.',
+    '"MentionInputPlugin" was removed in v54; use MentionPlugin from platejs with useCombobox from platejs/react and copied @plate/mention UI.',
   'platejs/react#CodeLinePlugin': V53_CODE_SUBPLUGIN_MESSAGE,
   'platejs/react#CodeSyntaxPlugin': V53_CODE_SUBPLUGIN_MESSAGE,
   'platejs/react#ExtendConfig': V53_EXTEND_CONFIG_MESSAGE,

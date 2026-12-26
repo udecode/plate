@@ -1,9 +1,9 @@
 import { createView, type Editor, valueGet } from 'platejs';
-import { EditorStatic } from 'platejs/static';
 import {
   extractDocumentTabs,
   formatTabUrl,
-} from 'platejs/workspace/document-tabs';
+} from 'platejs/labs/workspace/document-tabs';
+import { EditorStatic } from 'platejs/static';
 
 import { cn } from '@/lib/utils';
 

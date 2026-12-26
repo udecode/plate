@@ -17,7 +17,7 @@ npm install platejs
 
 ```ts
 import { ParagraphPlugin } from "platejs";
-import { compileEditor } from "platejs/compiler";
+import { compileEditor } from "platejs/labs/compiler";
 
 const compiled = compileEditor({
   plugins: [ParagraphPlugin],
@@ -43,7 +43,7 @@ const editor = compiled.create([
 使用 `readEditorSchemaContract` 从插件数组提取契约，或读取序列化后的 `EditorSchemaContract` JSON 负载。
 
 ```ts
-import { readEditorSchemaContract } from "platejs/compiler";
+import { readEditorSchemaContract } from "platejs/labs/compiler";
 
 const contract = readEditorSchemaContract(storedPayload);
 
@@ -59,7 +59,7 @@ if (!contract) {
 使用 `diffEditorSchemaContracts` 对比旧版与新版 `EditorSchemaContract`，识别需要执行文档迁移的破坏性变更。
 
 ```ts
-import { diffEditorSchemaContracts } from "platejs/compiler";
+import { diffEditorSchemaContracts } from "platejs/labs/compiler";
 
 const diff = diffEditorSchemaContracts(previousContract, nextContract);
 
@@ -75,7 +75,7 @@ if (diff.requiresMigration) {
 使用 `compileDocumentIR` 在不创建编辑器实例的情况下统计文档的块数量、排序后的元素类型列表以及文本总长度。
 
 ```ts
-import { compileDocumentIR } from "platejs/compiler";
+import { compileDocumentIR } from "platejs/labs/compiler";
 
 const ir = compileDocumentIR([
   { type: "paragraph", children: [{ text: "Hello from Plate." }] },

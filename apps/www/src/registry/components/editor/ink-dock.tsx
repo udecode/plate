@@ -28,19 +28,21 @@ import {
   authoredView as plateAuthoredView,
 } from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
-import type { InkBrush, InkDigitizedMode, InkTool } from 'platejs/ink';
 import {
+  type InkBrush,
+  inkCanRemoveMark,
+  type InkDigitizedMode,
   inkDuplicateMarks,
   inkLiveMarks,
+  inkMark,
   inkMarks,
   inkRemove,
   inkSetDigitized,
-  inkSubmitRound,
-  inkUpdateMarks,
-  inkCanRemoveMark,
-  inkMark,
   inkShownMarks,
-} from 'platejs/ink';
+  inkSubmitRound,
+  type InkTool,
+  inkUpdateMarks,
+} from 'platejs/labs/ink';
 import {
   InkPlugin,
   inkSetDigitizedMode,
@@ -48,7 +50,7 @@ import {
   inkSetPicked,
   inkSetRuler,
   inkSetTool,
-} from 'platejs/ink/react';
+} from 'platejs/labs/ink/react';
 import {
   useEditableRef,
   useEditor,

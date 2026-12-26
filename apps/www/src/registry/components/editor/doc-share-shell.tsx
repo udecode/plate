@@ -6,7 +6,7 @@ import type {
   DocShareLinkRecord,
   DocShareRole,
   DocVersionRecord,
-} from 'platejs/doc-share';
+} from 'platejs/labs/doc-share';
 
 export const DOC_SHARE_ROLE_LABELS: Readonly<Record<DocShareRole, string>> = {
   commenter: 'Commenter',

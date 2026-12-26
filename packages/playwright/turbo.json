@@ -158,7 +158,6 @@
     "test:partition:root": {
       "cache": true,
       "dependsOn": [
-        "platejs#source-hash:partition:mention",
         "platejs#source-hash:partition:react",
         "source-hash:partition:root",
         "source-hash:test-harness"

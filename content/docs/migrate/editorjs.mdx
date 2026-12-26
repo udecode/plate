@@ -20,8 +20,10 @@ Try your Editor.js JSON in the browser with the [Document Migration converter pr
 import {
   BlockquotePlugin,
   BoldPlugin,
+  CalloutPlugin,
   CodeBlockPlugin,
   CodePlugin,
+  createEditor,
   HeadingPlugin,
   HighlightPlugin,
   HorizontalRulePlugin,
@@ -30,9 +32,7 @@ import {
   ParagraphPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
-  createEditor,
 } from 'platejs';
-import { CalloutPlugin } from 'platejs/callout';
 import { FilePlugin, ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
 import { importEditorJs } from 'platejs/migrations';
 import { TablePlugin } from 'platejs/table';
@@ -91,7 +91,7 @@ export function openEditorJsDocument(rawOutput: unknown) {
 | `image`, `simpleImage` (`data.file.url` or `data.url`, `data.caption`) | `{ type: 'image', id?, url, children: captionInline }` | `ImagePlugin` (`platejs/media`) | Truthy `stretched`, `withBackground`, and `withBorder` flags emit `dropped-property`. |
 | `embed` (`data.embed` or `data.source`, `data.service`, `data.width`, `data.caption`) | `{ type: 'mediaEmbed', id?, provider?, url, width?, children: captionInline }` | `MediaEmbedPlugin` (`platejs/media`) | `data.embed` takes precedence over `data.source`. |
 | `attaches` (`data.file.url` or `data.url`, `data.title` or `data.file.name`, `data.caption`) | `{ type: 'file', id?, name?, url, children: captionInline }` | `FilePlugin` (`platejs/media`) | When `data.title` and `data.file.name` differ, `data.title` wins and `data.file.name` emits `dropped-property`. |
-| `warning` (`data.title`, `data.message`) | `{ type: 'callout', id?, variant: 'warning', children: [titleParagraph?, messageParagraph] }` | `CalloutPlugin` (`platejs/callout`) | Parses inline HTML in both `title` and `message`. |
+| `warning` (`data.title`, `data.message`) | `{ type: 'callout', id?, variant: 'warning', children: [titleParagraph?, messageParagraph] }` | `CalloutPlugin` (`platejs`) | Parses inline HTML in both `title` and `message`. |
 
 ### Inline HTML tags
 

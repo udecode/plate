@@ -67,7 +67,7 @@ export const editor = createEditor({
 
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
-| `platejs/reference` | Package | Exports `ReferencePlugin`, `extractDocumentReferences`, `evaluateReferenceDrift`, and reference TypeScript contracts. |
+| `platejs/labs/reference` | Package | Exports `ReferencePlugin`, `extractDocumentReferences`, `evaluateReferenceDrift`, and reference TypeScript contracts. |
 | `platejs/react` | Package | Exports `useCombobox`, which opens the `[[` popup on typed input. |
 | `reference` | Registry UI | Pairs `ReferencePlugin` with `nodeView` and `slotFacet`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |
 | `reference-static` | Registry UI | Configures `ReferencePlugin` with `ReferenceElementStatic` in `BaseReferenceKit`. |
@@ -86,7 +86,7 @@ npm install platejs
 ### Register the plugin
 
 ```tsx
-import { ReferencePlugin as CoreReferencePlugin } from 'platejs/reference';
+import { ReferencePlugin as CoreReferencePlugin } from 'platejs/labs/reference';
 import { createEditor, nodeView } from 'platejs/react';
 
 import {
@@ -111,7 +111,7 @@ export const editor = createEditor({
 Call `referenceInsert` inside a transaction. Pass `{ trailingSpace: true }` to insert a trailing space when the reference lands at the end of a block.
 
 ```tsx
-import { referenceInsert } from 'platejs/reference';
+import { referenceInsert } from 'platejs/labs/reference';
 
 editor.update((tx) => {
   referenceInsert(
@@ -137,7 +137,7 @@ import type { DocumentValue } from 'platejs';
 import {
   evaluateReferenceDrift,
   extractDocumentReferences,
-} from 'platejs/reference';
+} from 'platejs/labs/reference';
 
 export function checkCitationDrift(
   sourceDocument: DocumentValue,
@@ -210,12 +210,12 @@ Exports the resolved display text (`alias ?? label ?? ref`) without a prefix. DO
 
 | API | Package | Use |
 |-----|---------|-----|
-| `ReferencePlugin` | `platejs/reference` | Stateless headless inline markable void reference plugin with insertion and format mappings. |
-| `ReferenceInsertInput`, `ReferenceInsertOptions` | `platejs/reference` | Input payload and insertion options (`trailingSpace?: boolean`) for `update.insert`. |
-| `ReferenceDefinition`, `ReferenceElement` | `platejs/reference` | Derived plugin definition and element types for `ReferencePlugin`. |
-| `extractDocumentReferences(document, options?)` | `platejs/reference` | Pure detached extractor returning outgoing reference occurrences across `main` and named `roots`. |
-| `evaluateReferenceDrift(reference, target)` | `platejs/reference` | Pure drift evaluator returning `'unpinned' \| 'unavailable' \| 'unverifiable' \| 'current' \| 'drifted'`, always verifying `quote` independently of `revision`. |
-| `ExtractedDocumentReference`, `ExtractDocumentReferencesOptions`, `ReferenceDriftTarget`, `ReferenceDriftResult` | `platejs/reference` | Type contracts for detached extraction and citation drift evaluation. |
+| `ReferencePlugin` | `platejs/labs/reference` | Stateless headless inline markable void reference plugin with insertion and format mappings. |
+| `ReferenceInsertInput`, `ReferenceInsertOptions` | `platejs/labs/reference` | Input payload and insertion options (`trailingSpace?: boolean`) for `update.insert`. |
+| `ReferenceDefinition`, `ReferenceElement` | `platejs/labs/reference` | Derived plugin definition and element types for `ReferencePlugin`. |
+| `extractDocumentReferences(document, options?)` | `platejs/labs/reference` | Pure detached extractor returning outgoing reference occurrences across `main` and named `roots`. |
+| `evaluateReferenceDrift(reference, target)` | `platejs/labs/reference` | Pure drift evaluator returning `'unpinned' \| 'unavailable' \| 'unverifiable' \| 'current' \| 'drifted'`, always verifying `quote` independently of `revision`. |
+| `ExtractedDocumentReference`, `ExtractDocumentReferencesOptions`, `ReferenceDriftTarget`, `ReferenceDriftResult` | `platejs/labs/reference` | Type contracts for detached extraction and citation drift evaluation. |
 | `ReferenceWorkspaceProvider`, `createReferenceWorkspaceStore`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, `ReferenceKit` | Copied registry UI (`reference`) | Workspace title store, rename-safe inline chip with async hover transclusion card, `[[` combobox, and Backlinks panel. |
 | `ReferenceElementStatic`, `BaseReferenceKit` | Copied registry UI (`reference-static`) | Server-safe static reference renderer and kit. |
 

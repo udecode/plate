@@ -58,7 +58,7 @@ import {
   unwrapEpochKey,
   verifyKeyEpochGraph,
   type VersionVector,
-} from 'platejs/e2ee-vault';
+} from 'platejs/labs/e2ee-vault';
 import {
   type ColdMergeStrategy,
   createLocalOplog,

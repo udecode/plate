@@ -50,15 +50,6 @@ import {
   authoredDecide,
   authoredPropose,
 } from 'platejs/authored';
-import { createMarkdownBridgeCodec, markdownParse } from 'platejs/markdown';
-import {
-  createEditor,
-  EditorRoot,
-  ParagraphPlugin,
-  useCreateEditor,
-  nodeView,
-} from 'platejs/react';
-import { memoryStorageAdapter } from 'platejs/sync';
 import {
   createPlateDocProjection,
   createWorkspace,
@@ -75,11 +66,20 @@ import {
   openWorkspaceFilesystemBridge,
   type VaultPath,
   verifyCloudSafeFile,
-} from 'platejs/workspace';
+} from 'platejs/labs/workspace';
 import {
   createWorkspaceSyncServer,
   loopbackWorkspaceTransport,
-} from 'platejs/workspace/server';
+} from 'platejs/labs/workspace/server';
+import { createMarkdownBridgeCodec, markdownParse } from 'platejs/markdown';
+import {
+  createEditor,
+  EditorRoot,
+  ParagraphPlugin,
+  useCreateEditor,
+  nodeView,
+} from 'platejs/react';
+import { memoryStorageAdapter } from 'platejs/sync';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';

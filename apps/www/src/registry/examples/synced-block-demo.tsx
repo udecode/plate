@@ -1,7 +1,6 @@
 'use client';
 
 import { createEditor, type EditorDocumentValue, type Value } from 'platejs';
-import { EditorRoot, LinkPlugin, nodeView } from 'platejs/react';
 import {
   createPlateDocProjection,
   createWorkspace,
@@ -14,8 +13,9 @@ import {
   SYNCED_BLOCK_TYPE,
   type SyncedTransclusionScope,
   toSyncedRootKey,
-} from 'platejs/workspace';
-import { WorkspaceProvider } from 'platejs/workspace/react';
+} from 'platejs/labs/workspace';
+import { WorkspaceProvider } from 'platejs/labs/workspace/react';
+import { EditorRoot, LinkPlugin, nodeView } from 'platejs/react';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';

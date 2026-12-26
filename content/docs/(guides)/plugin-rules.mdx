@@ -157,8 +157,7 @@ Controls what happens when users press `Enter` within specific block types.
 ### Configuration
 
 ```tsx
-import { provide, editingRuleFacet } from 'platejs';
-import { CalloutPlugin } from 'platejs/callout';
+import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
 import { withReactExtensions } from 'platejs/react';
 
 withReactExtensions(CalloutPlugin, () => [
@@ -242,8 +241,7 @@ After (split and reset):
 **Callout with line breaks and smart exits:**
 
 ```tsx
-import { CalloutPlugin } from 'platejs/callout';
-import { provide, editingRuleFacet } from 'platejs';
+import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
 
 const plugins = [
   CalloutPlugin,
@@ -314,8 +312,7 @@ Each property controls a specific scenario:
 **Reset callouts at start:**
 
 ```tsx
-import { CalloutPlugin } from 'platejs/callout';
-import { provide, editingRuleFacet } from 'platejs';
+import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
@@ -475,8 +472,7 @@ title back.
 **Callout with removal disabled:**
 
 ```tsx
-import { CalloutPlugin } from 'platejs/callout';
-import { provide, editingRuleFacet } from 'platejs';
+import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,

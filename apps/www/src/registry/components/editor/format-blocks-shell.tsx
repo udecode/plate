@@ -5,7 +5,7 @@ import type {
   DropdownPreset,
   StyleBlueprint,
   StyleBlueprintSlot,
-} from 'platejs/format-blocks';
+} from 'platejs/labs/format-blocks';
 
 import {
   DROPDOWN_DOT_CLASSES,

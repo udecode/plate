@@ -1,4 +1,4 @@
-import type { GuardrailRulepack } from 'platejs/guardrails';
+import type { GuardrailRulepack } from 'platejs/labs/guardrails';
 
 import { BinaryWriter, MAX_U16, viewOf } from './opentype-lens-binary';
 import {

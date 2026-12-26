@@ -5,7 +5,7 @@
  * Greydanus, Apache-2.0).
  */
 
-import type { InkAnchoredSample } from 'platejs/ink/react';
+import type { InkAnchoredSample } from 'platejs/labs/ink/react';
 
 type F32 = Float32Array;
 type Npy = { data: ArrayBufferView | readonly string[]; shape: number[] };

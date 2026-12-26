@@ -1,11 +1,10 @@
-import { isUrl } from 'platejs';
+import { isUrl, type UploadHandler, UploadPlugin } from 'platejs';
 import {
   AudioPlugin,
   FilePlugin,
   ImagePlugin,
   VideoPlugin,
 } from 'platejs/media';
-import { type UploadHandler, UploadPlugin } from 'platejs/upload';
 
 export const createBrowserUploadKit = () => {
   let delayMs = 0;

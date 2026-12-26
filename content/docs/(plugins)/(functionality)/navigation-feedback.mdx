@@ -110,8 +110,11 @@ These markers take precedence over values passed in `attributes`. For an animati
 A standard `EditorElement` receives the attributes on its root. To highlight a nested control, style it from the neutral marker on its element:
 
 ```tsx showLineNumbers
-import type { FootnotePlugin } from 'platejs/footnote/react';
-import { EditorElement, type EditorElementProps } from 'platejs/react';
+import {
+  EditorElement,
+  type EditorElementProps,
+  type FootnotePlugin,
+} from 'platejs/react';
 
 export function FootnoteReferenceElement(
   props: EditorElementProps<typeof FootnotePlugin>

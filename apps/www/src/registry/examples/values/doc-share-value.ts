@@ -16,7 +16,7 @@ import {
   type DocShareStoredRole,
   type DocVersionRecord,
   resolveEffectiveDocAccess,
-} from 'platejs/doc-share';
+} from 'platejs/labs/doc-share';
 
 export const SPACE_ID = 'northwind';
 export const SPEC_DOC_ID = 'q4-security-launch';

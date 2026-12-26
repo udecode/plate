@@ -358,7 +358,7 @@ export function LedgerTableElement(
     { dependsOn: 'authored' }
   );
   const authoredPreview = authoredView !== null && 'preview' in authoredView;
-  // Plite's 'accepted' preview rejects pending suggestions (original document).
+  // Plate's 'accepted' preview rejects pending suggestions (original document).
   const authoredMode: 'accepted' | 'original' =
     authoredPreview && authoredView.preview === 'accepted'
       ? 'original'
@@ -373,7 +373,7 @@ export function LedgerTableElement(
     undo: hasControls ? { focusPolicy: 'preserve', mode: 'host' } : undefined,
   });
 
-  // Subscribe to live table content changes because Plite's element memo equality
+  // Subscribe to live table content changes because Plate's element memo equality
   // ignores descendant text mutations on ancestor elements.
   const { evaluation, sheetName } = useEditorSelector(
     (ed) => {

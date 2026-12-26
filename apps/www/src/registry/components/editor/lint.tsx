@@ -47,7 +47,7 @@ import {
   type Diagnostic,
   type DiagnosticAction,
   type DiagnosticStore,
-} from 'platejs/diagnostics';
+} from 'platejs/labs/diagnostics';
 import {
   LintPlugin,
   type LintFinding,
@@ -58,7 +58,7 @@ import {
   lintDismiss,
   lintFindings,
   lintFix,
-} from 'platejs/lint';
+} from 'platejs/labs/lint';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type EditableSiblingProps,

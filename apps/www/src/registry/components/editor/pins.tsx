@@ -638,7 +638,7 @@ export function updateDocumentPin(
 }
 
 /**
- * Out-of-band Pins plugin backed by Plite `TextQuoteAnchor`, live `editor.anchor`,
+ * Out-of-band Pins plugin backed by Plate `TextQuoteAnchor`, live `editor.anchor`,
  * and view-aware `DecorationSource`. Never mutates the document AST or undo history.
  */
 export const PinsPlugin = definePlugin({

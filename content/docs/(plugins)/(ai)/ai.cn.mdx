@@ -314,7 +314,7 @@ export async function POST(req: NextRequest) {
 
 ```ts
 import { createEditorAgent, registerEditorTools } from 'platejs/ai';
-import { defineLens } from 'platejs/lens';
+import { defineLens } from 'platejs/labs/lens';
 
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
@@ -356,7 +356,7 @@ agent.dispose();
 
 ```ts
 import { createSyncServerAgent } from 'platejs/ai';
-import { defineLens } from 'platejs/lens';
+import { defineLens } from 'platejs/labs/lens';
 
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
@@ -625,7 +625,7 @@ export function McpAppsEditorBridge({ ready }: { ready: boolean }) {
 import { createMcpHandler, withMcpAuth } from 'mcp-handler';
 import { createSyncServerAgent, getEditorTools } from 'platejs/ai';
 import { z } from 'zod';
-import { defineLens } from 'platejs/lens';
+import { defineLens } from 'platejs/labs/lens';
 
 const tools = getEditorTools({ prefix: 'server_editor' });
 const visibilityLens = defineLens({

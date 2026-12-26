@@ -27,41 +27,46 @@ import {
   TableOfContentsIcon,
 } from 'lucide-react';
 import {
+  blockquoteInsert,
   BlockquotePlugin,
+  blocksInsert,
+  calloutInsert,
+  CalloutPlugin,
+  codeBlockInsert,
   CodeBlockPlugin,
+  columnGroupInsert,
+  ColumnGroupPlugin,
+  dateInsert,
+  DatePlugin,
+  detailsInsert,
+  DetailsPlugin,
+  equationInsert,
+  EquationPlugin,
+  focusEditor as plateFocusEditor,
+  footnoteInsert,
+  FootnotePlugin,
+  hasPlugin,
+  headingInsert,
   HeadingPlugin,
+  horizontalRuleInsert,
   HorizontalRulePlugin,
+  inlineEquationInsert,
+  InlineEquationPlugin,
+  listInsert,
   ListPlugin,
+  nodesBlock,
   ParagraphPlugin,
+  pathNext,
+  pluginElementType,
   PLUGINS,
   type PluginTransaction,
-  pathNext,
-  selectionRoot,
-  focusEditor as plateFocusEditor,
-  nodesBlock,
   schemaCanPlace,
   selectionGet,
-  blockquoteInsert,
-  blocksInsert,
-  codeBlockInsert,
-  headingInsert,
-  horizontalRuleInsert,
-  listInsert,
-  hasPlugin,
-  pluginElementType,
+  selectionRoot,
+  tocInsert,
+  TocPlugin,
 } from 'platejs';
-import { BoardPlugin, boardInsert } from 'platejs/board';
-import { CalloutPlugin, calloutInsert } from 'platejs/callout';
-import { ColumnGroupPlugin, columnGroupInsert } from 'platejs/column';
-import { DatePlugin, dateInsert } from 'platejs/date';
-import { DetailsPlugin, detailsInsert } from 'platejs/details';
-import { FootnotePlugin, footnoteInsert } from 'platejs/footnote';
-import {
-  EquationPlugin,
-  InlineEquationPlugin,
-  equationInsert,
-  inlineEquationInsert,
-} from 'platejs/math';
+import { BoardPlugin, boardInsert } from 'platejs/labs/board';
 import {
   ImagePlugin,
   MediaEmbedPlugin,
@@ -75,7 +80,6 @@ import {
   useEditorSelector,
 } from 'platejs/react';
 import { TablePlugin, tableInsert } from 'platejs/table';
-import { TocPlugin, tocInsert } from 'platejs/toc';
 import * as React from 'react';
 
 import {
