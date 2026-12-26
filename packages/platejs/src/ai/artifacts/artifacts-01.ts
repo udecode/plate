@@ -476,6 +476,60 @@ function coalesceWhitespaceBridges(
 
 const REWRITE_COLLAPSE_MIN_CHANGED_WORDS = 3;
 const REWRITE_COLLAPSE_MAX_KEPT_RATIO = 0.4;
+const REWRITE_COLLAPSE_FRAGMENTED_GROUPS = 3;
+const REWRITE_COLLAPSE_FRAGMENTED_MAX_KEPT_RATIO = 0.55;
+const REWRITE_COLLAPSE_MAX_AFFIX_WORDS = 2;
+
+function countEditGroups(spans: readonly WordDiffSpan[]): number {
+  let groups = 0;
+  let inEdit = false;
+  for (const span of spans) {
+    if (span.kind === 'equal') {
+      inEdit = false;
+    } else if (!inEdit) {
+      groups += 1;
+      inEdit = true;
+    }
+  }
+  return groups;
+}
+
+// Shift shared boundary whitespace out of the leading edge of a deleted or
+// inserted span so a line wrap never paints a dangling space sliver before the
+// changed word.
+function normalizeBoundaryWhitespace(
+  spans: Array<{ kind: WordDiffSpan['kind']; text: string }>
+): Array<{ kind: WordDiffSpan['kind']; text: string }> {
+  for (let i = 1; i < spans.length; i += 1) {
+    const prev = spans[i - 1];
+    const curr = spans[i];
+    if (prev.kind !== 'equal' || curr.kind === 'equal') continue;
+
+    const lead = curr.text.match(/^(\s+)/)?.[1];
+    if (!lead || /\s$/.test(prev.text)) continue;
+
+    const next = spans[i + 1];
+    if (
+      next &&
+      next.kind !== 'equal' &&
+      next.kind !== curr.kind &&
+      next.text.startsWith(lead)
+    ) {
+      prev.text += lead;
+      curr.text = curr.text.slice(lead.length);
+      next.text = next.text.slice(lead.length);
+      continue;
+    }
+
+    if (next && next.kind === 'equal' && next.text.startsWith(lead)) {
+      prev.text += lead;
+      curr.text = curr.text.slice(lead.length) + lead;
+      next.text = next.text.slice(lead.length);
+    }
+  }
+
+  return spans.filter((span) => span.text.length > 0);
+}
 
 /**
  * Deterministic word-level diff bounded by flat `Int32Array` cell count
@@ -594,13 +648,28 @@ export function diffWords(
     const deletedWords = beforeWords - keptWords;
     const insertedWords = afterWords - keptWords;
     const maxWords = Math.max(beforeWords, afterWords);
+    const editGroups = countEditGroups(cleanedMid);
+    const isLowOverlapRewrite =
+      keptWords / maxWords < REWRITE_COLLAPSE_MAX_KEPT_RATIO;
+    const isFragmentedRewrite =
+      editGroups >= REWRITE_COLLAPSE_FRAGMENTED_GROUPS &&
+      keptWords / maxWords < REWRITE_COLLAPSE_FRAGMENTED_MAX_KEPT_RATIO;
 
     if (
       deletedWords >= REWRITE_COLLAPSE_MIN_CHANGED_WORDS &&
       insertedWords >= REWRITE_COLLAPSE_MIN_CHANGED_WORDS &&
       maxWords > 0 &&
-      keptWords / maxWords < REWRITE_COLLAPSE_MAX_KEPT_RATIO
+      (isLowOverlapRewrite || isFragmentedRewrite)
     ) {
+      if (
+        prefixWords <= REWRITE_COLLAPSE_MAX_AFFIX_WORDS &&
+        suffixWords <= REWRITE_COLLAPSE_MAX_AFFIX_WORDS
+      ) {
+        return [
+          { kind: 'delete', text: beforeText },
+          { kind: 'insert', text: afterText },
+        ];
+      }
       pushSpan(spans, 'delete', aMid.join(''));
       pushSpan(spans, 'insert', bMid.join(''));
     } else {
@@ -618,7 +687,7 @@ export function diffWords(
     );
   }
 
-  return spans;
+  return normalizeBoundaryWhitespace(spans);
 }
 
 function revealInsertSpanWords(
