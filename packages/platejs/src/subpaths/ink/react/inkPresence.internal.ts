@@ -112,9 +112,8 @@ export const attachInkPresence = ({
 
   const doc = remoteGroup.ownerDocument;
   const trails = new Map<string, RemoteTrail>();
-  let lastBroadcastAt = 0;
+  let lastBroadcastAt: number | null = null;
   let lastBrushKey = '';
-  let activeLocal = false;
 
   const removeTrail = (sessionId: string) => {
     const existing = trails.get(sessionId);
@@ -216,8 +215,8 @@ export const attachInkPresence = ({
   return {
     detach: () => {
       unsubscribe();
-      if (activeLocal) {
-        activeLocal = false;
+      if (lastBroadcastAt !== null) {
+        lastBroadcastAt = null;
         sync.setPresencePointer(null);
       }
       for (const sessionId of [...trails.keys()]) {
@@ -227,9 +226,13 @@ export const attachInkPresence = ({
     onLaserPoint: (x, y, color) => {
       const now = performance.now();
 
-      if (activeLocal && now - lastBroadcastAt < BROADCAST_INTERVAL_MS) return;
+      if (
+        lastBroadcastAt !== null &&
+        now - lastBroadcastAt < BROADCAST_INTERVAL_MS
+      ) {
+        return;
+      }
       lastBroadcastAt = now;
-      activeLocal = true;
 
       const brushKey = `laser|${color}`;
 
@@ -246,17 +249,21 @@ export const attachInkPresence = ({
       });
     },
     onStrokeEnd: () => {
-      if (!activeLocal) return;
-      activeLocal = false;
+      if (lastBroadcastAt === null) return;
+      lastBroadcastAt = null;
       lastBrushKey = '';
       sync.setPresencePointer(null);
     },
     onStrokePoint: (x, y, brush) => {
       const now = performance.now();
 
-      if (activeLocal && now - lastBroadcastAt < BROADCAST_INTERVAL_MS) return;
+      if (
+        lastBroadcastAt !== null &&
+        now - lastBroadcastAt < BROADCAST_INTERVAL_MS
+      ) {
+        return;
+      }
       lastBroadcastAt = now;
-      activeLocal = true;
 
       const brushKey = `${brush.color}|${brush.opacity}|${brush.size}`;
 
