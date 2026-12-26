@@ -194,39 +194,32 @@ const DefaultPromotedElement: ComponentType<any> = ({
     ]
       .filter(Boolean)
       .join(' ');
+    const specStyle =
+      spec.style && typeof spec.style === 'object' ? spec.style : undefined;
     const style =
-      (spec.style && typeof spec.style === 'object') || attrStyle
-        ? {
-            ...(spec.style && typeof spec.style === 'object'
-              ? spec.style
-              : undefined),
-            ...attrStyle,
-          }
-        : undefined;
-    const common = {
-      ...specAttrs,
-      ...(cls && { className: cls }),
-      ...(style && { style }),
-    };
+      specStyle || attrStyle ? { ...specStyle, ...attrStyle } : undefined;
+    const merged = { ...(cls && { className: cls }), ...(style && { style }) };
     return nodeType && editor?.state?.schema?.isVoid(nodeType)
       ? createElement(
           EditorElement,
           {
-            ...common,
+            ...specAttrs,
             as: spec.tag,
             attributes,
             editor,
             element: el,
             nodeKey,
             path,
+            ...merged,
           },
           children
         )
       : createElement(
           spec.tag,
           {
-            ...common,
+            ...specAttrs,
             ...attributes,
+            ...merged,
             'data-editor-node': 'element',
             ...(nodeKey != null && { 'data-editor-node-key': String(nodeKey) }),
           },
