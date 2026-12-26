@@ -1436,6 +1436,7 @@ export function createBaseHistoryCapability(
           steps: cloneValue(e.steps),
         }));
 
+      const getPending = () => state.pendingDirection;
       const api: ExtendedHistoryPort = {
         canRedo: (o) =>
           canMutate() &&
@@ -1446,11 +1447,11 @@ export function createBaseHistoryCapability(
           if (canMutate()) clearHistory();
         },
         getSnapshot: (): HistoryReadSnapshot => ({
-          pending: () => state.pendingDirection,
+          pending: getPending,
           redos: toEntryViews(redoStack),
           undos: toEntryViews(undoStack),
         }),
-        pending: () => state.pendingDirection,
+        pending: getPending,
         recordEffect: (label, undo, redo) => {
           if (state.pendingDirection !== null || !canMutate()) return;
           pendingEffects.push({ label, redo, trusted: true, undo });

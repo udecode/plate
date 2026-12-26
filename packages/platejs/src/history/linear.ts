@@ -323,6 +323,7 @@ function linearHistory(
       };
       const stackOf = (d: 'redo' | 'undo') =>
         d === 'undo' ? undoStack : redoStack;
+      const getPending = () => pending;
       const toViews = (st: LinearEntry[]) =>
         st.map((e) => e.view as HistoryEntryView);
       const api: HistoryReplayPortApi = Object.assign(
@@ -331,7 +332,7 @@ function linearHistory(
           canUndo: () => can(undoStack),
           clear,
           getSnapshot: () => ({
-            pending: () => pending,
+            pending: getPending,
             redos: toViews(redoStack),
             undos: toViews(undoStack),
           }),

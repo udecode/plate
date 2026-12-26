@@ -234,13 +234,19 @@ export const plateCoreInvariantSteps = [
   {
     name: 'plate-react-stores-invariants',
     cores: 1,
+    land: true,
+    light: true,
     invariant:
-      'Plate React providers preserve DOM editable identity across readOnly/pane changes, skip context updates for explicit-editor hooks, render cleanly on SSR without useLayoutEffect warnings, and isolate Shadow DOM / Radix shortcut overlays.',
-    fix: "Fix Plate React provider/controller/selector store owners under packages/platejs/src/react/; debug with pnpm check:plate-react-stores-invariants --case='<id>'",
+      'Plate React providers preserve DOM editable identity across readOnly/pane changes, skip context updates for explicit-editor hooks, install default NavigationFeedbackPlugin with opt-out flags, multiplex useEditorKit commits through subscribeReactCommits, preserve stable historySnapshot pending/equality semantics across bare/linear/sync editors, render cleanly on SSR without useLayoutEffect warnings, and isolate Shadow DOM / Radix shortcut overlays.',
+    fix: "Fix Plate React provider/controller/selector or historySnapshot owners under packages/platejs/src/{react,subpaths/editor/react,history,core/queries/editor.ts}; debug with pnpm check:plate-react-stores-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/plate-react-stores-invariants.tsx',
       'packages/platejs/src/react/',
       'packages/platejs/src/subpaths/editor/react/',
+      'packages/platejs/src/subpaths/navigation/react/feedback.ts',
+      'packages/platejs/src/history/linear.ts',
+      'packages/platejs/src/history/sync-history.ts',
+      'packages/platejs/src/core/queries/editor.ts',
       'tooling/scripts/check-harness.ts',
       'tooling/scripts/finding-baseline.mjs'
     ),

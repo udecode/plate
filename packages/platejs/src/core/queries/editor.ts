@@ -323,13 +323,22 @@ export const canRedo = (e: Ed): boolean => canReplay(e, 'canRedo');
 /** Returns the pending async history replay direction (`'undo' | 'redo' | null`). */
 export const historyPending = (e: Ed): 'redo' | 'undo' | null =>
   historyOf(e)?.pending?.() ?? null;
+const noHistoryPending = (): 'redo' | 'undo' | null => null;
+const EMPTY_HISTORY_SNAPSHOT: T.HistoryReadSnapshot = {
+  pending: noHistoryPending,
+  redos: [],
+  undos: [],
+};
 /** Returns the history snapshot for `editor`. */
-export const historySnapshot = (e: Ed): T.HistoryReadSnapshot =>
-  getSurfaceRuntime(e)?.getHistoryPort()?.getSnapshot?.() ?? {
-    pending: () => historyPending(e),
-    redos: [],
-    undos: [],
-  };
+export const historySnapshot = (e: Ed): T.HistoryReadSnapshot => {
+  const port = getSurfaceRuntime(e)?.getHistoryPort();
+  return (
+    port?.getSnapshot?.() ??
+    (port?.pending
+      ? { pending: port.pending, redos: [], undos: [] }
+      : EMPTY_HISTORY_SNAPSHOT)
+  );
+};
 /** Runs undo on `editor`. */
 export const undo = (e: Ed, o?: Readonly<Rec>): T.HistoryResult =>
   replay(e, 'undo', o);
