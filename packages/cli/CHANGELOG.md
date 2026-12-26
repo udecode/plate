@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.179
+
+### Patch Changes
+
+- [`e9145db`](https://github.com/udecode/plate/commit/e9145db165c4b7e6c0cc8fd3f20ccd883db0236b) by [@zbeyens](https://github.com/zbeyens) – Fix `v53-to-v54` codemod peer-version bumps for `@platejs/playwright`, remove false `jsx` namespace warnings on `@platejs/test-utils`, suppress duplicate manual-package diagnostics on removed test-utils exports, and diagnose `@platejs/playwright` default imports and subpath re-exports.
+
 ## 54.0.0-beta.178
 
 ### Patch Changes
