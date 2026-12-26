@@ -53,7 +53,9 @@ import {
 } from 'platejs/board/react';
 import {
   type EditorElementProps,
+  EditorElement,
   EditorRoot,
+  HeadingPlugin,
   useCreateEditor,
   useEditor,
   useEditorHistory,
@@ -76,6 +78,7 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
+import { HeadingElement } from '@/registry/components/editor/heading';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -109,7 +112,7 @@ const FAIRY = {
 const LAUNCH_RE =
   /\b(block|cold|cut|export|gate|launch|pdf|perf|price|pricing|pro|unblock|worker)/i;
 const CURATED_ARROWS = [
-  ['note-perf', 'note-auth', 'speeds up', 'orange'],
+  ['note-perf', 'note-auth', 'speeds', 'orange'],
   ['note-sync', 'note-export', 'feeds', 'blue'],
   ['note-mobile', 'note-pricing', 'unlocks', 'violet'],
 ] as const;
@@ -138,8 +141,9 @@ const para = (text: string) => ({ children: [{ text }], type: 'paragraph' });
 const isFairy = (v?: string | null): v is BoardFairyId =>
   v === 'pip' || v === 'milo' || v === 'sera';
 
-const initState = () => ({
+const initState = (fitSeq = 0) => ({
   arrow: null as ArrowDraw | null,
+  fitSeq,
   hl: {} as Partial<Record<BoardFairyId, Box>>,
   poses: Object.fromEntries(
     IDS.map((id) => [id, [240, 320, 'idle', FAIRY[id].r, 0] as Pose])
@@ -346,7 +350,6 @@ export const commitFairyArrow = (
   if (!a || !b || hasArrow(shapesOf(ed, k), p.startNoteId, p.endNoteId)) {
     return null;
   }
-  const { endAnchor, startAnchor } = anchors(a, b);
   let id: string | null = null;
   ed.update({ history: 'new-batch' }, (tx) => {
     id =
@@ -354,8 +357,8 @@ export const commitFairyArrow = (
         tx,
         {
           children: [para(p.label)],
-          end: { anchor: endAnchor, shape: p.endNoteId },
-          start: { anchor: startAnchor, shape: p.startNoteId },
+          end: { anchor: [0.5, 0.5], shape: p.endNoteId },
+          start: { anchor: [0.5, 0.5], shape: p.startNoteId },
           strokeColor: p.strokeColor,
           strokeWidth: 'm',
           textSize: 's',
@@ -430,7 +433,10 @@ const stopFairies = (ed: PlateEditor, stop = true, reset = false) => {
   for (const t of rt.timers) window.clearTimeout(t);
   rt.timers = [];
   if (stop) for (const id of IDS) rt.tok[id] += 1;
-  if (reset) getPluginStore(ed, BoardFairiesPlugin).set(initState());
+  if (reset) {
+    const store = getPluginStore(ed, BoardFairiesPlugin);
+    store.set(initState(store.get('fitSeq') + 1));
+  }
 };
 
 async function runFlight(
@@ -506,6 +512,7 @@ async function runFlight(
         await fly(pt, `framing ${f.name}`, 200);
         upsertClusterFrame(ed, bk, f);
       }
+      patch({ fitSeq: store.get('fitSeq') + 1 });
     } else if (id === 'milo') {
       const plans = planFairyArrows(notes, shapesOf(ed, bk), start);
       let drawn = 0;
@@ -702,7 +709,7 @@ function FairiesToolbar() {
         <div className="mx-0.5 h-5 w-px shrink-0 bg-border sm:h-6" />
         <PillBtn
           className="h-7 font-medium sm:h-8 sm:gap-1.5 sm:px-3"
-          variant={anyFlying ? 'outline' : 'default'}
+          variant={anyFlying || allDone ? 'outline' : 'default'}
           onClick={() => {
             if (anyFlying) {
               stopFairies(ed, true, true);
@@ -729,7 +736,10 @@ function FairiesOverlay() {
   const ed = useEditor();
   const cam = useBoardView((v) => v.camera);
   const { fit } = useBoardActions();
-  const { arrow, hl, poses } = usePluginStore(BoardFairiesPlugin, (s) => s);
+  const { arrow, fitSeq, hl, poses } = usePluginStore(
+    BoardFairiesPlugin,
+    (s) => s
+  );
   const ref = React.useRef<HTMLDivElement>(null);
   const camRef = React.useRef(cam);
   React.useEffect(() => {
@@ -738,8 +748,12 @@ function FairiesOverlay() {
 
   React.useEffect(() => {
     const frame = requestAnimationFrame(fit);
+    return () => cancelAnimationFrame(frame);
+  }, [fit, fitSeq]);
+
+  React.useEffect(() => {
     const el = ref.current?.closest<HTMLElement>('[data-board]');
-    if (!el) return () => cancelAnimationFrame(frame);
+    if (!el) return undefined;
     const onDnd = (e: DragEvent) => {
       if (e.type === 'dragover') {
         if (e.dataTransfer?.types.includes(MIME)) {
@@ -760,11 +774,10 @@ function FairiesOverlay() {
     el.addEventListener('dragover', onDnd, true);
     el.addEventListener('drop', onDnd, true);
     return () => {
-      cancelAnimationFrame(frame);
       el.removeEventListener('dragover', onDnd, true);
       el.removeEventListener('drop', onDnd, true);
     };
-  }, [ed, fit]);
+  }, [ed]);
 
   const tx = `translate(${-cam.x * cam.zoom}px,${-cam.y * cam.zoom}px) scale(${cam.zoom})`;
   return (
@@ -858,11 +871,101 @@ function FairiesOverlay() {
   );
 }
 
+function SummaryHeaderControls() {
+  const editor = useEditor();
+  const streaming = usePluginStore(BoardFairiesPlugin, 'streaming');
+  const seraPhase = usePluginStore(BoardFairiesPlugin, (s) => s.poses.sera[2]);
+  const status = useEditorSelector(
+    editor,
+    (cur) => {
+      const block = nodesById(cur, FAIRY_SUMMARY_BLOCK_ID)?.node;
+      const text = block ? nodeText(block).trim() : '';
+      return authoredChange(cur, FAIRY_SUMMARY_CHANGE_ID)
+        ? 'Tracked suggestion'
+        : !text
+          ? 'Dismissed'
+          : text === FAIRY_SUMMARY_PLACEHOLDER
+            ? 'Live Plate block'
+            : 'Accepted into doc';
+    },
+    { dependsOn: ['document', 'authored'] }
+  );
+  const busy = streaming || seraPhase === 'flying';
+
+  return (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-2"
+      contentEditable={false}
+      data-editor-root-chrome-ignore="true"
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'size-2 shrink-0 rounded-full bg-emerald-600 ring-4 ring-emerald-600/15',
+          busy && 'animate-pulse'
+        )}
+      />
+      <span className="hidden truncate rounded-full bg-muted/70 px-2.5 py-0.5 text-xs font-medium text-muted-foreground min-[500px]:inline-flex">
+        {busy ? (streaming ? 'Sera is drafting…' : 'Sera is reading…') : status}
+      </span>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {status === 'Tracked suggestion' && !busy ? (
+          <>
+            <PillBtn
+              variant="default"
+              onClick={() => decideFairySummary(editor, 'accept')}
+            >
+              <CheckIcon className="size-3" />
+              Accept
+            </PillBtn>
+            <PillBtn
+              className="px-2"
+              onClick={() => decideFairySummary(editor, 'reject')}
+            >
+              <XIcon className="size-3" />
+              Dismiss
+            </PillBtn>
+          </>
+        ) : (
+          <PillBtn disabled={busy} onClick={() => dropFairy(editor, 'sera')}>
+            {status === 'Accepted into doc' ? 'Redraft' : 'Draft with Sera'}
+          </PillBtn>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SummaryHeadingElement(
+  props: EditorElementProps<typeof HeadingPlugin>
+) {
+  if (props.element.id !== 'fairies-summary-heading') {
+    return <HeadingElement {...props} />;
+  }
+  return (
+    <EditorElement
+      {...props}
+      as="div"
+      className="mt-3 mb-1.5 flex items-center gap-2"
+    >
+      <h3 className="shrink-0 text-base font-semibold tracking-tight">
+        {props.children}
+      </h3>
+      <SummaryHeaderControls />
+    </EditorElement>
+  );
+}
+
 const FAIRY_TOOLBAR = <FairiesToolbar />;
 const BoardFairiesKit = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
   ...SuggestionKit,
+  nodeView({
+    component: SummaryHeadingElement,
+    hydrate: 'eager',
+    type: HeadingPlugin.key,
+  }),
   BoardFairiesPlugin,
   BoardPlugin,
   nodeView({
@@ -873,7 +976,7 @@ const BoardFairiesKit = [
           '@container relative rounded-xl border bg-muted/30 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]',
           BOARD_COLORS
         )}
-        height="clamp(360px, 66dvh, 620px)"
+        height="clamp(360px, 62dvh, 580px)"
         messages={boardMessages}
         toolbar={FAIRY_TOOLBAR}
       >
@@ -893,8 +996,7 @@ export default function BoardFairiesDemo() {
     userId: 'you',
   });
   const { canUndo, undo } = useEditorHistory({ editor });
-  const streaming = usePluginStore(editor, BoardFairiesPlugin, 'streaming');
-  const { stats, status } = useEditorSelector(
+  const stats = useEditorSelector(
     editor,
     (cur) => {
       const k = findBoardBlockKey(cur);
@@ -902,20 +1004,9 @@ export default function BoardFairiesDemo() {
       const n = ss.filter(isNote).length;
       const f = ss.filter((s) => s.kind === 'frame').length;
       const a = ss.filter((s) => s.kind === 'arrow').length;
-      const block = nodesById(cur, FAIRY_SUMMARY_BLOCK_ID)?.node;
-      const text = block ? nodeText(block).trim() : '';
-      return {
-        stats: `${n} notes${f ? ` · ${f} frames` : ''}${a ? ` · ${a} arrows` : ''}`,
-        status: authoredChange(cur, FAIRY_SUMMARY_CHANGE_ID)
-          ? 'Tracked suggestion'
-          : !text
-            ? 'Dismissed'
-            : text === FAIRY_SUMMARY_PLACEHOLDER
-              ? 'Live Plate block'
-              : 'Accepted into doc',
-      };
+      return `${n} notes${f ? ` · ${f} frames` : ''}${a ? ` · ${a} arrows` : ''}`;
     },
-    { dependsOn: ['document', 'authored'] }
+    { dependsOn: ['document'] }
   );
 
   React.useEffect(() => {
@@ -969,47 +1060,9 @@ export default function BoardFairiesDemo() {
             <EditorContainer className="h-full overflow-y-auto overscroll-contain bg-background">
               <Editor
                 aria-label="Board Fairies workspace"
-                className="mx-auto max-w-5xl px-3 pt-2.5 pb-2 text-base sm:px-6 [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:tracking-tight"
+                className="mx-auto max-w-5xl px-3 pt-2.5 pb-4 text-base sm:px-6"
                 variant="none"
               />
-              <div className="mx-auto mb-3 flex w-[calc(100%-1.5rem)] max-w-[calc(64rem-3rem)] items-center gap-2 rounded-xl border bg-muted/25 px-3 py-2 sm:w-[calc(100%-3rem)] sm:px-3.5">
-                <span
-                  className={cn(
-                    'ml-1 size-2 shrink-0 rounded-full bg-emerald-600 ring-4 ring-emerald-600/15',
-                    streaming && 'animate-pulse'
-                  )}
-                />
-                <span className="mr-auto truncate rounded-full bg-background/90 px-2.5 py-0.5 text-xs font-medium text-muted-foreground ring-1 ring-border/70">
-                  {streaming ? 'Sera is drafting…' : status}
-                </span>
-                {status === 'Tracked suggestion' && !streaming ? (
-                  <>
-                    <PillBtn
-                      variant="default"
-                      onClick={() => decideFairySummary(editor, 'accept')}
-                    >
-                      <CheckIcon className="size-3" />
-                      Accept
-                    </PillBtn>
-                    <PillBtn
-                      className="px-2"
-                      onClick={() => decideFairySummary(editor, 'reject')}
-                    >
-                      <XIcon className="size-3" />
-                      Dismiss
-                    </PillBtn>
-                  </>
-                ) : (
-                  <PillBtn
-                    disabled={streaming}
-                    onClick={() => dropFairy(editor, 'sera')}
-                  >
-                    {status === 'Accepted into doc'
-                      ? 'Redraft'
-                      : 'Draft with Sera'}
-                  </PillBtn>
-                )}
-              </div>
             </EditorContainer>
           </EditorFrame>
         </EditorRoot>
