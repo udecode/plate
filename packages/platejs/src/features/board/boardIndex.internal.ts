@@ -1,11 +1,17 @@
-import { type ElementNode, isElementNode, type NodeKey } from '../../../core';
 import type {
   BoardFrameEntry,
   BoardMemberEntry,
   BoardPlace,
   BoardShapeEntry,
   BoardSize,
-} from '../../../features/board';
+} from '.';
+import { type ElementNode, isElementNode, type NodeKey } from '../../core';
+import {
+  type AABB,
+  aabbFromRect,
+  createSpatialTree,
+  type SpatialEntry,
+} from '../../spatial';
 import {
   ARROW_SIDES,
   type BoardArrowEnd,
@@ -15,21 +21,16 @@ import {
   boardOutlineOf,
   isBoundArrowEnd,
   resolveBoardArrow,
-} from '../../../features/board/boardArrow.internal';
-import {
-  paintKeyOf,
-  paintOrder,
-} from '../../../features/board/boardCopy.internal';
+} from './boardArrow.internal';
+import { paintKeyOf, paintOrder } from './boardCopy.internal';
 import {
   type BoardLentHeight,
   type BoardNoteHeightStamp,
   boardNoteStampMatches,
   isAutoSizeBoardText,
-} from '../../../features/board/boardHeights.internal';
-import {
-  MIN_SHAPE_SIZE,
-  flooredSizeKeepingRatio,
-} from '../../../features/board/boardRatio.internal';
+} from './boardHeights.internal';
+import { INK_SLOP_PX, onInk } from './boardInk.internal';
+import { MIN_SHAPE_SIZE, flooredSizeKeepingRatio } from './boardRatio.internal';
 import {
   BOARD_STROKE_MAX_REACH,
   type BoardInkPoint,
@@ -39,20 +40,10 @@ import {
   boardStrokePointsOf,
   type BoardStrokePoints,
   boardStrokeWidthOf,
-} from '../../../features/board/boardStroke.internal';
-import type { BoardStyleSize } from '../../../features/board/boardStyle.internal';
-import type { BoardTypes } from '../../../features/board/boardTypes.internal';
-import {
-  lineSide,
-  segmentGap,
-} from '../../../features/board/penStroke.internal';
-import {
-  type AABB,
-  aabbFromRect,
-  createSpatialTree,
-  type SpatialEntry,
-} from '../../../spatial';
-import { INK_SLOP_PX, onInk } from './boardInk.internal';
+} from './boardStroke.internal';
+import type { BoardStyleSize } from './boardStyle.internal';
+import type { BoardTypes } from './boardTypes.internal';
+import { lineSide, segmentGap } from './penStroke.internal';
 
 export type BoardBox = BoardPlace & BoardSize;
 
@@ -97,11 +88,8 @@ type BoardIndexTreeEvent = Readonly<{
   syncId?: number;
 }>;
 
-type BoardIndexTreeObserver = (event: BoardIndexTreeEvent) => void;
+export type BoardIndexTreeObserver = (event: BoardIndexTreeEvent) => void;
 
-const BOARD_INDEX_TREE_OBSERVERS = Symbol.for(
-  'platejs.boardIndexTreeObservers'
-);
 let nextTreeSyncId = 1;
 
 const allocateSyncId = (): number => {
@@ -110,24 +98,6 @@ const allocateSyncId = (): number => {
   nextTreeSyncId += 1;
 
   return id;
-};
-
-const getTreeObservers = (): Set<BoardIndexTreeObserver> | undefined =>
-  (globalThis as Record<symbol, Set<BoardIndexTreeObserver> | undefined>)[
-    BOARD_INDEX_TREE_OBSERVERS
-  ];
-
-const hasTreeObservers = (): boolean => {
-  const observers = getTreeObservers();
-
-  return observers !== undefined && observers.size > 0;
-};
-
-const emitTreeEvent = (event: BoardIndexTreeEvent): void => {
-  const observers = getTreeObservers();
-
-  if (!observers || observers.size === 0) return;
-  for (const observer of observers) observer(event);
 };
 
 const FRAME_EDGE_PX = 8;
@@ -379,6 +349,7 @@ const reaches = (layout: BoardShapeLayout, at: BoardPlace, zoom: number) => {
  */
 export const createBoardIndex = ({
   children: childrenOf,
+  getTreeObservers,
   takesText: takesTextIn,
   isEmpty,
   keepsRatio: keepsRatioIn,
@@ -389,6 +360,7 @@ export const createBoardIndex = ({
 }: Readonly<{
   /** The board root's top-level blocks, whose identity changes with them. */
   children: () => readonly unknown[];
+  getTreeObservers?: () => ReadonlySet<BoardIndexTreeObserver> | undefined;
   takesText: (node: BoardMemberEntry['node']) => boolean;
   isEmpty: (block: ElementNode) => boolean;
   keepsRatio: (node: BoardMemberEntry['node']) => boolean;
@@ -398,6 +370,18 @@ export const createBoardIndex = ({
   previewCleared: (ids: readonly string[]) => void;
   types: BoardTypes;
 }>) => {
+  const hasTreeObservers = (): boolean => {
+    const observers = getTreeObservers?.();
+
+    return observers !== undefined && observers.size > 0;
+  };
+
+  const emitTreeEvent = (event: BoardIndexTreeEvent): void => {
+    const observers = getTreeObservers?.();
+
+    if (!observers || observers.size === 0) return;
+    for (const observer of observers) observer(event);
+  };
   const tree = createSpatialTree<NodeKey>();
   let children: readonly unknown[] | null = null;
   let entries: readonly BoardMemberEntry[] = [];

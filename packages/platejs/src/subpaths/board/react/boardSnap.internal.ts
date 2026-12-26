@@ -1,4 +1,10 @@
 import type { BoardPlace } from '../../../features/board';
+import {
+  type BoardBox,
+  type BoardBoxModifiers,
+  type BoardCorner,
+  resized,
+} from '../../../features/board/boardIndex.internal';
 import { MIN_SHAPE_SIZE } from '../../../features/board/boardRatio.internal';
 import {
   type AABB,
@@ -8,12 +14,6 @@ import {
   snapBoundsResize,
   type SnapGuide,
 } from '../../../spatial';
-import {
-  type BoardBox,
-  type BoardBoxModifiers,
-  type BoardCorner,
-  resized,
-} from './boardIndex.internal';
 
 const SNAP_PX = 8;
 

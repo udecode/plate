@@ -6,12 +6,12 @@ import {
   type BoardMemberEntry,
   type BoardPlace,
 } from '../../../features/board';
-import { boardTypesOf } from '../../../features/board/boardTypes.internal';
 import {
   type BoardBox,
   type BoardShapeLayout,
   sameBox,
-} from './boardIndex.internal';
+} from '../../../features/board/boardIndex.internal';
+import { boardTypesOf } from '../../../features/board/boardTypes.internal';
 import { anchorIn } from './boardPick.internal';
 import { previewArrowLine, previewArrowMark } from './boardPreview.internal';
 import type { BoardStyle, BoardViewCore } from './boardView.internal';

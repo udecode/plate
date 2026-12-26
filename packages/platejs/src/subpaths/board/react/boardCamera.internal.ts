@@ -3,7 +3,7 @@ import type {
   BoardBox,
   BoardIndex,
   BoardShapeLayout,
-} from './boardIndex.internal';
+} from '../../../features/board/boardIndex.internal';
 import { isDOMElement } from './boardWindow.internal';
 
 /** Where a board view looks: the board point at its top left corner, and its zoom. */

@@ -1,6 +1,10 @@
 import type { BoardGeo, BoardPlace, BoardSize } from '../../../features/board';
+import type {
+  BoardBox,
+  BoardCorner,
+  BoardIndex,
+} from '../../../features/board/boardIndex.internal';
 import { BOARD_GEO_DEFAULT } from '../../../features/board/boardShape.internal';
-import type { BoardBox, BoardCorner, BoardIndex } from './boardIndex.internal';
 import type { BoardGuide } from './boardSnap.internal';
 import type { BoardPlaceTool } from './boardView.internal';
 

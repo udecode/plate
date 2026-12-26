@@ -1,4 +1,4 @@
-import type { BoardShapeLayout } from './boardIndex.internal';
+import type { BoardShapeLayout } from '../../../features/board/boardIndex.internal';
 import { elementOf } from './boardPreview.internal';
 import type { BoardViewCore } from './boardView.internal';
 

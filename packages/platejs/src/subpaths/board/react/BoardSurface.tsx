@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { INK_SLOP_PX } from '../../../features/board/boardInk.internal';
 import { BOARD_SHAPES_SLOT } from '../../../features/board/boardShape.internal';
 import { BOARD_STROKE_WIDTHS } from '../../../features/board/boardStroke.internal';
 import { PortalReadOnlyContext } from '../../../react/plate-view-shared';
@@ -13,7 +14,6 @@ import {
 import { useEditorHistory } from '../../history/react/hooks';
 import { useElementSelected } from '../../nodes/react/hooks';
 import { NestedContentRootSlot } from '../../roots/react/nested-roots';
-import { INK_SLOP_PX } from './boardInk.internal';
 import { keepToolbarArrowFromBrowser } from './boardKeys.internal';
 import type { BoardPlugin } from './BoardPlugin';
 import {
@@ -26,7 +26,7 @@ import {
 } from './boardView.internal';
 import type { BoardMessages } from './boardVoice.internal';
 
-export type { BoardCorner } from './boardIndex.internal';
+export type { BoardCorner } from '../../../features/board/boardIndex.internal';
 export type {
   BoardCamera,
   BoardPicture,

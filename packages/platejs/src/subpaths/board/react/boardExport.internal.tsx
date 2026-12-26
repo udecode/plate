@@ -24,13 +24,16 @@ import {
   isAutoSizeBoardText,
 } from '../../../features/board/boardHeights.internal';
 import {
+  type BoardBox,
+  spanOf,
+} from '../../../features/board/boardIndex.internal';
+import {
   type BoardSize,
   isBoardSize,
 } from '../../../features/board/boardShape.internal';
 import { boardTypesOf } from '../../../features/board/boardTypes.internal';
 import { EditorStatic } from '../../../static';
 import type { BasePluginInput } from '../../root';
-import { type BoardBox, spanOf } from './boardIndex.internal';
 import {
   PICTURE_ROOT,
   pictureFrameOf,

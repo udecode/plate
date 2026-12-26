@@ -67,6 +67,14 @@ import {
   getBoardPresentationToken,
   lendBoardHeights,
 } from '../../../features/board/boardHeights.internal';
+import {
+  type BoardBox,
+  type BoardCorner,
+  type BoardIndex,
+  type BoardIndexTreeObserver,
+  type BoardShapeLayout,
+  createBoardIndex,
+} from '../../../features/board/boardIndex.internal';
 import { findUniqueShapeHolder } from '../../../features/board/boardMember.internal';
 import { keepsBoardRatio } from '../../../features/board/boardRatio.internal';
 import {
@@ -80,13 +88,6 @@ import { HistoryPlugin } from '../../root/base';
 import { type BoardCamera, createBoardCamera } from './boardCamera.internal';
 import { attachBoardClipboard } from './boardClipboard.internal';
 import { attachBoardGestures } from './boardGesture.internal';
-import {
-  type BoardBox,
-  type BoardCorner,
-  type BoardIndex,
-  type BoardShapeLayout,
-  createBoardIndex,
-} from './boardIndex.internal';
 import { attachBoardKeys, takeTextTab } from './boardKeys.internal';
 import { createBoardLanding, FILE_DRAG_EVENTS } from './boardLanding.internal';
 import {
@@ -231,7 +232,10 @@ const commitTopLevelRanges = (
 };
 
 export type { BoardCamera } from './boardCamera.internal';
-export type { BoardArrowPath, BoardShapeLayout } from './boardIndex.internal';
+export type {
+  BoardArrowPath,
+  BoardShapeLayout,
+} from '../../../features/board/boardIndex.internal';
 export type {
   BoardShownStyle,
   BoardShownStyles,
@@ -894,6 +898,10 @@ export const createBoardView = (
   let renderedKeyOf = new Map<NodeKey, NodeKey>();
   const index = createBoardIndex({
     children: () => childrenGet(shownView),
+    getTreeObservers: () =>
+      (globalThis as Record<symbol, Set<BoardIndexTreeObserver> | undefined>)[
+        Symbol.for('platejs.boardIndexTreeObservers')
+      ],
     isEmpty: (block) => nodesIsEmpty(editor, block),
     keepsRatio: keepsBoardRatio(editor),
     members: () => {

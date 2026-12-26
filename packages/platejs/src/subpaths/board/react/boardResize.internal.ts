@@ -6,7 +6,7 @@ import {
   type BoardShapeLayout,
   resized,
   sameBox,
-} from './boardIndex.internal';
+} from '../../../features/board/boardIndex.internal';
 import {
   applyResizePreview,
   drawnNoteHeight,

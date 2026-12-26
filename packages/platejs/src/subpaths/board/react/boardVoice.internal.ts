@@ -11,12 +11,12 @@ import type {
   BoardMemberEntry,
   BoardPlace,
 } from '../../../features/board';
-import { boardTypesOf } from '../../../features/board/boardTypes.internal';
 import type {
   BoardCorner,
   BoardIndex,
   BoardShapeLayout,
-} from './boardIndex.internal';
+} from '../../../features/board/boardIndex.internal';
+import { boardTypesOf } from '../../../features/board/boardTypes.internal';
 import type { BoardTool } from './boardView.internal';
 
 const liveRegions = new WeakMap<

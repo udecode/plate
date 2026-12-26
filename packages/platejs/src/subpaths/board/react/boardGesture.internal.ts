@@ -6,16 +6,6 @@ import {
   type BoardPlace,
 } from '../../../features/board';
 import {
-  type BoardInkPoint,
-  boardStrokePen,
-} from '../../../features/board/boardStroke.internal';
-import type { BoardStyleSize } from '../../../features/board/boardStyle.internal';
-import { boardTypesOf } from '../../../features/board/boardTypes.internal';
-import {
-  simulatedPressure,
-  strokeOutline,
-} from '../../../features/board/penStroke.internal';
-import {
   CORNERS_CLOCKWISE,
   type BoardBox,
   type BoardBoxModifiers,
@@ -25,7 +15,17 @@ import {
   resized,
   sameBox,
   spanOf,
-} from './boardIndex.internal';
+} from '../../../features/board/boardIndex.internal';
+import {
+  type BoardInkPoint,
+  boardStrokePen,
+} from '../../../features/board/boardStroke.internal';
+import type { BoardStyleSize } from '../../../features/board/boardStyle.internal';
+import { boardTypesOf } from '../../../features/board/boardTypes.internal';
+import {
+  simulatedPressure,
+  strokeOutline,
+} from '../../../features/board/penStroke.internal';
 import { arrowEndOn, BOARD_PLACE_SIZE, holds } from './boardPick.internal';
 import {
   applyResizePreview,

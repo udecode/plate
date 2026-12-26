@@ -6,10 +6,13 @@ import {
   type BoardSize,
 } from '../../../features/board';
 import type {
+  BoardIndex,
+  BoardShapeLayout,
+} from '../../../features/board/boardIndex.internal';
+import type {
   BoardCamera,
   BoardToolbarClearance,
 } from './boardCamera.internal';
-import type { BoardIndex, BoardShapeLayout } from './boardIndex.internal';
 import { elementOf, measuredTextSize } from './boardPreview.internal';
 
 const CARET_INSET = 24;

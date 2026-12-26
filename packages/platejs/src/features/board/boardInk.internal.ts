@@ -1,10 +1,7 @@
-import type { BoardPlace } from '../../../features/board';
-import {
-  type BoardInkPoint,
-  boardStrokeRadius,
-} from '../../../features/board/boardStroke.internal';
-import type { BoardStyleSize } from '../../../features/board/boardStyle.internal';
-import { segmentGap } from '../../../features/board/penStroke.internal';
+import type { BoardPlace } from '.';
+import { type BoardInkPoint, boardStrokeRadius } from './boardStroke.internal';
+import type { BoardStyleSize } from './boardStyle.internal';
+import { segmentGap } from './penStroke.internal';
 
 /** How many screen pixels past its line a press still reaches a stroke. */
 export const INK_SLOP_PX = 6;

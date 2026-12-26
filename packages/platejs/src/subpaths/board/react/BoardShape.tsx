@@ -3,6 +3,10 @@ import * as React from 'react';
 import { type ElementNode, selectionNodeEntries } from '../../../core';
 import type { BoardStrokePath } from '../../../features/board';
 import { shapeIdOf } from '../../../features/board/boardCopy.internal';
+import type {
+  BoardCorner,
+  BoardShapeGrow,
+} from '../../../features/board/boardIndex.internal';
 import {
   EditorElement,
   type EditorElementProps,
@@ -10,7 +14,6 @@ import {
   useEditorSelector,
 } from '../../../react/primitives';
 import { useElementSelected } from '../../nodes/react/hooks';
-import type { BoardCorner, BoardShapeGrow } from './boardIndex.internal';
 import type {
   BoardArrowPlugin,
   BoardFramePlugin,

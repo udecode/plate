@@ -19,9 +19,12 @@ import type {
   BoardRestackDirection,
   BoardSize,
 } from '../../../features/board';
+import type {
+  BoardBox,
+  BoardShapeLayout,
+} from '../../../features/board/boardIndex.internal';
 import type { BoardStyleSize } from '../../../features/board/boardStyle.internal';
 import { attachBoardConnect } from './boardConnect.internal';
-import type { BoardBox, BoardShapeLayout } from './boardIndex.internal';
 import {
   BOARD_PLACE_SIZE,
   freePointFrom,
