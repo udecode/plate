@@ -1,5 +1,20 @@
 # platejs
 
+## 54.0.0-beta.178
+
+### Patch Changes
+
+- [`9c35eae`](https://github.com/udecode/plate/commit/9c35eae123105fc2e012dc0d8c44180be6ceea46) by [@zbeyens](https://github.com/zbeyens) – Fix `CopilotPlugin` type-ahead dismissing active suggestions when `AuthoredPlugin` or another read-projection capability wraps transactions.
+
+- [`1545b78`](https://github.com/udecode/plate/commit/1545b786998225452c59ad06ebe5650baafc61aa) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Export `useInlineAIController` from `platejs/ai/react` to own inline Ask AI request context, streaming previews, read-only fencing, follow-up refinement, and transport abort settlement.
+  - Export headless AI Block runtime utilities (`listAiBlockHeadingSections`, `collectAiBlockSections`, `computeAiBlockSourceHash`, `readAiBlockSourceRecord`, `setAiBlockSourceStorage`, `clearAiBlockSourceRecords`, `subscribeAiBlockSourceRecords`, `getAiBlockRefreshChanges`, `applyAiBlockRefresh`, `refreshAiBlock`) from `platejs/ai`, and remove `BaseAiBlockKit` from `platejs/ai`.
+  - Make `executeApprovedTool` optional on `WorkspaceAiSessionClient` and `ExecuteWorkspaceAiToolProposalOptions`, and preserve edited `draftThread` messages across functional `setThreads` updates in `useWorkspaceAiSession`.
+  - Enforce `SpeculativeLane` transaction session ownership, `onConflict` (`'abort'` / `'remap'`), aborted-tx lane retirement, displaced-lane retirement, and swapped/destroyed owner pruning in `platejs/core`.
+
+- [`b416826`](https://github.com/udecode/plate/commit/b416826badf22bab7f00d69fa073f38ecd210c18) by [@zbeyens](https://github.com/zbeyens) – Consolidate headless testing, hyperscript fixtures, schema arbitraries, and browser inspection into `platejs/test` and remove `platejs/testing` and `platejs/hyperscript`
+
 ## 54.0.0-beta.177
 
 ### Patch Changes
