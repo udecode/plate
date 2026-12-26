@@ -112,6 +112,16 @@ export function getNavSections(groups: SidebarNavItem[]): NavSection[] {
     .filter((section) => section.cards.length > 0);
 }
 
+function matchesSectionPrefix(group: SidebarNavItem, query: string): boolean {
+  const title = (group.title ?? '').trim().toLowerCase();
+  const titleCn = (group.titleCn ?? '').trim().toLowerCase();
+
+  return (
+    (Boolean(title) && title.startsWith(query)) ||
+    (Boolean(titleCn) && titleCn.startsWith(query))
+  );
+}
+
 /** Keeps matching cards, best match first, and orders sections by their best card. */
 export function filterNavSections(
   sections: NavSection[],
@@ -125,11 +135,15 @@ export function filterNavSections(
 
   return sections
     .flatMap(({ cards, group }) => {
+      const sectionMatched = matchesSectionPrefix(group, normalizedQuery);
       const ranked = cards
         .flatMap((card) => {
           const rank = scoreNavItem(card, normalizedQuery, tokens);
 
-          return rank === null ? [] : [{ card, rank }];
+          if (rank !== null) return [{ card, rank }];
+          if (sectionMatched) return [{ card, rank: 4 }];
+
+          return [];
         })
         .sort((a, b) => a.rank - b.rank);
 

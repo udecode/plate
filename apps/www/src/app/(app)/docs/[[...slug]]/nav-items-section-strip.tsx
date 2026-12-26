@@ -85,7 +85,12 @@ export function NavItemsSectionStrip({
                 href={`#${id}`}
               >
                 {title}
-                <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                <span
+                  className={cn(
+                    'text-xs font-normal tabular-nums',
+                    active ? 'text-foreground/70' : 'text-muted-foreground'
+                  )}
+                >
                   {count}
                 </span>
               </a>

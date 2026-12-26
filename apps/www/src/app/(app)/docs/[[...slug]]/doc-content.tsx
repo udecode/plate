@@ -10,7 +10,7 @@ import Link from 'next/link';
 
 import { DocsCopyPage } from '@/components/docs-copy-page';
 import { resolveSiteUrl } from '@/config/site';
-import { DocsTableOfContents } from '@/components/docs-toc';
+import { DocsScrollToTop, DocsTableOfContents } from '@/components/docs-toc';
 import { ExperimentalBadge } from '@/components/experimental-badge';
 import { OpenInPlus } from '@/components/open-in-plus';
 import { badgeVariants } from '@/components/ui/badge';
@@ -267,6 +267,7 @@ export function DocContent({
         >
           <DocsTableOfContents toc={hasToc ? (toc ?? []) : []} />
           <OpenInPlus />
+          <DocsScrollToTop />
         </aside>
       )}
     </div>

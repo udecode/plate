@@ -164,7 +164,6 @@ export function DocsTableOfContents({
     [visibleToc]
   );
   const activeHeading = useActiveHeading(itemIds);
-  const showScrollToTop = useScrolledPast(SCROLL_TO_TOP_THRESHOLD_PX);
 
   React.useEffect(() => {
     if (variant !== 'list' || !activeHeading) return;
@@ -234,7 +233,7 @@ export function DocsTableOfContents({
     );
   }
 
-  if (visibleToc.length === 0 && !showScrollToTop) return null;
+  if (visibleToc.length === 0) return null;
 
   return (
     <nav
@@ -242,44 +241,50 @@ export function DocsTableOfContents({
       aria-label={content.onThisPage}
       className={cn('flex flex-col gap-4 text-sm', className)}
     >
-      {visibleToc.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <p className="font-mono text-xs font-medium tracking-[0.06em] text-muted-foreground uppercase">
-            {content.onThisPage}
-          </p>
-          <div className="flex flex-col border-l border-border/60">
-            {visibleToc.map((item) => (
-              <a
-                key={item.url}
-                className="-ml-px rounded-r-sm border-l-2 border-transparent py-1 pl-3 text-[0.8rem] leading-snug [overflow-wrap:anywhere] text-muted-foreground no-underline transition-colors hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[active=true]:border-foreground data-[active=true]:font-medium data-[active=true]:text-foreground data-[depth=3]:pl-6"
-                data-active={item.url === `#${activeHeading}`}
-                data-depth={item.depth}
-                href={item.url}
-              >
-                {item.title}
-              </a>
-            ))}
-          </div>
+      <div className="flex flex-col gap-2">
+        <p className="font-mono text-xs font-medium tracking-[0.06em] text-muted-foreground uppercase">
+          {content.onThisPage}
+        </p>
+        <div className="flex flex-col border-l border-border/60">
+          {visibleToc.map((item) => (
+            <a
+              key={item.url}
+              className="-ml-px rounded-r-sm border-l-2 border-transparent py-1 pl-3 text-[0.8rem] leading-snug [overflow-wrap:anywhere] text-muted-foreground no-underline transition-colors hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[active=true]:border-foreground data-[active=true]:font-medium data-[active=true]:text-foreground data-[depth=3]:pl-6"
+              data-active={item.url === `#${activeHeading}`}
+              data-depth={item.depth}
+              href={item.url}
+            >
+              {item.title}
+            </a>
+          ))}
         </div>
-      ) : null}
-
-      {showScrollToTop ? (
-        <div
-          className={cn(
-            'flex flex-col gap-2 text-[13px] text-muted-foreground',
-            visibleToc.length > 0 && 'border-t border-border/60 pt-4'
-          )}
-        >
-          <button
-            className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            type="button"
-            onClick={scrollToTop}
-          >
-            <ArrowUpIcon className="size-3.5" />
-            <span>{content.scrollToTop}</span>
-          </button>
-        </div>
-      ) : null}
+      </div>
     </nav>
+  );
+}
+
+export function DocsScrollToTop({ className }: { className?: string }) {
+  const showScrollToTop = useScrolledPast(SCROLL_TO_TOP_THRESHOLD_PX);
+  const locale = useLocale();
+  const content = i18n[locale];
+
+  if (!showScrollToTop) return null;
+
+  return (
+    <div
+      className={cn(
+        'border-t border-border/60 pt-4 text-[13px] text-muted-foreground',
+        className
+      )}
+    >
+      <button
+        className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        type="button"
+        onClick={scrollToTop}
+      >
+        <ArrowUpIcon className="size-3.5" />
+        <span>{content.scrollToTop}</span>
+      </button>
+    </div>
   );
 }
