@@ -377,8 +377,24 @@ export function hasCompleteSourceDir(appRoot) {
 }
 
 export function ensureSourceDir(appRoot, { env = process.env } = {}) {
-  if (hasCompleteSourceDir(appRoot)) return { status: 'present' };
   const sourceDir = path.join(appRoot, '.source');
+  if (hasCompleteSourceDir(appRoot)) {
+    const cacheRoot = resolveWwwTypecheckCacheRoot(appRoot, env);
+    if (cacheRoot) {
+      const inputHash = computeSourceInputHash(appRoot, env);
+      if (!existsSync(path.join(cacheRoot, 'source', inputHash, '.ready'))) {
+        saveCachedDir(
+          appRoot,
+          'source',
+          inputHash,
+          sourceDir,
+          SOURCE_REQUIRED_FILES,
+          { env }
+        );
+      }
+    }
+    return { status: 'present' };
+  }
   const inputHash = computeSourceInputHash(appRoot, env);
   if (
     restoreCachedDir(

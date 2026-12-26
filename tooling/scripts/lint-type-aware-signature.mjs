@@ -10,11 +10,12 @@ import {
   normalizeNode,
   paramsExplicitlyTyped,
   readGitBlob,
+  readGitBlobsBatch,
 } from './lint-type-aware-ast.mjs';
 import { LINTABLE_FILE_RE } from './lint-type-aware-units.mjs';
 import { parseSourceAst } from './vnext-esbuild.mjs';
 
-export { hasRealAmbientDeclaration, readGitBlob };
+export { hasRealAmbientDeclaration, readGitBlob, readGitBlobsBatch };
 
 const JS_LIKE_RE = /\.[cm]?jsx?$/u;
 const JSDOC_TYPE_TAG_RE =
@@ -353,6 +354,7 @@ export const computeExportSignatureHash = (source, filePath, root) => {
 export const hasUnchangedExportSignature = ({
   curSource,
   filePath,
+  prevBlobCache = null,
   prevExportSig = null,
   prevHash,
   root,
@@ -362,7 +364,10 @@ export const hasUnchangedExportSignature = ({
     const curSigHash = computeExportSignatureHash(curSource, filePath, root);
     return curSigHash !== null && curSigHash === prevExportSig;
   }
-  const prevSource = readGitBlob(root, prevHash);
+  const prevSource =
+    prevBlobCache !== null
+      ? (prevBlobCache.get(prevHash) ?? null)
+      : readGitBlob(root, prevHash);
   if (prevSource === null) return false;
   const prevSig = computeExportSignature(prevSource, filePath, root);
   if (prevSig === null) return false;

@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 import { ensureTypecheckInputs } from './ensure-typecheck-inputs.mjs';
 import { syncNextTypes } from './sync-next-types.mjs';
+import {
+  computeWwwTypecheckPassHash,
+  hasWwwTypecheckPassCache,
+  saveWwwTypecheckPassCache,
+} from './www-typecheck-pass-cache.mjs';
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const MAX_DEFAULT_WWW_CHECK_THREADS = 12;
@@ -30,6 +35,14 @@ export function runWwwTypecheckTsc(appRoot = APP_ROOT) {
   ensureTypecheckInputs(appRoot);
   syncNextTypes(appRoot);
 
+  const passHash = computeWwwTypecheckPassHash(appRoot);
+  if (passHash && hasWwwTypecheckPassCache(appRoot, passHash)) {
+    process.stdout.write(
+      '✓ No type errors (verified from shared www typecheck cache)\n'
+    );
+    return 0;
+  }
+
   const bunBin = path.join(appRoot, '../../node_modules/.bin/bun');
   const threads = resolveWwwCheckThreads();
   const result = spawnSync(
@@ -49,7 +62,11 @@ export function runWwwTypecheckTsc(appRoot = APP_ROOT) {
     }
   );
   if (result.error) throw result.error;
-  return result.status ?? 1;
+  const status = result.status ?? 1;
+  if (status === 0 && passHash) {
+    saveWwwTypecheckPassCache(appRoot, passHash);
+  }
+  return status;
 }
 
 if (

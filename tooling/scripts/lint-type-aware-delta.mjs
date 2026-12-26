@@ -18,7 +18,7 @@ import {
   hasRealAmbientDeclaration,
   hasUnchangedExportSignature,
   importerLeaksTargetIntoExports,
-  readGitBlob,
+  readGitBlobsBatch,
 } from './lint-type-aware-signature.mjs';
 import {
   buildFileFingerprintState,
@@ -40,8 +40,10 @@ export {
 };
 
 const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/u;
+// Only JSON configs that Oxlint or TypeScript read for rule/module resolution;
+// turbo.json and components.json are non-lint configs handled as normal JSON.
 const CONFIG_JSON_BASENAME_RE =
-  /^(?:package|tsconfig(?:\.[^.]+)?|jsconfig|turbo|components|oxlintrc|\..+)\.json$/iu;
+  /^(?:package|tsconfig(?:\.[^.]+)?|jsconfig|oxlintrc|\..+)\.json$/iu;
 const NEXT_CONVENTION_STEMS = new Set([
   'default',
   'error',
@@ -71,8 +73,8 @@ const GENERIC_STEMS = new Set([
 const ROOT_PACKAGE_SPECS = new Set(['platejs', '@platejs/test']);
 const PACKAGE_SUBPATH_INDEX_RE =
   /^packages\/[^/]+\/src\/.+\/index\.[cm]?[jt]sx?$/u;
-const MAX_DELTA_CHANGED = 80;
-const MAX_DELTA_CLOSURE = 240;
+const MAX_DELTA_CHANGED = 250;
+const MAX_DELTA_CLOSURE = 500;
 
 export const planIncrementalDeltaTargets = ({
   currentState,
@@ -149,17 +151,36 @@ export const planIncrementalDeltaTargets = ({
     }
     if (!TEST_FILE_RE.test(filePath)) queue.push(filePath);
   }
+  const prevBlobShas = [];
+  for (const filePath of changed) {
+    const prevHash = prevFiles[filePath];
+    if (typeof prevHash !== 'string') continue;
+    if (filePath.endsWith('.json')) {
+      if (CONFIG_JSON_BASENAME_RE.test(path.basename(filePath))) {
+        prevBlobShas.push(prevHash);
+      }
+      continue;
+    }
+    if (TEST_FILE_RE.test(filePath)) continue;
+    const prevExportSigEntry = previousSnapshot.dirtyExportSigs?.[filePath];
+    if (prevExportSigEntry?.hash === prevHash && prevExportSigEntry.sig) {
+      continue;
+    }
+    prevBlobShas.push(prevHash);
+  }
+  const prevBlobCache = readGitBlobsBatch(root, prevBlobShas);
+
   for (const filePath of changed) {
     const absPath = path.join(root, filePath);
     if (!existsSync(absPath)) return null;
     if (filePath.endsWith('.json')) {
+      if (filePath.startsWith('apps/www/src/registry/changelog/')) {
+        continue;
+      }
       const base = path.basename(filePath);
       if (CONFIG_JSON_BASENAME_RE.test(base)) {
-        const prevHash = prevFiles[filePath];
-        const prevRaw =
-          typeof prevHash === 'string' ? readGitBlob(root, prevHash) : null;
-        const prevCanon =
-          prevRaw === null ? null : canonicalizePackageJson(prevRaw, filePath);
+        const prevRaw = prevBlobCache.get(prevFiles[filePath]) ?? null;
+        const prevCanon = canonicalizePackageJson(prevRaw, filePath);
         const curCanon =
           prevCanon === null
             ? null
@@ -194,6 +215,7 @@ export const planIncrementalDeltaTargets = ({
       hasUnchangedExportSignature({
         curSource,
         filePath,
+        prevBlobCache,
         prevExportSig,
         prevHash: prevFiles[filePath],
         root,
@@ -285,7 +307,6 @@ export const planIncrementalDeltaTargets = ({
           const grandDir = path.posix.dirname(dir);
           const grandName = path.posix.basename(grandDir);
           if (
-            !grandName ||
             grandName === '.' ||
             grandName === 'src' ||
             grandName.startsWith('(')

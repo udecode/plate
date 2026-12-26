@@ -78,10 +78,13 @@ let cachedAnalyzerHashes = null;
 const readAnalyzerHashes = () => {
   if (cachedAnalyzerHashes) return cachedAnalyzerHashes;
   const astHash = sha256(
-    readFileSync(
+    `${readFileSync(
       resolve(import.meta.dirname, 'react-compiler-contract-ast.mjs'),
       'utf-8'
-    )
+    )}\0${readFileSync(
+      resolve(import.meta.dirname, 'react-compiler-contract-state-reads.mjs'),
+      'utf-8'
+    )}`
   );
   const bailoutHash = sha256(
     readFileSync(

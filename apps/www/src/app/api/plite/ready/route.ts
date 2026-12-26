@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server';
 
 const NOT_FOUND_CACHE_CONTROL = 'public, max-age=300, s-maxage=3600';
 
-export function GET() {
+export function GET(request?: Request) {
+  // Reading request.url opts /api/plite/ready into dynamic rendering under Next
+  // Cache Components so browser-prod builds never bake build-time cwd into a
+  // static ready.body artifact.
+  void request?.url;
   const allowLocalBrowserProd =
     !process.env.VERCEL &&
     !process.env.VERCEL_ENV &&

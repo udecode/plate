@@ -61,6 +61,7 @@ export const PRIVATE_FILES_INPUTS = [
   'tooling/scripts/private-files.mjs',
   'tooling/scripts/private-files-git.mjs',
   'tooling/scripts/private-files-history.mjs',
+  'tooling/scripts/private-files-pairs.mjs',
   'tooling/scripts/private-files-worktree.mjs',
 ];
 

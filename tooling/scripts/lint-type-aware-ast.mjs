@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
@@ -40,6 +40,57 @@ export const getParser = (root) => {
       resolveAstParserStrict(root) ?? resolveAstParserStrict(REPO_ROOT);
   }
   return cachedParser;
+};
+
+const BATCH_OBJECT_RE = /^[0-9a-f]{40,64} (\S+) (\d+)$/u;
+
+const runCatFileBatch = (root, args, shas) => {
+  const found = new Map();
+  if (shas.length === 0) return found;
+  const result = spawnSync('git', args, {
+    cwd: root,
+    input: `${shas.join('\n')}\n`,
+    maxBuffer: 128 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0 || !result.stdout) return found;
+  const buf = result.stdout;
+  let offset = 0;
+  for (const sha of shas) {
+    const nl = buf.indexOf(0x0a, offset);
+    if (nl === -1) break;
+    const header = buf.subarray(offset, nl).toString('utf-8');
+    offset = nl + 1;
+    const match = BATCH_OBJECT_RE.exec(header);
+    if (!match) continue;
+    const size = Number(match[2]);
+    if (match[1] === 'blob') {
+      found.set(sha, buf.subarray(offset, offset + size).toString('utf-8'));
+    }
+    offset += size + 1;
+  }
+  return found;
+};
+
+export const readGitBlobsBatch = (root, blobShas) => {
+  const unique = [
+    ...new Set(
+      blobShas.filter(
+        (sha) => typeof sha === 'string' && GIT_BLOB_SHA_RE.test(sha)
+      )
+    ),
+  ];
+  if (unique.length === 0) return new Map();
+  const found = runCatFileBatch(root, ['cat-file', '--batch'], unique);
+  const missing = unique.filter((sha) => !found.has(sha));
+  if (missing.length > 0 && existsSync(path.join(root, '.git-private'))) {
+    const privateFound = runCatFileBatch(
+      root,
+      ['--git-dir=.git-private', 'cat-file', '--batch'],
+      missing
+    );
+    for (const [sha, content] of privateFound) found.set(sha, content);
+  }
+  return found;
 };
 
 export const readGitBlob = (root, blobSha) => {

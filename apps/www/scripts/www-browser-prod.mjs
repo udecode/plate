@@ -16,6 +16,12 @@ import path from 'node:path';
 
 import { needsPlateDistBuild } from '../../../tooling/scripts/ensure-platejs-dist.mjs';
 import {
+  isBrowserProdCacheDisabled,
+  resolveBrowserProdCacheRoot,
+  restoreBrowserProdCache,
+  saveBrowserProdCache,
+} from './www-browser-prod/cache.mjs';
+import {
   computeBrowserProdInputDigest,
   computeBrowserProdStatSignature,
   isBrowserProdFresh,
@@ -36,8 +42,12 @@ export {
   canServeRoutesFromBrowserProd,
   computeBrowserProdInputDigest,
   computeBrowserProdStatSignature,
+  isBrowserProdCacheDisabled,
   isBrowserProdFresh,
+  resolveBrowserProdCacheRoot,
   resolveBrowserServerMode,
+  restoreBrowserProdCache,
+  saveBrowserProdCache,
   WWW_BROWSER_PROD_BUILD_PATHS,
 };
 
@@ -199,6 +209,9 @@ export const buildWwwBrowserProdIfStale = async ({
       typeof existingManifest.inputDigest === 'string' &&
       existingManifest.statSignature === statSignature
     ) {
+      saveBrowserProdCache(appRoot, distDirName, existingManifest.inputDigest, {
+        env,
+      });
       return {
         built: false,
         distDirName,
@@ -214,7 +227,21 @@ export const buildWwwBrowserProdIfStale = async ({
         inputDigest,
         statSignature
       );
+      saveBrowserProdCache(appRoot, distDirName, inputDigest, { env });
       return { built: false, distDirName, inputDigest };
+    }
+
+    if (
+      !shouldForce &&
+      restoreBrowserProdCache(
+        appRoot,
+        distDirName,
+        inputDigest,
+        statSignature,
+        { env }
+      )
+    ) {
+      return { built: false, cached: true, distDirName, inputDigest };
     }
 
     const buildEnv = {
@@ -255,6 +282,7 @@ export const buildWwwBrowserProdIfStale = async ({
       inputDigest,
       computeBrowserProdStatSignature(appRoot)
     );
+    saveBrowserProdCache(appRoot, distDirName, inputDigest, { env });
     return { built: true, distDirName, inputDigest };
   } finally {
     rmSync(lockPath, { force: true });

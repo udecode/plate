@@ -27,6 +27,7 @@ const TRACKED_APP_FILES = [
   'docs-redirects.json',
   'scripts/build-next.mjs',
   'scripts/www-browser-prod.mjs',
+  'scripts/www-browser-prod/cache.mjs',
   'scripts/www-browser-prod/digest.mjs',
   'scripts/www-browser-prod/routes.mjs',
   '.source-dev/dynamic.ts',

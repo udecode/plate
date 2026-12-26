@@ -1,5 +1,5 @@
 export const BROWSER_PROD_DIST_DIR = '.next-plite-browser-prod';
-export const BROWSER_PROD_MANIFEST_VERSION = 'v2';
+export const BROWSER_PROD_MANIFEST_VERSION = 'v3';
 
 export const WWW_BROWSER_PROD_BUILD_PATHS = [
   'app/(app)/page.tsx',
