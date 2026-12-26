@@ -10,6 +10,22 @@ export type V53SymbolRenameRule = Readonly<{
   targetName: string;
 }>;
 
+const mapSubpathRenames = (
+  targetModule: string,
+  valueSymbols: readonly string[],
+  typeSymbols: readonly string[] = []
+): Readonly<Record<string, V53SymbolRenameRule>> => ({
+  ...Object.fromEntries(
+    valueSymbols.map((name) => [name, { targetModule, targetName: name }])
+  ),
+  ...Object.fromEntries(
+    typeSymbols.map((name) => [
+      name,
+      { isTypeOnly: true, targetModule, targetName: name },
+    ])
+  ),
+});
+
 const AX_W11_BASE_PLUGIN_TARGETS: Readonly<Record<string, readonly string[]>> =
   {
     platejs: [
@@ -131,162 +147,79 @@ export const buildAxW11BasePluginRenames = (): Record<
   return result;
 };
 
-export const AX_W11_HTML_RENAMES: Readonly<
-  Record<string, V53SymbolRenameRule>
-> = {
-  HtmlAuthoredProjectionDiagnostic: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlAuthoredProjectionDiagnostic',
-  },
-  HtmlDiagnostic: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlDiagnostic',
-  },
-  HtmlDocumentParseResult: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlDocumentParseResult',
-  },
-  HtmlErrorDiagnostic: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlErrorDiagnostic',
-  },
-  HtmlModelLocation: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlModelLocation',
-  },
-  HtmlParseLimits: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlParseLimits',
-  },
-  HtmlSerializeResult: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlSerializeResult',
-  },
-  HtmlSliceParseResult: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlSliceParseResult',
-  },
-  HtmlSourceLocation: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlSourceLocation',
-  },
-  HtmlWarningDiagnostic: {
-    isTypeOnly: true,
-    targetModule: 'platejs/html',
-    targetName: 'HtmlWarningDiagnostic',
-  },
-  compileHtmlToNodes: {
-    targetModule: 'platejs/html',
-    targetName: 'compileHtmlToNodes',
-  },
-  htmlDeserialize: {
-    targetModule: 'platejs/html',
-    targetName: 'htmlDeserialize',
-  },
-  htmlParse: { targetModule: 'platejs/html', targetName: 'htmlParse' },
-  htmlParseDocument: {
-    targetModule: 'platejs/html',
-    targetName: 'htmlParseDocument',
-  },
-  htmlParseSlice: {
-    targetModule: 'platejs/html',
-    targetName: 'htmlParseSlice',
-  },
-  htmlSerialize: { targetModule: 'platejs/html', targetName: 'htmlSerialize' },
-};
+export const AX_W11_HTML_RENAMES = mapSubpathRenames(
+  'platejs/html',
+  [
+    'compileHtmlToNodes',
+    'htmlDeserialize',
+    'htmlParse',
+    'htmlParseDocument',
+    'htmlParseSlice',
+    'htmlSerialize',
+  ],
+  [
+    'HtmlAuthoredProjectionDiagnostic',
+    'HtmlDiagnostic',
+    'HtmlDocumentParseResult',
+    'HtmlErrorDiagnostic',
+    'HtmlModelLocation',
+    'HtmlParseLimits',
+    'HtmlSerializeResult',
+    'HtmlSliceParseResult',
+    'HtmlSourceLocation',
+    'HtmlWarningDiagnostic',
+  ]
+);
 
-const AX_W11_LENS_VALUE_SYMBOLS = [
-  'DEFAULT_SENSITIVITY_LATTICE',
-  'DEFAULT_SENSITIVITY_PROPERTY',
-  'EditorLensError',
-  'composeLenses',
-  'computeElementStructuralSensitivity',
-  'computeNodeSubtreeSensitivity',
-  'createSensitivityLens',
-  'defineLens',
-  'defineRecordLens',
-  'defineSensitivityLattice',
-  'dominatesSensitivity',
-  'fnv1a64Hex',
-  'joinSensitivity',
-  'propagateTaint',
-  'readDocumentSensitivity',
-  'readExplicitSensitivityLabelFailClosed',
-  'readSchemaRecordFieldSensitivities',
-] as const;
-
-const AX_W11_LENS_TYPE_SYMBOLS = [
-  'CompiledSchemaSensitivityView',
-  'DocumentSensitivitySummary',
-  'EditorLens',
-  'EditorLensBlockContext',
-  'EditorLensBlocksSpec',
-  'EditorLensElementsSpec',
-  'EditorLensRecordsSpec',
-  'EditorLensRootsSpec',
-  'EditorLensTextMask',
-  'EditorLensTextSpec',
-  'LensDefinition',
-  'PropagateTaintDeclassifyContext',
-  'PropagateTaintOptions',
-  'PropagateTaintResult',
-  'ReadDocumentSensitivityOptions',
-  'RecordLensHandle',
-  'RecordLensSpec',
-  'SchemaRecordField',
-  'SchemaRecordSet',
-  'SchemaSensitivitySource',
-  'SensitivityDeclassification',
-  'SensitivityLabel',
-  'SensitivityLattice',
-  'SensitivityLatticeSpec',
-  'TaintCyclePolicy',
-] as const;
-
-const AX_W11_LENS_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
-  ...Object.fromEntries(
-    AX_W11_LENS_VALUE_SYMBOLS.map((name) => [
-      name,
-      { targetModule: 'platejs/lens', targetName: name },
-    ])
-  ),
-  ...Object.fromEntries(
-    AX_W11_LENS_TYPE_SYMBOLS.map((name) => [
-      name,
-      { isTypeOnly: true, targetModule: 'platejs/lens', targetName: name },
-    ])
-  ),
-};
-
-const AX_W11_NON_PRINTING_VALUE_SYMBOLS = [
-  'DEFAULT_NON_PRINTING_SYMBOLS',
-  'collectNonPrintingEntryDecorations',
-  'collectNonPrintingTextDecorations',
-  'getNonPrintingBreakElementKind',
-  'getNonPrintingSessionStore',
-  'getNonPrintingViewStore',
-  'nonPrintingIsEnabled',
-  'nonPrintingSetEnabled',
-  'nonPrintingToggle',
-  'resolveNonPrintingSymbols',
-] as const;
-
-const AX_W11_NON_PRINTING_TYPE_SYMBOLS = [
-  'NonPrintingDecoration',
-  'NonPrintingMarkKind',
-  'NonPrintingState',
-  'NonPrintingSymbols',
-  'NonPrintingViewState',
-] as const;
+const AX_W11_LENS_RENAMES = mapSubpathRenames(
+  'platejs/lens',
+  [
+    'DEFAULT_SENSITIVITY_LATTICE',
+    'DEFAULT_SENSITIVITY_PROPERTY',
+    'EditorLensError',
+    'composeLenses',
+    'computeElementStructuralSensitivity',
+    'computeNodeSubtreeSensitivity',
+    'createSensitivityLens',
+    'defineLens',
+    'defineRecordLens',
+    'defineSensitivityLattice',
+    'dominatesSensitivity',
+    'fnv1a64Hex',
+    'joinSensitivity',
+    'propagateTaint',
+    'readDocumentSensitivity',
+    'readExplicitSensitivityLabelFailClosed',
+    'readSchemaRecordFieldSensitivities',
+  ],
+  [
+    'CompiledSchemaSensitivityView',
+    'DocumentSensitivitySummary',
+    'EditorLens',
+    'EditorLensBlockContext',
+    'EditorLensBlocksSpec',
+    'EditorLensElementsSpec',
+    'EditorLensRecordsSpec',
+    'EditorLensRootsSpec',
+    'EditorLensTextMask',
+    'EditorLensTextSpec',
+    'LensDefinition',
+    'PropagateTaintDeclassifyContext',
+    'PropagateTaintOptions',
+    'PropagateTaintResult',
+    'ReadDocumentSensitivityOptions',
+    'RecordLensHandle',
+    'RecordLensSpec',
+    'SchemaRecordField',
+    'SchemaRecordSet',
+    'SchemaSensitivitySource',
+    'SensitivityDeclassification',
+    'SensitivityLabel',
+    'SensitivityLattice',
+    'SensitivityLatticeSpec',
+    'TaintCyclePolicy',
+  ]
+);
 
 const AX_W11_NON_PRINTING_RENAMES: Readonly<
   Record<string, V53SymbolRenameRule>
@@ -300,21 +233,27 @@ const AX_W11_NON_PRINTING_RENAMES: Readonly<
     targetModule: 'platejs/non-printing',
     targetName: 'NonPrintingPluginOptions',
   },
-  ...Object.fromEntries(
-    AX_W11_NON_PRINTING_VALUE_SYMBOLS.map((name) => [
-      name,
-      { targetModule: 'platejs/non-printing', targetName: name },
-    ])
-  ),
-  ...Object.fromEntries(
-    AX_W11_NON_PRINTING_TYPE_SYMBOLS.map((name) => [
-      name,
-      {
-        isTypeOnly: true,
-        targetModule: 'platejs/non-printing',
-        targetName: name,
-      },
-    ])
+  ...mapSubpathRenames(
+    'platejs/non-printing',
+    [
+      'DEFAULT_NON_PRINTING_SYMBOLS',
+      'collectNonPrintingEntryDecorations',
+      'collectNonPrintingTextDecorations',
+      'getNonPrintingBreakElementKind',
+      'getNonPrintingSessionStore',
+      'getNonPrintingViewStore',
+      'nonPrintingIsEnabled',
+      'nonPrintingSetEnabled',
+      'nonPrintingToggle',
+      'resolveNonPrintingSymbols',
+    ],
+    [
+      'NonPrintingDecoration',
+      'NonPrintingMarkKind',
+      'NonPrintingState',
+      'NonPrintingSymbols',
+      'NonPrintingViewState',
+    ]
   ),
 };
 
@@ -379,6 +318,44 @@ export const AX_W11_ROOT_RENAMES: Readonly<
   ...AX_W11_HTML_RENAMES,
   ...AX_W11_LENS_RENAMES,
   ...AX_W11_NON_PRINTING_RENAMES,
+  ...mapSubpathRenames('platejs/core', [
+    'authoredDirectProperties',
+    'authoredVeto',
+    'definePluginPoint',
+    'documentAdmission',
+    'documentProjection',
+    'editorSlot',
+    'formatting',
+    'locateAt',
+    'nodeWriteVeto',
+    'nonWritableContent',
+    'nonWritableRoot',
+    'revealTarget',
+    'setEditorTargetRuntime',
+    'target',
+    'transferAccept',
+    'transferVeto',
+    'txLocate',
+    'txSelection',
+  ]),
+  ...mapSubpathRenames('platejs/react', [
+    'formatPainterArm',
+    'formatPainterCapture',
+    'formatPainterCopy',
+    'formatPainterDisarm',
+    'formatPainterPaintFromPointer',
+    'formatPainterPaste',
+  ]),
+  ...mapSubpathRenames(
+    'platejs/history',
+    ['CollabHistoryPlugin'],
+    ['EditorEffectHistoryReplayContext', 'EditorEffectHistoryReplayResult']
+  ),
+  ...mapSubpathRenames(
+    'platejs/compiler',
+    [],
+    ['SchemaPropertyKey', 'SchemaTarget']
+  ),
   BaseFormatPainterPlugin: {
     diagnostic: {
       code: 'v54-format-painter-react-only',
@@ -395,10 +372,6 @@ export const AX_W11_ROOT_RENAMES: Readonly<
     targetModule: 'platejs',
     targetName: 'EditorCanTransaction',
   },
-  CollabHistoryPlugin: {
-    targetModule: 'platejs/history',
-    targetName: 'CollabHistoryPlugin',
-  },
   DecorationSourceObject: {
     isTypeOnly: true,
     targetModule: 'platejs',
@@ -408,16 +381,6 @@ export const AX_W11_ROOT_RENAMES: Readonly<
     isTypeOnly: true,
     targetModule: 'platejs',
     targetName: 'DocxInline',
-  },
-  EditorEffectHistoryReplayContext: {
-    isTypeOnly: true,
-    targetModule: 'platejs/history',
-    targetName: 'EditorEffectHistoryReplayContext',
-  },
-  EditorEffectHistoryReplayResult: {
-    isTypeOnly: true,
-    targetModule: 'platejs/history',
-    targetName: 'EditorEffectHistoryReplayResult',
   },
   EditorRuntimeCarrier: {
     isTypeOnly: true,
@@ -430,82 +393,6 @@ export const AX_W11_ROOT_RENAMES: Readonly<
     targetModule: 'platejs',
     targetName: 'ElementNode',
   },
-  SchemaPropertyKey: {
-    isTypeOnly: true,
-    targetModule: 'platejs/compiler',
-    targetName: 'SchemaPropertyKey',
-  },
-  SchemaTarget: {
-    isTypeOnly: true,
-    targetModule: 'platejs/compiler',
-    targetName: 'SchemaTarget',
-  },
   Slice: { targetModule: 'platejs', targetName: 'ContentSlice' },
-  authoredDirectProperties: {
-    targetModule: 'platejs/core',
-    targetName: 'authoredDirectProperties',
-  },
-  authoredVeto: { targetModule: 'platejs/core', targetName: 'authoredVeto' },
   createEditorView: { targetModule: 'platejs', targetName: 'createView' },
-  definePluginPoint: {
-    targetModule: 'platejs/core',
-    targetName: 'definePluginPoint',
-  },
-  documentAdmission: {
-    targetModule: 'platejs/core',
-    targetName: 'documentAdmission',
-  },
-  documentProjection: {
-    targetModule: 'platejs/core',
-    targetName: 'documentProjection',
-  },
-  editorSlot: { targetModule: 'platejs/core', targetName: 'editorSlot' },
-  formatPainterArm: {
-    targetModule: 'platejs/react',
-    targetName: 'formatPainterArm',
-  },
-  formatPainterCapture: {
-    targetModule: 'platejs/react',
-    targetName: 'formatPainterCapture',
-  },
-  formatPainterCopy: {
-    targetModule: 'platejs/react',
-    targetName: 'formatPainterCopy',
-  },
-  formatPainterDisarm: {
-    targetModule: 'platejs/react',
-    targetName: 'formatPainterDisarm',
-  },
-  formatPainterPaintFromPointer: {
-    targetModule: 'platejs/react',
-    targetName: 'formatPainterPaintFromPointer',
-  },
-  formatPainterPaste: {
-    targetModule: 'platejs/react',
-    targetName: 'formatPainterPaste',
-  },
-  formatting: { targetModule: 'platejs/core', targetName: 'formatting' },
-  locateAt: { targetModule: 'platejs/core', targetName: 'locateAt' },
-  nodeWriteVeto: { targetModule: 'platejs/core', targetName: 'nodeWriteVeto' },
-  nonWritableContent: {
-    targetModule: 'platejs/core',
-    targetName: 'nonWritableContent',
-  },
-  nonWritableRoot: {
-    targetModule: 'platejs/core',
-    targetName: 'nonWritableRoot',
-  },
-  revealTarget: { targetModule: 'platejs/core', targetName: 'revealTarget' },
-  setEditorTargetRuntime: {
-    targetModule: 'platejs/core',
-    targetName: 'setEditorTargetRuntime',
-  },
-  target: { targetModule: 'platejs/core', targetName: 'target' },
-  transferAccept: {
-    targetModule: 'platejs/core',
-    targetName: 'transferAccept',
-  },
-  transferVeto: { targetModule: 'platejs/core', targetName: 'transferVeto' },
-  txLocate: { targetModule: 'platejs/core', targetName: 'txLocate' },
-  txSelection: { targetModule: 'platejs/core', targetName: 'txSelection' },
 };

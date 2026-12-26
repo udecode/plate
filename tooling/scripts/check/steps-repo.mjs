@@ -363,7 +363,7 @@ export const steps = [
     cores: 8,
     reads: ['packages/platejs/dist'],
     private: true,
-    run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(node node_modules/typescript/bin/tsc --noEmit -p plate-verify/tsconfig.json) & p1=$!; (node plate-verify/scripts/build.mjs && node plate-verify/scripts/run-tests.mjs) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`,
+    run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(node node_modules/typescript/bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/plate-verify.tsbuildinfo -p plate-verify/tsconfig.json) & p1=$!; (node plate-verify/scripts/build.mjs && node plate-verify/scripts/run-tests.mjs) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`,
     fix: 'Fix plate-verify/ typecheck, bundle build, or must-fail canary failures and rerun pnpm check private-plate-verify',
     invariant:
       'plate-verify typechecks, builds dist/plate-verify.mjs, and passes all must-fail mutation-canary and integration tests against built plitejs and platejs dist.',

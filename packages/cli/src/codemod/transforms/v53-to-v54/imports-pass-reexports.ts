@@ -253,3 +253,40 @@ export const rewriteExportNamedDeclaration = (
     );
   }
 };
+
+export const rewriteExportDeclaration = (
+  source: string,
+  stmt: AstNode,
+  filePath: string,
+  edits: CodemodEdit[],
+  diagnostics: CodemodDiagnostic[],
+  todoInsertions: CodemodEdit[]
+): boolean => {
+  const isPlateSource =
+    isAstNode(stmt.source) &&
+    typeof stmt.source.value === 'string' &&
+    (isLegacyScopedSpecifier(stmt.source.value) ||
+      isLegacyUdecodePlateSpecifier(stmt.source.value) ||
+      stmt.source.value === 'platejs' ||
+      stmt.source.value.startsWith('platejs/'));
+
+  if (stmt.type === 'ExportAllDeclaration') {
+    rewriteExportAllDeclaration(
+      source,
+      stmt,
+      filePath,
+      diagnostics,
+      todoInsertions
+    );
+  } else {
+    rewriteExportNamedDeclaration(
+      source,
+      stmt,
+      filePath,
+      edits,
+      diagnostics,
+      todoInsertions
+    );
+  }
+  return isPlateSource;
+};

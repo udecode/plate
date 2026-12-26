@@ -487,7 +487,13 @@ export const AuthoredPlugin = defineBuiltinPlugin<AuthoredOptions>({
               reviewBridge?: ReturnType<typeof createAuthoredEditorRuntime>;
             })
           | undefined;
-        if (port) port.reviewBridge = getAuthoredEditorRuntime(editor);
+        if (port) {
+          Object.defineProperty(port, 'reviewBridge', {
+            configurable: true,
+            enumerable: true,
+            get: () => getAuthoredEditorRuntime(editor),
+          });
+        }
       },
     }),
     override(InsertData, authoredInsertDataOverride),

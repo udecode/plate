@@ -1108,6 +1108,8 @@ const buildInitialMarkdownState = (
   };
 };
 
+const VALIDATED_MARKDOWN_PLUGINS = new WeakSet<object>();
+
 /** Editor plugin providing Markdown parse, serialize, clipboard, streaming, and mdast APIs. */
 export const MarkdownPlugin = definePlugin<MarkdownPluginOptions>({
   build: ({ options }) => [
@@ -1162,7 +1164,10 @@ export const MarkdownPlugin = definePlugin<MarkdownPluginOptions>({
             ) as readonly MarkdownSyncPluggable[]
           );
         }
-        buildEditorRuntime(editor, () => state.get());
+        if (!VALIDATED_MARKDOWN_PLUGINS.has(editor.state.plugins)) {
+          buildEditorRuntime(editor, () => state.get());
+          VALIDATED_MARKDOWN_PLUGINS.add(editor.state.plugins);
+        }
         const mdApi = createMarkdownApi(editor, state) as unknown as
           | EditorMarkdownPortApi
           | undefined;

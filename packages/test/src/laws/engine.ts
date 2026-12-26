@@ -138,6 +138,22 @@ export async function runKernelLawEngine(
     toggleBold: (tx) => tx.run(rt.ToggleMark, { key: 'bold' }),
     txBreakInsert: (tx) => rt.breakInsert(tx),
   };
+  const samePath = (a: readonly number[], b: readonly number[]) =>
+    a.length === b.length && a.every((v, i) => v === b[i]);
+  const sameRange = (
+    currentRange: Plate.Range | null,
+    target: Plate.Selection
+  ) =>
+    Boolean(
+      currentRange &&
+      target &&
+      'anchor' in target &&
+      'focus' in target &&
+      currentRange.anchor.offset === target.anchor.offset &&
+      currentRange.focus.offset === target.focus.offset &&
+      samePath(currentRange.anchor.path, target.anchor.path) &&
+      samePath(currentRange.focus.path, target.focus.path)
+    );
   const applyOp = (
     ed: Ed,
     op: KernelLawActionKind,
@@ -145,7 +161,9 @@ export async function runKernelLawEngine(
     t = 'Z'
   ) => {
     if (rt.hasHistory(ed)) rt.historyNewBatch(ed);
-    ed.tx((tx) => rt.selectionSet(tx, s));
+    if (!sameRange(rt.selectionGet(ed), s)) {
+      ed.tx((tx) => rt.selectionSet(tx, s));
+    }
     ed.tx((tx) => OPS[op](tx, t));
   };
   const reopen = (saved: Doc, code = 'reopen') => {

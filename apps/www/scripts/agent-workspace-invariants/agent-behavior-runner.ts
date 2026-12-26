@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 
+import { needsPlateDistBuild } from '../../../../tooling/scripts/ensure-platejs-dist.mjs';
 import { summarizeCommandFailure } from './harness';
 
 export const SIGNOUT_TEST_FILES = [
@@ -277,21 +278,19 @@ const computeDistStatSignature = (distDir: string, pkgJsonPath: string) => {
   return hash.digest('hex');
 };
 
-const isAgentDistUpToDate = async (
+const isAgentDistUpToDate = (
   repoRoot: string,
   agentAppDir: string,
   platePrebuilt: boolean
-): Promise<boolean> => {
+): boolean => {
   if (
     process.env.PLATE_FRESH === '1' ||
     process.env.PLATE_FORCE_BUILD === '1'
   ) {
     return false;
   }
-  if (!platePrebuilt) {
-    const { needsPlateDistBuild } =
-      await import('../../../../tooling/scripts/ensure-platejs-dist.mjs');
-    if (needsPlateDistBuild(repoRoot)) return false;
+  if (!platePrebuilt && needsPlateDistBuild(repoRoot)) {
+    return false;
   }
 
   const stampPath = join(agentAppDir, 'node_modules/.plate-local-platejs.json');
@@ -356,10 +355,10 @@ const isAgentDistUpToDate = async (
   return areAgentPrivateMirrorsUpToDate(repoRoot, agentAppDir);
 };
 
-const ensureAgentAppSynced = async (
+const ensureAgentAppSynced = (
   repoRoot: string,
   agentAppDir: string
-): Promise<BehaviorProofResult> => {
+): BehaviorProofResult => {
   const syncScript = resolve(agentAppDir, 'tooling/sync-plate.mjs');
   if (!existsSync(syncScript)) return { ok: true, summary: '' };
 
@@ -368,7 +367,7 @@ const ensureAgentAppSynced = async (
     .map((item) => item.trim())
     .includes('platejs');
 
-  if (await isAgentDistUpToDate(repoRoot, agentAppDir, platePrebuilt)) {
+  if (isAgentDistUpToDate(repoRoot, agentAppDir, platePrebuilt)) {
     return { ok: true, summary: '' };
   }
 
@@ -445,26 +444,26 @@ export const startAgentBehaviorProofs = (
 ): Promise<AgentBehaviorProofs> | null => {
   if (!needsAnyBehaviorLaw(caseFilter)) return null;
 
-  return ensureAgentAppSynced(repoRoot, agentAppDir).then(async (agentSync) => {
-    if (!agentSync.ok) {
-      const failed: BehaviorProofResult = {
-        ok: false,
-        summary: `sync-plate failed: ${agentSync.summary}`,
-      };
-      return { signoutProof: failed, syncProof: failed };
-    }
-
-    const testEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH:
-        resolveBunTestTranspilerCacheDir(repoRoot),
+  const agentSync = ensureAgentAppSynced(repoRoot, agentAppDir);
+  if (!agentSync.ok) {
+    const failed: BehaviorProofResult = {
+      ok: false,
+      summary: `sync-plate failed: ${agentSync.summary}`,
     };
+    return Promise.resolve({ signoutProof: failed, syncProof: failed });
+  }
 
-    const combined = await runBunTestAsync(
-      agentAppDir,
-      [...SIGNOUT_TEST_FILES, ...SYNC_TEST_FILES],
-      testEnv
-    );
+  const testEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH:
+      resolveBunTestTranspilerCacheDir(repoRoot),
+  };
+
+  return runBunTestAsync(
+    agentAppDir,
+    [...SIGNOUT_TEST_FILES, ...SYNC_TEST_FILES],
+    testEnv
+  ).then(async (combined) => {
     if (combined.ok) {
       return { signoutProof: combined, syncProof: combined };
     }

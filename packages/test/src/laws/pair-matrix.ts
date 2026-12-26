@@ -91,7 +91,7 @@ export function runPairMatrixChecks(
   ) => {
     const [tag, pa] = [`${pid}:${sL}:${act}`, `${pid}:${act}`];
     h.setCur({ d: doc, s: sel });
-    const ed = h.mkEd(doc);
+    const ed = h.mkEd(doc, undefined, sel);
     const before = h.can(ed);
     if (!h.execOp(ed, act, sel, tag)) return;
     const k = h.kids(ed);
@@ -105,8 +105,7 @@ export function runPairMatrixChecks(
     ) {
       const dir = act === 'deleteBackward' ? 'backward' : 'forward';
       h.run('LAW-SAME-INTENT', act, `${pid}:${sL}:${dir}`, () => {
-        const atEd = h.mkEd(doc);
-        atEd.tx((tx) => h.rt.selectionSet(tx, sel));
+        const atEd = h.mkEd(doc, undefined, sel);
         const at = h.rt.selectionGet(atEd) ?? undefined;
         atEd.tx((tx) => tx.run(h.rt.Delete, { at, direction: dir }));
         eq(h.can(atEd), after, 'same-intent-delete-at');
@@ -118,12 +117,12 @@ export function runPairMatrixChecks(
       sL === 'b0-mid-expanded'
     ) {
       h.run('LAW-SAME-INTENT', 'txBreakInsert', pid, () => {
-        const dTx = h.mkEd(doc);
+        const dTx = h.mkEd(doc, undefined, sel);
         h.applyOp(dTx, 'txBreakInsert', sel);
         const dCan = h.can(dTx);
         must(dCan !== before, 'same-intent-tx-break-noop');
         if (!h.hasSug) return;
-        const sTx = h.mkEd(doc, h.sugFn!('propose', 'bob'));
+        const sTx = h.mkEd(doc, h.sugFn!('propose', 'bob'), sel);
         h.applyOp(sTx, 'txBreakInsert', sel);
         h.checkSug(
           h.kids(sTx),
@@ -148,7 +147,7 @@ export function runPairMatrixChecks(
         if (canReuseEd) {
           fEd = ed;
         } else {
-          fEd = h.mkEd(doc);
+          fEd = h.mkEd(doc, undefined, sel);
           h.applyOp(fEd, act, sel);
         }
         const fSel = h.rt.selectionGet(fEd);
@@ -169,7 +168,7 @@ export function runPairMatrixChecks(
     }
     if (h.hasSug && h.on.has('LAW-SUGGESTING-EQUIV')) {
       h.run('LAW-SUGGESTING-EQUIV', act, tag, () => {
-        const sEd = h.mkEd(doc, h.sugFn!('propose', 'bob'));
+        const sEd = h.mkEd(doc, h.sugFn!('propose', 'bob'), sel);
         h.applyOp(sEd, act, sel);
         const prop = h.kids(sEd);
         const noop = canon(prop) === before && after === before;
@@ -200,7 +199,12 @@ export function runPairMatrixChecks(
     const pid = `${a.label}+${b.label}`;
     const wSel = selOf(f0.path, 0, s1.path, s1.text.length);
     h.setCur({ d: doc, s: wSel });
-    h.execOp(h.mkEd(doc), 'deleteSlice', wSel, `deleteSlice:${pid}`);
+    h.execOp(
+      h.mkEd(doc, undefined, wSel),
+      'deleteSlice',
+      wSel,
+      `deleteSlice:${pid}`
+    );
     const sels: Array<[string, Plate.Range]> = [
       ['b0-end', selOf(f1.path, f1.text.length)],
       ['b1-start', selOf(s0.path, 0)],
@@ -223,11 +227,12 @@ export function runPairMatrixChecks(
       const pSel = selOf(pPath, editEnd.text.length);
       h.setCur({ d: doc, s: bSel });
       h.run('LAW-LOCALITY', 'insertText', pid, () => {
-        const bEd = h.mkEd(doc);
-        const pEd = h.mkEd([
-          structuredClone(textBlk.node),
-          ...structuredClone(doc),
-        ]);
+        const bEd = h.mkEd(doc, undefined, bSel);
+        const pEd = h.mkEd(
+          [structuredClone(textBlk.node), ...structuredClone(doc)],
+          undefined,
+          pSel
+        );
         const pre = h.can(bEd);
         h.applyOp(bEd, 'insertText', bSel);
         h.applyOp(pEd, 'insertText', pSel);

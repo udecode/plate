@@ -110,6 +110,130 @@ export function handleInterceptTx(
     return undefined;
   }
 
+  if (
+    effectiveMode(session) !== 'suggesting' &&
+    !isPreviewViewActive(session) &&
+    !session.txRefusedAbort &&
+    !(session.txCellSpanExpanded && !session.txGridInsertedInTx) &&
+    rawTx.tags?.has?.('authored:propose') !== true
+  ) {
+    const beforeValue = session.host.getValue();
+    const hasBeforeSugs = hasAnyRecordSuggestions(beforeValue);
+    if (session.sessionHasInlineAuthored === null) {
+      session.sessionHasInlineAuthored = docHasAnyInlineAuthored(beforeValue);
+    }
+    if (!hasBeforeSugs && !session.sessionHasInlineAuthored) {
+      const tx = rawTx as MutableTx;
+      const origTags = tx.tags;
+      const origPushStep = tx.pushStep;
+      const prevActiveTx = session.activeTx;
+      const prevRawTxRestorer = session.activeRawTxRestorer;
+      const prevActivator = session.activeTxProposeActivator;
+      const mutableTags = origTags as
+        | { add?: (tag: string) => void; has?: (tag: string) => boolean }
+        | undefined;
+      const origTagsAdd =
+        typeof mutableTags?.add === 'function' ? mutableTags.add : null;
+      const lazy: { ctx: ReturnType<typeof createTxContext> | null } = {
+        ctx: null,
+      };
+      const ensureCtx = () => {
+        if (!lazy.ctx) {
+          if (mutableTags && origTagsAdd) mutableTags.add = origTagsAdd;
+          const created = createTxContext(session, rawTx);
+          lazy.ctx = created;
+          session.activeRawTxRestorer = () => {
+            const snapshot = new Map<keyof MutableTx, unknown>();
+            for (const [key, orig] of created.savedEntries) {
+              snapshot.set(key, created.tx[key]);
+              (created.tx as unknown as Record<string, unknown>)[key] = orig;
+            }
+            const draft = getTxDraft(created.rawTx);
+            const savedInterceptors = draft.verbInterceptors;
+            const savedHasInterceptors = draft.hasInterceptors;
+            draft.verbInterceptors = undefined;
+            draft.hasInterceptors = false;
+            return () => {
+              for (const [key, fn] of snapshot) {
+                (created.tx as unknown as Record<string, unknown>)[key] = fn;
+              }
+              draft.verbInterceptors = savedInterceptors;
+              draft.hasInterceptors = savedHasInterceptors;
+            };
+          };
+        }
+        return lazy.ctx;
+      };
+      const activatePropose = (opts?: AuthoredProposeOptions): string => {
+        const activeCtx = ensureCtx();
+        const explicit =
+          typeof opts?.changeId === 'string' && opts.changeId.length > 0
+            ? opts.changeId
+            : typeof opts?.id === 'string' && opts.id.length > 0
+              ? opts.id
+              : undefined;
+        const rawOptsRec = opts as
+          | Readonly<Record<string, unknown>>
+          | undefined;
+        const authorId =
+          typeof rawOptsRec?.authorId === 'string' &&
+          rawOptsRec.authorId.length > 0
+            ? rawOptsRec.authorId
+            : currentAuthorId(session);
+        const resolvedId = explicit ?? makeSugId(activeCtx, authorId);
+        origTagsAdd?.('authored:propose');
+        activeCtx.txProposeActive = true;
+        activeCtx.txProposeGroupId = resolvedId;
+        activeCtx.txProposeData =
+          opts?.data && isPlainRecord(opts.data) ? opts.data : undefined;
+        if (activeCtx.interceptionMode !== 'full') {
+          installSuggestInterception(activeCtx, true);
+        }
+        return resolvedId;
+      };
+      if (mutableTags && origTagsAdd) {
+        mutableTags.add = (tag: string) => {
+          origTagsAdd(tag);
+          if (tag === 'collaboration') {
+            session.txCollaborationBypass = true;
+            if (lazy.ctx) restoreSavedEntries(lazy.ctx);
+          } else if (
+            tag === 'authored:propose' &&
+            (!lazy.ctx ||
+              (!lazy.ctx.txProposeActive &&
+                lazy.ctx.interceptionMode !== 'full'))
+          ) {
+            activatePropose();
+          }
+        };
+      }
+      session.activeTx = { pushStep: origPushStep, tx: rawTx };
+      session.activeRawTxRestorer = null;
+      session.activeTxProposeActivator = activatePropose;
+      try {
+        next();
+        if (lazy.ctx && lazy.ctx.redirectedSelection !== null) {
+          const nextSel = lazy.ctx.redirectedSelection;
+          lazy.ctx.redirectedSelection = null;
+          lazy.ctx.origSetSelection(nextSel);
+        }
+      } finally {
+        if (mutableTags && origTagsAdd) mutableTags.add = origTagsAdd;
+        session.txCollaborationBypass = false;
+        session.activeTx = prevActiveTx;
+        session.activeRawTxRestorer = prevRawTxRestorer;
+        session.activeTxProposeActivator = prevActivator;
+        if (lazy.ctx) restoreSavedEntries(lazy.ctx);
+      }
+      if (session.allowInternalDecide) {
+        for (const step of rawTx.steps) {
+          session.remappedStepObjects.add(step);
+        }
+      }
+      return undefined;
+    }
+  }
+
   const ctx = createTxContext(session, rawTx);
 
   let activateProposeRef: ((opts?: AuthoredProposeOptions) => string) | null =

@@ -29,7 +29,10 @@ import {
   isStruckNode,
   isTableElement,
 } from '../node-helpers';
-import { isLockPropOnlySetProps } from '../verdict-helpers';
+import {
+  hasAnyRecordSuggestions,
+  isLockPropOnlySetProps,
+} from '../verdict-helpers';
 import {
   type AuthoredSession,
   effectiveMode,
@@ -200,6 +203,8 @@ export function handleBeforeCommit(
     if (
       !session.allowInternalDecide &&
       !session.allowInternalInlineAuthored &&
+      (session.sessionHasInlineAuthored !== false ||
+        hasAnyRecordSuggestions(draft.before)) &&
       conflictsWithGridEdit(draft.before, draft.steps)
     ) {
       emitRefusal(session, {

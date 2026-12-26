@@ -23,11 +23,11 @@ export const AGENT_APP_SHELL_LAWS = [
 ] as const;
 
 const BASE_CANDIDATE_RE =
-  /CustomEvent|plate-agent-modality-updated|artifact-room-edit|isComposing|\\u|\\x/u;
+  /CustomEvent|plate-agent-modality-updated|artifact-room-edit|isComposing|\\u00[4-7][0-9a-fA-F]|\\u\{0*[4-7][0-9a-fA-F]\}|\\x[4-7][0-9a-fA-F]/u;
 const STORAGE_CANDIDATE_RE = /localStorage|sessionStorage/u;
 const GUEST_STORE_CANDIDATE_RE = /guest-store/u;
 const CHROME_CANDIDATE_RE =
-  /pointer-coarse:|(?:text-(?:muted-foreground|foreground|subtle-foreground)|ring-ring)\/|ring-0|no-focus-ring/u;
+  /pointer-coarse:(?:min-h|h|min-w|w|size)-|(?:text-(?:muted-foreground|foreground|subtle-foreground)|ring-ring)\/\d+|focus(?:-visible)?:ring-0|no-focus-ring/u;
 const ROOM_SEED_CANDIDATE_RE =
   /agent-workspace-presets|agent-live-blocks-client|artifact-sandbox|chat-doc-artifact-presets|live-block-presets/u;
 
