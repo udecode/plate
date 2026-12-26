@@ -45,8 +45,8 @@ import {
   isTextHost,
   preserveRuntimeStyles,
   syncAttr,
+  syncRuntimeStyle,
   withClass,
-  withRuntimeStyles,
 } from '../dom-tree';
 import type { DOMSpec, WidgetHoleHooks } from '../types';
 
@@ -161,68 +161,72 @@ export function patchAttrs(
   next: HTMLElement | DOMElementSpecHint,
   writeExtra?: (put: (k: string, v: string) => void) => void
 ): void {
-  const run = (virtual: boolean) => {
-    let set: Set<string> | undefined;
-    let nextExtra: Set<string> | undefined;
-    let nextIsText = false;
-    let keepCompact = false;
-    if (writeExtra) {
-      const written = new Set<string>();
-      set = written;
-      const put = (k: string, v: string) => {
-        written.add(k.toLowerCase());
-        syncAttr(el, k, v);
-      };
-      const spec = next as DOMElementSpecHint;
-      applyAttrs(el, spec, undefined, put);
-      nextExtra = syncExtraAttrs(el, spec.attrs, put);
-      writeExtra(put);
-    } else {
-      const nEl = next as HTMLElement;
-      preserveRuntimeStyles(el, nEl, virtual);
-      nextExtra = extraAttrs.get(nEl);
-      nextIsText = isTextHost(nEl);
-      keepCompact = isTextHost(el) && !nEl.attributes.length;
+  const virtual = hasAttr(el, 'data-virtual-slot');
+  let set: Set<string> | undefined;
+  let nextExtra: Set<string> | undefined;
+  let nextIsText = false;
+  let keepCompact = false;
+  let pendingStyle: string | undefined;
+  if (writeExtra) {
+    const written = new Set<string>();
+    set = written;
+    const put = (k: string, v: string) => {
+      const lower = k.toLowerCase();
+      written.add(lower);
+      if (lower === 'style') {
+        pendingStyle = v;
+        return;
+      }
+      syncAttr(el, k, v);
+    };
+    const spec = next as DOMElementSpecHint;
+    applyAttrs(el, spec, undefined, put);
+    nextExtra = syncExtraAttrs(el, spec.attrs, put);
+    writeExtra(put);
+    if (syncRuntimeStyle(el, virtual, pendingStyle)) written.add('style');
+  } else {
+    const nEl = next as HTMLElement;
+    preserveRuntimeStyles(el, nEl, virtual);
+    nextExtra = extraAttrs.get(nEl);
+    nextIsText = isTextHost(nEl);
+    keepCompact = isTextHost(el) && !nEl.attributes.length;
+  }
+  const elHost = isEditorElementHost(el);
+  const elExtra = elHost ? extraAttrs.get(el) : undefined;
+  for (const n of el.getAttributeNames()) {
+    if (
+      !(set ? set.has(n) : hasAttr(next as HTMLElement, n)) &&
+      !(virtual && (n === 'data-index' || n === 'data-virtual-slot')) &&
+      !(nextIsText && n.startsWith('data-editor-text-flow')) &&
+      !(keepCompact && (n === ATTR_NODE || n === ATTR_NODE_KEY)) &&
+      !(
+        elHost &&
+        isProtectedEditorAttr(n) &&
+        !elExtra?.has(n) &&
+        !n.startsWith('data-editor-authored-')
+      )
+    ) {
+      el.removeAttribute(n);
     }
-    const elHost = isEditorElementHost(el);
-    const elExtra = elHost ? extraAttrs.get(el) : undefined;
-    for (const n of el.getAttributeNames()) {
-      if (
-        !(set ? set.has(n) : hasAttr(next as HTMLElement, n)) &&
-        !(virtual && (n === 'data-index' || n === 'data-virtual-slot')) &&
-        !(nextIsText && n.startsWith('data-editor-text-flow')) &&
-        !(keepCompact && (n === ATTR_NODE || n === ATTR_NODE_KEY)) &&
-        !(
-          elHost &&
-          isProtectedEditorAttr(n) &&
-          !elExtra?.has(n) &&
-          !n.startsWith('data-editor-authored-')
-        )
-      ) {
-        el.removeAttribute(n);
+  }
+  if (nextExtra) extraAttrs.set(el, nextExtra);
+  else extraAttrs.delete(el);
+  if (!writeExtra) {
+    const nEl = next as HTMLElement;
+    const key = !hasAttr(el, ATTR_NODE_KEY) && getAttr(nEl, ATTR_NODE_KEY);
+    const sel = key ? `[${ATTR_NODE_KEY}="${key}"]` : '';
+    const innerOwner =
+      sel &&
+      (el.querySelector(
+        `[${ATTR_WIDGET_PORTAL}] ${sel}:not([${ATTR_NODE}="text"])`
+      ) ||
+        el.parentElement?.closest(sel));
+    for (const { name, value } of nEl.attributes) {
+      if (!innerOwner || (name !== ATTR_NODE_KEY && name !== ATTR_NODE)) {
+        syncAttr(el, name, value);
       }
     }
-    if (nextExtra) extraAttrs.set(el, nextExtra);
-    else extraAttrs.delete(el);
-    if (!writeExtra) {
-      const nEl = next as HTMLElement;
-      const key = !hasAttr(el, ATTR_NODE_KEY) && getAttr(nEl, ATTR_NODE_KEY);
-      const sel = key ? `[${ATTR_NODE_KEY}="${key}"]` : '';
-      const innerOwner =
-        sel &&
-        (el.querySelector(
-          `[${ATTR_WIDGET_PORTAL}] ${sel}:not([${ATTR_NODE}="text"])`
-        ) ||
-          el.parentElement?.closest(sel));
-      for (const { name, value } of nEl.attributes) {
-        if (!innerOwner || (name !== ATTR_NODE_KEY && name !== ATTR_NODE)) {
-          syncAttr(el, name, value);
-        }
-      }
-    }
-  };
-  if (writeExtra) withRuntimeStyles(el, run);
-  else run(hasAttr(el, 'data-virtual-slot'));
+  }
 }
 
 const tileCacheKey = (props: BlockProps): string =>

@@ -267,7 +267,7 @@ export function createView(
     rawScope.authored?.authorId,
     U.asObject(rawScope.author)?.id,
     rawScope.author,
-  ].find((v): v is string => isString(v) && v.length > 0);
+  ].find((v): v is string => Boolean(U.nonEmptyString(v)));
   const scope: CoreEditorViewScope = {
     ...rawScope,
     lens: normLens,
@@ -766,8 +766,8 @@ export function createView(
   };
   const getLastCommit = () =>
     isDead() ? null : sanitizeCommit(rootEd.lastCommit());
-  const sessionOrParent = () =>
-    rawSess() ?? (parentEditor.getSession() as InternalSession);
+  const pSess = () => parentEditor.getSession();
+  const sessionOrParent = () => rawSess() ?? (pSess() as InternalSession);
   const retireView = (): void => {
     if (retired) return;
     retired = true;
@@ -786,10 +786,10 @@ export function createView(
     destroy: destroyView,
     detach: destroyView,
     get epoch() {
-      return parentEditor.getSession().epoch;
+      return pSess().epoch;
     },
     get id() {
-      return `${parentEditor.getSession().id}:view`;
+      return `${pSess().id}:view`;
     },
     get storedMarks() {
       return rawSess()?.storedMarks ?? null;
@@ -882,9 +882,12 @@ export function createView(
       const dom = VIEW_LOCAL_PORTS.get(view)?.get(DOMHostPort) as
         | { readonly isFocused?: () => boolean }
         | undefined;
-      return dom
-        ? Boolean(dom.isFocused?.()) || localFocused
-        : localFocused || Boolean(getSurfaceRuntime(parentEditor)?.isFocused());
+      return (
+        localFocused ||
+        Boolean(
+          dom ? dom.isFocused?.() : getSurfaceRuntime(parentEditor)?.isFocused()
+        )
+      );
     },
     isProjected: () =>
       hasReadProj() ||

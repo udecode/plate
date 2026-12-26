@@ -107,7 +107,7 @@ export function scrollTargetIntoView(
       );
       const moved = next - cur.scrollTop;
       if (moved) {
-        cur.scroll({ behavior, top: next });
+        cur.scroll({ behavior, left: cur.scrollLeft, top: next });
         top -= moved;
         bottom -= moved;
       }

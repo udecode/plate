@@ -6,6 +6,7 @@ import {
   isOrderLeaf,
   LEAF_MAX,
   type OrderNode,
+  type TreeLineage,
 } from './count-tree';
 
 /** Associative monoid describing per-item measurements for an `OrderTree`. */
@@ -48,24 +49,15 @@ export class PersistentOrderTree<T, S = number>
   constructor(
     root: OrderNode<T, S>,
     monoid: SummaryMonoid<T, S>,
-    indexed = false,
-    flatCache?: readonly T[],
-    idMap?: Map<string, object>,
-    onMutate?: (rem: readonly T[], ins: readonly T[], clear: boolean) => void
+    lin?: TreeLineage,
+    flatCache?: readonly T[]
   ) {
-    super(root, indexed, flatCache, idMap, onMutate);
+    super(root, lin, flatCache);
     this.monoid = monoid;
   }
 
   protected override _spawn(root: OrderNode<T, S>, flat?: readonly T[]): this {
-    return new PersistentOrderTree(
-      root,
-      this.monoid,
-      this.indexed,
-      flat,
-      this._idMap,
-      this._onMutate
-    ) as this;
+    return new PersistentOrderTree(root, this.monoid, this._lin, flat) as this;
   }
 
   get summary(): S {
@@ -159,13 +151,13 @@ export class PersistentOrderTree<T, S = number>
       ? new PersistentOrderTree(
           { height: 0, items: EMPTY_ARR, size: 0 },
           monoid,
-          false,
+          undefined,
           EMPTY_ARR
         )
       : new PersistentOrderTree(
           buildRoot<T, S>(items),
           monoid,
-          false,
+          undefined,
           items.length <= LEAF_MAX ? items : undefined
         );
   }

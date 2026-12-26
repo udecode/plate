@@ -40,13 +40,13 @@ export function locateTreeById(
   tree: CountOrderTree<Descendant, any>,
   id: string
 ): readonly [Descendant, Path] | null {
-  let byId = tree._idMap;
+  let byId = tree.indexed ? tree._idMap : undefined;
   if (!byId) {
     tree.ensureIndexed();
     const map = new Map<string, object>();
     indexIds(tree.root, map);
-    tree._idMap = map;
     byId = map;
+    tree._idMap = map;
     tree._onMutate = (rem, ins, clear) => {
       if (clear) {
         map.clear();
@@ -63,4 +63,4 @@ export function locateTreeById(
 }
 
 export const hasTreeIdIndex = (tree: CountOrderTree<any, any>): boolean =>
-  tree._idMap !== undefined;
+  tree.indexed && tree._idMap !== undefined;

@@ -254,25 +254,28 @@ const collectRuntimeStyles = (
   }
 };
 
-export function withRuntimeStyles(
+export function syncRuntimeStyle(
   el: HTMLElement,
-  fn: (virtual: boolean) => void
-): void {
-  const virtual = hasAttr(el, 'data-virtual-slot');
+  virtual: boolean,
+  spec?: string
+): boolean {
   const st = el.style;
-  let out: Array<readonly [string, string, boolean]> | undefined;
-  if (RUNTIME_STYLES.has(el) || virtual || st.length) {
-    out = [];
-    collectRuntimeStyles(el, virtual, (p, v, force) =>
-      out?.push([p, v, force])
-    );
+  let n = 0;
+  let same = !spec;
+  collectRuntimeStyles(el, virtual, (p, v) => {
+    n += 1;
+    if (same && st.getPropertyValue(p) !== v) same = false;
+  });
+  if (!n) {
+    if (spec !== undefined) syncAttr(el, 'style', spec);
+    return false;
   }
-  fn(virtual);
-  if (out) {
-    for (const [p, v, force] of out) {
-      if (force || !st.getPropertyValue(p)) st.setProperty(p, v);
-    }
-  }
+  if (same && st.length === n) return true;
+  const s = el.ownerDocument.createElement('div');
+  if (spec) s.setAttribute('style', spec);
+  preserveRuntimeStyles(el, s, virtual);
+  syncAttr(el, 'style', getAttr(s, 'style'));
+  return true;
 }
 
 export function preserveRuntimeStyles(

@@ -1,6 +1,12 @@
 import { isSafeObjectKey } from './clone';
-import { isString as isStr, nonEmptyString } from './plugin-utils';
+import {
+  isPlainRecord,
+  isString as isStr,
+  nonEmptyString,
+} from './plugin-utils';
 import type { Selection, Step } from './types';
+
+export { isPlainRecord };
 
 export interface ValidateStepOptions {
   readonly allowBuiltIns?: boolean;
@@ -40,13 +46,6 @@ const isNonEmptyStr = (v: unknown): v is string =>
 /** Normalizes `'main'` to `undefined` so all main-root reads and writes share one canonical representation. */
 export const normalizeRoot = (root?: string): string | undefined =>
   root === undefined || root === 'main' ? undefined : root;
-
-/** Returns true only for plain object literals or null-prototype records. */
-export const isPlainRecord = (v: unknown): v is Record<string, unknown> => {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
-  const proto = protoOf(v) as unknown;
-  return proto === Object.prototype || proto === null;
-};
 
 export const isNonNegativeSafeInt = (v: unknown): v is number =>
   Number.isSafeInteger(v) && (v as number) >= 0;

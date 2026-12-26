@@ -4,10 +4,10 @@ import {
   failType,
   getOrInit,
   isFunction,
+  isPlainRecord,
   isString,
   parsePairs,
 } from './plugin-utils';
-import { isPlainRecord } from './step-validate';
 
 /** Shortcut contribution entry collected by `keymapFacet`. */
 export interface KeymapEntry {

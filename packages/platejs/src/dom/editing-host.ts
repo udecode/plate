@@ -1,4 +1,5 @@
 import type { NodeKey } from '../core';
+import { FORM_CONTROL_TAGS } from './composing-key';
 import {
   ATTR_CE,
   ATTR_FOREIGN,
@@ -13,9 +14,7 @@ import {
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry, WidgetHoleInfo } from './types';
 
-export const FORM_CONTROL_TAGS =
-  /*#__PURE__*/
-  new Set(['INPUT', 'SELECT', 'TEXTAREA']);
+export { FORM_CONTROL_TAGS };
 
 export type EditableTargetKind =
   | 'editable'

@@ -23,7 +23,6 @@ import {
   subscribeEditorViewState,
   type TextSelection,
 } from '../core';
-import { isSafeObjectKey } from '../core/clone';
 import {
   EDITOR_INTERNALS,
   getRawSession,
@@ -31,6 +30,7 @@ import {
 } from '../core/commit-pipeline';
 import { isFunction, isObj, isString } from '../core/plugin-utils';
 import {
+  isUnsafeReactAttr,
   SAFE_ATTR_NAME_RE,
   sanitizeStyleString,
   sanitizeUrlAttrValue,
@@ -118,12 +118,7 @@ export function mountEditor(
 ): MountedEditorHandle {
   const internals = EDITOR_INTERNALS.get(editor);
   const parentEditor = internals?.parentEditor;
-  const {
-    domSpec: baseDomSpec,
-    peerViews,
-    scrollContainer,
-    widgetHooks,
-  } = options;
+  const { domSpec: baseDomSpec, peerViews, widgetHooks } = options;
   const adopt = options.adopt === true;
   const doc = host.ownerDocument;
   const editable = (adopt ? host : doc.createElement('div')) as HTMLElement & {
@@ -189,18 +184,11 @@ export function mountEditor(
       appliedAttrs?.delete(k);
     }
     for (const [k, v] of Object.entries(attrs ?? {})) {
-      const l = k.toLowerCase();
-      if (
-        !SAFE_ATTR_NAME_RE.test(k) ||
-        !isSafeObjectKey(l) ||
-        /^(?:on[a-z]|srcdoc$|dangerouslysetinnerhtml$)/.test(l)
-      ) {
-        continue;
-      }
+      if (!SAFE_ATTR_NAME_RE.test(k) || isUnsafeReactAttr(k)) continue;
       const val =
         v == null
           ? null
-          : l === 'style'
+          : k.toLowerCase() === 'style'
             ? sanitizeStyleString(v) || null
             : sanitizeUrlAttrValue(k, v);
       setEdAttr(k, val);
@@ -360,11 +348,14 @@ export function mountEditor(
   };
 
   const initialChunks = chunksGet(editor, root);
-  const scrollTarget =
-    scrollContainer ?? (adopt ? editable.parentElement : host);
+  const getScrollTarget = () =>
+    options.scrollContainer ?? (adopt ? editable.parentElement : host);
   const finishHost = () => {
     if (!adopt) host.appendChild(editable);
-    slotView.attach?.(editable, options.slotScrollContainer ?? scrollTarget);
+    slotView.attach?.(
+      editable,
+      options.slotScrollContainer ?? getScrollTarget()
+    );
   };
   if (isVirt) finishHost();
   (adopt && !isVirt && slotView.adoptAll
@@ -625,7 +616,9 @@ export function mountEditor(
     resolveDOMRange: resolveRangeToDOM,
     reveal: reveal as MountedViewEntry['reveal'],
     root,
-    scrollContainer: scrollTarget,
+    get scrollContainer() {
+      return getScrollTarget();
+    },
     syncSelectionToDOM,
   };
   const unregisterMountedView = registerMountedView(viewEntry);
@@ -770,7 +763,7 @@ export function mountEditor(
     resolveWindow: () => doc.defaultView,
     reveal: revealActive,
     root: () => host,
-    scroll: () => scrollTarget ?? editable,
+    scroll: () => getScrollTarget() ?? editable,
     scrollIntoView: (t?: unknown, o?: Record<string, unknown>) => {
       revealActive(t, o ?? {});
       return NOOP;
@@ -876,7 +869,7 @@ export function mountEditor(
   const revealReq = {
     read: () => !destroyed && selfFocused() && !isComposing(),
     write: (ok: boolean) => {
-      if (ok) ensureSelectionVisible(editable, scrollContainer);
+      if (ok) ensureSelectionVisible(editable, options.scrollContainer);
     },
   };
   const unsubCommit = editor.subscribe((commit) => {
@@ -1042,7 +1035,10 @@ export function mountEditor(
     pinBlock: slotView.pinBlock ?? NOOP,
     scrollTo: (top) => {
       if (slotView.scrollTo) slotView.scrollTo(top);
-      else if (scrollTarget) scrollTarget.scrollTop = top;
+      else {
+        const s = getScrollTarget();
+        if (s) s.scrollTop = top;
+      }
     },
     syncSelectionToDOM: (track, force, sel) =>
       syncSelectionToDOM(track, force, sel?.kind === 'text' ? sel : undefined),

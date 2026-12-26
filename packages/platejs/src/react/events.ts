@@ -44,8 +44,9 @@ import { isReactOwnedDomNode } from './widget-host';
 
 const OWNED_STOP =
   '[data-editor="true"],[data-foreign-surface],[data-editor-foreign-surface],input,textarea,select';
-const DRAG_PROPS = ['onDragLeave', 'onDragOver', 'onDrop'] as const;
 const DRAG_EVENTS = ['dragLeave', 'dragOver', 'drop'] as const;
+const onProp = <K extends string>(k: K) =>
+  `on${k[0].toUpperCase()}${k.slice(1)}` as `on${Capitalize<K>}`;
 const TAP_ORDER_MOUNT =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.tapOrderMount');
@@ -286,7 +287,7 @@ export function bindContentEvents(options: ContentBindings) {
             },
           })
         : event;
-    h()[DRAG_PROPS[kind]]?.(arg, { editor });
+    h()[onProp(DRAG_EVENTS[kind])]?.(arg, { editor });
     if (propPrev) return;
     if (byEd) dispatchOn('dragOver', ev, toSynth(ev, 2));
     else if (!event.isDefaultPrevented() && !ev.defaultPrevented) {
@@ -443,14 +444,15 @@ export function bindContentEvents(options: ContentBindings) {
     true
   );
   on('dragover', (ev) => ev.defaultPrevented && setEvFlag(ev, 2), true);
-  on(
-    'focus',
-    fwd('onFocus', () => setFlag('focused', true), false, 'focus')
-  );
-  on(
-    'blur',
-    fwd('onBlur', () => setFlag('focused', false), false, 'blur')
-  );
+  for (const [ev, f] of [
+    ['focus', true],
+    ['blur', false],
+  ] as const) {
+    on(
+      ev,
+      fwd(onProp(ev), () => setFlag('focused', f), false, ev)
+    );
+  }
   const isOwnedOrSelf = (n: Node | null | undefined) =>
     Boolean(n && (n === el || (el.contains(n) && isOwned(n))));
   on('focusin', (ev) => {
@@ -462,13 +464,13 @@ export function bindContentEvents(options: ContentBindings) {
     () =>
       isOwnedOrSelf(el.ownerDocument?.activeElement) && setFlag('focused', true)
   );
-  for (const [ev, name, comp] of [
-    ['compositionstart', 'compositionStart', true],
-    ['compositionupdate', 'compositionUpdate', undefined],
-    ['compositionend', 'compositionEnd', false],
-    ['mouseleave', 'mouseLeave', undefined],
+  for (const [name, comp] of [
+    ['compositionStart', true],
+    ['compositionUpdate'],
+    ['compositionEnd', false],
+    ['mouseLeave'],
   ] as const) {
-    on(ev, ownedPlg(name, comp));
+    on(name.toLowerCase(), ownedPlg(name, comp));
   }
   on('mouseup', (ev) => {
     if (pressed && ev.target === el && !ev.defaultPrevented && !isRo()) {
@@ -530,16 +532,12 @@ export function bindContentEvents(options: ContentBindings) {
   const flushStop: EventListener = (ev) => {
     if (hasFlag(ev, 1)) ev.stopPropagation();
   };
-  for (const [ev, prop, own, plg, cap, def] of [
-    ['input', 'onInputCapture', true, 'inputCapture', true, false],
-    ['input', 'onInput', true, undefined, false, false],
-    ['dragend', 'onDragEnd', false, undefined, false, false],
-    ['copy', 'onCopy', true, 'copy', true, true],
-    ['cut', 'onCut', true, 'cut', true, true],
-    ['paste', 'onPaste', true, 'paste', true, true],
-  ] as const) {
-    on(ev, fwd(prop, undefined, own, plg, def), cap);
-    if (def) on(ev, flushStop);
+  on('input', fwd('onInputCapture', undefined, true, 'inputCapture'), true);
+  on('input', fwd('onInput', undefined, true));
+  on('dragend', fwd('onDragEnd'));
+  for (const k of ['copy', 'cut', 'paste'] as const) {
+    on(k, fwd(onProp(k), undefined, true, k, true), true);
+    on(k, flushStop);
   }
   const onMove = ownedPlg('mouseMove');
   let moveOn = false;

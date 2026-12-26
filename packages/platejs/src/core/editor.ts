@@ -2259,9 +2259,13 @@ export function createEditor(
     }
   }
   const initSel =
-    options.initialSelection ??
-    options.selection ??
-    (isEnv(rawInit) ? rawInit.selection : undefined);
+    options.initialSelection !== undefined
+      ? options.initialSelection
+      : options.selection !== undefined
+        ? options.selection
+        : isEnv(rawInit)
+          ? rawInit.selection
+          : undefined;
   if (initSel === 'start' || initSel === 'end') {
     const pt = edgeLeaf(readStateOf(editor).doc, [], initSel);
     if (pt) {

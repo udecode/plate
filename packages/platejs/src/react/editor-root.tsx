@@ -28,7 +28,7 @@ import {
   sameValue,
   type Selection,
 } from '../core';
-import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { EDITOR_INTERNALS, getDocRootNodes } from '../core/commit-pipeline';
 import {
   getEditorReadOnlyState,
   setEditorReadOnly,
@@ -42,6 +42,7 @@ import {
   type ViewAuthoredState,
 } from '../core/view-authored-state';
 import { isComposingKeyEvent } from '../dom';
+import { ATTR_NODE_KEY, ATTR_WIDGET_KEY, getAttr } from '../dom/dom-tree';
 import { getMountedViewsForEditor } from '../dom/drag-registry';
 import { findFirstLeafPath, findLastLeafPoint } from '../dom/input-helpers';
 import { historyKey } from '../dom/input/android';
@@ -293,9 +294,7 @@ function bindNestedExitKeys(
       cur && cur !== parentEl && !hostPath;
       cur = cur.parentElement
     ) {
-      const id =
-        cur.getAttribute('data-widget-key') ??
-        cur.getAttribute('data-editor-node-key');
+      const id = getAttr(cur, ATTR_WIDGET_KEY) ?? getAttr(cur, ATTR_NODE_KEY);
       const p = id
         ? nodesPath(parentEditor, id, parentEditor['~state'].root)
         : null;
@@ -394,11 +393,7 @@ function EditorRootObservers({
       }
     };
     const kids = (v: DocumentValue) =>
-      !root || root === 'main'
-        ? v.children
-        : v.roots && Object.hasOwn(v.roots, root)
-          ? v.roots[root]
-          : [];
+      getDocRootNodes(v, root === 'main' ? undefined : root);
     const pending: Array<[Commit, number]> = [];
     const deliver = (commit: Commit, phase: number) => {
       if (
@@ -436,21 +431,18 @@ function EditorRootObservers({
         );
       }
       if (!(phase & 4)) return;
-      if (cb.onCommit) run(() => cb.onCommit?.(commit));
+      const { onChange, onCommit, onSelectionChange, onValueChange } = cb;
+      if (onCommit) run(() => onCommit(commit));
       const valCh = commit.docChanged || commit.changed.has('records');
       const sel = scoped(commit.selectionAfter);
       const selCh =
         commit.selectionChanged &&
         !sameValue(sel, scoped(commit.selectionBefore));
       const value = commit.after as DocVal;
-      if ((valCh || selCh) && cb.onChange) {
-        run(() => cb.onChange?.({ ...ev, value }));
-      }
-      if (valCh && cb.onValueChange) {
-        run(() => cb.onValueChange?.({ ...ev, value }));
-      }
-      if (selCh && cb.onSelectionChange) {
-        run(() => cb.onSelectionChange?.({ ...ev, selection: sel }));
+      if ((valCh || selCh) && onChange) run(() => onChange({ ...ev, value }));
+      if (valCh && onValueChange) run(() => onValueChange({ ...ev, value }));
+      if (selCh && onSelectionChange) {
+        run(() => onSelectionChange({ ...ev, selection: sel }));
       }
     };
     const enqueue = (c: Commit, p: number) => {

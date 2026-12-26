@@ -496,12 +496,13 @@ export function injectProps(
   let { className } = spec;
   let style: Record<string, string | number | undefined> | undefined;
   let modified = false;
+  const isEl = !('text' in node);
   forEachInjectProp(
     plugins,
     schema,
     node,
     path,
-    !leafAttr,
+    isEl,
     readOnly,
     editor,
     () => ({
@@ -513,6 +514,7 @@ export function injectProps(
     (k, v) => {
       if (leafAttr && isFunction(v)) {
         leafAttr(k, v);
+        modified = true;
         return;
       }
       if (k === 'className' || k === 'class') {
@@ -538,7 +540,7 @@ export function injectProps(
       } else if (v === true || isString(v) || isNumber(v)) {
         if (leafAttr?.(k, v)) return;
         (attrs ??= { ...spec.attrs })[k] = String(v);
-        if (!leafAttr && k === 'id') {
+        if (isEl && !leafAttr && k === 'id') {
           if (isString(v) && /^[a-zA-Z]\w{0,31}-[\w-]{1,80}$/.test(v)) {
             injectedAnchors.set(attrs, v);
           } else injectedAnchors.delete(attrs);

@@ -4,6 +4,13 @@ export const isObj = (value: unknown): value is Record<string, unknown> =>
 export const isPlainObj = (value: unknown): value is Record<string, unknown> =>
   isObj(value) && !Array.isArray(value);
 
+/** Returns true only for plain object literals or null-prototype records. */
+export const isPlainRecord = (v: unknown): v is Record<string, unknown> => {
+  if (!isPlainObj(v)) return false;
+  const proto = Object.getPrototypeOf(v) as unknown;
+  return proto === Object.prototype || proto === null;
+};
+
 export const asObject = (value: unknown) => (isObj(value) ? value : undefined);
 export const asString = (value: unknown) =>
   typeof value === 'string' ? value : undefined;

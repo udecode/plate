@@ -8,6 +8,9 @@ const BRANCH_MAX = 32;
 export const EMPTY_ARR: readonly never[] =
   /*#__PURE__*/
   Object.freeze([]);
+const EMPTY_LEAF: OrderLeaf<any, any> =
+  /*#__PURE__*/
+  Object.freeze({ height: 0, items: EMPTY_ARR, size: 0 });
 
 export interface OrderLeaf<T, S = number> {
   readonly height: 0;
@@ -42,9 +45,15 @@ const DESC_OWNER =
 const idxDesc = (top: object, list: readonly Descendant[], pre: Path): void => {
   for (let i = 0; i < list.length; i += 1) {
     const ch = list[i];
-    const p = pre.length ? [...pre, i] : [i];
+    const p = [...pre, i];
     DESC_OWNER.set(ch, [top, p]);
     if (isElementNode(ch) && ch.children.length) idxDesc(top, ch.children, p);
+  }
+};
+
+const idxCh = (n: unknown): void => {
+  if (isElementNode(n) && n.children.length) {
+    idxDesc(n, n.children, EMPTY_ARR);
   }
 };
 
@@ -52,22 +61,10 @@ const idxLeaf = <T, S>(leaf: OrderLeaf<T, S>, only?: T): void => {
   for (const it of leaf.items) {
     if (it && typeof it === 'object') {
       ITEM_LEAF.set(it, leaf);
-      if (
-        only === undefined &&
-        isElementNode(it) &&
-        (it as any).children.length
-      ) {
-        idxDesc(it, (it as any).children, EMPTY_ARR);
-      }
+      if (only === undefined) idxCh(it);
     }
   }
-  if (
-    only !== undefined &&
-    isElementNode(only) &&
-    (only as any).children.length
-  ) {
-    idxDesc(only, (only as any).children, EMPTY_ARR);
-  }
+  if (only !== undefined) idxCh(only);
 };
 
 function indexTree<T, S>(n: OrderNode<T, S>): void {
@@ -84,7 +81,7 @@ function indexTree<T, S>(n: OrderNode<T, S>): void {
 
 const mkLeaf = <T, S>(
   items: readonly T[],
-  idx: boolean,
+  idx?: boolean,
   rep?: T
 ): OrderLeaf<T, S> => {
   const l: OrderLeaf<T, S> = { height: 0, items, size: items.length };
@@ -95,7 +92,7 @@ const mkLeaf = <T, S>(
 const mkBranch = <T, S>(
   children: ReadonlyArray<OrderNode<T, S>>,
   height: number,
-  idx: boolean,
+  idx?: boolean,
   prefixArg?: Int32Array,
   sizeArg = 0
 ): OrderBranch<T, S> => {
@@ -140,14 +137,10 @@ const chunk = <T, R>(
 };
 
 export function buildRoot<T, S>(items: readonly T[]): OrderNode<T, S> {
-  if (items.length <= LEAF_MAX) return { height: 0, items, size: items.length };
-  let lv: Array<OrderNode<T, S>> = chunk(items, LEAF_TARGET, (s) => ({
-    height: 0,
-    items: s,
-    size: s.length,
-  }));
+  if (items.length <= LEAF_MAX) return mkLeaf(items);
+  let lv: Array<OrderNode<T, S>> = chunk(items, LEAF_TARGET, (s) => mkLeaf(s));
   for (let h = 1; lv.length > 1; h += 1) {
-    lv = chunk(lv, BRANCH_MAX, (s) => mkBranch(s, h, false));
+    lv = chunk(lv, BRANCH_MAX, (s) => mkBranch(s, h));
   }
   return lv[0];
 }
@@ -251,11 +244,15 @@ function descend<T, S>(
   return [cur, rem];
 }
 
+export interface TreeLineage {
+  active: CountOrderTree<any, any> | null;
+}
+
 /** Persistent 32-way B+ tree backing ChunkedList. */
 export class CountOrderTree<T, S = number> {
   readonly root: OrderNode<T, S>;
   readonly length: number;
-  indexed: boolean;
+  readonly _lin: TreeLineage;
   flatCache?: readonly T[];
   proxyCache?: readonly T[];
   summaryCache?: {
@@ -273,27 +270,33 @@ export class CountOrderTree<T, S = number> {
 
   constructor(
     root: OrderNode<T, S>,
-    indexed = false,
-    flatCache?: readonly T[],
-    idMap?: Map<string, object>,
-    onMutate?: (rem: readonly T[], ins: readonly T[], clear: boolean) => void
+    lin?: TreeLineage,
+    flatCache?: readonly T[]
   ) {
     this.root = root;
     this.length = root.size;
-    this.indexed = indexed;
+    this._lin = lin ?? { active: null };
     this.flatCache = flatCache;
-    this._idMap = idMap;
-    this._onMutate = onMutate;
+  }
+
+  get indexed(): boolean {
+    return this._lin.active === this;
   }
 
   protected _spawn(root: OrderNode<T, S>, flat?: readonly T[]): this {
-    return new CountOrderTree(
-      root,
-      this.indexed,
-      flat,
-      this._idMap,
-      this._onMutate
-    ) as this;
+    return new CountOrderTree(root, this._lin, flat) as this;
+  }
+
+  private _fork(root: OrderNode<T, S>, ix: boolean, flat?: readonly T[]): this {
+    const next = this._spawn(root, flat);
+    if (ix) {
+      this._lin.active = next;
+      next._idMap = this._idMap;
+      next._onMutate = this._onMutate;
+      this._idMap = undefined;
+      this._onMutate = undefined;
+    }
+    return next;
   }
   get chunks() {
     return leavesOf(this).chunks;
@@ -309,13 +312,14 @@ export class CountOrderTree<T, S = number> {
     return leaf.items[rem];
   }
   set(idx: number, val: T): this {
-    const { _onMutate: om, indexed: ix, length: len, root } = this;
+    const { _lin, _onMutate: om, length: len, root } = this;
     if (idx < 0 || idx >= len) return this;
     const pB: Array<OrderBranch<T, S>> = [];
     const pI: number[] = [];
     const [leaf, rem] = descend(root, idx, pB, pI);
     const prev = leaf.items[rem];
     if (prev === val) return this;
+    const ix = _lin.active === this;
     let copied = leaf.items.length;
     const ni = leaf.items.slice();
     ni[rem] = val;
@@ -328,63 +332,63 @@ export class CountOrderTree<T, S = number> {
       ch = mkBranch(nc, b.height, ix, b.prefix, b.size);
     }
     countWork('sequence.copy', copied);
-    om?.([prev], [val], false);
-    return this._spawn(ch);
+    if (ix) om?.([prev], [val], false);
+    return this._fork(ch, ix);
   }
   replace(start: number, delC: number, ins: readonly T[]): this {
-    const { _onMutate: om, indexed: ix, length: len, root } = this;
+    const { _lin, _onMutate: om, length: len, root } = this;
     const s = Math.max(0, Math.min(start, len));
     const del = Math.max(0, Math.min(delC, len - s));
     if (!del && !ins.length) return this;
+    const ix = _lin.active === this;
+    const mut = ix ? om : undefined;
+    let nr: OrderNode<T, S>;
+    let flat: readonly T[] | undefined;
     if (!(len - del + ins.length)) {
-      om?.(EMPTY_ARR, EMPTY_ARR, true);
-      return this._spawn({ height: 0, items: EMPTY_ARR, size: 0 }, EMPTY_ARR);
-    }
-    if (!len) {
-      const r = buildRoot<T, S>(ins);
-      if (ix) indexTree(r);
-      om?.(EMPTY_ARR, ins, false);
+      mut?.(EMPTY_ARR, EMPTY_ARR, true);
+      nr = EMPTY_LEAF;
+      flat = EMPTY_ARR;
+    } else if (!len) {
+      nr = buildRoot<T, S>(ins);
+      if (ix) indexTree(nr);
+      mut?.(EMPTY_ARR, ins, false);
       countWork('sequence.copy', ins.length);
-      return this._spawn(r);
-    }
-    const c = { n: 0 };
-    const rem = om ? ([] as T[]) : undefined;
-    let res = spliceRec(root, s, del, ins, ix, c, rem);
-    om?.(rem ?? EMPTY_ARR, ins, false);
-    let nr: OrderNode<T, S> = { height: 0, items: EMPTY_ARR, size: 0 };
-    if (res.length) {
-      for (let h = res[0].height + 1; res.length > 1; h += 1) {
-        res = chunk(res, BRANCH_MAX, (sl) => mkBranch(sl, h, ix));
+    } else {
+      const c = { n: 0 };
+      const rem = mut ? ([] as T[]) : undefined;
+      let res = spliceRec(root, s, del, ins, ix, c, rem);
+      mut?.(rem ?? EMPTY_ARR, ins, false);
+      nr = EMPTY_LEAF;
+      if (res.length) {
+        for (let h = res[0].height + 1; res.length > 1; h += 1) {
+          res = chunk(res, BRANCH_MAX, (sl) => mkBranch(sl, h, ix));
+        }
+        nr = res[0];
+        while (!isOrderLeaf(nr) && nr.children.length === 1) {
+          nr = nr.children[0];
+        }
       }
-      nr = res[0];
-      while (!isOrderLeaf(nr) && nr.children.length === 1) nr = nr.children[0];
+      countWork('sequence.copy', c.n);
     }
-    countWork('sequence.copy', c.n);
-    return this._spawn(nr);
+    return this._fork(nr, ix, flat);
   }
   toArray(): readonly T[] {
     const { flatCache: fc, length: len, root } = this;
     if (fc !== undefined) return fc;
     if (isOrderLeaf(root)) return (this.flatCache = root.items);
     countWork('sequence.copy', len);
-    const out = new Array<T>(len);
-    let idx = 0;
-    for (const c of leavesOf(this).chunks) {
-      for (const item of c) {
-        out[idx] = item;
-        idx += 1;
-      }
-    }
+    const out: T[] = [];
+    pushAll(root, out);
     return (this.flatCache = out);
   }
   ensureIndexed(): void {
-    if (!this.indexed) {
+    if (this._lin.active !== this) {
       indexTree(this.root);
-      this.indexed = true;
+      this._lin.active = this;
     }
   }
   locateObject(target: object): Path | null {
-    if (!this.indexed) return null;
+    if (this._lin.active !== this) return null;
     let top = target;
     let rel: Path | null = null;
     let leaf = ITEM_LEAF.get(top);
@@ -410,9 +414,7 @@ export const createCountOrderTree = <T>(
   items: readonly T[]
 ): CountOrderTree<T> =>
   new CountOrderTree(
-    items.length
-      ? buildRoot<T, number>(items)
-      : { height: 0, items: EMPTY_ARR, size: 0 },
-    false,
+    items.length ? buildRoot<T, number>(items) : EMPTY_LEAF,
+    undefined,
     items.length <= LEAF_MAX ? (items.length ? items : EMPTY_ARR) : undefined
   );

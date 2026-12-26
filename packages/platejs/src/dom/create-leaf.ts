@@ -98,7 +98,8 @@ export function canRenderPlainText(
     plugins,
     s,
     editor,
-    readOnly
+    readOnly,
+    () => false
   ).modified;
   KIT_FLAGS.set(plugins, (f & ~4) | (mod ? 8 : 0));
   return !mod;

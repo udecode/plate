@@ -1,5 +1,4 @@
-import { isComposingKeyEvent } from '../dom/composing-key';
-import { FORM_CONTROL_TAGS } from '../dom/editing-host';
+import { FORM_CONTROL_TAGS, isComposingKeyEvent } from '../dom/composing-key';
 import {
   ariaKeyShortcuts,
   type HotkeyPlatform,

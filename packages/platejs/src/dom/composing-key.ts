@@ -1,3 +1,7 @@
+export const FORM_CONTROL_TAGS =
+  /*#__PURE__*/
+  new Set(['INPUT', 'SELECT', 'TEXTAREA']);
+
 /** Guards against handling keydown shortcuts during IME composition (standard + Safari/Android keyCode 229). */
 export function isComposingKeyEvent(
   event:

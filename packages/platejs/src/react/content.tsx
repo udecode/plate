@@ -13,7 +13,7 @@ import React, {
 } from 'react';
 
 import {
-  childrenGet,
+  blockCount,
   type Editor as CoreEditor,
   editOnlyFacet,
   facet,
@@ -513,8 +513,7 @@ export function EditorRootContentHost(props: PlateViewProps): ReactElement {
       virtualize:
         virtualize ??
         (typeof vOpts?.threshold === 'number'
-          ? (editor ? childrenGet(editor, contentRoot).length : 0) >=
-            vOpts.threshold
+          ? (editor ? blockCount(editor, contentRoot) : 0) >= vOpts.threshold
           : Boolean(virtualized)),
     })
   );

@@ -127,8 +127,9 @@ export function searchDocEntries(
   const scanRoot = (r: string | undefined, mode: Mode): Hit | undefined => {
     const eff = r ?? o.scopedRoot;
     const isMain = eff === undefined || eff === 'main';
+    let tree: CountOrderTree<N, any> | null = null;
     if (!o.projected) {
-      const tree = isMain
+      tree = isMain
         ? (o.chunks ?? getDocMainChunks(doc))
         : doc.roots && Object.hasOwn(doc.roots, eff)
           ? getRootChunks(doc.roots[eff])
@@ -138,11 +139,11 @@ export function searchDocEntries(
         if (res !== undefined) return res ? wrap(res, r) : undefined;
       }
     }
-    const kids = o.getKids
-      ? isMain && !o.projected
-        ? readChunkedRoot(getDocMainChunks(doc))
-        : o.getKids(r)
-      : getDocRootNodes(doc, isMain ? undefined : eff);
+    const kids = tree
+      ? readChunkedRoot(tree)
+      : o.getKids
+        ? o.getKids(r)
+        : getDocRootNodes(doc, isMain ? undefined : eff);
     if (
       o.projected &&
       kids.length >= THRESH &&
