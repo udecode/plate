@@ -103,97 +103,6 @@ export type Selection =
   | RecordSelection
   | TextSelection;
 
-/** Target placement for v4 sync wire node steps. */
-export type WirePlaceV4 =
-  | Readonly<{ readonly index: number; readonly root: string }>
-  | Readonly<{ readonly id: string; readonly index: number }>
-  | Readonly<{ readonly id: string; readonly offset: number }>;
-
-/** Property delta carried by v4 sync wire steps. */
-export type WirePropDeltaV4 = Readonly<{
-  readonly add?: Readonly<Record<string, readonly unknown[]>>;
-  readonly remove?: Readonly<Record<string, readonly unknown[]>>;
-  readonly set?: ReadonlyRec;
-  readonly unset?: readonly string[];
-}>;
-
-type WireOp<TOp extends string, TFields = object> = Readonly<
-  { readonly kind?: undefined; readonly op: TOp } & TFields
->;
-
-/** V4 sync wire step variants emitted on SyncSettledEvent changes. */
-export type WireStepV4 =
-  | WireOp<
-      'insert_text',
-      {
-        readonly marks?: ReadonlyRec;
-        readonly offset: number;
-        readonly target: string;
-        readonly text: string;
-      }
-    >
-  | WireOp<
-      'delete_text',
-      {
-        readonly length: number;
-        readonly offset: number;
-        readonly target: string;
-      }
-    >
-  | (WirePropDeltaV4 &
-      WireOp<
-        'format_text',
-        {
-          readonly length: number;
-          readonly offset: number;
-          readonly target: string;
-        }
-      >)
-  | WireOp<
-      'insert_node',
-      { readonly node: ElementNode; readonly to: WirePlaceV4 }
-    >
-  | WireOp<'remove_node', { readonly id: string }>
-  | WireOp<'move_node', { readonly id: string; readonly to: WirePlaceV4 }>
-  | WireOp<
-      'split_node',
-      {
-        readonly at: number;
-        readonly id: string;
-        readonly newId: string;
-        readonly props?: ReadonlyRec;
-      }
-    >
-  | WireOp<'join_nodes', { readonly source: string; readonly target: string }>
-  | (WirePropDeltaV4 & WireOp<'set_props', { readonly id: string }>)
-  | WireOp<
-      'wrap_inline',
-      {
-        readonly length: number;
-        readonly node: ElementNode;
-        readonly offset: number;
-        readonly target: string;
-      }
-    >
-  | WireOp<'unwrap_inline', { readonly id: string; readonly parent: string }>
-  | WireOp<'create_root' | 'delete_root', { readonly root: string }>
-  | WireOp<
-      'patch_record',
-      {
-        readonly action: 'drop' | 'patch' | 'put';
-        readonly delta?: WirePropDeltaV4 & {
-          readonly increment?: Readonly<Record<string, number>>;
-        };
-        readonly expectedWriteId?: string | null;
-        readonly expectedWriteIds?: Readonly<Record<string, string | null>>;
-        readonly fieldWriteIds?: Readonly<Record<string, string>>;
-        readonly id: string;
-        readonly record?: ReadonlyRec;
-        readonly recordSet: string;
-        readonly writeId: string;
-      }
-    >;
-
 type CanonicalStep<TKind extends string, TFields> = {
   readonly kind: TKind;
   readonly op?: undefined;
@@ -269,8 +178,7 @@ export type Step =
   | CanonicalStep<
       'setSelection',
       { readonly next: Selection | null; readonly prev: Selection | null }
-    >
-  | WireStepV4;
+    >;
 
 /** Metadata tags, origin, history save/merge flags, and author info for a commit. */
 export interface CommitMeta {

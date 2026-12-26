@@ -29,7 +29,7 @@ import {
 import { advanceTarget } from './step-mapping';
 import { getNodeAtDoc } from './steps';
 import { walkProto } from './surface-runtime';
-import type { RootVisitor, Transaction } from './tx-types';
+import type { RootVisitor, Transaction, TxDraft } from './tx-types';
 import type {
   Commit,
   CommitDraft,
@@ -241,9 +241,9 @@ const hasKeys = (obj: object | undefined) =>
 export const scopedPathKey = (root: string | undefined, path: Path): string =>
   `${root ?? ''}:${path.join(',')}`;
 
-export const nextSiblingPath = (path: Path): Path => [
+export const nextSiblingPath = (path: Path, delta = 1): Path => [
   ...path.slice(0, -1),
-  (path.at(-1) ?? 0) + 1,
+  (path.at(-1) ?? 0) + delta,
 ];
 
 export const getDocRootNodes = (
@@ -272,13 +272,13 @@ export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
 }
 
 export function viewToDocumentValue(v: ReadView): DocumentValue {
-  const doc: Record<string, unknown> = {
-    children: v.children,
-    ...(hasKeys(v.roots) ? { roots: v.roots } : {}),
-    ...(hasKeys(v.records) ? { records: v.records } : {}),
-    ...(hasKeys(v.meta) ? { meta: v.meta } : {}),
-  };
-  if (hasKeys(v.meta)) defineMetadataProp(doc, v.meta);
+  const doc: Record<string, unknown> = { children: v.children };
+  if (hasKeys(v.roots)) doc.roots = v.roots;
+  if (hasKeys(v.records)) doc.records = v.records;
+  if (hasKeys(v.meta)) {
+    doc.meta = v.meta;
+    defineMetadataProp(doc, v.meta);
+  }
   return doc as unknown as DocumentValue;
 }
 
@@ -290,23 +290,18 @@ export function mapInitialTrees(
   if (Array.isArray(initial)) return transform(initial);
   if (!isObj(initial) || !('children' in initial)) return initial;
   const doc = initial as DocumentValue;
-  const nextChildren = transform(doc.children);
-  let nextRoots: Record<string, readonly Descendant[]> | undefined;
+  const children = transform(doc.children);
+  let roots: Record<string, readonly Descendant[]> | undefined;
   if (isObj(doc.roots)) {
-    const roots = doc.roots as Record<string, readonly Descendant[]>;
-    for (const [k, list] of objEntries(roots)) {
+    for (const [k, list] of objEntries(doc.roots)) {
       if (skipInvalidRoots && !Array.isArray(list)) continue;
       const next = transform(list);
-      if (next !== list) (nextRoots ??= { ...roots })[k] = next;
+      if (next !== list) (roots ??= { ...doc.roots })[k] = next;
     }
   }
-  return nextChildren === doc.children && !nextRoots
+  return children === doc.children && !roots
     ? doc
-    : {
-        ...doc,
-        children: nextChildren,
-        ...(nextRoots ? { roots: nextRoots } : {}),
-      };
+    : { ...doc, children, ...(roots && { roots }) };
 }
 
 export { findElement } from './schema';
@@ -342,25 +337,21 @@ export function visitRootRefs(
   return false;
 }
 
-export function visitAllRootRefs(
+export const visitAllRootRefs = (
   nodes: readonly Descendant[],
   roots: Readonly<Record<string, unknown>> | undefined,
   visit: RootVisitor,
   includeContentRoots = false
-): boolean {
-  if (visitRootRefs(nodes, visit, undefined, includeContentRoots)) return true;
-  if (roots) {
-    for (const [name, list] of objEntries(roots)) {
-      if (
+): boolean =>
+  visitRootRefs(nodes, visit, undefined, includeContentRoots) ||
+  Boolean(
+    roots &&
+    objEntries(roots).some(
+      ([name, list]) =>
         Array.isArray(list) &&
         visitRootRefs(list, visit, name, includeContentRoots)
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
+    )
+  );
 
 export function findRootOwner(
   doc: Pick<DocumentValue, 'children' | 'roots'>,
@@ -479,15 +470,13 @@ function preserveProjectedNodeKeys(
     }
     const origin = getProjectedNodeOrigin(p);
     const pid = getNodeId(p);
+    const byId = pid ? rawById.get(pid) : undefined;
     let matched: Descendant | undefined =
       origin && rawSet.has(origin) && !claimed.has(origin)
         ? (origin as Descendant)
-        : pid
-          ? rawById.get(pid)
+        : byId && compat(byId, p)
+          ? byId
           : undefined;
-    if (matched && !compat(matched, p) && matched !== origin) {
-      matched = undefined;
-    }
     if (!matched && sameLen) {
       const r = rawList[i];
       const rid = getNodeId(r);
@@ -601,6 +590,59 @@ export type ProjectedTxWrapper = (
   txEditor?: Editor
 ) => Transaction;
 
+const CAPTURED_STEP_NODE_KEYS =
+  /*#__PURE__*/
+  new WeakMap<Step, readonly [object, number, ReadonlySet<NodeKey>]>();
+
+function addStepNodeKeys(
+  step: Step,
+  doc: DocumentValue,
+  getKey: (node: object) => NodeKey,
+  out: Set<NodeKey>,
+  tail?: readonly Step[]
+): void {
+  const add = (path: Path, root?: string) => {
+    const target: [Path, string | undefined] = [path, root];
+    if (tail && !tail.every((next) => advanceTarget(target, next))) return;
+    const node = target[0].length
+      ? getNodeAtDoc(doc, target[0], target[1])
+      : null;
+    if (node) out.add(getKey(node));
+  };
+  if (step.kind === 'moveNode') add(step.to, step.toRoot);
+  else if (step.kind === 'spliceChildren') {
+    add(step.path, step.root);
+    for (let i = 0; i < step.insert.length; i += 1) {
+      add([...step.path, step.index + i], step.root);
+    }
+  } else if (step.kind === 'joinNodes') {
+    if ((step.path.at(-1) ?? 0) > 0) {
+      add(nextSiblingPath(step.path, -1), step.root);
+    }
+  } else if ('path' in step) {
+    add(step.path, step.root);
+    if (step.kind === 'splitNode') add(nextSiblingPath(step.path), step.root);
+  }
+}
+
+/** Records affected NodeKeys for a step immediately after it applies in a transaction draft. */
+export function captureStepNodeKeys(draft: TxDraft, step: Step): void {
+  const { getNodeKey, onReplaceNode, session } = draft.params;
+  if (
+    typeof onReplaceNode !== 'object' ||
+    !session ||
+    !getNodeKey ||
+    !isMeaningfulDocStep(step)
+  ) {
+    return;
+  }
+  const keys = new Set<NodeKey>();
+  addStepNodeKeys(step, draft.curValue, getNodeKey, keys);
+  if (keys.size) {
+    CAPTURED_STEP_NODE_KEYS.set(step, [session, session.version, keys]);
+  }
+}
+
 export function collectChangedNodeKeys(
   session: InternalSession,
   steps: readonly Step[],
@@ -608,19 +650,22 @@ export function collectChangedNodeKeys(
 ): NodeKey[] {
   if (!steps.length) return [];
   const seen = new Set<NodeKey>();
-  const add = (path: Path, root?: string) => {
-    const node = path.length ? getNodeAtDoc(afterValue, path, root) : null;
-    if (node) seen.add(session.getNodeKey(node));
-  };
-  for (const step of steps) {
+  const baseVersion = session.version - 1;
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
     if (!isMeaningfulDocStep(step)) continue;
-    if (step.kind === 'moveNode') add(step.to, step.toRoot);
-    else if (step.kind === 'spliceChildren') {
-      add(step.path, step.root);
-      for (let i = 0; i < step.insert.length; i++) {
-        add([...step.path, step.index + i], step.root);
-      }
-    } else if ('path' in step) add(step.path, step.root);
+    const captured = CAPTURED_STEP_NODE_KEYS.get(step);
+    if (captured && captured[0] === session && captured[1] === baseVersion) {
+      for (const key of captured[2]) seen.add(key);
+    } else {
+      addStepNodeKeys(
+        step,
+        afterValue,
+        session.getNodeKey,
+        seen,
+        steps.slice(i + 1)
+      );
+    }
   }
   return [...seen];
 }

@@ -118,14 +118,14 @@ export function buildCommitSummary(
   const createRoots = new Set<string>();
   const deleteRoots = new Set<string>();
   for (const s of steps) {
-    const mapped = getOwn(STEP_CHANGE_KINDS, s.kind ?? '') ?? 'structure';
+    const mapped = getOwn(STEP_CHANGE_KINDS, s.kind) ?? 'structure';
     if (mapped) for (const k of mapped.split(' ')) kinds.add(k);
     if (s.kind === 'rootOp' && s.root) {
-      if (s.op === 'create') {
-        if (!deleteRoots.delete(s.root)) createRoots.add(s.root);
-      } else if (s.op === 'delete' && !createRoots.delete(s.root)) {
-        deleteRoots.add(s.root);
-      }
+      const [removeFrom, addTo] =
+        s.op === 'create'
+          ? [deleteRoots, createRoots]
+          : [createRoots, deleteRoots];
+      if (!removeFrom.delete(s.root)) addTo.add(s.root);
     }
   }
   return {
@@ -140,8 +140,7 @@ export function buildCommitSummary(
           s.kind === 'moveNode'
             ? normCommitRoot(s.fromRoot) === target ||
               normCommitRoot(s.toRoot) === target
-            : s.kind !== undefined &&
-              ('path' in s || s.kind === 'rootOp') &&
+            : ('path' in s || s.kind === 'rootOp') &&
               normCommitRoot(s.root) === target
         );
       },
@@ -175,12 +174,7 @@ export function buildCommitSummary(
           if (k === 'spliceText' || k === 'spliceChildren') {
             const i = k === 'spliceText' ? s.offset : s.index;
             visit(r, i, i + s.removed.length, i, i + s.insert.length);
-          } else if (
-            k === 'setProps' ||
-            k === 'setLeafMarks' ||
-            k === 'splitNode' ||
-            k === 'joinNodes'
-          ) {
+          } else if ('path' in s) {
             const j = k === 'joinNodes';
             const i = j ? Math.max(0, (s.path[0] ?? 1) - 1) : (s.path[0] ?? 0);
             visit(r, i, i + (j ? 2 : 1), i, i + (k === 'splitNode' ? 2 : 1));
@@ -244,9 +238,7 @@ export function createEditorUpdate(
           ? result
           : commit;
     } catch (error) {
-      if (catchRefusal && isRefusalError(error)) {
-        return undefined;
-      }
+      if (catchRefusal && isRefusalError(error)) return undefined;
       throw error;
     }
   }) as Editor['update'];

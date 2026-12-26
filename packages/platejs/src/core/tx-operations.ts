@@ -7,7 +7,7 @@ import {
   isSafeObjectKey,
   sameValue,
 } from './clone';
-import { getDocRootNodes } from './commit-pipeline';
+import { captureStepNodeKeys, getDocRootNodes } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { findEdgeTextPointIn } from './node-query';
 import {
@@ -321,6 +321,7 @@ export const pushStep = (draft: TxDraft, step: RawStep) => {
       effectiveStep,
       draft.params.onReplaceNode
     );
+    captureStepNodeKeys(draft, effectiveStep);
     draft.curSel = mapSelection(draft.curSel, effectiveStep);
     if (draft.txNodeIndex?.size) {
       draft.patchTxNodeIndex?.(

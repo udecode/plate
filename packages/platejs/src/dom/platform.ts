@@ -4,6 +4,10 @@ const appleNavigatorCache =
   /*#__PURE__*/
   new WeakMap<Navigator, boolean>();
 
+const iosNavigatorCache =
+  /*#__PURE__*/
+  new WeakMap<Navigator, boolean>();
+
 const IOS_CONTENT_RE = /^(?:column_group|[ou]l|table|t(?:body|foot|head|r))$/;
 const IOS_PORTAL_ONLY_RE = /^(?:column|t[dh])$/;
 
@@ -28,33 +32,40 @@ function resolveNavigator(target?: unknown): Navigator | null {
   );
 }
 
+const checkNonAndroidNav = (
+  cache: WeakMap<Navigator, boolean>,
+  target: unknown,
+  match: (nav: Navigator, ua: string) => boolean
+): boolean => {
+  const nav = resolveNavigator(target);
+  return nav
+    ? getOrInit(cache, nav, () => {
+        const ua = nav.userAgent || '';
+        return !/android/i.test(ua) && match(nav, ua);
+      })
+    : false;
+};
+
 /** Returns true when running in an Apple platform environment (macOS/iOS/iPadOS). */
 export function usesAppleDOMHotkeys(target?: unknown): boolean {
-  const nav = resolveNavigator(target);
-  if (!nav) return false;
-  return getOrInit(appleNavigatorCache, nav, () => {
-    const ua = nav.userAgent || '';
-    return (
-      !/android/i.test(ua) &&
-      /mac|iphone|ipad|ipod/i.test(
-        nav.platform ||
-          (nav as { userAgentData?: { platform?: string } }).userAgentData
-            ?.platform ||
-          ua
-      )
-    );
-  });
+  return checkNonAndroidNav(appleNavigatorCache, target, (nav, ua) =>
+    /mac|iphone|ipad|ipod/i.test(
+      nav.platform ||
+        (nav as { userAgentData?: { platform?: string } }).userAgentData
+          ?.platform ||
+        ua
+    )
+  );
 }
 
 /** Returns true when running in an iOS or iPadOS WebKit browser environment. */
 export function isIOSBrowser(target?: unknown): boolean {
-  const nav = resolveNavigator(target);
-  if (!nav) return false;
-  const ua = nav.userAgent || '';
-  return (
-    !/android/i.test(ua) &&
-    (/iPad|iPhone|iPod/i.test(ua) ||
-      (/mac/i.test(nav.platform || '') && nav.maxTouchPoints > 1))
+  return checkNonAndroidNav(
+    iosNavigatorCache,
+    target,
+    (nav, ua) =>
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (/mac/i.test(nav.platform || '') && nav.maxTouchPoints > 1)
   );
 }
 

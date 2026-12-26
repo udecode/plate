@@ -29,27 +29,29 @@ export function watchKeyboard(
   const win = doc.defaultView;
   const viewport = win?.visualViewport;
   if (!win || !viewport) return undefined;
-  let { height } = viewport;
-  const isKeyboardOpen = () =>
-    viewport.height > 0 && viewport.height < win.innerHeight - 40;
-  const revealNow = () => {
-    if (getActiveElement(doc) === editable) {
+  let height: number | undefined;
+  const syncViewport = (isResize: boolean) => {
+    const current = viewport.height;
+    const prev = height;
+    height = current;
+    const shrank =
+      prev === undefined ? isResize && current > 0 : current < prev - 1;
+    if (
+      (shrank || (current > 0 && current < win.innerHeight - 40)) &&
+      getActiveElement(doc) === editable
+    ) {
       scrollCaretIntoVisualViewportHelper(editable, scroller);
     }
   };
-  const reveal = () => {
-    if (isKeyboardOpen()) revealNow();
-  };
-  const resized = () => {
-    const shrank = viewport.height < height - 1;
-    ({ height } = viewport);
-    if (shrank || isKeyboardOpen()) revealNow();
-  };
-  viewport.addEventListener('resize', resized);
+  const onFocus = () => syncViewport(false);
+  const onResize = () => syncViewport(true);
+  editable.addEventListener('focusin', onFocus);
+  viewport.addEventListener('resize', onResize);
   return {
-    reveal,
     destroy() {
-      viewport.removeEventListener('resize', resized);
+      editable.removeEventListener('focusin', onFocus);
+      viewport.removeEventListener('resize', onResize);
     },
+    reveal: onFocus,
   };
 }
