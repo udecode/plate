@@ -37,6 +37,17 @@ export {
 } from './types';
 
 const BUDGET = Symbol('work-budget');
+const IDENTITY_ONLY_SCHEMA_KEYS = new Set(['fingerprint', 'id', 'version']);
+
+function isIdentityOnlySchema(
+  schema: Plate.SchemaIdentityConfig | undefined
+): boolean {
+  if (!schema || typeof schema !== 'object') return false;
+  const keys = Object.keys(schema);
+  return (
+    keys.length > 0 && keys.every((key) => IDENTITY_ONLY_SCHEMA_KEYS.has(key))
+  );
+}
 
 export async function runKernelLawEngine(
   rt: PlateLawRuntime,
@@ -55,7 +66,13 @@ export async function runKernelLawEngine(
   const maxV = options.maxViolationsPerLaw ?? 25;
   const rng = createSeededRandom(seed);
   const on = new Set<KernelLawId>(options.laws ?? ALL_KERNEL_LAWS);
-  const sOpt = options.schema ? { schema: options.schema } : {};
+  const identityOnlySchema = isIdentityOnlySchema(options.schema);
+  if (identityOnlySchema) {
+    // Validate identity-only schema once, then omit it on raw-array law editors so createEditor hits RT_CACHE.
+    rt.createEditor({ plugins, schema: options.schema });
+  }
+  const sOpt =
+    options.schema && !identityOnlySchema ? { schema: options.schema } : {};
   const sugFn = options.createSuggestingPlugins;
   const hasSug = Boolean(sugFn && options.decideSuggestions);
   const st = Object.fromEntries(

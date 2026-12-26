@@ -351,6 +351,12 @@ export const templateSchemaCompatAffected = (files) =>
   files.some((file) => {
     if (PROSE.test(file)) return false;
     if (
+      ENSURE_DIST_SCRIPT_FILES.has(file) ||
+      file.startsWith('private-apps/shared/template-sync/')
+    ) {
+      return true;
+    }
+    if (
       file.startsWith('private-apps/space/') ||
       file.startsWith('private-apps/paper/')
     ) {

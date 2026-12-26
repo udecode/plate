@@ -30,14 +30,16 @@ export const steps = [
   ...governanceSteps,
   {
     name: 'template-schema-compat',
+    cores: 2,
     reads: ['packages/platejs/dist'],
     holds: ['private-apps/space', 'private-apps/paper'],
     private: true,
-    run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && (if [ -d apps/web ]; then cd apps/web; fi && bun test --conditions=production src/components/editor/document-migrations.test.ts) && cd ../paper && node tooling/sync-plate.mjs --local --no-build --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts"',
+    run: 'node private-apps/shared/template-sync/check-schema-compat.mjs',
     fix: 'Bump SPACE_SCHEMA or PAPER_SCHEMA, add a migration step, refresh space.schema.json / paper.schema.json, and rerun pnpm check template-schema-compat',
     invariant:
       'Paper named schemas allow additive evolution while failing CI on unbumped breaking changes; Space enforces browser/room parity and guards live SyncServer rooms against unbumped fingerprint drift.',
     affected: templateSchemaCompatAffected,
+    ignoredReads: ['packages/platejs/dist/', MATERIALIZED_PRIVATE_APP_RE],
     key: [],
     filesOnly: true,
   },
@@ -339,10 +341,10 @@ export const steps = [
   },
   {
     name: 'private-business-tests',
-    cores: 3,
+    cores: 6,
     reads: ['packages/platejs/dist'],
     private: true,
-    run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(pnpm --dir business typecheck) & p1=$!; (pnpm --dir business run check:artifacts) & p2=$!; (pnpm --dir business test) & p3=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; wait "$p3"; s3=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && [ "$s3" -eq 0 ]'`,
+    run: 'node business/scripts/run-private-business-check.mjs',
     fix: 'Fix business/ typecheck, security tests, or artifacts and rerun pnpm check private-business-tests',
     invariant:
       'All business/ packs and tests typecheck cleanly, pass artifact checks, and pass all security-kernel, compliance-pdf, and security-proof canary specs against built plitejs and platejs dist.',
@@ -350,10 +352,14 @@ export const steps = [
       files.some(
         (file) =>
           file.startsWith('business/') ||
+          file === 'api/scripts/resolve-native-tsc.mjs' ||
+          ENSURE_PLATEJS_DIST_INPUTS.some((prefix) =>
+            prefix.endsWith('/') ? file.startsWith(prefix) : file === prefix
+          ) ||
           PLATEJS_BUILD_INPUTS.includes(file) ||
           (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
-    // pnpm --filter platejs build rebuilds packages/platejs/dist from tracked sources before testing.
+    // ensure-platejs-dist.mjs rebuilds packages/platejs/dist from tracked sources when stale.
     ignoredReads: ['packages/platejs/dist/'],
     key: [],
     filesOnly: true,
