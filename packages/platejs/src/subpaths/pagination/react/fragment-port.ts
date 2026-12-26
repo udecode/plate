@@ -16,17 +16,6 @@ const FRAGMENT_HYPHEN_ATTR = 'data-editor-break-hyphen';
 const CHROME_IGNORE_ATTR = 'data-editor-root-chrome-ignore';
 const CUT_BAND_ATTR = 'data-editor-fragment-cut-band';
 
-/** Returns true when `node` is any FragmentPort-owned inline artifact. */
-export const isFragmentArtifactNode = (
-  node: Node | null | undefined
-): boolean =>
-  Boolean(
-    node &&
-    node.nodeType === 1 &&
-    ((node as Element).getAttribute(FRAGMENT_BREAK_ATTR) === 'true' ||
-      (node as Element).getAttribute(FRAGMENT_HYPHEN_ATTR) === 'true')
-  );
-
 function isInsideIgnoredFragmentSubtree(
   node: Node,
   root: HTMLElement
