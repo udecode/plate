@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.174
+
+### Patch Changes
+
+- [`b3a21ef`](https://github.com/udecode/plate/commit/b3a21ef4c170d9fddbafc313997cab9f87985fde) by [@zbeyens](https://github.com/zbeyens) – Snap `scrollTargetIntoView` away from the clipped edge so subpixel layout coordinates do not stay clipped after integer `scrollTop` quantization
+
 ## 54.0.0-beta.173
 
 ### Patch Changes
