@@ -1,5 +1,21 @@
 # platejs
 
+## 54.0.0-beta.180
+
+### Patch Changes
+
+- [`24f9ff8`](https://github.com/udecode/plate/commit/24f9ff801c0cd5c4fbb61977a8078b72e7b74f3f) by [@zbeyens](https://github.com/zbeyens) – Fix border schema root rules, property validation kind hints, `nodesSplit` location typing, and teardown surface reads during `editor.destroy()`.
+
+- [`030dd8d`](https://github.com/udecode/plate/commit/030dd8d9fc041ebf2ba1faf05d8ef050bc6c9225) by [@zbeyens](https://github.com/zbeyens) – Fix transaction key persistence for live nodes, first-tx view caret actor tracking, unkeyed `injectFacet` rendering across prototype-cloned blocks, and `BlindRelayRoomHost` payload validation and delete error wording
+
+- [`38e69f1`](https://github.com/udecode/plate/commit/38e69f1ff23848d19536de38a4afe01c2cdc9d48) by [@zbeyens](https://github.com/zbeyens) – Fix persistent `CountOrderTree` index/id-map invalidation across dry-runs and rollbacks, plain-text leaf inject classification, `initialSelection: null` handling, single-write runtime style patching on virtual slots, and live `scrollContainer` resolution in `mountEditor`.
+
+- [`09183e2`](https://github.com/udecode/plate/commit/09183e21703882fd531b0671c1e4f09412837440) by [@zbeyens](https://github.com/zbeyens) – Fix schema validation rejecting `blockContent: false` elements allowed by named, owned, or custom root rules.
+
+- [`1642e0d`](https://github.com/udecode/plate/commit/1642e0d3ef3016c1ed4071e7f423a28ef2851e34) by [@zbeyens](https://github.com/zbeyens) – Batch multi-line plain-text pastes into one paragraph-insert transaction step instead of splitting per line
+
+- [`ffc1ef0`](https://github.com/udecode/plate/commit/ffc1ef0e2d647654ff23e71072cb26dfba6556f4) by [@zbeyens](https://github.com/zbeyens) – Keep `historySnapshot(editor).pending` reference stable across reads in linear, sync, and bare editors.
+
 ## 54.0.0-beta.179
 
 ## 54.0.0-beta.178

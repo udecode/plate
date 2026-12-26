@@ -1,5 +1,11 @@
 # @platejs/playwright
 
+## 54.0.0-beta.180
+
+### Patch Changes
+
+- [`02b84b0`](https://github.com/udecode/plate/commit/02b84b0f2cc5bed0a7e580f55ac314c359c0b310) by [@zbeyens](https://github.com/zbeyens) – Remove the runtime `platejs/test` import from `@platejs/playwright` by defining `BROWSER_HANDLE_KEY` locally.
+
 ## 54.0.0-beta.179
 
 ### Patch Changes
