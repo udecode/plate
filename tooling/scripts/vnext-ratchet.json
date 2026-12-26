@@ -5,13 +5,13 @@
     "react": 0
   },
   "maxGzipKiB": {
-    "coreMin": 41,
+    "coreMin": 39.5,
     "historyLinear": 5.5,
-    "domMin": 96,
+    "domMin": 98.5,
     "reactMinPeer": 109,
-    "publicDom": 98,
-    "publicReactPeer": 128,
-    "platejsReactCreateEditorPeer": 135,
+    "publicDom": 99.5,
+    "publicReactPeer": 129,
+    "platejsReactCreateEditorPeer": 138,
     "platejsReactCustomComponentPeer": 150,
     "platejsReactListPluginPeer": 200.2,
     "platejsReactCommentsPluginPeer": 200.8

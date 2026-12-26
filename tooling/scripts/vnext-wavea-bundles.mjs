@@ -166,8 +166,6 @@ const waveAEntries = [
   {
     name: 'reactParagraphPeer',
     budget: 'reactMinPeer',
-    // Wave 0A temporary headroom before Wave 1 State/View/React cut
-    maxGzipKiB: 109.5,
     code: `export { createEditor, compilePlugins } from './core/index.ts'; export { mountEditor } from './dom/index.ts'; export { Plate, PlateView } from './react/index.ts'; export { HistoryPlugin } from './history/index.ts'; export { ParagraphPlugin } from './features/basic/index.ts';`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
