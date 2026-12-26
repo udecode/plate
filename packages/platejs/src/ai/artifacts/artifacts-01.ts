@@ -656,6 +656,7 @@ export function diffWords(
       keptWords / maxWords < REWRITE_COLLAPSE_FRAGMENTED_MAX_KEPT_RATIO;
 
     if (
+      editGroups >= 2 &&
       deletedWords >= REWRITE_COLLAPSE_MIN_CHANGED_WORDS &&
       insertedWords >= REWRITE_COLLAPSE_MIN_CHANGED_WORDS &&
       maxWords > 0 &&
