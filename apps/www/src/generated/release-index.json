@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/f4c4ae43006f73a321f3a5bbe9df91357b30c074/packages/platejs/CHANGELOG.md",
+    "content": "`@platejs/cli`\n\n### Bug Fixes\n\n- Refine `v53-to-v54` `<Plate>` child classification for control containers, HTML/conditional controls, and custom `*Editor` surfaces; add deterministic rewrites for `exportToDocx`, `serializeMd`, `deserializeMd`, `TRange` (preserving DOM global `Range` via `Range as TRange`), `jsx` from `@platejs/test-utils`, `isDefined`, and `CreatePlateEditorOptions`; emit `v53-plugin-builder-shape`, `platejs-version-unbumped` (persisting across reruns and auto-bumping once residual legacy imports are gone), `.overrideEditor`, and editor property/history diagnostics (`editor-children-removed`, `editor-selection-removed`, `editor-history-removed`, scoped to Plate files and `*editor` receivers); and emit manual diagnostics for removed v53 exports (`KEYS`, `NodeApi`/`ElementApi`/`TextApi`/`PathApi`/`RangeApi`, `withHOC`, `TPlateEditor`, `H1Plugin`-`H6Plugin`, `CodeLinePlugin`, and `TableCellHeaderPlugin`). ([`9179ca6`](https://github.com/udecode/plate/commit/9179ca6a654e162342c409486fff9e8f830638e2))\n\n[`v54.0.0-beta.169...v54.0.0-beta.170`](https://github.com/udecode/plate/compare/v54.0.0-beta.169...v54.0.0-beta.170) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-26",
+    "packageTag": "platejs@54.0.0-beta.170",
+    "tag": "v54.0.0-beta.170",
+    "title": "v54.0.0-beta.170",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5589",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.170"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/f14f2f5d1f9e8abcd25c76a7986286fcee4b4445/packages/platejs/CHANGELOG.md",
     "content": "`platejs`\n\n### Bug Fixes\n\n- Add optional `targetText` phrase anchoring to `StarterInkStroke` ([`ff14d1c`](https://github.com/udecode/plate/commit/ff14d1c1edd5e1e1e332293effddeadc6aebec23))\n\n[`v54.0.0-beta.168...v54.0.0-beta.169`](https://github.com/udecode/plate/compare/v54.0.0-beta.168...v54.0.0-beta.169) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
