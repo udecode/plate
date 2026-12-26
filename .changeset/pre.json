@@ -48,6 +48,7 @@
     "cli-add-codemod",
     "cli-codemod-json-output",
     "cli-codemod-split-imports-and-diagnostics",
+    "cli-codemod-v53-to-v54-polish",
     "cli-compiler-contract-redesign",
     "cli-compiler-nominal-descriptor",
     "cli-document-roots-migrate-checks",
