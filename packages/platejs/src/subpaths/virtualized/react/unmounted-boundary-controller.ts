@@ -6,7 +6,6 @@ import {
 } from './unmounted-boundary-projection';
 import {
   createUnmountedBoundaryEnv,
-  syncPinSet,
   type UnmountedBoundaryController,
   type UnmountedBoundaryControllerContext,
   type UnmountedBoundarySharedState,
@@ -17,13 +16,7 @@ export type { UnmountedBoundaryController };
 function attachUnmountedBoundaryController(
   ctx: UnmountedBoundaryControllerContext
 ): UnmountedBoundaryController {
-  const {
-    el,
-    handle,
-    hiddenBoundaryRegistry,
-    pagedWidgetPinsRef,
-    paginationBridgeRef,
-  } = ctx;
+  const { el, hiddenBoundaryRegistry } = ctx;
   const env = createUnmountedBoundaryEnv(ctx);
   const state: UnmountedBoundarySharedState = {
     activeNonShift: false,
@@ -36,19 +29,6 @@ function attachUnmountedBoundaryController(
     recentTouchEndUntil: 0,
     shiftPreferredX: null,
   };
-
-  pagedWidgetPinsRef.current.clear();
-  if (ctx.isPagedVirtualized) {
-    el.removeAttribute('data-editor-virtualized');
-    el.setAttribute('data-editor-paged-virtualized', 'true');
-    const plan = paginationBridgeRef.current?.pagedViewportPlan;
-    if (plan) {
-      syncPinSet(handle, pagedWidgetPinsRef.current, plan.indexes, 'widget');
-      paginationBridgeRef.current?.notifyMountedBlocksChanged();
-    }
-  } else {
-    el.removeAttribute('data-editor-paged-virtualized');
-  }
 
   const nominator = createOmittedChildNominator(env);
   const projection = createSelectionProjection(env, state);
@@ -128,7 +108,6 @@ export function attachLazyUnmountedBoundaryController(
   let runtime: UnmountedBoundaryController | null = null;
   const shouldActivate = () =>
     ctx.effectiveVirtualize ||
-    ctx.isPagedVirtualized ||
     ctx.propsRef.current.viewport !== undefined ||
     ctx.hiddenBoundaryRegistry.entries.size > 0 ||
     Boolean(ctx.propsRef.current.components);

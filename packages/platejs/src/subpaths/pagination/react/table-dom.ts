@@ -75,6 +75,39 @@ function readPinnedHeaderRowCount(
   return theadCount;
 }
 
+export function resolveTableDomForBlock(
+  blockEl: HTMLElement | undefined
+): Readonly<{
+  rows: readonly HTMLTableRowElement[];
+  table: HTMLTableElement;
+}> | null {
+  if (!blockEl?.isConnected) return null;
+  const table = findOwnedTable(blockEl);
+  if (!table) return null;
+  const sections: HTMLTableSectionElement[] = [
+    ...(table.tHead ? [table.tHead] : []),
+    ...Array.from(table.tBodies),
+  ];
+  if (sections.length === 0) return null;
+  const rows: HTMLTableRowElement[] = [];
+  for (const section of sections) {
+    for (const node of section.children) {
+      if (
+        typeof HTMLTableRowElement !== 'undefined' &&
+        node instanceof HTMLTableRowElement &&
+        !isPageGapRow(node) &&
+        !isHeaderMirrorRow(node) &&
+        node.getAttribute('data-editor-node') === 'element' &&
+        !node.hasAttribute('data-editor-root-chrome-ignore') &&
+        !isVirtualSpacerElement(node)
+      ) {
+        rows.push(node);
+      }
+    }
+  }
+  return rows.length > 0 ? { rows, table } : null;
+}
+
 export function measureTableMeta(
   blockEl: HTMLElement,
   blockRect: DOMRect,
@@ -88,114 +121,139 @@ export function measureTableMeta(
   ];
   if (sections.length === 0) return null;
 
-  const contentRows: HTMLTableRowElement[] = [];
-  let theadCount = 0;
-  let spacerH = 0;
-  let mirrorH = 0;
-  for (const section of sections) {
-    const isThead = section === table.tHead;
-    for (const node of section.children) {
-      if (
-        typeof HTMLTableRowElement === 'undefined' ||
-        !(node instanceof HTMLTableRowElement)
-      ) {
-        continue;
-      }
-      if (isPageGapRow(node)) {
-        spacerH += node.getBoundingClientRect().height / zoom;
-        continue;
-      }
-      if (isHeaderMirrorRow(node)) {
-        mirrorH += node.getBoundingClientRect().height / zoom;
-        continue;
-      }
-      if (
-        node.getAttribute('data-editor-node') === 'element' &&
-        !node.hasAttribute('data-editor-root-chrome-ignore') &&
-        !isVirtualSpacerElement(node)
-      ) {
-        contentRows.push(node);
-        if (isThead) theadCount += 1;
+  const hiddenCellCuts = Array.from(
+    table.querySelectorAll<HTMLElement>('[data-editor-table-cell-cut="true"]')
+  );
+  for (const el of hiddenCellCuts) {
+    el.setAttribute('data-editor-page-cut-measuring', 'true');
+  }
+  try {
+    const measuredBlockRect =
+      hiddenCellCuts.length > 0 ? blockEl.getBoundingClientRect() : blockRect;
+    const contentRows: HTMLTableRowElement[] = [];
+    let theadCount = 0;
+    let spacerH = 0;
+    let mirrorH = 0;
+    for (const section of sections) {
+      const isThead = section === table.tHead;
+      for (const node of section.children) {
+        if (
+          typeof HTMLTableRowElement === 'undefined' ||
+          !(node instanceof HTMLTableRowElement)
+        ) {
+          continue;
+        }
+        if (isPageGapRow(node)) {
+          spacerH += node.getBoundingClientRect().height / zoom;
+          continue;
+        }
+        if (isHeaderMirrorRow(node)) {
+          mirrorH += node.getBoundingClientRect().height / zoom;
+          continue;
+        }
+        if (
+          node.getAttribute('data-editor-node') === 'element' &&
+          !node.hasAttribute('data-editor-root-chrome-ignore') &&
+          !isVirtualSpacerElement(node)
+        ) {
+          contentRows.push(node);
+          if (isThead) theadCount += 1;
+        }
       }
     }
-  }
-  if (contentRows.length <= 1) return null;
+    if (contentRows.length === 0) return null;
 
-  const groupStartRow = computeTableRowSpanGroups(
-    contentRows.map((tr) =>
-      Array.from(tr.cells)
-        .filter((c) => c.getAttribute('data-editor-node') === 'element')
-        .map((c) => ({ rowSpan: c.rowSpan }))
-    )
-  );
-  const rowRects = contentRows.map((tr) => tr.getBoundingClientRect());
-  const firstRect = rowRects[0];
-  if (!firstRect) return null;
-  const rowHeights = rowRects.map((r) => r.height / zoom);
+    const groupStartRow = computeTableRowSpanGroups(
+      contentRows.map((tr) =>
+        Array.from(tr.cells)
+          .filter((c) => c.getAttribute('data-editor-node') === 'element')
+          .map((c) => ({ rowSpan: c.rowSpan }))
+      )
+    );
+    const rowRects = contentRows.map((tr) => tr.getBoundingClientRect());
+    const firstRect = rowRects[0];
+    if (!firstRect) return null;
+    const rowHeights = rowRects.map((r) => r.height / zoom);
 
-  let firstGroupHeight = 0;
-  for (let r = 0; r < rowHeights.length && groupStartRow[r] === 0; r += 1) {
-    firstGroupHeight += rowHeights[r] ?? 0;
-  }
-  const pinnedHeaderRowCount = readPinnedHeaderRowCount(
-    table,
-    contentRows,
-    theadCount
-  );
-  let pinnedOpeningHeight = firstGroupHeight;
-  if (
-    pinnedHeaderRowCount > 0 &&
-    pinnedHeaderRowCount < rowHeights.length &&
-    (groupStartRow[pinnedHeaderRowCount] ?? pinnedHeaderRowCount) ===
-      pinnedHeaderRowCount
-  ) {
-    let combined = 0;
-    for (let r = 0; r < pinnedHeaderRowCount; r += 1) {
-      combined += rowHeights[r] ?? 0;
+    let firstGroupHeight = 0;
+    for (let r = 0; r < rowHeights.length && groupStartRow[r] === 0; r += 1) {
+      firstGroupHeight += rowHeights[r] ?? 0;
     }
-    for (
-      let r = pinnedHeaderRowCount;
-      r < rowHeights.length && groupStartRow[r] === pinnedHeaderRowCount;
-      r += 1
+    const pinnedHeaderRowCount = readPinnedHeaderRowCount(
+      table,
+      contentRows,
+      theadCount
+    );
+    let pinnedOpeningHeight = firstGroupHeight;
+    if (
+      pinnedHeaderRowCount > 0 &&
+      pinnedHeaderRowCount < rowHeights.length &&
+      (groupStartRow[pinnedHeaderRowCount] ?? pinnedHeaderRowCount) ===
+        pinnedHeaderRowCount
     ) {
-      combined += rowHeights[r] ?? 0;
+      let combined = 0;
+      for (let r = 0; r < pinnedHeaderRowCount; r += 1) {
+        combined += rowHeights[r] ?? 0;
+      }
+      for (
+        let r = pinnedHeaderRowCount;
+        r < rowHeights.length && groupStartRow[r] === pinnedHeaderRowCount;
+        r += 1
+      ) {
+        combined += rowHeights[r] ?? 0;
+      }
+      pinnedOpeningHeight = Math.max(firstGroupHeight, combined);
     }
-    pinnedOpeningHeight = Math.max(firstGroupHeight, combined);
+
+    const tableRect = table.getBoundingClientRect();
+    const rowKeys = contentRows.map((tr) =>
+      tr.getAttribute('data-editor-node-key')
+    );
+    const rowIndexByKey = new Map<string, number>();
+    rowKeys.forEach((k, r) => {
+      if (k != null) rowIndexByKey.set(k, r);
+    });
+
+    return {
+      firstGroupHeight,
+      firstRowOffset: Math.max(
+        0,
+        (firstRect.top - measuredBlockRect.top) / zoom
+      ),
+      groupStartRow,
+      naturalHeight: Math.max(
+        0,
+        measuredBlockRect.height / zoom - spacerH - mirrorH
+      ),
+      pinnedHeaderRowCount,
+      pinnedOpeningHeight,
+      rowCantSplit: contentRows.map(
+        (tr) =>
+          tr.getAttribute('data-editor-cant-split') === 'true' ||
+          tr.getAttribute('data-editor-keep-lines-together') === 'true'
+      ),
+      rowHeights,
+      rowIndexByKey,
+      rowKeys,
+      trailingPadding: Math.max(
+        0,
+        (measuredBlockRect.bottom - tableRect.bottom) / zoom
+      ),
+    };
+  } finally {
+    for (const el of hiddenCellCuts) {
+      el.removeAttribute('data-editor-page-cut-measuring');
+    }
   }
-
-  const tableRect = table.getBoundingClientRect();
-  const rowKeys = contentRows.map((tr) =>
-    tr.getAttribute('data-editor-node-key')
-  );
-  const rowIndexByKey = new Map<string, number>();
-  rowKeys.forEach((k, r) => {
-    if (k != null) rowIndexByKey.set(k, r);
-  });
-
-  return {
-    firstGroupHeight,
-    firstRowOffset: Math.max(0, (firstRect.top - blockRect.top) / zoom),
-    groupStartRow,
-    naturalHeight: Math.max(0, blockRect.height / zoom - spacerH - mirrorH),
-    pinnedHeaderRowCount,
-    pinnedOpeningHeight,
-    rowCantSplit: contentRows.map(
-      (tr) => tr.getAttribute('data-editor-cant-split') === 'true'
-    ),
-    rowElements: contentRows,
-    rowHeights,
-    rowIndexByKey,
-    rowKeys,
-    table,
-    trailingPadding: Math.max(0, (blockRect.bottom - tableRect.bottom) / zoom),
-  };
 }
 
 /** Applies or clears synchronized CSS exclusion cuts inside tall non-cantSplit table rows. */
 export function syncTableCellSplits(
   editable: HTMLElement,
   solverResult: FlowSolverResult | undefined,
-  tableMetaByIndex: ReadonlyMap<number, MeasuredTableMeta>
+  tableMetaByIndex: ReadonlyMap<number, MeasuredTableMeta>,
+  resolveBlockEl: (index: number) => HTMLElement | undefined,
+  zoom = 1
 ): void {
   const activeCells = new Set<HTMLElement>();
   if (solverResult && tableMetaByIndex.size > 0) {
@@ -203,6 +261,8 @@ export function syncTableCellSplits(
       if (!pl.cellSplits?.length) continue;
       const meta = tableMetaByIndex.get(pl.blockIndex);
       if (!meta) continue;
+      const dom = resolveTableDomForBlock(resolveBlockEl(pl.blockIndex));
+      if (!dom) continue;
       const byRow = new Map<
         string,
         Array<{ cutLocalY: number; resumeLocalY: number }>
@@ -215,7 +275,7 @@ export function syncTableCellSplits(
       for (const [rowKey, bands] of byRow) {
         const rowIdx = meta.rowIndexByKey.get(rowKey);
         if (rowIdx === undefined) continue;
-        const tr = meta.rowElements[rowIdx] as HTMLTableRowElement | undefined;
+        const tr = dom.rows[rowIdx];
         if (!tr) continue;
         bands.sort((a, b) => a.cutLocalY - b.cutLocalY);
         const maxH = bands.at(-1)?.resumeLocalY ?? 0;
@@ -229,20 +289,91 @@ export function syncTableCellSplits(
             `0 ${b.resumeLocalY}px`
           );
         }
-        const poly = `polygon(${pts.join(', ')})`;
+        const fullPoly = `polygon(${pts.join(', ')})`;
         for (const cell of Array.from(tr.cells)) {
           if (cell.getAttribute('data-editor-node') !== 'element') continue;
-          const target =
-            cell.firstElementChild instanceof HTMLElement
-              ? cell.firstElementChild
-              : cell;
-          activeCells.add(target);
-          target.setAttribute('data-editor-page-cut', 'p');
-          target.setAttribute('data-editor-table-cell-cut', 'true');
-          setRuntimeStyle(target, 'pagination', {
-            '--editor-cut-h': `${maxH}px`,
-            '--editor-cut-poly': poly,
-          });
+          const kids = Array.from(cell.children).filter(
+            (c): c is HTMLElement =>
+              c instanceof HTMLElement &&
+              !c.hasAttribute('data-editor-root-chrome-ignore')
+          );
+          if (kids.length === 1) {
+            const target = kids[0];
+            activeCells.add(target);
+            target.setAttribute('data-editor-page-cut', 'p');
+            target.setAttribute('data-editor-table-cell-cut', 'true');
+            setRuntimeStyle(target, 'pagination', {
+              '--editor-cut-h': `${maxH}px`,
+              '--editor-cut-poly': fullPoly,
+            });
+          } else if (kids.length > 1) {
+            const kidBands = new Map<
+              HTMLElement,
+              Array<{ cutY: number; resumeY: number }>
+            >();
+            const cutKids = kids.filter((k) =>
+              k.hasAttribute('data-editor-page-cut')
+            );
+            for (const k of cutKids) {
+              k.setAttribute('data-editor-page-cut-measuring', 'true');
+            }
+            const top0 = tr.getBoundingClientRect().top;
+            const rects = kids.map((k) => {
+              const r = k.getBoundingClientRect();
+              return {
+                bottom: (r.bottom - top0) / zoom,
+                top: (r.top - top0) / zoom,
+              };
+            });
+            for (const k of cutKids) {
+              k.removeAttribute('data-editor-page-cut-measuring');
+            }
+            let shift = 0;
+            const inner = new Map<HTMLElement, number>();
+            for (const b of bands) {
+              const y = b.cutLocalY - shift;
+              const jump = b.resumeLocalY - b.cutLocalY;
+              shift += jump;
+              const ki = rects.findIndex((r) => y < r.bottom);
+              if (ki === -1) continue;
+              const owner = kids[ki];
+              const used = inner.get(owner) ?? 0;
+              const cutY = Math.max(0, y - rects[ki].top) + used;
+              inner.set(owner, used + jump);
+              const list = kidBands.get(owner) ?? [];
+              list.push({ cutY, resumeY: cutY + jump });
+              kidBands.set(owner, list);
+            }
+            for (const [kid, list] of kidBands) {
+              list.sort((a, b) => a.cutY - b.cutY);
+              const kPts: string[] = ['0 0'];
+              let kMaxH = 0;
+              for (const kb of list) {
+                kPts.push(
+                  `0 ${kb.cutY}px`,
+                  `100% ${kb.cutY}px`,
+                  `100% ${kb.resumeY}px`,
+                  `0 ${kb.resumeY}px`
+                );
+                if (kb.resumeY > kMaxH) kMaxH = kb.resumeY;
+              }
+              activeCells.add(kid);
+              kid.setAttribute('data-editor-page-cut', 'p');
+              kid.setAttribute('data-editor-table-cell-cut', 'true');
+              setRuntimeStyle(kid, 'pagination', {
+                '--editor-cut-h': `${kMaxH}px`,
+                '--editor-cut-poly': `polygon(${kPts.join(', ')})`,
+              });
+            }
+          } else {
+            activeCells.add(cell);
+            cell.setAttribute('data-editor-page-cut', 'p');
+            cell.setAttribute('data-editor-table-cell-cut', 'true');
+            setRuntimeStyle(cell, 'pagination', {
+              '--editor-cut-h': `${maxH}px`,
+              '--editor-cut-poly': fullPoly,
+            });
+          }
         }
       }
     }

@@ -22,7 +22,6 @@ import type {
 import type {
   DesiredTableMirrors as HeadlessDesiredTableMirrors,
   InternalLayoutIntrospector,
-  MeasuredTableMeta as HeadlessMeasuredTableMeta,
   ReactLayoutIntrospector,
 } from '../../../pagination/flow-types';
 import type { PagedFlowIndex } from '../../../pagination/footnote-host';
@@ -36,6 +35,7 @@ export {
   type InternalLayoutIntrospector,
   MAX_CONVERGENCE_PASSES,
   MAX_INCREMENTAL_DIRTY_INDICES,
+  type MeasuredTableMeta,
   NOOP,
   type NormalizedFlowSnapshot,
   OBSERVED_VIEWPORT_BLOCK_OVERSCAN,
@@ -187,10 +187,6 @@ export type UseVisiblePageNumberOptions = Readonly<{
 }>;
 
 export type DesiredTableMirrors = HeadlessDesiredTableMirrors<
-  HTMLTableElement,
-  HTMLTableRowElement
->;
-export type MeasuredTableMeta = HeadlessMeasuredTableMeta<
   HTMLTableElement,
   HTMLTableRowElement
 >;

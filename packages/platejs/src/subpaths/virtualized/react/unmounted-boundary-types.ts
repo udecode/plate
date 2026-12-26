@@ -12,7 +12,6 @@ import {
 } from '../../../core';
 import type { MountedEditorHandle } from '../../../dom';
 import type { DOMSelectionPoints } from '../../../dom/selection-writes';
-import type { PaginationViewportBridge } from '../../../react/pagination-bridge';
 import {
   type CompiledStructuralDecorations,
   findHiddenBoundaryInRegistry,
@@ -38,10 +37,7 @@ export interface UnmountedBoundaryControllerContext {
   readonly handle: MountedEditorHandle;
   readonly hiddenBoundaryRegistry: HiddenBoundaryRegistry;
   readonly isComposingRef: React.RefObject<boolean>;
-  readonly isPagedVirtualized: boolean;
   readonly normViewRoot: string | undefined;
-  readonly pagedWidgetPinsRef: React.RefObject<Set<number>>;
-  readonly paginationBridgeRef: React.RefObject<PaginationViewportBridge | null>;
   readonly propsRef: React.RefObject<ResolvedViewProps>;
   readonly resolvedScrollContainer: HTMLElement | null | undefined;
   readonly root: string | undefined;
@@ -222,9 +218,7 @@ export function createUnmountedBoundaryEnv(
       findHiddenBoundaryInRegistry(hiddenBoundaryRegistry, p),
     getBlock: (i) => blockAt(editor, i, normViewRoot),
     isDisposed,
-    isVirtualized: () =>
-      el.getAttribute('data-editor-virtualized') === 'true' ||
-      el.getAttribute('data-editor-paged-virtualized') === 'true',
+    isVirtualized: () => el.getAttribute('data-editor-virtualized') === 'true',
     on: (target, type, fn, passive = false) =>
       target?.addEventListener(type, fn, {
         capture: true,

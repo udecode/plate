@@ -8,6 +8,7 @@ import { isEditableFocusedElement } from './editing-host';
 import * as FS from './foreign-surface';
 import { attachInputController } from './input/controller';
 import { createMountHostPort } from './mount-port';
+import { hasScrollY } from './mount-scroll';
 import * as MV from './mount-visual';
 import { registerClosedShadowRoot } from './platform';
 import * as RC from './reconciler';
@@ -82,8 +83,22 @@ export function mountEditor(
   const resolveDomPoint = (pt: C.Point, preferAfter = false) =>
     RC.toDOMPoint(slotView, pt, null, blockAt, preferAfter);
   const getKids = () => C.childrenGet(editor, root);
-  const getScrollTarget = () =>
-    options.scrollContainer ?? (adopt ? editable.parentElement : host);
+  const getScrollTarget = () => {
+    if (options.scrollContainer !== undefined) return options.scrollContainer;
+    const candidate = adopt ? editable.parentElement : host;
+    if (!candidate) return null;
+    if (candidate.hasAttribute('data-editor-pagination-shell')) {
+      for (
+        let cur = candidate.parentElement;
+        cur && cur !== editable.ownerDocument.documentElement;
+        cur = cur.parentElement
+      ) {
+        if (hasScrollY(cur)) return cur;
+      }
+      return null;
+    }
+    return candidate;
+  };
   const selfFocused = () => isEditableFocusedElement(editable, foreignSurfaces);
 
   const m: MV.MountCtx = {
@@ -204,10 +219,7 @@ export function mountEditor(
   const initialChunks = C.chunksGet(editor, root);
   const finishHost = () => {
     if (!adopt) host.appendChild(editable);
-    slotView.attach?.(
-      editable,
-      options.slotScrollContainer ?? getScrollTarget()
-    );
+    slotView.attach?.(editable, getScrollTarget());
   };
   if (isVirt) finishHost();
   (adopt && !isVirt && slotView.adoptAll

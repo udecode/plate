@@ -17,6 +17,7 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-paged-id] { position: relative !important; box-sizing: border-box !important; max-width: none !important; height: auto !important; margin-inline: auto !important; background-color: transparent !important; overflow-anchor: none !important; }
   [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]):not([data-editor-paged-placer="true"]) > [data-editor-page-gap] { margin-top: var(--editor-page-gap) !important; }
   [data-editor-paged-id][data-editor-col-width] > :not([data-editor-col-span="all"]):not([data-editor-root-chrome-ignore="true"]) { width: var(--editor-col-width-default) !important; box-sizing: border-box !important; }
+  [data-editor-paged-id] > [data-editor-sec-col-width="true"]:not([data-editor-col-span="all"]) { width: var(--editor-sec-col-width) !important; box-sizing: border-box !important; }
   [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]):not([data-editor-paged-placer="true"]) > [data-editor-page-col="true"] { position: absolute !important; left: var(--editor-col-left) !important; top: var(--editor-col-top) !important; width: var(--editor-col-width) !important; margin-top: 0 !important; box-sizing: border-box !important; }
   :not([data-editor-pagination-measuring="true"]) > [data-editor-child-gap="true"],
   [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) [data-editor-child-gap="true"] { margin-top: var(--editor-child-gap) !important; }
@@ -32,8 +33,7 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-placed-insertion="true"] { display: none !important; }
   [data-editor-page-header-mirror="true"] { user-select: none !important; -webkit-user-select: none !important; }
   [data-editor-page-header-mirror="true"] :is(th, td) { position: relative !important; top: auto !important; }
-  [data-editor-paged-id][data-editor-paged-virtualized="true"]:not([data-editor-paged-placer="true"]) > [data-virtual-slot="true"] { position: relative !important; left: auto !important; right: auto !important; top: auto !important; transform: none !important; }
-  [data-editor-paged-id][data-editor-paged-virtualized="true"] > [data-editor-viewport-boundary="true"] { display: none !important; }
+  [data-editor-paged-id][data-editor-paged-placer="true"] > [data-editor-viewport-boundary="true"] { display: none !important; }
 }
 @media print {
   [data-editor-pagination-shell="true"] { min-height: 0 !important; height: auto !important; overflow: visible !important; }

@@ -1,4 +1,8 @@
-export * from './estimate';
+export {
+  type EstimateBlockContext,
+  estimateBlockHeight,
+  measureWeightedTextUnits,
+} from './estimate';
 export * from './page-settings';
 export {
   PaginationBasePlugin as PaginationPlugin,

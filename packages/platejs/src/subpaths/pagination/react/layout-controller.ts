@@ -3,7 +3,11 @@ import type { ReactNode, RefObject } from 'react';
 
 import type { Editor } from '../../../core';
 import { blockAt, blockCount, nodeKey, selectionSet } from '../../../core';
-import { getToroidalPlacerHost } from '../../../dom/fragments';
+import {
+  getToroidalPlacerHost,
+  subscribeToroidalPlacerHost,
+  type ToroidalPlacerHost,
+} from '../../../dom/fragments';
 import { readDOMSelectionRange } from '../../../dom/selection-writes';
 import type {
   PageFlowSource,
@@ -19,7 +23,6 @@ import {
 } from '../../../pagination/flow-source';
 import type { PagedFlowIndex } from '../../../pagination/footnote-host';
 import { totalPagesHeight } from '../../../pagination/layout-adapter';
-import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import {
   createSharedPaginationResizeHandle,
   findOwnedTable,
@@ -98,9 +101,6 @@ export interface AttachPaginationControllerParams {
   >;
   readonly settings: PageSettings;
   readonly sliceStateRef: RefObject<PageSliceState | null>;
-  readonly virtualizedChildRef: RefObject<VirtualizedPaginationChildConfig | null>;
-  readonly virtualizedScrollElement: HTMLElement | null;
-  readonly virtualizedSyncRef: RefObject<(() => void) | null>;
 }
 
 function createObservedBlockWindowTracker(
@@ -503,9 +503,6 @@ export function attachPaginationController(
     setScrollWindow,
     settings,
     sliceStateRef,
-    virtualizedChildRef,
-    virtualizedScrollElement,
-    virtualizedSyncRef,
   } = params;
 
   const doc = editable.ownerDocument;
@@ -516,8 +513,9 @@ export function attachPaginationController(
   const gapSheet = createInstanceGapSheet(styleRoot, doc);
   const rowGapManager = createTableRowGapManager(editable);
   const headerMirrorManager = createTableHeaderMirrorManager(editor, editable);
-  const scroller =
-    virtualizedScrollElement ?? findPaginationScrollContainer(editable);
+  let scroller: HTMLElement | null =
+    getToroidalPlacerHost(editable)?.getScrollContainer?.() ??
+    findPaginationScrollContainer(editable);
   const probedLinesRef: RefObject<Map<string, CachedProbedBlock>> = {
     current: new Map(),
   };
@@ -568,6 +566,7 @@ export function attachPaginationController(
 
   let pendingRafId: number | null = null;
   let pendingMode: 'full' | 'incremental' | null = null;
+  let pendingPreserveAnchor = false;
   const pendingDirty = new Set<number>();
 
   const residualCorrector = createResidualCorrector(
@@ -583,9 +582,11 @@ export function attachPaginationController(
 
   const schedulePass = (
     mode: 'full' | 'incremental',
-    dirtyIndices: readonly number[] = []
+    dirtyIndices: readonly number[] = [],
+    preserveAnchor = false
   ) => {
     if (win?.matchMedia?.('print')?.matches) return;
+    if (preserveAnchor) pendingPreserveAnchor = true;
     if (mode === 'full' || dirtyIndices.length === 0) {
       pendingMode = 'full';
       pendingDirty.clear();
@@ -609,9 +610,11 @@ export function attachPaginationController(
         nextMode === 'incremental'
           ? Array.from(pendingDirty).sort((a, b) => a - b)
           : [];
+      const nextPreserveAnchor = pendingPreserveAnchor;
       pendingMode = null;
+      pendingPreserveAnchor = false;
       pendingDirty.clear();
-      runLayoutPass(nextMode, nextDirty);
+      runLayoutPass(nextMode, nextDirty, nextPreserveAnchor);
     };
     if (typeof requestAnimationFrame === 'function') {
       pendingRafId = requestAnimationFrame(flush);
@@ -678,7 +681,7 @@ export function attachPaginationController(
   const settlement = createIdleSettlementController({
     batchBudgetMs: 4,
     flushLayoutSync: () => {
-      if (!disposed) runLayoutPass('full');
+      if (!disposed) runLayoutPass('full', [], true);
     },
     getSnapshot: () => getHostLayoutSnapshot(editable),
     hasUnmeasuredBlocks: () =>
@@ -689,12 +692,12 @@ export function attachPaginationController(
       const more = host.measureNextBatch(budget);
       const changed = host.consumeChangedIndices?.() ?? [];
       if (!disposed && changed.length > 0) {
-        schedulePass('incremental', changed);
+        schedulePass('incremental', changed, true);
       }
       return more;
     },
     onSettledChange: () => {
-      if (!disposed) schedulePass('full');
+      if (!disposed) schedulePass('full', [], true);
     },
   });
   const unregisterSettlement = registerPaginationSettlementHandle(
@@ -749,7 +752,9 @@ export function attachPaginationController(
 
   const runLayoutPass = (
     mode: 'full' | 'incremental',
-    dirtyIndices: readonly number[] = []
+    dirtyIndices: readonly number[] = [],
+    preserveAnchor = false,
+    bypassWarmFastPath = false
   ) => {
     if (disposed || win?.matchMedia?.('print')?.matches) return;
     residualCorrector.cancel();
@@ -758,45 +763,55 @@ export function attachPaginationController(
     const prev = sliceStateRef.current;
     const activeFlow = resolveFlowSource(flowPropRef.current, editor);
     flowSnapshotRef.current = activeFlow;
-    const vChild = virtualizedChildRef.current;
-    const isVirtualized = Boolean(vChild && !vChild.printing && editor);
+    const toroidalHost = editor ? getToroidalPlacerHost(editable) : null;
+    const isVirtualized = Boolean(
+      toroidalHost && !toroidalHost.isPrinting?.() && editor
+    );
 
     if (
       mode === 'incremental' &&
       prev &&
       !hasInlineFlowInsertions(activeFlow) &&
-      ((isVirtualized
-        ? tryWarmVirtualizedBlockFastPath(
-            editable,
-            editor,
-            fragmentPort,
-            dirtyIndices,
-            prev,
-            zoom
-          )
-        : tryWarmSingleBlockFastPath(
-            editable,
-            editableRect,
-            metrics,
-            breakMarginSigRef.current,
-            fragmentPort,
-            hasChromeChildrenRef.current,
-            dirtyIndices,
-            prev,
-            zoom
-          )) ||
+      ((!bypassWarmFastPath &&
+        (isVirtualized
+          ? tryWarmVirtualizedBlockFastPath(
+              editable,
+              editor,
+              fragmentPort,
+              dirtyIndices,
+              prev,
+              zoom
+            )
+          : tryWarmSingleBlockFastPath(
+              editable,
+              editableRect,
+              metrics,
+              breakMarginSigRef.current,
+              fragmentPort,
+              hasChromeChildrenRef.current,
+              dirtyIndices,
+              prev,
+              zoom
+            ))) ||
         trySparseIncrementalLayoutPass(
           passCtx,
-          vChild,
           editableRect,
           zoom,
           prev,
-          dirtyIndices
+          dirtyIndices,
+          preserveAnchor
         ))
     ) {
       return;
     }
-    runUnifiedLayoutPass(passCtx, vChild, editableRect, zoom, prev, activeFlow);
+    runUnifiedLayoutPass(
+      passCtx,
+      editableRect,
+      zoom,
+      prev,
+      activeFlow,
+      preserveAnchor
+    );
   };
 
   const updateScrollWindow = () => {
@@ -812,14 +827,14 @@ export function attachPaginationController(
     const state = sliceStateRef.current;
     blockWindowTracker.refreshForScroll(state);
     residualCorrector.refreshForScroll(state);
-    if (state && state.pages.length > 24 && state.breaksByKey.size > 0) {
+    if (state && state.pages.length > 24) {
       const overscanY = Math.max(1, metrics.pageStride) * 4;
       const startY = Math.max(0, next.scrollTop - overscanY);
       const endY =
         Math.max(0, next.scrollTop) +
         Math.max(1, next.viewportHeight) +
         overscanY;
-      const unprobed: number[] = [];
+      const unprobed = new Set<number>();
       for (const [k, br] of state.breaksByKey) {
         if (probedLinesRef.current.has(k) || tableMetaByKeyRef.current.has(k)) {
           continue;
@@ -827,9 +842,23 @@ export function attachPaginationController(
         const h = state.heights[br.index] ?? 0;
         if (h <= 32) continue;
         const top = state.blockTops[br.index] ?? 0;
-        if (top + h >= startY && top <= endY) unprobed.push(br.index);
+        if (top + h >= startY && top <= endY) unprobed.add(br.index);
       }
-      if (unprobed.length > 0) schedulePass('incremental', unprobed);
+      for (const pl of state.solverResult?.placements ?? []) {
+        if (
+          !pl.lineBreaks.some((lb) => lb.synthetic) ||
+          probedLinesRef.current.has(pl.key) ||
+          tableMetaByKeyRef.current.has(pl.key)
+        ) {
+          continue;
+        }
+        if (pl.top + pl.height >= startY && pl.top <= endY) {
+          unprobed.add(pl.blockIndex);
+        }
+      }
+      if (unprobed.size > 0) {
+        schedulePass('incremental', Array.from(unprobed), true);
+      }
     }
   };
 
@@ -859,16 +888,84 @@ export function attachPaginationController(
     updateScrollWindow();
     schedulePass('full');
   };
+  let scrollTarget: EventTarget | null = null;
+  const rebindScrollTarget = (nextScroller: HTMLElement | null) => {
+    const nextTarget: EventTarget | null = nextScroller ?? win;
+    if (nextTarget === scrollTarget && nextScroller === scroller) return;
+    scrollTarget?.removeEventListener('scroll', updateScrollWindow);
+    scroller = nextScroller;
+    scrollTarget = nextTarget;
+    scrollTarget?.addEventListener('scroll', updateScrollWindow, {
+      passive: true,
+    });
+  };
+  rebindScrollTarget(scroller);
   updateScrollWindow();
-  const scrollTarget: EventTarget | null = scroller ?? win;
-  scrollTarget?.addEventListener('scroll', updateScrollWindow, {
-    passive: true,
-  });
   win?.addEventListener('resize', onWindowResize, { passive: true });
 
-  virtualizedSyncRef.current = () => {
-    if (!disposed) runLayoutPass('full');
+  let unsubSlotsChanged: (() => void) | null = null;
+  const bindToroidalHost = (host: ToroidalPlacerHost | null) => {
+    unsubSlotsChanged?.();
+    unsubSlotsChanged = null;
+    if (!host) {
+      rebindScrollTarget(findPaginationScrollContainer(editable));
+      return;
+    }
+    rebindScrollTarget(
+      host.getScrollContainer?.() ?? findPaginationScrollContainer(editable)
+    );
+    unsubSlotsChanged =
+      host.subscribeSlotsChanged?.((change) => {
+        if (disposed) return;
+        const state = sliceStateRef.current;
+        if (!state) {
+          if (change.mounted.length > 0) {
+            schedulePass(
+              'incremental',
+              change.mounted.map(([idx]) => idx),
+              true
+            );
+          }
+          return;
+        }
+        for (const idx of change.unmounted) {
+          const k = state.keys[idx];
+          if (k !== undefined) fragmentPort.releaseBlock(k);
+        }
+        const needsWork: number[] = [];
+        const placements = state.solverResult?.placements;
+        for (const [idx, el] of change.mounted) {
+          const k = state.keys[idx];
+          const reprojected =
+            k !== undefined ? fragmentPort.reprojectSlot(k, el) : false;
+          const pl = placements?.[idx];
+          const hasUnsolvedSplit = Boolean(
+            pl &&
+            pl.lineBreaks.length > 0 &&
+            (!reprojected || pl.lineBreaks.some((lb) => lb.synthetic))
+          );
+          if (
+            !host.isBlockMeasured(idx) ||
+            hasUnsolvedSplit ||
+            (k !== undefined && tableMetaByKeyRef.current.has(k)) ||
+            findOwnedTable(el) !== null
+          ) {
+            needsWork.push(idx);
+          }
+        }
+        if (needsWork.length > 0) {
+          schedulePass('incremental', needsWork, true);
+        }
+      }) ?? null;
   };
+  bindToroidalHost(getToroidalPlacerHost(editable));
+  const unsubToroidalHost = subscribeToroidalPlacerHost(editable, (host) => {
+    if (disposed) return;
+    bindToroidalHost(host);
+    schedulePass('full');
+    if (host) settlement.schedule();
+  });
+
   if (editable.children.length > 200) schedulePass('full');
   else runLayoutPass('full');
 
@@ -879,15 +976,17 @@ export function attachPaginationController(
 
   const runSyncPrePaint = (
     mode: 'full' | 'incremental',
-    dirty: readonly number[] = []
+    dirty: readonly number[] = [],
+    bypassWarmFastPath = false
   ) => {
     if (pendingRafId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(pendingRafId);
       pendingRafId = null;
       pendingMode = null;
+      pendingPreserveAnchor = false;
       pendingDirty.clear();
     }
-    runLayoutPass(mode, dirty);
+    runLayoutPass(mode, dirty, false, bypassWarmFastPath);
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -936,11 +1035,26 @@ export function attachPaginationController(
   const onCompEnd = () => {
     composingBlockKey = null;
     if (disposed || !editable.isConnected) return;
+    const deferred = fragmentPort.consumeDeferredKeys();
     const sel = editor?.state.selection;
     const idx = sel?.kind === 'text' ? sel.focus.path[0] : undefined;
+    const dirty =
+      deferred.length > 0
+        ? Array.from(
+            new Set([
+              ...(typeof idx === 'number' ? [idx] : []),
+              ...deferred
+                .map((k) => indexByKeyRef.current.get(k))
+                .filter((i): i is number => typeof i === 'number'),
+            ])
+          )
+        : typeof idx === 'number'
+          ? [idx]
+          : [];
     runSyncPrePaint(
-      typeof idx === 'number' ? 'incremental' : 'full',
-      typeof idx === 'number' ? [idx] : []
+      dirty.length > 0 ? 'incremental' : 'full',
+      dirty,
+      deferred.length > 0
     );
   };
   const onUserInput = () => settlement.notifyUserInput();
@@ -966,7 +1080,9 @@ export function attachPaginationController(
     const lengthChanged = nextCount !== lastCommitBlockCount;
     lastCommitBlockCount = nextCount;
 
-    const useSync = editable.isConnected && !virtualizedChildRef.current;
+    const activeHost = getToroidalPlacerHost(editable);
+    const useSync =
+      editable.isConnected && !(activeHost && !activeHost.isPrinting?.());
     const dirty = lengthChanged
       ? null
       : extractDirtyTopLevelIndicesFromCommit(commit, activeRoot);
@@ -1007,6 +1123,7 @@ export function attachPaginationController(
     const host = getToroidalPlacerHost(editable);
     host?.setBreakHeightResolver?.(null);
     host?.setPlacer(null);
+    sliceStateRef.current = null;
     probedLinesRef.current.clear();
     tableMetaByKeyRef.current.clear();
     measuredHeightsRef.current.clear();
@@ -1025,7 +1142,8 @@ export function attachPaginationController(
     gapSheet.detach();
     rowGapManager.dispose();
     headerMirrorManager.clearAll();
-    virtualizedSyncRef.current = null;
+    unsubSlotsChanged?.();
+    unsubToroidalHost();
     releaseBaseSheet?.();
   };
 }

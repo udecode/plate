@@ -90,19 +90,11 @@ export interface OverlayStateLike {
   readonly decorateTextLeaf: DOMSpec['decorateTextLeaf'];
   readonly getBlockDeco: AnyFn;
   readonly hasMarkDecoSources?: boolean;
-  readonly isPagedVirtualized?: boolean;
-  readonly isPagedVirtualizedRef?: React.RefObject<boolean>;
   readonly mount: AnyFn;
   readonly onCompositionEnd: AnyFn;
   readonly overlayHost: OverlayHostLike;
-  readonly pagedRetainedIndexes: readonly number[];
-  readonly promotedPagedIndexes: ReadonlySet<number>;
   readonly refreshDocument: (commit?: import('../core').Commit) => void;
-  readonly renderBridgeSync: () => React.ReactNode;
   readonly renderInactive: (editable: HTMLElement | null) => React.ReactNode;
-  readonly setPromotedPagedIndexes: React.Dispatch<
-    React.SetStateAction<ReadonlySet<number>>
-  >;
   readonly syncDom: (
     el: HTMLElement,
     readOnly: boolean,
@@ -175,7 +167,6 @@ export interface ResolvedViewProps
     readonly dispose: Unsub;
     readonly onCommit: (commit: any) => void;
     readonly onCompositionEnd?: Unsub;
-    readonly pagedMountOpts?: Partial<MountOptions>;
     readonly sharedCtx?: Record<string, unknown>;
     readonly sync?: Unsub;
     readonly syncInjects?: (syncKeyed?: boolean) => void;

@@ -500,7 +500,10 @@ export function solveLayoutToSliceState(
 /** Extracts solved table row-gap and repeated header mirror maps directly from `solvePages` output. */
 export function extractSolvedTableBreaks<TTable = unknown, TRow = unknown>(
   solverResult: FlowSolverResult | undefined,
-  tableMetaByIndex: ReadonlyMap<number, MeasuredTableMeta<TTable, TRow>>,
+  tableMetaByIndex: ReadonlyMap<number, MeasuredTableMeta>,
+  resolveTableDom: (
+    blockIndex: number
+  ) => Readonly<{ rows: readonly TRow[]; table: TTable }> | null,
   nextTableBreaks: Map<string, number>,
   desiredTableMirrors: Map<TTable, DesiredTableMirrors<TTable, TRow>>
 ): void {
@@ -509,12 +512,13 @@ export function extractSolvedTableBreaks<TTable = unknown, TRow = unknown>(
     if (!pl.tableBreaks?.length) continue;
     const meta = tableMetaByIndex.get(pl.blockIndex);
     if (!meta) continue;
+    const dom = resolveTableDom(pl.blockIndex);
     const breakRows: Array<DesiredBreakRowMirrors<TRow>> = [];
     for (const br of pl.tableBreaks) {
       nextTableBreaks.set(br.rowKey, br.gapHeight);
-      if (br.repeatHeaderCount > 0) {
+      if (br.repeatHeaderCount > 0 && dom) {
         const rowIdx = meta.rowIndexByKey.get(br.rowKey) ?? -1;
-        const breakRowEl = rowIdx !== -1 ? meta.rowElements[rowIdx] : undefined;
+        const breakRowEl = rowIdx !== -1 ? dom.rows[rowIdx] : undefined;
         if (breakRowEl) {
           breakRows.push({
             breakRowEl,
@@ -524,11 +528,11 @@ export function extractSolvedTableBreaks<TTable = unknown, TRow = unknown>(
       }
     }
     const pinned = pl.effectivePinnedHeaderRows ?? 0;
-    if (pinned > 0 && breakRows.length > 0) {
-      desiredTableMirrors.set(meta.table, {
+    if (pinned > 0 && breakRows.length > 0 && dom) {
+      desiredTableMirrors.set(dom.table, {
         breakRows,
-        sourceHeaderRows: meta.rowElements.slice(0, pinned),
-        table: meta.table,
+        sourceHeaderRows: dom.rows.slice(0, pinned),
+        table: dom.table,
       });
     }
   }

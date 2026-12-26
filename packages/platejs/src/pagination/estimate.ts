@@ -1,4 +1,5 @@
 import { type Descendant, getPlainText, isElementNode } from '../core';
+import type { BlockFlowHints } from './flow-types';
 
 /** Layout metrics context for Frame-0 structure/script/width-aware height estimation. */
 export interface EstimateBlockContext {
@@ -152,4 +153,237 @@ export function estimateBlockHeight(
     )
   );
   return quantizeHalfPx(lines * lh + (scale ? font * 0.75 : 8));
+}
+
+interface CalibratedTypeMetrics {
+  readonly charsPerLine: number;
+  readonly lineHeightPx: number;
+  readonly marginBottomPx: number;
+  readonly marginTopPx: number;
+}
+
+interface BlockHeightSample {
+  readonly blockKey?: string;
+  readonly blockType: string;
+  readonly heightPx: number;
+  readonly lineCount: number;
+  readonly marginBottomPx: number;
+  readonly marginTopPx: number;
+  readonly weightedUnits: number;
+  readonly widthBucket: number;
+}
+
+export interface BlockHeightCalibrator {
+  readonly isBucketFrozen: (blockType: string, widthBucket: number) => boolean;
+  readonly observe: (sample: BlockHeightSample) => void;
+  readonly reset: () => void;
+  readonly resolve: (
+    blockType: string,
+    widthBucket: number
+  ) => CalibratedTypeMetrics | undefined;
+  readonly version: () => number;
+}
+
+interface EstimatedBlockMetrics {
+  readonly flowHints: BlockFlowHints;
+  readonly height: number;
+  readonly marginBottom: number;
+  readonly marginTop: number;
+  readonly splittable: boolean;
+  readonly syntheticLineHeight?: number;
+}
+
+const FREEZE_BUCKET_SAMPLES = 32;
+const NON_SPLITTABLE_TYPES = new Set([
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'heading',
+  'horizontal_rule',
+  'hr',
+  'image',
+  'img',
+  'media',
+  'page_break',
+  'section_break',
+  'table',
+  'video',
+]);
+
+interface BucketAccum {
+  frozen: boolean;
+  lineHeightSum: number;
+  lineSumAdj: number;
+  marginBottomSum: number;
+  marginTopSum: number;
+  samples: number;
+  seenKeys: Set<string>;
+  unitSum: number;
+}
+
+/** Unbiased per-bucket online block-height calibrator (`sum(U) / sum(L - 0.5)`), deduplicated by block key. */
+export function createBlockHeightCalibrator(): BlockHeightCalibrator {
+  const buckets = new Map<string, BucketAccum>();
+  let ver = 0;
+
+  return {
+    isBucketFrozen: (blockType, widthBucket) =>
+      buckets.get(`${blockType}:${widthBucket}`)?.frozen ?? false,
+    observe: (sample) => {
+      if (sample.lineCount < 2 || sample.heightPx <= 0) return;
+      const key = `${sample.blockType}:${sample.widthBucket}`;
+      let acc = buckets.get(key);
+      if (!acc) {
+        acc = {
+          frozen: false,
+          lineHeightSum: 0,
+          lineSumAdj: 0,
+          marginBottomSum: 0,
+          marginTopSum: 0,
+          samples: 0,
+          seenKeys: new Set(),
+          unitSum: 0,
+        };
+        buckets.set(key, acc);
+      }
+      if (acc.frozen) return;
+      if (sample.blockKey !== undefined) {
+        if (acc.seenKeys.has(sample.blockKey)) return;
+        acc.seenKeys.add(sample.blockKey);
+      }
+      acc.unitSum += Math.max(0, sample.weightedUnits);
+      acc.lineSumAdj += Math.max(0.5, sample.lineCount - 0.5);
+      acc.lineHeightSum += sample.heightPx / sample.lineCount;
+      acc.marginTopSum += Math.max(0, sample.marginTopPx);
+      acc.marginBottomSum += Math.max(0, sample.marginBottomPx);
+      acc.samples += 1;
+      ver += 1;
+      if (acc.samples >= FREEZE_BUCKET_SAMPLES) acc.frozen = true;
+    },
+    reset: () => {
+      buckets.clear();
+      ver += 1;
+    },
+    resolve: (blockType, widthBucket) => {
+      const acc = buckets.get(`${blockType}:${widthBucket}`);
+      if (!acc || acc.samples === 0 || acc.lineSumAdj <= 0) return undefined;
+      return {
+        charsPerLine: Math.max(8, acc.unitSum / acc.lineSumAdj),
+        lineHeightPx: Math.max(12, acc.lineHeightSum / acc.samples),
+        marginBottomPx: acc.marginBottomSum / acc.samples,
+        marginTopPx: acc.marginTopSum / acc.samples,
+      };
+    },
+    version: () => ver,
+  };
+}
+
+/** Reads pagination flow hints directly from an AST block node (works for unmounted blocks). */
+export function readAstBlockFlowHints(node: Descendant): BlockFlowHints {
+  if (!isElementNode(node)) return {};
+  const rec = node as Readonly<Record<string, unknown>>;
+  const isHeading =
+    node.type === 'heading' ||
+    (node.type.length === 2 &&
+      node.type.startsWith('h') &&
+      node.type[1] >= '1' &&
+      node.type[1] <= '6');
+  return {
+    ...(rec.keepLinesTogether === true ? { keepLinesTogether: true } : {}),
+    ...(rec.keepWithNext === true || (isHeading && rec.keepWithNext !== false)
+      ? { keepWithNext: true }
+      : {}),
+    ...(rec.pageBreakAfter === true ? { pageBreakAfter: true } : {}),
+    ...(rec.pageBreakBefore === true || node.type === 'page_break'
+      ? { pageBreakBefore: true }
+      : {}),
+    ...(rec.widowControl === false ? { widowControl: false } : {}),
+  };
+}
+
+interface CachedBlockEstimate {
+  readonly cal: BlockHeightCalibrator | undefined;
+  readonly calRev: number;
+  readonly result: EstimatedBlockMetrics;
+  readonly widthKey: string;
+}
+
+const NODE_ESTIMATE_CACHE = new WeakMap<object, CachedBlockEstimate>();
+
+/** Estimates natural height, splittability, line pitch, and AST flow hints for an unmounted block. */
+export function estimateBlockMetrics(
+  node: Descendant,
+  ctx: EstimateBlockContext,
+  calibrator?: BlockHeightCalibrator
+): EstimatedBlockMetrics {
+  const cols = Math.max(1, Math.floor(ctx.columnCount ?? 1));
+  const gap = Math.max(0, ctx.columnGapPx ?? 24);
+  const widthKey = `${ctx.contentWidthPx}|${cols}|${gap}|${ctx.baseFontSizePx ?? 16}|${ctx.baseLineHeightPx ?? 0}`;
+  const calRev = calibrator ? calibrator.version() : 0;
+  if (typeof node === 'object' && node !== null) {
+    const hit = NODE_ESTIMATE_CACHE.get(node);
+    if (
+      hit &&
+      hit.widthKey === widthKey &&
+      hit.cal === calibrator &&
+      hit.calRev === calRev
+    ) {
+      return hit.result;
+    }
+  }
+
+  const flowHints = readAstBlockFlowHints(node);
+  const blockType = isElementNode(node) ? node.type : 'p';
+  const colW = Math.max(80, (ctx.contentWidthPx - (cols - 1) * gap) / cols);
+  const widthBucket = Math.round(colW / 16);
+  const splittable =
+    !NON_SPLITTABLE_TYPES.has(blockType) && !flowHints.keepLinesTogether;
+  const cal = calibrator?.resolve(blockType, widthBucket);
+
+  let result: EstimatedBlockMetrics;
+  if (
+    cal &&
+    splittable &&
+    blockType !== 'code_block' &&
+    blockType !== 'code-block'
+  ) {
+    const units = measureWeightedTextUnits(getPlainText([node]));
+    const lines = Math.max(1, Math.ceil(units / cal.charsPerLine));
+    const height = Math.max(cal.lineHeightPx, lines * cal.lineHeightPx);
+    result = {
+      flowHints,
+      height,
+      marginBottom: cal.marginBottomPx,
+      marginTop: cal.marginTopPx,
+      splittable: lines > 1,
+      ...(lines > 1 ? { syntheticLineHeight: cal.lineHeightPx } : {}),
+    };
+  } else {
+    const height = estimateBlockHeight(node, ctx);
+    const baseFont = Math.max(8, ctx.baseFontSizePx ?? 16);
+    const baseLine = Math.max(12, ctx.baseLineHeightPx ?? baseFont * 1.5);
+    const canSplit = splittable && height > baseLine * 1.5;
+    result = {
+      flowHints,
+      height,
+      marginBottom: cal?.marginBottomPx ?? 0,
+      marginTop: cal?.marginTopPx ?? 0,
+      splittable: canSplit,
+      ...(canSplit
+        ? { syntheticLineHeight: cal?.lineHeightPx ?? baseLine }
+        : {}),
+    };
+  }
+  if (typeof node === 'object' && node !== null) {
+    NODE_ESTIMATE_CACHE.set(node, {
+      cal: calibrator,
+      calRev,
+      result,
+      widthKey,
+    });
+  }
+  return result;
 }

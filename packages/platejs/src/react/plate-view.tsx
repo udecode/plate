@@ -53,7 +53,6 @@ import {
   useEditorKit,
   usePlateEditableRef,
 } from './context';
-import { PaginationViewportBridgeContext } from './pagination-bridge';
 import {
   assignRef,
   type ChromeStateBridge,
@@ -553,7 +552,6 @@ function PlateSurface({
     widgetConfigs,
     widgets,
   } = props;
-  const isPaged = overlay?.isPagedVirtualized ?? false;
   const ctxInspect = useContext(EditorInspectorContext);
   const inspect = props.inspect ?? ctxInspect;
   const hasPh = hasPhUi(props);
@@ -956,7 +954,6 @@ function PlateSurface({
           editor,
           el,
           getLiveMap,
-          isPaged,
           liveRef,
           normViewRoot,
           onCleanup,
@@ -1090,7 +1087,6 @@ function PlateSurface({
         domSpec: mountDomSpec,
         foreignSurfaces,
         inspect,
-        ...hostExt?.pagedMountOpts,
         nestedRoots:
           curP().nestedRoots &&
           ((ctx) =>
@@ -1235,7 +1231,6 @@ function PlateSurface({
       inspect,
       internalEditableRef,
       isComposingRef,
-      isPaged,
       markHostStore,
       native?.hooks,
       overlayHost,
@@ -1515,9 +1510,8 @@ function PlateSurface({
     dangerouslySetInnerHTML: frozenHtml,
     'data-editor': 'true',
     'data-editor-focused': String(isFocused),
-    [CLEANUP_ATTRS[1]]: isPaged ? 'true' : undefined,
     'data-editor-root': root ?? 'main',
-    [CLEANUP_ATTRS[0]]: effectiveVirtualize && !isPaged ? 'true' : undefined,
+    [CLEANUP_ATTRS[0]]: effectiveVirtualize ? 'true' : undefined,
     'data-placeholder': hasPh ? undefined : placeholder,
     'data-readonly': roAttr,
     ref: editableRefCallback,
@@ -1600,10 +1594,6 @@ function PlateSurface({
     ...(chromeState?.[2] ?? []),
     wrapProviders(
       [
-        (isNestedContentRoot || isPaged) && [
-          PaginationViewportBridgeContext.Provider,
-          null,
-        ],
         [EditorReadOnlyContext.Provider, effectiveRo],
         (effectiveRo || hasPortals) && [
           PortalReadOnlyContext.Provider,

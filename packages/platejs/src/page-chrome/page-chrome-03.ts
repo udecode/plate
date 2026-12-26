@@ -1054,7 +1054,8 @@ export function compilePageChromeBrowserPrintCss(
     }
   }
 
-  const counterOffset = startAt - 1;
+  const safeStartAt = Number.isFinite(startAt) ? Math.floor(startAt) : 1;
+  const counterOffset = safeStartAt - 1;
   if (counterOffset !== 0) {
     rules.push(
       `body, [data-slot="page-chrome-content"], [data-slot="page-chrome-static"] { counter-reset: page ${counterOffset}; }`
@@ -1064,9 +1065,10 @@ export function compilePageChromeBrowserPrintCss(
   if (settings.sections && settings.sections.length > 1) {
     for (let s = 1; s < settings.sections.length; s += 1) {
       const secStartAt = settings.sections[s]?.pageNumbering?.startAt;
-      if (secStartAt !== undefined) {
+      if (secStartAt !== undefined && Number.isFinite(secStartAt)) {
+        const secOffset = Math.floor(secStartAt) - 1;
         rules.push(
-          `[data-editor-page-section="${s}"], [data-section-index="${s}"], [data-section-break-index="${s}"] { counter-reset: page ${secStartAt - 1}; }`
+          `[data-editor-page-section="${s}"]:not([data-editor-page-section="${s}"] ~ [data-editor-page-section="${s}"]), [data-section-index="${s}"]:not([data-section-index="${s}"] ~ [data-section-index="${s}"]), [data-section-break-index="${s}"] { counter-reset: page ${secOffset}; }`
         );
       }
     }

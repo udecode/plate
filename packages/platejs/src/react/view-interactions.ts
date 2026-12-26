@@ -116,7 +116,6 @@ export function attachViewInteractions({
   editor,
   el,
   getLiveMap,
-  isPaged,
   liveRef,
   normViewRoot,
   onCleanup,
@@ -140,7 +139,6 @@ export function attachViewInteractions({
   readonly editor: Editor;
   readonly el: HTMLDivElement;
   readonly getLiveMap: () => any;
-  readonly isPaged: boolean;
   readonly liveRef: React.RefObject<any>;
   readonly normViewRoot: string | undefined;
   readonly onCleanup: (fn: () => void) => void;
@@ -210,11 +208,7 @@ export function attachViewInteractions({
     const getNsf = () =>
       resolveNodeSelectionFocusElement(propsRef.current.nodeSelectionFocus);
     const hasExtReveal = () =>
-      Boolean(
-        hbr?.entries.size ||
-        propsRef.current.viewport ||
-        overlaysHost?.isPagedVirtualizedRef?.current
-      );
+      Boolean(hbr?.entries.size || propsRef.current.viewport);
     const boundaryRt =
       propsRef.current.boundaryController && hbr
         ? propsRef.current.boundaryController({
@@ -226,17 +220,10 @@ export function attachViewInteractions({
             getLiveWidgetMap: getLiveMap,
             handle: mountedHandle,
             hiddenBoundaryRegistry: hbr,
-            isPagedVirtualized: isPaged,
             mountedHandle,
             onCleanup: (fn: () => void) => localCleanups.push(fn),
             overlaysHost,
             ownDomHostPortRef: ownPortRef,
-            pagedWidgetPinsRef: overlaysHost?.pagedWidgetPinsRef ?? {
-              current: new Set<number>(),
-            },
-            paginationBridgeRef: overlaysHost?.paginationBridgeRef ?? {
-              current: null,
-            },
             resolvedScrollContainer: resolvedScroll,
           })
         : null;
@@ -492,7 +479,6 @@ export function attachViewInteractions({
     },
     onCommit: (commit: Commit) => inner?.onCommit(commit),
     onCompositionEnd: () => liveRef.current.o?.onCompositionEnd(hostState),
-    pagedMountOpts: overlaysHost?.pagedMountOpts,
     sharedCtx,
     sync,
     syncInjects: (k?: boolean) => inner?.syncInjects?.(k),

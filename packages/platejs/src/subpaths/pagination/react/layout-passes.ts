@@ -4,19 +4,20 @@ import type { Editor } from '../../../core';
 import { blockAt, blockCount, nodeKey } from '../../../core';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
 import { getToroidalPlacerHost } from '../../../dom/fragments';
-import type {
-  PageInsertionBudget,
-  PageLayoutSnapshot,
-  PageSettings,
-  ResolvedPageMetrics,
+import {
+  type PageInsertionBudget,
+  type PageLayoutSnapshot,
+  type PageSettings,
+  type ResolvedPageMetrics,
+  resolveSectionPageMetrics,
 } from '../../../pagination';
 import {
   type BlockHeightCalibrator,
   createBlockHeightCalibrator,
   estimateBlockMetrics,
+  measureWeightedTextUnits,
   readAstBlockFlowHints,
-} from '../../../pagination/calibrator';
-import { measureWeightedTextUnits } from '../../../pagination/estimate';
+} from '../../../pagination/estimate';
 import {
   blockFlowFlags,
   buildInitialPageLayoutSnapshot,
@@ -28,7 +29,6 @@ import {
 } from '../../../pagination/layout-adapter';
 import { resolveBlockSectionIndex } from '../../../pagination/page-settings';
 import type { FlowLineBreakPlan } from '../../../pagination/solver';
-import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import {
   collectDirectBlocks,
   findOwnedTable,
@@ -50,6 +50,7 @@ import { createSolverBlockPlacer } from './placer';
 import type { InstanceGapSheet } from './stylesheets';
 import {
   measureTableMeta,
+  resolveTableDomForBlock,
   syncTableCellSplits,
   type TableHeaderMirrorManager,
   type TableRowGapManager,
@@ -186,11 +187,27 @@ const isLineSplittableEl = (
     el.textContent?.trim().length
   );
 
-function findCheckpointBefore(state: PageSliceState | null, blockIdx: number) {
+function findCheckpointBefore(
+  state: PageSliceState | null,
+  blockIdx: number,
+  items?: readonly FlowBlockItem[]
+) {
   const cps = state?.solverResult?.checkpoints;
   if (!cps) return undefined;
   for (let c = cps.length - 1; c >= 0; c -= 1) {
-    if (cps[c].blockIndex < blockIdx) return cps[c];
+    const cp = cps[c];
+    if (cp.blockIndex >= blockIdx) continue;
+    if (items) {
+      let allSticky = true;
+      for (let j = cp.blockIndex; j < blockIdx; j += 1) {
+        if (!items[j]?.keepWithNext) {
+          allSticky = false;
+          break;
+        }
+      }
+      if (allSticky) continue;
+    }
+    return cp;
   }
   return undefined;
 }
@@ -267,7 +284,7 @@ function solveWithLazyLineProbing(params: {
   ) {
     let minDirty = Number.POSITIVE_INFINITY;
     for (const d of dirtySet) if (d < minDirty) minDirty = d;
-    resumeCp = findCheckpointBefore(prevState, minDirty);
+    resumeCp = findCheckpointBefore(prevState, minDirty, items);
     if (resumeCp) resumePrev = prevState.solverResult;
   }
 
@@ -293,7 +310,7 @@ function solveWithLazyLineProbing(params: {
       overscanY
     : Number.POSITIVE_INFINITY;
 
-  const effectiveMaxRounds = windowProbing ? Math.max(maxRounds, 8) : maxRounds;
+  const effectiveMaxRounds = Math.min(2, Math.max(1, maxRounds));
   const attempted = new Set<number>();
   for (let round = 0; round < effectiveMaxRounds; round += 1) {
     const toProbe: number[] = [];
@@ -310,7 +327,11 @@ function solveWithLazyLineProbing(params: {
         continue;
       }
       const pl = placements[i];
+      const hasSyntheticBreak = Boolean(
+        pl?.lineBreaks.some((lb) => lb.synthetic)
+      );
       const needsProbe =
+        hasSyntheticBreak ||
         state.breaksByKey.has(item.key) ||
         item.height > metrics.contentHeight + 0.5 ||
         (i > 0 &&
@@ -321,7 +342,12 @@ function solveWithLazyLineProbing(params: {
       if (windowProbing && !dirtySet?.has(i)) {
         const top = state.blockTops[i] ?? 0;
         const bottom = top + (state.heights[i] ?? 0);
-        if (bottom < visStartY || top > visEndY) continue;
+        const prevBottom =
+          i > 0
+            ? (state.blockTops[i - 1] ?? 0) + (state.heights[i - 1] ?? 0)
+            : top;
+        const spanTop = Math.min(top, prevBottom);
+        if (bottom < visStartY || spanTop > visEndY) continue;
       }
       if (!isLineSplittableEl(resolveBlockEl(i), item)) continue;
       toProbe.push(i);
@@ -334,7 +360,10 @@ function solveWithLazyLineProbing(params: {
       attempted.add(idx);
       const el = resolveBlockEl(idx);
       const item = items[idx];
-      const probed = el ? probeBlockLineMetrics(el, zoom) : null;
+      const needOffsets = Boolean(item.footnotes?.length);
+      const probed = el
+        ? probeBlockLineMetrics(el, zoom, { needOffsets })
+        : null;
       if (!probed || probed.lines.length < 2) {
         if (el) {
           probedLines.set(item.key, {
@@ -359,7 +388,7 @@ function solveWithLazyLineProbing(params: {
     }
     if (lastProbed < 0) break;
 
-    const roundCp = findCheckpointBefore(state, firstProbed);
+    const roundCp = findCheckpointBefore(state, firstProbed, items);
     state = solveLayoutToSliceState(items, metrics, {
       ...(budget ? { budget } : {}),
       dirtyEndBlockIndex: Math.max(dirtyEndBlockIndex ?? -1, lastProbed),
@@ -378,6 +407,13 @@ function solveWithLazyLineProbing(params: {
       probed: ProbedBlockLines;
     }>
   >();
+  const retainedBreakPlans = new Map<
+    string,
+    Readonly<{
+      breaks: readonly FlowLineBreakPlan[];
+      probed: ProbedBlockLines;
+    }>
+  >();
   for (const pl of state.solverResult?.placements ?? []) {
     if (pl.lineBreaks.length === 0) continue;
     const el = resolveBlockEl(pl.blockIndex);
@@ -388,9 +424,14 @@ function solveWithLazyLineProbing(params: {
         breaks: pl.lineBreaks,
         probed: cached.probed,
       });
+    } else if (!el && cached?.probed) {
+      retainedBreakPlans.set(pl.key, {
+        breaks: pl.lineBreaks,
+        probed: cached.probed,
+      });
     }
   }
-  return { exclusions, state };
+  return { exclusions, retainedBreakPlans, state };
 }
 
 function buildBreakMaps(
@@ -417,25 +458,53 @@ function syncMultiColAndSectionAttrs(
   state: PageSliceState,
   resolveEl: (index: number) => HTMLElement | undefined,
   hasSections: boolean,
-  isToroidal: boolean
+  isToroidal: boolean,
+  settings: PageSettings,
+  pageGap: number
 ): void {
   const sr = state.solverResult;
   if (!sr) return;
   const { pages } = sr;
   const hasMultiCol = pages.some((p) => p.columnCount > 1);
+  const perSectionCols =
+    hasSections && !editable.hasAttribute('data-editor-col-width');
   if (!hasMultiCol && !hasSections) {
     for (const prev of editable.querySelectorAll<HTMLElement>(
-      '[data-editor-page-col="true"], [data-editor-page-section]'
+      '[data-editor-page-col="true"], [data-editor-page-section], [data-editor-sec-col-width="true"]'
     )) {
       prev.removeAttribute('data-editor-page-col');
       prev.removeAttribute('data-editor-page-section');
+      prev.removeAttribute('data-editor-sec-col-width');
       setRuntimeStyle(prev, 'pagination', {
         '--editor-col-left': null,
         '--editor-col-top': null,
         '--editor-col-width': null,
+        '--editor-sec-col-width': null,
       });
     }
     return;
+  }
+  const secColWidths = perSectionCols ? new Map<number, number>() : null;
+  if (secColWidths && settings.sections) {
+    for (let s = 0; s < settings.sections.length; s += 1) {
+      const cols = Math.max(
+        1,
+        settings.sections[s]?.columns?.count ?? settings.columns?.count ?? 1
+      );
+      if (cols > 1) {
+        const sm = resolveSectionPageMetrics(settings, s, pageGap);
+        const gap = Math.max(
+          0,
+          settings.sections[s]?.columns?.spacePx ??
+            settings.columns?.spacePx ??
+            24
+        );
+        secColWidths.set(
+          s,
+          Math.max(1, (sm.contentWidth - (cols - 1) * gap) / cols)
+        );
+      }
+    }
   }
   for (const pl of sr.placements) {
     const el = resolveEl(pl.blockIndex);
@@ -444,6 +513,16 @@ function syncMultiColAndSectionAttrs(
       const secStr = String(pl.sectionIndex);
       if (el.getAttribute('data-editor-page-section') !== secStr) {
         el.setAttribute('data-editor-page-section', secStr);
+      }
+      const secColW = secColWidths?.get(pl.sectionIndex);
+      if (secColW !== undefined) {
+        el.setAttribute('data-editor-sec-col-width', 'true');
+        setRuntimeStyle(el, 'pagination', {
+          '--editor-sec-col-width': `${secColW}px`,
+        });
+      } else if (el.hasAttribute('data-editor-sec-col-width')) {
+        el.removeAttribute('data-editor-sec-col-width');
+        setRuntimeStyle(el, 'pagination', { '--editor-sec-col-width': null });
       }
     } else if (el.hasAttribute('data-editor-page-section')) {
       el.removeAttribute('data-editor-page-section');
@@ -476,19 +555,30 @@ function syncColumnWidthMeasurementAttr(
   settings: PageSettings,
   metrics: ResolvedPageMetrics
 ): void {
-  const cols = Math.max(
+  const secs = settings.sections;
+  const firstCols = Math.max(
     1,
-    settings.sections?.[0]?.columns?.count ?? settings.columns?.count ?? 1
+    secs?.[0]?.columns?.count ?? settings.columns?.count ?? 1
   );
-  if (cols > 1) {
+  const hasMixedSections = Boolean(
+    secs &&
+    secs.length > 1 &&
+    secs.some(
+      (s) =>
+        Math.max(1, s?.columns?.count ?? settings.columns?.count ?? 1) !==
+        firstCols
+    )
+  );
+  if (!hasMixedSections && firstCols > 1) {
     const gap = Math.max(
       0,
-      settings.sections?.[0]?.columns?.spacePx ??
-        settings.columns?.spacePx ??
-        24
+      secs?.[0]?.columns?.spacePx ?? settings.columns?.spacePx ?? 24
     );
-    const colW = Math.max(1, (metrics.contentWidth - (cols - 1) * gap) / cols);
-    editable.setAttribute('data-editor-col-width', String(cols));
+    const colW = Math.max(
+      1,
+      (metrics.contentWidth - (firstCols - 1) * gap) / firstCols
+    );
+    editable.setAttribute('data-editor-col-width', String(firstCols));
     setRuntimeStyle(editable, 'pagination', {
       '--editor-col-width-default': `${colW}px`,
     });
@@ -519,12 +609,13 @@ function measureNaturalBlockHeight(
   rect: DOMRect | undefined,
   zoom: number,
   fragmentPort: FragmentPortRuntime,
-  probedLines: Map<string, CachedProbedBlock>
+  probedLines: Map<string, CachedProbedBlock>,
+  needOffsets = false
 ): Readonly<{ height: number; probed: ProbedBlockLines | null }> {
   const hasExcl = fragmentPort.getTotalBreakHeight(key) > 0;
   const cached = probedLines.get(key);
   if (hasExcl || cached?.probed) {
-    const probed = probeBlockLineMetrics(el, zoom);
+    const probed = probeBlockLineMetrics(el, zoom, { needOffsets });
     if (probed) {
       probedLines.set(key, { naturalHeight: probed.naturalHeight, probed });
       return { height: probed.naturalHeight, probed };
@@ -592,29 +683,6 @@ function publishEmptyLayoutState(
   ctx.publish(ctx.editable, snapshot, introspector);
 }
 
-function findMountedVirtualizedEl(
-  editable: HTMLElement,
-  idx: number,
-  key: string
-): HTMLElement | undefined {
-  for (const ch of Array.from(editable.children)) {
-    if (
-      !(ch instanceof HTMLElement) ||
-      ch.hasAttribute('data-editor-root-chrome-ignore') ||
-      isVirtualSpacerElement(ch)
-    ) {
-      continue;
-    }
-    const bi = (ch as { readonly __edBlockIdx?: number }).__edBlockIdx;
-    if (bi === idx) return ch;
-    const ka =
-      ch.getAttribute('data-editor-node-key') ??
-      ch.getAttribute('data-widget-key');
-    if (ka === key) return ch;
-  }
-  return undefined;
-}
-
 function matchesExpectedBlockHeight(
   el: HTMLElement,
   idx: number,
@@ -624,6 +692,9 @@ function matchesExpectedBlockHeight(
   prev: PageSliceState
 ): boolean {
   const breakH = fragmentPort.getTotalBreakHeight(key);
+  if (breakH === 0 && prev.solverResult?.placements[idx]?.lineBreaks.length) {
+    return false;
+  }
   if (breakH > 0) {
     const prevPl = prev.solverResult?.placements[idx];
     if (
@@ -648,13 +719,15 @@ export function tryWarmVirtualizedBlockFastPath(
   zoom: number
 ): boolean {
   if (!editor || dirtyIndices.length !== 1) return false;
+  const toroidalHost = getToroidalPlacerHost(editable);
+  if (!toroidalHost) return false;
   const activeRoot = editable.getAttribute('data-editor-root') || 'main';
   const normRoot = activeRoot === 'main' ? undefined : activeRoot;
   if (blockCount(editor, normRoot) !== prev.keys.length) return false;
   const idx = dirtyIndices[0];
   if (idx === undefined || idx < 0 || idx >= prev.keys.length) return false;
   const key = prev.keys[idx] ?? '';
-  const el = findMountedVirtualizedEl(editable, idx, key);
+  const el = toroidalHost.getMountedSlot?.(idx) ?? undefined;
   if (
     !el ||
     blockFlowFlags(readBlockFlowHints(el)) !== (prev.flowFlags[idx] ?? 0) ||
@@ -790,18 +863,18 @@ export function tryWarmSingleBlockFastPath(
 
 export function trySparseIncrementalLayoutPass(
   ctx: LayoutPassContext,
-  virtualizedChild: VirtualizedPaginationChildConfig | null,
   editableRect: DOMRect,
   zoom: number,
   prev: PageSliceState,
-  dirtyIndices: readonly number[]
+  dirtyIndices: readonly number[],
+  preserveAnchor = false
 ): boolean {
   const { editable, editor, fragmentPort, metrics, probedLinesRef, settings } =
     ctx;
+  const toroidalHost = editor ? getToroidalPlacerHost(editable) : null;
   const isVirtualized = Boolean(
-    virtualizedChild && !virtualizedChild.printing && editor
+    toroidalHost && !toroidalHost.isPrinting?.() && editor
   );
-  const toroidalHost = isVirtualized ? getToroidalPlacerHost(editable) : null;
   if (isVirtualized && !toroidalHost) return false;
   const activeRoot = editable.getAttribute('data-editor-root') || 'main';
   const normRoot = activeRoot === 'main' ? undefined : activeRoot;
@@ -827,40 +900,10 @@ export function trySparseIncrementalLayoutPass(
     }
   }
 
-  const mountedVirtByIdx = isVirtualized
-    ? new Map<number, HTMLElement>()
-    : null;
-  if (mountedVirtByIdx) {
-    for (const ch of Array.from(editable.children)) {
-      if (
-        !(ch instanceof HTMLElement) ||
-        ch.hasAttribute('data-editor-root-chrome-ignore') ||
-        isVirtualSpacerElement(ch)
-      ) {
-        continue;
-      }
-      const ka =
-        ch.getAttribute('data-editor-node-key') ??
-        ch.getAttribute('data-widget-key');
-      const bi = (ch as { readonly __edBlockIdx?: number }).__edBlockIdx;
-      let idx = ka !== null ? (indexByKey.get(ka) ?? -1) : -1;
-      if (idx < 0 || idx >= totalCount) {
-        idx =
-          typeof bi === 'number' &&
-          Number.isInteger(bi) &&
-          bi >= 0 &&
-          bi < totalCount
-            ? bi
-            : Number.parseInt(ch.getAttribute('data-index') ?? '-1', 10);
-      }
-      if (Number.isInteger(idx) && idx >= 0 && idx < totalCount) {
-        mountedVirtByIdx.set(idx, ch);
-      }
-    }
-  }
-
   const resolveElByIdx = (idx: number): HTMLElement | undefined => {
-    if (mountedVirtByIdx) return mountedVirtByIdx.get(idx);
+    if (isVirtualized && toroidalHost) {
+      return toroidalHost.getMountedSlot?.(idx) ?? undefined;
+    }
     const ch = editable.children[idx];
     return ch instanceof HTMLElement ? ch : undefined;
   };
@@ -904,7 +947,8 @@ export function trySparseIncrementalLayoutPass(
         rect,
         zoom,
         fragmentPort,
-        probedLinesRef.current
+        probedLinesRef.current,
+        Boolean(ctx.flowSnapshotRef.current?.blockFootnotes.get(key)?.length)
       );
       freshMeasured.set(idx, md);
       if (isVirtualized && md.height > 0) {
@@ -1008,7 +1052,11 @@ export function trySparseIncrementalLayoutPass(
   }
 
   const resolveByKeyAndIdx = (_k: string, idx: number) => resolveElByIdx(idx);
-  const { exclusions, state: nextState } = solveWithLazyLineProbing({
+  const {
+    exclusions,
+    retainedBreakPlans,
+    state: nextState,
+  } = solveWithLazyLineProbing({
     budget: ctx.budgetRef.current,
     dirtyEndBlockIndex: maxDirty,
     dirtySet,
@@ -1031,6 +1079,7 @@ export function trySparseIncrementalLayoutPass(
     extractSolvedTableBreaks(
       nextState.solverResult,
       tableMetaByIndex,
+      (idx) => resolveTableDomForBlock(resolveElByIdx(idx)),
       nextTableBreaks,
       desiredTableMirrors
     );
@@ -1038,7 +1087,7 @@ export function trySparseIncrementalLayoutPass(
 
   ctx.sliceStateRef.current = nextState;
   ctx.applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
-  fragmentPort.applyExclusions(exclusions);
+  fragmentPort.applyExclusions(exclusions, retainedBreakPlans);
 
   if (toroidalHost) {
     ctx.gapSheet.syncBreaks(ctx.pagedId, new Map(), () => undefined, new Map());
@@ -1049,7 +1098,9 @@ export function trySparseIncrementalLayoutPass(
       editable.setAttribute('data-editor-paged-placer', 'true');
     }
     if (nextState.solverResult) {
-      toroidalHost.setPlacer(createSolverBlockPlacer(nextState.solverResult));
+      toroidalHost.setPlacer(createSolverBlockPlacer(nextState.solverResult), {
+        preserveAnchor,
+      });
     }
   } else {
     const { breakIndexByKey, breakMargins } = buildBreakMaps(nextState);
@@ -1070,13 +1121,21 @@ export function trySparseIncrementalLayoutPass(
     tableMetaByIndex.size > 0
       ? ctx.headerMirrorManager.sync(desiredTableMirrors)
       : false;
-  syncTableCellSplits(editable, nextState.solverResult, tableMetaByIndex);
+  syncTableCellSplits(
+    editable,
+    nextState.solverResult,
+    tableMetaByIndex,
+    resolveElByIdx,
+    zoom
+  );
   syncMultiColAndSectionAttrs(
     editable,
     nextState,
     resolveElByIdx,
     hasSections,
-    Boolean(toroidalHost)
+    Boolean(toroidalHost),
+    settings,
+    ctx.pageGap
   );
 
   if (!toroidalHost) {
@@ -1106,11 +1165,11 @@ export function trySparseIncrementalLayoutPass(
 /** Unified full layout pass handling both mounted and Toroidal-virtualized hosts. */
 export function runUnifiedLayoutPass(
   ctx: LayoutPassContext,
-  virtualizedChild: VirtualizedPaginationChildConfig | null,
   editableRect: DOMRect,
   zoom: number,
   prev: PageSliceState | null,
-  activeFlow: NormalizedFlowSnapshot | null
+  activeFlow: NormalizedFlowSnapshot | null,
+  preserveAnchor = false
 ): void {
   const {
     editable,
@@ -1121,20 +1180,20 @@ export function runUnifiedLayoutPass(
     settings,
     win,
   } = ctx;
+  const toroidalHost = editor ? getToroidalPlacerHost(editable) : null;
   const isVirtualized = Boolean(
-    virtualizedChild && !virtualizedChild.printing && editor
+    toroidalHost && !toroidalHost.isPrinting?.() && editor
   );
-  const toroidalHost = isVirtualized ? getToroidalPlacerHost(editable) : null;
   const activeRoot = editable.getAttribute('data-editor-root') || 'main';
   const normRoot = activeRoot === 'main' ? undefined : activeRoot;
 
-  const {
-    blockByKey: directByKey,
-    elements,
-    keys: directKeys,
-  } = collectDirectBlocks(editable);
-  ctx.hasChromeChildrenRef.current =
-    elements.length !== editable.children.length;
+  const direct = isVirtualized ? null : collectDirectBlocks(editable);
+  const elements = direct?.elements ?? [];
+  const directKeys = direct?.keys ?? [];
+  const directByKey = direct?.blockByKey ?? new Map<string, HTMLElement>();
+  ctx.hasChromeChildrenRef.current = isVirtualized
+    ? false
+    : elements.length !== editable.children.length;
 
   const totalCount =
     isVirtualized && editor ? blockCount(editor, normRoot) : elements.length;
@@ -1153,32 +1212,21 @@ export function runUnifiedLayoutPass(
   const mountedIndexSet = new Set<number>();
   const blockByKey = new Map<string, HTMLElement>();
 
-  if (isVirtualized && editor) {
+  if (isVirtualized && editor && toroidalHost) {
     for (let i = 0; i < totalCount; i += 1) {
       const k = nodeKey(editor, [i], normRoot);
       const ks = k != null ? String(k) : String(i);
       allKeys[i] = ks;
       nextIndexMap.set(ks, i);
     }
-    for (const el of elements) {
-      const ka =
-        el.getAttribute('data-editor-node-key') ??
-        el.getAttribute('data-widget-key');
-      const bi = (el as { readonly __edBlockIdx?: number }).__edBlockIdx;
-      let idx = ka !== null ? (nextIndexMap.get(ka) ?? -1) : -1;
-      if (idx < 0 || idx >= totalCount) {
-        idx =
-          typeof bi === 'number' &&
-          Number.isInteger(bi) &&
-          bi >= 0 &&
-          bi < totalCount
-            ? bi
-            : Number.parseInt(el.getAttribute('data-index') ?? '-1', 10);
+    const mountedSlots = toroidalHost.getMountedSlots?.();
+    if (mountedSlots) {
+      for (const [idx, el] of mountedSlots) {
+        if (idx < 0 || idx >= totalCount) continue;
+        mountedByIndex.set(idx, el);
+        mountedIndexSet.add(idx);
+        blockByKey.set(allKeys[idx], el);
       }
-      if (!Number.isInteger(idx) || idx < 0 || idx >= totalCount) continue;
-      mountedByIndex.set(idx, el);
-      mountedIndexSet.add(idx);
-      blockByKey.set(allKeys[idx], el);
     }
   } else {
     for (let i = 0; i < totalCount; i += 1) {
@@ -1213,19 +1261,25 @@ export function runUnifiedLayoutPass(
       rect,
       zoom,
       fragmentPort,
-      probedLinesRef.current
+      probedLinesRef.current,
+      Boolean(activeFlow?.blockFootnotes.get(key)?.length)
     );
     measuredData.set(idx, md);
     if (isVirtualized) {
       if (md.height > 0) measuredHeights.set(key, md.height);
-      if (!blockMargins.has(key) && win?.getComputedStyle) {
-        const cs = win.getComputedStyle(el);
-        blockMargins.set(key, {
-          marginBottom: Number.parseFloat(cs.marginBottom) || 0,
-          marginTop: el.hasAttribute('data-editor-page-gap')
-            ? (blockMargins.get(key)?.marginTop ?? 0)
-            : Number.parseFloat(cs.marginTop) || 0,
-        });
+      if (!blockMargins.has(key)) {
+        const tm = toroidalHost?.getBlockMargins?.(idx);
+        if (tm) {
+          blockMargins.set(key, tm);
+        } else if (win?.getComputedStyle && !toroidalHost) {
+          const cs = win.getComputedStyle(el);
+          blockMargins.set(key, {
+            marginBottom: Number.parseFloat(cs.marginBottom) || 0,
+            marginTop: el.hasAttribute('data-editor-page-gap')
+              ? (blockMargins.get(key)?.marginTop ?? 0)
+              : Number.parseFloat(cs.marginTop) || 0,
+          });
+        }
       }
     }
   }
@@ -1276,17 +1330,25 @@ export function runUnifiedLayoutPass(
   const hasSections = Boolean(
     settings.sections && settings.sections.length > 1
   );
-  const estCtx = { contentWidthPx: metrics.contentWidth };
+  const colCount = Math.max(1, settings.columns?.count ?? 1);
+  const colGap = Math.max(0, settings.columns?.spacePx ?? 24);
+  const estCtx = {
+    columnCount: colCount,
+    columnGapPx: colGap,
+    contentWidthPx: metrics.contentWidth,
+  };
+  const colW = Math.max(
+    80,
+    (metrics.contentWidth - (colCount - 1) * colGap) / colCount
+  );
   const calibrator = isVirtualized
-    ? getCalibratorForEditable(editable, metrics.contentWidth)
+    ? getCalibratorForEditable(editable, colW)
     : undefined;
-  if (calibrator && !calibrator.isFrozen() && editor) {
-    const widthBucket = Math.round(metrics.contentWidth / 16);
+  if (calibrator && editor) {
+    const widthBucket = Math.round(colW / 16);
     for (const [idx, el] of mountedByIndex) {
-      if (calibrator.isFrozen()) break;
       const md = measuredData.get(idx);
-      const lineCount = md?.probed?.lines.length ?? 0;
-      if (!md || lineCount < 2 || tableMetaByIndex.has(idx)) continue;
+      if (!md || tableMetaByIndex.has(idx)) continue;
       const node = blockAt(editor, idx, normRoot);
       const blockType =
         node &&
@@ -1295,8 +1357,22 @@ export function runUnifiedLayoutPass(
         typeof node.type === 'string'
           ? node.type
           : el.tagName.toLowerCase();
-      const bm = blockMargins.get(allKeys[idx]);
+      if (calibrator.isBucketFrozen(blockType, widthBucket)) continue;
+      let lineCount = md.probed?.lines.length ?? 0;
+      if (lineCount < 2 && win && typeof win.getComputedStyle === 'function') {
+        const cs = win.getComputedStyle(el);
+        const lh =
+          Number.parseFloat(cs.lineHeight) ||
+          (Number.parseFloat(cs.fontSize) || 16) * 1.45;
+        if (lh >= 8 && md.height >= lh * 1.6) {
+          lineCount = Math.round(md.height / lh);
+        }
+      }
+      if (lineCount < 2) continue;
+      const bm =
+        blockMargins.get(allKeys[idx]) ?? toroidalHost?.getBlockMargins?.(idx);
       calibrator.observe({
+        blockKey: allKeys[idx],
         blockType,
         heightPx: md.height,
         lineCount,
@@ -1308,6 +1384,21 @@ export function runUnifiedLayoutPass(
     }
   }
   const items = new Array<FlowBlockItem>(totalCount);
+  let prevResolvedMarginBottom = 0;
+  const lineHeightByClass = new Map<string, number>();
+  const resolveMountedLineHeight = (el: HTMLElement): number | undefined => {
+    if (!win?.getComputedStyle) return undefined;
+    const ck = `${el.tagName}|${el.className}`;
+    const hit = lineHeightByClass.get(ck);
+    if (hit !== undefined) return hit > 0 ? hit : undefined;
+    const cs = win.getComputedStyle(el);
+    const lh =
+      Number.parseFloat(cs.lineHeight) ||
+      (Number.parseFloat(cs.fontSize) || 16) * 1.45;
+    const valid = Number.isFinite(lh) && lh >= 10 ? lh : 0;
+    lineHeightByClass.set(ck, valid);
+    return valid > 0 ? valid : undefined;
+  };
 
   for (let i = 0; i < totalCount; i += 1) {
     const key = allKeys[i];
@@ -1319,9 +1410,7 @@ export function runUnifiedLayoutPass(
 
     const blockNode = !el && editor ? blockAt(editor, i, normRoot) : undefined;
     const estMetrics =
-      blockNode &&
-      height === undefined &&
-      measuredHeights.get(key) === undefined
+      blockNode && !tableMeta
         ? estimateBlockMetrics(blockNode, estCtx, calibrator)
         : undefined;
 
@@ -1334,22 +1423,31 @@ export function runUnifiedLayoutPass(
         } else if (estMetrics) {
           ({ height } = estMetrics);
         } else if (editor) {
-          height = virtualizedChild?.estimatedBlockSize ?? 48;
+          height = 48;
         } else height = 0;
       }
     }
 
     const prevEl = i > 0 ? mountedByIndex.get(i - 1) : undefined;
     const prevRect = i > 0 ? mountedRects.get(i - 1) : undefined;
+    const isOutOfFlow =
+      isVirtualized ||
+      el?.getAttribute('data-editor-page-col') === 'true' ||
+      prevEl?.getAttribute('data-editor-page-col') === 'true';
+    const curMargins =
+      blockMargins.get(key) ?? toroidalHost?.getBlockMargins?.(i);
+    const curMarginTop = curMargins?.marginTop ?? estMetrics?.marginTop ?? 0;
+    const curMarginBottom =
+      curMargins?.marginBottom ?? estMetrics?.marginBottom ?? 0;
     const collapsedMarginTop =
       i === 0
-        ? rect
+        ? !isOutOfFlow && rect
           ? Math.max(
               0,
               (rect.top - editableRect.top) / zoom - metrics.margins.top
             )
-          : (blockMargins.get(key)?.marginTop ?? 0)
-        : el && rect && prevEl && prevRect
+          : curMarginTop
+        : !isOutOfFlow && el && rect && prevEl && prevRect
           ? resolveDirectBlockGap(
               ctx.breakMarginSigRef.current,
               key,
@@ -1358,10 +1456,8 @@ export function runUnifiedLayoutPass(
               (rect.top - prevRect.bottom) / zoom,
               prev
             ).collapsedMarginTop
-          : Math.max(
-              blockMargins.get(allKeys[i - 1] ?? '')?.marginBottom ?? 0,
-              blockMargins.get(key)?.marginTop ?? 0
-            );
+          : Math.max(prevResolvedMarginBottom, curMarginTop);
+    prevResolvedMarginBottom = curMarginBottom;
 
     const citations = activeFlow?.blockFootnotes.get(key);
     const baseHints = el
@@ -1371,8 +1467,24 @@ export function runUnifiedLayoutPass(
         : blockNode
           ? readAstBlockFlowHints(blockNode)
           : {};
+    const mergedHints = mergeHints(baseHints, activeFlow?.blockHints.get(key));
+    const mountedSyntheticLh =
+      !md?.probed &&
+      !tableMeta &&
+      !mergedHints.keepLinesTogether &&
+      el &&
+      height > 32 &&
+      el.getAttribute('data-editor-void') !== 'true' &&
+      el.getAttribute('data-void') !== 'true' &&
+      el.getAttribute('contenteditable') !== 'false' &&
+      el.tagName !== 'HR' &&
+      el.tagName !== 'TABLE'
+        ? resolveMountedLineHeight(el)
+        : undefined;
+    const canMountedSplit =
+      mountedSyntheticLh !== undefined && height > mountedSyntheticLh * 1.5;
     items[i] = {
-      ...mergeHints(baseHints, activeFlow?.blockHints.get(key)),
+      ...mergedHints,
       collapsedMarginTop,
       ...(md?.probed && !tableMeta
         ? {
@@ -1381,14 +1493,19 @@ export function runUnifiedLayoutPass(
             lines: md.probed.lines,
             splittable: true,
           }
-        : estMetrics?.splittable && !tableMeta
+        : canMountedSplit
           ? {
               splittable: true,
-              ...(estMetrics.syntheticLineHeight !== undefined
-                ? { syntheticLineHeight: estMetrics.syntheticLineHeight }
-                : {}),
+              syntheticLineHeight: mountedSyntheticLh,
             }
-          : {}),
+          : estMetrics?.splittable && !tableMeta
+            ? {
+                splittable: true,
+                ...(estMetrics.syntheticLineHeight !== undefined
+                  ? { syntheticLineHeight: estMetrics.syntheticLineHeight }
+                  : {}),
+              }
+            : {}),
       ...(tableMeta
         ? { table: tableMeta, trailingPadding: tableMeta.trailingPadding }
         : {}),
@@ -1413,7 +1530,11 @@ export function runUnifiedLayoutPass(
     };
   }
 
-  const { exclusions, state: nextState } = solveWithLazyLineProbing({
+  const {
+    exclusions,
+    retainedBreakPlans,
+    state: nextState,
+  } = solveWithLazyLineProbing({
     budget: ctx.budgetRef.current,
     indexByKey: nextIndexMap,
     items,
@@ -1433,6 +1554,7 @@ export function runUnifiedLayoutPass(
   extractSolvedTableBreaks(
     nextState.solverResult,
     tableMetaByIndex,
+    (idx) => resolveTableDomForBlock(mountedByIndex.get(idx)),
     nextTableBreaks,
     desiredTableMirrors
   );
@@ -1444,7 +1566,7 @@ export function runUnifiedLayoutPass(
     nextState.placedInsertionPages
   );
   ctx.applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
-  fragmentPort.applyExclusions(exclusions);
+  fragmentPort.applyExclusions(exclusions, retainedBreakPlans);
 
   if (toroidalHost) {
     ctx.gapSheet.syncBreaks(ctx.pagedId, new Map(), () => undefined, new Map());
@@ -1455,7 +1577,9 @@ export function runUnifiedLayoutPass(
       editable.setAttribute('data-editor-paged-placer', 'true');
     }
     if (nextState.solverResult) {
-      toroidalHost.setPlacer(createSolverBlockPlacer(nextState.solverResult));
+      toroidalHost.setPlacer(createSolverBlockPlacer(nextState.solverResult), {
+        preserveAnchor,
+      });
     }
   } else {
     editable.removeAttribute('data-editor-paged-placer');
@@ -1484,13 +1608,21 @@ export function runUnifiedLayoutPass(
     tableMetaByIndex.size > 0
       ? ctx.headerMirrorManager.sync(desiredTableMirrors)
       : (ctx.headerMirrorManager.clearAll(), false);
-  syncTableCellSplits(editable, nextState.solverResult, tableMetaByIndex);
+  syncTableCellSplits(
+    editable,
+    nextState.solverResult,
+    tableMetaByIndex,
+    (idx) => mountedByIndex.get(idx),
+    zoom
+  );
   syncMultiColAndSectionAttrs(
     editable,
     nextState,
     (idx) => mountedByIndex.get(idx),
     hasSections,
-    Boolean(toroidalHost)
+    Boolean(toroidalHost),
+    settings,
+    ctx.pageGap
   );
 
   if (!toroidalHost) {

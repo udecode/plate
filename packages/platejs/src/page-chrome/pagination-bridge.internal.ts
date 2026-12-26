@@ -16,6 +16,7 @@ export {
   resolvePageMetrics,
   resolvePageNumberDisplay,
   resolveSectionPageMetrics,
+  resolveSectionStoryRoots,
   tryDecodePageSectionSettings,
   tryDecodePageSettings,
 } from '../pagination';

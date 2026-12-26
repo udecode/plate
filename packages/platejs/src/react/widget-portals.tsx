@@ -24,6 +24,8 @@ import { syncWidgetHostElementAttr } from './widget-host';
 import { shallowEqualObj } from './widget-map';
 import type { WidgetComponentProps } from './widgets';
 
+export { createPortal };
+
 export const sameHole = (
   a: WidgetHoleInfo | undefined,
   b: WidgetHoleInfo

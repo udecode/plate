@@ -16,6 +16,7 @@ export function createSolverBlockPlacer(result: FlowSolverResult): BlockPlacer {
   let placementByIndex: Map<number, (typeof placements)[number]> | null = null;
   const getPlacement = (index: number) => {
     if (dense) {
+      if (index < 0 || index >= placements.length) return undefined;
       const p = placements[index];
       if (p && p.blockIndex === index) return p;
     }

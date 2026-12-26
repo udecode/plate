@@ -96,10 +96,13 @@ function normalizeFlowSnapshot(raw: unknown): NormalizedFlowSnapshot | null {
         b.citations.map((c) => {
           const definitionKey = String(c.definitionKey);
           footnoteDefinitionKeys.add(definitionKey);
+          const originOffset = (c as Readonly<{ originTextOffset?: number }>)
+            .originTextOffset;
           return Object.freeze({
             definitionKey,
             ...(c.height !== undefined ? { height: c.height } : {}),
             id: definitionKey,
+            ...(originOffset !== undefined ? { originOffset } : {}),
           });
         })
       );

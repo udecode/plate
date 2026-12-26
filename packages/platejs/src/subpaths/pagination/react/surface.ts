@@ -22,7 +22,6 @@ import {
   totalPagesHeight,
 } from '../../../pagination/layout-adapter';
 import { useOptionalEditor } from '../../../react/controller';
-import { PaginationViewportBridgeContext } from '../../../react/pagination-bridge';
 import { clearEditablePaginationAttrs } from './dom-helpers';
 import { attachPaginationController } from './layout-controller';
 import { PaginationLayoutContext } from './pagination-layout.internal';
@@ -37,7 +36,6 @@ import {
   useFitContainerLayout,
   useMountedEditableHost,
   usePaginationSurfaceSettings,
-  useVirtualizedPaginationBridge,
 } from './surface-hooks';
 import {
   FitContainerShell,
@@ -111,7 +109,6 @@ export function PaginationSurface({
   const hasChromeChildrenRef = useRef(false);
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
   const blockMarginsRef = useRef<Map<string, BlockMargins>>(new Map());
-  const virtualizedSyncRef = useRef<(() => void) | null>(null);
 
   const [scrollWindow, setScrollWindow] = useState<ScrollWindowMetrics>({
     scrollTop: 0,
@@ -195,18 +192,6 @@ export function PaginationSurface({
     [chromeInsets, enabled, hasChromeBands, pageGap, settings]
   );
 
-  const {
-    hasVirtualizedChild,
-    paginationBridge,
-    virtualizedChildRef,
-    virtualizedScrollElement,
-  } = useVirtualizedPaginationBridge({
-    editor,
-    enabled,
-    mountedHost,
-    virtualizedSyncRef,
-  });
-
   useIsomorphicLayoutEffect(() => {
     const editable = mountedHost;
     if (!editable) return undefined;
@@ -243,9 +228,6 @@ export function PaginationSurface({
       setScrollWindow,
       settings,
       sliceStateRef,
-      virtualizedChildRef,
-      virtualizedScrollElement,
-      virtualizedSyncRef,
     });
   }, [
     editor,
@@ -258,8 +240,6 @@ export function PaginationSurface({
     pagedId,
     publish,
     settings,
-    virtualizedChildRef,
-    virtualizedScrollElement,
   ]);
 
   const totalHeight = totalPagesHeight(pages, metrics);
@@ -337,7 +317,7 @@ export function PaginationSurface({
   const shellStyle: CSSProperties = enabled
     ? {
         minHeight: totalHeight,
-        ...(hasVirtualizedChild ? { overflowAnchor: 'none' as const } : {}),
+        overflowAnchor: 'none',
         overflowX: fitToContainer ? 'clip' : 'auto',
         position: 'relative',
         width: '100%',
@@ -366,11 +346,7 @@ export function PaginationSurface({
       totalHeight,
       visiblePages,
     }),
-    React.createElement(
-      PaginationViewportBridgeContext.Provider,
-      { value: paginationBridge },
-      children
-    ),
+    children,
     React.createElement(PageBreaksOverlay, {
       breaksRef,
       effectivePageGap,

@@ -10,9 +10,10 @@ import { setRuntimeStyle } from '../../../dom/dom-tree';
 import { fromDOMPoint } from '../../../dom/input/points';
 import { caretPointFromCoords } from '../../../dom/pointer';
 import { readDOMSelectionRange } from '../../../dom/selection-writes';
-import type {
-  FlowLineBox,
-  FlowLineBreakPlan,
+import {
+  createUniformLineGrid,
+  type FlowLineBox,
+  type FlowLineBreakPlan,
 } from '../../../pagination/solver';
 import { resolveZoom } from './dom-helpers';
 
@@ -25,11 +26,12 @@ const LINE_TOL_PX = 3;
 type ExclusionCutKind = 'code' | 'li' | 'p';
 
 interface LineLeafOwner {
+  readonly childPath: readonly number[];
   readonly contentBottom: number;
   readonly contentTop: number;
   readonly cutKind: ExclusionCutKind | null;
-  readonly el: HTMLElement;
   readonly naturalMarginTop: number;
+  readonly pathKey: string;
 }
 
 export interface ProbedBlockLines {
@@ -38,6 +40,10 @@ export interface ProbedBlockLines {
   readonly lineOwners: readonly LineLeafOwner[];
   readonly lines: readonly FlowLineBox[];
   readonly naturalHeight: number;
+}
+
+export interface ProbeBlockLineOptions {
+  readonly needOffsets?: boolean;
 }
 
 interface ActiveBand {
@@ -51,11 +57,125 @@ interface ActiveChildGap {
 }
 interface ActiveBlockProjection {
   readonly bands: ActiveBand[];
+  readonly blockEl: HTMLElement;
   readonly childGapEntries: ActiveChildGap[];
   readonly childGaps: readonly HTMLElement[];
   readonly cutBands: Map<HTMLElement, Array<{ cutY: number; resumeY: number }>>;
   readonly cutElements: readonly HTMLElement[];
   totalAdvance: number;
+}
+
+interface CachedExclusionPlan {
+  readonly breaks: readonly FlowLineBreakPlan[];
+  readonly probed: ProbedBlockLines;
+}
+
+function computeChildPath(
+  blockEl: HTMLElement,
+  leafEl: HTMLElement
+): readonly number[] {
+  if (leafEl === blockEl) return [];
+  const rev: number[] = [];
+  let cur: Element | null = leafEl;
+  while (cur && cur !== blockEl) {
+    const parent: HTMLElement | null = cur.parentElement;
+    if (!parent) return [];
+    let idx = 0;
+    for (
+      let sib = parent.firstElementChild;
+      sib;
+      sib = sib.nextElementSibling
+    ) {
+      if (sib === cur) break;
+      idx += 1;
+    }
+    rev.push(idx);
+    cur = parent;
+  }
+  return cur === blockEl ? rev.reverse() : [];
+}
+
+function resolveChildPath(
+  blockEl: HTMLElement,
+  path: readonly number[]
+): HTMLElement | null {
+  let cur: Element = blockEl;
+  for (const idx of path) {
+    const child = cur.children[idx];
+    if (!child) return null;
+    cur = child;
+  }
+  return cur instanceof HTMLElement ? cur : null;
+}
+
+const UNIFORM_INLINE_TAGS = new Set([
+  'A',
+  'B',
+  'CODE',
+  'DEL',
+  'EM',
+  'I',
+  'INS',
+  'KBD',
+  'MARK',
+  'S',
+  'SMALL',
+  'SPAN',
+  'STRONG',
+  'SUB',
+  'SUP',
+  'U',
+]);
+
+function canUseUniformLineGrid(
+  blockEl: HTMLElement,
+  win: Window | null
+): Readonly<{ lineHeight: number }> | null {
+  if (!win?.getComputedStyle) return null;
+  const tag = blockEl.tagName;
+  if (
+    tag !== 'P' &&
+    tag !== 'DIV' &&
+    tag !== 'LI' &&
+    tag !== 'PRE' &&
+    !(tag.length === 2 && tag.startsWith('H') && tag[1] >= '1' && tag[1] <= '6')
+  ) {
+    return null;
+  }
+  const cs = win.getComputedStyle(blockEl);
+  const lh = Number.parseFloat(cs.lineHeight);
+  if (!Number.isFinite(lh) || lh < 10) return null;
+  const firstLetter = win.getComputedStyle(blockEl, '::first-letter');
+  if (
+    firstLetter &&
+    ((firstLetter.float && firstLetter.float !== 'none') ||
+      (firstLetter.fontSize && firstLetter.fontSize !== cs.fontSize))
+  ) {
+    return null;
+  }
+  const stack: Element[] = Array.from(blockEl.children);
+  while (stack.length > 0) {
+    const child = stack.pop();
+    if (!child) continue;
+    if (child.getAttribute(CHROME_IGNORE_ATTR) === 'true') continue;
+    if (
+      !UNIFORM_INLINE_TAGS.has(child.tagName) ||
+      child.getAttribute('contenteditable') === 'false' ||
+      child.getAttribute('data-editor-node') === 'element'
+    ) {
+      return null;
+    }
+    const childCs = win.getComputedStyle(child);
+    if (
+      childCs.display !== 'inline' ||
+      childCs.fontSize !== cs.fontSize ||
+      childCs.lineHeight !== cs.lineHeight
+    ) {
+      return null;
+    }
+    for (const grand of child.children) stack.push(grand);
+  }
+  return { lineHeight: lh };
 }
 
 function resolveCutKind(
@@ -153,10 +273,11 @@ function findLineStartOffset(
   return lo;
 }
 
-/** Probes exact CSS line-box intervals and UTF-16 line starts inside `blockEl`. */
+/** Probes CSS line-box intervals inside `blockEl` using 0-Range uniform grids when safe and deferred UTF-16 offsets. */
 export function probeBlockLineMetrics(
   blockEl: HTMLElement,
-  zoom: number
+  zoom: number,
+  options?: ProbeBlockLineOptions
 ): ProbedBlockLines | null {
   const doc = blockEl.ownerDocument;
   const win = doc?.defaultView ?? null;
@@ -187,6 +308,48 @@ export function probeBlockLineMetrics(
     const naturalHeight = blockRect.height / zoom;
     if (naturalHeight <= 24 || blockRect.width <= 0) return null;
 
+    const outer = readLeafInsets(blockEl, win);
+    if (!options?.needOffsets) {
+      const uniform = canUseUniformLineGrid(blockEl, win);
+      if (uniform) {
+        const bodyH = Math.max(
+          0,
+          naturalHeight - outer.padTop - outer.padBottom
+        );
+        const count = Math.round(bodyH / uniform.lineHeight);
+        if (
+          count >= 2 &&
+          Math.abs(bodyH - count * uniform.lineHeight) <=
+            Math.max(1.5, uniform.lineHeight * 0.08)
+        ) {
+          const lines = createUniformLineGrid(
+            naturalHeight,
+            uniform.lineHeight,
+            outer.padTop,
+            outer.padBottom
+          );
+          if (lines.length >= 2) {
+            const owner: LineLeafOwner = {
+              childPath: [],
+              contentBottom: Math.max(0, naturalHeight - outer.padBottom),
+              contentTop: outer.padTop,
+              cutKind: resolveCutKind(blockEl, win),
+              naturalMarginTop: outer.marginTop,
+              pathKey: '',
+            };
+            return {
+              containerPadBottom: outer.padBottom,
+              containerPadTop: outer.padTop,
+              lineOwners: Array.from({ length: lines.length }, () => owner),
+              lines,
+              naturalHeight,
+            };
+          }
+        }
+      }
+    }
+
+    const needOffsets = Boolean(options?.needOffsets);
     const range = doc.createRange();
     const leafCache = new Map<HTMLElement, LineLeafOwner>();
     const getLeafOwner = (leafEl: HTMLElement): LineLeafOwner => {
@@ -195,15 +358,17 @@ export function probeBlockLineMetrics(
       const lr =
         leafEl === blockEl ? blockRect : leafEl.getBoundingClientRect();
       const ins = readLeafInsets(leafEl, win);
+      const childPath = computeChildPath(blockEl, leafEl);
       const owner: LineLeafOwner = {
+        childPath,
         contentBottom: Math.max(
           0,
           (lr.bottom - blockRect.top) / zoom - ins.padBottom
         ),
         contentTop: Math.max(0, (lr.top - blockRect.top) / zoom + ins.padTop),
         cutKind: resolveCutKind(leafEl, win),
-        el: leafEl,
         naturalMarginTop: ins.marginTop,
+        pathKey: childPath.join('.'),
       };
       leafCache.set(leafEl, owner);
       return owner;
@@ -214,6 +379,7 @@ export function probeBlockLineMetrics(
       charOffset: number;
       owner: LineLeafOwner;
       top: number;
+      width: number;
     }> = [];
     const walker = doc.createTreeWalker(blockEl, 5);
     let utf16Cursor = 0;
@@ -230,13 +396,15 @@ export function probeBlockLineMetrics(
               r.height > 1
                 ? r.height / zoom
                 : Number.parseFloat(
-                    win?.getComputedStyle?.(owner.el).lineHeight ?? ''
+                    win?.getComputedStyle?.(el.parentElement ?? blockEl)
+                      .lineHeight ?? ''
                   ) || 20;
             rawRects.push({
               bottom: top + h,
-              charOffset: utf16Cursor,
+              charOffset: needOffsets ? utf16Cursor : -1,
               owner,
               top,
+              width: Math.max(0, r.width / zoom),
             });
           }
         } else if (
@@ -247,9 +415,10 @@ export function probeBlockLineMetrics(
           if (r.height > 0.5 && r.width > 0.5) {
             rawRects.push({
               bottom: (r.bottom - blockRect.top) / zoom,
-              charOffset: utf16Cursor,
+              charOffset: needOffsets ? utf16Cursor : -1,
               owner: getLeafOwner(findOwningLeafElement(el, blockEl, win)),
               top: (r.top - blockRect.top) / zoom,
+              width: r.width / zoom,
             });
           }
         }
@@ -267,16 +436,20 @@ export function probeBlockLineMetrics(
           let searchLo = 0;
           for (let ri = 0; ri < rects.length; ri += 1) {
             const r = rects[ri];
-            const localOff =
-              ri === 0
+            const localOff = !needOffsets
+              ? ri === 0 && utf16Cursor === 0
+                ? 0
+                : -1
+              : ri === 0
                 ? 0
                 : findLineStartOffset(range, tn, r.top, searchLo, len);
-            searchLo = localOff;
+            if (needOffsets) searchLo = localOff;
             rawRects.push({
               bottom: (r.bottom - blockRect.top) / zoom,
-              charOffset: utf16Cursor + localOff,
+              charOffset: needOffsets ? utf16Cursor + localOff : localOff,
               owner,
               top: (r.top - blockRect.top) / zoom,
+              width: r.width / zoom,
             });
           }
           utf16Cursor += len;
@@ -284,7 +457,27 @@ export function probeBlockLineMetrics(
       }
     }
     if (rawRects.length < 2) return null;
-    rawRects.sort((a, b) => a.top - b.top || a.charOffset - b.charOffset);
+
+    // Exclude floated/raised ::first-letter drop-cap rects that span across following lines so they never count as an extra line.
+    const blockCssW = blockRect.width / zoom;
+    const medianH =
+      rawRects.map((r) => r.bottom - r.top).sort((a, b) => a - b)[
+        Math.floor(rawRects.length / 2)
+      ] ?? 20;
+    const filteredRects = rawRects.filter((r) => {
+      const h = r.bottom - r.top;
+      if (h <= medianH * 1.45 || r.width >= blockCssW * 0.25) return true;
+      return !rawRects.some(
+        (other) =>
+          other !== r &&
+          other.owner.pathKey === r.owner.pathKey &&
+          other.top > r.top + LINE_TOL_PX &&
+          other.top < r.bottom - LINE_TOL_PX
+      );
+    });
+    if (filteredRects.length < 2) return null;
+
+    filteredRects.sort((a, b) => a.top - b.top || a.charOffset - b.charOffset);
 
     const clusters: Array<{
       breakOffset: number;
@@ -292,16 +485,21 @@ export function probeBlockLineMetrics(
       minTop: number;
       owner: LineLeafOwner;
     }> = [];
-    for (const r of rawRects) {
+    for (const r of filteredRects) {
       const last = clusters.at(-1);
       if (
         last &&
-        last.owner.el === r.owner.el &&
+        last.owner.pathKey === r.owner.pathKey &&
         Math.abs(r.top - last.minTop) <= LINE_TOL_PX
       ) {
         if (r.top < last.minTop) last.minTop = r.top;
         if (r.bottom > last.maxBottom) last.maxBottom = r.bottom;
-        if (r.charOffset < last.breakOffset) last.breakOffset = r.charOffset;
+        if (
+          r.charOffset >= 0 &&
+          (last.breakOffset < 0 || r.charOffset < last.breakOffset)
+        ) {
+          last.breakOffset = r.charOffset;
+        }
       } else {
         clusters.push({
           breakOffset: r.charOffset,
@@ -318,7 +516,10 @@ export function probeBlockLineMetrics(
     for (let idx = 0; idx < clusters.length;) {
       const { owner } = clusters[idx];
       let end = idx + 1;
-      while (end < clusters.length && clusters[end].owner.el === owner.el) {
+      while (
+        end < clusters.length &&
+        clusters[end].owner.pathKey === owner.pathKey
+      ) {
         end += 1;
       }
       const leafStart = Math.min(owner.contentTop, clusters[idx].minTop);
@@ -345,7 +546,6 @@ export function probeBlockLineMetrics(
       idx = end;
     }
 
-    const outer = readLeafInsets(blockEl, win);
     return {
       containerPadBottom: outer.padBottom,
       containerPadTop: outer.padTop,
@@ -405,6 +605,8 @@ function applyExclusionsToDom(
   probed: ProbedBlockLines | undefined,
   prev: ActiveBlockProjection | undefined
 ): ActiveBlockProjection | null {
+  const validPrev =
+    prev && prev.blockEl === blockEl && blockEl.isConnected ? prev : undefined;
   const nextCuts = new Map<
     HTMLElement,
     {
@@ -416,14 +618,17 @@ function applyExclusionsToDom(
   const activeBands: ActiveBand[] = [];
   let totalAdvance = 0;
 
-  if (probed && breaks.length > 0) {
+  if (probed && breaks.length > 0 && blockEl.isConnected) {
     const { lineOwners, lines } = probed;
     let cumShift = 0;
     let leafOriginShift = 0;
-    let lastOwnerEl: HTMLElement | null = null;
+    let lastOwnerKey: string | null = null;
     for (const br of breaks) {
       if (br.advance <= 0.5) continue;
-      let k = lines.findIndex((l, li) => li > 0 && l.breakOffset === br.offset);
+      let k =
+        br.offset > 0
+          ? lines.findIndex((l, li) => li > 0 && l.breakOffset === br.offset)
+          : -1;
       if (k < 1) {
         k = lines.findIndex(
           (l, li) => li > 0 && l.top >= br.cutY - cumShift - 2
@@ -433,33 +638,41 @@ function applyExclusionsToDom(
       const prevOwner = lineOwners[k - 1];
       const nextOwner = lineOwners[k];
       if (!prevOwner || !nextOwner) continue;
-      if (nextOwner.el !== lastOwnerEl) {
+      const nextLeafEl = resolveChildPath(blockEl, nextOwner.childPath);
+      if (!nextLeafEl) continue;
+      if (nextOwner.pathKey !== lastOwnerKey) {
         leafOriginShift = cumShift;
-        lastOwnerEl = nextOwner.el;
+        lastOwnerKey = nextOwner.pathKey;
       }
 
-      if (prevOwner.el === nextOwner.el && nextOwner.cutKind !== null) {
+      if (
+        prevOwner.pathKey === nextOwner.pathKey &&
+        nextOwner.cutKind !== null
+      ) {
         const shiftedTop = nextOwner.contentTop + leafOriginShift;
         const localCutY = Math.max(0, br.cutY - shiftedTop);
         const localResumeY = Math.max(localCutY, br.resumeY - shiftedTop);
         if (localResumeY > localCutY + 0.5) {
-          let entry = nextCuts.get(nextOwner.el);
+          let entry = nextCuts.get(nextLeafEl);
           if (!entry) {
             entry = { bands: [], cutKind: nextOwner.cutKind };
-            nextCuts.set(nextOwner.el, entry);
+            nextCuts.set(nextLeafEl, entry);
           }
           entry.bands.push({ cutY: localCutY, resumeY: localResumeY });
           activeBands.push({
             cutY: localCutY,
-            leafEl: nextOwner.el,
+            leafEl: nextLeafEl,
             resumeY: localResumeY,
           });
           totalAdvance += br.advance;
           cumShift += br.advance;
         }
-      } else if (prevOwner.el !== nextOwner.el && nextOwner.el !== blockEl) {
+      } else if (
+        prevOwner.pathKey !== nextOwner.pathKey &&
+        nextLeafEl !== blockEl
+      ) {
         nextGaps.set(
-          nextOwner.el,
+          nextLeafEl,
           Math.max(
             0,
             Math.round((nextOwner.naturalMarginTop + br.advance) * 2) / 2
@@ -468,7 +681,7 @@ function applyExclusionsToDom(
         totalAdvance += br.advance;
         cumShift += br.advance;
         leafOriginShift = cumShift;
-        lastOwnerEl = nextOwner.el;
+        lastOwnerKey = nextOwner.pathKey;
       }
     }
   }
@@ -501,7 +714,7 @@ function applyExclusionsToDom(
         resumeY,
       };
     });
-    const prevBands = prev?.cutBands.get(leafEl);
+    const prevBands = validPrev?.cutBands.get(leafEl);
     const unchangedCut =
       leafEl.getAttribute(CUT_ATTR) === cutKind &&
       prevBands !== undefined &&
@@ -524,8 +737,10 @@ function applyExclusionsToDom(
   const childGapElements: HTMLElement[] = [];
   const childGapEntries: ActiveChildGap[] = [];
   const prevGapByEl =
-    prev && prev.childGapEntries.length > 0
-      ? new Map(prev.childGapEntries.map((entry) => [entry.el, entry.gapPx]))
+    validPrev && validPrev.childGapEntries.length > 0
+      ? new Map(
+          validPrev.childGapEntries.map((entry) => [entry.el, entry.gapPx])
+        )
       : null;
   for (const [el, gapPx] of nextGaps) {
     const prevGap = prevGapByEl?.get(el);
@@ -542,6 +757,7 @@ function applyExclusionsToDom(
   }
   return {
     bands: activeBands,
+    blockEl,
     childGapEntries,
     childGaps: childGapElements,
     cutBands,
@@ -570,11 +786,21 @@ export interface FragmentPortRuntime extends FragmentPort {
         breaks: readonly FlowLineBreakPlan[];
         probed: ProbedBlockLines;
       }>
+    >,
+    retainedBreakPlans?: ReadonlyMap<
+      string,
+      Readonly<{
+        breaks: readonly FlowLineBreakPlan[];
+        probed: ProbedBlockLines;
+      }>
     >
   ) => void;
   readonly clearAll: () => void;
+  readonly consumeDeferredKeys: () => readonly string[];
   readonly getTotalBreakHeight: (key: NodeKey) => number;
   readonly hasActiveExclusions: () => boolean;
+  readonly releaseBlock: (key: string) => void;
+  readonly reprojectSlot: (key: string, blockEl: HTMLElement) => boolean;
   readonly slots: () => readonly BreakSlot[];
 }
 
@@ -598,6 +824,8 @@ export function createFragmentPort(
 ): FragmentPortRuntime {
   const breaksByKey = new Map<NodeKey, readonly BlockBreak[]>();
   const projections = new Map<string, ActiveBlockProjection>();
+  const cachedPlans = new Map<string, CachedExclusionPlan>();
+  const deferredKeys = new Set<string>();
   const rootName = options.root ?? 'main';
   let localDocVersion = 0;
 
@@ -613,6 +841,7 @@ export function createFragmentPort(
     const cleaned = sanitizeBreaks(next, options.getBlockTextLength?.(key));
     if (cleaned.length === 0) {
       breaksByKey.delete(key);
+      cachedPlans.delete(String(key));
       clearProj(String(key));
     } else breaksByKey.set(key, cleaned);
   };
@@ -698,6 +927,8 @@ export function createFragmentPort(
   const clearAll = () => {
     for (const k of Array.from(projections.keys())) clearProj(k);
     breaksByKey.clear();
+    cachedPlans.clear();
+    deferredKeys.clear();
   };
 
   return {
@@ -749,15 +980,42 @@ export function createFragmentPort(
       }
       return applied;
     },
-    applyExclusions: (nextBreaksByKey) => {
+    applyExclusions: (nextBreaksByKey, retainedBreakPlans) => {
       for (const k of Array.from(projections.keys())) {
+        if (!nextBreaksByKey.has(k)) {
+          if (options.isBlockComposing?.(k)) {
+            deferredKeys.add(k);
+          } else {
+            clearProj(k);
+            breaksByKey.delete(k);
+            if (!retainedBreakPlans?.has(k)) cachedPlans.delete(k);
+          }
+        }
+      }
+      for (const k of Array.from(breaksByKey.keys())) {
         if (!nextBreaksByKey.has(k) && !options.isBlockComposing?.(k)) {
-          clearProj(k);
           breaksByKey.delete(k);
         }
       }
+      for (const k of Array.from(cachedPlans.keys())) {
+        if (
+          !nextBreaksByKey.has(k) &&
+          !retainedBreakPlans?.has(k) &&
+          !options.isBlockComposing?.(k)
+        ) {
+          cachedPlans.delete(k);
+        }
+      }
+      if (retainedBreakPlans) {
+        for (const [k, plan] of retainedBreakPlans) {
+          if (!options.isBlockComposing?.(k)) cachedPlans.set(k, plan);
+        }
+      }
       for (const [k, entry] of nextBreaksByKey) {
-        if (options.isBlockComposing?.(k)) continue;
+        if (options.isBlockComposing?.(k)) {
+          deferredKeys.add(k);
+          continue;
+        }
         const nextProj = applyExclusionsToDom(
           entry.blockEl,
           entry.breaks,
@@ -766,6 +1024,7 @@ export function createFragmentPort(
         );
         if (nextProj) {
           projections.set(k, nextProj);
+          cachedPlans.set(k, { breaks: entry.breaks, probed: entry.probed });
           breaksByKey.set(
             k,
             entry.breaks.map((b) => ({
@@ -776,12 +1035,19 @@ export function createFragmentPort(
           );
         } else {
           projections.delete(k);
+          cachedPlans.delete(k);
           breaksByKey.delete(k);
         }
       }
     },
     breaksOf: (key: NodeKey) => breaksByKey.get(key),
     clearAll,
+    consumeDeferredKeys: () => {
+      if (deferredKeys.size === 0) return [];
+      const out = Array.from(deferredKeys);
+      deferredKeys.clear();
+      return out;
+    },
     crossVertical: (ctx: VerticalCrossContext): Point | null => {
       if (projections.size === 0 || !options.getBlock) return null;
       const win = ctx.editable.ownerDocument?.defaultView ?? null;
@@ -846,6 +1112,45 @@ export function createFragmentPort(
     },
     hasActiveExclusions: () => projections.size > 0,
     mapCommit,
+    releaseBlock: (key: string) => {
+      const prev = projections.get(key);
+      if (prev) {
+        if (prev.blockEl.isConnected) {
+          for (const el of prev.cutElements) clearLeafExclusion(el);
+          for (const el of prev.childGaps) clearChildGap(el);
+        }
+        projections.delete(key);
+      }
+    },
+    reprojectSlot: (key: string, blockEl: HTMLElement): boolean => {
+      if (options.isBlockComposing?.(key)) {
+        deferredKeys.add(key);
+        return false;
+      }
+      const plan = cachedPlans.get(key);
+      if (!plan) return false;
+      const nextProj = applyExclusionsToDom(
+        blockEl,
+        plan.breaks,
+        plan.probed,
+        projections.get(key)
+      );
+      if (nextProj) {
+        projections.set(key, nextProj);
+        breaksByKey.set(
+          key,
+          plan.breaks.map((b) => ({
+            advance: b.advance,
+            hyphen: b.hyphen,
+            offset: b.offset,
+          }))
+        );
+        return true;
+      }
+      projections.delete(key);
+      breaksByKey.delete(key);
+      return false;
+    },
     slots: (): readonly BreakSlot[] => {
       const out: BreakSlot[] = [];
       for (const [key, breaks] of breaksByKey) {

@@ -1,7 +1,6 @@
 import {
   type RefObject,
   useCallback,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -23,16 +22,11 @@ import {
   readPaginationPluginState,
   subscribePaginationPluginStore,
 } from '../../../pagination/plugin-state';
-import type {
-  PaginationViewportBridge,
-  VirtualizedPaginationChildConfig,
-} from '../../../react/pagination-bridge';
 import { attachChromeBandObservers } from './chrome-observers';
 import {
   clearEditablePaginationAttrs,
   findEditableInside,
   observePaginationElementResize,
-  sameVirtualizedChildConfig,
 } from './dom-helpers';
 import {
   notifyPrimaryEditableRefListeners,
@@ -356,66 +350,4 @@ export function useChromeBandInsets({
   ]);
 
   return chromeInsets;
-}
-
-export function useVirtualizedPaginationBridge({
-  editor,
-  enabled,
-  mountedHost,
-  virtualizedSyncRef,
-}: Readonly<{
-  editor: Editor | null;
-  enabled: boolean;
-  mountedHost: HTMLElement | null;
-  virtualizedSyncRef: RefObject<(() => void) | null>;
-}>) {
-  const [vChild, setVChild] = useState<VirtualizedPaginationChildConfig | null>(
-    null
-  );
-  const vChildRef = useRef<VirtualizedPaginationChildConfig | null>(null);
-
-  const registerVirtualizedChild = useCallback(
-    (config: VirtualizedPaginationChildConfig | null) => {
-      if (sameVirtualizedChildConfig(vChildRef.current, config)) return;
-      vChildRef.current = config;
-      setVChild(config);
-    },
-    []
-  );
-
-  const notifyMountedBlocksChanged = useCallback(() => {
-    virtualizedSyncRef.current?.();
-  }, [virtualizedSyncRef]);
-  const root =
-    mountedHost?.getAttribute('data-editor-root') ||
-    editor?.state.root ||
-    'main';
-  const paginationBridge = useMemo<PaginationViewportBridge>(
-    () => ({
-      editor,
-      enabled,
-      notifyMountedBlocksChanged,
-      pagedViewportPlan: null,
-      registerVirtualizedChild,
-      root,
-    }),
-    [
-      editor,
-      enabled,
-      notifyMountedBlocksChanged,
-      registerVirtualizedChild,
-      root,
-    ]
-  );
-
-  return {
-    hasVirtualizedChild: Boolean(vChild && !vChild.printing),
-    paginationBridge,
-    virtualizedChildRef: vChildRef,
-    virtualizedScrollElement:
-      vChild?.scrollElement &&
-      !vChild.scrollElement.hasAttribute('data-editor-pagination-shell')
-        ? vChild.scrollElement
-        : null,
-  };
 }

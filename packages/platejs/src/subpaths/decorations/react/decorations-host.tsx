@@ -722,24 +722,12 @@ function runReveal(
   target: unknown,
   opts: unknown
 ) {
-  const {
-    editor,
-    el,
-    hiddenBoundaryRegistry,
-    normViewRoot,
-    pagedWidgetPinsRef,
-  } = ctx;
-  const { handle, origPortReveal, origPortScrollIntoView } = ctx.hostState;
+  const { editor, el, hiddenBoundaryRegistry, normViewRoot } = ctx;
+  const { origPortReveal, origPortScrollIntoView } = ctx.hostState;
   const { viewport } = ctx.propsRef.current;
   const unmountedCtrl = ctx.getUnmountedCtrl();
-  const paginationBridge = ctx.paginationBridgeRef.current;
-  const pagedPlan = ctx.isPagedVirtualizedRef.current
-    ? paginationBridge?.pagedViewportPlan
-    : null;
   const scroll = mode === 'runExtendedScrollIntoView';
-  const handled = scroll ? () => {} : true;
   const scrollOpts = opts as ScrollOptions | undefined;
-  const margin = scroll ? (scrollOpts?.scrollMargin?.top ?? 0) : 0;
   const rec = asObject(target);
   const anchor = asObject(rec?.anchor);
   const targetRoot = normalizeRoot(
@@ -803,45 +791,22 @@ function runReveal(
   if (scroll && normViewRoot !== undefined && viewport) {
     return alignNested(normViewRoot);
   }
-  const promote = (idx: number) => {
-    ctx.setPromotedPagedIndexes([idx]);
-    handle?.pinBlock?.(idx, 'widget');
-    pagedWidgetPinsRef.current.add(idx);
-    if (scroll || asObject(opts)?.scroll !== false) {
-      pagedPlan?.scrollToPath(
-        [idx],
-        scroll ? 'auto' : 'center',
-        scroll ? margin : 72
-      );
+  if (normViewRoot === undefined && targetRoot !== undefined) {
+    const ownerIdx =
+      unmountedCtrl?.resolveMainOwnerBlockIndex(targetRoot) ??
+      findChildRootOwnerInEditor(editor, targetRoot)?.ownerPath[0] ??
+      null;
+    if (ownerIdx !== null) {
+      unmountedCtrl?.syncSelectionPins([ownerIdx]);
+      if (scroll) origPortReveal?.([ownerIdx]);
+      else origPortReveal?.([ownerIdx], opts);
     }
-    paginationBridge?.notifyMountedBlocksChanged();
-  };
-  if (normViewRoot === undefined) {
-    if (targetRoot !== undefined) {
-      const ownerIdx =
-        unmountedCtrl?.resolveMainOwnerBlockIndex(targetRoot) ??
-        findChildRootOwnerInEditor(editor, targetRoot)?.ownerPath[0] ??
-        null;
-      if (ownerIdx !== null) {
-        if (pagedPlan) promote(ownerIdx);
-        else {
-          unmountedCtrl?.syncSelectionPins([ownerIdx]);
-          if (scroll) origPortReveal?.([ownerIdx]);
-          else origPortReveal?.([ownerIdx], opts);
-        }
-      }
-      const nested = getMountedRootViewport(editor, targetRoot);
-      if (targetPath && nested?.reveal?.(targetPath, align) && !scroll) {
-        return true;
-      }
-      if (scroll && ownerIdx !== null && (pagedPlan || unmountedCtrl)) {
-        return alignNested(targetRoot);
-      }
-      if (pagedPlan && (scroll || ownerIdx !== null)) return handled;
+    const nested = getMountedRootViewport(editor, targetRoot);
+    if (targetPath && nested?.reveal?.(targetPath, align) && !scroll) {
+      return true;
     }
-    if (pagedPlan && typeof targetPath?.[0] === 'number') {
-      promote(targetPath[0]);
-      return handled;
+    if (scroll && ownerIdx !== null && unmountedCtrl) {
+      return alignNested(targetRoot);
     }
   }
   return scroll
@@ -868,18 +833,10 @@ export interface DecorationsHostContext extends DecoHandlersContext {
   readonly hiddenBoundaryRegistry: HiddenBoundaryRegistry;
   readonly hostState: DecorationsHostState;
   readonly inactiveSelectionStore: InactiveSelectionStore;
-  readonly isPagedVirtualizedRef: React.RefObject<boolean>;
   readonly isTargetWithinThisEditable: (target: EventTarget | null) => boolean;
   readonly normViewRoot: string | undefined;
-  readonly pagedWidgetPinsRef: React.RefObject<Set<number>>;
-  readonly paginationBridgeRef: React.RefObject<
-    import('../../../react/pagination-bridge').PaginationViewportBridge | null
-  >;
   readonly propsRef: React.RefObject<PlateViewProps>;
   readonly setPortalState: React.Dispatch<React.SetStateAction<any>>;
-  readonly setPromotedPagedIndexes: React.Dispatch<
-    React.SetStateAction<readonly number[]>
-  >;
   readonly viewRootKey: string;
 }
 

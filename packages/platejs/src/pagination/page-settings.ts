@@ -770,21 +770,26 @@ export const projectPageSections = (
     const diffFirst = cur?.differentFirstPage ?? base.differentFirstPage;
     const linkHeader = cur?.linkHeaderToPrevious;
     const linkFooter = cur?.linkFooterToPrevious;
-    const prevFooterRoots = isFollow ? prev?.footerRoots : base.footerRoots;
-    const prevHeaderRoots = isFollow ? prev?.headerRoots : base.headerRoots;
-    const fRoots =
-      linkFooter === false
+    const mergeStoryRoots = (
+      fallback?: PageStoryRoots,
+      own?: PageStoryRoots
+    ): PageStoryRoots | undefined =>
+      own && fallback ? { ...fallback, ...own } : (own ?? fallback);
+    const fRoots = !isFollow
+      ? mergeStoryRoots(base.footerRoots, cur?.footerRoots)
+      : linkFooter === false
         ? cur?.footerRoots
-        : (cur?.footerRoots ?? prevFooterRoots);
-    const hRoots =
-      linkHeader === false
+        : mergeStoryRoots(prev?.footerRoots, cur?.footerRoots);
+    const hRoots = !isFollow
+      ? mergeStoryRoots(base.headerRoots, cur?.headerRoots)
+      : linkHeader === false
         ? cur?.headerRoots
-        : (cur?.headerRoots ?? prevHeaderRoots);
+        : mergeStoryRoots(prev?.headerRoots, cur?.headerRoots);
     const headerMarginPx = cur?.headerMarginPx ?? base.headerMarginPx;
     const footerMarginPx = cur?.footerMarginPx ?? base.footerMarginPx;
     const orient = cur?.orientation ?? base.orientation;
     const sz = cur?.size ?? base.size;
-    const pNum = isFollow ? (cur?.pageNumbering ?? inhNum) : base.pageNumbering;
+    const pNum = cur?.pageNumbering ?? (isFollow ? inhNum : base.pageNumbering);
     return {
       ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
       ...(isFollow ? { breakType: cur?.breakType ?? 'nextPage' } : {}),
@@ -804,7 +809,15 @@ export const projectPageSections = (
     };
   };
   if (breaks.length === 0) {
-    return base.sections?.length ? base.sections : [mergeSec()];
+    if (!base.sections?.length) return [mergeSec()];
+    const normalized: PageSectionSettings[] = [];
+    for (let i = 0; i < base.sections.length; i += 1) {
+      const s = base.sections[i];
+      normalized.push(
+        mergeSec(s, s?.afterBlockIndex, i > 0, normalized.at(-1))
+      );
+    }
+    return normalized;
   }
   const out: PageSectionSettings[] = [
     mergeSec(undefined, breaks[0].blockIndex, false),
@@ -814,4 +827,46 @@ export const projectPageSections = (
     out.push(mergeSec(b.override, breaks[i + 1]?.blockIndex, true, out.at(-1)));
   }
   return out;
+};
+
+/** Resolves effective header and footer story roots for `sectionIndex` across `linkHeaderToPrevious`/`linkFooterToPrevious` chains. */
+export const resolveSectionStoryRoots = (
+  settings: PageSettings,
+  sectionIndex: number
+): Readonly<{
+  footerRoots?: PageStoryRoots;
+  headerRoots?: PageStoryRoots;
+}> => {
+  const { sections } = settings;
+  if (!sections?.length || sectionIndex < 0) {
+    return {
+      footerRoots: settings.footerRoots,
+      headerRoots: settings.headerRoots,
+    };
+  }
+  const mergeStoryRoots = (
+    fallback?: PageStoryRoots,
+    own?: PageStoryRoots
+  ): PageStoryRoots | undefined =>
+    own && fallback ? { ...fallback, ...own } : (own ?? fallback);
+  const limit = Math.min(sectionIndex, sections.length - 1);
+  let headerRoots: PageStoryRoots | undefined = settings.headerRoots;
+  let footerRoots: PageStoryRoots | undefined = settings.footerRoots;
+  for (let i = 0; i <= limit; i += 1) {
+    const sec = sections[i];
+    if (i === 0) {
+      headerRoots = mergeStoryRoots(settings.headerRoots, sec?.headerRoots);
+      footerRoots = mergeStoryRoots(settings.footerRoots, sec?.footerRoots);
+    } else {
+      headerRoots =
+        sec?.linkHeaderToPrevious === false
+          ? sec.headerRoots
+          : mergeStoryRoots(headerRoots, sec?.headerRoots);
+      footerRoots =
+        sec?.linkFooterToPrevious === false
+          ? sec.footerRoots
+          : mergeStoryRoots(footerRoots, sec?.footerRoots);
+    }
+  }
+  return { footerRoots, headerRoots };
 };

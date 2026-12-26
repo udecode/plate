@@ -19,8 +19,8 @@ import {
 } from '../../../dom/geometry';
 import type { PageLayoutSnapshot } from '../../../pagination';
 import { findPageRangeInBounds } from '../../../pagination/layout-adapter';
-import { createPortal } from '../../../react/pagination-bridge';
 import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
+import { createPortal } from '../../../react/widget-portals';
 import { createSharedPaginationResizeHandle } from './dom-helpers';
 import { usePageLayout, usePageOfBlock, useResolvedEditableRef } from './hooks';
 import { PaginationContext } from './stores';

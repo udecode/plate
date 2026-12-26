@@ -321,10 +321,11 @@ export const readSingleParagraph = (
       return block;
     };
 
+    let hasEmittedContent = false;
     const flushTextSegment = (isTrailing = false) => {
       if (!currentText.some((item) => !isCommentInline(item))) return;
       const segProps = withPageBreakProps(
-        emitted.length === 0 ? props : nonListProps,
+        !hasEmittedContent ? props : nonListProps,
         pendingPageBreakBefore
       );
       pendingPageBreakBefore = false;
@@ -337,21 +338,32 @@ export const readSingleParagraph = (
           isTrailing ? paragraphBreak : undefined
         )
       );
+      hasEmittedContent = true;
       currentText = [];
     };
 
     for (const item of inlines) {
       if (item.kind === 'pageBreak') {
-        flushTextSegment();
+        if (pendingPageBreakBefore && currentText.length === 0) {
+          emitted.push(
+            buildTextBlock(
+              [],
+              withPageBreakProps(nonListProps, true),
+              undefined
+            )
+          );
+        } else {
+          flushTextSegment();
+        }
         pendingPageBreakBefore = true;
       } else if (item.kind === 'inlineImageBlock') {
         flushTextSegment();
         const { ends, starts } = collectCommentIds(currentText);
 
         currentText = [];
-        const isFirstOrAfterDeleted = emitted.every((b) =>
-          b.revisions.some((r) => r.mode === 'delete')
-        );
+        const isFirstOrAfterDeleted =
+          !hasEmittedContent ||
+          emitted.every((b) => b.revisions.some((r) => r.mode === 'delete'));
         const imgProps = withPageBreakProps(
           isFirstOrAfterDeleted ? props : nonListProps,
           pendingPageBreakBefore
@@ -370,6 +382,7 @@ export const readSingleParagraph = (
           url: item.url,
           ...(item.widthPx === undefined ? {} : { widthPx: item.widthPx }),
         });
+        hasEmittedContent = true;
       } else {
         currentText.push(item);
       }
@@ -377,7 +390,14 @@ export const readSingleParagraph = (
     flushTextSegment(true);
     if (pendingPageBreakBefore) {
       const prevBlock = emitted.at(-1);
-      if (prevBlock) {
+      if (prevBlock && !hasEmittedContent) {
+        emitted[emitted.length - 1] = buildTextBlock(
+          currentText,
+          withPageBreakProps(props, true, true),
+          bindings
+        );
+        currentText = [];
+      } else if (prevBlock) {
         emitted[emitted.length - 1] = attachTrailingPageBreak(prevBlock);
       } else {
         emitted.push(

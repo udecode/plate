@@ -87,15 +87,10 @@ export type ScrollWindowMetrics = Readonly<{
   scrollTop: number;
   viewportHeight: number;
 }>;
-export type MeasuredTableMeta<
-  TTable = unknown,
-  TRow = unknown,
-> = FlowSolverTable &
+export type MeasuredTableMeta = FlowSolverTable &
   Readonly<{
     naturalHeight: number;
-    rowElements: readonly TRow[];
     rowIndexByKey: ReadonlyMap<string, number>;
-    table: TTable;
     trailingPadding: number;
   }>;
 export type FlowBlockFootnote = Readonly<{

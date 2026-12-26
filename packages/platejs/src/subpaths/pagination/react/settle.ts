@@ -71,6 +71,7 @@ export function createIdleSettlementController(
   let scheduled = false;
   let draining = false;
   let timerId: number | null = null;
+  let resumeTimerId: number | null = null;
   let idleId: number | null = null;
   let lastSettled = !options.hasUnmeasuredBlocks();
   let needsSyncFlush = false;
@@ -86,6 +87,10 @@ export function createIdleSettlementController(
     if (timerId !== null) {
       clearTimeout(timerId);
       timerId = null;
+    }
+    if (resumeTimerId !== null) {
+      clearTimeout(resumeTimerId);
+      resumeTimerId = null;
     }
     if (idleId !== null && typeof cancelIdleCallback === 'function') {
       cancelIdleCallback(idleId);
@@ -200,6 +205,9 @@ export function createIdleSettlementController(
       }
     },
     ensureSettled: (opts) => {
+      if (disposed) {
+        return Promise.reject(new Error('Pagination controller disposed'));
+      }
       if (opts?.signal?.aborted) {
         return Promise.reject(new Error('paginationEnsureSettled aborted'));
       }
@@ -218,7 +226,14 @@ export function createIdleSettlementController(
     },
     isSettled: () => !options.hasUnmeasuredBlocks(),
     notifyUserInput: () => {
-      if (waiters.size === 0) cancelPending();
+      if (disposed || waiters.size > 0) return;
+      cancelPending();
+      if (options.hasUnmeasuredBlocks()) {
+        resumeTimerId = setTimeout(() => {
+          resumeTimerId = null;
+          if (!disposed && options.hasUnmeasuredBlocks()) schedule();
+        }, 250) as unknown as number;
+      }
     },
     schedule,
   };

@@ -1,7 +1,6 @@
 import React, {
   createElement,
   useCallback,
-  useContext,
   useEffect,
   useInsertionEffect,
   useLayoutEffect,
@@ -33,11 +32,6 @@ import {
 import { highlights } from '../../../dom/options';
 import type { WidgetHoleInfo } from '../../../dom/types';
 import { editableChromeAdapter } from '../../../react/block-slots';
-import {
-  type PageGapSnapshot,
-  type PaginationViewportBridge,
-  PaginationViewportBridgeContext,
-} from '../../../react/pagination-bridge';
 import type { ViewSession } from '../../../react/plate-view';
 import {
   comparePoints,
@@ -82,23 +76,6 @@ import {
   createInactiveSelectionDecorationSource,
   InactiveSelectionOverlay,
 } from './inactive-selection';
-
-function PaginationBridgeSync({
-  onBridgeChange,
-}: Readonly<{
-  onBridgeChange: (bridge: PaginationViewportBridge | null) => void;
-}>): null {
-  const bridge = useContext(PaginationViewportBridgeContext);
-  useLayoutEffect(() => {
-    onBridgeChange(bridge);
-    return () => onBridgeChange(null);
-  }, [bridge, onBridgeChange]);
-  return null;
-}
-
-const EMPTY_RETAINED_INDEXES: readonly number[] =
-  /*#__PURE__*/
-  Object.freeze([]);
 
 function resolveCommitDirtyBlocks(
   commit: Commit,
@@ -177,25 +154,15 @@ function useDecorationOverlayState(session: ViewSession) {
   >(null);
   const {
     editor,
-    effectiveVirtualize,
     externalTextRuntime,
     handleRef,
     internalEditableRef,
     isComposingRef,
-    isPrinting,
-    mountedEditable,
     pointerDownInEditableRef,
     props,
     renderTick,
   } = session;
-  const pagedWidgetPinsRef = useRef(new Set<number>());
-  const paginationBridgeRef = useRef<PaginationViewportBridge | null>(null);
-  const {
-    decorations: rawDecos,
-    isNestedContentRoot,
-    root,
-    scrollContainer,
-  } = props;
+  const { decorations: rawDecos, root } = props;
   const rawDecorationSources: readonly StructuralDecorationSource[] | null =
     Array.isArray(rawDecos) ? rawDecos : null;
   const [previousSources, setPreviousSources] = useState<
@@ -220,102 +187,6 @@ function useDecorationOverlayState(session: ViewSession) {
     () => false
   );
   const pendingDecoRefreshRef = useRef(false);
-  const [paginationBridge, setPaginationBridge] =
-    useState<PaginationViewportBridge | null>(null);
-
-  const handlePaginationBridgeChange = useCallback(
-    (next: PaginationViewportBridge | null) => {
-      paginationBridgeRef.current = next;
-      setPaginationBridge(next);
-    },
-    [paginationBridgeRef]
-  );
-  const isPagedVirtualized = Boolean(
-    effectiveVirtualize &&
-    !isNestedContentRoot &&
-    normalizeRoot(root) === undefined &&
-    paginationBridge?.enabled
-  );
-  const isPagedVirtualizedRef = useRef(isPagedVirtualized);
-  useInsertionEffect(() => {
-    isPagedVirtualizedRef.current = isPagedVirtualized;
-  });
-  const [promotedPagedIndexes, setPromotedPagedIndexes] = useState<
-    readonly number[]
-  >(EMPTY_RETAINED_INDEXES);
-  const [pagedSelectionRetained, setPagedSelectionRetained] = useState<
-    readonly number[]
-  >(EMPTY_RETAINED_INDEXES);
-  const pagedRetainedIndexes = useMemo<readonly number[]>(() => {
-    if (!isPagedVirtualized) return EMPTY_RETAINED_INDEXES;
-    if (!promotedPagedIndexes.length) return pagedSelectionRetained;
-    return Array.from(
-      new Set([...pagedSelectionRetained, ...promotedPagedIndexes])
-    ).sort((a, b) => a - b);
-  }, [isPagedVirtualized, pagedSelectionRetained, promotedPagedIndexes]);
-
-  useEffect(() => {
-    if (
-      !isPagedVirtualized ||
-      !paginationBridge?.subscribePagedRetainedIndexes
-    ) {
-      return undefined;
-    }
-    const unsub = paginationBridge.subscribePagedRetainedIndexes(
-      editor,
-      mountedEditable,
-      EMPTY_RETAINED_INDEXES,
-      setPagedSelectionRetained
-    );
-    return () => {
-      unsub();
-      setPagedSelectionRetained(EMPTY_RETAINED_INDEXES);
-      setPromotedPagedIndexes(EMPTY_RETAINED_INDEXES);
-    };
-  }, [editor, isPagedVirtualized, mountedEditable, paginationBridge]);
-
-  const register = isPagedVirtualized
-    ? paginationBridge?.registerVirtualizedChild
-    : undefined;
-  useLayoutEffect(() => () => register?.(null), [register]);
-  useLayoutEffect(() => {
-    register?.({
-      estimatedBlockSize: props.estimatedBlockSize ?? 40,
-      overscan: props.overscan ?? 4,
-      printing: isPrinting,
-      retainedIndexes: pagedRetainedIndexes,
-      rootElement: mountedEditable,
-      scrollElement: scrollContainer ?? null,
-    });
-  }, [
-    register,
-    isPrinting,
-    mountedEditable,
-    pagedRetainedIndexes,
-    props.estimatedBlockSize,
-    props.overscan,
-    scrollContainer,
-  ]);
-
-  useLayoutEffect(() => {
-    const b = paginationBridgeRef.current;
-    if (!isPagedVirtualized || !handleRef.current || !b?.pagedViewportPlan) {
-      return;
-    }
-    b.syncPagedViewportPins?.(
-      handleRef.current,
-      pagedWidgetPinsRef.current,
-      b.pagedViewportPlan.indexes,
-      b.notifyMountedBlocksChanged
-    );
-  }, [
-    isPagedVirtualized,
-    paginationBridge?.pagedViewportPlan,
-    handleRef,
-    pagedWidgetPinsRef,
-    paginationBridgeRef,
-  ]);
-
   const pendingDirtyBlocksRef = useRef<'all' | Set<number> | null>(null);
   const [decoSignal, dispatchDeco] = useReducer(
     (
@@ -543,18 +414,12 @@ function useDecorationOverlayState(session: ViewSession) {
       bumpDecoVersion(dirtyBlocks);
     }
   };
-  const detachedScrollerRef = useRef<HTMLDivElement | null>(null);
-  const pageGapsRef = useRef<PageGapSnapshot | null>(null);
   function mount(
     ctx: Omit<
       DecorationsHostContext,
       | 'compiledDecorationsRef'
       | 'inactiveSelectionStore'
-      | 'isPagedVirtualizedRef'
       | 'isTargetWithinThisEditable'
-      | 'pagedWidgetPinsRef'
-      | 'paginationBridgeRef'
-      | 'setPromotedPagedIndexes'
     > & {
       addListener: (
         target: EventTarget,
@@ -577,13 +442,9 @@ function useDecorationOverlayState(session: ViewSession) {
       ...ctx,
       compiledDecorationsRef: nonNullDecoRef,
       inactiveSelectionStore,
-      isPagedVirtualizedRef,
       isTargetWithinThisEditable: createIsTargetWithinEditable(el, () =>
         resolveNodeSelectionFocusElement(propsRef.current.nodeSelectionFocus)
       ),
-      pagedWidgetPinsRef,
-      paginationBridgeRef,
-      setPromotedPagedIndexes,
     });
     const extReal = externalTextRuntime?.real;
     if (extReal) {
@@ -623,45 +484,16 @@ function useDecorationOverlayState(session: ViewSession) {
         host.runVoidHistoryKeyDown(event);
       }
     });
-    if (isPagedVirtualized) {
-      detachedScrollerRef.current ??= el.ownerDocument.createElement('div');
-    }
     return {
       ...host,
-      attachDrop: () => {
-        if (pageGapsRef.current) {
-          paginationBridgeRef.current?.restorePageGaps?.(
-            el,
-            pageGapsRef.current
-          );
-          pageGapsRef.current = null;
-        }
-      },
+      attachDrop: () => {},
       cleanup: () => {
-        pageGapsRef.current =
-          paginationBridgeRef.current?.snapshotPageGaps?.(el) ?? null;
-        pagedWidgetPinsRef.current.clear();
         host.cleanup();
       },
       compiledDecorationsRef,
-      pagedMountOpts: isPagedVirtualized
-        ? {
-            overscan: 0,
-            slotScrollContainer: detachedScrollerRef.current ?? undefined,
-            viewportHeightPx: 1,
-          }
-        : undefined,
-      pagedWidgetPinsRef,
-      paginationBridgeRef,
       syncInjectsRef: syncNativeInjectNodePropsRef,
     };
   }
-  const renderBridgeSync = () =>
-    !isNestedContentRoot && !normalizeRoot(root)
-      ? createElement(PaginationBridgeSync, {
-          onBridgeChange: handlePaginationBridgeChange,
-        })
-      : null;
   const renderInactive = (editable: HTMLElement | null) =>
     inactiveSelectionVisible && editable
       ? createElement(InactiveSelectionOverlay, {
@@ -746,16 +578,12 @@ function useDecorationOverlayState(session: ViewSession) {
     compiledDecorations,
     decorateDomSpec,
     getBlockDeco,
-    handlePaginationBridgeChange,
     hasMarkDecoSources,
     hasRuntimeDecorators,
     inactiveSelectionVisible,
-    isPagedVirtualized,
-    isPagedVirtualizedRef,
     mount,
     onCompositionEnd,
     refreshDocument,
-    renderBridgeSync,
     renderInactive,
   };
 }
@@ -808,7 +636,6 @@ function OverlayLayer({
     React.Fragment,
     null,
     createElement(Surface, { overlay, session }),
-    overlay.renderBridgeSync(),
     overlay.renderInactive(editable),
     editable ? createElement(InlineDecorationPortals, { editable }) : null
   );
@@ -818,7 +645,6 @@ const decorationsOverlayHost = {
   DecoratedBlockPortal,
   InactiveSelectionOverlay,
   OverlayLayer,
-  PaginationBridgeSync,
   compileStructuralDecorations,
   createExternalRuntimeDecorationReader,
   createInactiveSelectionDecorationSource,

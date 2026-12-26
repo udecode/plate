@@ -41,6 +41,7 @@ import {
   type PageStoryRoots,
   projectPageSections,
   resolveBlockSectionIndex,
+  resolveSectionStoryRoots,
   tryDecodePageSectionSettings,
   tryDecodePageSettings,
 } from './pagination-bridge.internal';
@@ -209,6 +210,7 @@ export function resolvePageHeaderFooterRoots(
     pageIndex: number;
     pageSettings: PageSettings;
     section?: PageChromeSectionSettings;
+    sectionIndex?: number;
     sectionPageIndex: number;
   }>
 ): Readonly<{
@@ -228,21 +230,54 @@ export function resolvePageHeaderFooterRoots(
         ? 'even'
         : 'default';
 
+  const pickSlot = (roots?: PageStoryRoots): string | undefined =>
+    (roots && Object.hasOwn(roots, slot) ? roots[slot] : undefined) ??
+    roots?.default;
+
+  const secIdx =
+    input.sectionIndex ??
+    (section && pageSettings.sections
+      ? pageSettings.sections.indexOf(section)
+      : -1);
+
+  if (secIdx >= 0 && pageSettings.sections?.length) {
+    const targetSec = section ?? pageSettings.sections[secIdx];
+    const resolveFor = (
+      own: PageStoryRoots | undefined,
+      linkToPrevious: boolean | undefined,
+      kind: 'footerRoots' | 'headerRoots'
+    ): string | undefined => {
+      const fromOwn = pickSlot(own);
+      if (fromOwn !== undefined || linkToPrevious === false) return fromOwn;
+      if (secIdx > 0) {
+        const prev = resolveSectionStoryRoots(pageSettings, secIdx - 1);
+        return pickSlot(prev[kind]);
+      }
+      return pickSlot(pageSettings[kind]);
+    };
+    return {
+      footerRoot: resolveFor(
+        targetSec?.footerRoots,
+        targetSec?.linkFooterToPrevious,
+        'footerRoots'
+      ),
+      headerRoot: resolveFor(
+        targetSec?.headerRoots,
+        targetSec?.linkHeaderToPrevious,
+        'headerRoots'
+      ),
+      slot,
+    };
+  }
+
   const pick = (
     secRoots?: PageStoryRoots,
     docRoots?: PageStoryRoots,
     linkToPrevious?: boolean
   ): string | undefined => {
-    const fromSec =
-      (secRoots && Object.hasOwn(secRoots, slot)
-        ? secRoots[slot]
-        : undefined) ?? secRoots?.default;
+    const fromSec = pickSlot(secRoots);
     if (fromSec !== undefined || linkToPrevious === false) return fromSec;
-    return (
-      (docRoots && Object.hasOwn(docRoots, slot)
-        ? docRoots[slot]
-        : undefined) ?? docRoots?.default
-    );
+    return pickSlot(docRoots);
   };
 
   return {
@@ -299,6 +334,7 @@ export function resolveAllEffectiveChromeSlots(
         pageIndex,
         pageSettings: effectiveSettings,
         section: sec,
+        sectionIndex: s,
         sectionPageIndex,
       });
       slots.push({

@@ -27,6 +27,7 @@ const hasOverflow = (el: HTMLElement | null | undefined): el is HTMLElement =>
 
 export const SCROLL_Y = /^(?:auto|scroll|overlay)$/;
 export const hasScrollY = (el: HTMLElement) =>
+  !el.hasAttribute('data-editor-pagination-shell') &&
   SCROLL_Y.test(
     el.ownerDocument.defaultView?.getComputedStyle?.(el).overflowY ?? ''
   );

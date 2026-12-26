@@ -2,7 +2,6 @@ import type { Editor } from '../../../core';
 import { getEditableElement } from '../../../core';
 import { observeElementResize } from '../../../dom/clip-rect';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
-import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import type { BlockFlowHints, ScrollWindowMetrics } from './types';
 
 export const createSharedPaginationResizeHandle = (
@@ -260,31 +259,11 @@ export function clearEditablePaginationAttrs(editable: HTMLElement): void {
   }
 }
 
-export function sameVirtualizedChildConfig(
-  a: VirtualizedPaginationChildConfig | null,
-  b: VirtualizedPaginationChildConfig | null
-): boolean {
-  if (a === b) return true;
-  if (
-    !a ||
-    !b ||
-    a.estimatedBlockSize !== b.estimatedBlockSize ||
-    a.overscan !== b.overscan ||
-    a.printing !== b.printing ||
-    a.rootElement !== b.rootElement ||
-    a.scrollElement !== b.scrollElement ||
-    a.retainedIndexes.length !== b.retainedIndexes.length
-  ) {
-    return false;
-  }
-  return a.retainedIndexes.every((v, i) => v === b.retainedIndexes[i]);
-}
-
 export function findPaginationScrollContainer(
   el: HTMLElement
 ): HTMLElement | null {
   const win = el.ownerDocument.defaultView;
-  if (!win) return null;
+  if (!win || typeof win.getComputedStyle !== 'function') return null;
   for (
     let cur = el.parentElement;
     cur && cur !== el.ownerDocument.documentElement;

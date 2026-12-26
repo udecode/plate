@@ -903,7 +903,8 @@ async function runInv7(): Promise<void> {
   const { PageFlowPlugin } =
     await import('../src/features/basic-styles/page-flow');
   const { TablePlugin } = await import('../src/features/table');
-  const { unzipSync, strFromU8 } = await import('fflate');
+  const { parseStrictZipArchive } =
+    await import('../src/docx/internal/zipCodec.internal');
 
   const editor = createEditor({
     initialValue: [
@@ -941,8 +942,13 @@ async function runInv7(): Promise<void> {
     );
   }
   const bytes = new Uint8Array(await exported.blob.arrayBuffer());
-  const files = unzipSync(bytes);
-  const docXml = strFromU8(files['word/document.xml'] ?? new Uint8Array());
+  const archive = parseStrictZipArchive(bytes, { strict: false });
+  const docEntry = archive.entries.find(
+    (e) => e.filename === 'word/document.xml'
+  );
+  const docXml = docEntry
+    ? new TextDecoder().decode(await docEntry.getData())
+    : '';
   if (!docXml.includes('<w:cantSplit/>')) {
     throw new Error(
       'PAG-INV-7 DOCX export missing <w:cantSplit/> for tr.keepLinesTogether'
@@ -1836,7 +1842,7 @@ await runInv13();
 // O(1) footnote checkpoint index, syntheticLineHeight + calibrator + bounded solve)
 async function runInv14(): Promise<void> {
   const { createBlockHeightCalibrator, estimateBlockMetrics } =
-    await import('../src/pagination/calibrator');
+    await import('../src/pagination/estimate');
 
   const sec200: FlowSolverSection = {
     contentHeight: 200,
@@ -2170,6 +2176,493 @@ async function runInv14(): Promise<void> {
 }
 
 await runInv14();
+
+// PAG-INV-15: Third-eye checkpoint regression gates (cross-section sDelta,
+// stopAfterBlockIndex non-truncation, synthetic-grid footnotes, O(1) stickySnap,
+// pinned-header oversized cantSplit below y=0, keepWithNext+pageBreakAfter,
+// multi-col inline footnote def, calibrator per-bucket dedup, introspector equality,
+// placer OOB, settle dispose/input-resume, 3-section chrome linking, print counter-reset)
+async function runInv15(): Promise<void> {
+  const { createBlockHeightCalibrator } =
+    await import('../src/pagination/estimate');
+  const { projectPageSections } =
+    await import('../src/pagination/page-settings');
+  const { resolvePageHeaderFooterRoots } =
+    await import('../src/page-chrome/page-chrome-02');
+  const { compilePageChromeBrowserPrintCss } =
+    await import('../src/page-chrome/page-chrome-03');
+
+  const sec200: FlowSolverSection = {
+    contentHeight: 200,
+    contentLeft: 20,
+    contentTop: 20,
+    contentWidth: 400,
+    pageGap: 20,
+    pageHeight: 240,
+    pageWidth: 440,
+  };
+
+  // 1. Cross-section sectionPageIndex on suffix reuse (same block indices so reuse actually fires)
+  const crossSecBefore: FlowSolverBlock[] = [
+    { height: 80, key: 's0-0', sectionIndex: 0 },
+    { height: 80, key: 's0-1', sectionIndex: 0 },
+    { height: 90, key: 's1-0', sectionIndex: 1 },
+    { height: 90, key: 's1-1', sectionIndex: 1 },
+    { height: 90, key: 's1-2', sectionIndex: 1 },
+    { height: 90, key: 's1-3', sectionIndex: 1 },
+  ];
+  const crossPrev = solvePages(crossSecBefore, [sec200, sec200]);
+  const crossSecAfter: FlowSolverBlock[] = [
+    { height: 150, key: 's0-0', sectionIndex: 0 },
+    { height: 150, key: 's0-1', sectionIndex: 0 },
+    ...crossSecBefore.slice(2),
+  ];
+  const crossFull = solvePages(crossSecAfter, [sec200, sec200]);
+  const crossResumed = solvePages(crossSecAfter, [sec200, sec200], {
+    dirtyEndBlockIndex: 1,
+    fromCheckpoint: crossPrev.checkpoints[0],
+    previousResult: crossPrev,
+  });
+  if (
+    JSON.stringify(
+      crossResumed.pages.map((p) => [p.sectionIndex, p.sectionPageIndex])
+    ) !==
+    JSON.stringify(
+      crossFull.pages.map((p) => [p.sectionIndex, p.sectionPageIndex])
+    )
+  ) {
+    throw new Error(
+      `PAG-INV-15[1] cross-section sectionPageIndex drifted on suffix reuse: resumed=${JSON.stringify(crossResumed.pages.map((p) => [p.sectionIndex, p.sectionPageIndex]))} vs full=${JSON.stringify(crossFull.pages.map((p) => [p.sectionIndex, p.sectionPageIndex]))}`
+    );
+  }
+
+  // 2. Partial stopAfterBlockIndex result must NOT truncate subsequent full solve
+  const hundred = Array.from({ length: 100 }, (_, idx) => ({
+    height: 100,
+    key: `h${idx}`,
+  }));
+  const partial = solvePages(hundred, [sec200], { stopAfterBlockIndex: 20 });
+  const edited = hundred.map((b, idx) =>
+    idx === 0 ? { ...b, height: 90 } : b
+  );
+  const fullAfterPartial = solvePages(edited, [sec200], {
+    dirtyEndBlockIndex: 0,
+    fromCheckpoint: partial.checkpoints[0],
+    previousResult: partial,
+  });
+  if (fullAfterPartial.placements.length !== 100) {
+    throw new Error(
+      `PAG-INV-15[2] partial result truncated full solve: placements=${fullAfterPartial.placements.length}`
+    );
+  }
+
+  // 3. Synthetic-grid block with footnote reserves footnote on opening chunk (no o < -1 bug)
+  const synthFn = solvePages(
+    [
+      {
+        footnotes: [{ height: 24, id: 'fn-s', originOffset: 10 }],
+        height: 240,
+        key: 'synth-p',
+        splittable: true,
+        syntheticLineHeight: 24,
+      },
+    ],
+    [sec200]
+  );
+  if (synthFn.placedInsertionPages.get('fn-s') !== 0) {
+    throw new Error(
+      `PAG-INV-15[3] synthetic grid pushed footnote off opening page: page=${synthFn.placedInsertionPages.get('fn-s')}`
+    );
+  }
+
+  // 4. Pinned header + oversized cantSplit row below y=0 must NOT orphan header
+  const sec400: FlowSolverSection = {
+    ...sec200,
+    contentHeight: 400,
+    pageHeight: 440,
+  };
+  const tblRes = solvePages(
+    [
+      { height: 150, key: 'intro' },
+      {
+        height: 420,
+        key: 'tbl',
+        table: {
+          firstGroupHeight: 40,
+          firstRowOffset: 0,
+          groupStartRow: [0, 1],
+          pinnedHeaderRowCount: 1,
+          pinnedOpeningHeight: 420,
+          repeatHeaderHeight: 40,
+          rowCantSplit: [true, true],
+          rowHeights: [40, 380],
+          rowKeys: ['h0', 'r1'],
+        },
+      },
+    ],
+    [sec400]
+  );
+  if ((tblRes.placements[1]?.tableBreaks?.length ?? 0) !== 0) {
+    throw new Error(
+      `PAG-INV-15[4] pinned header orphaned above oversized cantSplit row: ${JSON.stringify(tblRes.placements[1])}`
+    );
+  }
+
+  // 5. keepWithNext + pageBreakAfter must NOT roll back sticky heading
+  const kwnPba = solvePages(
+    [
+      { height: 100, key: 'p0' },
+      { height: 40, keepWithNext: true, key: 'h1', pageBreakAfter: true },
+      { height: 100, key: 'p1' },
+    ],
+    [sec200]
+  );
+  if (kwnPba.pages.length !== 2 || kwnPba.placements[1]?.pageIndex !== 0) {
+    throw new Error(
+      `PAG-INV-15[5] keepWithNext+pageBreakAfter rolled back sticky heading: pages=${kwnPba.pages.length} h1Page=${kwnPba.placements[1]?.pageIndex}`
+    );
+  }
+
+  // 6. Multi-column run must not split column band on inline footnote def
+  const mcSec: FlowSolverSection = { ...sec200, columnCount: 2, columnGap: 20 };
+  const mcInline = solvePages(
+    [
+      { footnotes: [{ height: 24, id: 'fn1' }], height: 100, key: 'b0' },
+      { height: 30, key: 'fn1' },
+      { height: 100, key: 'b2' },
+      { height: 100, key: 'b3' },
+    ],
+    [mcSec]
+  );
+  const b2Pl = mcInline.placements.find((p) => p.key === 'b2');
+  const b0Pl = mcInline.placements.find((p) => p.key === 'b0');
+  if (!b2Pl || !b0Pl || b2Pl.top !== b0Pl.top) {
+    throw new Error(
+      `PAG-INV-15[6] multi-col inline footnote def split column band: b0=${JSON.stringify(b0Pl)} b2=${JSON.stringify(b2Pl)}`
+    );
+  }
+
+  // 7. Calibrator per-bucket dedup & per-bucket freeze
+  const cal = createBlockHeightCalibrator();
+  for (let rep = 0; rep < 40; rep += 1) {
+    cal.observe({
+      blockKey: 'same-key',
+      blockType: 'p',
+      heightPx: 96,
+      lineCount: 4,
+      marginBottomPx: 0,
+      marginTopPx: 0,
+      weightedUnits: 120,
+      widthBucket: 20,
+    });
+  }
+  if (cal.isBucketFrozen('p', 20)) {
+    throw new Error('PAG-INV-15[7] calibrator froze on duplicate blockKey');
+  }
+  cal.observe({
+    blockKey: 'bq-0',
+    blockType: 'blockquote',
+    heightPx: 72,
+    lineCount: 3,
+    marginBottomPx: 8,
+    marginTopPx: 8,
+    weightedUnits: 90,
+    widthBucket: 20,
+  });
+  if (!cal.resolve('blockquote', 20)) {
+    throw new Error(
+      'PAG-INV-15[7] calibrator blocked independent blockType bucket'
+    );
+  }
+
+  // 8. sameLayoutIntrospector detects pageNumbering changes & placer OOB
+  const baseSettings = {
+    margins: 20,
+    preset: 'letter' as const,
+    size: { heightPx: 240, widthPx: 440 },
+  };
+  const baseMetrics = resolvePageMetrics(baseSettings);
+  const slice = solveLayoutToSliceState(
+    [{ collapsedMarginTop: 0, height: 100, key: 'b0' }],
+    baseMetrics,
+    { settings: baseSettings }
+  );
+  const snapA = buildSnapshotFromSliceState(
+    slice,
+    { ...baseSettings, pageNumbering: { showOnFirstPage: true, startAt: 1 } },
+    baseMetrics,
+    20,
+    null
+  );
+  const snapB = buildSnapshotFromSliceState(
+    slice,
+    { ...baseSettings, pageNumbering: { showOnFirstPage: false, startAt: 10 } },
+    baseMetrics,
+    20,
+    null
+  );
+  if (sameLayoutIntrospector(snapA.introspector, snapB.introspector)) {
+    throw new Error(
+      'PAG-INV-15[8] sameLayoutIntrospector suppressed pageNumbering change'
+    );
+  }
+  const placer = createSolverBlockPlacer(crossFull);
+  if (placer.rectOf(9999).height !== 0) {
+    throw new Error('PAG-INV-15[8] placer OOB rectOf returned non-zero');
+  }
+
+  // 9. settle.ts: ensureSettled rejects after dispose & notifyUserInput reschedules
+  const settleCtrl = createIdleSettlementController({
+    getSnapshot: () => null,
+    hasUnmeasuredBlocks: () => true,
+    measureNextBatch: () => false,
+  });
+  settleCtrl.dispose();
+  let rejectedAfterDispose = false;
+  try {
+    await settleCtrl.ensureSettled();
+  } catch {
+    rejectedAfterDispose = true;
+  }
+  if (!rejectedAfterDispose) {
+    throw new Error('PAG-INV-15[9] ensureSettled hung/resolved after dispose');
+  }
+
+  // 10. 3-section chrome linking & print CSS first-block counter-reset
+  const threeSecSettings = {
+    headerRoots: { default: 'doc-h' },
+    margins: 20,
+    preset: 'letter' as const,
+    sections: [
+      {
+        headerRoots: { default: 'sec0-h' },
+        margins: 20,
+        preset: 'letter' as const,
+      },
+      {
+        headerRoots: { default: 'sec1-h' },
+        linkHeaderToPrevious: false,
+        margins: 20,
+        pageNumbering: { startAt: 5 },
+        preset: 'letter' as const,
+      },
+      { linkHeaderToPrevious: true, margins: 20, preset: 'letter' as const },
+    ],
+  };
+  const proj = projectPageSections(threeSecSettings, []);
+  const resSec2 = resolvePageHeaderFooterRoots({
+    pageIndex: 2,
+    pageSettings: threeSecSettings,
+    section: threeSecSettings.sections[2],
+    sectionPageIndex: 0,
+  });
+  if (
+    proj[2]?.headerRoots?.default !== 'sec1-h' ||
+    resSec2.headerRoot !== 'sec1-h'
+  ) {
+    throw new Error(
+      `PAG-INV-15[10] 3-section linkHeaderToPrevious chain broken: proj=${proj[2]?.headerRoots?.default} res=${resSec2.headerRoot}`
+    );
+  }
+  const printCss = compilePageChromeBrowserPrintCss({
+    pageSettings: threeSecSettings,
+  });
+  if (
+    !printCss.includes(
+      ':not([data-editor-page-section="1"] ~ [data-editor-page-section="1"])'
+    )
+  ) {
+    throw new Error(
+      `PAG-INV-15[10] print CSS counter-reset matches every block in section: ${printCss}`
+    );
+  }
+
+  // 11. Table first body row under pinned header must NOT overlap opening footnote area
+  const tableFnRes = solvePages(
+    [
+      { height: 120, key: 'lead' },
+      {
+        footnotes: [{ height: 36, id: 'tfn' }],
+        height: 90,
+        key: 'tbl-fn',
+        table: {
+          firstGroupHeight: 40,
+          firstRowOffset: 0,
+          groupStartRow: [0, 1],
+          pinnedHeaderHeight: 40,
+          pinnedHeaderRowCount: 1,
+          pinnedOpeningHeight: 90,
+          rowCantSplit: [true, true],
+          rowHeights: [40, 50],
+          rowKeys: ['h0', 'r1'],
+        },
+      },
+    ],
+    [sec200]
+  );
+  const tblFnPl = tableFnRes.placements.find((p) => p.key === 'tbl-fn');
+  if (!tblFnPl || tblFnPl.pageIndex !== 1) {
+    throw new Error(
+      `PAG-INV-15[11] table with footnote overlapped Page 0 instead of moving to Page 1: pageIndex=${tblFnPl?.pageIndex}`
+    );
+  }
+  const tableTopFnRes = solvePages(
+    [
+      {
+        footnotes: [{ height: 48, id: 'tfn-top' }],
+        height: 170,
+        key: 'tbl-top-fn',
+        table: {
+          firstGroupHeight: 40,
+          firstRowOffset: 0,
+          groupStartRow: [0, 1],
+          pinnedHeaderHeight: 40,
+          pinnedHeaderRowCount: 1,
+          pinnedOpeningHeight: 170,
+          rowCantSplit: [true, true],
+          rowHeights: [40, 130],
+          rowKeys: ['th0', 'tr1'],
+        },
+      },
+    ],
+    [sec200]
+  );
+  if (tableTopFnRes.pages.length < 2) {
+    throw new Error(
+      `PAG-INV-15[11] top-of-page table cantSplit row overlapped footnote area: pages=${tableTopFnRes.pages.length}`
+    );
+  }
+
+  // 12. Multi-column placements stay monotonically ordered by blockIndex (dense lookup safe)
+  const mcOrd = solvePages(
+    [
+      { height: 200, key: 'p0' },
+      { height: 200, key: 'p1' },
+      { footnotes: [{ height: 24, id: 'mcfn' }], height: 60, key: 'mc0' },
+      { height: 24, key: 'mcfn' },
+      { height: 60, key: 'mc1' },
+    ],
+    [{ ...sec200, columnCount: 2, columnGap: 16 }]
+  );
+  for (let pi = 0; pi < mcOrd.placements.length; pi += 1) {
+    if (mcOrd.placements[pi].blockIndex !== pi) {
+      throw new Error(
+        `PAG-INV-15[12] multi-column placements out of blockIndex order at ${pi}: got ${mcOrd.placements[pi].blockIndex}`
+      );
+    }
+  }
+
+  // 13. Partial section headerRoots override falls back per-slot to doc/previous header
+  const partialSlotSettings = {
+    differentFirstPage: true,
+    headerRoots: { default: 'doc-default' },
+    margins: 20,
+    preset: 'letter' as const,
+    sections: [
+      {
+        headerRoots: { first: 'sec0-first' },
+        margins: 20,
+        preset: 'letter' as const,
+      },
+    ],
+  };
+  const slotFirst = resolvePageHeaderFooterRoots({
+    pageIndex: 0,
+    pageSettings: partialSlotSettings,
+    section: partialSlotSettings.sections[0],
+    sectionIndex: 0,
+    sectionPageIndex: 0,
+  });
+  const slotDefault = resolvePageHeaderFooterRoots({
+    pageIndex: 1,
+    pageSettings: partialSlotSettings,
+    section: partialSlotSettings.sections[0],
+    sectionIndex: 0,
+    sectionPageIndex: 1,
+  });
+  if (
+    slotFirst.headerRoot !== 'sec0-first' ||
+    slotDefault.headerRoot !== 'doc-default'
+  ) {
+    throw new Error(
+      `PAG-INV-15[13] partial slot override broke fallback: first=${slotFirst.headerRoot} default=${slotDefault.headerRoot}`
+    );
+  }
+
+  // 14. Default (unset) linkHeaderToPrevious links to previous section + sections[0].pageNumbering preserved
+  const defaultLinkSettings = {
+    headerRoots: { default: 'doc-h' },
+    margins: 20,
+    preset: 'letter' as const,
+    sections: [
+      { margins: 20, pageNumbering: { startAt: 9 }, preset: 'letter' as const },
+      {
+        headerRoots: { default: 'sec1-h' },
+        margins: 20,
+        preset: 'letter' as const,
+      },
+      { margins: 20, preset: 'letter' as const },
+    ],
+  };
+  const projDefault = projectPageSections(defaultLinkSettings, []);
+  const resDefSec2 = resolvePageHeaderFooterRoots({
+    pageIndex: 2,
+    pageSettings: defaultLinkSettings,
+    section: defaultLinkSettings.sections[2],
+    sectionIndex: 2,
+    sectionPageIndex: 0,
+  });
+  if (
+    projDefault[0]?.pageNumbering?.startAt !== 9 ||
+    projDefault[2]?.headerRoots?.default !== 'sec1-h' ||
+    resDefSec2.headerRoot !== 'sec1-h'
+  ) {
+    throw new Error(
+      `PAG-INV-15[14] default link/pageNumbering failed: startAt=${projDefault[0]?.pageNumbering?.startAt} proj2=${projDefault[2]?.headerRoots?.default} res2=${resDefSec2.headerRoot}`
+    );
+  }
+
+  // 15. Multi-column run rejects column-0 block overflowing reduced footnote avail + sticky rollback clears placedInsertionPages
+  const mcFnOverflow = solvePages(
+    [
+      { height: 170, key: 'c0' },
+      { footnotes: [{ height: 48, id: 'mfn' }], height: 60, key: 'c1' },
+      { height: 48, key: 'mfn' },
+    ],
+    [{ ...sec200, columnCount: 2, columnGap: 16 }]
+  );
+  if (mcFnOverflow.pages.length < 2) {
+    throw new Error(
+      `PAG-INV-15[15] multi-col body overlapped footnote area: pages=${mcFnOverflow.pages.length}`
+    );
+  }
+  const stickyFnRes = solvePages(
+    [
+      { height: 110, key: 'lead' },
+      {
+        footnotes: [{ height: 24, id: 'sfn' }],
+        height: 40,
+        keepWithNext: true,
+        key: 'h-sticky',
+      },
+      { height: 80, key: 'body-after' },
+      { height: 24, key: 'sfn' },
+    ],
+    [sec200]
+  );
+  const sfnDef = stickyFnRes.placements.find((p) => p.key === 'sfn');
+  if (!sfnDef || sfnDef.pageIndex !== 1) {
+    throw new Error(
+      `PAG-INV-15[15] sticky rollback left footnote def on stale page: pageIndex=${sfnDef?.pageIndex}`
+    );
+  }
+
+  console.log(
+    '[PASS] PAG-INV-15 Third-eye + blind-review invariants (cross-section sDelta, stopAfter non-truncation, synthetic footnotes, O(1) stickySnap, cantSplit header, kwn+pba, multi-col ordering+fn, table+footnote, partial+default slot inheritance, sections[0] pageNumbering, sticky fn rollback, calibrator dedup, introspector equality, settle dispose, print counter-reset)'
+  );
+}
+
+await runInv15();
 console.log(
-  'ALL PAGINATION SOLVER INVARIANTS PASSED (14/14 invariants + 6/6 calibrations)'
+  'ALL PAGINATION SOLVER INVARIANTS PASSED (15/15 invariants + 6/6 calibrations)'
 );

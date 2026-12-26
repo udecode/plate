@@ -435,8 +435,6 @@ export interface MountOptions {
   readonly readOnly?: boolean;
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;
-  /** Isolate virtual slots when pagination owns the visible scroll container. */
-  readonly slotScrollContainer?: HTMLElement;
   readonly spellCheck?: boolean;
   readonly estimatedBlockSize?: number;
   readonly overscan?: number;
