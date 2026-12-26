@@ -82,7 +82,12 @@ export function parseStyleDeclarations(
     if (colon <= 0) continue;
     const prop = decl.slice(0, colon).trim().toLowerCase();
     const val = decl.slice(colon + 1).trim();
-    if (prop && val && isSafeObjectKey(prop) && !isUnsafeStyleAttr(decl)) {
+    if (
+      prop &&
+      val &&
+      isSafeObjectKey(prop) &&
+      !isUnsafeStyleAttr(`${prop}: ${val}`)
+    ) {
       map[prop] = val.replace(/\s*!important$/i, '');
     }
   }
