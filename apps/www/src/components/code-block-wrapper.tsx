@@ -12,10 +12,10 @@ import {
 } from './ui/collapsible';
 
 const COLLAPSED_CODE_OVERLAY_CLASSNAME =
-  'absolute inset-x-0 bottom-0 flex h-24 cursor-pointer items-end justify-center bg-gradient-to-b from-transparent via-code/80 to-code pb-3 text-sm font-medium text-muted-foreground transition-colors hover:text-code-foreground';
+  'absolute inset-x-0 bottom-0 flex h-24 cursor-pointer items-end justify-center bg-gradient-to-b from-transparent via-code/80 to-code pb-3 text-sm font-medium text-foreground/70 transition-colors hover:text-code-foreground dark:text-muted-foreground';
 
 const COLLAPSIBLE_BUTTON_CLASSNAME =
-  'h-7 rounded-md bg-code/90 px-2 text-muted-foreground hover:bg-muted hover:text-code-foreground';
+  'h-7 rounded-md bg-code/90 px-2 text-foreground/70 hover:bg-muted hover:text-code-foreground dark:text-muted-foreground';
 
 function useCollapsibleCodeState({
   onOpenChange,

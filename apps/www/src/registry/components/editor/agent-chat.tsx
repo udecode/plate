@@ -578,7 +578,7 @@ function AgentChatSession({
                   'inline-flex h-6 cursor-pointer items-center rounded-sm px-2 text-xs font-medium transition-[color,background-color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                   access === option.value
                     ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground'
+                    : 'text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground'
                 )}
                 data-agent-access={option.value}
                 onClick={() => onAccessChange(option.value)}

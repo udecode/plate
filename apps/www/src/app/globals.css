@@ -136,7 +136,7 @@
   --code: var(--surface);
   --code-foreground: var(--surface-foreground);
   --code-highlight: oklch(0.96 0 0);
-  --code-number: oklch(0.56 0 0);
+  --code-number: oklch(0.51 0 0);
   --selection: oklch(0.145 0 0);
   --selection-foreground: oklch(1 0 0);
 

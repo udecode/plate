@@ -105,7 +105,7 @@ function CommentReviewTab() {
           toolbarEnd={
             <span
               className={cn(
-                'shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground',
+                'shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-foreground',
                 view === 'static' ? 'inline-flex' : 'hidden sm:inline-flex'
               )}
             >

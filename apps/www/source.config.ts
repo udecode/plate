@@ -39,7 +39,20 @@ const typeTableGenerator = createGenerator();
 const codeHtmlSerializer = rehype().data('settings', { fragment: true });
 
 const MDX_PRETTY_CODE_CACHE_VERSION =
-  'mdx-pretty-code-v1:rehype-pretty-code@0.6.0:shiki@1.10.1:github-light:github-dark';
+  'mdx-pretty-code-v2:rehype-pretty-code@0.6.0:shiki@1.10.1:github-light-aa:github-dark';
+
+const LIGHT_CODE_COLOR_REPLACEMENTS: Record<string, string> = {
+  '#22863a': '#116329',
+  '#d73a49': '#cf222e',
+  '#e36209': '#953800',
+};
+
+function normalizeLightSyntaxColor(style: string): string {
+  return style.replace(/color:(#[0-9a-f]{6})/gi, (match, hex: string) => {
+    const replacement = LIGHT_CODE_COLOR_REPLACEMENTS[hex.toLowerCase()];
+    return replacement ? `color:${replacement}` : match;
+  });
+}
 const PRETTY_CODE_PLACEHOLDER_TAG = '__plate_cached_pretty_code__';
 let mdxPrettyCodeCacheDir: string | null | undefined;
 
@@ -315,6 +328,15 @@ export default defineConfig({
 
                     if (node.children.length === 0) {
                       node.children = [{ type: 'text', value: ' ' }];
+                      return;
+                    }
+
+                    for (const child of node.children) {
+                      if (typeof child?.properties?.style === 'string') {
+                        child.properties.style = normalizeLightSyntaxColor(
+                          child.properties.style
+                        );
+                      }
                     }
                   },
                 },

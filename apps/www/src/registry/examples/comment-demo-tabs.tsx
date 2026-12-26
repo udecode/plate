@@ -408,7 +408,7 @@ export function CommentPersistenceTab() {
       className={cn(
         'inline-flex shrink-0 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
         status.kind !== 'dirty'
-          ? 'bg-muted text-muted-foreground'
+          ? 'bg-muted text-foreground'
           : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
       )}
     >

@@ -41,7 +41,7 @@ export function ComponentSource({
     !internal && installCommand ? (
       <Button
         aria-label={`Copy ${installCommand}`}
-        className="h-7 gap-1.5 rounded-md bg-code px-2 font-mono text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-code-foreground"
+        className="h-7 gap-1.5 rounded-md bg-code px-2 font-mono text-xs text-foreground/70 shadow-none hover:bg-muted hover:text-code-foreground dark:text-muted-foreground"
         size="sm"
         title={installCommand}
         type="button"

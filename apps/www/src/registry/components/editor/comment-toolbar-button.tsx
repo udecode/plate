@@ -600,7 +600,12 @@ function AllCommentsDialog({
               {value}
               <span
                 aria-hidden="true"
-                className="ms-1 text-xs text-muted-foreground tabular-nums"
+                className={cn(
+                  'ms-1 text-xs tabular-nums',
+                  filter === value
+                    ? 'text-foreground/70 dark:text-muted-foreground'
+                    : 'text-muted-foreground'
+                )}
               >
                 {counts[value]}
               </span>

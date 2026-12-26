@@ -12,7 +12,7 @@ import { LRUCache } from 'lru-cache';
 import type { RegistryItemFile } from 'shadcn/schema';
 
 const SHIKI_CACHE_VERSION =
-  'shiki-v1:1.10.1:github-light:github-dark:line-numbers-v1';
+  'shiki-v2:1.10.1:github-light-aa:github-dark:line-numbers-v1';
 
 const highlightCache = new LRUCache<string, string>({
   max: 4000,
@@ -187,6 +187,13 @@ export async function highlightCode(code: string, language = 'tsx') {
 
   const { codeToHtml } = await getShikiModule();
   const html = await codeToHtml(code, {
+    colorReplacements: {
+      'github-light': {
+        '#22863a': '#116329',
+        '#d73a49': '#cf222e',
+        '#e36209': '#953800',
+      },
+    },
     lang: language,
     themes: {
       dark: 'github-dark',
