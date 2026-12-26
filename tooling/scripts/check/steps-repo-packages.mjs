@@ -207,6 +207,7 @@ export const steps = [
       'tooling/config/knip.config.mjs',
       'tooling/config/knip-platejs.config.mjs',
       'tooling/scripts/check-knip.mjs',
+      'tooling/scripts/check-knip-cache.mjs',
       'tooling/scripts/knip-baseline.json'
     ),
     key: [],

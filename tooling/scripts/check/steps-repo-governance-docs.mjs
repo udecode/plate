@@ -137,6 +137,8 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
         'docs/team/tour-map.json',
         'tooling/scripts/ceo/tour-map-demos.mjs',
         'tooling/scripts/ceo/tour-map-worlds.mjs',
+        'tooling/scripts/ceo/tour-map-worlds-apps.mjs',
+        'tooling/scripts/ceo/tour-map-worlds-core.mjs',
         'tooling/scripts/ceo/tour-map.mjs',
         'tooling/scripts/ceo/verification-index.mjs',
         'tooling/scripts/ceo/verification-index.test.mjs',

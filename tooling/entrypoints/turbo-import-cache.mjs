@@ -121,6 +121,7 @@ const entrypointPackageOf = (filename) =>
 
 export const sourceTaskFor = (filename, currentPackageName) => {
   const packageName = entrypointPackageOf(filename);
+  if (!packageName) return null;
   const taskName = partitionSourceHashTask(
     entrypointTaskPartition(
       packageName,

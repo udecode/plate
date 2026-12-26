@@ -83,9 +83,9 @@ export const runtimeTestTaskGraph = (
   return {
     dependsOn: [
       ...new Set(
-        [...loadedFiles.filter(isTypecheckedSource), ...runtimeTestFiles].map(
-          (filename) => sourceTaskFor(filename, packageName)
-        )
+        [...loadedFiles.filter(isTypecheckedSource), ...runtimeTestFiles]
+          .map((filename) => sourceTaskFor(filename, packageName))
+          .filter(Boolean)
       ),
     ].sort(compareStrings),
     inputs: [

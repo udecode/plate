@@ -68,6 +68,12 @@ const typecheckedExternalTestFiles = {
   platejs: [],
 };
 
+const externalRuntimeTestFiles = {
+  '@platejs/playwright': {
+    root: ['tooling/device/device-query.browser.test.ts'],
+  },
+};
+
 const sourceFileCategory = (packageName, filename) => {
   if (
     packageName === 'platejs' &&
@@ -155,6 +161,17 @@ export const getPackageRuntimeTestFiles = (packageName, partitionName) => {
         classifyPackageFile(packageName, filename)
       );
       byPartition.get(part)?.push(filename);
+    }
+    for (const [part, extraFiles] of Object.entries(
+      externalRuntimeTestFiles[packageName] ?? {}
+    )) {
+      const target = byPartition.get(part);
+      if (!target) continue;
+      for (const rel of extraFiles) {
+        const abs = path.join(repoRoot, rel);
+        if (!target.includes(abs)) target.push(abs);
+      }
+      target.sort(compareStrings);
     }
     packageRuntimeTestFilesCache.set(packageName, byPartition);
   }

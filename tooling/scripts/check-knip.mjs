@@ -13,16 +13,21 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
-  rmSync,
   statSync,
-  writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  prepareWorktreeKnipCache,
+  pruneKnipCache,
+  readCachedKnipResult,
+  writeJsonFileAtomic,
+} from './check-knip-cache.mjs';
 import { commonDir } from './check-steps.mjs';
 import { enforceBaseline, groupFindings } from './finding-baseline.mjs';
+
+export { pruneKnipCache };
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const KNIP_BASELINE_FILE = 'tooling/scripts/knip-baseline.json';
@@ -37,6 +42,7 @@ const KNIP_CONFIG_FILES = [
   'tooling/config/knip.config.mjs',
   'tooling/config/knip-platejs.config.mjs',
   'tooling/scripts/check-knip.mjs',
+  'tooling/scripts/check-knip-cache.mjs',
   'packages/platejs/scripts/build-vnext.mjs',
   'packages/platejs/scripts/platform-source-map.json',
   'packages/platejs/scripts/subpath-source-map.json',
@@ -216,88 +222,6 @@ export function computeKnipFingerprint(root = REPO_ROOT) {
   };
 }
 
-const writeJsonFileAtomic = (target, value) => {
-  try {
-    mkdirSync(path.dirname(target), { recursive: true });
-    const tmp = `${target}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(value)}\n`);
-    renameSync(tmp, target);
-  } catch {
-    // Cache persistence is best-effort; never fail a valid check on cache I/O.
-  }
-};
-
-const readCachedResult = (cacheDir, inputHash) => {
-  const file = path.join(cacheDir, 'results', `${inputHash.slice(0, 32)}.json`);
-  if (!existsSync(file)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf-8'));
-    if (
-      parsed?.inputHash === inputHash &&
-      Number.isSafeInteger(parsed?.counts?.total) &&
-      parsed?.grouped &&
-      typeof parsed.grouped === 'object'
-    ) {
-      return { counts: parsed.counts, grouped: parsed.grouped };
-    }
-  } catch {
-    // Corrupt cache entry fails closed to live knip execution.
-  }
-  return null;
-};
-
-const prepareWorktreeKnipCache = (root, cacheDir, configHash, files) => {
-  const rootKey = createHash('sha256')
-    .update(path.resolve(root))
-    .digest('hex')
-    .slice(0, 12);
-  const wtDir = path.join(
-    cacheDir,
-    'worktrees',
-    `${rootKey}-${configHash.slice(0, 16)}`
-  );
-  const manifestPath = path.join(wtDir, 'manifest.json');
-  let prevManifest = null;
-  if (existsSync(manifestPath)) {
-    try {
-      const parsed = JSON.parse(readFileSync(manifestPath, 'utf-8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        prevManifest = parsed;
-      }
-    } catch {
-      prevManifest = null;
-    }
-  }
-
-  let collision = false;
-  const nextManifest = {};
-  for (const [relPath, sha] of files) {
-    const prev = prevManifest?.[relPath];
-    if (prev && prev[0] === sha) {
-      nextManifest[relPath] = prev;
-      continue;
-    }
-    try {
-      const st = statSync(path.join(root, relPath));
-      const mtimeMs = st.mtime.getTime();
-      if (prev && Math.abs(prev[1] - mtimeMs) <= 2 && prev[2] === st.size) {
-        collision = true;
-      }
-      nextManifest[relPath] = [sha, mtimeMs, st.size];
-    } catch {
-      collision = true;
-    }
-  }
-
-  if (collision && existsSync(wtDir)) {
-    rmSync(wtDir, { recursive: true });
-  }
-  return {
-    cacheLocation: path.join(wtDir, 'knip'),
-    commitManifest: () => writeJsonFileAtomic(manifestPath, nextManifest),
-  };
-};
-
 export function collectKnipFindings(
   root = REPO_ROOT,
   { cacheDir = undefined, env = process.env, noCache = false } = {}
@@ -314,7 +238,10 @@ export function collectKnipFindings(
   let fingerprint = null;
   if (resolvedCacheDir) {
     fingerprint = computeKnipFingerprint(root);
-    const cached = readCachedResult(resolvedCacheDir, fingerprint.inputHash);
+    const cached = readCachedKnipResult(
+      resolvedCacheDir,
+      fingerprint.inputHash
+    );
     if (cached) {
       return {
         ...cached,

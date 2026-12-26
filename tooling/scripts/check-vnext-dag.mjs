@@ -13,11 +13,13 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { verifyWaveABundles } from './verify-vnext-benchmarks.mjs';
 import {
-  startClosureBuilds,
-  verifyClosureBuilds,
-} from './vnext-dag/closures.mjs';
+  computeVnextDagFingerprint,
+  isVnextDagCacheDisabled,
+  readVnextDagResultCache,
+  resolveVnextDagCacheDir,
+  writeVnextDagResultCache,
+} from './vnext-dag/cache.mjs';
 import {
   checkDomainAcyclicity,
   checkLayerRule,
@@ -30,7 +32,6 @@ import {
   isReactAllowedFile,
   walkTsFiles,
 } from './vnext-dag/layer-rules.mjs';
-import { scanVnextSources } from './vnext-dag/source-scan.mjs';
 import {
   resolveAstParserStrict,
   resolveEsbuildStrict,
@@ -48,19 +49,69 @@ export async function runVnextDagCheck({
 } = {}) {
   const rootDir = existsSync(cwd) ? realpathSync(cwd) : cwd;
   const { isFinalLayout, vnextRoot } = resolveVnextLayout(rootDir);
+  const stats = {
+    bundleAstScans: 0,
+    closureEsbuildCalls: 0,
+    closureTargetCount: 0,
+    resultCacheHit: 0,
+    sourceAstParses: 0,
+    sourceCacheHits: 0,
+    uncheckedInputAstScans: 0,
+  };
+
+  const cacheDir = !isVnextDagCacheDisabled({ noCache })
+    ? resolveVnextDagCacheDir(rootDir)
+    : null;
+  const resultCacheEnabled =
+    Boolean(cacheDir) && process.env.PLATE_VNEXT_DAG_RESULT_CACHE !== '0';
+  const fingerprint = cacheDir
+    ? await computeVnextDagFingerprint({
+        includeWaveA,
+        isFinalLayout,
+        requiredNames,
+        resolveRoot,
+        rootDir,
+        vnextRoot,
+      })
+    : null;
+  if (resultCacheEnabled && fingerprint) {
+    const cached = readVnextDagResultCache(cacheDir, fingerprint.inputHash);
+    if (cached) {
+      for (const line of cached.logs) log(line);
+      stats.resultCacheHit = 1;
+      return {
+        cacheHit: true,
+        errors: [],
+        fileCount: cached.fileCount,
+        isFinalLayout: cached.isFinalLayout,
+        stats,
+      };
+    }
+  }
+
+  const capturedLogs = [];
+  const emitLog = (message) => {
+    capturedLogs.push(message);
+    log(message);
+  };
+
+  const [
+    { verifyWaveABundles },
+    { startClosureBuilds, verifyClosureBuilds },
+    { scanVnextSources },
+  ] = await Promise.all([
+    includeWaveA
+      ? import('./verify-vnext-benchmarks.mjs')
+      : Promise.resolve({ verifyWaveABundles: null }),
+    import('./vnext-dag/closures.mjs'),
+    import('./vnext-dag/source-scan.mjs'),
+  ]);
+
   const pkgPath = resolve(rootDir, 'packages/platejs/package.json');
   const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
 
   const errors = [];
   const fail = (msg) => errors.push(msg);
-  const stats = {
-    bundleAstScans: 0,
-    closureEsbuildCalls: 0,
-    closureTargetCount: 0,
-    sourceAstParses: 0,
-    sourceCacheHits: 0,
-    uncheckedInputAstScans: 0,
-  };
 
   if (pkg.sideEffects !== false) {
     fail('packages/platejs/package.json must set "sideEffects": false');
@@ -106,7 +157,9 @@ export async function runVnextDagCheck({
   // source scanning together so Go esbuild threads and Node workers overlap.
   const waveAErrors = [];
   const waveAPromise = includeWaveA
-    ? verifyWaveABundles((message) => waveAErrors.push(message), { log }).then(
+    ? verifyWaveABundles((message) => waveAErrors.push(message), {
+        log: emitLog,
+      }).then(
         () => ({ ok: true }),
         (error) => ({ error, ok: false })
       )
@@ -127,6 +180,7 @@ export async function runVnextDagCheck({
     astParser,
     files: vnextFiles,
     noCache,
+    precomputedFileShas: fingerprint?.fileShas ?? null,
     resolveRoot,
     rootDir,
     vnextRoot,
@@ -243,12 +297,14 @@ export async function runVnextDagCheck({
   }
 
   if (includeWaveA) {
-    log(`[vnext-dag] substrate LOC ${substrateLoc}/${ratchet.substrateLoc}`);
+    emitLog(
+      `[vnext-dag] substrate LOC ${substrateLoc}/${ratchet.substrateLoc}`
+    );
     if (!(substrateLoc <= ratchet.substrateLoc)) {
       fail(`[Substrate] ${substrateLoc} lines exceed ${ratchet.substrateLoc}`);
     }
     const gap = Math.max(0, fullSubstrateLoc - ratchet.substrateLoc);
-    log(
+    emitLog(
       `[vnext-dag] full substrate LOC ${fullSubstrateLoc}/${ratchet.fullSubstrateLoc}, ${gap} lines above the ${ratchet.substrateLoc} target`
     );
     if (!(fullSubstrateLoc <= ratchet.fullSubstrateLoc)) {
@@ -288,7 +344,17 @@ export async function runVnextDagCheck({
   if (!waveAOutcome.ok) throw waveAOutcome.error;
   errors.push(...waveAErrors);
 
+  if (errors.length === 0 && resultCacheEnabled && fingerprint) {
+    writeVnextDagResultCache(cacheDir, fingerprint.inputHash, {
+      errors: [],
+      fileCount: vnextFiles.length,
+      isFinalLayout,
+      logs: capturedLogs,
+    });
+  }
+
   return {
+    cacheHit: false,
     errors,
     fileCount: vnextFiles.length,
     isFinalLayout,

@@ -3,8 +3,10 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -16,14 +18,29 @@ import { commonDir } from '../check-steps.mjs';
 
 const execFileAsync = promisify(execFile);
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
+const MAX_RESULT_CACHE_ENTRIES = 32;
+const PRUNE_RESULT_CACHE_THRESHOLD = 48;
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ANALYZER_FILES = [
   path.join(SCRIPT_DIR, 'cache.mjs'),
   path.join(SCRIPT_DIR, 'closures.mjs'),
   path.join(SCRIPT_DIR, 'layer-rules.mjs'),
   path.join(SCRIPT_DIR, 'source-scan.mjs'),
+  path.join(SCRIPT_DIR, '..', 'check-vnext-dag.mjs'),
+  path.join(SCRIPT_DIR, '..', 'verify-vnext-benchmarks.mjs'),
   path.join(SCRIPT_DIR, '..', 'vnext-esbuild.mjs'),
+  path.join(SCRIPT_DIR, '..', 'vnext-esbuild', 'ast-helpers.mjs'),
+  path.join(SCRIPT_DIR, '..', 'vnext-esbuild', 'ast-imports.mjs'),
+  path.join(SCRIPT_DIR, '..', 'vnext-esbuild', 'dom-globals.mjs'),
+  path.join(SCRIPT_DIR, '..', 'vnext-ratchet.json'),
+  path.join(SCRIPT_DIR, '..', 'vnext-wavea-bundles.mjs'),
+];
+const CONFIG_FILES = [
+  'packages/platejs/package.json',
+  'packages/platejs/scripts/subpath-source-map.json',
+  'packages/platejs/tsconfig.json',
+  'pnpm-lock.yaml',
 ];
 
 let cachedAnalyzerVersion = null;
@@ -33,13 +50,32 @@ export function getVnextDagAnalyzerVersion() {
   const hasher = createHash('sha256');
   hasher.update(`${CACHE_VERSION}\0`);
   for (const file of ANALYZER_FILES) {
-    hasher.update(`${path.basename(file)}\0`);
+    hasher.update(`${path.relative(path.join(SCRIPT_DIR, '..'), file)}\0`);
     hasher.update(readFileSync(file));
     hasher.update('\0');
   }
   cachedAnalyzerVersion = hasher.digest('hex').slice(0, 24);
   return cachedAnalyzerVersion;
 }
+
+const readEsbuildVersion = (resolveRoot) => {
+  for (const candidate of [
+    path.join(resolveRoot, 'node_modules/esbuild/package.json'),
+    path.join(
+      resolveRoot,
+      'packages/platejs/node_modules/esbuild/package.json'
+    ),
+  ]) {
+    if (!existsSync(candidate)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, 'utf-8'));
+      if (typeof parsed?.version === 'string') return parsed.version;
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return 'unknown';
+};
 
 export function isVnextDagCacheDisabled({
   env = process.env,
@@ -78,11 +114,16 @@ const gitBlobSha = (absPath) => {
   }
 };
 
-export async function collectVnextFileShas(rootDir, vnextRoot) {
+export async function collectVnextFileShas(
+  rootDir,
+  vnextRoot,
+  { extraPaths = [] } = {}
+) {
   if (!existsSync(path.join(rootDir, '.git'))) return null;
   const relRoot = path.relative(rootDir, vnextRoot).replaceAll('\\', '/');
   if (!relRoot || relRoot.startsWith('..')) return null;
 
+  const gitPaths = [relRoot, ...extraPaths];
   const gitOpts = {
     cwd: rootDir,
     encoding: 'utf-8',
@@ -90,10 +131,14 @@ export async function collectVnextFileShas(rootDir, vnextRoot) {
   };
   try {
     const [lsRes, diffRes, othersRes] = await Promise.all([
-      execFileAsync('git', ['ls-files', '-s', '-z', '--', relRoot], gitOpts),
       execFileAsync(
         'git',
-        ['diff-files', '--name-only', '-z', '--', relRoot],
+        ['ls-files', '-s', '-z', '--', ...gitPaths],
+        gitOpts
+      ),
+      execFileAsync(
+        'git',
+        ['diff-files', '--name-only', '-z', '--', ...gitPaths],
         gitOpts
       ),
       execFileAsync(
@@ -130,6 +175,116 @@ export async function collectVnextFileShas(rootDir, vnextRoot) {
     return shas;
   } catch {
     return null;
+  }
+}
+
+const TS_SOURCE_RE = /\.(?:ts|tsx)$/u;
+const IGNORED_SOURCE_RE =
+  /(?:^|\/)(?:__tests__|dist|node_modules)\/|\.(?:spec|test|d)\./u;
+
+export async function computeVnextDagFingerprint({
+  includeWaveA,
+  isFinalLayout,
+  requiredNames,
+  resolveRoot,
+  rootDir,
+  vnextRoot,
+}) {
+  if (!isFinalLayout) return null;
+  const fileShas = await collectVnextFileShas(rootDir, vnextRoot, {
+    extraPaths: CONFIG_FILES,
+  });
+  if (!fileShas) return null;
+
+  const hasher = createHash('sha256');
+  hasher.update(`analyzer:${getVnextDagAnalyzerVersion()}\0`);
+  hasher.update(`esbuild:${readEsbuildVersion(resolveRoot)}\0`);
+  hasher.update(`waveA:${includeWaveA ? 1 : 0}\0`);
+  hasher.update(
+    `req:${[...requiredNames].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(',')}\0`
+  );
+
+  for (const rel of CONFIG_FILES) {
+    const abs = path.resolve(rootDir, rel);
+    const sha = fileShas.get(abs) ?? gitBlobSha(abs);
+    hasher.update(`cfg:${rel}:${sha ?? 'missing'}\0`);
+  }
+
+  const vnextPrefix = vnextRoot.endsWith(path.sep)
+    ? vnextRoot
+    : `${vnextRoot}${path.sep}`;
+  const sourceEntries = [];
+  for (const [absPath, sha] of fileShas) {
+    if (!absPath.startsWith(vnextPrefix)) continue;
+    const rel = absPath.slice(vnextPrefix.length).replaceAll('\\', '/');
+    if (!TS_SOURCE_RE.test(rel) || IGNORED_SOURCE_RE.test(rel)) continue;
+    sourceEntries.push([rel, sha]);
+  }
+  sourceEntries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const [rel, sha] of sourceEntries) {
+    hasher.update(`f:${rel}:${sha}\0`);
+  }
+
+  return {
+    fileCount: sourceEntries.length,
+    fileShas,
+    inputHash: hasher.digest('hex'),
+  };
+}
+
+export function readVnextDagResultCache(cacheDir, inputHash) {
+  const file = path.join(cacheDir, 'results', `${inputHash.slice(0, 32)}.json`);
+  if (!existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf-8'));
+    if (
+      parsed?.inputHash === inputHash &&
+      parsed.errors?.length === 0 &&
+      Number.isSafeInteger(parsed.fileCount) &&
+      typeof parsed.isFinalLayout === 'boolean' &&
+      Array.isArray(parsed.logs)
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Corrupt entry fails closed to live execution.
+  }
+  return null;
+}
+
+const pruneResultCacheDir = (resultsDir) => {
+  try {
+    const names = readdirSync(resultsDir).filter((n) => n.endsWith('.json'));
+    if (names.length <= PRUNE_RESULT_CACHE_THRESHOLD) return;
+    const ranked = names
+      .map((name) => {
+        const full = path.join(resultsDir, name);
+        try {
+          return { full, mtimeMs: statSync(full).mtimeMs };
+        } catch {
+          return { full, mtimeMs: 0 };
+        }
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const item of ranked.slice(MAX_RESULT_CACHE_ENTRIES)) {
+      rmSync(item.full, { force: true });
+    }
+  } catch {
+    // Best-effort pruning.
+  }
+};
+
+export function writeVnextDagResultCache(cacheDir, inputHash, payload) {
+  const resultsDir = path.join(cacheDir, 'results');
+  const file = path.join(resultsDir, `${inputHash.slice(0, 32)}.json`);
+  try {
+    mkdirSync(resultsDir, { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ ...payload, inputHash })}\n`);
+    renameSync(tmp, file);
+    pruneResultCacheDir(resultsDir);
+  } catch {
+    // Best-effort cache write.
   }
 }
 

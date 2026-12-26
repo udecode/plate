@@ -7,8 +7,14 @@ import ratchet from './vnext-ratchet.json' with { type: 'json' };
 const CWD = process.cwd();
 export const { isFinalLayout, vnextRoot } = resolveVnextLayout(CWD);
 
-const esbuild = resolveEsbuildStrict(CWD);
-if (!esbuild) throw new Error('Could not resolve esbuild');
+let cachedEsbuild = null;
+const getEsbuild = () => {
+  if (cachedEsbuild) return cachedEsbuild;
+  const resolved = resolveEsbuildStrict(CWD);
+  if (!resolved) throw new Error('Could not resolve esbuild');
+  cachedEsbuild = resolved;
+  return cachedEsbuild;
+};
 
 export function bundleOptions({ code, external = [], nodePaths = [] }) {
   return {
@@ -28,7 +34,7 @@ export function bundleOptions({ code, external = [], nodePaths = [] }) {
 }
 
 export async function measureEntry(entry) {
-  const { metafile, outputFiles } = await esbuild.build({
+  const { metafile, outputFiles } = await getEsbuild().build({
     ...bundleOptions(entry),
     metafile: true,
     splitting: false,
@@ -50,7 +56,7 @@ export async function measureEntry(entry) {
 }
 
 export async function measureSplit(entry, entryPoints = []) {
-  const { metafile, outputFiles } = await esbuild.build({
+  const { metafile, outputFiles } = await getEsbuild().build({
     ...bundleOptions(entry),
     entryPoints,
     metafile: true,
@@ -213,7 +219,7 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
         group.entries.map((entry) => [entry.name, `wavea:${entry.name}`])
       );
       try {
-        const res = await esbuild.build({
+        const res = await getEsbuild().build({
           absWorkingDir: CWD,
           bundle: true,
           conditions: ['production', 'browser', 'module', 'import', 'default'],

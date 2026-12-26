@@ -374,7 +374,7 @@ export const steps = [
     name: 'test-package-test',
     cores: 2,
     private: true,
-    run: `${turboPackageTestCommand('@platejs/playwright', 2)} && pnpm --filter @platejs/playwright exec vitest run --config ./vitest.config.ts --project browser ../../tooling/device/device-query.browser.test.ts`,
+    run: turboPackageTestCommand('@platejs/playwright', 2),
     affected: (files) =>
       touches(
         'packages/playwright/',

@@ -252,7 +252,10 @@ export const steps = [
     invariant:
       'All 9 parallel Wave 1 lane write-sets in tooling/scripts/check-lanes.mjs are pairwise disjoint across tracked repository files.',
     affected: (files, retargeted = []) =>
-      touches('tooling/scripts/check-lanes.mjs')(files) ||
+      touches(
+        'tooling/scripts/check-lanes.mjs',
+        'tooling/scripts/check-lanes/'
+      )(files) ||
       touches(
         'apps/plite/',
         'apps/www/src/registry/',

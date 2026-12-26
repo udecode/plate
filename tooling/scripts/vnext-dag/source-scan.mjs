@@ -211,6 +211,7 @@ export async function scanVnextSources({
   astParser,
   files,
   noCache = false,
+  precomputedFileShas = null,
   resolveRoot,
   rootDir = resolveRoot,
   vnextRoot,
@@ -220,7 +221,7 @@ export async function scanVnextSources({
       ? resolveVnextDagCacheDir(rootDir)
       : null;
   const fileShas = cacheDir
-    ? await collectVnextFileShas(rootDir, vnextRoot)
+    ? (precomputedFileShas ?? (await collectVnextFileShas(rootDir, vnextRoot)))
     : null;
   if (!cacheDir || !fileShas) {
     return scanUncachedFiles({ astParser, files, resolveRoot, vnextRoot });

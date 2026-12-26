@@ -28,18 +28,16 @@ export const TEST_FILE_PATTERNS = [
   'tooling/oxlint/**/*.test.mjs',
 ];
 
-const underFolder = (folder) => ({
-  folder,
-  includes: (partitionName, filename) => filename.startsWith(folder),
-});
-
 export const vitestSuites = {
   '@platejs/playwright': [
     {
       args: ['--project', 'browser'],
       browser: true,
       config: 'vitest.config.ts',
-      ...underFolder('test/browser/'),
+      folder: 'test/browser/',
+      includes: (_partitionName, filename) =>
+        filename.startsWith('test/browser/') ||
+        filename.endsWith('.browser.test.ts'),
     },
   ],
 };

@@ -168,7 +168,9 @@
         "test/**",
         "$TURBO_ROOT$/packages/playwright/src/clipboard.ts",
         "$TURBO_ROOT$/packages/playwright/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/vitest-load-trace.mjs"
+        "$TURBO_ROOT$/tooling/config/vitest-load-trace.mjs",
+        "$TURBO_ROOT$/tooling/device/device-query.browser.test.ts",
+        "$TURBO_ROOT$/tooling/device/device-query.ts"
       ],
       "env": [
         "BENCH_MEASURE",
