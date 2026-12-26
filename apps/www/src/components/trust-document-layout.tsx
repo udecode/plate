@@ -233,7 +233,7 @@ function SectionIndex({
   return (
     <nav
       aria-label="Section index"
-      className="mt-6 rounded-xl border bg-card p-4 xl:hidden print:hidden"
+      className="mt-6 rounded-xl border bg-card p-4 max-sm:pb-1 xl:hidden print:hidden pointer-coarse:pb-1"
     >
       <p className="font-mono text-xs font-medium tracking-[0.06em] text-muted-foreground uppercase">
         On this page
@@ -242,7 +242,7 @@ function SectionIndex({
         {sections.map((section, index) => (
           <li key={section.id} className="min-w-0">
             <a
-              className="flex items-baseline gap-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              className="flex items-baseline gap-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground max-sm:py-3 pointer-coarse:py-3"
               href={`#${section.id}`}
             >
               <span className="shrink-0 font-mono text-xs tabular-nums">
@@ -368,7 +368,7 @@ export function TrustDocumentLayout({
             {crossLinks.map((link) => (
               <Link
                 key={link.href}
-                className="inline-flex items-center gap-1 py-1 font-medium text-foreground underline-offset-4 hover:underline"
+                className="inline-flex items-center gap-1 py-1 font-medium text-foreground underline-offset-4 hover:underline max-sm:min-h-10 pointer-coarse:min-h-10"
                 href={toLinkHref(link.href)}
               >
                 {link.label}

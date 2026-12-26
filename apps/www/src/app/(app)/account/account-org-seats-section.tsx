@@ -315,7 +315,7 @@ export function AccountOrgSeatsSection({
           <p className="mt-3 text-xs text-muted-foreground tabular-nums">
             {capBefore}{' '}
             <a
-              className="underline underline-offset-4 hover:text-foreground"
+              className="extend-touch-target underline underline-offset-4 hover:text-foreground pointer-coarse:after:-inset-y-3.5"
               href={`mailto:${PLATE_SALES_EMAIL}`}
             >
               {PLATE_SALES_EMAIL}
@@ -347,7 +347,7 @@ export function AccountOrgSeatsSection({
                 {t.linkGitHubToClaimSeat}
               </p>
               <Button
-                className="extend-touch-target shrink-0"
+                className="extend-touch-target shrink-0 max-sm:h-11 max-sm:w-full pointer-coarse:h-11"
                 data-slot="link-github-button"
                 disabled={isLinkingGitHub}
                 onClick={onLinkGitHub}

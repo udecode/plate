@@ -209,7 +209,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
           <p className="text-zinc-400">{t.sarif}</p>
           <a
-            className="extend-touch-target inline-flex items-center gap-1 font-sans text-xs font-medium text-zinc-100 underline underline-offset-4 hover:text-white"
+            className="extend-touch-target inline-flex items-center gap-1 font-sans text-xs font-medium text-zinc-100 underline underline-offset-4 hover:text-white pointer-coarse:after:-inset-y-3.5"
             href={PLATE_VERIFY_DEMO_PR_URL}
             rel="noreferrer"
             target="_blank"

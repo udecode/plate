@@ -157,4 +157,4 @@ export const GATE_ICONS = [
 ];
 
 export const TOGGLE_BUTTON =
-  'h-6 cursor-pointer rounded-[5px] px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-8 pointer-coarse:px-3';
+  'h-6 cursor-pointer rounded-[5px] px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-sm:h-9 pointer-coarse:h-9 pointer-coarse:px-3';

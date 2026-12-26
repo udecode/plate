@@ -19,6 +19,8 @@ import type { AccountLocale } from './account-catalog';
 import { CopyableEmail } from './account-section-primitives';
 import { COPY } from './unlocked-catalog-copy';
 
+const FOOTER_LINK = 'extend-touch-target pointer-coarse:after:-inset-y-4';
+
 export function UpgradeCard({
   isPrimaryAction = true,
   locale,
@@ -133,9 +135,12 @@ export function UpgradeCard({
       <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-xs text-muted-foreground">
         <span>{t.foundingNote}</span>
         <div className="flex items-center gap-x-4">
-          <PlateReleaseLink locale={locale} />
+          <PlateReleaseLink className={FOOTER_LINK} locale={locale} />
           <Link
-            className="font-medium text-foreground hover:underline"
+            className={cn(
+              FOOTER_LINK,
+              'font-medium text-foreground hover:underline'
+            )}
             href={hrefWithLocale('/pricing#compare-heading', locale)}
           >
             {t.compare} →

@@ -24,7 +24,7 @@ import {
 import { StatusDot, Tile } from './account-section-primitives';
 
 const TILE_HINT =
-  'relative w-fit text-xs text-muted-foreground hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5';
+  'extend-touch-target w-fit text-xs text-muted-foreground hover:text-foreground pointer-coarse:after:-inset-y-3.5';
 
 export function AccountProfileSection({
   account,
@@ -59,6 +59,7 @@ export function AccountProfileSection({
     showHeaderLinkGitHub,
     showProUpgrade,
   } = resolveAccountProfileActions(account);
+  const proUpgradeCreditUsd = entitlement.proUpgradeCreditUsd ?? 0;
   const proUpgradeHref = showProUpgrade ? getTierCheckoutHref('pro') : null;
   const isProEmailCheckout = Boolean(proUpgradeHref?.startsWith('mailto:'));
   const businessLoyaltyHref = showBusinessLoyalty
@@ -132,11 +133,11 @@ export function AccountProfileSection({
                 <a href={proUpgradeHref}>
                   {isProEmailCheckout && <MailIcon />}
                   {isProEmailCheckout
-                    ? (entitlement.proUpgradeCreditUsd ?? 0) > 0
-                      ? t.emailUpgradeProCredit
+                    ? proUpgradeCreditUsd > 0
+                      ? t.emailUpgradeProCredit(proUpgradeCreditUsd)
                       : t.emailUpgradeProOrg
-                    : (entitlement.proUpgradeCreditUsd ?? 0) > 0
-                      ? t.upgradeProCredit
+                    : proUpgradeCreditUsd > 0
+                      ? t.upgradeProCredit(proUpgradeCreditUsd)
                       : t.upgradeProOrg}
                   {!isProEmailCheckout && <ArrowUpRightIcon />}
                 </a>

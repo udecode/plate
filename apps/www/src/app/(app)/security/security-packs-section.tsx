@@ -57,7 +57,10 @@ export function PacksAndChecks() {
             {BUSINESS_CANARY_COUNT} available checks
           </h3>
           <Link
-            className={cn(QUIET_LINK, 'max-sm:min-h-0')}
+            className={cn(
+              QUIET_LINK,
+              'extend-touch-target max-sm:min-h-0 pointer-coarse:after:-top-2.5 pointer-coarse:after:-bottom-4.5'
+            )}
             href={toLinkHref(
               `/docs/business/verify#complete-${BUSINESS_CANARY_COUNT}-check-coverage-table`
             )}

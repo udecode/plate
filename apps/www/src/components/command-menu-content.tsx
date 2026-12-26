@@ -29,6 +29,7 @@ import {
   type SearchResultGroup,
 } from '@/lib/search-result-groups';
 import { cn } from '@/lib/utils';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import type { MainNavItem } from '@/types/nav';
 
 const searchMarkdown = createMarkdownRenderer({
@@ -49,7 +50,10 @@ const GROUP_CLASSNAME =
   'p-0! **:[[cmdk-group-heading]]:scroll-mt-16 **:[[cmdk-group-heading]]:p-3! **:[[cmdk-group-heading]]:pb-1!';
 
 const ITEM_CLASSNAME =
-  'h-9 rounded-md border border-transparent px-3! font-medium data-[selected=true]:border-input data-[selected=true]:bg-input/60 data-[selected=true]:text-accent-foreground dark:data-[selected=true]:bg-accent';
+  'group/item h-11 rounded-md px-3! font-medium data-[selected=true]:bg-muted data-[selected=true]:text-foreground sm:h-9';
+
+const ITEM_CUE_CLASSNAME =
+  'ml-auto shrink-0 truncate pl-2 text-xs font-normal text-muted-foreground group-data-[selected=true]/item:text-foreground/75';
 
 export const THEME_ITEMS = [
   { icon: SunMedium, id: 'light' },
@@ -60,6 +64,7 @@ export const THEME_ITEMS = [
 export const commandMenuI18n = {
   cn: {
     apiReference: 'API 参考',
+    close: '关闭',
     copyCurrentPage: '复制当前页为 Markdown',
     currentPage: '当前页面',
     dark: '深色',
@@ -79,6 +84,7 @@ export const commandMenuI18n = {
   },
   en: {
     apiReference: 'API Reference',
+    close: 'Close',
     copyCurrentPage: 'Copy current page as Markdown',
     currentPage: 'Current Page',
     dark: 'Dark',
@@ -219,12 +225,10 @@ export function DocGroups({
           value={item.value}
           onSelect={() => onNavigate(item.href)}
         >
-          <Circle className="mx-px size-3.5! shrink-0 text-muted-foreground/70" />
+          <Circle className="mx-px size-3.5!" />
           <span className="truncate">{item.title}</span>
           {item.cue ? (
-            <span className="ml-auto shrink-0 truncate pl-2 text-xs font-normal text-muted-foreground">
-              {item.cue}
-            </span>
+            <span className={ITEM_CUE_CLASSNAME}>{item.cue}</span>
           ) : null}
         </CommandItem>
       ))}
@@ -290,12 +294,12 @@ export function SearchResultGroups({
           value={getSearchItemValue(item, { docsSearch, group, locale })}
           onSelect={() => onSelect(item.url)}
         >
-          <FileText className="mx-px size-3.5! shrink-0 text-muted-foreground/70" />
+          <FileText className="mx-px size-3.5!" />
           <div className="min-w-0 flex-1 truncate font-sans text-sm text-foreground/90 [&_code]:font-mono [&_code]:text-[0.8125rem] [&_code]:font-normal [&_mark]:bg-transparent [&_mark]:font-medium [&_mark]:text-foreground [&_mark]:underline [&_p]:inline">
             <searchMarkdown.Markdown>{item.content}</searchMarkdown.Markdown>
           </div>
           {item.parentTitle && item.parentTitle !== item.content ? (
-            <span className="ml-auto max-w-[36%] shrink-0 truncate pl-2 text-xs font-normal text-muted-foreground">
+            <span className={cn(ITEM_CUE_CLASSNAME, 'max-w-[36%]')}>
               {item.parentTitle}
             </span>
           ) : null}
@@ -330,9 +334,10 @@ export function CommandMenuFooter({
   // this one, so the selection is read from its store instead. The store holds
   // `undefined` while nothing matches, whatever its type says.
   const selectedValue = useCommandState((state) => state.value || '');
+  const content = commandMenuI18n[locale];
   const meta: CommandMeta = metaByValue.get(
     normalizeValueKey(selectedValue)
-  ) ?? { actionLabel: commandMenuI18n[locale].goToPage };
+  ) ?? { actionLabel: content.goToPage };
   const copyFromEffect = React.useEffectEvent(onCopyCommand);
 
   React.useEffect(() => {
@@ -355,18 +360,28 @@ export function CommandMenuFooter({
       className="hidden h-10 shrink-0 items-center gap-2 border-t bg-muted/50 px-5 text-xs font-medium text-muted-foreground sm:flex"
       data-slot="command-footer"
     >
-      <CommandMenuKbd>
-        <CornerDownLeft />
-      </CommandMenuKbd>
-      <span className="shrink-0">{meta.actionLabel}</span>
-      {meta.copyPayload ? (
+      {selectedValue ? (
+        <>
+          <CommandMenuKbd>
+            <CornerDownLeft />
+          </CommandMenuKbd>
+          <span className="shrink-0">{meta.actionLabel}</span>
+        </>
+      ) : null}
+      {meta.copyLabel ? (
         <>
           <div className="h-4 w-px shrink-0 bg-border" />
           <CommandMenuKbd>⌘</CommandMenuKbd>
           <CommandMenuKbd>C</CommandMenuKbd>
-          <span className="truncate font-mono">{meta.copyLabel}</span>
+          <MiddleTruncate className="font-mono">
+            {meta.copyLabel}
+          </MiddleTruncate>
         </>
       ) : null}
+      <span className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+        <CommandMenuKbd>Esc</CommandMenuKbd>
+        {content.close}
+      </span>
     </div>
   );
 }

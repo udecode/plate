@@ -20,6 +20,8 @@ const TEMPLATE_DOCS_ANCHOR = {
   space: 'plate-space',
 } as const;
 
+const CARD_LINK = 'extend-touch-target pointer-coarse:after:-inset-y-3';
+
 export function ProDeliverables({ locale }: { locale: PricingLocale }) {
   const t = COPY[locale].pro;
 
@@ -81,7 +83,7 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
               </ul>
               <div className="mt-auto flex items-center gap-4 pt-4">
                 <a
-                  className={QUIET_LINK}
+                  className={cn(QUIET_LINK, CARD_LINK)}
                   href={`https://${template.id}.platejs.org`}
                   rel="noreferrer"
                   target="_blank"
@@ -92,6 +94,7 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
                 <Link
                   className={cn(
                     QUIET_LINK,
+                    CARD_LINK,
                     'text-muted-foreground hover:text-foreground'
                   )}
                   href={hrefWithLocale(
@@ -109,11 +112,11 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
       </ul>
 
       <div className="mt-4 overflow-hidden rounded-xl border bg-card">
-        <ul className="grid border-b md:grid-cols-3 md:gap-x-4">
+        <ul className="grid divide-y border-b md:grid-cols-3 md:divide-x md:divide-y-0">
           {PRO_OUTCOME_BUCKETS.map((bucket) => (
             <li
               key={bucket.id}
-              className="min-w-0 border-b p-4 last:border-b-0 md:border-b-0 md:border-l md:py-5 md:pr-1 md:pl-5 md:first:border-l-0 md:last:pr-5"
+              className="min-w-0 p-4 md:p-5"
               data-pro-outcome={bucket.id}
             >
               <div className="flex items-baseline justify-between gap-3">
@@ -130,10 +133,16 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
             </li>
           ))}
         </ul>
-        <div className="flex flex-col gap-3 bg-muted/30 px-4 py-3 text-xs sm:flex-row sm:flex-wrap sm:items-center md:px-5">
-          <ProDetailsDialog className="max-sm:w-full" locale={locale} />
+        <div className="flex flex-col gap-x-3 gap-y-1 bg-muted/30 px-4 py-3 text-xs max-sm:pb-1 sm:flex-row sm:flex-wrap sm:items-center md:px-5">
+          <ProDetailsDialog
+            className="max-sm:mb-1 max-sm:h-10 max-sm:w-full"
+            locale={locale}
+          />
           <Link
-            className={cn(QUIET_LINK, 'min-h-8 text-xs sm:ml-auto')}
+            className={cn(
+              QUIET_LINK,
+              'min-h-8 text-xs max-sm:min-h-10 sm:ml-auto'
+            )}
             href={hrefWithLocale('/docs/pro', locale)}
           >
             {t.browseLink}

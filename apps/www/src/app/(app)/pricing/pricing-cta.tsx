@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowRightIcon, ArrowUpRightIcon } from 'lucide-react';
+import { ArrowRightIcon, ArrowUpRightIcon, MailIcon } from 'lucide-react';
 import Link from 'next/link';
 import type * as React from 'react';
 
@@ -59,6 +59,7 @@ export function TierCta({
         ? getEnterpriseInquiryHref(from)
         : tier.ctaHref;
   const href = hrefWithLocale(rawHref, locale);
+  const isEmail = href.startsWith('mailto:');
   const content = (
     <>
       {label}
@@ -80,8 +81,9 @@ export function TierCta({
         </Link>
       ) : (
         <a href={href}>
+          {isEmail && <MailIcon aria-hidden className="size-3.5" />}
           {content}
-          <ArrowUpRightIcon aria-hidden className="size-3.5" />
+          {!isEmail && <ArrowUpRightIcon aria-hidden className="size-3.5" />}
         </a>
       )}
     </Button>

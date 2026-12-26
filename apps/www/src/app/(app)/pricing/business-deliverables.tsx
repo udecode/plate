@@ -85,9 +85,9 @@ export function BusinessDeliverables({
         </VisualTile>
       </div>
 
-      <div className="mt-4 flex flex-col gap-x-5 gap-y-1 rounded-xl border bg-muted/30 px-4 py-3 text-xs sm:flex-row sm:flex-wrap sm:items-center md:px-5">
+      <div className="mt-4 flex flex-col gap-x-5 gap-y-1 rounded-xl border bg-muted/30 px-4 py-3 text-xs max-sm:pb-1 sm:flex-row sm:flex-wrap sm:items-center md:px-5">
         <Button
-          className="text-xs shadow-none max-sm:mb-1 max-sm:w-full"
+          className="text-xs shadow-none max-sm:mb-1 max-sm:h-10 max-sm:w-full"
           data-invoice-po-trigger="business-deliverables"
           size="sm"
           type="button"
@@ -97,12 +97,15 @@ export function BusinessDeliverables({
           <ReceiptTextIcon aria-hidden className="size-3.5" />
           {t.invoiceCta}
         </Button>
-        <Link className={cn(QUIET_LINK, 'min-h-8 text-xs')} href="/security">
+        <Link
+          className={cn(QUIET_LINK, 'min-h-8 text-xs max-sm:min-h-10')}
+          href="/security"
+        >
           {t.securityLink}
           <ArrowRightIcon aria-hidden className="size-3" />
         </Link>
         <Link
-          className="inline-block rounded-sm py-1.5 text-xs font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:ml-auto sm:py-0"
+          className="inline-block rounded-sm py-3 text-xs font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:ml-auto sm:py-0"
           href={hrefWithLocale('/docs/business', locale)}
         >
           {t.moduleLink}

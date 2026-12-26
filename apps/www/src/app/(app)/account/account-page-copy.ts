@@ -69,7 +69,8 @@ export const COPY = {
     done: '完成',
     emailBilling: '邮件联系账单',
     emailUpgradeBusinessLoyalty: '邮件升级到 Business（享 8 折）',
-    emailUpgradeProCredit: '邮件升级到 Pro 组织版（首年减 $299）',
+    emailUpgradeProCredit: (creditUsd: number) =>
+      `邮件升级到 Pro 组织版（首年减 $${creditUsd}）`,
     emailUpgradeProOrg: '邮件升级到 Pro 组织版',
     errApiReach: '无法连接 api.platejs.org，请重试。',
     errCreateKey: '无法创建 API 密钥。',
@@ -161,7 +162,8 @@ export const COPY = {
       setup: '复制配置',
     },
     upgradeBusinessLoyalty: '升级到 Business（享 8 折）',
-    upgradeProCredit: '升级到 Pro 组织版（首年减 $299）',
+    upgradeProCredit: (creditUsd: number) =>
+      `升级到 Pro 组织版（首年减 $${creditUsd}）`,
     upgradeProOrg: '升级到 Pro 组织版',
     verifyAccess: '验证访问权限 (/whoami)',
     viewPricing: '查看定价',
@@ -207,7 +209,8 @@ export const COPY = {
     done: 'Done',
     emailBilling: 'Email billing',
     emailUpgradeBusinessLoyalty: 'Email for Business (20% off)',
-    emailUpgradeProCredit: 'Email for Pro org ($299 off Year 1)',
+    emailUpgradeProCredit: (creditUsd: number) =>
+      `Email for Pro org ($${creditUsd} off Year 1)`,
     emailUpgradeProOrg: 'Email for Pro org',
     errApiReach: 'Could not reach api.platejs.org. Please retry.',
     errCreateKey: 'Could not create API key.',
@@ -306,7 +309,8 @@ export const COPY = {
       setup: 'Copy setup',
     },
     upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
-    upgradeProCredit: 'Upgrade to Pro org ($299 off Year 1)',
+    upgradeProCredit: (creditUsd: number) =>
+      `Upgrade to Pro org ($${creditUsd} off Year 1)`,
     upgradeProOrg: 'Upgrade to Pro org',
     verifyAccess: 'Verify access (/whoami)',
     viewPricing: 'View pricing',

@@ -9,6 +9,8 @@ import { PRO_TEMPLATE_DESC_CN } from './account-catalog-cn';
 import { CommandBar } from './catalog-primitives';
 import { COPY } from './unlocked-catalog-copy';
 
+const ROW_LINK = 'extend-touch-target pointer-coarse:after:-inset-y-3.5';
+
 export function CatalogTemplateRows({
   locale,
   onInstallCopied,
@@ -68,16 +70,29 @@ export function CatalogTemplateRows({
               copyLabel={t.copy}
               onCopied={onInstallCopied}
             />
-            <div className="flex shrink-0 gap-4 text-xs text-muted-foreground *:hover:text-foreground">
+            <div className="flex shrink-0 gap-5 text-xs text-muted-foreground *:hover:text-foreground max-sm:py-0.5">
               {template.demoHref && (
-                <a href={template.demoHref} rel="noreferrer" target="_blank">
+                <a
+                  className={ROW_LINK}
+                  href={template.demoHref}
+                  rel="noreferrer"
+                  target="_blank"
+                >
                   {t.demo}
                 </a>
               )}
-              <a href={template.repoUrl} rel="noreferrer" target="_blank">
+              <a
+                className={ROW_LINK}
+                href={template.repoUrl}
+                rel="noreferrer"
+                target="_blank"
+              >
                 GitHub
               </a>
-              <Link href={hrefWithLocale(template.docsHref, locale)}>
+              <Link
+                className={ROW_LINK}
+                href={hrefWithLocale(template.docsHref, locale)}
+              >
                 {t.docs}
               </Link>
             </div>

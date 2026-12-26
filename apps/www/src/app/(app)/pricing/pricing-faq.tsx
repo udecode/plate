@@ -140,7 +140,7 @@ export function PricingClosingCta({
           tierId="business"
         />
         <TierCta
-          className="text-muted-foreground max-sm:h-10"
+          className="text-foreground/80 hover:text-foreground max-sm:h-10"
           from={from}
           locale={locale}
           tierId="enterprise"

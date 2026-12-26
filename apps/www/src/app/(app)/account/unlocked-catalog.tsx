@@ -50,6 +50,12 @@ type CatalogTab = keyof typeof TAB_TOTALS;
 
 const CATALOG_TABS: readonly CatalogTab[] = ['modules', 'skills', 'business'];
 
+// Badge hides its overflow, which would clip the extended hit area.
+const BADGE_LINK =
+  'extend-touch-target overflow-visible pointer-coarse:after:-inset-y-3';
+
+const FOOTER_LINK = 'extend-touch-target pointer-coarse:after:-inset-y-3.5';
+
 export type { TemplateSeatStatus };
 
 export function UnlockedCatalog({
@@ -196,7 +202,7 @@ export function UnlockedCatalog({
           </Badge>
         )}
         {seatStatus === 'invited-self' && (
-          <Badge asChild variant="outline">
+          <Badge asChild className={BADGE_LINK} variant="outline">
             <a
               href={GITHUB_ORG_INVITATION_URL}
               onClick={onAcceptInvite}
@@ -209,13 +215,13 @@ export function UnlockedCatalog({
           </Badge>
         )}
         {seatStatus === 'pending-invite' && (
-          <Badge asChild variant="outline">
+          <Badge asChild className={BADGE_LINK} variant="outline">
             <a href="#seats">{t.invitePending}</a>
           </Badge>
         )}
         {(seatStatus === 'needs-github-link' ||
           seatStatus === 'needs-seat') && (
-          <Badge asChild variant="outline">
+          <Badge asChild className={BADGE_LINK} variant="outline">
             <a href="#seats">{t.needsSeat}</a>
           </Badge>
         )}
@@ -238,7 +244,7 @@ export function UnlockedCatalog({
             {t.keyReady}
           </Badge>
         ) : (
-          <Badge asChild variant="outline">
+          <Badge asChild className={BADGE_LINK} variant="outline">
             <a href="#keys">{t.needsKey}</a>
           </Badge>
         )}
@@ -253,7 +259,7 @@ export function UnlockedCatalog({
         value={activeTab}
       >
         <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-          <TabsList className="w-full lg:w-fit">
+          <TabsList className="w-full max-sm:group-data-[orientation=horizontal]/tabs:h-11 lg:w-fit pointer-coarse:group-data-[orientation=horizontal]/tabs:h-11">
             {CATALOG_TABS.map((tab) => (
               <TabsTrigger
                 key={tab}
@@ -325,7 +331,7 @@ export function UnlockedCatalog({
             <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <span>{t.businessLocked}</span>
               <Link
-                className="shrink-0 font-medium hover:underline"
+                className="extend-touch-target shrink-0 font-medium hover:underline pointer-coarse:after:-inset-y-3"
                 href={hrefWithLocale('/pricing#business-deliverables', locale)}
               >
                 {getTierCtaLabel('business', locale)} →
@@ -343,8 +349,16 @@ export function UnlockedCatalog({
           {access.unlockedCount} {t.ofLabel} {CATALOG_TOTAL}
         </span>
         <div className="flex gap-4 *:hover:text-foreground">
-          <Link href={hrefWithLocale('/docs/pro', locale)}>{t.proDocs}</Link>
-          <Link href={hrefWithLocale('/docs/business', locale)}>
+          <Link
+            className={FOOTER_LINK}
+            href={hrefWithLocale('/docs/pro', locale)}
+          >
+            {t.proDocs}
+          </Link>
+          <Link
+            className={FOOTER_LINK}
+            href={hrefWithLocale('/docs/business', locale)}
+          >
             {t.businessDocs}
           </Link>
         </div>

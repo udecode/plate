@@ -111,7 +111,7 @@ export function TrustDocumentRail({
                 data-active={section.id === activeId}
                 href={`#${section.id}`}
               >
-                <span className="shrink-0 font-mono text-xs text-muted-foreground/75 tabular-nums">
+                <span className="shrink-0 font-mono text-xs tabular-nums">
                   {String(index + 1).padStart(2, '0')}
                 </span>
                 <span>{section.title}</span>
@@ -123,7 +123,7 @@ export function TrustDocumentRail({
         {showScrollToTop ? (
           <div className="border-t border-border/60 pt-4 text-[13px] text-muted-foreground">
             <button
-              className="inline-flex w-fit cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
+              className="extend-touch-target inline-flex w-fit cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground pointer-coarse:after:-inset-y-3"
               type="button"
               onClick={scrollToTop}
             >

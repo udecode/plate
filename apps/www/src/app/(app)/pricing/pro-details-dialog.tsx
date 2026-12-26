@@ -132,19 +132,22 @@ function DemosPanel({ locale }: { locale: PricingLocale }) {
             <p className="mt-1 text-[13px] leading-relaxed text-pretty text-muted-foreground">
               {item.description}
             </p>
-            <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-3">
+            <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 pt-3">
               <Link
-                className={cn(QUIET_LINK, 'text-xs')}
+                className={cn(
+                  QUIET_LINK,
+                  'extend-touch-target text-xs pointer-coarse:after:-inset-y-3.5'
+                )}
                 href={hrefWithLocale(item.demoHref, locale)}
               >
                 {t.cta}
                 <ArrowRightIcon aria-hidden className="size-3" />
               </Link>
               <Link
-                className="min-w-0 truncate rounded-sm font-mono text-xs tracking-tight text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="extend-touch-target min-w-0 rounded-sm font-mono text-xs tracking-tight text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:after:-inset-y-3.5"
                 href={hrefWithLocale(item.docHref, locale)}
               >
-                {item.pack}
+                <span className="block truncate">{item.pack}</span>
               </Link>
             </div>
           </li>
@@ -256,7 +259,7 @@ export function ProDetailsDialog({
             <DialogDescription className="mt-1.5 text-[13px] text-pretty">
               {t.description}
             </DialogDescription>
-            <TabsList className="mt-4 w-full sm:w-fit">
+            <TabsList className="mt-4 w-full max-sm:group-data-[orientation=horizontal]/tabs:h-11 sm:w-fit">
               {PANEL_IDS.map((id) => (
                 <TabsTrigger
                   key={id}

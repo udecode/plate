@@ -91,7 +91,7 @@ export function ComparePlans({
           </p>
         </div>
         <Link
-          className="inline-flex items-center gap-1 self-start rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:self-auto"
+          className="extend-touch-target inline-flex items-center gap-1 self-start rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:self-auto pointer-coarse:after:-inset-y-3"
           data-slot="compare-editors-link"
           href="/compare"
         >
@@ -193,7 +193,7 @@ export function ComparePlans({
                     >
                       {row.id === 'invoice-po' && tier.id === 'business' ? (
                         <button
-                          className="cursor-pointer rounded-sm text-xs font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 transition-colors outline-none hover:decoration-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:min-h-8 md:whitespace-nowrap"
+                          className="extend-touch-target cursor-pointer rounded-sm text-xs font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 transition-colors outline-none hover:decoration-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:min-h-8 md:whitespace-nowrap"
                           data-invoice-po-trigger="compare"
                           type="button"
                           onClick={onInvoiceOpen}

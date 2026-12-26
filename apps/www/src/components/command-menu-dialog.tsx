@@ -1,6 +1,7 @@
 'use client';
 
 import { useFetchSearch } from 'fumadocs-core/search/client';
+import { XIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { usePathname, useRouter } from 'next/navigation';
 import type { Dialog as DialogPrimitive } from 'radix-ui';
@@ -21,6 +22,7 @@ import {
   ThemeGroup,
 } from '@/components/command-menu-content';
 import { copyToClipboardWithMeta } from '@/components/copy-button';
+import { Button } from '@/components/ui/button';
 import {
   Command,
   CommandEmpty,
@@ -29,6 +31,7 @@ import {
 } from '@/components/ui/command';
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -284,7 +287,7 @@ export function CommandMenuDialog({
   return (
     <Dialog open={open} onOpenChange={updateOpen}>
       <DialogContent
-        className="top-[15%]! flex max-w-[calc(100%-2rem)] translate-y-0! flex-col gap-0 overflow-hidden rounded-xl border bg-popover p-0 text-popover-foreground shadow-2xl ring-1 ring-border/60 !duration-0 data-[state=closed]:!animate-none data-[state=open]:!animate-none sm:max-w-lg dark:bg-neutral-900 dark:ring-white/10"
+        className="top-[15%]! flex max-w-[calc(100%-2rem)] translate-y-0! flex-col gap-0 overflow-hidden rounded-xl border bg-popover p-0 text-popover-foreground shadow-2xl ring-1 ring-border/60 !duration-0 data-[state=closed]:!animate-none data-[state=open]:!animate-none sm:max-w-lg"
         overlayClassName="data-[state=closed]:!animate-none data-[state=open]:!animate-none"
         showCloseButton={false}
       >
@@ -296,18 +299,11 @@ export function CommandMenuDialog({
           className="h-auto min-h-0 rounded-none bg-transparent **:data-[slot=command-input-wrapper]:h-12 **:data-[slot=command-input-wrapper]:px-5 [&_[cmdk-item]_svg]:size-4"
           filter={commandFilter}
         >
-          <div className="relative">
-            <CommandInput
-              className="text-base md:text-sm"
-              placeholder={content.searchDocumentation}
-              onValueChange={handleSearchChange}
-            />
-            {docsSearchState.isPending && (
-              <div className="pointer-events-none absolute top-1/2 right-5 flex -translate-y-1/2 items-center justify-center">
-                <Spinner />
-              </div>
-            )}
-          </div>
+          <CommandInput
+            className="pr-14 text-base sm:pr-7 md:text-sm"
+            placeholder={content.searchDocumentation}
+            onValueChange={handleSearchChange}
+          />
           <CommandEmpty className="py-10 text-center text-sm text-muted-foreground">
             {docsSearchState.isPending ? content.searching : content.noResults}
           </CommandEmpty>
@@ -362,6 +358,22 @@ export function CommandMenuDialog({
             }
           />
         </Command>
+        {/* Outside Command, whose keydown handler turns Enter on any child into
+            a selection of the active row. */}
+        <div className="pointer-events-none absolute top-0 right-3 flex h-12 items-center gap-1 sm:right-5">
+          {docsSearchState.isPending && <Spinner />}
+          <DialogClose asChild>
+            <Button
+              aria-label={content.close}
+              className="pointer-events-auto extend-touch-target text-muted-foreground sm:hidden"
+              size="icon-sm"
+              type="button"
+              variant="ghost"
+            >
+              <XIcon />
+            </Button>
+          </DialogClose>
+        </div>
       </DialogContent>
     </Dialog>
   );

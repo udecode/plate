@@ -5,6 +5,7 @@ import {
   ArrowUpRightIcon,
   CheckIcon,
   CopyIcon,
+  MailIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
@@ -344,12 +345,15 @@ export function BusinessInvoicePoSection({
             disabled={submitting || (stripeLive && Boolean(referenceCode))}
             type="submit"
           >
+            {!stripeLive && <MailIcon aria-hidden className="size-3.5" />}
             {submitting
               ? t.submitting
               : stripeLive
                 ? t.submitApi
                 : t.emailSubmit}
-            <ArrowUpRightIcon aria-hidden className="size-3.5" />
+            {stripeLive && (
+              <ArrowUpRightIcon aria-hidden className="size-3.5" />
+            )}
           </Button>
           <Button
             className="w-full sm:w-auto"
