@@ -8,7 +8,8 @@ export const COPY = {
     companyLegalNamePlaceholder: 'Acme Inc.',
     copied: '已复制 PO 申请单',
     copyButton: '复制申请内容',
-    description: '填写采购单号（PO）与可选税号即可申请发票，无需销售电话。',
+    description:
+      '填写采购单号（PO）与可选税号即可申请发票；如需沟通，可预约 15 分钟创始人通话。',
     emailSubmit: '生成邮件发送发票 / PO 申请',
     facts: [
       { label: '计费', value: '预付年付，不含税' },
@@ -46,7 +47,7 @@ export const COPY = {
     copied: 'Copied PO request',
     copyButton: 'Copy request',
     description:
-      'Send your PO number (and optional VAT ID) to get an invoice. No sales call needed.',
+      'Send your PO number (and optional VAT ID) to get an invoice, with an optional 15-min founder call.',
     emailSubmit: 'Open pre-filled Invoice & PO email',
     facts: [
       { label: 'Billing', value: 'Prepaid annually, excl. VAT' },

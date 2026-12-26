@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { type AccountResponse, PLATE_API_URL } from '@/lib/account-session';
+import { getFounderSetupCallHref } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 import {
@@ -243,6 +244,19 @@ export function AccountApiKeysSection({
           })
         )}
       </ul>
+      <p
+        className="mt-3 text-xs text-muted-foreground"
+        data-slot="account-founder-setup"
+      >
+        {t.founderSetupLead}{' '}
+        <a
+          className="font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
+          href={getFounderSetupCallHref()}
+        >
+          {t.founderSetupLink}
+        </a>
+        {locale === 'cn' ? '。' : '.'}
+      </p>
     </section>
   );
 }

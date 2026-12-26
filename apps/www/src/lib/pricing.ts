@@ -171,8 +171,8 @@ const CHECKOUT_DISCLOSURES: Record<
 > = {
   contact: {
     full: {
-      cn: '邮件下单 · 无需销售电话',
-      en: 'Email checkout · no sales call',
+      cn: '邮件下单 · 可选 15 分钟创始人通话',
+      en: 'Email checkout · optional 15-min founder call',
     },
     short: { cn: '邮件下单', en: 'Email checkout' },
   },
@@ -181,7 +181,10 @@ const CHECKOUT_DISCLOSURES: Record<
     short: { cn: '无需结账', en: 'No checkout' },
   },
   'stripe-handoff': {
-    full: { cn: '自助银行卡结账', en: 'Self-serve card checkout' },
+    full: {
+      cn: '自助银行卡结账 · 可选 15 分钟创始人通话',
+      en: 'Self-serve card checkout · optional 15-min founder call',
+    },
     short: { cn: '自助银行卡结账', en: 'Self-serve card checkout' },
   },
 };
@@ -286,6 +289,21 @@ export function getTierCheckoutHref(
       : PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
 
   return buildTierCheckoutHref(tierId, stripeEnabled, from);
+}
+
+export function getFounderSetupCallHref(): string {
+  const subject = 'Plate 15-min founder setup call';
+  const bodyLines = [
+    'Hi Ziad,',
+    '',
+    "We'd like to book a 15-min founder setup call for our Plate org.",
+    '',
+    'Stack (Next.js / TanStack Start / Cloudflare / Vercel): ',
+    'First pack, template, or CI workflow we want to wire: ',
+    'Two times that work (with timezone): ',
+  ];
+
+  return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`${bodyLines.join('\n')}\n`)}`;
 }
 
 export function getEnterpriseInquiryHref(
@@ -1031,7 +1049,7 @@ export const PRO_MANAGER_BRIEF: PricingLocalizedText = {
   ].join('\n'),
 };
 
-export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md. Help the user prepare an async Plate Enterprise/OEM written-quote request (async default, optional 15-min diligence call) for ${PLATE_SALES_EMAIL}. Ask one question at a time without guessing: (1) scope (multi-entity org, OEM/client source redistribution, or regulated Business rollout), (2) target deploy infrastructure (Cloudflare, Vercel, self-hosted or air-gapped VPC), (3) required boundaries and terms (wire-level redaction, AI agent sandboxes, revision-pinned approvals, plate verify CI, LTS, custom DPA/security questionnaire), and (4) target launch timeline. Then draft a concise email body the user can send.`;
+export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md. Help the user prepare an async Plate Enterprise/OEM written-quote request (async default, optional 15-min diligence call) for ${PLATE_SALES_EMAIL}. Ask one question at a time without guessing: (1) current editor setup and what pain, risk, or deadline is driving the move, (2) scope (multi-entity org, OEM/client source redistribution, or regulated Business rollout), (3) target deploy infrastructure (Cloudflare, Vercel, self-hosted or air-gapped VPC), (4) required boundaries and terms (wire-level redaction, AI agent sandboxes, revision-pinned approvals, plate verify CI, LTS, custom DPA/security questionnaire), and (5) target launch timeline. Then draft a concise email body the user can send.`;
 
 const AVAILABILITY_LABELS: Record<DeliverableAvailability, string> = {
   available: 'Available now',

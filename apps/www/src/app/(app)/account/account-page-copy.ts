@@ -82,6 +82,8 @@ export const COPY = {
     errRevokeSeat: '无法撤销组织席位。',
     errSignOut: '退出登录失败，请重试。',
     expect200: '预期返回 200，并显示你的组织与方案。',
+    founderSetupLead: '需要协助接入首个源码包或 CI？（前 25 个付费组织免费）',
+    founderSetupLink: '预约 15 分钟创始人配置通话',
     googleManagerNote:
       '你无需 GitHub 账号，输入开发者的 GitHub 用户名即可邀请。',
     googleUnavailable: 'Google 登录暂未在 api.platejs.org 上启用。',
@@ -222,6 +224,9 @@ export const COPY = {
     errRevokeSeat: 'Could not revoke org seat.',
     errSignOut: 'Could not sign out. Please retry.',
     expect200: 'Expect 200 with your org and active tier.',
+    founderSetupLead:
+      'Want help wiring your first pack or CI? Free for the first 25 paid orgs:',
+    founderSetupLink: 'Book a 15-min founder setup call',
     googleManagerNote:
       'You do not need a GitHub account. Invite developers by GitHub username.',
     googleUnavailable: 'Google sign-in is not enabled on api.platejs.org yet.',
