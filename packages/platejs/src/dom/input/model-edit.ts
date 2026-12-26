@@ -44,7 +44,7 @@ export const dropNodeAt = (
   root: string | undefined
 ) => tx.removeNodes(parentOf(p), p.at(-1) ?? 0, 1, root);
 
-const paraTypeFor = (editor: Editor) => {
+export const paraTypeFor = (editor: Editor) => {
   const sc = editor.state.schema;
   return sc.element('p') && !sc.element('paragraph') ? 'p' : 'paragraph';
 };

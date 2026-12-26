@@ -5,6 +5,7 @@ import {
   isElementNode,
   isTextNode,
   pathEquals,
+  type Point,
   type Selection as EditorSelection,
   textDeleteAt,
   type TextSelection,
@@ -37,6 +38,7 @@ import {
   eraseModelRange,
   joinBlockBoundary,
   makeParagraphNode,
+  paraTypeFor,
   parentOf,
   removeNodeSelectionInTx,
   splitModelBlockAt,
@@ -57,6 +59,44 @@ const semOpts = (origin: string, merge?: boolean) => ({
   origin,
   tags: ['semantic-command'],
 });
+
+const PLAIN_BLOCK_KEYS = new Set(['children', 'id', 'type']);
+
+/**
+ * Inserts middle lines as plain paragraphs in one batch step. Splitting once
+ * per line makes corrections remap every earlier line (cubic in line count).
+ */
+const insertWholeLines = (
+  c: InputCore,
+  tx: Transaction,
+  pt: Point,
+  lines: readonly string[]
+): Point | null => {
+  const blockPath = parentOf(pt.path);
+  const block = txNodeAt(tx, blockPath, c.r);
+  const leaf = txNodeAt(tx, pt.path, c.r);
+  const paraType = paraTypeFor(c.ed);
+  if (
+    pt.offset ||
+    pt.path.at(-1) ||
+    !isElementNode(block) ||
+    block.type !== paraType ||
+    Object.keys(block).some((key) => !PLAIN_BLOCK_KEYS.has(key)) ||
+    !isTextNode(leaf) ||
+    Object.keys(leaf).length !== 1
+  ) {
+    return null;
+  }
+  const parent = parentOf(blockPath);
+  const index = blockPath.at(-1) ?? 0;
+  tx.insertNodes(
+    parent,
+    index,
+    lines.map((text) => ({ children: [{ text }], type: paraType })),
+    c.r
+  );
+  return { offset: 0, path: [...parent, index + lines.length, 0] };
+};
 
 const isBreakOrigin = (origin: string) => origin === 'input:insertLineBreak';
 
@@ -97,7 +137,6 @@ const applyTextInTx = (
       ? [text]
       : text.replaceAll('\r\n', '\n').split('\n');
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
     if (i) {
       const leaf = txNodeAt(tx, pt.path, c.r);
       if (
@@ -108,8 +147,16 @@ const applyTextInTx = (
         textDeleteAt(tx, pt, 1, c.r);
       }
       pt = splitModelBlockAt(c.ed, c.r, tx, pt);
+      if (i === 1 && lines.length > 2 && origin !== 'input:insertParagraph') {
+        const last = insertWholeLines(c, tx, pt, lines.slice(1, -1));
+        if (last) {
+          pt = last;
+          i = lines.length - 1;
+        }
+      }
       C.setCaret(c, tx, pt);
     }
+    const line = lines[i];
     if (line) {
       const activeMarks = marks;
       marks = null;
