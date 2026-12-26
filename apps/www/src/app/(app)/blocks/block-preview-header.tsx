@@ -100,7 +100,10 @@ export function BlockPreviewHeader({
                 PACK_LINK_CLASS,
                 'rounded-sm font-medium text-foreground/80 underline-offset-4 hover:underline'
               )}
-              href={hrefWithLocale('/pricing', locale)}
+              href={hrefWithLocale(
+                '/pricing?from=blocks#pro-deliverables',
+                locale
+              )}
             >
               Plate Pro
             </Link>{' '}

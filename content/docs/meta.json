@@ -229,8 +229,9 @@
           "space",
           "paper",
           "blueprints",
+          "agent",
           "templates",
-          "slices"
+          "source packs"
         ]
       },
       "/docs/pro/installation": {
@@ -265,7 +266,7 @@
           "redaction",
           "compliance pdf",
           "plate verify",
-          "canaries"
+          "security checks"
         ]
       },
       "/docs/license": {

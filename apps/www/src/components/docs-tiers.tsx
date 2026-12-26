@@ -35,7 +35,7 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
     <Card
       className={cn(
         styles.callout,
-        'gap-0 overflow-hidden border-border/70 p-0 shadow-none md:flex-row'
+        'mb-6 gap-0 overflow-hidden border-border/70 p-0 shadow-none md:flex-row'
       )}
     >
       <div className="flex min-w-0 flex-1 flex-col justify-center p-5 sm:p-6">

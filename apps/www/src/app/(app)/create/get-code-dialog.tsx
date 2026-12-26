@@ -127,7 +127,7 @@ export function GetCodeDialog({
             onValueChange={(value) => setTab(value as GetCodeTab)}
             value={tab}
           >
-            <TabsList className="w-full pointer-coarse:h-12">
+            <TabsList className="w-full pointer-coarse:h-12!">
               <TabsTrigger value="create">New Project</TabsTrigger>
               <TabsTrigger value="add">Existing App</TabsTrigger>
               <TabsTrigger value="theme">Theme</TabsTrigger>

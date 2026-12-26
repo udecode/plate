@@ -45,21 +45,23 @@ function PreviewSkeleton({ hidden }: { hidden: boolean }) {
       data-slot="create-preview-skeleton"
     >
       <div className="absolute inset-0 bg-muted/40 dark:bg-background" />
-      <div className="absolute inset-x-4 top-[max(2rem,calc(50%-380px))] mx-auto flex h-[min(760px,calc(100%-4rem))] max-w-[59rem] flex-col overflow-hidden rounded-xl border bg-card sm:inset-x-6 md:inset-x-10 md:top-[max(2.5rem,calc(50%-380px))]">
+      <div className="absolute inset-x-4 top-[max(2rem,calc(50%-380px))] mx-auto flex h-[min(760px,calc(100%-4rem))] max-w-[59rem] flex-col overflow-hidden rounded-xl border bg-card sm:inset-x-6 md:inset-x-10">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
-          <div className="h-5 w-14 rounded bg-muted" />
-          <div className="h-5 w-24 rounded bg-muted max-sm:hidden" />
-          <div className="h-5 w-32 rounded bg-muted max-sm:hidden" />
-          <div className="ms-auto h-5 w-28 rounded bg-muted" />
+          <div className="h-5 w-14 rounded bg-foreground/8" />
+          <div className="h-5 w-24 rounded bg-foreground/8 max-sm:hidden" />
+          <div className="h-5 w-32 rounded bg-foreground/8 max-sm:hidden" />
+          <div className="ms-auto h-5 w-28 rounded bg-foreground/8" />
         </div>
-        <div className="flex flex-col px-5 pt-7 md:px-13">
-          <div className="h-8 w-1/3 min-w-40 rounded-md bg-muted" />
-          <div className="mt-5 h-3.5 rounded bg-muted" />
-          <div className="mt-2.5 h-3.5 w-3/5 rounded bg-muted" />
-          <div className="mt-11 h-6 w-2/5 rounded-md bg-muted" />
-          <div className="mt-5 h-3.5 w-1/2 rounded bg-muted" />
-          <div className="mt-3.5 h-3.5 w-2/5 rounded bg-muted" />
-          <div className="mt-3.5 h-3.5 w-5/12 rounded bg-muted" />
+        <div className="flex flex-col px-5 pt-6 md:px-13">
+          <div className="h-8 w-1/3 min-w-40 rounded-md bg-foreground/10" />
+          <div className="mt-3.5 h-3.5 rounded bg-foreground/8" />
+          <div className="mt-2.5 h-3.5 w-11/12 rounded bg-foreground/8 sm:hidden" />
+          <div className="mt-2.5 h-3.5 rounded bg-foreground/8 sm:hidden" />
+          <div className="mt-2.5 h-3.5 w-3/5 rounded bg-foreground/8" />
+          <div className="mt-10.5 h-6 w-2/5 rounded-md bg-foreground/10" />
+          <div className="mt-4 h-3.5 w-1/2 rounded bg-foreground/8" />
+          <div className="mt-3.5 h-3.5 w-2/5 rounded bg-foreground/8" />
+          <div className="mt-3.5 h-3.5 w-5/12 rounded bg-foreground/8" />
         </div>
       </div>
     </div>

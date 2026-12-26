@@ -50,7 +50,7 @@ export function OpenInPlus({ className }: { className?: string }) {
         </Link>
         <Link
           className="inline-flex w-fit items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-          href={getLocalizedPath(locale, '/pricing')}
+          href={getLocalizedPath(locale, '/pricing?from=docs')}
         >
           <span>{content.pricing}</span>
           <ArrowRightIcon className="size-3 shrink-0 opacity-70" />

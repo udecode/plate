@@ -35,7 +35,7 @@ export const BLOCKS_GALLERY_COPY = {
     subtitle:
       'MIT editor starters, UI blocks, and demos, plus Pro app templates.',
     subtitleDetail:
-      'Install registry blocks with one command, or inspect concept source.',
+      'Install registry blocks with one command, or read the demo source.',
     tabs: 'Block categories',
     templateDocs: 'Template docs',
     templatePricing: 'Pro pricing',
@@ -48,8 +48,7 @@ export const TAB_DESCRIPTIONS: Readonly<
   Record<BlocksLocale, Readonly<Partial<Record<BlockTab, string>>>>
 > = {
   cn: {
-    demos:
-      '基于 Plate 构建的概念原型。标有 Demo 的条目仅提供在线预览与源码查看；MIT 起步模板与区块 UI 演示均支持一条命令免费安装。',
+    demos: '基于 Plate 构建的纯源码原型，可在线预览并查看代码。',
     starters:
       '六个免费 MIT 编辑器起步模板，一条命令安装或在构建器中自定义样式与基座。',
     templates:
@@ -57,7 +56,7 @@ export const TAB_DESCRIPTIONS: Readonly<
   },
   en: {
     demos:
-      'Concept prototypes built with Plate. Demo-badged items are source-only, so you can preview them live and inspect the code. MIT starters and block UI demos install free with one command.',
+      'Source-only prototypes built with Plate. Preview each one live, then read the code.',
     starters:
       'Six free MIT editor starters you can install with one command or customize in the builder.',
     templates:

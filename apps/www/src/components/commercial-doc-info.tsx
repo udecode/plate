@@ -109,14 +109,20 @@ function CommercialInfoCard({
       href: getLocalizedPath(locale, '/docs/pro/installation'),
       label: t.setup,
     },
-    { href: getLocalizedPath(locale, '/pricing'), label: t.pricing },
+    {
+      href: getLocalizedPath(
+        locale,
+        `/pricing?from=docs&tier=${tier.toLowerCase()}`
+      ),
+      label: t.pricing,
+    },
     { href: getLocalizedPath(locale, '/account'), label: t.getKey },
   ];
 
   return (
     <div
       className={cn(
-        'my-6 overflow-hidden rounded-xl border border-border/70 bg-card/50 text-sm'
+        'my-6 overflow-hidden rounded-xl border border-border/70 bg-card/50 text-sm first:mt-0'
       )}
       data-slot="commercial-doc-info"
     >
@@ -129,12 +135,12 @@ function CommercialInfoCard({
         </div>
         <nav
           aria-label={t.links}
-          className="flex items-center gap-3 text-xs text-muted-foreground"
+          className="flex items-center gap-4 text-xs text-muted-foreground"
         >
           {links.map((link) => (
             <Link
               key={link.label}
-              className="transition-colors hover:text-foreground"
+              className="extend-touch-target transition-colors hover:text-foreground"
               href={link.href}
             >
               {link.label}
@@ -162,7 +168,7 @@ function CommercialInfoCard({
         {syncCommand && (
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t.upgrade}{' '}
-            <code className="font-mono text-[12px] break-all text-foreground/80">
+            <code className="font-mono text-[12px] [overflow-wrap:anywhere] text-foreground/80">
               {syncCommand}
             </code>
           </p>

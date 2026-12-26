@@ -275,7 +275,7 @@ export function MobileCustomizeSheet({
         </button>
       </div>
       <ProBridge />
-      <div className="flex flex-col gap-2">
+      <div className="-mx-4 flex flex-col gap-2 border-t border-white/10 px-4 pt-3">
         <div className="grid grid-cols-2 gap-2">
           <Button
             className="h-11 border-0 bg-white/[0.04] text-neutral-200 shadow-none ring-1 ring-white/12 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
