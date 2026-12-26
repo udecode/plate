@@ -1,5 +1,5 @@
 import { type CompiledPlugins, PLUGIN_NODE } from './plugin-core';
-import { type Reader, readStateOf } from './reader';
+import { type Reader, readStateOf } from './read-state';
 
 export const FACET_RUNNER =
   /*#__PURE__*/
@@ -34,8 +34,9 @@ export interface FacetPluginNode<
   readonly value: In;
 }
 
-const defaultCombine = <In, Out>(values: readonly In[]): Out =>
-  Object.freeze(values.slice()) as unknown as Out;
+function defaultCombine<In, Out>(values: readonly In[]): Out {
+  return Object.freeze(values.slice()) as unknown as Out;
+}
 
 /** Defines a typed facet token. When `combine` is omitted, values collect into a frozen array. */
 export function defineFacet<In, Out = readonly In[]>(
