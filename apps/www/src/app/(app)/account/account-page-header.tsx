@@ -8,7 +8,7 @@ import { hrefWithLocale } from '@/lib/withLocale';
 
 import type { AccountLocale } from './account-catalog';
 import { COPY } from './account-page-copy';
-import { PLAN_LABELS } from './account-state-resolvers';
+import { resolveAccountPlanLabel } from './account-state-resolvers';
 
 export function AccountPageHeader({
   account,
@@ -25,7 +25,7 @@ export function AccountPageHeader({
     ? `${PLATE_API_URL}/portal`
     : account?.entitlement.hasProBlueprints
       ? `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(
-          `Plate billing (${PLAN_LABELS[account.entitlement.tier]})`
+          `Plate billing (${resolveAccountPlanLabel(account.entitlement)})`
         )}`
       : null;
 

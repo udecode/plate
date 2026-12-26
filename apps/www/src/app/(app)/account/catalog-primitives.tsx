@@ -273,7 +273,3 @@ export function scoreCatalogMatch(
   }
   return bestScore;
 }
-
-export function matches(item: CatalogItem, query: string, groupTitle?: string) {
-  return scoreCatalogMatch(item, query, groupTitle) > 0;
-}
