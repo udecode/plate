@@ -59,6 +59,7 @@ for (const rule of EMOTE_BURST_RULES) {
   for (const k of rule.keywords) KW_MAP.set(k, rule);
   for (const l of [...rule.literals, rule.emoji]) LIT_MAP.set(l, rule);
 }
+const LIT_PATTERN = new RegExp([...LIT_MAP.keys()].join('|'), 'gu');
 
 const enc = new TextEncoder();
 export const utf8ByteLength = (v: string) => enc.encode(v).byteLength;
@@ -74,15 +75,7 @@ export const clampTextToUtf8Bytes = (text: string, maxBytes: number) => {
   return out;
 };
 
-export const resolveEmoteParticles = (emoji: string): readonly string[] =>
-  LIT_MAP.get(emoji)?.particles ?? [emoji, '✨', emoji];
-
-type EmoteMatch = Readonly<{
-  emoji: string;
-  key: string;
-  particles: readonly string[];
-  ruleId: string;
-}>;
+type EmoteMatch = Readonly<{ emoji: string; key: string; ruleId: string }>;
 
 export const detectEmoteTrigger = (
   text: string,
@@ -95,17 +88,12 @@ export const detectEmoteTrigger = (
   const pick = (idx: number, key: string, r: EmoteRule) => {
     if (!consumed?.has(key) && idx >= bestIdx) {
       bestIdx = idx;
-      best = { emoji: r.emoji, key, particles: r.particles, ruleId: r.id };
+      best = { emoji: r.emoji, key, ruleId: r.id };
     }
   };
-  for (const [lit, r] of LIT_MAP) {
-    for (
-      let i = text.indexOf(lit);
-      i >= 0;
-      i = text.indexOf(lit, i + lit.length)
-    ) {
-      pick(i, `lit:${r.id}:${i}`, r);
-    }
+  for (const m of text.matchAll(LIT_PATTERN)) {
+    const r = LIT_MAP.get(m[0]);
+    if (r) pick(m.index, `lit:${r.id}:${m.index}`, r);
   }
   const lower = text.toLowerCase();
   for (const m of lower.matchAll(/[a-z0-9]+/g)) {
@@ -178,17 +166,15 @@ export const createEmoteParticles = ({
   emoji,
   originX,
   originY,
-  particles,
   seed,
 }: Readonly<{
   count?: number;
   emoji: string;
   originX: number;
   originY: number;
-  particles?: readonly string[];
   seed: number;
 }>): readonly EmoteParticle[] => {
-  const pal = particles?.length ? particles : resolveEmoteParticles(emoji);
+  const pal = LIT_MAP.get(emoji)?.particles ?? [emoji, '✨', emoji];
   return Array.from({ length: count }, (_, i) => {
     const r = (k: number) => hashSeed(seed * 97 + i * 13 + k);
     const [r1, r2, r3, r4] = [r(1), r(2), r(3), r(4)];
