@@ -17,13 +17,6 @@ import {
 } from './docs-markdown-tokens.ts';
 import { DOCS_OWNERSHIP_LAYERS } from './docs-ownership.ts';
 import {
-  type EditorComparisonLocale,
-  renderEditorComparisonMatrixMarkdown,
-  renderEditorMythsComparisonMarkdown,
-  renderEditorPricingComparisonMarkdown,
-  renderEditorWorkspaceComparisonMarkdown,
-} from './editor-comparison.ts';
-import {
   DOCS_TIER_ACTIONS,
   DOCS_TIER_SCOPE,
   DOCS_TIERS,
@@ -87,20 +80,12 @@ const KEY_TABLE_ITEM_REGEX =
 const CODE_BLOCK_COMMAND_REGEX = /<CodeBlockCommand\b([\s\S]*?)\/>/g;
 const RELEASE_INDEX_TAG_REGEX = /<ReleaseIndex\b[^>]*\/>/g;
 const TOOLBAR_BUTTONS_CATALOG_TAG_REGEX = /<ToolbarButtonsCatalog\b[^>]*\/>/g;
-const EDITOR_COMPARISON_TAG_REGEX =
-  /<Editor(ComparisonMatrix|WorkspaceComparison|PricingComparison|MythsComparison)\b([^>]*?)\/>/g;
 const PRO_SLICE_INFO_TAG_REGEX = /<ProSliceInfo\b([^>]*?)\/>/g;
 const BUSINESS_MODULE_INFO_TAG_REGEX = /<BusinessModuleInfo\b([^>]*?)\/>/g;
 const OWNERSHIP_TABLE_TAG_REGEX = /<OwnershipTable\s*\/>/g;
 const TIER_CALLOUT_TAG_REGEX = /<TierCallout\b([^>]*?)\/>/g;
 const TIER_TABLE_TAG_REGEX = /<TierTable\s*\/>/g;
 const TEMPLATE_SPOTLIGHT_TAG_REGEX = /<TemplateSpotlight\b([^>]*?)\/>/g;
-const EDITOR_COMPARISON_RENDERERS = {
-  ComparisonMatrix: renderEditorComparisonMatrixMarkdown,
-  MythsComparison: renderEditorMythsComparisonMarkdown,
-  PricingComparison: renderEditorPricingComparisonMarkdown,
-  WorkspaceComparison: renderEditorWorkspaceComparisonMarkdown,
-};
 const RAW_JSX_TAG_REGEX = /<\/?([A-Z][A-Za-z0-9]*)\b[^>]*>/g;
 
 function renderQuickstartPromptMarkdown(attributes: string) {
@@ -338,19 +323,6 @@ export function replaceMdxPrimitives(
     .replace(
       TOOLBAR_BUTTONS_CATALOG_TAG_REGEX,
       () => renderers?.toolbarButtonsCatalog?.() ?? ''
-    )
-    .replace(
-      EDITOR_COMPARISON_TAG_REGEX,
-      (
-        _match,
-        kind: keyof typeof EDITOR_COMPARISON_RENDERERS,
-        attributes: string
-      ) => {
-        const locale: EditorComparisonLocale =
-          readTagAttribute(attributes, 'locale') === 'cn' ? 'cn' : 'en';
-
-        return EDITOR_COMPARISON_RENDERERS[kind](locale);
-      }
     )
     .replace(TIER_CALLOUT_TAG_REGEX, (_match, attributes: string) => {
       const tier = readTagAttribute(attributes, 'tier');

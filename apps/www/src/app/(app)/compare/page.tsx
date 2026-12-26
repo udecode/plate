@@ -1,0 +1,50 @@
+import { ArrowRightIcon } from 'lucide-react';
+import Link from 'next/link';
+
+import { Comparison } from '@/components/bench/comparison';
+import { ReportPage, reportMetadata } from '@/components/bench/report';
+import { getBenchmark } from '@/lib/bench/loader';
+
+const title = 'Compare rich-text editors';
+const description =
+  'See how each editor stores content, renders its interface and handles collaboration. Open a comparison for migration notes and paired benchmarks.';
+
+export const metadata = reportMetadata('compare', title, description);
+
+export default function ComparePage() {
+  const { peers } = getBenchmark();
+  return (
+    <ReportPage section="compare" title={title} description={description}>
+      <Comparison peers={peers} />
+      <section>
+        <h2 className="text-2xl font-semibold tracking-tight">
+          When to choose another editor
+        </h2>
+        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-pretty text-muted-foreground">
+          Plate bundles review tools, offline storage and multi-document search.
+          Its rendering engine is younger than ProseMirror or Lexical. Try your
+          target keyboards, mobile browsers and clipboard sources before
+          switching.
+        </p>
+        <ul className="mt-5 grid gap-3 sm:grid-cols-2">
+          {peers.map((peer) => (
+            <li key={peer.id}>
+              <Link
+                className="block h-full rounded-lg border p-5 hover:bg-surface"
+                href={`/compare/${peer.id}`}
+              >
+                <span className="flex items-center justify-between font-medium tracking-tight">
+                  Plate vs {peer.name}
+                  <ArrowRightIcon aria-hidden className="size-4" />
+                </span>
+                <span className="mt-2 block text-sm leading-relaxed text-pretty text-muted-foreground">
+                  {peer.strength}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </ReportPage>
+  );
+}

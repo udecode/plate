@@ -11,7 +11,6 @@ import {
   type PricingTierId,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
-import { hrefWithLocale } from '@/lib/withLocale';
 
 import { formatPrice, TierSwitcher } from './pricing-controls';
 import { COPY } from './pricing-copy';
@@ -94,7 +93,7 @@ export function ComparePlans({
         <Link
           className="inline-flex items-center gap-1 self-start rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:self-auto"
           data-slot="compare-editors-link"
-          href={hrefWithLocale('/docs/comparison', locale)}
+          href="/compare"
         >
           {t.compare.link}
           <ArrowRightIcon aria-hidden className="size-3.5" />

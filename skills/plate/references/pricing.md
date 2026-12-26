@@ -1,6 +1,6 @@
 # Plate pricing
 
-Canonical: https://beta.platejs.org/pricing.md (`/pricing`). Comparison (2026-12-17): https://beta.platejs.org/docs/comparison.md. `platejs@54` beta until GA (`plate-upgrade`).
+Canonical: https://beta.platejs.org/pricing.md (`/pricing`). Comparison: https://beta.platejs.org/compare.md (`/compare`). `platejs@54` beta until GA (`plate-upgrade`).
 
 ## Plans
 

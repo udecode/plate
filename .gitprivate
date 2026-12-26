@@ -207,11 +207,4 @@ vitest.config.*
 /apps/www/src/app/dev/*
 !/apps/www/src/app/dev/editor-perf/
 /apps/www/src/app/dev/editor-perf/*
-!/apps/www/src/app/dev/editor-perf/_find-surface/
-!/apps/www/src/app/dev/editor-perf/find-surface.tsx
 !/apps/www/src/app/dev/editor-perf/page.tsx
-!/apps/www/src/app/dev/editor-perf/find-workload.ts
-!/apps/www/src/app/dev/editor-perf/plugin-census.ts
-!/apps/www/src/app/dev/editor-perf/_workloads/
-!/apps/www/src/app/dev/editor-perf/workloads.ts
-!/apps/www/scripts/run-editor-perf.mts

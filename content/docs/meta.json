@@ -33,8 +33,6 @@
     "[Authored Changes](/docs/authored-changes)",
     "[Diff & Merge](/docs/diff)",
     "[Static Rendering](/docs/static)",
-    "[Performance](/docs/performance)",
-    "[Comparison](/docs/comparison)",
     "[Mobile WebView](/docs/mobile)",
     "[Form](/docs/form)",
     "[Right-to-left](/docs/rtl)",
@@ -418,24 +416,6 @@
       },
       "/docs/rtl": {
         "titleCn": "从右到左"
-      },
-      "/docs/performance": {
-        "titleCn": "性能"
-      },
-      "/docs/comparison": {
-        "titleCn": "对比",
-        "keywords": [
-          "comparison",
-          "alternatives",
-          "tiptap",
-          "lexical",
-          "slate",
-          "tinymce",
-          "ckeditor",
-          "blocknote",
-          "quill",
-          "superdoc"
-        ]
       },
       "/docs/mobile": {
         "titleCn": "Mobile WebView",

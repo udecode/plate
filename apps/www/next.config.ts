@@ -35,10 +35,7 @@ const PLITE_EXACT_DOCS_REDIRECTS: ReadonlyArray<readonly [string, string]> = [
   ['/docs/plite/migration', '/docs/migration-v54'],
   ['/docs/plite/to-plate', '/docs/migration-v54'],
   ['/docs/plite/walkthrough', '/docs/installation'],
-  [
-    '/docs/plite/why-this-fork',
-    '/docs/comparison#correcting-legacy-slate-claims',
-  ],
+  ['/docs/plite/why-this-fork', '/compare'],
 ];
 
 const buildPliteDocsRedirects = () => {
@@ -57,16 +54,17 @@ const buildPliteDocsRedirects = () => {
     if (seen.has(source)) return;
     seen.add(source);
     const mdDestination = `${destination.split('#')[0]}.md`;
+    const prefix = destination.startsWith('/docs') ? '/cn' : '';
     specific.push(
       { destination, permanent: true, source },
       { destination: mdDestination, permanent: true, source: `${source}.md` },
       {
-        destination: `/cn${destination}`,
+        destination: `${prefix}${destination}`,
         permanent: true,
         source: `/cn${source}`,
       },
       {
-        destination: `/cn${mdDestination}`,
+        destination: `${prefix}${mdDestination}`,
         permanent: true,
         source: `/cn${source}.md`,
       }

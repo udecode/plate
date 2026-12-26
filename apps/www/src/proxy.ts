@@ -81,29 +81,23 @@ export function getDocsRedirectDestination(pathname: string): string | null {
   const normalized =
     pathname.length > 1 ? pathname.replace(TRAILING_SLASH_REGEX, '') : pathname;
   const isCn = normalized.startsWith('/cn/');
-  const localePrefix = isCn ? '/cn' : '';
   const withoutLocale = isCn ? normalized.slice(3) : normalized;
-
-  if (withoutLocale.startsWith('/llm/')) {
-    const docsPath = `/docs${withoutLocale.slice(4)}`;
-    const target = DOCS_REDIRECT_MAP.get(docsPath);
-    if (!target) return null;
-
-    return `${localePrefix}${target.split('#')[0].replace(/^\/docs/, '/llm')}`;
-  }
-
-  if (withoutLocale.endsWith('.md')) {
-    const docsPath = withoutLocale.slice(0, -3);
-    const target = DOCS_REDIRECT_MAP.get(docsPath);
-    if (!target) return null;
-
-    return `${localePrefix}${target.split('#')[0]}.md`;
-  }
-
-  const target = DOCS_REDIRECT_MAP.get(withoutLocale);
+  const isLlm = withoutLocale.startsWith('/llm/');
+  const docsPath = withoutLocale
+    .replace(/^\/llm\//, '/docs/')
+    .replace(MARKDOWN_EXTENSION_REGEX, '');
+  const target = DOCS_REDIRECT_MAP.get(docsPath);
   if (!target) return null;
 
-  return `${localePrefix}${target}`;
+  const isDocs = target.startsWith('/docs');
+  const prefix = isCn && isDocs ? '/cn' : '';
+  if (isLlm || withoutLocale.endsWith('.md')) {
+    const [page] = target.split('#');
+    if (isLlm && isDocs) return prefix + page.replace(/^\/docs/, '/llm');
+    return `${prefix}${page}.md`;
+  }
+
+  return prefix + target;
 }
 
 export function proxy(request: NextRequest) {
@@ -120,9 +114,6 @@ export function proxy(request: NextRequest) {
   }
 
   if (requestPathname === '/dev' || requestPathname.startsWith('/dev/')) {
-    const isPublicBenchmark =
-      requestPathname === '/dev/editor-perf' ||
-      requestPathname.startsWith('/dev/editor-perf/');
     const isLocalBrowserProdLoopback =
       !process.env.VERCEL &&
       !process.env.VERCEL_ENV &&
@@ -130,11 +121,7 @@ export function proxy(request: NextRequest) {
       (request.nextUrl.hostname === '127.0.0.1' ||
         request.nextUrl.hostname === 'localhost');
 
-    if (
-      process.env.NODE_ENV === 'production' &&
-      !isPublicBenchmark &&
-      !isLocalBrowserProdLoopback
-    ) {
+    if (process.env.NODE_ENV === 'production' && !isLocalBrowserProdLoopback) {
       return new NextResponse(null, {
         headers: {
           'Cache-Control': 'public, max-age=300, s-maxage=3600',

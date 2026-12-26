@@ -1152,7 +1152,7 @@ export function renderPricingMarkdown(): string {
     '',
     '## How Plate compares to other rich-text editors',
     '',
-    `Full cited breakdown (checked 2026-12-17): ${PLATE_SITE_URL}/docs/comparison (.md: ${PLATE_SITE_URL}/docs/comparison.md).`,
+    `Prices checked 2026-12-17. Compare editors at ${PLATE_SITE_URL}/compare or read the Markdown report at ${PLATE_SITE_URL}/compare.md.`,
     'Plate runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI. Ownership trade-off: Plate pairs MIT core, zero Plate hosting, and perpetual fallback on cancel with honest disclosure of a younger runtime than ProseMirror or Lexical, a React-focused UI layer, and no Plate SOC 2 badge because Plate never hosts customer production data.',
     '',
     '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',

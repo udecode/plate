@@ -159,3 +159,14 @@ matrix.
 
 See [DOM Coverage Boundaries](/docs/dom-coverage) for selection, copy,
 materialization, and native find limits at unmounted ranges.
+
+## Multiple editors and benchmarks
+
+When a page mounts many independent editors instead of one long document, keep
+each instance lightweight and see [Editor benchmarks](/bench) for measured
+single-document, table, and multi-editor latency across editors.
+
+<ComponentPreview
+  name="hundreds-editors-demo"
+  caption="Mount hundreds of independent Plate editors on one page."
+/>

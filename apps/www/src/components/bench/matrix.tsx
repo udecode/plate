@@ -1,0 +1,192 @@
+'use client';
+
+import { SearchIcon } from 'lucide-react';
+import Link from 'next/link';
+import { useState } from 'react';
+
+import { Input } from '@/components/ui/input';
+import {
+  checkpoints,
+  formatValue,
+  matrixRows,
+  metrics,
+} from '@/lib/bench/results';
+import type { Benchmark, Measurement } from '@/lib/bench/schema';
+
+function Stages({ stages }: { stages: NonNullable<Measurement['stages']> }) {
+  return (
+    <details className="mt-1 text-xs">
+      <summary className="cursor-pointer font-medium">Memory stages</summary>
+      <dl className="mt-2 space-y-1">
+        {checkpoints.map(([key, label]) => (
+          <div className="flex justify-between gap-3" key={key}>
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd title={`${stages[key]} B`}>{formatValue(stages[key])}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+export function Matrix({
+  suites,
+  surfaces,
+  versions,
+}: Pick<Benchmark, 'suites' | 'surfaces'> & {
+  versions: Record<string, string>;
+}) {
+  const [filter, setFilter] = useState('');
+  const query = filter.trim().toLowerCase();
+  const rows = matrixRows(suites, surfaces).filter(
+    ({ suite, lane, surface }) => {
+      if (!query) return true;
+      return [
+        `${suite.id}:${lane.id}`,
+        suite.label,
+        lane.label,
+        surface.id,
+        surface.label,
+        surface.group,
+        surface.mode,
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(query);
+    }
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full sm:max-w-sm">
+          <SearchIcon
+            aria-hidden
+            className="absolute top-2.5 left-3 size-4 text-muted-foreground"
+          />
+          <Input
+            type="search"
+            className="pl-9"
+            aria-label="Filter by workload, editor or rendering mode"
+            placeholder="Search workloads, editors or modes"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+          />
+        </div>
+        <span
+          aria-live="polite"
+          className="text-sm text-muted-foreground tabular-nums"
+        >
+          {rows.length} {rows.length === 1 ? 'result' : 'results'}
+        </span>
+      </div>
+      {!rows.length ? (
+        <p className="rounded-lg border border-dashed p-6 text-center text-sm">
+          No matching results.{' '}
+          <button
+            className="underline underline-offset-4"
+            type="button"
+            onClick={() => setFilter('')}
+          >
+            Clear search
+          </button>
+        </p>
+      ) : (
+        <div className="max-h-[70vh] overflow-auto rounded-lg border">
+          <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap">
+            <caption className="sr-only">
+              Browser timings and memory by workload and editor
+            </caption>
+            <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground max-md:sr-only">
+              <tr className="*:px-4 *:py-3 *:font-medium">
+                <th scope="col" className="text-left">
+                  Workload
+                </th>
+                <th scope="col" className="text-left">
+                  Editor
+                </th>
+                {metrics.map((metric) => (
+                  <th scope="col" key={metric.id} title={metric.description}>
+                    {metric.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y max-md:block">
+              {rows.map(({ suite, lane, surface, result }) => (
+                <tr
+                  key={`${suite.id}:${lane.id}:${surface.id}`}
+                  className="align-top hover:bg-surface max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:text-left md:*:px-4 md:*:py-3"
+                >
+                  <th
+                    scope="row"
+                    className="text-left font-medium max-md:col-span-2"
+                  >
+                    <Link
+                      className="hover:underline"
+                      href={`/bench/${suite.id}`}
+                    >
+                      {lane.label}
+                    </Link>
+                    <span className="text-xs font-normal text-muted-foreground max-md:ml-2 md:block">
+                      {suite.label}
+                    </span>
+                  </th>
+                  <td className="text-left max-md:col-span-2">
+                    {surface.label}{' '}
+                    <span className="text-xs text-muted-foreground">
+                      {versions[surface.package]}
+                    </span>
+                    <span className="text-xs text-muted-foreground max-md:ml-2 md:block">
+                      {surface.mode}
+                    </span>
+                    {result.stages && <Stages stages={result.stages} />}
+                  </td>
+                  {metrics.map((metric) => {
+                    const value = result[metric.id];
+                    return (
+                      <td
+                        key={metric.id}
+                        title={
+                          value != null
+                            ? `${value} ${metric.unit}`
+                            : 'Unavailable'
+                        }
+                      >
+                        <span className="block text-xs text-muted-foreground md:hidden">
+                          {metric.label}
+                        </span>
+                        {value == null
+                          ? 'n/a'
+                          : formatValue(value, metric.unit)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AllResults(props: Parameters<typeof Matrix>[0]) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="rounded-lg border p-5"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer font-medium">
+        Full cross-suite matrix
+      </summary>
+      {open && (
+        <div className="mt-5">
+          <Matrix {...props} />
+        </div>
+      )}
+    </details>
+  );
+}

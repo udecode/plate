@@ -2,8 +2,6 @@
   "extends": "./tsconfig.json",
   "include": [
     "next-env.d.ts",
-    "src/app/dev/editor-perf/**/*.ts",
-    "src/app/dev/editor-perf/**/*.tsx",
     "src/__tests__/package-integration/**/*.ts",
     "src/__tests__/package-integration/**/*.tsx",
     "src/registry/components/editor/**/*.ts",

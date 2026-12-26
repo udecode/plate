@@ -152,7 +152,7 @@ export function HomeCapabilities({ locale }: { locale: HomeLocale }) {
           <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 font-medium">
             <Link
               className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline"
-              href={hrefWithLocale('/docs/comparison', locale)}
+              href="/compare"
             >
               {copy.closing.compare}
               <ArrowRightIcon className="size-3.5" />

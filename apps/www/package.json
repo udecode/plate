@@ -30,8 +30,6 @@
     "lint": "bun fmt --no-script --check . && bun lint --no-script .",
     "lint:debug": "OXC_LOG=debug bun lint --no-script .",
     "lint:fix": "bun fmt --no-script --write . && bun lint --no-script --fix .",
-    "perf:editor": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/run-editor-perf.mts",
-    "perf:editor:public": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/run-editor-perf.mts --preset public-slate-vs-plate --summary-out .tmp/editor-perf-public-summary.json",
     "perf:homepage-input": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/run-homepage-input-perf.mts",
     "perf:table": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/run-table-perf.mts",
     "postinstall": "fumadocs-mdx",
